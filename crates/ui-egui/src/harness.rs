@@ -25,6 +25,9 @@ use pathcraft_engine::Ctx;
 use pathcraft_engine::Host;
 use pathcraft_engine::Registry;
 use serde_json::Value;
+
+/// How many frames, 5 ms apart, a script waits for the engine's thread to answer: 20 s.
+const ENGINE_WAIT_FRAMES: usize = 4000;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -410,6 +413,26 @@ impl<'h, 'a> Script<'h, 'a> {
         self.node(label).scroll_to_me();
         self.h.run();
         self.node(label).click();
+        self.settle();
+    }
+
+    /// Lets frames run until the shell is idle, then until it settles. A long command on the
+    /// engine's thread (the desktop app's worker) answers after a while however fast the
+    /// machine is, and the shell repaints every frame until it does; `run` alone allows only a
+    /// few frames, so a click that starts one would pass or fail with the machine's load.
+    fn settle(&mut self) {
+        self.h.step();
+        for _ in 0..ENGINE_WAIT_FRAMES {
+            if !self.h.state().busy() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            self.h.step();
+        }
+        assert!(
+            !self.h.state().busy(),
+            "the engine did not answer within {ENGINE_WAIT_FRAMES} frames"
+        );
         self.h.run();
     }
 

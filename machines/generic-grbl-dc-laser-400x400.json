@@ -1,0 +1,19 @@
+{
+  "$schema": "../schemas/pathcraft.machine-1.json",
+  "schema": "pathcraft.machine/1",
+  "id": "generic-grbl-dc-laser-400x400",
+  "name": "Generic GRBL router 400x400, DC spindle and laser module",
+  "notes": "A generic mid-size desktop router with a DC spindle of up to 12000 rpm and a diode laser module on the same PWM output, run by GRBL 1.1; not a product. GRBL has one S scale ($30) for both heads: $30=12000 commands the spindle's top speed and the laser's full power. Laser mode ($32=1) only while the laser is fitted, never with the spindle. Limits are typical values, check your machine.",
+  "axes": [
+    { "kind": "linear", "name": "X", "dir": [1, 0, 0], "min": 0, "max": 400, "max_feed": 3000, "max_accel": 300 },
+    { "kind": "linear", "name": "Y", "dir": [0, 1, 0], "min": 0, "max": 400, "max_feed": 3000, "max_accel": 300 },
+    { "kind": "linear", "name": "Z", "dir": [0, 0, 1], "min": -60, "max": 0, "max_feed": 800, "max_accel": 150 }
+  ],
+  "kinematics": { "part_side": [], "tool_side": ["X", "Y", "Z"] },
+  "feeds": { "max_cut": 2500, "max_plunge": 500, "rapid_estimate": 3000 },
+  "spindle": { "control": "pwm", "min_rpm": 1000, "max_rpm": 12000, "directions": ["cw"], "spinup_s": 2.0 },
+  "laser": { "s_full": 12000 },
+  "tool_change": { "type": "manual", "procedure": "split_files" },
+  "controller": { "dialect": "grbl-1.1", "overrides": {} },
+  "wcs_hint": { "G54": [200, 200, -30] }
+}

@@ -1,0 +1,18 @@
+{
+  "$schema": "../schemas/pathcraft.machine-1.json",
+  "schema": "pathcraft.machine/1",
+  "id": "generic-grbl-dc-300x180",
+  "name": "Generic GRBL router 300x180, DC spindle",
+  "notes": "A generic small desktop router (lead screws, a 300 W class DC spindle of up to 10000 rpm under PWM) run by GRBL 1.1; not a product. GRBL scales S by $30, so $30=10000 here. Stock GRBL has no M6: one file per tool. Limits are typical values, check your machine.",
+  "axes": [
+    { "kind": "linear", "name": "X", "dir": [1, 0, 0], "min": 0, "max": 300, "max_feed": 2000, "max_accel": 200 },
+    { "kind": "linear", "name": "Y", "dir": [0, 1, 0], "min": 0, "max": 180, "max_feed": 2000, "max_accel": 200 },
+    { "kind": "linear", "name": "Z", "dir": [0, 0, 1], "min": -45, "max": 0, "max_feed": 600, "max_accel": 100 }
+  ],
+  "kinematics": { "part_side": [], "tool_side": ["X", "Y", "Z"] },
+  "feeds": { "max_cut": 1500, "max_plunge": 400, "rapid_estimate": 2000 },
+  "spindle": { "control": "pwm", "min_rpm": 1000, "max_rpm": 10000, "directions": ["cw"], "spinup_s": 2.0 },
+  "tool_change": { "type": "manual", "procedure": "split_files" },
+  "controller": { "dialect": "grbl-1.1", "overrides": {} },
+  "wcs_hint": { "G54": [150, 90, -25] }
+}

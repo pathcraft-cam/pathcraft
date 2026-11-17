@@ -39,7 +39,8 @@ pub mod code {
     pub const E_G53: &str = "E-G53";
     /// Cutter radius compensation G41/G42/G41.1/G42.1.
     pub const E_COMP: &str = "E-COMP";
-    /// Units changed after the first motion (strict profiles).
+    /// Units changed after the first motion (strict profiles), or while a feed rate is set (every
+    /// profile: the stored F would mean two feeds 25.4 times apart).
     pub const E_UNITS_MID: &str = "E-UNITS-MID";
     /// The WCS changed after the first motion: the reader cannot know the new position.
     pub const E_WCS_MID: &str = "E-WCS-MID";
