@@ -97,7 +97,10 @@ on fresh stock would let a rapid through remaining material pass as a move throu
    finding, even where the parser alone only warns: G28/G30/G28.1/G30.1 (`W-G28`), block delete `/`
    (`W-BLOCKDEL`; the controller's switch decides whether the line runs), motion before G20/G21
    (`W-NOUNITS`), arcs before an arc-distance mode on profiles where it is configurable
-   (`W-NOARCMODE`), and path control (`W-PATHCTL`): G64 and G61.1 always, and G61 on profiles
+   (`W-NOARCMODE`), words after M2/M30 or after the closing `%` (`W-AFTEREND`: the reader
+   stops at the program end, so those words are not verified, and a sender that streams on
+   sends them; blank lines and comments there are no warning; issue #230), and path control
+   (`W-PATHCTL`): G64 and G61.1 always, and G61 on profiles
    that do not document it as exact-path mode. Where the profile does (`g61_exact_path`:
    RS274NGC, so LinuxCNC; D29), G61 makes the programmed path the cut path, which is the path
    this oracle checks, so the parser does not warn and the oracle accepts it. `W-LIMIT` (warnings

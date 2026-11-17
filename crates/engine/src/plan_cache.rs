@@ -181,6 +181,7 @@ fn size_of(plan: &Plan) -> usize {
                     .saturating_mul(std::mem::size_of::<pathcraft_strategy::Bend>()),
             )
             .saturating_add(ch.feed_scale.len().saturating_mul(8))
+            .saturating_add(ch.power.len().saturating_mul(8))
     });
     plan.diagnostics.iter().fold(chains, |n, d| {
         n.saturating_add(std::mem::size_of_val(d))

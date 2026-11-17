@@ -183,5 +183,6 @@ pub fn demo_library() -> ToolLibrary {
                 ),
             ),
         ],
+        lasers: Vec::new(),
     }
 }

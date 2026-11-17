@@ -23,6 +23,7 @@
 
 pub mod crash;
 pub mod host;
+pub mod library;
 
 use pathcraft_engine::CommandError;
 use pathcraft_engine::Ctx;

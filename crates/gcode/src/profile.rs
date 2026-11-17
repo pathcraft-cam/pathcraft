@@ -158,6 +158,11 @@ impl Machine {
 
 /// Caps on input-sized work (AGENTS.md rule 3). Exceeding one is an `E-LIMIT` error at the line
 /// where it happens, never a truncation.
+///
+/// The reader keeps every event of a file in memory, so `max_events` bounds its largest
+/// allocation: [`Limits::default`]'s events take at most [`MAX_DEFAULT_EVENT_BYTES`] (a test
+/// holds the product of the cap and the event's size to it). A cap that let the vector outgrow
+/// the machine's memory would end the process, which no caller can catch (issue #231).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     /// Longest line, in bytes.
@@ -168,12 +173,22 @@ pub struct Limits {
     pub max_warnings: usize,
 }
 
+/// The most memory the events of one file may take under [`Limits::default`] (bytes).
+pub const MAX_DEFAULT_EVENT_BYTES: usize = 1 << 30;
+
+/// The default caps on lines and events, decided by the owner (D70): 4 million events are just
+/// under 0.9 GB at 224 bytes each, about 300 times the largest corpus program (13 202 lines,
+/// `17-hemisphere-r25`). The reader keeps every event in memory, so a higher cap needs a
+/// streaming reader or a smaller event first; 20 million let a 100 MB file of short moves take
+/// 4.5 GB and end the process (issue #231).
+pub const DEFAULT_MAX_EVENTS: usize = 4_000_000;
+
 impl Default for Limits {
     fn default() -> Self {
         Limits {
             max_line_len: 4096,
-            max_lines: 20_000_000,
-            max_events: 20_000_000,
+            max_lines: DEFAULT_MAX_EVENTS,
+            max_events: DEFAULT_MAX_EVENTS,
             max_warnings: 1000,
         }
     }

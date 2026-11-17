@@ -25,18 +25,22 @@ repository, with its source and licence (golden rule 8).
   [`crates/engine/src/corpus_tests.rs`](../crates/engine/src/corpus_tests.rs), never by hand.
 - `job.json`: the job (setups, tools, operations).
 - `expect.json`: the operations that apply and the **floors** (`min_coverage_pct`,
-  `max_gouge_mm`, `max_leftover_mm`, `max_warnings`).
+  `max_gouge_mm`, `max_leftover_mm`, `max_warnings`) on the job's machine's own dialect, and in
+  `dialects`, for every other dialect of the build, either the floors of the same job on the
+  same machine with that controller (`{ "floors": { ... } }`) or why it does not apply there
+  (`{ "skip": "<reason>" }`).
 - `README.md`: what the part tests.
 
-The posted G-code and verify report of each job are its golden in `tests/golden/<part>/`.
+The posted G-code and verify report of each job are its golden in `tests/golden/<part>/`, and
+on each other dialect it runs on in `tests/golden/<part>/<dialect>/`.
 
 ## Commands
 
 ```sh
-cargo xtask verify-corpus     # every job: no error, every metric meets its floor, no floor lowered
+cargo xtask verify-corpus     # every job on every dialect: no error, every metric meets its floor, no floor lowered
 cargo xtask golden            # the goldens match byte for byte (1 and 8 threads)
 cargo xtask golden --bless    # rewrite generated parts and goldens; review the diff before committing
-cargo xtask floors --raise    # raise each floor to its measured value where that is stricter
+cargo xtask floors --raise    # raise each floor to its measured value where that is stricter; set missing ones
 ```
 
 ## Adding a part
@@ -45,3 +49,10 @@ Add its generator entry in `corpus_tests.rs`, write `job.json`, `expect.json` an
 in a new `corpus/NN-name/`, run `cargo xtask golden --bless`, review the generated part and
 golden, and raise its floors to what it measures. Floors only ever rise; lowering one needs the
 owner's approval (AGENTS.md, "Parallel agents").
+
+## Adding a dialect
+
+A dialect in `post::dialects::all()` joins the corpus by itself: the engine's
+`every_part_names_every_other_dialect` then names every `expect.json` without an entry for it.
+Give each part `"<id>": { "floors": {} }` (or a skip with its reason), run `cargo xtask golden
+--bless` and `cargo xtask floors --raise`, and review the new goldens and floors.

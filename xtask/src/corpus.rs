@@ -5,6 +5,14 @@
 //! stricter: a `min_` floor never falls and a `max_` floor never rises compared with `main` and
 //! with `HEAD`, and none is removed. `floors --raise` writes the measured values where they are
 //! stricter and never writes a weaker one.
+//!
+//! The corpus runs on every dialect of the build (M5.21). `floors` are those of the job's
+//! machine's own dialect; `dialects` holds, for every other dialect, either the floors of the
+//! job on the same machine with that controller (`{ "floors": { ... } }`) or why the job does
+//! not apply there (`{ "skip": "<reason>" }`), so no part is dropped silently. The engine's
+//! `corpus_tests::every_part_names_every_other_dialect` checks the entries against the posts of
+//! the build; a dialect's floors name every metric, and `floors --raise` sets a missing one to
+//! the measured value (a dialect that is new to the corpus starts from `{ "floors": {} }`).
 
 use serde_json::Map;
 use serde_json::Value;
@@ -43,11 +51,16 @@ pub fn parse_floor(key: &str) -> Result<(Bound, &'static str), String> {
     Ok((bound, metric))
 }
 
+/// The floors of the job's machine's own dialect (`expect.json` `floors`).
 pub fn floors(expect: &Value) -> Result<BTreeMap<String, f64>, String> {
-    let obj = expect
-        .get("floors")
+    floors_in(expect.get("floors")).map_err(|e| format!("`floors`: {e}"))
+}
+
+/// A `floors` object.
+fn floors_in(v: Option<&Value>) -> Result<BTreeMap<String, f64>, String> {
+    let obj = v
         .and_then(Value::as_object)
-        .ok_or("expect.json has no `floors` object")?;
+        .ok_or("there is no `floors` object")?;
     let mut out = BTreeMap::new();
     for (k, v) in obj {
         parse_floor(k)?;
@@ -58,6 +71,86 @@ pub fn floors(expect: &Value) -> Result<BTreeMap<String, f64>, String> {
         out.insert(k.clone(), x);
     }
     Ok(out)
+}
+
+/// What a corpus job does on a dialect other than its machine's own (`expect.json` `dialects`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum OnDialect {
+    /// It runs on its machine with that controller and meets these floors.
+    Floors(BTreeMap<String, f64>),
+    /// It does not apply to that dialect, for this reason.
+    Skip(String),
+}
+
+/// Whether `id` can be a dialect id: it names a directory under `target/corpus/machines` and
+/// `tests/golden/<part>`, so only lowercase ASCII letters, digits, `-` and `.` (not leading).
+pub fn is_dialect_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 32
+        && !id.starts_with('.')
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.')
+}
+
+/// The `dialects` entries of an `expect.json` (none when it has no `dialects`).
+pub fn dialects(expect: &Value) -> Result<BTreeMap<String, OnDialect>, String> {
+    let Some(v) = expect.get("dialects") else {
+        return Ok(BTreeMap::new());
+    };
+    let obj = v.as_object().ok_or("`dialects` is not an object")?;
+    let mut out = BTreeMap::new();
+    for (id, entry) in obj {
+        if !is_dialect_id(id) {
+            return Err(format!(
+                "`dialects`: `{id}` is not a dialect id (lowercase letters, digits, - and .)"
+            ));
+        }
+        let e = entry
+            .as_object()
+            .ok_or_else(|| format!("`dialects.{id}` is not an object"))?;
+        let on = match (e.get("floors"), e.get("skip"), e.len()) {
+            (Some(f), None, 1) => OnDialect::Floors(
+                floors_in(Some(f)).map_err(|err| format!("`dialects.{id}`: {err}"))?,
+            ),
+            (None, Some(s), 1) => match s.as_str().map(str::trim) {
+                Some(reason) if !reason.is_empty() => OnDialect::Skip(reason.to_owned()),
+                _ => return Err(format!("`dialects.{id}.skip` must give the reason as text")),
+            },
+            _ => {
+                return Err(format!(
+                    "`dialects.{id}` must hold exactly one of `floors` or `skip`"
+                ));
+            }
+        };
+        out.insert(id.clone(), on);
+    }
+    Ok(out)
+}
+
+/// Every floor set of an `expect.json` by its place in the file: `floors`, and
+/// `dialects.<id>.floors` for each dialect the job runs on.
+pub fn floor_sets(expect: &Value) -> Result<BTreeMap<String, BTreeMap<String, f64>>, String> {
+    let mut out = BTreeMap::from([("floors".to_owned(), floors(expect)?)]);
+    for (id, on) in dialects(expect)? {
+        if let OnDialect::Floors(f) = on {
+            out.insert(format!("dialects.{id}.floors"), f);
+        }
+    }
+    Ok(out)
+}
+
+/// The metrics a floor set names no floor for.
+pub fn missing_metrics(floors: &BTreeMap<String, f64>) -> Vec<&'static str> {
+    METRICS
+        .iter()
+        .copied()
+        .filter(|m| {
+            !floors
+                .keys()
+                .any(|k| parse_floor(k).is_ok_and(|(_, metric)| metric == *m))
+        })
+        .collect()
 }
 
 /// Whether `a` is at least as strict as `b` for this kind of floor.
@@ -110,14 +203,62 @@ pub fn check_not_lowered(
     errs
 }
 
-/// The floors with every measured value that is stricter written in; never a weaker one.
-/// Returns the changed keys.
-pub fn raise(expect: &mut Value, measured: &Measured) -> Result<Vec<String>, String> {
-    let current = floors(expect)?;
-    let obj: &mut Map<String, Value> = expect
-        .get_mut("floors")
-        .and_then(Value::as_object_mut)
-        .ok_or("expect.json has no `floors` object")?;
+/// [`check_not_lowered`] for every floor set (by [`floor_sets`] name) that `before` has: a set
+/// that is gone (a dialect's floors replaced by a skip, say) is removed too.
+pub fn check_sets_not_lowered(
+    now: &BTreeMap<String, BTreeMap<String, f64>>,
+    before: &BTreeMap<String, BTreeMap<String, f64>>,
+    rev: &str,
+) -> Vec<String> {
+    let empty = BTreeMap::new();
+    let mut errs = Vec::new();
+    for (set, old) in before {
+        let new = now.get(set).unwrap_or(&empty);
+        errs.extend(
+            check_not_lowered(new, old, rev)
+                .into_iter()
+                .map(|e| format!("{set}.{e}")),
+        );
+    }
+    errs
+}
+
+/// The floors of the job's own dialect (`dialect: None`) or of another one, with every measured
+/// value that is stricter written in, never a weaker one; a metric the set names no floor for
+/// gets the measured value. Returns the changed keys.
+pub fn raise(
+    expect: &mut Value,
+    dialect: Option<&str>,
+    measured: &Measured,
+) -> Result<Vec<String>, String> {
+    let (current, obj): (_, &mut Map<String, Value>) = match dialect {
+        None => (
+            floors(expect)?,
+            expect
+                .get_mut("floors")
+                .and_then(Value::as_object_mut)
+                .ok_or("expect.json has no `floors` object")?,
+        ),
+        Some(id) => {
+            let Some(OnDialect::Floors(f)) = dialects(expect)?.remove(id) else {
+                return Err(format!("`dialects.{id}` holds no floors"));
+            };
+            (
+                f,
+                expect
+                    .get_mut("dialects")
+                    .and_then(|d| d.get_mut(id))
+                    .and_then(|d| d.get_mut("floors"))
+                    .and_then(Value::as_object_mut)
+                    .ok_or_else(|| format!("`dialects.{id}` holds no floors"))?,
+            )
+        }
+    };
+    let number = |k: &str, m: f64| {
+        serde_json::Number::from_f64(m)
+            .map(Value::Number)
+            .ok_or_else(|| format!("{k}: {m} is not a JSON number"))
+    };
     let mut changed = Vec::new();
     for (k, &floor) in &current {
         let (bound, metric) = parse_floor(k)?;
@@ -125,10 +266,20 @@ pub fn raise(expect: &mut Value, measured: &Measured) -> Result<Vec<String>, Str
             && as_strict(bound, m, floor)
             && m != floor
         {
-            let v = serde_json::Number::from_f64(m)
-                .ok_or_else(|| format!("{k}: {m} is not a JSON number"))?;
-            obj.insert(k.clone(), Value::Number(v));
+            obj.insert(k.clone(), number(k, m)?);
             changed.push(format!("{k}: {floor} -> {m}"));
+        }
+    }
+    for metric in missing_metrics(&current) {
+        // Coverage is a minimum; gouge, leftover and warnings are maxima.
+        let k = if metric == "coverage_pct" {
+            format!("min_{metric}")
+        } else {
+            format!("max_{metric}")
+        };
+        if let Some(&m) = measured.get(metric) {
+            obj.insert(k.clone(), number(&k, m)?);
+            changed.push(format!("{k}: set to {m}"));
         }
     }
     Ok(changed)
@@ -228,11 +379,119 @@ mod tests {
             ("leftover_mm".into(), 0.75),
             ("warnings".into(), 0.0),
         ]);
-        let changed = raise(&mut e, &m).unwrap();
+        let changed = raise(&mut e, None, &m).unwrap();
+        // No gouge was measured, so the missing gouge floor stays missing.
         assert_eq!(changed, ["min_coverage_pct: 98 -> 99.25"]);
         assert_eq!(e["floors"]["min_coverage_pct"], json!(99.25));
         // The worse leftover is not written: floors never get weaker.
         assert_eq!(e["floors"]["max_leftover_mm"], json!(0.5));
+    }
+
+    #[test]
+    fn dialect_entries_hold_floors_or_a_skip_reason() {
+        let e = json!({ "floors": {}, "dialects": {
+            "linuxcnc": { "floors": { "min_coverage_pct": 100.0 } },
+            "smoothie": { "skip": "  no arcs on this part's machine " }
+        } });
+        let d = dialects(&e).unwrap();
+        assert_eq!(
+            d["linuxcnc"],
+            OnDialect::Floors(BTreeMap::from([("min_coverage_pct".into(), 100.0)]))
+        );
+        assert_eq!(
+            d["smoothie"],
+            OnDialect::Skip("no arcs on this part's machine".into())
+        );
+        assert!(dialects(&json!({})).unwrap().is_empty());
+        for bad in [
+            json!({ "dialects": [] }),
+            json!({ "dialects": { "x": 1 } }),
+            json!({ "dialects": { "x": {} } }),
+            json!({ "dialects": { "x": { "skip": " " } } }),
+            json!({ "dialects": { "x": { "skip": 3 } } }),
+            json!({ "dialects": { "x": { "skip": "why", "floors": {} } } }),
+            json!({ "dialects": { "x": { "floors": { "min_nonsense": 1 } } } }),
+            json!({ "dialects": { "../x": { "skip": "why" } } }),
+            json!({ "dialects": { "GRBL": { "skip": "why" } } }),
+        ] {
+            assert!(dialects(&bad).is_err(), "{bad}");
+        }
+        assert!(is_dialect_id("grbl-1.1"));
+        assert!(!is_dialect_id(".."));
+        assert!(!is_dialect_id("a/b"));
+        assert!(!is_dialect_id(""));
+    }
+
+    #[test]
+    fn every_floor_set_is_kept_from_lowering() {
+        let main = json!({ "floors": { "min_coverage_pct": 99.0 }, "dialects": {
+            "linuxcnc": { "floors": { "min_coverage_pct": 99.0, "max_gouge_mm": 0.0 } }
+        } });
+        let sets = |v: &Value| floor_sets(v).unwrap();
+        assert_eq!(
+            sets(&main).keys().collect::<Vec<_>>(),
+            ["dialects.linuxcnc.floors", "floors"]
+        );
+        assert!(check_sets_not_lowered(&sets(&main), &sets(&main), "main").is_empty());
+        let lowered = json!({ "floors": { "min_coverage_pct": 99.0 }, "dialects": {
+            "linuxcnc": { "floors": { "min_coverage_pct": 98.0, "max_gouge_mm": 0.0 } }
+        } });
+        assert_eq!(
+            check_sets_not_lowered(&sets(&lowered), &sets(&main), "main"),
+            [
+                "dialects.linuxcnc.floors.min_coverage_pct: 98 is weaker than 99 on main; floors only rise"
+            ]
+        );
+        // Replacing a dialect's floors by a skip removes them.
+        let skipped = json!({ "floors": { "min_coverage_pct": 99.0 }, "dialects": {
+            "linuxcnc": { "skip": "why" }
+        } });
+        assert_eq!(
+            check_sets_not_lowered(&sets(&skipped), &sets(&main), "main").len(),
+            2
+        );
+        // A dialect new to the corpus has nothing to compare with.
+        let before = json!({ "floors": { "min_coverage_pct": 99.0 } });
+        assert!(check_sets_not_lowered(&sets(&main), &sets(&before), "main").is_empty());
+    }
+
+    #[test]
+    fn a_new_dialects_floors_are_set_to_the_measured_values() {
+        let mut e = json!({ "floors": {}, "dialects": { "linuxcnc": { "floors": {
+            "min_coverage_pct": 98.0
+        } } } });
+        assert_eq!(
+            missing_metrics(&dialects(&e).unwrap().remove("linuxcnc").map_or_else(
+                BTreeMap::new,
+                |d| match d {
+                    OnDialect::Floors(f) => f,
+                    OnDialect::Skip(_) => BTreeMap::new(),
+                }
+            )),
+            ["gouge_mm", "leftover_mm", "warnings"]
+        );
+        let m = Measured::from([
+            ("coverage_pct".into(), 97.0),
+            ("gouge_mm".into(), 0.0),
+            ("leftover_mm".into(), 0.25),
+            ("warnings".into(), 2.0),
+        ]);
+        let changed = raise(&mut e, Some("linuxcnc"), &m).unwrap();
+        assert_eq!(
+            changed,
+            [
+                "max_gouge_mm: set to 0",
+                "max_leftover_mm: set to 0.25",
+                "max_warnings: set to 2"
+            ]
+        );
+        // The existing floor is not lowered to the worse measurement.
+        assert_eq!(
+            e["dialects"]["linuxcnc"]["floors"],
+            json!({ "min_coverage_pct": 98.0, "max_gouge_mm": 0.0,
+                    "max_leftover_mm": 0.25, "max_warnings": 2.0 })
+        );
+        assert!(raise(&mut e, Some("grbl-1.1"), &m).is_err());
     }
 
     #[test]

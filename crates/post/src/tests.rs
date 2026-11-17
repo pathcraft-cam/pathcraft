@@ -332,6 +332,7 @@ fn a_move_that_rounds_away_does_not_swallow_its_feed() {
     // must still write F300, or the controller would cut it at F500.
     let mut items = head(1);
     items.extend([
+        rapid(10.0, 10.0, 5.0),
         rapid(10.0, 10.0, 1.0),
         feed(500.0, 10.0, 10.0, -1.0),
         feed(300.0, 10.0, 10.0, -1.0002),
@@ -725,6 +726,7 @@ fn the_line_map_names_the_lines_each_item_wrote() {
         arc_to(800.0, at(10.0, 10.0, -1.0), c, UnitVec3::Z, true, 0),
         // Rounds to no change: no lines, no entry.
         feed(300.0, 10.0, 10.000_01, -1.0),
+        rapid(10.0, 10.0, 5.0),
         Item::ToolChange {
             tool: "t2".into(),
             number: 2,
@@ -769,11 +771,11 @@ fn the_line_map_names_the_lines_each_item_wrote() {
     assert!(line(0, arc.first + 1).starts_with("G3 "));
     assert_eq!(of(6), None, "a move that rounds away writes nothing");
     // The second tool's items are in the second file, from its first line.
-    let tc2 = of(7).unwrap();
+    let tc2 = of(8).unwrap();
     assert_eq!((tc2.file, tc2.first), (1, 1));
-    assert_eq!(line(1, of(8).unwrap().first), "M3 S20000");
-    assert!(line(1, of(9).unwrap().first).starts_with("G0 X20 Y0"));
-    assert!(line(1, of(10).unwrap().first).starts_with("G1 Z-1"));
+    assert_eq!(line(1, of(9).unwrap().first), "M3 S20000");
+    assert!(line(1, of(10).unwrap().first).starts_with("G0 X20 Y0"));
+    assert!(line(1, of(11).unwrap().first).starts_with("G1 Z-1"));
     // In order, never overlapping, inside the files.
     for w in posted.lines.windows(2) {
         let (a, b) = (w[0], w[1]);
@@ -785,5 +787,355 @@ fn the_line_map_names_the_lines_each_item_wrote() {
     }
     for l in &posted.lines {
         assert!(l.first + l.count - 1 <= posted.files[l.file].text.lines().count());
+    }
+}
+
+fn plunge(f: f64, x: f64, y: f64, z: f64) -> Item {
+    mv(
+        MoveKind::Feed {
+            f,
+            class: FeedClass::Plunge,
+        },
+        at(x, y, z),
+    )
+}
+
+/// Every G0 line of `text` has X/Y words or a Z word, never both (gcode.md §1), and the first
+/// motion line after the retract writes both X and Y and no Z.
+fn assert_rapid_policy(text: &str) {
+    let motion: Vec<&str> = text
+        .lines()
+        .filter(|l| {
+            ["G0 ", "G1 ", "G2 ", "G3 "]
+                .iter()
+                .any(|g| l.starts_with(g))
+        })
+        .collect();
+    for line in &motion {
+        if let Some(rest) = line.strip_prefix("G0 ") {
+            assert!(
+                !(rest.contains('Z') && (rest.contains('X') || rest.contains('Y'))),
+                "`{line}` in\n{text}"
+            );
+        }
+    }
+    // The retract, then (unless the file moves nowhere else) both XY words on a G0.
+    assert!(
+        motion.first().is_some_and(|l| l.starts_with("G0 Z")),
+        "{text}"
+    );
+    if let Some(second) = motion.get(1).filter(|_| motion.len() > 2) {
+        assert!(
+            second.starts_with("G0 X") && second.contains(" Y") && !second.contains('Z'),
+            "the first motion is `{second}` in\n{text}"
+        );
+    }
+}
+
+/// Regression (safety): a file does not know where the machine stands in XY. A first move that
+/// descends where the program believes the tool already is (the first hole at the WCS origin)
+/// was written `G0 X0 Y0 Z1`: one rapid in XY and Z below the clearance height. The file reaches
+/// the XY at the clearance height first.
+#[test]
+fn the_first_move_of_a_file_reaches_its_xy_at_clearance_before_any_descent() {
+    let mut items = head(1);
+    items.extend([
+        rapid(0.0, 0.0, 1.0),
+        plunge(300.0, 0.0, 0.0, -3.0),
+        rapid(0.0, 0.0, 5.0),
+    ]);
+    let text = &run(&program(items), &machine(), &grbl()).unwrap()[0].text;
+    assert!(
+        text.contains("G0 Z5\nM3 S18000\nG4 P3\nG0 X0 Y0\nG0 Z1\nG1 Z-3 F300\nG0 Z5\n"),
+        "{text}"
+    );
+    assert_rapid_policy(text);
+    // A first move that cuts (no rapid at all) is placed the same way.
+    let mut items = head(1);
+    items.push(feed(300.0, 0.0, 0.0, 4.0));
+    let text = &run(&program(items), &machine(), &grbl()).unwrap()[0].text;
+    assert!(text.contains("G4 P3\nG0 X0 Y0\nG1 Z4 F300\n"), "{text}");
+    // A first move that is the XY rapid writes both words, also the one that does not change.
+    let mut items = head(1);
+    items.extend([rapid(10.0, 0.0, 5.0), rapid(10.0, 0.0, 1.0)]);
+    let text = &run(&program(items), &machine(), &grbl()).unwrap()[0].text;
+    assert!(text.contains("G4 P3\nG0 X10 Y0\nG0 Z1\n"), "{text}");
+    assert_rapid_policy(text);
+}
+
+/// Regression (safety): the second file of a split job, whose first cut is where the first
+/// tool stopped. Linking writes no XY rapid there, and the file wrote `G0 X10 Y20 Z1`.
+#[test]
+fn a_later_file_reaches_its_xy_at_clearance_too() {
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 20.0, 5.0),
+        rapid(10.0, 20.0, 1.0),
+        plunge(300.0, 10.0, 20.0, -3.0),
+        rapid(10.0, 20.0, 5.0),
+        Item::ToolChange {
+            tool: "t2".into(),
+            number: 2,
+        },
+        Item::Spindle {
+            rpm: 20000.0,
+            dir: SpindleDir::Cw,
+        },
+        rapid(10.0, 20.0, 1.0),
+        plunge(300.0, 10.0, 20.0, -4.0),
+        rapid(10.0, 20.0, 5.0),
+    ]);
+    let files = run(&program(items), &machine(), &grbl()).unwrap();
+    assert_eq!(files.len(), 2);
+    assert!(
+        files[1]
+            .text
+            .contains("G54\nG0 Z5\nM3 S20000\nG0 X10 Y20\nG0 Z1\nG1 Z-4 F300\n"),
+        "{}",
+        files[1].text
+    );
+    for f in &files {
+        assert_rapid_policy(&f.text);
+    }
+}
+
+/// The post's own guard: a rapid that would change XY and Z on one line, or change XY below
+/// the clearance height, is an error at its item and no file comes back.
+#[test]
+fn a_rapid_that_breaks_the_rapid_policy_is_an_error_never_output() {
+    // XY and Z together.
+    let mut items = head(1);
+    items.extend([rapid(10.0, 10.0, 5.0), rapid(20.0, 20.0, 1.0)]);
+    let e = run(&program(items), &machine(), &grbl()).unwrap_err();
+    assert_eq!((e.code, e.item), ("invalid_ir", Some(4)), "{e}");
+    assert!(e.message.contains("XY and along Z"), "{e}");
+    // The same as a file's first move: the XY rapid comes first, the move itself is refused.
+    let mut items = head(1);
+    items.push(rapid(20.0, 20.0, 1.0));
+    let e = run(&program(items), &machine(), &grbl()).unwrap_err();
+    assert_eq!((e.code, e.item), ("invalid_ir", Some(3)), "{e}");
+    // XY only, below the clearance height.
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 10.0, 5.0),
+        rapid(10.0, 10.0, 1.0),
+        rapid(20.0, 10.0, 1.0),
+    ]);
+    let e = run(&program(items), &machine(), &grbl()).unwrap_err();
+    assert_eq!((e.code, e.item), ("invalid_ir", Some(5)), "{e}");
+    assert!(e.message.contains("below the clearance height"), "{e}");
+    // A file that would start below the clearance height cannot place its XY.
+    let mut items = head(1);
+    items.push(rapid(0.0, 0.0, 1.0));
+    let names = BTreeMap::new();
+    let (m, d, p) = (machine(), grbl(), program(items));
+    let e = post(&PostInput {
+        program: &p,
+        start: at(0.0, 0.0, 4.0),
+        safe_z: 5.0,
+        machine: &m,
+        dialect: &d,
+        wcs: WcsRegister::G54,
+        job_name: "low",
+        tool_names: &names,
+    })
+    .unwrap_err();
+    assert_eq!(e.code, "invalid_ir", "{e}");
+    // Above the clearance height an XY rapid is fine.
+    let mut items = head(1);
+    items.extend([rapid(0.0, 0.0, 8.0), rapid(10.0, 0.0, 8.0)]);
+    let text = &run(&program(items), &machine(), &grbl()).unwrap()[0].text;
+    assert!(text.contains("G0 X0 Y0\nG0 Z8\nG0 X10\n"), "{text}");
+}
+
+/// GRBL acts on its real-time characters `!` (feed hold), `~` (cycle start) and `?` (status)
+/// wherever they are in the stream, also inside a comment: no dialect writes them.
+#[test]
+fn comments_carry_no_real_time_characters() {
+    for comments in [Comments::Paren, Comments::Semicolon] {
+        let mut d = grbl();
+        d.comments = comments;
+        let mut items = head(1);
+        items.push(Item::Comment("stop! ~go? (a;b)".into()));
+        let names = BTreeMap::from([(1, "6 mm? flat!".to_owned())]);
+        let (m, p) = (machine(), program(items));
+        let files = post(&PostInput {
+            program: &p,
+            start: at(0.0, 0.0, 5.0),
+            safe_z: 5.0,
+            machine: &m,
+            dialect: &d,
+            wcs: WcsRegister::G54,
+            job_name: "hold! ~ what?",
+            tool_names: &names,
+        })
+        .unwrap();
+        let text = &files[0].text;
+        assert!(!text.contains(['!', '~', '?']), "{text}");
+        assert!(text.contains("stop_ _go_ _a_b_"), "{text}");
+        assert!(text.contains("PathCraft job: hold_ _ what_"), "{text}");
+        assert!(text.contains("Tool T1: 6 mm_ flat_"), "{text}");
+    }
+}
+
+/// A feed above 0 that rounds to `F0` at the dialect's decimals is an error at its operation,
+/// not a line the controller stops on (or does not move for).
+#[test]
+fn a_feed_that_would_be_written_f0_is_an_error() {
+    let mut items = head(1);
+    items.extend([rapid(0.0, 0.0, 5.0), feed(0.04, 10.0, 0.0, 5.0)]);
+    let e = run(&program(items), &machine(), &grbl()).unwrap_err();
+    assert_eq!(
+        (e.code, e.op_id.as_deref(), e.item),
+        ("unsupported", Some("op-1"), Some(4)),
+        "{e}"
+    );
+    assert!(e.message.contains("F0"), "{e}");
+    assert!(e.to_string().contains("in operation op-1"), "{e}");
+    // The smallest feed that is written is fine.
+    let mut items = head(1);
+    items.extend([rapid(0.0, 0.0, 5.0), feed(0.06, 10.0, 0.0, 5.0)]);
+    let text = &run(&program(items), &machine(), &grbl()).unwrap()[0].text;
+    assert!(text.contains("G1 X10 F0.1\n"), "{text}");
+}
+
+/// An arc piece whose chord is a few output grid steps is written as a line: radius 4000 mm
+/// with a chord of 0.001 mm was `G2 X10.001 Y0 I.. J-4000..`, a centre nine orders of magnitude
+/// from a move of one count.
+#[test]
+fn an_arc_with_a_chord_of_a_few_grid_steps_is_a_line() {
+    for chord in [0.001, 0.003] {
+        let mut items = head(1);
+        items.extend([
+            rapid(10.0, 0.0, 5.0),
+            rapid(10.0, 0.0, 1.0),
+            plunge(300.0, 10.0, 0.0, -1.0),
+            arc_to(
+                800.0,
+                at(10.0 + chord, 0.0, -1.0),
+                Vec3::new(10.0 + chord / 2.0, -4000.0, -1.0),
+                UnitVec3::Z,
+                false,
+                0,
+            ),
+        ]);
+        let text = &run(&program(items), &machine(), &grbl()).unwrap()[0].text;
+        let m = motion(text);
+        assert!(
+            !m.iter().any(|l| l.starts_with("G2") || l.starts_with("G3")),
+            "{text}"
+        );
+        let want = format!("G1 X{} F800", fmt_fixed(10.0 + chord, 3).unwrap());
+        assert!(m.contains(&want.as_str()), "{want} not in\n{text}");
+    }
+    // A chord well above the bound is still an arc.
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, 5.0),
+        rapid(10.0, 0.0, 1.0),
+        plunge(300.0, 10.0, 0.0, -1.0),
+        arc_to(
+            800.0,
+            at(12.0, 0.0, -1.0),
+            Vec3::new(11.0, -40.0, -1.0),
+            UnitVec3::Z,
+            false,
+            0,
+        ),
+    ]);
+    let text = &run(&program(items), &machine(), &grbl()).unwrap()[0].text;
+    assert!(
+        motion(text).iter().any(|l| l.starts_with("G2 X12 Y0 ")),
+        "{text}"
+    );
+}
+
+/// The plunge limit follows the line as written: an IR move that descends with an XY move
+/// below half an output step is written as a pure `G1 Z..`, and is limited by `max_plunge`
+/// (800), not by `max_cut` (4000) as its exact delta would have it.
+#[test]
+fn a_descent_that_is_written_as_pure_z_is_checked_against_max_plunge() {
+    let mut items = head(1);
+    items.extend([
+        rapid(0.0, 0.0, 5.0),
+        rapid(0.0, 0.0, 1.0),
+        feed(900.0, 0.0003, 0.0002, -1.0),
+    ]);
+    let e = run(&program(items), &machine(), &grbl()).unwrap_err();
+    assert_eq!((e.code, e.item), ("feed_limit", Some(5)), "{e}");
+    assert!(e.message.contains("max_plunge"), "{e}");
+    // At the plunge limit it is written, as the pure descent it is.
+    let mut items = head(1);
+    items.extend([
+        rapid(0.0, 0.0, 5.0),
+        rapid(0.0, 0.0, 1.0),
+        feed(800.0, 0.0003, 0.0002, -1.0),
+    ]);
+    let text = &run(&program(items), &machine(), &grbl()).unwrap()[0].text;
+    assert!(text.contains("G0 Z1\nG1 Z-1 F800\n"), "{text}");
+    // A descent with an XY word, and a pure ascent, keep the cutting limit.
+    let mut items = head(1);
+    items.extend([
+        rapid(0.0, 0.0, 5.0),
+        rapid(0.0, 0.0, 1.0),
+        feed(900.0, 0.001, 0.0, -1.0),
+        feed(900.0, 0.001, 0.0, 0.0),
+    ]);
+    let text = &run(&program(items), &machine(), &grbl()).unwrap()[0].text;
+    assert!(text.contains("G1 X0.001 Z-1 F900\nG1 Z0\n"), "{text}");
+}
+
+/// Every dialect there is refuses laser work, at the item, and writes nothing: neither the
+/// laser item nor a move's beam power is dropped to post the rest (AGENTS.md rule 2).
+#[test]
+fn laser_work_is_unsupported_by_every_dialect_never_posted_without_its_power() {
+    use pathcraft_ir::LaserMode;
+    let laser = |mode| Item::Laser {
+        tool: "diode".into(),
+        mode,
+    };
+    let beam = |power: f64, x: f64| mv(MoveKind::Beam { f: 1500.0, power }, at(x, 0.0, 5.0));
+    let mut with_machine_laser = machine();
+    with_machine_laser.laser = Some(pathcraft_job::MachineLaser {
+        s_full: 1000.0,
+        power_min: 0.0,
+        power_max: 1.0,
+    });
+    for d in dialects::all() {
+        let id = d.id;
+        for m in [machine(), with_machine_laser.clone()] {
+            // A laser program: armed, a burning move, the beam off, disarmed.
+            let p = program(vec![
+                laser(LaserMode::Dynamic),
+                rapid(10.0, 0.0, 5.0),
+                beam(0.6, 20.0),
+                beam(0.0, 25.0),
+                laser(LaserMode::Off),
+            ]);
+            let e = run(&p, &m, &d).unwrap_err();
+            assert_eq!(e.code, code::UNSUPPORTED, "{id}: {e}");
+            assert_eq!(
+                (e.op_id.as_deref(), e.block, e.item),
+                (Some("op-1"), Some(0), Some(0)),
+                "{id}"
+            );
+            assert!(e.message.contains(id) && e.message.contains("laser"), "{e}");
+            // A laser after spindle work in one program: refused at the laser item.
+            let mut items = head(1);
+            items.extend([rapid(10.0, 0.0, 5.0), feed(600.0, 20.0, 0.0, 5.0)]);
+            items.push(Item::Spindle {
+                rpm: 0.0,
+                dir: SpindleDir::Off,
+            });
+            let first_laser = items.len();
+            items.extend([
+                laser(LaserMode::Constant),
+                beam(1.0, 30.0),
+                laser(LaserMode::Off),
+            ]);
+            let e = run(&program(items), &m, &d).unwrap_err();
+            assert_eq!(e.code, code::UNSUPPORTED, "{id}: {e}");
+            assert_eq!(e.item, Some(first_laser), "{id}");
+        }
     }
 }

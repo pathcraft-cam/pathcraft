@@ -6,6 +6,7 @@ use pathcraft_engine::base64;
 use pathcraft_engine::preview::MAX_SEGMENTS;
 use pathcraft_engine::preview::MoveClass;
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// Most triangles of all parts together (matches what the STL reader accepts, with room).
 pub const MAX_TRIANGLES: usize = 50_000_000;
@@ -144,6 +145,9 @@ pub struct Toolpath {
     /// `(first segment, file)`: the file (an index into `job.run`'s files) of the segments from
     /// `first` on; in segment order.
     pub line_files: Vec<(usize, usize)>,
+    /// The name of each of those files, as `job.run` names it (`T1`, or `3.T1` when a tool
+    /// comes back), where `view.scene` gives it.
+    pub file_names: BTreeMap<usize, String>,
 }
 
 impl Toolpath {
@@ -172,6 +176,11 @@ impl Toolpath {
             .last()
             .map(|&(_, f)| f)?;
         Some((file, line as usize))
+    }
+
+    /// The name of file `file` (an index into `job.run`'s files), where the scene gives it.
+    pub fn file_name(&self, file: usize) -> Option<&str> {
+        self.file_names.get(&file).map(String::as_str)
     }
 }
 
@@ -439,9 +448,9 @@ fn toolpath(v: &Value) -> Result<Toolpath, String> {
             count: cnt,
         });
     }
-    let (lines, line_files) = match v.get("gcode") {
+    let (lines, line_files, file_names) = match v.get("gcode") {
         Some(g) => gcode_lines(g, n)?,
-        None => (Vec::new(), Vec::new()),
+        None => (Vec::new(), Vec::new(), BTreeMap::new()),
     };
     Ok(Toolpath {
         points,
@@ -450,6 +459,7 @@ fn toolpath(v: &Value) -> Result<Toolpath, String> {
         blocks,
         lines,
         line_files,
+        file_names,
     })
 }
 
@@ -481,9 +491,13 @@ fn curve_lines(p: &Value, path: &str, lines: usize) -> Result<Vec<usize>, String
     Ok(out)
 }
 
-/// `toolpath.gcode`: one `u32` line per segment, and the file runs in segment order.
+/// `toolpath.gcode`: one `u32` line per segment, the file runs in segment order, and each
+/// file's name where a run gives it.
 #[allow(clippy::type_complexity)]
-fn gcode_lines(g: &Value, n: usize) -> Result<(Vec<u32>, Vec<(usize, usize)>), String> {
+fn gcode_lines(
+    g: &Value,
+    n: usize,
+) -> Result<(Vec<u32>, Vec<(usize, usize)>, BTreeMap<usize, String>), String> {
     let path = "/toolpath/gcode";
     let at = format!("{path}/lines_u32");
     let bytes = base64::decode(text(g, path, "lines_u32")?).map_err(|e| format!("{at}: {e}"))?;
@@ -497,6 +511,7 @@ fn gcode_lines(g: &Value, n: usize) -> Result<(Vec<u32>, Vec<(usize, usize)>), S
         .map(|w| u32::from_le_bytes(*w))
         .collect();
     let mut files = Vec::new();
+    let mut names = BTreeMap::new();
     for (i, r) in field(g, path, "files")?
         .as_array()
         .ok_or_else(|| format!("{path}/files is not a list"))?
@@ -512,8 +527,15 @@ fn gcode_lines(g: &Value, n: usize) -> Result<(Vec<u32>, Vec<(usize, usize)>), S
             ));
         }
         files.push((first, file));
+        if let Some(name) = r
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            names.insert(file, name.to_owned());
+        }
     }
-    Ok((lines, files))
+    Ok((lines, files, names))
 }
 
 /// Each part's box as `view.scene` worked it out, in `f64` (`parts[].bbox`), in the scene's

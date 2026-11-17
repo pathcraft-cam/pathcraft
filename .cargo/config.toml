@@ -1,2 +1,8 @@
 [alias]
 xtask = "run --quiet --package xtask --"
+
+# Windows: the C runtime linked statically (M5.28), so the executables start on a clean Windows
+# without the Visual C++ Redistributable. Only for this target; a check on a clean Windows is
+# open (docs/roadmap.md, "Open").
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

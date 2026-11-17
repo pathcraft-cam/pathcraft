@@ -112,6 +112,14 @@ impl MoveClass {
                 FeedClass::LeadOut => MoveClass::LeadOut,
                 FeedClass::Link => MoveClass::Link,
             },
+            // A laser's move: a cut where it burns, a link where its beam is off.
+            MoveKind::Beam { power, .. } => {
+                if power > 0.0 {
+                    MoveClass::Cut
+                } else {
+                    MoveClass::Link
+                }
+            }
         }
     }
 }
@@ -355,6 +363,7 @@ pub fn segments(
                         .try_for_each(|&h| b.hole(h, c.r_plane, c.depth, initial, c.retract))
                 }
                 Item::ToolChange { .. }
+                | Item::Laser { .. }
                 | Item::Spindle { .. }
                 | Item::Coolant { .. }
                 | Item::Dwell { .. }

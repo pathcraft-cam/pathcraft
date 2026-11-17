@@ -58,9 +58,12 @@ const CHECK_EVERY: usize = 4096;
 pub const MAX_TRIANGLES: usize = 50_000_000;
 
 /// Parser warnings whose meaning depends on controller configuration: `block` findings
-/// (oracle.md §2 step 1). `W-LIMIT` joins them because the warnings it hides could be any of
-/// these.
+/// (oracle.md §2 step 1). `W-AFTEREND` joins them because the words after the program end
+/// were not read, so nothing about them is verified, and whether they run depends on the
+/// sender and the controller (issue #230). `W-LIMIT` joins them because the warnings it hides
+/// could be any of these.
 const BLOCKING_WARNINGS: &[&str] = &[
+    gcode::code::W_AFTEREND,
     gcode::code::W_G28,
     gcode::code::W_BLOCKDEL,
     gcode::code::W_NOUNITS,

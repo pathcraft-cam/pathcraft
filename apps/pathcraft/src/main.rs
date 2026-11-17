@@ -64,16 +64,19 @@ use std::process::ExitCode;
 
 const USAGE: &str = "\
 usage: pathcraft [--machines <dir>] [--control <port>]
+       pathcraft --version
 
-Opens the PathCraft desktop app. The machine library is read from --machines, else
-$PATHCRAFT_MACHINES, else ./machines. Fonts from $PATHCRAFT_FONTS_DIR (a directory of
+Opens the PathCraft desktop app, from any directory. A machine id is looked up in --machines
+<dir>, else $PATHCRAFT_MACHINES; then in machines/ of the configuration directory; then in the
+built-in library. Fonts from $PATHCRAFT_FONTS_DIR (a directory of
 .ttf/.otf files) come before the bundled UI fonts. An internal error is reported as internal_panic and
 writes a crash report (no part data, paths reduced to file names) to $PATHCRAFT_CRASH_DIR, else
 pathcraft-crash in the temporary directory.
 
-The recent files are kept in $PATHCRAFT_CONFIG_DIR, else the user's configuration directory
-(pathcraft under $XDG_CONFIG_HOME or ~/.config, ~/Library/Application Support or %APPDATA%).
-The start screen's examples are the jobs of $PATHCRAFT_EXAMPLES, else of ./corpus.
+The configuration directory, with your own machines (machines/*.json), the tool library and the
+settings, is $PATHCRAFT_CONFIG_DIR, else pathcraft under $XDG_CONFIG_HOME or ~/.config,
+~/Library/Application Support or %APPDATA%. The start screen's examples are the built-in ones,
+else the jobs of $PATHCRAFT_EXAMPLES when it is set.
 
 --control <port> opens the control channel for agents on 127.0.0.1:<port> only (0: any free
 port; docs/control-protocol.md) and prints {\"control\": {\"address\", \"token\"}} as one line on
@@ -147,11 +150,31 @@ fn parse(args: &[String]) -> Result<Args, String> {
     }
 }
 
-fn load_library(given: Option<String>) -> (BTreeMap<String, Machine>, Vec<String>) {
-    pathcraft_mcp::host::machine_dir(given)
-        .as_deref()
-        .map(pathcraft_mcp::host::load_machines)
-        .unwrap_or_default()
+/// The machine library in its lookup order (architecture §9, "Where the data comes from"):
+/// the machines, where each came from, and the files that could not be loaded.
+fn library(
+    given: Option<String>,
+    get: &dyn Fn(&str) -> Option<String>,
+) -> (
+    BTreeMap<String, Machine>,
+    BTreeMap<String, pathcraft_engine::MachineSource>,
+    Vec<String>,
+) {
+    let lib = pathcraft_mcp::library::load_library(given, get);
+    (lib.machines, lib.sources, lib.problems)
+}
+
+/// The engine's context: the desktop host with the built-in files in front of it.
+fn engine_ctx(
+    machines: BTreeMap<String, Machine>,
+    sources: BTreeMap<String, pathcraft_engine::MachineSource>,
+) -> Ctx {
+    let mut ctx = Ctx::new(
+        Box::new(pathcraft_mcp::library::WithBuiltins(host::DesktopHost)),
+        machines,
+    );
+    ctx.machine_sources = sources;
+    ctx
 }
 
 /// The eframe side: hands each frame to the shell, after the control channel's requests.
@@ -195,6 +218,10 @@ fn main() -> ExitCode {
     // The last-resort guard's crash reports (§13).
     pathcraft_mcp::crash::install(pathcraft_mcp::crash::default_dir());
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if matches!(args.as_slice(), [a] if a == "-V" || a == "--version") {
+        println!("pathcraft {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     if args.iter().any(|a| a == "-h" || a == "--help") {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
@@ -214,7 +241,8 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let (machines, mut notices) = load_library(args.machines);
+    let (machines, sources, mut notices) =
+        library(args.machines, &pathcraft_mcp::library::process_env);
     let (prop, mono, font_problems) = fonts::find();
     notices.extend(font_problems);
     let (font_defs, font_problems) = pathcraft_ui_egui::fonts::definitions(prop, mono);
@@ -223,10 +251,10 @@ fn main() -> ExitCode {
         eprintln!("pathcraft: warning: {n}");
     }
     // The engine runs on its own thread (M2e.8); without one, on the UI thread as before.
-    let fallback = machines.clone();
+    let fallback = (machines.clone(), sources.clone());
     let make = move || GuardedEngine {
         registry: Registry::new(),
-        ctx: Ctx::new(Box::new(host::DesktopHost), machines),
+        ctx: engine_ctx(machines, sources),
     };
     let (engine, engine_thread): (Box<dyn Dispatch>, _) = match worker::spawn(make, worker::GRACE) {
         Ok((w, t)) => (Box::new(w), Some(t)),
@@ -236,7 +264,7 @@ fn main() -> ExitCode {
             ));
             let engine = GuardedEngine {
                 registry: Registry::new(),
-                ctx: Ctx::new(Box::new(host::DesktopHost), fallback),
+                ctx: engine_ctx(fallback.0, fallback.1),
             };
             (Box::new(engine), None)
         }

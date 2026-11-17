@@ -95,6 +95,15 @@ impl Context {
                 format!("setup {} has no operation {op}", s.id),
             )
         })?;
+        // A spindle operation given a laser, or a laser operation given a cutter: never
+        // planned with the wrong head (`pathcraft_job::head_problem`).
+        if let Some(message) = job.operation_head_problem(o) {
+            return Err(StrategyError::new(
+                code::UNSUPPORTED,
+                format!("{op_pointer}/tool"),
+                message,
+            ));
+        }
         let tool = job
             .tool(&o.tool)
             .ok_or_else(|| {

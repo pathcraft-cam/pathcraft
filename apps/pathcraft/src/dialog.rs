@@ -129,7 +129,12 @@ fn dialog(r: &DialogRequest, save: bool) -> rfd::FileDialog {
     for (name, extensions) in filter_list(r, save) {
         d = d.add_filter(name, &extensions);
     }
-    if let Some(dir) = &r.directory {
+    // Only a directory that is there: a built-in example's (`builtin:…`) is not.
+    if let Some(dir) = r
+        .directory
+        .as_deref()
+        .filter(|d| std::path::Path::new(d).is_dir())
+    {
         d = d.set_directory(dir);
     }
     if let Some(name) = &r.file_name {
