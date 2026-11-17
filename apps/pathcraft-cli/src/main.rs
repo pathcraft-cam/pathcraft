@@ -19,17 +19,15 @@ mod host;
 
 use pathcraft_engine::Ctx;
 use pathcraft_engine::Registry;
-use pathcraft_job::Machine;
-use pathcraft_mcp::host::load_machines;
-use pathcraft_mcp::host::machine_dir;
 use pathcraft_mcp::invoke_guarded;
+use pathcraft_mcp::library::WithBuiltins;
 use serde_json::Value;
 use serde_json::json;
-use std::collections::BTreeMap;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
 usage: pathcraft-cli [--machines <dir>] <command> [args]
+       pathcraft-cli --version
 
 commands (each is one registry command):
   list                                  command.list
@@ -40,7 +38,9 @@ commands (each is one registry command):
   generate <job.json> [--setup <id>]    toolpath.generate
   run <job.json> [--setup <id>] [-o <out.nc>]
                                         job.run: generate, post, verify; writes only a passing
-                                        program (one file per tool: out.T1.nc, ...)
+                                        program (one file per tool: out.T1.nc, ...; in
+                                        running order when a tool comes back: out.1.T1.nc,
+                                        out.2.T2.nc, out.3.T1.nc)
   verify <file.nc>... --job <job.json> [--setup <id>] [--tool <n>]...
                                         gcode.verify (exit code 1 when it does not pass)
   render <job.json> -o <out.png> [--setup <id>] [--gcode <file.nc>]... [--tool <n>]...
@@ -49,7 +49,11 @@ commands (each is one registry command):
   call <id> [<params-json> | @<file>]   any registry command by id
   mcp [--root <dir>]...                 MCP server on stdin/stdout (every command is a tool)
 
-The machine library is read from --machines, else $PATHCRAFT_MACHINES, else ./machines.
+A machine id is looked up in --machines <dir>, else $PATHCRAFT_MACHINES; then in machines/ of the
+configuration directory ($PATHCRAFT_CONFIG_DIR, else pathcraft under $XDG_CONFIG_HOME or
+~/.config, ~/Library/Application Support or %APPDATA%); then in the built-in library, so the CLI
+runs from any directory. `call machine.list` names each machine's source. The built-in examples
+are read-only jobs at builtin:examples/<name>/job.json (listed below).
 mcp reads and writes files only inside the --root directories; without one, file commands are
 refused. An internal error is reported as internal_panic and writes a crash report (no part
 data, paths reduced to file names) to $PATHCRAFT_CRASH_DIR, else pathcraft-crash in the
@@ -274,15 +278,26 @@ fn parse_mcp(args: &[String]) -> Result<Option<McpCall>, String> {
     }
 }
 
-fn load_library(given: Option<String>) -> BTreeMap<String, Machine> {
-    let (machines, problems) = machine_dir(given)
-        .as_deref()
-        .map(load_machines)
-        .unwrap_or_default();
-    for p in &problems {
+/// The context of one command or of the MCP server: the machine library in its lookup order
+/// (architecture §9, "Where the data comes from"), its problems on stderr, and `host` with the
+/// built-in files in front of it.
+fn context<H: pathcraft_engine::Host + 'static>(given: Option<String>, host: H) -> Ctx {
+    let lib = pathcraft_mcp::library::load_library(given, &pathcraft_mcp::library::process_env);
+    for p in &lib.problems {
         eprintln!("pathcraft-cli: warning: {p}");
     }
-    machines
+    let mut ctx = Ctx::new(Box::new(WithBuiltins(host)), lib.machines);
+    ctx.machine_sources = lib.sources;
+    ctx
+}
+
+/// The usage text with the built-in examples.
+fn help() -> String {
+    let names: Vec<String> = pathcraft_mcp::library::builtin_examples()
+        .into_iter()
+        .map(|e| e.name)
+        .collect();
+    format!("{USAGE}\n\nbuilt-in examples: {}", names.join(", "))
 }
 
 /// Runs the MCP server until stdin closes. Nothing but protocol messages goes to stdout.
@@ -311,8 +326,16 @@ fn run_mcp(call: McpCall) -> ExitCode {
             roots.join(", ")
         )
     };
-    let machines = load_library(call.machines);
-    let ctx = Ctx::new(Box::new(host), machines);
+    let examples: Vec<String> = pathcraft_mcp::library::builtin_examples()
+        .into_iter()
+        .map(|e| e.name)
+        .collect();
+    let instructions = format!(
+        "{instructions} The built-in example jobs are readable, never writable, outside the \
+         roots: builtin:examples/<name>/job.json for {}.",
+        examples.join(", ")
+    );
+    let ctx = context(call.machines, host);
     let mut server = match pathcraft_mcp::Server::new(Registry::new(), ctx, instructions) {
         Ok(s) => s,
         Err(e) => {
@@ -337,8 +360,12 @@ fn main() -> ExitCode {
     // The last-resort guard's crash reports (architecture §13), for one-shot commands and mcp.
     pathcraft_mcp::crash::install(pathcraft_mcp::crash::default_dir());
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if matches!(args.as_slice(), [a] if a == "-V" || a == "--version") {
+        println!("pathcraft-cli {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     if args.iter().any(|a| a == "-h" || a == "--help") || args.is_empty() {
-        println!("{USAGE}");
+        println!("{}", help());
         return if args.is_empty() {
             ExitCode::from(2)
         } else {
@@ -362,9 +389,8 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let machines = load_library(call.machines.clone());
     let registry = Registry::new();
-    let mut ctx = Ctx::new(Box::new(host::FsHost), machines);
+    let mut ctx = context(call.machines.clone(), host::FsHost);
     let (out, code) = match invoke_guarded(&registry, &mut ctx, &call.id, call.params) {
         Ok(v) => {
             // A verification that does not pass is a result, but scripts need to see it.
@@ -391,6 +417,8 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
     use pathcraft_engine::CommandError;
+    use pathcraft_job::Machine;
+    use std::collections::BTreeMap;
 
     fn p(args: &[&str]) -> Result<Call, String> {
         parse(

@@ -284,6 +284,42 @@ fn numbers_are_shown_at_a_hundredth() {
     assert!(r.findings[1].text().contains("62.025000000000006"));
 }
 
+/// A finding on a line names its file as the report and `job.run` do (`files[].name`): `3.T1`
+/// when a tool comes back, `T2` when each tool has one file; a report without the names says
+/// the file by its place.
+#[test]
+fn a_finding_names_its_file_as_the_report_does() {
+    let finding = json!({ "code": "gouge", "severity": "block", "file": 2, "line": 40,
+                          "column": 1, "message": "the cutter reaches into the part" });
+    let named = |names: &[&str]| {
+        let files: Vec<Value> = names.iter().map(|n| json!({ "name": n })).collect();
+        let report = json!({ "pass": false, "findings": [finding.clone()], "counts": {},
+                             "files": files });
+        build(&job(), Some(&report), None, &[], None).findings[0].clone()
+    };
+    let f = named(&["1.T1", "2.T2", "3.T1"]);
+    assert_eq!(f.file.as_deref(), Some("3.T1"));
+    assert_eq!(
+        f.display(),
+        "The cutter reaches into the part, at line 40 of file 3.T1."
+    );
+    assert_eq!(f.place.as_deref(), Some("file 3.T1 line 40"));
+    let f = named(&["T1", "T2", "T7"]);
+    assert_eq!(
+        f.display(),
+        "The cutter reaches into the part, at line 40 of file T7."
+    );
+    // Not named (or out of the list): its place, 1-based.
+    for names in [&[][..], &["T1"][..], &["T1", "T2", ""][..]] {
+        let f = named(names);
+        assert_eq!(f.file, None, "{names:?}");
+        assert_eq!(
+            f.display(),
+            "The cutter reaches into the part, at line 40 of file 3."
+        );
+    }
+}
+
 /// Grouped by operation and kind, with the counts kept: every finding in exactly one group, in
 /// the report's order (worst first) within it, a kind's unlisted findings in its whole-program
 /// group, and the groups' counts adding up to the report's counts per kind and per level.

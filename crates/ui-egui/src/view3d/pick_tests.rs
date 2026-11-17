@@ -80,6 +80,7 @@ pub(super) fn scene() -> Scene {
             }],
             lines: vec![10, 11, 12, 13],
             line_files: vec![(0, 0)],
+            file_names: [(0, "T1".to_owned())].into(),
         }),
     }
 }
@@ -184,6 +185,7 @@ fn contours_and_segments_are_picked_within_the_pixel_radius() {
     assert_eq!(p.class, Some(MoveClass::Cut));
     assert_eq!(p.op.as_deref(), Some("op-1"));
     assert_eq!(p.line, Some((0, 13)));
+    assert_eq!(p.file.as_deref(), Some("T1"));
     assert_eq!((p.from, p.to), ([5.0, 5.0, 5.0], [25.0, 0.0, 5.0]));
     assert_eq!(p.step, None);
     // The rapid at z 15.

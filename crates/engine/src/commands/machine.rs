@@ -46,6 +46,14 @@ pub struct MachineSummary {
     pub axes: Vec<AxisSummary>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub notes: String,
+    /// Where the front end found it: `builtin:machines/<file>` for the built-in library, else
+    /// the machine file's path (absent when the front end does not say).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// The machine files of the same id it hides, lower in the lookup order (the user's
+    /// configuration directory, the built-in library), nearest first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shadows: Vec<String>,
 }
 
 impl Command for List {
@@ -58,9 +66,12 @@ impl Command for List {
             summary: "List the machines of the machine library, with their dialect and axes (a \
                       linear axis with its travel)."
                 .into(),
-            body: "The library is what the front end loaded at start (`--machines`, \
-                   `$PATHCRAFT_MACHINES`, `./machines`), sorted by id. A job names its machine by \
-                   one of these ids (`job.new`, or `/machine` with `job.edit`)."
+            body: "The library is what the front end loaded at start, sorted by id. An id is \
+                   looked up in `--machines` or `$PATHCRAFT_MACHINES`, then in `machines/` of the \
+                   user's configuration directory, then in the built-in library; `source` names \
+                   the file a machine came from and `shadows` the files of the same id it hides. \
+                   A job names its machine by one of these ids (`job.new`, or `/machine` with \
+                   `job.edit`)."
                 .into(),
             read_only: true,
             examples: vec![Example {
@@ -86,37 +97,42 @@ impl Command for List {
         Ok(Output::new(
             ctx.machines
                 .values()
-                .map(|m| MachineSummary {
-                    id: m.id.clone(),
-                    name: m.name.clone(),
-                    dialect: m.controller.dialect.clone(),
-                    axes: m
-                        .axes
-                        .iter()
-                        .map(|a| match a {
-                            Axis::Linear {
-                                name,
-                                dir,
-                                min,
-                                max,
-                                ..
-                            } => AxisSummary {
-                                name: name.clone(),
-                                kind: "linear".to_owned(),
-                                dir: *dir,
-                                min: Some(*min),
-                                max: Some(*max),
-                            },
-                            Axis::Rotary { name, dir, .. } => AxisSummary {
-                                name: name.clone(),
-                                kind: "rotary".to_owned(),
-                                dir: *dir,
-                                min: None,
-                                max: None,
-                            },
-                        })
-                        .collect(),
-                    notes: m.notes.clone(),
+                .map(|m| {
+                    let source = ctx.machine_sources.get(&m.id);
+                    MachineSummary {
+                        id: m.id.clone(),
+                        name: m.name.clone(),
+                        dialect: m.controller.dialect.clone(),
+                        axes: m
+                            .axes
+                            .iter()
+                            .map(|a| match a {
+                                Axis::Linear {
+                                    name,
+                                    dir,
+                                    min,
+                                    max,
+                                    ..
+                                } => AxisSummary {
+                                    name: name.clone(),
+                                    kind: "linear".to_owned(),
+                                    dir: *dir,
+                                    min: Some(*min),
+                                    max: Some(*max),
+                                },
+                                Axis::Rotary { name, dir, .. } => AxisSummary {
+                                    name: name.clone(),
+                                    kind: "rotary".to_owned(),
+                                    dir: *dir,
+                                    min: None,
+                                    max: None,
+                                },
+                            })
+                            .collect(),
+                        notes: m.notes.clone(),
+                        source: source.map(|s| s.from.clone()),
+                        shadows: source.map(|s| s.shadows.clone()).unwrap_or_default(),
+                    }
                 })
                 .collect(),
         ))

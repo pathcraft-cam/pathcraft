@@ -367,6 +367,10 @@ pub struct Finding {
     /// A point in the setup's workpiece frame (its WCS), mm.
     pub point: Option<[f64; 3]>,
     pub gcode: Option<GcodeRef>,
+    /// The name of the file its G-code line is in, as the report names it (`files[].name`,
+    /// the engine's one rule: `T1`, or `3.T1` when a tool comes back); `None` when the report
+    /// does not name it, and the file is said by its place.
+    pub file: Option<String>,
     /// Where it points, as text (a pointer into the job, a file and line, …), as reported.
     pub place: Option<String>,
 }
@@ -419,7 +423,11 @@ impl Finding {
             });
         }
         if let Some(g) = self.gcode {
-            at.push(format!("line {} of file {}", g.line, g.file + 1));
+            at.push(format!(
+                "line {} of {}",
+                g.line,
+                file_words(self.file.as_deref(), g)
+            ));
         }
         if at.is_empty()
             && self.op.is_none()
@@ -709,9 +717,18 @@ fn op_labels(job: &Value) -> Vec<(String, String)> {
     out
 }
 
+/// "file 3.T1" for a file the report names, else "file 3" (its place, 1-based).
+fn file_words(name: Option<&str>, g: GcodeRef) -> String {
+    match name {
+        Some(n) => format!("file {n}"),
+        None => format!("file {}", g.file.saturating_add(1)),
+    }
+}
+
 /// A finding of the oracle's report (oracle.md §2: `code`, `severity`, `file`, `line`,
-/// `column`, `at`, `message`, …); its operation is the one whose lines hold its line.
-fn oracle_finding(f: &Value, runs: &[OpRun]) -> Finding {
+/// `column`, `at`, `message`, …); its operation is the one whose lines hold its line. `names`
+/// are the report's file names (`files[].name`), in the files' order.
+fn oracle_finding(f: &Value, runs: &[OpRun], names: &[String]) -> Finding {
     let code = f["code"].as_str().unwrap_or("unknown").to_owned();
     // An unknown severity is treated as blocking, never as less than it may be.
     let level = match f["severity"].as_str() {
@@ -730,16 +747,24 @@ fn oracle_finding(f: &Value, runs: &[OpRun]) -> Finding {
         column: index(&f["column"]).unwrap_or(0),
     });
     let point = point(&f["at"]);
+    let name = gcode
+        .and_then(|g| names.get(g.file))
+        .filter(|n| !n.is_empty())
+        .cloned();
     let place = match (&gcode, &point) {
         (Some(g), Some(p)) => Some(format!(
-            "file {} line {}, ({}, {}, {})",
-            g.file + 1,
+            "{} line {}, ({}, {}, {})",
+            file_words(name.as_deref(), *g),
             g.line,
             p[0],
             p[1],
             p[2]
         )),
-        (Some(g), None) => Some(format!("file {} line {}", g.file + 1, g.line)),
+        (Some(g), None) => Some(format!(
+            "{} line {}",
+            file_words(name.as_deref(), *g),
+            g.line
+        )),
         (None, Some(p)) => Some(format!("({}, {}, {})", p[0], p[1], p[2])),
         (None, None) => None,
     };
@@ -756,6 +781,7 @@ fn oracle_finding(f: &Value, runs: &[OpRun]) -> Finding {
         op,
         point,
         gcode,
+        file: name,
         place,
     }
 }
@@ -772,6 +798,7 @@ fn diagnostic_finding(d: &Value, job: &Value) -> Finding {
             op: None,
             point: None,
             gcode: None,
+            file: None,
             place: None,
         };
     };
@@ -783,6 +810,7 @@ fn diagnostic_finding(d: &Value, job: &Value) -> Finding {
         op: None,
         point: None,
         gcode: None,
+        file: None,
         place: d.location.as_ref().map(location_text),
     };
     match d.location {
@@ -828,10 +856,17 @@ pub fn build(
         out.pass = r["pass"].as_bool();
         out.coverage_pct = r["metrics"]["coverage_pct"].as_f64();
         let listed = r["findings"].as_array().map_or(&[][..], Vec::as_slice);
+        // The files' names, as `job.run` names them (an unnamed file: empty, said by place).
+        let names: Vec<String> = r["files"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .map(|f| f["name"].as_str().unwrap_or_default().to_owned())
+            .collect();
         // Per code: how many are listed, and their level.
         let mut per_code: BTreeMap<String, (u64, Level)> = BTreeMap::new();
         for f in listed {
-            let f = oracle_finding(f, &runs);
+            let f = oracle_finding(f, &runs, &names);
             from_report.insert((f.code.clone(), f.message.clone()));
             let n = per_code.entry(f.code.clone()).or_insert((0, f.level));
             n.0 = n.0.saturating_add(1);

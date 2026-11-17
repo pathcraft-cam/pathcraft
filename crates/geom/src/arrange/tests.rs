@@ -245,3 +245,45 @@ fn random_stars_and_circles_tile_the_square() {
         assert!((sum - 400.0).abs() < 1e-6, "case {case}: {sum}");
     }
 }
+
+/// The cancellable arrangement checks its token while it intersects the segments and merges
+/// their split points: a cancel at any of its checkpoints stops it there, and an unset token
+/// gives what `arrange` gives.
+#[test]
+fn a_cancel_stops_the_arrangement_at_its_checkpoint() {
+    // A grid of overlapping squares: enough segments for several checkpoints in both steps.
+    let rings: Vec<Vec<Vec2>> = (0..20)
+        .flat_map(|i| {
+            (0..20).map(move |j| {
+                let (x, y) = (i as f64 * 0.7, j as f64 * 0.7);
+                rect(x, y, x + 1.0, y + 1.0)
+            })
+        })
+        .collect();
+    let plain = arrange(&rings, 1_000_000).unwrap();
+    let counter = Cancel::new();
+    assert_eq!(
+        arrange_cancellable(&rings, 1_000_000, &counter).unwrap(),
+        plain
+    );
+    // Both steps check every SEGMENTS_PER_CHECK segments, from the first.
+    let n = counter.checks();
+    let segments = 4 * rings.len();
+    assert_eq!(n as usize, 2 * segments.div_ceil(SEGMENTS_PER_CHECK), "{n}");
+    for k in 0..n {
+        let c = Cancel::after(k);
+        assert_eq!(
+            arrange_cancellable(&rings, 1_000_000, &c),
+            Err(ArrangeError::Cancelled),
+            "at checkpoint {k}"
+        );
+        assert_eq!(c.checks(), k + 1, "at checkpoint {k}");
+    }
+    let c = Cancel::after(n);
+    assert_eq!(arrange_cancellable(&rings, 1_000_000, &c).unwrap(), plain);
+    // Errors other than a cancel are the plain arrangement's.
+    assert_eq!(
+        arrange_cancellable(&[rect(0.0, 0.0, 1.0, 1.0)], 3, &Cancel::new()),
+        Err(ArrangeError::Geom(GeomError::TooComplex { limit: 3 }))
+    );
+}

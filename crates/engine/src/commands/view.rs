@@ -170,10 +170,14 @@ pub struct FileRun {
     pub first: usize,
     /// An index into the files of `job.run`'s result.
     pub file: usize,
+    /// That file's name, as `job.run`'s result names it (`files[].name`).
+    pub name: String,
 }
 
-/// The G-code line of every segment from the post's line map (`lines`, in program order).
-fn gcode_lines(s: &preview::Segments, lines: &[pathcraft_post::ItemLines]) -> GcodeLines {
+/// The G-code line of every segment from the post's line map (`posted.lines`, in program
+/// order), and the file of each run of segments with its name.
+fn gcode_lines(s: &preview::Segments, posted: &crate::PostedLines) -> GcodeLines {
+    let lines = posted.lines.as_slice();
     let mut per_segment = vec![0u32; s.len()];
     let mut files: Vec<FileRun> = Vec::new();
     for span in &s.items {
@@ -191,6 +195,7 @@ fn gcode_lines(s: &preview::Segments, lines: &[pathcraft_post::ItemLines]) -> Gc
             files.push(FileRun {
                 first: span.first,
                 file: l.file,
+                name: posted.names.get(l.file).cloned().unwrap_or_default(),
             });
         }
     }
@@ -507,7 +512,7 @@ impl Command for Scene {
                     .session
                     .program_lines
                     .get(&label)
-                    .map(|lines| gcode_lines(&s, lines));
+                    .map(|posted| gcode_lines(&s, posted));
                 Some(ToolpathView {
                     gcode,
                     setup: program.setup.clone(),

@@ -1,4 +1,4 @@
-//! File access for the front ends: atomic writes, the machine library, and the MCP server's
+//! File access for the front ends: atomic writes, a machine directory, and the MCP server's
 //! `RootedHost`, which confines every read and write to the workspace roots (architecture §9).
 
 use pathcraft_engine::Host;
@@ -48,51 +48,12 @@ pub fn write_atomic(target: &Path, bytes: &[u8]) -> Result<(), String> {
     result.map_err(|e| format!("cannot write {shown}: {e}"))
 }
 
-/// The machine library directory: `--machines`, else `$PATHCRAFT_MACHINES`, else `./machines`.
-pub fn machine_dir(given: Option<String>) -> Option<String> {
-    given
-        .or_else(|| std::env::var("PATHCRAFT_MACHINES").ok())
-        .or_else(|| {
-            std::path::Path::new("machines")
-                .is_dir()
-                .then(|| "machines".to_owned())
-        })
-}
-
-/// Loads every `*.json` in `dir` as a machine definition; a bad file is reported, not skipped
-/// silently.
+/// Loads every `*.json` in `dir` as a machine definition (`library::machine_files`); a bad
+/// file is reported, not skipped silently. The front ends load the whole library with
+/// `library::load_library`.
 pub fn load_machines(dir: &str) -> (BTreeMap<String, Machine>, Vec<String>) {
-    let mut machines = BTreeMap::new();
-    let mut problems = Vec::new();
-    let mut paths: Vec<_> = match std::fs::read_dir(dir) {
-        Ok(rd) => rd
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension().is_some_and(|e| e == "json"))
-            .collect(),
-        Err(e) => {
-            problems.push(format!("machine library {dir}: {e}"));
-            Vec::new()
-        }
-    };
-    paths.sort();
-    for p in paths {
-        let shown = p.display().to_string();
-        match std::fs::read_to_string(&p)
-            .map_err(|e| e.to_string())
-            .and_then(|t| {
-                Machine::from_json(&t).map_err(|es| {
-                    es.iter()
-                        .map(|e| e.to_string())
-                        .collect::<Vec<_>>()
-                        .join("; ")
-                })
-            }) {
-            Ok(m) => {
-                machines.insert(m.id.clone(), m);
-            }
-            Err(e) => problems.push(format!("{shown}: {e}")),
-        }
-    }
+    let (files, problems) = crate::library::machine_files(Path::new(dir));
+    let machines = files.into_iter().map(|(_, m)| (m.id.clone(), m)).collect();
     (machines, problems)
 }
 

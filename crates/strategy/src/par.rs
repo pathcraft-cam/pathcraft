@@ -213,6 +213,8 @@ pub(crate) mod testing {
     use crate::StrategyError;
     use crate::code;
     use pathcraft_geom::Cancel;
+    use std::sync::Arc;
+    use std::sync::Mutex;
 
     /// `plan` on pools of 1, 2 and 8 threads: the three results are equal, and returned.
     pub fn same_on_any_threads(
@@ -253,6 +255,55 @@ pub(crate) mod testing {
             c.cancel = Cancel::after(n);
             assert_eq!(plan(&c).unwrap(), whole);
             n
+        })
+        .unwrap()
+    }
+
+    /// On one thread: the checkpoints of `plan` with `ctx` whose place in the source is a file
+    /// ending in one of `files` (`/` separated), which must be reached. A cancel at a spread of
+    /// them (the first, the last and about a dozen between) stops the plan with `cancelled`
+    /// having passed exactly that many checkpoints plus the one that stopped it, and the retry
+    /// after them with a token that is never set equals the plan without a token. Returns the places of
+    /// those checkpoints (`file:line`), in order.
+    pub fn cancels_inside(
+        ctx: &Context,
+        files: &[&str],
+        plan: impl Fn(&Context) -> Result<Plan, StrategyError> + Send + Sync,
+    ) -> Vec<String> {
+        super::with_threads(1, || {
+            let mut c = ctx.clone();
+            c.cancel = Cancel::never();
+            let plain = plan(&c).unwrap();
+            let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+            let s = Arc::clone(&seen);
+            c.cancel = Cancel::with_probe(Arc::new(move |at| {
+                let file = at.file().replace('\\', "/");
+                s.lock().unwrap().push(format!("{file}:{}", at.line()));
+            }));
+            assert!(plan(&c).unwrap() == plain, "a token changed the plan");
+            let seen = seen.lock().unwrap().clone();
+            let in_files = |place: &str| {
+                let file = place.rsplit_once(':').map_or(place, |(f, _)| f);
+                files.iter().any(|w| file.ends_with(w))
+            };
+            let inside: Vec<u64> = (0..seen.len())
+                .filter(|&k| in_files(&seen[k]))
+                .map(|k| k as u64)
+                .collect();
+            assert!(!inside.is_empty(), "no checkpoint in {files:?}");
+            let step = (inside.len() / 12).max(1);
+            let mut picks: Vec<u64> = inside.iter().step_by(step).copied().collect();
+            picks.extend(inside.last());
+            picks.dedup();
+            for k in picks {
+                c.cancel = Cancel::after(k);
+                let e = plan(&c).unwrap_err();
+                assert_eq!(e.code, code::CANCELLED, "at checkpoint {k}");
+                assert_eq!(c.cancel.checks(), k + 1, "at checkpoint {k}");
+            }
+            c.cancel = Cancel::never();
+            assert!(plan(&c).unwrap() == plain, "the retry");
+            seen.into_iter().filter(|p| in_files(p)).collect()
         })
         .unwrap()
     }

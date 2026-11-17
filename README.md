@@ -30,9 +30,15 @@ block it.
 With the pinned Rust toolchain (`rust-toolchain.toml`; rustup picks it up):
 
 ```sh
-cargo run --release -p pathcraft -- --machines machines   # desktop app
-cargo run --release -p pathcraft-cli -- --help            # CLI
+cargo run --release -p pathcraft              # desktop app
+cargo run --release -p pathcraft-cli -- --help  # CLI
+cargo xtask dist                                # portable zip of both, with the licence texts
 ```
+
+Both carry the built-in machine library and examples and run from any directory; your own
+machines go in `machines/` of the configuration directory
+([architecture §9](docs/architecture.md#9-command-registry-pathcraft-engine-l5), "Where the data
+comes from").
 
 The desktop app needs a GPU driver (Vulkan, Metal or DX12; Mesa's lavapipe also works). On Linux
 it loads the Wayland or X11 libraries at run time. On NixOS, run `nix-shell` first: `shell.nix`

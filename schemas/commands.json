@@ -5055,6 +5055,10 @@
               "minimum": 0,
               "type": "integer"
             },
+            "name": {
+              "description": "The file's name, the one rule for naming a program's files: `T1`, `T2`, … when every\ntool has one file; `1.T1`, `2.T2`, `3.T1` when a tool comes back. The oracle's report\n(`report.files[].name`) and the written path (`out.<name>.nc`, when there are several\nfiles) use it too.",
+              "type": "string"
+            },
             "path": {
               "description": "Where it was written, when `output` was given.",
               "type": [
@@ -5079,6 +5083,7 @@
             }
           },
           "required": [
+            "name",
             "tool",
             "sha256",
             "lines"
@@ -5169,7 +5174,7 @@
         },
         "output": {
           "default": null,
-          "description": "Where to write the program. With one file per tool, `out.nc` becomes `out.T1.nc`,\n`out.T2.nc`, …. Without it nothing is written and the text is returned.",
+          "description": "Where to write the program. With one file per tool, `out.nc` becomes `out.T1.nc`,\n`out.T2.nc`, …; when a tool comes back later in the setup, every file says where it is in\nthe order to run them: `out.1.T1.nc`, `out.2.T2.nc`, `out.3.T1.nc`. Without it nothing\nis written and the text is returned.",
           "type": [
             "string",
             "null"
@@ -6593,7 +6598,7 @@
   },
   {
     "docs": {
-      "body": "The library is what the front end loaded at start (`--machines`, `$PATHCRAFT_MACHINES`, `./machines`), sorted by id. A job names its machine by one of these ids (`job.new`, or `/machine` with `job.edit`).",
+      "body": "The library is what the front end loaded at start, sorted by id. An id is looked up in `--machines` or `$PATHCRAFT_MACHINES`, then in `machines/` of the user's configuration directory, then in the built-in library; `source` names the file a machine came from and `shadows` the files of the same id it hides. A job names its machine by one of these ids (`job.new`, or `/machine` with `job.edit`).",
       "examples": [
         {
           "expect": {
@@ -6883,6 +6888,20 @@
             },
             "notes": {
               "type": "string"
+            },
+            "shadows": {
+              "description": "The machine files of the same id it hides, lower in the lookup order (the user's\nconfiguration directory, the built-in library), nearest first.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "source": {
+              "description": "Where the front end found it: `builtin:machines/<file>` for the built-in library, else\nthe machine file's path (absent when the front end does not say).",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -6890,7 +6909,8 @@
             "name",
             "dialect",
             "axes",
-            "notes"
+            "notes",
+            "shadows"
           ],
           "type": "object"
         },
@@ -14159,6 +14179,67 @@
           ],
           "type": "object"
         },
+        "Laser": {
+          "additionalProperties": false,
+          "description": "A laser head (module docs). Lengths are mm; power is a fraction of the machine's full power.",
+          "properties": {
+            "focus_distance": {
+              "description": "Distance from the head's lowest point to the focus, along the beam (mm).",
+              "format": "double",
+              "type": "number"
+            },
+            "name": {
+              "type": "string"
+            },
+            "power_max": {
+              "description": "Highest power of a burning move, as a fraction of full power (0 to 1). Default: 1.",
+              "format": "double",
+              "type": "number"
+            },
+            "power_min": {
+              "description": "Lowest power of a burning move, as a fraction of full power (0 to 1). Default: 0.",
+              "format": "double",
+              "type": "number"
+            },
+            "spot_d": {
+              "description": "Diameter of the beam's spot at its focus (mm): the width of the track it burns.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "name",
+            "spot_d",
+            "focus_distance"
+          ],
+          "type": "object"
+        },
+        "LibraryLaser": {
+          "additionalProperties": false,
+          "description": "One laser of the library: a job's laser entry (`id`, `laser`) with a demo mark and notes.",
+          "properties": {
+            "demo": {
+              "description": "Demo data: a laser PathCraft ships for trying it out, not a product's data. Default:\nfalse.",
+              "type": "boolean"
+            },
+            "id": {
+              "description": "Unique in the library; the laser keeps it in a job when no job tool or laser has it yet.",
+              "type": "string"
+            },
+            "laser": {
+              "$ref": "#/$defs/Laser"
+            },
+            "notes": {
+              "description": "Free text: where the data come from, what the laser is for. Default: empty.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "laser"
+          ],
+          "type": "object"
+        },
         "LibraryOut": {
           "description": "A library that passed every check.",
           "properties": {
@@ -14521,6 +14602,13 @@
                 "string",
                 "null"
               ]
+            },
+            "lasers": {
+              "description": "The laser heads, in the order the user keeps them; ids are unique among tools and\nlasers. Default: none.",
+              "items": {
+                "$ref": "#/$defs/LibraryLaser"
+              },
+              "type": "array"
             },
             "schema": {
               "description": "Always `pathcraft.tools/1`.",
@@ -14795,6 +14883,67 @@
           ],
           "type": "object"
         },
+        "Laser": {
+          "additionalProperties": false,
+          "description": "A laser head (module docs). Lengths are mm; power is a fraction of the machine's full power.",
+          "properties": {
+            "focus_distance": {
+              "description": "Distance from the head's lowest point to the focus, along the beam (mm).",
+              "format": "double",
+              "type": "number"
+            },
+            "name": {
+              "type": "string"
+            },
+            "power_max": {
+              "description": "Highest power of a burning move, as a fraction of full power (0 to 1). Default: 1.",
+              "format": "double",
+              "type": "number"
+            },
+            "power_min": {
+              "description": "Lowest power of a burning move, as a fraction of full power (0 to 1). Default: 0.",
+              "format": "double",
+              "type": "number"
+            },
+            "spot_d": {
+              "description": "Diameter of the beam's spot at its focus (mm): the width of the track it burns.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "name",
+            "spot_d",
+            "focus_distance"
+          ],
+          "type": "object"
+        },
+        "LibraryLaser": {
+          "additionalProperties": false,
+          "description": "One laser of the library: a job's laser entry (`id`, `laser`) with a demo mark and notes.",
+          "properties": {
+            "demo": {
+              "description": "Demo data: a laser PathCraft ships for trying it out, not a product's data. Default:\nfalse.",
+              "type": "boolean"
+            },
+            "id": {
+              "description": "Unique in the library; the laser keeps it in a job when no job tool or laser has it yet.",
+              "type": "string"
+            },
+            "laser": {
+              "$ref": "#/$defs/Laser"
+            },
+            "notes": {
+              "description": "Free text: where the data come from, what the laser is for. Default: empty.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "laser"
+          ],
+          "type": "object"
+        },
         "LibraryOut": {
           "description": "A library that passed every check.",
           "properties": {
@@ -15157,6 +15306,13 @@
                 "string",
                 "null"
               ]
+            },
+            "lasers": {
+              "description": "The laser heads, in the order the user keeps them; ids are unique among tools and\nlasers. Default: none.",
+              "items": {
+                "$ref": "#/$defs/LibraryLaser"
+              },
+              "type": "array"
             },
             "schema": {
               "description": "Always `pathcraft.tools/1`.",
@@ -15907,11 +16063,16 @@
               "format": "uint",
               "minimum": 0,
               "type": "integer"
+            },
+            "name": {
+              "description": "That file's name, as `job.run`'s result names it (`files[].name`).",
+              "type": "string"
             }
           },
           "required": [
             "first",
-            "file"
+            "file",
+            "name"
           ],
           "type": "object"
         },

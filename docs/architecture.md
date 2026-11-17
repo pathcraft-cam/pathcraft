@@ -59,14 +59,14 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 
 | Layer | Crate | Contents | May depend on |
 |---|---|---|---|
-| L0 | `pathcraft-geom` | Vectors (f64, mm), `Pose` (point + tool-axis vector), rigid transforms, polylines with arcs, polygons with holes, offsetting (PathCraft's own, see below), boolean difference of regions with arcs (`geom::difference`), planar arrangement, triangulation, robust predicates, `geom::m` for deterministic trig, the cancellation token of a command (`geom::cancel`) | external only |
+| L0 | `pathcraft-geom` | Vectors (f64, mm), `Pose` (point + tool-axis vector), rigid transforms, polylines with arcs, polygons with holes, offsetting (PathCraft's own, see below), boolean difference of regions with arcs (`geom::difference`), planar arrangement, triangulation, the medial axis of a region with its clearance radius (`geom::medial_axis`), robust predicates, `geom::m` for deterministic trig, the cancellation token of a command (`geom::cancel`) | external only |
 | L0 | `pathcraft-mesh` | Indexed triangle mesh, STL read/write (binary and ASCII, from bytes), the BVH over its triangles and the drop-cutter (§3, "Spatial index and drop-cutter") | geom, tool (the cutter profile) |
 | L0 | `pathcraft-tool` | Cutter shapes, holder stack, tool data types; *data plus profile function* (§3, "Tool") | geom |
 | L0 | `pathcraft-kin` | Kinematic chains: linear and rotary joints, axis directions, pivots, limits. Forward and inverse kinematics, rotary unwrapping (§5.1) | geom |
 | L1 | `pathcraft-job` | Pure serde job model: parts, stock, setups, WCS, machine definition, tool library, operations (§3, §5) | L0 |
 | L1 | `pathcraft-ir` | Machine-neutral toolpath IR (§4) | L0 |
 | L1 | `pathcraft-import` | DXF, SVG, 3MF and STEP (§3) to geom/mesh; tessellation. Takes `&[u8]`, never touches the file system | L0 |
-| L2 | `pathcraft-strategy` | One module per operation kind (`facing`, `profile`, `pocket`, `drill`, `dropcutter`, `waterline`, `zlevel`) behind a common `Strategy` trait, plus the shared selection, track, slope and unreachable-material code, the area an operation cuts (`area`), a setup's in-process material (`material`), engagement geometry (`engagement`), feed modulation (`feed`), 3D rest machining (`rest3d`) and the order-preserving parallel map (`par`, §10) | L0, L1 |
+| L2 | `pathcraft-strategy` | One module per operation kind (`facing`, `profile`, `pocket`, `drill`, `dropcutter`, `waterline`, `zlevel`) behind a common `Strategy` trait, adaptive clearing's strategy (`adaptive`, which gets its operation kind with M4.11), plus the shared selection, track, slope and unreachable-material code, the area an operation cuts (`area`), a setup's in-process material (`material`), engagement geometry (`engagement`), feed modulation (`feed`), 3D rest machining (`rest3d`) and the order-preserving parallel map (`par`, §10) | L0, L1 |
 | L3 | `pathcraft-linking` | Entries (plunge, ramp, helix), leads, retract policy, ordering, keep-down links, feeds within the machine's limits (`crates/linking/src/`) | L0–L2 |
 | L4 | `pathcraft-post` | Post processors: IR to joint values (inverse kinematics) to text, driven by dialect data (§6) | L0–L3 |
 | L4 | `pathcraft-gcode` | G-code lexer, parser and modal interpreter producing canonical motions (§7) | **geom only** |
@@ -145,7 +145,8 @@ apps/pathcraft/         # desktop app (L7)
 apps/pathcraft-cli/     # CLI, including `pathcraft-cli mcp` (L7)
 oracle/                 # pathcraft-oracle crate + tolerances.json   [ORACLE]
 corpus/<part>/          # reference parts + expect.json              (floors only rise)
-tests/golden/<case>/    # expected.nc (expected.T<n>.nc per tool), expected.verify.json
+tests/golden/<case>/    # expected.nc (expected.T<n>.nc per tool), expected.verify.json;
+                        # <dialect>/ the same on each other dialect of the build
 machines/               # machine definition data (*.json)
 schemas/                # generated JSON Schemas of the data files and the commands
 xtask/
@@ -169,6 +170,11 @@ local/                  # gitignored: research notes, STEP corpus (docs/workflow
   The MSRV is that pinned version (`rust-version` in the workspace `Cargo.toml`); both are raised
   together, deliberately, in their own commit. Edition 2024. PathCraft ships as binaries, so an
   older MSRV would cost a second CI job and newer language features while helping almost no one.
+* Release binaries need nothing beside them: the machine library and examples are built in (§9,
+  "Where the data comes from"), and on Windows x86_64 the C runtime is linked statically
+  (`+crt-static` in `.cargo/config.toml`), so no Visual C++ Redistributable is needed.
+  `cargo xtask dist` packs the host's portable zip with the licence texts (`LICENSE-MIT`,
+  `LICENSE-APACHE`, `NOTICE`, `ATTRIBUTION.md`, the licences of egui's fonts, D45).
 
 ---
 
@@ -469,31 +475,30 @@ ignores with a warning and rejects is in its module docs (`import::dxf`, `import
 `import::threemf`, `import::step`); every reader bounds its input (sizes, counts, nesting) and
 rejects what it cannot read rather than skipping it silently.
 
-**STEP import** (`import::step`). truck (`truck-stepio`, pinned to a git revision in
-`crates/import/Cargo.toml`; its last release is from 2024) parses the file and builds the
-solid's B-rep, behind the native-only `step` feature (§11): the desktop app and the CLI turn it
-on, and a build without it answers a STEP part with `unsupported` and the advice to export STL
-or 3MF. truck is Apache-2.0 only, which
-`ATTRIBUTION.md` marks (AGENTS.md rule 5). PathCraft reads the solid's topology from the file
-itself, evaluates the curves and surfaces and tessellates the faces itself (D52), within
+**STEP import** (`import::step`). `ruststep` parses each entity instance of the file into its
+syntax tree (ISO 10303-21), behind the native-only `step` feature (§11): the desktop app and the
+CLI turn it on, and a build without it answers a STEP part with `unsupported` and the advice to
+export STL or 3MF. `ruststep` is Apache-2.0 only, which `ATTRIBUTION.md` marks (AGENTS.md
+rule 5), and only its syntax tree is used. PathCraft reads the solid's topology from that tree,
+evaluates the curves and surfaces and tessellates the faces itself (D52), within
 **0.01 mm** (`TOLERANCE_MM`, equal to the oracle's gouge limit, so the mesh's own error stays
 within what verification judges anyway). A wrong mesh is as dangerous as a wrong unit, because
-the oracle verifies faithfully against it, and truck has been seen to drop edges while still
-returning success. So every import is validated, and any failure is an error that suggests
-exporting STL or 3MF:
+the oracle verifies faithfully against it. So nothing of the solid is skipped, every import is
+validated, and any failure is an error that suggests exporting STL or 3MF:
 
-* truck's B-rep has every face, edge and vertex of the file, in the file's loops;
+* every face, loop, edge and vertex of the solid's shell is read with its curve or surface, and
+  one that PathCraft does not read is an error that names the entity;
 * every face the file declares (`ADVANCED_FACE`) appears in the tessellated mesh;
 * the mesh is closed (watertight and manifold);
 * the bounding box of the STEP geometry and of the mesh agree within the tolerance;
-* a panic inside truck is caught with `catch_unwind` at the import boundary, the one documented
-  place where PathCraft catches a dependency's panic (it cannot be caught on wasm, hence
-  native-only).
+* a panic inside the parser (`ruststep` panics on an integer or an exponent beyond `i64`) is
+  caught with `catch_unwind` at the import boundary, the one documented place where PathCraft
+  catches a dependency's panic (it cannot be caught on wasm, hence native-only).
 
-truck evaluates circles, spheres and tori with `std` transcendental functions while it converts
-the file. The owner accepted this for v1, with the unmaintained `cgmath` and
-`proc-macro-error` truck brings (D51), to be evaluated again later (roadmap, "Open"). None of
-truck's float results reaches the mesh, so a STEP part's mesh is the same on every platform.
+The parser computes no geometry and calls no transcendental function; every point of the mesh
+is PathCraft's own arithmetic through `geom::m` (§10), so a STEP part's mesh is the same on
+every platform. `ruststep`'s derive macros need the unmaintained `proc-macro-error` at build
+time, which the owner accepted for v1 (D51), to be evaluated again later (roadmap, "Open").
 The STEP files it is tested on are real CAD exports from the corpus repository
 (docs/workflow.md, "Corpus files", D50), never committed here; `cargo xtask step-corpus` imports
 each at the pinned commit and holds a floor on how many import, every failure an error. Unit
@@ -518,6 +523,27 @@ Each operation decides which cutters it takes and refuses the others with `unsup
 `tool` (golden rule 2). Facing, profile, pocket and drill take flat end mills only: they plan a
 flat floor at the tip and a vertical wall at the radius, which a rounded tip would not cut. The
 3D operations take flat, ball and bull-nose end mills. The oracle simulates all three (§8).
+
+**Lasers.** A laser head is a kind of tool of its own, `pathcraft_tool::Laser`
+(`crates/tool/src/laser.rs`), not a cutter kind: it has no flutes, shank, T number or ramp
+limit, and a cutter has no beam. A job and the tool library list lasers in `lasers`, beside
+`tools` and in the same id space, so an operation's `tool` names either:
+`{"id": "diode", "laser": {"name": "5 W diode", "spot_d": 0.2, "focus_distance": 20}}`.
+
+* **Tool point.** A laser's tool point is the beam's focus, and its tool axis points from the
+  focus back along the beam. A path at focus on a surface has its poses on that surface,
+  whatever the axis; work out of focus moves the tool point along the axis. `focus_distance` is
+  how far the head's lowest point stays from the tool point.
+* **Power** is a fraction of the machine's full power from 0 (the beam off) to 1, in the tool,
+  the machine, the strategy output and the IR. It is what a controller commands (a PWM duty
+  cycle), so it needs no calibration, and only the post scales it, to the S value of the
+  machine's `laser.s_full` (§5). The laser's `power_min` and `power_max` and the machine's
+  bound the power of a burning move; 0 is always in range, and nothing is clamped.
+* **One head per operation.** Every operation kind works with the spindle or with the laser
+  (`OpKind::head`). A spindle operation given a laser, and a laser operation given a cutter,
+  are `unsupported` at the operation's `tool`, from `Job::validate` and from the strategies'
+  `Context::from_job` (`crates/job/src/head.rs`). Every operation kind there is works with the
+  spindle.
 
 `measured_d` is PathCraft's answer to controller wear compensation. To hold a dimension as the
 tool wears, the operator measures the cutter, enters the value and re-posts. Strategies, post
@@ -567,7 +593,9 @@ Chain    { points: [Vec3],            # tool-tip positions; entered at points[0]
            waste: Option<Side>,       # side of the travel where a lead may go
            lead_room: [f64; 2],       # largest lead-arc radius at the first and last move
            line_room: [f64; 2],       # longest straight lead before the first, after the last move
-           feed_scale: [f64] }        # factor on the cut feed per move; empty: 1.0 for every move
+           feed_scale: [f64],         # factor on the cut feed per move; empty: 1.0 for every move
+           power: [f64] }             # a laser's beam power per move, 0 to 1 of full power;
+                                      # empty: a cutter's chain
 ```
 
 A move's feed is the operation's cut feed times its `feed_scale`; entries, leads and links keep
@@ -578,6 +606,10 @@ first capped move. Feed modulation (`strategy::feed`, after Bae et al. 2003) set
 that each move's largest chip, from its highest engagement on the material it cuts, is the chip
 of a straight cut at the operation's stepover, within 0.2 to 3 times the cut feed; a bound that
 binds is the diagnostic `feed_scale_bound`. It changes no path, only feeds.
+
+A laser's chain gives a `power` for each of its moves (0: the beam off, as on a raster line's
+overscan), and its points are the beam's focus (§3 "Tool"). Linking never drops a power: it
+returns `unsupported` for a chain that has one until it links laser work (M5.13).
 
 The strategy measures, linking decides: a strategy reports the room it knows about
 (`entry_room`, `lead_room`, `line_room`, `waste`), and linking chooses the entry, leads and order
@@ -626,6 +658,7 @@ Item =
   | Spindle    { rpm: f64, dir: Cw | Ccw | Off }
   | Coolant    { flood: bool, mist: bool }
   | Dwell      { seconds: f64 }
+  | Laser      { tool: ToolId, mode: Dynamic | Constant | Off }   # arms or disarms a laser
   | Move(Move)
   | Reorient { axis: UnitVec3, hint: [JointHint] }   # indexed rotation; starts and ends on the clearance surface
   | Cycle(DrillCycle)          # high level; post emits G81/G83 or expands to G0/G1
@@ -633,7 +666,8 @@ Item =
   | Comment(String)            # ASCII-sanitised by the post
 
 Move {
-  kind:  Rapid | Feed { f: f64, class: Cut | Plunge | Ramp | LeadIn | LeadOut | Link },
+  kind:  Rapid | Feed { f: f64, class: Cut | Plunge | Ramp | LeadIn | LeadOut | Link }
+       | Beam { f: f64, power: f64 },              # a laser's feed move; power 0 to 1 of full power
   shape: Line | Arc { center: Vec3, normal: UnitVec3, ccw: bool, turns: u32 },   # helix = arc with Δ along normal;
                                                      # start = end in the plane: a full turn (as in G-code)
   to:    Pose { p: Vec3, axis: UnitVec3 },
@@ -648,6 +682,13 @@ DrillCycle { holes: [Vec3], r_plane: f64, depth: f64, peck: Option<f64>, dwell: 
 * **Feed `f`** is the tool-tip speed relative to the workpiece, in mm/min, for every move. Posts
   convert it to what the controller needs: plain `F` for moves without rotary motion, inverse
   time (`G93`) or the dialect's rotary feed mode otherwise.
+* **Laser work.** `Laser` puts the laser `tool` (an id of the job's `lasers`) in the cutter's
+  place until the next `ToolChange`, and arms or disarms it: `Dynamic` scales the power with the
+  actual speed along the path, so the beam is off at rest (GRBL's M4 in laser mode); `Constant`
+  holds it whatever the speed (M3). A laser's feed moves are `Beam` moves with their `power`
+  (§3 "Tool": a fraction of full power, 0 the beam off), and its rapids never burn. Its poses
+  are the beam's focus. A post that does not write laser work returns `unsupported` for a
+  program that holds any; every dialect there is does (the laser dialect is M5.12).
 * **Interpolation.** A `Line` moves the tip on a straight line in the workpiece frame while the
   tool axis turns along the great circle from the start axis to `to.axis`. Controllers interpolate
   *joints* linearly, which is a different path once a rotary joint moves. The post subdivides such
@@ -656,7 +697,11 @@ DrillCycle { holes: [Vec3], r_plane: f64, depth: f64, peck: Option<f64>, dwell: 
 
 Invariants (checked by `ir::validate`, which runs in debug and in the pipeline):
 
-1. The first `Move` is preceded by a `ToolChange` and a `Spindle` (unless the tool is a drag tool).
+1. The first `Move` is preceded by a `ToolChange` and a `Spindle` (unless the tool is a drag
+   tool), or by a `Laser`. A laser and a spindle never mix: no `Laser` while the spindle runs,
+   no `Spindle`, `Feed` move or `Cycle` with a laser in the cutter's place, no `ToolChange`
+   under an armed laser. A `Beam` move needs an armed laser, and the program ends with the
+   laser disarmed.
 2. `axis_mode` constrains the axis: `Fixed` ⇒ the axis is constant in the block. `Indexed` ⇒ it
    changes only through `Reorient`. `Simultaneous` ⇒ it may change on any move.
    **v1 accepts only `Fixed` with `axis == +Z` and empty hints.** Anything else returns
@@ -666,7 +711,7 @@ Invariants (checked by `ir::validate`, which runs in debug and in the pipeline):
    `normal` is ±`axis` (the arc lies in the plane normal to the tool axis). The post emits G17
    when inverse kinematics maps that plane to the machine XY plane; otherwise it linearises the
    arc, or rejects it.
-4. All numbers are finite. Feeds are > 0.
+4. All numbers are finite. Feeds are > 0. A `Beam` move's power is within 0 to 1.
 5. `class` is informational (preview colours, feed overrides, statistics). It never changes
    the motion.
 
@@ -706,19 +751,32 @@ with a 4th axis along X adds one axis and names it on the part side:
   move returns `unsupported_axis_mode`.
 * `tool_change.procedure`: `split_files` (default) | `m6` | `m6_then_probe` | `pause_m0`.
   * **`split_files`** is the default on every controller: one file per tool, each with the full
-    preamble, so no modal state leaks from one tool to the next. Stock GRBL 1.1 rejects M6, and
-    it cannot jog while held by M0, so a mid-program pause is no clean place to touch off Z.
+    preamble, so no modal state leaks from one tool to the next. A tool that comes back later in
+    the setup gets another file. The files are named by T number (`out.T1.nc`, `out.T2.nc`);
+    when a tool has more than one file, every name starts with the file's place in the order to
+    run them (`out.1.T1.nc`, `out.2.T2.nc`, `out.3.T1.nc`), and no two files of a program share
+    a path (`engine::verified::file_labels`). `job.run`'s result gives each file this `name`,
+    as does the oracle's report; a front end names a file by it and has no rule of its own.
+    Stock GRBL 1.1 rejects M6, and it cannot jog while held by M0, so a mid-program pause is no
+    clean place to touch off Z.
   * `m6` / `m6_then_probe` only when the machine definition says the controller handles M6
     (grblHAL with tool change, FluidNC with a changer, LinuxCNC, Mach, …). `pause_m0` is opt-in.
   * Each file's header comment names its tool and says to re-zero Z, and its first move after the
-    preamble goes to the clearance surface. A wrong physical zero is the one risk the oracle cannot
-    see.
+    preamble goes to the clearance surface. Its next motion is a rapid in X and Y there, because
+    the machine can stand anywhere in XY when a file starts ([gcode.md](gcode.md) §1, "Rapids").
+    A wrong physical zero is the one risk the oracle cannot see.
   * The oracle verifies a split job as one sequence on one stock model ([oracle.md](oracle.md) §1).
   See the tool-change rule in [gcode.md](gcode.md) §1.
+* `laser` is optional: a machine that has a laser says how its controller is told the beam's
+  power. `s_full` is the S value that commands full power, as the controller is set up (GRBL's
+  `$30`); a post writes a move's power (§3 "Tool") as that fraction of it. `power_min` and
+  `power_max` (defaults 0 and 1) bound the power of a burning move on this machine:
+  `"laser": { "s_full": 1000 }`.
 * `wcs_hint` is optional. When present, the oracle checks the machine envelope in absolute
   machine coordinates. When absent, it checks only the *span* of the program against the axis
   travel and says so in the report.
-* The machine library ships as data in `machines/`. Users add their own without recompiling.
+* The machine library is data in `machines/`, compiled into both executables as the built-in
+  library. Users add their own without recompiling (§9, "Where the data comes from").
 
 ### 5.1 Kinematic chains (`pathcraft-kin`, L0)
 
@@ -1088,8 +1146,28 @@ Part hashes use an in-crate SHA-256 (FIPS 180-4), so hashing adds no dependency.
 friendly subcommand is one registry id (`SUBCOMMANDS`), `call <id>` reaches any id, and `mcp`
 starts the MCP server. Output is JSON on stdout (`{"ok": true, "value", "diagnostics"}` or
 `{"ok": false, "error"}`); exit codes 0 success, 1 the command failed or a verification did not
-pass, 2 bad usage. The machine library is `--machines <dir>`, else `$PATHCRAFT_MACHINES`, else
-`./machines`.
+pass, 2 bad usage.
+
+**Where the data comes from** (M5.28; `pathcraft_mcp::library`, its tests). The executables run
+from any directory: the built-in machine library (`machines/*.json`) and examples (every corpus
+job with its part files) are compiled into both (`crates/mcp/build.rs`), and reading them needs
+no file. A built-in file's path starts with `builtin:` (`builtin:machines/<file>`,
+`builtin:examples/<name>/job.json`); every front end's `Host` serves these from the binary,
+read-only, before its own rules (`WithBuiltins`), so a job's relative part paths resolve inside
+the example. A machine id is looked up in this order, the first that has it winning:
+
+1. the explicit library: `--machines <dir>`, else `$PATHCRAFT_MACHINES` (for development);
+2. the user's own machines: `machines/*.json` in the configuration directory
+   (`$PATHCRAFT_CONFIG_DIR`, else the platform's: `pathcraft` under `$XDG_CONFIG_HOME` or
+   `~/.config`, `~/Library/Application Support` or `%APPDATA%`), where the desktop app also
+   keeps its tool library and settings (§9.1);
+3. the built-in library.
+
+`machine.list` names each machine's `source` and the files of the same id it `shadows`. A file
+that cannot be read or is no valid machine is a warning naming it (the CLI's stderr, the app's
+start-up notices), and every other machine, the built-ins among them, still loads. The examples
+are the job directories of `$PATHCRAFT_EXAMPLES` when it is set, else the built-in ones. Nothing
+is looked up in the current directory.
 
 **MCP** (`pathcraft-mcp`, run as `pathcraft-cli [--machines <dir>] mcp [--root <dir>]...`;
 protocol details in `crates/mcp/src/lib.rs`). Each registry command is one MCP tool (`.` → `_`,
@@ -1112,7 +1190,8 @@ so `job.validate` is `job_validate`), with the params schema as `inputSchema` an
   canonicalises the parent directory and writes the file name inside it (atomically; a write
   over a symlink replaces the link, never its target). A relative path is taken relative to the
   first root, never to the current directory. Without a root, every file read and write is
-  refused. The machine library is loaded at start from `--machines`, not through the roots.
+  refused. The machine library is loaded at start ("Where the data comes from"), not through
+  the roots; the built-in examples (`builtin:…`) are readable without a root, never writable.
 * Commands whose docs are not `read_only` (they write files: `job.save`, `job.run` with an
   output, `sim.render_png` with an output, `tools.save`) carry MCP's `destructiveHint`, the others
   `readOnlyHint`, so hosts can ask the user before a write. Every tool carries
@@ -1464,8 +1543,9 @@ configuration directory; `recent.json` (`pathcraft.recent/1`), `tools.json`, `ui
 job, the folders the dialogs start in; `prefs.rs`) are the app's own files, and a malformed one is a
 start-up notice, never a panic. A job with unsaved edits is replaced (New, Open, a drop, closing the
 window) only after *Save changes* / *Don't save* (`discard: true`, as CLI and MCP send it) /
-*Cancel* (`basics.rs`). The start screen's examples are the jobs of `$PATHCRAFT_EXAMPLES`, else
-`./corpus` (the corpus's large files are fetched, never committed, D50). Wayland drops are open
+*Cancel* (`basics.rs`). The start screen's examples are the built-in ones, or the jobs of
+`$PATHCRAFT_EXAMPLES` (§9, "Where the data comes from"); a built-in example is saved only with
+*Save as…*. Wayland drops are open
 (roadmap, "Open"). Tests: `file_tests.rs` with the harness's `FakeDialog` and `MemSettings`.
 
 **Theme and accessibility** (`theme.rs`, `icons.rs`, `fonts.rs`). Dark theme only, defined in one
@@ -1517,7 +1597,7 @@ it: the oracle verifies every program on the platform that produced it.
 | Hash-map iteration | No `HashMap`/`HashSet` iteration in anything that influences output. Use `BTreeMap`/`IndexMap`. Enforced by the `disallowed-types` list of the workspace `clippy.toml`, with an allow-attribute and comment where only lookup is used. |
 | Parallelism | `rayon` only as `par_iter().map(pure).collect()` (order-preserving, `strategy::par`). No parallel float reductions; budgets, counts and orders that accumulate across items are evaluated sequentially over the ordered results. `xtask golden` runs each case with `RAYON_NUM_THREADS=1` and `=8` and compares bytes. |
 | Transcendentals | `sin/cos/atan2/sqrt…`: `sqrt` is IEEE-exact. Everything else goes through the `libm` crate (pure Rust), wrapped in `geom::m`, never `f64::sin`. Platform libm results differ in the last ulp. `disallowed-methods` enforces this. |
-| Dependencies | A dependency that influences output (offset kernels, geometry, import) is audited for `std` transcendental calls before it is adopted, and the audit is recorded in `ATTRIBUTION.md`. One that uses them is fixed upstream, forked, or kept out of output-affecting code. The cross-platform golden comparison catches any slip. truck (STEP import, §3) uses them while it converts the file and is used as it is (accepted for v1, D51); none of its float results reaches a STEP part's mesh, which PathCraft computes itself. Goldens use parts generated in code. |
+| Dependencies | A dependency that influences output (offset kernels, geometry, import) is audited for `std` transcendental calls before it is adopted, and the audit is recorded in `ATTRIBUTION.md`. One that uses them is fixed upstream, forked, or kept out of output-affecting code. The cross-platform golden comparison catches any slip. The STEP parser (`ruststep`, §3) calls none and computes no geometry; a STEP part's mesh is PathCraft's own arithmetic. Goldens use parts generated in code. |
 | FMA / fast-math | Rust never fuses implicitly. `mul_add` is banned outside `geom::m`. |
 | Float formatting | `core::fmt` (exact, platform independent) via `post::fmt_fixed`. |
 | Time, randomness, environment | No timestamps, user names, hostnames or paths in output. Optional header metadata comes only from the job. Any RNG is seeded from the job. `Instant::now` and `SystemTime::now` are disallowed methods, except in the desktop app's `WorkClock` (`apps/pathcraft`), which bounds how much playback work a frame does and never reaches a command's result or a file (§9.1), and in the measurements of dev tools and examples (`xtask`, the benches). The engine's thread in the app (§9.1) changes only when a result is taken, never what it is. |
@@ -1525,8 +1605,13 @@ it: the oracle verifies every program on the platform that produced it.
 | IDs | Op ids and region ids are deterministic (sequential, or derived from the input). No UUIDv4. |
 | Inputs | Part files are hashed. Import is deterministic (stable triangle order). |
 
-Golden tests (`tests/golden/<case>/`) store `expected.nc` (one `expected.T<n>.nc` per tool of a
-split job) and `expected.verify.json` for the job `corpus/<case>/job.json`.
+Golden tests (`tests/golden/<case>/`) store `expected.nc` (one `expected.T<n>.nc` per file of a
+split job, named as `job.run` names them, §5) and `expected.verify.json` for the job `corpus/<case>/job.json`.
+The corpus runs on every dialect of the build (M5.21): the job as written, on its machine's own
+dialect, has its goldens in `tests/golden/<case>/`; the same job on the same machine with each
+other controller has them in `tests/golden/<case>/<dialect>/`, unless the case's `expect.json`
+names that dialect as a skip with its reason. Adding a dialect to `post::dialects::all()` adds it
+to the corpus: every case then needs its goldens and floors, or a skip, for it.
 `cargo xtask golden --bless` rewrites them, and the diff is reviewed in the PR. CI runs goldens on
 every Tier 1 platform plus `wasm32-wasip1` (via wasmtime); while CI is reduced (D46), only the
 Linux x86_64 run is on.
@@ -1549,8 +1634,8 @@ Linux x86_64 run is on.
 * I/O is bytes in and bytes out (`&[u8]` importers, `Host` trait in engine).
 * **Native-only features.** A portable crate may have a feature that only native builds turn on,
   listed as `native_features` in its `[package.metadata.pathcraft]`: `step` in
-  `pathcraft-import` and `pathcraft-engine` (truck, which spawns rayon threads and whose panics are
-  caught, §3). `cargo xtask layers` checks that such a feature is off by default, enables only
+  `pathcraft-import` and `pathcraft-engine` (the STEP parser's panics are caught, §3, which
+  wasm cannot). `cargo xtask layers` checks that such a feature is off by default, enables only
   optional dependencies, and is only turned on by another portable crate's native feature; the
   native-only walk does not follow it. `wasm-check` builds without it, and `pathcraft-import`
   refuses to compile it for wasm32.
@@ -1587,6 +1672,172 @@ milestones add implementations, not file-format migrations.
 Readiness is tested, not assumed: a job with `tool_axis: Indexed`, a setup with rotary
 workholding, and G-code with an A word on a machine without A each return a typed error with a
 location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 5-axis poses.
+
+### 12.1 The 4th axis (M6, M7)
+
+The design the packages of M6 and M7 build ([roadmap.md](roadmap.md)), for a machine with one
+part-side rotary joint: A about X in the corpus, any direction in the code. Q1–Q7 label this
+section's open owner questions; each becomes a `Dn` when it is filed, and a package that builds
+on one waits for its answer.
+
+**One rotary joint (`kin`, M6).** With the part-side motion `P(q)` (the turn about the joint's
+pivot line by its angle), `fk` gives the tip `P(q)⁻¹·x` and the axis `P(q)⁻¹·(+Z)` for linear
+values `x`: at A = +90° about +X the tool axis is workpiece +Y.
+
+* `ik` for one part-side rotary joint of direction `d`: a pose with axis `u` has a solution
+  only if `u·d = (+Z)·d` (within 1e-9), otherwise `KinError::Unreachable`; the angle is the
+  signed angle from `u` to +Z about `d`, plus whole turns. Among the angles in the joint's
+  range the choice is §5.1's (hints, least travel, joint order, smaller angle); `u ∥ d` keeps
+  the previous angle. The linear values follow as for a chain without rotary motion. Closed
+  form: no iteration (§10). Two rotary joints stay `unsupported_axis_mode`.
+* **The operation frame** of joint values `q` is the workpiece frame moved by `P(q)`
+  (`kin::part_motion`). In it the tool axis is +Z and coordinates are the linear joint values,
+  so what a strategy plans there is what the program's X, Y and Z words say.
+* **Round trip.** `kin::fk` of the joint values the post writes and `oracle::fk` of the values
+  the reader returns agree within 1e-6 mm; the two share only `kin`'s data types (§2). The
+  written values differ from the IR pose by rounding only (below).
+* **Where the axis is (proposed, open: D63).** A setup with rotary workholding has its WCS
+  origin on the joint's axis: the operator zeroes the two axes across it on the centreline, as
+  is usual on a 4th axis, and an origin off the axis is `invalid_value`. The chain's pivot in
+  WCS terms is then the origin, a rotary program needs no `wcs_hint`, and it does not depend on
+  where the unit stands on the table. `workholding.rotary.pivot` and the machine's `pivot` place
+  the axis in machine coordinates, for the envelope and machine-frame keep-outs only. Reason: a
+  program computed from an assumed distance between origin and axis is wrong by that distance,
+  turned, when the operator zeroes elsewhere, and the oracle cannot see it (§5, the tool-change
+  note). Alternative: the offset from origin to axis as job data.
+
+**Removable units (D44)** enter the formats as §3 says (`removable`, `body`, `rotary_mounted`;
+additive, D27). The body is a machine-frame keep-out for linking and one of the oracle's
+`KeepOut` inputs.
+
+**Cylindrical clearance (M6).** The clearance surface is one type for linking, the post and
+the oracle's input: a plane, or a cylinder (a point, the axis, `safe_r`) about the rotary axis.
+
+* A tool whose axis is perpendicular to the cylinder's axis is on or beyond it when its tip is
+  at least `safe_r` above the axis line, measured along the tool axis: every point of the tool
+  is then at least that high, so at least `safe_r` from the axis, at every rotary angle. In an
+  operation frame the cylinder is therefore the plane `z = safe_r` above the axis, which is the
+  `safe_z` linking uses there. Any other tool axis is `unsupported_axis_mode`.
+* The stock and every workpiece-frame fixture lie within `safe_r` of the axis (an error
+  otherwise), so the part turns freely under a tool on the surface. Rotary workholding requires
+  a cylinder, table workholding a plane.
+* **Defaults and rapids (proposed, open: D64).** `safe_r` defaults to the largest distance from
+  the axis of the stock, the workpiece-frame fixtures and the tops of the machine-frame
+  keep-outs, plus 5 mm; `clearance_r` defaults to `safe_r` (both fields become optional:
+  additive). The strict rapid policy (§3) gains one case: a G0 moves only along the tool axis,
+  or keeps the whole tool on or beyond the clearance surface in whatever order its axes move.
+  On a cylinder those are X, Y and the rotary joint at or above the tangent height. An index
+  rotation is a G0 with the rotary word alone.
+
+**`Indexed` (M6).** `tool_axis: { "indexed": { "joints": { "A": 60 } } }`.
+
+* The pipeline resolves the operation's `Context` in the operation frame of its angles: the
+  part mesh, the fixtures and the stock (its bounding box there, which holds at least the real
+  material, so a plan may cut air and never meets material it does not expect). Every strategy
+  then plans as for +Z and returns its `Toolpath` (§3); the strategies' in-process material
+  starts again from that box at each index position.
+* Linking links in the operation frame and writes the IR in the workpiece frame (§4): one
+  `Indexed` block per run of operations at one position, a `Reorient` (with the angle as its
+  hint) between positions, on the clearance surface. `ir::validate` checks that the axis
+  changes only there and that arcs lie normal to it.
+* **Drawings (proposed, open: D65).** A 2D operation at an index reads its drawing in the
+  operation frame: the drawing's plane is the plane normal to the tool axis, through the
+  rotary axis, so one drawing serves every face of a prism. A rotary setup is verified against
+  its `verify_part` or its 3D operations' part; without either it is `unsupported` (the derived
+  part of D36 covers table setups only).
+* A `fixed` axis other than +Z stays `unsupported_axis_mode`: on a 4-axis machine the angle
+  is given, not solved for.
+
+**Rotary output (post; M6 indexed, M7 simultaneous).** The order is §6's: inverse kinematics,
+unwrapping, subdivision, feed conversion, words. A dialect's `rotary` entry is filled only once
+its facts are verified (gcode.md), as for arcs; a job that needs a rotary word on another
+dialect is `unsupported`.
+
+* **Word.** The joint's letter, in degrees with `decimals.deg` places.
+* **Exact index angles.** An index angle must be a multiple of the dialect's angular
+  resolution (0.001°), otherwise the post returns an error naming the nearest angles: a rounded
+  index would turn every cut of the operation, and rounding moves nothing silently (rule 2).
+* **Wrap and rollover (proposed, open: D66).** The posts write for `wrap: Continuous` only: the
+  word is the unwrapped angle, and the controller moves the joint linearly to it (A720 is two
+  turns). `Shortest` and `Signed` controllers are `unsupported` until one is verified. Each
+  file commands every rotary joint its setup uses in its first rapid on the clearance surface
+  (the joint may stand anywhere when the file starts), and no file unwinds at its end.
+* **Rounding (M7).** In a `Simultaneous` block a rounded angle moves the tip by up to
+  `ρ · 0.0005° · π/180` at distance ρ from the axis. The post checks, per move, that this, the
+  linear rounding and the subdivision bound together stay within `linearize_tol`, and returns
+  an error otherwise.
+* **Feed (proposed, open: D67).** M6 writes no rotary feed: rotary joints move in rapids only.
+  M7 writes a feed move with rotary motion in inverse time: `G93` before a run of such moves,
+  `F = f / L` on every line (f: the IR's tip feed, L: the move's tip path length in the
+  workpiece frame, so F is 1/min), `G94` again before any other feed move. F gets
+  `decimals.feed_inverse` places (3); a move whose rounded F differs from the exact one by more
+  than 0.5 % is split in two, which doubles F. A dialect without verified `G93` returns an
+  error for such a move. Linking lowers a feed whose joint rates (from `kin`) pass a joint's
+  `max_feed`, with `feed_limited` (§3), and the post checks the rates of what it writes.
+
+**What the oracle has to judge (M6, M7).** [oracle.md](oracle.md) is the owner's and decides
+how; these are the generator's needs, each an oracle-only package that lands before the
+generator it judges (D33):
+
+* its own forward kinematics for one rotary joint, rotary moves subdivided in joint space as
+  the controller interpolates them (oracle.md §2, step 1b), the rotary range in `envelope`;
+* a tri-dexel stock behind `StockModel` for box and cylinder stock and any tool axis, agreeing
+  with the heightmap on the 3-axis corpus within bounds the owner sets, with its target,
+  leftover and coverage comparison (per face of an indexed part), snapshots and playback;
+* the exact part check and the fixture check at any pose: workpiece-frame fixtures turn with
+  the part, machine-frame ones (the unit's body, D44) do not;
+* rapids on a cylinder: a rapid that turns a rotary joint or crosses the part with any point
+  of the tool inside the clearance cylinder is a `block` finding at its line;
+* shank and holder: the holder stack of the tool data as a solid of revolution above the
+  stickout, against stock, part and fixtures at every pose;
+* M7: the swept volume of a move whose tool axis turns, the rotary feed limits, the tip speed
+  of every move (inverse time included) and the reconstructed pose path in its result, which
+  engine tests compare with the IR (the oracle never reads the IR).
+
+**Which model judges (proposed, open: D68).** A setup with table workholding is judged on the
+heightmap as in v1, a rotary setup on the tri-dexel stock; cell sizes, caps, the holder
+finding's severity and every tolerance are the owner's.
+
+**Wrapped 2.5D (M7) (proposed, open: D69).** `tool_axis: { "wrapped": { "joint": "A" } }`
+lays the drawing on the cylinder of the wrap radius `r_w` about the joint's axis (the stock
+radius; an optional `radius` would be additive): the drawing's first coordinate runs along the
+axis, the second is arc length at `r_w`, heights are radial distances from that cylinder.
+
+* The 2D strategies plan on the unrolled plane, and the result is mapped to poses with the
+  tool axis through and perpendicular to the rotary axis. A wall is therefore parallel to the
+  tool axis where it was cut, not radial: a slot keeps its width at every depth.
+* On the unrolled plane the cutter's footprint is not a circle: across the axis it is
+  `r_w·asin(R/r_w)` wide instead of R. The strategies plan with the circle and return an error
+  when the difference, about `R³/(6·r_w²)`, exceeds 0.005 mm, naming the largest tool that fits.
+* What a wrapped job without `verify_part` is verified against is the reference's (D36, an
+  oracle path): the cylinder minus the wrapped removals with such walls.
+* A straight unrolled move at one depth is a helix about the rotary axis with the tool axis
+  turning with it. The IR writes it as an arc about that axis whose `to.axis` is the start
+  axis turned by the arc's angle (§4, invariant 3 extended to `Simultaneous` blocks); the post
+  writes such an arc about a part-side joint's axis as one line with a linear and a rotary
+  word, which the controller's joint interpolation follows exactly, and chords it otherwise.
+
+**`Simultaneous` (M7).** The strategy output gains a chain type with a `Pose` and joint hints
+per point (§3, "Fixed-axis by design"); `policy` names how the axis is chosen, `radial` (the
+tool axis through and perpendicular to the rotary axis) being the one a 4-axis machine with a
+fixed spindle offers. Rotary roughing and finishing drop the cutter along radial lines, so the
+drop-cutter takes any axis (§3).
+
+* **Joint-space subdivision.** The controller interpolates joints linearly. For one rotary
+  joint the written path leaves the IR's line by at most `(Δa²·ρ + 2·Δa·|Δx|)/8` (Δa: the
+  joint's turn in radians, ρ: the largest distance of the move's tip from the axis, Δx: the
+  move's linear travel). The post splits a move into the fewest equal parts for which this
+  bound and the rounding stay within `linearize_tol`: a count from a closed form, never a
+  search (§10). Every written end point is the `ik` of a point of the IR path.
+* Hints carry the unwrapped angle, so a path that winds around the part keeps its turn count.
+* A G2/G3 block never carries a rotary word (§7).
+
+**Research first.** M6.1 and M7.1 collect, from controller documentation and papers only
+(rule 5), the facts this section leaves to the dialects (rotary words, wrap, rapids, feed
+units and `G93` on LinuxCNC, Smoothieware and grblHAL) and the sources of the tri-dexel
+model, the swept volume of a turning cutter and wrapped machining, into the research
+repository; what the design relies on is written into gcode.md. Smoothieware's behaviour is
+checked on the owner's machine before its rotary post.
 
 ---
 
