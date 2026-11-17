@@ -1004,6 +1004,29 @@ fn a_file_of_short_moves_past_the_event_cap_is_an_error_not_an_abort() {
     assert_eq!((e.code, e.line), (code::E_LIMIT, 1000));
 }
 
+/// Issue #232: a units change while an F is stored is an error, never a silent rescale.
+#[test]
+fn units_change_with_a_stored_feed_is_an_error() {
+    // The profile's default is mm: F100 was read as mm/min, G20 would make it 2540.
+    assert_eq!(fails("F100\nG20\nG90\nG1 X1\n"), (code::E_UNITS_MID, 2));
+    // The other order: a controller that converts at the F word runs 254 mm/min.
+    assert_eq!(fails("G20\nF10\nG21\nG90\nG1 X1\n"), (code::E_UNITS_MID, 3));
+    // F on the line of the units change: which of them applies first differs too.
+    assert_eq!(fails("G20 G90 F10\nG1 X1\n"), (code::E_UNITS_MID, 1));
+    // Lenient profiles do not rescale either.
+    let lenient = Profile::rs274ngc().lenient();
+    let e = run_with("F100\nG20\nG90\nG1 X1\n", &lenient, &machine()).unwrap_err();
+    assert_eq!((e.code, e.line), (code::E_UNITS_MID, 2));
+    // Stating the units that already hold changes nothing, with or without an F.
+    ok("G21 G90 F100\nG21\nG1 X1\n");
+    // F after the units: one meaning.
+    let p = ok("G20\nG90 F10\nG1 X1\n");
+    match moves(&p)[0] {
+        EventKind::Linear { f, .. } => assert!((f - 254.0).abs() < 1e-9),
+        k => panic!("{k:?}"),
+    }
+}
+
 /// `Program::axis_set`: the first motion that sets each linear axis to a programmed place
 /// (issue #229). Incremental words set nothing; G53 does.
 #[test]

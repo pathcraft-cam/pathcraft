@@ -731,6 +731,19 @@ impl<'a> Interp<'a> {
                     "units changed after motion".to_owned(),
                 ));
             }
+            // A stored F has no single meaning across a units change: a controller that
+            // converts F where the word stands keeps its old value, one that converts where
+            // the feed is used rescales it (25.4 times apart; issue #232). The reader does not
+            // choose: the program must state F again after the units, on a later line.
+            if u != self.units && self.feed.is_some() {
+                return Err(err(
+                    code::E_UNITS_MID,
+                    col,
+                    "units changed while a feed rate is set: controllers differ on whether the \
+                     stored F is converted; set F after G20/G21"
+                        .to_owned(),
+                ));
+            }
             self.units = u;
             self.units_set = true;
             self.emit(EventKind::Mode(Mode::Units(u)), line, col)?;
