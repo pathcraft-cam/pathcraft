@@ -29,6 +29,7 @@
 
 pub mod achievable;
 pub mod arc;
+pub mod engagement;
 pub mod exact;
 pub mod fixture;
 pub mod fk;
@@ -41,6 +42,10 @@ pub mod solid;
 mod tolerances;
 mod verify;
 
+pub use engagement::EngagementAt;
+pub use engagement::EngagementReport;
+pub use engagement::OpEngagement;
+pub use engagement::OpSpan;
 pub use fixture::FixtureFrame;
 pub use fixture::KeepOut;
 pub use input::AxisLimit;
@@ -69,6 +74,7 @@ pub use verify::prefix_files;
 pub use verify::stock_snapshots;
 pub use verify::stock_snapshots_cancellable;
 pub use verify::verify;
+pub use verify::verify_operations;
 pub use verify::verify_sequence;
 pub use verify::verify_sequence_cancellable;
 pub use verify::verify_sequence_with_stock;

@@ -1,0 +1,18 @@
+{
+  "$schema": "../schemas/pathcraft.machine-1.json",
+  "schema": "pathcraft.machine/1",
+  "id": "generic-linuxcnc-vfd-600x900",
+  "name": "Generic LinuxCNC router 600x900, 1.5 kW VFD spindle",
+  "notes": "A generic desktop router (ball screws, a water-cooled 1.5 kW spindle on a VFD, 6000 to 24000 rpm in both directions) run by LinuxCNC; not a product. Tool changes are by hand, one file per tool. Limits are typical values, check your machine.",
+  "axes": [
+    { "kind": "linear", "name": "X", "dir": [1, 0, 0], "min": 0, "max": 600, "max_feed": 10000, "max_accel": 1000 },
+    { "kind": "linear", "name": "Y", "dir": [0, 1, 0], "min": 0, "max": 900, "max_feed": 10000, "max_accel": 1000 },
+    { "kind": "linear", "name": "Z", "dir": [0, 0, 1], "min": -150, "max": 0, "max_feed": 3000, "max_accel": 500 }
+  ],
+  "kinematics": { "part_side": [], "tool_side": ["X", "Y", "Z"] },
+  "feeds": { "max_cut": 8000, "max_plunge": 1500, "rapid_estimate": 10000 },
+  "spindle": { "control": "pwm", "min_rpm": 6000, "max_rpm": 24000, "directions": ["cw", "ccw"], "spinup_s": 6.0 },
+  "tool_change": { "type": "manual", "procedure": "split_files" },
+  "controller": { "dialect": "linuxcnc", "overrides": {} },
+  "wcs_hint": { "G54": [300, 450, -75] }
+}

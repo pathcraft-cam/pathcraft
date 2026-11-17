@@ -1,0 +1,18 @@
+{
+  "$schema": "../schemas/pathcraft.machine-1.json",
+  "schema": "pathcraft.machine/1",
+  "id": "generic-grbl-trim-600x600",
+  "name": "Generic GRBL router 600x600, trim router",
+  "notes": "A generic desktop router with a trim router (about 10000 to 30000 rpm on its dial) switched by a relay on the spindle-enable output, run by GRBL 1.1; not a product. The S word does not change the speed: set the dial to the speed the program names. Limits are typical values, check your machine.",
+  "axes": [
+    { "kind": "linear", "name": "X", "dir": [1, 0, 0], "min": 0, "max": 600, "max_feed": 5000, "max_accel": 400 },
+    { "kind": "linear", "name": "Y", "dir": [0, 1, 0], "min": 0, "max": 600, "max_feed": 5000, "max_accel": 400 },
+    { "kind": "linear", "name": "Z", "dir": [0, 0, 1], "min": -90, "max": 0, "max_feed": 1500, "max_accel": 200 }
+  ],
+  "kinematics": { "part_side": [], "tool_side": ["X", "Y", "Z"] },
+  "feeds": { "max_cut": 4000, "max_plunge": 800, "rapid_estimate": 5000 },
+  "spindle": { "control": "on_off", "min_rpm": 10000, "max_rpm": 30000, "directions": ["cw"], "spinup_s": 3.0 },
+  "tool_change": { "type": "manual", "procedure": "split_files" },
+  "controller": { "dialect": "grbl-1.1", "overrides": {} },
+  "wcs_hint": { "G54": [300, 300, -45] }
+}

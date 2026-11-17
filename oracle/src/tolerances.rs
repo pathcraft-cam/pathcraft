@@ -36,6 +36,9 @@ pub struct Tolerances {
     /// Relative tolerance of feed limits after unit conversion.
     pub feed_relative: f64,
     pub ramp_angle_deg: f64,
+    /// How far above an operation's engagement target its largest measured engagement may be
+    /// before `engagement_over_target` is reported (degrees; D71).
+    pub engagement_over_target_deg: f64,
     pub rpm: f64,
     pub envelope_mm: f64,
     pub post_arc_radius_mm: f64,
