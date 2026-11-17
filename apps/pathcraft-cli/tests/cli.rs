@@ -444,6 +444,49 @@ fn mcp_sim_render_png_returns_image_content() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+/// M4.1: `verify --job` reports the radial engagement per operation when the file is the
+/// program the job writes (its lines map to the operations), and for the whole program, with
+/// the info `lines_not_attributed`, when it is not; neither fails.
+#[test]
+fn verify_reports_the_engagement_per_operation_when_the_lines_map() {
+    let d = tempdir("engagement");
+    block(&d);
+    let (code, v) = run(&d, &["run", "job.json", "-o", "out.nc"]);
+    assert_eq!(code, 0, "{v}");
+    let ran = v["value"]["report"]["engagement"].clone();
+    assert_eq!(ran["operations"][0]["name"], json!("op-1"), "{ran}");
+    let notes = |v: &Value| {
+        v["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["code"] == json!("lines_not_attributed"))
+            .count()
+    };
+    let (code, v) = run(&d, &["verify", "out.nc", "--job", "job.json"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["value"]["report"]["engagement"], ran);
+    assert_eq!(v["value"]["ops"][0]["op"], json!("op-1"));
+    assert_eq!(notes(&v), 0, "{v}");
+    let text = std::fs::read_to_string(d.join("out.nc")).unwrap();
+    std::fs::write(
+        d.join("edited.nc"),
+        text.replacen("(PathCraft job: block)", "(edited)", 1),
+    )
+    .unwrap();
+    let (code, v) = run(&d, &["verify", "edited.nc", "--job", "job.json"]);
+    assert_eq!(code, 0, "{v}");
+    let e = &v["value"]["report"]["engagement"];
+    assert_eq!(e["operations"], json!([]));
+    assert_eq!(
+        e["outside_operations"]["max"], ran["operations"][0]["max"],
+        "{e}"
+    );
+    assert!(v["value"].get("ops").is_none());
+    assert_eq!(notes(&v), 1, "{v}");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 /// M4.11: a job with adaptive clearing of a drawing, verified against a model of the finished
 /// shape: the 40 × 30 mm square on the block, pocketed 3 mm deep.
 fn adaptive_job(dir: &Path) {

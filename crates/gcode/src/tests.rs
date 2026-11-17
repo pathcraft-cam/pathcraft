@@ -1026,3 +1026,21 @@ fn units_change_with_a_stored_feed_is_an_error() {
         k => panic!("{k:?}"),
     }
 }
+
+/// `Program::axis_set`: the first motion that sets each linear axis to a programmed place
+/// (issue #229). Incremental words set nothing; G53 does.
+#[test]
+fn axis_set_names_the_first_motion_that_sets_each_axis() {
+    let p = ok("G21 G17 G90\nG0 Z5\nG0 X1\nG91\nG0 Y2\nG90\nG1 Y3 F100\nM30\n");
+    let at = |i: usize| {
+        let k = p.axis_set[i].unwrap();
+        p.events[k].line
+    };
+    assert_eq!((at(0), at(1), at(2)), (3, 7, 2));
+    // Nothing set: no motion, or incremental words only.
+    assert_eq!(ok("G21 G17 G90\nM30\n").axis_set, [None; 3]);
+    assert_eq!(ok("G21 G17 G91\nG0 X1 Y1 Z1\nM30\n").axis_set, [None; 3]);
+    // An arc sets the axes of its end point.
+    let p = ok("G21 G17 G90 G91.1\nG2 X2 Y0 I1 J0 F100\nM30\n");
+    assert!(p.axis_set[0].is_some() && p.axis_set[1].is_some() && p.axis_set[2].is_none());
+}

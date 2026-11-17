@@ -9,7 +9,9 @@
 # To save minutes, pull requests run CI only once they are ready for review (not as drafts), a new
 # push cancels the run it replaces (on a pull request, and on main, where the newest run covers
 # the commits before it), and a pull request or push to main that changes only Markdown runs
-# just the `assets` and `docs` gates.
+# just the `assets`, `docs` and `site --check` gates.
+# The docs site (`cargo xtask site`) is built on Linux x86_64 and kept as the `docs-site`
+# artifact of the run; it is not published anywhere (publishing is open in docs/roadmap.md).
 name: ci
 
 on:
@@ -120,7 +122,18 @@ jobs:
         if: always() && runner.os == 'Linux' && steps.changes.outputs.markdown_only != 'true'
         run: df -h / && du -sh target
       - if: steps.changes.outputs.markdown_only == 'true'
-        run: cargo xtask assets && cargo xtask docs
+        run: cargo xtask assets && cargo xtask docs && cargo xtask site --check
+      # The docs site of this commit, as an artifact only (no deployment, no extra permissions).
+      - name: docs site
+        if: matrix.os == 'ubuntu-24.04'
+        run: cargo xtask site
+      - uses: actions/upload-artifact@v7
+        if: matrix.os == 'ubuntu-24.04'
+        with:
+          name: docs-site
+          path: target/site/
+          if-no-files-found: error
+          retention-days: 14
 
   # Tier 2: built and smoke-tested; main and nightly only.
   tier2:

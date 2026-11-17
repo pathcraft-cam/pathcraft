@@ -10,6 +10,14 @@
 //! tube of radius r whose centre circle lies r above the tip at radius R − r:
 //! z(ρ) = r − √(r² − (ρ − (R − r))²). The flat end mill (r = 0) and the ball (r = R) are the two
 //! ends of this corner-radius family.
+//!
+//! The cone kinds (V-bit, chamfer mill, engraver) are a truncated cone: a flat tip of radius
+//! a = tip/2 (0 for a sharp point), a straight flank at the half angle θ = angle/2 from the axis,
+//! and from the body radius R = d/2 up a cylinder. With t = tan θ the lower envelope is
+//! z(ρ) = 0 for ρ ≤ a and z(ρ) = (ρ − a) / t up to R, where the flank meets the body at the
+//! height H = (R − a) / t; the radius at height h is ρ(h) = min(a + h·t, R). An `angle` is
+//! always the **included angle**, the full angle between opposite flanks (a 90° V-bit cuts a
+//! groove whose walls stand 90° apart), as the bits are sold; t for 90° is exactly 1.
 #![forbid(unsafe_code)]
 #![deny(
     clippy::unwrap_used,
@@ -26,14 +34,22 @@ pub use laser::Laser;
 pub use laser::LaserError;
 pub use laser::check_power_range;
 pub use laser::power_in_range;
+use pathcraft_geom::m;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;
 use std::fmt;
 
-/// The cutting shape. Flat, ball and bull-nose end mills are defined; V-bit, drill, chamfer and
-/// engraver follow with the strategies and oracle checks that use them (roadmap M5). Which
-/// operations accept which shape is each strategy's decision (architecture §3, "Tool").
+/// The cutting shape: the end mills (flat, ball, bull-nose) and the cone kinds (V-bit, chamfer
+/// mill, engraver). A drill follows with the strategy and oracle check that use it (roadmap M5).
+/// Which operations accept which shape is each operation's decision (architecture §3, "Tool").
+/// `d` is every kind's largest cutting diameter (an end mill's `measured_d` replaces it).
+///
+/// The cone kinds share one shape (module docs): a flat tip, a straight flank at half the
+/// included `angle` from the axis, and a cylindrical body of diameter `d` above it. They are
+/// kinds of their own because operations take them for different work: a V-bit carves and
+/// engraves, a chamfer mill bevels edges with its flank, an engraver (a single-flute ground
+/// tool) engraves fine lines with its tip flat.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Cutter {
@@ -49,33 +65,158 @@ pub enum Cutter {
         /// Corner radius (mm), above 0 and below d/2.
         r: f64,
     },
+    /// V-bit: a cone of included angle `angle` from a tip flat of diameter `tip_d` (0 for a
+    /// sharp point) up to the body diameter `d` (mm), where its flank ends.
+    Vbit {
+        /// Body diameter (mm): where the flank meets the cylindrical body; above 0.
+        d: f64,
+        /// Included angle (degrees) between opposite flanks, above 0 and below 180: 60, 90.
+        angle: f64,
+        /// Diameter of the flat at the tip (mm), at least 0 (a sharp point) and below `d`.
+        tip_d: f64,
+    },
+    /// Chamfer mill: a cone of included angle `angle` from a tip flat of diameter `tip_d` up to
+    /// the body diameter `d` (mm); its flank cuts the bevel.
+    Chamfer {
+        /// Body diameter (mm): where the flank meets the cylindrical body; above 0.
+        d: f64,
+        /// Included angle (degrees) between opposite flanks, above 0 and below 180: a 90°
+        /// chamfer mill cuts a 45° bevel.
+        angle: f64,
+        /// Diameter of the flat at the tip (mm), at least 0 (a pointed mill) and below `d`.
+        tip_d: f64,
+    },
+    /// Engraver (a single-flute engraving cutter): a cone of included angle `angle` ground to a
+    /// flat of width `tip_flat` at the tip, up to the body diameter `d` (mm). Turning, the flat
+    /// sweeps a disc of diameter `tip_flat`: the narrowest line it cuts.
+    Engraver {
+        /// Body diameter (mm): where the flank meets the cylindrical body, usually the shank's;
+        /// above 0.
+        d: f64,
+        /// Included angle (degrees) between opposite flanks, above 0 and below 180: 30, 60.
+        angle: f64,
+        /// Width of the flat at the tip (mm), at least 0 and below `d`.
+        tip_flat: f64,
+    },
+}
+
+/// A cone kind's shape in one place: half its tip diameter `a`, the tangent `t` of its half
+/// angle and its body radius `big_r` (module docs).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Cone {
+    a: f64,
+    t: f64,
+    big_r: f64,
+}
+
+impl Cone {
+    /// The cone of included angle `angle` (degrees), tip diameter `tip` and body diameter `d`,
+    /// or `None` for a shape that is none: an angle outside 0 < angle < 180, a tip outside
+    /// 0 ≤ tip < d, a body diameter not finite and above 0, or an angle so narrow that the
+    /// flank's height is not finite.
+    fn new(angle: f64, tip: f64, d: f64) -> Option<Cone> {
+        if !(angle > 0.0 && angle < 180.0 && d.is_finite() && d > 0.0 && tip >= 0.0 && tip < d) {
+            return None;
+        }
+        // tan 45° exactly, so a 90° V-bit's depth is exactly half its width (libm's is an ulp
+        // short).
+        let t = if angle == 90.0 {
+            1.0
+        } else {
+            m::tan(m::deg_to_rad(angle / 2.0))
+        };
+        let cone = Cone {
+            a: tip / 2.0,
+            t,
+            big_r: d / 2.0,
+        };
+        (t > 0.0 && t.is_finite() && cone.height().is_finite()).then_some(cone)
+    }
+
+    /// H: the height above the tip where the flank meets the body.
+    fn height(&self) -> f64 {
+        (self.big_r - self.a) / self.t
+    }
 }
 
 impl Cutter {
-    /// Nominal cutting diameter.
+    /// Nominal cutting diameter: the end mills' diameter, the cone kinds' body diameter.
     pub fn diameter(&self) -> f64 {
         match *self {
-            Cutter::Flat { d } | Cutter::Ball { d } | Cutter::Bull { d, .. } => d,
+            Cutter::Flat { d }
+            | Cutter::Ball { d }
+            | Cutter::Bull { d, .. }
+            | Cutter::Vbit { d, .. }
+            | Cutter::Chamfer { d, .. }
+            | Cutter::Engraver { d, .. } => d,
         }
     }
 
-    /// The radius of the rounding where the bottom meets the side: 0 for a flat end mill, d/2
-    /// for a ball, `r` for a bull-nose.
-    pub fn corner_radius(&self) -> f64 {
+    /// The radius of the rounding where an end mill's bottom meets its side: 0 for a flat end
+    /// mill, d/2 for a ball, `r` for a bull-nose. `None` for the cone kinds, whose flank is no
+    /// rounding: a caller that models end mills must refuse them, never take a cone for a flat.
+    pub fn corner_radius(&self) -> Option<f64> {
         match *self {
-            Cutter::Flat { .. } => 0.0,
-            Cutter::Ball { d } => d / 2.0,
-            Cutter::Bull { r, .. } => r,
+            Cutter::Flat { .. } => Some(0.0),
+            Cutter::Ball { d } => Some(d / 2.0),
+            Cutter::Bull { r, .. } => Some(r),
+            Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. } => None,
         }
     }
 
-    /// The kind as users read it in messages ("ball end mill").
+    /// The kind's tag in files: `flat`, `ball`, `bull`, `vbit`, `chamfer`, `engraver`.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Cutter::Flat { .. } => "flat",
+            Cutter::Ball { .. } => "ball",
+            Cutter::Bull { .. } => "bull",
+            Cutter::Vbit { .. } => "vbit",
+            Cutter::Chamfer { .. } => "chamfer",
+            Cutter::Engraver { .. } => "engraver",
+        }
+    }
+
+    /// The kind as users read it in messages ("ball end mill"); a plural adds an "s".
     pub fn kind_name(&self) -> &'static str {
         match self {
             Cutter::Flat { .. } => "flat end mill",
             Cutter::Ball { .. } => "ball end mill",
             Cutter::Bull { .. } => "bull-nose end mill",
+            Cutter::Vbit { .. } => "V-bit",
+            Cutter::Chamfer { .. } => "chamfer mill",
+            Cutter::Engraver { .. } => "engraver",
         }
+    }
+
+    /// The cone kinds' included angle (degrees), tip diameter and body diameter; `None` for an
+    /// end mill.
+    fn cone_data(&self) -> Option<(f64, f64, f64)> {
+        match *self {
+            Cutter::Flat { .. } | Cutter::Ball { .. } | Cutter::Bull { .. } => None,
+            Cutter::Vbit { d, angle, tip_d } | Cutter::Chamfer { d, angle, tip_d } => {
+                Some((angle, tip_d, d))
+            }
+            Cutter::Engraver { d, angle, tip_flat } => Some((angle, tip_flat, d)),
+        }
+    }
+
+    /// The included angle (degrees) of a cone kind; `None` for an end mill.
+    pub fn included_angle(&self) -> Option<f64> {
+        self.cone_data().map(|(angle, _, _)| angle)
+    }
+
+    /// The diameter of a cone kind's tip flat (a V-bit's or chamfer mill's `tip_d`, an
+    /// engraver's `tip_flat`); `None` for an end mill.
+    pub fn tip_diameter(&self) -> Option<f64> {
+        self.cone_data().map(|(_, tip, _)| tip)
+    }
+
+    /// The height above the tip where a cone kind's flank meets its body, H = (R − a) / tan θ
+    /// (module docs): the deepest a cut is still as narrow as the cone. `None` for an end mill
+    /// and for a cone that is none (see [`Cutter::profile`]).
+    pub fn cone_height(&self) -> Option<f64> {
+        let (angle, tip, d) = self.cone_data()?;
+        Cone::new(angle, tip, d).map(|c| c.height())
     }
 
     /// The same shape with cutting diameter `d` (used for a measured diameter). A ball stays a
@@ -84,18 +225,26 @@ impl Cutter {
     /// about the separately ground corner, so the nominal `r` stays the best known value and the
     /// difference goes into the width of the flat bottom; scaling `r` would model a corner change
     /// nobody measured. `Tool::validate` rejects a measured diameter that leaves no flat bottom.
+    /// A cone kind keeps its angle and tip and takes `d` as its body diameter; `Tool::validate`
+    /// rejects a measured diameter on a cone kind, whose cut width comes from its angle and tip.
     pub fn with_diameter(&self, d: f64) -> Cutter {
         match *self {
             Cutter::Flat { .. } => Cutter::Flat { d },
             Cutter::Ball { .. } => Cutter::Ball { d },
             Cutter::Bull { r, .. } => Cutter::Bull { d, r },
+            Cutter::Vbit { angle, tip_d, .. } => Cutter::Vbit { d, angle, tip_d },
+            Cutter::Chamfer { angle, tip_d, .. } => Cutter::Chamfer { d, angle, tip_d },
+            Cutter::Engraver {
+                angle, tip_flat, ..
+            } => Cutter::Engraver { d, angle, tip_flat },
         }
     }
 
     /// Height of the cutter's lower envelope above the tip at radial distance `rho` from the
     /// axis (the module's `Source:` note has the formulas). `None` outside the cutter (`rho`
     /// negative, beyond the radius or NaN) and for a shape that is none (a bull-nose corner
-    /// radius outside 0 < r ≤ d/2, a height that is not finite).
+    /// radius outside 0 < r ≤ d/2; a cone kind's angle outside 0 < angle < 180, tip outside
+    /// 0 ≤ tip < d or body diameter not finite; a height that is not finite).
     pub fn profile(&self, rho: f64) -> Option<f64> {
         let big_r = self.diameter() / 2.0;
         if !(0.0..=big_r).contains(&rho) {
@@ -118,8 +267,63 @@ impl Cutter {
                     rise(r, rho - flat)
                 }
             }
+            Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. } => {
+                let (angle, tip, d) = self.cone_data()?;
+                let c = Cone::new(angle, tip, d)?;
+                if rho <= c.a {
+                    0.0
+                } else {
+                    // At the rim exactly H, never an ulp past it.
+                    ((rho - c.a) / c.t).min(c.height())
+                }
+            }
         };
         z.is_finite().then_some(z)
+    }
+
+    /// The radius of the cutter's cross-section at height `h` above the tip: the widest point
+    /// of the shape at or below `h`, the inverse of [`Cutter::profile`] where it rises. A flat
+    /// end mill: R from the tip up; a ball: √(h (2R − h)) below R; a bull-nose:
+    /// R − r + √(h (2r − h)) below r; a cone kind: min(a + h·tan θ, R). From there up it is the
+    /// cylinder of radius R, without end: where the flutes end is the tool's
+    /// ([`Tool::cutting_radius`]). `None` for `h` negative or NaN and for a shape that is none
+    /// (as [`Cutter::profile`]).
+    pub fn radius_at(&self, h: f64) -> Option<f64> {
+        if h.is_nan() || h < 0.0 {
+            return None;
+        }
+        let big_r = self.diameter() / 2.0;
+        if !(big_r.is_finite() && big_r > 0.0) {
+            return None;
+        }
+        // √(h (2c − h)) for h below c, c from there: a circle of radius c about (0, c).
+        let arc = |c: f64| {
+            if h >= c {
+                c
+            } else {
+                (h * (2.0 * c - h)).sqrt()
+            }
+        };
+        let rho = match *self {
+            Cutter::Flat { .. } => big_r,
+            Cutter::Ball { .. } => arc(big_r),
+            Cutter::Bull { r, .. } => {
+                if !(r > 0.0 && r <= big_r) {
+                    return None;
+                }
+                big_r - r + arc(r)
+            }
+            Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. } => {
+                let (angle, tip, d) = self.cone_data()?;
+                let c = Cone::new(angle, tip, d)?;
+                if h >= c.height() {
+                    big_r
+                } else {
+                    (c.a + h * c.t).min(big_r)
+                }
+            }
+        };
+        (rho.is_finite() && rho <= big_r).then_some(rho)
     }
 }
 
@@ -141,7 +345,8 @@ pub struct Tool {
     /// The T word.
     pub number: u32,
     pub name: String,
-    /// Cutting shape: `flat`, `ball` or `bull`.
+    /// Cutting shape: the end mills `flat`, `ball` and `bull`, the cone kinds `vbit`, `chamfer`
+    /// and `engraver` (angles are included angles).
     pub cutter: Cutter,
     /// Measured cutting diameter (mm); replaces the nominal one everywhere when set.
     /// Default: none.
@@ -200,11 +405,61 @@ impl Tool {
         self.effective_cutter().profile(r)
     }
 
+    /// The radius the tool cuts at height `h` above its tip: the effective cutter's
+    /// [`Cutter::radius_at`] up to the flute length, `None` above it (the shank does not cut)
+    /// and where that is `None`.
+    pub fn cutting_radius(&self, h: f64) -> Option<f64> {
+        if h.is_nan() || self.flute_length.is_nan() || h > self.flute_length {
+            return None;
+        }
+        self.effective_cutter().radius_at(h)
+    }
+
     /// The ramp limit in degrees: `max_ramp_angle`, or 90 for centre-cutting tools and 0
     /// otherwise (oracle.md §2).
     pub fn ramp_limit(&self) -> f64 {
         self.max_ramp_angle
             .unwrap_or(if self.center_cutting { 90.0 } else { 0.0 })
+    }
+
+    /// Checks a cone kind's body diameter `d`, included `angle` and tip diameter `tip` (field
+    /// `tip_field`): the first problem with its field name.
+    fn check_cone(&self, d: f64, angle: f64, tip_field: &str, tip: f64) -> Result<(), ToolError> {
+        let err = |field: &str, message: String| {
+            Err(ToolError {
+                number: self.number,
+                field: field.to_owned(),
+                message,
+            })
+        };
+        if !(d.is_finite() && d > 0.0) {
+            return err(
+                "cutter.d",
+                format!("must be a finite number above 0, is {d}"),
+            );
+        }
+        if !(angle > 0.0 && angle < 180.0) {
+            return err(
+                "cutter.angle",
+                format!("must be the included angle in degrees, above 0 and below 180, is {angle}"),
+            );
+        }
+        if !(tip >= 0.0 && tip < d) {
+            return err(
+                tip_field,
+                format!(
+                    "must be at least 0 (a sharp point) and below the body diameter cutter.d = \
+                     {d}, is {tip}"
+                ),
+            );
+        }
+        if Cone::new(angle, tip, d).is_none() {
+            return err(
+                "cutter.angle",
+                format!("{angle} degrees is too narrow: the flank would have no finite height"),
+            );
+        }
+        Ok(())
     }
 
     /// Checks every field; the first problem is returned with its field name.
@@ -225,6 +480,12 @@ impl Tool {
         };
         match self.cutter {
             Cutter::Flat { d } | Cutter::Ball { d } => positive("cutter.d", d)?,
+            Cutter::Vbit { d, angle, tip_d } | Cutter::Chamfer { d, angle, tip_d } => {
+                self.check_cone(d, angle, "cutter.tip_d", tip_d)?;
+            }
+            Cutter::Engraver { d, angle, tip_flat } => {
+                self.check_cone(d, angle, "cutter.tip_flat", tip_flat)?;
+            }
             Cutter::Bull { d, r } => {
                 positive("cutter.d", d)?;
                 if !(r.is_finite() && r > 0.0) {
@@ -250,6 +511,16 @@ impl Tool {
         }
         if let Some(d) = self.measured_d {
             positive("measured_d", d)?;
+            if self.cutter.included_angle().is_some() {
+                return err(
+                    "measured_d",
+                    format!(
+                        "a {}'s cut width comes from its angle and tip, not a measured \
+                         diameter: enter the measured angle and tip and leave measured_d empty",
+                        self.cutter.kind_name()
+                    ),
+                );
+            }
             if let Cutter::Bull { r, .. } = self.cutter
                 && d <= 2.0 * r
             {
@@ -315,6 +586,9 @@ impl Tool {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod cone_tests;
 
 #[cfg(test)]
 mod tests {
@@ -440,7 +714,7 @@ mod tests {
             assert_eq!(c.profile(flat), Some(0.0));
             assert!(c.profile(flat.next_up()).unwrap() < 1e-6);
             assert!((c.profile(big_r).unwrap() - r).abs() <= 1e-12 * d);
-            assert_eq!(c.corner_radius(), r);
+            assert_eq!(c.corner_radius(), Some(r));
         }
     }
 
@@ -461,8 +735,8 @@ mod tests {
             assert!(near(nearly_flat, flat) <= 1e-9, "rho {rho}");
             assert!(near(nearly_ball, ball) <= 1e-5, "rho {rho}");
         }
-        assert_eq!(flat.corner_radius(), 0.0);
-        assert_eq!(ball.corner_radius(), 3.0);
+        assert_eq!(flat.corner_radius(), Some(0.0));
+        assert_eq!(ball.corner_radius(), Some(3.0));
     }
 
     #[test]
@@ -514,6 +788,34 @@ mod tests {
             Cutter::Bull { d: 1.0, r: 0.1 }.kind_name(),
             "bull-nose end mill"
         );
+        let cone = |kind: &str| {
+            serde_json::from_str::<Cutter>(&format!(
+                r#"{{"kind":"{kind}","d":6,"angle":90,"{}":0}}"#,
+                if kind == "engraver" {
+                    "tip_flat"
+                } else {
+                    "tip_d"
+                }
+            ))
+            .unwrap()
+        };
+        for (kind, name) in [
+            ("vbit", "V-bit"),
+            ("chamfer", "chamfer mill"),
+            ("engraver", "engraver"),
+        ] {
+            assert_eq!(cone(kind).kind(), kind);
+            assert_eq!(cone(kind).kind_name(), name);
+        }
+        for (c, kind) in [
+            (Cutter::Flat { d: 1.0 }, "flat"),
+            (Cutter::Ball { d: 1.0 }, "ball"),
+            (Cutter::Bull { d: 1.0, r: 0.1 }, "bull"),
+        ] {
+            assert_eq!(c.kind(), kind);
+            // The tag is the file's own.
+            assert_eq!(serde_json::to_value(c).unwrap()["kind"], kind);
+        }
     }
 
     #[test]
@@ -525,6 +827,30 @@ mod tests {
                 Cutter::Bull { d: 6.0, r: 1.0 },
                 r#"{"kind":"bull","d":6.0,"r":1.0}"#,
             ),
+            (
+                Cutter::Vbit {
+                    d: 6.35,
+                    angle: 90.0,
+                    tip_d: 0.0,
+                },
+                r#"{"kind":"vbit","d":6.35,"angle":90.0,"tip_d":0.0}"#,
+            ),
+            (
+                Cutter::Chamfer {
+                    d: 12.0,
+                    angle: 90.0,
+                    tip_d: 2.0,
+                },
+                r#"{"kind":"chamfer","d":12.0,"angle":90.0,"tip_d":2.0}"#,
+            ),
+            (
+                Cutter::Engraver {
+                    d: 3.175,
+                    angle: 30.0,
+                    tip_flat: 0.2,
+                },
+                r#"{"kind":"engraver","d":3.175,"angle":30.0,"tip_flat":0.2}"#,
+            ),
         ] {
             assert_eq!(serde_json::to_string(&c).unwrap(), text);
             assert_eq!(serde_json::from_str::<Cutter>(text).unwrap(), c);
@@ -534,6 +860,14 @@ mod tests {
             r#"{"kind":"ball","d":6,"r":1}"#,
             r#"{"kind":"bull","d":6,"corner_r":1}"#,
             r#"{"kind":"torus","d":6}"#,
+            // Every cone field is required, and each kind has its own tip field.
+            r#"{"kind":"vbit","d":6,"angle":90}"#,
+            r#"{"kind":"vbit","d":6,"tip_d":0}"#,
+            r#"{"kind":"vbit","angle":90,"tip_d":0}"#,
+            r#"{"kind":"vbit","d":6,"angle":90,"tip_flat":0}"#,
+            r#"{"kind":"engraver","d":6,"angle":90,"tip_d":0}"#,
+            r#"{"kind":"chamfer","d":6,"angle":90,"tip_d":0,"body_d":6}"#,
+            r#"{"kind":"v_bit","d":6,"angle":90,"tip_d":0}"#,
         ] {
             assert!(serde_json::from_str::<Cutter>(bad).is_err(), "{bad}");
         }

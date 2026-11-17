@@ -293,7 +293,7 @@ fn a_vertical_wall_is_followed_at_the_radius_and_its_top_edge_by_the_ball() {
             assert_eq!(rings.len(), 1);
             // The cutter's reach at the wall: its full radius, or less where the corner meets
             // the top edge (the check cutter's tip is `Z_MARGIN` lower).
-            let rc = cutter.corner_radius();
+            let rc = cutter.corner_radius().unwrap();
             let above = z - Z_MARGIN + rc - 10.0;
             let reach = if above > 0.0 {
                 3.0 - rc + (rc * rc - above * above).max(0.0).sqrt()

@@ -136,7 +136,8 @@ pub struct LibraryToolData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub number: Option<u32>,
     pub name: String,
-    /// Cutting shape: `flat`, `ball` or `bull`.
+    /// Cutting shape: the end mills `flat`, `ball` and `bull`, the cone kinds `vbit`, `chamfer`
+    /// and `engraver` (angles are included angles).
     pub cutter: Cutter,
     /// Measured cutting diameter (mm); replaces the nominal one everywhere when set.
     /// Default: none.

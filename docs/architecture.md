@@ -75,7 +75,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L5 | `pathcraft-engine` | Command registry, session and undo, pipeline (strategy, linking, post, oracle), the session's caches of parts, plans and judged runs (§9, "Reuse"), diagnostics | everything below |
 | L6 | `pathcraft-ui-egui` (`crates/ui-egui`), `pathcraft-mcp` (`crates/mcp`) | Front-end libraries: the egui shell and the MCP server. No CAM logic; they parse input and call commands. The UI crate is swappable | engine and job; geom and mesh for display (UI) |
 | L7 | `pathcraft` (`apps/pathcraft`), `pathcraft-cli` (`apps/pathcraft-cli`) | Binaries: the desktop app, and the CLI (friendly subcommands for common commands, `call` for any registry id, `mcp` for the stdio MCP server). They provide the `Host` (§9) and the last-resort panic guard (§13); the desktop app runs the engine on a thread of its own (§9.1) | L6, engine, job (the machine library); eframe, winit and rfd (the desktop app) |
-| — | `xtask` | `ci` (runs every gate below), `layers`, `wasm-check`, `golden`, `verify-corpus`, `step-corpus`, `floors`, `assets`, `docs`; `roadmap` prints each milestone's progress | anything (dev only) |
+| — | `xtask` | `ci` (runs every gate below), `layers`, `wasm-check`, `golden`, `verify-corpus`, `step-corpus`, `floors`, `assets`, `docs`, `site --check`; `roadmap` prints each milestone's progress; `site` writes the docs site to `target/site/` (§9, "The docs site") | anything (dev only) |
 
 Notes on the layers:
 
@@ -516,17 +516,33 @@ cutter shape, `measured_d`, flute length, shank diameter, stickout, gauge length
 feed presets, because a preset names a job `material` and L0 cannot depend on L1. Cutters are
 written `{"kind": "flat", "d": 6}`, `{"kind": "ball", "d": 6}` and
 `{"kind": "bull", "d": 6, "r": 1}`; a bull-nose's corner radius lies strictly between 0 and
-d/2, so each shape has one spelling. V-bit, drill, chamfer and engraver come with the
-strategies and oracle checks that use them (M5).
+d/2, so each shape has one spelling. The cone kinds are a cone from a tip flat up to a body
+diameter `d`, with a cylinder above: `{"kind": "vbit", "d": 6.35, "angle": 90, "tip_d": 0}`,
+`{"kind": "chamfer", "d": 12.7, "angle": 90, "tip_d": 1}` and
+`{"kind": "engraver", "d": 3.175, "angle": 30, "tip_flat": 0.2}`. Every `angle` is the
+**included angle**, between opposite flanks (above 0, below 180), as the tools are sold; the
+tip is at least 0 and below `d`. `d` is every kind's largest cutting diameter; a measured
+diameter applies to end mills only, since a cone's cut width comes from its angle and tip. A
+drill comes with the strategy and oracle check that use it (M5).
 
 `Cutter::profile(ρ) -> Option<z>` gives the height of the cutter's lower envelope above the tip
-at radial distance ρ, `None` beyond the radius. Every strategy and the simulator reason with
-this one function (the oracle re-implements its own copy, §2).
+at radial distance ρ, `None` beyond the radius; `Cutter::radius_at(h)` is its inverse, the
+radius at height h, and `Tool::cutting_radius(h)` ends it at the flute length. For a cone of tip
+radius a, half angle θ and body radius R: z = 0 to ρ = a, then z = (ρ − a) / tan θ up to R
+(`crates/tool/src/lib.rs`, `Source:` note). Every strategy and the simulator reason with this
+one function (the oracle re-implements its own copy, §2).
 
 Each operation decides which cutters it takes and refuses the others with `unsupported` at its
-`tool` (golden rule 2). Facing, profile, pocket, adaptive and drill take flat end mills only:
-they plan a flat floor at the tip and a vertical wall at the radius, which a rounded tip would
-not cut. The 3D operations take flat, ball and bull-nose end mills. The oracle simulates all three (§8).
+`tool` (golden rule 2). `OpKind::takes_cutter` lists every operation and cutter kind;
+`Job::validate`, the strategies' `Context::from_job` and `strategy::plan` refuse a cutter the
+operation's kind does not take (`crates/job/src/cutter.rs`), so no strategy models a cone as an
+end mill. Facing, profile, pocket, adaptive and drill narrow it further when planned: they take flat end
+mills only, since they plan a flat floor at the tip and a vertical wall at the radius, which a
+rounded tip would not cut. The 3D operations take flat, ball and bull-nose end mills. No
+operation takes a cone kind yet (engraving, chamfering and V-carving, M5). The oracle simulates
+the three end mills (§8) and is given the job's tools a program can call
+(`pathcraft_job::some_operation_takes`), so a job that only lists a cone tool is verified as
+without it, and a program that calls one is blocked as `unknown_tool`.
 
 **Lasers.** A laser head is a kind of tool of its own, `pathcraft_tool::Laser`
 (`crates/tool/src/laser.rs`), not a cutter kind: it has no flutes, shank, T number or ramp
@@ -974,8 +990,9 @@ golden-section search for ball and bull-nose) and its order-dependent checks
 as chords within `cell/20` that the safety checks treat conservatively, exact contact checks
 against `KeepOut` fixtures, the exact part check, the comparison with part + allowance and the
 achievable surface of the program's tools, the measured scallop for ball and bull-nose
-programs, and the JSON report. Cutters it does not simulate (the M5 kinds) are `block` findings
-(`invalid_input`) until their sweep lands, and so is rotary motion (M6,
+programs, the radial engagement of the cutting moves per operation the caller names
+(`verify_operations`, M4.1), and the JSON report. Cutters it does not simulate (the M5 kinds)
+are `block` findings (`invalid_input`) until their sweep lands, and so is rotary motion (M6,
 `unsupported_axis_mode`).
 
 ---
@@ -1004,6 +1021,18 @@ The commands of a build, each with its docs, params schema and output schema, ar
 `schemas/commands.json` (a snapshot test keeps it current) and `command.list` /
 `command.describe` at run time; each command's `docs()` is its reference. New commands go in
 `crates/engine/src/commands/<area>.rs`, registered in `commands::register`.
+
+**The docs site.** `cargo xtask site` generates static HTML from the repository alone: a page per
+command of `schemas/commands.json`, per data file schema in `schemas/`, per machine file in
+`machines/`, per dialect of `pathcraft_post::dialects::all()` (its facts from the `Dialect`
+value, its notes from the defining module's `//!` docs) and per Markdown doc. Nothing on it is
+written by hand twice: a command's page is its `docs()` and schemas, so the reference cannot
+drift from the build. The generator is xtask's own code with `pulldown-cmark` for Markdown (a
+static site tool would be a second toolchain, with a theme and fonts to audit, rule 8). The
+`site --check` gate of `cargo xtask ci` requires every internal link and anchor to resolve, a
+page for every command, format, machine, dialect and doc, and no empty page; external links are
+not fetched. The same inputs give the same bytes. CI builds the site on Linux x86_64 and keeps
+it as the run's `docs-site` artifact; it is published nowhere yet (docs/roadmap.md, "Open").
 
 * **One path in.** The `Registry` erases types to `invoke(id, serde_json::Value) ->
   Result<Value, CommandError>`. **UI, CLI, MCP and the control channel all go through
@@ -1040,9 +1069,17 @@ every file of a split job as one sequence on one stock, with the owner's toleran
 finding fails the command with `verification_failed` and every finding as a diagnostic, and no
 file is written; files are written only after every file of the setup has passed, and only from
 a `Verified` (§13). The result's `ops` (the post's line map) names the operation behind each
-line, so a front end can name the operation of a finding. `gcode.verify` builds the same oracle
-inputs for files given by path; a failed verification is a result (`pass: false`), not a
-command error.
+line, so a front end can name the operation of a finding. The oracle gets the same runs as its
+operations (`verify_operations`, oracle.md §1): one span per run, named by the operation's id,
+with the engagement target where the operation's kind declares one (`pipeline::op_spans`; no
+kind of the job format declares one before `adaptive`'s, M4.11). So every report the engine
+returns (`job.run`, `sim.render_png`, `gcode.verify`, the Verify tab) has the `engagement`
+section: each operation's largest radial engagement and where (oracle.md §2 step 3c), and
+`engagement_over_target` where an operation passes its target. `gcode.verify` builds the same
+oracle inputs for files given by path; it names their operations only when the files are the
+program the job posts for the setup, byte for byte (it generates and posts the job to compare),
+and otherwise reports the whole program's engagement with the info `lines_not_attributed`. A
+failed verification is a result (`pass: false`), not a command error.
 
 **Cancellation** (M2e.9, `geom::cancel`). `Ctx::cancel` holds the running command's token, which
 a front end may set from another thread. The engine checks it between parts, operations and the

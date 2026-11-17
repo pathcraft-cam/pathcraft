@@ -6,20 +6,22 @@
 //! outside B, the part of B's boundary inside A (reversed), and the part of A's boundary that
 //! lies on B's where the two bound their sets from opposite sides. Each boundary is split where
 //! it meets the other set's (`isect`, which reports the ends of collinear and co-circular
-//! overlaps, and one touching point where a line or circle is within `POINT_EPS` of tangent to
-//! a circle); where two segments overlap, each one's split points on the overlap split the
-//! other too. So the two boundaries are split alike along every stretch they share, and a piece
-//! lies on the other boundary exactly when a piece of it has the same ends and runs along it
-//! (its points at a quarter, a half and three quarters within `ON_EPS`); the two directions
-//! give the orientation. A piece that merely comes within `ON_EPS` of the other boundary (a
-//! tangent leaving it, a curve that nearly touches) is not on it. Every other piece is in or
-//! out by point containment at its middle. The kept pieces are joined end to end; where
-//! several leave one point the one turning furthest left is taken, which traces the boundary
-//! of a face of a subdivision with the face on its left (M. de Berg, O. Cheong, M. van Kreveld,
-//! M. Overmars, "Computational Geometry: Algorithms and Applications", 3rd ed., Springer 2008,
-//! §2.2), so regions that touch at a point stay apart. The closed curves become regions as
-//! offsets do: counter-clockwise curves are outer boundaries, clockwise ones holes. Arcs stay
-//! arcs.
+//! overlaps, one touching point where a line or circle is within `POINT_EPS` of tangent to a
+//! circle, and every end of a segment that lies within `ON_EPS` of the other, which near
+//! tangency the computed crossings can miss; each segment is split at its own point there,
+//! and the two are joined within the stitching tolerance); where two segments overlap, each
+//! one's split points on the overlap split the other too. So the two boundaries are split
+//! alike along every stretch they share, and a piece lies on the other boundary exactly when a
+//! piece of it has the same ends and runs along it (its points at a quarter, a half and three
+//! quarters within `ON_EPS`); the two directions give the orientation. A piece that merely
+//! comes within `ON_EPS` of the other boundary (a tangent leaving it, a curve that nearly
+//! touches) is not on it. Every other piece is in or out by point containment at its middle.
+//! The kept pieces are joined end to end; where several leave one point the one turning
+//! furthest left is taken, which traces the boundary of a face of a subdivision with the face
+//! on its left (M. de Berg, O. Cheong, M. van Kreveld, M. Overmars, "Computational Geometry:
+//! Algorithms and Applications", 3rd ed., Springer 2008, §2.2), so regions that touch at a
+//! point stay apart. The closed curves become regions as offsets do: counter-clockwise curves
+//! are outer boundaries, clockwise ones holes. Arcs stay arcs.
 
 use crate::Aabb2;
 use crate::GeomError;
@@ -39,6 +41,9 @@ use crate::offset::group;
 const ON_EPS: f64 = 1e-6;
 /// Pieces whose ends are this close (mm) are joined; shorter pieces are dropped.
 const STITCH_EPS: f64 = 1e-6;
+/// A meeting point farther (mm) than this from a segment is moved onto it to split it (`on`);
+/// crossings computed in the usual way lie within the rounding of both segments, far closer.
+const OFF_SEGMENT: f64 = 1e-10;
 /// Closed curves enclosing less area (mm²) are dropped.
 const MIN_LOOP_AREA: f64 = 1e-9;
 /// Tangent directions closer than this (radians) are the same when choosing the next piece.
@@ -113,10 +118,10 @@ pub fn difference(
                     return Err(too_many);
                 }
                 if let Some(sp) = a_splits.get_mut(i) {
-                    sp.push((u, p));
+                    sp.push((u, on(s, u, p)));
                 }
                 if let Some(sp) = b_splits.get_mut(j) {
-                    sp.push((v, p));
+                    sp.push((v, on(t, v, p)));
                 }
             }
         }
@@ -144,7 +149,7 @@ pub fn difference(
                     if count > limits.max_intersections {
                         return Err(too_many);
                     }
-                    shared.push((to_a, k, u, p));
+                    shared.push((to_a, k, u, on(seg, u, p)));
                 }
             }
         }
@@ -195,6 +200,18 @@ pub fn difference(
     })?;
     out.extend(regions);
     Ok(out)
+}
+
+/// A split point of `s` at parameter `u` for the meeting point `p`: `p` itself, or the point of
+/// `s` at `u` where `p` lies off `s` (a touching point or another segment's end, up to
+/// `ON_EPS` away), so that every piece lies on its segment; the two segments' points are
+/// joined within `STITCH_EPS` like any others.
+fn on(s: &Seg, u: f64, p: Vec2) -> Vec2 {
+    if s.distance(p) > OFF_SEGMENT {
+        s.at(u)
+    } else {
+        p
+    }
 }
 
 fn overlap(x: Aabb2, y: Aabb2) -> bool {

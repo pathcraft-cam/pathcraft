@@ -647,6 +647,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 **Owner decisions and actions**
 
+- Publishing the docs site (M5.33): CI builds it from every commit and keeps it as the
+  `docs-site` artifact only. Where it goes (GitHub Pages needs a public repository or a paid
+  plan for a private one; another host), under which address, and from which branch or tag is
+  the owner's decision; publishing adds a deploy job with its own permissions.
 - Reinstate the full CI (D46): set `FULL_CI` to `true`, check the first full run on `main`, then
   remove the D46 switch from `.github/workflows/ci.yml` and the "Reduced CI" paragraph above.
 - Arm runners (`ubuntu-24.04-arm`, `windows-11-arm`) may be unavailable to a private repository
@@ -694,9 +698,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
   those listed in §2 step 1 block (`W-LIMIT` does, the others warn); "rapids across the part"
   read as rapids whose footprint overlaps the stock or part box; `allowance_xy` as a dilation of
   the part's height field; ignore regions as XY rectangles.
-- [oracle.md](oracle.md) §5 (owner path) describes `expect.json` and `verify-corpus` for the
-  job's own dialect only; the corpus also runs on every other dialect of the build, with the
-  floors or the skip of each in `expect.json` `dialects` (M5.21, [corpus/README.md](../corpus/README.md)).
 - A `linuxcnc` reader profile with LC-G's own arc tolerance (owner path, `crates/gcode/`); the
   engine reads LinuxCNC output with the stricter RS274NGC profile (0.002 mm). Deferred: only
   hand-written LinuxCNC files need it.
@@ -793,14 +794,21 @@ Items that belong to no work package yet. Remove an item when a package takes it
   its material to M4.5's trochoids and reports it (`engagement_limited`).
 - The engagement is kept at the samples (0.03 tool radii apart, 2° of turn on arcs) less 1.5°;
   between samples it was found up to 0.6° above that on the test shapes at 0.01 mm. The
-  oracle's reading (a ring 0.035 mm outside the edge on a 0.05 mm grid) is not compared yet
-  (M4.12).
+  oracle reads more (a ring 0.035 mm outside the edge on a 0.05 mm grid): on a 24 × 16 mm
+  pocket 3 mm deep in two levels, 6 mm tool, target 90°, 93.9° where the plan says 87.4°, within
+  the D71 limit by 1.1° (`engine::engagement_tests`). The corpus pockets are compared in M4.12.
 - The part derived from a drawing (`pathcraft-reference`, an oracle path, D36) has no reading
   of `adaptive`, whose removal is a pocket's (its regions down to its bottom): a setup with an
   adaptive operation needs `verify_part`, else `job.run` is `unsupported` at it. The reference's
   arm for it is the owner's to assign.
 - `op.region` shades an adaptive operation with its pocket's area; the slivers its corner
   radius leaves in the walls' corners (reported as `engagement_limited`) are not cut out of it.
+- `geom::offset` fails on a region that pinches to zero width: an island exactly two offset
+  distances from a wall gives two offsets meeting along a stretch from opposite sides, and the
+  grouping finds no outer boundary for the island's ring ("offsetting failed"). Pocket and
+  adaptive meet it on such layouts, e.g. a 4 mm tool with the island's top at y = 22 and the wall
+  at y = 26; the reproducers are in the commit that added this item.
+- Adaptive plans around a round island with 4–8 mm tools can take over two minutes.
 
 **Desktop UI, engine and front ends**
 

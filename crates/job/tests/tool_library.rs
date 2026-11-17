@@ -221,8 +221,29 @@ fn demo_library_is_valid_and_marked_demo() {
         .iter()
         .map(|t| t.tool.cutter.kind_name())
         .collect();
-    for k in ["flat end mill", "ball end mill", "bull-nose end mill"] {
+    for k in [
+        "flat end mill",
+        "ball end mill",
+        "bull-nose end mill",
+        "V-bit",
+        "chamfer mill",
+        "engraver",
+    ] {
         assert!(kinds.contains(&k), "{k}");
+    }
+    // The cone kinds, which no operation takes yet, say so and carry no presets.
+    for t in demo
+        .tools
+        .iter()
+        .filter(|t| t.tool.cutter.corner_radius().is_none())
+    {
+        assert!(t.presets.is_empty(), "{}", t.id);
+        assert!(
+            t.notes.contains("every operation refuses it"),
+            "{}: {}",
+            t.id,
+            t.notes
+        );
     }
 }
 

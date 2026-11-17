@@ -305,6 +305,17 @@ impl Shell {
                 &r.ops,
             ));
         }
+        // The oracle's radial engagement per operation (M4.1), one line each.
+        if !r.engagement.is_empty() {
+            egui::CollapsingHeader::new("Largest radial engagement per operation")
+                .id_salt("verify_engagement")
+                .default_open(true)
+                .show(ui, |ui| {
+                    for e in &r.engagement {
+                        theme::hint(ui, r.engagement_words(e));
+                    }
+                });
+        }
         let groups = r.groups();
         let mut locate = None;
         let mut ack = None;

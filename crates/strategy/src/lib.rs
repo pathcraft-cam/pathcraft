@@ -278,8 +278,21 @@ pub trait Strategy {
     fn plan(&self, ctx: &Context) -> Result<Plan, StrategyError>;
 }
 
-/// Plans one operation.
+/// Plans one operation. A cutter its kind does not take is `unsupported` at the operation's
+/// `tool` before any strategy sees it (`pathcraft_job::cutter_problem`).
 pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
+    if let Some(message) = pathcraft_job::cutter_problem(
+        kind,
+        &ctx.tool.cutter,
+        kind.name(),
+        &format!("tool T{} ({})", ctx.tool.number, ctx.tool.name),
+    ) {
+        return Err(StrategyError::new(
+            code::UNSUPPORTED,
+            format!("{}/tool", ctx.op_pointer),
+            message,
+        ));
+    }
     match kind {
         OpKind::Facing(f) => f.plan(ctx),
         OpKind::Profile(p) => p.plan(ctx),
@@ -362,6 +375,21 @@ pub fn flat_end_mill(ctx: &Context, operation: &str) -> Result<f64, StrategyErro
                 ),
             ))
         }
+        pathcraft_tool::Cutter::Vbit { .. }
+        | pathcraft_tool::Cutter::Chamfer { .. }
+        | pathcraft_tool::Cutter::Engraver { .. } => Err(StrategyError::new(
+            code::UNSUPPORTED,
+            format!("{}/tool", ctx.op_pointer),
+            format!(
+                "{operation} cuts with a flat end mill only: tool T{} ({}) is of cutter kind `{}` \
+                 ({}), whose cone would leave material where {operation} plans a flat floor and \
+                 a vertical wall",
+                tool.number,
+                tool.name,
+                tool.cutter.kind(),
+                tool.cutter.kind_name()
+            ),
+        )),
     }
 }
 
@@ -394,7 +422,9 @@ pub fn fixed_axis(policy: &ToolAxis, op_pointer: &str) -> Result<UnitVec3, Strat
 }
 
 /// Checks that `kind` plans with its flat end mill in `c` and refuses a ball and a bull-nose
-/// end mill of the same diameter with `unsupported` at the operation's tool, naming both.
+/// end mill of the same diameter with `unsupported` at the operation's tool, naming both; and
+/// the cone kinds, which `plan` refuses before the strategy sees them (and `flat_end_mill`
+/// would too).
 #[cfg(test)]
 pub(crate) fn assert_refuses_round_cutters(c: &Context, kind: &OpKind, operation: &str) {
     use pathcraft_tool::Cutter;
@@ -424,6 +454,55 @@ pub(crate) fn assert_refuses_round_cutters(c: &Context, kind: &OpKind, operation
                 e.message
             );
         }
+    }
+    for cutter in [
+        Cutter::Vbit {
+            d,
+            angle: 90.0,
+            tip_d: 0.0,
+        },
+        Cutter::Chamfer {
+            d,
+            angle: 90.0,
+            tip_d: d / 4.0,
+        },
+        Cutter::Engraver {
+            d,
+            angle: 30.0,
+            tip_flat: 0.2,
+        },
+    ] {
+        let mut c = c.clone();
+        c.tool.cutter = cutter;
+        let e = plan(kind, &c).unwrap_err();
+        assert_eq!(e.code, code::UNSUPPORTED, "{operation}, {cutter:?}: {e:?}");
+        assert_eq!(e.pointer, format!("{}/tool", c.op_pointer));
+        assert_eq!(
+            e.message,
+            format!(
+                "{} does not cut with {}s, and tool T{} ({}) is one (cutter kind `{}`); {} cuts \
+                 with flat end mills",
+                kind.name(),
+                cutter.kind_name(),
+                c.tool.number,
+                c.tool.name,
+                cutter.kind(),
+                kind.name()
+            )
+        );
+        let e = flat_end_mill(&c, operation).unwrap_err();
+        assert_eq!(e.code, code::UNSUPPORTED);
+        assert_eq!(e.pointer, format!("{}/tool", c.op_pointer));
+        assert!(
+            e.message.starts_with(&format!(
+                "{operation} cuts with a flat end mill only: tool T{} ({}) is of cutter kind `{}`",
+                c.tool.number,
+                c.tool.name,
+                cutter.kind()
+            )),
+            "{}",
+            e.message
+        );
     }
 }
 

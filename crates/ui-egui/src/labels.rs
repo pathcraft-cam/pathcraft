@@ -211,6 +211,9 @@ pub(crate) const CUTTER: Table = Table {
         ("flat", "Flat end mill"),
         ("ball", "Ball end mill"),
         ("bull", "Bull-nose end mill"),
+        ("vbit", "V-bit"),
+        ("chamfer", "Chamfer mill"),
+        ("engraver", "Engraver"),
     ],
 };
 

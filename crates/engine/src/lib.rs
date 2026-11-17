@@ -502,6 +502,10 @@ mod rest_tests;
 #[cfg(test)]
 mod cancel_tests;
 #[cfg(test)]
+mod cutter_kinds_tests;
+#[cfg(test)]
+mod engagement_tests;
+#[cfg(test)]
 mod laser_tests;
 #[cfg(test)]
 mod machine_library_tests;
