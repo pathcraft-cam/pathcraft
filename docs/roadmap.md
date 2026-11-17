@@ -795,6 +795,12 @@ Items that belong to no work package yet. Remove an item when a package takes it
   between samples it was found up to 0.6° above that on the test shapes at 0.01 mm. The
   oracle's reading (a ring 0.035 mm outside the edge on a 0.05 mm grid) is not compared yet
   (M4.12).
+- `geom::offset` fails on a region that pinches to zero width: an island exactly two offset
+  distances from a wall gives two offsets meeting along a stretch from opposite sides, and the
+  grouping finds no outer boundary for the island's ring ("offsetting failed"). Pocket and
+  adaptive meet it on such layouts, e.g. a 4 mm tool with the island's top at y = 22 and the wall
+  at y = 26; the reproducers are in the commit that added this item.
+- Adaptive plans around a round island with 4–8 mm tools can take over two minutes.
 
 **Desktop UI, engine and front ends**
 
