@@ -37,6 +37,12 @@ use pathcraft_geom::m;
 pub struct Program {
     pub events: Vec<Event>,
     pub warnings: Vec<Diagnostic>,
+    /// Per linear axis (X, Y, Z): the index in `events` of the first motion that sets the axis
+    /// to a programmed place (an axis word in absolute distance mode, or under G53), `None` when
+    /// the program has none. Before that event the axis is where [`Machine::start`] put it plus
+    /// what incremental words added: the reader's assumption, not the program's statement. From
+    /// it on, the axis no longer depends on the start.
+    pub axis_set: [Option<usize>; 3],
 }
 
 /// Reads G-code text: lexes and interprets every line up to M2/M30 or the closing `%`. The
@@ -146,6 +152,11 @@ impl<'a> Reader<'a> {
         &self.it.events
     }
 
+    /// [`Program::axis_set`] of the lines read so far.
+    pub fn axis_set(&self) -> [Option<usize>; 3] {
+        self.it.axis_set
+    }
+
     /// The check [`read`] makes at the end of the text, as if the text ended here: an opening
     /// `%` without its closing `%` is an error.
     pub fn check_end(&self) -> Result<(), Diagnostic> {
@@ -157,6 +168,7 @@ impl<'a> Reader<'a> {
     pub fn finish(self) -> Result<Program, Diagnostic> {
         self.pct.finish()?;
         Ok(Program {
+            axis_set: self.it.axis_set,
             events: self.it.events,
             warnings: self.sink.finish(),
         })
@@ -327,6 +339,8 @@ struct Interp<'a> {
     flood: bool,
     mist: bool,
     pos: Joints,
+    /// [`Program::axis_set`] so far.
+    axis_set: [Option<usize>; 3],
     /// The line of a G28/G30 move: the position since then is controller state.
     pos_lost: Option<usize>,
     moved: bool,
@@ -394,6 +408,7 @@ impl<'a> Interp<'a> {
             flood: false,
             mist: false,
             pos: machine.start,
+            axis_set: [None; 3],
             pos_lost: None,
             moved: false,
             warned_nounits: false,
@@ -844,7 +859,9 @@ impl<'a> Interp<'a> {
                     }
                     let has_axis = LINEAR.iter().chain(&ROTARY).any(|&l| cls.has(l));
                     if has_axis {
+                        let set = self.sets_axes(&cls, false);
                         let via = self.target(&mut cls, false, line)?;
+                        self.mark_axes(set);
                         self.emit(
                             EventKind::Rapid {
                                 from: self.pos,
@@ -998,6 +1015,7 @@ impl<'a> Interp<'a> {
                 ),
             ));
         }
+        let set = self.sets_axes(cls, g53.is_some());
         let to = self.target(cls, g53.is_some(), line)?;
         let from = self.pos;
         let kind = match motion {
@@ -1013,10 +1031,32 @@ impl<'a> Interp<'a> {
             }
             Motion::Arc { ccw } => self.arc(cls, from, to, ccw, line, col, sink)?,
         };
+        self.mark_axes(set);
         self.emit(kind, line, col)?;
         self.pos = to;
         self.moved = true;
         Ok(())
+    }
+
+    /// The linear axes the block's words set to a programmed place: a word in absolute distance
+    /// mode or under G53. Read before [`Interp::target`] takes the words.
+    fn sets_axes(&self, cls: &Cls, g53: bool) -> [bool; 3] {
+        let abs = g53 || self.distance == Distance::Absolute;
+        [
+            abs && cls.has(b'X'),
+            abs && cls.has(b'Y'),
+            abs && cls.has(b'Z'),
+        ]
+    }
+
+    /// Records the event about to be emitted as the first that sets the axes of `set`.
+    fn mark_axes(&mut self, set: [bool; 3]) {
+        let next = self.events.len();
+        for (slot, s) in self.axis_set.iter_mut().zip(set) {
+            if s && slot.is_none() {
+                *slot = Some(next);
+            }
+        }
     }
 
     fn target(&self, cls: &mut Cls, g53: bool, line: usize) -> Result<Joints, Diagnostic> {

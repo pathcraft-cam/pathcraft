@@ -1,6 +1,6 @@
 # Oracle (`oracle/`, crate `pathcraft-oracle`) **[ORACLE]**
 
-> **Last reviewed:** 2026-11-03 (M2b close)
+> **Last reviewed:** 2026-11-15 (review against the code after the M2e and M2f closes)
 
 This file belongs to the owner. Nothing in it changes without the owner's approval (AGENTS.md
 rule 1 and "Owner questions"); it is a separate file so that `CODEOWNERS` can protect it. The
@@ -50,7 +50,8 @@ verify(gcode_text, VerifyInput {
     expect: Expectations { allowance_xy, allowance_z, scallop_max, rapid_policy, ignore_regions: [],
                            clearance: Plane { z } | Cylinder { point, axis, radius } },
     resolution: Resolution { cell: 0.05 mm },   # from tolerances.json
-    start: Vec3,                   # the tool tip before the first move (WCS); rotary axes start at 0
+    start: Vec3,                   # where the reader puts the tool tip before a file's first move (WCS): an
+                                   # assumption, not a fact (§2 step 2, "Start position"); rotary axes start at 0
     tessellation_tol: Option<f64>, # the importer's tessellation tolerance, when known; stated in the report
 }) -> Report
 ```
@@ -123,6 +124,20 @@ on fresh stock would let a rapid through remaining material pass as a move throu
    * `S` is within `[rpm_min, rpm_max]` whenever the spindle is on. No feed move into stock with
      the spindle off (checked in step 3).
    * Every `T` used has a tool definition.
+   * **Start position.** Where the machine stands when a file starts is unknown: the operator
+     has just loaded a tool and set Z zero, and the text cannot say. `start` only gives the
+     reader a place to count from. Until the program has set a linear axis itself (an axis word
+     in absolute distance mode, or under G53; an incremental word sets nothing), the reader's
+     value for it is that assumption. A move that begins while X, Y or Z is unset is verified
+     only when its path cannot depend on the assumption: a straight move along Z alone that ends
+     at a programmed height on or above the clearance plane (the retract that opens a file), or
+     a straight move in XY alone at a programmed height on or above the clearance plane. Any
+     other move from there (a rapid with X, Y and Z together, a descent before X and Y are set,
+     an arc) is the `block` finding `start_unknown`, at its line. This holds for every file of a
+     split job: the files run on one stock model, but each starts with the machine anywhere.
+     Why: read from an assumed (0, 0, safe Z), a first `G0 X0 Y0 Z2` is a move along Z through
+     air; on the machine it is a diagonal or dog-leg rapid below the clearance plane from
+     wherever the tool was (issue #229; tests in `oracle/tests/start.rs`).
    * Envelope: every endpoint, and the extreme points of every arc (axis-aligned bbox of the arc),
      lies within the axis travel (`Limits.axes`, rotary axes included). This is absolute if
      `wcs_origin` is known, otherwise a span check plus a warning. The per-axis feed check covers
@@ -198,7 +213,9 @@ pub trait HeightField: StockModel {
      it is to that line (only forward; an earlier point is an error, and the caller goes back
      from a clone it kept), `stock()` is then bit for bit `stock_snapshots` at that point, and
      `take_changed()` gives the smallest rectangle of grid cells holding every cell whose height
-     changed since it was last called. The reader goes forward only: nothing a line gives
+     or blame changed since it was last called: the cells the moves lowered and, where a file
+     stops reading after lines that cut, the cells put back to the stock from before it (cells
+     inside the rectangle may be unchanged). The reader goes forward only: nothing a line gives
      depends on the lines after it, and the one check at the end of the text is an opening `%`
      without its closing one (`pathcraft_gcode::Reader`, one line at a time; `read` is it run
      to the end). So the snapshot rules come to one: the stock at line `L` of a file is the
@@ -209,8 +226,11 @@ pub trait HeightField: StockModel {
      the stock from before that file.
    * **Cancellation** (issue #213): `verify_sequence_cancellable`, `stock_snapshots_cancellable`
      and `StockPlayer::advance_to_cancellable` take the command's `geom::Cancel` token. They
-     check it between moves, between the pieces of a long move, and every few thousand cells or
-     items in the comparison with the part. Once the token is set, a verification returns
+     check it between moves, between the pieces of a long move, every few thousand cells or
+     items in the comparison with the part, in the closing of the achievable surface (once per
+     row it filters, and every few hundred cells of a ball or bull-nose closing), and, in the
+     player, every few thousand lines while it reads a file it enters. The rasterising of the
+     part has no checkpoint (about 0.1 s on `17-hemisphere-r25`). Once the token is set, a verification returns
      `Cancelled` and never a report, so a part-way verification cannot read as a pass. A
      snapshot call returns the error `cancelled` and never a stock. A player stops only at a
      line whose stock it holds, between where it was and where it was going; `position()` says
@@ -409,7 +429,7 @@ pub trait HeightField: StockModel {
 
    | Severity | Effect | Findings |
    |---|---|---|
-   | **block** | The program fails. `job.run` returns the error `verification_failed` with every finding as a diagnostic, and writes no file (architecture §13). | `parse_error` and `unsupported_construct` (step 1), `unsupported_axis_mode`, `unsupported` (a construct or input this build cannot judge yet: keep-down rapids, an arc of too many chords, a machine-frame fixture without `wcs_origin`, a stock that needs more cells than the cap even at the coarsest cell size), `invalid_input` (malformed oracle input: non-finite limits, bad tool data or another cutter kind (§1), stock coordinates too large for the grid), `preamble`, `feed_limit`, `rpm_limit`, `feed_missing` (feed move without F), `unknown_tool`, `envelope`, `rapid_contact`, `rapid_clearance`, `shank_contact`, `fixture_contact`, `spindle_off_cut`, `ramp_angle`, `gouge` (either finder), `part_not_closed` |
+   | **block** | The program fails. `job.run` returns the error `verification_failed` with every finding as a diagnostic, and writes no file (architecture §13). | `parse_error` and `unsupported_construct` (step 1), `unsupported_axis_mode`, `unsupported` (a construct or input this build cannot judge yet: keep-down rapids, an arc of too many chords, a machine-frame fixture without `wcs_origin`, a stock that needs more cells than the cap even at the coarsest cell size), `invalid_input` (malformed oracle input: non-finite limits, bad tool data or another cutter kind (§1), stock coordinates too large for the grid), `preamble`, `feed_limit`, `rpm_limit`, `feed_missing` (feed move without F), `unknown_tool`, `envelope`, `start_unknown`, `rapid_contact`, `rapid_clearance`, `shank_contact`, `fixture_contact`, `spindle_off_cut`, `ramp_angle`, `gouge` (either finder), `part_not_closed` |
    | **warn** | The file is written. The warning stays visible until the job changes and can be acknowledged, not hidden (architecture §9.1). | `unexpected_leftover` (each region with location, area and max height), `engagement_over_target` (step 3c, D71), `envelope_span_only` (no `wcs_origin`), `grid_coarsened` (by the cell cap, §3), `gcode_warning` (a parser warning not listed in step 1, with its code) |
    | **metric** | A number in the report; the corpus compares it with its floors (§5). | coverage, removed volume, max leftover, the radial engagement per operation (step 3c), measured scallop (`scallop_mm`: the highest stock above its target among the cells counted as covered outside ignore regions, normal to the part's surface; reported for programs with a ball or bull-nose cutter), `ignored_leftover` (leftover in a declared `ignore_region`, with its area), resolution and error bounds, the blind-spot statement, runtime |
 
@@ -468,8 +488,25 @@ stays bit-identical:
   order.
 * Different checks and different corpus cases are independent anyway.
 
-A faster path, such as exact per-cell segment minima, can be added later as a second
-implementation that must agree with the simple one.
+A faster path must agree with the simple one, which stays as the reference its tests compare
+it with (`oracle/tests/reference_equal.rs`). Two are in use, and both skip only work whose
+result is known beforehand:
+* The sweep (`Heightmap::cut`, reference `cut_reference`: every cell of the move's box) leaves
+  out cells farther from the move's line than the tool reaches, the shank test where the stock
+  stands no higher than the shank's lowest point, and the cutter where the stock already stands
+  no higher than the tip's lowest point (for a ball or bull-nose cutter: plus its profile at
+  the cell's distance from the move). Stock heights, blame and every observation of the move
+  are bit for bit the reference's.
+* The exact part check (`ExactPart::gouge`, reference `gouge_reference`: the depth of every
+  triangle in the swept cutter's box) leaves out a triangle the cutter cannot enter by more
+  than `tol.gouge` anywhere along the move: one whose distance in XY from the move is at least
+  `R − tol.gouge` (flat end mill) or `R` (ball, bull-nose), or whose top lies below the lowest
+  tip height plus the profile at that distance, or, for a ball or bull-nose cutter, which stays
+  farther than `ρ − tol.gouge` from the body the cutter's core sweeps along the move (the hull
+  of the core at its two ends; one distance query for the whole move). The reference computes a depth of at most
+  `tol.gouge` for such a triangle and discards it. For a ball or bull-nose cutter this rests
+  on the depth search (GJK, §2 step 3b) separating two bodies at least `tol.gouge` apart
+  before its steps run out, which the tests check on triangles around the cutter.
 
 **Cost of the achievable surface.** By brute force the closing (§2, step 4) costs about cells ×
 footprint per tool and pass: 100 × 100 mm at 0.05 mm with a 6 mm ball is 4 M × 11 k ≈ 10¹¹
@@ -528,22 +565,32 @@ report counts them (`achievable_skipped_cells`).
 ## 5. Reference corpus (`corpus/`)
 
 Each part directory holds `job.json`, the part (`part.stl`, `part.dxf` or `part.svg`; STEP
-files are not committed here: the NIST STEP corpus lives in `p3rd1x/pathcraft-corpus` (D50); fetching
-it at a pinned commit by `xtask` is planned in roadmap package M3.12 and not built yet), `expect.json` and `README.md` (what it tests). `expect.json` names the job
+files are not committed here: the NIST STEP corpus lives in `p3rd1x/pathcraft-corpus` (D50), and
+`cargo xtask step-corpus` fetches it at a pinned commit, checks every file against that commit's
+checksums and imports it; [workflow.md](workflow.md#corpus-files-d50)), `expect.json` and `README.md` (what it tests). `expect.json` names the job
 and the applicable operations (descriptive; no code reads them), and holds the part's **floors**: `min_coverage_pct`,
 `max_gouge_mm`, `max_leftover_mm` (the largest height of unexpected leftover above its target,
 not an area) and `max_warnings` (the report's `warn` findings). Planned, not built yet: a
 runtime floor (max runtime ×) and a floor on the area of declared `ignore_regions`.
 
+The corpus runs on every dialect of the build (M5.21), today GRBL 1.1 and LinuxCNC. `floors`
+are those of the job's machine's own dialect. `dialects` holds, for every other dialect, either
+the floors of the same job on the same machine with that controller (`{ "floors": { … } }`,
+naming every metric) or why the job does not apply there (`{ "skip": "<reason>" }`), so no part
+is left out silently; an engine test (`every_part_names_every_other_dialect`) holds the entries
+to the posts of the build. The goldens of another dialect live in
+`tests/golden/<part>/<dialect>/`.
+
 The parts: 01-block, 02-wide-plate, 03-inch-block, 04-offset-wcs and 05-two-tools (facing, STL);
 06-profile-plate, 07-pocket-rect, 08-pocket-island, 09-drill-grid, 10-svg-bracket, 11-inch-dxf,
 12-nested-pockets, 13-slot-inside, 14-star-pocket, 15-plate-two-tools and 16-linuxcnc-plate
-(profile, pocket and drill on DXF and SVG drawings; 15-plate-two-tools also faces). Planned: hemisphere R25, stepped bosses and
-a thin wall of 0.8 mm (M3); a chamfered block, engraved text (single-line font) and a PCB
-isolation board (M5).
+(profile, pocket and drill on DXF and SVG drawings; 15-plate-two-tools also faces);
+17-hemisphere-r25, 18-stepped-bosses, 19-thin-wall (a wall of 0.8 mm) and 20-freeform (Z-level
+roughing on meshes generated in code). Planned: a chamfered block, engraved text
+(single-line font) and a PCB isolation board (M5).
 
 `cargo xtask verify-corpus` runs every part's whole job through engine → post → oracle
-(`pathcraft-cli run`) and writes `target/corpus/report.json`. It fails if: a run fails; the
+(`pathcraft-cli run`), once per dialect it applies to, and writes `target/corpus/report.json`. It fails if: a run fails; the
 oracle report does not pass (any `block` finding); any diagnostic is an error; any metric is
 worse than its floor; or any floor of a part in the tree is weaker than on `main` or `HEAD`, or
 removed (floors only rise; checked against `git show
