@@ -956,8 +956,11 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "E-UNITS-MID",
         "Units changed during the program",
-        "G20/G21 changes the units after motion has started.",
-        "Set the units once, before the first move.",
+        "G20/G21 changes the units after motion has started, or while a feed (F) is set. \
+         Controllers differ on whether a set feed converts to the new units, so the feed the \
+         machine uses cannot be known.",
+        "Set the units once, before the first move and before any F; after a change, state F \
+         again on a later line.",
     ),
     e(
         "E-WCS-MID",
