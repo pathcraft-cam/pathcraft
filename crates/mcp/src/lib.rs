@@ -126,13 +126,22 @@ pub fn tool_name(id: &str) -> String {
     id.replace('.', "_")
 }
 
-/// The tool description: the command's summary, then its markdown body.
-fn description(e: &Entry) -> String {
-    if e.docs.body.is_empty() {
-        e.docs.summary.clone()
-    } else {
-        format!("{}\n\n{}", e.docs.summary, e.docs.body)
+/// The tool description: the command's summary, its markdown body (when to call it, what it
+/// returns, its errors and what to do about each), and where its examples are: `tools/list`
+/// has no place for them, `command_describe` returns them with their expected results.
+pub fn description(e: &Entry) -> String {
+    let mut d = e.docs.summary.clone();
+    if !e.docs.body.is_empty() {
+        d.push_str("\n\n");
+        d.push_str(&e.docs.body);
     }
+    d.push_str(
+        "\n\nExamples, with the result or error each gets, and the output schema: \
+         `command_describe` with `{\"id\": \"",
+    );
+    d.push_str(e.id);
+    d.push_str("\"}`.");
+    d
 }
 
 /// One `tools/list` entry.

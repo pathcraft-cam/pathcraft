@@ -104,6 +104,115 @@ fn documented_examples_run() {
     }
 }
 
+/// M5.35: every command's docs are complete (`commands::meta::doc_problems`): a summary, a body
+/// naming every error code its examples show, an example, and a description for every
+/// parameter. The MCP tool descriptions and the docs site are made from them.
+#[test]
+fn every_command_is_fully_documented() {
+    let problems: Vec<String> = Registry::new()
+        .entries()
+        .flat_map(commands::meta::doc_problems)
+        .collect();
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// A command whose docs lack something, for the completeness check.
+struct Undocumented;
+
+/// A step of the undocumented command: one variant described, its field not.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[allow(dead_code)]
+enum UndocumentedStep {
+    /// Move by a vector.
+    Move { by: f64 },
+    /// Turn.
+    Turn {
+        /// Degrees.
+        degrees: f64,
+    },
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(tag = "op", rename_all = "snake_case")]
+#[allow(dead_code)]
+enum UndocumentedTagged {
+    /// Remove.
+    Remove {
+        /// Where.
+        path: String,
+    },
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[allow(dead_code)]
+struct UndocumentedParams {
+    /// Described.
+    described: String,
+    bare: Option<u32>,
+    steps: Vec<UndocumentedStep>,
+    /// Tagged, its tag describing itself.
+    tagged: UndocumentedTagged,
+}
+
+impl Command for Undocumented {
+    const ID: &'static str = "test.undocumented";
+    type Params = UndocumentedParams;
+    type Output = ();
+    fn docs() -> CommandDocs {
+        CommandDocs {
+            summary: " ".into(),
+            body: String::new(),
+            read_only: true,
+            examples: vec![],
+        }
+    }
+    fn run(_: &mut Ctx, _: Self::Params) -> Result<Output<()>, CommandError> {
+        Ok(Output::new(()))
+    }
+}
+
+#[test]
+fn the_docs_check_refuses_what_is_missing() {
+    let mut r = Registry {
+        entries: BTreeMap::new(),
+    };
+    r.add::<Undocumented>();
+    let e = r.get(Undocumented::ID).unwrap();
+    let p = commands::meta::doc_problems(e);
+    let has = |s: &str| p.iter().any(|x| x.contains(s));
+    assert!(has("no summary"), "{p:#?}");
+    assert!(has("no body"), "{p:#?}");
+    assert!(has("no example"), "{p:#?}");
+    assert!(has("`/properties/bare` has no description"), "{p:#?}");
+    assert!(has("`/properties/steps` has no description"), "{p:#?}");
+    // A variant's field needs a description; its key (`move`) and a tag (`op`) do not.
+    assert!(
+        has("/oneOf/0/properties/move/properties/by` has no description"),
+        "{p:#?}"
+    );
+    assert!(!has("/properties/move`"), "{p:#?}");
+    assert!(!has("/properties/op`"), "{p:#?}");
+    assert!(!has("described"), "{p:#?}");
+    assert!(!has("degrees"), "{p:#?}");
+    assert_eq!(p.len(), 6, "{p:#?}");
+
+    // An error code an example shows must be named in the summary or body.
+    let mut docs = Registry::new().get("job.get").unwrap().docs.clone();
+    docs.body = docs.body.replace("`no_open_job`", "the error");
+    let entry = Entry {
+        id: "job.get",
+        docs,
+        params_schema: json!({ "type": "object" }),
+        output_schema: json!({}),
+        invoke: |_, _| Ok(Value::Null),
+    };
+    assert_eq!(
+        commands::meta::doc_problems(&entry),
+        ["job.get: an example fails with `no_open_job`, which the summary and body do not name"]
+    );
+}
+
 /// AGENTS.md rule 3 and architecture §13: every command survives empty and garbage params.
 #[test]
 fn every_command_survives_empty_and_garbage_params() {

@@ -34,10 +34,16 @@ impl Command for Validate {
     fn docs() -> CommandDocs {
         CommandDocs {
             summary: "Check a job file against pathcraft.job/1 and report every problem with its location.".into(),
-            body: "Give `path` or an inline `job`. On failure the error code is `invalid_job` and \
-                   `diagnostics` lists every problem with a JSON pointer (or line and column for \
-                   syntax errors). Multi-axis values this build cannot machine report \
-                   `unsupported_axis_mode`. Part files are not read."
+            body: "Call it after writing or changing a job and before `job.run`: it is fast and \
+                   reads no part files. Give `path`, `session: true` (the job open in the \
+                   session, with its unsaved edits) or an inline `job`. Returns the job's \
+                   machine id and how many tools, parts, setups and operations it has.\n\n\
+                   Errors: `invalid_job` with `diagnostics` listing every problem with a JSON \
+                   pointer into the job (or line and column for syntax errors): fix each one and \
+                   validate again. Multi-axis values this build cannot machine report \
+                   `unsupported_axis_mode`. `invalid_params` without exactly one of `path`, \
+                   `session: true` and `job`; `io` when the file cannot be read (missing, or \
+                   outside the MCP server's workspace roots)."
                 .into(),
             read_only: true,
             examples: vec![

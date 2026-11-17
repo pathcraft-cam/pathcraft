@@ -201,7 +201,13 @@ impl Command for Region {
                    curves) is the error its calculation would give. Problems are located in the \
                    job with the operation in place. A tool axis other than +Z is \
                    `unsupported_axis_mode`. The 3D view shades it while the operation's \
-                   geometry is chosen."
+                   geometry is chosen. Call it to check what an operation will cut before \
+                   adding it, or after changing its geometry selection.\n\n\
+                   Errors: `no_open_job` with `session: true` and no open job; `invalid_job` \
+                   when the job with the operation is invalid (an unknown tool, a 3D part where \
+                   a drawing is needed): fix the fields the diagnostics point at; `unsupported` \
+                   for an operation kind without an area of its own (facing, the 3D \
+                   strategies); `invalid_params` for a parameter out of range (`tolerance`)."
                 .into(),
             read_only: true,
             examples: vec![

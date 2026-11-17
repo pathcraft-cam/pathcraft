@@ -1211,6 +1211,16 @@ protocol details in `crates/mcp/src/lib.rs`). Each registry command is one MCP t
 so `job.validate` is `job_validate`), with the params schema as `inputSchema` and the docs as
 `description`; `Server::new` refuses to start if two ids map to the same tool name.
 
+* **The docs are what an agent reads** (M5.35). A command's docs are complete or the build's
+  tests fail (`commands::meta::doc_problems`, test `every_command_is_fully_documented`): a
+  summary, a body that says when to call the command, what it returns and what to do about each
+  error, at least one example, every error code an example shows named in the summary or body,
+  and a description for every parameter. The tool description is the summary and the body,
+  then where the examples are (`command_describe`, since `tools/list` has no place for them).
+  [agent-tutorial.md](agent-tutorial.md) takes an agent from a part to a verified program; its
+  request blocks are replayed against the built server and its response blocks checked
+  (`apps/pathcraft-cli/tests/agent_tutorial.rs`), so the page cannot drift from the server.
+
 * **Transport: stdio only**, started by the agent host as a local subprocess: one JSON-RPC 2.0
   message per line on stdin and stdout, nothing else on stdout. There is no network listener,
   so there is nothing to authenticate. A remote transport (streamable HTTP) needs its own

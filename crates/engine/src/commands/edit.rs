@@ -248,9 +248,13 @@ impl Command for New {
     fn docs() -> CommandDocs {
         CommandDocs {
             summary: "Open a new, empty job for a machine in the session.".into(),
-            body: "The job has no tools, parts or setups yet; add them with `job.edit` and \
-                   `op.add`. It replaces the open job and its history; with unsaved edits that \
-                   is the error `unsaved_changes` unless `discard` is true."
+            body: "Call it to start a job from nothing; to start from an existing job or a \
+                   built-in example, use `job.open`. The job has no tools, parts or setups yet; \
+                   add them with `job.edit` and `op.add`. Returns the job as `job.get` does. It \
+                   replaces the open job and its history.\n\n\
+                   Errors: `invalid_job` when `machine` is not an id of the machine library \
+                   (`machine.list` lists them); `unsaved_changes` when the open job has unsaved \
+                   edits: save them with `job.save`, or pass `discard: true` to drop them."
                 .into(),
             read_only: true,
             examples: vec![
@@ -319,10 +323,17 @@ impl Command for Open {
     fn docs() -> CommandDocs {
         CommandDocs {
             summary: "Open a job file (or an inline job) in the session for editing.".into(),
-            body: "The job is validated as `job.validate` does; an invalid job is not opened. \
-                   It replaces the open job and its history; with unsaved edits that is the \
-                   error `unsaved_changes` unless `discard` is true. The result is the job in \
-                   its canonical form, as `job.save` writes it."
+            body: "Call it before editing a job (`job.edit`, `op.add`, `op.update`, …) or \
+                   running it with `session: true`. Give a `path` (a built-in example is \
+                   `builtin:examples/<name>/job.json`, readable but never writable) or an \
+                   inline `job`. The job is validated as `job.validate` does; an invalid job is \
+                   not opened. It replaces the open job and its history. The result is the job \
+                   in its canonical form, as `job.save` writes it, with every default written \
+                   out.\n\n\
+                   Errors: `io` when the file cannot be read (missing, or outside the MCP \
+                   server's workspace roots); `invalid_job` with every problem located, as \
+                   `job.validate` reports them; `unsaved_changes` when the open job has unsaved \
+                   edits: save them with `job.save`, or pass `discard: true` to drop them."
                 .into(),
             read_only: true,
             examples: vec![
@@ -383,8 +394,13 @@ impl Command for Get {
     fn docs() -> CommandDocs {
         CommandDocs {
             summary: "The job open in the session, whether it is modified, and its history.".into(),
-            body: "`undo` lists the steps `job.undo` takes back, newest first; `redo` the steps \
-                   `job.redo` makes again."
+            body: "Call it to read the job you are editing: the ids of its tools, parts, setups \
+                   and operations, and the JSON pointers `job.edit` takes. Returns the job with \
+                   every default written out, its file (`path`), whether it has unsaved edits \
+                   (`modified`), and its history: `undo` lists the steps `job.undo` takes back, \
+                   newest first; `redo` the steps `job.redo` makes again.\n\n\
+                   Errors: `no_open_job` when no job is open: call `job.open` or `job.new` \
+                   first."
                 .into(),
             read_only: true,
             examples: vec![
@@ -445,7 +461,11 @@ impl Command for Save {
                    final newline), so saving the same job always gives the same bytes. The \
                    history stays; `modified` becomes false. Part paths are kept as they are, so \
                    saving into another directory warns (`part_paths_relative`) when a part path \
-                   is relative."
+                   is relative. Returns the path written, its size and its SHA-256.\n\n\
+                   Errors: `invalid_params` when the job has no file yet (a new or inline job, \
+                   or a built-in example) and no `path` is given; `io` when the file cannot be \
+                   written (a built-in path, or outside the MCP server's workspace roots); \
+                   `no_open_job`."
                 .into(),
             read_only: false,
             examples: vec![
@@ -542,7 +562,12 @@ impl Command for Edit {
                    or the result is not a valid job (`invalid_job`, every problem located in \
                    the job as the edit would have left it), nothing changes. `changed` lists the \
                    pointers of the values that changed. Removing an optional field sets it back \
-                   to its default."
+                   to its default. Call it for any change no other command makes (stock, WCS, \
+                   fixtures, tools, parts); `op.add` and `op.update` are shorter for \
+                   operations.\n\n\
+                   Errors: `invalid_params` when a patch operation does not apply: read the \
+                   pointers again with `job.get`; `invalid_job`: fix the fields the diagnostics \
+                   point at; `no_open_job`: call `job.open` or `job.new` first."
                 .into(),
             read_only: true,
             examples: vec![
@@ -684,8 +709,12 @@ impl Command for OpAdd {
             summary: "Add an operation to a setup of the open job; one undo step.".into(),
             body: "The operation is written as in the job file (`tool`, `kind`, `feeds`, …) and \
                    validated with the whole job; an invalid one changes nothing and every problem \
-                   is located in the job as the edit would have left it. `op_id` in the result \
-                   is its id."
+                   is located in the job as the edit would have left it. Without `setup` it goes \
+                   to the job's only setup; without an `id` it gets the first free \
+                   `op-<n>`, returned as `op_id`; without `index` it runs last.\n\n\
+                   Errors: `invalid_job` when the operation or the job with it is invalid (an \
+                   unknown tool, a field out of range): fix the fields the diagnostics point at; \
+                   `no_open_job`: call `job.open` or `job.new` first."
                 .into(),
             read_only: true,
             examples: vec![
@@ -784,7 +813,12 @@ impl Command for OpUpdate {
                    900}}` changes one feed, `{\"heights\": {\"bottom\": null}}` resets a height to \
                    its default, and `{\"kind\": {\"facing\": null, \"pocket\": {}}}` turns a \
                    facing into a pocket. The job is validated as a whole; an invalid result \
-                   changes nothing."
+                   changes nothing. Call it to change feeds, heights, the kind's parameters or \
+                   the tool of an operation; `job.get` shows its fields. `changed` lists the \
+                   pointers changed.\n\n\
+                   Errors: `unknown_reference` when no operation has the id (`job.get` lists \
+                   them); `invalid_job` when the result is invalid: fix the fields the \
+                   diagnostics point at; `no_open_job`: call `job.open` or `job.new` first."
                 .into(),
             read_only: true,
             examples: vec![
@@ -849,7 +883,12 @@ impl Command for OpRemove {
     fn docs() -> CommandDocs {
         CommandDocs {
             summary: "Remove an operation from the open job; one undo step.".into(),
-            body: "The other operations keep their ids.".into(),
+            body: "The other operations keep their ids. To keep an operation but leave it out \
+                   of the program, set its `enabled` to false with `op.update` instead. \
+                   `changed` lists the pointers changed; `job.undo` brings it back.\n\n\
+                   Errors: `unknown_reference` when no operation has the id (`job.get` lists \
+                   them); `no_open_job`: call `job.open` or `job.new` first."
+                .into(),
             read_only: true,
             examples: vec![
                 Example {
@@ -902,8 +941,13 @@ impl Command for OpMove {
             summary: "Move an operation to another place in the run order (or another setup); \
                       one undo step."
                 .into(),
-            body: "`index` counts the target setup's operations without the moved one, so 0 \
-                   makes it the first and the setup's length (without it) the last."
+            body: "Operations run in the order of their setup's list, so call it to cut one \
+                   before another. `index` counts the target setup's operations without the \
+                   moved one, so 0 makes it the first and the setup's length (without it) the \
+                   last.\n\n\
+                   Errors: `invalid_params` when `index` is past that length (at `/index`); \
+                   `unknown_reference` for an unknown operation or setup (`job.get` lists them); \
+                   `no_open_job`: call `job.open` or `job.new` first."
                 .into(),
             read_only: true,
             examples: vec![
@@ -991,7 +1035,11 @@ impl Command for References {
                    operations' `geometry.part`; nothing names a setup or an operation. A \
                    `job.edit` that changes an id replaces the value at each of these pointers \
                    too (what `job.rename` does in one step), so that one undo step renames the \
-                   item together with other changes. Changes nothing."
+                   item together with other changes. Changes nothing. Call it before removing \
+                   or replacing an item, to see what names it.\n\n\
+                   Errors: `unknown_reference` when the job has no item of the kind with the id \
+                   (`job.get` shows the ids); `no_open_job`: call `job.open` or `job.new` \
+                   first."
                 .into(),
             read_only: true,
             examples: vec![
@@ -1171,7 +1219,11 @@ impl Command for Undo {
             summary: "Take back the last edit of the open job.".into(),
             body: "Returns the job exactly to its state before the edit (byte for byte as \
                    `job.save` writes it). The step moves to the redo list; a new edit clears \
-                   that list. The history keeps the last 1000 steps."
+                   that list. The history keeps the last 1000 steps. Call it to take back an \
+                   edit that did not do what you meant. `changed` lists the pointers it \
+                   changed.\n\n\
+                   Errors: `nothing_to_undo` when the history is empty (no edit since the job \
+                   was opened, or every one already undone); `no_open_job`."
                 .into(),
             read_only: true,
             examples: vec![
@@ -1213,7 +1265,11 @@ impl Command for Redo {
     fn docs() -> CommandDocs {
         CommandDocs {
             summary: "Make the last undone edit of the open job again.".into(),
-            body: "Returns the job exactly to its state after the edit.".into(),
+            body: "Returns the job exactly to its state after the edit; `changed` lists the \
+                   pointers it changed. Call it after `job.undo` went one step too far.\n\n\
+                   Errors: `nothing_to_redo` when nothing was undone since the last edit (a new \
+                   edit clears the redo list; `job.get` lists it); `no_open_job`."
+                .into(),
             read_only: true,
             examples: vec![Example {
                 title: "Nothing to redo".into(),

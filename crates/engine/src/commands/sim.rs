@@ -362,7 +362,13 @@ impl Command for Stock {
                    follow, and each segment's seconds of machine time (`seconds_f32`, `waits`) \
                    from the cycle-time estimate of `job.run`, or, where there is none, from \
                    length over feed (`timing` says which and why). Bulk arrays are base64 of \
-                   little-endian numbers. No G-code is returned or written."
+                   little-endian numbers. No G-code is returned or written. Call it to see the \
+                   stock at a finding's line (`at` is a step, not a line: `include_path` maps \
+                   steps to lines); heights are in mm in the workpiece frame.\n\n\
+                   Errors: `no_open_job` with `session: true` and no open job; `io` when a part \
+                   file cannot be read; `invalid_params` for a parameter out of range \
+                   (`stride`, `max_cells`, more than `max_stocks` stocks) or a grid larger than \
+                   `max_cells`: raise `stride`."
                 .into(),
             read_only: true,
             examples: vec![
@@ -744,7 +750,11 @@ impl Command for Advance {
                    of 128 MiB). The result depends only on the parameters, never on earlier \
                    calls, which only make it faster. Uses the program of the last `job.run` of \
                    the session for the job source and setup, or runs that pipeline first, as \
-                   `sim.stock`. No G-code is returned or written."
+                   `sim.stock`. No G-code is returned or written. Call it from a player that \
+                   steps through a program; for one stock, `sim.stock` is simpler.\n\n\
+                   Errors: `no_open_job` with `session: true` and no open job; `io` when a part \
+                   file cannot be read; `invalid_params` for a parameter out of range \
+                   (`max_steps` of 0, `stride`, `max_cells`)."
                 .into(),
             read_only: true,
             examples: vec![
