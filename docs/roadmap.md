@@ -882,43 +882,36 @@ The five changes that would most lower the cost of later work, smallest first; e
 own, as a `chore:` pull request unless a package takes it. Effort is S, M or L. Read from the
 code, not measured. The oracle's paths were not reviewed (D33).
 
-1. **Shared strategy helpers and one height resolution** (S to M). `crates/strategy` holds
-   `seg_dist` in seven identical copies (`dropcutter`, `pocket`, `pocket/leftover`, `zlevel`,
-   `zlevel/material`, `material/heightfield`, `slope`) and `num` in four, and declares
-   `MAX_LEVELS` in six modules. The step-down default, its checks and the level count are written
-   out in facing, profile, pocket, adaptive, waterline and zlevel, each with its own error
-   wording; the allowance check is pasted into the three 3D modules. The `Strategy` trait is
-   implemented by four kinds, bypassed by three and used as a bound by none. Change: the segment
-   helpers go to `geom` (a `Shared change:` pull request), one `strategy::heights` resolves top,
-   bottom, step, levels and allowances, and every kind plans the same way. Risk: low. The helpers
-   are identical code, so every golden stays byte for byte; unified heights change the wording of
-   some errors. The copies in the oracle and the reference stay their own (D33, D36).
-2. **A native front-end crate beside `pathcraft-mcp`** (S). The desktop app and the CLI depend on
+1. **A native front-end crate beside `pathcraft-mcp`** (S). The desktop app and the CLI depend on
    the MCP server crate for what is not MCP: `host` (`read_capped`, `write_atomic`), `library`
    (the machine library, the configuration directory, the examples), `crash`, `invoke_guarded`
    and `reset_after_panic`. Change: these move to an L6 crate of their own, which `pathcraft-mcp`
    and both binaries use. Risk: low, a move without a change of behaviour; the layer table of
    architecture §2 gains a row.
-3. **One table of what each operation kind reads** (M). The facts are stated three times: in
-   `job::validate`, in each strategy's own checks (`dropcutter::plan` refuses `top` and
-   `step_down` as the validator does) and as string matches in the UI (`is_planar`, `solid`,
-   `walls` and `levels` in `editors/fields.rs`, `KINDS_3D` in `ribbon.rs`, `labels.rs`). The
-   format's defaults are split: stepovers in `job`, the step down in `strategy`, and copies in
-   the UI that a test pins. Every operation of M5 (V-carving, engraving) pays this again. Change:
-   a descriptor per kind in `pathcraft-job` (name, geometry class, which height and linking
-   fields apply, defaults), read by the validator, the strategies and the UI. Risk: medium. It is
-   a shared change to `job` that must leave the schema as it is (D27); the reference keeps its
-   own reading (D36).
-4. **A typed command contract for the UI** (M, one command at a time). About 50 output types of
+2. **Shared strategy helpers, then one height resolution** (S, then M). `crates/strategy` holds
+   `seg_dist` in seven identical copies (`dropcutter`, `pocket`, `pocket/leftover`, `zlevel`,
+   `zlevel/material`, `material/heightfield`, `slope`) and `num` in four; `MAX_LEVELS` is
+   declared in four modules and re-exported by two. The step-down default, its checks and the
+   level count are written out in facing, profile, pocket, adaptive, waterline and zlevel, each
+   with its own error wording; the allowance check is pasted into the three 3D modules. The
+   `Strategy` trait is implemented by four kinds, bypassed by three and used as a bound by none.
+   Change, in two steps: the segment helpers go to `geom` (a `Shared change:` pull request); then
+   one `strategy::heights` resolves top, bottom, step, levels and allowances, and every kind
+   plans the same way. Risk: low. The helpers are identical code, so every golden stays byte for
+   byte; unified heights change the wording of some errors. The copies in the oracle and the
+   reference stay their own (D33, D36).
+3. **A typed command contract for the UI** (M, one command at a time). About 50 output types of
    the engine derive `Serialize` only and its params `Deserialize` only, so the UI builds params
-   with `json!` and reads results by string index (about 430 places outside its tests) or with
-   decoders written by hand (`Scene::from_value`, `SimData::from_value`). A renamed field
-   compiles and fails at run time. Change: both derives on the engine's types, and a
-   `Shell::run::<C: Command>` that still goes through `Registry::invoke`, so the single path of
-   architecture §9 and the command log stay. The job document can stay a `Value`. Risk: low to
-   medium. The hand-written decoders also cap sizes (`MAX_TRIANGLES`, `MAX_LINES`); the caps must
-   stay as checks after decoding.
-5. **Out-of-date states from the engine's keys** (S to M). The engine knows exactly what a run
+   with `json!` (about 140 places outside its tests) and reads results by string key (about 460)
+   or with decoders written by hand (`Scene::from_value`, `SimData::from_value`). A renamed field
+   compiles and fails at run time. The escaping of a JSON pointer's tokens is written three times
+   (`job::error`, `engine::edit`, `ui-egui`'s `form`). Change: both derives on the engine's
+   types, and a `Shell::run::<C: Command>` that still goes through `Registry::invoke`, so the
+   single path of architecture §9 and the command log stay; the UI takes the pointer helpers
+   from the engine. The job document can stay a `Value`. Risk: low to medium. The hand-written
+   decoders also cap sizes (`MAX_TRIANGLES`, `MAX_LINES`); the caps must stay as checks after
+   decoding.
+4. **Out-of-date states from the engine's keys** (S to M). The engine knows exactly what a run
    and a plan depend on (`engine::reuse`, `engine::plan_cache`). The UI decides the same question
    again by comparing JSON, in two functions that nearly repeat each other
    (`workspace::same_inputs`, `status_bar::same_setup`), so the two statements can drift apart.
@@ -927,11 +920,34 @@ code, not measured. The oracle's paths were not reviewed (D33).
    its own comparison. Risk: low to medium. The command is new output (additive), and a lookup
    reads and hashes every part file, so the UI asks on a refresh, never per frame. Beside it:
    `Session::parts` is written by `part.import`, read by nothing but tests and has no bound,
-   while `parts_cache` holds the imports that commands use.
+   while `parts_cache` holds the imports that commands use; `reuse` and `plan_cache` each define
+   the same length-prefixed `field` for their keys.
+5. **What each operation kind reads, said once** (M). The facts are stated three times: in
+   `job::validate`, in each strategy's own checks (`dropcutter::plan` refuses `top` and
+   `step_down` as the validator does) and as string matches in the UI (`is_planar`, `solid`,
+   `walls` and `levels` in `editors/fields.rs`, `KINDS_3D` in `ribbon.rs`, `labels.rs`). The
+   format's defaults are split: stepovers in `job`, the step down in `strategy`, and copies in
+   the UI that a test pins. Every operation of M5 (V-carving, engraving) pays this again. Change:
+   methods on `OpKind` in `pathcraft-job`, beside `needs_solid`, `takes_cutter` and `head` and
+   like them an exhaustive match (geometry class, which height and linking fields apply, the
+   defaults), read by the validator and the strategies; the UI reads them through a read-only
+   command, over the typed contract of change 3, which is why this one comes last. A table of
+   descriptors as data is not proposed: a kind added to the enum must fail to compile until
+   every fact about it is stated. Risk: medium. It is a shared change to `job` that must leave
+   the schema as it is (D27); the reference keeps its own reading (D36).
 
-Seen and left out of the five: `impl Shell` is spread over 31 files that share 35 fields (changes
-3 and 4 shrink what each of them touches); the tests define their own in-memory hosts and box
-STL builders in several crates.
+Seen and left out of the five:
+
+- `engine::pipeline::generate` is one function of about 230 lines that keys and looks up the
+  plan cache, builds each operation's context, links, limits feeds and assembles the IR, with
+  `AxisMode::Fixed` and `SpindleDir::Cw` written into it. It is split when M6 changes it (the
+  axis mode per block), not before.
+- `ui-egui`'s `form.rs` (about 2 700 lines) holds the field model, the form's state, the JSON
+  patch and merge code and the drawing of every field kind in one file.
+- `impl Shell` is spread over 31 files that share 35 fields; changes 3 and 5 shrink what each of
+  them touches.
+- The tests define their own in-memory hosts (ten `impl Host`, most of them in tests, examples
+  and the harness) and box STL builders in several crates.
 
 ## Later (not scheduled)
 
