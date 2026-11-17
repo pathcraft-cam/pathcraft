@@ -512,17 +512,33 @@ cutter shape, `measured_d`, flute length, shank diameter, stickout, gauge length
 feed presets, because a preset names a job `material` and L0 cannot depend on L1. Cutters are
 written `{"kind": "flat", "d": 6}`, `{"kind": "ball", "d": 6}` and
 `{"kind": "bull", "d": 6, "r": 1}`; a bull-nose's corner radius lies strictly between 0 and
-d/2, so each shape has one spelling. V-bit, drill, chamfer and engraver come with the
-strategies and oracle checks that use them (M5).
+d/2, so each shape has one spelling. The cone kinds are a cone from a tip flat up to a body
+diameter `d`, with a cylinder above: `{"kind": "vbit", "d": 6.35, "angle": 90, "tip_d": 0}`,
+`{"kind": "chamfer", "d": 12.7, "angle": 90, "tip_d": 1}` and
+`{"kind": "engraver", "d": 3.175, "angle": 30, "tip_flat": 0.2}`. Every `angle` is the
+**included angle**, between opposite flanks (above 0, below 180), as the tools are sold; the
+tip is at least 0 and below `d`. `d` is every kind's largest cutting diameter; a measured
+diameter applies to end mills only, since a cone's cut width comes from its angle and tip. A
+drill comes with the strategy and oracle check that use it (M5).
 
 `Cutter::profile(ρ) -> Option<z>` gives the height of the cutter's lower envelope above the tip
-at radial distance ρ, `None` beyond the radius. Every strategy and the simulator reason with
-this one function (the oracle re-implements its own copy, §2).
+at radial distance ρ, `None` beyond the radius; `Cutter::radius_at(h)` is its inverse, the
+radius at height h, and `Tool::cutting_radius(h)` ends it at the flute length. For a cone of tip
+radius a, half angle θ and body radius R: z = 0 to ρ = a, then z = (ρ − a) / tan θ up to R
+(`crates/tool/src/lib.rs`, `Source:` note). Every strategy and the simulator reason with this
+one function (the oracle re-implements its own copy, §2).
 
 Each operation decides which cutters it takes and refuses the others with `unsupported` at its
-`tool` (golden rule 2). Facing, profile, pocket and drill take flat end mills only: they plan a
-flat floor at the tip and a vertical wall at the radius, which a rounded tip would not cut. The
-3D operations take flat, ball and bull-nose end mills. The oracle simulates all three (§8).
+`tool` (golden rule 2). `OpKind::takes_cutter` lists every operation and cutter kind;
+`Job::validate`, the strategies' `Context::from_job` and `strategy::plan` refuse a cutter the
+operation's kind does not take (`crates/job/src/cutter.rs`), so no strategy models a cone as an
+end mill. Facing, profile, pocket and drill narrow it further when planned: they take flat end
+mills only, since they plan a flat floor at the tip and a vertical wall at the radius, which a
+rounded tip would not cut. The 3D operations take flat, ball and bull-nose end mills. No
+operation takes a cone kind yet (engraving, chamfering and V-carving, M5). The oracle simulates
+the three end mills (§8) and is given the job's tools a program can call
+(`pathcraft_job::some_operation_takes`), so a job that only lists a cone tool is verified as
+without it, and a program that calls one is blocked as `unknown_tool`.
 
 **Lasers.** A laser head is a kind of tool of its own, `pathcraft_tool::Laser`
 (`crates/tool/src/laser.rs`), not a cutter kind: it has no flutes, shank, T number or ramp

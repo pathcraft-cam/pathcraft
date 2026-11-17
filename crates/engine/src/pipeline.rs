@@ -469,6 +469,10 @@ pub(crate) fn declared_scallop(op: &pathcraft_job::Operation, tool: &pathcraft_t
                 cusp(r, d.stepover - 2.0 * (big_r - r))
             }
             pathcraft_tool::Cutter::Flat { .. } => 0.0,
+            // Refused before planning (`pathcraft_job::cutter_problem`): nothing to declare.
+            pathcraft_tool::Cutter::Vbit { .. }
+            | pathcraft_tool::Cutter::Chamfer { .. }
+            | pathcraft_tool::Cutter::Engraver { .. } => 0.0,
         },
         pathcraft_job::OpKind::Waterline(_) => match cutter {
             pathcraft_tool::Cutter::Ball { .. } => {
@@ -479,6 +483,9 @@ pub(crate) fn declared_scallop(op: &pathcraft_job::Operation, tool: &pathcraft_t
                 cusp(big_r, step)
             }
             pathcraft_tool::Cutter::Bull { .. } | pathcraft_tool::Cutter::Flat { .. } => 0.0,
+            pathcraft_tool::Cutter::Vbit { .. }
+            | pathcraft_tool::Cutter::Chamfer { .. }
+            | pathcraft_tool::Cutter::Engraver { .. } => 0.0,
         },
         _ => 0.0,
     }
@@ -881,9 +888,13 @@ pub(crate) fn verify_input(
             max: context.stock.max,
         },
         dialect: profile,
+        // The tools a program of this build can call: a tool of a kind no operation cuts with
+        // (the cone kinds, M5.1) is left out, so a job that merely lists one is verified as
+        // before, and a file that calls it is the oracle's `unknown_tool`, which blocks.
         tools: job
             .tools
             .iter()
+            .filter(|t| pathcraft_job::some_operation_takes(&t.tool.cutter))
             .map(|t| (t.tool.number, t.tool.clone()))
             .collect(),
         kinematics,

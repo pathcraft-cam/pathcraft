@@ -151,7 +151,7 @@ fn save_writes_a_library_that_loads_back() {
     let text = checked["value"]["text"].as_str().unwrap();
     assert_eq!(saved["value"]["path"], json!("out/my-tools.json"));
     assert_eq!(saved["value"]["bytes"], json!(text.len()));
-    assert_eq!(saved["value"]["tools"], json!(4));
+    assert_eq!(saved["value"]["tools"], json!(7));
     assert_eq!(
         saved["value"]["sha256"],
         json!(crate::sha256::hex(text.as_bytes()))
@@ -259,6 +259,10 @@ fn demo_presets_follow_their_sources() {
     for t in &lib.tools {
         let d = t.tool.cutter.diameter();
         if t.presets.is_empty() {
+            // The cone kinds: the sources give no chip loads for them (the module note).
+            if t.tool.cutter.included_angle().is_some() {
+                continue;
+            }
             // The tables' smallest cutter is 1/4 in: smaller tools get no preset.
             assert!(d < 0.25 * MM_PER_IN, "{}", t.id);
             continue;

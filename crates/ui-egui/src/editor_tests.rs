@@ -380,6 +380,103 @@ fn the_tool_library_edits_ball_and_bull_nose_cutters() {
     assert_eq!(cutter(&h), json!({ "kind": "flat", "d": 6.0 }));
 }
 
+/// The tool editor edits the cone kinds (M5.1): a V-bit added with its included angle and tip,
+/// the body diameter kept across kinds, an engraver's tip flat, an angle of 180 refused at its
+/// field, and back to a flat end mill without the cone's fields.
+#[test]
+fn the_tool_editor_edits_the_cone_kinds() {
+    let mut h = ui(shell_with(files()));
+    click(&mut h, "New job");
+    click(&mut h, "Add tool");
+    for (label, text) in [
+        ("Tool name", "v90"),
+        ("Tool description", "90° V-bit"),
+        ("Flute length (mm)", "5"),
+        ("Shank diameter (mm)", "6.35"),
+        ("Stickout (mm)", "20"),
+        ("Gauge length (mm)", "60"),
+        ("Flutes", "2"),
+    ] {
+        type_into(&mut h, label, text);
+    }
+    choose(&mut h, "Cutter", "V-bit");
+    assert!(h.query_by_label("Corner radius (mm)").is_none());
+    assert!(h.query_by_label("Tip flat (mm)").is_none());
+    type_into(&mut h, "Cutter diameter (mm)", "6.35");
+    type_into(&mut h, "Included angle (deg)", "90");
+    type_into(&mut h, "Tip diameter (mm)", "0.1");
+    click(&mut h, "Add the tool");
+    assert!(
+        h.state().problem_lines().is_empty(),
+        "{:?}",
+        h.state().problem_lines()
+    );
+    let cutter =
+        |h: &Harness<'_, Shell>| h.state().job().unwrap()["tools"][0]["tool"]["cutter"].clone();
+    assert_eq!(
+        cutter(&h),
+        json!({ "kind": "vbit", "d": 6.35, "angle": 90.0, "tip_d": 0.1 })
+    );
+
+    // An engraver: the diameter and angle stay, the tip is its flat.
+    choose(&mut h, "Cutter", "Engraver");
+    assert_eq!(
+        h.get_by_label("Cutter diameter (mm)").value().as_deref(),
+        Some("6.35")
+    );
+    assert_eq!(
+        h.get_by_label("Included angle (deg)").value().as_deref(),
+        Some("90")
+    );
+    assert!(h.query_by_label("Tip diameter (mm)").is_none());
+    type_into(&mut h, "Included angle (deg)", "30");
+    type_into(&mut h, "Tip flat (mm)", "0.2");
+    click(&mut h, "Apply tool");
+    assert!(
+        h.state().problem_lines().is_empty(),
+        "{:?}",
+        h.state().problem_lines()
+    );
+    assert_eq!(
+        cutter(&h),
+        json!({ "kind": "engraver", "d": 6.35, "angle": 30.0, "tip_flat": 0.2 })
+    );
+
+    // A chamfer mill: the tip diameter is a field of its own, empty.
+    choose(&mut h, "Cutter", "Chamfer mill");
+    type_into(&mut h, "Included angle (deg)", "90");
+    type_into(&mut h, "Tip diameter (mm)", "1");
+    click(&mut h, "Apply tool");
+    assert!(
+        h.state().problem_lines().is_empty(),
+        "{:?}",
+        h.state().problem_lines()
+    );
+    assert_eq!(
+        cutter(&h),
+        json!({ "kind": "chamfer", "d": 6.35, "angle": 90.0, "tip_d": 1.0 })
+    );
+
+    // 180 degrees is no cone: the validator marks the field and the job is unchanged.
+    type_into(&mut h, "Included angle (deg)", "180");
+    click(&mut h, "Apply tool");
+    let m = h.state().problem_lines();
+    assert!(
+        m.iter().any(|l| l.contains("/tools/0/tool/cutter/angle")),
+        "{m:?}"
+    );
+    h.get_by_label_contains("⚠ must be the included angle in degrees, above 0 and below 180");
+    assert_eq!(
+        cutter(&h),
+        json!({ "kind": "chamfer", "d": 6.35, "angle": 90.0, "tip_d": 1.0 })
+    );
+
+    // Back to flat: the cone's fields go with the kind.
+    choose(&mut h, "Cutter", "Flat end mill");
+    click(&mut h, "Apply tool");
+    assert_eq!(cutter(&h), json!({ "kind": "flat", "d": 6.35 }));
+}
+
 /// What the job's validator rejects is marked beside its field before anything is sent, a
 /// problem outside the editor is listed with where it is, and the job is unchanged.
 #[test]

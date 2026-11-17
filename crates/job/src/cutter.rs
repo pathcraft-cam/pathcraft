@@ -1,0 +1,94 @@
+//! Which cutter shapes an operation kind cuts with, and the check that its `tool` has one
+//! (architecture §3, "Tool").
+//!
+//! Every operation kind lists every cutter kind ([`OpKind::takes_cutter`]), so a new operation
+//! or cutter kind has to decide. An operation given a cutter its kind does not take is
+//! `unsupported` at its `tool`, never planned as if it were another shape (AGENTS.md rule 2):
+//! [`Job::validate`] runs the check for every operation, the strategies' `Context::from_job`
+//! and `strategy::plan` again, and [`cutter_problem`] is the one wording of it.
+//!
+//! The check refuses the cone kinds (V-bit, chamfer mill, engraver), which no operation kind
+//! cuts with yet. Facing, profile, pocket and drill narrow it further when they are planned:
+//! they cut with a flat end mill only (`strategy::flat_end_mill`).
+
+use crate::job::Job;
+use crate::job::OpKind;
+use crate::job::Operation;
+use pathcraft_tool::Cutter;
+
+impl OpKind {
+    /// Whether the kind may be given a cutter of `c`'s shape. Every kind and shape is listed.
+    pub fn takes_cutter(&self, c: &Cutter) -> bool {
+        let end_mill = match c {
+            Cutter::Flat { .. } | Cutter::Ball { .. } | Cutter::Bull { .. } => true,
+            Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. } => false,
+        };
+        match self {
+            OpKind::Facing(_)
+            | OpKind::Profile(_)
+            | OpKind::Pocket(_)
+            | OpKind::Drill(_)
+            | OpKind::Dropcutter(_)
+            | OpKind::Waterline(_)
+            | OpKind::Zlevel(_) => end_mill,
+        }
+    }
+
+    /// The cutters the kind cuts with, in words: "flat end mills".
+    pub fn cutters_taken(&self) -> &'static str {
+        match self {
+            OpKind::Facing(_) | OpKind::Profile(_) | OpKind::Pocket(_) | OpKind::Drill(_) => {
+                "flat end mills"
+            }
+            OpKind::Dropcutter(_) | OpKind::Waterline(_) | OpKind::Zlevel(_) => {
+                "flat, ball and bull-nose end mills"
+            }
+        }
+    }
+}
+
+/// Whether some operation kind cuts with a cutter of `c`'s shape: the end mills; not the cone
+/// kinds, until the operations that take them come (roadmap M5). A program PathCraft writes
+/// calls no other tool. Every shape is listed, and a shape some [`OpKind::takes_cutter`] takes
+/// must be true here (the tests check both ways).
+pub fn some_operation_takes(c: &Cutter) -> bool {
+    match c {
+        Cutter::Flat { .. } | Cutter::Ball { .. } | Cutter::Bull { .. } => true,
+        Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. } => false,
+    }
+}
+
+impl Job {
+    /// The message of [`cutter_problem`] for `op`, or `None` when its kind takes its tool's
+    /// cutter, or its `tool` names no cutting tool (a laser is `head`'s concern, an unknown id
+    /// an `unknown_reference`, both reported elsewhere).
+    pub fn operation_cutter_problem(&self, op: &Operation) -> Option<String> {
+        let tool = &self.tool(&op.tool)?.tool;
+        cutter_problem(
+            &op.kind,
+            &tool.cutter,
+            &format!("operation `{}` ({})", op.id, op.kind.name()),
+            &format!("tool `{}`", op.tool),
+        )
+    }
+}
+
+/// The `unsupported` message for the operation described as `operation` (of kind `kind`) given
+/// the tool described as `tool` with cutter `cutter`; `None` when the kind takes the cutter.
+pub fn cutter_problem(
+    kind: &OpKind,
+    cutter: &Cutter,
+    operation: &str,
+    tool: &str,
+) -> Option<String> {
+    (!kind.takes_cutter(cutter)).then(|| {
+        format!(
+            "{operation} does not cut with {}s, and {tool} is one (cutter kind `{}`); {} cuts \
+             with {}",
+            cutter.kind_name(),
+            cutter.kind(),
+            kind.name(),
+            kind.cutters_taken()
+        )
+    })
+}
