@@ -36,8 +36,8 @@ use super::model::point;
 use super::work::Work;
 use pathcraft_geom::Vec3;
 use pathcraft_geom::m;
-use truck_stepio::r#in::ruststep::ast::Parameter;
-use truck_stepio::r#in::ruststep::ast::Record;
+use ruststep::ast::Parameter;
+use ruststep::ast::Record;
 
 const TAU: f64 = 2.0 * m::PI;
 /// Control points of one curve or surface.

@@ -3,6 +3,15 @@
 //! Coordinates are in the setup's workpiece frame, mm. Every position is a `Pose` (tip plus tool
 //! axis); the IR never holds joint values, units, dialect words or line numbers. `validate`
 //! checks the invariants of §4 and rejects what v1 cannot machine with `unsupported_axis_mode`.
+//!
+//! **Laser work.** `Item::Laser` puts a laser in the cutter's place until the next tool change,
+//! arms it and disarms it again. A laser's feed moves are `MoveKind::Beam`s with their power,
+//! valid only while it is armed, and its rapids never burn. A laser's pose is
+//! its focus, with the tool axis pointing back along the beam (`pathcraft_tool::Laser`, module
+//! docs), so nothing here knows a focus height. Power is a fraction of the machine's full power
+//! from 0 to 1, 0 being the beam off: the IR stays machine-neutral, and a post scales it to its
+//! controller's S word. Whether a power suits the laser head and the machine is their check
+//! (`Laser::check_power`, `MachineLaser::allows`), not the IR's.
 #![forbid(unsafe_code)]
 #![deny(
     clippy::unwrap_used,
@@ -67,6 +76,13 @@ pub enum Item {
     Dwell {
         seconds: f64,
     },
+    /// Arms the laser `tool` (an id of the job's `lasers`) in `mode`, or disarms it (`Off`).
+    /// It takes the place of `ToolChange` and `Spindle` for laser work: until the next tool
+    /// change the spindle stays off and feed moves are `MoveKind::Beam`s, valid while armed.
+    Laser {
+        tool: String,
+        mode: LaserMode,
+    },
     Move(Move),
     /// Indexed rotation; starts and ends on the clearance surface.
     Reorient {
@@ -90,6 +106,18 @@ pub enum SpindleDir {
     Off,
 }
 
+/// How an armed laser turns a move's power into light.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaserMode {
+    /// The controller scales the power with the actual speed along the path, so the energy per
+    /// length holds through acceleration, and the beam is off at rest (GRBL's M4 in laser mode).
+    Dynamic,
+    /// The power is held whatever the speed, also at rest (M3).
+    Constant,
+    /// Disarmed: no move burns.
+    Off,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Move {
     pub kind: MoveKind,
@@ -106,6 +134,13 @@ pub enum MoveKind {
     Feed {
         f: f64,
         class: FeedClass,
+    },
+    /// A feed move of an armed laser: `f` as for `Feed`, `power` the beam's power along the
+    /// move as a fraction of the machine's full power, 0 (the beam off, as on a raster line's
+    /// overscan) to 1.
+    Beam {
+        f: f64,
+        power: f64,
     },
 }
 
@@ -196,6 +231,10 @@ pub fn validate(program: &Program, start: Pose) -> Result<(), Vec<IrError>> {
     let mut from = start;
     let mut tool = false;
     let mut spindle_on = false;
+    // A laser item puts the laser in the cutter's place until the next tool change; armed, its
+    // beam moves burn.
+    let mut laser_head = false;
+    let mut laser_on = false;
     for (b, block) in program.blocks.iter().enumerate() {
         let mut err = |item: usize, code: &'static str, message: String| {
             errs.push(IrError {
@@ -227,11 +266,41 @@ pub fn validate(program: &Program, start: Pose) -> Result<(), Vec<IrError>> {
                             "tool change without a tool id or with T0".to_owned(),
                         );
                     }
+                    if laser_on {
+                        err(
+                            i,
+                            code::INVALID_IR,
+                            "tool change under an armed laser".to_owned(),
+                        );
+                        laser_on = false;
+                    }
                     tool = true;
                     spindle_on = false;
+                    laser_head = false;
+                }
+                Item::Laser { tool: id, mode } => {
+                    if id.is_empty() {
+                        err(i, code::INVALID_IR, "laser without a tool id".to_owned());
+                    }
+                    laser_head = true;
+                    laser_on = *mode != LaserMode::Off;
+                    if spindle_on {
+                        err(
+                            i,
+                            code::INVALID_IR,
+                            "a laser item while the spindle runs".to_owned(),
+                        );
+                    }
                 }
                 Item::Spindle { rpm, dir } => {
                     spindle_on = *dir != SpindleDir::Off;
+                    if spindle_on && laser_head {
+                        err(
+                            i,
+                            code::INVALID_IR,
+                            "spindle started with a laser in the cutter's place".to_owned(),
+                        );
+                    }
                     if spindle_on && !(rpm.is_finite() && *rpm > 0.0) {
                         err(
                             i,
@@ -256,12 +325,32 @@ pub fn validate(program: &Program, start: Pose) -> Result<(), Vec<IrError>> {
                     "reorientation is not implemented yet (roadmap M6)".to_owned(),
                 ),
                 Item::Move(m) => {
-                    if !tool || !spindle_on {
-                        err(
+                    match (m.kind, laser_head) {
+                        // A laser moves without a spindle; its rapids never burn.
+                        (MoveKind::Rapid, true) => {}
+                        (MoveKind::Beam { .. }, _) => {
+                            if !laser_on {
+                                err(
+                                    i,
+                                    code::INVALID_IR,
+                                    "a beam move before the laser is armed".to_owned(),
+                                );
+                            }
+                        }
+                        (MoveKind::Feed { .. }, true) => err(
                             i,
                             code::INVALID_IR,
-                            "motion before a tool change and a running spindle".to_owned(),
-                        );
+                            "a laser's feed move has to say its power (a beam move)".to_owned(),
+                        ),
+                        (MoveKind::Rapid | MoveKind::Feed { .. }, false) => {
+                            if !tool || !spindle_on {
+                                err(
+                                    i,
+                                    code::INVALID_IR,
+                                    "motion before a tool change and a running spindle".to_owned(),
+                                );
+                            }
+                        }
                     }
                     for e in check_move(m, from) {
                         err(i, e.0, e.1);
@@ -269,7 +358,9 @@ pub fn validate(program: &Program, start: Pose) -> Result<(), Vec<IrError>> {
                     from = m.to;
                 }
                 Item::Cycle(c) => {
-                    if !tool || !spindle_on {
+                    if laser_head {
+                        err(i, code::INVALID_IR, "a drill cycle with a laser".to_owned());
+                    } else if !tool || !spindle_on {
                         err(
                             i,
                             code::INVALID_IR,
@@ -282,6 +373,16 @@ pub fn validate(program: &Program, start: Pose) -> Result<(), Vec<IrError>> {
                 }
             }
         }
+    }
+    // A program never ends with its laser armed.
+    if laser_on && let Some((b, block)) = program.blocks.iter().enumerate().next_back() {
+        errs.push(IrError {
+            code: code::INVALID_IR,
+            block: b,
+            item: block.items.len().saturating_sub(1),
+            op_id: block.source.op_id.clone(),
+            message: "the program ends with the laser armed".to_owned(),
+        });
     }
     if errs.is_empty() { Ok(()) } else { Err(errs) }
 }
@@ -304,10 +405,24 @@ fn check_move(m: &Move, from: Pose) -> Vec<(&'static str, String)> {
             "joint hints need rotary axes (roadmap M6)".to_owned(),
         ));
     }
-    if let MoveKind::Feed { f, .. } = m.kind
-        && !(f.is_finite() && f > 0.0)
-    {
-        e.push((code::INVALID_IR, format!("feed {f} must be above 0")));
+    match m.kind {
+        MoveKind::Rapid => {}
+        MoveKind::Feed { f, .. } => {
+            if !(f.is_finite() && f > 0.0) {
+                e.push((code::INVALID_IR, format!("feed {f} must be above 0")));
+            }
+        }
+        MoveKind::Beam { f, power } => {
+            if !(f.is_finite() && f > 0.0) {
+                e.push((code::INVALID_IR, format!("feed {f} must be above 0")));
+            }
+            if !(power.is_finite() && (0.0..=1.0).contains(&power)) {
+                e.push((
+                    code::INVALID_IR,
+                    format!("beam power {power} must be a fraction of full power from 0 to 1"),
+                ));
+            }
+        }
     }
     if let Shape::Arc { center, normal, .. } = m.shape {
         if !center.is_finite() {
@@ -612,6 +727,232 @@ mod tests {
         assert!(
             e[0].to_string()
                 .starts_with("invalid_ir in operation op-1 (block 0, item 2)")
+        );
+    }
+
+    fn laser(mode: LaserMode) -> Item {
+        Item::Laser {
+            tool: "diode".into(),
+            mode,
+        }
+    }
+
+    fn beam(p: Pose, power: f64) -> Item {
+        Item::Move(Move {
+            kind: MoveKind::Beam { f: 1500.0, power },
+            shape: Shape::Line,
+            to: p,
+            hint: vec![],
+        })
+    }
+
+    fn rapid(p: Pose) -> Item {
+        Item::Move(Move {
+            kind: MoveKind::Rapid,
+            shape: Shape::Line,
+            to: p,
+            hint: vec![],
+        })
+    }
+
+    fn messages(items: Vec<Item>) -> Vec<String> {
+        validate(&program(items, AxisMode::Fixed), at(0.0, 0.0, 30.0))
+            .err()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| {
+                assert_eq!(e.code, code::INVALID_IR, "{e}");
+                e.message
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_laser_program_is_valid_without_tool_change_or_spindle() {
+        for mode in [LaserMode::Dynamic, LaserMode::Constant] {
+            let items = vec![
+                laser(mode),
+                rapid(at(0.0, 0.0, 0.0)),
+                beam(at(-2.0, 0.0, 0.0), 0.0), // overscan, the beam off
+                beam(at(10.0, 0.0, 0.0), 0.6),
+                beam(at(10.0, 5.0, 0.0), 1.0),
+                Item::Move(Move {
+                    kind: MoveKind::Beam {
+                        f: 800.0,
+                        power: 0.25,
+                    },
+                    shape: Shape::Arc {
+                        center: Vec3::new(10.0, 0.0, 0.0),
+                        normal: UnitVec3::Z,
+                        ccw: false,
+                        turns: 0,
+                    },
+                    to: at(15.0, 0.0, 0.0),
+                    hint: vec![],
+                }),
+                laser(LaserMode::Off),
+                rapid(at(0.0, 0.0, 30.0)),
+            ];
+            assert_eq!(messages(items), Vec::<String>::new(), "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn beam_moves_need_an_armed_laser_and_a_power_from_0_to_1() {
+        // Not armed: after a spindle start, before the laser item, after disarming.
+        let mut items = head();
+        items.push(beam(at(1.0, 0.0, 0.0), 0.5));
+        assert_eq!(messages(items), ["a beam move before the laser is armed"]);
+        assert_eq!(
+            messages(vec![beam(at(1.0, 0.0, 0.0), 0.5)]),
+            ["a beam move before the laser is armed"]
+        );
+        assert_eq!(
+            messages(vec![
+                laser(LaserMode::Dynamic),
+                laser(LaserMode::Off),
+                beam(at(1.0, 0.0, 0.0), 0.5),
+            ]),
+            ["a beam move before the laser is armed"]
+        );
+        // A disarmed laser may travel, but not feed: a feed move of a laser says its power.
+        assert_eq!(
+            messages(vec![laser(LaserMode::Off), rapid(at(1.0, 0.0, 0.0))]),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            messages(vec![laser(LaserMode::Off), feed(at(1.0, 0.0, 0.0))]),
+            ["a laser's feed move has to say its power (a beam move)"]
+        );
+        for power in [-0.01, 1.01, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let m = messages(vec![
+                laser(LaserMode::Dynamic),
+                beam(at(1.0, 0.0, 0.0), power),
+                laser(LaserMode::Off),
+            ]);
+            assert_eq!(m.len(), 1, "{power}: {m:?}");
+            assert!(m[0].contains("fraction of full power from 0 to 1"), "{m:?}");
+        }
+        for f in [0.0, -100.0, f64::NAN, f64::INFINITY] {
+            let m = messages(vec![
+                laser(LaserMode::Dynamic),
+                Item::Move(Move {
+                    kind: MoveKind::Beam { f, power: 0.5 },
+                    shape: Shape::Line,
+                    to: at(1.0, 0.0, 0.0),
+                    hint: vec![],
+                }),
+                laser(LaserMode::Off),
+            ]);
+            assert_eq!(m, [format!("feed {f} must be above 0")]);
+        }
+    }
+
+    #[test]
+    fn a_laser_and_a_spindle_never_mix() {
+        // A plain feed move under an armed laser would burn at an unknown power.
+        assert_eq!(
+            messages(vec![
+                laser(LaserMode::Dynamic),
+                feed(at(1.0, 0.0, 0.0)),
+                laser(LaserMode::Off),
+            ]),
+            ["a laser's feed move has to say its power (a beam move)"]
+        );
+        let mut items = head();
+        items.push(laser(LaserMode::Dynamic));
+        items.push(laser(LaserMode::Off));
+        assert_eq!(messages(items), ["a laser item while the spindle runs"; 2]);
+        assert_eq!(
+            messages(vec![
+                laser(LaserMode::Constant),
+                Item::Spindle {
+                    rpm: 10000.0,
+                    dir: SpindleDir::Cw,
+                },
+                laser(LaserMode::Off),
+            ]),
+            [
+                "spindle started with a laser in the cutter's place",
+                "a laser item while the spindle runs",
+            ]
+        );
+        assert_eq!(
+            messages(vec![
+                laser(LaserMode::Dynamic),
+                Item::ToolChange {
+                    tool: "flat6".into(),
+                    number: 1,
+                },
+                laser(LaserMode::Off),
+            ]),
+            ["tool change under an armed laser"]
+        );
+        assert_eq!(
+            messages(vec![
+                laser(LaserMode::Dynamic),
+                Item::Cycle(DrillCycle {
+                    holes: vec![Vec3::new(1.0, 1.0, 0.0)],
+                    r_plane: 2.0,
+                    depth: -5.0,
+                    peck: None,
+                    dwell: None,
+                    retract: CycleRetract::ToR,
+                }),
+                laser(LaserMode::Off),
+            ]),
+            ["a drill cycle with a laser"]
+        );
+        assert_eq!(
+            messages(vec![
+                Item::Laser {
+                    tool: String::new(),
+                    mode: LaserMode::Dynamic,
+                },
+                laser(LaserMode::Off),
+            ]),
+            ["laser without a tool id"]
+        );
+        // Spindle work after the laser is disarmed is spindle work again.
+        let mut items = vec![
+            laser(LaserMode::Dynamic),
+            beam(at(1.0, 0.0, 0.0), 0.5),
+            laser(LaserMode::Off),
+        ];
+        items.extend(head());
+        items.push(feed(at(2.0, 0.0, 0.0)));
+        assert_eq!(messages(items), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_program_never_ends_with_the_laser_armed() {
+        let items = vec![laser(LaserMode::Dynamic), beam(at(1.0, 0.0, 0.0), 0.5)];
+        let e = validate(&program(items, AxisMode::Fixed), at(0.0, 0.0, 30.0)).unwrap_err();
+        assert_eq!(e.len(), 1);
+        assert_eq!((e[0].code, e[0].block, e[0].item), (code::INVALID_IR, 0, 1));
+        assert_eq!(e[0].message, "the program ends with the laser armed");
+        // Armed in one block and disarmed in a later one is one program.
+        let mut p = program(
+            vec![laser(LaserMode::Dynamic), beam(at(1.0, 0.0, 0.0), 0.5)],
+            AxisMode::Fixed,
+        );
+        let mut second = p.blocks[0].clone();
+        second.items = vec![beam(at(2.0, 0.0, 0.0), 0.5), laser(LaserMode::Off)];
+        p.blocks.push(second);
+        assert_eq!(validate(&p, at(0.0, 0.0, 30.0)), Ok(()));
+    }
+
+    #[test]
+    fn a_tilted_beam_is_unsupported_not_flattened() {
+        let tilted = Pose::new(Vec3::new(1.0, 0.0, 0.0), UnitVec3::X);
+        let items = vec![
+            laser(LaserMode::Dynamic),
+            beam(tilted, 0.5),
+            laser(LaserMode::Off),
+        ];
+        assert_eq!(
+            codes(&program(items, AxisMode::Fixed)),
+            vec![code::UNSUPPORTED_AXIS_MODE]
         );
     }
 }

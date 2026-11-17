@@ -37,12 +37,12 @@ crates that influence output; dev-only crates are not audited.
 | `crc32fast` | 1.5.2 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | via png, flate2 (PNG chunk checksums) | audited: no float code; `build.rs` only runs `rustc --version` to enable stable SIMD intrinsics, no C. Held at 1.5.2: 1.5.3 was less than two weeks old |
 | `cfg-if` | 1.0.5 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | via crc32fast | macro only |
 | `fdeflate` | 0.3.7 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | via png (DEFLATE) | audited: no float code |
-| `flate2` | 1.1.9 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | via png (DEFLATE, pure-Rust `miniz_oxide` backend; no zlib, no C) | audited: no std transcendental calls in code. Held at 1.1.9: 1.1.10 moves to miniz_oxide 0.9 and would duplicate it |
-| `miniz_oxide` | 0.8.9 | MIT OR Zlib OR Apache-2.0 | `LICENSE`, `LICENSE-MIT.md`, `LICENSE-ZLIB.md`, `LICENSE-APACHE.md` | yes | import (3MF: inflating the ZIP container's Deflate entries; default features off, `with-alloc` on), via png, flate2 (DEFLATE) | audited: no float code at all (re-read for M3.4), `#![forbid(unsafe_code)]`; the 3MF reader bounds its output with `decompress_to_vec_with_limit` |
+| `flate2` | 1.1.9 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | via png (DEFLATE, pure-Rust `miniz_oxide` backend; no zlib, no C); xtask (`cargo xtask dist`'s zip, a dev tool, not shipped) | audited: no std transcendental calls in code. Held at 1.1.9: 1.1.10 moves to miniz_oxide 0.9 and would duplicate it |
+| `miniz_oxide` | 0.8.9 | MIT OR Zlib OR Apache-2.0 | `LICENSE`, `LICENSE-MIT.md`, `LICENSE-ZLIB.md`, `LICENSE-APACHE.md` | yes | import (3MF: inflating the ZIP container's Deflate entries; default features off, `with-alloc` on), mcp (the built-in machine library and examples, compressed by its `build.rs` and inflated when read, M5.28; the same features), via png, flate2 (DEFLATE) | audited: no float code at all (re-read for M3.4), `#![forbid(unsafe_code)]`; the 3MF reader bounds its output with `decompress_to_vec_with_limit` |
 | `adler2` | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | `LICENSE-0BSD`, `LICENSE-MIT`, `LICENSE-APACHE` | yes | via miniz_oxide (checksum) | audited: no float code |
 | `roxmltree` | 0.21.2 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | import (SVG and 3MF: XML parsing; default features off, `std` and `positions` on) | audited: no float code, no hash maps, `#![forbid(unsafe_code)]`; DTDs refused (`allow_dtd: false`), node count capped. Its parser recurses per element level (about 300 levels overflow a 2 MiB debug stack), so `import::svg` and `import::threemf` reject deeper nesting with a linear pre-scan before parsing. Held at 0.21.1: 0.21.2 was less than two weeks old |
 | `simd-adler32` | 0.3.10 | MIT | `LICENSE.md` | yes | via fdeflate, miniz_oxide (checksum) | audited: no float code |
-| `rayon` | 1.12.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | strategy (default `parallel` feature, native targets only; `strategy::par`), engine through it; also truck-assembly, truck-topology (STEP), whose parallel code the import does not call | audited: no float code outside its tests; only its order-preserving `par_iter().map().collect()` is used (architecture §10), no parallel reductions |
+| `rayon` | 1.12.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | strategy (default `parallel` feature, native targets only; `strategy::par`), engine through it | audited: no float code outside its tests; only its order-preserving `par_iter().map().collect()` is used (architecture §10), no parallel reductions |
 | `rayon-core` | 1.13.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | via rayon | the thread pool (native only); no float code outside its tests; `build.rs` only prints a rerun line (its `links` key keeps one copy), no C |
 | `crossbeam-deque` | 0.8.8 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | via rayon-core | rayon's work queues; no float code |
 | `crossbeam-epoch` | 0.9.21 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | via crossbeam-deque | rayon's work queues; no float code |
@@ -51,100 +51,58 @@ crates that influence output; dev-only crates are not audited.
 
 ### STEP import (the native-only `step` feature of `pathcraft-import`)
 
-STEP files are read through truck (M3.5, architecture §3): `truck-stepio` from
-`https://github.com/ricosjp/truck` at revision `88ed005249e5e3a6b07f62425399435905cd3ab6`
-(2026-09-28), pinned in `crates/import/Cargo.toml` because truck's last release is from 2024.
-truck parses the file and builds the solid's B-rep, which PathCraft checks against its own
-reading; PathCraft evaluates the curves and surfaces and tessellates the faces itself (M3.13,
-D52), so no float result of truck reaches the mesh. The feature is off by default and only the native
+STEP files are parsed with `ruststep` 0.4.0 from crates.io (architecture §3): its ISO 10303-21
+parser turns each entity instance into a syntax tree (`ruststep::ast`), and nothing else of the
+crate is used. PathCraft reads the solid's topology from that tree, evaluates the curves and
+surfaces and tessellates the faces itself (D52). The feature is off by default and only the native
 front ends (`apps/pathcraft`, `apps/pathcraft-cli`) turn it on through `pathcraft-engine/step`;
 `cargo xtask wasm-check` builds without it and `cargo xtask layers` checks that it stays so.
-Each row was read from the crate source in `~/.cargo/registry/src` or the git checkout; where a
-crate ships no licence file, the files at the commit it was published from were read.
+Each row was read from the crate source in `~/.cargo/registry/src`; where a crate ships no
+licence file, the files at the commit it was published from were read.
 
 Notes:
 
-* **truck is Apache-2.0 only** (the repository's root `LICENSE`, read at the pinned revision;
-  the crate directories carry none), and so are `ruststep` (its STEP parser), `cgmath`,
-  `matext4cgmath` and `approx`. Apache-2.0 binds everyone who receives PathCraft under MIT as well
-  (AGENTS.md rule 5): a binary built with the `step` feature carries Apache-2.0's notice and
-  attribution conditions for them. `truck-assembly` states no licence in its manifest;
-  `deny.toml` clarifies it as Apache-2.0 from that root `LICENSE`.
-* **Transcendental audit (architecture §10): truck calls `std` transcendental functions while
-  it converts the file** (rows below); it was not fixed or forked, and the owner accepted it
-  for v1 (D51), to be evaluated again later. Since M3.13 none of those results reaches the
-  mesh: PathCraft compares truck's topology and vertex coordinates (copied from the file) with
-  its own reading and computes every point of the mesh itself, through `geom::m`.
-* **Unmaintained**: `cgmath` (RUSTSEC-2026-0196) and `proc-macro-error` (RUSTSEC-2024-0370,
-  build time only) are ignored in `deny.toml` with reasons, accepted for v1 by the owner (D51).
-* **No randomness, clock or network reaches the import**: `rand` (with `chacha20`, `getrandom`)
-  is linked only through truck-geotrait's public random-test helpers, `chrono` only through
-  truck-stepio's STEP export header; neither is called when reading.
-* **Threads**: `rayon` (with `rayon-core`, `crossbeam-deque`, `crossbeam-epoch`; rows in the
-  Dependencies table, where PathCraft's strategies use it) is also linked through
-  `truck-assembly` and `truck-topology`; the import calls none of their parallel code (the
-  conversion iterates sequentially, and PathCraft's tessellation is single-threaded).
-* **Also reached through the feature**, with rows in the tables above (their licences unchanged;
-  through STEP they reach the import, not only the UI): `allocator-api2`, `autocfg`, `bytemuck`,
-  `bytemuck_derive`, `cfg-if`, `crossbeam-utils`, `either`, `equivalent`, `foldhash`,
-  `getrandom` 0.4.3, `hashbrown` 0.17.1, `indexmap`, `itertools` 0.15.0, `libc`,
-  `libm`, `lock_api`, `memchr`, `num-traits`, `once_cell`, `parking_lot`, `parking_lot_core`,
-  `proc-macro2`, `quote`, `rustc-hash`, `rustc_version`, `scopeguard`, `semver`, `serde`,
-  `serde_core`, `serde_derive`, `smallvec`, `syn` 2 and 3, `thiserror` and `thiserror-impl` 1 and 2,
-  `unicode-ident`, `unicode-segmentation`, `version_check`. Of them, `num-traits` (float traits for
-  cgmath; its `Float` methods forward to `std`) is used in truck's conversion, whose float
-  results do not reach the mesh; the others hold no float code on this path.
+* **`ruststep` and `ruststep-derive` are Apache-2.0 only** (the `LICENSE` of `ricosjp/ruststep`,
+  read at the commits the crates were published from; the crates carry none). Apache-2.0 binds
+  everyone who receives PathCraft under MIT as well (AGENTS.md rule 5): a binary built with the
+  `step` feature carries Apache-2.0's notice and attribution conditions for them.
+* **Maintenance**: `ruststep`'s last release is 0.4.0 of 2024-09-20, and its repository's last
+  commit is of 2025-03-20. Its parser panics on an integer or an exponent beyond `i64`; the
+  import catches that at its one documented boundary (architecture §3).
+* **Transcendental audit (architecture §10)**: `ruststep`'s parser calls no transcendental
+  function and computes no geometry; it reads a real with `std`'s correctly rounded
+  `str::parse::<f64>`. Every point of the mesh is PathCraft's own arithmetic, through `geom::m`.
+* **Unmaintained**: `proc-macro-error` (RUSTSEC-2024-0370, build time only, through
+  `ruststep-derive`) is ignored in `deny.toml` with its reason, accepted for v1 by the owner (D51).
+* **No randomness, clock, thread or network** is linked through the feature.
+* **Also reached through the feature**, with rows in the tables above and below (their licences
+  unchanged; through STEP they reach the import, not only the UI): `either`, `equivalent`,
+  `hashbrown` 0.17.1, `indexmap`, `memchr`, `once_cell`, `proc-macro2`, `quote`, `rustc_version`,
+  `semver`, `serde`, `serde_core`, `serde_derive`, `syn` 2 and 3, `thiserror` and
+  `thiserror-impl` 1, `unicode-ident`, `version_check`. None of them holds float code on this path.
 
 | Crate | Version read | Licence | Licence files read | MIT terms | Used by | Output |
 |---|---|---|---|---|---|---|
 | `aho-corasick` | 1.1.5 | Unlicense OR MIT | `COPYING`, `LICENSE-MIT`, `UNLICENSE` | yes | regex, regex-automata | through regex; no float code |
-| `approx` | 0.4.0 | Apache-2.0 | `LICENSE` | **Apache-2.0 only** | cgmath | float comparison macros; no transcendentals |
-| `array-macro` | 2.1.8 | MIT OR Apache-2.0 | none in the crate, and its repository (`codeberg.org/xfix/array-macro`) is gone; only the `license` field states MIT OR Apache-2.0 | yes | truck-polymesh | macro only |
-| `branches` | 0.5.1 | MIT | `LICENSE` | yes | rclite | branch hints for rclite; no float code |
-| `cgmath` | 0.18.0 | Apache-2.0 | `LICENSE` | **Apache-2.0 only** | matext4cgmath, truck-base | vector and matrix types of truck's B-rep; its angle functions call std transcendentals (used through truck-geometry); does not reach the mesh (M3.13). Unmaintained (RUSTSEC-2026-0196, `deny.toml` ignore, D51) |
-| `chacha20` | 0.10.2 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | rand | rand's generator; never called by the import |
-| `chrono` | 0.4.45 | MIT OR Apache-2.0 | `LICENSE.txt` | yes | truck-stepio | linked through truck-stepio (STEP export headers); never called by the import, no clock in output |
-| `convert_case` | 0.10.0 | MIT | `LICENSE` | yes | derive_more-impl | build time only |
 | `convert_case` | 0.4.0 | MIT | none in the crate or at its published commit (`rutrum/convert-case@300d9eef9e`); the repository's current `LICENSE` is MIT | yes | derive_more | build time only |
-| `cpufeatures` | 0.3.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | chacha20 | through chacha20; no float code |
 | `derive-new` | 0.5.9 | MIT | `LICENSE` | yes | ruststep | build time only (proc-macro) |
-| `derive_more-impl` | 2.1.1 | MIT | `LICENSE` | yes | derive_more | build time only (proc-macro) |
 | `derive_more` | 0.99.20 | MIT | `LICENSE` | yes | ruststep | build time only (proc-macro) |
-| `derive_more` | 2.1.1 | MIT | `LICENSE` | yes | truck-modeling, truck-stepio | derives only |
-| `iana-time-zone-haiku` | 0.1.2 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | iana-time-zone | through chrono (Haiku only); not built for the Tier 1/2 targets |
-| `iana-time-zone` | 0.1.65 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | chrono | through chrono; never called by the import |
 | `Inflector` | 0.11.4 | BSD-2-Clause | none in the crate; `LICENSE.md` (BSD-2-Clause) at `whatisinternet/inflector@a4a95eac75` (its published commit) | yes (BSD-2-Clause: notice, like MIT) | ruststep, ruststep-derive | name case conversion for ruststep; no float code |
 | `itertools` | 0.10.5 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | ruststep | through ruststep; no float code |
-| `katexit` | 0.1.5 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `termoshtt/katexit@763213e707` (its published commit) | yes | matext4cgmath | build time only (proc-macro, documentation) |
 | `lazy_static` | 1.5.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | Inflector | through Inflector; no float code |
-| `matext4cgmath` | 0.1.0 | Apache-2.0 | `LICENSE` | **Apache-2.0 only** | truck-base | matrix extensions for cgmath; no transcendental calls on the import path; does not reach the mesh (M3.13) |
-| `minimal-lexical` | 0.2.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT`, `LICENSE.md` | yes | nom | correctly rounded float parsing (Clinger/Eisel-Lemire); no transcendentals |
-| `nom` | 7.1.3 | MIT | `LICENSE` | yes | ruststep | parser combinators; correctly rounded float parsing via minimal-lexical |
-| `num-complex` | 0.4.6 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | matext4cgmath | through matext4cgmath (complex eigenvalues), not called on the import path |
+| `minimal-lexical` | 0.2.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT`, `LICENSE.md` | yes | nom | nom's float parsing, which ruststep does not call; no transcendentals |
+| `nom` | 7.1.3 | MIT | `LICENSE` | yes | ruststep | parser combinators; no float code on this path (ruststep reads reals with `std`) |
 | `proc-macro-crate` | 1.3.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | ruststep-derive | build time only |
 | `proc-macro-error-attr` | 1.0.4 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | proc-macro-error | build time only (proc-macro) |
-| `proc-macro-error` | 1.0.4 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | ruststep-derive, truck-derivers | build time only. Unmaintained (RUSTSEC-2024-0370, `deny.toml` ignore, D51) |
-| `rand` | 0.10.3 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | truck-geotrait | through truck-geotrait's public random-test helpers; never called by the import, so no randomness reaches the mesh |
-| `rand_core` | 0.10.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | chacha20, getrandom, rand | through rand; never called by the import |
-| `rclite` | 0.4.2 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | truck-topology | reference counting for truck-topology; no float code |
+| `proc-macro-error` | 1.0.4 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | ruststep-derive | build time only. Unmaintained (RUSTSEC-2024-0370, `deny.toml` ignore, D51) |
 | `regex-automata` | 0.4.18 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | regex | through regex; no float code |
 | `regex-syntax` | 0.8.11 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | regex, regex-automata | through regex; no float code |
 | `regex` | 1.13.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | Inflector | through Inflector; no float code |
 | `ruststep-derive` | 0.4.0 | Apache-2.0 | none in the crate; `LICENSE` (Apache-2.0) at `ricosjp/ruststep@07c3e374a8` (its published commit) | **Apache-2.0 only** | ruststep | build time only (proc-macro) |
-| `ruststep` | 0.4.0 | Apache-2.0 | none in the crate; `LICENSE` (Apache-2.0) at `ricosjp/ruststep@697aacdcbb` (its published commit) | **Apache-2.0 only** | truck-stepio | the ISO 10303-21 parser (nom); reals read by nom's correctly rounded float parser; no transcendentals |
+| `ruststep` | 0.4.0 | Apache-2.0 | none in the crate; `LICENSE` (Apache-2.0) at `ricosjp/ruststep@697aacdcbb` (its published commit) | **Apache-2.0 only** | pathcraft-import | the ISO 10303-21 parser (nom), of which only the syntax tree is used; reals read by `std`'s correctly rounded `str::parse`; no transcendentals |
 | `syn` | 1.0.109 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | derive-new, proc-macro-error | build time only |
 | `toml_datetime` | 0.6.11 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | toml_edit | build time only |
 | `toml_edit` | 0.19.15 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | proc-macro-crate | build time only (through proc-macro-crate) |
-| `truck-assembly` | 0.1.0 | Apache-2.0 (clarified) | truck (`ricosjp/truck` at `88ed005249e5`): root `LICENSE` (Apache-2.0); the crate directory has none | **Apache-2.0 only** | truck-stepio | assembly graph types; no float code. States no licence in its manifest (`deny.toml` clarifies it from the repository `LICENSE`) |
-| `truck-base` | 0.5.0 | Apache-2.0 | truck (`ricosjp/truck` at `88ed005249e5`): root `LICENSE` (Apache-2.0); the crate directory has none | **Apache-2.0 only** | truck-assembly, truck-geometry, truck-geotrait, truck-modeling, truck-polymesh, truck-topology | the conversion's tolerances, bounding boxes, the deterministic `HashGen`; std `sin`/`cos` in a hash-to-sphere helper (D51); does not reach the mesh (M3.13) |
-| `truck-derivers` | 0.1.0 | Apache-2.0 | truck (`ricosjp/truck` at `88ed005249e5`): root `LICENSE` (Apache-2.0); the crate directory has none | **Apache-2.0 only** | truck-geotrait, truck-stepio | build time only (proc-macro) |
-| `truck-geometry` | 0.5.0 | Apache-2.0 | truck (`ricosjp/truck` at `88ed005249e5`): root `LICENSE` (Apache-2.0); the crate directory has none | **Apache-2.0 only** | truck-modeling, truck-stepio | the B-rep's curves and surfaces; calls std transcendentals (`sin`, `cos`, `sin_cos`, `asin`, `acos`, `atan2`: circles, ellipses, spheres, tori, cones and their parameter search), not fixed (D51); does not reach the mesh (M3.13) |
-| `truck-geotrait` | 0.4.0 | Apache-2.0 | truck (`ricosjp/truck` at `88ed005249e5`): root `LICENSE` (Apache-2.0); the crate directory has none | **Apache-2.0 only** | truck-geometry, truck-modeling, truck-polymesh, truck-stepio, truck-topology | curve and surface traits, Newton parameter search (no transcendentals); `rand` only in public test helpers; does not reach the mesh (M3.13) |
-| `truck-modeling` | 0.6.0 | Apache-2.0 | truck (`ricosjp/truck` at `88ed005249e5`): root `LICENSE` (Apache-2.0); the crate directory has none | **Apache-2.0 only** | truck-stepio | shapes for STEP conversion; std `atan2`, `acos`, `sin`, `cos` in its sweep builders (D51); does not reach the mesh (M3.13) |
-| `truck-polymesh` | 0.6.0 | Apache-2.0 | truck (`ricosjp/truck` at `88ed005249e5`): root `LICENSE` (Apache-2.0); the crate directory has none | **Apache-2.0 only** | truck-stepio | mesh and polyline types; std `sin`/`cos` in its point-in-polygon ray (D51); not called on the import path |
-| `truck-stepio` | 0.3.0 | Apache-2.0 | truck (`ricosjp/truck` at `88ed005249e5`): root `LICENSE` (Apache-2.0); the crate directory has none | **Apache-2.0 only** | pathcraft-import | the STEP parser (through `ruststep`) and the STEP-to-B-rep conversion; std `tan` for cone semi-angles, not fixed (D51), in the conversion, whose curves and surfaces PathCraft does not use (M3.13); its `HashMap`s are only looked up on the import path |
-| `truck-topology` | 0.6.0 | Apache-2.0 | truck (`ricosjp/truck` at `88ed005249e5`): root `LICENSE` (Apache-2.0); the crate directory has none | **Apache-2.0 only** | truck-modeling, truck-stepio | B-rep topology, which PathCraft checks against its own reading; no float code beyond copies |
-| `unicode-xid` | 0.2.6 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | derive_more-impl | build time only |
 | `winnow` | 0.5.40 | MIT | `LICENSE-MIT` | yes | toml_edit | build time only |
 
 ### Desktop UI (L6 and L7 only)
@@ -174,7 +132,7 @@ Notes:
   under its licence (`egui-icons.txt`). The owner allowed OFL-1.1 and the Ubuntu Font Licence for
   this crate only (`deny.toml` exceptions). These licences cover the font files, not the program
   that embeds them or anything it outputs; a binary release must ship the four licence texts
-  (docs/roadmap.md, "Open"). Fonts from `PATHCRAFT_FONTS_DIR` come before them (rule 8).
+  (`cargo xtask dist` packs them, with `egui-icons.txt`, under `licences/egui-fonts/`). Fonts from `PATHCRAFT_FONTS_DIR` come before them (rule 8).
 * **eframe's built-in window icon** (egui's logo, `eframe/data/icon.png`, MIT OR Apache-2.0
   with eframe) is compiled in but never shown: the app sets its own icon, drawn in code
   (`apps/pathcraft/src/icon.rs`).

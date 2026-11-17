@@ -16,6 +16,7 @@
 
 mod demo_tools;
 mod error;
+mod head;
 mod job;
 mod library;
 mod machine;
@@ -28,6 +29,9 @@ pub use demo_tools::demo_library;
 pub use error::DataError;
 pub use error::Location;
 pub use error::code;
+pub use head::Head;
+pub use head::ToolRef;
+pub use head::head_problem;
 pub use job::*;
 pub use library::*;
 pub use machine::*;

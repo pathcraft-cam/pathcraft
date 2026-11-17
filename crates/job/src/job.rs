@@ -9,6 +9,7 @@ use crate::WcsRegister;
 use crate::error::DataError;
 use crate::error::check_schema;
 use crate::error::check_size;
+use pathcraft_tool::Laser;
 use pathcraft_tool::Tool;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -31,6 +32,10 @@ pub struct Job {
     pub machine: MachineSel,
     /// The job's tool library (copied from the user's library).
     pub tools: Vec<ToolEntry>,
+    /// The job's laser heads. An operation's `tool` names a tool or a laser, so the two lists
+    /// share their ids. Default: none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lasers: Vec<LaserEntry>,
     pub parts: Vec<Part>,
     pub setups: Vec<Setup>,
 }
@@ -64,6 +69,15 @@ pub struct ToolEntry {
     /// Feeds and speeds per material. Default: none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub presets: Vec<FeedPreset>,
+}
+
+/// A laser head of the job: the laser's data under the id operations name it by.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LaserEntry {
+    /// Unique among the job's tools and lasers.
+    pub id: String,
+    pub laser: Laser,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -344,7 +358,7 @@ pub struct Operation {
     /// Default: true.
     #[serde(default = "yes")]
     pub enabled: bool,
-    /// A `tools[].id`.
+    /// A `tools[].id`, or a `lasers[].id` for a laser operation.
     pub tool: String,
     /// Default: `{"fixed": [0, 0, 1]}`.
     #[serde(default)]

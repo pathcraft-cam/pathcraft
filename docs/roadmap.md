@@ -363,10 +363,10 @@ Exit criteria:
 
 Blocked by: —
 
-Goal: 3D parts: STEP (pinned `truck-stepio` with the validation wrapper and PathCraft's own
-tessellation, architecture §3, D52) and 3MF import, ball and bull-nose cutters, drop-cutter
-raster finishing, waterline, Z-level roughing with allowance, hemisphere and freeform corpus
-parts. The oracle (owner approval) gains the golden-section sweep and exact part check for ball
+Goal: 3D parts: STEP (the `ruststep` parser, PathCraft's own reading and tessellation, and the
+validation of the mesh, architecture §3, D52) and 3MF import, ball and bull-nose cutters,
+drop-cutter raster finishing, waterline, Z-level roughing with allowance, hemisphere and
+freeform corpus parts. The oracle (owner approval) gains the golden-section sweep and exact part check for ball
 and bull-nose cutters, and measures finishing leftover normal to the surface (D54).
 
 | ID | Work package | h | Done |
@@ -392,11 +392,11 @@ Exit criteria:
 - [ ] Z-level roughing leaves allowance 0.3 ± 0.05 mm on all corpus 3D parts; 0 gouges.
 - [ ] Waterline on hemisphere: loop radii match analytic values ±0.005 mm at 10 Z levels.
 - [ ] STEP import succeeds on ≥ 90 % (30 of 33) of the corpus STEP files: the NIST CTC, FTC and STC files, AP203 and AP242, exported by several CAD programs (D50); every failure is an error, never a wrong part.
-- [ ] A STEP file that makes truck drop an edge or a face produces an import error, not a part (regression test).
+- [ ] A STEP file with a face or an edge that PathCraft does not read produces an import error, not a part (regression test).
 
 ## M4 — Adaptive clearing and rest machining (≈ 150 h)
 
-Blocked by: D71
+Blocked by: —
 
 Goal: engagement-controlled clearing, **Stage A** only: offset pocketing with engagement
 limiting (corner loops, local trochoids, feed modulation), implemented solely from Choy & Chan
@@ -425,7 +425,7 @@ estimator with acceleration limits.
 | M4.13 | Cycle-time check against the times measured on two machines (the owner's logs) (after M4.10) | 4 | |
 
 Exit criteria:
-- [ ] Oracle-measured radial engagement never exceeds target + 5° on corpus pockets (the engagement metric is added to the oracle with owner approval). How entries and the level turn after a helix count, the margin and the finding's severity are **(proposed, open: D71)**.
+- [ ] Oracle-measured radial engagement never exceeds target + 5° on corpus pockets (the engagement metric is added to the oracle with owner approval). The rule (D71): an operation's largest engagement over level and rising moves above its target + 5° is the `warn` finding `engagement_over_target`; descending moves (ramps, helices) are reported apart and not compared; entries count, so a generator that promises an engagement enters so that no level move slots, the level turn after a helix included.
 - [ ] Adaptive vs offset pocketing on corpus: estimated cycle time ≤ 0.9× at equal max chip load, 0 gouges.
 - [ ] Rest machining after a 6 mm rough with a 2 mm tool: coverage ≥ 99.5 % and removed volume = the analytic remaining volume ±2 %.
 - [ ] Cycle-time estimate within ±10 % of the times measured on two real machines (owner-provided logs).
@@ -532,7 +532,7 @@ M5.25, 20 h together) leave the total.
 | M5.29 | Installers with `cargo-packager` (its licence read first): Windows per-user NSIS setup and portable zip, Linux AppImage and `.deb`, macOS `.app` in a `.dmg` for both architectures; the icon in every size from the one drawn in code; the licence texts in every package (`ATTRIBUTION.md`, egui's font licences, the MPL-2.0 note for jagua-rs) (after M5.27, M5.28; the MPL-2.0 note after M5.16) | 12 | |
 | M5.30 | Release workflow on version tags: every platform built, packages and SHA-256 checksums attached to a GitHub release, the build repeated on a second builder and the hashes compared, a new installer installing over the old version (after M5.29) | 6 | |
 | M5.31 | Fuzzing: `cargo fuzz` targets for the G-code parser and every importer (STL, DXF, SVG, 3MF, STEP), a seed corpus checked in, the 24 h run; each panic found fixed with its regression test, one in the oracle's paths filed as an `oracle` issue | 6 | |
-| M5.32 | Release audit: `cargo deny` clean on every release target, `ATTRIBUTION.md` checked against `cargo metadata` by a gate, truck's `std` transcendentals and its unmaintained `cgmath` and `proc-macro-error` evaluated again (D51: a maintained fork, an upstream fix or a replacement), the result put to the owner | 4 | |
+| M5.32 | Release audit: `cargo deny` clean on every release target, `ATTRIBUTION.md` checked against `cargo metadata` by a gate, the STEP parser `ruststep` evaluated again (D51: its unmaintained `proc-macro-error` and its panics on oversized numbers; an upstream release or PathCraft's own ISO 10303-21 reader), the result put to the owner | 4 | |
 | M5.33 | Docs site: a static site built in CI from the repository (the generator a build tool, its licence read first): the command reference generated from `schemas/commands.json`, the format references from `schemas/`, the machine library and the dialect notes; a gate checks its links and that every command and machine has its page | 6 | |
 | M5.34 | User guide on the site: installing and the first start per platform (unsigned builds), from a part to a verified program in the app and the CLI, a page per workflow (2.5D, 3D, V-carving, engraving and text, PCB, nesting, laser), choosing a machine and controller; its command lines run as tests (after M5.33 and the operations it describes) | 8 | |
 | M5.35 | MCP tool docs and the agent tutorial: every tool's description, parameters and examples complete (a test refuses a command without a summary, a body and an example), and a tutorial that takes an agent from a part to verified G-code over `pathcraft-cli mcp`, its calls replayed as a test against the stdio server (after M5.33) | 6 | |
@@ -670,6 +670,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
   publisher "SignPath Foundation"), a Certum open-source certificate (about €30–70 a year plus a
   smart card, signed by hand, not in CI) or a commercial OV certificate (about €100–400 a year).
   Azure Artifact Signing is not open to individuals outside the USA and Canada.
+- Windows C runtime (M5.28): `.cargo/config.toml` links it statically for
+  `x86_64-pc-windows-msvc` (`+crt-static`), unchecked so far. On a clean Windows without the
+  Visual C++ Redistributable (the owner, or a Windows runner), `cargo xtask dist`'s zip must start
+  both executables; `aarch64-pc-windows-msvc` has no such setting yet.
 - macOS: the objc2 crates are generated from Apple SDK headers, whose Xcode licence may bear on
   redistribution, and `dispatch` 0.2.0 ships no licence file (ATTRIBUTION.md, "Desktop UI").
   Deferred to before the first macOS release (M5); nothing is distributed for macOS until then.
@@ -687,6 +691,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
   those listed in §2 step 1 block (`W-LIMIT` does, the others warn); "rapids across the part"
   read as rapids whose footprint overlaps the stock or part box; `allowance_xy` as a dilation of
   the part's height field; ignore regions as XY rectangles.
+- [oracle.md](oracle.md) §5 (owner path) describes `expect.json` and `verify-corpus` for the
+  job's own dialect only; the corpus also runs on every other dialect of the build, with the
+  floors or the skip of each in `expect.json` `dialects` (M5.21, [corpus/README.md](../corpus/README.md)).
 - A `linuxcnc` reader profile with LC-G's own arc tolerance (owner path, `crates/gcode/`); the
   engine reads LinuxCNC output with the stricter RS274NGC profile (0.002 mm). Deferred: only
   hand-written LinuxCNC files need it.
@@ -694,15 +701,17 @@ Items that belong to no work package yet. Remove an item when a package takes it
 **Dependencies and releases**
 
 - `miniz_oxide` 0.9 waits until `png` and `flate2` use it (one version in the graph).
+- `ruststep` (D51), the STEP parser: its derive macros need the unmaintained `proc-macro-error`
+  at build time, its last release is from 2024, and it panics on an integer or an exponent
+  beyond `i64` (caught at the import boundary). Evaluated again before v1.0: an upstream
+  release, or PathCraft's own ISO 10303-21 reader (the import uses only the syntax tree), which
+  would also end the panic boundary and let the `step` feature build for wasm.
 - Verify the citations marked "Not verified" in `local/research/` before an algorithm relies on
   them, and the controller facts in the dialect open items (FluidNC, GRBL M6).
 - PR template: the clean-room statement from CONTRIBUTING.md as a checkbox.
 
 **Import and G-code reading**
 
-- STEP: truck cannot convert circles whose axis is not a unit vector and that have no reference
-  direction (`nist_ftc_08_asme1_rc.stp` loses 34 edges). Owner decision: the import stays an
-  error, and the bug goes to truck upstream.
 - STEP meshes are dense where the triangle bound is loose (the cross term on cones, the sampled
   bounds of B-spline surfaces; `nist_ctc_02`: 1.3 M triangles, 4 s). A bound for developable
   surfaces by their rulings would cut the count at the same tolerance.
@@ -762,8 +771,38 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - A Z-level rest's time is dominated by the section (`regions_at`) when the earlier cuts are
   rounded, which gets no reuse.
 
+**Adaptive clearing (`strategy::adaptive`)**
+
+- Path length and time against offset pocketing at the same stepover, both with feed modulation
+  (the first level of the test shapes, 6 mm tool, target 90°, stepover 0.2): 1.5 to 3 times the
+  length and 1.3 to 2.5 times the time. The loops in the corners and along the first pass cost
+  more than the engagement limit gains at equal chip load, so M4's second exit criterion
+  (≤ 0.9 times the offset cycle time) is not met by Stage A as built. Corner loops are full
+  circles; bows that turn back after the cut, and corner radii set per corner, would shorten
+  them.
+- Entries into closed material are two vertical plunges, since a level move after a ramp or a
+  helix reads a full slot (D71): neither leaves a level floor beyond its last footprint. A helix
+  that closes with a level lap would; linking has none. A tool that cannot plunge needs an open side or a hole; a
+  region open to the stock's edge is entered from outside only where one of its passes runs in
+  air or within two tool diameters of it.
+- `geom::difference` fails (`BooleanFailed`) on some bands that touch a boundary they are cut
+  from (a loop's disc tangent to the band before it). The walk then takes a band up to 0.2 µm
+  narrower. `engagement::along_removing`, and with it `feed::modulate` and a pocket's
+  `feed_modulation`, have no such fallback: offset pocketing with feed modulation of a
+  rectangle with a square island fails with that error.
+- Parts of a region narrower than the smoothing radius get no inner passes; the pass along
+  their walls clears them with a train of loops. A walk that stops (no room for a loop) leaves
+  its material to M4.5's trochoids and reports it (`engagement_limited`).
+- The engagement is kept at the samples (0.03 tool radii apart, 2° of turn on arcs) less 1.5°;
+  between samples it was found up to 0.6° above that on the test shapes at 0.01 mm. The
+  oracle's reading (a ring 0.035 mm outside the edge on a 0.05 mm grid) is not compared yet
+  (M4.12).
+
 **Desktop UI, engine and front ends**
 
+- *Save as…* of a built-in example (M5.28) keeps its relative part paths and warns
+  (`part_paths_relative`), but copies no part file beside the new job, so the saved job finds no
+  part until the user imports one; copying them needs a decision on where `job.save` may write.
 - The UI tests hand the fake file dialog and the in-memory host Unix paths (`/w/plate.dxf`);
   on Windows they are not absolute, so the dialog path refuses them. Only the Linux gates run
   while D46 holds; before the full CI returns, the harness needs paths absolute on every platform.
@@ -774,7 +813,7 @@ Items that belong to no work package yet. Remove an item when a package takes it
   `crates/ui-egui/examples/view3d_bench.rs` checks the 3D view by hand on a wgpu adapter.
 - Some single steps check no cancellation token: a Z-level face's opening (up to about 0.3 s on
   `17-hemisphere-r25`), the waterline's net and a raster interval's trace (about 0.2 s and
-  0.25 s on its D53 job), truck's parse of a STEP file, and in the oracle the rasterising of the
+  0.25 s on its D53 job), the parse of a STEP file (ruststep), and in the oracle the rasterising of the
   part (about 0.1 s on `17-hemisphere-r25`).
 - The engine keeps an imported part per placement (`engine::parts_cache`), so a part turned or
   moved (the *Arrange* group, *Move / turn*) is imported again: a large STEP part is tessellated

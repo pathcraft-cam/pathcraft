@@ -368,6 +368,7 @@ impl Strategy for Pocket {
                         lead_room: [0.0, 0.0],
                         line_room: [0.0, 0.0],
                         feed_scale: Vec::new(),
+                        power: Vec::new(),
                     });
                 }
                 prev = z;
@@ -654,6 +655,7 @@ fn rest_chains(
                     lead_room: [0.0, 0.0],
                     line_room: [0.0, 0.0],
                     feed_scale: Vec::new(),
+                    power: Vec::new(),
                 });
             }
         }
@@ -664,7 +666,7 @@ fn rest_chains(
 
 /// The material a level at `z` cuts inside `region`: the in-process material's section just
 /// above it, or the stock's outline, clipped to the region.
-fn material_at(
+pub(crate) fn material_at(
     ctx: &Context,
     axis: UnitVec3,
     region: &Region,

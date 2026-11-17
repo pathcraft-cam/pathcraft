@@ -74,6 +74,9 @@ pub struct SegmentPick {
     pub op: Option<String>,
     /// The file (an index into `job.run`'s files) and 1-based line that wrote it, when known.
     pub line: Option<(usize, usize)>,
+    /// That file's name, as `job.run` names it (`T1`, or `3.T1` when a tool comes back), when
+    /// known.
+    pub file: Option<String>,
     /// During playback: the steps run once this segment has run (the position to move to).
     pub step: Option<usize>,
     /// Its end points, for the highlight.
@@ -119,10 +122,14 @@ impl Picked {
                 if let Some(k) = s.step {
                     t.push_str(&format!(" · step {k}"));
                 }
-                match s.line {
-                    Some((0, l)) => t.push_str(&format!(" · G-code line {l}")),
-                    Some((file, l)) => t.push_str(&format!(" · G-code file {} line {l}", file + 1)),
-                    None => t.push_str(" · no G-code line (calculate the program)"),
+                match (s.line, &s.file) {
+                    (Some((_, l)), Some(name)) => t.push_str(&format!(" · G-code {name} line {l}")),
+                    (Some((0, l)), None) => t.push_str(&format!(" · G-code line {l}")),
+                    (Some((file, l)), None) => t.push_str(&format!(
+                        " · G-code file {} line {l}",
+                        file.saturating_add(1)
+                    )),
+                    (None, _) => t.push_str(" · no G-code line (calculate the program)"),
                 }
                 t
             }
@@ -682,6 +689,10 @@ fn preview_segment(t: &Toolpath, i: usize) -> Option<SegmentPick> {
         rapid: class == Some(MoveClass::Rapid),
         op: t.op_of(i).map(str::to_owned),
         line: t.line_of(i),
+        file: t
+            .line_of(i)
+            .and_then(|(file, _)| t.file_name(file))
+            .map(str::to_owned),
         step: None,
         from: f(&t.points.get(i)?.tip),
         to: f(&t.points.get(i + 1)?.tip),
@@ -700,6 +711,11 @@ fn playback_segment(sim: &SimData, i: usize) -> Option<SegmentPick> {
         rapid: c == seg::RAPID,
         op: None,
         line: sim.line_at(step),
+        file: sim
+            .line_at(step)
+            .and_then(|(file, _)| sim.files.get(file))
+            .map(|f| f.name.clone())
+            .filter(|n| !n.is_empty()),
         step: Some(step),
         from: f(&sim.points.get(i)?.tip),
         to: f(&sim.points.get(i + 1)?.tip),

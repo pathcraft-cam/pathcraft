@@ -2,7 +2,9 @@
 //! before exporting a program out of date (D61).
 //!
 //! **The toast.** An export that wrote its files says so over the 3D view: the setup, each file
-//! written (one per tool for a split job) with its tool and lines, the folder they are in, and
+//! written (a file per tool change for a split job, in the order to run them, each at the path
+//! `job.run` wrote it to: `block.T1.nc`, or `block.1.T1.nc`, `block.2.T2.nc`, `block.3.T1.nc`
+//! when a tool comes back) with its tool and lines, the folder they are in, and
 //! *Show folder*, which asks the front end's [`crate::files::FileManager`] to show that folder.
 //! Showing a folder is a host action outside the registry, like the file dialog: it runs no
 //! command (`actions::LOCAL`), and without a file manager the button is disabled with the
@@ -58,20 +60,25 @@ pub const TOAST_SECONDS: f64 = 12.0;
 pub struct Written {
     /// As `job.run` wrote it (absolute for the app).
     pub path: String,
+    /// The file's name in `job.run`'s result (`T1`, or `3.T1` when a tool comes back), which
+    /// its path carries.
+    pub name: String,
     /// The tool's number.
     pub tool: String,
     pub lines: u64,
 }
 
 impl Written {
-    /// "pocket.nc: T1, 169 lines"; the whole path is in its tooltip.
+    /// "pocket.nc: T1, 169 lines": the file as written (its name when it has no path), the
+    /// tool it runs with and its lines; the whole path is in its tooltip.
     pub fn line(&self) -> String {
-        format!(
-            "{}: T{}, {} lines",
-            file_name(&self.path),
-            self.tool,
-            self.lines
-        )
+        let file = file_name(&self.path);
+        let file = if file.is_empty() {
+            self.name.as_str()
+        } else {
+            file
+        };
+        format!("{file}: T{}, {} lines", self.tool, self.lines)
     }
 }
 
@@ -91,7 +98,10 @@ impl ExportToast {
     pub fn title(&self) -> String {
         match self.files.len() {
             1 => format!("Exported {}: 1 file", self.named),
-            n => format!("Exported {}: {n} files, one per tool", self.named),
+            n => format!(
+                "Exported {}: {n} files, one per tool change, in the order to run them",
+                self.named
+            ),
         }
     }
 
@@ -140,8 +150,10 @@ impl Shell {
     pub(crate) fn exported(&mut self, setup: &str, files: &[Value]) {
         let files = files
             .iter()
-            .map(|f| Written {
+            .enumerate()
+            .map(|(i, f)| Written {
                 path: f["path"].as_str().unwrap_or_default().to_owned(),
+                name: crate::bottom_panel::file_label(f, i),
                 tool: f["tool"]
                     .as_u64()
                     .map_or_else(|| "?".to_owned(), |t| t.to_string()),

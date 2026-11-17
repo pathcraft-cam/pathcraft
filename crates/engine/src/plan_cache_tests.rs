@@ -489,6 +489,7 @@ fn plan(n: usize) -> Arc<Plan> {
         lead_room: [0.0; 2],
         line_room: [0.0; 2],
         feed_scale: Vec::new(),
+        power: Vec::new(),
     };
     Arc::new(Plan {
         toolpath: Toolpath {

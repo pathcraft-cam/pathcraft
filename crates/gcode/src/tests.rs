@@ -969,6 +969,41 @@ fn only_words_after_the_end_warn() {
     }
 }
 
+/// Issue #231: the default caps bound the reader's largest allocation. 20 million events of
+/// 224 bytes were 4.5 GB, an out-of-memory abort on a 100 MB file of short moves. A larger
+/// `Event` or a higher cap must not bring that back unnoticed.
+#[test]
+fn the_default_caps_bound_the_memory_of_the_events() {
+    let lim = Limits::default();
+    let bytes = std::mem::size_of::<Event>()
+        .checked_mul(lim.max_events)
+        .unwrap();
+    assert!(
+        bytes <= MAX_DEFAULT_EVENT_BYTES,
+        "{} events of {} bytes are {bytes} bytes",
+        lim.max_events,
+        std::mem::size_of::<Event>()
+    );
+    assert!(lim.max_lines <= lim.max_events.max(DEFAULT_MAX_EVENTS));
+}
+
+/// The cap is an error at the line that passes it, with the events before it read: the file of
+/// issue #231 (alternating short rapids) in small.
+#[test]
+fn a_file_of_short_moves_past_the_event_cap_is_an_error_not_an_abort() {
+    let lim = Limits {
+        max_events: 1000,
+        ..Limits::default()
+    };
+    let mut text = String::from("G21 G90\n");
+    for i in 0..2000 {
+        text.push_str(if i % 2 == 0 { "G0X1\n" } else { "G0X0\n" });
+    }
+    let e = read(text.as_bytes(), &Profile::rs274ngc(), &machine(), &lim).unwrap_err();
+    // Line 1 gives two events (units, distance mode), so the 1001st event is on line 1000.
+    assert_eq!((e.code, e.line), (code::E_LIMIT, 1000));
+}
+
 /// Issue #232: a units change while an F is stored is an error, never a silent rescale.
 #[test]
 fn units_change_with_a_stored_feed_is_an_error() {

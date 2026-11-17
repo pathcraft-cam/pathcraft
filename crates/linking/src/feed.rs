@@ -66,7 +66,14 @@ pub fn limit_feeds(items: &mut [Item], from: Vec3, limits: &FeedLimits) -> Limit
     for item in items.iter_mut() {
         let Item::Move(mv) = item else { continue };
         let to = mv.to.p;
-        if let MoveKind::Feed { f, class } = mv.kind
+        // A laser's beam moves are not lowered here: a slower move at the same power burns
+        // deeper, so what a feed limit does to one is laser linking's to decide (roadmap
+        // M5.13); until then `link` returns no beam move (it refuses a laser's chains).
+        let feed = match mv.kind {
+            MoveKind::Feed { f, class } => Some((f, class)),
+            MoveKind::Rapid | MoveKind::Beam { .. } => None,
+        };
+        if let Some((f, class)) = feed
             && let Some((allowed, by)) = allowed(at, to, &mv.shape, limits)
             && f > allowed
         {

@@ -532,7 +532,7 @@ fn summarize(op: &str, chains: usize, from: Pose, items: &[Item]) -> OpSummary {
                     s.rapids += 1;
                     s.rapid_length += len;
                 }
-                MoveKind::Feed { .. } => {
+                MoveKind::Feed { .. } | MoveKind::Beam { .. } => {
                     s.feeds += 1;
                     s.feed_length += len;
                 }

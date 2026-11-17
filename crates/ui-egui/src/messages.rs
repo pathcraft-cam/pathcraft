@@ -90,6 +90,8 @@ pub mod code {
     pub const LIBRARY_NOT_SAVED: &str = "library_not_saved";
     /// A tool or preset was saved to the tool library, or removed from it (M2b.25).
     pub const LIBRARY_SAVED: &str = "library_saved";
+    /// An imported tool library holds laser heads, which an import leaves out (M5.10).
+    pub const LASERS_NOT_IMPORTED: &str = "lasers_not_imported";
     /// A required editor field is empty; nothing was sent (headline "Required: <field>").
     pub const REQUIRED_FIELD: &str = "required_field";
     /// One apply of an editor found several fields empty or not readable; each is listed
@@ -112,7 +114,7 @@ pub mod code {
     /// not run (M2e.8).
     pub const COMMAND_RUNNING: &str = "command_running";
 
-    pub const ALL: [&str; 29] = [
+    pub const ALL: [&str; 30] = [
         START_UP,
         INVALID_FIELD,
         NOTHING_CHANGED,
@@ -133,6 +135,7 @@ pub mod code {
         DROPPED_PATH_UNUSABLE,
         LIBRARY_NOT_SAVED,
         LIBRARY_SAVED,
+        LASERS_NOT_IMPORTED,
         REQUIRED_FIELD,
         FIELDS_TO_FIX,
         PART_OUTSIDE_STOCK,
@@ -304,6 +307,13 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
         "The tool library in PathCraft's settings was changed as the message says; jobs keep \
          their own copies of their tools.",
         "Nothing to do.",
+    ),
+    ui(
+        code::LASERS_NOT_IMPORTED,
+        "Laser heads not imported",
+        "The imported tool library holds laser heads. An import takes a file's cutting tools \
+         only, so its lasers were left out; the lasers your own library holds are kept.",
+        "To use the file's lasers, add them to your library file's `lasers` list by hand.",
     ),
     ui(
         code::REQUIRED_FIELD,

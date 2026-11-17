@@ -31,6 +31,9 @@ pub struct Machine {
     pub kinematics: Kinematics,
     pub feeds: MachineFeeds,
     pub spindle: Spindle,
+    /// The machine's laser, when it has one. Default: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub laser: Option<MachineLaser>,
     pub tool_change: ToolChange,
     pub controller: Controller,
     /// Machine coordinates of each WCS origin, when known; the oracle then checks the envelope in
@@ -123,6 +126,49 @@ pub struct Spindle {
     pub directions: Vec<SpindleDir>,
     /// Seconds to reach speed; the post dwells this long after starting the spindle.
     pub spinup_s: f64,
+}
+
+/// A machine's laser: how its controller is told the beam's power, and the power it may be
+/// told. Power is a fraction of full power from 0 to 1 (`pathcraft_tool::Laser`, module docs);
+/// a move's power has to lie in this range and in the laser head's.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MachineLaser {
+    /// The S value that commands full power, as the controller is set up (GRBL's `$30`). A post
+    /// writes a power as that fraction of it.
+    pub s_full: f64,
+    /// Lowest power of a burning move, as a fraction of full power (0 to 1). Default: 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub power_min: f64,
+    /// Highest power of a burning move, as a fraction of full power (0 to 1). Default: 1.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub power_max: f64,
+}
+
+impl MachineLaser {
+    /// Whether `power` may be commanded: 0 (the beam off) or within the machine's range.
+    pub fn allows(&self, power: f64) -> bool {
+        pathcraft_tool::power_in_range(power, self.power_min, self.power_max)
+    }
+
+    /// The S word for `power`, a fraction of full power: `power × s_full`. `None` for a power
+    /// outside 0 to 1 or not a number; the range is the caller's check ([`MachineLaser::allows`]).
+    pub fn s_value(&self, power: f64) -> Option<f64> {
+        (0.0..=1.0).contains(&power).then_some(power * self.s_full)
+    }
+}
+
+// Exact comparisons: a field is left out of a file only when it holds the default itself.
+fn is_zero(x: &f64) -> bool {
+    *x == 0.0
+}
+
+fn is_one(x: &f64) -> bool {
+    *x == 1.0
+}
+
+fn one() -> f64 {
+    1.0
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -374,6 +420,21 @@ impl Machine {
                 ptr(&s, "spinup_s"),
                 format!("must not be negative, is {}", self.spindle.spinup_s),
             ));
+        }
+        if let Some(laser) = &self.laser {
+            let l = ptr(base, "laser");
+            if !(laser.s_full.is_finite() && laser.s_full > 0.0) {
+                e.push(invalid(
+                    ptr(&l, "s_full"),
+                    format!(
+                        "must be a finite number above 0 (the S value of full power), is {}",
+                        laser.s_full
+                    ),
+                ));
+            }
+            if let Err(p) = pathcraft_tool::check_power_range(laser.power_min, laser.power_max) {
+                e.push(invalid(ptr(&l, &p.field), p.message));
+            }
         }
         if self.controller.dialect.is_empty() {
             e.push(invalid(
