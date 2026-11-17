@@ -153,6 +153,20 @@ impl Shell {
                  Tool choice offers them too.",
             );
         }
+        if !lib.lasers.is_empty() {
+            theme::hint(
+                ui,
+                format!(
+                    "{} laser head{} kept in the library",
+                    lib.lasers.len(),
+                    if lib.lasers.len() == 1 { "" } else { "s" }
+                ),
+            )
+            .on_hover_text(
+                "Laser heads are read from the library file and kept in it. They cannot be \
+                 edited here or added to a job yet.",
+            );
+        }
         if lib.tools.iter().any(is_demo) {
             theme::status(
                 ui,

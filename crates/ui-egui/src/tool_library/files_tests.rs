@@ -439,3 +439,72 @@ fn library_t_numbers_are_optional() {
     let v = f.h.state_mut().call("job.validate", json!({ "job": job }));
     assert!(v.is_ok(), "{v:?}");
 }
+
+/// A library that holds laser heads (M5.10) keeps them: the window opens on it and counts
+/// them, a change to a tool stores them again, an export writes them, and an import of a file
+/// with lasers takes its tools and says that it left the lasers out.
+#[test]
+fn a_librarys_lasers_are_kept_through_every_change() {
+    let laser = |id: &str| {
+        json!({
+            "id": id,
+            "laser": { "name": "5 W diode", "spot_d": 0.2, "focus_distance": 20.0 },
+            "notes": "measured"
+        })
+    };
+    let with_lasers = |tools: &[Value], lasers: &[Value]| {
+        serde_json::to_vec_pretty(
+            &json!({ "schema": TOOLS_SCHEMA, "tools": tools, "lasers": lasers }),
+        )
+        .unwrap()
+    };
+    let start = with_lasers(&[lib_tool("flat3", None, 3.0)], &[laser("diode")]);
+    let theirs = with_lasers(
+        &[lib_tool("ball4", None, 4.0)],
+        &[laser("co2"), laser("fibre")],
+    );
+    let mut f = Fixture::new(Some(&start), &[("/w/theirs.json", &theirs)]);
+    assert_eq!(f.h.state().tool_library().origin, Origin::Stored);
+    assert_eq!(f.h.state().tool_library().lasers, [laser("diode")]);
+    f.h.get_by_label("1 laser head kept in the library");
+
+    // A change to a tool stores the lasers with it.
+    f.click("Library tool flat3");
+    Script::new(&mut f.h).type_into(NUMBER_FIELD, "7");
+    f.click(APPLY_NUMBER);
+    let stored: Value = serde_json::from_slice(&f.stored().unwrap()).unwrap();
+    assert_eq!(stored["tools"][0]["tool"]["number"], 7);
+    assert_eq!(stored["lasers"], json!([laser("diode")]));
+
+    // An export writes them.
+    f.dialog.pick("/w/out/mine.json");
+    f.click(EXPORT);
+    let written: Value =
+        serde_json::from_slice(&f.files.files().get("/w/out/mine.json").cloned().unwrap()).unwrap();
+    assert_eq!(written["lasers"], json!([laser("diode")]));
+
+    // An import takes the file's tools, leaves its lasers out and says so; mine stay.
+    f.import("/w/theirs.json");
+    assert_eq!(ids(&f.tools()), ["flat3", "ball4"]);
+    assert!(
+        f.codes().contains(&code::LASERS_NOT_IMPORTED.to_owned()),
+        "{:?}",
+        f.codes()
+    );
+    let stored: Value = serde_json::from_slice(&f.stored().unwrap()).unwrap();
+    assert_eq!(stored["lasers"], json!([laser("diode")]));
+    assert_eq!(f.h.state().tool_library().lasers, [laser("diode")]);
+}
+
+/// A library without lasers is stored without a `lasers` key, as before the laser existed.
+#[test]
+fn a_library_without_lasers_stores_no_laser_key() {
+    let start = library_text(&[lib_tool("flat3", None, 3.0)]);
+    let mut f = Fixture::new(Some(&start), &[]);
+    f.click("Library tool flat3");
+    Script::new(&mut f.h).type_into(NUMBER_FIELD, "7");
+    f.click(APPLY_NUMBER);
+    let stored = String::from_utf8(f.stored().unwrap()).unwrap();
+    assert!(!stored.contains("laser"), "{stored}");
+    assert!(f.h.state().tool_library().lasers.is_empty());
+}

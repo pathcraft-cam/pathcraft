@@ -11,6 +11,7 @@
 
 mod assets;
 mod corpus;
+mod dist;
 mod docs;
 mod layers;
 mod roadmap;
@@ -46,12 +47,19 @@ commands:
                    threads (architecture §10); --bless rewrites them (and the generated
                    corpus parts) for review; --wasi runs the comparison built for
                    wasm32-wasip1 under wasmtime
-  verify-corpus    run every corpus job through pathcraft-cli: no error, every metric meets
-                   its floor, no floor lowered (oracle.md §5); writes target/corpus/report.json
+  dist             the portable zip of this platform: both executables built in release mode
+                   with LICENSE-MIT, LICENSE-APACHE, NOTICE, ATTRIBUTION.md and the licences of
+                   egui's fonts, the packed CLI checked from an empty directory, written to
+                   <target>/dist/pathcraft-<version>-<host>.zip
+  verify-corpus    run every corpus job through pathcraft-cli, on its machine's dialect and
+                   on every other dialect of the build (or its listed skip): no error, every
+                   metric meets its floor, no floor lowered (oracle.md §5); writes
+                   target/corpus/report.json
   floors [--check | --raise]
-                   show each floor next to its measured value; --check only checks that no
-                   floor is weaker than on main or HEAD; --raise writes the measured values
-                   that are stricter (a floor is never lowered)
+                   show each floor (per dialect) next to its measured value; --check only
+                   checks that no floor is weaker than on main or HEAD; --raise writes the
+                   measured values that are stricter, and missing ones (a floor is never
+                   lowered)
   step-corpus      the STEP corpus (p3rd1x/pathcraft-corpus in local/corpus, cloned when
                    missing) at its pinned commit: every file checked against its SHA256SUMS,
                    then every STEP file imported with pathcraft-cli: at least the floor
@@ -77,6 +85,7 @@ fn main() -> ExitCode {
                 golden(&root, has(&args, "--bless"))
             }
         }),
+        Some("dist") => workspace_root().and_then(|root| dist::run(&root, &metadata(&root)?)),
         Some("verify-corpus") => workspace_root().and_then(|root| verify_corpus(&root)),
         Some("step-corpus") => workspace_root().and_then(|root| match step_corpus_gate(&root)? {
             step_corpus::Gate::Passed => Ok(()),
@@ -486,14 +495,56 @@ fn golden_wasi(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// One corpus part's run.
+/// One corpus run: a part's job on its machine's own dialect (`dialect: None`), or on the same
+/// machine with another controller (`expect.json` `dialects`, M5.21).
 struct CorpusRun {
     name: String,
+    dialect: Option<String>,
     expect_path: PathBuf,
     expect: Value,
     result: Value,
     exit_ok: bool,
     runtime_ms: f64,
+}
+
+impl CorpusRun {
+    /// `corpus/<part>`, with ` on <dialect>` for another dialect than the machine's own.
+    fn label(&self) -> String {
+        match &self.dialect {
+            None => format!("corpus/{}", self.name),
+            Some(d) => format!("corpus/{} on {d}", self.name),
+        }
+    }
+
+    /// The dialect for the logs: the other one, or the machine's own as the run reports it.
+    fn on(&self) -> String {
+        match &self.dialect {
+            Some(d) => d.clone(),
+            None => format!(
+                "{} (own)",
+                self.result["value"]["dialect"].as_str().unwrap_or("?")
+            ),
+        }
+    }
+
+    /// The floors this run must meet.
+    fn floors(&self) -> Result<BTreeMap<String, f64>, String> {
+        let at = |e: String| format!("{}: {e}", self.expect_path.display());
+        match &self.dialect {
+            None => corpus::floors(&self.expect).map_err(at),
+            Some(d) => match corpus::dialects(&self.expect).map_err(at)?.remove(d) {
+                Some(corpus::OnDialect::Floors(f)) => Ok(f),
+                _ => Err(at(format!("`dialects.{d}` holds no floors"))),
+            },
+        }
+    }
+}
+
+/// A part's job that does not apply to a dialect, and why (`expect.json` `dialects`).
+struct Skipped {
+    name: String,
+    dialect: String,
+    reason: String,
 }
 
 fn corpus_dirs(root: &Path) -> Result<Vec<String>, String> {
@@ -537,10 +588,63 @@ fn step_corpus_gate(root: &Path) -> Result<step_corpus::Gate, String> {
     step_corpus::run(root, &|| build_cli(root))
 }
 
-/// Builds the CLI and runs `pathcraft-cli run` on every corpus job (nothing is written).
-fn run_corpus(root: &Path) -> Result<Vec<CorpusRun>, String> {
+/// The machine library with every controller set to `dialect`, written to
+/// `target/corpus/machines/<dialect>/`: a job run with it keeps its machine (travel, feeds,
+/// spindle, WCS hint) and is posted and verified for that controller.
+fn machines_on(root: &Path, dialect: &str) -> Result<PathBuf, String> {
+    if !corpus::is_dialect_id(dialect) {
+        return Err(format!("`{dialect}` is not a dialect id"));
+    }
+    let src = root.join("machines");
+    let dir = root
+        .join("target")
+        .join("corpus")
+        .join("machines")
+        .join(dialect);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(&src).map_err(|e| format!("{}: {e}", src.display()))? {
+        let path = entry.map_err(|e| format!("{}: {e}", src.display()))?.path();
+        if path.extension().is_some_and(|e| e == "json") {
+            names.push(path);
+        }
+    }
+    names.sort();
+    for path in names {
+        let mut m = read_json(&path)?;
+        let controller = m
+            .get_mut("controller")
+            .and_then(Value::as_object_mut)
+            .ok_or_else(|| format!("{}: no `controller` object", path.display()))?;
+        controller.insert("dialect".to_owned(), Value::String(dialect.to_owned()));
+        let text = serde_json::to_string_pretty(&m).map_err(|e| e.to_string())?;
+        let out = dir.join(path.file_name().unwrap_or_default());
+        std::fs::write(&out, text).map_err(|e| format!("{}: {e}", out.display()))?;
+    }
+    Ok(dir)
+}
+
+/// How many corpus runs go at once: each run's strategies already use every core, so two keep
+/// the cores busy through the single-threaded post and oracle stages without crowding them.
+const CORPUS_WORKERS: usize = 2;
+
+/// Builds the CLI and runs `pathcraft-cli run` on every corpus job, on its machine's own dialect
+/// and on every other dialect its `expect.json` gives floors for (nothing is written but the
+/// machine libraries of `machines_on`). The runs come back in part, then dialect order, however
+/// many run at once; the skipped dialects come back beside them.
+fn run_corpus(root: &Path) -> Result<(Vec<CorpusRun>, Vec<Skipped>), String> {
+    struct Planned {
+        name: String,
+        dialect: Option<String>,
+        expect_path: PathBuf,
+        expect: Value,
+        job: String,
+        machines: PathBuf,
+    }
     let bin = build_cli(root)?;
-    let mut runs = Vec::new();
+    let mut planned = Vec::new();
+    let mut skipped = Vec::new();
+    let mut libraries: BTreeMap<String, PathBuf> = BTreeMap::new();
     for name in corpus_dirs(root)? {
         let expect_path = root.join("corpus").join(&name).join("expect.json");
         let expect = read_json(&expect_path)?;
@@ -548,53 +652,134 @@ fn run_corpus(root: &Path) -> Result<Vec<CorpusRun>, String> {
             .as_str()
             .ok_or_else(|| format!("corpus/{name}/expect.json: no `job`"))?;
         let job = format!("corpus/{name}/{job}");
+        let others =
+            corpus::dialects(&expect).map_err(|e| format!("corpus/{name}/expect.json: {e}"))?;
+        let mut targets = vec![(None, root.join("machines"))];
+        for (d, on) in others {
+            match on {
+                corpus::OnDialect::Floors(_) => {
+                    let lib = match libraries.get(&d) {
+                        Some(lib) => lib.clone(),
+                        None => {
+                            let lib = machines_on(root, &d)?;
+                            libraries.insert(d.clone(), lib.clone());
+                            lib
+                        }
+                    };
+                    targets.push((Some(d), lib));
+                }
+                corpus::OnDialect::Skip(reason) => skipped.push(Skipped {
+                    name: name.clone(),
+                    dialect: d,
+                    reason,
+                }),
+            }
+        }
+        for (dialect, machines) in targets {
+            planned.push(Planned {
+                name: name.clone(),
+                dialect,
+                expect_path: expect_path.clone(),
+                expect: expect.clone(),
+                job: job.clone(),
+                machines,
+            });
+        }
+    }
+    /// A run's result JSON, whether the CLI exited with success, and its wall time in ms.
+    type Ran = (Value, bool, f64);
+    let run_one = |p: &Planned| -> Result<Ran, String> {
         // Dev tool, not an output path: the runtime goes into target/corpus/report.json only.
         #[allow(clippy::disallowed_methods)]
         let t0 = std::time::Instant::now();
         let out = Command::new(&bin)
-            .args(["--machines", "machines", "run", &job])
+            .arg("--machines")
+            .arg(&p.machines)
+            .args(["run", &p.job])
             .current_dir(root)
             .output()
             .map_err(|e| format!("cannot run {}: {e}", bin.display()))?;
         let runtime_ms = t0.elapsed().as_secs_f64() * 1000.0;
         let result: Value = serde_json::from_slice(&out.stdout).map_err(|e| {
             format!(
-                "{job}: the CLI printed no JSON ({e}): {}",
+                "{}{}: the CLI printed no JSON ({e}): {}",
+                p.job,
+                p.dialect
+                    .as_deref()
+                    .map_or(String::new(), |d| format!(" on {d}")),
                 String::from_utf8_lossy(&out.stderr)
             )
         })?;
+        Ok((result, out.status.success(), runtime_ms))
+    };
+    // Workers take the next run by index; each result goes to its run's slot, so the order
+    // does not depend on which worker finished first.
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let worker = || {
+        let mut done = Vec::new();
+        loop {
+            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some(p) = planned.get(i) else {
+                return done;
+            };
+            done.push((i, run_one(p)));
+        }
+    };
+    let mut slots: Vec<Option<Result<Ran, String>>> = (0..planned.len()).map(|_| None).collect();
+    std::thread::scope(|s| {
+        let handles: Vec<_> = (0..CORPUS_WORKERS).map(|_| s.spawn(worker)).collect();
+        for h in handles {
+            let done = h
+                .join()
+                .map_err(|_| "verify-corpus: a worker thread panicked".to_owned())?;
+            for (i, r) in done {
+                if let Some(slot) = slots.get_mut(i) {
+                    *slot = Some(r);
+                }
+            }
+        }
+        Ok::<(), String>(())
+    })?;
+    let mut runs = Vec::new();
+    for (p, slot) in planned.into_iter().zip(slots) {
+        let (result, exit_ok, runtime_ms) = slot.ok_or_else(|| format!("{}: not run", p.job))??;
         runs.push(CorpusRun {
-            name,
-            expect_path,
-            expect,
+            name: p.name,
+            dialect: p.dialect,
+            expect_path: p.expect_path,
+            expect: p.expect,
             result,
-            exit_ok: out.status.success(),
+            exit_ok,
             runtime_ms,
         });
     }
-    Ok(runs)
+    Ok((runs, skipped))
 }
 
-/// The floors of `corpus/<name>/expect.json` at a git revision, if the file exists there.
-fn floors_at(root: &Path, rev: &str, name: &str) -> Option<BTreeMap<String, f64>> {
+/// The floor sets of `corpus/<name>/expect.json` at a git revision, if the file exists there.
+fn floors_at(
+    root: &Path,
+    rev: &str,
+    name: &str,
+) -> Option<BTreeMap<String, BTreeMap<String, f64>>> {
     let mut cmd = Command::new("git");
     cmd.args(["show", &format!("{rev}:corpus/{name}/expect.json")]);
     let text = output(root, cmd).ok()?;
-    corpus::floors(&serde_json::from_str(&text).ok()?).ok()
+    corpus::floor_sets(&serde_json::from_str(&text).ok()?).ok()
 }
 
-/// Floors weaker than on `main` or `HEAD`, for every corpus part.
+/// Floors weaker than on `main` or `HEAD`, for every corpus part and every dialect.
 fn check_floors_not_lowered(root: &Path) -> Result<Vec<String>, String> {
     let mut errs = Vec::new();
     for name in corpus_dirs(root)? {
-        let now = corpus::floors(&read_json(
+        let now = corpus::floor_sets(&read_json(
             &root.join("corpus").join(&name).join("expect.json"),
         )?)
         .map_err(|e| format!("corpus/{name}/expect.json: {e}"))?;
         for rev in ["main", "HEAD"] {
             if let Some(before) = floors_at(root, rev, &name) {
                 errs.extend(
-                    corpus::check_not_lowered(&now, &before, rev)
+                    corpus::check_sets_not_lowered(&now, &before, rev)
                         .into_iter()
                         .map(|e| format!("corpus/{name}: {e}")),
                 );
@@ -606,7 +791,10 @@ fn check_floors_not_lowered(root: &Path) -> Result<Vec<String>, String> {
 
 fn verify_corpus(root: &Path) -> Result<(), String> {
     let mut errs = check_floors_not_lowered(root)?;
-    let runs = run_corpus(root)?;
+    #[allow(clippy::disallowed_methods)]
+    let t0 = std::time::Instant::now();
+    let (runs, skipped) = run_corpus(root)?;
+    let wall_s = t0.elapsed().as_secs_f64();
     let mut parts = serde_json::Map::new();
     for r in &runs {
         let mut part_errs = Vec::new();
@@ -627,12 +815,20 @@ fn verify_corpus(root: &Path) -> Result<(), String> {
         if errors > 0 {
             part_errs.push(format!("{errors} error diagnostic(s)"));
         }
-        let floors = corpus::floors(&r.expect)?;
+        let floors = r.floors()?;
+        let missing = corpus::missing_metrics(&floors);
+        if !missing.is_empty() {
+            part_errs.push(format!(
+                "no floor for {}; `cargo xtask floors --raise` sets it to the measured value",
+                missing.join(", ")
+            ));
+        }
         let measured = corpus::measure(&r.result).unwrap_or_default();
         part_errs.extend(corpus::check_metrics(&floors, &measured));
         println!(
-            "verify-corpus: {:<16} {:>8.0} ms  {}",
+            "verify-corpus: {:<18} {:<16} {:>8.0} ms  {}",
             r.name,
+            r.on(),
             r.runtime_ms,
             measured
                 .iter()
@@ -640,17 +836,44 @@ fn verify_corpus(root: &Path) -> Result<(), String> {
                 .collect::<Vec<_>>()
                 .join(", ")
         );
-        errs.extend(part_errs.iter().map(|e| format!("corpus/{}: {e}", r.name)));
-        parts.insert(
-            r.name.clone(),
-            serde_json::json!({
-                "pass": part_errs.is_empty(),
-                "measured": measured,
-                "floors": floors,
-                "runtime_ms": r.runtime_ms,
-                "errors": part_errs,
-            }),
+        errs.extend(part_errs.iter().map(|e| format!("{}: {e}", r.label())));
+        let entry = serde_json::json!({
+            "pass": part_errs.is_empty(),
+            "dialect": r.result["value"]["dialect"],
+            "measured": measured,
+            "floors": floors,
+            "runtime_ms": r.runtime_ms,
+            "errors": part_errs,
+        });
+        match &r.dialect {
+            None => {
+                parts.insert(r.name.clone(), entry);
+            }
+            Some(d) => {
+                if let Some(part) = parts.get_mut(&r.name).and_then(Value::as_object_mut) {
+                    let dialects = part
+                        .entry("dialects")
+                        .or_insert_with(|| Value::Object(serde_json::Map::new()));
+                    if let Some(map) = dialects.as_object_mut() {
+                        map.insert(d.clone(), entry);
+                    }
+                }
+            }
+        }
+    }
+    for s in &skipped {
+        println!(
+            "verify-corpus: {:<18} {:<16} skipped: {}",
+            s.name, s.dialect, s.reason
         );
+        if let Some(part) = parts.get_mut(&s.name).and_then(Value::as_object_mut) {
+            let dialects = part
+                .entry("dialects")
+                .or_insert_with(|| Value::Object(serde_json::Map::new()));
+            if let Some(map) = dialects.as_object_mut() {
+                map.insert(s.dialect.clone(), serde_json::json!({ "skip": s.reason }));
+            }
+        }
     }
     let dir = root.join("target").join("corpus");
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -658,10 +881,14 @@ fn verify_corpus(root: &Path) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     std::fs::write(dir.join("report.json"), report)
         .map_err(|e| format!("{}: {e}", dir.display()))?;
+    let dialect_runs = runs.iter().filter(|r| r.dialect.is_some()).count();
     if errs.is_empty() {
         println!(
-            "verify-corpus: {} parts pass, every floor met (target/corpus/report.json)",
-            runs.len()
+            "verify-corpus: {} parts pass on their machine's dialect, {} runs on other dialects \
+             pass, {} skipped; every floor met in {wall_s:.1} s (target/corpus/report.json)",
+            runs.len().saturating_sub(dialect_runs),
+            dialect_runs,
+            skipped.len(),
         );
         Ok(())
     } else {
@@ -686,28 +913,61 @@ fn floors(root: &Path, check_only: bool, raise: bool) -> Result<(), String> {
         println!("floors: no floor is weaker than on main or HEAD");
         return Ok(());
     }
-    for mut r in run_corpus(root)? {
-        let measured = corpus::measure(&r.result).map_err(|e| format!("corpus/{}: {e}", r.name))?;
-        for (k, floor) in corpus::floors(&r.expect)? {
-            let (_, metric) = corpus::parse_floor(&k)?;
+    let (runs, skipped) = run_corpus(root)?;
+    // A part's runs share its expect.json: each run's raise goes into the part's copy, which is
+    // written once after its last run.
+    let mut raised: BTreeMap<String, (PathBuf, Value, Vec<String>)> = BTreeMap::new();
+    for r in &runs {
+        let measured = corpus::measure(&r.result).map_err(|e| format!("{}: {e}", r.label()))?;
+        let floors = r.floors()?;
+        let on = r.on();
+        for (k, floor) in &floors {
+            let (_, metric) = corpus::parse_floor(k)?;
             let m = measured.get(metric).copied();
             println!(
-                "floors: {:<16} {k:<18} floor {floor:<10} measured {}",
+                "floors: {:<18} {on:<16} {k:<18} floor {floor:<10} measured {}",
                 r.name,
                 m.map_or("-".to_owned(), |m| m.to_string())
             );
         }
-        if raise {
-            let changed = corpus::raise(&mut r.expect, &measured)?;
-            if !changed.is_empty() {
-                let mut text =
-                    serde_json::to_string_pretty(&r.expect).map_err(|e| e.to_string())?;
-                text.push('\n');
-                std::fs::write(&r.expect_path, text)
-                    .map_err(|e| format!("{}: {e}", r.expect_path.display()))?;
-                println!("floors: raised corpus/{}: {}", r.name, changed.join(", "));
-            }
+        for metric in corpus::missing_metrics(&floors) {
+            println!(
+                "floors: {:<18} {on:<16} {metric:<18} no floor   measured {}",
+                r.name,
+                measured
+                    .get(metric)
+                    .map_or("-".to_owned(), |m| m.to_string())
+            );
         }
+        if raise {
+            let (_, expect, changed) = raised
+                .entry(r.name.clone())
+                .or_insert_with(|| (r.expect_path.clone(), r.expect.clone(), Vec::new()));
+            let at = r
+                .dialect
+                .as_deref()
+                .map_or(String::new(), |d| format!("{d}: "));
+            changed.extend(
+                corpus::raise(expect, r.dialect.as_deref(), &measured)?
+                    .into_iter()
+                    .map(|c| format!("{at}{c}")),
+            );
+        }
+    }
+    for s in &skipped {
+        println!(
+            "floors: {:<18} {:<16} skipped: {}",
+            s.name, s.dialect, s.reason
+        );
+    }
+    for (name, (path, expect, changed)) in raised {
+        if changed.is_empty() {
+            continue;
+        }
+        let mut text = serde_json::to_string_pretty(&expect).map_err(|e| e.to_string())?;
+        text.push('\n');
+        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+        println!("floors: raised corpus/{name}: {}", changed.join(", "));
     }
     Ok(())
 }

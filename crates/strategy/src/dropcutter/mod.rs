@@ -553,6 +553,7 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
             lead_room: [0.0, 0.0],
             line_room: [0.0, 0.0],
             feed_scale: Vec::new(),
+            power: Vec::new(),
         })
         .collect();
     Ok(Plan {

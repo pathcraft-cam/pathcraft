@@ -415,7 +415,9 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
             return Ok(None);
         }
         ctx.checkpoint()?;
-        let found = net.contours(&probe.cut, limit).map_err(place_err(z))?;
+        let found = net
+            .contours(&probe.cut, limit, &ctx.cancel)
+            .map_err(place_err(z))?;
         let mut out = LevelLoops::default();
         for ring in found {
             if let Err(e) = ctx.checkpoint() {
@@ -699,6 +701,7 @@ fn chain(
         lead_room,
         line_room,
         feed_scale: Vec::new(),
+        power: Vec::new(),
     })
 }
 

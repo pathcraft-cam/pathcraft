@@ -8,9 +8,10 @@
 //!   the program's estimated cycle time (`job.run`'s `cycle_time`, M4.10), per operation in its
 //!   tooltip. Warnings stay listed until the job changes; *Acknowledge*
 //!   marks them, it never hides them.
-//! * **G-code**: the posted programs of the selected setup's last calculation (one per tool
-//!   file), read-only, with the current line highlighted ([`Shell::set_gcode_line`], the hook
-//!   playback uses, M2.6).
+//! * **G-code**: the posted programs of the selected setup's last calculation (a file per tool
+//!   change), read-only, with the current line highlighted ([`Shell::set_gcode_line`], the hook
+//!   playback uses, M2.6). Each file's tab has the name `job.run` gives it ([`file_label`]):
+//!   `T1`, `T2`, or `1.T1`, `2.T2`, `3.T1` when a tool comes back.
 //! * **Commands**: every command the shell ran, as the CLI call and the MCP tool call, each
 //!   copyable.
 //! * **Messages**: the errors, warnings and notes of the actions, each explained, with a count
@@ -52,6 +53,17 @@ pub(crate) struct Panel {
     /// state).
     pub export_path: String,
     pub last_export: Option<Result<String, String>>,
+}
+
+/// The name of file `i` (0-based) of a `job.run` result, `files[i]`: its `name`, the engine's
+/// one rule for naming a program's files (`T1`, `T2`; `1.T1`, `2.T2`, `3.T1` when a tool comes
+/// back), which its written path and the oracle's report use too. A file without one is "file"
+/// and its place, never a name made up here.
+pub(crate) fn file_label(f: &serde_json::Value, i: usize) -> String {
+    match f["name"].as_str() {
+        Some(name) if !name.is_empty() => name.to_owned(),
+        _ => format!("file {}", i.saturating_add(1)),
+    }
 }
 
 /// Byte ranges of the lines of `text` (without line ends).
@@ -166,6 +178,25 @@ impl Shell {
             found = true;
         }
         found
+    }
+
+    /// The names of the posted programs of [`Shell::program_files`], in the same order: as
+    /// `job.run` names them and writes their paths ([`file_label`]).
+    pub fn program_file_names(&self, setup: &str) -> Vec<String> {
+        let Some(Ok(v)) = self.calculation(setup) else {
+            return Vec::new();
+        };
+        v["files"]
+            .as_array()
+            .map(|files| {
+                files
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, f)| f["tool"].is_u64() && f["text"].is_string())
+                    .map(|(i, f)| file_label(f, i))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// The posted programs of a setup's last calculation that passed: (T number, text).
@@ -360,14 +391,16 @@ impl Shell {
                  using it",
             );
         }
-        // (T number, text, sha256, line count) of each file.
-        let files: Vec<(u64, &str, &str, u64)> = v["files"]
+        // (name, text, sha256, line count) of each file.
+        let files: Vec<(String, &str, &str, u64)> = v["files"]
             .as_array()
             .map(|a| {
                 a.iter()
-                    .filter_map(|f| {
+                    .enumerate()
+                    .filter_map(|(i, f)| {
+                        f["tool"].as_u64()?;
                         Some((
-                            f["tool"].as_u64()?,
+                            file_label(f, i),
                             f["text"].as_str()?,
                             f["sha256"].as_str().unwrap_or_default(),
                             f["lines"].as_u64().unwrap_or(0),
@@ -385,8 +418,8 @@ impl Shell {
             panel.current_line = None;
         }
         ui.horizontal(|ui| {
-            for (i, (tool, _, _, lines)) in files.iter().enumerate() {
-                let label = format!("T{tool} ({lines} lines)");
+            for (i, (name, _, _, lines)) in files.iter().enumerate() {
+                let label = format!("{name} ({lines} lines)");
                 if ui.selectable_label(panel.gcode_file == i, label).clicked()
                     && panel.gcode_file != i
                 {

@@ -254,6 +254,7 @@ fn safe_z_must_clear_the_material() {
             lead_room: [0.0, 0.0],
             line_room: [0.0, 0.0],
             feed_scale: Vec::new(),
+            power: Vec::new(),
         }],
         reorder: false,
     };
@@ -297,6 +298,7 @@ fn a_start_above_or_below_safe_z_moves_along_the_axis_first() {
             lead_room: [0.0, 0.0],
             line_room: [0.0, 0.0],
             feed_scale: Vec::new(),
+            power: Vec::new(),
         }],
         reorder: false,
     };
@@ -344,6 +346,7 @@ fn a_drill_chain_plunges_dwells_and_retracts() {
             lead_room: [0.0, 0.0],
             line_room: [0.0, 0.0],
             feed_scale: Vec::new(),
+            power: Vec::new(),
         }],
         reorder: false,
     };
@@ -409,6 +412,7 @@ fn groups_are_reordered_and_stay_together() {
                 lead_room: [0.0, 0.0],
                 line_room: [0.0, 0.0],
                 feed_scale: Vec::new(),
+                power: Vec::new(),
             })
     };
     // Holes at x = 30, 10, 20 in that order; from x = 0 the short way is 10, 20, 30.
@@ -511,6 +515,7 @@ fn cut(room: f64) -> Toolpath {
             lead_room: [0.0, 0.0],
             line_room: [0.0, 0.0],
             feed_scale: Vec::new(),
+            power: Vec::new(),
         }],
         reorder: false,
     }
@@ -645,6 +650,7 @@ fn square_chain(room: f64) -> Toolpath {
             lead_room: [room, room],
             line_room: [room, room],
             feed_scale: Vec::new(),
+            power: Vec::new(),
         }],
         reorder: false,
     }
@@ -779,6 +785,7 @@ fn half_circle() -> Toolpath {
             lead_room: [2.0, 2.0],
             line_room: [5.0, 5.0],
             feed_scale: Vec::new(),
+            power: Vec::new(),
         }],
         reorder: false,
     }
@@ -1041,5 +1048,42 @@ fn a_malformed_feed_scale_is_an_error_not_a_guess() {
         let e = link(&tp, &params, start).unwrap_err();
         assert_eq!(e.code, code::INVALID_VALUE, "{bad:?}");
         assert!(e.message.contains("feed scales"), "{}", e.message);
+    }
+}
+
+#[test]
+fn a_lasers_chain_is_unsupported_and_its_power_never_dropped() {
+    let start = Pose::new(Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z);
+    let params = entry_params(Entry::Plunge, 90.0);
+    // The same chain links as a cutter's; with a beam power on its move it is refused whole,
+    // the beam off (0) included.
+    link(&cut(3.0), &params, start).unwrap();
+    for power in [0.0, 0.6, 1.0] {
+        let mut tp = cut(3.0);
+        tp.chains[0].power = vec![power];
+        assert!(tp.chains[0].is_laser());
+        let e = link(&tp, &params, start).unwrap_err();
+        assert_eq!(e.code, code::UNSUPPORTED, "{power}");
+        assert_eq!(e.pointer, params.op_pointer);
+        assert!(e.message.contains("laser"), "{}", e.message);
+    }
+}
+
+#[test]
+fn a_malformed_beam_power_is_an_error_not_a_guess() {
+    let start = Pose::new(Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z);
+    let params = entry_params(Entry::Plunge, 90.0);
+    for bad in [
+        vec![0.5, 0.5],
+        vec![f64::NAN],
+        vec![f64::INFINITY],
+        vec![-0.1],
+        vec![1.1],
+    ] {
+        let mut tp = cut(3.0);
+        tp.chains[0].power = bad.clone();
+        let e = link(&tp, &params, start).unwrap_err();
+        assert_eq!(e.code, code::INVALID_VALUE, "{bad:?}");
+        assert!(e.message.contains("beam powers"), "{}", e.message);
     }
 }
