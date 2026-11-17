@@ -60,6 +60,116 @@ fn two_tool_job() -> Value {
     job
 }
 
+/// The two-tool job and a third facing pass with the first tool again: three files, in the
+/// order to run them, the first tool's twice.
+fn back_to_the_first_tool_job() -> Value {
+    let mut job = two_tool_job();
+    let mut op = job["setups"][0]["operations"][0].clone();
+    op["id"] = json!("op-3");
+    job["setups"][0]["operations"]
+        .as_array_mut()
+        .unwrap()
+        .push(op);
+    job
+}
+
+/// The G-code tabs and the program node name each file of `names` as `job.run` does, with its
+/// lines; returns each file's line count.
+fn files_are_shown_as(h: &mut Harness<'_, Shell>, names: &[&str]) -> Vec<usize> {
+    assert_eq!(h.state().program_file_names("top"), names);
+    let lines: Vec<usize> = h
+        .state()
+        .program_files("top")
+        .iter()
+        .map(|(_, text)| text.lines().count())
+        .collect();
+    assert_eq!(lines.len(), names.len());
+    click(h, "G-code");
+    for (name, n) in names.iter().zip(&lines) {
+        h.get_by_label(&format!("{name} ({n} lines)"));
+    }
+    click(h, "Program of top");
+    for (name, n) in names.iter().zip(&lines) {
+        h.get_by_label(&format!("{name}: {n} lines"));
+    }
+    lines
+}
+
+/// A job that comes back to its first tool posts a file per tool change (T1, T2, T1). The UI
+/// names each as `job.run` writes it, `1.T1`, `2.T2`, `3.T1`: three G-code tabs and three
+/// program node rows, none two of the same name, and the export toast lists the three paths
+/// written, each with the tool it runs with.
+#[test]
+fn a_job_that_comes_back_to_a_tool_shows_and_exports_each_file_by_its_own_name() {
+    let files = block_files();
+    let mut h = ui_with(&files, None, None);
+    open(&mut h, back_to_the_first_tool_job());
+    click(&mut h, "Calculate all");
+    assert_eq!(
+        h.state().export_block(),
+        None,
+        "{:?}",
+        h.state().problem_lines()
+    );
+    let lines = files_are_shown_as(&mut h, &["1.T1", "2.T2", "3.T1"]);
+    // No tab or row by T number alone, which two files would share.
+    for (tool, n) in ["T1", "T2", "T1"].iter().zip(&lines) {
+        assert!(h.query_by_label(&format!("{tool} ({n} lines)")).is_none());
+        assert!(h.query_by_label(&format!("{tool}: {n} lines")).is_none());
+    }
+
+    click(&mut h, "Export");
+    pick_file(&mut h, "Export G-code…", "/out/block.nc");
+    let paths = [
+        "/out/block.1.T1.nc",
+        "/out/block.2.T2.nc",
+        "/out/block.3.T1.nc",
+    ];
+    assert_eq!(files.written(), paths);
+    let t = h.state().export_toast().cloned().unwrap();
+    assert_eq!(
+        t.title(),
+        "Exported the program: 3 files, one per tool change, in the order to run them"
+    );
+    h.get_by_label(&t.title());
+    let written: Vec<&str> = t.files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(written, paths);
+    let names: Vec<&str> = t.files.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["1.T1", "2.T2", "3.T1"]);
+    for ((f, tool), n) in t.files.iter().zip(["1", "2", "1"]).zip(&lines) {
+        assert_eq!(f.tool, tool);
+        assert_eq!(f.lines, *n as u64);
+        let text = String::from_utf8(files.get(&f.path).unwrap()).unwrap();
+        assert_eq!(text.lines().count(), *n, "{}", f.path);
+        let line = format!("{}: T{tool}, {n} lines", crate::files::file_name(&f.path));
+        assert_eq!(f.line(), line);
+        h.get_by_label(&line);
+    }
+}
+
+/// A job whose tools each have one file keeps their names by T number alone: tabs `T1` and
+/// `T2`, files `block.T1.nc` and `block.T2.nc`.
+#[test]
+fn a_two_tool_job_keeps_its_files_named_t1_and_t2() {
+    let files = block_files();
+    let mut h = ui_with(&files, None, None);
+    open(&mut h, two_tool_job());
+    click(&mut h, "Calculate all");
+    assert_eq!(
+        h.state().export_block(),
+        None,
+        "{:?}",
+        h.state().problem_lines()
+    );
+    files_are_shown_as(&mut h, &["T1", "T2"]);
+    click(&mut h, "Export");
+    pick_file(&mut h, "Export G-code…", "/out/block.nc");
+    assert_eq!(files.written(), ["/out/block.T1.nc", "/out/block.T2.nc"]);
+    let t = h.state().export_toast().cloned().unwrap();
+    let names: Vec<&str> = t.files.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["T1", "T2"]);
+}
+
 /// An edit through the session: the facing pass's cut feed. The setup's program is out of
 /// date.
 fn change_feed(h: &mut Harness<'_, Shell>, feed: u32) {
@@ -87,7 +197,7 @@ fn has_message(h: &Harness<'_, Shell>, code: &str) -> bool {
         .any(|m| m.code == code)
 }
 
-/// The toast after an export names every file written (one per tool for a split job) and the
+/// The toast after an export names every file written (one per tool change for a split job) and the
 /// folder they are in; *Show folder* asks the file manager for that folder and runs no command.
 /// Without a file manager the button is disabled with the reason; a file manager that fails is
 /// an error in the Messages tab, and the files stay written.
@@ -109,7 +219,10 @@ fn the_toast_names_the_files_written_and_shows_their_folder() {
     pick_file(&mut h, "Export G-code…", "/out/block.nc");
     assert_eq!(files.written(), ["/out/block.T1.nc", "/out/block.T2.nc"]);
     let t = h.state().export_toast().cloned().unwrap();
-    assert_eq!(t.title(), "Exported the program: 2 files, one per tool");
+    assert_eq!(
+        t.title(),
+        "Exported the program: 2 files, one per tool change, in the order to run them"
+    );
     h.get_by_label(&t.title());
     let paths: Vec<&str> = t.files.iter().map(|f| f.path.as_str()).collect();
     assert_eq!(paths, ["/out/block.T1.nc", "/out/block.T2.nc"]);
@@ -138,7 +251,7 @@ fn the_toast_names_the_files_written_and_shows_their_folder() {
 
     // A file manager that fails: an error of the export, nothing else changes.
     pick_file(&mut h, "Export G-code…", "/out/block.nc");
-    h.get_by_label("Exported the program: 2 files, one per tool");
+    h.get_by_label(&t.title());
     *folders.fail.borrow_mut() = Some("no file manager answered".to_owned());
     click(&mut h, SHOW_FOLDER);
     assert!(has_message(&h, crate::messages::code::SHOW_FOLDER_FAILED));

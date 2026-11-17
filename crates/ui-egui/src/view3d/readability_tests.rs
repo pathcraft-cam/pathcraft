@@ -100,6 +100,7 @@ fn two_op_scene() -> Scene {
             ],
             lines: vec![],
             line_files: vec![],
+            file_names: Default::default(),
         }),
     }
 }
@@ -185,6 +186,7 @@ fn levels_of_detail_keep_the_operations_apart() {
             ],
             lines: vec![],
             line_files: vec![],
+            file_names: Default::default(),
         }),
         stock: None,
         ..two_op_scene()

@@ -154,7 +154,9 @@ fn a_picked_segment_selects_its_operation_and_shows_its_gcode_line() {
         ["G1 ", "G2 ", "G3 "].iter().any(|w| text.starts_with(w)),
         "line {line}: {text}"
     );
-    s.h.get_by_label(&format!("Picked segment {i} · G-code line {line}"));
+    // The file by the name job.run gives it, as the G-code tab's tab names it.
+    assert_eq!(seg.file.as_deref(), Some("T1"));
+    s.h.get_by_label(&format!("Picked segment {i} · G-code T1 line {line}"));
     // A class hidden in the legend is not picked.
     s.h.state_mut().view_mut().set_hidden(MoveClass::Cut, true);
     let again = s.h.state_mut().view_mut().pick_at(pos);

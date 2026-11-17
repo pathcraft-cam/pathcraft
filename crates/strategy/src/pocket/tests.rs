@@ -591,3 +591,29 @@ fn a_chip_above_the_nominal_one_at_the_low_bound_is_a_warning() {
         low[0].message
     );
 }
+
+/// A rectangle with a square island: the offset rings around the island are bands whose edges
+/// lie on the island's and the wall's offsets, so each move's swept band touches the boundary
+/// the moves before it left. Feed modulation takes them out one by one and must not fail.
+#[test]
+fn feed_modulation_of_a_rectangle_with_a_square_island() {
+    for stepover in [0.3, 0.4, 0.5] {
+        for pattern in [PocketPattern::Offset, PocketPattern::Zigzag] {
+            let mut c = ctx(vec![
+                rect(0.0, 0.0, 60.0, 40.0),
+                rect(20.0, 12.0, 36.0, 28.0),
+            ]);
+            c.heights.step_down = Some(1.5);
+            let plain = plan(&pocket(pattern, stepover), &c).unwrap();
+            let p = plan(&modulated(pattern, stepover), &c)
+                .unwrap_or_else(|e| panic!("{pattern:?} {stepover}: {e:?}"));
+            assert_eq!(p.toolpath.chains.len(), plain.toolpath.chains.len());
+            for (a, b) in p.toolpath.chains.iter().zip(&plain.toolpath.chains) {
+                assert_eq!(a.feed_scale.len() + 1, a.points.len());
+                let mut a = a.clone();
+                a.feed_scale.clear();
+                assert_eq!(&a, b);
+            }
+        }
+    }
+}

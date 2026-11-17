@@ -6,6 +6,7 @@ use crate::error::code;
 use crate::error::ptr;
 use crate::job::*;
 use crate::machine::check_id;
+use pathcraft_tool::Laser;
 use pathcraft_tool::Tool;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -102,6 +103,16 @@ pub(crate) fn tool_problems(at: &str, tool: &Tool, presets: &[FeedPreset]) -> Ve
     e.0
 }
 
+/// The problem of a laser's data, if any, located below `at` (the entry holding `laser`).
+pub(crate) fn laser_problem(at: &str, laser: &Laser) -> Option<DataError> {
+    let le = laser.validate().err()?;
+    Some(DataError::at(
+        code::INVALID_VALUE,
+        ptr(&ptr(at, "laser"), &le.field),
+        le.message,
+    ))
+}
+
 /// Checks an id at `at`: its form, and that `seen` does not hold it yet.
 pub(crate) fn id_problem(
     at: String,
@@ -156,6 +167,13 @@ impl Job {
                     format!("T{} is used twice", t.tool.number),
                 );
             }
+        }
+
+        // Lasers share the tools' id space: an operation's `tool` names either.
+        for (i, l) in self.lasers.iter().enumerate() {
+            let at = ptr("/lasers", i);
+            e.id(ptr(&at, "id"), &l.id, &mut tool_ids, "tool");
+            e.0.extend(laser_problem(&at, &l.laser));
         }
 
         let mut part_ids = BTreeSet::new();
@@ -313,12 +331,16 @@ impl Job {
     }
 
     fn check_operation(&self, e: &mut Errors, at: &str, op: &Operation, machine: Option<&Machine>) {
-        if self.tool(&op.tool).is_none() {
+        if self.tool_ref(&op.tool).is_none() {
             e.push(
                 code::UNKNOWN_REFERENCE,
                 ptr(at, "tool"),
                 format!("no tool `{}`", op.tool),
             );
+        }
+        // A spindle operation given a laser, or a laser operation given a cutter (`head`).
+        if let Some(m) = self.operation_head_problem(op) {
+            e.push(code::UNSUPPORTED, ptr(at, "tool"), m);
         }
 
         let axis = ptr(at, "tool_axis");

@@ -259,6 +259,10 @@ pub enum Origin {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ToolLibrary {
     pub tools: Vec<Value>,
+    /// The library's laser heads (`{ id, laser, demo, notes }`, M5.10). Nothing edits them
+    /// yet: they are read, counted in the library window and written back with every change
+    /// to the tools, so a library that holds lasers keeps them.
+    pub lasers: Vec<Value>,
     pub origin: Origin,
     /// An import waiting on the prompt (M2d.7).
     pub import: Option<PendingImport>,
@@ -286,6 +290,23 @@ pub struct PendingFeeds {
 impl ToolLibrary {
     pub fn tool(&self, id: &str) -> Option<&Value> {
         self.tools.iter().find(|t| t["id"] == id)
+    }
+
+    /// The library file's JSON with `tools` in place of the tools shown, and the lasers it
+    /// holds (left out when there are none, as the file format does).
+    fn file(&self, tools: &[Value]) -> Value {
+        let mut library = json!({ "schema": TOOLS_SCHEMA, "tools": tools });
+        if !self.lasers.is_empty() {
+            library["lasers"] = json!(self.lasers);
+        }
+        library
+    }
+
+    /// Takes the tools and lasers of a library as `tools.load` and `tools.check` return it.
+    fn take(&mut self, library: &Value) {
+        let list = |key: &str| library[key].as_array().cloned().unwrap_or_default();
+        self.tools = list("tools");
+        self.lasers = list("lasers");
     }
 }
 
@@ -599,10 +620,7 @@ impl Shell {
         };
         match self.call("tools.load", params) {
             Ok(v) => {
-                self.library.tools = v["value"]["library"]["tools"]
-                    .as_array()
-                    .cloned()
-                    .unwrap_or_default();
+                self.library.take(&v["value"]["library"]);
                 self.library.origin = if text.is_some() {
                     Origin::Stored
                 } else {
@@ -916,6 +934,23 @@ impl Shell {
             .as_array()
             .cloned()
             .unwrap_or_default();
+        // An import takes cutting tools; the file's lasers are left out, and said to be.
+        let lasers = v["value"]["library"]["lasers"]
+            .as_array()
+            .map_or(0, Vec::len);
+        if lasers > 0 {
+            self.msgs.push(
+                Severity::Warning,
+                code::LASERS_NOT_IMPORTED,
+                format!(
+                    "{} holds {lasers} laser head{}, which the import leaves out",
+                    crate::files::file_name(path),
+                    if lasers == 1 { "" } else { "s" }
+                ),
+                None,
+                None,
+            );
+        }
         let sorted = sort_import(&self.library.tools, &theirs);
         if sorted.clashing.is_empty() {
             self.finish_import(path, &theirs, Clash::KeepMine);
@@ -1080,7 +1115,7 @@ impl Shell {
     /// `tools.save` of the library shown to `path`.
     pub(crate) fn export_library_to(&mut self, path: &str) {
         self.begin(scope());
-        let library = json!({ "schema": TOOLS_SCHEMA, "tools": self.library.tools });
+        let library = self.library.file(&self.library.tools);
         if let Some(v) = self.act("tools.save", json!({ "library": library, "path": path })) {
             self.msgs.push(
                 Severity::Info,
@@ -1142,7 +1177,7 @@ impl Shell {
                 .push(Severity::Error, code::LIBRARY_NOT_SAVED, why, None, None);
             return false;
         }
-        let library = json!({ "schema": TOOLS_SCHEMA, "tools": tools });
+        let library = self.library.file(&tools);
         let Some(v) = self.act("tools.check", json!({ "library": library })) else {
             return false;
         };
@@ -1185,10 +1220,7 @@ impl Shell {
             );
             return false;
         }
-        self.library.tools = v["value"]["library"]["tools"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
+        self.library.take(&v["value"]["library"]);
         self.library.origin = Origin::Stored;
         self.msgs.push(
             Severity::Info,

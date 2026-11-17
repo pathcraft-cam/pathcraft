@@ -34,9 +34,9 @@ pub const PIN: &str = "69d369ef78ac53ddb5126eb6d445246791bc2795";
 pub const URL: &str = "https://github.com/p3rd1x/pathcraft-corpus.git";
 
 /// STEP files of the pinned corpus that must import. The M3 criterion is 30 of the 33 files;
-/// this is the floor measured at the pin (31: the two failures are errors), and floors only
-/// rise (AGENTS.md golden rule 4).
-pub const MIN_IMPORTED: usize = 31;
+/// this is the floor measured at the pin (32: the one failure, a tessellated model without a
+/// B-rep solid, is an error), and floors only rise (AGENTS.md golden rule 4).
+pub const MIN_IMPORTED: usize = 32;
 
 /// No corpus file is read beyond this size (the STEP reader's own cap is the same).
 const MAX_FILE_BYTES: u64 = 256 << 20;

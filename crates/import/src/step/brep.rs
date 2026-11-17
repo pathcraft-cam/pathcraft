@@ -1,8 +1,7 @@
 //! The topology of a solid as PathCraft reads it from the file: its vertices, edges (each with
-//! its curve and sense), faces (surface, sense, orientation in the shell) and their loops, and
-//! the check that truck's B-rep of the same solid agrees with it vertex for vertex, edge for
-//! edge and loop for loop (truck drops what it cannot convert without saying so, which shifts
-//! the indices of everything after it).
+//! its curve and sense), faces (surface, sense, orientation in the shell) and their loops. A
+//! face, bound, loop, edge or vertex of the shell that is not one of the entities read here is
+//! an error naming it; nothing of the shell is skipped.
 //!
 //! Source: ISO 10303-42 §5 (topology schema): `vertex_point`, `edge_curve` (`same_sense`),
 //! `oriented_edge`, `edge_loop` (its edges connect head to tail), `vertex_loop`, `face_bound`
@@ -18,9 +17,9 @@ use super::model::face_record;
 use super::model::ref_list;
 use super::model::vertex_point;
 use pathcraft_geom::Vec3;
+use ruststep::ast::Parameter;
+use ruststep::ast::Record;
 use std::collections::BTreeMap;
-use truck_stepio::r#in::ruststep::ast::Parameter;
-use truck_stepio::r#in::ruststep::ast::Record;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Edge {
@@ -56,7 +55,7 @@ pub(super) struct Face {
 }
 
 /// One solid's shell: vertices and edges in order of first use (faces in shell order, their
-/// bounds and edges in order), which is the order truck numbers them in.
+/// bounds and edges in order).
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Brep {
     pub shell: u64,
@@ -221,79 +220,6 @@ fn check_connected(lp: u64, edges: &[Edge], list: &[(usize, bool)]) -> Result<()
                 id: Some(lp),
                 message: "the edges of the loop do not connect head to tail".into(),
             });
-        }
-    }
-    Ok(())
-}
-
-/// A loop's edges: index and whether the loop uses it from its start to its end.
-pub(super) type EdgeLoop = Vec<(usize, bool)>;
-
-/// What truck's B-rep holds of one shell, in truck's numbering.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub(super) struct TruckShell {
-    pub vertices: Vec<[f64; 3]>,
-    pub edges: Vec<(usize, usize)>,
-    /// Each face's orientation and its edge loops (edge index, used forwards).
-    pub faces: Vec<(bool, Vec<EdgeLoop>)>,
-}
-
-/// truck's B-rep of the shell agrees with PathCraft's reading: the same faces, vertices (at the
-/// same points), edges between the same vertices, and loops of the same edges in the same
-/// directions. truck numbers vertices and edges by first use, as [`Brep::read`] does.
-pub(super) fn check_truck(brep: &Brep, truck: &TruckShell, solid: u64) -> Result<(), StepError> {
-    let declared = brep.faces.len();
-    if truck.faces.len() != declared {
-        return Err(StepError::FacesMissing {
-            declared,
-            meshed: truck.faces.len(),
-            first: None,
-        });
-    }
-    let differ = |id: u64, what: &str| StepError::Conversion {
-        id,
-        message: format!("truck's B-rep differs from the file at {what}"),
-    };
-    if truck.vertices.len() != brep.edge_vertices {
-        return Err(differ(solid, "the vertices (it dropped or added some)"));
-    }
-    for (&(id, p), q) in brep.vertices.iter().zip(&truck.vertices) {
-        let q = Vec3::new(q[0], q[1], q[2]);
-        if (p - q).length() > 1e-9 * (1.0 + p.length()) {
-            return Err(differ(id, "this vertex"));
-        }
-    }
-    if truck.edges.len() != brep.edges.len() {
-        let first = brep
-            .edges
-            .iter()
-            .zip(&truck.edges)
-            .find(|(e, t)| e.v != **t)
-            .map_or(solid, |(e, _)| e.id);
-        return Err(differ(
-            first,
-            "the edges (it dropped some it cannot convert)",
-        ));
-    }
-    for (e, t) in brep.edges.iter().zip(&truck.edges) {
-        if e.v != *t {
-            return Err(differ(e.id, "this edge"));
-        }
-    }
-    for (f, (orientation, loops)) in brep.faces.iter().zip(&truck.faces) {
-        let mine: Vec<&Vec<(usize, bool)>> = f
-            .loops
-            .iter()
-            .filter_map(|l| match l {
-                Loop::Edges { edges, .. } => Some(edges),
-                Loop::Vertex { .. } => None,
-            })
-            .collect();
-        if *orientation != f.orientation
-            || mine.len() != loops.len()
-            || mine.iter().zip(loops).any(|(a, b)| *a != b)
-        {
-            return Err(differ(f.id, "this face"));
         }
     }
     Ok(())
