@@ -66,9 +66,10 @@
 //! **Feed modulation.** With `feed_modulation`, every move carries the feed scale of
 //! `feed::move_scales` from the engagement it was planned with, at equal maximum chip load with
 //! a straight cut at the stepover: moves in cleared space (most of a loop) run at up to
-//! `feed::MAX_SCALE` times the cut feed. `feed::modulate` is not run on the chains: it takes
-//! every move's band out of the material exactly, and `geom::difference` cannot always take a
-//! band that touches the disc of a loop; the walk takes a band up to 0.2 µm narrower there.
+//! `feed::MAX_SCALE` times the cut feed. `feed::modulate` is not run on the chains: the walk
+//! already measures every move on the material before it and takes the move's exact band (a
+//! loop's exact disc) out of it with `geom::difference`, which is the work `feed::modulate`
+//! would repeat.
 //!
 //! **What comes later.** M4.5 replaces a stopped walk (`walk::Walked::Stuck`) and the loop
 //! train along a full-width pass by local trochoids. M4.7 plans a Z-level's material with

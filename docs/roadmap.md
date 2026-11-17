@@ -785,11 +785,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
   that closes with a level lap would; linking has none. A tool that cannot plunge needs an open side or a hole; a
   region open to the stock's edge is entered from outside only where one of its passes runs in
   air or within two tool diameters of it.
-- `geom::difference` fails (`BooleanFailed`) on some bands that touch a boundary they are cut
-  from (a loop's disc tangent to the band before it). The walk then takes a band up to 0.2 µm
-  narrower. `engagement::along_removing`, and with it `feed::modulate` and a pocket's
-  `feed_modulation`, have no such fallback: offset pocketing with feed modulation of a
-  rectangle with a square island fails with that error.
 - Parts of a region narrower than the smoothing radius get no inner passes; the pass along
   their walls clears them with a train of loops. A walk that stops (no room for a loop) leaves
   its material to M4.5's trochoids and reports it (`engagement_limited`).
