@@ -253,6 +253,19 @@ impl Shell {
                 l(&cutter["d"]),
                 l(&cutter["r"])
             ),
+            Some(kind @ ("vbit" | "chamfer" | "engraver")) => {
+                let (name, tip) = match kind {
+                    "vbit" => ("V-bit", "tip_d"),
+                    "chamfer" => ("chamfer mill", "tip_d"),
+                    _ => ("engraver", "tip_flat"),
+                };
+                format!(
+                    "{} {name} Ø {}, tip {}",
+                    crate::form::number_text(&cutter["angle"]) + "°",
+                    l(&cutter["d"]),
+                    l(&cutter[tip])
+                )
+            }
             _ => cutter.to_string(),
         };
         let centre = if tool["center_cutting"] == json!(true) {
@@ -269,8 +282,9 @@ impl Shell {
             theme::hint(
                 ui,
                 format!(
-                    "{number}, {shape}, {} flutes{centre}",
+                    "{number}, {shape}, {} flute{}{centre}",
                     crate::form::number_text(&tool["flutes"]),
+                    if tool["flutes"] == json!(1) { "" } else { "s" },
                 ),
             );
             theme::hint(

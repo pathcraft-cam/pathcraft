@@ -46,6 +46,11 @@
 //! licensed table of chip loads for them was found) and a drill (the job format has no drill
 //! cutter yet, roadmap M5). Tool dimensions (flute length, stickout, gauge length) are an
 //! example of the tool, not a product's data: measure your own.
+//!
+//! A 90° V-bit, a 90° chamfer mill and a 30° engraver show the cone kinds, without presets
+//! (the manuals give no chip loads for them). No operation kind cuts with them yet (engraving,
+//! chamfering and V-carving come in roadmap M5), so every operation refuses them, and their
+//! notes say so. Their angles and tips are common sizes, not a product's data.
 
 use crate::FeedPreset;
 use crate::LibraryTool;
@@ -100,6 +105,11 @@ fn acrylic() -> FeedPreset {
     }
 }
 
+/// The notes of a demo tool of a cone kind (module note).
+const CONE_NOTES: &str = "Demo tool (D58) without feed presets, for the engraving, chamfering \
+     and V-carving operations of roadmap M5: until they come, every operation refuses it. \
+     Measure the tool's angle, tip and lengths.";
+
 fn tool(number: u32, name: &str, cutter: Cutter, shank: f64, lengths: [f64; 3]) -> Tool {
     let [flute_length, stickout, gauge_length] = lengths;
     Tool {
@@ -118,9 +128,10 @@ fn tool(number: u32, name: &str, cutter: Cutter, shank: f64, lengths: [f64; 3]) 
     }
 }
 
-/// The demo tool library of a fresh installation: a 3 mm flat end mill without presets, and
-/// a flat, a ball and a bull-nose (corner radius 1 mm) end mill of 6.35 mm (1/4 in) with
-/// presets for aluminium and acrylic. Every tool and preset is marked demo data.
+/// The demo tool library of a fresh installation: a 3 mm flat end mill without presets; a
+/// flat, a ball and a bull-nose (corner radius 1 mm) end mill of 6.35 mm (1/4 in) with presets
+/// for aluminium and acrylic; and a V-bit, a chamfer mill and an engraver without presets,
+/// which no operation takes yet. Every tool and preset is marked demo data.
 pub fn demo_library() -> ToolLibrary {
     const D: f64 = 6.35;
     let quarter = [19.0, 30.0, 70.0];
@@ -130,6 +141,13 @@ pub fn demo_library() -> ToolLibrary {
         presets: vec![aluminium(), acrylic()],
         demo: true,
         notes: PRESET_NOTES.to_owned(),
+    };
+    let cone = |id: &str, t: Tool| LibraryTool {
+        id: id.to_owned(),
+        tool: LibraryToolData::from_tool(t),
+        presets: Vec::new(),
+        demo: true,
+        notes: CONE_NOTES.to_owned(),
     };
     ToolLibrary {
         json_schema: None,
@@ -181,6 +199,55 @@ pub fn demo_library() -> ToolLibrary {
                     D,
                     quarter,
                 ),
+            ),
+            cone(
+                "vbit90",
+                tool(
+                    5,
+                    "90° V-bit, 6.35 mm (1/4 in), 2 flutes (demo)",
+                    Cutter::Vbit {
+                        d: D,
+                        angle: 90.0,
+                        tip_d: 0.0,
+                    },
+                    D,
+                    [4.0, 20.0, 60.0],
+                ),
+            ),
+            cone(
+                "chamfer90",
+                Tool {
+                    // A chamfer mill with a tip flat does not plunge.
+                    center_cutting: false,
+                    ..tool(
+                        6,
+                        "90° chamfer mill, 12.7 mm (1/2 in), tip 1 mm, 2 flutes (demo)",
+                        Cutter::Chamfer {
+                            d: 12.7,
+                            angle: 90.0,
+                            tip_d: 1.0,
+                        },
+                        D,
+                        [7.0, 25.0, 65.0],
+                    )
+                },
+            ),
+            cone(
+                "engraver30",
+                Tool {
+                    flutes: 1,
+                    ..tool(
+                        7,
+                        "30° engraver, tip 0.2 mm, 3.175 mm (1/8 in), 1 flute (demo)",
+                        Cutter::Engraver {
+                            d: 3.175,
+                            angle: 30.0,
+                            tip_flat: 0.2,
+                        },
+                        3.175,
+                        [6.0, 20.0, 60.0],
+                    )
+                },
             ),
         ],
         lasers: Vec::new(),

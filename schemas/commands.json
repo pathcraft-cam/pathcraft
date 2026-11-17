@@ -14009,7 +14009,7 @@
     "output_schema": {
       "$defs": {
         "Cutter": {
-          "description": "The cutting shape. Flat, ball and bull-nose end mills are defined; V-bit, drill, chamfer and\nengraver follow with the strategies and oracle checks that use them (roadmap M5). Which\noperations accept which shape is each strategy's decision (architecture §3, \"Tool\").",
+          "description": "The cutting shape: the end mills (flat, ball, bull-nose) and the cone kinds (V-bit, chamfer\nmill, engraver). A drill follows with the strategy and oracle check that use it (roadmap M5).\nWhich operations accept which shape is each operation's decision (architecture §3, \"Tool\").\n`d` is every kind's largest cutting diameter (an end mill's `measured_d` replaces it).\n\nThe cone kinds share one shape (module docs): a flat tip, a straight flank at half the\nincluded `angle` from the axis, and a cylindrical body of diameter `d` above it. They are\nkinds of their own because operations take them for different work: a V-bit carves and\nengraves, a chamfer mill bevels edges with its flank, an engraver (a single-flute ground\ntool) engraves fine lines with its tip flat.",
           "oneOf": [
             {
               "additionalProperties": false,
@@ -14071,6 +14071,102 @@
                 "kind",
                 "d",
                 "r"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "V-bit: a cone of included angle `angle` from a tip flat of diameter `tip_d` (0 for a\nsharp point) up to the body diameter `d` (mm), where its flank ends.",
+              "properties": {
+                "angle": {
+                  "description": "Included angle (degrees) between opposite flanks, above 0 and below 180: 60, 90.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "d": {
+                  "description": "Body diameter (mm): where the flank meets the cylindrical body; above 0.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "kind": {
+                  "const": "vbit",
+                  "type": "string"
+                },
+                "tip_d": {
+                  "description": "Diameter of the flat at the tip (mm), at least 0 (a sharp point) and below `d`.",
+                  "format": "double",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "kind",
+                "d",
+                "angle",
+                "tip_d"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Chamfer mill: a cone of included angle `angle` from a tip flat of diameter `tip_d` up to\nthe body diameter `d` (mm); its flank cuts the bevel.",
+              "properties": {
+                "angle": {
+                  "description": "Included angle (degrees) between opposite flanks, above 0 and below 180: a 90°\nchamfer mill cuts a 45° bevel.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "d": {
+                  "description": "Body diameter (mm): where the flank meets the cylindrical body; above 0.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "kind": {
+                  "const": "chamfer",
+                  "type": "string"
+                },
+                "tip_d": {
+                  "description": "Diameter of the flat at the tip (mm), at least 0 (a pointed mill) and below `d`.",
+                  "format": "double",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "kind",
+                "d",
+                "angle",
+                "tip_d"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Engraver (a single-flute engraving cutter): a cone of included angle `angle` ground to a\nflat of width `tip_flat` at the tip, up to the body diameter `d` (mm). Turning, the flat\nsweeps a disc of diameter `tip_flat`: the narrowest line it cuts.",
+              "properties": {
+                "angle": {
+                  "description": "Included angle (degrees) between opposite flanks, above 0 and below 180: 30, 60.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "d": {
+                  "description": "Body diameter (mm): where the flank meets the cylindrical body, usually the shank's;\nabove 0.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "kind": {
+                  "const": "engraver",
+                  "type": "string"
+                },
+                "tip_flat": {
+                  "description": "Width of the flat at the tip (mm), at least 0 and below `d`.",
+                  "format": "double",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "kind",
+                "d",
+                "angle",
+                "tip_flat"
               ],
               "type": "object"
             }
@@ -14516,7 +14612,7 @@
             },
             "cutter": {
               "$ref": "#/$defs/Cutter",
-              "description": "Cutting shape: `flat`, `ball` or `bull`."
+              "description": "Cutting shape: the end mills `flat`, `ball` and `bull`, the cone kinds `vbit`, `chamfer`\nand `engraver` (angles are included angles)."
             },
             "flute_length": {
               "description": "Length of the cutting flutes (mm).",
@@ -14713,7 +14809,7 @@
     "output_schema": {
       "$defs": {
         "Cutter": {
-          "description": "The cutting shape. Flat, ball and bull-nose end mills are defined; V-bit, drill, chamfer and\nengraver follow with the strategies and oracle checks that use them (roadmap M5). Which\noperations accept which shape is each strategy's decision (architecture §3, \"Tool\").",
+          "description": "The cutting shape: the end mills (flat, ball, bull-nose) and the cone kinds (V-bit, chamfer\nmill, engraver). A drill follows with the strategy and oracle check that use it (roadmap M5).\nWhich operations accept which shape is each operation's decision (architecture §3, \"Tool\").\n`d` is every kind's largest cutting diameter (an end mill's `measured_d` replaces it).\n\nThe cone kinds share one shape (module docs): a flat tip, a straight flank at half the\nincluded `angle` from the axis, and a cylindrical body of diameter `d` above it. They are\nkinds of their own because operations take them for different work: a V-bit carves and\nengraves, a chamfer mill bevels edges with its flank, an engraver (a single-flute ground\ntool) engraves fine lines with its tip flat.",
           "oneOf": [
             {
               "additionalProperties": false,
@@ -14775,6 +14871,102 @@
                 "kind",
                 "d",
                 "r"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "V-bit: a cone of included angle `angle` from a tip flat of diameter `tip_d` (0 for a\nsharp point) up to the body diameter `d` (mm), where its flank ends.",
+              "properties": {
+                "angle": {
+                  "description": "Included angle (degrees) between opposite flanks, above 0 and below 180: 60, 90.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "d": {
+                  "description": "Body diameter (mm): where the flank meets the cylindrical body; above 0.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "kind": {
+                  "const": "vbit",
+                  "type": "string"
+                },
+                "tip_d": {
+                  "description": "Diameter of the flat at the tip (mm), at least 0 (a sharp point) and below `d`.",
+                  "format": "double",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "kind",
+                "d",
+                "angle",
+                "tip_d"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Chamfer mill: a cone of included angle `angle` from a tip flat of diameter `tip_d` up to\nthe body diameter `d` (mm); its flank cuts the bevel.",
+              "properties": {
+                "angle": {
+                  "description": "Included angle (degrees) between opposite flanks, above 0 and below 180: a 90°\nchamfer mill cuts a 45° bevel.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "d": {
+                  "description": "Body diameter (mm): where the flank meets the cylindrical body; above 0.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "kind": {
+                  "const": "chamfer",
+                  "type": "string"
+                },
+                "tip_d": {
+                  "description": "Diameter of the flat at the tip (mm), at least 0 (a pointed mill) and below `d`.",
+                  "format": "double",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "kind",
+                "d",
+                "angle",
+                "tip_d"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Engraver (a single-flute engraving cutter): a cone of included angle `angle` ground to a\nflat of width `tip_flat` at the tip, up to the body diameter `d` (mm). Turning, the flat\nsweeps a disc of diameter `tip_flat`: the narrowest line it cuts.",
+              "properties": {
+                "angle": {
+                  "description": "Included angle (degrees) between opposite flanks, above 0 and below 180: 30, 60.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "d": {
+                  "description": "Body diameter (mm): where the flank meets the cylindrical body, usually the shank's;\nabove 0.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "kind": {
+                  "const": "engraver",
+                  "type": "string"
+                },
+                "tip_flat": {
+                  "description": "Width of the flat at the tip (mm), at least 0 and below `d`.",
+                  "format": "double",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "kind",
+                "d",
+                "angle",
+                "tip_flat"
               ],
               "type": "object"
             }
@@ -15220,7 +15412,7 @@
             },
             "cutter": {
               "$ref": "#/$defs/Cutter",
-              "description": "Cutting shape: `flat`, `ball` or `bull`."
+              "description": "Cutting shape: the end mills `flat`, `ball` and `bull`, the cone kinds `vbit`, `chamfer`\nand `engraver` (angles are included angles)."
             },
             "flute_length": {
               "description": "Length of the cutting flutes (mm).",
