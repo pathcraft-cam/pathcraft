@@ -242,6 +242,10 @@ pub(crate) struct Field {
     /// An optional text left empty takes the text of the field at this pointer of the same
     /// value, built before it (a tool's description its name, M2c.1).
     pub fallback: Option<String>,
+    /// A switch whose format leaves out its `false` (an option off by default, such as an
+    /// operation's `rest`): left off where the value was absent, it stays absent, so an edit
+    /// that does not touch it does not write it.
+    pub omit_false: bool,
 }
 
 /// A number field's value shown in a second unit as well (M2b.20): a stepover as a fraction of
@@ -302,7 +306,14 @@ impl Field {
             picker: None,
             also: None,
             fallback: None,
+            omit_false: false,
         }
+    }
+
+    /// A switch whose `false` the format leaves out ([`Field::omit_false`]).
+    pub fn omit_false(mut self) -> Self {
+        self.omit_false = true;
+        self
     }
 
     /// Left empty, with the text of the field at `ptr` ([`Field::fallback`]).
@@ -1129,7 +1140,12 @@ impl Form {
                 }
                 (false, _) => set(out, &key, Value::String(s)),
             },
-            Kind::Bool => set(out, &key, Value::Bool(s == "true")),
+            Kind::Bool => {
+                let on = s == "true";
+                if on || !field.omit_false || out.pointer(&key).is_some() {
+                    set(out, &key, Value::Bool(on));
+                }
+            }
             Kind::Choice(options) => {
                 if s.is_empty() && options.iter().any(String::is_empty) {
                     remove(out, &key);

@@ -443,3 +443,140 @@ fn mcp_sim_render_png_returns_image_content() {
     assert!(image["data"].as_str().unwrap().starts_with("iVBORw0KGgo"));
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+/// M4.11: a job with adaptive clearing of a drawing, verified against a model of the finished
+/// shape: the 40 × 30 mm square on the block, pocketed 3 mm deep.
+fn adaptive_job(dir: &Path) {
+    let mut dxf = String::from(
+        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
+    );
+    dxf += "0\nLWPOLYLINE\n8\n0\n90\n4\n70\n1\n";
+    for (x, y) in [(0, 0), (40, 0), (40, 30), (0, 30)] {
+        dxf += &format!("10\n{x}\n20\n{y}\n");
+    }
+    dxf += "0\nENDSEC\n0\nEOF\n";
+    // The block with the pocket from (30, 15) to (70, 45), 3 mm deep: the outer box, its top
+    // as a ring around the rim, the pocket's walls and floor.
+    let (hi, floor) = (Vec3::new(100.0, 60.0, 21.0), 18.0);
+    let mut v: Vec<Vec3> = (0..8)
+        .map(|i| {
+            Vec3::new(
+                if i & 1 == 0 { 0.0 } else { hi.x },
+                if i & 2 == 0 { 0.0 } else { hi.y },
+                if i & 4 == 0 { 0.0 } else { hi.z },
+            )
+        })
+        .collect();
+    let rect = [(30.0, 15.0), (70.0, 15.0), (70.0, 45.0), (30.0, 45.0)];
+    v.extend(rect.iter().map(|&(x, y)| Vec3::new(x, y, hi.z)));
+    v.extend(rect.iter().map(|&(x, y)| Vec3::new(x, y, floor)));
+    let mut t: Vec<[u32; 3]> = vec![
+        [0, 2, 3],
+        [0, 3, 1],
+        [0, 1, 5],
+        [0, 5, 4],
+        [2, 6, 7],
+        [2, 7, 3],
+        [0, 4, 6],
+        [0, 6, 2],
+        [1, 3, 7],
+        [1, 7, 5],
+        [12, 13, 14],
+        [12, 14, 15],
+    ];
+    let outer = [4u32, 5, 7, 6];
+    for k in 0..4u32 {
+        let (pa, pb) = (8 + k, 8 + (k + 1) % 4);
+        let (a, b) = (outer[k as usize], outer[((k + 1) % 4) as usize]);
+        t.extend([
+            [a, b, pb],
+            [a, pb, pa],
+            [pa, pb, pb + 4],
+            [pa, pb + 4, pa + 4],
+        ]);
+    }
+    let stl = pathcraft_mesh::stl::write_binary(&Mesh::new(v, t).unwrap());
+    let job = example_job_with(|j| {
+        j["parts"] = json!([
+            { "id": "plate", "source": { "path": "plate.dxf", "sha256": sha256::hex(dxf.as_bytes()), "format": "dxf" },
+              "transform": [[1,0,0,30],[0,1,0,15],[0,0,1,21]] },
+            { "id": "finished", "source": { "path": "finished.stl", "sha256": sha256::hex(&stl), "format": "stl" } }
+        ]);
+        j["setups"][0]["verify_part"] = json!("finished");
+        j["setups"][0]["operations"] = json!([{
+            "id": "clear", "tool": "flat6", "geometry": { "part": "plate" },
+            "kind": { "adaptive": { "target_engagement_deg": 80 } },
+            "heights": { "bottom": -3 }, "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 }
+        }]);
+    });
+    std::fs::write(dir.join("plate.dxf"), dxf).unwrap();
+    std::fs::write(dir.join("finished.stl"), &stl).unwrap();
+    std::fs::write(
+        dir.join("job.json"),
+        serde_json::to_vec_pretty(&job).unwrap(),
+    )
+    .unwrap();
+}
+
+/// M4.11: the CLI and MCP accept the `adaptive` kind like any other: the job validates, and
+/// `run` and `job_run` write the same verified program; an invalid parameter is the
+/// validator's error at its field through both.
+#[test]
+fn cli_and_mcp_run_adaptive_clearing_alike() {
+    let d = tempdir("adaptive");
+    adaptive_job(&d);
+    let (code, v) = run(&d, &["validate", "job.json"]);
+    assert_eq!(code, 0, "{v}");
+    let (code, cli) = run(&d, &["run", "job.json", "-o", "cli.nc"]);
+    assert_eq!(code, 0, "{cli}");
+    assert_eq!(cli["value"]["report"]["pass"], json!(true), "{cli}");
+    assert!(
+        cli["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["code"] == json!("engagement_limited")),
+        "{cli}"
+    );
+    let mut bad: Value =
+        serde_json::from_slice(&std::fs::read(d.join("job.json")).unwrap()).unwrap();
+    bad["setups"][0]["operations"][0]["kind"] =
+        json!({ "adaptive": { "target_engagement_deg": 200 } });
+    let (code, r) = mcp(
+        &["--root", d.to_str().unwrap()],
+        &[
+            call_tool(
+                1,
+                "job_run",
+                json!({ "path": "job.json", "output": "mcp.nc" }),
+            ),
+            call_tool(2, "job_validate", json!({ "job": bad.clone() })),
+        ],
+    );
+    assert_eq!(code, 0);
+    let (err, v) = tool_result(&r[0]);
+    assert!(!err, "{v}");
+    assert_eq!(v["value"]["report"], cli["value"]["report"]);
+    assert_eq!(
+        std::fs::read(d.join("cli.nc")).unwrap(),
+        std::fs::read(d.join("mcp.nc")).unwrap()
+    );
+    let pointer = "/setups/0/operations/0/kind/adaptive/target_engagement_deg";
+    let (err, v) = tool_result(&r[1]);
+    assert!(err, "{v}");
+    assert_eq!(v["code"], json!("invalid_job"), "{v}");
+    assert_eq!(
+        v["diagnostics"][0]["location"]["pointer"],
+        json!(format!("/job{pointer}")),
+        "{v}"
+    );
+    std::fs::write(d.join("bad.json"), bad.to_string()).unwrap();
+    let (code, v) = run(&d, &["validate", "bad.json"]);
+    assert_eq!(code, 1, "{v}");
+    assert_eq!(
+        v["error"]["diagnostics"][0]["location"]["pointer"],
+        json!(pointer),
+        "{v}"
+    );
+    std::fs::remove_dir_all(&d).unwrap();
+}

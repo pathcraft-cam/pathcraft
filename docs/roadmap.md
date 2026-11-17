@@ -797,6 +797,12 @@ Items that belong to no work package yet. Remove an item when a package takes it
   between samples it was found up to 0.6° above that on the test shapes at 0.01 mm. The
   oracle's reading (a ring 0.035 mm outside the edge on a 0.05 mm grid) is not compared yet
   (M4.12).
+- The part derived from a drawing (`pathcraft-reference`, an oracle path, D36) has no reading
+  of `adaptive`, whose removal is a pocket's (its regions down to its bottom): a setup with an
+  adaptive operation needs `verify_part`, else `job.run` is `unsupported` at it. The reference's
+  arm for it is the owner's to assign.
+- `op.region` shades an adaptive operation with its pocket's area; the slivers its corner
+  radius leaves in the walls' corners (reported as `engagement_limited`) are not cut out of it.
 
 **Desktop UI, engine and front ends**
 

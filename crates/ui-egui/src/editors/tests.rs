@@ -26,10 +26,11 @@ mod stock;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
 const PART_PATH: &str = "/w/plate.dxf";
-const KINDS: [&str; 7] = [
+const KINDS: [&str; 8] = [
     "facing",
     "profile",
     "pocket",
+    "adaptive",
     "drill",
     "zlevel",
     "dropcutter",
@@ -361,7 +362,7 @@ fn shown_defaults_come_from_the_tool_and_the_stock() {
     }
     assert_eq!(pathcraft_job::Slope::default().range(), (0.0, 90.0));
     // A drawing's bottom has no source at all: required, empty.
-    for kind in ["profile", "pocket", "drill"] {
+    for kind in ["profile", "pocket", "adaptive", "drill"] {
         assert!(is_planar(kind));
         let mut bottom = None;
         walk(&op_fields(kind, &with), false, &mut |f, adv| {
@@ -396,7 +397,7 @@ fn each_operation_shows_the_shared_fields_its_strategy_reads() {
         "/feeds/rpm",
     ];
     // (kind, essential, advanced), each in the order of SHARED.
-    let table: [(&str, &[&str], &[&str]); 7] = [
+    let table: [(&str, &[&str], &[&str]); 8] = [
         (
             "facing",
             &["/heights/bottom", "/heights/step_down", "/feeds/rpm"],
@@ -449,6 +450,24 @@ fn each_operation_shows_the_shared_fields_its_strategy_reads() {
                 "/feeds/lead",
                 "/linking/lead_in",
                 "/linking/lead_out",
+                "/linking/retract",
+            ],
+        ),
+        // Adaptive clearing makes its own entries and has no leads (M4.11): its tool's note
+        // says so.
+        (
+            "adaptive",
+            &[
+                "/geometry/part",
+                "/geometry/select",
+                "/heights/bottom",
+                "/heights/step_down",
+                "/feeds/rpm",
+            ],
+            &[
+                "/heights/top",
+                "/heights/allowance_xy",
+                "/heights/allowance_z",
                 "/linking/retract",
             ],
         ),
@@ -809,6 +828,7 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
             "Selection",
             "Stepover (× Ø)",
             "Pattern",
+            "Rest machining",
             "Bottom (mm)",
             "Step down (mm)",
             "Entry",
@@ -821,6 +841,7 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
             "Allowance XY (mm)",
             "Pattern angle (deg)",
             "Direction",
+            "Feed modulation",
             "Lead-in",
             "Retract",
             "Ramp feed (mm/min)",
@@ -847,6 +868,24 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
             vec!["Direction", "Lead-in", "Allowance XY (mm)"],
         ),
         (
+            "Add adaptive clearing",
+            vec![
+                "Selection",
+                "Engagement target (deg)",
+                "Stepover (× Ø)",
+                "Step down (mm)",
+            ],
+            vec![
+                "Feed modulation",
+                "Smoothing radius (mm)",
+                "Corner radius (mm)",
+                "Loop radius (mm)",
+                "Direction",
+                "Allowance XY (mm)",
+                "Retract",
+            ],
+        ),
+        (
             "Add drill",
             vec!["Cycle", "Selection"],
             vec![
@@ -862,6 +901,7 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
                 "Geometry part",
                 "Stepover (× Ø)",
                 "Pattern",
+                "Rest machining",
                 "Step down (mm)",
                 "Entry",
             ],
@@ -878,7 +918,12 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
         ),
         (
             "Add raster finishing",
-            vec!["Geometry part", "Stepover (mm)", "Slope limit"],
+            vec![
+                "Geometry part",
+                "Stepover (mm)",
+                "Slope limit",
+                "Rest machining",
+            ],
             vec![
                 "Selection",
                 "Pattern",
@@ -928,6 +973,17 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
             ][..],
         ),
         ("Add Z-level roughing", &["Lead-in", "Lead-out"][..]),
+        // Adaptive clearing's entries are its own (M4.11).
+        (
+            "Add adaptive clearing",
+            &[
+                "Entry",
+                "Lead-in",
+                "Lead-out",
+                "Ramp feed (mm/min)",
+                "Lead feed (mm/min)",
+            ][..],
+        ),
         ("Add waterline", &["Lead-out"][..]),
     ] {
         click(&mut h, button);

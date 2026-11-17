@@ -6,6 +6,7 @@ use crate::error::code;
 use crate::error::ptr;
 use crate::job::*;
 use crate::machine::check_id;
+use pathcraft_geom::m;
 use pathcraft_tool::Laser;
 use pathcraft_tool::Tool;
 use std::collections::BTreeMap;
@@ -330,6 +331,74 @@ impl Job {
         }
     }
 
+    /// Adaptive clearing's parameters at `aa` (`.../kind/adaptive`): the ranges the strategy
+    /// plans within, the radii against the operation's tool when it has one.
+    fn validate_adaptive(&self, e: &mut Errors, aa: &str, a: &Adaptive, op: &Operation) {
+        let target = a.target_engagement_deg;
+        let (lo, hi) = (ADAPTIVE_MIN_TARGET_DEG, ADAPTIVE_MAX_TARGET_DEG);
+        let target_ok = target.is_finite() && (lo..=hi).contains(&target);
+        if !target_ok {
+            e.invalid(
+                ptr(aa, "target_engagement_deg"),
+                format!("must be from {lo} to {hi} degrees (180: a full slot), is {target}"),
+            );
+        }
+        let s = a.stepover;
+        if !(s.is_finite() && s > 0.0 && s <= ADAPTIVE_MAX_STEPOVER) {
+            e.invalid(
+                ptr(aa, "stepover"),
+                format!(
+                    "must be above 0 and at most {ADAPTIVE_MAX_STEPOVER} (a fraction of the \
+                     diameter), is {s}"
+                ),
+            );
+        } else if target_ok {
+            // A straight pass at stepover s engages acos(1 - 2s); it must stay the headroom
+            // below the target, or the passes alone would pass the plan's limit.
+            let room = target - ADAPTIVE_STEPOVER_HEADROOM_DEG;
+            let most = 0.5 * (1.0 - m::cos(m::deg_to_rad(room)));
+            if s > most {
+                let engages = m::acos((1.0 - 2.0 * s).max(-1.0)).to_degrees();
+                e.invalid(
+                    ptr(aa, "stepover"),
+                    format!(
+                        "a straight pass at a stepover of {s} engages {engages:.1}°, which \
+                         leaves less than {ADAPTIVE_STEPOVER_HEADROOM_DEG}° below the target of \
+                         {target}°; use a stepover of at most {:.3} or a larger target",
+                        (most * 1000.0).floor() / 1000.0
+                    ),
+                );
+            }
+        }
+        if let Some(v) = a.smoothing_radius {
+            e.non_negative(ptr(aa, "smoothing_radius"), v);
+        }
+        let radius = self
+            .tool(&op.tool)
+            .map(|t| t.tool.effective_diameter() / 2.0)
+            .filter(|r| r.is_finite() && *r > 0.0);
+        for (name, v) in [
+            ("corner_radius", a.corner_radius),
+            ("loop_radius", a.loop_radius),
+        ] {
+            let Some(v) = v else { continue };
+            let least = ADAPTIVE_MIN_RADIUS;
+            if !(v.is_finite() && v >= least) {
+                e.invalid(
+                    ptr(aa, name),
+                    format!("must be at least {least} mm, is {v}"),
+                );
+            } else if let Some(r) = radius
+                && v > r
+            {
+                e.invalid(
+                    ptr(aa, name),
+                    format!("{v} mm is more than the tool radius {r} mm"),
+                );
+            }
+        }
+    }
+
     fn check_operation(&self, e: &mut Errors, at: &str, op: &Operation, machine: Option<&Machine>) {
         if self.tool_ref(&op.tool).is_none() {
             e.push(
@@ -490,6 +559,39 @@ impl Job {
                 }
                 true
             }
+            OpKind::Adaptive(a) => {
+                self.validate_adaptive(e, &ptr(&kind, "adaptive"), a, op);
+                // Its entries are its own (two vertical plunges, or a place free of material):
+                // a ramp, a helix or a lead would be dropped, so each is an error (rule 2).
+                let la = ptr(at, "linking");
+                let why = "adaptive clearing enters closed material with two vertical plunges \
+                           of its own, or where the tool is free of material, since a level move \
+                           after a ramp or a helix cuts at full width (D71)";
+                match op.linking.entry {
+                    Entry::Plunge => {}
+                    Entry::Ramp { .. } | Entry::Helix { .. } => e.push(
+                        code::UNSUPPORTED,
+                        ptr(&la, "entry"),
+                        format!("{why}; `entry` does not apply to it: remove it"),
+                    ),
+                }
+                for (name, lead) in [
+                    ("lead_in", &op.linking.lead_in),
+                    ("lead_out", &op.linking.lead_out),
+                ] {
+                    if lead.is_some() {
+                        e.push(
+                            code::UNSUPPORTED,
+                            ptr(&la, name),
+                            format!(
+                                "adaptive clearing has no leads: its passes run inside the \
+                                 pocket, with no waste side to lead from; remove `{name}`"
+                            ),
+                        );
+                    }
+                }
+                true
+            }
             OpKind::Drill(d) => {
                 let da = ptr(&kind, "drill");
                 match d.cycle {
@@ -542,7 +644,7 @@ impl Job {
             },
         };
         if planar {
-            // Profile, pocket and drill read the curves of a 2D drawing.
+            // Profile, pocket, drill and adaptive read the curves of a 2D drawing.
             if let Some(p) = part
                 && !matches!(p.source.format, PartFormat::Dxf | PartFormat::Svg)
             {
@@ -550,7 +652,7 @@ impl Job {
                     code::UNSUPPORTED,
                     ptr(&geo, "part"),
                     format!(
-                        "part `{}` is not a 2D drawing; profile, pocket and drill read DXF or SVG curves",
+                        "part `{}` is not a 2D drawing; profile, pocket, drill and adaptive read DXF or SVG curves",
                         p.id
                     ),
                 );

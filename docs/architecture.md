@@ -66,7 +66,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L1 | `pathcraft-job` | Pure serde job model: parts, stock, setups, WCS, machine definition, tool library, operations (§3, §5) | L0 |
 | L1 | `pathcraft-ir` | Machine-neutral toolpath IR (§4) | L0 |
 | L1 | `pathcraft-import` | DXF, SVG, 3MF and STEP (§3) to geom/mesh; tessellation. Takes `&[u8]`, never touches the file system | L0 |
-| L2 | `pathcraft-strategy` | One module per operation kind (`facing`, `profile`, `pocket`, `drill`, `dropcutter`, `waterline`, `zlevel`) behind a common `Strategy` trait, adaptive clearing's strategy (`adaptive`, which gets its operation kind with M4.11), plus the shared selection, track, slope and unreachable-material code, the area an operation cuts (`area`), a setup's in-process material (`material`), engagement geometry (`engagement`), feed modulation (`feed`), 3D rest machining (`rest3d`) and the order-preserving parallel map (`par`, §10) | L0, L1 |
+| L2 | `pathcraft-strategy` | One module per operation kind (`facing`, `profile`, `pocket`, `adaptive`, `drill`, `dropcutter`, `waterline`, `zlevel`) behind a common `Strategy` trait, plus the shared selection, track, slope and unreachable-material code, the area an operation cuts (`area`), a setup's in-process material (`material`), engagement geometry (`engagement`), feed modulation (`feed`), 3D rest machining (`rest3d`) and the order-preserving parallel map (`par`, §10) | L0, L1 |
 | L3 | `pathcraft-linking` | Entries (plunge, ramp, helix), leads, retract policy, ordering, keep-down links, feeds within the machine's limits (`crates/linking/src/`) | L0–L2 |
 | L4 | `pathcraft-post` | Post processors: IR to joint values (inverse kinematics) to text, driven by dialect data (§6) | L0–L3 |
 | L4 | `pathcraft-gcode` | G-code lexer, parser and modal interpreter producing canonical motions (§7) | **geom only** |
@@ -246,7 +246,8 @@ Job { schema: "pathcraft.job/1", $schema }
           ├─ id (stable, user-visible, e.g. "op-3"), name, enabled, tool (a tools[].id)
           ├─ tool_axis: fixed [x, y, z] | indexed { joints } | wrapped { joint }
           │             | simultaneous { policy }   # default fixed +Z; §12
-          ├─ kind: facing | profile | pocket | drill | dropcutter | waterline | zlevel
+          ├─ kind: facing | profile | pocket | adaptive | drill | dropcutter | waterline
+          │        | zlevel
           ├─ geometry: { part, select: all | faces | edges | curves | regions }
           ├─ feeds: { rpm, cut, plunge, ramp, lead }   # mm/min
           ├─ heights: { top, bottom, step_down, allowance_xy, allowance_z }
@@ -328,7 +329,7 @@ reading a job and an error when generating or running it.
 **`Operation.kind` is a closed, tagged enum.** A new strategy adds a variant and a module, and
 touches nothing else; the variant extends `pathcraft.job/1` (D27).
 
-**Geometry selection.** The 2D operations (profile, pocket, drill) read the curves of a drawing
+**Geometry selection.** The 2D operations (profile, pocket, adaptive, drill) read the curves of a drawing
 (DXF or SVG), so their part must be one; the 3D operations (zlevel, waterline, dropcutter)
 machine a 3D part (STL, STEP or 3MF), the whole of it (`select` `all`; a drawing is
 `unsupported` at `geometry/part`). With several parts in the job, `geometry.part` names the
@@ -346,6 +347,7 @@ source, in the strategy module's `//!` docs:
 | `facing` | the stock | `strategy::facing` | Flattens the stock top over its outline |
 | `profile` | a drawing | `strategy::profile` | `side` `outside` (default: the regions remain), `inside` (cut out) or `on` (the tool centre on the curves; the only side for open ones); tabs (below) |
 | `pocket` | a drawing | `strategy::pocket` | Clears the regions, islands left standing; with `rest`, only the material the setup's earlier enabled operations left in them (the in-process material below), an error when none comes before it; `feed_modulation` (off by default, not with `rest`) scales each move's feed by its engagement (below) |
+| `adaptive` | a drawing | `strategy::adaptive` | Clears the regions like a pocket, keeping every level move's radial engagement within `target_engagement_deg` (Stage A: offset passes with rounded corners and loops, D21); always plans on the in-process material, so it clears only what the earlier operations left; enters with its own vertical plunge pairs or where the tool is free of material (D71), so `linking.entry` other than `plunge` and the leads are `unsupported`; `feed_modulation` on by default |
 | `drill` | a drawing | `strategy::drill` | Full circles; G81/G82/G83 semantics as plain moves, each peck its own chain retracting to `safe_z` |
 | `zlevel` | a 3D part | `strategy::zlevel` | Roughing level by level, never under an overhang; `rest` clears only what the earlier operations left (below) |
 | `waterline` | a 3D part | `strategy::waterline` | Closed loops of the cutter-location surface per level |
@@ -358,11 +360,11 @@ below the stock bottom) and the stock bottom for dropcutter, and `step_down` a q
 effective diameter, at most the flute length. Levels are spread evenly between top and bottom.
 Not every shared field applies to every kind: a
 drill reads only its top and bottom and retracts fully; facing has no wall allowance and no
-leads; the 3D operations leave both allowances on the part and lead only into a waterline's
+leads; adaptive makes its own entries and has no leads; the 3D operations leave both allowances on the part and lead only into a waterline's
 loops. The CLI and MCP reach every kind the same way: an operation in the job and `job.run`.
 
 **Stepover units.** A stepover is a fraction of the effective diameter where it sets how much
-of the tool a clearing pass engages (facing, pocket, zlevel), and a length in mm where it sets
+of the tool a clearing pass engages (facing, pocket, adaptive, zlevel), and a length in mm where it sets
 the scallop a finishing pass leaves (dropcutter: `R − √(R² − (s/2)²)` for a ball). The schema's
 descriptions and the UI's labels say which; a raster stepover above the tool's diameter is an
 error that says it is in mm.
@@ -405,8 +407,10 @@ modelled independently of the strategies, it catches their mistakes, including a
 either, the part is derived from the drawing and the operations: the stock minus what each
 operation removes down to its bottom (pocket and profile `inside`: their regions; profile
 `outside`: everything outside them; profile `on`: a band of the tool diameter along the curves;
-drill: the drawn circles; facing: everything above its bottom). Operations on several parts, or
-on 3D parts and drawings together, need `verify_part`. The run says which part it judged
+drill: the drawn circles; facing: everything above its bottom). The reference does not derive
+adaptive clearing, so a setup with an enabled `adaptive` operation and no `verify_part` is
+`unsupported` at `verify_part`, never judged against a part that leaves its cut out. Operations
+on several parts, or on 3D parts and drawings together, need `verify_part`. The run says which part it judged
 against (a `verify_part` info).
 
 * The derived part is built by `pathcraft-reference` (L4½, beside the oracle, an owner path;
@@ -520,9 +524,9 @@ at radial distance ρ, `None` beyond the radius. Every strategy and the simulato
 this one function (the oracle re-implements its own copy, §2).
 
 Each operation decides which cutters it takes and refuses the others with `unsupported` at its
-`tool` (golden rule 2). Facing, profile, pocket and drill take flat end mills only: they plan a
-flat floor at the tip and a vertical wall at the radius, which a rounded tip would not cut. The
-3D operations take flat, ball and bull-nose end mills. The oracle simulates all three (§8).
+`tool` (golden rule 2). Facing, profile, pocket, adaptive and drill take flat end mills only:
+they plan a flat floor at the tip and a vertical wall at the radius, which a rounded tip would
+not cut. The 3D operations take flat, ball and bull-nose end mills. The oracle simulates all three (§8).
 
 **Lasers.** A laser head is a kind of tool of its own, `pathcraft_tool::Laser`
 (`crates/tool/src/laser.rs`), not a cutter kind: it has no flutes, shank, T number or ramp
@@ -627,8 +631,8 @@ full tool-axis policy and return `unsupported_axis_mode` for the rest (golden ru
 **In-process material (strategy input).** A strategy's `Context` carries the setup's material
 before its operation (`strategy::material::InProcess`): the stock box and the cutting chains of
 the enabled operations before it in the same setup, in order, each with its tool. The engine's
-pipeline fills it for the operations that read it (`strategy::reads_material`: rest machining
-and a pocket's feed modulation) and leaves it out for the others, so no other plan can depend on
+pipeline fills it for the operations that read it (`strategy::reads_material`: rest machining,
+a pocket's feed modulation and adaptive clearing) and leaves it out for the others, so no other plan can depend on
 what came before it (§9 "Reuse"); nothing is computed until a strategy asks for a view: the
 section at a height (planar regions) or a heightfield on a capped grid. The model is conservative: every
 approximation removes less than the tool did, and only the strategies' chains count (entries,
