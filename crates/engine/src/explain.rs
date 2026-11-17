@@ -784,6 +784,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
          that height, before any descent or cut.",
     ),
     e(
+        "engagement_over_target",
+        "Tool engagement above the operation's target",
+        "The tool cuts with more of its edge in the material than the operation's engagement \
+         target allows; the place of the largest engagement is marked.",
+        "Reduce the step-over, or use an entry and corner strategy that keeps the engagement \
+         down; a slot always cuts at full width.",
+    ),
+    e(
         "rapid_clearance",
         "Rapid below the safe height",
         "A rapid move across the part runs below the safe height, or a rapid descent stops less \
@@ -964,8 +972,11 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "E-UNITS-MID",
         "Units changed during the program",
-        "G20/G21 changes the units after motion has started.",
-        "Set the units once, before the first move.",
+        "G20/G21 changes the units after motion has started, or while a feed (F) is set. \
+         Controllers differ on whether a set feed converts to the new units, so the feed the \
+         machine uses cannot be known.",
+        "Set the units once, before the first move and before any F; after a change, state F \
+         again on a later line.",
     ),
     e(
         "E-WCS-MID",

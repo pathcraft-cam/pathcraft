@@ -41,6 +41,9 @@ pub mod code {
     pub const PART_NOT_CLOSED: &str = "part_not_closed";
     pub const UNEXPECTED_LEFTOVER: &str = "unexpected_leftover";
     pub const GRID_COARSENED: &str = "grid_coarsened";
+    /// An operation's largest measured radial engagement is above its declared target by more
+    /// than the allowed excess (oracle.md §2 step 3c).
+    pub const ENGAGEMENT_OVER_TARGET: &str = "engagement_over_target";
     /// Leftover inside a declared ignore region (reported, never hidden).
     pub const IGNORED_LEFTOVER: &str = "ignored_leftover";
     /// The caller's cancellation token stopped the run (`geom::cancel::CANCELLED`): the error of
@@ -214,6 +217,10 @@ pub struct Report {
     pub counts: BTreeMap<&'static str, u64>,
     pub files: Vec<FileReport>,
     pub metrics: Metrics,
+    /// The radial engagement per operation, when the caller named the operations
+    /// ([`crate::verify_operations`]); omitted otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engagement: Option<crate::engagement::EngagementReport>,
     pub blind_spot: &'static str,
 }
 

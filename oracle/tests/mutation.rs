@@ -40,6 +40,11 @@ fn lower_envelope(c: pathcraft_tool::Cutter, rr: f64) -> f64 {
         Cutter::Flat { d } => (d / 2.0, 0.0),
         Cutter::Ball { d } => (d / 2.0, d / 2.0),
         Cutter::Bull { d, r } => (d / 2.0, r),
+        // A kind this reference has no profile for yet (the M5 kinds, once `pathcraft-tool`
+        // has them): `cutters()` lists none, so a mutant never asks. Until the enum has such a
+        // kind the arm matches nothing.
+        #[allow(unreachable_patterns)]
+        other => panic!("no reference profile written out for {other:?}"),
     };
     let u = rr - (radius - corner);
     if u <= 0.0 {

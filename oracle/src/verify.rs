@@ -4,6 +4,9 @@
 
 use crate::achievable;
 use crate::arc::ArcPath;
+use crate::engagement::Meter;
+use crate::engagement::OpSpan;
+use crate::engagement::PieceError;
 use crate::exact::ExactPart;
 use crate::fixture::FixtureFrame;
 use crate::fixture::Obstacle;
@@ -118,6 +121,30 @@ pub fn verify_sequence_cancellable(
     input: &VerifyInput,
     cancel: &Cancel,
 ) -> Result<(Report, Option<Heightmap>), Cancelled> {
+    verify_operations_cancellable(files, input, None, cancel)
+}
+
+/// [`verify_sequence_cancellable`] that also measures the radial engagement of the cutting
+/// moves (oracle.md §2 step 3c) and reports it per operation: `operations` names the lines
+/// each operation wrote (an empty list still measures; every cutting move is then outside the
+/// operations). The report gains its `engagement` section; nothing else in it changes, except
+/// the findings the measurement itself adds (`engagement_over_target`, or `invalid_input` for
+/// spans that are malformed).
+pub fn verify_operations(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    operations: &[OpSpan],
+    cancel: &Cancel,
+) -> Result<(Report, Option<Heightmap>), Cancelled> {
+    verify_operations_cancellable(files, input, Some(operations), cancel)
+}
+
+fn verify_operations_cancellable(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    operations: Option<&[OpSpan]>,
+    cancel: &Cancel,
+) -> Result<(Report, Option<Heightmap>), Cancelled> {
     cancel.check()?;
     let mut col = Collector::default();
     let tol = match Tolerances::owner() {
@@ -128,6 +155,12 @@ pub fn verify_sequence_cancellable(
         }
     };
     let mut run = Run::new(InputRef::Borrowed(input), &tol, &mut col, true, cancel);
+    if let Some(spans) = operations {
+        match Meter::new(spans, files.len(), tol.engagement_over_target_deg) {
+            Ok(m) => run.meter = Some(m),
+            Err(e) => col.push(Finding::new(code::INVALID_INPUT, Severity::Block, e)),
+        }
+    }
     run.go()?;
     let mut file_reports = Vec::new();
     for (fi, file) in files.iter().enumerate() {
@@ -138,7 +171,16 @@ pub fn verify_sequence_cancellable(
     run.envelope_spans(&mut col);
     let metrics = run.compare(&mut col)?;
     run.go()?;
-    Ok((finish(col, file_reports, metrics), run.hm))
+    let engagement = run.meter.take().map(|m| {
+        let (section, findings) = m.finish(metrics.cell_mm);
+        for f in findings {
+            col.push(f);
+        }
+        section
+    });
+    let mut report = finish(col, file_reports, metrics);
+    report.engagement = engagement;
+    Ok((report, run.hm))
 }
 
 /// A point of a sequence: after the first `line` lines of file `file` (0: before its first
@@ -346,6 +388,7 @@ fn finish(col: Collector, per_file: Vec<(String, f64, u64)>, metrics: Metrics) -
         counts,
         files,
         metrics,
+        engagement: None,
         blind_spot: BLIND_SPOT,
     }
 }
@@ -430,6 +473,8 @@ pub(crate) struct Run<'a> {
     cancel: Cancel,
     /// A checkpoint found the token set: the run does no more work, and its results are void.
     stopped: bool,
+    /// The engagement measurement, when the caller asked for it.
+    meter: Option<Meter>,
 }
 
 impl<'a> Run<'a> {
@@ -696,6 +741,7 @@ impl<'a> Run<'a> {
             changed: None,
             cancel: cancel.clone(),
             stopped: false,
+            meter: None,
         }
     }
 
@@ -1322,6 +1368,9 @@ impl<'a> Run<'a> {
         } else {
             0
         };
+        if let Some(m) = &mut self.meter {
+            m.current = (fi, line, column);
+        }
         let mut found: Vec<Finding> = Vec::new();
         let input = self.input.clone();
         let chain = &input.kinematics;
@@ -1538,6 +1587,21 @@ impl<'a> Run<'a> {
         let Some(hm) = &mut self.hm else {
             return false;
         };
+        // The engagement is read off the stock before the piece cuts it (step 3c).
+        let mut engaged = None;
+        if let Some(meter) = &mut self.meter {
+            let noise = self.tol.height_noise_mm;
+            match meter.before_piece(hm, &tool.shape, s.from.p, s.to.p, noise, &self.cancel) {
+                Ok(e) => engaged = e,
+                Err(PieceError::Cancelled) => {
+                    self.stopped = true;
+                    return true;
+                }
+                Err(PieceError::Unsupported(u)) => {
+                    out.push(Finding::new(u.code, Severity::Block, u.message));
+                }
+            }
+        }
         let c = match hm.cut(&tool.shape, s, tag, grow) {
             Ok(c) => c,
             Err(u) => {
@@ -1547,6 +1611,11 @@ impl<'a> Run<'a> {
         };
         st.removed += c.contact.removed_volume;
         self.changed = union_rect(self.changed, c.changed);
+        if c.contact.cells > 0
+            && let (Some(meter), Some(e)) = (&mut self.meter, &engaged)
+        {
+            meter.record(e);
+        }
         if c.contact.cells > 0 && !st.spindle_on {
             let p = c.deepest.unwrap_or([s.to.p.x, s.to.p.y, s.to.p.z]);
             out.push(

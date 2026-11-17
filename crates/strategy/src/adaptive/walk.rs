@@ -78,9 +78,6 @@ const MAX_CREEP: usize = 64;
 const MAX_GROW: usize = 64;
 /// An engagement this small (radians) cuts nothing.
 pub(super) const NO_CUT: f64 = 1e-9;
-/// How much smaller (mm) the removed band is taken when the exact one cannot be taken out:
-/// less is removed, so the material is never less than the stock's.
-const SHRINK: [f64; 3] = [0.0, 2e-5, 2e-4];
 
 /// How a walk ended.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -194,29 +191,16 @@ impl<'a> Walker<'a> {
             .map(|s| s.distance)
     }
 
-    /// Takes `band` out of the material, built for a radius smaller by each of `SHRINK` until
-    /// the difference can be taken.
-    fn remove(&mut self, band: impl Fn(f64) -> Result<Vec<Region>, Fail>) -> Result<(), Fail> {
-        let mut last = Fail::Geom("the swept material could not be removed".to_owned());
-        for shrink in SHRINK {
-            let taken = band(shrink).and_then(|b| {
-                pathcraft_geom::difference(&self.material, &b, OffsetLimits::default())
-                    .map_err(|e| Fail::Geom(format!("removing the swept material: {e}")))
-            });
-            match taken {
-                Ok(m) => {
-                    self.material = m;
-                    return Ok(());
-                }
-                Err(e) => last = e,
-            }
-        }
-        Err(last)
+    /// Takes `band` out of the material.
+    fn remove(&mut self, band: &[Region]) -> Result<(), Fail> {
+        self.material = pathcraft_geom::difference(&self.material, band, OffsetLimits::default())
+            .map_err(|e| Fail::Geom(format!("removing the swept material: {e}")))?;
+        Ok(())
     }
 
     /// Takes the disc of `radius` around `c` out of the material.
     pub fn remove_disc(&mut self, c: Vec2, radius: f64) -> Result<(), Fail> {
-        self.remove(|shrink| Ok(vec![disc(c, radius - shrink)?]))
+        self.remove(&[disc(c, radius)?])
     }
 
     /// The feed scale of each of `n` moves with the engagement `p`.
@@ -244,8 +228,8 @@ impl<'a> Walker<'a> {
         self.tally.max_engagement = self.tally.max_engagement.max(p.max);
         for (seg, scale) in segs.iter().zip(scales) {
             out.push(seg, scale, &mut self.points_left)?;
-            let r = self.radius;
-            self.remove(|shrink| engagement::swept(seg, r - shrink).map_err(Fail::from))?;
+            let band = engagement::swept(seg, self.radius)?;
+            self.remove(&band)?;
         }
         Ok(())
     }

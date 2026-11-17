@@ -84,16 +84,10 @@ struct Cut {
     plunges: usize,
 }
 
-/// `material` less what the tool sweeps along `s`. Where `geom::difference` cannot take the
-/// exact band (boundaries that touch), a band up to 0.2 µm narrower is taken: more material
-/// stays, so the engagement read afterwards is never too low.
+/// `material` less what the tool sweeps along `s`: the exact band.
 fn remove(material: &[Region], s: &Segment, r: f64) -> Vec<Region> {
-    for shrink in [0.0, 2e-5, 2e-4] {
-        if let Ok(m) = engagement::remove_swept(material, s, r - shrink) {
-            return m;
-        }
-    }
-    panic!("the band of {s:?} cannot be removed");
+    engagement::remove_swept(material, s, r)
+        .unwrap_or_else(|e| panic!("the band of {s:?} cannot be removed: {e}"))
 }
 
 fn cut_first_level(c: &Context, plan: &Plan, spacing: f64) -> Cut {
@@ -164,14 +158,15 @@ fn length_time(plan: &Plan) -> (f64, f64) {
     (len, time)
 }
 
-fn offset_pocket(c: &Context, stepover: f64, feed_modulation: bool) -> Result<Plan, StrategyError> {
+/// Offset pocketing of `c` at `stepover`, with feed modulation.
+fn offset_pocket(c: &Context, stepover: f64) -> Result<Plan, StrategyError> {
     crate::plan(
         &pathcraft_job::OpKind::Pocket(pathcraft_job::Pocket {
             stepover,
             pattern: pathcraft_job::PocketPattern::Offset,
             angle: 0.0,
             direction: CutDirection::Climb,
-            feed_modulation,
+            feed_modulation: true,
             rest: false,
         }),
         c,
@@ -336,14 +331,8 @@ fn the_engagement_stays_within_the_target_on_every_shape() {
     for (name, m) in &runs {
         let (len, time) = length_time(&m.plan);
         let c = shape(name);
-        // Offset pocketing of the same shape at the same stepover, with feed modulation where
-        // it can be planned (it fails on the island: `geom::difference` on touching bands),
-        // else at the cut feed.
-        let stepover = defaults().stepover;
-        let (pl, pt) = offset_pocket(&c, stepover, true)
-            .or_else(|_| offset_pocket(&c, stepover, false))
-            .map(|p| length_time(&p))
-            .unwrap();
+        // Offset pocketing of the same shape at the same stepover, with feed modulation.
+        let (pl, pt) = length_time(&offset_pocket(&c, defaults().stepover).unwrap());
         assert!(
             len < 4.0 * pl,
             "{name}: {len:.0} mm against {pl:.0} mm of offset pocketing"
