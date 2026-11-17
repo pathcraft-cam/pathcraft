@@ -261,16 +261,8 @@ struct Measured {
 /// move within the target, the path inside the region less the tool radius, and nothing left
 /// but what the tool cannot reach and what the plan reports.
 fn check(name: &str, a: &Adaptive) -> Measured {
-    try_check(name, a).unwrap()
-}
-
-/// [`check`]; the error of a plan that `geom::difference` fails.
-fn try_check(name: &str, a: &Adaptive) -> Result<Measured, StrategyError> {
     let c = shape(name);
-    let (plan, report) = match plan_with_report(a, &c) {
-        Err(e) if e.message.contains("a boolean operation failed") => return Err(e),
-        planned => planned.unwrap(),
-    };
+    let (plan, report) = plan_with_report(a, &c).unwrap_or_else(|e| panic!("{name}: {e:?}"));
     let r = c.tool.effective_diameter() / 2.0;
     let regions = planar::selected_regions(&c, &c.select).unwrap();
 
@@ -323,7 +315,7 @@ fn try_check(name: &str, a: &Adaptive) -> Result<Measured, StrategyError> {
         left <= unreachable + reported + 0.02 * perimeter + 0.5,
         "{name}: {left:.2} mm² left, {unreachable:.2} unreachable, {reported:.2} reported"
     );
-    Ok(Measured { plan, report, cut })
+    Measured { plan, report, cut }
 }
 
 fn defaults() -> Adaptive {
@@ -335,22 +327,7 @@ fn defaults() -> Adaptive {
 /// shapes with room everywhere are cleared but for their corners.
 #[test]
 fn the_engagement_stays_within_the_target_on_every_shape() {
-    // The star is not planned while `geom::difference` fails on one of its discs (a loop's disc
-    // against the hole the entry left, "failed to close a boundary"): the plan returns that
-    // error, and the shape is left out here until the boolean takes it.
-    let runs: Vec<(&str, Measured)> =
-        par::map(&SHAPES, |name| (*name, try_check(name, &defaults())))
-            .into_iter()
-            .filter_map(|(name, run)| match run {
-                Ok(m) => Some((name, m)),
-                Err(e) => {
-                    assert_eq!(name, "star", "{e:?}");
-                    eprintln!("{name}: not planned, {}", e.message);
-                    None
-                }
-            })
-            .collect();
-    assert!(runs.len() >= 6);
+    let runs = par::map(&SHAPES, |name| (*name, check(name, &defaults())));
     for (name, m) in &runs {
         let (len, time) = length_time(&m.plan);
         let c = shape(name);
@@ -1180,6 +1157,9 @@ fn necks_and_tight_pockets_are_cut_within_the_target() {
     let cases: Vec<(&str, Context)> = vec![
         ("neck 7", ctx(vec![dumbbell(7.0)])),
         ("neck 8", ctx(vec![dumbbell(8.0)])),
+        ("neck 10", ctx(vec![dumbbell(10.0)])),
+        ("slot 8", ctx(vec![rect(0.0, 0.0, 40.0, 8.0)])),
+        ("hole 6.9", ctx(vec![rect(0.0, 0.0, 6.9, 6.9)])),
         ("slot 6.8", ctx(vec![rect(0.0, 0.0, 40.0, 6.8)])),
         ("slot 9", ctx(vec![rect(0.0, 0.0, 40.0, 9.0)])),
         ("hole 7.5", ctx(vec![rect(0.0, 0.0, 7.5, 7.5)])),
@@ -1221,7 +1201,7 @@ fn necks_and_tight_pockets_are_cut_within_the_target() {
         .count();
     assert!(small >= 10, "{small} circles in the neck");
     // The two plunges of the 7.5 mm pocket are a quarter of its one pass apart.
-    let tight = plan_with_report(&a, &cases[4].1).unwrap().0;
+    let tight = plan_with_report(&a, &cases[7].1).unwrap().0;
     let chains = &tight.toolpath.chains;
     let gap = (chains[0].points[0] - chains[1].points[0]).length();
     let limit = (a.target_engagement_deg - PLAN_MARGIN_DEG).to_radians();
@@ -1328,7 +1308,7 @@ fn a_tiny_stepover_is_refused_or_planned_but_never_runs_away() {
         "{}",
         e.message
     );
-    for (stepover, w) in [(1e-4, 7.5), (1e-3, 8.0)] {
+    for (stepover, w) in [(1e-4, 7.0), (1e-4, 7.5), (1e-3, 8.0)] {
         a.stepover = stepover;
         let c = ctx(vec![rect(0.0, 0.0, w, w)]);
         let (planned, report) = plan_with_report(&a, &c).unwrap();
