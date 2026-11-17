@@ -785,6 +785,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Raise the setup's clearance and safe Z, or use the 'full' retract.",
     ),
     e(
+        "start_unknown",
+        "Move from an unknown start position",
+        "A move begins before the program has set X, Y and Z. Where the machine stands when a \
+         file starts is not known, so the path of this move cannot be checked.",
+        "Start the file with a retract to the safe height (Z alone), then position X and Y at \
+         that height, before any descent or cut.",
+    ),
+    e(
         "engagement_over_target",
         "Tool engagement above the operation's target",
         "The tool cuts with more of its edge in the material than the operation's engagement \
