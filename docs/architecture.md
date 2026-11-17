@@ -970,8 +970,9 @@ golden-section search for ball and bull-nose) and its order-dependent checks
 as chords within `cell/20` that the safety checks treat conservatively, exact contact checks
 against `KeepOut` fixtures, the exact part check, the comparison with part + allowance and the
 achievable surface of the program's tools, the measured scallop for ball and bull-nose
-programs, and the JSON report. Cutters it does not simulate (the M5 kinds) are `block` findings
-(`invalid_input`) until their sweep lands, and so is rotary motion (M6,
+programs, the radial engagement of the cutting moves per operation the caller names
+(`verify_operations`, M4.1), and the JSON report. Cutters it does not simulate (the M5 kinds)
+are `block` findings (`invalid_input`) until their sweep lands, and so is rotary motion (M6,
 `unsupported_axis_mode`).
 
 ---
@@ -1036,9 +1037,17 @@ every file of a split job as one sequence on one stock, with the owner's toleran
 finding fails the command with `verification_failed` and every finding as a diagnostic, and no
 file is written; files are written only after every file of the setup has passed, and only from
 a `Verified` (§13). The result's `ops` (the post's line map) names the operation behind each
-line, so a front end can name the operation of a finding. `gcode.verify` builds the same oracle
-inputs for files given by path; a failed verification is a result (`pass: false`), not a
-command error.
+line, so a front end can name the operation of a finding. The oracle gets the same runs as its
+operations (`verify_operations`, oracle.md §1): one span per run, named by the operation's id,
+with the engagement target where the operation's kind declares one (`pipeline::op_spans`; no
+kind of the job format declares one before `adaptive`'s, M4.11). So every report the engine
+returns (`job.run`, `sim.render_png`, `gcode.verify`, the Verify tab) has the `engagement`
+section: each operation's largest radial engagement and where (oracle.md §2 step 3c), and
+`engagement_over_target` where an operation passes its target. `gcode.verify` builds the same
+oracle inputs for files given by path; it names their operations only when the files are the
+program the job posts for the setup, byte for byte (it generates and posts the job to compare),
+and otherwise reports the whole program's engagement with the info `lines_not_attributed`. A
+failed verification is a result (`pass: false`), not a command error.
 
 **Cancellation** (M2e.9, `geom::cancel`). `Ctx::cancel` holds the running command's token, which
 a front end may set from another thread. The engine checks it between parts, operations and the
