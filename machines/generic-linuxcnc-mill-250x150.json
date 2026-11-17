@@ -1,0 +1,18 @@
+{
+  "$schema": "../schemas/pathcraft.machine-1.json",
+  "schema": "pathcraft.machine/1",
+  "id": "generic-linuxcnc-mill-250x150",
+  "name": "Generic LinuxCNC bench mill 250x150",
+  "notes": "A generic small bench mill converted to CNC (ball screws, steppers, a belt-driven motor spindle of up to 5000 rpm in both directions) run by LinuxCNC; not a product. Tool changes are by hand, one file per tool. Limits are typical values, check your machine.",
+  "axes": [
+    { "kind": "linear", "name": "X", "dir": [1, 0, 0], "min": 0, "max": 250, "max_feed": 2500, "max_accel": 300 },
+    { "kind": "linear", "name": "Y", "dir": [0, 1, 0], "min": 0, "max": 150, "max_feed": 2500, "max_accel": 300 },
+    { "kind": "linear", "name": "Z", "dir": [0, 0, 1], "min": -200, "max": 0, "max_feed": 1500, "max_accel": 250 }
+  ],
+  "kinematics": { "part_side": [], "tool_side": ["X", "Y", "Z"] },
+  "feeds": { "max_cut": 1500, "max_plunge": 500, "rapid_estimate": 2500 },
+  "spindle": { "control": "pwm", "min_rpm": 200, "max_rpm": 5000, "directions": ["cw", "ccw"], "spinup_s": 2.0 },
+  "tool_change": { "type": "manual", "procedure": "split_files" },
+  "controller": { "dialect": "linuxcnc", "overrides": {} },
+  "wcs_hint": { "G54": [125, 75, -100] }
+}

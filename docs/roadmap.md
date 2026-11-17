@@ -683,6 +683,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - The `drill` cutter kind: architecture §3 names it with the M5 kinds, the M5 oracle work does
   not (V-bit, chamfer mill, engraver); drilling takes flat end mills until the owner decides
   whether its sweep joins M5.2.
+- A laser-only machine (an engraver without a spindle): `spindle` is required in
+  `pathcraft.machine/1`, so the machine library's laser machines are routers with a spindle and a
+  laser module; a machine without a spindle needs a format change (D27).
 - Owner review of [oracle.md](oracle.md), including the multi-axis changes.
 - Oracle (M0.7) points for the owner, where oracle.md leaves the implementation a choice: the
   per-triangle depth of the exact check (how deep the part surface reaches into the cutter; it
@@ -849,6 +852,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - MCP structured tool output (`outputSchema`, `structuredContent`), once a client needs it.
 - Several open jobs by handle, and editing from the CLI, wait until a front end needs them
   (architecture §9).
+- Machine format and posts: a spindle's `control` is read by no post (an `on_off` or `manual`
+  spindle, such as the library's trim router, still gets an S word, which only names the speed to
+  set), a spindle with discrete speeds (a trim router's dial) has no field, and a machine whose
+  controller handles M6 (LinuxCNC) still gets one file per tool until a post writes M6.
 
 **4th axis** (beyond the packages of M6 and M7; architecture §12.1)
 

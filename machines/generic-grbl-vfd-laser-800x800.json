@@ -1,0 +1,19 @@
+{
+  "$schema": "../schemas/pathcraft.machine-1.json",
+  "schema": "pathcraft.machine/1",
+  "id": "generic-grbl-vfd-laser-800x800",
+  "name": "Generic GRBL router 800x800, 0.8 kW VFD spindle and laser module",
+  "notes": "A generic large desktop router with an air-cooled 0.8 kW spindle on a VFD (8000 to 24000 rpm, speed by PWM to 0-10 V) and a diode laser module, run by GRBL 1.1; not a product. GRBL has one S scale ($30) for both heads: $30=24000 commands the spindle's top speed and the laser's full power. Laser mode ($32=1) only while the laser is fitted, never with the spindle. Limits are typical values, check your machine.",
+  "axes": [
+    { "kind": "linear", "name": "X", "dir": [1, 0, 0], "min": 0, "max": 800, "max_feed": 6000, "max_accel": 500 },
+    { "kind": "linear", "name": "Y", "dir": [0, 1, 0], "min": 0, "max": 800, "max_feed": 6000, "max_accel": 500 },
+    { "kind": "linear", "name": "Z", "dir": [0, 0, 1], "min": -100, "max": 0, "max_feed": 1500, "max_accel": 200 }
+  ],
+  "kinematics": { "part_side": [], "tool_side": ["X", "Y", "Z"] },
+  "feeds": { "max_cut": 5000, "max_plunge": 1000, "rapid_estimate": 6000 },
+  "spindle": { "control": "pwm", "min_rpm": 8000, "max_rpm": 24000, "directions": ["cw"], "spinup_s": 5.0 },
+  "laser": { "s_full": 24000 },
+  "tool_change": { "type": "manual", "procedure": "split_files" },
+  "controller": { "dialect": "grbl-1.1", "overrides": {} },
+  "wcs_hint": { "G54": [400, 400, -50] }
+}
