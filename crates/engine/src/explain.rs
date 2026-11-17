@@ -776,6 +776,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Raise the setup's clearance and safe Z, or use the 'full' retract.",
     ),
     e(
+        "engagement_over_target",
+        "Tool engagement above the operation's target",
+        "The tool cuts with more of its edge in the material than the operation's engagement \
+         target allows; the place of the largest engagement is marked.",
+        "Reduce the step-over, or use an entry and corner strategy that keeps the engagement \
+         down; a slot always cuts at full width.",
+    ),
+    e(
         "rapid_clearance",
         "Rapid below the safe height",
         "A rapid move across the part runs below the safe height, or a rapid descent stops less \

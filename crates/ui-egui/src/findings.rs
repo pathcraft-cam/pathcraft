@@ -300,6 +300,11 @@ pub const PART_EFFECTS: &[(&str, &str)] = &[
     ),
     // The oracle's warnings: the program is written.
     (
+        "engagement_over_target",
+        "The tool cuts with more of its edge in the material than the operation planned, which \
+         loads the tool more than its feed was chosen for.",
+    ),
+    (
         "unexpected_leftover",
         "Material stays above the finished shape: the part is not to size there until another \
          pass or the operator removes it.",
