@@ -272,3 +272,37 @@ fn the_profile_closing_spends_its_work_the_same_on_any_number_of_threads() {
         );
     }
 }
+
+#[test]
+fn map_keeps_the_order_on_any_number_of_threads() {
+    let want: Vec<u64> = (0..1000u64).map(|x| x * x + 1).collect();
+    for threads in [1, 2, 8] {
+        for min_len in [0, 1, 7, 400, 5000] {
+            let got = par::with_threads(threads, || {
+                par::map(1000, min_len, |i| (i as u64) * (i as u64) + 1)
+            })
+            .unwrap();
+            assert_eq!(got, want, "{threads} threads, pieces of {min_len}");
+        }
+        assert_eq!(par::with_threads(threads, par::threads).unwrap(), threads);
+    }
+    assert!(par::map(0, 1, |i| i).is_empty());
+}
+
+#[test]
+fn for_each_mut_reaches_every_item_once() {
+    for threads in [1, 2, 8] {
+        for n in [0usize, 1, 2, 37] {
+            let mut items: Vec<(usize, u32)> = vec![(usize::MAX, 0); n];
+            par::with_threads(threads, || {
+                par::for_each_mut(&mut items, |i, b| {
+                    b.0 = i;
+                    b.1 += 1;
+                })
+            })
+            .unwrap();
+            let want: Vec<(usize, u32)> = (0..n).map(|i| (i, 1)).collect();
+            assert_eq!(items, want, "{threads} threads");
+        }
+    }
+}
