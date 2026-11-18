@@ -27,6 +27,9 @@ pub mod code {
     pub const UNKNOWN_TOOL: &str = "unknown_tool";
     pub const ENVELOPE: &str = "envelope";
     pub const ENVELOPE_SPAN_ONLY: &str = "envelope_span_only";
+    /// A move that starts where the program has not set every linear axis, other than the
+    /// retract to the clearance plane and the XY move on it (oracle.md §2 step 2).
+    pub const START_UNKNOWN: &str = "start_unknown";
     pub const RAPID_CONTACT: &str = "rapid_contact";
     pub const RAPID_CLEARANCE: &str = "rapid_clearance";
     pub const SHANK_CONTACT: &str = "shank_contact";

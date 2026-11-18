@@ -11,6 +11,11 @@ publish.workspace = true
 layer = "dev"
 
 [dependencies]
+# The docs site's dialect pages read the dialects of the build (`cargo xtask site`).
+pathcraft-post = { path = "../crates/post" }
 serde_json.workspace = true
 # The portable zip (`cargo xtask dist`): Deflate and CRC-32, already in the graph through png.
 flate2 = "1.1.9"
+# The docs site (`cargo xtask site`): Markdown of the repository docs and the command bodies.
+# The HTML renderer only; `getopts` serves its command-line binary.
+pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }

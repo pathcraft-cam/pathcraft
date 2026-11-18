@@ -129,7 +129,7 @@ fn the_limit_is_the_formats() {
 fn a_fresh_installation_shows_the_demo_tools() {
     let mut f = Fixture::new(None);
     assert_eq!(f.lib().origin, Origin::Demo);
-    assert_eq!(f.lib().tools.len(), 4);
+    assert_eq!(f.lib().tools.len(), 7);
     assert!(f.lib().tools.iter().all(is_demo));
     assert!(f.stored().is_none());
     assert!(f.h.state().problem_lines().is_empty());
@@ -144,6 +144,25 @@ fn a_fresh_installation_shows_the_demo_tools() {
     f.click("Library tool flat3");
     f.h.get_by_label("None: the feeds are typed in each operation.");
     f.h.get_by_label_contains("cover end mills from 1/4 in");
+    // The cone kinds show their angle and tip, and say that no operation takes them yet (M5.1).
+    for (row, shape) in [
+        (
+            "vbit90",
+            "T5, 90° V-bit Ø 6.35 mm, tip 0 mm, 2 flutes, centre cutting",
+        ),
+        (
+            "chamfer90",
+            "T6, 90° chamfer mill Ø 12.7 mm, tip 1 mm, 2 flutes",
+        ),
+        (
+            "engraver30",
+            "T7, 30° engraver Ø 3.175 mm, tip 0.2 mm, 1 flute, centre cutting",
+        ),
+    ] {
+        f.click(&format!("Library tool {row}"));
+        f.h.get_by_label(shape);
+        f.h.get_by_label_contains("every operation refuses it");
+    }
 }
 
 /// Without a settings store the demo tools still show; nothing can be saved, and the buttons
@@ -221,8 +240,14 @@ fn the_library_is_kept_and_read_back() {
     assert!(saved.get("demo").is_none() && saved.get("notes").is_none());
     // The untouched presets keep their demo marks.
     assert!(saved["presets"].as_array().unwrap().iter().all(is_demo));
-    // The other demo tools stay as they were.
+    // The other demo tools stay as they were, the cone kinds' fields too.
     assert!(is_demo(&stored["tools"][0]) && is_demo(&stored["tools"][2]));
+    let demo = serde_json::to_value(pathcraft_job::demo_library()).unwrap();
+    assert_eq!(
+        stored["tools"].as_array().unwrap()[4..],
+        demo["tools"].as_array().unwrap()[4..]
+    );
+    assert_eq!(stored["tools"][4]["tool"]["cutter"]["kind"], "vbit");
 
     // A new shell over the same store reads the same library.
     let bytes = f

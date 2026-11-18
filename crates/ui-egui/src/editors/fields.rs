@@ -1380,6 +1380,34 @@ pub(crate) fn tool_fields_in(units: Units) -> Vec<Field> {
             .hint("Nominal cutting diameter")
             .tooltip("Above 0; the diameter the tool maker states.")
     };
+    // The cone kinds (V-bit, chamfer mill, engraver): the body diameter shares the end mills'
+    // field, so it stays across kinds; the angle is the included one, as bits are sold.
+    let body_d = || {
+        Field::req("Cutter diameter (mm)", "/d")
+            .hint("Body diameter, where the cone's flank ends")
+            .tooltip("Above 0; the widest the cone cuts.")
+    };
+    let angle = || {
+        Field::req("Included angle (deg)", "/angle")
+            .hint("The full angle between opposite flanks: 60, 90")
+            .tooltip(
+                "Above 0 and below 180 degrees, the angle the tool is sold by: a 90° V-bit cuts \
+                 a groove as deep as half its width; a 90° chamfer mill cuts a 45° bevel.",
+            )
+    };
+    let tip = |ptr: &str| {
+        let (label, hint) = if ptr == "/tip_flat" {
+            ("Tip flat (mm)", "Width of the flat ground at the tip")
+        } else {
+            (
+                "Tip diameter (mm)",
+                "Diameter of the flat at the tip; 0 for a point",
+            )
+        };
+        Field::req(label, ptr)
+            .hint(hint)
+            .tooltip("At least 0 and below the cutter diameter; the narrowest line it cuts.")
+    };
     let cutter = vec![
         Field::new(
             "Cutter",
@@ -1403,6 +1431,9 @@ pub(crate) fn tool_fields_in(units: Units) -> Vec<Field> {
                                 ),
                         ],
                     ),
+                    Variant::with("vbit", vec![body_d(), angle(), tip("/tip_d")]),
+                    Variant::with("chamfer", vec![body_d(), angle(), tip("/tip_d")]),
+                    Variant::with("engraver", vec![body_d(), angle(), tip("/tip_flat")]),
                 ],
             },
         )
@@ -1411,7 +1442,9 @@ pub(crate) fn tool_fields_in(units: Units) -> Vec<Field> {
         .tooltip(
             "Flat end mill: facing, profile, pocket and drill take these. Ball end mill: a \
              hemisphere at the tip. Bull-nose end mill: a flat end with rounded corners. Ball \
-             and bull-nose cut the 3D operations.",
+             and bull-nose cut the 3D operations. V-bit, chamfer mill and engraver: a cone from \
+             a tip flat to the body, for engraving, chamfering and V-carving, which no operation \
+             of this version does yet: every operation refuses them.",
         ),
     ];
     let lengths = vec![

@@ -24,7 +24,7 @@ pathcraft-ui-egui = { path = "../../crates/ui-egui", features = ["wgpu"] }
 # needs no system library, no pkg-config and no C compiler; no GTK (LGPL, a C build dependency).
 # No `wayland` feature: it would pull wayland-protocols only to name the parent window to the
 # portal. rfd reports failures only through `log`, which the app captures (`dialog.rs`).
-rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal"] }
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
 log = "0.4.34"
 serde_json.workspace = true
 # Only to load libwayland at run time (no link-time system library, no pkg-config at build) and

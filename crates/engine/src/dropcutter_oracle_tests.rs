@@ -226,6 +226,9 @@ fn shape(c: &Cutter) -> CutterShape {
             flute_length,
             shank_radius,
         },
+        Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. } => {
+            panic!("the drop-cutter models no {}", c.kind_name())
+        }
     }
 }
 

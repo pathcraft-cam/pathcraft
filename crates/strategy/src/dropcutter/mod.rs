@@ -304,11 +304,16 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
             ),
         ),
     };
+    let grown = surface::grow(cutter, a_xy).ok_or_else(|| {
+        drop_err(SurfaceError::Drop(DropError::UnsupportedCutter {
+            kind: cutter.kind_name(),
+        }))
+    })?;
     let region = match &r.slope {
         Some(s) => Some(SlopeRegion::new(
             part,
             s,
-            surface::grow(cutter, a_xy).diameter() / 2.0,
+            grown.diameter() / 2.0,
             &format!("{op}/kind/dropcutter/slope"),
         )?),
         None => None,
@@ -574,7 +579,9 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
 fn sample_spacing(cutter: pathcraft_tool::Cutter) -> f64 {
     let e = surface::CHORD_TOL;
     let big_r = cutter.diameter() / 2.0;
-    let r = cutter.corner_radius();
+    // The surface's cutter is an end mill (`Surface::new` refuses the others); a cone kind's
+    // straight flank needs no finer spacing than its radius's.
+    let r = cutter.corner_radius().unwrap_or(0.0);
     let mut s = 2.0 * (2.0 * big_r * e - e * e).max(0.0).sqrt();
     if r > 0.0 {
         s = s.min((8.0 * r * e).sqrt());

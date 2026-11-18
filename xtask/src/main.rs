@@ -15,6 +15,7 @@ mod dist;
 mod docs;
 mod layers;
 mod roadmap;
+mod site;
 // PathCraft's own SHA-256 (FIPS 180-4), shared with the engine without a dependency on it.
 #[path = "../../crates/engine/src/sha256.rs"]
 mod sha256;
@@ -39,6 +40,10 @@ commands:
   wasm-check       build the L0–L5 and L4½ crates for wasm32-unknown-unknown (§11)
   assets           every asset attributed, no font files (golden rule 8)
   docs             status lines, open owner questions and milestone states agree (golden rule 6)
+  site [--check]   the docs site from the repository (commands, formats, machines, dialects,
+                   docs) written to target/site/; --check builds it in memory only: every
+                   internal link and anchor resolves, every command, format, machine, dialect
+                   and doc has its page, no page is empty (external links are not fetched)
   roadmap          per milestone, the packages done (a ✓ in docs/roadmap.md or a merged pull
                    request), the open ones and their hours; the hours left to v1.0 and the 4th
                    axis
@@ -78,6 +83,7 @@ fn main() -> ExitCode {
         Some("assets") => workspace_root().and_then(|root| assets(&root)),
         Some("docs") => workspace_root().and_then(|root| docs(&root)),
         Some("roadmap") => workspace_root().and_then(|root| roadmap(&root)),
+        Some("site") => workspace_root().and_then(|root| site(&root, has(&args, "--check"))),
         Some("golden") => workspace_root().and_then(|root| {
             if has(&args, "--wasi") {
                 golden_wasi(&root)
@@ -190,8 +196,9 @@ fn wasm_check(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn assets(root: &Path) -> Result<(), String> {
-    // Tracked files plus new, not ignored ones, so a missing row shows before the commit.
+/// The repository's files: tracked ones plus new, not ignored ones, so a new file counts before
+/// its commit.
+fn repo_files(root: &Path) -> Result<Vec<String>, String> {
     let mut cmd = Command::new("git");
     cmd.args([
         "ls-files",
@@ -201,11 +208,15 @@ fn assets(root: &Path) -> Result<(), String> {
         "--exclude-standard",
     ]);
     let listed = output(root, cmd)?;
-    let files: Vec<String> = listed
+    Ok(listed
         .split('\0')
         .filter(|f| !f.is_empty() && root.join(f).is_file())
         .map(str::to_owned)
-        .collect();
+        .collect())
+}
+
+fn assets(root: &Path) -> Result<(), String> {
+    let files = repo_files(root)?;
     let attribution = std::fs::read_to_string(root.join("ATTRIBUTION.md"))
         .map_err(|e| format!("cannot read ATTRIBUTION.md: {e}"))?;
     let errs = assets::check(&files, &attribution);
@@ -292,6 +303,40 @@ fn docs(root: &Path) -> Result<(), String> {
     }
 }
 
+/// Builds the docs site and checks it; without `check_only` it is also written to
+/// `target/site/` (even with problems, so they can be looked at).
+fn site(root: &Path, check_only: bool) -> Result<(), String> {
+    // Dev tool: the runtime is printed, it is not part of the site.
+    #[allow(clippy::disallowed_methods)]
+    let t0 = std::time::Instant::now();
+    let inputs = site::Inputs::read(root, repo_files(root)?.into_iter().collect())?;
+    let built = site::build(&inputs);
+    let errs = site::problems(&built, &inputs);
+    let dir = root.join("target").join("site");
+    if !check_only {
+        site::write(&built, &dir)?;
+    }
+    let ms = t0.elapsed().as_secs_f64() * 1000.0;
+    let at = if check_only {
+        String::new()
+    } else {
+        format!(", written to {}", dir.display())
+    };
+    if errs.is_empty() {
+        println!(
+            "site: {}; every link resolves, every page is there ({ms:.0} ms{at})",
+            site::summary(&built)
+        );
+        Ok(())
+    } else {
+        Err(format!(
+            "site: {} problem(s){at}\n  {}",
+            errs.len(),
+            errs.join("\n  ")
+        ))
+    }
+}
+
 /// Package ID → the pull requests merged for it on this branch's first-parent history.
 fn merged_packages(root: &Path) -> Result<BTreeMap<String, Vec<u32>>, String> {
     let mut cmd = Command::new("git");
@@ -349,6 +394,7 @@ fn ci(no_deny: bool, quick: bool) -> Result<(), String> {
         ("wasm-check", Box::new(|| wasm_check(&root))),
         ("assets", Box::new(|| assets(&root))),
         ("docs", Box::new(|| docs(&root))),
+        ("site --check", Box::new(|| site(&root, true))),
         ("golden", Box::new(|| golden(&root, false))),
         ("floors --check", Box::new(|| floors(&root, true, false))),
         ("verify-corpus", Box::new(|| verify_corpus(&root))),

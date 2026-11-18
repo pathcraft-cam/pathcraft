@@ -45,6 +45,8 @@ fn prof(c: &Cutter, rho: f64) -> f64 {
                 r - (r * r - t * t).max(0.0).sqrt()
             }
         }
+        // The drop-cutter refuses them (`invalid_cutters_are_errors`).
+        Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. } => f64::NAN,
     }
 }
 
@@ -525,7 +527,7 @@ fn facet_contact_on_tilted_planes() {
         let gr = (gx * gx + gy * gy).sqrt();
         let lift = (1.0 + gr * gr).sqrt() - 1.0;
         for c in CUTTERS {
-            let (big_r, r) = (c.diameter() / 2.0, c.corner_radius());
+            let (big_r, r) = (c.diameter() / 2.0, c.corner_radius().unwrap());
             let expect = (big_r - r) * gr + r * lift;
             for (x, y) in [(10.0, 20.0), (-30.0, 5.0), (40.0, -40.0)] {
                 let k = drop(&bvh, &c, x, y).unwrap();
@@ -906,6 +908,44 @@ fn invalid_cutters_are_errors() {
         let e = DropCutter::new(&bvh, &c, UnitVec3::Z).unwrap_err();
         assert!(matches!(e, DropError::InvalidCutter { .. }), "{c:?}");
         assert_eq!(e.code(), "invalid_value");
+    }
+    // The cone kinds are no end mill: refused, never dropped as a flat (M5.1).
+    for (c, name) in [
+        (
+            Cutter::Vbit {
+                d: 6.0,
+                angle: 90.0,
+                tip_d: 0.0,
+            },
+            "V-bit",
+        ),
+        (
+            Cutter::Chamfer {
+                d: 6.0,
+                angle: 90.0,
+                tip_d: 1.0,
+            },
+            "chamfer mill",
+        ),
+        (
+            Cutter::Engraver {
+                d: 3.0,
+                angle: 30.0,
+                tip_flat: 0.2,
+            },
+            "engraver",
+        ),
+    ] {
+        let e = DropCutter::new(&bvh, &c, UnitVec3::Z).unwrap_err();
+        assert_eq!(e, DropError::UnsupportedCutter { kind: name });
+        assert_eq!(e.code(), "unsupported");
+        assert_eq!(
+            e.to_string(),
+            format!(
+                "the drop-cutter models flat, ball and bull-nose end mills, not a cutter of kind \
+                 {name}"
+            )
+        );
     }
 }
 

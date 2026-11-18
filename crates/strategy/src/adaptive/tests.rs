@@ -977,3 +977,50 @@ fn route_and_zone_geometry() {
     assert!(!clear_at(&material, v(-2.9, 2.0), 3.0));
     assert!(!clear_at(&material, v(5.0, 2.0), 0.5));
 }
+
+/// Two rooms of 20 mm joined by a neck `w` wide and 10 mm long.
+fn dumbbell(w: f64) -> Polyline {
+    let (a, b) = (10.0 - 0.5 * w, 10.0 + 0.5 * w);
+    poly(&[
+        (0.0, 0.0),
+        (20.0, 0.0),
+        (20.0, a),
+        (30.0, a),
+        (30.0, 0.0),
+        (50.0, 0.0),
+        (50.0, 20.0),
+        (30.0, 20.0),
+        (30.0, b),
+        (20.0, b),
+        (20.0, 20.0),
+        (0.0, 20.0),
+    ])
+}
+
+/// Plans whose loops, passes and entries meet the cut before them where its boundary has arcs
+/// joining tangent, or tangent to the next band (`geom::difference` failed on each): planned,
+/// and cut move by move on the level's material.
+#[test]
+fn cuts_that_touch_the_material_left_before_them() {
+    let mut cases: Vec<(&str, Adaptive, Context)> = Vec::new();
+    // A 40 × 30 mm rectangle away from the origin, 3 mm deep, at a target of 80°.
+    let mut c = ctx(vec![rect(30.0, 15.0, 70.0, 45.0)]);
+    c.heights.bottom = Some(-3.0);
+    let a = Adaptive {
+        target_engagement_deg: 80.0,
+        ..defaults()
+    };
+    cases.push(("rectangle at 80°", a, c));
+    cases.push(("neck 7", defaults(), ctx(vec![dumbbell(7.0)])));
+    let a = Adaptive {
+        stepover: 0.35,
+        ..defaults()
+    };
+    cases.push(("sharp at 0.35", a, shape("sharp")));
+    let runs = par::map(&cases, |(name, a, c)| {
+        let (plan, _) = plan_with_report(a, c).unwrap_or_else(|e| panic!("{name}: {}", e.message));
+        cut_first_level(c, &plan, CHECK_SPACING);
+        *name
+    });
+    assert_eq!(runs.len(), 3);
+}

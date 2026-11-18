@@ -265,8 +265,20 @@ pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
     let mut diagnostics = Vec::new();
     match tool.effective_cutter() {
         Cutter::Flat { .. } => {}
+        c @ (Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. }) => {
+            return err(
+                code::UNSUPPORTED,
+                "/tool",
+                format!(
+                    "z-level roughing models flat, ball and bull-nose end mills, not a cutter of \
+                     kind `{}` ({})",
+                    c.kind(),
+                    c.kind_name()
+                ),
+            );
+        }
         c @ (Cutter::Ball { .. } | Cutter::Bull { .. }) => {
-            let r = c.corner_radius();
+            let r = c.corner_radius().unwrap_or(0.0);
             let half = z.stepover * d / 2.0;
             let scallop = tool.profile(half).unwrap_or(r);
             diagnostics.push(Diagnostic {

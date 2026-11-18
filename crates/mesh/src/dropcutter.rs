@@ -95,6 +95,9 @@ pub enum DropError {
     /// The cutter has no valid shape (a diameter not finite and above 0, a bull-nose corner
     /// radius outside 0 < r < d/2, a size beyond the index's coordinate range).
     InvalidCutter { message: String },
+    /// A cutter kind the drop-cutter does not model: it solves for flat, ball and bull-nose end
+    /// mills (`kind` is the cutter's [`Cutter::kind_name`]).
+    UnsupportedCutter { kind: &'static str },
     /// Query point `index` (0 for a single query) is NaN, infinite or beyond ±[`MAX_COORD`].
     BadPoint { index: usize },
     /// A computed height was not finite (a bug: the coordinate caps exclude overflow).
@@ -106,6 +109,7 @@ impl DropError {
     pub fn code(&self) -> &'static str {
         match self {
             DropError::UnsupportedAxis { .. } => "unsupported_axis_mode",
+            DropError::UnsupportedCutter { .. } => "unsupported",
             DropError::InvalidCutter { .. } | DropError::BadPoint { .. } => "invalid_value",
             DropError::Numerical { .. } => "internal",
         }
@@ -120,6 +124,11 @@ impl fmt::Display for DropError {
                 "the drop-cutter works along the tool axis +Z only in this build, not {axis}"
             ),
             DropError::InvalidCutter { message } => write!(f, "drop-cutter: {message}"),
+            DropError::UnsupportedCutter { kind } => write!(
+                f,
+                "the drop-cutter models flat, ball and bull-nose end mills, not a cutter of kind \
+                 {kind}"
+            ),
             DropError::BadPoint { index } => write!(
                 f,
                 "drop-cutter query point {index} is not finite or lies beyond ±{MAX_COORD} mm"
@@ -177,6 +186,11 @@ impl<'a> DropCutter<'a> {
                     ));
                 }
                 r
+            }
+            Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. } => {
+                return Err(DropError::UnsupportedCutter {
+                    kind: cutter.kind_name(),
+                });
             }
         };
         Ok(DropCutter {
@@ -463,6 +477,10 @@ impl<'a> DropCutter<'a> {
                     point: at(t),
                     kind,
                 })
+            }
+            // `new` refuses them.
+            Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. } => {
+                return Err(Bad);
             }
         };
         Ok(cand.map(|c| Cand {
