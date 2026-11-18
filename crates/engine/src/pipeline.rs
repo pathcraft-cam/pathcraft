@@ -701,6 +701,25 @@ fn verification_part(
             Some((*one).to_owned()),
         )),
         list if !list.is_empty() && list.iter().all(drawing) => {
+            // The reference (an oracle path, D36) derives what pocket, profile, drill and facing
+            // remove; it has no reading of adaptive clearing yet, so such a setup names its
+            // finished shape itself.
+            if let Some(op) = s
+                .operations
+                .iter()
+                .find(|o| o.enabled && matches!(o.kind, pathcraft_job::OpKind::Adaptive(_)))
+            {
+                return Err(CommandError::new(
+                    code::UNSUPPORTED,
+                    format!(
+                        "operation `{}` is adaptive clearing, and the part derived from a drawing \
+                         does not cover adaptive clearing yet; set the setup's `verify_part` to \
+                         an STL, STEP or 3MF model of the finished shape",
+                        op.id
+                    ),
+                )
+                .at(at("/verify_part")));
+            }
             let cuts = setup_cuts(loaded, setup, context, parts)?;
             let mesh = pathcraft_reference::derive::derived_part(context.stock, &cuts).map_err(|e| {
                 CommandError::new(
@@ -1027,12 +1046,12 @@ pub(crate) fn op_lines(program: &Program, lines: &[pathcraft_post::ItemLines]) -
 
 /// The largest radial engagement (degrees) an operation of this kind means to cut at, when
 /// the kind declares one: the oracle compares the operation's measured maximum with it
-/// (oracle.md §2 step 3c, D71). No kind of the job format declares one yet; `adaptive`
-/// (`strategy::adaptive`, `target_engagement_deg`) does with its kind (M4.11). Every kind is
-/// named, so a new one has to say whether it declares a target.
+/// (oracle.md §2 step 3c, D71): `adaptive` declares its `target_engagement_deg`, the other kinds
+/// none. Every kind is named, so a new one has to say whether it declares a target.
 pub(crate) fn engagement_target(kind: &pathcraft_job::OpKind) -> Option<f64> {
     use pathcraft_job::OpKind;
     match kind {
+        OpKind::Adaptive(a) => Some(a.target_engagement_deg),
         OpKind::Facing(_)
         | OpKind::Profile(_)
         | OpKind::Pocket(_)

@@ -66,7 +66,24 @@ fn choices(label: &str, ptr: &str, table: &'static Table, default: &str) -> Fiel
 
 /// The operation kinds whose geometry is a 2D drawing, whose depth `heights.bottom` must give.
 pub(crate) fn is_planar(kind: &str) -> bool {
-    matches!(kind, "profile" | "pocket" | "drill")
+    matches!(kind, "profile" | "pocket" | "adaptive" | "drill")
+}
+
+/// What adaptive clearing asks of its tool (M4.4): it makes its own entries, so a user learns
+/// here, under the Tool, why a ramp or helix is not offered and when a tool cannot do.
+pub(crate) const ADAPTIVE_ENTRY_NOTE: &str = "Enters with its own straight plunges (no ramp or \
+     helix): needs a centre-cutting tool, or an open side or hole where it starts";
+
+/// An operation's rest option (M4.8, M4.9): `what` says what it clears on the kind.
+fn rest_field(kind_ptr: &str, what: &str) -> Field {
+    Field::new("Rest machining", &format!("{kind_ptr}/rest"), Kind::Bool)
+        .omit_false()
+        .hint("Only the material the operations before it left")
+        .tooltip(&format!(
+            "Off (the default): the whole selection. On: {what}, from what the enabled \
+             operations before this one cut, usually with a larger tool. It needs one before \
+             it."
+        ))
 }
 
 /// The slope limit of a raster or waterline (D53): the range of the part's slope it finishes,
@@ -144,23 +161,20 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     let mut part_options = vec![String::new()];
     part_options.extend(c.parts.iter().cloned());
 
-    let operation = Field::section(
-        "Operation",
-        vec![
-            op_name_field(false),
-            Field::new("Tool", "/tool", Kind::Choice(c.tools.to_vec()))
-                .texts(c.tool_texts.clone())
-                .hint("A tool of the job, or one from your tool library")
-                .tooltip(
-                    "The tool this operation cuts with; its diameter, flutes and feed presets \
-                     come from the job's tool (under Tools in the job tree). A tool from your \
-                     tool library is copied into the job when the operation is applied, in the \
-                     same undo step. Facing, profile, pocket and drill take flat end mills; \
-                     Z-level roughing, raster finishing and waterline also ball and bull-nose \
-                     end mills.",
-                ),
-        ],
-    );
+    let mut tool = Field::new("Tool", "/tool", Kind::Choice(c.tools.to_vec()))
+        .texts(c.tool_texts.clone())
+        .hint("A tool of the job, or one from your tool library")
+        .tooltip(
+            "The tool this operation cuts with; its diameter, flutes and feed presets come from \
+             the job's tool (under Tools in the job tree). A tool from your tool library is \
+             copied into the job when the operation is applied, in the same undo step. Facing, \
+             profile, pocket, adaptive clearing and drill take flat end mills; Z-level \
+             roughing, raster finishing and waterline also ball and bull-nose end mills.",
+        );
+    if kind == "adaptive" {
+        tool = tool.note(ADAPTIVE_ENTRY_NOTE);
+    }
+    let operation = Field::section("Operation", vec![op_name_field(false), tool]);
 
     // The contours are chosen in the 3D view (M2d.1, *Select geometry*), never typed; the
     // field shows what is chosen. Regions are shown when the operation has them (a job file's),
@@ -293,6 +307,21 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
             .hint("Direction of the passes, from +X")
             .tooltip("Degrees, counter-clockwise seen from above; 90 runs the passes along Y.")
     };
+    // Feed modulation (M4.6): `default` says what the kind does without it.
+    let feed_modulation = |default: &str| {
+        Field::new(
+            "Feed modulation",
+            &format!("{k}/feed_modulation"),
+            Kind::Bool,
+        )
+        .hint("Each move's feed from how much of the tool it engages")
+        .tooltip(&format!(
+            "{default} With it, each cutting move's feed is scaled so that its largest chip is a \
+             straight pass's at the stepover (slower in corners, faster where the tool engages \
+             less), from 0.2 to 3 times the cut feed and within the machine's limits; the \
+             paths stay the same."
+        ))
+    };
     let (own, own_advanced): (Vec<Field>, Vec<Field>) = match kind {
         "facing" => (
             vec![stepover("0.6", "1")],
@@ -388,9 +417,76 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                      islands). Zigzag: parallel passes at the pattern angle, then one pass \
                      along the boundary.",
                 ),
+                rest_field(&k, "only the material left inside the regions is pocketed"),
             ],
-            vec![angle("Pattern angle (deg)"), dir()],
+            vec![
+                angle("Pattern angle (deg)"),
+                dir(),
+                feed_modulation(
+                    "Off (the default): every move at the cut feed. Not with rest machining.",
+                ),
+            ],
         ),
+        // Adaptive clearing (M4.4, M4.11): its engagement target and stepover first; the radii
+        // default to the tool's, so they are advanced.
+        "adaptive" => {
+            let mm = |label: &str, field: &str, default: String| {
+                Field::num(label, &format!("{k}/{field}")).default_text(&default)
+            };
+            let d = diameter;
+            let of_d = |share: f64, least: f64, name: &str| match d {
+                Some(d) => format!("{name} = {}", c.units.num((share * d).max(least))),
+                None => name.to_owned(),
+            };
+            (
+                vec![
+                    Field::num(
+                        "Engagement target (deg)",
+                        &format!("{k}/target_engagement_deg"),
+                    )
+                    .default_text("90")
+                    .hint("The most of the tool's edge in the material at once")
+                    .tooltip(
+                        "Degrees of the tool's circumference in the cut, from 10 to 180 (180: \
+                         a full slot). Where a pass would engage more, the tool loops instead; \
+                         what it cannot reach within the target is reported.",
+                    ),
+                    stepover(
+                        "0.2",
+                        "0.5, and a straight pass must engage 2° less than the target",
+                    ),
+                ],
+                vec![
+                    feed_modulation(
+                        "On (the default): a loop runs mostly in cleared space, and faster there.",
+                    ),
+                    mm(
+                        "Smoothing radius (mm)",
+                        "smoothing_radius",
+                        of_d(0.5, 0.0, "tool radius"),
+                    )
+                    .hint("How round the corners of the inner passes are")
+                    .tooltip(
+                        "0 or more; used up to the tool radius and never below the corner \
+                         radius. Rounder passes need fewer loops.",
+                    ),
+                    mm(
+                        "Corner radius (mm)",
+                        "corner_radius",
+                        of_d(0.05, 0.2, "Ø / 20, at least 0.2"),
+                    )
+                    .hint("The corners of the pass along the walls")
+                    .tooltip(
+                        "From 0.2 mm to the tool radius. What it leaves in the walls' corners \
+                         is reported for a finishing or rest operation.",
+                    ),
+                    mm("Loop radius (mm)", "loop_radius", of_d(0.25, 0.0, "Ø / 4"))
+                        .hint("The size of the loops where a pass would engage too much")
+                        .tooltip("From 0.2 mm to the tool radius."),
+                    dir(),
+                ],
+            )
+        }
         "drill" => (
             vec![
                 Field::new(
@@ -468,6 +564,7 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                      from the part's section at each level. Zigzag: parallel passes at the \
                      pattern angle, then one pass along the boundary.",
                 ),
+                rest_field(&k, "each level is cleared only where material remains"),
             ],
             vec![angle("Pattern angle (deg)"), dir()],
         ),
@@ -489,6 +586,10 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                          a length; the format gives it no default.",
                 ),
                 slope_field(&k, "raster up to 45°, beside a waterline from 45°"),
+                rest_field(
+                    &k,
+                    "the passes are kept where that material stands above the finished surface",
+                ),
             ],
             vec![
                 choices(
@@ -644,6 +745,10 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     // top and no step down (the validator refuses them).
     let solid = matches!(kind, "zlevel" | "waterline" | "dropcutter");
     let walls = matches!(kind, "profile" | "pocket");
+    // Adaptive clearing makes its own entries (two plunges, or a place free of material) and has
+    // no waste side to lead from: no entry, leads or ramp feed (the validator refuses the first
+    // two), its tool's note says why.
+    let own_entries = kind == "adaptive";
     let levels = !matches!(kind, "drill" | "dropcutter");
     let (lead_in, lead_out) = (walls || kind == "waterline", walls);
     // The entry is essential where the tool goes down into material along the cut, a pocket's,
@@ -713,7 +818,7 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                 ),
         ),
     }
-    if walls {
+    if walls || own_entries {
         heights.push(
             Field::num("Allowance XY (mm)", "/heights/allowance_xy")
                 .default_text("0")
@@ -762,7 +867,7 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         .hint("Feed along lead-ins and lead-outs")
         .tooltip("Above 0 and at most the machine's max_cut feed.");
     match kind {
-        "drill" => {}
+        _ if kind == "drill" || own_entries => {}
         _ if lead_in || lead_out => advanced.push(Field::section("Feeds", vec![ramp, lead_feed])),
         _ => advanced.push(Field::section("Feeds", vec![ramp])),
     }
@@ -801,7 +906,7 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         )
     };
     let mut linking = Vec::new();
-    if !entry_first && kind != "drill" {
+    if !entry_first && kind != "drill" && !own_entries {
         linking.push(entry);
     }
     if lead_in {

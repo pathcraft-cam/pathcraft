@@ -60,6 +60,59 @@
     "setups"
   ],
   "$defs": {
+    "Adaptive": {
+      "description": "Adaptive clearing (Stage A) of the selected regions of a 2D part down to `heights.bottom`:\noffset passes with rounded corners, and loops wherever a pass would engage the tool more\nthan `target_engagement_deg` (architecture §3). It plans on the material the setup's\nearlier enabled operations left (the in-process material), so it clears only what remains.\nIt enters closed material with pairs of vertical plunges of its own, or from places free of\nmaterial: `linking.entry` and the leads do not apply to it, and a tool that cannot plunge\nneeds an open side or a hole where it enters.",
+      "type": "object",
+      "properties": {
+        "corner_radius": {
+          "description": "The radius (mm) the corners of the pass along the walls keep, from 0.2 mm to the tool\nradius; what it leaves in the walls' corners is reported (`engagement_limited`).\nDefault: a twentieth of the tool diameter, at least 0.2 mm.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "direction": {
+          "description": "Default: `climb`.",
+          "$ref": "#/$defs/CutDirection",
+          "default": "climb"
+        },
+        "feed_modulation": {
+          "description": "Each move's feed is scaled by the engagement it was planned with, at equal maximum chip\nload with a straight pass at `stepover`, within 0.2 to 3 times `feeds.cut` and the\nmachine's limits. Default: true.",
+          "type": "boolean",
+          "default": true
+        },
+        "loop_radius": {
+          "description": "The radius (mm) of a corner loop, from 0.2 mm to the tool radius. Default: a quarter of\nthe tool diameter.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "smoothing_radius": {
+          "description": "The radius (mm) the corners of the inner passes are rounded with, used up to the tool\nradius and never below `corner_radius`; 0 or more. Default: the tool radius.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "stepover": {
+          "description": "Distance between passes as a fraction of the effective tool diameter, above 0 and at\nmost 0.5; a straight pass at it must engage at least 2° less than the target. Default:\n0.2.",
+          "type": "number",
+          "format": "double",
+          "default": 0.2
+        },
+        "target_engagement_deg": {
+          "description": "The largest radial engagement of any level move, in degrees, from 10 to 180 (180: a full\nslot). Default: 90.",
+          "type": "number",
+          "format": "double",
+          "default": 90.0
+        }
+      },
+      "additionalProperties": false
+    },
     "Axis": {
       "description": "One machine axis (a joint of the kinematic chain).",
       "oneOf": [
@@ -1480,6 +1533,18 @@
           "additionalProperties": false,
           "required": [
             "zlevel"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "adaptive": {
+              "$ref": "#/$defs/Adaptive"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "adaptive"
           ]
         }
       ]

@@ -22,6 +22,8 @@
 
 mod fields;
 
+#[cfg(test)]
+pub(crate) use fields::ADAPTIVE_ENTRY_NOTE;
 pub(crate) use fields::OpContext;
 #[cfg(test)]
 pub(crate) use fields::is_planar;
@@ -73,6 +75,7 @@ pub(crate) fn op_kind(op: &Value) -> String {
 pub(crate) fn new_kind(kind: &str) -> Value {
     match kind {
         "waterline" => json!({ "flat_levels": true }),
+        "adaptive" => json!({ "feed_modulation": true }),
         _ => json!({}),
     }
 }
@@ -83,6 +86,7 @@ pub(crate) fn kind_icon(kind: &str) -> Icon {
         "facing" => Icon::Facing,
         "profile" => Icon::Profile,
         "pocket" => Icon::Pocket,
+        "adaptive" => Icon::Adaptive,
         "drill" => Icon::Drill,
         "zlevel" => Icon::ZLevel,
         "dropcutter" => Icon::Raster,
@@ -221,8 +225,10 @@ pub(crate) fn tool_defaults(
 
 /// The form's keys a feed preset fills for an operation of `kind`, each with the preset's
 /// member it comes from: the speed and feeds always; the step down for the clearing cuts
-/// (facing, profile, pocket, Z-level roughing), the stepover for those that take it as a
-/// fraction of the diameter (facing, pocket, Z-level roughing).
+/// (facing, profile, pocket, adaptive clearing, Z-level roughing), the stepover for those that
+/// take it as a fraction of the diameter (facing, pocket, Z-level roughing). Adaptive clearing's
+/// stepover is bound to its engagement target (a straight pass must engage less than it), which
+/// a preset's slotting or pocketing stepover does not know, so it keeps its own.
 ///
 /// A preset's step down and stepover are a clearing cut's: how deep and how wide the tool
 /// engages. A drill has neither and a raster no levels; the finishing operations (raster and
@@ -234,7 +240,10 @@ pub(crate) fn preset_keys(kind: &str) -> Vec<(String, &'static str)> {
         ("/feeds/cut".to_owned(), "cut"),
         ("/feeds/plunge".to_owned(), "plunge"),
     ];
-    if matches!(kind, "facing" | "profile" | "pocket" | "zlevel") {
+    if matches!(
+        kind,
+        "facing" | "profile" | "pocket" | "adaptive" | "zlevel"
+    ) {
         keys.push(("/heights/step_down".to_owned(), "step_down"));
     }
     if matches!(kind, "facing" | "pocket" | "zlevel") {

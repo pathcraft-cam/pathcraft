@@ -22,6 +22,8 @@ pub mod dropcutter;
 pub mod engagement;
 pub mod facing;
 pub mod feed;
+#[cfg(test)]
+mod kind_tests;
 pub mod material;
 pub mod par;
 pub mod planar;
@@ -299,11 +301,29 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
         OpKind::Dropcutter(d) => dropcutter::plan(&dropcutter::Raster::of(d), ctx, solid(ctx)?),
         OpKind::Waterline(w) => waterline::plan(&waterline::Waterline::of(w), ctx, solid(ctx)?),
         OpKind::Zlevel(z) => zlevel::plan(&zlevel::ZLevel::of(z), ctx, solid(ctx)?),
+        OpKind::Adaptive(a) => adaptive::plan(&adaptive_params(a, ctx), ctx),
+    }
+}
+
+/// Adaptive clearing's parameters from the job's: the radii the job leaves unset are the
+/// format's defaults for the operation's tool (`pathcraft_job::Adaptive::radii`). Every value is
+/// checked by `adaptive::plan` before it is used.
+pub fn adaptive_params(a: &pathcraft_job::Adaptive, ctx: &Context) -> adaptive::Adaptive {
+    let (smoothing_radius, corner_radius, loop_radius) = a.radii(ctx.tool.effective_diameter());
+    adaptive::Adaptive {
+        target_engagement_deg: a.target_engagement_deg,
+        stepover: a.stepover,
+        smoothing_radius,
+        corner_radius,
+        loop_radius,
+        direction: a.direction,
+        feed_modulation: a.feed_modulation,
     }
 }
 
 /// Whether planning `kind` reads the in-process material (`Context::material`): rest machining
-/// (`pocket`, `dropcutter`, `zlevel` with `rest`) and a pocket's feed modulation. Every other
+/// (`pocket`, `dropcutter`, `zlevel` with `rest`), a pocket's feed modulation and adaptive
+/// clearing, whose loops and entries follow the material it meets. Every other
 /// plan is the same with or without it; the engine gives the material only to these, so a
 /// cached plan of the others needs no key of the earlier operations (architecture §9 "Reuse").
 pub fn reads_material(kind: &OpKind) -> bool {
@@ -312,6 +332,7 @@ pub fn reads_material(kind: &OpKind) -> bool {
         OpKind::Pocket(p) => p.rest || p.feed_modulation,
         OpKind::Dropcutter(d) => d.rest,
         OpKind::Zlevel(z) => z.rest,
+        OpKind::Adaptive(_) => true,
     }
 }
 

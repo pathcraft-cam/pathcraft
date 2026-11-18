@@ -55,6 +55,29 @@ impl Command for Validate {
                     }) }),
                     expect: Expect::Error(code::INVALID_JOB.into()),
                 },
+                Example { before: vec![],
+                    title: "Adaptive clearing of a drawing, 3 mm deep at a 90° engagement target".into(),
+                    params: serde_json::json!({ "job": example_job_with(|v| {
+                        v["parts"][0] = serde_json::json!({ "id": "plate",
+                            "source": { "path": "plate.dxf", "sha256": "0".repeat(64), "format": "dxf" } });
+                        v["setups"][0]["operations"][0]["kind"] =
+                            serde_json::json!({ "adaptive": { "target_engagement_deg": 90, "stepover": 0.2 } });
+                        v["setups"][0]["operations"][0]["heights"] = serde_json::json!({ "bottom": -3 });
+                    }) }),
+                    expect: Expect::Ok(None),
+                },
+                Example { before: vec![],
+                    title: "Adaptive clearing enters with its own plunges: a helix entry is refused".into(),
+                    params: serde_json::json!({ "job": example_job_with(|v| {
+                        v["parts"][0] = serde_json::json!({ "id": "plate",
+                            "source": { "path": "plate.dxf", "sha256": "0".repeat(64), "format": "dxf" } });
+                        v["setups"][0]["operations"][0]["kind"] = serde_json::json!({ "adaptive": {} });
+                        v["setups"][0]["operations"][0]["heights"] = serde_json::json!({ "bottom": -3 });
+                        v["setups"][0]["operations"][0]["linking"] =
+                            serde_json::json!({ "entry": { "helix": { "r": 2, "angle": 3 } } });
+                    }) }),
+                    expect: Expect::Error(code::INVALID_JOB.into()),
+                },
                 Example { before: vec![], title: "Neither path nor job".into(), params: serde_json::json!({}), expect: Expect::Error(code::INVALID_PARAMS.into()) },
             ],
         }

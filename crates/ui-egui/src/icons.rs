@@ -50,6 +50,8 @@ pub enum Icon {
     Facing,
     Profile,
     Pocket,
+    // Adaptive clearing (M4.11): a pocket's wall and a looping pass inside it.
+    Adaptive,
     Drill,
     // The 3D operations (M3.10): Z-level roughing, raster finishing, waterline.
     ZLevel,
@@ -122,7 +124,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 73] = [
+    pub const ALL: [Icon; 74] = [
         Icon::NewJob,
         Icon::Open,
         Icon::Save,
@@ -144,6 +146,7 @@ impl Icon {
         Icon::Facing,
         Icon::Profile,
         Icon::Pocket,
+        Icon::Adaptive,
         Icon::Drill,
         Icon::ZLevel,
         Icon::Raster,
@@ -373,6 +376,21 @@ impl Icon {
                 g.rounded(1.5, 2.5, 14.5, 13.5, 3.0);
                 g.rounded(4.0, 5.0, 12.0, 11.0, 1.8);
                 g.line((6.5, 8.0), (9.5, 8.0));
+            }
+            Icon::Adaptive => {
+                // A pocket's wall and a pass that loops along it (a prolate cycloid: three
+                // loops across the middle).
+                g.rounded(1.5, 2.5, 14.5, 13.5, 3.0);
+                let n = 48;
+                let turns = 3.0 * 2.0 * PI;
+                let pts: Vec<P> = (0..=n)
+                    .map(|i| {
+                        let t = turns * i as f32 / n as f32;
+                        let (s, c) = (m::sin(f64::from(t)) as f32, m::cos(f64::from(t)) as f32);
+                        (3.8 + 8.4 * t / turns - 1.6 * s, 8.0 - 1.9 * c)
+                    })
+                    .collect();
+                g.poly(&pts);
             }
             Icon::Drill => {
                 // A hole's centre mark and the drill coming down into it.

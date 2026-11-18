@@ -258,3 +258,11 @@ fn other_kinds_and_tool_axes_are_errors() {
         code::UNSUPPORTED
     );
 }
+
+/// Adaptive clearing keeps its passes in the pocket's zone, so it shades the pocket's area.
+#[test]
+fn adaptive_clearing_sweeps_the_pocket_area() {
+    let c = ctx(vec![rect(0.0, 0.0, 40.0, 20.0), circle(20.0, 10.0, 4.0)]);
+    let a = cut_area(&OpKind::Adaptive(pathcraft_job::Adaptive::default()), &c).unwrap();
+    assert_eq!(a, cut_area(&pocket(), &c).unwrap());
+}

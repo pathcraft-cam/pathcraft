@@ -102,7 +102,7 @@ pub struct RegionView {
     pub setup: String,
     /// The operation's id.
     pub op: String,
-    /// `pocket`, `profile` or `drill`.
+    /// `pocket`, `adaptive`, `profile` or `drill`.
     pub kind: String,
     /// A profile's side: `outside`, `inside` or `on`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -114,8 +114,8 @@ pub struct RegionView {
     pub z: f64,
     /// The diameter the tool cuts, mm.
     pub tool_diameter: f64,
-    /// What the tool sweeps: a pocket's cleared area (its regions less the corners the round
-    /// tool cannot reach, islands left standing), a profile's band as wide as the tool on its
+    /// What the tool sweeps: a pocket's or adaptive clearing's cleared area (its regions less
+    /// the corners the round tool cannot reach, islands left standing), a profile's band as wide as the tool on its
     /// side (`on`: on both sides of the curves). Empty for drilling.
     pub areas: Vec<AreaView>,
     /// Drilling: each circle drilled; the tool cuts a disc of `tool_diameter` there.
@@ -187,11 +187,12 @@ impl Command for Region {
     fn docs() -> CommandDocs {
         CommandDocs {
             summary: "The area an operation would cut, seen along its tool axis: a pocket's cleared area, a profile's band on its side, drilling's holes.".into(),
-            body: "For a profile, a pocket or drilling on a 2D drawing, without planning or \
+            body: "For a profile, a pocket, adaptive clearing or drilling on a 2D drawing, without planning or \
                    changing anything: the operation is given as it would be (an operation of \
                    the setup with its `id` is replaced by it for this call, otherwise it is \
                    added), the job is validated as a whole, and the area comes from the \
-                   strategies' own regions, in the setup's workpiece frame. A pocket clears its \
+                   strategies' own regions, in the setup's workpiece frame. A pocket (and \
+                   adaptive clearing, which keeps its passes in the pocket's zone) clears its \
                    regions (islands left standing) less the corners the round tool cannot \
                    reach; a profile sweeps a band as wide as the tool outside or inside its \
                    regions (allowance_xy away from them), or on both sides of its curves; \
@@ -351,12 +352,13 @@ impl Command for Region {
         let kind = o.kind.clone();
         if !matches!(
             kind,
-            OpKind::Pocket(_) | OpKind::Profile(_) | OpKind::Drill(_)
+            OpKind::Pocket(_) | OpKind::Adaptive(_) | OpKind::Profile(_) | OpKind::Drill(_)
         ) {
             return Err(CommandError::new(
                 code::UNSUPPORTED,
                 format!(
-                    "the cut area is shown for profile, pocket and drilling, not for {}",
+                    "the cut area is shown for profile, pocket, adaptive clearing and drilling, \
+                     not for {}",
                     kind.name()
                 ),
             )
