@@ -4,7 +4,8 @@
 //! Source: mathematical morphology (J. Serra, "Image Analysis and Mathematical Morphology",
 //! Academic Press 1982, ch. II, dilation): a round tool of radius r whose centre covers a set C
 //! sweeps C ⊕ r. The centre sets are the strategies' own: a pocket's zone (`pocket::zone`), whose
-//! dilation is what its passes clear; an outside or inside profile's centre area
+//! dilation is what its passes clear (adaptive clearing keeps its passes in the same zone; the
+//! small corners its corner radius leaves are reported by its plan, not cut out here); an outside or inside profile's centre area
 //! (`profile::centre_area`), whose boundary the tool follows, so it sweeps the band
 //! (G ⊕ r) \ (G ⊖ r), the points within r of that boundary; a profile *on* the curves follows
 //! the curves themselves and sweeps the points within r of them. Dilations are offsets
@@ -59,12 +60,17 @@ pub fn cut_area(kind: &OpKind, ctx: &Context) -> Result<CutArea, StrategyError> 
     let axis = fixed_axis(&ctx.tool_axis, op)?;
     let name = kind.name();
     let d = match kind {
-        OpKind::Pocket(_) | OpKind::Profile(_) | OpKind::Drill(_) => flat_end_mill(ctx, name)?,
+        OpKind::Pocket(_) | OpKind::Adaptive(_) | OpKind::Profile(_) | OpKind::Drill(_) => {
+            flat_end_mill(ctx, name)?
+        }
         _ => {
             return Err(StrategyError::new(
                 code::UNSUPPORTED,
                 format!("{op}/kind"),
-                format!("the cut area is shown for profile, pocket and drilling, not for {name}"),
+                format!(
+                    "the cut area is shown for profile, pocket, adaptive clearing and drilling, \
+                     not for {name}"
+                ),
             ));
         }
     };
@@ -84,7 +90,9 @@ pub fn cut_area(kind: &OpKind, ctx: &Context) -> Result<CutArea, StrategyError> 
         )
     };
     match kind {
-        OpKind::Pocket(_) => {
+        // Adaptive clearing keeps its passes in the pocket's tool-centre zone (`adaptive`), so
+        // it sweeps the pocket's area.
+        OpKind::Pocket(_) | OpKind::Adaptive(_) => {
             let base = crate::pocket::centre_inset(ctx, d);
             for (ri, region) in planar::selected_regions(ctx, &ctx.select)?
                 .iter()
