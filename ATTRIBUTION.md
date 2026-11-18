@@ -148,9 +148,9 @@ Notes:
   `license = "MIT"` field states the licence.
 * **The file dialogs (rfd, M2b.5)** are built with only its `xdg-portal` feature (no
   default features, so neither `wayland` nor `gtk3`): on Linux it adds rfd itself (its pollster
-  1.0.1 is eframe's) and no C build dependency. It asks the XDG desktop portal over D-Bus through **libdbus**, which it loads at run time with
-  `dlopen` (`libdbus-1.so.3`), like libwayland: a system library of every Linux desktop,
-  under AFL-2.1 OR GPL-2.0-or-later, neither linked nor shipped. When no portal answers it runs
+  1.0.1 is eframe's) and no C build dependency. It asks the XDG desktop portal over D-Bus
+  through **libdbus**, which it loads at run time with `dlopen` (`libdbus-1.so.3`), like
+  libwayland: a system library of every Linux desktop, under AFL-2.1 OR GPL-2.0-or-later, neither linked nor shipped. When no portal answers it runs
   the **zenity** program (GPL) if it is installed, as a separate process; nothing of it is
   linked or shipped either. rfd's GTK3 backend was not chosen: GTK is LGPL and `gtk-sys` links
   it at build time through pkg-config. rfd's `window_identifier` module carries its own MIT
