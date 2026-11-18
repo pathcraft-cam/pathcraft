@@ -322,12 +322,22 @@ fn measure(
     let mut k0 = 0usize;
     while k0 <= steps {
         let count = per_check.min(steps - k0 + 1);
-        let block = crate::par::map(count, min_len, |i| at_position(k0 + i));
-        for (i, (engaged, depth, depth_sum)) in block.into_iter().enumerate() {
+        let mut consider = |k: usize, (engaged, depth, depth_sum): (usize, f64, f64)| {
             if engaged > 0
                 && best.is_none_or(|(e, d, _, _)| engaged > e || (engaged == e && depth > d))
             {
-                best = Some((engaged, depth, depth_sum / engaged as f64, position(k0 + i)));
+                best = Some((engaged, depth, depth_sum / engaged as f64, position(k)));
+            }
+        };
+        if crate::par::threads() == 1 || count < min_len.saturating_mul(2) {
+            // Too little for a hand-over: each position is compared as it is measured.
+            for k in k0..k0 + count {
+                consider(k, at_position(k));
+            }
+        } else {
+            let block = crate::par::map(count, min_len, |i| at_position(k0 + i));
+            for (i, at) in block.into_iter().enumerate() {
+                consider(k0 + i, at);
             }
         }
         k0 += count;
