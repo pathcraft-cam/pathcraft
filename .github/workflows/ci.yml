@@ -10,6 +10,9 @@
 # push cancels the run it replaces (on a pull request, and on main, where the newest run covers
 # the commits before it), and a pull request or push to main that changes only Markdown runs
 # just the `assets`, `docs` and `site --check` gates.
+# Runners (docs/roadmap.md, "CI"): the Linux jobs run on Ubicloud (4 vCPU; 2 vCPU for cargo
+# deny), Windows and macOS on GitHub. The matrix keeps GitHub's image names, so the job and
+# check names do not depend on the provider; `runs-on` maps the Linux names to Ubicloud labels.
 # The docs site (`cargo xtask site`) is built on Linux x86_64 and kept as the `docs-site`
 # artifact of the run; it is not published anywhere (publishing is open in docs/roadmap.md).
 name: ci
@@ -56,7 +59,9 @@ jobs:
           || github.event_name == 'pull_request'
           && fromJSON('["ubuntu-24.04", "windows-2025"]')
           || fromJSON('["ubuntu-24.04", "windows-2025", "ubuntu-24.04-arm", "macos-15"]') }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'ubuntu-24.04' && 'ubicloud-standard-4-ubuntu-2404'
+      || matrix.os == 'ubuntu-24.04-arm' && 'ubicloud-standard-4-arm-ubuntu-2404'
+      || matrix.os }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -153,7 +158,7 @@ jobs:
   wasm:
     name: wasm
     if: vars.FULL_CI == 'true' && github.event.pull_request.draft != true
-    runs-on: ubuntu-24.04
+    runs-on: ubicloud-standard-4-ubuntu-2404
     steps:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain
@@ -166,7 +171,7 @@ jobs:
   golden-wasip1:
     name: goldens (wasm32-wasip1)
     if: vars.FULL_CI == 'true' && github.event.pull_request.draft != true
-    runs-on: ubuntu-24.04
+    runs-on: ubicloud-standard-4-ubuntu-2404
     steps:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain
@@ -176,7 +181,7 @@ jobs:
 
   deny:
     if: vars.FULL_CI == 'true' && github.event.pull_request.draft != true
-    runs-on: ubuntu-24.04
+    runs-on: ubicloud-standard-2-ubuntu-2404
     steps:
       - uses: actions/checkout@v7
       - uses: EmbarkStudios/cargo-deny-action@v2
