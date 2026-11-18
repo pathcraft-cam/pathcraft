@@ -1754,54 +1754,111 @@ impl<'a> Run<'a> {
         // Measured scallop: the highest stock above its target among the covered cells, normal
         // to the part's surface.
         let mut scallop = 0.0f64;
-        for j in 0..g.ny {
-            cancel.check()?;
-            for i in 0..g.nx {
-                let k = j * g.nx + i;
-                let h0 = hm.initial(&self.input.stock, i, j);
-                if h0 <= bottom {
-                    continue;
+        /// What one cell contributes to the sums below: computed row by row on several cores
+        /// ([`crate::par`]), added up afterwards in cell order.
+        struct CellRec {
+            /// Whether the cell holds stock at the start, and whether the model has it.
+            counted: bool,
+            modelled: bool,
+            removed: f64,
+            /// A gouge below the part: tag, depth, the stock's height.
+            gouge: Option<(u32, f64, f64)>,
+            /// Stock above the bottom, and its height above the target normal to the surface.
+            above_bottom: bool,
+            above_target: f64,
+        }
+        let cell_rec = |i: usize, j: usize| -> CellRec {
+            let k = j * g.nx + i;
+            let mut rec = CellRec {
+                counted: false,
+                modelled: false,
+                removed: 0.0,
+                gouge: None,
+                above_bottom: false,
+                above_target: 0.0,
+            };
+            let h0 = hm.initial(&self.input.stock, i, j);
+            if h0 <= bottom {
+                return rec;
+            }
+            rec.counted = true;
+            let Some((h32, tag)) = hm.cell(i, j) else {
+                return rec;
+            };
+            rec.modelled = true;
+            let h = h32 as f64;
+            rec.removed = h0 - h.max(bottom);
+            let ph = ph_at(i, j);
+            // A cell centre within tol.gouge of the part surface is not a gouge (the
+            // definition in §2 step 3b): sub-micron overcuts at walls that do not run along
+            // the grid would otherwise read as full-depth gouges (issue #13). The exact part
+            // check judges walls.
+            let near_surface = |ex: &ExactPart| {
+                let d = |z: f64| ex.bvh().distance(Vec3::new(g.cx(i), g.cy(j), z));
+                d(h).max(d((h + ph) / 2.0)) <= self.tol.gouge_mm
+            };
+            if tag != 0
+                && ph.is_finite()
+                && h < ph - self.tol.gouge_mm
+                && !self.exact.as_ref().is_some_and(near_surface)
+            {
+                rec.gouge = Some((tag, ph - h, h));
+            }
+            rec.above_bottom = h > bottom;
+            rec.above_target = normal(k, h - target(i, j));
+            rec
+        };
+        let mut add = |i: usize, j: usize, rec: CellRec| {
+            let k = j * g.nx + i;
+            if !rec.counted {
+                return;
+            }
+            total += 1;
+            if !rec.modelled {
+                return;
+            }
+            removed += rec.removed;
+            let ok = rec.gouge.is_none();
+            if let Some((tag, depth, h)) = rec.gouge {
+                let entry = gouges.entry(tag).or_insert((0.0, [0.0; 3]));
+                if depth > entry.0 {
+                    *entry = (depth, [g.cx(i), g.cy(j), h]);
                 }
-                total += 1;
-                let Some((h32, tag)) = hm.cell(i, j) else {
-                    continue;
-                };
-                let h = h32 as f64;
-                removed += h0 - h.max(bottom);
-                let ph = ph_at(i, j);
-                let mut ok = true;
-                // A cell centre within tol.gouge of the part surface is not a gouge (the
-                // definition in §2 step 3b): sub-micron overcuts at walls that do not run along
-                // the grid would otherwise read as full-depth gouges (issue #13). The exact part
-                // check judges walls.
-                let near_surface = |ex: &ExactPart| {
-                    let d = |z: f64| ex.bvh().distance(Vec3::new(g.cx(i), g.cy(j), z));
-                    d(h).max(d((h + ph) / 2.0)) <= self.tol.gouge_mm
-                };
-                if tag != 0
-                    && ph.is_finite()
-                    && h < ph - self.tol.gouge_mm
-                    && !self.exact.as_ref().is_some_and(near_surface)
-                {
-                    ok = false;
-                    let depth = ph - h;
-                    let entry = gouges.entry(tag).or_insert((0.0, [0.0; 3]));
-                    if depth > entry.0 {
-                        *entry = (depth, [g.cx(i), g.cy(j), h]);
+                met.max_gouge_mm = met.max_gouge_mm.max(depth);
+            }
+            if rec.above_bottom && rec.above_target > slack {
+                high.push((k, !ok));
+                return;
+            }
+            if ok {
+                good += 1;
+                if rec.above_bottom {
+                    scallop = scallop.max(rec.above_target);
+                }
+            }
+        };
+        if crate::par::threads() == 1 {
+            // One thread: each cell is added as it is computed.
+            for j in 0..g.ny {
+                cancel.check()?;
+                for i in 0..g.nx {
+                    add(i, j, cell_rec(i, j));
+                }
+            }
+        } else {
+            let mut j0 = 0usize;
+            while j0 < g.ny {
+                let j1 = (j0 + ROWS_PER_HANDOVER).min(g.ny);
+                let rows = crate::par::map(j1 - j0, 1, |r| {
+                    (0..g.nx).map(|i| cell_rec(i, j0 + r)).collect::<Vec<_>>()
+                });
+                for (r, row) in rows.into_iter().enumerate() {
+                    cancel.check()?;
+                    for (i, rec) in row.into_iter().enumerate() {
+                        add(i, j0 + r, rec);
                     }
-                    met.max_gouge_mm = met.max_gouge_mm.max(depth);
                 }
-                let t = target(i, j);
-                if h > bottom && normal(k, h - t) > slack {
-                    high.push((k, !ok));
-                    continue;
-                }
-                if ok {
-                    good += 1;
-                    if h > bottom {
-                        scallop = scallop.max(normal(k, h - t));
-                    }
-                }
+                j0 = j1;
             }
         }
         // The achievable surface (§2 step 4) of the program's tools over the cells that fail
@@ -2043,6 +2100,9 @@ impl<'a> Run<'a> {
 }
 
 /// The tool as the fixture check sees it, grown by `grow` (mm).
+/// Grid rows the comparison hands to several cores between two runs of checkpoints.
+const ROWS_PER_HANDOVER: usize = 16;
+
 fn column_of(tool: &ToolModel, grow: f64) -> ToolColumn {
     ToolColumn {
         radius: tool.shape.radius() + grow,

@@ -113,13 +113,6 @@ pub enum Op {
 }
 
 impl Op {
-    fn pick(self, a: f64, b: f64) -> f64 {
-        match self {
-            Op::Max => a.max(b),
-            Op::Min => a.min(b),
-        }
-    }
-
     fn identity(self) -> f64 {
         match self {
             Op::Max => f64::NEG_INFINITY,
@@ -128,12 +121,93 @@ impl Op {
     }
 }
 
+fn pick_into(op: Op, a: &mut [f64], b: &[f64]) {
+    match op {
+        Op::Max => {
+            for (x, &y) in a.iter_mut().zip(b) {
+                *x = x.max(y);
+            }
+        }
+        Op::Min => {
+            for (x, &y) in a.iter_mut().zip(b) {
+                *x = x.min(y);
+            }
+        }
+    }
+}
+
+/// One source row (`row`, grid row `j`) of [`disc_filter`] into the output columns `lo..hi`
+/// (positions in the row): `h` is the row buffer and `res` the result of these columns,
+/// row-major over the output rows `out.j0..out.j1`, both `hi − lo` wide.
+#[allow(clippy::too_many_arguments)]
+fn fold_row(
+    op: Op,
+    row: &[f64],
+    (lo, hi): (usize, usize),
+    j: i64,
+    by_width: &[Vec<i64>],
+    out: Window,
+    h: &mut [f64],
+    res: &mut [f64],
+) {
+    let n = row.len();
+    let bw = hi - lo;
+    let Some(init) = row.get(lo..hi) else {
+        return;
+    };
+    if h.len() != bw {
+        return;
+    }
+    h.copy_from_slice(init);
+    for (w, djs) in by_width.iter().enumerate() {
+        if w > 0 {
+            // Left neighbours row[i − w], for output positions i ≥ w.
+            let s = lo.max(w);
+            if s < hi
+                && let (Some(dst), Some(left)) = (h.get_mut(s - lo..), row.get(s - w..hi - w))
+            {
+                pick_into(op, dst, left);
+            }
+            // Right neighbours row[i + w], for i + w < n.
+            let e = hi.min(n.saturating_sub(w));
+            if lo < e
+                && let (Some(dst), Some(right)) = (h.get_mut(..e - lo), row.get(lo + w..e + w))
+            {
+                pick_into(op, dst, right);
+            }
+        }
+        for &dj in djs {
+            let oj = j - dj;
+            if oj < out.j0 as i64 || oj >= out.j1 as i64 {
+                continue;
+            }
+            let o0 = (oj as usize - out.j0) * bw;
+            if let Some(dst) = res.get_mut(o0..o0 + bw) {
+                pick_into(op, dst, h);
+            }
+        }
+    }
+}
+
+/// Source rows one [`disc_filter`] hands to its column bands between two runs of checkpoints.
+const ROWS_PER_HANDOVER: usize = 16;
+
+/// The narrowest column band of [`disc_filter`]: narrower, a band's short slices cost more than
+/// its thread saves.
+const MIN_BAND_COLUMNS: usize = 128;
+
 /// `op` over the disc for every cell of `out`, from `src` given on window `sw` (row-major over
 /// it). Cells outside `sw` take no part, so `sw` must hold every in-grid neighbour of `out`.
 ///
 /// Per source row, the window `op` of half-width `w` grows one width at a time
 /// (`H_w[i] = op(H_{w−1}[i], row[i−w], row[i+w])`), and each row offset `dj` whose span has that
 /// width folds it into output row `j − dj`. It checks `cancel` once per source row.
+///
+/// The output columns are split into one band per thread ([`crate::par`]). A band reads the
+/// source rows and writes its own columns only, and every output cell takes the same operands
+/// in the same order whatever the number of bands, so the result is the same bit for bit. The
+/// source rows go to the bands a few at a time, and the calling thread passes their checkpoints
+/// in between.
 pub fn disc_filter(
     src: &[f64],
     sw: Window,
@@ -149,7 +223,7 @@ pub fn disc_filter(
     if ow == 0 || oh == 0 || n == 0 || out.i0 < sw.i0 || out.i1 > sw.i1 {
         return Ok(res);
     }
-    let (lo, hi) = (out.i0 - sw.i0, out.i1 - sw.i0);
+    let lo = out.i0 - sw.i0;
     let max_w = d
         .iter()
         .map(|&(_, w)| w.unsigned_abs() as usize)
@@ -162,59 +236,96 @@ pub fn disc_filter(
             v.push(dj);
         }
     }
-    let pick = |a: &mut [f64], b: &[f64]| {
-        for (x, &y) in a.iter_mut().zip(b) {
-            *x = op.pick(*x, y);
+    /// One band: the output columns `lo..hi` (positions in the source rows), its part of the
+    /// result (row-major, `hi − lo` wide) and its row buffer.
+    struct Band {
+        lo: usize,
+        hi: usize,
+        res: Vec<f64>,
+        h: Vec<f64>,
+    }
+    // One band per thread (one thread: the plain loop over whole rows).
+    let count = (ow / MIN_BAND_COLUMNS).clamp(1, crate::par::threads());
+    let mut bands: Vec<Band> = (0..count)
+        .map(|b| {
+            let (b_lo, b_hi) = (lo + b * ow / count, lo + (b + 1) * ow / count);
+            Band {
+                lo: b_lo,
+                hi: b_hi,
+                res: vec![op.identity(); (b_hi - b_lo).saturating_mul(oh)],
+                h: vec![0.0; b_hi - b_lo],
+            }
+        })
+        .collect();
+    let row_into = |band: &mut Band, sj: usize| {
+        let a0 = sj.saturating_mul(n);
+        if let Some(row) = src.get(a0..a0.saturating_add(n)) {
+            let j = (sw.j0 + sj) as i64;
+            let cols = (band.lo, band.hi);
+            fold_row(op, row, cols, j, &by_width, out, &mut band.h, &mut band.res);
         }
     };
-    let mut h = vec![0.0; ow];
-    for sj in 0..sw.height() {
-        cancel.check()?;
-        let a0 = sj.saturating_mul(n);
-        let Some(row) = src.get(a0..a0.saturating_add(n)) else {
-            continue;
-        };
-        let Some(init) = row.get(lo..hi) else {
-            continue;
-        };
-        h.copy_from_slice(init);
-        let j = (sw.j0 + sj) as i64;
-        for (w, djs) in by_width.iter().enumerate() {
-            if w > 0 {
-                // Left neighbours row[i − w], for output positions i ≥ w.
-                let s = lo.max(w);
-                if s < hi
-                    && let (Some(dst), Some(left)) = (h.get_mut(s - lo..), row.get(s - w..hi - w))
-                {
-                    pick(dst, left);
-                }
-                // Right neighbours row[i + w], for i + w < n.
-                let e = hi.min(n.saturating_sub(w));
-                if lo < e
-                    && let (Some(dst), Some(right)) = (h.get_mut(..e - lo), row.get(lo + w..e + w))
-                {
-                    pick(dst, right);
-                }
+    let mut sj0 = 0usize;
+    while sj0 < sw.height() {
+        let sj1 = (sj0 + ROWS_PER_HANDOVER).min(sw.height());
+        // The checkpoints of these rows, then the rows.
+        for _ in sj0..sj1 {
+            cancel.check()?;
+        }
+        crate::par::for_each_mut(&mut bands, |_, band| {
+            for sj in sj0..sj1 {
+                row_into(band, sj);
             }
-            for &dj in djs {
-                let oj = j - dj;
-                if oj < out.j0 as i64 || oj >= out.j1 as i64 {
-                    continue;
-                }
-                let o0 = (oj as usize - out.j0) * ow;
-                if let Some(dst) = res.get_mut(o0..o0 + ow) {
-                    pick(dst, &h);
-                }
+        });
+        sj0 = sj1;
+    }
+    for band in &bands {
+        let bw = band.hi - band.lo;
+        if bw == 0 {
+            continue;
+        }
+        let c0 = band.lo - lo;
+        for (oj, part) in band.res.chunks_exact(bw).enumerate() {
+            let o0 = oj * ow + c0;
+            if let Some(dst) = res.get_mut(o0..o0 + bw) {
+                dst.copy_from_slice(part);
             }
         }
     }
     Ok(res)
 }
 
+/// `target` at every cell of `win`, row-major over it; the rows are evaluated a few at a time on
+/// several cores ([`crate::par`]), with one checkpoint per row passed by the calling thread.
+fn window_values(
+    target: &(dyn Fn(usize, usize) -> f64 + Sync),
+    win: Window,
+    cancel: &Cancel,
+) -> Result<Vec<f64>, Cancelled> {
+    let mut out = Vec::with_capacity(win.cells());
+    let mut j0 = win.j0;
+    while j0 < win.j1 {
+        let j1 = (j0 + ROWS_PER_HANDOVER).min(win.j1);
+        for _ in j0..j1 {
+            cancel.check()?;
+        }
+        let rows = crate::par::map(j1 - j0, 1, |r| {
+            (win.i0..win.i1)
+                .map(|i| target(i, j0 + r))
+                .collect::<Vec<f64>>()
+        });
+        for row in rows {
+            out.extend(row);
+        }
+        j0 = j1;
+    }
+    Ok(out)
+}
+
 /// The flat-cutter closing of `target` (row-major over an `nx × ny` grid) on window `win`:
 /// `ach` per cell of `win`, row-major over it.
 pub fn closing_flat(
-    target: &dyn Fn(usize, usize) -> f64,
+    target: &(dyn Fn(usize, usize) -> f64 + Sync),
     nx: usize,
     ny: usize,
     cell: f64,
@@ -229,7 +340,7 @@ pub fn closing_flat(
 /// [`closing_flat`] that checks `cancel` once per row it filters: `Err(Cancelled)` once it is
 /// set, else exactly [`closing_flat`]'s result.
 pub fn closing_flat_cancellable(
-    target: &dyn Fn(usize, usize) -> f64,
+    target: &(dyn Fn(usize, usize) -> f64 + Sync),
     nx: usize,
     ny: usize,
     cell: f64,
@@ -241,13 +352,7 @@ pub fn closing_flat_cancellable(
     let dd = disc(radius + half_diagonal(cell), cell);
     let drop_win = win.grown(reach(&d), nx, ny);
     let src_win = drop_win.grown(reach(&dd), nx, ny);
-    let mut src = Vec::with_capacity(src_win.cells());
-    for j in src_win.j0..src_win.j1 {
-        cancel.check()?;
-        for i in src_win.i0..src_win.i1 {
-            src.push(target(i, j));
-        }
-    }
+    let src = window_values(target, src_win, cancel)?;
     let drop = disc_filter(&src, src_win, drop_win, &dd, Op::Max, cancel)?;
     disc_filter(&drop, drop_win, win, &d, Op::Min, cancel)
 }
@@ -260,7 +365,7 @@ pub fn half_diagonal(cell: f64) -> f64 {
 /// The reference: `ach` at cell `(i, j)` by plain loops over the disc (oracle.md §3, "Cost of
 /// the achievable surface"; kept for the tests).
 pub fn closing_brute(
-    target: &dyn Fn(usize, usize) -> f64,
+    target: &(dyn Fn(usize, usize) -> f64 + Sync),
     nx: usize,
     ny: usize,
     cell: f64,
@@ -331,7 +436,7 @@ fn offsets_by_distance(radius: f64, cell: f64) -> Vec<(i64, i64, f64)> {
 /// ([`closing_profile_brute`], in the tests). `drop` is kept per cell and shared. A cell left
 /// when `work` runs out gets `None`.
 pub fn closing_profile(
-    target: &dyn Fn(usize, usize) -> f64,
+    target: &(dyn Fn(usize, usize) -> f64 + Sync),
     nx: usize,
     ny: usize,
     cell: f64,
@@ -349,7 +454,7 @@ pub fn closing_profile(
 /// result.
 #[allow(clippy::too_many_arguments)]
 pub fn closing_profile_cancellable(
-    target: &dyn Fn(usize, usize) -> f64,
+    target: &(dyn Fn(usize, usize) -> f64 + Sync),
     nx: usize,
     ny: usize,
     cell: f64,
@@ -383,13 +488,7 @@ pub fn closing_profile_cancellable(
     let d_rh = disc(r + h, cell);
     let drop_win = win.grown(reach(&d_r), nx, ny);
     let src_win = drop_win.grown(reach(&d_rh), nx, ny);
-    let mut src = Vec::with_capacity(src_win.cells());
-    for j in src_win.j0..src_win.j1 {
-        cancel.check()?;
-        for i in src_win.i0..src_win.i1 {
-            src.push(target(i, j));
-        }
-    }
+    let src = window_values(target, src_win, cancel)?;
     // Bounds: the flat dilation of the target over D_{R+h} at every drop cell, and the flat
     // erosion of the target over D_R at every asked cell (drop[p] ≥ target[p]).
     let dil = disc_filter(&src, src_win, drop_win, &d_rh, Op::Max, cancel)?;
@@ -447,7 +546,11 @@ pub fn closing_profile_cancellable(
                     if qi < 0 || qj < 0 || qi >= nx as i64 || qj >= ny as i64 {
                         continue;
                     }
-                    m = m.max(target(qi as usize, qj as usize) - ql);
+                    // The target at q, from the window read above (the same value).
+                    let tq = at(&src_win, qi, qj)
+                        .and_then(|k| src.get(k).copied())
+                        .unwrap_or_else(|| target(qi as usize, qj as usize));
+                    m = m.max(tq - ql);
                 }
                 if *work == 0 {
                     ok = false;
@@ -468,7 +571,7 @@ pub fn closing_profile_cancellable(
 
 /// The reference for [`closing_profile`]: the same terms by plain loops (tests only; slow).
 pub fn closing_profile_brute(
-    target: &dyn Fn(usize, usize) -> f64,
+    target: &(dyn Fn(usize, usize) -> f64 + Sync),
     nx: usize,
     ny: usize,
     cell: f64,
