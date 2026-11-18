@@ -32,7 +32,8 @@
 //! like any other to the walk of the passes outside it, and is reported if it stays. Where a
 //! part of the region is too narrow for the smoothing radius at a
 //! depth but not for the corner radius, it gets a pass with the corner radius there, so no part
-//! a tighter pass would enter is skipped. The radial depth of cut the rounding adds in the
+//! a tighter pass would enter is skipped; such a pass is marked with the pass around it
+//! (`Passes::under`), after which it is cut. The radial depth of cut the rounding adds in the
 //! corners is not bounded here: the walk measures the engagement along every pass and loops
 //! where it would pass the target (`walk`).
 
@@ -74,19 +75,30 @@ fn opened(region: &Region, depth: f64, rho: f64) -> Result<Vec<(Vec2, Vec<Region
     Ok(out)
 }
 
-/// The passes of `region`: for each depth k (0 along the walls, then every `over` further in,
-/// until nothing is left), the closed curves of that depth, each in its direction of travel;
-/// and the regions the pass along the walls bounds.
-pub(super) fn passes(
-    region: &Region,
-    layout: &Layout,
-    cancel: &Cancel,
-) -> Result<(Vec<Vec<Route>>, Vec<Region>), Fail> {
-    let mut levels: Vec<Vec<Route>> = Vec::new();
-    let mut walls: Vec<Region> = Vec::new();
+/// The passes of a region.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Passes {
+    /// For each depth k (0 along the walls, then every `over` further in, until nothing is
+    /// left), the closed curves of that depth, each in its direction of travel.
+    pub rings: Vec<Vec<Route>>,
+    /// For each curve, `None` when it is rounded with its depth's radius. A curve of a part too
+    /// narrow for that (rounded with the corner radius) has the depth of the nearest pass around
+    /// it that is rounded with its depth's radius: it is cut after that pass, whose trochoid
+    /// may leave it nothing to cut (`walk`).
+    pub under: Vec<Vec<Option<usize>>>,
+    /// The regions the pass along the walls bounds.
+    pub walls: Vec<Region>,
+}
+
+/// The passes of `region`.
+pub(super) fn passes(region: &Region, layout: &Layout, cancel: &Cancel) -> Result<Passes, Fail> {
+    let mut out = Passes::default();
+    // The regions of the depth before, each with the depth its curves are cut after (its own
+    // when it is rounded with its depth's radius).
+    let mut before: Vec<(Region, usize)> = Vec::new();
     loop {
         cancel.check().map_err(|_| Fail::Cancelled)?;
-        let k = levels.len();
+        let k = out.rings.len();
         if k > MAX_RINGS {
             return Err(Fail::TooLarge(format!("more than {MAX_RINGS} passes")));
         }
@@ -97,30 +109,45 @@ pub(super) fn passes(
             layout.inner_radius
         };
         let wide = opened(region, depth, rho)?;
-        let mut regions: Vec<Region> = wide.iter().flat_map(|(_, g)| g.iter().cloned()).collect();
+        let mut regions: Vec<(Region, usize)> = wide
+            .iter()
+            .flat_map(|(_, g)| g.iter().map(|g| (g.clone(), k)))
+            .collect();
         if rho > layout.wall_radius {
             // Parts too narrow for the smoothing radius here, but not for the corner radius.
-            for (_, grown) in opened(region, depth, layout.wall_radius)? {
+            for (probe, grown) in opened(region, depth, layout.wall_radius)? {
+                // The pass of the depth before this part lies in, or the one that pass is cut
+                // after.
+                let root = before
+                    .iter()
+                    .find(|(g, _)| g.contains(probe))
+                    .map_or(k.saturating_sub(1), |&(_, root)| root);
                 for g in grown {
                     if !wide.iter().any(|(probe, _)| g.contains(*probe)) {
-                        regions.push(g);
+                        regions.push((g, root));
                     }
                 }
             }
         }
         if regions.is_empty() {
-            return Ok((levels, walls));
+            return Ok(out);
         }
         if k == 0 {
-            walls.clone_from(&regions);
+            out.walls = regions.iter().map(|(g, _)| g.clone()).collect();
         }
-        levels.push(
-            regions
-                .iter()
-                .flat_map(|g| std::iter::once(g.outer()).chain(g.holes()))
-                .map(|b| Route::of(b, layout.reverse))
-                .filter(|r| !r.is_empty())
-                .collect(),
-        );
+        let mut rings = Vec::new();
+        let mut under = Vec::new();
+        for (g, root) in &regions {
+            for b in std::iter::once(g.outer()).chain(g.holes()) {
+                let route = Route::of(b, layout.reverse);
+                if !route.is_empty() {
+                    rings.push(route);
+                    under.push((*root != k).then_some(*root));
+                }
+            }
+        }
+        out.rings.push(rings);
+        out.under.push(under);
+        before = regions;
     }
 }

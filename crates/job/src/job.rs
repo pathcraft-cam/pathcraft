@@ -608,8 +608,8 @@ pub struct Adaptive {
     /// Default: a twentieth of the tool diameter, at least 0.2 mm.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub corner_radius: Option<f64>,
-    /// The radius (mm) of a corner loop, from 0.2 mm to the tool radius. Default: a quarter of
-    /// the tool diameter.
+    /// The radius (mm) of a corner loop or groove circle, from 0.2 mm to the tool radius.
+    /// Default: the tool radius.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loop_radius: Option<f64>,
     /// Default: `climb`.
@@ -664,7 +664,7 @@ impl Adaptive {
             self.smoothing_radius.unwrap_or(0.5 * d),
             self.corner_radius
                 .unwrap_or((0.05 * d).max(ADAPTIVE_MIN_RADIUS)),
-            self.loop_radius.unwrap_or(0.25 * d),
+            self.loop_radius.unwrap_or(0.5 * d),
         )
     }
 }

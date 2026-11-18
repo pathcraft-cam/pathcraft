@@ -541,8 +541,8 @@ fn adaptive_parses_with_its_defaults_and_round_trips() {
     );
     // The radii the format names for a 6 mm tool, and for a 2 mm one (the corner radius at
     // least 0.2 mm).
-    assert_eq!(a.radii(6.0), (3.0, 0.30000000000000004, 1.5));
-    assert_eq!(a.radii(2.0), (1.0, 0.2, 0.5));
+    assert_eq!(a.radii(6.0), (3.0, 0.30000000000000004, 3.0));
+    assert_eq!(a.radii(2.0), (1.0, 0.2, 1.0));
     let full = planar(json!({ "adaptive": {
         "target_engagement_deg": 60, "stepover": 0.1, "smoothing_radius": 2,
         "corner_radius": 0.5, "loop_radius": 1, "direction": "conventional",

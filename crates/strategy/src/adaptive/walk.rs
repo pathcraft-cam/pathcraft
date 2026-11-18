@@ -1,5 +1,6 @@
-//! Following a pass within an engagement limit: straight on where the engagement allows, and
-//! with corner loops where it would pass the limit.
+//! Following a pass within an engagement limit: straight on where the engagement allows, with
+//! corner loops where it would pass the limit, and as a trochoid where the pass would cut at
+//! full width.
 //!
 //! Source: H. S. Choy and K. W. Chan, "A corner-looping based tool path for pocket milling",
 //! Computer-Aided Design 35 (2003) 155–166: bow-like loops are appended to a contour-parallel
@@ -10,6 +11,20 @@
 //! from the corner's shape but from the engagement itself, measured with `engagement` (the
 //! angle of Choy and Chan, and of Bae et al. 2003) on the material the earlier passes and loops
 //! left.
+//!
+//! Source for the trochoid: S. Ibaraki, I. Yamaji, A. Matsubara, "On the removal of critical
+//! cutting regions by trochoidal grooving", Precision Engineering 34 (2010) 467–473, of which
+//! only the abstract was read: the regions where a contour-parallel path loads the tool too
+//! much (sharp corners, narrow slots) are found with the pocket's medial axis and removed by
+//! trochoidal grooves along it before the contour-parallel passes are cut. What is built here
+//! is that idea with what this module has, not the paper's construction: the critical regions
+//! are not extracted beforehand but found by measuring (a pass that would cut over the
+//! limit), the groove runs along the innermost pass of a part (in a slot or a neck the pass
+//! along the wall, with circles that reach across the part, so their centres lie on its middle
+//! line), and the pitch is not computed from a chip model but is the largest advance that
+//! measures within the limit. The circle of a trochoid and its pitch are textbook geometry
+//! (the path of a point on a circle whose centre advances; here full circles joined by straight
+//! advances, which is what the controllers' arcs write).
 //!
 //! **The walk.** The tool stands on the pass at length s, within the limit. The rest of the
 //! current move is measured on the material as it is. Within the limit, it is cut. Otherwise
@@ -24,26 +39,45 @@
 //!   own reach on its outer side at the pass point.
 //! * Sliding: the tool advances along the pass by a step and loops again. What the new loop
 //!   cuts is the crescent between its disc and the one before, about as thick as the step, so a
-//!   smaller step gives a smaller engagement; the step is halved until the advance and the
-//!   loop both measure within the limit, and grows again by half after each success.
+//!   smaller step gives a smaller engagement. The step is the largest found whose advance and
+//!   loop both measure within the limit: from a little above the last one down (by 15 %, by
+//!   20 %, then by halves), then [`STEP_REFINE`] bisections between the last step over the
+//!   limit and the first within it.
 //! * Growing: where a full loop would be over the limit at once (the first loop beside a
 //!   wall of material, as after an entry), smaller circles through the same point come first,
 //!   each the largest that measures within the limit, until the full loop does.
 //! * The loops end when the pass ahead (one tool radius of it) measures within the limit.
 //!
-//! In a corner whose legs the zone's edge follows, the largest circles that fit shrink towards
-//! the corner (they are the circles inscribed in it), down to the pass's own corner arc: the
-//! progressive loops of Choy and Chan. In a slot, the circles slide along one side: a trochoid-
-//! like train. Nothing is assumed about either case; a candidate is cut only after it measured
-//! within the limit, so the limit holds for every level move the walk writes, at the samples'
-//! spacing. Where neither an advance nor a loop measures within it (no room for a circle, or a
-//! dead end), the walk stops and says where (`Walked::Stuck`); the caller reports what stays
-//! uncut. This is where the local trochoids of M4.5 take over.
+//! **Corner loops and trochoids.** In a corner whose legs the zone's edge follows, the largest
+//! circles that fit shrink towards the corner (they are the circles inscribed in it), down to
+//! the pass's own corner arc: the progressive loops of Choy and Chan. Where the pass ahead
+//! would cut at full width (material on both sides, as along the first pass of a region and in
+//! a slot or a neck), the train of circles is a trochoidal groove, twice the loop radius plus
+//! the tool diameter wide, or as wide as the slot. Both are the same circles, placed by the
+//! same measurements, and the plan counts them together. What bounds
+//! the pitch of a train is not the crescent at its front but the advance: the tool leaves
+//! the last circle's disc along the pass and meets the cusp between that disc and the pass's
+//! own reach over δ + α (δ = arctan(s/ρ) the turn of the disc's edge over the advance s for
+//! circles of radius ρ, α the half angle of the tool's edge outside the disc); for the tool
+//! radius R that is about 0.4 R at ρ = R/2 and 0.7 R at ρ = R for a limit of 88.5°, where the
+//! front's crescent would allow 0.6 R and 0.7 R. So circles of the tool radius, where they
+//! fit, clear the most per length of path (`Adaptive::for_tool` takes them), and circles of
+//! one radius do better than large ones in a groove and small ones in the corners (the fronts
+//! they leave fit each other). A bow or teardrop in place of the circle does not help in a
+//! slot: its front would have to meet the wall at an angle, and the tool in that corner reads
+//! more than in the cusp a circle leaves. The circle's back half runs in cleared space at
+//! feed modulation's highest scale.
+//!
+//! Nothing is assumed about either case; a candidate is cut only after it measured within the
+//! limit, so the limit holds for every level move the walk writes, at the samples' spacing.
+//! Where neither an advance nor a loop measures within it (no room for a circle of
+//! [`MIN_LOOP_RADIUS`], or a dead end), the walk stops and says where (`Walked::Stuck`); the
+//! caller reports what stays uncut.
 //!
 //! The candidates are measured on the material before them (`engagement::along`), which reads
 //! at least what cutting them move by move would (a later part of a candidate never meets more
 //! material than is there before it). What is cut is taken out of the material with
-//! `geom::difference`: a move's swept band, a loop's disc.
+//! `geom::difference`, exactly: a move's swept band, a loop's disc.
 
 use super::Fail;
 use super::MAX_LOOPS;
@@ -53,6 +87,7 @@ use super::path::Route;
 use super::path::Zone;
 use super::path::circle;
 use super::path::disc;
+use super::split;
 use crate::engagement;
 use crate::engagement::Profile;
 use crate::engagement::Sampling;
@@ -78,6 +113,24 @@ const MAX_CREEP: usize = 64;
 const MAX_GROW: usize = 64;
 /// An engagement this small (radians) cuts nothing.
 pub(super) const NO_CUT: f64 = 1e-9;
+
+/// The shares a step over the limit is first cut to, before it is halved.
+const STEP_DOWN: [f64; 2] = [0.85, 0.8];
+/// Most steps tried between the last over the limit and the first within it.
+const STEP_REFINE: usize = 2;
+/// The next step to try after one found below a step over the limit, as a multiple of it.
+const STEP_UP: f64 = 1.15;
+
+/// An advance along a pass with the loop at its end, both measured within the limit.
+struct Advance {
+    step: f64,
+    /// The length along the route the advance ends at.
+    s2: f64,
+    piece: Vec<Segment>,
+    pp: Profile,
+    /// The loop's centre, radius, arcs and engagement; `None` where the zone has no room.
+    turn: Option<(Vec2, f64, [Segment; 4], Profile)>,
+}
 
 /// How a walk ended.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -191,24 +244,39 @@ impl<'a> Walker<'a> {
             .map(|s| s.distance)
     }
 
-    /// Takes `band` out of the material.
-    fn remove(&mut self, band: &[Region]) -> Result<(), Fail> {
-        self.material = pathcraft_geom::difference(&self.material, band, OffsetLimits::default())
-            .map_err(|e| Fail::Geom(format!("removing the swept material: {e}")))?;
-        Ok(())
+    /// `material` less `band`.
+    fn less(material: &[Region], band: &[Region]) -> Result<Vec<Region>, Fail> {
+        pathcraft_geom::difference(material, band, OffsetLimits::default())
+            .map_err(|e| Fail::Geom(format!("removing the swept material: {e}")))
+    }
+
+    /// The material less what the tool sweeps along `segs`: each move's exact band.
+    fn without(&self, segs: &[Segment]) -> Result<Vec<Region>, Fail> {
+        let mut material = None;
+        for seg in segs {
+            let band = engagement::swept(seg, self.radius)?;
+            material = Some(Self::less(
+                material.as_deref().unwrap_or(&self.material),
+                &band,
+            )?);
+        }
+        Ok(material.unwrap_or_else(|| self.material.clone()))
     }
 
     /// Takes the disc of `radius` around `c` out of the material.
     pub fn remove_disc(&mut self, c: Vec2, radius: f64) -> Result<(), Fail> {
-        self.remove(&[disc(c, radius)?])
+        self.material = Self::less(&self.material, &[disc(c, radius)?])?;
+        Ok(())
     }
 
-    /// The feed scale of each of `n` moves with the engagement `p`.
-    fn scales(&mut self, p: &Profile, segs: &[Segment]) -> Result<Vec<f64>, Fail> {
+    /// `segs` with the engagement `p` as the moves to write, each with its feed scale: with
+    /// feed modulation they are cut where their chip load changes (`split`).
+    fn loaded(&mut self, segs: &[Segment], p: &Profile) -> Result<(Vec<Segment>, Vec<f64>), Fail> {
         let Some(nominal) = self.nominal else {
-            return Ok(vec![1.0; segs.len()]);
+            return Ok((segs.to_vec(), vec![1.0; segs.len()]));
         };
-        let s = feed::move_scales(p, segs.len(), nominal)
+        let (parts, profile) = split::by_load(segs, p, nominal, self.radius);
+        let s = feed::move_scales(&profile, parts.len(), nominal)
             .map_err(|e| Fail::Geom(format!("feed modulation: {e}")))?;
         for (bound, t) in [
             (&s.at_min, &mut self.tally.at_min),
@@ -216,32 +284,43 @@ impl<'a> Walker<'a> {
         ] {
             t.0 = t.0.saturating_add(bound.moves);
             if t.1.is_none() {
-                t.1 = bound.first.and_then(|k| segs.get(k)).map(|g| g.a);
+                t.1 = bound.first.and_then(|k| parts.get(k)).map(|g| g.a);
             }
         }
-        Ok(s.scales)
+        Ok((parts, s.scales))
     }
 
-    /// Writes `segs`, whose engagement `p` is within the limit, and takes out what they sweep.
-    fn commit(&mut self, segs: &[Segment], p: &Profile, out: &mut Out) -> Result<(), Fail> {
-        let scales = self.scales(p, segs)?;
+    /// Writes `segs`, whose engagement `p` is within the limit; `after` is the material less
+    /// what they sweep.
+    fn commit(
+        &mut self,
+        segs: &[Segment],
+        p: &Profile,
+        after: Vec<Region>,
+        out: &mut Out,
+    ) -> Result<(), Fail> {
+        let (parts, scales) = self.loaded(segs, p)?;
         self.tally.max_engagement = self.tally.max_engagement.max(p.max);
-        for (seg, scale) in segs.iter().zip(scales) {
-            out.push(seg, scale, &mut self.points_left)?;
-            let band = engagement::swept(seg, self.radius)?;
-            self.remove(&band)?;
+        for (part, scale) in parts.iter().zip(scales) {
+            out.push(part, scale, &mut self.points_left)?;
         }
+        self.material = after;
         Ok(())
     }
 
+    /// Writes `segs`, whose engagement `p` is within the limit, and takes out what they sweep.
+    fn cut(&mut self, segs: &[Segment], p: &Profile, out: &mut Out) -> Result<(), Fail> {
+        let after = self.without(segs)?;
+        self.commit(segs, p, after, out)
+    }
+
     /// Writes the loop `arcs` around `c` of radius `r`, whose engagement `p` is within the
-    /// limit, and takes out its disc.
+    /// limit; `after` is the material less its disc.
     fn commit_loop(
         &mut self,
-        c: Vec2,
-        r: f64,
         arcs: &[Segment],
         p: &Profile,
+        after: Vec<Region>,
         out: &mut Out,
     ) -> Result<(), Fail> {
         self.loops_left = self.loops_left.checked_sub(1).ok_or_else(|| {
@@ -249,13 +328,14 @@ impl<'a> Walker<'a> {
                 "more than {MAX_LOOPS} loops on one level of a region"
             ))
         })?;
-        let scales = self.scales(p, arcs)?;
+        let (parts, scales) = self.loaded(arcs, p)?;
         self.tally.max_engagement = self.tally.max_engagement.max(p.max);
         self.tally.loops += 1;
-        for (seg, scale) in arcs.iter().zip(scales) {
-            out.push(seg, scale, &mut self.points_left)?;
+        for (part, scale) in parts.iter().zip(scales) {
+            out.push(part, scale, &mut self.points_left)?;
         }
-        self.remove_disc(c, r + self.radius)
+        self.material = after;
+        Ok(())
     }
 
     /// Follows `route` from its start, where the tool stands, to its end, writing to `out`.
@@ -292,7 +372,7 @@ impl<'a> Walker<'a> {
                     max_at: None,
                     skipped: Vec::new(),
                 };
-                self.commit(piece, &head, out)?;
+                self.cut(piece, &head, out)?;
                 s = end;
                 continue;
             };
@@ -302,7 +382,7 @@ impl<'a> Walker<'a> {
             if !part.is_empty() {
                 let pp = self.measure(&part)?;
                 if self.over_at(&pp).is_none() {
-                    self.commit(&part, &pp, out)?;
+                    self.cut(&part, &pp, out)?;
                     s = safe;
                 }
             }
@@ -349,48 +429,111 @@ impl<'a> Walker<'a> {
             if piece.is_empty() || self.over_at(&pp).is_some() || crept > MAX_CREEP {
                 return Ok(route.at(*s).map(|(p, _)| p));
             }
-            self.commit(&piece, &pp, out)?;
+            self.cut(&piece, &pp, out)?;
             *s = s2;
         }
     }
 
-    /// One advance along `route` from `s` with the loop at its end: the largest step, from the
-    /// one that worked last down to [`MIN_STEP`], whose advance and loop both measure within
-    /// the limit. A loop that would cut nothing is not written; where the zone has no room for
-    /// a loop the advance goes alone. `false` when no step does.
+    /// The advance along `route` from `s` by `step` with the loop at its end, when both measure
+    /// within the limit. Where the zone has no room for a loop the advance goes alone.
+    fn candidate(&self, route: &Route, s: f64, step: f64) -> Result<Option<Advance>, Fail> {
+        let s2 = (s + step).min(route.len());
+        let piece = route.sub(s, s2);
+        if piece.is_empty() {
+            return Ok(None);
+        }
+        let pp = self.measure(&piece)?;
+        if self.over_at(&pp).is_some() {
+            return Ok(None);
+        }
+        let Some((p2, d2)) = route.at(s2) else {
+            return Ok(None);
+        };
+        let r2 = self.zone.fit(p2, d2.perp() * self.side, self.loop_radius);
+        if r2 < MIN_LOOP_RADIUS {
+            return Ok(Some(Advance {
+                step,
+                s2,
+                piece,
+                pp,
+                turn: None,
+            }));
+        }
+        let (c, arcs) = circle(p2, d2, self.side, r2);
+        let cp = self.measure(&arcs)?;
+        if self.over_at(&cp).is_some() {
+            return Ok(None);
+        }
+        Ok(Some(Advance {
+            step,
+            s2,
+            piece,
+            pp,
+            turn: Some((c, r2, arcs, cp)),
+        }))
+    }
+
+    /// One advance along `route` from `s` with the loop at its end: the largest step found
+    /// whose advance and loop both measure within the limit, looked for from a little above the
+    /// one that worked last down to [`MIN_STEP`], and then between the last step over the limit
+    /// and the first within it. A loop that would cut nothing is not written. `false` when no
+    /// step does.
     fn slide(&mut self, route: &Route, s: &mut f64, out: &mut Out) -> Result<bool, Fail> {
-        let total = route.len();
-        let mut step = self.step.max(MIN_STEP).min(total - *s);
-        while step >= MIN_STEP.min(total - *s) && step > MIN_PIECE {
+        let most = route.len() - *s;
+        let least = MIN_STEP.min(most);
+        let mut step = self.step.max(MIN_STEP).min(most);
+        let mut over = None;
+        let mut found = None;
+        let mut tries = 0usize;
+        while step >= least && step > MIN_PIECE {
             self.check()?;
-            let s2 = (*s + step).min(total);
-            let piece = route.sub(*s, s2);
-            let pp = self.measure(&piece)?;
-            if !piece.is_empty() && self.over_at(&pp).is_none() {
-                let Some((p2, d2)) = route.at(s2) else {
-                    return Ok(false);
-                };
-                let r2 = self.zone.fit(p2, d2.perp() * self.side, self.loop_radius);
-                if r2 < MIN_LOOP_RADIUS {
-                    self.commit(&piece, &pp, out)?;
-                    *s = s2;
-                    return Ok(true);
+            if let Some(a) = self.candidate(route, *s, step)? {
+                found = Some(a);
+                break;
+            }
+            over = Some(step);
+            // First a little less, then by halves.
+            step *= STEP_DOWN.get(tries).copied().unwrap_or(0.5);
+            tries += 1;
+        }
+        let Some(mut best) = found else {
+            return Ok(false);
+        };
+        if let Some(mut hi) = over {
+            for _ in 0..STEP_REFINE {
+                self.check()?;
+                let mid = 0.5 * (best.step + hi);
+                if hi - best.step < MIN_STEP {
+                    break;
                 }
-                let (c, arcs) = circle(p2, d2, self.side, r2);
-                let cp = self.measure(&arcs)?;
-                if self.over_at(&cp).is_none() {
-                    self.commit(&piece, &pp, out)?;
-                    if cp.max > NO_CUT {
-                        self.commit_loop(c, r2, &arcs, &cp, out)?;
-                        self.step = (1.5 * step).min(2.0 * self.loop_radius);
-                    }
-                    *s = s2;
-                    return Ok(true);
+                match self.candidate(route, *s, mid)? {
+                    Some(a) => best = a,
+                    None => hi = mid,
                 }
             }
-            step *= 0.5;
         }
-        Ok(false)
+        let (after_piece, after_loop) = self.taken(&best)?;
+        self.commit(&best.piece, &best.pp, after_piece, out)?;
+        if let (Some((_, _, arcs, cp)), Some(after)) = (&best.turn, after_loop) {
+            self.commit_loop(arcs, cp, after, out)?;
+            let grow = if over.is_some() { STEP_UP } else { 1.5 };
+            self.step = (grow * best.step).min(2.0 * self.loop_radius);
+        }
+        *s = best.s2;
+        Ok(true)
+    }
+
+    /// The material after the advance `a`, and after its loop when the loop cuts.
+    #[allow(clippy::type_complexity)]
+    fn taken(&self, a: &Advance) -> Result<(Vec<Region>, Option<Vec<Region>>), Fail> {
+        let after = self.without(&a.piece)?;
+        let after_loop = match &a.turn {
+            Some((c, r, _, cp)) if cp.max > NO_CUT => {
+                Some(Self::less(&after, &[disc(*c, *r + self.radius)?])?)
+            }
+            _ => None,
+        };
+        Ok((after, after_loop))
     }
 
     /// A full loop at length `s` of `route`, after the smaller ones it needs. `false` when no
@@ -427,7 +570,8 @@ impl<'a> Walker<'a> {
             let Some((r, c, arcs, cp)) = next else {
                 return Ok(false);
             };
-            self.commit_loop(c, r, &arcs, &cp, out)?;
+            let after = Self::less(&self.material, &[disc(c, r + self.radius)?])?;
+            self.commit_loop(&arcs, &cp, after, out)?;
             if r >= full {
                 return Ok(true);
             }

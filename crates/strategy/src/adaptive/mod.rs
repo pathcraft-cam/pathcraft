@@ -1,22 +1,29 @@
 //! Adaptive clearing, 2.5D (Stage A): offset pocketing that keeps the tool's radial engagement
 //! within a target.
 //!
-//! Source: the passes are contour-parallel offsets with rounded corners after V. Pateloup,
-//! E. Duc, P. Ray, "Corner optimization for pocket machining", International Journal of Machine
+//! Source: the passes are contour-parallel offsets with rounded corners after V. Pateloup, E.
+//! Duc, P. Ray, "Corner optimization for pocket machining", International Journal of Machine
 //! Tools and Manufacture 44 (2004) 1343–1353 (`rings`); where the engagement along a pass would
 //! pass the target, loops are appended after H. S. Choy and K. W. Chan, "A corner-looping based
-//! tool path for pocket milling", Computer-Aided Design 35 (2003) 155–166 (`walk`). The
-//! engagement is the angle of Choy and Chan and of S.-H. Bae, K. Ko, B. H. Kim, B. K. Choi,
-//! "Automatic feedrate adjustment for pocket machining", Computer-Aided Design 35 (2003)
-//! 495–500, as `engagement` measures it. This is Stage A of the roadmap's M4 only: the path is
-//! an offset path with loops added to it; no path is steered by the engagement (Stage B is not
-//! built, D21).
+//! tool path for pocket milling", Computer-Aided Design 35 (2003) 155–166 (`walk`); where a
+//! pass would cut at full width (the first pass of a region, a slot, a neck), the loops are the
+//! circles of a trochoidal groove after S. Ibaraki, I. Yamaji, A. Matsubara, "On the removal of
+//! critical cutting regions by trochoidal grooving", Precision Engineering 34 (2010) 467–473
+//! (`walk` says what of it is built). The engagement is the angle of Choy and Chan and of S.-H.
+//! Bae, K. Ko, B. H. Kim, B. K. Choi, "Automatic feedrate adjustment for pocket machining",
+//! Computer-Aided Design 35 (2003) 495–500, as `engagement` measures it. This is Stage A of the
+//! roadmap's M4 only: the path is an offset path with loops and trochoids added to it; no path
+//! is steered by the engagement (Stage B is not built, D21).
 //!
 //! **Plan of one region at one level.** The material is the level's layer inside the region
 //! (the in-process material's section just above the level, else the stock's outline, as
 //! `pocket` takes it for feed modulation). The passes (`rings`) are cut from the deepest
 //! outwards to the one along the walls; among the curves of one depth the nearest to the tool
-//! comes next. A pass with nothing to cut is left out. Each pass is followed by the walk
+//! comes next. The curves of a part too narrow for the smoothing radius come after the pass
+//! around that part instead of before it: that pass is the part's first, so it is cut as a
+//! trochoidal groove whose circles reach across the part (`walk`), and the narrow curves are
+//! then cut only where the groove left something. A pass with nothing to cut is left out. Each
+//! pass is followed by the walk
 //! (`walk`), which writes a move only after it measured within the limit: the target less
 //! [`PLAN_MARGIN_DEG`], which covers what a finer sampling than [`SAMPLE_SPACING`] may find
 //! between the samples.
@@ -44,36 +51,42 @@
 //! 2. A free place elsewhere on the region's passes, joined to the pass by a straight move in
 //!    the zone, when it is within two tool diameters or the tool cannot plunge. The walk loops
 //!    along the move where it runs through material.
-//! 3. Two vertical plunges on the pass, [`pair_gap`] apart: each is a chain of one point, which
+//! 3. Two vertical plunges on the pass, [`pair_gap`] apart (a quarter of the pass's length on
+//!    a pass shorter than four gaps): each is a chain of one point, which
 //!    linking always plunges; a move along the tool axis has no radial engagement. The chain
 //!    that follows starts in the second hole (it enters no material) and runs towards the
 //!    first, cutting only the two cusps between the holes, 2·arcsin(g/2R) of engagement for a
 //!    gap g. Half-way the walk grows its first loops, since at the far end the tool would
-//!    stand at the end of a slot again. A tool that cannot plunge and finds no free place is an error.
+//!    stand at the end of a slot again. A tool that cannot plunge and finds no free place is
+//!    an error.
 //!
-//! **What may stay uncut.** The walk stops where neither an advance nor a loop measures within
-//! the limit: where the zone leaves no room for a loop (a slot barely wider than the tool, a
-//! neck), which is where the local trochoids of M4.5 belong. The chain ends there, and the pass
-//! is taken up again at its next place free of material, if it has one. The walls' corners
-//! keep the corner radius (`rings`). Both leave material a tool of this diameter reaches, and
-//! neither is dropped silently (`engagement_limited`): what the corner radius leaves is known
-//! from the passes alone and comes as an info per corner; what a stopped walk leaves is found
-//! at the end of each level (the material left within the reach of the pass along the walls,
-//! less `REACH_INSET`) and comes as a warning per piece. Pieces up to `rest::MIN_AREA` are
-//! not reported, as everywhere. What no tool of this diameter reaches is reported as `pocket`
-//! reports it (`unreachable`).
+//! **What may stay uncut.** A slot or a neck is cut by a trochoid whose circles are as wide as
+//! the part lets the tool centre move, down to circles of `walk::MIN_LOOP_RADIUS`. The walk
+//! stops where neither an advance nor a loop measures within the limit: where the zone leaves
+//! no room for such a circle. The chain ends there, and the pass is taken up again at its next
+//! place free of material, if it has one. A pass too short for two plunges a quarter of the
+//! tool radius apart is not entered. A part less than twice the corner radius wider than the
+//! tool gets no pass at all; where that is a whole region it is named in a warning, else it
+//! counts as a corner. The walls' corners keep the corner radius (`rings`). All of these leave
+//! material a tool of this diameter reaches, and none is dropped silently
+//! (`engagement_limited`): what the corner radius leaves is known from the passes alone and
+//! comes as an info per corner; what a stopped walk leaves is found at the end of each level
+//! (the material left within the reach of the pass along the walls, less `REACH_INSET`) and
+//! comes as a warning per piece. Pieces up to `rest::MIN_AREA` are not reported, as everywhere.
+//! What no tool of this diameter reaches is reported as `pocket` reports it (`unreachable`).
 //!
 //! **Feed modulation.** With `feed_modulation`, every move carries the feed scale of
 //! `feed::move_scales` from the engagement it was planned with, at equal maximum chip load with
 //! a straight cut at the stepover: moves in cleared space (most of a loop) run at up to
-//! `feed::MAX_SCALE` times the cut feed. `feed::modulate` is not run on the chains: the walk
+//! `feed::MAX_SCALE` times the cut feed. A move whose chip load changes along it is written in
+//! parts, each with its own scale (`split`), so the cutting half of a circle, or the start of a
+//! pass, does not set the feed of the rest. `feed::modulate` is not run on the chains: the walk
 //! already measures every move on the material before it and takes the move's exact band (a
 //! loop's exact disc) out of it with `geom::difference`, which is the work `feed::modulate`
 //! would repeat.
 //!
-//! **What comes later.** M4.5 replaces a stopped walk (`walk::Walked::Stuck`) and the loop
-//! train along a full-width pass by local trochoids. M4.7 plans a Z-level's material with
-//! `clear_level`, which takes the passes, the zone and the material apart from any job.
+//! **What comes later.** M4.7 plans a Z-level's material with `clear_level`, which takes the
+//! passes, the zone and the material apart from any job.
 //!
 //! **The operation kind.** `pathcraft_job::Adaptive` is the job's `adaptive` kind;
 //! `crate::adaptive_params` turns it into [`Adaptive`], and the kind reads the in-process
@@ -85,6 +98,7 @@
 
 mod path;
 mod rings;
+mod split;
 #[cfg(test)]
 mod tests;
 mod walk;
@@ -124,6 +138,7 @@ use pathcraft_geom::Vec2;
 use pathcraft_geom::Vec3;
 use pathcraft_geom::m;
 use pathcraft_job::CutDirection;
+use rings::Passes;
 use walk::MIN_LOOP_RADIUS;
 use walk::NO_CUT;
 use walk::Walked;
@@ -162,6 +177,8 @@ const LEAD_RADII: f64 = 3.0;
 const LINK_RADII: f64 = 4.0;
 /// The share of the gap between two plunges whose cusps would engage the limit.
 const PAIR_SHARE: f64 = 0.8;
+/// The smallest gap between the two plunges of an entry, in tool radii.
+const MIN_PAIR_RADII: f64 = 0.25;
 /// The reach in which leftover is looked for is the zone grown by the tool radius less this
 /// (mm), so that its edge runs inside the cut's edge along the walls instead of on it; leftover
 /// thinner than this along the reach's edge is not seen.
@@ -188,7 +205,8 @@ pub struct Adaptive {
     /// The radius (mm) the corners of the pass along the walls keep, from 0.2 mm to the tool
     /// radius. What it leaves in the walls' corners is reported.
     pub corner_radius: f64,
-    /// The radius (mm) of a corner loop, from 0.2 mm to the tool radius.
+    /// The radius (mm) of a corner loop and of a trochoid's circle, from 0.2 mm to the tool
+    /// radius; where the region has less room, the largest circle that fits.
     pub loop_radius: f64,
     pub direction: CutDirection,
     /// Each move gets a feed scale from its engagement (`feed`).
@@ -199,14 +217,15 @@ impl Adaptive {
     /// The defaults for a tool of diameter `d` (mm): a target of 90° at a stepover of 0.2
     /// (a straight pass engages 53°; the rounded corners of the inner passes then mostly pass
     /// without loops), corners smoothed with the tool radius, the walls' corners with a
-    /// twentieth of the diameter (at least 0.2 mm), loops of a quarter of the diameter.
+    /// twentieth of the diameter (at least 0.2 mm), loops and trochoids with circles of the tool
+    /// radius (the widest clear the most per length of path, `walk`).
     pub fn for_tool(d: f64) -> Adaptive {
         Adaptive {
             target_engagement_deg: 90.0,
             stepover: 0.2,
             smoothing_radius: 0.5 * d,
             corner_radius: (0.05 * d).max(2.0 * MIN_LOOP_RADIUS),
-            loop_radius: 0.25 * d,
+            loop_radius: 0.5 * d,
             direction: CutDirection::Climb,
             feed_modulation: true,
         }
@@ -235,7 +254,7 @@ pub struct Left {
 pub struct Report {
     /// The largest engagement any level move was planned with, degrees.
     pub max_engagement_deg: f64,
-    /// Loops and vertical plunges over all levels.
+    /// Loops (corner loops and the circles of trochoids) and vertical plunges over all levels.
     pub loops: usize,
     pub plunges: usize,
     /// Every piece of material left where the walk could not go on within the target, at every
@@ -551,8 +570,8 @@ impl Level<'_> {
         // 3. Two plunges on the ring.
         // A pass shorter than four gaps is too tight to open from two holes on it (the holes
         // would all but coincide): it is left to the next pass out, whose loops reach over it.
-        let gap = pair_gap(r, self.s.limit);
-        if total < 4.0 * gap {
+        let gap = pair_gap(r, self.s.limit).min(total / 4.0);
+        if gap < MIN_PAIR_RADII * r {
             return Ok(None);
         }
         let s0 = match ring.longest_line() {
@@ -576,7 +595,7 @@ impl Level<'_> {
 /// This is the entry M4.7 needs: a Z-level's material as `material`, its passes from the level's
 /// own region.
 fn clear_level(
-    passes: &[Vec<Route>],
+    passes: &Passes,
     zone: &Zone,
     outside: &[Region],
     material: &[Region],
@@ -605,15 +624,42 @@ fn clear_level(
             cancel,
         ),
         s,
-        all: passes,
+        all: &passes.rings,
         chains: Vec::new(),
         out: Out::default(),
         open: false,
         plunges: 0,
         avoid,
     };
-    for curves in passes.iter().rev() {
-        let mut todo: Vec<&Route> = curves.iter().collect();
+    // Each depth's curves from the deepest outwards; after a depth, the curves of the narrow
+    // parts under it, the shallowest first: a trochoid along the pass around them has mostly
+    // left them nothing to cut.
+    let depths = passes.rings.len();
+    // For each depth, the depths that hold curves cut after it.
+    let mut after: Vec<Vec<usize>> = vec![Vec::new(); depths];
+    for (j, roots) in passes.under.iter().enumerate() {
+        for root in roots.iter().flatten() {
+            if let Some(list) = after.get_mut(*root)
+                && list.last() != Some(&j)
+            {
+                list.push(j);
+            }
+        }
+    }
+    let groups = (0..depths).rev().flat_map(|k| {
+        let narrow = after.get(k).map_or(&[][..], Vec::as_slice);
+        std::iter::once((k, None)).chain(narrow.iter().map(move |&j| (j, Some(k))))
+    });
+    for (depth, under) in groups {
+        let (Some(curves), Some(roots)) = (passes.rings.get(depth), passes.under.get(depth)) else {
+            continue;
+        };
+        let mut todo: Vec<&Route> = curves
+            .iter()
+            .zip(roots)
+            .filter(|(_, root)| **root == under)
+            .map(|(r, _)| r)
+            .collect();
         while !todo.is_empty() {
             // The curve nearest to the tool comes next (the first without a tool position).
             let at = level.open.then(|| level.out.last()).flatten();
@@ -653,7 +699,7 @@ fn clear_level(
 /// One region's geometry, shared by its levels.
 struct RegionPlan {
     ri: usize,
-    passes: Vec<Vec<Route>>,
+    passes: Passes,
     zone: Zone,
     /// Everything beyond the reach of the pass along the walls.
     outside: Vec<Region>,
@@ -862,9 +908,23 @@ pub fn plan_with_report(a: &Adaptive, ctx: &Context) -> Result<(Plan, Report), S
             &format!("{op}/geometry"),
             &format!("of region {ri} the tool cannot reach, left uncut"),
         ));
-        let (passes, walls) =
-            rings::passes(region, &layout, &ctx.cancel).map_err(|f| fail(ri, f))?;
-        if passes.is_empty() {
+        // No region holds more passes than half its smaller side has room for; so many are
+        // refused before the first is built.
+        let bb = region.bbox();
+        let most = 0.5 * (bb.max.x - bb.min.x).min(bb.max.y - bb.min.y) / over;
+        if !(most.is_finite() && most <= MAX_RINGS as f64) {
+            return Err(StrategyError::new(
+                code::TOO_LARGE,
+                format!("{op}/kind/adaptive/stepover"),
+                format!(
+                    "a stepover of {} gives region {ri} more than {MAX_RINGS} passes",
+                    a.stepover
+                ),
+            ));
+        }
+        let passes = rings::passes(region, &layout, &ctx.cancel).map_err(|f| fail(ri, f))?;
+        let walls = &passes.walls;
+        if passes.rings.is_empty() {
             let b = region.bbox();
             diagnostics.push(Diagnostic {
                 severity: Severity::Warning,
@@ -896,7 +956,7 @@ pub fn plan_with_report(a: &Adaptive, ctx: &Context) -> Result<(Plan, Report), S
         let pad = Vec2::new(d, d);
         let mut outside =
             vec![path::frame(bb.min - pad, bb.max + pad).map_err(|e| geo(ri, e.to_string()))?];
-        for g in grow(&walls, r - REACH_INSET)? {
+        for g in grow(walls, r - REACH_INSET)? {
             outside = pathcraft_geom::difference(
                 &outside,
                 std::slice::from_ref(&g),
@@ -904,7 +964,7 @@ pub fn plan_with_report(a: &Adaptive, ctx: &Context) -> Result<(Plan, Report), S
             )
             .map_err(|e| geo(ri, e.to_string()))?;
         }
-        let corners = rest::pieces(&grow(&zone, r)?, &grow(&walls, r)?, r, &ctx.cancel)
+        let corners = rest::pieces(&grow(&zone, r)?, &grow(walls, r)?, r, &ctx.cancel)
             .map_err(|_| crate::cancelled(op))?;
         diagnostics.extend(corner_notes(&corners, ri, a.corner_radius, &at));
         report

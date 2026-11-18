@@ -83,7 +83,7 @@
           "default": true
         },
         "loop_radius": {
-          "description": "The radius (mm) of a corner loop, from 0.2 mm to the tool radius. Default: a quarter of\nthe tool diameter.",
+          "description": "The radius (mm) of a corner loop or groove circle, from 0.2 mm to the tool radius.\nDefault: the tool radius.",
           "type": [
             "number",
             "null"
