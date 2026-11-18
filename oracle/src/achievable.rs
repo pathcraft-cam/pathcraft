@@ -498,27 +498,40 @@ pub fn closing_profile_cancellable(
         .collect();
     cancel.check()?;
     let ero = disc_filter(&tgt_drop, drop_win, win, &d_r, Op::Min, cancel)?;
-    let mut drop_memo: Vec<f64> = vec![f64::NAN; drop_win.cells()];
     let at = |w: &Window, i: i64, j: i64| -> Option<usize> {
         (i >= w.i0 as i64 && i < w.i1 as i64 && j >= w.j0 as i64 && j < w.j1 as i64)
             .then(|| (j as usize - w.j0) * w.width() + (i as usize - w.i0))
     };
-    let mut out = Vec::with_capacity(cells.len());
-    for (n, &(ci, cj)) in cells.iter().enumerate() {
-        if n % CELLS_PER_CHECK == 0 {
-            cancel.check()?;
+    // drop[p] by branch and bound over D_{R+h}(p), and the offsets it evaluated (its work). A
+    // pure function of p; never NaN (a maximum from −∞ that ignores NaN operands).
+    let drop_at = |dk: usize, pi: i64, pj: i64| -> (f64, u64) {
+        let upper = dil.get(dk).copied().unwrap_or(f64::INFINITY);
+        let mut m = f64::NEG_INFINITY;
+        let mut evaluated = 0u64;
+        for (l, &(qi, qj, _)) in drop_off.iter().enumerate() {
+            let ql = drop_prof.get(l).copied().unwrap_or(0.0);
+            if upper - ql <= m {
+                break;
+            }
+            evaluated += 1;
+            let (qi, qj) = (pi + qi, pj + qj);
+            if qi < 0 || qj < 0 || qi >= nx as i64 || qj >= ny as i64 {
+                continue;
+            }
+            // The target at q, from the window read above (the same value).
+            let tq = at(&src_win, qi, qj)
+                .and_then(|k| src.get(k).copied())
+                .unwrap_or_else(|| target(qi as usize, qj as usize));
+            m = m.max(tq - ql);
         }
-        if *work == 0 {
-            out.push(None);
-            continue;
-        }
-        let Some(wk) = at(&win, ci as i64, cj as i64) else {
-            out.push(None);
-            continue;
-        };
+        (m, evaluated)
+    };
+    // The drop cells of one asked cell, nearest first, as far as its bound lets them matter:
+    // `visit(k, dk, pi, pj)` returns drop[p] + profile, or `None` to stop.
+    let walk = |ci: usize, cj: usize, visit: &mut dyn FnMut(usize, i64, i64) -> Option<f64>| {
+        let wk = at(&win, ci as i64, cj as i64)?;
         let lower = ero.get(wk).copied().unwrap_or(f64::NEG_INFINITY);
         let mut best = f64::INFINITY;
-        let mut ok = true;
         for (k, &(di, dj, _)) in ach_off.iter().enumerate() {
             let pk = ach_prof.get(k).copied().unwrap_or(0.0);
             if lower + pk >= best {
@@ -531,40 +544,114 @@ pub fn closing_profile_cancellable(
             let Some(dk) = at(&drop_win, pi, pj) else {
                 continue;
             };
-            let mut d = drop_memo.get(dk).copied().unwrap_or(f64::NAN);
-            if d.is_nan() {
-                // drop[p], branch and bound over D_{R+h}(p).
-                let upper = dil.get(dk).copied().unwrap_or(f64::INFINITY);
-                let mut m = f64::NEG_INFINITY;
-                for (l, &(qi, qj, _)) in drop_off.iter().enumerate() {
-                    let ql = drop_prof.get(l).copied().unwrap_or(0.0);
-                    if upper - ql <= m {
+            best = best.min(visit(dk, pi, pj)? + pk);
+        }
+        Some(best)
+    };
+    let mut out = Vec::with_capacity(cells.len());
+    if crate::par::threads() == 1 {
+        // One thread: drop[p] is kept as it is first needed, and the work is counted as it is
+        // done.
+        let mut drop_memo: Vec<f64> = vec![f64::NAN; drop_win.cells()];
+        for (n, &(ci, cj)) in cells.iter().enumerate() {
+            if n % CELLS_PER_CHECK == 0 {
+                cancel.check()?;
+            }
+            if *work == 0 {
+                out.push(None);
+                continue;
+            }
+            let got = walk(ci, cj, &mut |dk, pi, pj| {
+                let mut d = drop_memo.get(dk).copied().unwrap_or(f64::NAN);
+                if d.is_nan() {
+                    let (m, evaluated) = drop_at(dk, pi, pj);
+                    *work = work.saturating_sub(evaluated);
+                    if *work == 0 {
+                        return None;
+                    }
+                    d = m;
+                    if let Some(slot) = drop_memo.get_mut(dk) {
+                        *slot = d;
+                    }
+                }
+                *work = work.saturating_sub(1);
+                Some(d)
+            });
+            out.push(got);
+        }
+        return Ok(out);
+    }
+    // Several threads. drop[p] and its work are pure functions of p, and the drop cells a cell
+    // visits are a pure function of the cell, so the cells between two checkpoints are walked
+    // together ([`crate::par`]) on a shared table of drop values (a value written twice is the
+    // same value), each returning its height and the drop cells it visited in order. The work
+    // is then counted on the calling thread in cell order, as the one-thread loop counts it: a
+    // drop cell costs its work where it is first visited, and a cell reached with no work left
+    // gets no height. Cells walked past the end of the work are thrown away.
+    use std::sync::atomic::AtomicU64;
+    use std::sync::atomic::Ordering;
+    const UNSET: u64 = u64::MAX;
+    let table: Vec<(AtomicU64, AtomicU64)> = (0..drop_win.cells())
+        .map(|_| (AtomicU64::new(UNSET), AtomicU64::new(0)))
+        .collect();
+    let walk_shared = |n: usize| -> (Option<f64>, Vec<usize>) {
+        let mut visited = Vec::new();
+        let Some(&(ci, cj)) = cells.get(n) else {
+            return (None, visited);
+        };
+        let got = walk(ci, cj, &mut |dk, pi, pj| {
+            let slot = table.get(dk)?;
+            // The work is stored before the value, so a set value has its work.
+            let bits = slot.0.load(Ordering::Acquire);
+            let d = if bits == UNSET {
+                let (m, evaluated) = drop_at(dk, pi, pj);
+                slot.1.store(evaluated, Ordering::Release);
+                slot.0.store(m.to_bits(), Ordering::Release);
+                m
+            } else {
+                f64::from_bits(bits)
+            };
+            visited.push(dk);
+            Some(d)
+        });
+        (got, visited)
+    };
+    let mut charged = vec![false; drop_win.cells()];
+    let mut n0 = 0usize;
+    while n0 < cells.len() {
+        // The checkpoint of cell n0 (a multiple of CELLS_PER_CHECK), then the cells up to the
+        // next one.
+        cancel.check()?;
+        let n1 = (n0 + CELLS_PER_CHECK).min(cells.len());
+        if *work == 0 {
+            out.extend((n0..n1).map(|_| None));
+            n0 = n1;
+            continue;
+        }
+        let walked = crate::par::map(n1 - n0, 1, |i| walk_shared(n0 + i));
+        for (got, visited) in walked {
+            if *work == 0 {
+                out.push(None);
+                continue;
+            }
+            let mut ok = true;
+            for dk in visited {
+                if let Some(c) = charged.get_mut(dk)
+                    && !*c
+                {
+                    let evaluated = table.get(dk).map_or(0, |s| s.1.load(Ordering::Acquire));
+                    *work = work.saturating_sub(evaluated);
+                    if *work == 0 {
+                        ok = false;
                         break;
                     }
-                    *work = work.saturating_sub(1);
-                    let (qi, qj) = (pi + qi, pj + qj);
-                    if qi < 0 || qj < 0 || qi >= nx as i64 || qj >= ny as i64 {
-                        continue;
-                    }
-                    // The target at q, from the window read above (the same value).
-                    let tq = at(&src_win, qi, qj)
-                        .and_then(|k| src.get(k).copied())
-                        .unwrap_or_else(|| target(qi as usize, qj as usize));
-                    m = m.max(tq - ql);
+                    *c = true;
                 }
-                if *work == 0 {
-                    ok = false;
-                    break;
-                }
-                d = m;
-                if let Some(slot) = drop_memo.get_mut(dk) {
-                    *slot = d;
-                }
+                *work = work.saturating_sub(1);
             }
-            *work = work.saturating_sub(1);
-            best = best.min(d + pk);
+            out.push(if ok { got } else { None });
         }
-        out.push(ok.then_some(best));
+        n0 = n1;
     }
     Ok(out)
 }

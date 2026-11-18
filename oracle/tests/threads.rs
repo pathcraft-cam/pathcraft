@@ -188,3 +188,87 @@ fn a_run_on_several_threads_cancels_at_every_checkpoint() {
         .unwrap();
     }
 }
+
+/// The profile closing under a work budget: the heights, which cells go without one, and the
+/// work left are the same on 1, 2 and 8 threads, for budgets from none to more than enough.
+#[test]
+fn the_profile_closing_spends_its_work_the_same_on_any_number_of_threads() {
+    use pathcraft_oracle::achievable::closing_profile;
+    use pathcraft_oracle::profile::CutterShape;
+    let (nx, ny, cell) = (70usize, 50usize, 0.1);
+    let mut x = 0x2545_f491_4f6c_dd1du64;
+    let mut next = || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        (x >> 11) as f64 / (1u64 << 53) as f64
+    };
+    // A rough field with a few walls and pits, and a flat stretch where no bound prunes.
+    let field: Vec<f64> = (0..nx * ny)
+        .map(|k| {
+            let r = next();
+            if k % nx < 20 {
+                0.0
+            } else if r < 0.05 {
+                2.0
+            } else if r < 0.1 {
+                -1.0
+            } else {
+                0.3 * next()
+            }
+        })
+        .collect();
+    let target = |i: usize, j: usize| field[j * nx + i];
+    // More cells than one hand-over holds, in row order.
+    let cells: Vec<(usize, usize)> = (0..ny)
+        .flat_map(|j| (0..nx).step_by(2).map(move |i| (i, j)))
+        .collect();
+    assert!(cells.len() > 1000);
+    let shapes = [
+        CutterShape::Ball {
+            radius: 0.6,
+            flute_length: 20.0,
+            shank_radius: 0.6,
+        },
+        CutterShape::Bull {
+            radius: 0.7,
+            corner: 0.3,
+            flute_length: 20.0,
+            shank_radius: 0.7,
+        },
+    ];
+    for s in shapes {
+        let run = |threads: usize, budget: u64| {
+            par::with_threads(threads, || {
+                let mut work = budget;
+                let got = closing_profile(&target, nx, ny, cell, &s, &cells, &mut work);
+                let bits: Vec<Option<u64>> = got.iter().map(|g| g.map(f64::to_bits)).collect();
+                (bits, work)
+            })
+            .unwrap()
+        };
+        let need = u64::MAX - run(1, u64::MAX).1;
+        assert!(need > 10_000, "{s:?} needs {need}");
+        let mut budgets = vec![0, 1, 2, 100, need - 1, need, need + 1, u64::MAX];
+        budgets.extend((1..40).map(|k| need * k / 40));
+        budgets.extend((0..40).map(|_| (next() * need as f64) as u64));
+        let mut cut_short = 0;
+        for budget in budgets {
+            let one = run(1, budget);
+            if one.0.iter().any(Option::is_none) && one.0.iter().any(Option::is_some) {
+                cut_short += 1;
+            }
+            for threads in [2, 8] {
+                let got = run(threads, budget);
+                assert!(
+                    got == one,
+                    "{s:?}, budget {budget} of {need}, {threads} threads"
+                );
+            }
+        }
+        assert!(
+            cut_short > 40,
+            "{s:?}: {cut_short} budgets ended inside the cells"
+        );
+    }
+}
