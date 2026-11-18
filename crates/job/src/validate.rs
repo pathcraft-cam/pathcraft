@@ -331,6 +331,23 @@ impl Job {
         }
     }
 
+    /// Adaptive passes enter on their own (two vertical plunges, or a place free of
+    /// material): a ramp or a helix at the operation `at` would be dropped, so it is an error
+    /// (rule 2).
+    fn adaptive_entry(&self, e: &mut Errors, at: &str, op: &Operation) {
+        let why = "adaptive clearing enters closed material with two vertical plunges \
+                   of its own, or where the tool is free of material, since a level move \
+                   after a ramp or a helix cuts at full width (D71)";
+        match op.linking.entry {
+            Entry::Plunge => {}
+            Entry::Ramp { .. } | Entry::Helix { .. } => e.push(
+                code::UNSUPPORTED,
+                ptr(&ptr(at, "linking"), "entry"),
+                format!("{why}; `entry` does not apply to it: remove it"),
+            ),
+        }
+    }
+
     /// Adaptive clearing's parameters at `aa` (`.../kind/adaptive`): the ranges the strategy
     /// plans within, the radii against the operation's tool when it has one.
     fn validate_adaptive(&self, e: &mut Errors, aa: &str, a: &Adaptive, op: &Operation) {
@@ -534,6 +551,39 @@ impl Job {
                     );
                 }
                 finite(e, ptr(&za, "angle"), z.angle);
+                if let Some(a) = &z.adaptive {
+                    let aa = ptr(&za, "adaptive");
+                    self.validate_adaptive(e, &aa, a, op);
+                    self.adaptive_entry(e, at, op);
+                    // The offset and zigzag passes' parameters would be dropped (rule 2).
+                    let plain = Zlevel::default();
+                    for (name, differs) in [
+                        ("stepover", z.stepover != plain.stepover),
+                        ("pattern", z.pattern != plain.pattern),
+                        ("angle", z.angle != plain.angle),
+                        ("direction", z.direction != plain.direction),
+                    ] {
+                        if differs {
+                            e.push(
+                                code::UNSUPPORTED,
+                                ptr(&za, name),
+                                format!(
+                                    "`{name}` belongs to the offset and zigzag passes, which \
+                                     `adaptive` replaces (its passes take `adaptive.stepover` \
+                                     and `adaptive.direction`); remove `{name}` or `adaptive`"
+                                ),
+                            );
+                        }
+                    }
+                    if z.rest {
+                        e.push(
+                            code::UNSUPPORTED,
+                            ptr(&za, "rest"),
+                            "adaptive passes already clear only the material the earlier \
+                             operations left on each level; remove `rest` or `adaptive`",
+                        );
+                    }
+                }
                 false
             }
             OpKind::Facing(f) => {
@@ -565,20 +615,8 @@ impl Job {
             }
             OpKind::Adaptive(a) => {
                 self.validate_adaptive(e, &ptr(&kind, "adaptive"), a, op);
-                // Its entries are its own (two vertical plunges, or a place free of material):
-                // a ramp, a helix or a lead would be dropped, so each is an error (rule 2).
+                self.adaptive_entry(e, at, op);
                 let la = ptr(at, "linking");
-                let why = "adaptive clearing enters closed material with two vertical plunges \
-                           of its own, or where the tool is free of material, since a level move \
-                           after a ramp or a helix cuts at full width (D71)";
-                match op.linking.entry {
-                    Entry::Plunge => {}
-                    Entry::Ramp { .. } | Entry::Helix { .. } => e.push(
-                        code::UNSUPPORTED,
-                        ptr(&la, "entry"),
-                        format!("{why}; `entry` does not apply to it: remove it"),
-                    ),
-                }
                 for (name, lead) in [
                     ("lead_in", &op.linking.lead_in),
                     ("lead_out", &op.linking.lead_out),

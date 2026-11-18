@@ -1,0 +1,413 @@
+//! Z-level roughing with adaptive passes: each level's material cleared within an engagement
+//! target.
+//!
+//! Source: the levels and each level's machining region are those of Z-level rough cutting
+//! (B. K. Choi, R. B. Jerard, "Sculptured Surface Machining: Theory and Applications", Kluwer
+//! 1998, the chapter on rough cutting; `super`). A level's region is cleared not with a
+//! pocketing pattern but with the passes of `crate::adaptive`, whose module names what they
+//! implement: rounded offsets (Pateloup, Duc and Ray 2004), corner loops (Choy and Chan 2003)
+//! and trochoidal grooves (Ibaraki, Yamaji and Matsubara 2010), every move measured with the
+//! engagement angle of Choy and Chan and of Bae, Ko, Kim and Choi 2003 (`crate::engagement`).
+//! Nothing here plans a pass: this module finds what each level has to clear and hands it to
+//! `adaptive::Planner`.
+//!
+//! **A level's region and material.** The region is the level's face of `super`'s material
+//! chain: where the tool may cut at that height, the stock's outline (grown by the tool's
+//! reach) less everything the part has above the level. The material is what stands in the
+//! level's layer inside that region: the section of the setup's in-process material just above
+//! the level (`pocket::material_at`), which is the stock's outline less what the earlier
+//! operations cut there. The levels above take nothing out of it: the tool is a flat end mill
+//! (any other is `unsupported`), which removes nothing below its tip, so a level's layer is
+//! whole under the levels above, and what they cleared lies above it. What the levels above
+//! did shows in the height the material still reaches over an entry (`Chain::material_top`),
+//! measured from their paths as `super` measures it.
+//!
+//! **Entries (D71)** are `adaptive`'s on every level: a chain starts where the tool's footprint
+//! is free of material at that level (beside the stock, or where an earlier operation cut), else
+//! in the second of two vertical plunges. No chain asks linking for a ramp or a helix.
+//!
+//! **Levels that repeat.** Two levels with the same region and the same material (the levels
+//! between two steps of a prismatic part) are planned once and written at both heights.
+//!
+//! **What stays uncut** is reported with its place and levels: what no tool of this diameter
+//! reaches (`unreachable`, as `super` reports it), what the walk could not cut within the
+//! target and what the walls' corner radius leaves (`engagement_limited`, as `adaptive`
+//! reports them: a corner's sliver as an info, a part of the region too narrow for a pass as
+//! a warning). Material a level above left stands over the next level's layer too; that
+//! level cuts it at more than one step's depth if its passes meet it, which the engagement
+//! angle does not weigh.
+//!
+//! **Determinism.** The levels' sections and the distinct levels' plans run side by side on
+//! the order-preserving `par` map; everything that accumulates is put together afterwards in
+//! the levels' order.
+
+use super::Piece;
+use super::Prepared;
+use super::Swept;
+use super::material;
+use super::material_top;
+use super::num;
+use super::segments;
+use crate::Chain;
+use crate::Context;
+use crate::Diagnostic;
+use crate::Severity;
+use crate::StrategyError;
+use crate::adaptive::Fail;
+use crate::adaptive::Left;
+use crate::adaptive::LevelPlan;
+use crate::adaptive::MAX_POINTS;
+use crate::adaptive::Planner;
+use crate::adaptive::Report;
+use crate::code;
+use crate::par;
+use crate::pocket;
+use pathcraft_geom::OffsetLimits;
+use pathcraft_geom::Region;
+use pathcraft_geom::UnitVec3;
+use pathcraft_geom::Vec2;
+use pathcraft_geom::Vec3;
+
+/// What the walls' corner radius leaves is a part too narrow for a pass, not a corner's
+/// sliver, when its area passes this many squares of the tool radius (a corner of 25° leaves
+/// about half of one at the default corner radius, a right angle a twentieth).
+const NECK_AREA: f64 = 1.0;
+
+/// What the levels are cleared in.
+pub(super) struct Levels<'a> {
+    pub ctx: &'a Context,
+    pub axis: UnitVec3,
+    /// The material chain, top-down.
+    pub prepared: &'a [Prepared],
+    pub radius: f64,
+    /// How far the tool centre stays inside a level's region.
+    pub base: f64,
+    pub a_xy: f64,
+    /// The height the material reaches before the first level.
+    pub start_top: f64,
+    /// The corner radius of the passes along the walls, for the notes.
+    pub corner_radius: f64,
+}
+
+/// One face of a level's region: what the tool cannot reach of it, where the tool centre may
+/// go, and the material of the level's layer inside it.
+struct Seen {
+    pieces: Vec<(Vec2, f64)>,
+    zone: Vec<Region>,
+    material: Vec<Region>,
+}
+
+/// Clears every level of `l` with `planner`'s passes: the chains in the levels' order, the
+/// diagnostics, and what the plan did.
+pub(super) fn clear(
+    planner: &Planner,
+    l: &Levels,
+) -> Result<(Vec<Chain>, Vec<Diagnostic>, Report), StrategyError> {
+    let ctx = l.ctx;
+    let op = ctx.op_pointer.as_str();
+    let at = format!("{op}/kind/zlevel/adaptive");
+    let (smin, smax) = (ctx.stock.min.xy(), ctx.stock.max.xy());
+    let in_stock = |p: Vec2| p.x > smin.x && p.x < smax.x && p.y > smin.y && p.y < smax.y;
+    let geo_at = format!("{op}/geometry/part");
+
+    // 1. Every face of every level: its zone and its material, side by side.
+    let faces: Vec<(usize, usize)> = l
+        .prepared
+        .iter()
+        .enumerate()
+        .flat_map(|(pi, p)| (0..p.material.len()).map(move |fi| (pi, fi)))
+        .collect();
+    let face_of = |&(pi, fi): &(usize, usize)| {
+        let p = l.prepared.get(pi)?;
+        Some((p, p.material.get(fi)?))
+    };
+    let look = |key: &(usize, usize)| -> Result<Option<Seen>, StrategyError> {
+        let Some((p, face)) = face_of(key) else {
+            return Ok(None);
+        };
+        // Material outside the stock (the band the outline was grown by) is air.
+        if !material::meets_rect(face, smin, smax) {
+            return Ok(None);
+        }
+        let z = p.level.z;
+        let at_level = |e: pathcraft_geom::GeomError| {
+            StrategyError::new(
+                code::INVALID_VALUE,
+                geo_at.clone(),
+                format!("the material at z = {}: {e}", num(z)),
+            )
+        };
+        let pieces = super::unreached(ctx, face, l.a_xy, l.radius, &at_level)?
+            .into_iter()
+            .filter(|(p, _)| in_stock(*p))
+            .collect();
+        let zone = face
+            .offset(-l.base, OffsetLimits::default())
+            .map_err(at_level)?;
+        ctx.checkpoint()?;
+        let material = if zone.is_empty() {
+            Vec::new()
+        } else {
+            pocket::material_at(ctx, l.axis, face, z, &at)?
+        };
+        ctx.checkpoint()?;
+        Ok(Some(Seen {
+            pieces,
+            zone,
+            material,
+        }))
+    };
+    let mut seen: Vec<Option<Seen>> = Vec::with_capacity(faces.len());
+    for found in par::map_until(&faces, look, Result::is_err) {
+        match found {
+            Some(Ok(s)) => seen.push(s),
+            Some(Err(e)) => return Err(e),
+            // Left out after an earlier face stopped; that face's error was returned above.
+            None => return Err(crate::cancelled(op)),
+        }
+    }
+
+    // 2. The distinct faces with material: a face whose region and material equal an earlier
+    // one's takes that one's plan.
+    let mut distinct: Vec<usize> = Vec::new();
+    let mut plan_of: Vec<Option<usize>> = Vec::with_capacity(faces.len());
+    for (i, s) in seen.iter().enumerate() {
+        let Some(s) = s.as_ref().filter(|s| !s.material.is_empty()) else {
+            plan_of.push(None);
+            continue;
+        };
+        let face = faces.get(i).and_then(face_of).map(|(_, f)| f);
+        let same = distinct.iter().position(|&j| {
+            faces.get(j).and_then(face_of).map(|(_, f)| f) == face
+                && seen
+                    .get(j)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|other| other.material == s.material)
+        });
+        plan_of.push(Some(same.unwrap_or_else(|| {
+            distinct.push(i);
+            distinct.len() - 1
+        })));
+    }
+
+    // 3. Their plans, side by side. `None`: the region leaves no room for a pass.
+    type Planned = Option<(Vec<(Vec2, f64)>, LevelPlan)>;
+    let plan_face = |&i: &usize| -> Result<Planned, Fail> {
+        let (Some((_, face)), Some(s)) = (
+            faces.get(i).and_then(face_of),
+            seen.get(i).and_then(Option::as_ref),
+        ) else {
+            return Err(Fail::Geom("a level without its region".to_owned()));
+        };
+        let Some(ground) = planner.ground(face, &s.zone, &ctx.cancel)? else {
+            return Ok(None);
+        };
+        let plan = planner.clear(&ground, &s.material, &ctx.cancel)?;
+        Ok(Some((ground.corners, plan)))
+    };
+    let mut plans: Vec<Planned> = Vec::with_capacity(distinct.len());
+    for (&i, found) in distinct
+        .iter()
+        .zip(par::map_until(&distinct, plan_face, Result::is_err))
+    {
+        match found {
+            Some(Ok(p)) => plans.push(p),
+            Some(Err(f)) => {
+                let z = faces
+                    .get(i)
+                    .and_then(face_of)
+                    .map_or(f64::NAN, |(p, _)| p.level.z);
+                let place = format!("the level at z = {}", num(z));
+                return Err(planner.error(f, op, &at, &place, ctx.tool.number));
+            }
+            None => return Err(crate::cancelled(op)),
+        }
+    }
+
+    // 4. The levels in order.
+    let mut report = Report::default();
+    let mut chains: Vec<Chain> = Vec::new();
+    let mut points = 0usize;
+    let mut swept: Vec<Swept> = Vec::new();
+    let mut tool_at: Option<Vec2> = None;
+    let mut unreachable: Vec<Piece> = Vec::new();
+    let mut left: Vec<Piece> = Vec::new();
+    let mut corners: Vec<Piece> = Vec::new();
+    let mut narrow: Vec<Piece> = Vec::new();
+    let mut at_min: (usize, Option<Vec3>) = (0, None);
+    let mut at_max: (usize, Option<Vec3>) = (0, None);
+    let mut next = 0usize;
+    for (pi, prep) in l.prepared.iter().enumerate() {
+        let (li, z) = (prep.li, prep.level.z);
+        // This level's faces that have a plan with chains, and what the others report.
+        let mut todo: Vec<&LevelPlan> = Vec::new();
+        while faces.get(next).is_some_and(|f| f.0 == pi) {
+            let i = next;
+            next += 1;
+            let Some(s) = seen.get(i).and_then(Option::as_ref) else {
+                continue;
+            };
+            unreachable.extend(s.pieces.iter().map(|&(at, area)| Piece { at, area, z }));
+            let Some(planned) = plan_of.get(i).copied().flatten().and_then(|k| plans.get(k)) else {
+                continue;
+            };
+            let Some((face_corners, lp)) = planned else {
+                // No room for a pass: the whole of the face's material stays.
+                let area: f64 = s.material.iter().map(Region::area).sum();
+                if let Some(at) = s
+                    .material
+                    .iter()
+                    .find_map(|g| Some(g.outer().vertices().first()?.p))
+                {
+                    narrow.push(Piece { at, area, z });
+                }
+                continue;
+            };
+            // A corner of the stock's grown outline is air.
+            let real = || face_corners.iter().filter(|(p, _)| in_stock(*p));
+            for &(at, area) in real() {
+                // A piece larger than any corner's sliver is a part of the region too narrow
+                // for a pass: a warning, like a whole region that narrow.
+                let list = if area > NECK_AREA * l.radius * l.radius {
+                    &mut narrow
+                } else {
+                    &mut corners
+                };
+                list.push(Piece { at, area, z });
+            }
+            report
+                .corners
+                .extend(real().map(|&(p, area)| (li, p, area)));
+            left.extend(lp.left.iter().map(|&(at, area)| Piece { at, area, z }));
+            report.left.extend(lp.left.iter().map(|&(at, area)| Left {
+                region: li,
+                z,
+                at,
+                area,
+            }));
+            report.max_engagement_deg = report
+                .max_engagement_deg
+                .max(lp.max_engagement.to_degrees());
+            report.loops += lp.loops;
+            report.plunges += lp.plunges;
+            for (tally, bound) in [(&mut at_min, &lp.at_min), (&mut at_max, &lp.at_max)] {
+                tally.0 = tally.0.saturating_add(bound.0);
+                if tally.1.is_none() {
+                    tally.1 = bound.1.map(|q| Vec3::new(q.x, q.y, z));
+                }
+            }
+            if !lp.chains.is_empty() {
+                todo.push(lp);
+            }
+        }
+        // The face nearest to the tool comes next; a face's chains keep their order (a chain
+        // starts in the hole the plunge before it made).
+        ctx.checkpoint()?;
+        let mut segs: Vec<(Vec2, Vec2)> = Vec::new();
+        while !todo.is_empty() {
+            let start = |lp: &LevelPlan| lp.chains.first().and_then(|c| c.track.first());
+            let pick = tool_at.map_or(0, |p| {
+                todo.iter()
+                    .enumerate()
+                    .map(|(i, lp)| (i, start(lp).map_or(f64::INFINITY, |s| (s - p).length())))
+                    .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
+                    .map_or(0, |(i, _)| i)
+            });
+            let lp = todo.remove(pick.min(todo.len().saturating_sub(1)));
+            for c in &lp.chains {
+                let Some(first) = c.track.first() else {
+                    continue;
+                };
+                points = points.saturating_add(c.track.pts.len());
+                if points > MAX_POINTS {
+                    return Err(StrategyError::new(
+                        code::TOO_LARGE,
+                        format!("{op}/geometry"),
+                        format!("more than {MAX_POINTS} points"),
+                    ));
+                }
+                // The material over the entry: what the levels above left there.
+                let top = material_top(&swept, l.start_top, first, l.radius, &|rho| {
+                    ctx.tool.profile(rho + super::CHORD_TOL)
+                });
+                chains.push(crate::adaptive::lift(c, z, top, li));
+                if c.track.pts.len() == 1 {
+                    segs.push((first, first));
+                } else {
+                    segments(&c.track, &mut segs);
+                }
+                tool_at = c.track.last();
+            }
+        }
+        ctx.checkpoint()?;
+        if !segs.is_empty() {
+            swept.push(Swept::new(z, l.radius.max(1.0), segs, l.radius));
+        }
+    }
+
+    let mut diagnostics = super::report(&unreachable, l.radius, &format!("{op}/geometry"));
+    let target = planner.target;
+    diagnostics.extend(super::noted(
+        &left,
+        l.radius,
+        &super::Note {
+            severity: Severity::Warning,
+            code: code::ENGAGEMENT_LIMITED,
+            pointer: &at,
+        },
+        &|at, levels, area| {
+            format!(
+                "material near ({}, {}) {levels} is left uncut (up to {} mm² per level): the \
+                 tool reaches it, but not within the engagement target of {target}° (a place \
+                 without room for a loop)",
+                num(at.x),
+                num(at.y),
+                num(area)
+            )
+        },
+        &|n| format!("{n} more places are left uncut for the engagement target of {target}°"),
+    ));
+    diagnostics.extend(super::noted(
+        &narrow,
+        l.radius,
+        &super::Note {
+            severity: Severity::Warning,
+            code: code::ENGAGEMENT_LIMITED,
+            pointer: &at,
+        },
+        &|at, levels, area| {
+            format!(
+                "the material near ({}, {}) {levels} lies where the tool has no room for a pass \
+                 with a corner radius of {} mm; it is not cut (about {} mm² per level)",
+                num(at.x),
+                num(at.y),
+                num(l.corner_radius),
+                num(area)
+            )
+        },
+        &|n| format!("{n} more places without room for a pass are not cut"),
+    ));
+    diagnostics.extend(super::noted(
+        &corners,
+        l.radius,
+        &super::Note {
+            severity: Severity::Info,
+            code: code::ENGAGEMENT_LIMITED,
+            pointer: &at,
+        },
+        &|at, levels, area| {
+            format!(
+                "material near ({}, {}) {levels} stays in a corner (up to {} mm² per level): the \
+                 pass along the walls keeps a corner radius of {} mm, since a sharper turn \
+                 cannot be cut within an engagement target",
+                num(at.x),
+                num(at.y),
+                num(area),
+                num(l.corner_radius)
+            )
+        },
+        &|n| format!("{n} more such corners"),
+    ));
+    diagnostics.extend(crate::adaptive::scale_notes(at_min, at_max, &at));
+    Ok((chains, diagnostics, report))
+}

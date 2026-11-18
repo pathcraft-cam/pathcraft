@@ -793,6 +793,18 @@ pub struct Zlevel {
     /// operation before it in the setup. Default: false.
     #[serde(default, skip_serializing_if = "is_false")]
     pub rest: bool,
+    /// Adaptive passes: each level is cleared with adaptive clearing's passes (as the
+    /// `adaptive` kind clears a drawing's region, with these parameters) instead of offset or
+    /// zigzag passes, so no level move engages the tool more than
+    /// `adaptive.target_engagement_deg`. Each level plans on the material the setup's earlier
+    /// enabled operations left there. With it, `stepover`, `pattern`, `angle` and `direction`
+    /// above stay at their defaults (the passes take `adaptive.stepover` and
+    /// `adaptive.direction`), `rest` stays false (the levels already clear only what is left),
+    /// the tool is a flat end mill, and `linking.entry` does not apply: closed material is
+    /// entered with pairs of vertical plunges, as the `adaptive` kind enters. Default: none
+    /// (offset or zigzag passes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adaptive: Option<Adaptive>,
 }
 
 impl Default for Zlevel {
@@ -803,6 +815,7 @@ impl Default for Zlevel {
             angle: 0.0,
             direction: CutDirection::default(),
             rest: false,
+            adaptive: None,
         }
     }
 }

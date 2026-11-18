@@ -835,6 +835,7 @@ fn the_3d_operations_parse_with_their_defaults_and_round_trip() {
             angle: 0.0,
             direction: CutDirection::Climb,
             rest: false,
+            adaptive: None,
         })
     );
     // Every field set, in STEP and 3MF parts too, written back to the same job.
@@ -974,4 +975,128 @@ fn the_3d_operations_are_validated_at_their_fields() {
             "{k}"
         );
     }
+}
+
+/// M4.7: Z-level roughing takes adaptive clearing's parameters as `adaptive`: parsed with the
+/// `adaptive` kind's defaults, written back, absent when not given, and validated at its own
+/// fields. What the adaptive passes would drop is `unsupported` at the member (golden rule 2):
+/// the offset passes' parameters changed from their defaults, `rest`, a ramp or helix entry,
+/// and a tool that is not a flat end mill.
+#[test]
+fn zlevel_takes_adaptive_passes_and_refuses_what_they_would_drop() {
+    let op = "/setups/0/operations/0";
+    let z = |f: &str| format!("{op}/kind/zlevel/{f}");
+    let job = parse(&solid(json!({ "zlevel": { "adaptive": {} } }))).unwrap();
+    let OpKind::Zlevel(kind) = &job.setups[0].operations[0].kind else {
+        panic!("not zlevel");
+    };
+    assert_eq!(kind.adaptive, Some(Adaptive::default()));
+    let text = job.to_json();
+    assert_eq!(parse(&serde_json::from_str(&text).unwrap()).unwrap(), job);
+    let written: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        written["setups"][0]["operations"][0]["kind"]["zlevel"]["adaptive"],
+        json!({ "target_engagement_deg": 90.0, "stepover": 0.2, "direction": "climb",
+                "feed_modulation": true })
+    );
+    // Without it the member is not written: files from before it read and write as they did.
+    let plain: Value =
+        serde_json::from_str(&parse(&solid(json!({ "zlevel": {} }))).unwrap().to_json()).unwrap();
+    assert!(
+        plain["setups"][0]["operations"][0]["kind"]["zlevel"]
+            .get("adaptive")
+            .is_none()
+    );
+    // An unknown member of it is a parse error, as in the `adaptive` kind.
+    assert_eq!(
+        solid_errors(
+            json!({ "zlevel": { "adaptive": { "target": 90 } } }),
+            |_| {}
+        )[0]
+        .0,
+        "parse"
+    );
+    // Its own fields, at their pointers under `zlevel/adaptive`.
+    for (params, field) in [
+        (
+            json!({ "target_engagement_deg": 5 }),
+            "target_engagement_deg",
+        ),
+        (json!({ "stepover": 0.6 }), "stepover"),
+        (
+            json!({ "stepover": 0.3, "target_engagement_deg": 68 }),
+            "stepover",
+        ),
+        (json!({ "smoothing_radius": -1 }), "smoothing_radius"),
+        (json!({ "corner_radius": 3.5 }), "corner_radius"),
+        (json!({ "loop_radius": 0 }), "loop_radius"),
+    ] {
+        assert_eq!(
+            solid_errors(json!({ "zlevel": { "adaptive": params.clone() } }), |_| {}),
+            one("invalid_value", &z(&format!("adaptive/{field}"))),
+            "{params}"
+        );
+    }
+    assert!(
+        solid_errors(
+            json!({ "zlevel": { "adaptive": { "target_engagement_deg": 120, "stepover": 0.4,
+                    "direction": "conventional", "feed_modulation": false,
+                    "corner_radius": 0.5 } } }),
+            |_| {}
+        )
+        .is_empty()
+    );
+    // The offset and zigzag passes' parameters, and rest machining.
+    for (member, value) in [
+        ("stepover", json!(0.3)),
+        ("pattern", json!("zigzag")),
+        ("angle", json!(45)),
+        ("direction", json!("conventional")),
+        ("rest", json!(true)),
+    ] {
+        let mut kind = json!({ "zlevel": { "adaptive": {} } });
+        kind["zlevel"][member] = value;
+        // `rest` needs an operation before it; that error is not this one's concern.
+        let errors = solid_errors(kind, |_| {});
+        assert!(
+            errors.contains(&("unsupported", z(member))),
+            "{member}: {errors:?}"
+        );
+    }
+    // Their defaults written out are fine.
+    assert!(
+        solid_errors(
+            json!({ "zlevel": { "adaptive": {}, "stepover": 0.4, "pattern": "offset",
+                    "angle": 0, "direction": "climb", "rest": false } }),
+            |_| {}
+        )
+        .is_empty()
+    );
+    // The entries are the adaptive passes' own.
+    for entry in [
+        json!({ "ramp": { "angle": 3 } }),
+        json!({ "helix": { "r": 2, "angle": 3 } }),
+    ] {
+        assert_eq!(
+            solid_errors(json!({ "zlevel": { "adaptive": {} } }), |v| v["setups"]
+                [0]["operations"][0]["linking"] =
+                json!({ "entry": entry.clone() })),
+            one("unsupported", &format!("{op}/linking/entry")),
+            "{entry}"
+        );
+        // Without adaptive passes the same entry is a level's usual one.
+        assert!(
+            solid_errors(json!({ "zlevel": {} }), |v| v["setups"][0]["operations"]
+                [0]["linking"] =
+                json!({ "entry": entry.clone() }))
+            .is_empty()
+        );
+    }
+    // A flat end mill only; offset passes take a ball too.
+    let ball = |v: &mut Value| v["tools"][0]["tool"]["cutter"] = json!({ "kind": "ball", "d": 6 });
+    assert_eq!(
+        solid_errors(json!({ "zlevel": { "adaptive": {} } }), ball),
+        one("unsupported", &format!("{op}/tool"))
+    );
+    assert!(solid_errors(json!({ "zlevel": {} }), ball).is_empty());
 }

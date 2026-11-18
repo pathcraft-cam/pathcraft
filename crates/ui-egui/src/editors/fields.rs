@@ -270,10 +270,10 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     );
 
     // The kind's own fields: (essential, advanced).
-    let dir = || {
+    let dir_at = |at: &str| {
         choices(
             "Direction",
-            &format!("{k}/direction"),
+            &format!("{at}/direction"),
             &labels::DIRECTION,
             "climb",
         )
@@ -284,11 +284,12 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
              backlash).",
         )
     };
+    let dir = || dir_at(&k);
     // A stepover in both units (M2b.20, review E5): a fraction of the diameter also in mm, a
     // length also as a fraction, from the operation's tool.
     let diameter = c.tool_d.filter(|d| d.is_finite() && *d > 0.0);
-    let stepover = |default: &str, most: &str| {
-        let f = Field::num("Stepover (× Ø)", &format!("{k}/stepover"))
+    let stepover_at = |at: &str, default: &str, most: &str| {
+        let f = Field::num("Stepover (× Ø)", &format!("{at}/stepover"))
             .default_text(default)
             .hint("Distance between passes, as a fraction of the tool diameter")
             .tooltip(&format!(
@@ -301,6 +302,7 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
             None => f,
         }
     };
+    let stepover = |default: &str, most: &str| stepover_at(&k, default, most);
     let angle = |label: &str| {
         Field::num(label, &format!("{k}/angle"))
             .default_text("0")
@@ -308,10 +310,10 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
             .tooltip("Degrees, counter-clockwise seen from above; 90 runs the passes along Y.")
     };
     // Feed modulation (M4.6): `default` says what the kind does without it.
-    let feed_modulation = |default: &str| {
+    let feed_modulation_at = |at: &str, default: &str| {
         Field::new(
             "Feed modulation",
-            &format!("{k}/feed_modulation"),
+            &format!("{at}/feed_modulation"),
             Kind::Bool,
         )
         .hint("Each move's feed from how much of the tool it engages")
@@ -321,6 +323,70 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
              less), from 0.2 to 3 times the cut feed and within the machine's limits; the \
              paths stay the same."
         ))
+    };
+    let feed_modulation = |default: &str| feed_modulation_at(&k, default);
+    // Adaptive clearing's own fields at `at` (the `adaptive` kind's body, or the `adaptive`
+    // member of Z-level roughing): (essential, advanced).
+    let adaptive_fields = |at: &str| -> (Vec<Field>, Vec<Field>) {
+        let mm = |label: &str, field: &str, default: String| {
+            Field::num(label, &format!("{at}/{field}")).default_text(&default)
+        };
+        let d = diameter;
+        let of_d = |share: f64, least: f64, name: &str| match d {
+            Some(d) => format!("{name} = {}", c.units.num((share * d).max(least))),
+            None => name.to_owned(),
+        };
+        (
+            vec![
+                Field::num(
+                    "Engagement target (deg)",
+                    &format!("{at}/target_engagement_deg"),
+                )
+                .default_text("90")
+                .hint("The most of the tool's edge in the material at once")
+                .tooltip(
+                    "Degrees of the tool's circumference in the cut, from 10 to 180 (180: \
+                     a full slot). Where a pass would engage more, the tool loops instead; \
+                     what it cannot reach within the target is reported.",
+                ),
+                stepover_at(
+                    at,
+                    "0.2",
+                    "0.5, and a straight pass must engage 2° less than the target",
+                ),
+            ],
+            vec![
+                feed_modulation_at(
+                    at,
+                    "On (the default): a loop runs mostly in cleared space, and faster there.",
+                )
+                .absent_on(),
+                mm(
+                    "Smoothing radius (mm)",
+                    "smoothing_radius",
+                    of_d(0.5, 0.0, "tool radius"),
+                )
+                .hint("How round the corners of the inner passes are")
+                .tooltip(
+                    "0 or more; used up to the tool radius and never below the corner \
+                     radius. Rounder passes need fewer loops.",
+                ),
+                mm(
+                    "Corner radius (mm)",
+                    "corner_radius",
+                    of_d(0.05, 0.2, "Ø / 20, at least 0.2"),
+                )
+                .hint("The corners of the pass along the walls")
+                .tooltip(
+                    "From 0.2 mm to the tool radius. What it leaves in the walls' corners \
+                     is reported for a finishing or rest operation.",
+                ),
+                mm("Loop radius (mm)", "loop_radius", of_d(0.25, 0.0, "Ø / 4"))
+                    .hint("The size of the loops where a pass would engage too much")
+                    .tooltip("From 0.2 mm to the tool radius."),
+                dir_at(at),
+            ],
+        )
     };
     let (own, own_advanced): (Vec<Field>, Vec<Field>) = match kind {
         "facing" => (
@@ -429,64 +495,7 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         ),
         // Adaptive clearing (M4.4, M4.11): its engagement target and stepover first; the radii
         // default to the tool's, so they are advanced.
-        "adaptive" => {
-            let mm = |label: &str, field: &str, default: String| {
-                Field::num(label, &format!("{k}/{field}")).default_text(&default)
-            };
-            let d = diameter;
-            let of_d = |share: f64, least: f64, name: &str| match d {
-                Some(d) => format!("{name} = {}", c.units.num((share * d).max(least))),
-                None => name.to_owned(),
-            };
-            (
-                vec![
-                    Field::num(
-                        "Engagement target (deg)",
-                        &format!("{k}/target_engagement_deg"),
-                    )
-                    .default_text("90")
-                    .hint("The most of the tool's edge in the material at once")
-                    .tooltip(
-                        "Degrees of the tool's circumference in the cut, from 10 to 180 (180: \
-                         a full slot). Where a pass would engage more, the tool loops instead; \
-                         what it cannot reach within the target is reported.",
-                    ),
-                    stepover(
-                        "0.2",
-                        "0.5, and a straight pass must engage 2° less than the target",
-                    ),
-                ],
-                vec![
-                    feed_modulation(
-                        "On (the default): a loop runs mostly in cleared space, and faster there.",
-                    ),
-                    mm(
-                        "Smoothing radius (mm)",
-                        "smoothing_radius",
-                        of_d(0.5, 0.0, "tool radius"),
-                    )
-                    .hint("How round the corners of the inner passes are")
-                    .tooltip(
-                        "0 or more; used up to the tool radius and never below the corner \
-                         radius. Rounder passes need fewer loops.",
-                    ),
-                    mm(
-                        "Corner radius (mm)",
-                        "corner_radius",
-                        of_d(0.05, 0.2, "Ø / 20, at least 0.2"),
-                    )
-                    .hint("The corners of the pass along the walls")
-                    .tooltip(
-                        "From 0.2 mm to the tool radius. What it leaves in the walls' corners \
-                         is reported for a finishing or rest operation.",
-                    ),
-                    mm("Loop radius (mm)", "loop_radius", of_d(0.25, 0.0, "Ø / 4"))
-                        .hint("The size of the loops where a pass would engage too much")
-                        .tooltip("From 0.2 mm to the tool radius."),
-                    dir(),
-                ],
-            )
-        }
+        "adaptive" => adaptive_fields(&k),
         "drill" => (
             vec![
                 Field::new(
@@ -565,6 +574,42 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                      pattern angle, then one pass along the boundary.",
                 ),
                 rest_field(&k, "each level is cleared only where material remains"),
+                // Adaptive passes (M4.7): the `adaptive` kind's parameters, on each level.
+                Field::new(
+                    "Adaptive passes",
+                    &format!("{k}/adaptive"),
+                    Kind::Group {
+                        optional: true,
+                        fields: {
+                            // The offset passes' stepover and direction stand above: these
+                            // are named apart from them.
+                            let (first, more) = adaptive_fields("");
+                            first
+                                .into_iter()
+                                .chain(more)
+                                .map(|mut f| {
+                                    if f.label == "Stepover (× Ø)" {
+                                        f.label = "Adaptive stepover (× Ø)".to_owned();
+                                    } else if f.label == "Direction" {
+                                        f.label = "Adaptive direction".to_owned();
+                                    }
+                                    f
+                                })
+                                .collect()
+                        },
+                    },
+                )
+                .hint("Clear each level within an engagement target, with loops")
+                .tooltip(
+                    "Tick to clear every level with adaptive clearing's passes instead of \
+                     offset rings or zigzag passes: no level move engages the tool more than \
+                     the target. The stepover, pattern, pattern angle and direction above \
+                     then stay at their defaults (the passes take the ones here), rest \
+                     machining stays off (each level already clears only what the earlier \
+                     operations left), the tool is a flat end mill, and the entry stays a \
+                     plunge: closed material is entered with two vertical plunges, so the \
+                     tool must cut at its centre or find an open side.",
+                ),
             ],
             vec![angle("Pattern angle (deg)"), dir()],
         ),

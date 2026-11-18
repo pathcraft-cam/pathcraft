@@ -85,8 +85,9 @@
 //! loop's exact disc) out of it with `geom::difference`, which is the work `feed::modulate`
 //! would repeat.
 //!
-//! **What comes later.** M4.7 plans a Z-level's material with `clear_level`, which takes the
-//! passes, the zone and the material apart from any job.
+//! **Apart from a drawing.** [`Planner`] holds the checked parameters and plans one level of
+//! any region on any material (`clear_level` takes the passes, the zone and the material apart
+//! from a job): `plan` gives it a drawing's regions, `zlevel` each level of a 3D part.
 //!
 //! **The operation kind.** `pathcraft_job::Adaptive` is the job's `adaptive` kind;
 //! `crate::adaptive_params` turns it into [`Adaptive`], and the kind reads the in-process
@@ -274,6 +275,8 @@ pub(crate) enum Fail {
     Engagement(EngagementError),
     /// An entry at this point needs a plunge the tool cannot make.
     NoPlunge(Vec2),
+    /// The stepover gives the region more than [`MAX_RINGS`] passes.
+    TooManyPasses,
 }
 
 impl From<EngagementError> for Fail {
@@ -592,8 +595,8 @@ impl Level<'_> {
 /// deepest outwards on `material`, the tool centre kept in `zone`. `outside` is everything
 /// beyond the reach of the pass along the walls, for finding what stays uncut.
 ///
-/// This is the entry M4.7 needs: a Z-level's material as `material`, its passes from the level's
-/// own region.
+/// `zlevel` plans a level of a 3D part with it ([`Planner::clear`]): the level's material as
+/// `material`, the passes from the level's own region.
 fn clear_level(
     passes: &Passes,
     zone: &Zone,
@@ -696,13 +699,233 @@ fn clear_level(
     })
 }
 
-/// One region's geometry, shared by its levels.
-struct RegionPlan {
-    ri: usize,
+/// What the plan of a level needs of its region, whatever the level's material: the passes, the
+/// tool-centre zone and everything beyond the passes' reach.
+#[derive(Debug, Clone)]
+pub(crate) struct Ground {
     passes: Passes,
     zone: Zone,
     /// Everything beyond the reach of the pass along the walls.
     outside: Vec<Region>,
+    /// What the corner radius of the pass along the walls leaves of the zone's reach: a point
+    /// in each piece and its area (mm²).
+    pub corners: Vec<(Vec2, f64)>,
+}
+
+/// Adaptive clearing's checked parameters for one tool: what plans a level's material apart
+/// from any job (`plan` for a drawing's regions, `zlevel` for the levels of a 3D part).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Planner {
+    settings: Settings,
+    layout: rings::Layout,
+    /// The engagement target (degrees) and the stepover (a fraction of the diameter).
+    pub target: f64,
+    pub stepover: f64,
+}
+
+impl Planner {
+    /// Checks `a` for a flat tool of diameter `d` (mm) whose centre stays `base` (mm) inside a
+    /// region. Every number is checked before it is used (golden rule 3); an error names its
+    /// field under `at` (the pointer of the parameters, `…/kind/adaptive`).
+    pub(crate) fn new(
+        a: &Adaptive,
+        d: f64,
+        base: f64,
+        can_plunge: bool,
+        at: &str,
+    ) -> Result<Planner, StrategyError> {
+        let r = d / 2.0;
+        let bad = |field: &str, msg: String| {
+            Err(StrategyError::new(
+                code::INVALID_VALUE,
+                format!("{at}/{field}"),
+                msg,
+            ))
+        };
+        let target = a.target_engagement_deg;
+        if !(target.is_finite() && (MIN_TARGET_DEG..=MAX_TARGET_DEG).contains(&target)) {
+            return bad(
+                "target_engagement_deg",
+                format!("{target} must be from {MIN_TARGET_DEG} to {MAX_TARGET_DEG} degrees"),
+            );
+        }
+        if !(a.stepover.is_finite() && a.stepover > 0.0 && a.stepover <= 0.5) {
+            return bad(
+                "stepover",
+                format!("{} must be above 0 and at most 0.5", a.stepover),
+            );
+        }
+        let nominal = feed::nominal_engagement(a.stepover)
+            .map_err(|e| StrategyError::new(e.code(), format!("{at}/stepover"), e.to_string()))?;
+        let limit = m::deg_to_rad(target - PLAN_MARGIN_DEG);
+        if nominal > m::deg_to_rad(target - STEPOVER_HEADROOM_DEG) {
+            let most = 0.5 * (1.0 - m::cos(m::deg_to_rad(target - STEPOVER_HEADROOM_DEG)));
+            return bad(
+                "stepover",
+                format!(
+                    "a straight pass at a stepover of {} engages {:.1}°, which leaves less than \
+                     {STEPOVER_HEADROOM_DEG}° below the target of {target}°; use a stepover of at \
+                     most {:.3} or a larger target",
+                    a.stepover,
+                    nominal.to_degrees(),
+                    (most * 1000.0).floor() / 1000.0
+                ),
+            );
+        }
+        let least = 2.0 * MIN_LOOP_RADIUS;
+        for (field, value) in [
+            ("corner_radius", a.corner_radius),
+            ("loop_radius", a.loop_radius),
+        ] {
+            if !(value.is_finite() && value >= least && value <= r) {
+                return bad(
+                    field,
+                    format!("{value} must be from {least} mm to the tool radius {r} mm"),
+                );
+            }
+        }
+        if !(a.smoothing_radius.is_finite() && a.smoothing_radius >= 0.0) {
+            return bad(
+                "smoothing_radius",
+                format!("{} must be 0 or more", a.smoothing_radius),
+            );
+        }
+        let reverse = a.direction == CutDirection::Conventional;
+        Ok(Planner {
+            settings: Settings {
+                radius: r,
+                limit,
+                loop_radius: a.loop_radius,
+                side: if reverse { -1.0 } else { 1.0 },
+                nominal: a.feed_modulation.then_some(nominal),
+                can_plunge,
+            },
+            layout: rings::Layout {
+                base,
+                over: a.stepover * d,
+                wall_radius: a.corner_radius,
+                inner_radius: a.smoothing_radius.min(r).max(a.corner_radius),
+                reverse,
+            },
+            target,
+            stepover: a.stepover,
+        })
+    }
+
+    /// The passes of `region`, whose tool-centre zone is `zone` (the region shrunk by the
+    /// planner's `base`), and what bounds them. `None` when the region leaves no room for a
+    /// pass with the corner radius.
+    pub(crate) fn ground(
+        &self,
+        region: &Region,
+        zone: &[Region],
+        cancel: &Cancel,
+    ) -> Result<Option<Ground>, Fail> {
+        let r = self.settings.radius;
+        // No region holds more passes than half its smaller side has room for; so many are
+        // refused before the first is built.
+        let bb = region.bbox();
+        let most = 0.5 * (bb.max.x - bb.min.x).min(bb.max.y - bb.min.y) / self.layout.over;
+        if !(most.is_finite() && most <= MAX_RINGS as f64) {
+            return Err(Fail::TooManyPasses);
+        }
+        let passes = rings::passes(region, &self.layout, cancel)?;
+        if passes.rings.is_empty() {
+            return Ok(None);
+        }
+        let grow = |set: &[Region], by: f64| -> Result<Vec<Region>, Fail> {
+            let mut out = Vec::new();
+            for g in set {
+                out.extend(g.offset(by, OffsetLimits::default())?);
+            }
+            Ok(out)
+        };
+        // Everything outside the reach of the pass along the walls: a frame around the region
+        // with the reach cut out of it.
+        let pad = Vec2::new(2.0 * r, 2.0 * r);
+        let mut outside = vec![path::frame(bb.min - pad, bb.max + pad)?];
+        for g in grow(&passes.walls, r - REACH_INSET)? {
+            outside = pathcraft_geom::difference(
+                &outside,
+                std::slice::from_ref(&g),
+                OffsetLimits::default(),
+            )?;
+        }
+        // What the pass along the walls reaches, and what its corner radius leaves of the
+        // zone's reach.
+        let corners = rest::pieces(&grow(zone, r)?, &grow(&passes.walls, r)?, r, cancel)
+            .map_err(|_| Fail::Cancelled)?;
+        Ok(Some(Ground {
+            passes,
+            zone: Zone::new(zone),
+            outside,
+            corners,
+        }))
+    }
+
+    /// Plans one level of `ground`'s region on `material` ([`clear_level`]).
+    pub(crate) fn clear(
+        &self,
+        ground: &Ground,
+        material: &[Region],
+        cancel: &Cancel,
+    ) -> Result<LevelPlan, Fail> {
+        clear_level(
+            &ground.passes,
+            &ground.zone,
+            &ground.outside,
+            material,
+            &self.settings,
+            self.layout.reverse,
+            cancel,
+        )
+    }
+
+    /// The error for a level that could not be planned: `place` names the region or level
+    /// ("region 2"), `at` is the pointer of the parameters and `tool` the tool's number.
+    pub(crate) fn error(
+        &self,
+        f: Fail,
+        op: &str,
+        at: &str,
+        place: &str,
+        tool: u32,
+    ) -> StrategyError {
+        match f {
+            Fail::Cancelled => crate::cancelled(op),
+            Fail::Geom(e) => StrategyError::new(
+                code::INVALID_VALUE,
+                format!("{op}/geometry"),
+                format!("{place}: {e}"),
+            ),
+            Fail::TooLarge(e) => StrategyError::new(code::TOO_LARGE, format!("{op}/geometry"), e),
+            Fail::Engagement(e) => StrategyError::new(e.code(), at, e.to_string()),
+            Fail::NoPlunge(p) => StrategyError::new(
+                code::INVALID_VALUE,
+                format!("{op}/tool"),
+                format!(
+                    "{place} is closed material near {p}: adaptive clearing enters it with two \
+                     vertical plunges (a ramp or a helix would leave a floor the next level move \
+                     cuts at full width), and tool T{tool} cannot plunge; use a tool that cuts at \
+                     its centre, or open a hole of at least the tool's diameter there first"
+                ),
+            ),
+            Fail::TooManyPasses => StrategyError::new(
+                code::TOO_LARGE,
+                format!("{at}/stepover"),
+                format!(
+                    "a stepover of {} gives {place} more than {MAX_RINGS} passes",
+                    self.stepover
+                ),
+            ),
+        }
+    }
+}
+
+/// One region's geometry, shared by its levels.
+struct RegionPlan {
+    ri: usize,
+    ground: Ground,
     /// The distinct materials of the levels, and each level's index into them.
     materials: Vec<Vec<Region>>,
     of_level: Vec<usize>,
@@ -721,67 +944,10 @@ pub fn plan_with_report(a: &Adaptive, ctx: &Context) -> Result<(Plan, Report), S
     let r = d / 2.0;
     let err =
         |code, field: &str, msg: String| Err(StrategyError::new(code, format!("{op}{field}"), msg));
-    let bad = |field: &str, msg: String| {
-        Err(StrategyError::new(
-            code::INVALID_VALUE,
-            format!("{op}/kind/adaptive/{field}"),
-            msg,
-        ))
-    };
-    // Parameters: every number is checked before it is used (golden rule 3).
-    let target = a.target_engagement_deg;
-    if !(target.is_finite() && (MIN_TARGET_DEG..=MAX_TARGET_DEG).contains(&target)) {
-        return bad(
-            "target_engagement_deg",
-            format!("{target} must be from {MIN_TARGET_DEG} to {MAX_TARGET_DEG} degrees"),
-        );
-    }
-    if !(a.stepover.is_finite() && a.stepover > 0.0 && a.stepover <= 0.5) {
-        return bad(
-            "stepover",
-            format!("{} must be above 0 and at most 0.5", a.stepover),
-        );
-    }
-    let nominal = feed::nominal_engagement(a.stepover).map_err(|e| {
-        StrategyError::new(
-            e.code(),
-            format!("{op}/kind/adaptive/stepover"),
-            e.to_string(),
-        )
-    })?;
-    let limit = m::deg_to_rad(target - PLAN_MARGIN_DEG);
-    if nominal > m::deg_to_rad(target - STEPOVER_HEADROOM_DEG) {
-        let most = 0.5 * (1.0 - m::cos(m::deg_to_rad(target - STEPOVER_HEADROOM_DEG)));
-        return bad(
-            "stepover",
-            format!(
-                "a straight pass at a stepover of {} engages {:.1}°, which leaves less than \
-                 {STEPOVER_HEADROOM_DEG}° below the target of {target}°; use a stepover of at \
-                 most {:.3} or a larger target",
-                a.stepover,
-                nominal.to_degrees(),
-                (most * 1000.0).floor() / 1000.0
-            ),
-        );
-    }
-    let least = 2.0 * MIN_LOOP_RADIUS;
-    for (field, value) in [
-        ("corner_radius", a.corner_radius),
-        ("loop_radius", a.loop_radius),
-    ] {
-        if !(value.is_finite() && value >= least && value <= r) {
-            return bad(
-                field,
-                format!("{value} must be from {least} mm to the tool radius {r} mm"),
-            );
-        }
-    }
-    if !(a.smoothing_radius.is_finite() && a.smoothing_radius >= 0.0) {
-        return bad(
-            "smoothing_radius",
-            format!("{} must be 0 or more", a.smoothing_radius),
-        );
-    }
+    let base = pocket::centre_inset(ctx, d);
+    let at = format!("{op}/kind/adaptive");
+    let planner = Planner::new(a, d, base, ctx.tool.ramp_limit() >= 90.0, &at)?;
+    let target = planner.target;
 
     let h = ctx.heights;
     let top = h.top.unwrap_or(ctx.stock.max.z);
@@ -838,25 +1004,6 @@ pub fn plan_with_report(a: &Adaptive, ctx: &Context) -> Result<(Plan, Report), S
         })
         .collect();
 
-    let over = a.stepover * d;
-    let base = pocket::centre_inset(ctx, d);
-    let reverse = a.direction == CutDirection::Conventional;
-    let layout = rings::Layout {
-        base,
-        over,
-        wall_radius: a.corner_radius,
-        inner_radius: a.smoothing_radius.min(r).max(a.corner_radius),
-        reverse,
-    };
-    let settings = Settings {
-        radius: r,
-        limit,
-        loop_radius: a.loop_radius,
-        side: if reverse { -1.0 } else { 1.0 },
-        nominal: a.feed_modulation.then_some(nominal),
-        can_plunge: ctx.tool.ramp_limit() >= 90.0,
-    };
-    let at = format!("{op}/kind/adaptive");
     let geo = |ri: usize, e: String| {
         StrategyError::new(
             code::INVALID_VALUE,
@@ -864,23 +1011,8 @@ pub fn plan_with_report(a: &Adaptive, ctx: &Context) -> Result<(Plan, Report), S
             format!("region {ri}: {e}"),
         )
     };
-    let fail = |ri: usize, f: Fail| match f {
-        Fail::Cancelled => crate::cancelled(op),
-        Fail::Geom(e) => geo(ri, e),
-        Fail::TooLarge(e) => StrategyError::new(code::TOO_LARGE, format!("{op}/geometry"), e),
-        Fail::Engagement(e) => StrategyError::new(e.code(), at.clone(), e.to_string()),
-        Fail::NoPlunge(p) => StrategyError::new(
-            code::INVALID_VALUE,
-            format!("{op}/tool"),
-            format!(
-                "region {ri} is closed material near {p}: adaptive clearing enters it with two \
-                 vertical plunges (a ramp or a helix would leave a floor the next level move cuts \
-                 at full width), and tool T{} cannot plunge; use a tool that cuts at its centre, \
-                 or open a hole of at least the tool's diameter there first",
-                ctx.tool.number
-            ),
-        ),
-    };
+    let fail =
+        |ri: usize, f: Fail| planner.error(f, op, &at, &format!("region {ri}"), ctx.tool.number);
 
     let regions = planar::selected_regions(ctx, &ctx.select)?;
     let mut report = Report::default();
@@ -908,23 +1040,10 @@ pub fn plan_with_report(a: &Adaptive, ctx: &Context) -> Result<(Plan, Report), S
             &format!("{op}/geometry"),
             &format!("of region {ri} the tool cannot reach, left uncut"),
         ));
-        // No region holds more passes than half its smaller side has room for; so many are
-        // refused before the first is built.
-        let bb = region.bbox();
-        let most = 0.5 * (bb.max.x - bb.min.x).min(bb.max.y - bb.min.y) / over;
-        if !(most.is_finite() && most <= MAX_RINGS as f64) {
-            return Err(StrategyError::new(
-                code::TOO_LARGE,
-                format!("{op}/kind/adaptive/stepover"),
-                format!(
-                    "a stepover of {} gives region {ri} more than {MAX_RINGS} passes",
-                    a.stepover
-                ),
-            ));
-        }
-        let passes = rings::passes(region, &layout, &ctx.cancel).map_err(|f| fail(ri, f))?;
-        let walls = &passes.walls;
-        if passes.rings.is_empty() {
+        let Some(ground) = planner
+            .ground(region, &zone, &ctx.cancel)
+            .map_err(|f| fail(ri, f))?
+        else {
             let b = region.bbox();
             diagnostics.push(Diagnostic {
                 severity: Severity::Warning,
@@ -937,39 +1056,11 @@ pub fn plan_with_report(a: &Adaptive, ctx: &Context) -> Result<(Plan, Report), S
                 ),
             });
             continue;
-        }
-        // What the pass along the walls reaches, and what its corner radius leaves of the
-        // zone's reach.
-        let grow = |set: &[Region], by: f64| -> Result<Vec<Region>, StrategyError> {
-            let mut out = Vec::new();
-            for g in set {
-                out.extend(
-                    g.offset(by, OffsetLimits::default())
-                        .map_err(|e| geo(ri, e.to_string()))?,
-                );
-            }
-            Ok(out)
         };
-        // Everything outside the reach of the pass along the walls: a frame around the region
-        // with the reach cut out of it.
-        let bb = region.bbox();
-        let pad = Vec2::new(d, d);
-        let mut outside =
-            vec![path::frame(bb.min - pad, bb.max + pad).map_err(|e| geo(ri, e.to_string()))?];
-        for g in grow(walls, r - REACH_INSET)? {
-            outside = pathcraft_geom::difference(
-                &outside,
-                std::slice::from_ref(&g),
-                OffsetLimits::default(),
-            )
-            .map_err(|e| geo(ri, e.to_string()))?;
-        }
-        let corners = rest::pieces(&grow(&zone, r)?, &grow(walls, r)?, r, &ctx.cancel)
-            .map_err(|_| crate::cancelled(op))?;
-        diagnostics.extend(corner_notes(&corners, ri, a.corner_radius, &at));
+        diagnostics.extend(corner_notes(&ground.corners, ri, a.corner_radius, &at));
         report
             .corners
-            .extend(corners.iter().map(|&(p, area)| (ri, p, area)));
+            .extend(ground.corners.iter().map(|&(p, area)| (ri, p, area)));
         let mut materials: Vec<Vec<Region>> = Vec::new();
         let mut of_level = Vec::with_capacity(levels.len());
         for &z in &levels {
@@ -986,9 +1077,7 @@ pub fn plan_with_report(a: &Adaptive, ctx: &Context) -> Result<(Plan, Report), S
         }
         plans.push(RegionPlan {
             ri,
-            passes,
-            zone: Zone::new(&zone),
-            outside,
+            ground,
             materials,
             of_level,
         });
@@ -1009,15 +1098,7 @@ pub fn plan_with_report(a: &Adaptive, ctx: &Context) -> Result<(Plan, Report), S
             ) else {
                 return Err(Fail::Geom("a level without its region".to_owned()));
             };
-            clear_level(
-                &p.passes,
-                &p.zone,
-                &p.outside,
-                material,
-                &settings,
-                reverse,
-                &ctx.cancel,
-            )
+            planner.clear(&p.ground, material, &ctx.cancel)
         },
         Result::is_err,
     );
@@ -1117,7 +1198,7 @@ pub fn plan_with_report(a: &Adaptive, ctx: &Context) -> Result<(Plan, Report), S
 }
 
 /// The chain `c` at height `z`.
-fn lift(c: &Chain2, z: f64, material_top: f64, group: usize) -> Chain {
+pub(crate) fn lift(c: &Chain2, z: f64, material_top: f64, group: usize) -> Chain {
     let points: Vec<Vec3> = c.track.pts.iter().map(|p| Vec3::new(p.x, p.y, z)).collect();
     let bends: Vec<Bend> = if c.track.bends.iter().all(|b| *b == Bend2::Straight) {
         Vec::new()
@@ -1233,7 +1314,7 @@ fn corner_notes(corners: &[(Vec2, f64)], ri: usize, radius: f64, at: &str) -> Ve
 }
 
 /// The diagnostics for the moves a bound of feed modulation's scale binds.
-fn scale_notes(
+pub(crate) fn scale_notes(
     at_min: (usize, Option<Vec3>),
     at_max: (usize, Option<Vec3>),
     at: &str,

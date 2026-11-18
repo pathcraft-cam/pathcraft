@@ -1027,7 +1027,8 @@ pub(crate) fn op_lines(program: &Program, lines: &[pathcraft_post::ItemLines]) -
 
 /// The largest radial engagement (degrees) an operation of this kind means to cut at, when
 /// the kind declares one: the oracle compares the operation's measured maximum with it
-/// (oracle.md §2 step 3c, D71): `adaptive` declares its `target_engagement_deg`, the other kinds
+/// (oracle.md §2 step 3c, D71): `adaptive` declares its `target_engagement_deg`, and so does
+/// `zlevel` with adaptive passes (its `adaptive.target_engagement_deg`); the other kinds declare
 /// none. Every kind is named, so a new one has to say whether it declares a target.
 pub(crate) fn engagement_target(kind: &pathcraft_job::OpKind) -> Option<f64> {
     use pathcraft_job::OpKind;
@@ -1038,8 +1039,8 @@ pub(crate) fn engagement_target(kind: &pathcraft_job::OpKind) -> Option<f64> {
         | OpKind::Pocket(_)
         | OpKind::Drill(_)
         | OpKind::Dropcutter(_)
-        | OpKind::Waterline(_)
-        | OpKind::Zlevel(_) => None,
+        | OpKind::Waterline(_) => None,
+        OpKind::Zlevel(z) => z.adaptive.as_ref().map(|a| a.target_engagement_deg),
     }
 }
 

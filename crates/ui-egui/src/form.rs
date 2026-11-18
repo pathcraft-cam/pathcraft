@@ -246,6 +246,10 @@ pub(crate) struct Field {
     /// operation's `rest`): left off where the value was absent, it stays absent, so an edit
     /// that does not touch it does not write it.
     pub omit_false: bool,
+    /// A switch whose format takes an absent value as `true` (feed modulation of adaptive
+    /// passes): it shows on where the value is absent, such as in an optional group just
+    /// switched on.
+    pub absent_on: bool,
 }
 
 /// A number field's value shown in a second unit as well (M2b.20): a stepover as a fraction of
@@ -307,7 +311,14 @@ impl Field {
             also: None,
             fallback: None,
             omit_false: false,
+            absent_on: false,
         }
+    }
+
+    /// A switch that is on where its value is absent ([`Field::absent_on`]).
+    pub fn absent_on(mut self) -> Self {
+        self.absent_on = true;
+        self
     }
 
     /// A switch whose `false` the format leaves out ([`Field::omit_false`]).
@@ -781,7 +792,7 @@ impl Form {
                 self.values.insert(key, s);
             }
             Kind::Bool => {
-                let b = v.and_then(Value::as_bool).unwrap_or(false);
+                let b = v.and_then(Value::as_bool).unwrap_or(field.absent_on);
                 self.values.insert(key, b.to_string());
             }
             // A button has no value.

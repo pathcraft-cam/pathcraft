@@ -251,3 +251,160 @@ fn a_3d_operation_on_a_drawing_is_unsupported_by_the_job_and_the_reference() {
         assert!(e.message.contains("verify_part"), "{}", e.message);
     }
 }
+
+/// A tier of a stepped part: its rectangle `(x0, y0, x1, y1)` and the height of its top.
+type Tier = ((f64, f64, f64, f64), f64);
+
+/// A stepped part as one closed mesh: tier k is the rectangle `(x0, y0, x1, y1)` from the top of
+/// the tier under it (z = 0 for the first) up to its `top`, each strictly inside the one under
+/// it.
+fn steps(tiers: &[Tier]) -> Mesh {
+    let mut vs: Vec<Vec3> = Vec::new();
+    let mut ts: Vec<[u32; 3]> = Vec::new();
+    let sq = |r: (f64, f64, f64, f64), z: f64, vs: &mut Vec<Vec3>| -> Vec<u32> {
+        [(r.0, r.1), (r.2, r.1), (r.2, r.3), (r.0, r.3)]
+            .iter()
+            .map(|&(x, y)| {
+                vs.push(Vec3::new(x, y, z));
+                (vs.len() - 1) as u32
+            })
+            .collect()
+    };
+    let mut quad = |a: u32, b: u32, c: u32, d: u32| {
+        ts.push([a, b, c]);
+        ts.push([a, c, d]);
+    };
+    let mut low = sq(tiers[0].0, 0.0, &mut vs);
+    quad(low[0], low[3], low[2], low[1]);
+    for (k, &(rect, top)) in tiers.iter().enumerate() {
+        let high = sq(rect, top, &mut vs);
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            quad(low[i], low[j], high[j], high[i]);
+        }
+        match tiers.get(k + 1) {
+            Some(&(next, _)) => {
+                let inner = sq(next, top, &mut vs);
+                for i in 0..4 {
+                    let j = (i + 1) % 4;
+                    quad(high[i], high[j], inner[j], inner[i]);
+                }
+                low = inner;
+            }
+            None => quad(high[0], high[1], high[2], high[3]),
+        }
+    }
+    Mesh::new(vs, ts).unwrap()
+}
+
+/// Z-level roughing with adaptive passes (M4.7) through `job.run`: two bosses on a base, every
+/// level cleared within the engagement target. The program passes the oracle without a gouge,
+/// the operation's target reaches the oracle (`pipeline::engagement_target`), and the
+/// engagement the oracle measures on its own stock, entries included, is within the target
+/// plus 5° (D71): no `engagement_over_target`. The same part with offset passes declares no
+/// target and slots.
+#[test]
+fn zlevel_with_adaptive_passes_runs_within_its_engagement_target() {
+    let part = steps(&[
+        ((0.0, 0.0, 40.0, 30.0), 3.0),
+        ((8.0, 6.0, 32.0, 24.0), 6.0),
+        ((14.0, 10.0, 26.0, 20.0), 10.0),
+    ]);
+    let stl = pathcraft_mesh::stl::write_binary(&part);
+    let job_with = |kind: Value| {
+        mesh_job(
+            &stl,
+            [0.0, 0.0, 0.0],
+            [40.0, 30.0, 10.0],
+            json!({ "kind": "flat", "d": 6 }),
+            json!([{
+                "id": "rough", "tool": "flat6", "kind": kind,
+                "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 },
+                // The work origin is on the stock top: the base's top is at z = -7.
+                "heights": { "step_down": 1.5, "bottom": -7.0,
+                             "allowance_xy": 0.2, "allowance_z": 0.2 }
+            }]),
+        )
+    };
+    let run = |kind: Value| {
+        let job = serde_json::to_vec(&job_with(kind)).unwrap();
+        let mut ctx = ctx_with(&[("dome.stl", stl.clone()), ("job.json", job)]);
+        crate::Registry::new()
+            .invoke(&mut ctx, "job.run", json!({ "path": "job.json" }))
+            .unwrap_or_else(|e| panic!("{e}\n{:#?}", e.diagnostics))
+    };
+    let v = run(json!({ "zlevel": { "adaptive": {} } }));
+    let report = &v["value"]["report"];
+    assert_eq!(report["pass"], json!(true), "{report:#}");
+    assert_eq!(report["counts"].get("gouge"), None);
+    assert_eq!(report["counts"].get("engagement_over_target"), None);
+    let ops = report["engagement"]["operations"].as_array().unwrap();
+    assert_eq!(ops.len(), 1, "{report:#}");
+    let o = &ops[0];
+    assert_eq!(o["name"], json!("rough"));
+    assert_eq!(
+        (&o["target_deg"], &o["limit_deg"]),
+        (&json!(90.0), &json!(95.0))
+    );
+    let max = o["max"]["deg"].as_f64().unwrap();
+    assert!(max <= 95.0 && max > 60.0, "{o:#}");
+    assert!(
+        o.get("moves_over_limit").is_none_or(|n| *n == json!(0)),
+        "{o:#}"
+    );
+    eprintln!(
+        "adaptive levels: the oracle reads {max:.1}° at {}",
+        o["max"]["at"]
+    );
+    let warnings = |v: &Value| -> Vec<String> {
+        v["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["severity"] == json!("warning"))
+            .map(|d| d["code"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let adaptive_warnings = warnings(&v);
+
+    // Offset passes on the same part: no target, and full-width cuts.
+    let v = run(json!({ "zlevel": {} }));
+    // The adaptive passes warn of nothing the offset passes do not (the oracle reads a cell
+    // of leftover at each boss corner, with either): all of this part could be cut.
+    assert_eq!(adaptive_warnings, warnings(&v));
+    let o = &v["value"]["report"]["engagement"]["operations"][0];
+    assert!(o.get("target_deg").is_none(), "{o:#}");
+    assert!(o["max"]["deg"].as_f64().unwrap() > 170.0, "{o:#}");
+
+    // The job format refuses what the adaptive passes would drop (rule 2).
+    for (change, pointer) in [
+        (json!({ "adaptive": {}, "rest": true }), "/kind/zlevel/rest"),
+        (
+            json!({ "adaptive": {}, "pattern": "zigzag" }),
+            "/kind/zlevel/pattern",
+        ),
+        (
+            json!({ "adaptive": {}, "stepover": 0.3 }),
+            "/kind/zlevel/stepover",
+        ),
+        (
+            json!({ "adaptive": { "target_engagement_deg": 5 } }),
+            "/kind/zlevel/adaptive/target_engagement_deg",
+        ),
+    ] {
+        let job = serde_json::to_vec(&job_with(json!({ "zlevel": change }))).unwrap();
+        let mut ctx = ctx_with(&[("dome.stl", stl.clone()), ("job.json", job)]);
+        let e = crate::Registry::new()
+            .invoke(&mut ctx, "job.run", json!({ "path": "job.json" }))
+            .unwrap_err();
+        let at = format!("/setups/0/operations/0{pointer}");
+        assert!(
+            e.diagnostics.iter().any(|d| matches!(
+                &d.location,
+                Some(crate::Location::File { pointer: Some(p), .. }) if *p == at
+            )),
+            "{pointer}: {:#?}",
+            e.diagnostics
+        );
+    }
+}
