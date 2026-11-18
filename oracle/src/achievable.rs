@@ -404,10 +404,11 @@ pub fn closing_brute(
     ach
 }
 
-/// Work cap of [`closing_profile`] (offset evaluations over all its cells): proposed for the
-/// owner (oracle.md §3, "Cost of the achievable surface"). Past it, the remaining cells get no
-/// achievable height and are judged against the target alone, which never excuses leftover.
-pub const PROFILE_WORK_CAP: u64 = 2_000_000_000;
+/// Work cap of [`closing_profile`] (offset evaluations over all its cells of one comparison):
+/// the owner's value (D72; oracle.md §3, "Cost of the achievable surface"). Past it, the
+/// remaining cells get no achievable height and are judged against the target alone, which
+/// never excuses leftover.
+pub const PROFILE_WORK_CAP: u64 = 20_000_000_000;
 
 /// Offsets within `radius` (the [`disc`] membership), nearest first: `(di, dj, ρ)`.
 fn offsets_by_distance(radius: f64, cell: f64) -> Vec<(i64, i64, f64)> {

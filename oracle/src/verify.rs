@@ -124,6 +124,32 @@ pub fn verify_sequence_cancellable(
     verify_operations_cancellable(files, input, None, cancel)
 }
 
+/// [`verify_sequence`] with a smaller work budget for the achievable surface of ball and
+/// bull-nose cutters: the smaller of `work` and [`achievable::PROFILE_WORK_CAP`], so it can only
+/// leave more cells without an achievable height (counted as `achievable_skipped_cells` and
+/// judged against the target alone), never fewer. For the tests of the cap (oracle.md §3,
+/// "Cost of the achievable surface"); a caller that wants a verdict uses [`verify_sequence`].
+#[doc(hidden)]
+pub fn verify_sequence_with_profile_work(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    work: u64,
+) -> Report {
+    let work = work.min(achievable::PROFILE_WORK_CAP);
+    match verify_run(files, input, None, &Cancel::never(), work) {
+        Ok((r, _)) => r,
+        Err(Cancelled) => {
+            let mut col = Collector::default();
+            col.push(Finding::new(
+                code::CANCELLED,
+                Severity::Block,
+                "the verification stopped before its end",
+            ));
+            finish(col, Vec::new(), empty_metrics(0.0))
+        }
+    }
+}
+
 /// [`verify_sequence_cancellable`] that also measures the radial engagement of the cutting
 /// moves (oracle.md §2 step 3c) and reports it per operation: `operations` names the lines
 /// each operation wrote (an empty list still measures; every cutting move is then outside the
@@ -144,6 +170,25 @@ fn verify_operations_cancellable(
     input: &VerifyInput,
     operations: Option<&[OpSpan]>,
     cancel: &Cancel,
+) -> Result<(Report, Option<Heightmap>), Cancelled> {
+    verify_run(
+        files,
+        input,
+        operations,
+        cancel,
+        achievable::PROFILE_WORK_CAP,
+    )
+}
+
+/// The run behind every entry point; `profile_work` is the work budget of the achievable
+/// surface of ball and bull-nose cutters ([`achievable::PROFILE_WORK_CAP`], or less in the
+/// tests of the cap).
+fn verify_run(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    operations: Option<&[OpSpan]>,
+    cancel: &Cancel,
+    profile_work: u64,
 ) -> Result<(Report, Option<Heightmap>), Cancelled> {
     cancel.check()?;
     let mut col = Collector::default();
@@ -169,7 +214,7 @@ fn verify_operations_cancellable(
         file_reports.push((file.name.clone(), removed, moves));
     }
     run.envelope_spans(&mut col);
-    let metrics = run.compare(&mut col)?;
+    let metrics = run.compare(&mut col, profile_work)?;
     run.go()?;
     let engagement = run.meter.take().map(|m| {
         let (section, findings) = m.finish(metrics.cell_mm);
@@ -1679,7 +1724,7 @@ impl<'a> Run<'a> {
 
     /// Step 4: final stock against part + allowance and the achievable surface; the metrics.
     /// `Err(Cancelled)` at a checkpoint that finds the token set.
-    fn compare(&self, col: &mut Collector) -> Result<Metrics, Cancelled> {
+    fn compare(&self, col: &mut Collector, profile_work: u64) -> Result<Metrics, Cancelled> {
         let cancel = &self.cancel;
         let mut met = empty_metrics(self.input.resolution.cell);
         met.tol_gouge_mm = self.tol.gouge_mm;
@@ -1907,7 +1952,7 @@ impl<'a> Run<'a> {
             let cells: Vec<(usize, usize)> =
                 high.iter().map(|&(k, _)| (k % g.nx, k / g.nx)).collect();
             let mut known = vec![true; cells.len()];
-            let mut work = achievable::PROFILE_WORK_CAP;
+            let mut work = profile_work;
             for s in shapes
                 .iter()
                 .filter(|s| !matches!(s, CutterShape::Flat { .. }))

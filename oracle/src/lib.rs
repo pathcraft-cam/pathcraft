@@ -79,4 +79,5 @@ pub use verify::verify;
 pub use verify::verify_operations;
 pub use verify::verify_sequence;
 pub use verify::verify_sequence_cancellable;
+pub use verify::verify_sequence_with_profile_work;
 pub use verify::verify_sequence_with_stock;
