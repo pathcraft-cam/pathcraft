@@ -18,7 +18,8 @@ runs the **full** `cargo xtask ci`. The full local run before a pull request is 
 for tests; a red `main` is fixed before any other work. `owner-paths` refuses a pull request that
 mixes the oracle's paths with other files (D35). While the repository is private, pull requests
 run Linux x86_64, Windows x86_64 and wasm, and `main` plus a nightly run cover the full Tier 1
-and Tier 2 matrix.
+and Tier 2 matrix. The Linux jobs run on Ubicloud's runners (4 vCPU, through the Ubicloud GitHub
+app), the Windows and macOS jobs on GitHub's; the check names stay those of GitHub's images.
 
 **Reduced CI (D46, temporary).** Until Actions minutes are available again, CI runs only the
 `gates` job on Linux x86_64 plus `owner-paths`; the repository variable `FULL_CI` set to `true`
@@ -797,6 +798,18 @@ Items that belong to no work package yet. Remove an item when a package takes it
   oracle reads more (a ring 0.035 mm outside the edge on a 0.05 mm grid): on a 24 × 16 mm
   pocket 3 mm deep in two levels, 6 mm tool, target 90°, 93.9° where the plan says 87.4°, within
   the D71 limit by 1.1° (`engine::engagement_tests`). The corpus pockets are compared in M4.12.
+- The part derived from a drawing (`pathcraft-reference`, an oracle path, D36) has no reading
+  of `adaptive`, whose removal is a pocket's (its regions down to its bottom): a setup with an
+  adaptive operation needs `verify_part`, else `job.run` is `unsupported` at it. The reference's
+  arm for it is the owner's to assign.
+- `op.region` shades an adaptive operation with its pocket's area; the slivers its corner
+  radius leaves in the walls' corners (reported as `engagement_limited`) are not cut out of it.
+- `geom::offset` fails on a region that pinches to zero width: an island exactly two offset
+  distances from a wall gives two offsets meeting along a stretch from opposite sides, and the
+  grouping finds no outer boundary for the island's ring ("offsetting failed"). Pocket and
+  adaptive meet it on such layouts, e.g. a 4 mm tool with the island's top at y = 22 and the wall
+  at y = 26; the reproducers are in the commit that added this item.
+- Adaptive plans around a round island with 4–8 mm tools can take over two minutes.
 
 **Desktop UI, engine and front ends**
 

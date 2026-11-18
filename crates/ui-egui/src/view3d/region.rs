@@ -81,7 +81,7 @@ impl CutRegion {
         }
         let kind = match v["kind"].as_str() {
             Some("profile") => RegionKind::Band,
-            Some("pocket" | "drill") => RegionKind::Cleared,
+            Some("pocket" | "adaptive" | "drill") => RegionKind::Cleared,
             other => return Err(format!("no area of the kind {other:?}")),
         };
         let at = |p: Vec2| [p.x, p.y, z];
