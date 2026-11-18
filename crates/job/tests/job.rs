@@ -522,6 +522,190 @@ fn planar_operations_are_validated() {
     assert!(errors(|v| v["parts"][0]["source"]["format"] = json!("dxf")).is_empty());
 }
 
+/// M4.11: the `adaptive` kind parses with its defaults (the radii from the tool, so absent),
+/// round trips, and reads a drawing like the other 2D kinds.
+#[test]
+fn adaptive_parses_with_its_defaults_and_round_trips() {
+    let op = |v: &Value| parse(v).unwrap().setups[0].operations[0].kind.clone();
+    let OpKind::Adaptive(a) = op(&planar(json!({ "adaptive": {} }))) else {
+        panic!()
+    };
+    assert_eq!(a, Adaptive::default());
+    assert_eq!(
+        (a.target_engagement_deg, a.stepover, a.feed_modulation),
+        (90.0, 0.2, true)
+    );
+    assert_eq!(
+        (a.smoothing_radius, a.corner_radius, a.loop_radius),
+        (None, None, None)
+    );
+    // The radii the format names for a 6 mm tool, and for a 2 mm one (the corner radius at
+    // least 0.2 mm).
+    assert_eq!(a.radii(6.0), (3.0, 0.30000000000000004, 3.0));
+    assert_eq!(a.radii(2.0), (1.0, 0.2, 1.0));
+    let full = planar(json!({ "adaptive": {
+        "target_engagement_deg": 60, "stepover": 0.1, "smoothing_radius": 2,
+        "corner_radius": 0.5, "loop_radius": 1, "direction": "conventional",
+        "feed_modulation": false
+    }}));
+    let job = parse(&full).unwrap();
+    let OpKind::Adaptive(b) = &job.setups[0].operations[0].kind else {
+        panic!()
+    };
+    assert_eq!(
+        b,
+        &Adaptive {
+            target_engagement_deg: 60.0,
+            stepover: 0.1,
+            smoothing_radius: Some(2.0),
+            corner_radius: Some(0.5),
+            loop_radius: Some(1.0),
+            direction: CutDirection::Conventional,
+            feed_modulation: false,
+        }
+    );
+    assert_eq!(b.radii(6.0), (2.0, 0.5, 1.0));
+    let text = job.to_json();
+    assert_eq!(parse(&serde_json::from_str(&text).unwrap()).unwrap(), job);
+    // The defaults are written out as such; the radii only when given.
+    let written: Value =
+        serde_json::from_str(&parse(&planar(json!({ "adaptive": {} }))).unwrap().to_json())
+            .unwrap();
+    assert_eq!(
+        written["setups"][0]["operations"][0]["kind"],
+        json!({ "adaptive": { "target_engagement_deg": 90.0, "stepover": 0.2,
+                              "direction": "climb", "feed_modulation": true } })
+    );
+    assert_eq!(job.setups[0].operations[0].kind.name(), "adaptive");
+    assert_eq!(job.setups[0].operations[0].kind.head(), Head::Spindle);
+    assert!(!job.setups[0].operations[0].kind.needs_solid());
+    // A misspelt field is a parse error, never ignored.
+    let e = planar_errors(json!({ "adaptive": { "target_engagement": 90 } }), |_| {});
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert_eq!(e[0].0, "parse");
+}
+
+/// M4.11: adaptive's parameters are checked at their pointers, its radii against the tool's;
+/// it needs a drawing and a bottom like the other 2D kinds; an entry or a lead it would not
+/// use is `unsupported` (golden rule 2).
+#[test]
+fn adaptive_is_validated_at_its_fields() {
+    let op = "/setups/0/operations/0";
+    let k = |f: &str| format!("{op}/kind/adaptive/{f}");
+    for (params, field) in [
+        (
+            json!({ "target_engagement_deg": 5 }),
+            "target_engagement_deg",
+        ),
+        (
+            json!({ "target_engagement_deg": 181 }),
+            "target_engagement_deg",
+        ),
+        (json!({ "stepover": 0 }), "stepover"),
+        (json!({ "stepover": 0.6 }), "stepover"),
+        // 0.3 engages 66.4°, less than 2° below a target of 68°.
+        (
+            json!({ "stepover": 0.3, "target_engagement_deg": 68 }),
+            "stepover",
+        ),
+        (json!({ "smoothing_radius": -1 }), "smoothing_radius"),
+        (json!({ "corner_radius": 0.1 }), "corner_radius"),
+        // More than the 6 mm tool's radius.
+        (json!({ "corner_radius": 3.5 }), "corner_radius"),
+        (json!({ "loop_radius": 0 }), "loop_radius"),
+        (json!({ "loop_radius": 4 }), "loop_radius"),
+    ] {
+        assert_eq!(
+            planar_errors(json!({ "adaptive": params.clone() }), |_| {}),
+            one("invalid_value", &k(field)),
+            "{params}"
+        );
+    }
+    let e = parse(&planar(
+        json!({ "adaptive": { "stepover": 0.3, "target_engagement_deg": 68 } }),
+    ))
+    .unwrap_err();
+    assert!(
+        e[0].message.contains("engages 66.4°")
+            && e[0].message.contains("use a stepover of at most 0.296"),
+        "{}",
+        e[0].message
+    );
+    // Within the ranges: a target of 180 (slotting allowed), the largest stepover, radii up
+    // to the tool radius.
+    for ok in [
+        json!({ "target_engagement_deg": 180, "stepover": 0.5 }),
+        json!({ "target_engagement_deg": 10, "stepover": 0.001 }),
+        json!({ "smoothing_radius": 0, "corner_radius": 3, "loop_radius": 0.2 }),
+    ] {
+        assert!(
+            planar_errors(json!({ "adaptive": ok.clone() }), |_| {}).is_empty(),
+            "{ok}"
+        );
+    }
+    // A drawing and a bottom, as for the other 2D kinds.
+    assert_eq!(
+        planar_errors(
+            json!({ "adaptive": {} }),
+            |v| v["parts"][0]["source"]["format"] = json!("stl")
+        ),
+        one("unsupported", &format!("{op}/geometry/part"))
+    );
+    assert_eq!(
+        planar_errors(json!({ "adaptive": {} }), |v| v["setups"][0]["operations"]
+            [0]["heights"] =
+            json!({})),
+        one("invalid_value", &format!("{op}/heights/bottom"))
+    );
+    // Its entries are its own: a ramp, a helix or a lead is refused, a plunge is fine.
+    for (linking, field) in [
+        (json!({ "entry": { "ramp": { "angle": 3 } } }), "entry"),
+        (
+            json!({ "entry": { "helix": { "r": 2, "angle": 3 } } }),
+            "entry",
+        ),
+        (json!({ "lead_in": { "arc": { "r": 2 } } }), "lead_in"),
+        (
+            json!({ "lead_out": { "line": { "length": 2 } } }),
+            "lead_out",
+        ),
+    ] {
+        assert_eq!(
+            planar_errors(json!({ "adaptive": {} }), |v| v["setups"][0]["operations"]
+                [0]["linking"] =
+                linking.clone()),
+            one("unsupported", &format!("{op}/linking/{field}")),
+            "{linking}"
+        );
+    }
+    assert!(
+        planar_errors(json!({ "adaptive": {} }), |v| v["setups"][0]["operations"]
+            [0]["linking"] =
+            json!({ "entry": "plunge" }))
+        .is_empty()
+    );
+    // A non-finite number never passes (JSON has none, but a value built in code may).
+    let mut job = parse(&planar(json!({ "adaptive": {} }))).unwrap();
+    if let OpKind::Adaptive(a) = &mut job.setups[0].operations[0].kind {
+        a.target_engagement_deg = f64::NAN;
+        a.stepover = f64::INFINITY;
+        a.corner_radius = Some(f64::NAN);
+    }
+    let codes: Vec<String> = job
+        .validate(&library())
+        .into_iter()
+        .map(|e| e.location.to_string())
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            k("target_engagement_deg"),
+            k("stepover"),
+            k("corner_radius")
+        ]
+    );
+}
+
 /// D30: `verify_part` names an STL part of the job.
 #[test]
 fn verify_part_names_a_3d_part() {
@@ -571,7 +755,7 @@ fn errors_are_reported_together() {
 #[test]
 fn parse_errors_have_lines_and_schema_errors_pointers() {
     let mut v = base();
-    v["setups"][0]["operations"][0]["kind"] = json!({ "adaptive": {} });
+    v["setups"][0]["operations"][0]["kind"] = json!({ "trochoidal": {} });
     let text = serde_json::to_string_pretty(&v).unwrap();
     let e = Job::from_json(&text, &library()).unwrap_err();
     assert_eq!(e[0].code, "parse");

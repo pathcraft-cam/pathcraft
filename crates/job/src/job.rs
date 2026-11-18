@@ -416,6 +416,7 @@ pub enum OpKind {
     Dropcutter(Dropcutter),
     Waterline(Waterline),
     Zlevel(Zlevel),
+    Adaptive(Adaptive),
 }
 
 impl OpKind {
@@ -429,6 +430,7 @@ impl OpKind {
             OpKind::Dropcutter(_) => "dropcutter",
             OpKind::Waterline(_) => "waterline",
             OpKind::Zlevel(_) => "zlevel",
+            OpKind::Adaptive(_) => "adaptive",
         }
     }
 
@@ -576,6 +578,95 @@ pub const POCKET_STEPOVER: f64 = 0.4;
 
 fn pocket_stepover() -> f64 {
     POCKET_STEPOVER
+}
+
+/// Adaptive clearing (Stage A) of the selected regions of a 2D part down to `heights.bottom`:
+/// offset passes with rounded corners, and loops wherever a pass would engage the tool more
+/// than `target_engagement_deg` (architecture §3). It plans on the material the setup's
+/// earlier enabled operations left (the in-process material), so it clears only what remains.
+/// It enters closed material with pairs of vertical plunges of its own, or from places free of
+/// material: `linking.entry` and the leads do not apply to it, and a tool that cannot plunge
+/// needs an open side or a hole where it enters.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Adaptive {
+    /// The largest radial engagement of any level move, in degrees, from 10 to 180 (180: a full
+    /// slot). Default: 90.
+    #[serde(default = "adaptive_target")]
+    pub target_engagement_deg: f64,
+    /// Distance between passes as a fraction of the effective tool diameter, above 0 and at
+    /// most 0.5; a straight pass at it must engage at least 2° less than the target. Default:
+    /// 0.2.
+    #[serde(default = "adaptive_stepover")]
+    pub stepover: f64,
+    /// The radius (mm) the corners of the inner passes are rounded with, used up to the tool
+    /// radius and never below `corner_radius`; 0 or more. Default: the tool radius.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub smoothing_radius: Option<f64>,
+    /// The radius (mm) the corners of the pass along the walls keep, from 0.2 mm to the tool
+    /// radius; what it leaves in the walls' corners is reported (`engagement_limited`).
+    /// Default: a twentieth of the tool diameter, at least 0.2 mm.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corner_radius: Option<f64>,
+    /// The radius (mm) of a corner loop or groove circle, from 0.2 mm to the tool radius.
+    /// Default: the tool radius.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loop_radius: Option<f64>,
+    /// Default: `climb`.
+    #[serde(default)]
+    pub direction: CutDirection,
+    /// Each move's feed is scaled by the engagement it was planned with, at equal maximum chip
+    /// load with a straight pass at `stepover`, within 0.2 to 3 times `feeds.cut` and the
+    /// machine's limits. Default: true.
+    #[serde(default = "yes")]
+    pub feed_modulation: bool,
+}
+
+impl Default for Adaptive {
+    fn default() -> Self {
+        Adaptive {
+            target_engagement_deg: ADAPTIVE_TARGET_DEG,
+            stepover: ADAPTIVE_STEPOVER,
+            smoothing_radius: None,
+            corner_radius: None,
+            loop_radius: None,
+            direction: CutDirection::default(),
+            feed_modulation: true,
+        }
+    }
+}
+
+/// Adaptive clearing's default engagement target (degrees) and its range.
+pub const ADAPTIVE_TARGET_DEG: f64 = 90.0;
+pub const ADAPTIVE_MIN_TARGET_DEG: f64 = 10.0;
+pub const ADAPTIVE_MAX_TARGET_DEG: f64 = 180.0;
+/// Adaptive clearing's default stepover and its largest (fractions of the diameter).
+pub const ADAPTIVE_STEPOVER: f64 = 0.2;
+pub const ADAPTIVE_MAX_STEPOVER: f64 = 0.5;
+/// How much (degrees) less than the target a straight pass at the stepover must engage.
+pub const ADAPTIVE_STEPOVER_HEADROOM_DEG: f64 = 2.0;
+/// The smallest corner and loop radius (mm).
+pub const ADAPTIVE_MIN_RADIUS: f64 = 0.2;
+
+fn adaptive_target() -> f64 {
+    ADAPTIVE_TARGET_DEG
+}
+
+fn adaptive_stepover() -> f64 {
+    ADAPTIVE_STEPOVER
+}
+
+impl Adaptive {
+    /// The smoothing, corner and loop radii (mm) for a tool of effective diameter `d`: the
+    /// given ones, else the defaults the format names.
+    pub fn radii(&self, d: f64) -> (f64, f64, f64) {
+        (
+            self.smoothing_radius.unwrap_or(0.5 * d),
+            self.corner_radius
+                .unwrap_or((0.05 * d).max(ADAPTIVE_MIN_RADIUS)),
+            self.loop_radius.unwrap_or(0.5 * d),
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]

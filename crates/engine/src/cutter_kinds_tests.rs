@@ -68,6 +68,7 @@ fn every_kind() -> Vec<Value> {
         json!({ "facing": {} }),
         json!({ "profile": {} }),
         json!({ "pocket": {} }),
+        json!({ "adaptive": {} }),
         json!({ "drill": {} }),
         json!({ "dropcutter": { "stepover": 1 } }),
         json!({ "waterline": {} }),
@@ -80,13 +81,14 @@ fn every_kind() -> Vec<Value> {
             OpKind::Facing(_) => 0,
             OpKind::Profile(_) => 1,
             OpKind::Pocket(_) => 2,
-            OpKind::Drill(_) => 3,
-            OpKind::Dropcutter(_) => 4,
-            OpKind::Waterline(_) => 5,
-            OpKind::Zlevel(_) => 6,
+            OpKind::Adaptive(_) => 3,
+            OpKind::Drill(_) => 4,
+            OpKind::Dropcutter(_) => 5,
+            OpKind::Waterline(_) => 6,
+            OpKind::Zlevel(_) => 7,
         });
     }
-    assert_eq!(seen, (0..7).collect::<Vec<_>>());
+    assert_eq!(seen, (0..8).collect::<Vec<_>>());
     kinds
 }
 

@@ -63,10 +63,11 @@ use serde_json::Value;
 use serde_json::json;
 
 /// The operation kinds the Toolpaths tab adds, as the job format names them.
-pub const OP_KINDS: [(&str, &str); 7] = [
+pub const OP_KINDS: [(&str, &str); 8] = [
     ("facing", "Add facing"),
     ("profile", "Add profile"),
     ("pocket", "Add pocket"),
+    ("adaptive", "Add adaptive clearing"),
     ("drill", "Add drill"),
     ("zlevel", "Add Z-level roughing"),
     ("dropcutter", "Add raster finishing"),
@@ -137,6 +138,7 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         "Add facing" => Icon::Facing,
         "Add profile" => Icon::Profile,
         "Add pocket" => Icon::Pocket,
+        "Add adaptive clearing" => Icon::Adaptive,
         "Add drill" => Icon::Drill,
         "Add Z-level roughing" => Icon::ZLevel,
         "Add raster finishing" => Icon::Raster,
@@ -190,6 +192,10 @@ pub fn what(label: &str) -> Option<&'static str> {
         }
         "Add pocket" => {
             "Opens the editor of a new pocket operation: clears the area inside a contour"
+        }
+        "Add adaptive clearing" => {
+            "Opens the editor of a new adaptive clearing: clears the area inside a contour, \
+             keeping the tool's engagement within a target"
         }
         "Add drill" => "Opens the editor of a new drill operation: drills the drawing's holes",
         "Add Z-level roughing" => {

@@ -27,6 +27,7 @@ impl OpKind {
             OpKind::Facing(_)
             | OpKind::Profile(_)
             | OpKind::Pocket(_)
+            | OpKind::Adaptive(_)
             | OpKind::Drill(_)
             | OpKind::Dropcutter(_)
             | OpKind::Waterline(_)
@@ -37,9 +38,11 @@ impl OpKind {
     /// The cutters the kind cuts with, in words: "flat end mills".
     pub fn cutters_taken(&self) -> &'static str {
         match self {
-            OpKind::Facing(_) | OpKind::Profile(_) | OpKind::Pocket(_) | OpKind::Drill(_) => {
-                "flat end mills"
-            }
+            OpKind::Facing(_)
+            | OpKind::Profile(_)
+            | OpKind::Pocket(_)
+            | OpKind::Adaptive(_)
+            | OpKind::Drill(_) => "flat end mills",
             OpKind::Dropcutter(_) | OpKind::Waterline(_) | OpKind::Zlevel(_) => {
                 "flat, ball and bull-nose end mills"
             }

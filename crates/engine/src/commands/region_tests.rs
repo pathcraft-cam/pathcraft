@@ -137,6 +137,30 @@ fn a_pocket_clears_its_rectangle_in_the_workpiece_frame() {
     );
 }
 
+/// Adaptive clearing (M4.11) keeps its passes in the pocket's zone: the same area as the
+/// pocket's, under its own kind.
+#[test]
+fn adaptive_clearing_shows_the_pockets_area() {
+    let pocket = region(
+        "07-pocket-rect",
+        json!({ "op": op_of("07-pocket-rect", 0, |_| {}) }),
+    )
+    .unwrap();
+    let op = op_of("07-pocket-rect", 0, |op| {
+        op["kind"] = json!({ "adaptive": {} });
+        // Its entries are its own: the pocket's helix does not apply to it.
+        op.as_object_mut().unwrap().remove("linking");
+    });
+    let r = region("07-pocket-rect", json!({ "op": op })).unwrap();
+    let (a, p) = (&r["value"], &pocket["value"]);
+    assert_eq!(a["kind"], json!("adaptive"));
+    assert_eq!(a["areas"], p["areas"]);
+    assert_eq!(
+        (&a["z"], &a["tool_diameter"]),
+        (&p["z"], &p["tool_diameter"])
+    );
+}
+
 #[test]
 fn a_pocket_of_the_outer_and_inner_contour_leaves_the_inner_one_standing() {
     // Corpus 12: the 60 × 40 mm rectangle (5 mm radii) and the 20 mm circle in its middle,

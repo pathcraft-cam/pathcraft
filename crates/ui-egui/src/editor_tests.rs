@@ -1086,3 +1086,105 @@ fn the_3d_operation_editors_add_and_change_zlevel_raster_and_waterline() {
     );
     h.get_by_label_contains("⚠ 10 mm is more than the tool diameter 6 mm");
 }
+
+/// M4.11: the Toolpaths tab adds adaptive clearing with its own fields (its tool's note says it
+/// makes its own entries, and it offers no entry or leads); a pocket's rest machining and feed
+/// modulation are switches that reach the job; the validator marks a bad engagement target and
+/// nothing is sent.
+#[test]
+fn the_adaptive_editor_and_the_rest_and_feed_modulation_switches_reach_the_job() {
+    let mut h = ui(shell_with(files()));
+    build_pocket_job(&mut h);
+    let feeds = [
+        ("Spindle (rpm)", "18000"),
+        ("Cut feed (mm/min)", "1000"),
+        ("Plunge feed (mm/min)", "300"),
+    ];
+    let advanced = |h: &mut Harness<'_, Shell>, field: &str| {
+        if h.query_by_label(field).is_none() {
+            click(h, "Advanced operation fields");
+        }
+    };
+
+    click(&mut h, "Toolpaths");
+    click(&mut h, "Add adaptive clearing");
+    h.get_by_label_contains(crate::editors::ADAPTIVE_ENTRY_NOTE);
+    type_into(&mut h, "Operation name", "clear");
+    for (label, text) in feeds {
+        type_into(&mut h, label, text);
+    }
+    type_into(&mut h, "Bottom (mm)", "-4");
+    type_into(&mut h, "Engagement target (deg)", "80");
+    type_into(&mut h, "Stepover (× Ø)", "0.15");
+    advanced(&mut h, "Corner radius (mm)");
+    // The radii show the defaults of the 6 mm tool; no entry or lead is offered.
+    for label in ["Entry", "Lead-in", "Lead-out", "Ramp feed (mm/min)"] {
+        assert!(h.query_by_label(label).is_none(), "{label}");
+    }
+    type_into(&mut h, "Corner radius (mm)", "0.5");
+    choose(&mut h, "Direction", "Conventional");
+    click(&mut h, "Add the operation");
+    let ops = h.state().job().unwrap()["setups"][0]["operations"].clone();
+    assert_eq!(
+        ops.as_array().map(Vec::len),
+        Some(2),
+        "{:?}",
+        h.state().problem_lines()
+    );
+    assert_eq!(ops[1]["id"], json!("clear"));
+    assert_eq!(
+        ops[1]["kind"],
+        json!({ "adaptive": { "target_engagement_deg": 80.0, "stepover": 0.15,
+                              "corner_radius": 0.5, "direction": "conventional",
+                              "feed_modulation": true } })
+    );
+    assert_eq!(ops[1]["linking"]["entry"], json!("plunge"));
+
+    // A target beyond a full slot: the validator marks the field and nothing is sent.
+    let before = h.state().job().cloned();
+    type_into(&mut h, "Engagement target (deg)", "200");
+    click(&mut h, "Apply operation");
+    assert_eq!(h.state().job().cloned(), before);
+    assert_eq!(ids(h.state()).last(), Some(&"job.validate"));
+    let m = h.state().problem_lines();
+    assert!(
+        m.iter()
+            .any(|l| l.contains("/setups/0/operations/1/kind/adaptive/target_engagement_deg")),
+        "{m:?}"
+    );
+    h.get_by_label_contains("⚠ must be from 10 to 180 degrees");
+
+    // The pocket's feed modulation (Advanced), one op.update.
+    h.state_mut().ws.selection = Selection::Op("pocket".into());
+    h.run();
+    advanced(&mut h, "Feed modulation");
+    click(&mut h, "Feed modulation");
+    click(&mut h, "Apply operation");
+    let op = &h.state().job().unwrap()["setups"][0]["operations"][0];
+    assert_eq!(op["kind"]["pocket"]["feed_modulation"], json!(true));
+    assert_eq!(ids(h.state()).last(), Some(&"op.update"));
+    // Rest machining, off and absent, is not written (`Field::omit_false`).
+    assert_eq!(
+        h.state()
+            .log()
+            .iter()
+            .rfind(|r| r.id == "op.update")
+            .unwrap()
+            .params,
+        json!({ "id": "pocket", "changes": { "kind": { "pocket": { "feed_modulation": true } } } })
+    );
+
+    // A rest pocket after it: the switch is among the pocket's own fields.
+    click(&mut h, "Add pocket");
+    type_into(&mut h, "Operation name", "rest");
+    for (label, text) in feeds {
+        type_into(&mut h, label, text);
+    }
+    type_into(&mut h, "Bottom (mm)", "-4");
+    click(&mut h, "Rest machining");
+    click(&mut h, "Add the operation");
+    let op = &h.state().job().unwrap()["setups"][0]["operations"][2];
+    assert_eq!(op["id"], json!("rest"), "{:?}", h.state().problem_lines());
+    assert_eq!(op["kind"]["pocket"]["rest"], json!(true));
+    assert_eq!(op["kind"]["pocket"]["feed_modulation"], json!(false));
+}

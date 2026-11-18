@@ -85,10 +85,12 @@
 //! loop's exact disc) out of it with `geom::difference`, which is the work `feed::modulate`
 //! would repeat.
 //!
-//! **What comes later.** M4.7 plans a Z-level's material with
-//! `clear_level`, which takes the passes, the zone and the material apart from any job. M4.11
-//! gives [`Adaptive`] its operation kind; the kind reads the in-process material
-//! (`reads_material`), since the plan depends on what the earlier operations left.
+//! **What comes later.** M4.7 plans a Z-level's material with `clear_level`, which takes the
+//! passes, the zone and the material apart from any job.
+//!
+//! **The operation kind.** `pathcraft_job::Adaptive` is the job's `adaptive` kind;
+//! `crate::adaptive_params` turns it into [`Adaptive`], and the kind reads the in-process
+//! material (`reads_material`), since the plan depends on what the earlier operations left.
 //!
 //! **Determinism.** A region's level is planned by plain loops in a fixed order; the levels
 //! with different material are planned side by side with the order-preserving `par` map, and
@@ -186,8 +188,8 @@ const MIN_LEFT: f64 = 1e-4;
 /// How far (mm) above a level its material is taken (as `pocket` does).
 const EPS: f64 = 1e-9;
 
-/// The parameters of adaptive clearing. The job format gets the kind with M4.11; until then a
-/// caller builds this itself.
+/// The parameters of adaptive clearing, from the job's `adaptive` kind
+/// (`crate::adaptive_params`) or built by a caller.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Adaptive {
     /// The largest radial engagement of a level move, degrees
