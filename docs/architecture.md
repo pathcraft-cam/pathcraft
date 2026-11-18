@@ -405,11 +405,9 @@ closed part mesh (oracle.md §1), and a drawing is not a solid. A setup's `verif
 modelled independently of the strategies, it catches their mistakes, including a misread
 `side`. A setup whose operations machine one 3D part is judged against that part. Without
 either, the part is derived from the drawing and the operations: the stock minus what each
-operation removes down to its bottom (pocket and profile `inside`: their regions; profile
+operation removes down to its bottom (pocket, adaptive and profile `inside`: their regions; profile
 `outside`: everything outside them; profile `on`: a band of the tool diameter along the curves;
-drill: the drawn circles; facing: everything above its bottom). The reference does not derive
-adaptive clearing, so a setup with an enabled `adaptive` operation and no `verify_part` is
-`unsupported` at `verify_part`, never judged against a part that leaves its cut out. Operations
+drill: the drawn circles; facing: everything above its bottom). Operations
 on several parts, or on 3D parts and drawings together, need `verify_part`. The run says which part it judged
 against (a `verify_part` info).
 
