@@ -803,10 +803,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
   oracle reads more (a ring 0.035 mm outside the edge on a 0.05 mm grid): on a 24 × 16 mm
   pocket 3 mm deep in two levels, 6 mm tool, target 90°, 93.9° where the plan says 87.4°, within
   the D71 limit by 1.1° (`engine::engagement_tests`). The corpus pockets are compared in M4.12.
-- The part derived from a drawing (`pathcraft-reference`, an oracle path, D36) has no reading
-  of `adaptive`, whose removal is a pocket's (its regions down to its bottom): a setup with an
-  adaptive operation needs `verify_part`, else `job.run` is `unsupported` at it. The reference's
-  arm for it is the owner's to assign.
 - `op.region` shades an adaptive operation with its pocket's area; the slivers its corner
   radius leaves in the walls' corners (reported as `engagement_limited`) are not cut out of it.
 - `geom::offset` fails on a region that pinches to zero width: an island exactly two offset

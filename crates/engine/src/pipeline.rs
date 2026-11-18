@@ -701,25 +701,6 @@ fn verification_part(
             Some((*one).to_owned()),
         )),
         list if !list.is_empty() && list.iter().all(drawing) => {
-            // The reference (an oracle path, D36) derives what pocket, profile, drill and facing
-            // remove; it has no reading of adaptive clearing yet, so such a setup names its
-            // finished shape itself.
-            if let Some(op) = s
-                .operations
-                .iter()
-                .find(|o| o.enabled && matches!(o.kind, pathcraft_job::OpKind::Adaptive(_)))
-            {
-                return Err(CommandError::new(
-                    code::UNSUPPORTED,
-                    format!(
-                        "operation `{}` is adaptive clearing, and the part derived from a drawing \
-                         does not cover adaptive clearing yet; set the setup's `verify_part` to \
-                         an STL, STEP or 3MF model of the finished shape",
-                        op.id
-                    ),
-                )
-                .at(at("/verify_part")));
-            }
             let cuts = setup_cuts(loaded, setup, context, parts)?;
             let mesh = pathcraft_reference::derive::derived_part(context.stock, &cuts).map_err(|e| {
                 CommandError::new(

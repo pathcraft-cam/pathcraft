@@ -189,37 +189,24 @@ fn an_adaptive_pocket_runs_and_verifies_against_its_finished_shape() {
     );
 }
 
-/// The reference derives no part for adaptive clearing yet (an oracle path): without
-/// `verify_part` the run is `unsupported` at it and names the remedy, never verified against a
-/// part that leaves the pocket out.
+/// Without `verify_part` a setup of adaptive clearing on a drawing is judged against the part
+/// the reference derives from the drawing and the operations (#284: adaptive removes what a
+/// pocket removes): the run passes the oracle and says which part it judged against.
 #[test]
-fn without_verify_part_the_run_names_the_finished_shape_it_needs() {
+fn without_verify_part_the_run_is_judged_against_the_derived_part() {
     let j = job(json!({}), &[], false);
     let mut ctx = ctx_with(&files(&j));
-    let e = call(&mut ctx, "job.run", json!({ "path": "j/job.json" })).unwrap_err();
-    assert_eq!(e.code, code::UNSUPPORTED, "{e}");
+    let v = call(&mut ctx, "job.run", json!({ "path": "j/job.json" })).unwrap();
+    assert_eq!(v["value"]["report"]["pass"], json!(true), "{v}");
+    let diags = v["diagnostics"].as_array().unwrap();
     assert!(
-        e.message.contains("operation `clear` is adaptive clearing")
-            && e.message.contains("`verify_part`"),
-        "{e}"
+        diags.iter().any(|d| d["code"] == json!("verify_part")
+            && d["message"]
+                .as_str()
+                .unwrap()
+                .contains("derived from the drawing and the operations")),
+        "{diags:?}"
     );
-    assert_eq!(
-        e.location,
-        Some(Location::File {
-            path: "j/job.json".into(),
-            pointer: Some("/setups/0/verify_part".into()),
-            line: None,
-            column: None,
-        })
-    );
-    // Planning alone needs no finished shape.
-    let v = call(
-        &mut ctx,
-        "toolpath.generate",
-        json!({ "path": "j/job.json" }),
-    )
-    .unwrap();
-    assert!(v["value"]["operations"][0]["chains"].as_u64().unwrap() > 0);
 }
 
 /// Adaptive clearing plans on what the earlier operations left: after a pocket of the same
