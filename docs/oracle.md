@@ -540,7 +540,9 @@ across items (a maximum with its tie-break, a float sum, a count, the order of f
 budget) is evaluated afterwards on the calling thread, in the order a single loop has. No item
 passes a checkpoint: the calling thread passes them between the maps, a few rows or a few hundred
 cells apart. The parallel parts are the positions of an engagement measurement (step 3c), the
-per-cell values of the comparison with the part (step 4), the disc filter of the flat closing
+per-cell values of the comparison with the part (step 4), the dilation of the part's envelope by
+`allowance_xy` (the same disc filter; a part with a height of −0.0 keeps the per-cell loop, where
+the order of the operands decides the sign of a zero), the disc filter of the flat closing
 (one column band per thread, each cell with the same operands in the same order) and the cells of
 the profile closing (walked together on a shared table of `drop` values; the work is counted in
 cell order as one thread counts it, so the same cells go without a height past the cap). The

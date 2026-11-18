@@ -1756,9 +1756,41 @@ impl<'a> Run<'a> {
         // stepover holds on a steep wall. Gouges and the safety checks keep the axial heights.
         let normal =
             |k: usize, above: f64| -> f64 { above * part_cos.get(k).map_or(1.0, |&c| c as f64) };
-        // Dilation of the part's envelope by allowance_xy, evaluated only where needed.
+        // Dilation of the part's envelope by allowance_xy: the maximum of the part's height over
+        // the disc of cells within the allowance. The plain loop below takes it per cell; the
+        // disc filter of the achievable surface takes the same maximum for every cell at once
+        // (on several cores, `par`), so its table is read where it exists. A maximum of the
+        // same numbers is the same number in any order, except that of +0 and −0 the order
+        // decides the sign: a part with a height of −0.0 keeps the plain loop.
         let allow_disc = achievable::disc(e.allowance_xy, g.cell);
+        let mut dilation: Vec<f64> = Vec::new();
+        if e.allowance_xy > 0.0 && !part_h.iter().any(|&p| p == 0.0 && p.is_sign_negative()) {
+            let whole = achievable::Window {
+                i0: 0,
+                i1: g.nx,
+                j0: 0,
+                j1: g.ny,
+            };
+            let heights: Vec<f64> = (0..g.ny)
+                .flat_map(|j| (0..g.nx).map(move |i| (i, j)))
+                .map(|(i, j)| ph_at(i, j))
+                .collect();
+            cancel.check()?;
+            dilation = achievable::disc_filter(
+                &heights,
+                whole,
+                whole,
+                &allow_disc,
+                achievable::Op::Max,
+                cancel,
+            )?;
+        }
         let dilated = |i: usize, j: usize| -> f64 {
+            if i < g.nx
+                && let Some(&d) = dilation.get(j * g.nx + i)
+            {
+                return d;
+            }
             let mut best = f64::NEG_INFINITY;
             for &(dj, w) in &allow_disc {
                 for di in -w..=w {
