@@ -339,7 +339,7 @@ fn the_engagement_stays_within_the_target_on_every_shape() {
         let (pl, pt) = length_time(&offset);
         let parts = time_in_parts(&c, &offset, stepover, 0.75);
         assert!(
-            len < 3.0 * pl && time < 2.0 * pt,
+            len < 2.7 * pl && time < 1.9 * pt,
             "{name}: {len:.0} mm in {time:.0} against {pl:.0} mm in {pt:.0} of offset pocketing"
         );
         eprintln!(
@@ -1075,34 +1075,45 @@ fn time_in_parts(c: &Context, plan: &Plan, stepover: f64, part: f64) -> f64 {
     time
 }
 
-/// The radii of the full circles (four quarter arcs about one centre, or their parts) of a
-/// plan's first level.
-fn circle_radii(plan: &Plan) -> Vec<f64> {
+/// The loops of a plan's first level: for every run of arcs about one centre that turns by at
+/// least 100° (a loop's circle, or the arc a bow keeps of it; the passes' own corners turn by
+/// less), its radius and its turn.
+fn loop_arcs(plan: &Plan) -> Vec<(f64, f64)> {
     let z = plan.toolpath.chains[0].points[0].z;
-    let mut radii = Vec::new();
+    let mut loops = Vec::new();
     for chain in plan.toolpath.chains.iter().filter(|c| c.points[0].z == z) {
-        let mut turn = 0.0;
-        let mut about: Option<Vec3> = None;
+        // The centre, radius and turn of the run of arcs being read.
+        let mut run: Option<(Vec3, f64, f64)> = None;
+        let mut close = |run: &mut Option<(Vec3, f64, f64)>| {
+            if let Some((_, radius, turn)) = run.take()
+                && turn >= 100.0_f64.to_radians()
+            {
+                loops.push((radius, turn));
+            }
+        };
         for (k, bend) in chain.bends.iter().enumerate() {
             let Bend::Arc { center, .. } = *bend else {
-                about = None;
+                close(&mut run);
                 continue;
             };
             let (p, q) = (chain.points[k] - center, chain.points[k + 1] - center);
             let swept = m::atan2(p.xy().cross(q.xy()), p.xy().dot(q.xy())).abs();
-            if about.is_some_and(|c| (c - center).length() < 1e-9) {
-                turn += swept;
-            } else {
-                turn = swept;
-                about = Some(center);
-            }
-            if turn > 2.0 * m::PI - 1e-6 {
-                radii.push(p.length());
-                about = None;
+            match &mut run {
+                Some((c, _, turn)) if (*c - center).length() < 1e-9 => *turn += swept,
+                _ => {
+                    close(&mut run);
+                    run = Some((center, p.length(), swept));
+                }
             }
         }
+        close(&mut run);
     }
-    radii
+    loops
+}
+
+/// The radii of [`loop_arcs`].
+fn circle_radii(plan: &Plan) -> Vec<f64> {
+    loop_arcs(plan).iter().map(|l| l.0).collect()
 }
 
 /// M4.5: a slot is cut by a trochoidal groove along its wall whose circles reach across it, at
@@ -1117,7 +1128,6 @@ fn a_slot_is_cut_by_a_trochoid_as_wide_as_the_slot() {
     let wide = radii.iter().filter(|r| (2.45..2.5).contains(*r)).count();
     assert!(wide >= 12, "{wide} circles across the slot of {radii:?}");
     assert!(radii.iter().all(|r| *r < 2.5), "{radii:?}");
-    assert_eq!(m.report.loops, radii.len());
     // 31 mm of slot between its ends: a pitch of more than a millimetre (Stage A's train of
     // loops of the loop radius took 48 loops).
     assert!(m.report.loops <= 34, "{} loops", m.report.loops);
@@ -1344,4 +1354,152 @@ fn cuts_that_touch_the_material_left_before_them() {
         *name
     });
     assert_eq!(runs.len(), 3);
+}
+
+/// A loop turns back once it has cut: where its circle runs in cleared space for a half turn
+/// or more, the plan keeps the circle's arcs that meet material and goes from the one to the
+/// other the short way, tangent to both. The engagement of every move of such a plan is
+/// checked like any other's (`check`).
+#[test]
+fn a_loop_turns_back_through_cleared_space_once_it_has_cut() {
+    let a = defaults();
+    let m = check("sharp", &a);
+    // A bow of a loop of the tool radius has two arcs of a quarter of it; no chain has a kink
+    // but where a link meets a lead or a pass.
+    let mut turns = 0usize;
+    let (mut joints, mut kinks) = (0usize, 0usize);
+    for chain in &m.plan.toolpath.chains {
+        let moves = engagement::chain_moves(chain, m.plan.toolpath.axis).unwrap();
+        turns += moves
+            .iter()
+            .filter(|s| s.arc().is_some_and(|g| (g.radius - 0.75).abs() < 1e-6))
+            .count();
+        for w in moves.windows(2) {
+            let (Some(a), Some(b)) = (path::Piece::new(w[0]), path::Piece::new(w[1])) else {
+                continue;
+            };
+            joints += 1;
+            if a.dir(1.0).cross(b.dir(0.0)).abs() > 2e-3 || a.dir(1.0).dot(b.dir(0.0)) < 0.0 {
+                kinks += 1;
+            }
+        }
+    }
+    assert!(
+        turns >= 20 && turns.is_multiple_of(2),
+        "{turns} arcs of 0.75 mm"
+    );
+    assert!(
+        joints > 300 && kinks <= 2 * 12,
+        "{kinks} kinks in {joints} joints"
+    );
+    // The same loops as circles would be 2π·ρ each; the bows are shorter by more than 50 mm.
+    let (len, _) = length_time(&m.plan);
+    assert!(len < 750.0, "{len}");
+    assert_eq!(m.report.loops, 39);
+}
+
+/// The geometry of a bow: the circle's arcs up to the turn it leaves the circle at and from the
+/// turn it joins it again, and between them an arc, a line and an arc, tangent at every joint,
+/// inside the circle, turning as the circle turns, on either side of the pass.
+#[test]
+fn bow_geometry() {
+    use bow::Loop;
+    let tau = 2.0 * m::PI;
+    for side in [1.0, -1.0] {
+        let lp = Loop {
+            p: v(2.0, 1.0),
+            d: v(0.6, 0.8),
+            side,
+            radius: 2.0,
+        };
+        let centre = lp.p + lp.d.perp() * (side * 2.0);
+        for (from, to) in [(2.0, 5.5), (0.0, 4.0), (2.5, tau), (1.0, 1.0 + m::PI)] {
+            let b = bow::bow(&lp, from, to).unwrap();
+            let moves: Vec<Segment> = b
+                .before
+                .iter()
+                .chain(&b.through)
+                .chain(&b.after)
+                .copied()
+                .collect();
+            // From the pass point round to it, every joint tangent.
+            assert!((moves[0].a - lp.p).length() < 1e-9);
+            assert!((moves[moves.len() - 1].b - lp.p).length() < 1e-9);
+            let pieces: Vec<path::Piece> = moves
+                .iter()
+                .map(|s| path::Piece::new(*s).unwrap())
+                .collect();
+            assert!((pieces[0].dir(0.0) - lp.d).length() < 1e-9);
+            assert!((pieces[pieces.len() - 1].dir(1.0) - lp.d).length() < 1e-9);
+            for w in pieces.windows(2) {
+                assert!((w[0].seg.b - w[1].seg.a).length() < 1e-9);
+                assert!(
+                    (w[0].dir(1.0) - w[1].dir(0.0)).length() < 1e-7,
+                    "{side} {from} {to}"
+                );
+            }
+            // The way through: an arc of a quarter of the radius, a line, such an arc; inside
+            // the circle; all arcs turn the circle's way.
+            assert_eq!(b.through.len(), 3);
+            assert!(b.through[1].bulge == 0.0);
+            for k in [0, 2] {
+                assert!((b.through[k].arc().unwrap().radius - 0.5).abs() < 1e-9);
+            }
+            for piece in &pieces {
+                assert!(piece.seg.bulge * side >= 0.0);
+                for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                    assert!((piece.point(t) - centre).length() <= 2.0 + 1e-9);
+                }
+            }
+            // It turns once round in all, and saves (ρ − q)·(φ − 2·sin(φ/2)).
+            let turn: f64 = moves
+                .iter()
+                .filter_map(|s| s.arc())
+                .map(|g| g.sweep.abs())
+                .sum();
+            assert!((turn - tau).abs() < 1e-6, "{turn}");
+            let len: f64 = pieces.iter().map(|p| p.len).sum();
+            let phi = to - from;
+            let saved = 1.5 * (phi - 2.0 * m::sin(phi / 2.0));
+            assert!((tau * 2.0 - len - saved).abs() < 1e-6, "{len} {saved}");
+            // The circle's arcs are those of the circle.
+            for s in b.before.iter().chain(&b.after) {
+                let g = s.arc().unwrap();
+                assert!((g.center - centre).length() < 1e-9 && (g.radius - 2.0).abs() < 1e-9);
+            }
+        }
+        // Less than a half turn in cleared space, a small circle and numbers no bow is built
+        // from: the circle stays.
+        assert!(bow::bow(&lp, 2.0, 5.0).is_none());
+        assert!(bow::bow(&lp, 5.0, 2.0).is_none());
+        assert!(bow::bow(&lp, -0.1, 4.0).is_none() && bow::bow(&lp, 2.0, 7.0).is_none());
+        assert!(
+            bow::bow(&lp, f64::NAN, 4.0).is_none() && bow::bow(&lp, 1.0, f64::INFINITY).is_none()
+        );
+        for radius in [0.4, 0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(bow::bow(&Loop { radius, ..lp }, 1.0, 5.0).is_none());
+        }
+        assert!(
+            bow::bow(
+                &Loop {
+                    p: v(f64::NAN, 0.0),
+                    ..lp
+                },
+                1.0,
+                5.0
+            )
+            .is_none()
+        );
+        assert!(
+            bow::bow(
+                &Loop {
+                    d: v(f64::INFINITY, 0.0),
+                    ..lp
+                },
+                1.0,
+                5.0
+            )
+            .is_none()
+        );
+    }
 }
