@@ -529,6 +529,24 @@ cells past the cap are judged against the target alone, which never excuses left
 report counts them (`achievable_skipped_cells`; test
 `a_job_just_past_its_work_budget_is_reported_with_its_skipped_cells`).
 
+**Several cores.** With its `parallel` feature (on by default; native targets only, so the wasm32
+build runs the same loops in order) the oracle runs independent work of one check on several
+cores (`oracle/src/par.rs`, rayon's pool, `RAYON_NUM_THREADS`). A report, the final stock and
+the number of checkpoints a run passes are the same on any number of threads, byte for byte
+(tests in `oracle/tests/threads.rs`; `cargo xtask golden` runs every corpus program with 1 and 8
+threads). The rule that gives this: what runs in parallel is an order-preserving map whose items
+are pure functions of their index and of data nobody writes meanwhile; whatever accumulates
+across items (a maximum with its tie-break, a float sum, a count, the order of findings, the work
+budget) is evaluated afterwards on the calling thread, in the order a single loop has. No item
+passes a checkpoint: the calling thread passes them between the maps, a few rows or a few hundred
+cells apart. The parallel parts are the positions of an engagement measurement (step 3c), the
+per-cell values of the comparison with the part (step 4), the disc filter of the flat closing
+(one column band per thread, each cell with the same operands in the same order) and the cells of
+the profile closing (walked together on a shared table of `drop` values; the work is counted in
+cell order as one thread counts it, so the same cells go without a height past the cap). The
+sweep and the exact part check run on one core: a move's cut depends on the stock the moves
+before it left.
+
 ## 4. Analytic tests (known answers)
 
 * **Volume**: facing, and a circular pocket cut with arcs, with a flat end mill, compared with
