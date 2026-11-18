@@ -889,7 +889,7 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - A wrapped operation plans with a round footprint and refuses a tool too large for the
   cylinder; offsetting by the true footprint on the unrolled plane would lift that limit.
 
-**Code structure** (tech-debt review of `main` at #281, 2026-11-17)
+**Code structure** (tech-debt review of `main` at #286, 2026-11-18)
 
 The five changes that would most lower the cost of later work, smallest first; each ships on its
 own, as a `chore:` pull request unless a package takes it. Effort is S, M or L. Read from the
@@ -907,7 +907,7 @@ code, not measured. The oracle's paths were not reviewed (D33).
    declared in four modules and re-exported by two. The step-down default, its checks and the
    level count are written out in facing, profile, pocket, adaptive, waterline and zlevel, each
    with its own error wording; the allowance check is pasted into the three 3D modules. The
-   `Strategy` trait is implemented by four kinds, bypassed by three and used as a bound by none.
+   `Strategy` trait is implemented by four kinds, bypassed by four and used as a bound by none.
    Change, in two steps: the segment helpers go to `geom` (a `Shared change:` pull request); then
    one `strategy::heights` resolves top, bottom, step, levels and allowances, and every kind
    plans the same way. Risk: low. The helpers are identical code, so every golden stays byte for
@@ -940,7 +940,8 @@ code, not measured. The oracle's paths were not reviewed (D33).
    `step_down` as the validator does) and as string matches in the UI (`is_planar`, `solid`,
    `walls` and `levels` in `editors/fields.rs`, `KINDS_3D` in `ribbon.rs`, `labels.rs`). The
    format's defaults are split: stepovers in `job`, the step down in `strategy`, and copies in
-   the UI that a test pins. Every operation of M5 (V-carving, engraving) pays this again. Change:
+   the UI that a test pins. Adaptive (M4.11) is named in eleven places of the UI's code, in six
+   files; every operation of M5 (V-carving, engraving) pays the same again. Change:
    methods on `OpKind` in `pathcraft-job`, beside `needs_solid`, `takes_cutter` and `head` and
    like them an exhaustive match (geometry class, which height and linking fields apply, the
    defaults), read by the validator and the strategies; the UI reads them through a read-only

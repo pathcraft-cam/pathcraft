@@ -112,7 +112,7 @@ Agent time is not what limits progress; these items are (D39). In order:
 
 ## Code structure
 
-The tech-debt review of 2026-11-17 names the five changes that would most lower the cost of
+The tech-debt review of 2026-11-18 names the five changes that would most lower the cost of
 later work (a native front-end crate, shared strategy helpers, a typed command contract for the
 UI, out-of-date states from the engine's keys, what each operation kind reads said once). They
 are in [docs/roadmap.md, "Open"](docs/roadmap.md#open) under "Code structure", ordered as small
