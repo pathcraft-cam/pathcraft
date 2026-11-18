@@ -524,9 +524,10 @@ branch and bound: offsets nearest first, a maximum (minimum) stopping once the f
 cannot beat it; `drop` is shared between cells. Every skipped term is no better in floating point
 (rounding is monotone), so it agrees with the loops bit for bit too (test
 `the_profile_closing_is_the_brute_force_bit_for_bit`). Its work is capped at
-`PROFILE_WORK_CAP` offset evaluations (2·10⁹, about seconds: a value proposed to the owner);
+`PROFILE_WORK_CAP` offset evaluations (2·10¹⁰, about two minutes: the owner's value, D72);
 cells past the cap are judged against the target alone, which never excuses leftover, and the
-report counts them (`achievable_skipped_cells`).
+report counts them (`achievable_skipped_cells`; test
+`a_job_just_past_its_work_budget_is_reported_with_its_skipped_cells`).
 
 ## 4. Analytic tests (known answers)
 
