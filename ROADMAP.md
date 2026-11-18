@@ -110,5 +110,13 @@ Agent time is not what limits progress; these items are (D39). In order:
       where the docs site is hosted while the repository is private (M5.33).
 11. Open pull requests waiting for review or merge.
 
+## Code structure
+
+The tech-debt review of 2026-11-18 names the five changes that would most lower the cost of
+later work (a native front-end crate, shared strategy helpers, a typed command contract for the
+UI, out-of-date states from the engine's keys, what each operation kind reads said once). They
+are in [docs/roadmap.md, "Open"](docs/roadmap.md#open) under "Code structure", ordered as small
+steps, with what the review saw and left out; none is a work package yet.
+
 The other docs: [architecture](docs/architecture.md), the [oracle](docs/oracle.md) (owner-owned),
 the [G-code subset](docs/gcode.md) and the rules in [AGENTS.md](AGENTS.md).
