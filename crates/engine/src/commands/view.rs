@@ -319,7 +319,12 @@ impl Command for Scene {
                    come in its workpiece frame, without a toolpath. A job without a setup has \
                    its parts in the job frame, without stock (`setup` empty, the info \
                    `job_frame`). The preview is for looking at; only the \
-                   oracle's verdict on the posted program counts (architecture §9.1)."
+                   oracle's verdict on the posted program counts (architecture §9.1). Call it to \
+                   check where parts, stock and toolpath are before running; distances are in \
+                   mm.\n\n\
+                   Errors: `no_open_job` with `session: true` and no open job; `io` when a part \
+                   file cannot be read (missing, or outside the MCP server's workspace roots); \
+                   `invalid_params` for a parameter out of range (`tolerance`)."
                 .into(),
             read_only: true,
             examples: vec![

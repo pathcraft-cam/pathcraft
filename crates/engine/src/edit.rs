@@ -25,17 +25,45 @@ pub const MAX_HISTORY: usize = 1000;
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PatchOp {
     /// Insert into an array (before `index`, or `-` to append) or set an object member.
-    Add { path: String, value: Value },
+    Add {
+        /// Where to add: a JSON pointer into the job (`/setups/0/fixtures/-`).
+        path: String,
+        /// The value to add, as in the job file.
+        value: Value,
+    },
     /// Remove an existing value (an array element or object member).
-    Remove { path: String },
+    Remove {
+        /// The value to remove: a JSON pointer into the job.
+        path: String,
+    },
     /// Replace an existing value.
-    Replace { path: String, value: Value },
+    Replace {
+        /// The value to replace: a JSON pointer into the job.
+        path: String,
+        /// The new value, as in the job file.
+        value: Value,
+    },
     /// Remove the value at `from` and add it at `path`.
-    Move { from: String, path: String },
+    Move {
+        /// The value to move: a JSON pointer into the job.
+        from: String,
+        /// Where to put it: a JSON pointer into the job as it is after the removal.
+        path: String,
+    },
     /// Add a copy of the value at `from` at `path`.
-    Copy { from: String, path: String },
+    Copy {
+        /// The value to copy: a JSON pointer into the job.
+        from: String,
+        /// Where to add the copy: a JSON pointer into the job.
+        path: String,
+    },
     /// Fail the whole patch unless the value at `path` equals `value` (numbers compare by value).
-    Test { path: String, value: Value },
+    Test {
+        /// The value to compare: a JSON pointer into the job.
+        path: String,
+        /// The value it must equal.
+        value: Value,
+    },
 }
 
 impl PatchOp {

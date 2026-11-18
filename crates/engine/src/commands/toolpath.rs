@@ -58,7 +58,17 @@ impl Command for Generate {
                 "Imports the parts (a part whose sha256 differs from the job is an error), plans \
                    each enabled operation, links it with the strict rapid policy and checks the \
                    result with `ir::validate`. The program stays in the session; writing G-code \
-                   needs the post and the verifier, which `job.run` adds."
+                   needs the post and the verifier, which `job.run` adds. Call it to check that \
+                   every operation plans, and how long its moves are, before a full run; \
+                   `view.scene` then draws the program. Returns, per operation, its chains, \
+                   rapid and feed moves and their lengths (mm), and the setup's safe Z.\n\n\
+                   Errors: `io` when a part file cannot be read (missing, or outside the MCP \
+                   server's workspace roots); `part_changed` when a part file's SHA-256 is not \
+                   the job's (set `/parts/<i>/source/sha256` to the hash the message gives, with \
+                   `job.edit`, if the new file is meant); `invalid_job`; an operation that \
+                   cannot be planned fails with its strategy's error code \
+                   (`unsupported`, for example), located at the operation: change its geometry, tool or \
+                   parameters."
                     .into(),
             read_only: true,
             examples: vec![Example {

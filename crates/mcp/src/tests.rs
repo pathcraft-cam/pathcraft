@@ -137,6 +137,18 @@ fn tools_list_has_every_command_with_schema_and_hints() {
         assert_eq!(t["inputSchema"]["type"], json!("object"), "{}", e.id);
         let d = t["description"].as_str().unwrap();
         assert!(d.starts_with(&e.docs.summary) && d.contains(&e.docs.body));
+        // An agent reads the description: complete docs (M5.35), and where the examples are.
+        assert_eq!(
+            pathcraft_engine::commands::meta::doc_problems(e),
+            Vec::<String>::new()
+        );
+        assert!(
+            d.ends_with(&format!(
+                "`command_describe` with `{{\"id\": \"{}\"}}`.",
+                e.id
+            )),
+            "{d}"
+        );
         let a = &t["annotations"];
         assert_eq!(a["readOnlyHint"], json!(e.docs.read_only));
         assert_eq!(a["openWorldHint"], json!(false));

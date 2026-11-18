@@ -71,7 +71,10 @@ impl Command for List {
                    user's configuration directory, then in the built-in library; `source` names \
                    the file a machine came from and `shadows` the files of the same id it hides. \
                    A job names its machine by one of these ids (`job.new`, or `/machine` with \
-                   `job.edit`)."
+                   `job.edit`). Call it to choose a machine for a new job, or to see the travel \
+                   a job's stock and fixtures must fit in: X, Y and Z travel are in mm, in \
+                   machine coordinates. The dialect is the controller's G-code dialect the post \
+                   writes for and the oracle reads with."
                 .into(),
             read_only: true,
             examples: vec![Example {

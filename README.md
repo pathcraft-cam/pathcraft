@@ -62,6 +62,7 @@ the two tools (into `%LOCALAPPDATA%\pathcraft-tools\bin`, or `-Prefix <dir>`). E
 | [docs/oracle.md](docs/oracle.md) | The verifier: inputs, pipeline, tolerances, analytic tests, reference corpus (owner-owned) |
 | [docs/gcode.md](docs/gcode.md) | Safe G-code output subset, cross-controller hazards, parser specification |
 | [docs/control-protocol.md](docs/control-protocol.md) | The desktop app's control channel for agents: methods, token, limits, error codes |
+| [docs/agent-tutorial.md](docs/agent-tutorial.md) | For agents: from a part to verified G-code over `pathcraft-cli mcp`, every request replayed as a test |
 | [docs/roadmap.md](docs/roadmap.md) | Stage gates, milestones M0–M7 with measurable exit criteria, blocking questions, open items |
 | [AGENTS.md](AGENTS.md) | Rules for everyone, human or AI agent, who changes this repository |
 | [docs/workflow.md](docs/workflow.md) | How to carry out the procedures AGENTS.md names: owner questions, companion repositories, worktrees, Claude Code settings |

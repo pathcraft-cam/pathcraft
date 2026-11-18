@@ -1,7 +1,7 @@
 [
   {
     "docs": {
-      "body": "The schemas are JSON Schema (2020-12); MCP uses them as tool input schemas.",
+      "body": "Call it before the first use of a command whose parameters or output you do not know. Returns the command's docs (summary, body, whether it is read-only, and examples with the result or error code each one gets), its parameter schema and its output schema, both JSON Schema (2020-12); MCP uses the parameter schema as the tool's input schema.\n\nErrors: `unknown_command` when no command has the id; give the registry id (`job.validate`, not the MCP tool name `job_validate`), as `command.list` lists them.",
       "examples": [
         {
           "expect": {
@@ -355,7 +355,7 @@
   },
   {
     "docs": {
-      "body": "Ids are stable; see `command.describe` for parameters, outputs and examples.",
+      "body": "Call it first, to find the command for a task. Returns every command's `id`, `summary` and `read_only`, sorted by id; ids are stable. `command.describe` gives a command's parameters, output and examples. Over MCP each command is the tool named after its id with `.` → `_` (`job.validate` is `job_validate`).",
       "examples": [
         {
           "expect": {
@@ -597,7 +597,7 @@
   },
   {
     "docs": {
-      "body": "Reads the files strictly with the machine's controller profile and runs the oracle (oracle.md) on them as one sequence. A failed verification is a result (`pass: false`, every finding a diagnostic), not a command error. Works for PathCraft output, hand edits and files from other programs. The report gives the radial engagement of the cutting moves per operation when the files are the program the job posts for the setup, byte for byte (the command generates and posts the job to compare, taking the session's plans where it has them; `ops` names each operation's lines); for other files it gives the whole program's, and the info `lines_not_attributed` says why. `cycle_time` is the files' estimated run time on the job's machine, beside the report.",
+      "body": "Reads the files strictly with the machine's controller profile and runs the oracle (oracle.md) on them as one sequence. A failed verification is a result (`pass: false`, every finding a diagnostic), not a command error. Works for PathCraft output, hand edits and files from other programs. The report gives the radial engagement of the cutting moves per operation when the files are the program the job posts for the setup, byte for byte (the command generates and posts the job to compare, taking the session's plans where it has them; `ops` names each operation's lines); for other files it gives the whole program's, and the info `lines_not_attributed` says why. `cycle_time` is the files' estimated run time on the job's machine, beside the report. Call it to check a G-code file before it goes to a machine: a program PathCraft wrote, after a hand edit, or one from another program. Returns `pass` and the report; a finding's file and line point into `gcode`.\n\nErrors: `invalid_params` when `gcode` names no file, or without exactly one of `path`, `session: true` and `job`; `io` when a G-code or part file cannot be read (missing, or outside the MCP server's workspace roots); `invalid_job`: fix the fields the diagnostics point at.",
       "examples": [
         {
           "expect": {
@@ -1123,7 +1123,7 @@
   },
   {
     "docs": {
-      "body": "Paths are JSON pointers into the job as `job.get` shows it (`/setups/0/stock`, `/parts/0/transform`, `/tools/-`). The operations `add`, `remove`, `replace`, `move`, `copy` and `test` apply in order; then the whole job is validated. If an operation does not apply (`invalid_params`, located at `/patch/<i>/path`) or the result is not a valid job (`invalid_job`, every problem located in the job as the edit would have left it), nothing changes. `changed` lists the pointers of the values that changed. Removing an optional field sets it back to its default.",
+      "body": "Paths are JSON pointers into the job as `job.get` shows it (`/setups/0/stock`, `/parts/0/transform`, `/tools/-`). The operations `add`, `remove`, `replace`, `move`, `copy` and `test` apply in order; then the whole job is validated. If an operation does not apply (`invalid_params`, located at `/patch/<i>/path`) or the result is not a valid job (`invalid_job`, every problem located in the job as the edit would have left it), nothing changes. `changed` lists the pointers of the values that changed. Removing an optional field sets it back to its default. Call it for any change no other command makes (stock, WCS, fixtures, tools, parts); `op.add` and `op.update` are shorter for operations.\n\nErrors: `invalid_params` when a patch operation does not apply: read the pointers again with `job.get`; `invalid_job`: fix the fields the diagnostics point at; `no_open_job`: call `job.open` or `job.new` first.",
       "examples": [
         {
           "before": [
@@ -1712,9 +1712,12 @@
                   "type": "string"
                 },
                 "path": {
+                  "description": "Where to add: a JSON pointer into the job (`/setups/0/fixtures/-`).",
                   "type": "string"
                 },
-                "value": true
+                "value": {
+                  "description": "The value to add, as in the job file."
+                }
               },
               "required": [
                 "op",
@@ -1732,6 +1735,7 @@
                   "type": "string"
                 },
                 "path": {
+                  "description": "The value to remove: a JSON pointer into the job.",
                   "type": "string"
                 }
               },
@@ -1750,9 +1754,12 @@
                   "type": "string"
                 },
                 "path": {
+                  "description": "The value to replace: a JSON pointer into the job.",
                   "type": "string"
                 },
-                "value": true
+                "value": {
+                  "description": "The new value, as in the job file."
+                }
               },
               "required": [
                 "op",
@@ -1766,6 +1773,7 @@
               "description": "Remove the value at `from` and add it at `path`.",
               "properties": {
                 "from": {
+                  "description": "The value to move: a JSON pointer into the job.",
                   "type": "string"
                 },
                 "op": {
@@ -1773,6 +1781,7 @@
                   "type": "string"
                 },
                 "path": {
+                  "description": "Where to put it: a JSON pointer into the job as it is after the removal.",
                   "type": "string"
                 }
               },
@@ -1788,6 +1797,7 @@
               "description": "Add a copy of the value at `from` at `path`.",
               "properties": {
                 "from": {
+                  "description": "The value to copy: a JSON pointer into the job.",
                   "type": "string"
                 },
                 "op": {
@@ -1795,6 +1805,7 @@
                   "type": "string"
                 },
                 "path": {
+                  "description": "Where to add the copy: a JSON pointer into the job.",
                   "type": "string"
                 }
               },
@@ -1814,9 +1825,12 @@
                   "type": "string"
                 },
                 "path": {
+                  "description": "The value to compare: a JSON pointer into the job.",
                   "type": "string"
                 },
-                "value": true
+                "value": {
+                  "description": "The value it must equal."
+                }
               },
               "required": [
                 "op",
@@ -1856,7 +1870,7 @@
   },
   {
     "docs": {
-      "body": "`undo` lists the steps `job.undo` takes back, newest first; `redo` the steps `job.redo` makes again.",
+      "body": "Call it to read the job you are editing: the ids of its tools, parts, setups and operations, and the JSON pointers `job.edit` takes. Returns the job with every default written out, its file (`path`), whether it has unsaved edits (`modified`), and its history: `undo` lists the steps `job.undo` takes back, newest first; `redo` the steps `job.redo` makes again.\n\nErrors: `no_open_job` when no job is open: call `job.open` or `job.new` first.",
       "examples": [
         {
           "before": [
@@ -2234,7 +2248,7 @@
   },
   {
     "docs": {
-      "body": "The job has no tools, parts or setups yet; add them with `job.edit` and `op.add`. It replaces the open job and its history; with unsaved edits that is the error `unsaved_changes` unless `discard` is true.",
+      "body": "Call it to start a job from nothing; to start from an existing job or a built-in example, use `job.open`. The job has no tools, parts or setups yet; add them with `job.edit` and `op.add`. Returns the job as `job.get` does. It replaces the open job and its history.\n\nErrors: `invalid_job` when `machine` is not an id of the machine library (`machine.list` lists them); `unsaved_changes` when the open job has unsaved edits: save them with `job.save`, or pass `discard: true` to drop them.",
       "examples": [
         {
           "expect": {
@@ -2543,7 +2557,7 @@
   },
   {
     "docs": {
-      "body": "The job is validated as `job.validate` does; an invalid job is not opened. It replaces the open job and its history; with unsaved edits that is the error `unsaved_changes` unless `discard` is true. The result is the job in its canonical form, as `job.save` writes it.",
+      "body": "Call it before editing a job (`job.edit`, `op.add`, `op.update`, …) or running it with `session: true`. Give a `path` (a built-in example is `builtin:examples/<name>/job.json`, readable but never writable) or an inline `job`. The job is validated as `job.validate` does; an invalid job is not opened. It replaces the open job and its history. The result is the job in its canonical form, as `job.save` writes it, with every default written out.\n\nErrors: `io` when the file cannot be read (missing, or outside the MCP server's workspace roots); `invalid_job` with every problem located, as `job.validate` reports them; `unsaved_changes` when the open job has unsaved edits: save them with `job.save`, or pass `discard: true` to drop them.",
       "examples": [
         {
           "expect": {
@@ -3134,7 +3148,7 @@
   },
   {
     "docs": {
-      "body": "Returns the job exactly to its state after the edit.",
+      "body": "Returns the job exactly to its state after the edit; `changed` lists the pointers it changed. Call it after `job.undo` went one step too far.\n\nErrors: `nothing_to_redo` when nothing was undone since the last edit (a new edit clears the redo list; `job.get` lists it); `no_open_job`.",
       "examples": [
         {
           "before": [
@@ -3488,7 +3502,7 @@
   },
   {
     "docs": {
-      "body": "Tools are named by the operations' `tool`; parts by a setup's `verify_part`, its `from_part` stock and `part_point` origin, and the operations' `geometry.part`; nothing names a setup or an operation. A `job.edit` that changes an id replaces the value at each of these pointers too (what `job.rename` does in one step), so that one undo step renames the item together with other changes. Changes nothing.",
+      "body": "Tools are named by the operations' `tool`; parts by a setup's `verify_part`, its `from_part` stock and `part_point` origin, and the operations' `geometry.part`; nothing names a setup or an operation. A `job.edit` that changes an id replaces the value at each of these pointers too (what `job.rename` does in one step), so that one undo step renames the item together with other changes. Changes nothing. Call it before removing or replacing an item, to see what names it.\n\nErrors: `unknown_reference` when the job has no item of the kind with the id (`job.get` shows the ids); `no_open_job`: call `job.open` or `job.new` first.",
       "examples": [
         {
           "before": [
@@ -4685,7 +4699,7 @@
   },
   {
     "docs": {
-      "body": "The pipeline: strategy and linking (as `toolpath.generate`), the post for the machine's controller, then the oracle on the posted text, all files of a split job as one sequence on one stock. A `block` finding fails the command with `verification_failed` and every finding as a diagnostic, and nothing is written; there is no way to skip verification. `warn` findings come back as warnings with the written program. The report's `engagement` gives each operation's largest radial engagement and where it is, on the lines `ops` names; an operation whose kind declares an engagement target gets the warning `engagement_over_target` above it. `cycle_time` is the program's estimated run time on the machine (per-axis feed and acceleration limits, trapezoidal profiles, corner speeds), in total, per kind of motion and per operation; it is beside the oracle's report, not part of it. The session keeps the last judged run per job source and setup: a run whose job, machine and part files are the same as that one's is not run again, and returns and writes the same bytes (`engine::reuse`).",
+      "body": "The pipeline: strategy and linking (as `toolpath.generate`), the post for the machine's controller, then the oracle on the posted text, all files of a split job as one sequence on one stock. A `block` finding fails the command with `verification_failed` and every finding as a diagnostic, and nothing is written; there is no way to skip verification. `warn` findings come back as warnings with the written program. The report's `engagement` gives each operation's largest radial engagement and where it is, on the lines `ops` names; an operation whose kind declares an engagement target gets the warning `engagement_over_target` above it. `cycle_time` is the program's estimated run time on the machine (per-axis feed and acceleration limits, trapezoidal profiles, corner speeds), in total, per kind of motion and per operation; it is beside the oracle's report, not part of it. The session keeps the last judged run per job source and setup: a run whose job, machine and part files are the same as that one's is not run again, and returns and writes the same bytes (`engine::reuse`).\n\nCall it once the job validates. Give the job as `path`, `session: true` (the open job with its unsaved edits) or inline `job`; with `output` the program is written there (a file per tool when the machine has no tool changer), without it nothing is written and each file's `text` comes back. Returns the files, the oracle's report (`report.pass` is true; `report.counts` counts the findings by code), the lines of each operation (`ops`) and the cycle time.\n\nErrors: `verification_failed`: the oracle blocked the program and no file was written; each diagnostic is a finding with its code, message and file and line (`sim.render_png` gives the failing run's `ops`, which name the operation of a line). Change the job where the finding points (the operation's heights, feeds or geometry, the stock, the fixtures) and run again; never edit the G-code instead. `invalid_job`: fix the fields the diagnostics point at. `io`: a part file cannot be read, or the output cannot be written (missing, or outside the MCP server's workspace roots). `part_changed`: a part file is not the one the job was made with (its SHA-256 differs from `/parts/<i>/source/sha256`); if the new file is meant, set that field to the hash the message gives with `job.edit`.",
       "examples": [
         {
           "expect": {
@@ -5252,7 +5266,7 @@
   },
   {
     "docs": {
-      "body": "Writes the canonical JSON of `pathcraft.job/1` (keys in a fixed order, a final newline), so saving the same job always gives the same bytes. The history stays; `modified` becomes false. Part paths are kept as they are, so saving into another directory warns (`part_paths_relative`) when a part path is relative.",
+      "body": "Writes the canonical JSON of `pathcraft.job/1` (keys in a fixed order, a final newline), so saving the same job always gives the same bytes. The history stays; `modified` becomes false. Part paths are kept as they are, so saving into another directory warns (`part_paths_relative`) when a part path is relative. Returns the path written, its size and its SHA-256.\n\nErrors: `invalid_params` when the job has no file yet (a new or inline job, or a built-in example) and no `path` is given; `io` when the file cannot be written (a built-in path, or outside the MCP server's workspace roots); `no_open_job`.",
       "examples": [
         {
           "before": [
@@ -5699,7 +5713,7 @@
   },
   {
     "docs": {
-      "body": "Returns the job exactly to its state before the edit (byte for byte as `job.save` writes it). The step moves to the redo list; a new edit clears that list. The history keeps the last 1000 steps.",
+      "body": "Returns the job exactly to its state before the edit (byte for byte as `job.save` writes it). The step moves to the redo list; a new edit clears that list. The history keeps the last 1000 steps. Call it to take back an edit that did not do what you meant. `changed` lists the pointers it changed.\n\nErrors: `nothing_to_undo` when the history is empty (no edit since the job was opened, or every one already undone); `no_open_job`.",
       "examples": [
         {
           "before": [
@@ -6171,7 +6185,7 @@
   },
   {
     "docs": {
-      "body": "Give `path` or an inline `job`. On failure the error code is `invalid_job` and `diagnostics` lists every problem with a JSON pointer (or line and column for syntax errors). Multi-axis values this build cannot machine report `unsupported_axis_mode`. Part files are not read.",
+      "body": "Call it after writing or changing a job and before `job.run`: it is fast and reads no part files. Give `path`, `session: true` (the job open in the session, with its unsaved edits) or an inline `job`. Returns the job's machine id and how many tools, parts, setups and operations it has.\n\nErrors: `invalid_job` with `diagnostics` listing every problem with a JSON pointer into the job (or line and column for syntax errors): fix each one and validate again. Multi-axis values this build cannot machine report `unsupported_axis_mode`. `invalid_params` without exactly one of `path`, `session: true` and `job`; `io` when the file cannot be read (missing, or outside the MCP server's workspace roots).",
       "examples": [
         {
           "expect": {
@@ -6847,7 +6861,7 @@
   },
   {
     "docs": {
-      "body": "The library is what the front end loaded at start, sorted by id. An id is looked up in `--machines` or `$PATHCRAFT_MACHINES`, then in `machines/` of the user's configuration directory, then in the built-in library; `source` names the file a machine came from and `shadows` the files of the same id it hides. A job names its machine by one of these ids (`job.new`, or `/machine` with `job.edit`).",
+      "body": "The library is what the front end loaded at start, sorted by id. An id is looked up in `--machines` or `$PATHCRAFT_MACHINES`, then in `machines/` of the user's configuration directory, then in the built-in library; `source` names the file a machine came from and `shadows` the files of the same id it hides. A job names its machine by one of these ids (`job.new`, or `/machine` with `job.edit`). Call it to choose a machine for a new job, or to see the travel a job's stock and fixtures must fit in: X, Y and Z travel are in mm, in machine coordinates. The dialect is the controller's G-code dialect the post writes for and the oracle reads with.",
       "examples": [
         {
           "expect": {
@@ -7204,7 +7218,7 @@
   },
   {
     "docs": {
-      "body": "The operation is written as in the job file (`tool`, `kind`, `feeds`, …) and validated with the whole job; an invalid one changes nothing and every problem is located in the job as the edit would have left it. `op_id` in the result is its id.",
+      "body": "The operation is written as in the job file (`tool`, `kind`, `feeds`, …) and validated with the whole job; an invalid one changes nothing and every problem is located in the job as the edit would have left it. Without `setup` it goes to the job's only setup; without an `id` it gets the first free `op-<n>`, returned as `op_id`; without `index` it runs last.\n\nErrors: `invalid_job` when the operation or the job with it is invalid (an unknown tool, a field out of range): fix the fields the diagnostics point at; `no_open_job`: call `job.open` or `job.new` first.",
       "examples": [
         {
           "before": [
@@ -7718,7 +7732,7 @@
   },
   {
     "docs": {
-      "body": "`index` counts the target setup's operations without the moved one, so 0 makes it the first and the setup's length (without it) the last.",
+      "body": "Operations run in the order of their setup's list, so call it to cut one before another. `index` counts the target setup's operations without the moved one, so 0 makes it the first and the setup's length (without it) the last.\n\nErrors: `invalid_params` when `index` is past that length (at `/index`); `unknown_reference` for an unknown operation or setup (`job.get` lists them); `no_open_job`: call `job.open` or `job.new` first.",
       "examples": [
         {
           "before": [
@@ -8221,7 +8235,7 @@
   },
   {
     "docs": {
-      "body": "For a profile, a pocket, adaptive clearing or drilling on a 2D drawing, without planning or changing anything: the operation is given as it would be (an operation of the setup with its `id` is replaced by it for this call, otherwise it is added), the job is validated as a whole, and the area comes from the strategies' own regions, in the setup's workpiece frame. A pocket (and adaptive clearing, which keeps its passes in the pocket's zone) clears its regions (islands left standing) less the corners the round tool cannot reach; a profile sweeps a band as wide as the tool outside or inside its regions (allowance_xy away from them), or on both sides of its curves; drilling cuts the tool's disc at each selected circle. What the operation cannot cut (a region narrower than the tool, a curve that is not a circle) is a warning; what it cannot work on (an open curve in a pocket, crossing curves) is the error its calculation would give. Problems are located in the job with the operation in place. A tool axis other than +Z is `unsupported_axis_mode`. The 3D view shades it while the operation's geometry is chosen.",
+      "body": "For a profile, a pocket, adaptive clearing or drilling on a 2D drawing, without planning or changing anything: the operation is given as it would be (an operation of the setup with its `id` is replaced by it for this call, otherwise it is added), the job is validated as a whole, and the area comes from the strategies' own regions, in the setup's workpiece frame. A pocket (and adaptive clearing, which keeps its passes in the pocket's zone) clears its regions (islands left standing) less the corners the round tool cannot reach; a profile sweeps a band as wide as the tool outside or inside its regions (allowance_xy away from them), or on both sides of its curves; drilling cuts the tool's disc at each selected circle. What the operation cannot cut (a region narrower than the tool, a curve that is not a circle) is a warning; what it cannot work on (an open curve in a pocket, crossing curves) is the error its calculation would give. Problems are located in the job with the operation in place. A tool axis other than +Z is `unsupported_axis_mode`. The 3D view shades it while the operation's geometry is chosen. Call it to check what an operation will cut before adding it, or after changing its geometry selection.\n\nErrors: `no_open_job` with `session: true` and no open job; `invalid_job` when the job with the operation is invalid (an unknown tool, a 3D part where a drawing is needed): fix the fields the diagnostics point at; `unsupported` for an operation kind without an area of its own (facing, the 3D strategies); `invalid_params` for a parameter out of range (`tolerance`).",
       "examples": [
         {
           "expect": {
@@ -9009,7 +9023,7 @@
   },
   {
     "docs": {
-      "body": "The other operations keep their ids.",
+      "body": "The other operations keep their ids. To keep an operation but leave it out of the program, set its `enabled` to false with `op.update` instead. `changed` lists the pointers changed; `job.undo` brings it back.\n\nErrors: `unknown_reference` when no operation has the id (`job.get` lists them); `no_open_job`: call `job.open` or `job.new` first.",
       "examples": [
         {
           "before": [
@@ -9483,7 +9497,7 @@
   },
   {
     "docs": {
-      "body": "`changes` is merged into the operation as in RFC 7396: `{\"feeds\": {\"cut\": 900}}` changes one feed, `{\"heights\": {\"bottom\": null}}` resets a height to its default, and `{\"kind\": {\"facing\": null, \"pocket\": {}}}` turns a facing into a pocket. The job is validated as a whole; an invalid result changes nothing.",
+      "body": "`changes` is merged into the operation as in RFC 7396: `{\"feeds\": {\"cut\": 900}}` changes one feed, `{\"heights\": {\"bottom\": null}}` resets a height to its default, and `{\"kind\": {\"facing\": null, \"pocket\": {}}}` turns a facing into a pocket. The job is validated as a whole; an invalid result changes nothing. Call it to change feeds, heights, the kind's parameters or the tool of an operation; `job.get` shows its fields. `changed` lists the pointers changed.\n\nErrors: `unknown_reference` when no operation has the id (`job.get` lists them); `invalid_job` when the result is invalid: fix the fields the diagnostics point at; `no_open_job`: call `job.open` or `job.new` first.",
       "examples": [
         {
           "before": [
@@ -10076,7 +10090,7 @@
   },
   {
     "docs": {
-      "body": "STL has no units, so `units_in_file` must be right: an inch file read as mm is 25.4 times too small, and the bounding box (an `info` diagnostic) is how you see it. A DXF, SVG, STEP or 3MF file states its units: without `units_in_file` it is read in them, and the result's `units_in_file` names them. A STEP file's solid is tessellated within 0.01 mm and validated (every face meshed, the mesh closed, the bounding boxes agreeing); any failure is an error that suggests exporting STL or 3MF, and builds without STEP (the browser) say so. A 3MF package states its unit; its build items become one closed mesh, materials and colours are ignored (`import_info`), support objects are left out (`import_warning`), and beam lattices, slices and objects in other model parts are errors. A drawing reports its curves; anything it skips or joins is a warning. The part stays in the session for later commands.",
+      "body": "STL has no units, so `units_in_file` must be right: an inch file read as mm is 25.4 times too small, and the bounding box (an `info` diagnostic) is how you see it. A DXF, SVG, STEP or 3MF file states its units: without `units_in_file` it is read in them, and the result's `units_in_file` names them. A STEP file's solid is tessellated within 0.01 mm and validated (every face meshed, the mesh closed, the bounding boxes agreeing); any failure is an error that suggests exporting STL or 3MF, and builds without STEP (the browser) say so. A 3MF package states its unit; its build items become one closed mesh, materials and colours are ignored (`import_info`), support objects are left out (`import_warning`), and beam lattices, slices and objects in other model parts are errors. A drawing reports its curves; anything it skips or joins is a warning. The part stays in the session for later commands. Call it on a new part file before putting it in a job, to check its units and size, and to get the `sha256` the job's `/parts/<i>/source/sha256` needs.\n\nErrors: `io` when the file cannot be read (missing, or outside the MCP server's workspace roots); `unsupported` for an extension or a format feature this build does not read (the message says which; for STEP, export STL or 3MF); `import_failed` when the file is damaged or not of its format.",
       "examples": [
         {
           "expect": {
@@ -10458,7 +10472,7 @@
   },
   {
     "docs": {
-      "body": "Each step is composed onto the part's `transform` in order: `move` by a vector, `turn` by degrees about an axis (`x`, `y`, `z` or a direction, counter-clockwise looking against it), `mirror` in the plane normal to an axis, `scale` uniformly, and `lay_flat`, which turns a face's outward normal to point down. A turn, mirror or scale keeps its `about` point where it is: `centre` (the default: the centre of the part's bounding box before the step, which reads the part's file), `origin`, or a point. With `setup`, the steps' axes, vectors and points are in that setup's workpiece frame (as it is before the steps), otherwise in the job frame. The transform belongs to the job, so the part moves in every setup. A turn by a multiple of 90° about an axis and a mirror in an axis plane give exact matrices; linear entries within 1e-12 of an integer become it and the moved column is rounded to 0.0001 mm, so a step and its opposite return the transform as it was. A drawing only turns about Z, mirrors in its plane, scales and moves: any other step is `unsupported`, located at it. The job is validated as a whole; an error changes nothing.",
+      "body": "Each step is composed onto the part's `transform` in order: `move` by a vector, `turn` by degrees about an axis (`x`, `y`, `z` or a direction, counter-clockwise looking against it), `mirror` in the plane normal to an axis, `scale` uniformly, and `lay_flat`, which turns a face's outward normal to point down. A turn, mirror or scale keeps its `about` point where it is: `centre` (the default: the centre of the part's bounding box before the step, which reads the part's file), `origin`, or a point. With `setup`, the steps' axes, vectors and points are in that setup's workpiece frame (as it is before the steps), otherwise in the job frame. The transform belongs to the job, so the part moves in every setup. A turn by a multiple of 90° about an axis and a mirror in an axis plane give exact matrices; linear entries within 1e-12 of an integer become it and the moved column is rounded to 0.0001 mm, so a step and its opposite return the transform as it was. A drawing only turns about Z, mirrors in its plane, scales and moves: any other step is `unsupported`, located at it. The job is validated as a whole; an error changes nothing. Call it to place a part on the stock, or to turn a model so the face to machine points up; `view.scene` shows the result. Distances are in mm, angles in degrees.\n\nErrors: `unsupported` for a step a drawing cannot take (at the step); `invalid_params` for a step out of range (a zero direction, a scale outside 0.001 to 1000), or no `part` when the job has several; `unknown_reference` when `part` or `setup` is not in the job (`job.get` lists them); `no_open_job`: call `job.open` or `job.new` first.",
       "examples": [
         {
           "before": [
@@ -11338,6 +11352,7 @@
                   "additionalProperties": false,
                   "properties": {
                     "by": {
+                      "description": "The vector `[x, y, z]` to move by, mm.",
                       "items": {
                         "format": "double",
                         "type": "number"
@@ -11366,12 +11381,15 @@
                   "additionalProperties": false,
                   "properties": {
                     "about": {
-                      "$ref": "#/$defs/Pivot"
+                      "$ref": "#/$defs/Pivot",
+                      "description": "The point that stays where it is. Default: `centre`."
                     },
                     "axis": {
-                      "$ref": "#/$defs/Axis"
+                      "$ref": "#/$defs/Axis",
+                      "description": "The axis to turn about."
                     },
                     "degrees": {
+                      "description": "The angle, degrees; positive is counter-clockwise looking against `axis`.",
                       "format": "double",
                       "type": "number"
                     }
@@ -11396,10 +11414,12 @@
                   "additionalProperties": false,
                   "properties": {
                     "about": {
-                      "$ref": "#/$defs/Pivot"
+                      "$ref": "#/$defs/Pivot",
+                      "description": "A point of the mirror plane. Default: `centre`."
                     },
                     "axis": {
-                      "$ref": "#/$defs/Axis"
+                      "$ref": "#/$defs/Axis",
+                      "description": "The normal of the mirror plane."
                     }
                   },
                   "required": [
@@ -11421,9 +11441,11 @@
                   "additionalProperties": false,
                   "properties": {
                     "about": {
-                      "$ref": "#/$defs/Pivot"
+                      "$ref": "#/$defs/Pivot",
+                      "description": "The point that stays where it is. Default: `centre`."
                     },
                     "factor": {
+                      "description": "The scale factor, 0.001 to 1000 (25.4 for a part drawn in inches but read as mm).",
                       "format": "double",
                       "type": "number"
                     }
@@ -11447,6 +11469,7 @@
                   "additionalProperties": false,
                   "properties": {
                     "face": {
+                      "description": "The outward normal `[x, y, z]` of the face to lay down; its length does not matter.",
                       "items": {
                         "format": "double",
                         "type": "number"
@@ -11514,7 +11537,7 @@
   },
   {
     "docs": {
-      "body": "The stock of `sim.stock`, bit for bit, on the same grid (`stride`, `max_cells`), for a player that moves on frame by frame. The session keeps the oracle's resumable stock simulation per playback: forward it runs only the moves between `from` and `to` (at most `max_steps` steps; `at` says where it got), and returns the rectangle of cells that changed with their heights. Without `from`, or with `from` after `to`, it returns the whole grid at `to`, from the nearest of the keyframes it keeps while it advances (a memory budget of 128 MiB). The result depends only on the parameters, never on earlier calls, which only make it faster. Uses the program of the last `job.run` of the session for the job source and setup, or runs that pipeline first, as `sim.stock`. No G-code is returned or written.",
+      "body": "The stock of `sim.stock`, bit for bit, on the same grid (`stride`, `max_cells`), for a player that moves on frame by frame. The session keeps the oracle's resumable stock simulation per playback: forward it runs only the moves between `from` and `to` (at most `max_steps` steps; `at` says where it got), and returns the rectangle of cells that changed with their heights. Without `from`, or with `from` after `to`, it returns the whole grid at `to`, from the nearest of the keyframes it keeps while it advances (a memory budget of 128 MiB). The result depends only on the parameters, never on earlier calls, which only make it faster. Uses the program of the last `job.run` of the session for the job source and setup, or runs that pipeline first, as `sim.stock`. No G-code is returned or written. Call it from a player that steps through a program; for one stock, `sim.stock` is simpler.\n\nErrors: `no_open_job` with `session: true` and no open job; `io` when a part file cannot be read; `invalid_params` for a parameter out of range (`max_steps` of 0, `stride`, `max_cells`).",
       "examples": [
         {
           "expect": {
@@ -12074,7 +12097,7 @@
   },
   {
     "docs": {
-      "body": "Runs the pipeline of `job.run`, or takes the run the session judged for the same inputs as `job.run` does (or, with `gcode`, reads those files as `gcode.verify` does), and draws the oracle's final heightmap seen from above: +Y up, light from the north-west, uncut stock sand-coloured, cut stock blue from the stock bottom (dark) to its top (light), no stock dark grey. The picture is drawn whether or not the program passes, so a gouge can be seen; `pass` and the report say whether it did. No G-code is written. The bytes depend only on the inputs.",
+      "body": "Runs the pipeline of `job.run`, or takes the run the session judged for the same inputs as `job.run` does (or, with `gcode`, reads those files as `gcode.verify` does), and draws the oracle's final heightmap seen from above: +Y up, light from the north-west, uncut stock sand-coloured, cut stock blue from the stock bottom (dark) to its top (light), no stock dark grey. The picture is drawn whether or not the program passes, so a gouge can be seen; `pass` and the report say whether it did. No G-code is written. The bytes depend only on the inputs. Call it after `job.run` fails, to see where the findings are; it returns the failing run's `ops` too, which name the operation of each line. Over MCP the PNG comes as image content.\n\nErrors: `io` when a part or G-code file cannot be read, or the PNG cannot be written; `invalid_params` for a parameter out of range (`size`) or without exactly one of `path`, `session: true` and `job`.",
       "examples": [
         {
           "expect": {
@@ -12639,7 +12662,7 @@
   },
   {
     "docs": {
-      "body": "Uses the programs the last `job.run` of this session posted and the oracle judged for the job source (`path`, `session` or inline) and setup, passed or not; when there are none, it runs the pipeline of `job.run` first (generate, post, verify; nothing is written), or takes the run the session judged for the same inputs, and keeps the result. A step is a line with at least one move, over the files in order; `at: k` is the stock after the first k steps: the oracle's own final stock of the program cut off after that line, so playback shows what the oracle checked, never the preview. `at_many` asks for more stocks (in `stocks`) in the same pass: the oracle sweeps the program once, up to the furthest step asked, without its checks; at most `max_stocks` stocks per call. The grid is reduced by `stride` (each cell the lowest of the cells it covers) to fit `max_cells`; more cells than that are an error, never a cut-off grid. The path (`include_path`) is the program read with the dialect's profile and the oracle's forward kinematics, arcs as chords within `tolerance`, with each step's file and line so a G-code view can follow, and each segment's seconds of machine time (`seconds_f32`, `waits`) from the cycle-time estimate of `job.run`, or, where there is none, from length over feed (`timing` says which and why). Bulk arrays are base64 of little-endian numbers. No G-code is returned or written.",
+      "body": "Uses the programs the last `job.run` of this session posted and the oracle judged for the job source (`path`, `session` or inline) and setup, passed or not; when there are none, it runs the pipeline of `job.run` first (generate, post, verify; nothing is written), or takes the run the session judged for the same inputs, and keeps the result. A step is a line with at least one move, over the files in order; `at: k` is the stock after the first k steps: the oracle's own final stock of the program cut off after that line, so playback shows what the oracle checked, never the preview. `at_many` asks for more stocks (in `stocks`) in the same pass: the oracle sweeps the program once, up to the furthest step asked, without its checks; at most `max_stocks` stocks per call. The grid is reduced by `stride` (each cell the lowest of the cells it covers) to fit `max_cells`; more cells than that are an error, never a cut-off grid. The path (`include_path`) is the program read with the dialect's profile and the oracle's forward kinematics, arcs as chords within `tolerance`, with each step's file and line so a G-code view can follow, and each segment's seconds of machine time (`seconds_f32`, `waits`) from the cycle-time estimate of `job.run`, or, where there is none, from length over feed (`timing` says which and why). Bulk arrays are base64 of little-endian numbers. No G-code is returned or written. Call it to see the stock at a finding's line (`at` is a step, not a line: `include_path` maps steps to lines); heights are in mm in the workpiece frame.\n\nErrors: `no_open_job` with `session: true` and no open job; `io` when a part file cannot be read; `invalid_params` for a parameter out of range (`stride`, `max_cells`, more than `max_stocks` stocks) or a grid larger than `max_cells`: raise `stride`.",
       "examples": [
         {
           "expect": {
@@ -13742,7 +13765,7 @@
   },
   {
     "docs": {
-      "body": "Imports the parts (a part whose sha256 differs from the job is an error), plans each enabled operation, links it with the strict rapid policy and checks the result with `ir::validate`. The program stays in the session; writing G-code needs the post and the verifier, which `job.run` adds.",
+      "body": "Imports the parts (a part whose sha256 differs from the job is an error), plans each enabled operation, links it with the strict rapid policy and checks the result with `ir::validate`. The program stays in the session; writing G-code needs the post and the verifier, which `job.run` adds. Call it to check that every operation plans, and how long its moves are, before a full run; `view.scene` then draws the program. Returns, per operation, its chains, rapid and feed moves and their lengths (mm), and the setup's safe Z.\n\nErrors: `io` when a part file cannot be read (missing, or outside the MCP server's workspace roots); `part_changed` when a part file's SHA-256 is not the job's (set `/parts/<i>/source/sha256` to the hash the message gives, with `job.edit`, if the new file is meant); `invalid_job`; an operation that cannot be planned fails with its strategy's error code (`unsupported`, for example), located at the operation: change its geometry, tool or parameters.",
       "examples": [
         {
           "expect": {
@@ -14141,7 +14164,7 @@
   },
   {
     "docs": {
-      "body": "A front end checks the library with this before it stores it: a tool saved from a job, a preset saved for a material, a tool removed. On success `text` is the file to write; otherwise `invalid_tool_library` lists every problem at its place under `/library`. Nothing is written.",
+      "body": "A front end checks the library with this before it stores it: a tool saved from a job, a preset saved for a material, a tool removed. On success `text` is the file to write; otherwise `invalid_tool_library` lists every problem at its place under `/library`. Nothing is written; `tools.save` checks and writes in one call.\n\nErrors: `invalid_tool_library`: fix each problem at the place it names and check again.",
       "examples": [
         {
           "expect": {
@@ -15011,7 +15034,7 @@
   },
   {
     "docs": {
-      "body": "Give the library file's `text` (with its `name` for the locations of its problems) or a `path` to read; with neither, the result is the demo tools a fresh installation starts with (`demo: true`, an info `demo_tools`). Every demo tool and preset is marked `demo`: their numbers are worked out from public-domain machining handbooks (US Army TC 9-524, US Navy NAVEDTRA 12204-A) and must be checked against the tool maker's figures before cutting. A file that is not a library (not JSON, another schema, larger than 1 MiB, a bad tool) is `invalid_tool_library` with every problem at its place. Add a tool to a job with `job.edit`, its entry being the library tool's `id`, `tool` and `presets`.",
+      "body": "Give the library file's `text` (with its `name` for the locations of its problems) or a `path` to read; with neither, the result is the demo tools a fresh installation starts with (`demo: true`, an info `demo_tools`). Every demo tool and preset is marked `demo`: their numbers are worked out from public-domain machining handbooks (US Army TC 9-524, US Navy NAVEDTRA 12204-A) and must be checked against the tool maker's figures before cutting. A file that is not a library (not JSON, another schema, larger than 1 MiB, a bad tool) is `invalid_tool_library` with every problem at its place. Add a tool to a job with `job.edit`, its entry being the library tool's `id`, `tool` and `presets`. Call it to find a tool and its feeds for a job; diameters and lengths are in mm, feeds in mm/min, speeds in rpm.\n\nErrors: `invalid_tool_library` with every problem at its place; `invalid_params` when both `text` and `path` are given; `io` when `path` cannot be read.",
       "examples": [
         {
           "expect": {
@@ -15830,7 +15853,7 @@
   },
   {
     "docs": {
-      "body": "Exports the library as a file another installation imports with                    `tools.load` and its `path`: checked as `tools.check` checks it, then                    written through the host as the file `tools.check` hands out (pretty JSON,                    keys in a fixed order, a final newline), atomically. A library with a                    problem is `invalid_tool_library` with every problem at its place under                    `/library`, and nothing is written; a file that cannot be written is `io`.",
+      "body": "Exports the library as a file another installation imports with `tools.load` and its `path`: checked as `tools.check` checks it, then written through the host as the file `tools.check` hands out (pretty JSON, keys in a fixed order, a final newline), atomically. Returns the path, size, SHA-256 and number of tools written.\n\nErrors: `invalid_tool_library` with every problem at its place under `/library`, and nothing is written: fix them and save again; `io` when the file cannot be written (outside the MCP server's workspace roots).",
       "examples": [
         {
           "expect": {
@@ -16177,7 +16200,7 @@
   },
   {
     "docs": {
-      "body": "Imports the job's parts (a changed file is an error) and resolves the setup's stock and WCS. The toolpath is the program the last `toolpath.generate` or `job.run` left in the session for the same job source (`path`, `session` or inline) and setup; it is not regenerated, so it is absent until one of them ran, and it is what that run produced even if the job changed since. Arcs become chords within `tolerance`, drill cycles their G81 path. Bulk arrays are base64 of little-endian numbers (see the output schema). A setup without operations has its stock and coordinate origin all the same: they come in its workpiece frame, without a toolpath. A job without a setup has its parts in the job frame, without stock (`setup` empty, the info `job_frame`). The preview is for looking at; only the oracle's verdict on the posted program counts (architecture §9.1).",
+      "body": "Imports the job's parts (a changed file is an error) and resolves the setup's stock and WCS. The toolpath is the program the last `toolpath.generate` or `job.run` left in the session for the same job source (`path`, `session` or inline) and setup; it is not regenerated, so it is absent until one of them ran, and it is what that run produced even if the job changed since. Arcs become chords within `tolerance`, drill cycles their G81 path. Bulk arrays are base64 of little-endian numbers (see the output schema). A setup without operations has its stock and coordinate origin all the same: they come in its workpiece frame, without a toolpath. A job without a setup has its parts in the job frame, without stock (`setup` empty, the info `job_frame`). The preview is for looking at; only the oracle's verdict on the posted program counts (architecture §9.1). Call it to check where parts, stock and toolpath are before running; distances are in mm.\n\nErrors: `no_open_job` with `session: true` and no open job; `io` when a part file cannot be read (missing, or outside the MCP server's workspace roots); `invalid_params` for a parameter out of range (`tolerance`).",
       "examples": [
         {
           "expect": {

@@ -209,7 +209,12 @@ impl Command for RenderPng {
                    from the stock bottom (dark) to its top (light), no stock dark grey. The \
                    picture is drawn whether or not the program passes, so a gouge can be seen; \
                    `pass` and the report say whether it did. No G-code is written. The bytes \
-                   depend only on the inputs."
+                   depend only on the inputs. Call it after `job.run` fails, to see where the \
+                   findings are; it returns the failing run's `ops` too, which name the \
+                   operation of each line. Over MCP the PNG comes as image content.\n\n\
+                   Errors: `io` when a part or G-code file cannot be read, or the PNG cannot be \
+                   written; `invalid_params` for a parameter out of range (`size`) or without \
+                   exactly one of `path`, `session: true` and `job`."
                 .into(),
             read_only: false,
             examples: vec![

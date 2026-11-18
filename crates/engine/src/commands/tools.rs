@@ -166,7 +166,11 @@ impl Command for Load {
                    cutting. A file that is not a library (not JSON, another schema, larger \
                    than 1 MiB, a bad tool) is `invalid_tool_library` with every problem at its \
                    place. Add a tool to a job with `job.edit`, its entry being the library \
-                   tool's `id`, `tool` and `presets`."
+                   tool's `id`, `tool` and `presets`. Call it to find a tool and its feeds for a \
+                   job; diameters and lengths are in mm, feeds in mm/min, speeds in rpm.\n\n\
+                   Errors: `invalid_tool_library` with every problem at its place; \
+                   `invalid_params` when both `text` and `path` are given; `io` when `path` \
+                   cannot be read."
                 .into(),
             read_only: true,
             examples: vec![
@@ -268,7 +272,10 @@ impl Command for Check {
             body: "A front end checks the library with this before it stores it: a tool saved \
                    from a job, a preset saved for a material, a tool removed. On success \
                    `text` is the file to write; otherwise `invalid_tool_library` lists every \
-                   problem at its place under `/library`. Nothing is written."
+                   problem at its place under `/library`. Nothing is written; `tools.save` \
+                   checks and writes in one call.\n\n\
+                   Errors: `invalid_tool_library`: fix each problem at the place it names and \
+                   check again."
                 .into(),
             read_only: true,
             examples: vec![
@@ -318,7 +325,14 @@ impl Command for Save {
     fn docs() -> CommandDocs {
         CommandDocs {
             summary: "Check a tool library (pathcraft.tools/1) and write it to a file.".into(),
-            body: "Exports the library as a file another installation imports with                    `tools.load` and its `path`: checked as `tools.check` checks it, then                    written through the host as the file `tools.check` hands out (pretty JSON,                    keys in a fixed order, a final newline), atomically. A library with a                    problem is `invalid_tool_library` with every problem at its place under                    `/library`, and nothing is written; a file that cannot be written is `io`."
+            body: "Exports the library as a file another installation imports with \
+                   `tools.load` and its `path`: checked as `tools.check` checks it, then \
+                   written through the host as the file `tools.check` hands out (pretty JSON, \
+                   keys in a fixed order, a final newline), atomically. Returns the path, \
+                   size, SHA-256 and number of tools written.\n\n\
+                   Errors: `invalid_tool_library` with every problem at its place under \
+                   `/library`, and nothing is written: fix them and save again; `io` when the \
+                   file cannot be written (outside the MCP server's workspace roots)."
                 .into(),
             read_only: false,
             examples: vec![

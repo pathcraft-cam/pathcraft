@@ -106,7 +106,13 @@ impl Command for Import {
                    materials and colours are ignored (`import_info`), support objects are left \
                    out (`import_warning`), and beam lattices, slices and objects in other model \
                    parts are errors. A drawing reports its curves; anything it skips or joins is a \
-                   warning. The part stays in the session for later commands."
+                   warning. The part stays in the session for later commands. Call it on a new \
+                   part file before putting it in a job, to check its units and size, and to get \
+                   the `sha256` the job's `/parts/<i>/source/sha256` needs.\n\n\
+                   Errors: `io` when the file cannot be read (missing, or outside the MCP \
+                   server's workspace roots); `unsupported` for an extension or a format feature \
+                   this build does not read (the message says which; for STEP, export STL or \
+                   3MF); `import_failed` when the file is damaged or not of its format."
                 .into(),
             read_only: true,
             examples: vec![
@@ -272,32 +278,45 @@ impl Pivot {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Step {
     /// Move the part by `by` (mm).
-    Move { by: [f64; 3] },
+    Move {
+        /// The vector `[x, y, z]` to move by, mm.
+        by: [f64; 3],
+    },
     /// Turn the part by `degrees` about `axis` through `about` (default: its centre);
     /// counter-clockwise looking against the axis (the right-hand rule).
     Turn {
+        /// The axis to turn about.
         axis: Axis,
+        /// The angle, degrees; positive is counter-clockwise looking against `axis`.
         degrees: f64,
+        /// The point that stays where it is. Default: `centre`.
         #[serde(default)]
         about: Pivot,
     },
     /// Mirror the part in the plane normal to `axis` through `about` (default: its centre).
     Mirror {
+        /// The normal of the mirror plane.
         axis: Axis,
+        /// A point of the mirror plane. Default: `centre`.
         #[serde(default)]
         about: Pivot,
     },
     /// Scale the part by `factor` (0.001 to 1000) in every direction, about `about` (default:
     /// its centre).
     Scale {
+        /// The scale factor, 0.001 to 1000 (25.4 for a part drawn in inches but read as mm).
         factor: f64,
+        /// The point that stays where it is. Default: `centre`.
         #[serde(default)]
         about: Pivot,
     },
     /// Turn the part about its centre so that the direction `face` (a face's outward normal)
     /// points down (−Z), the face then lying flat: by the shortest way, half a turn about X when
     /// `face` points up, nothing when it already points down.
-    LayFlat { face: [f64; 3] },
+    LayFlat {
+        /// The outward normal `[x, y, z]` of the face to lay down; its length does not matter.
+        face: [f64; 3],
+    },
 }
 
 impl Step {
@@ -497,7 +516,13 @@ impl Command for Transform {
                    0.0001 mm, so a step and its opposite return the transform as it was. A \
                    drawing only turns about Z, mirrors in its plane, scales and moves: any other \
                    step is `unsupported`, located at it. The job is validated as a whole; an \
-                   error changes nothing."
+                   error changes nothing. Call it to place a part on the stock, or to turn a \
+                   model so the face to machine points up; `view.scene` shows the result. \
+                   Distances are in mm, angles in degrees.\n\n\
+                   Errors: `unsupported` for a step a drawing cannot take (at the step); \
+                   `invalid_params` for a step out of range (a zero direction, a scale outside \
+                   0.001 to 1000), or no `part` when the job has several; `unknown_reference` when `part` or `setup` is not in the job \
+                   (`job.get` lists them); `no_open_job`: call `job.open` or `job.new` first."
                 .into(),
             read_only: true,
             examples: vec![

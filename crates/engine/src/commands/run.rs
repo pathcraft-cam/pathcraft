@@ -270,7 +270,24 @@ impl Command for Run {
                    is beside the oracle's report, not part of it. The session keeps the last \
                    judged run per job source and setup: a run whose job, machine and part files \
                    are the same as that one's is not run again, and returns and writes the same \
-                   bytes (`engine::reuse`)."
+                   bytes (`engine::reuse`).\n\n\
+                   Call it once the job validates. Give the job as `path`, `session: true` (the \
+                   open job with its unsaved edits) or inline `job`; with `output` the program \
+                   is written there (a file per tool when the machine has no tool changer), \
+                   without it nothing is written and each file's `text` comes back. Returns the \
+                   files, the oracle's report (`report.pass` is true; `report.counts` counts the \
+                   findings by code), the lines of each operation (`ops`) and the cycle time.\n\n\
+                   Errors: `verification_failed`: the oracle blocked the program and no file was \
+                   written; each diagnostic is a finding with its code, message and file and \
+                   line (`sim.render_png` gives the failing run's `ops`, which name the operation \
+                   of a line). Change the job where the finding points (the operation's heights, \
+                   feeds or geometry, the stock, the fixtures) and run again; never edit the \
+                   G-code instead. `invalid_job`: fix the fields the diagnostics point at. `io`: \
+                   a part file cannot be read, or the output cannot be written (missing, or \
+                   outside the MCP server's workspace roots). `part_changed`: a part file is not \
+                   the one the job was made with (its SHA-256 differs from \
+                   `/parts/<i>/source/sha256`); if the new file is meant, set that field to the \
+                   hash the message gives with `job.edit`."
                 .into(),
             read_only: false,
             examples: vec![Example {
@@ -365,7 +382,14 @@ impl Command for Verify {
                    generates and posts the job to compare, taking the session's plans where it \
                    has them; `ops` names each operation's lines); for other files it gives the \
                    whole program's, and the info `lines_not_attributed` says why. `cycle_time` \
-                   is the files' estimated run time on the job's machine, beside the report."
+                   is the files' estimated run time on the job's machine, beside the report. \
+                   Call it to check a G-code file before it goes to a machine: a program \
+                   PathCraft wrote, after a hand edit, or one from another program. Returns \
+                   `pass` and the report; a finding's file and line point into `gcode`.\n\n\
+                   Errors: `invalid_params` when `gcode` names no file, or without exactly one \
+                   of `path`, `session: true` and `job`; `io` when a G-code or part file cannot \
+                   be read (missing, or outside the MCP server's workspace roots); \
+                   `invalid_job`: fix the fields the diagnostics point at."
                 .into(),
             read_only: true,
             examples: vec![Example {
