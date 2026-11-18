@@ -159,7 +159,11 @@ pub fn setup_cuts<'p>(
                     bottom: b,
                 });
             }
-            OpKind::Pocket(_) => cuts.push(Cut {
+            // Adaptive clearing removes what a pocket removes: its regions down to its bottom.
+            // Its engagement target, step-over, radii, direction and feed modulation shape the
+            // path, not the part. What it leaves in the walls' corners makes the cut part smaller
+            // than this one (a leftover warning), never larger.
+            OpKind::Pocket(_) | OpKind::Adaptive(_) => cuts.push(Cut {
                 removal: Removal::Inside(region_rings(Side::Left)?),
                 bottom: need_bottom()?,
             }),
@@ -276,3 +280,6 @@ pub(crate) fn tool_diameter(
         ))
     }
 }
+
+#[cfg(test)]
+mod tests;
