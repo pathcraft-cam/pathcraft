@@ -73,6 +73,10 @@ const MAX_POSITIONS: usize = 1 << 22;
 /// Ring points between two cancellation checkpoints.
 const CHECK_EVERY: usize = 1 << 16;
 
+/// The fewest ring points one thread takes of a block of positions: below it the hand-over
+/// costs more than the work.
+const MIN_POINTS_PER_THREAD: usize = 1 << 12;
+
 /// The lines of the program one operation wrote: lines `first_line..=last_line` (1-based) of
 /// file `file` of the sequence. The oracle has no job; the caller names the operations, and the
 /// oracle reports the engagement of the cutting moves on those lines under `name`. Several spans
@@ -279,11 +283,14 @@ fn measure(
     let n = ring.points.len();
     let flank = shape.corner();
     let bottom = hm.bottom();
-    let mut best: Option<(usize, f64, f64, Vec3)> = None;
-    let mut since = 0usize;
-    for k in 0..=steps {
+    let position = |k: usize| -> Vec3 {
         let t = t0 + (t1 - t0) * (k as f64 / steps as f64);
-        let p = Vec3::new(a.x + t * ex, a.y + t * ey, a.z + t * (b.z - a.z));
+        Vec3::new(a.x + t * ex, a.y + t * ey, a.z + t * (b.z - a.z))
+    };
+    // One position: how many ring points stand in stock, the highest of them above the flank's
+    // lowest point, and the sum of their heights above it. A pure function of `k` and the stock.
+    let at_position = |k: usize| -> (usize, f64, f64) {
+        let p = position(k);
         let floor = p.z + flank + noise;
         let mut engaged = 0usize;
         let mut depth = 0.0f64;
@@ -305,13 +312,36 @@ fn measure(
                 depth_sum += h - (p.z + flank);
             }
         }
-        if engaged > 0 && best.is_none_or(|(e, d, _, _)| engaged > e || (engaged == e && depth > d))
-        {
-            best = Some((engaged, depth, depth_sum / engaged as f64, p));
+        (engaged, depth, depth_sum)
+    };
+    // The positions between two checkpoints are measured together (on several cores, `par`) and
+    // compared in their order; the checkpoints are where a loop over the positions has them.
+    let per_check = CHECK_EVERY.div_ceil(n.max(1)).max(1);
+    let min_len = (MIN_POINTS_PER_THREAD / n.max(1)).max(1);
+    let mut best: Option<(usize, f64, f64, Vec3)> = None;
+    let mut k0 = 0usize;
+    while k0 <= steps {
+        let count = per_check.min(steps - k0 + 1);
+        let mut consider = |k: usize, (engaged, depth, depth_sum): (usize, f64, f64)| {
+            if engaged > 0
+                && best.is_none_or(|(e, d, _, _)| engaged > e || (engaged == e && depth > d))
+            {
+                best = Some((engaged, depth, depth_sum / engaged as f64, position(k)));
+            }
+        };
+        if crate::par::threads() == 1 || count < min_len.saturating_mul(2) {
+            // Too little for a hand-over: each position is compared as it is measured.
+            for k in k0..k0 + count {
+                consider(k, at_position(k));
+            }
+        } else {
+            let block = crate::par::map(count, min_len, |i| at_position(k0 + i));
+            for (i, at) in block.into_iter().enumerate() {
+                consider(k0 + i, at);
+            }
         }
-        since = since.saturating_add(n);
-        if since >= CHECK_EVERY {
-            since = 0;
+        k0 += count;
+        if count == per_check {
             cancel.check()?;
         }
     }

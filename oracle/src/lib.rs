@@ -36,6 +36,7 @@ pub mod fixture;
 pub mod fk;
 pub mod heightmap;
 mod input;
+pub mod par;
 mod play;
 pub mod profile;
 mod report;

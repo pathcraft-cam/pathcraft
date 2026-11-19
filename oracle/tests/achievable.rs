@@ -140,3 +140,64 @@ fn a_slot_cut_down_the_middle_leaves_no_unexpected_leftover() {
     assert!(r.pass, "{:?}", blocks(&r));
     assert_eq!(r.count(code::UNEXPECTED_LEFTOVER), 0, "{:?}", r.findings);
 }
+
+/// The dilation of the part's envelope by `allowance_xy` (oracle.md §2 step 4) is read from the
+/// disc filter's table: it is the per-cell loop's maximum bit for bit, with cells that have no
+/// part (−∞) among them, on one thread and on several (the filter's column bands).
+#[test]
+fn the_disc_filter_is_the_allowance_dilation_loop_bit_for_bit() {
+    use pathcraft_geom::Cancel;
+    use pathcraft_oracle::achievable::Op;
+    use pathcraft_oracle::achievable::disc;
+    use pathcraft_oracle::achievable::disc_filter;
+    let mut rng = Rng(0x5eed_0fa1_103a_9c01);
+    for (nx, ny, radius) in [(300usize, 40usize, 1.8), (700, 25, 0.3), (37, 90, 0.75)] {
+        let cell = 0.05;
+        let field: Vec<f64> = (0..nx * ny)
+            .map(|_| {
+                let x = rng.next();
+                if x < 0.3 {
+                    f64::NEG_INFINITY
+                } else {
+                    (rng.next() * 40.0).floor() * 0.25 - 5.0
+                }
+            })
+            .collect();
+        let d = disc(radius, cell);
+        let whole = Window {
+            i0: 0,
+            i1: nx,
+            j0: 0,
+            j1: ny,
+        };
+        let brute = |i: usize, j: usize| -> f64 {
+            let mut best = f64::NEG_INFINITY;
+            for &(dj, w) in &d {
+                for di in -w..=w {
+                    let (ii, jj) = (i as i64 + di, j as i64 + dj);
+                    if ii < 0 || jj < 0 || ii >= nx as i64 || jj >= ny as i64 {
+                        continue;
+                    }
+                    best = best.max(field[jj as usize * nx + ii as usize]);
+                }
+            }
+            best
+        };
+        for threads in [1, 4] {
+            let got = pathcraft_oracle::par::with_threads(threads, || {
+                disc_filter(&field, whole, whole, &d, Op::Max, &Cancel::never()).unwrap()
+            })
+            .unwrap();
+            assert_eq!(got.len(), nx * ny);
+            for j in 0..ny {
+                for i in 0..nx {
+                    assert_eq!(
+                        got[j * nx + i].to_bits(),
+                        brute(i, j).to_bits(),
+                        "{nx}x{ny} r {radius} at ({i},{j}) on {threads} threads"
+                    );
+                }
+            }
+        }
+    }
+}

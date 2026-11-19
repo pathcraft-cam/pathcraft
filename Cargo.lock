@@ -2031,6 +2031,7 @@ dependencies = [
  "pathcraft-kin",
  "pathcraft-mesh",
  "pathcraft-tool",
+ "rayon",
  "serde",
  "serde_json",
 ]
