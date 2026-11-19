@@ -9,9 +9,11 @@
 //! pass would cut at full width (the first pass of a region, a slot, a neck), the loops are the
 //! circles of a trochoidal groove after S. Ibaraki, I. Yamaji, A. Matsubara, "On the removal of
 //! critical cutting regions by trochoidal grooving", Precision Engineering 34 (2010) 467–473
-//! (`walk` says what of it is built). The engagement is the angle of Choy and Chan and of S.-H.
-//! Bae, K. Ko, B. H. Kim, B. K. Choi, "Automatic feedrate adjustment for pocket machining",
-//! Computer-Aided Design 35 (2003) 495–500, as `engagement` measures it. This is Stage A of the
+//! (`walk` says what of it is built); a loop whose circle runs in cleared space for a half
+//! turn or more turns back through it (`bow`, with its sources). The engagement is the angle
+//! of Choy and Chan and of S.-H. Bae, K. Ko, B. H. Kim, B. K. Choi, "Automatic feedrate
+//! adjustment for pocket machining", Computer-Aided Design 35 (2003) 495–500, as `engagement`
+//! measures it. This is Stage A of the
 //! roadmap's M4 only: the path is an offset path with loops and trochoids added to it; no path
 //! is steered by the engagement (Stage B is not built, D21).
 //!
@@ -97,6 +99,7 @@
 //! with different material are planned side by side with the order-preserving `par` map, and
 //! everything that accumulates across them is evaluated afterwards in order.
 
+mod bow;
 mod path;
 mod rings;
 mod split;

@@ -63,10 +63,19 @@
 //! front's crescent would allow 0.6 R and 0.7 R. So circles of the tool radius, where they
 //! fit, clear the most per length of path (`Adaptive::for_tool` takes them), and circles of
 //! one radius do better than large ones in a groove and small ones in the corners (the fronts
-//! they leave fit each other). A bow or teardrop in place of the circle does not help in a
-//! slot: its front would have to meet the wall at an angle, and the tool in that corner reads
-//! more than in the cusp a circle leaves. The circle's back half runs in cleared space at
-//! feed modulation's highest scale.
+//! they leave fit each other). A front of another shape than the circle's does not help in a
+//! slot: it would have to meet the wall at an angle, and the tool in that corner reads more
+//! than in the cusp a circle leaves.
+//!
+//! **Bows.** A loop meets material on its front, and again in the cusp shortly before it is
+//! back on the pass; between the two its circle runs in cleared space. Where that part turns
+//! by a half turn or more, the loop is written as a bow (`bow`): the circle's arcs that meet
+//! material, joined the short way by an arc, a line and an arc. The arcs it keeps are measured
+//! like the circle's; the way through is measured on the material they leave, and must be
+//! within the limit like any move (it reads none where the circle's part read none). A bow
+//! whose move measures over the limit is not written; the loop is then the circle. What a bow
+//! cuts is taken out by its moves' bands, so the material after it is the material after the
+//! circle wherever the circle's skipped part cut nothing.
 //!
 //! Nothing is assumed about either case; a candidate is cut only after it measured within the
 //! limit, so the limit holds for every level move the walk writes, at the samples' spacing.
@@ -77,13 +86,16 @@
 //! The candidates are measured on the material before them (`engagement::along`), which reads
 //! at least what cutting them move by move would (a later part of a candidate never meets more
 //! material than is there before it). What is cut is taken out of the material with
-//! `geom::difference`, exactly: a move's swept band, a loop's disc.
+//! `geom::difference`, exactly: a move's swept band, a circle's disc.
 
 use super::Fail;
 use super::MAX_LOOPS;
+use super::bow;
+use super::bow::Loop;
 use super::path::MIN_PIECE;
 use super::path::Out;
 use super::path::Route;
+use super::path::TAU;
 use super::path::Zone;
 use super::path::circle;
 use super::path::disc;
@@ -111,6 +123,9 @@ const MIN_SPACING: f64 = 1e-3;
 const MAX_CREEP: usize = 64;
 /// Most rounds of growing loops at one place.
 const MAX_GROW: usize = 64;
+/// How far (radians, 6°) a bow keeps to the circle before the first and after the last
+/// engagement sample that meets material: three samples' turn.
+const BOW_MARGIN: f64 = 0.105;
 /// An engagement this small (radians) cuts nothing.
 pub(super) const NO_CUT: f64 = 1e-9;
 
@@ -217,6 +232,11 @@ impl<'a> Walker<'a> {
     /// most [`TURN_STEP`] of turn apart: on a tight arc the engagement changes within a fraction
     /// of a millimetre.
     pub fn measure(&self, segs: &[Segment]) -> Result<Profile, Fail> {
+        self.measure_on(&self.material, segs)
+    }
+
+    /// [`Walker::measure`] on `material`.
+    fn measure_on(&self, material: &[Region], segs: &[Segment]) -> Result<Profile, Fail> {
         let tightest = segs
             .iter()
             .filter_map(|s| s.arc())
@@ -230,7 +250,7 @@ impl<'a> Walker<'a> {
                 .max(MIN_SPACING),
             ..self.sampling
         };
-        engagement::along(&self.material, segs, self.radius, sampling).map_err(Fail::from)
+        engagement::along(material, segs, self.radius, sampling).map_err(Fail::from)
     }
 
     /// The path length at which `p` first passes the limit.
@@ -252,15 +272,95 @@ impl<'a> Walker<'a> {
 
     /// The material less what the tool sweeps along `segs`: each move's exact band.
     fn without(&self, segs: &[Segment]) -> Result<Vec<Region>, Fail> {
+        self.without_of(&self.material, segs)
+    }
+
+    /// `from` less what the tool sweeps along `segs`: each move's exact band.
+    fn without_of(&self, from: &[Region], segs: &[Segment]) -> Result<Vec<Region>, Fail> {
         let mut material = None;
         for seg in segs {
             let band = engagement::swept(seg, self.radius)?;
-            material = Some(Self::less(
-                material.as_deref().unwrap_or(&self.material),
-                &band,
-            )?);
+            material = Some(Self::less(material.as_deref().unwrap_or(from), &band)?);
         }
-        Ok(material.unwrap_or_else(|| self.material.clone()))
+        Ok(material.unwrap_or_else(|| from.to_vec()))
+    }
+
+    /// The bow in place of the loop `lp`, whose circle has the engagement `cp` on the material
+    /// as it is: its moves, their engagement and the material after them, `start` being the
+    /// material the loop starts on (the walk's less the advance before the loop). `None` when
+    /// the circle has no part in cleared space long enough to shorten, or a move of the bow
+    /// measures over the limit; the loop is then the circle.
+    ///
+    /// The circle's arcs are measured on the material as it is, like the circle; the way
+    /// through on what the arcs before it leave, since it starts where they have just cut.
+    #[allow(clippy::type_complexity)]
+    fn bow(
+        &self,
+        lp: &Loop,
+        cp: &Profile,
+        start: &[Region],
+    ) -> Result<Option<(Vec<Segment>, Profile, Vec<Region>)>, Fail> {
+        // The longest part of the circle on which no sample meets material.
+        let mut gap = (0.0, 0.0);
+        let mut last = 0.0;
+        let turns = cp
+            .samples
+            .iter()
+            .filter(|x| x.engagement.angle > NO_CUT)
+            .map(|x| x.distance / lp.radius)
+            .chain(std::iter::once(TAU));
+        for turn in turns {
+            if turn - last > gap.1 - gap.0 {
+                gap = (last, turn);
+            }
+            last = turn;
+        }
+        // It is left a margin after the last such sample and joined a margin before the next;
+        // at the circle's own start and end there is none to keep.
+        let from = if gap.0 > 0.0 { gap.0 + BOW_MARGIN } else { 0.0 };
+        let to = if gap.1 < TAU { gap.1 - BOW_MARGIN } else { TAU };
+        let Some(b) = bow::bow(lp, from, to) else {
+            return Ok(None);
+        };
+        let mut material = self.without_of(start, &b.before)?;
+        let mut parts = Vec::with_capacity(3);
+        for (segs, on_cut) in [(&b.before, false), (&b.through, true), (&b.after, false)] {
+            if segs.is_empty() {
+                continue;
+            }
+            let profile = if on_cut {
+                self.measure_on(&material, segs)?
+            } else {
+                self.measure(segs)?
+            };
+            if self.over_at(&profile).is_some() {
+                return Ok(None);
+            }
+            if on_cut && profile.max > NO_CUT {
+                material = self.without_of(&material, segs)?;
+            }
+            parts.push((segs, profile));
+        }
+        material = self.without_of(&material, &b.after)?;
+        let mut segs = Vec::new();
+        let mut samples = Vec::new();
+        let mut max: f64 = 0.0;
+        for (part, profile) in parts {
+            let moves = segs.len();
+            samples.extend(profile.samples.into_iter().map(|x| engagement::Sample {
+                move_index: x.move_index + moves,
+                ..x
+            }));
+            max = max.max(profile.max);
+            segs.extend(part.iter().copied());
+        }
+        let profile = Profile {
+            samples,
+            max,
+            max_at: None,
+            skipped: Vec::new(),
+        };
+        Ok(Some((segs, profile, material)))
     }
 
     /// Takes the disc of `radius` around `c` out of the material.
@@ -473,12 +573,13 @@ impl<'a> Walker<'a> {
         }))
     }
 
-    /// One advance along `route` from `s` with the loop at its end: the largest step found
-    /// whose advance and loop both measure within the limit, looked for from a little above the
-    /// one that worked last down to [`MIN_STEP`], and then between the last step over the limit
-    /// and the first within it. A loop that would cut nothing is not written. `false` when no
-    /// step does.
-    fn slide(&mut self, route: &Route, s: &mut f64, out: &mut Out) -> Result<bool, Fail> {
+    /// The advance along `route` from `s` with the loop at its end, with the largest step
+    /// found whose advance and loop both measure within the limit, and the last step tried
+    /// that was over it: looked for from a little above the step that worked last down to
+    /// [`MIN_STEP`], and then between the last step over the limit and the first within it.
+    #[allow(clippy::type_complexity)]
+    fn search(&self, route: &Route, s: f64) -> Result<Option<(Advance, Option<f64>)>, Fail> {
+        let s = &s;
         let most = route.len() - *s;
         let least = MIN_STEP.min(most);
         let mut step = self.step.max(MIN_STEP).min(most);
@@ -497,7 +598,7 @@ impl<'a> Walker<'a> {
             tries += 1;
         }
         let Some(mut best) = found else {
-            return Ok(false);
+            return Ok(None);
         };
         if let Some(mut hi) = over {
             for _ in 0..STEP_REFINE {
@@ -512,28 +613,50 @@ impl<'a> Walker<'a> {
                 }
             }
         }
-        let (after_piece, after_loop) = self.taken(&best)?;
+        Ok(Some((best, over)))
+    }
+
+    /// One advance along `route` from `s` with the loop at its end: the largest step found
+    /// whose advance and loop both measure within the limit, looked for from a little above the
+    /// one that worked last down to [`MIN_STEP`], and then between the last step over the limit
+    /// and the first within it. A loop that would cut nothing is not written. `false` when no
+    /// step does.
+    fn slide(&mut self, route: &Route, s: &mut f64, out: &mut Out) -> Result<bool, Fail> {
+        let Some((best, over)) = self.search(route, *s)? else {
+            return Ok(false);
+        };
+        let after_piece = self.without(&best.piece)?;
+        let turn = match &best.turn {
+            Some((c, r, arcs, cp)) if cp.max > NO_CUT => {
+                let lp = route.at(best.s2).map(|(p, d)| Loop {
+                    p,
+                    d,
+                    side: self.side,
+                    radius: *r,
+                });
+                let bowed = match lp {
+                    Some(lp) => self.bow(&lp, cp, &after_piece)?,
+                    None => None,
+                };
+                Some(match bowed {
+                    Some(b) => b,
+                    None => (
+                        arcs.to_vec(),
+                        cp.clone(),
+                        Self::less(&after_piece, &[disc(*c, *r + self.radius)?])?,
+                    ),
+                })
+            }
+            _ => None,
+        };
         self.commit(&best.piece, &best.pp, after_piece, out)?;
-        if let (Some((_, _, arcs, cp)), Some(after)) = (&best.turn, after_loop) {
-            self.commit_loop(arcs, cp, after, out)?;
+        if let Some((moves, profile, after)) = turn {
+            self.commit_loop(&moves, &profile, after, out)?;
             let grow = if over.is_some() { STEP_UP } else { 1.5 };
             self.step = (grow * best.step).min(2.0 * self.loop_radius);
         }
         *s = best.s2;
         Ok(true)
-    }
-
-    /// The material after the advance `a`, and after its loop when the loop cuts.
-    #[allow(clippy::type_complexity)]
-    fn taken(&self, a: &Advance) -> Result<(Vec<Region>, Option<Vec<Region>>), Fail> {
-        let after = self.without(&a.piece)?;
-        let after_loop = match &a.turn {
-            Some((c, r, _, cp)) if cp.max > NO_CUT => {
-                Some(Self::less(&after, &[disc(*c, *r + self.radius)?])?)
-            }
-            _ => None,
-        };
-        Ok((after, after_loop))
     }
 
     /// A full loop at length `s` of `route`, after the smaller ones it needs. `false` when no
@@ -570,8 +693,19 @@ impl<'a> Walker<'a> {
             let Some((r, c, arcs, cp)) = next else {
                 return Ok(false);
             };
-            let after = Self::less(&self.material, &[disc(c, r + self.radius)?])?;
-            self.commit_loop(&arcs, &cp, after, out)?;
+            let lp = Loop {
+                p,
+                d,
+                side: self.side,
+                radius: r,
+            };
+            match self.bow(&lp, &cp, &self.material)? {
+                Some((moves, profile, after)) => self.commit_loop(&moves, &profile, after, out)?,
+                None => {
+                    let after = Self::less(&self.material, &[disc(c, r + self.radius)?])?;
+                    self.commit_loop(&arcs, &cp, after, out)?;
+                }
+            }
             if r >= full {
                 return Ok(true);
             }

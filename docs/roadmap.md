@@ -779,15 +779,23 @@ Items that belong to no work package yet. Remove an item when a package takes it
 **Adaptive clearing (`strategy::adaptive`)**
 
 - Path length and time against offset pocketing at the same stepover, both with feed modulation
-  (the first level of the seven test shapes, 6 mm tool, target 90°, stepover 0.2): 1.3 to 2.8
-  times the length and 1.05 to 1.9 times the time. Adaptive writes a move in parts where its
+  (the first level of the seven test shapes, 6 mm tool, target 90°, stepover 0.2): 1.3 to 2.5
+  times the length and 1.05 to 1.8 times the time. Adaptive writes a move in parts where its
   chip load changes; offset pocketing gives each whole move the feed of its heaviest place, and
-  against offset pocketing with its moves cut the same way adaptive takes 1.25 to 2.1 times the
-  time. So M4's second exit criterion (≤ 0.9 times the offset cycle time) is not met by Stage A
-  as built, and circles cannot meet it: at equal chip load a full-width cut costs offset
-  pocketing no feed beyond 90° of engagement, while a trochoid within the target removes a
-  fraction of that per length of path, and its pitch is bound by the cusp beside the last
-  circle (`adaptive::walk`).
+  against offset pocketing with its moves cut the same way adaptive takes 1.25 to 2.05 times
+  the time. The cycle-time estimate of the posted programs (`engine::cycle_time`, the example
+  job's machine, one level 1.5 mm deep, entries and retracts included) gives 1.15 to 1.95
+  times: on a machine the time follows the path length, since the feed scale of a move in
+  cleared space is mostly out of the reach of its acceleration. So M4's second exit criterion
+  (≤ 0.9 times the offset cycle time) is not met by Stage A as built, and loops of no shape
+  can meet it at one depth: at equal chip load a full-width cut costs offset pocketing no feed
+  beyond 90° of engagement, while a trochoid within the target removes a fraction of that per
+  length of path, and its pitch is bound by the cusp beside the last circle
+  (`adaptive::walk`).
+- A loop radius of 0.75 mm (6 mm tool, the other defaults) on the tests' nested shape reads
+  93.99° at (7.999, 29.484) on the first level when the plan's moves are measured apart from
+  the planner at 0.03 mm, over the target of 90°; 1 mm and more stay within it on the shapes
+  tried (nested, sharp, rectangle).
 - No test bounds the time a plan takes (it is cancellable); only the pass count is capped
   (`MAX_RINGS`, refused from the region's size before a pass is built).
 - Entries into closed material are two vertical plunges, since a level move after a ramp or a
