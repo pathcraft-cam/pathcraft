@@ -2677,6 +2677,17 @@
       "description": "Z-level roughing of a 3D part (architecture §3): the stock cleared level by level from\n`heights.top` (default the stock top) down to `heights.bottom` (default the part's lowest\npoint), at most `heights.step_down` apart, leaving the allowances on the part.",
       "type": "object",
       "properties": {
+        "adaptive": {
+          "description": "Adaptive passes: each level is cleared with adaptive clearing's passes (as the\n`adaptive` kind clears a drawing's region, with these parameters) instead of offset or\nzigzag passes, so no level move engages the tool more than\n`adaptive.target_engagement_deg`. Each level plans on the material the setup's earlier\nenabled operations left there. With it, `stepover`, `pattern`, `angle` and `direction`\nabove stay at their defaults (the passes take `adaptive.stepover` and\n`adaptive.direction`), `rest` stays false (the levels already clear only what is left),\nthe tool is a flat end mill, and `linking.entry` does not apply: closed material is\nentered with pairs of vertical plunges, as the `adaptive` kind enters. Default: none\n(offset or zigzag passes).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Adaptive"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "angle": {
           "description": "Pass direction of `zigzag` in degrees from +X, counter-clockwise seen from +Z.\nDefault: 0.",
           "type": "number",

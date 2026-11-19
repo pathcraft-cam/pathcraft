@@ -1188,3 +1188,117 @@ fn the_adaptive_editor_and_the_rest_and_feed_modulation_switches_reach_the_job()
     assert_eq!(op["kind"]["pocket"]["rest"], json!(true));
     assert_eq!(op["kind"]["pocket"]["feed_modulation"], json!(false));
 }
+
+/// M4.7: the Z-level editor's *Adaptive passes* switch shows adaptive clearing's fields and
+/// writes them as the operation's `adaptive`, feed modulation on as the format's default; with
+/// it the validator refuses a ball end mill at the tool, and nothing is sent.
+#[test]
+fn the_zlevel_editor_switches_adaptive_passes_on() {
+    let mut host = MemHost::default();
+    host.files
+        .insert("/w/part.stl".to_owned(), BLOCK_STL.to_vec());
+    let mut h = ui(shell_with(host));
+    let tool = |id: &str, n: u32, kind: &str| {
+        json!({
+            "id": id,
+            "tool": {
+                "number": n, "name": id, "cutter": { "kind": kind, "d": 6 },
+                "flute_length": 20, "shank_d": 6, "stickout": 30, "gauge_length": 70,
+                "flutes": 2, "center_cutting": true
+            }
+        })
+    };
+    let job = json!({
+        "schema": "pathcraft.job/1",
+        "meta": { "name": "block" },
+        "machine": { "ref": { "id": "generic-grbl-300x300" } },
+        "tools": [tool("flat6", 1, "flat"), tool("ball6", 2, "ball")],
+        "parts": [{
+            "id": "block",
+            "source": {
+                "path": "/w/part.stl",
+                "sha256": pathcraft_engine::sha256::hex(BLOCK_STL),
+                "format": "stl"
+            }
+        }],
+        "setups": [{
+            "id": "top",
+            "stock": { "shape": { "box": { "min": [0, 0, 0], "max": [100, 60, 21] } }, "material": "aluminium" },
+            "wcs": { "register": "G54", "origin": { "stock_corner": { "x": "min", "y": "min", "z": "top" } } },
+            "operations": []
+        }]
+    });
+    assert!(
+        h.state_mut()
+            .edit("job.open", json!({ "job": job }))
+            .is_some(),
+        "{:?}",
+        h.state().problem_lines()
+    );
+    h.run();
+    click(&mut h, "Toolpaths");
+    click(&mut h, "Add Z-level roughing");
+    type_into(&mut h, "Operation name", "rough");
+    for (label, text) in [
+        ("Spindle (rpm)", "18000"),
+        ("Cut feed (mm/min)", "1500"),
+        ("Plunge feed (mm/min)", "300"),
+    ] {
+        type_into(&mut h, label, text);
+    }
+    // Off: none of its fields is shown.
+    assert!(h.query_by_label("Engagement target (deg)").is_none());
+    click(&mut h, "Adaptive passes");
+    for label in [
+        "Engagement target (deg)",
+        "Adaptive stepover (× Ø)",
+        "Feed modulation",
+        "Smoothing radius (mm)",
+        "Corner radius (mm)",
+        "Loop radius (mm)",
+        "Adaptive direction",
+    ] {
+        assert!(h.query_by_label(label).is_some(), "{label}");
+    }
+    type_into(&mut h, "Engagement target (deg)", "100");
+    click(&mut h, "Add the operation");
+    let ops = h.state().job().unwrap()["setups"][0]["operations"].clone();
+    assert_eq!(
+        ops.as_array().map(Vec::len),
+        Some(1),
+        "{:?}",
+        h.state().problem_lines()
+    );
+    assert_eq!(
+        ops[0]["kind"],
+        json!({ "zlevel": { "stepover": 0.4, "pattern": "offset", "angle": 0.0,
+                            "direction": "climb",
+                            "adaptive": { "target_engagement_deg": 100.0, "stepover": 0.2,
+                                          "direction": "climb", "feed_modulation": true } } })
+    );
+
+    // A ball end mill with adaptive passes: marked at the tool, nothing sent.
+    let sent = ids(h.state()).len();
+    h.state_mut().ws.selection = Selection::Op("rough".into());
+    h.run();
+    choose(&mut h, "Tool", "ball6");
+    click(&mut h, "Apply operation");
+    assert_eq!(
+        h.state().job().unwrap()["setups"][0]["operations"][0]["tool"],
+        json!("flat6")
+    );
+    assert!(
+        ids(h.state())
+            .iter()
+            .skip(sent)
+            .all(|id| *id != "op.update"),
+        "{:?}",
+        ids(h.state())
+    );
+    // Switched off again, the ball is taken and the member is gone.
+    click(&mut h, "Adaptive passes");
+    click(&mut h, "Apply operation");
+    let op = &h.state().job().unwrap()["setups"][0]["operations"][0];
+    assert_eq!(op["tool"], json!("ball6"));
+    assert!(op["kind"]["zlevel"].get("adaptive").is_none(), "{op}");
+}

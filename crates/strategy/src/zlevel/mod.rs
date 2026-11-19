@@ -29,9 +29,14 @@
 //! **Rest roughing** (`rest`): each level clears only the material the earlier operations of
 //! the setup left there, grown by the tool's reach (`leftover`, [`crate::rest3d`]); the
 //! material under an entry is also bounded by the in-process heightfield.
+//!
+//! **Adaptive passes** (`adaptive`): each level's region is cleared with the passes of
+//! `crate::adaptive` on the material of the level's layer, within an engagement target
+//! (the module `adaptive` here).
 
 pub mod slice;
 
+mod adaptive;
 mod leftover;
 pub(crate) mod material;
 #[cfg(test)]
@@ -97,6 +102,10 @@ pub struct ZLevel {
     pub direction: CutDirection,
     /// Clear only the material the earlier operations of the setup left (`leftover`).
     pub rest: bool,
+    /// Clear each level with adaptive clearing's passes and these parameters (the module
+    /// `adaptive`); `stepover`, `pattern`, `angle` and `direction` above then shape nothing
+    /// (the job format refuses them changed), and `rest` with it is `unsupported`.
+    pub adaptive: Option<pathcraft_job::Adaptive>,
 }
 
 impl ZLevel {
@@ -108,6 +117,7 @@ impl ZLevel {
             angle: z.angle,
             direction: z.direction,
             rest: z.rest,
+            adaptive: z.adaptive.clone(),
         }
     }
 }
@@ -120,6 +130,7 @@ impl Default for ZLevel {
             angle: 0.0,
             direction: CutDirection::default(),
             rest: false,
+            adaptive: None,
         }
     }
 }
@@ -255,6 +266,16 @@ fn num(x: f64) -> String {
 /// `bottom`, the last on `bottom`, and every horizontal face of the part between them gets a level
 /// of its own at its height plus `allowance_z`, so floors keep exactly the allowance.
 pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyError> {
+    plan_with_report(z, ctx, part).map(|(p, _)| p)
+}
+
+/// [`plan`], with what the adaptive passes did beside their chains (`None` without `adaptive`;
+/// a piece's `region` is the index of its level).
+pub fn plan_with_report(
+    z: &ZLevel,
+    ctx: &Context,
+    part: &Mesh,
+) -> Result<(Plan, Option<crate::adaptive::Report>), StrategyError> {
     let op = ctx.op_pointer.as_str();
     let axis = fixed_axis(&ctx.tool_axis, op)?;
     let err =
@@ -263,6 +284,19 @@ pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
     let d = tool.effective_diameter();
     let radius = d / 2.0;
     let mut diagnostics = Vec::new();
+    if z.adaptive.is_some() {
+        // The engagement of a level move is that of a cylinder; a rounded tip cuts otherwise.
+        crate::flat_end_mill(ctx, "z-level roughing with adaptive passes")?;
+        if z.rest {
+            return err(
+                code::UNSUPPORTED,
+                "/kind/zlevel/rest",
+                "adaptive passes already clear only the material the earlier operations left \
+                 on each level; remove `rest` or `adaptive`"
+                    .to_owned(),
+            );
+        }
+    }
     match tool.effective_cutter() {
         Cutter::Flat { .. } => {}
         c @ (Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. }) => {
@@ -330,6 +364,21 @@ pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
     };
     let a_xy = allowance(h.allowance_xy, "allowance_xy")?;
     let a_z = allowance(h.allowance_z, "allowance_z")?;
+    let base = radius + a_xy + WALL_MARGIN;
+    let adaptive = match &z.adaptive {
+        Some(a) => {
+            let a = crate::adaptive_params(a, ctx);
+            let planner = crate::adaptive::Planner::new(
+                &a,
+                d,
+                base,
+                tool.ramp_limit() >= 90.0,
+                &format!("{op}/kind/zlevel/adaptive"),
+            )?;
+            Some((planner, a.corner_radius))
+        }
+        None => None,
+    };
 
     let select = match &ctx.select {
         Selection::All => None,
@@ -437,7 +486,6 @@ pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
         None
     };
 
-    let base = radius + a_xy + WALL_MARGIN;
     let clearing = Clearing {
         base,
         over: z.stepover * d,
@@ -495,6 +543,44 @@ pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
             material,
             left: None,
         });
+    }
+
+    if let Some((planner, corner_radius)) = &adaptive {
+        if let Some(e) = chain_end {
+            return Err(e);
+        }
+        let (chains, notes, report) = adaptive::clear(
+            planner,
+            &adaptive::Levels {
+                ctx,
+                axis,
+                prepared: &prepared,
+                radius,
+                base,
+                a_xy,
+                start_top: stock_top.max(top),
+                corner_radius: *corner_radius,
+            },
+        )?;
+        diagnostics.extend(notes);
+        if chains.is_empty() {
+            return err(
+                code::NOTHING_TO_CUT,
+                "/geometry",
+                "no level has material the tool can cut within the engagement target".to_owned(),
+            );
+        }
+        return Ok((
+            Plan {
+                toolpath: Toolpath {
+                    axis,
+                    chains,
+                    reorder: false,
+                },
+                diagnostics,
+            },
+            Some(report),
+        ));
     }
 
     // A rest pass's leftovers: the sections of the earlier operations' material, one for each
@@ -569,18 +655,7 @@ pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
         let at_level = |e: pathcraft_geom::GeomError| {
             geo(format!("the material at z = {}: {e}", num(level.z)))
         };
-        let target = if a_xy > 0.0 {
-            face.offset(-a_xy, OffsetLimits::default())
-                .map_err(at_level)?
-        } else {
-            vec![face.clone()]
-        };
-        ctx.checkpoint()?;
-        let reached = rest::opening(&target, radius).map_err(at_level)?;
-        ctx.checkpoint()?;
-        let found = rest::pieces(&target, &reached, radius, &ctx.cancel)
-            .map_err(|_| crate::cancelled(op))?;
-        for (p, area) in found {
+        for (p, area) in unreached(ctx, face, a_xy, radius, &at_level)? {
             // A rest pass reports only what is still there.
             let left_there = left.is_none_or(|l| l.left.iter().any(|r| r.contains(p)));
             if in_stock(p) && left_there {
@@ -733,14 +808,39 @@ pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
             "no level has material the tool can reach".to_owned(),
         );
     }
-    Ok(Plan {
-        toolpath: Toolpath {
-            axis,
-            chains,
-            reorder: false,
+    Ok((
+        Plan {
+            toolpath: Toolpath {
+                axis,
+                chains,
+                reorder: false,
+            },
+            diagnostics,
         },
-        diagnostics,
-    })
+        None,
+    ))
+}
+
+/// What of `face` (less the allowance) no tool of `radius` reaches: a point in each piece and
+/// its area (mm²).
+fn unreached(
+    ctx: &Context,
+    face: &pathcraft_geom::Region,
+    a_xy: f64,
+    radius: f64,
+    at_level: &dyn Fn(pathcraft_geom::GeomError) -> StrategyError,
+) -> Result<Vec<(Vec2, f64)>, StrategyError> {
+    let target = if a_xy > 0.0 {
+        face.offset(-a_xy, OffsetLimits::default())
+            .map_err(at_level)?
+    } else {
+        vec![face.clone()]
+    };
+    ctx.checkpoint()?;
+    let reached = rest::opening(&target, radius).map_err(at_level)?;
+    ctx.checkpoint()?;
+    rest::pieces(&target, &reached, radius, &ctx.cancel)
+        .map_err(|_| crate::cancelled(&ctx.op_pointer))
 }
 
 /// The levels from just below `top` down to `bottom`: evenly spread, `step` apart at most, and
@@ -854,6 +954,45 @@ fn material_top(
 /// The unreachable pieces as warnings, those near each other (within a tool radius) on any
 /// level as one place with its range of levels.
 fn report(pieces: &[Piece], radius: f64, pointer: &str) -> Vec<Diagnostic> {
+    noted(
+        pieces,
+        radius,
+        &Note {
+            severity: Severity::Warning,
+            code: code::UNREACHABLE,
+            pointer,
+        },
+        &|at, levels, area| {
+            format!(
+                "material near ({}, {}) {levels} is narrower than the tool and left uncut \
+                 (up to {} mm² per level)",
+                num(at.x),
+                num(at.y),
+                num(area)
+            )
+        },
+        &|n| format!("{n} more places with material narrower than the tool are left uncut"),
+    )
+}
+
+/// What the diagnostics of [`noted`] share.
+struct Note<'a> {
+    severity: Severity,
+    code: &'static str,
+    pointer: &'a str,
+}
+
+/// One diagnostic per place of `pieces`, those near each other (within a tool radius) on any
+/// level as one place: `one` words a place from its first point, its levels ("on the level
+/// z = …") and its largest area on a level; `more` words the count of the places beyond the
+/// first [`MAX_REPORTED`].
+fn noted(
+    pieces: &[Piece],
+    radius: f64,
+    note: &Note,
+    one: &dyn Fn(Vec2, &str, f64) -> String,
+    more: &dyn Fn(usize) -> String,
+) -> Vec<Diagnostic> {
     // Places: (first point, z range, largest area, pieces).
     let mut places: Vec<(Vec2, f64, f64, f64, usize)> = Vec::new();
     for p in pieces {
@@ -873,6 +1012,12 @@ fn report(pieces: &[Piece], radius: f64, pointer: &str) -> Vec<Diagnostic> {
             None => places.push((p.at, p.z, p.z, p.area, 1)),
         }
     }
+    let diagnostic = |message: String| Diagnostic {
+        severity: note.severity,
+        code: note.code,
+        pointer: note.pointer.to_owned(),
+        message,
+    };
     let mut out: Vec<Diagnostic> = places
         .iter()
         .take(MAX_REPORTED)
@@ -882,30 +1027,11 @@ fn report(pieces: &[Piece], radius: f64, pointer: &str) -> Vec<Diagnostic> {
             } else {
                 format!("on the level z = {}", num(lo))
             };
-            Diagnostic {
-                severity: Severity::Warning,
-                code: code::UNREACHABLE,
-                pointer: pointer.to_owned(),
-                message: format!(
-                    "material near ({}, {}) {levels} is narrower than the tool and left uncut \
-                     (up to {} mm² per level)",
-                    num(at.x),
-                    num(at.y),
-                    num(area)
-                ),
-            }
+            diagnostic(one(at, &levels, area))
         })
         .collect();
     if places.len() > MAX_REPORTED {
-        out.push(Diagnostic {
-            severity: Severity::Warning,
-            code: code::UNREACHABLE,
-            pointer: pointer.to_owned(),
-            message: format!(
-                "{} more places with material narrower than the tool are left uncut",
-                places.len() - MAX_REPORTED
-            ),
-        });
+        out.push(diagnostic(more(places.len() - MAX_REPORTED)));
     }
     out
 }

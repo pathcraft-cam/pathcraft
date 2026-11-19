@@ -78,6 +78,15 @@ impl Command for Validate {
                     }) }),
                     expect: Expect::Error(code::INVALID_JOB.into()),
                 },
+                Example { before: vec![],
+                    title: "Z-level roughing of a 3D part with adaptive passes on every level".into(),
+                    params: serde_json::json!({ "job": example_job_with(|v| {
+                        v["setups"][0]["operations"][0]["kind"] =
+                            serde_json::json!({ "zlevel": { "adaptive": { "target_engagement_deg": 90 } } });
+                        v["setups"][0]["operations"][0]["heights"] = serde_json::json!({ "step_down": 2 });
+                    }) }),
+                    expect: Expect::Ok(None),
+                },
                 Example { before: vec![], title: "Neither path nor job".into(), params: serde_json::json!({}), expect: Expect::Error(code::INVALID_PARAMS.into()) },
             ],
         }

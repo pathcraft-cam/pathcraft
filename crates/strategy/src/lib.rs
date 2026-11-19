@@ -323,7 +323,8 @@ pub fn adaptive_params(a: &pathcraft_job::Adaptive, ctx: &Context) -> adaptive::
 
 /// Whether planning `kind` reads the in-process material (`Context::material`): rest machining
 /// (`pocket`, `dropcutter`, `zlevel` with `rest`), a pocket's feed modulation and adaptive
-/// clearing, whose loops and entries follow the material it meets. Every other
+/// clearing (the `adaptive` kind and `zlevel` with `adaptive`), whose loops and entries follow
+/// the material it meets. Every other
 /// plan is the same with or without it; the engine gives the material only to these, so a
 /// cached plan of the others needs no key of the earlier operations (architecture §9 "Reuse").
 pub fn reads_material(kind: &OpKind) -> bool {
@@ -331,7 +332,7 @@ pub fn reads_material(kind: &OpKind) -> bool {
         OpKind::Facing(_) | OpKind::Profile(_) | OpKind::Drill(_) | OpKind::Waterline(_) => false,
         OpKind::Pocket(p) => p.rest || p.feed_modulation,
         OpKind::Dropcutter(d) => d.rest,
-        OpKind::Zlevel(z) => z.rest,
+        OpKind::Zlevel(z) => z.rest || z.adaptive.is_some(),
         OpKind::Adaptive(_) => true,
     }
 }

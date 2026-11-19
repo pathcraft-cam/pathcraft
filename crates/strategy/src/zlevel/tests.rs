@@ -1130,3 +1130,5 @@ fn a_cancel_inside_the_material_subtraction_stops_the_plan() {
     );
     assert!(inside.len() > 20, "{}", inside.len());
 }
+
+mod adaptive;

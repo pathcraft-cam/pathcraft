@@ -349,7 +349,7 @@ source, in the strategy module's `//!` docs:
 | `pocket` | a drawing | `strategy::pocket` | Clears the regions, islands left standing; with `rest`, only the material the setup's earlier enabled operations left in them (the in-process material below), an error when none comes before it; `feed_modulation` (off by default, not with `rest`) scales each move's feed by its engagement (below) |
 | `adaptive` | a drawing | `strategy::adaptive` | Clears the regions like a pocket, keeping every level move's radial engagement within `target_engagement_deg` (Stage A: offset passes with rounded corners and loops, D21); always plans on the in-process material, so it clears only what the earlier operations left; enters with its own vertical plunge pairs or where the tool is free of material (D71), so `linking.entry` other than `plunge` and the leads are `unsupported`; `feed_modulation` on by default |
 | `drill` | a drawing | `strategy::drill` | Full circles; G81/G82/G83 semantics as plain moves, each peck its own chain retracting to `safe_z` |
-| `zlevel` | a 3D part | `strategy::zlevel` | Roughing level by level, never under an overhang; `rest` clears only what the earlier operations left (below) |
+| `zlevel` | a 3D part | `strategy::zlevel` | Roughing level by level, never under an overhang; `rest` clears only what the earlier operations left (below); with `adaptive` (the `adaptive` kind's parameters) each level is cleared with adaptive passes on the in-process material of its layer, within `adaptive.target_engagement_deg` and entered as `adaptive` enters (D71), with a flat end mill; the offset passes' `stepover`, `pattern`, `angle` and `direction` changed from their defaults, `rest`, and a `linking.entry` other than `plunge` are then `unsupported` |
 | `waterline` | a 3D part | `strategy::waterline` | Closed loops of the cutter-location surface per level |
 | `dropcutter` | a 3D part | `strategy::dropcutter` | Raster on the cutter-location surface; `heights.top` and `step_down` are errors; `rest` as for `zlevel` |
 
@@ -536,7 +536,8 @@ Each operation decides which cutters it takes and refuses the others with `unsup
 operation's kind does not take (`crates/job/src/cutter.rs`), so no strategy models a cone as an
 end mill. Facing, profile, pocket, adaptive and drill narrow it further when planned: they take flat end
 mills only, since they plan a flat floor at the tip and a vertical wall at the radius, which a
-rounded tip would not cut. The 3D operations take flat, ball and bull-nose end mills. No
+rounded tip would not cut. The 3D operations take flat, ball and bull-nose end mills (`zlevel`
+with `adaptive` passes flat ones only: the engagement angle is a cylinder's). No
 operation takes a cone kind yet (engraving, chamfering and V-carving, M5). The oracle simulates
 the three end mills (§8) and is given the job's tools a program can call
 (`pathcraft_job::some_operation_takes`), so a job that only lists a cone tool is verified as
@@ -646,7 +647,7 @@ full tool-axis policy and return `unsupported_axis_mode` for the rest (golden ru
 before its operation (`strategy::material::InProcess`): the stock box and the cutting chains of
 the enabled operations before it in the same setup, in order, each with its tool. The engine's
 pipeline fills it for the operations that read it (`strategy::reads_material`: rest machining,
-a pocket's feed modulation and adaptive clearing) and leaves it out for the others, so no other plan can depend on
+a pocket's feed modulation and adaptive clearing, as its own kind or as `zlevel`'s passes) and leaves it out for the others, so no other plan can depend on
 what came before it (§9 "Reuse"); nothing is computed until a strategy asks for a view: the
 section at a height (planar regions) or a heightfield on a capped grid. The model is conservative: every
 approximation removes less than the tool did, and only the strategies' chains count (entries,
@@ -1069,8 +1070,8 @@ file is written; files are written only after every file of the setup has passed
 a `Verified` (§13). The result's `ops` (the post's line map) names the operation behind each
 line, so a front end can name the operation of a finding. The oracle gets the same runs as its
 operations (`verify_operations`, oracle.md §1): one span per run, named by the operation's id,
-with the engagement target where the operation's kind declares one (`pipeline::op_spans`; no
-kind of the job format declares one before `adaptive`'s, M4.11). So every report the engine
+with the engagement target where the operation's kind declares one (`pipeline::op_spans`:
+`adaptive`, and `zlevel` with `adaptive` passes). So every report the engine
 returns (`job.run`, `sim.render_png`, `gcode.verify`, the Verify tab) has the `engagement`
 section: each operation's largest radial engagement and where (oracle.md §2 step 3c), and
 `engagement_over_target` where an operation passes its target. `gcode.verify` builds the same

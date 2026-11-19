@@ -811,6 +811,25 @@ Items that belong to no work package yet. Remove an item when a package takes it
   adaptive meet it on such layouts, e.g. a 4 mm tool with the island's top at y = 22 and the wall
   at y = 26; the reproducers are in the commit that added this item.
 - Adaptive plans around a round island with 4–8 mm tools can take over two minutes.
+- Z-level roughing with adaptive passes (`zlevel.adaptive`, `strategy::zlevel::adaptive`)
+  against offset passes at the default stepovers, 6 mm tool, target 90°: on the stepped test
+  part (two bosses, 40 × 30 × 10 mm, six levels) 3.9 times the path and 2.6 times the time at
+  the cut feed with feed modulation; `corpus/18-stepped-bosses` through `job.run` 2.5 times the
+  estimated cycle time (2607 s against 1035 s). Every level's region is closed around the
+  part's section and its passes are cut from the deepest outwards, so each level opens with two
+  plunges and a trochoidal groove although the stock's edge is open; passes from the stock's
+  edge inwards would need neither.
+- The oracle reads 94.4° on `corpus/18-stepped-bosses` with adaptive passes (target 90°) and
+  93.9° on the stepped test part: within the D71 limit by 0.6°. No corpus job uses adaptive
+  passes on levels.
+- The in-process material's section after Z-level roughing with adaptive passes is `too_large`
+  (the stepped test part: 651 loops in 33 chains, "more than 32000000 pieces"), so an operation
+  after it that reads the material (rest machining, feed modulation, adaptive passes again)
+  fails with that error.
+- Adaptive passes on Z-levels take a flat end mill only and not `rest`; a level cuts what a
+  level above left uncut at more than one step's depth; the area named for a part of a
+  level's region too narrow for a pass is `rest::pieces`' estimate (36 mm² for a channel of
+  67 mm² in the tests).
 
 **Desktop UI, engine and front ends**
 
