@@ -39,7 +39,7 @@ has every package done.
 | M2d | UI review 3: geometry selection mode, quieter ribbon and inspector, operations switched on in the tree, tool library files | packages done; closes with the owner's walkthrough sign-off | — |
 | M2e | Simulation playback review: the stock advanced from where it is, machine-time speeds, a stable bar; part transforms: move, turn, mirror, scale and lay flat as commands, ribbon buttons and a 3D view mode; long commands off the UI thread with Cancel, and faster Calculate | packages done; closes with the owner's walkthrough sign-off | — |
 | M2f | One role per UI area (D62): a ribbon of tools without the job's state, deletion and a Job node in the job tree, an inspector of the selected element, context menus | packages done; closes with the owner's walkthrough sign-off | — |
-| M3 | 3D finishing and roughing, STEP and 3MF import | packages done; the exit criteria wait for the full CI (D46), the oracle's work cap (#189) and a corpus credential for CI | — |
+| M3 | 3D finishing and roughing, STEP and 3MF import | packages done; the exit criteria wait for the full CI (D46) and a corpus credential for CI | — |
 | M4 | Adaptive clearing (Stage A) and rest machining | under way | — |
 | M5 | v1.0 release: v1 controllers, machine library, V-carving, nesting, laser engraving, unsigned installers | not started | — |
 | M6 | Indexed 4th axis (3+1) | not started | D63, D64, D65, D66, D67, D68 |
@@ -81,11 +81,6 @@ Agent time is not what limits progress; these items are (D39). In order:
    - the T number a library tool gets in a job where its own is taken: the next after the job's
      highest (as built) or the lowest free one.
 8. M3's exit criteria; all its packages are in:
-   - #189: on the hemisphere's steep-and-shallow job, the oracle counts the 7.8 % of the stock
-     past its achievable-surface work cap (`PROFILE_WORK_CAP`) as uncovered, so coverage is
-     92.2 %, short of 99 %. Only 0.06 % is uncovered otherwise. D72 (#253) asks for the cap,
-     with measurements: the job needs 5.41·10⁹ evaluations, and with a cap of 8·10⁹ or more its
-     coverage is 99.877 %;
    - #190: beside a wall the oracle reads a 0.05 mm strip of the allowance as leftover, up to the
      wall's height (floors of 5.0 and 16.0 mm on 18-stepped-bosses and 19-thin-wall);
    - a read-only credential for `p3rd1x/pathcraft-corpus` as a repository secret, so CI runs
