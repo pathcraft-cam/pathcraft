@@ -206,6 +206,10 @@ struct Seen {
     /// With the stock's open edge: the face within the stock's outline grown by `base` (the
     /// region without the open edge), its pieces each with its zone.
     closed: Vec<(Region, Vec<Region>)>,
+    /// What the tool cannot reach in `closed`: where the closed plan is kept, the material the
+    /// open edge would reach from outside the stock (a strip narrower than the tool between
+    /// the part and the stock's edge) stays, and is reported instead of `pieces`.
+    closed_pieces: Vec<(Vec2, f64)>,
 }
 
 /// Clears every level of `l` with `planner`'s passes: the chains in the levels' order, the
@@ -285,11 +289,20 @@ pub(super) fn clear(
             }
             ctx.checkpoint()?;
         }
+        let mut closed_pieces = Vec::new();
+        for (g, _) in &closed {
+            closed_pieces.extend(
+                super::unreached(ctx, g, l.a_xy, l.radius, &at_level)?
+                    .into_iter()
+                    .filter(|(p, _)| in_stock(*p)),
+            );
+        }
         Ok(Some(Seen {
             pieces,
             zone,
             material,
             closed,
+            closed_pieces,
         }))
     };
     let mut seen: Vec<Option<Seen>> = Vec::with_capacity(faces.len());
@@ -331,7 +344,8 @@ pub(super) fn clear(
     // outline grown by `base`, as without the open edge), and the plan that costs less is kept
     // (`adaptive::cost`): the passes around the stock need an entry of their own wherever the
     // part cuts them apart, which can cost more than the closed material's entries save.
-    type Planned = Option<Vec<(Vec<(Vec2, f64)>, LevelPlan)>>;
+    // `true` with the closed material's plan.
+    type Planned = Option<(bool, Vec<(Vec<(Vec2, f64)>, LevelPlan)>)>;
     let plan_face = |&i: &usize| -> Result<Planned, Fail> {
         let (Some((p, face)), Some(s)) = (
             faces.get(i).and_then(face_of),
@@ -347,7 +361,7 @@ pub(super) fn clear(
             Ok(Some((g.corners, lp)))
         };
         let Some(edge) = l.edge.as_ref() else {
-            return Ok(closed_plan(face, &s.zone)?.map(|x| vec![x]));
+            return Ok(closed_plan(face, &s.zone)?.map(|x| (false, vec![x])));
         };
         let open = match planner.ground(face, &s.zone, Some(edge), &ctx.cancel)? {
             Some(g) => match planner.clear(&g, &s.material, &ctx.cancel) {
@@ -384,14 +398,14 @@ pub(super) fn clear(
         Ok(match (open, closed) {
             (Some(o), Some(c)) => {
                 if cost(std::slice::from_ref(&o)) <= cost(&c) {
-                    Some(vec![o])
+                    Some((false, vec![o]))
                 } else {
-                    Some(c)
+                    Some((true, c))
                 }
             }
-            (Some(o), None) => Some(vec![o]),
-            (None, Some(c)) => Some(c),
-            (None, None) => closed_plan(face, &s.zone)?.map(|x| vec![x]),
+            (Some(o), None) => Some((false, vec![o])),
+            (None, Some(c)) => Some((true, c)),
+            (None, None) => closed_plan(face, &s.zone)?.map(|x| (false, vec![x])),
         })
     };
     let mut plans: Vec<Planned> = Vec::with_capacity(distinct.len());
@@ -436,11 +450,18 @@ pub(super) fn clear(
             let Some(s) = seen.get(i).and_then(Option::as_ref) else {
                 continue;
             };
-            unreachable.extend(s.pieces.iter().map(|&(at, area)| Piece { at, area, z }));
-            let Some(planned) = plan_of.get(i).copied().flatten().and_then(|k| plans.get(k)) else {
+            let planned = plan_of.get(i).copied().flatten().and_then(|k| plans.get(k));
+            let kept_closed = matches!(planned, Some(Some((true, _))));
+            let pieces = if kept_closed {
+                &s.closed_pieces
+            } else {
+                &s.pieces
+            };
+            unreachable.extend(pieces.iter().map(|&(at, area)| Piece { at, area, z }));
+            let Some(planned) = planned else {
                 continue;
             };
-            let Some(planned) = planned else {
+            let Some((_, planned)) = planned else {
                 // No room for a pass: the whole of the face's material stays.
                 let area: f64 = s.material.iter().map(Region::area).sum();
                 if let Some(at) = s

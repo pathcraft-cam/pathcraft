@@ -817,3 +817,58 @@ fn a_fixture_beside_the_stock_keeps_the_levels_in_the_stock() {
         );
     }
 }
+
+/// What the open edge would reach is cut or reported on every level (golden rule 2): a block
+/// 2 mm off the stock's edge leaves a strip narrower than the tool beside it. A level planned
+/// from the stock's edge reaches the strip from outside the stock; a level kept as closed
+/// material (its passes cut apart by the block cost more than the closed entries) cannot, and
+/// warns of the strip as unreachable.
+#[test]
+fn a_strip_the_closed_material_leaves_beside_the_stock_is_reported() {
+    let tiers: [Tier; 2] = [
+        ((0.0, 0.0, 80.0, 60.0), 3.0),
+        ((2.0, 20.0, 40.0, 40.0), 10.0),
+    ];
+    let stock = Aabb3 {
+        min: v3(0.0, 0.0, 0.0),
+        max: v3(80.0, 60.0, 10.0),
+    };
+    let mut c = ctx(stock, heights(0.0));
+    c.heights.step_down = Some(1.5);
+    c.heights.bottom = Some(3.0);
+    let (plan, _) = planned(&adaptive(), &c, &steps(&tiers));
+    // The levels whose passes run beside the strip, outside the stock.
+    let mut levels: Vec<(f64, bool)> = Vec::new();
+    for ch in &plan.toolpath.chains {
+        let Some(z) = ch.points.iter().map(|p| p.z).reduce(f64::min) else {
+            continue;
+        };
+        if z < 3.0 + 1e-6 {
+            continue;
+        }
+        let beside = ch
+            .points
+            .iter()
+            .any(|p| (p.z - z).abs() < 1e-9 && p.x < 0.5 && p.y > 21.0 && p.y < 39.0);
+        match levels.iter_mut().find(|(lz, _)| (*lz - z).abs() < 1e-9) {
+            Some(l) => l.1 |= beside,
+            None => levels.push((z, beside)),
+        }
+    }
+    assert!(!levels.is_empty());
+    let uncut = levels.iter().any(|&(_, beside)| !beside);
+    let reported = plan.diagnostics.iter().any(|d| {
+        d.code == code::UNREACHABLE
+            && d.message
+                .split_once("near (")
+                .and_then(|(_, rest)| rest.split_once(')'))
+                .and_then(|(xy, _)| xy.split_once(", "))
+                .and_then(|(x, y)| Some((x.parse::<f64>().ok()?, y.parse::<f64>().ok()?)))
+                .is_some_and(|(x, y)| x < 2.0 && (20.0..=40.0).contains(&y))
+    });
+    assert!(
+        !uncut || reported,
+        "levels {levels:?}: {:?}",
+        plan.diagnostics
+    );
+}
