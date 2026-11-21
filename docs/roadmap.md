@@ -806,8 +806,8 @@ Items that belong to no work package yet. Remove an item when a package takes it
   with samples added between two where the slopes beside them would pass that
   (`adaptive::walk`); at 0.01 mm the seven test shapes read nothing above it. The
   oracle reads more (a ring 0.035 mm outside the edge on a 0.05 mm grid): on a 24 × 16 mm
-  pocket 3 mm deep in two levels, 6 mm tool, target 90°, 93.9° where the plan says 87.4°, within
-  the D71 limit by 1.1° (`engine::engagement_tests`). The corpus pockets are compared in M4.12.
+  pocket 3 mm deep in two levels, 6 mm tool, target 90°, 91.3° where the plan says 88.4°, within
+  the D71 limit by 3.7° (`engine::engagement_tests`). The corpus pockets are compared in M4.12.
 - `op.region` shades an adaptive operation with its pocket's area; the slivers its corner
   radius leaves in the walls' corners (reported as `engagement_limited`) are not cut out of it.
 - `geom::offset` fails on a region that pinches to zero width: an island exactly two offset
