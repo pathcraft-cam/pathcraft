@@ -500,10 +500,18 @@ pub fn plan_with_report(
     let geo = |e: String| StrategyError::new(code::INVALID_VALUE, geo_at.clone(), e);
     let big = |e: String| StrategyError::new(code::TOO_LARGE, geo_at.clone(), e);
 
+    // Adaptive levels open beside the stock reach beyond it (`adaptive::edge`).
+    let edge = match (&adaptive, levels.last()) {
+        (Some((planner, _)), Some(lowest)) => {
+            adaptive::edge(ctx, radius, planner.stepover * d, lowest.z)
+        }
+        _ => None,
+    };
     // The material chain, level by level from the top: each level's material is the one above
     // it minus what the part keeps there, so it runs in order. It stops where the material runs
     // out or at its first error, which is returned once the levels before it are done.
-    let initial = vec![material::grown_rect(smin, smax, base).map_err(|e| geo(e.to_string()))?];
+    let grow = base + edge.map_or(0.0, |o| o.reach + o.slack);
+    let initial = vec![material::grown_rect(smin, smax, grow).map_err(|e| geo(e.to_string()))?];
     let mut prepared: Vec<Prepared> = Vec::new();
     let mut chain_end: Option<StrategyError> = None;
     let mut h_prev = f64::INFINITY;
@@ -560,6 +568,7 @@ pub fn plan_with_report(
                 a_xy,
                 start_top: stock_top.max(top),
                 corner_radius: *corner_radius,
+                edge,
             },
         )?;
         diagnostics.extend(notes);

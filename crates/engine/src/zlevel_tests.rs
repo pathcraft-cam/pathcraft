@@ -352,8 +352,10 @@ fn zlevel_with_adaptive_passes_runs_within_its_engagement_target() {
         o.get("moves_over_limit").is_none_or(|n| *n == json!(0)),
         "{o:#}"
     );
+    let cycle = |v: &Value| v["value"]["cycle_time"]["total_s"].as_f64().unwrap();
+    let adaptive_cycle = cycle(&v);
     eprintln!(
-        "adaptive levels: the oracle reads {max:.1}° at {}",
+        "adaptive levels: the oracle reads {max:.1}° at {}, cycle time {adaptive_cycle:.0} s",
         o["max"]["at"]
     );
     let warnings = |v: &Value| -> Vec<String> {
@@ -372,6 +374,7 @@ fn zlevel_with_adaptive_passes_runs_within_its_engagement_target() {
     // The adaptive passes warn of nothing the offset passes do not (the oracle reads a cell
     // of leftover at each boss corner, with either): all of this part could be cut.
     assert_eq!(adaptive_warnings, warnings(&v));
+    eprintln!("offset levels: cycle time {:.0} s", cycle(&v));
     let o = &v["value"]["report"]["engagement"]["operations"][0];
     assert!(o.get("target_deg").is_none(), "{o:#}");
     assert!(o["max"]["deg"].as_f64().unwrap() > 170.0, "{o:#}");
