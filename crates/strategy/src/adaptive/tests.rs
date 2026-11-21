@@ -365,6 +365,72 @@ fn the_engagement_stays_within_the_target_on_every_shape() {
     }
 }
 
+/// The promise holds for smaller loops too: circles of 0.5 to 1.5 mm with the 6 mm tool on the
+/// nested, sharp and rectangular pockets, measured apart from the planner at `CHECK_SPACING`.
+/// With circles of 0.75 mm the nested pocket's pass along the island's left wall meets the
+/// scallops of the groove round the island's corner after a bow: its engagement rose by 8° to
+/// 15° per plan sample spacing into a drop where the tool's edge passes the scallops, and the
+/// plan's samples on either side of the peak read 87.8° where it reaches 94.0° (95.5° with
+/// circles of 0.5 mm). Gaps like that get samples of their own (`walk::gap_peak`).
+#[test]
+fn the_engagement_stays_within_the_target_with_small_loops() {
+    let runs: Vec<(f64, &str)> = [0.5, 0.75, 1.0, 1.5]
+        .into_iter()
+        .flat_map(|r| ["nested", "sharp", "rectangle"].map(|name| (r, name)))
+        .collect();
+    let measured = par::map(&runs, |&(r, name)| {
+        let a = Adaptive {
+            loop_radius: r,
+            ..defaults()
+        };
+        check(name, &a)
+    });
+    for ((r, name), m) in runs.iter().zip(&measured) {
+        let (len, time) = length_time(&m.plan);
+        let moves: usize = m
+            .plan
+            .toolpath
+            .chains
+            .iter()
+            .map(|c| c.points.len().saturating_sub(1))
+            .sum();
+        eprintln!(
+            "loop radius {r}, {name}: max {:.2}° at {} (planned {:.2}°), {} loops, {moves} \
+             moves, path {len:.0} mm, time {time:.0}",
+            m.cut.max_deg, m.cut.max_at, m.report.max_engagement_deg, m.report.loops,
+        );
+    }
+}
+
+/// What two samples bound between them: the slope before carried on, the slope after carried
+/// back, and nothing across a vertex (two samples at one length).
+#[test]
+fn a_gap_is_bounded_by_the_slopes_beside_it() {
+    let at = |distance: f64, deg: f64| engagement::Sample {
+        move_index: 0,
+        t: 0.0,
+        distance,
+        centre: Vec2::ZERO,
+        direction: v(1.0, 0.0),
+        engagement: engagement::Engagement {
+            angle: deg.to_radians(),
+            arcs: Vec::new(),
+        },
+    };
+    let peak = |s: &[engagement::Sample], j: usize| walk::gap_peak(s, j).to_degrees();
+    // A rise of 40° per sample into a fall of 32°: the peak may reach 90° between 50° and 52°.
+    let s = [at(0.0, 10.0), at(1.0, 50.0), at(2.0, 52.0), at(3.0, 20.0)];
+    assert!((peak(&s, 1) - 90.0).abs() < 1e-9, "{}", peak(&s, 1));
+    // At the ends only the side with a neighbour counts, and a slope the wrong way none.
+    assert!((peak(&s, 0) - 50.0).abs() < 1e-9, "{}", peak(&s, 0));
+    assert!((peak(&s, 2) - 54.0).abs() < 1e-9, "{}", peak(&s, 2));
+    // Two samples at one vertex bound nothing, and neither carries a slope across it.
+    let s = [at(0.0, 10.0), at(1.0, 50.0), at(1.0, 30.0), at(2.0, 31.0)];
+    assert_eq!(peak(&s, 1), 0.0);
+    assert!((peak(&s, 2) - 31.0).abs() < 1e-9, "{}", peak(&s, 2));
+    assert_eq!(peak(&s, 3), 0.0);
+}
+
 /// Why no entry of this strategy is a ramp or a helix (D71): a tool that came down into
 /// material stands in its own footprint, and whichever way it then moves at that level, its
 /// whole front half meets material. Two footprints side by side leave only two cusps between

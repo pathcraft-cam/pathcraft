@@ -792,10 +792,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
   beyond 90° of engagement, while a trochoid within the target removes a fraction of that per
   length of path, and its pitch is bound by the cusp beside the last circle
   (`adaptive::walk`).
-- A loop radius of 0.75 mm (6 mm tool, the other defaults) on the tests' nested shape reads
-  93.99° at (7.999, 29.484) on the first level when the plan's moves are measured apart from
-  the planner at 0.03 mm, over the target of 90°; 1 mm and more stay within it on the shapes
-  tried (nested, sharp, rectangle).
 - No test bounds the time a plan takes (it is cancellable); only the pass count is capped
   (`MAX_RINGS`, refused from the region's size before a pass is built).
 - Entries into closed material are two vertical plunges, since a level move after a ramp or a
@@ -806,8 +802,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - A part of a region less than twice the corner radius wider than the tool (6.6 mm for a
   6 mm tool at the default) gets no pass, although circles down to 0.1 mm would fit from
   6.2 mm: a neck that narrow is reported with the corners, a region that narrow is not cut.
-- The engagement is kept at the samples (0.03 tool radii apart, 2° of turn on arcs) less 1.5°;
-  between samples it was found up to 0.6° above that on the test shapes at 0.01 mm. The
+- The engagement is kept at the samples (0.03 tool radii apart, 2° of turn on arcs) less 1.5°,
+  with samples added between two where the slopes beside them would pass that
+  (`adaptive::walk`); at 0.01 mm the seven test shapes read nothing above it. The
   oracle reads more (a ring 0.035 mm outside the edge on a 0.05 mm grid): on a 24 × 16 mm
   pocket 3 mm deep in two levels, 6 mm tool, target 90°, 93.9° where the plan says 87.4°, within
   the D71 limit by 1.1° (`engine::engagement_tests`). The corpus pockets are compared in M4.12.
