@@ -67,6 +67,10 @@ pub struct Context {
     /// its long steps ([`Context::checkpoint`]) and stops with `cancelled`. Never set by
     /// default; it changes no result.
     pub cancel: Cancel,
+    /// The setup's fixtures (clamps, vise jaws, architecture §3) as boxes in the workpiece frame.
+    /// `safe_z` lies above them all; a strategy that sends the tool down beside the stock keeps
+    /// it out of them (`zlevel`'s adaptive levels).
+    pub fixtures: Vec<Aabb3>,
 }
 
 impl Context {
@@ -156,6 +160,7 @@ impl Context {
         };
 
         let mut top = stock.max.z;
+        let mut fixtures = Vec::with_capacity(s.fixtures.len());
         for (i, f) in s.fixtures.iter().enumerate() {
             let at = format!("{setup_pointer}/fixtures/{i}");
             if f.frame == FixtureFrame::Machine {
@@ -166,7 +171,17 @@ impl Context {
                 ));
             }
             match f.shape {
-                FixtureShape::Box { max, .. } => top = top.max(max[2] - origin.z),
+                FixtureShape::Box { min, max } => {
+                    top = top.max(max[2] - origin.z);
+                    let (a, b) = (
+                        Vec3::new(min[0], min[1], min[2]),
+                        Vec3::new(max[0], max[1], max[2]),
+                    );
+                    fixtures.push(Aabb3 {
+                        min: a.min(b) - origin,
+                        max: a.max(b) - origin,
+                    });
+                }
             }
         }
         let safe_z = match s.clearance {
@@ -212,6 +227,7 @@ impl Context {
             },
             material: None,
             cancel: Cancel::never(),
+            fixtures,
         })
     }
 

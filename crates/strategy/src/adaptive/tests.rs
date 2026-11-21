@@ -66,6 +66,7 @@ fn ctx(curves: Vec<Polyline>) -> Context {
         helix_r: None,
         material: None,
         cancel: Default::default(),
+        fixtures: Vec::new(),
     }
 }
 

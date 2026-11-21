@@ -433,6 +433,7 @@ fn facing_end_to_end() {
         helix_r: None,
         material: None,
         cancel: Default::default(),
+        fixtures: Vec::new(),
     };
     let f = Facing {
         stepover: 0.6,

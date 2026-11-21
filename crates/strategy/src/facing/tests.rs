@@ -44,6 +44,7 @@ fn ctx() -> Context {
         helix_r: None,
         material: None,
         cancel: Default::default(),
+        fixtures: Vec::new(),
     }
 }
 

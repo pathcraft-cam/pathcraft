@@ -54,6 +54,7 @@ fn ctx(stock: Aabb3, cutter: Cutter) -> Context {
         helix_r: None,
         material: None,
         cancel: Default::default(),
+        fixtures: Vec::new(),
     }
 }
 

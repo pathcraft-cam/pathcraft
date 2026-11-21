@@ -191,9 +191,9 @@ fn patch(ctx: &mut Ctx, path: &str, value: Value) {
     );
 }
 
-/// A change to the tool, stock, WCS, a fixture that moves `safe_z`, the part file or the part's
-/// placement plans the operation again; the machine, which no strategy reads, and a fixture
-/// below the stock top, which changes nothing a strategy sees, do not.
+/// A change to the tool, stock, WCS, a fixture (a strategy keeps the tool out of the fixtures
+/// where it goes down beside the stock, and they move `safe_z`), the part file or the part's
+/// placement plans the operation again; the machine, which no strategy reads, does not.
 #[test]
 fn what_a_strategy_reads_plans_it_again() {
     let (mut ctx, host) = block();
@@ -227,7 +227,7 @@ fn what_a_strategy_reads_plans_it_again() {
             "name": "low clamp", "shape": { "box": { "min": [-30, 0, 0], "max": [-20, 10, 15] } }
         }] }] }),
     );
-    expect(&mut ctx, "a fixture below the stock top", false).unwrap();
+    expect(&mut ctx, "a fixture below the stock top", true).unwrap();
     patch(
         &mut ctx,
         "/setups/0/fixtures/0/shape/box/max",
@@ -390,8 +390,9 @@ fn the_key_covers_every_input_of_a_strategy() {
         helix_r: _,
         material: _,
         cancel: _,
+        fixtures: _,
     } = &c;
-    let resolved: [(&str, &Edit); 12] = [
+    let resolved: [(&str, &Edit); 13] = [
         ("op_pointer", &|c| c.op_pointer.push('1')),
         ("setup_pointer", &|c| c.setup_pointer.push('1')),
         ("tool", &|c| c.tool.flutes += 1),
@@ -408,6 +409,12 @@ fn the_key_covers_every_input_of_a_strategy() {
         }),
         ("wants_leads", &|c| c.wants_leads = !c.wants_leads),
         ("helix_r", &|c| c.helix_r = Some(2.0)),
+        ("fixtures", &|c| {
+            c.fixtures.push(pathcraft_geom::Aabb3 {
+                min: Vec3::ZERO,
+                max: Vec3::new(1.0, 1.0, 1.0),
+            });
+        }),
     ];
     for (name, f) in resolved {
         assert_ne!(changed(f), base, "{name}");
