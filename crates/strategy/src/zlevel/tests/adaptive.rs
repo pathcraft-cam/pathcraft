@@ -340,13 +340,16 @@ fn levels_under_one_another_share_a_plan_and_are_entered_from_the_level_above() 
                 c.material_top
             );
         }
-        // Where the level above cut all around an entry, the material stands at its floor.
-        let known = chains.iter().filter(|c| c.material_top == above).count();
-        assert!(
-            2 * known >= chains.len(),
-            "z = {z}: {known} of {}",
-            chains.len()
-        );
+        // Every entry lies where the level above's tool stood (the levels share a plan), so
+        // the material over it stands at that level's floor exactly, whether or not other
+        // moves of that level pass around the footprint.
+        for c in chains {
+            assert_eq!(
+                c.material_top, above,
+                "z = {z}: the entry at {}",
+                c.points[0]
+            );
+        }
     }
     assert_eq!(
         report.plunges,
