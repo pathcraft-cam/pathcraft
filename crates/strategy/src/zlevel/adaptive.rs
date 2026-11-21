@@ -20,7 +20,13 @@
 //! (any other is `unsupported`), which removes nothing below its tip, so a level's layer is
 //! whole under the levels above, and what they cleared lies above it. What the levels above
 //! did shows in the height the material still reaches over an entry (`Chain::material_top`),
-//! measured from their paths as `super` measures it.
+//! measured from their paths as `super` measures it. That measure asks for a path within the
+//! tool radius less the chord tolerance of every point of the entry's footprint, its rim
+//! included, so the paths' chords can leave no sliver unseen; a footprint a level cut by
+//! standing in it (a plunge at the same place, as on levels that share a plan) has its rim
+//! at the tool radius exactly and is seen only where other moves pass close by. So an entry on
+//! a level's own path is also read exactly: the flat tool stood there at that level's height,
+//! and its footprint is cut down to it ([`ON_PATH`]).
 //!
 //! **Entries (D71)** are `adaptive`'s on every level: a chain starts where the tool's footprint
 //! is free of material at that level (beside the stock, or where an earlier operation cut), else
@@ -72,6 +78,8 @@ use pathcraft_geom::Vec3;
 /// sliver, when its area passes this many squares of the tool radius (a corner of 25° leaves
 /// about half of one at the default corner radius, a right angle a twentieth).
 const NECK_AREA: f64 = 1.0;
+/// An entry this near (mm) to a level's path lies on it: the tool stood there at that level.
+const ON_PATH: f64 = 1e-9;
 
 /// What the levels are cleared in.
 pub(super) struct Levels<'a> {
@@ -326,10 +334,17 @@ pub(super) fn clear(
                         format!("more than {MAX_POINTS} points"),
                     ));
                 }
-                // The material over the entry: what the levels above left there.
+                // The material over the entry: what the levels above left there, and no
+                // higher than the lowest level whose tool stood at the entry itself.
+                let stood = swept
+                    .iter()
+                    .filter(|s| s.distance(first).is_some_and(|d| d <= ON_PATH))
+                    .map(|s| s.z)
+                    .fold(f64::INFINITY, f64::min);
                 let top = material_top(&swept, l.start_top, first, l.radius, &|rho| {
                     ctx.tool.profile(rho + super::CHORD_TOL)
-                });
+                })
+                .min(stood);
                 chains.push(crate::adaptive::lift(c, z, top, li));
                 if c.track.pts.len() == 1 {
                     segs.push((first, first));
