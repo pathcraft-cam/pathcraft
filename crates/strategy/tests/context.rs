@@ -81,6 +81,15 @@ fn fixtures_raise_the_default_safe_z() {
     }))
     .unwrap();
     assert_eq!(c.safe_z, 14.0);
+    // The fixtures themselves, in the workpiece frame (origin at the stock's top centre).
+    assert_eq!(
+        c.fixtures,
+        [Aabb3 {
+            min: Vec3::new(-60.0, -50.0, -21.0),
+            max: Vec3::new(-50.0, -40.0, 9.0)
+        }]
+    );
+    assert!(ctx(&job(|_| {})).unwrap().fixtures.is_empty());
 }
 
 #[test]
