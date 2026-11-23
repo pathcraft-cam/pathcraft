@@ -15,17 +15,12 @@
 //! complement's, less the box, and a point is in the union when it is in the box and not in the
 //! complement (even-odd ray crossing on the complement's rings, banded by height).
 //!
-//! What a step may add to the union, within the arrangement's rounding: a boundary simplified
-//! within `SIMPLIFY` moves at most that far either way, and where a complement face's
-//! boundaries meet at a vertex its copies move `PINCH` into the face, a gap that keeps them
-//! apart on the levels above. [`MARGIN`], by which the section shrinks every polygon first,
-//! covers one such move and a simplification on each of the leaves, [`MAX_DEPTH`] merge levels,
-//! the final subtraction and its straightening (`section`), so the union never covers more
-//! than the polygons unshrunk.
+//! No step moves a boundary: the faces' boundaries are kept whole (only points exactly on a
+//! straight run are left out), and only where a complement face's boundaries meet at a vertex
+//! do its copies move `zlevel::material`'s pinch (1e-4 mm) into the face, a gap that keeps them
+//! apart on the levels above.
 
-use crate::zlevel::material::PINCH;
 use crate::zlevel::material::PolyGrid;
-use crate::zlevel::material::SIMPLIFY;
 use crate::zlevel::material::SubtractError;
 use crate::zlevel::material::faces_where;
 use crate::zlevel::material::region_rings;
@@ -38,9 +33,6 @@ use pathcraft_geom::Vec2;
 const LEAF: usize = 16;
 /// The most merge levels; deeper trees are `too_large` (the vertex cap keeps them far lower).
 pub(super) const MAX_DEPTH: usize = 18;
-/// How far (mm) the section shrinks each swept polygon so the tree's union never covers more
-/// than the polygons do (see the module note).
-pub(super) const MARGIN: f64 = PINCH + SIMPLIFY * (MAX_DEPTH as f64 + 3.0);
 /// How far (mm) a union's box lies outside the union.
 const BOX_GAP: f64 = 1.0;
 /// The most bands of the even-odd index, and the most edge copies per edge on average.
@@ -117,6 +109,7 @@ impl Union {
             let out = faces_where(
                 &arranged,
                 &|q| bbox.contains(q) && !covered(q),
+                0.0,
                 limit,
                 cancel,
             )?;

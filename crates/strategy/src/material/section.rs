@@ -11,11 +11,8 @@
 //! `material::faces_where`.
 //!
 //! Bounds, each removing less than the tool did, so the regions hold the true section:
-//! * every radius is first less `union::MARGIN` (3.1e-4 mm), which covers what the tree's
-//!   simplified boundaries and the result's straightened ones may move;
-//! * each disc becomes the polygon inscribed in it whose edges lie within `tol − MARGIN` of it,
-//!   and each annular sector convex trapezoids inside it, within `tol − MARGIN` of it
-//!   (`annulus`);
+//! * each disc becomes the polygon inscribed in it whose edges lie within `tol / 2` of it, and
+//!   each annular sector convex trapezoids inside it, as close (`annulus`);
 //! * a move whose tip height changes is cut with the radius at its highest point; for a ball or
 //!   bull-nose end mill, whose radius changes with the height, it is split first into pieces
 //!   whose radii differ by at most `tol` (a flat end mill cuts its full radius at every height
@@ -23,21 +20,21 @@
 //!
 //! So for a flat end mill the material lies within `tol` of the true section; for a rounded
 //! cutter, within `tol` plus the radius it gains over `tol` of height where its flank is steep.
-//! Where face boundaries touch, the arrangement moves them 1e-4 mm into the material, well
-//! below [`MIN_TOL`](super::MIN_TOL).
+//! Where face boundaries touch (of the material, or of the swept union's complement in
+//! `union`), the arrangement moves them 1e-4 mm apart into the face, well below
+//! [`MIN_TOL`](super::MIN_TOL); the material's boundaries are simplified within 1e-5 mm, and its
+//! nearly straight vertices left out only where that adds material (`straighten`).
 
 use super::InProcess;
 use super::MAX_PIECES;
 use super::Path;
 use super::cut_paths;
 use super::swept_radius;
-use super::union::MARGIN;
 use super::union::MAX_DEPTH;
 use super::union::UnionError;
 use super::union::union;
 use crate::StrategyError;
 use crate::code;
-use crate::zlevel::material::SIMPLIFY;
 use crate::zlevel::material::SubtractError;
 use crate::zlevel::material::faces_where;
 use crate::zlevel::material::region_rings;
@@ -55,6 +52,8 @@ const MAX_VERTICES: usize = 2_000_000;
 const MAX_ARRANGE_SEGMENTS: usize = 4_000_000;
 /// The most vertices on half a disc's polygon.
 const MAX_HALF: usize = 4096;
+/// How far (mm) the material's boundaries are simplified, and nearly straight vertices left out.
+const SIMPLIFY: f64 = 1e-5;
 /// Moves shorter than this (mm) in the plane cut a disc.
 const POINT: f64 = 1e-6;
 
@@ -79,8 +78,10 @@ pub(super) fn regions_at(
         return Ok(Vec::new());
     }
     let (smin, smax) = (stock.min.xy(), stock.max.xy());
-    // The polygons are shrunk by the union's margin and resolve the circles within the rest.
-    let poly_tol = tol - MARGIN;
+    // The polygons resolve the circles within half the tolerance: the readers look for leftover
+    // a tolerance inside a cut's edge (adaptive's `REACH_INSET`, the rest pocket's opening),
+    // and a chord's sagitta stays well clear of it.
+    let poly_tol = tol / 2.0;
     let mut polys: Vec<Vec<Vec2>> = Vec::new();
     let mut vertices = 0usize;
     for cut in &ip.cuts {
@@ -121,7 +122,7 @@ pub(super) fn regions_at(
                     continue;
                 };
                 // A sweep narrower than the polygons resolve is left out (less cut, never more).
-                let q = rho - MARGIN;
+                let q = rho;
                 if q <= poly_tol {
                     continue;
                 }
@@ -168,21 +169,28 @@ pub(super) fn regions_at(
         region_rings(std::slice::from_ref(&rect), MAX_ARRANGE_SEGMENTS).map_err(geom)?;
     rings.extend(swept.rings().iter().cloned());
     let keep = |q: Vec2| rect.contains(q) && !swept.inside(q);
-    let regions = faces_where(&rings, &keep, MAX_ARRANGE_SEGMENTS, &never).map_err(sub)?;
+    let regions =
+        faces_where(&rings, &keep, SIMPLIFY, MAX_ARRANGE_SEGMENTS, &never).map_err(sub)?;
     Ok(regions.into_iter().map(straighten).collect())
 }
 
 /// The region without the vertices of its boundaries that lie within `SIMPLIFY` of the segment
-/// joining their neighbours, no two neighbours left out together (so the boundary moves at most
-/// that far). A ring's first point is always kept by the arrangement's simplification, and an
-/// all but straight vertex makes offsetting the boundary fail. The region itself where leaving
-/// them out would make it invalid.
+/// joining their neighbours on the material's outer side (leaving one out only adds material),
+/// no two neighbours left out together. The arrangement's simplification keeps a ring's first
+/// point, and an all but straight vertex makes offsetting the boundary fail. The region itself
+/// where leaving them out would make it invalid.
 fn straighten(region: Region) -> Region {
-    let ring = |b: &Polyline| -> Option<Polyline> {
-        let pts: Vec<Vec2> = b.vertices().iter().map(|v| v.p).collect();
+    let ring = |b: &Polyline, outer: bool| -> Option<Polyline> {
         if b.vertices().iter().any(|v| v.bulge != 0.0) {
             return None;
         }
+        let pts: Vec<Vec2> = b.vertices().iter().map(|v| v.p).collect();
+        // The material lies on the left of the ring's direction where this is +1.
+        let left = match b.signed_area() {
+            Some(a) if (a > 0.0) == outer => 1.0,
+            Some(_) => -1.0,
+            None => return None,
+        };
         let n = pts.len();
         let mut keep = vec![true; n];
         for i in 0..n {
@@ -194,6 +202,7 @@ fn straighten(region: Region) -> Region {
             if n - keep.iter().filter(|k| !**k).count() > 3
                 && keep.get(prev).copied().unwrap_or(false)
                 && (i + 1 < n || keep.first().copied().unwrap_or(false))
+                && left * (c - a).cross(p - a) >= 0.0
                 && seg_dist(p, a, c) <= SIMPLIFY
                 && let Some(k) = keep.get_mut(i)
             {
@@ -211,8 +220,8 @@ fn straighten(region: Region) -> Region {
             .collect();
         Polyline::new(kept, true).ok()
     };
-    let outer = ring(region.outer());
-    let holes: Vec<Option<Polyline>> = region.holes().iter().map(ring).collect();
+    let outer = ring(region.outer(), true);
+    let holes: Vec<Option<Polyline>> = region.holes().iter().map(|h| ring(h, false)).collect();
     if outer.is_none() && holes.iter().all(Option::is_none) {
         return region;
     }

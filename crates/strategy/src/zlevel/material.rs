@@ -45,10 +45,10 @@ use pathcraft_mesh::Mesh;
 use std::collections::BTreeMap;
 
 /// How far (mm) the copies of a vertex where boundaries meet move into their face.
-pub(crate) const PINCH: f64 = 1e-4;
+const PINCH: f64 = 1e-4;
 /// How far (mm) a boundary may move when points it can do without are left out: far below
 /// the wall margin (1e-3 mm), which leaves room for it beside the posts' rounding (7e-4 mm).
-pub(crate) const SIMPLIFY: f64 = 1e-5;
+const SIMPLIFY: f64 = 1e-5;
 /// Points left out in a row at most.
 const MAX_SKIPPED: usize = 256;
 /// Faces and rings with less area (mm²) are dropped.
@@ -284,7 +284,7 @@ fn labelled(
     let keep = |q: Vec2| {
         prev.iter().any(|r| r.contains(q)) && !grid.covers(q) && !slice::inside_even_odd(section, q)
     };
-    faces_where(&rings, &keep, limit, cancel)
+    faces_where(&rings, &keep, SIMPLIFY, limit, cancel)
 }
 
 /// The boundaries of `regions` as closed rings of points.
@@ -299,10 +299,13 @@ pub(crate) fn region_rings(regions: &[Region], limit: usize) -> Result<Vec<Vec<V
 }
 
 /// The faces of the arrangement of the closed rings `rings` whose point inside `keep` accepts,
-/// as regions (see the module note). `limit` and `cancel` as for [`subtract`].
+/// as regions (see the module note), their boundaries simplified within `simplify` (mm; 0
+/// leaves out only points exactly on a straight run). `limit` and `cancel` as for
+/// [`subtract`].
 pub(crate) fn faces_where(
     rings: &[Vec<Vec2>],
     keep: &dyn Fn(Vec2) -> bool,
+    simplify: f64,
     limit: usize,
     cancel: &Cancel,
 ) -> Result<Vec<Region>, SubtractError> {
@@ -326,7 +329,7 @@ pub(crate) fn faces_where(
         if !keep(q) {
             continue;
         }
-        if let Some(r) = region(face, &arr.vertices)? {
+        if let Some(r) = region(face, &arr.vertices, simplify)? {
             out.push(r);
         }
     }
@@ -395,7 +398,11 @@ fn inside_point(cycles: &[Vec<Vec2>]) -> Option<Vec2> {
 
 /// The face as a region, its boundaries' shared vertices moved apart into the face; `None` for
 /// a face without area.
-fn region(face: &pathcraft_geom::Face, vertices: &[Vec2]) -> Result<Option<Region>, GeomError> {
+fn region(
+    face: &pathcraft_geom::Face,
+    vertices: &[Vec2],
+    tol: f64,
+) -> Result<Option<Region>, GeomError> {
     let mut count: BTreeMap<u32, usize> = BTreeMap::new();
     for c in std::iter::once(&face.outer).chain(&face.holes) {
         for &i in c {
@@ -422,7 +429,7 @@ fn region(face: &pathcraft_geom::Face, vertices: &[Vec2]) -> Result<Option<Regio
                 pts.push((p, false));
             }
         }
-        simplify(pts)
+        simplify(pts, tol)
     };
     let outer = ring(&face.outer);
     if slice::ring_area(&outer) <= MIN_FACE_AREA {
@@ -463,11 +470,11 @@ fn into_face(prev: Vec2, p: Vec2, next: Vec2) -> Vec2 {
 
 /// The ring without repeated points and without the points it can do without: walking round
 /// it, a point is left out while every point left out since the last one kept lies within
-/// [`SIMPLIFY`] of the straight edge from that one to the next point (a sleeve, after
+/// `tol` ([`SIMPLIFY`] for a level's material) of the straight edge from that one to the next point (a sleeve, after
 /// K. Reumann, A. P. M. Witkam, "Optimizing curve segmentation in computer graphics", 1974).
 /// Points marked `fixed` (moved apart where boundaries meet) are always kept. Nearly straight
 /// runs (a mesh in single precision has them everywhere) otherwise make offsetting fail.
-fn simplify(pts: Vec<(Vec2, bool)>) -> Vec<Vec2> {
+fn simplify(pts: Vec<(Vec2, bool)>, tol: f64) -> Vec<Vec2> {
     let n = pts.len();
     // Start at a fixed point or the first, so the loop's own start is a point kept anyway.
     let start = pts.iter().position(|p| p.1).unwrap_or(0);
@@ -489,7 +496,7 @@ fn simplify(pts: Vec<(Vec2, bool)>) -> Vec<Vec2> {
             && skipped.len() < MAX_SKIPPED
             && std::iter::once(p)
                 .chain(skipped.iter().copied())
-                .all(|q| seg_dist(q, anchor, next) <= SIMPLIFY);
+                .all(|q| seg_dist(q, anchor, next) <= tol);
         if fits && next != anchor {
             skipped.push(p);
         } else {
