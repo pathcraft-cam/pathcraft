@@ -6,7 +6,10 @@
 //! radius would reach zero), close the gaps at convex corners with arcs around the original
 //! vertex, split the raw offset curves at all their mutual intersections, discard every piece
 //! closer to the original curves than the offset distance, and join the rest end to end into
-//! closed curves. Regions from loops use the even-odd nesting rule (a loop inside an even number
+//! closed curves. Where two lines meet at a reflex corner, their raw offsets are trimmed at
+//! their crossing first (the overlap past it is exactly the part pruning removes, but at a
+//! nearly straight corner it is too close to the distance for the pruning test to see).
+//! Regions from loops use the even-odd nesting rule (a loop inside an even number
 //! of other loops is an outer boundary).
 
 use crate::Aabb2;
@@ -117,11 +120,24 @@ fn raw_curve(
             None => s.arc.map(|(c, ..)| (c, c)),
         }
     };
+    let cuts = corner_cuts(&segs, &offs, dl);
+    let cut_at = |c: usize| cuts.get(c).copied().flatten();
     for i in 0..n {
         if let Some(Some(o)) = offs.get(i) {
-            push(out, *o, limit)?;
+            // Trimmed at the cuts of its corners: `i` before it, `i + 1` after it.
+            let start = cut_at(i).map_or((0.0, o.a), |c| (c.on_next, c.at));
+            let end = cut_at((i + 1) % n).map_or((1.0, o.b), |c| (c.on_prev, c.at));
+            let seg = if start.0 == 0.0 && end.0 == 1.0 {
+                *o
+            } else {
+                Seg::new(o.sub(start.0, end.0, start.1, end.1))
+            };
+            push(out, seg, limit)?;
         }
         let j = (i + 1) % n;
+        if cut_at(j).is_some() {
+            continue;
+        }
         let (Some((_, e)), Some((s2, _)), Some(si), Some(sj)) =
             (ends(i), ends(j), segs.get(i), segs.get(j))
         else {
@@ -157,6 +173,68 @@ fn raw_curve(
         push(out, Seg::new(join), limit)?;
     }
     Ok(())
+}
+
+/// Where the raw offsets of two lines that meet at a reflex corner cross: the earlier one ends
+/// there, the later one starts there.
+#[derive(Debug, Clone, Copy)]
+struct Cut {
+    at: Vec2,
+    /// Parameters of the crossing on the earlier and the later raw offset.
+    on_prev: f64,
+    on_next: f64,
+}
+
+/// The cuts at the corners of a boundary, the one at index `c` where segment `c − 1` meets
+/// segment `c`. At a reflex corner of two lines, the side the offset moves to, the two raw
+/// offsets overlap past their crossing; every point of that overlap projects onto the other
+/// line's segment (the crossing lies on both raw offsets) and is closer to it than the offset
+/// distance, so it is cut off here instead of being left to the distance test. At a nearly
+/// straight corner, turning by θ, the overlap falls short of the distance by only about d·θ²/4,
+/// below any rounding tolerance: the test would keep it, a spike of zero width that pinches the
+/// curve. A segment whose two cuts would cross keeps neither, and is left to the distance test.
+fn corner_cuts(segs: &[Seg], offs: &[Option<Seg>], dl: f64) -> Vec<Option<Cut>> {
+    let n = segs.len();
+    let mut cuts: Vec<Option<Cut>> = (0..n)
+        .map(|c| {
+            let i = (c + n - 1) % n;
+            if i == c {
+                return None;
+            }
+            let (si, sc) = (segs.get(i)?, segs.get(c)?);
+            let (oi, oc) = (offs.get(i)?.as_ref()?, offs.get(c)?.as_ref()?);
+            if si.arc.is_some() || sc.arc.is_some() {
+                return None;
+            }
+            let cross = (si.b - si.a).cross(sc.b - sc.a);
+            if cross * dl <= 0.0 {
+                return None;
+            }
+            intersections(oi, oc)
+                .into_iter()
+                .find(|&(_, u, w)| u > 0.0 && u <= 1.0 && (0.0..1.0).contains(&w))
+                .map(|(at, u, w)| Cut {
+                    at,
+                    on_prev: u,
+                    on_next: w,
+                })
+        })
+        .collect();
+    // Dropping a cut only frees the segments beside it, so one pass settles every conflict.
+    for s in 0..n {
+        let next = (s + 1) % n;
+        let (Some(Some(a)), Some(Some(b))) = (cuts.get(s), cuts.get(next)) else {
+            continue;
+        };
+        if a.on_next >= b.on_prev {
+            for c in [s, next] {
+                if let Some(x) = cuts.get_mut(c) {
+                    *x = None;
+                }
+            }
+        }
+    }
+    cuts
 }
 
 fn push(out: &mut Vec<Raw>, seg: Seg, limit: usize) -> Result<(), GeomError> {

@@ -409,3 +409,50 @@ fn a_band_along_an_arc_a_hair_wider_than_its_radius() {
     let area = loops[0].signed_area().unwrap().abs();
     assert!((area - (m::PI * 9.0 + 6.0 * length)).abs() < 1e-5, "{area}");
 }
+
+/// Grows the hole of `outer` by `d` and checks that the result is a valid region (its curves
+/// neither cross nor touch) that offsets back.
+fn grows_cleanly(outer: Polyline, hole: Polyline, d: f64) {
+    let region = Region::new(outer, vec![hole]).unwrap();
+    let grown = region.offset(-d, OffsetLimits::default()).unwrap();
+    assert_eq!(grown.len(), 1);
+    for g in &grown {
+        let mut loops = vec![g.outer().clone()];
+        loops.extend(g.holes().iter().cloned());
+        regions_from_loops(&loops).unwrap();
+        g.offset(d, OffsetLimits::default()).unwrap();
+    }
+}
+
+#[test]
+fn a_nearly_straight_reflex_corner_leaves_no_spike() {
+    // The corner the section of a zipper-meshed hemisphere has at its rings' seam, offset
+    // already (Z-level roughing, 6 mm tool): it turns by about 2e-5 rad. Grown by the radius,
+    // the overlap of the two raw offsets fell short of the distance by about 1e-10 mm, was
+    // kept, and pinched the hole at a point; offsetting it again failed to close a curve.
+    let hole = poly(&[
+        (19.747871022986217, 0.4966253642151095),
+        (19.749827147126148, 0.34217535616501493),
+        (19.75411443274171, 0.0038007654641418753),
+        (-19.0, 0.0),
+    ]);
+    grows_cleanly(rect(-40.0, -40.0, 40.0, 40.0), hole, 3.0);
+}
+
+#[test]
+fn reflex_corners_of_any_turn_grow_without_a_pinch() {
+    // A hole whose right side bends into the hole by `turn` at its middle, grown by 3 mm: the
+    // bend is a reflex corner of the grown side.
+    for turn in [1e-7, 1e-6, 2e-5, 1e-4, 1e-3, 1e-2, 0.3] {
+        for len in [0.05, 0.3, 4.0] {
+            let bend = (19.0 - len * m::sin(turn / 2.0), 0.0);
+            let hole = poly(&[
+                (19.0, -len * m::cos(turn / 2.0)),
+                bend,
+                (19.0, len * m::cos(turn / 2.0)),
+                (-19.0, 0.0),
+            ]);
+            grows_cleanly(rect(-40.0, -40.0, 40.0, 40.0), hole, 3.0);
+        }
+    }
+}

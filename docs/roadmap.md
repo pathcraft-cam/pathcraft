@@ -746,9 +746,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
   waterline levels are a
   generator option D54 left open: at step-down 1.0 mm the waterline leaves normal cusps above
   scallop_max + tol between 45° and about 51°.
-- Z-level roughing fails on a closed hemisphere mesh whose rings have different point counts
-  (`dropcutter_tests::dome` with rings every 0.6 mm: "offsetting failed to close a curve" near
-  the rings' seam, at several step-downs); the same sphere as lat-long quads roughs.
 - The oracle's target beside a wall (oracle path): the allowance is dilated from part cell
   centres, so on a wall along a cell boundary the outermost 0.05 mm strip of the allowance a
   roughing leaves reads as leftover up to the wall's height (`18-stepped-bosses`,
