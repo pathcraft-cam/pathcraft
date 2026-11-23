@@ -108,8 +108,8 @@ pub(crate) fn load_parts(
 }
 
 /// The parts of setup `setup` as it machines them, in the job frame: every part of the job,
-/// a part with instances in the setup as all of them, each on the stock, their layout checked
-/// (`crate::nesting`).
+/// a part with instances in the setup as all of them, each on the stock (the cheap check,
+/// first), their layout checked (`crate::nesting`).
 pub(crate) fn setup_parts(
     ctx: &Ctx,
     loaded: &Loaded,
@@ -117,8 +117,10 @@ pub(crate) fn setup_parts(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<BTreeMap<String, PartGeom>, CommandError> {
     let parts = load_parts(ctx, loaded, diagnostics)?;
+    let placed =
+        crate::nesting::placed_parts(loaded, setup, parts.clone(), crate::nesting::Stock::Holds)?;
     crate::nesting::check_stored(loaded, setup, &parts, &ctx.cancel, diagnostics)?;
-    crate::nesting::placed_parts(loaded, setup, parts, crate::nesting::Stock::Holds)
+    Ok(placed)
 }
 
 /// The context of a setup's first operation (stock, WCS origin and safe_z are per setup).
