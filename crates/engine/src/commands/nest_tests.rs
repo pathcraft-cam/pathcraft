@@ -315,6 +315,82 @@ fn a_drawing_with_a_hole_and_a_mesh_part_nest_and_run() {
     );
 }
 
+/// A part of two rails 40 mm apart on a stock it fills: the tag goes between the rails (the
+/// rails are joined by a bridge, not by their convex hull, which would leave it no room), the
+/// same on 1 and 8 threads, and the job runs and verifies.
+#[test]
+fn a_part_is_nested_between_the_pieces_of_another() {
+    let mut t = String::from(
+        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
+    );
+    for ring in [
+        [(0.0, 0.0), (10.0, 0.0), (10.0, 60.0), (0.0, 60.0)],
+        [(50.0, 0.0), (60.0, 0.0), (60.0, 60.0), (50.0, 60.0)],
+    ] {
+        t += "0\nLWPOLYLINE\n8\n0\n90\n4\n70\n1\n";
+        for (x, y) in ring {
+            t += &format!("10\n{x}\n20\n{y}\n");
+        }
+    }
+    t += "0\nENDSEC\n0\nEOF\n";
+    let rails = t.into_bytes();
+    let (mut files, job) = tag_job(62.0, 62.0, |v| {
+        let mut part = v["parts"][0].clone();
+        part["id"] = json!("rails");
+        part["source"]["path"] = json!("rails.dxf");
+        part["source"]["sha256"] = json!(sha256::hex(&rails));
+        part["nest_rotations"] = json!([0]);
+        v["parts"].as_array_mut().unwrap().push(part);
+        let mut op = v["setups"][0]["operations"][0].clone();
+        op["id"] = json!("op-rails");
+        op["geometry"] = json!({ "part": "rails" });
+        v["setups"][0]["operations"][0]["geometry"] = json!({ "part": "tag" });
+        v["setups"][0]["operations"]
+            .as_array_mut()
+            .unwrap()
+            .push(op);
+    });
+    files.push(("rails.dxf", rails));
+    let both = || {
+        let mut ctx = open(&files, &job);
+        let v = nest(&mut ctx, json!({ "session": true, "seed": 3 }))
+            .unwrap_or_else(|e| panic!("{e} {:#?}", e.diagnostics));
+        let run = Registry::new()
+            .invoke(&mut ctx, "job.run", json!({ "session": true }))
+            .unwrap_or_else(|e| panic!("{e} {:#?}", e.diagnostics));
+        (v["value"].clone(), run)
+    };
+    let (out, run) = pathcraft_strategy::par::with_threads(1, both).unwrap();
+    let (eight, _) = pathcraft_strategy::par::with_threads(8, both).unwrap();
+    assert_eq!(out["instances"], eight["instances"]);
+    assert_eq!(out["separation"], json!(6.0));
+    let inst = out["instances"].as_array().unwrap();
+    let by = |part: &str| {
+        let i = inst.iter().find(|i| i["part"] == json!(part)).unwrap();
+        json!([i])
+    };
+    let rails = boxes(&by("rails"), 60.0, 60.0)[0];
+    let tag = boxes(&by("tag"), 20.0, 10.0)[0];
+    assert!(rails[0] >= 0.0 && rails[1] >= 0.0 && rails[2] <= 62.0 && rails[3] <= 62.0);
+    // Between the rails, the separation from each, and within their length.
+    assert!(
+        tag[0] >= rails[0] + 16.0 && tag[2] <= rails[0] + 44.0,
+        "{tag:?} {rails:?}"
+    );
+    assert!(
+        tag[1] >= rails[1] && tag[3] <= rails[3],
+        "{tag:?} {rails:?}"
+    );
+    assert!(out["min_gap"].as_f64().unwrap() >= 6.0, "{out:#}");
+
+    assert_eq!(run["value"]["report"]["pass"], json!(true), "{run:#}");
+    assert_eq!(
+        run["value"]["report"]["metrics"]["max_gouge_mm"],
+        json!(0.0)
+    );
+    assert!(!run["diagnostics"].to_string().contains("nest_layout"));
+}
+
 /// `job.run` after nesting: every instance profiled, the oracle passes with no gouge, and the
 /// layout check has nothing to say.
 #[test]

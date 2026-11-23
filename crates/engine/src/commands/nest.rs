@@ -18,7 +18,8 @@
 //! **Outlines.** Each part's outline (`strategy::outline`, its silhouette seen along +Z) is grown
 //! by half the separation plus the packer's margin (`pathcraft_nest::margin`) and made a polygon
 //! that holds it (`pathcraft_nest::shape`): holes filled, arcs replaced by edges outside them,
-//! several regions joined by their convex hull. The stock is grown by half the separation, the
+//! several regions joined by thin bridges (their convex hull where no bridge fits), so other
+//! parts may lie between the pieces of one part. The stock is grown by half the separation, the
 //! holes by the same as the parts.
 //!
 //! **Turns.** A part's `nest_rotations`, or the quarter turns (`nesting::DEFAULT_TURNS`) when

@@ -928,8 +928,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
   other items and the strip's exterior): compaction on a sheet with holes needs that upstream,
   or a search of PathCraft's own. The owner accepted the uncompacted layout for v1 and left
   denser packing to v1.x (2026-11-23).
-- A part of several regions is packed as their convex hull, which wastes the room between the
-  pieces; a bridged union of the regions would be tighter.
 - The separation is one number for the whole setup (the largest tool machining any packed part);
   a separation per pair of parts from the tools that cut each would pack parts cut with small
   tools closer.

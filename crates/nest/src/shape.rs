@@ -15,10 +15,14 @@
 //!   replaced by a circumscribed polygon whose edges are tangent to it, an arc bending into it
 //!   by its chords; either lies at most [`TOLERANCE`] outside the arc
 //!   (`Polyline::linearize_avoiding` with the region's side to avoid).
-//! - **Several regions are one rigid item**, their convex hull: the pieces of one part keep
-//!   their places, and a hull is simple and holds them all. The hull also stands in for a
-//!   polygon with more than [`crate::MAX_VERTICES`] vertices, or one the packer refuses as not
-//!   simple in its `f32` coordinates ([`Shape::hull`]).
+//! - **Several regions are one rigid item**: the pieces of one part keep their places, joined
+//!   by bridges [`BRIDGE_WIDTH`] wide between their nearest points ([`crate::bridge`]), so the
+//!   room between the pieces stays free for other parts. A region inside another one's hole is
+//!   covered by the filled hole. Where no bridge fits (pieces that touch after the arcs were
+//!   replaced, a bridge that would touch a third piece), the item is the pieces' convex hull,
+//!   which is simple and holds them all. The hull also stands in for a polygon with more than
+//!   [`crate::MAX_VERTICES`] vertices, or one the packer refuses as not simple in its `f32`
+//!   coordinates ([`Shape::hull`]).
 
 use crate::MAX_COORD;
 use crate::MAX_VERTICES;
@@ -33,6 +37,13 @@ pub const TOLERANCE: f64 = 0.01;
 /// The smallest width and height (mm) of a polygon the packer accepts: anything smaller has
 /// no area to speak of in the packer's `f32` coordinates.
 pub const MIN_SIZE: f64 = 0.01;
+/// The width (mm) of a bridge between two regions of one part, or [`BRIDGE_RATIO`] of the
+/// part's diagonal when that is more. It holds no material, so it only has to stay a strip in
+/// the packer's `f32` coordinates.
+pub const BRIDGE_WIDTH: f64 = 0.1;
+/// The least width of a bridge as a fraction of the part's diagonal: ten times the edge length
+/// below which jagua-rs drops a vertex (1e-5 of the diameter), so a bridge keeps its two sides.
+pub const BRIDGE_RATIO: f64 = 1e-4;
 
 /// An item's polygon in the job frame: counter-clockwise, without repeating its first point,
 /// holding the outline it was made from.
@@ -97,7 +108,11 @@ pub fn shape(regions: &[Region], item: usize) -> Result<Shape, NestError> {
     }
     let points = match rings.as_slice() {
         [one] if one.len() <= MAX_VERTICES => one.clone(),
-        _ => hull.clone(),
+        [_] => hull.clone(),
+        _ => {
+            let width = BRIDGE_WIDTH.max(BRIDGE_RATIO * (hi - lo).length());
+            crate::bridge::bridged(&rings, width, MAX_VERTICES).unwrap_or_else(|| hull.clone())
+        }
     };
     Ok(Shape { points, hull })
 }
@@ -243,7 +258,7 @@ mod tests {
     }
 
     #[test]
-    fn holes_are_filled_and_several_regions_become_their_hull() {
+    fn holes_are_filled_and_several_regions_are_bridged() {
         let ring = Region::new(
             rect(0.0, 0.0, 10.0, 10.0).outer().clone(),
             vec![rect(2.0, 2.0, 8.0, 8.0).outer().clone()],
@@ -252,7 +267,32 @@ mod tests {
         let s = shape(&[ring], 0).unwrap();
         assert!((area(&s.points) - 100.0).abs() < 1e-9);
 
+        // Two pieces 10 mm apart: themselves and a bridge, not their hull of 250 mm².
         let two = [rect(0.0, 0.0, 10.0, 10.0), rect(20.0, 0.0, 30.0, 5.0)];
+        let s = shape(&two, 0).unwrap();
+        assert!((area(&s.hull) - 250.0).abs() < 1e-9);
+        assert!((area(&s.points) - (150.0 + 10.0 * BRIDGE_WIDTH)).abs() < 1e-9);
+        for r in &two {
+            for v in r.outer().vertices() {
+                assert!(in_convex(&s.hull, v.p));
+                assert!(s.points.contains(&v.p));
+            }
+        }
+        // A large part's bridge is wider: a ten-thousandth of its diagonal.
+        let far = [rect(0.0, 0.0, 10.0, 10.0), rect(3000.0, 0.0, 4000.0, 5.0)];
+        let s = shape(&far, 0).unwrap();
+        let bridge = area(&s.points) - (100.0 + 5000.0);
+        let diagonal = (4000.0f64 * 4000.0 + 100.0).sqrt();
+        assert!(
+            (bridge - 2990.0 * BRIDGE_RATIO * diagonal).abs() < 1e-6,
+            "{bridge}"
+        );
+    }
+
+    /// Pieces that touch take no bridge: the hull holds them.
+    #[test]
+    fn regions_without_a_bridge_become_their_hull() {
+        let two = [rect(0.0, 0.0, 10.0, 10.0), rect(10.0, 0.0, 30.0, 5.0)];
         let s = shape(&two, 0).unwrap();
         assert_eq!(s.points, s.hull);
         for r in &two {
