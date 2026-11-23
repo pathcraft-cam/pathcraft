@@ -409,3 +409,184 @@ fn a_band_along_an_arc_a_hair_wider_than_its_radius() {
     let area = loops[0].signed_area().unwrap().abs();
     assert!((area - (m::PI * 9.0 + 6.0 * length)).abs() < 1e-5, "{area}");
 }
+
+/// An island exactly two offset distances from a wall: shrinking by the distance makes the two
+/// offsets meet along a stretch from opposite sides, a zero-width pinch that bounds nothing.
+/// The result is one region whose boundary runs round the island (the island's hole opens
+/// into the outer boundary), and growing it back works. Layouts from pocket and adaptive.
+#[test]
+fn a_zero_width_pinch_opens_the_hole_into_the_outer_boundary() {
+    // Tool diameter, outer rectangle, island; shrinking by the tool radius.
+    let cases = [
+        (4.0, (40.0, 11.0, 85.0, 26.0), (66.0, 19.0, 74.0, 22.0)),
+        (8.0, (44.0, 35.0, 85.0, 57.0), (64.0, 45.0, 69.0, 49.0)),
+        (4.0, (34.0, 17.0, 50.0, 50.0), (40.0, 36.0, 45.0, 46.0)),
+        (4.0, (38.0, 5.0, 86.0, 26.0), (66.0, 16.0, 71.0, 22.0)),
+    ];
+    for (tool, o, i) in cases {
+        let r = region(
+            rect(o.0, o.1, o.2, o.3),
+            vec![rect(i.0, i.1, i.2, i.3).reversed()],
+        );
+        let d = tool / 2.0;
+        let s = off(&r, -d);
+        assert_eq!(s.len(), 1, "{o:?} {i:?}");
+        assert!(s[0].holes().is_empty(), "{o:?} {i:?}");
+        let (w, h) = (i.2 - i.0, i.3 - i.1);
+        let expect = (o.2 - o.0 - 2.0 * d) * (o.3 - o.1 - 2.0 * d)
+            - (w * h + 2.0 * d * (w + h) + m::PI * d * d);
+        assert!(
+            close(s[0].area(), expect, 1e-6),
+            "{o:?} {i:?}: {} {expect}",
+            s[0].area()
+        );
+        for g in [0.25, 1.0, d, d + 1.0] {
+            assert!(!off(&s[0], g).is_empty(), "{o:?} {i:?} grow {g}");
+        }
+        assert!(!off(&s[0], -0.5).is_empty(), "{o:?} {i:?}");
+    }
+}
+
+/// A neck exactly twice the offset distance wide pinches to zero width: shrinking splits the
+/// region into its two rooms, and each grows back.
+#[test]
+fn a_neck_twice_the_distance_wide_splits() {
+    // Two 10 × 10 rooms joined by a neck 3 wide and 5 long.
+    let db = region(
+        poly(&[
+            (0.0, 0.0),
+            (10.0, 0.0),
+            (10.0, 3.5),
+            (15.0, 3.5),
+            (15.0, 0.0),
+            (25.0, 0.0),
+            (25.0, 10.0),
+            (15.0, 10.0),
+            (15.0, 6.5),
+            (10.0, 6.5),
+            (10.0, 10.0),
+            (0.0, 10.0),
+        ]),
+        vec![],
+    );
+    let s = off(&db, -1.5);
+    assert_eq!(s.len(), 2);
+    // Each 7 × 7 room keeps a rounded bump of the two reflex corners, out to the neck's middle.
+    let bump = 2.0 * (1.5 * 1.5 - m::PI * 1.5 * 1.5 / 4.0);
+    assert!(
+        close(total_area(&s), 2.0 * (49.0 + bump), 1e-6),
+        "{}",
+        total_area(&s)
+    );
+    for r in &s {
+        assert_eq!(off(r, 1.5).len(), 1);
+    }
+}
+
+/// Zero-width pinches on random layouts, checked against the definition of the offset: one or
+/// two rectangular or round islands, each exactly twice the distance from a wall or from each
+/// other, the result offset again in both directions.
+#[test]
+fn zero_width_pinches_match_the_definition() {
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut rnd = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let mut checked = 0;
+    for case in 0..CASES_PINCH {
+        // Distances on a quarter-millimetre grid, as layouts in whole millimetres give.
+        let d = 0.25 * (2.0 + (rnd() * 14.0).floor());
+        let (w, h) = (30.0 + (rnd() * 30.0).floor(), 20.0 + (rnd() * 20.0).floor());
+        let outer = rect(0.0, 0.0, w, h);
+        let (iw, ih) = (2.0 + (rnd() * 6.0).floor(), 2.0 + (rnd() * 6.0).floor());
+        let x0 = (w / 2.0 - iw / 2.0).floor();
+        let y0 = (h / 2.0 - ih / 2.0).floor();
+        // The first island against a wall: which wall by the case.
+        let (ix, iy) = match case % 4 {
+            0 => (x0, h - 2.0 * d - ih),
+            1 => (x0, 2.0 * d),
+            2 => (2.0 * d, y0),
+            _ => (w - 2.0 * d - iw, y0),
+        };
+        let round = case % 3 == 2;
+        let island = |x: f64, y: f64| {
+            if round {
+                circle(v(x + iw / 2.0, y + iw / 2.0), iw / 2.0).reversed()
+            } else {
+                rect(x, y, x + iw, y + ih).reversed()
+            }
+        };
+        let mut holes = vec![island(ix, iy)];
+        // Every other case a second island beside the first, two distances away.
+        if case % 2 == 1 {
+            let x2 = if ix + 2.0 * iw + 2.0 * d < w - 2.0 * d - 1.0 {
+                ix + iw + 2.0 * d
+            } else {
+                ix - iw - 2.0 * d
+            };
+            holes.push(island(x2, iy));
+        }
+        let mut loops = vec![outer];
+        loops.extend(holes);
+        let Ok(rs) = regions_from_loops(&loops) else {
+            continue;
+        };
+        let [r] = rs.as_slice() else { continue };
+        let shrunk = r
+            .offset(-d, OffsetLimits::default())
+            .unwrap_or_else(|e| panic!("case {case}, d {d}: {e}\n{r:?}"));
+        let again: Vec<[f64; 2]> = shrunk
+            .iter()
+            .map(|_| [0.1 + 2.0 * rnd(), -(0.1 + rnd())])
+            .collect();
+        let mut sample = |res: &[Region], want: &dyn Fn(Vec2) -> Option<bool>, what: &str| {
+            for _ in 0..POINTS_PINCH {
+                let p = v((w + 8.0) * rnd() - 4.0, (h + 8.0) * rnd() - 4.0);
+                let Some(expect) = want(p) else { continue };
+                let got = res.iter().any(|x| x.contains(p));
+                assert_eq!(got, expect, "case {case}, d {d}, {what}, p {p}\n{r:?}");
+                checked += 1;
+            }
+        };
+        let dist_r = |p: Vec2| boundary_distance(r, p);
+        sample(
+            &shrunk,
+            &|p| {
+                let dist = dist_r(p);
+                ((dist - d).abs() >= 1e-4).then(|| r.contains(p) && dist > d)
+            },
+            "shrunk",
+        );
+        // Each part grown and shrunk again by a random amount.
+        for (part, gs) in shrunk.iter().zip(again) {
+            for g in gs {
+                let res = part
+                    .offset(g, OffsetLimits::default())
+                    .unwrap_or_else(|e| panic!("case {case}, d {d}, then {g}: {e}\n{part:?}"));
+                sample(
+                    &res,
+                    &|p| {
+                        let dist = boundary_distance(part, p);
+                        if (dist - g.abs()).abs() < 1e-4 {
+                            return None;
+                        }
+                        let inside = part.contains(p);
+                        Some(if g < 0.0 {
+                            inside && dist > -g
+                        } else {
+                            inside || dist < g
+                        })
+                    },
+                    "again",
+                );
+            }
+        }
+    }
+    assert!(checked > CASES_PINCH * POINTS_PINCH, "{checked}");
+}
+
+const CASES_PINCH: usize = 200;
+const POINTS_PINCH: usize = 60;
