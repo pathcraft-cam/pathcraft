@@ -32,6 +32,23 @@
 //! is free of material at that level (beside the stock, or where an earlier operation cut), else
 //! in the second of two vertical plunges. No chain asks linking for a ramp or a helix.
 //!
+//! **Levels open beside the stock** ([`edge`]). The material chain's outline is the stock's
+//! grown not only by `base` but by a reach beyond it: the outermost pass runs the tool radius and
+//! [`EDGE_CLEARANCE`] outside the stock, a whole number of stepovers from the pass that cuts the
+//! stock's first stepover. Each face is then planned both ways: from the stock's edge inwards,
+//! entered from beside the stock (`adaptive`'s module note), and as closed material on its part
+//! within the stock's outline grown by `base` (as without the reach); the plan that costs less
+//! (`adaptive::cost`: each move's length over its feed scale, and each chain about its retract
+//! and way down) is kept. The part cuts the passes around the stock into pieces with an entry
+//! each, which on a part with bosses in the middle can cost more than the closed material's
+//! plunges and groove save. A chain that starts with the tool's footprint the clearance off the
+//! stock's outline has no material over it at any height (the stock is a box, the zone keeps
+//! the tool off everything of the part above the level): its material top is the level itself,
+//! and the rapid goes down beside the stock. The reach is given up for the whole operation when
+//! a fixture of the setup stands where the tool would go beside the stock ([`edge`]): above the
+//! lowest level less the clearance, within the clearance of the band the tool and its widest
+//! part below the fixture's top would sweep there.
+//!
 //! **Levels that repeat.** Two levels with the same region and the same material (the levels
 //! between two steps of a prismatic part) are planned once and written at both heights.
 //!
@@ -63,11 +80,13 @@ use crate::adaptive::Fail;
 use crate::adaptive::Left;
 use crate::adaptive::LevelPlan;
 use crate::adaptive::MAX_POINTS;
+use crate::adaptive::Open;
 use crate::adaptive::Planner;
 use crate::adaptive::Report;
 use crate::code;
 use crate::par;
 use crate::pocket;
+use pathcraft_geom::Aabb3;
 use pathcraft_geom::OffsetLimits;
 use pathcraft_geom::Region;
 use pathcraft_geom::UnitVec3;
@@ -80,6 +99,84 @@ use pathcraft_geom::Vec3;
 const NECK_AREA: f64 = 1.0;
 /// An entry this near (mm) to a level's path lies on it: the tool stood there at that level.
 const ON_PATH: f64 = 1e-9;
+/// How far (mm) beyond its radius the tool keeps off the stock's outline, and off a fixture,
+/// where it goes down beside the stock: facing's overrun clearance.
+pub(super) const EDGE_CLEARANCE: f64 = crate::facing::OVERRUN_CLEARANCE;
+/// What the offsets' arithmetic may leave of a distance from the stock's outline (mm).
+const EDGE_TOL: f64 = 1e-6;
+/// How far (mm) the material chain's outline lies beyond the outermost pass's reach: the chain
+/// writes the outline's arcs as chords (within 1e-4 mm), which the pass must not cross.
+const EDGE_SLACK: f64 = 0.01;
+
+/// Where the levels of `ctx` are open beside the stock, for a tool of `radius` whose lowest
+/// level is at `lowest` and passes `over` apart: the outermost pass runs at least the radius
+/// and [`EDGE_CLEARANCE`] outside the stock's outline, at a whole number of passes from the one
+/// that cuts the outline's first `over` (so the first pass that cuts takes a full stepover).
+/// `None` when a fixture stands where the tool would go beside the stock:
+/// a box that reaches above the lowest level less the clearance and comes within the clearance
+/// of the band the tool would sweep there (from its radius inside the outline to the outermost
+/// pass's reach outside it), the tool's widest part below the fixture's top counted (flutes,
+/// shank and holder). A box with a coordinate that is not finite counts as standing there.
+pub(super) fn edge(ctx: &Context, radius: f64, over: f64, lowest: f64) -> Option<Open> {
+    let (min, max) = (ctx.stock.min.xy(), ctx.stock.max.xy());
+    let passes = ((over + EDGE_CLEARANCE) / over).ceil();
+    if !(passes.is_finite() && passes >= 1.0) {
+        return None;
+    }
+    let open = Open {
+        min,
+        max,
+        reach: radius - over + over * passes,
+        clearance: EDGE_CLEARANCE,
+        slack: EDGE_SLACK,
+    };
+    let blocks = |f: &Aabb3| {
+        let finite = [f.min, f.max]
+            .iter()
+            .all(|v| v.x.is_finite() && v.y.is_finite() && v.z.is_finite());
+        if !finite {
+            return true;
+        }
+        let above = f.max.z - lowest;
+        if above <= -EDGE_CLEARANCE {
+            return false;
+        }
+        let wide = widest(&ctx.tool, above + EDGE_CLEARANCE).max(radius);
+        if !wide.is_finite() {
+            return true;
+        }
+        let out = open.reach + wide + EDGE_CLEARANCE;
+        let meets_outer = f.max.x > min.x - out
+            && f.min.x < max.x + out
+            && f.max.y > min.y - out
+            && f.min.y < max.y + out;
+        let inset = wide + EDGE_CLEARANCE;
+        let inside_inner = f.min.x >= min.x + inset
+            && f.max.x <= max.x - inset
+            && f.min.y >= min.y + inset
+            && f.max.y <= max.y - inset;
+        meets_outer && !inside_inner
+    };
+    (!ctx.fixtures.iter().any(blocks)).then_some(open)
+}
+
+/// The radius (mm) of the widest part of `tool` within `height` of its tip: the flutes, the
+/// shank above them, the holder's sections that start below that height.
+fn widest(tool: &pathcraft_tool::Tool, height: f64) -> f64 {
+    let mut w = 0.5 * tool.effective_diameter();
+    if height > tool.flute_length {
+        w = w.max(0.5 * tool.shank_d);
+    }
+    for h in &tool.holder {
+        if h.z0 < height || !h.z0.is_finite() {
+            w = w.max(0.5 * h.d0).max(0.5 * h.d1);
+        }
+        if !(h.d0.is_finite() && h.d1.is_finite()) {
+            return f64::INFINITY;
+        }
+    }
+    w
+}
 
 /// What the levels are cleared in.
 pub(super) struct Levels<'a> {
@@ -95,6 +192,9 @@ pub(super) struct Levels<'a> {
     pub start_top: f64,
     /// The corner radius of the passes along the walls, for the notes.
     pub corner_radius: f64,
+    /// Where the levels are open beside the stock ([`edge`]): the material chain's outline is
+    /// then the stock's grown by `base` and the edge's reach.
+    pub edge: Option<Open>,
 }
 
 /// One face of a level's region: what the tool cannot reach of it, where the tool centre may
@@ -103,6 +203,13 @@ struct Seen {
     pieces: Vec<(Vec2, f64)>,
     zone: Vec<Region>,
     material: Vec<Region>,
+    /// With the stock's open edge: the face within the stock's outline grown by `base` (the
+    /// region without the open edge), its pieces each with its zone.
+    closed: Vec<(Region, Vec<Region>)>,
+    /// What the tool cannot reach in `closed`: where the closed plan is kept, the material the
+    /// open edge would reach from outside the stock (a strip narrower than the tool between
+    /// the part and the stock's edge) stays, and is reported instead of `pieces`.
+    closed_pieces: Vec<(Vec2, f64)>,
 }
 
 /// Clears every level of `l` with `planner`'s passes: the chains in the levels' order, the
@@ -159,10 +266,43 @@ pub(super) fn clear(
             pocket::material_at(ctx, l.axis, face, z, &at)?
         };
         ctx.checkpoint()?;
+        let mut closed = Vec::new();
+        if let Some(o) = &l.edge {
+            let grown = |by: f64| material::grown_rect(smin, smax, by).map_err(at_level);
+            let band = pathcraft_geom::difference(
+                &[grown(l.base + o.reach + o.slack + 1.0)?],
+                &[grown(l.base)?],
+                OffsetLimits::default(),
+            )
+            .map_err(at_level)?;
+            for g in pathcraft_geom::difference(
+                std::slice::from_ref(face),
+                &band,
+                OffsetLimits::default(),
+            )
+            .map_err(at_level)?
+            {
+                let z = g
+                    .offset(-l.base, OffsetLimits::default())
+                    .map_err(at_level)?;
+                closed.push((g, z));
+            }
+            ctx.checkpoint()?;
+        }
+        let mut closed_pieces = Vec::new();
+        for (g, _) in &closed {
+            closed_pieces.extend(
+                super::unreached(ctx, g, l.a_xy, l.radius, &at_level)?
+                    .into_iter()
+                    .filter(|(p, _)| in_stock(*p)),
+            );
+        }
         Ok(Some(Seen {
             pieces,
             zone,
             material,
+            closed,
+            closed_pieces,
         }))
     };
     let mut seen: Vec<Option<Seen>> = Vec::with_capacity(faces.len());
@@ -198,20 +338,75 @@ pub(super) fn clear(
         })));
     }
 
-    // 3. Their plans, side by side. `None`: the region leaves no room for a pass.
-    type Planned = Option<(Vec<(Vec2, f64)>, LevelPlan)>;
+    // 3. Their plans, side by side, each with what its walls' corner radius leaves. `None`: the
+    // region leaves no room for a pass. Where the face is open beside the stock, it is planned
+    // both from the stock's edge inwards and as closed material (its part within the stock's
+    // outline grown by `base`, as without the open edge), and the plan that costs less is kept
+    // (`adaptive::cost`): the passes around the stock need an entry of their own wherever the
+    // part cuts them apart, which can cost more than the closed material's entries save.
+    // `true` with the closed material's plan.
+    type Planned = Option<(bool, Vec<(Vec<(Vec2, f64)>, LevelPlan)>)>;
     let plan_face = |&i: &usize| -> Result<Planned, Fail> {
-        let (Some((_, face)), Some(s)) = (
+        let (Some((p, face)), Some(s)) = (
             faces.get(i).and_then(face_of),
             seen.get(i).and_then(Option::as_ref),
         ) else {
             return Err(Fail::Geom("a level without its region".to_owned()));
         };
-        let Some(ground) = planner.ground(face, &s.zone, &ctx.cancel)? else {
-            return Ok(None);
+        let closed_plan = |region: &Region, zone: &[Region]| -> Result<Option<_>, Fail> {
+            let Some(g) = planner.ground(region, zone, None, &ctx.cancel)? else {
+                return Ok(None);
+            };
+            let lp = planner.clear(&g, &s.material, &ctx.cancel)?;
+            Ok(Some((g.corners, lp)))
         };
-        let plan = planner.clear(&ground, &s.material, &ctx.cancel)?;
-        Ok(Some((ground.corners, plan)))
+        let Some(edge) = l.edge.as_ref() else {
+            return Ok(closed_plan(face, &s.zone)?.map(|x| (false, vec![x])));
+        };
+        let open = match planner.ground(face, &s.zone, Some(edge), &ctx.cancel)? {
+            Some(g) => match planner.clear(&g, &s.material, &ctx.cancel) {
+                Ok(lp) => Some((g.corners, lp)),
+                // The passes around the stock meet the material's edges where the passes along
+                // the walls do not; where a boolean operation fails on what they leave, the
+                // face is planned as closed material.
+                Err(Fail::Geom(_)) => None,
+                Err(e) => return Err(e),
+            },
+            None => None,
+        };
+        // Each piece of the closed face needs room for a pass, else that alternative is out.
+        let mut closed = Vec::new();
+        for (g, z) in &s.closed {
+            match closed_plan(g, z)? {
+                Some(x) => closed.push(x),
+                None => {
+                    closed.clear();
+                    break;
+                }
+            }
+        }
+        let closed = (!closed.is_empty()).then_some(closed);
+        // A chain costs about its retract to the safe height and the way back down, as if
+        // cut: the rapids are faster than the cut feed, the last step down slower.
+        let chain_cost = (2.0 * (ctx.safe_z - p.level.z)).max(0.0);
+        let cost = |plans: &[(Vec<(Vec2, f64)>, LevelPlan)]| -> f64 {
+            plans
+                .iter()
+                .map(|(_, lp)| crate::adaptive::cost(lp, chain_cost))
+                .sum()
+        };
+        Ok(match (open, closed) {
+            (Some(o), Some(c)) => {
+                if cost(std::slice::from_ref(&o)) <= cost(&c) {
+                    Some((false, vec![o]))
+                } else {
+                    Some((true, c))
+                }
+            }
+            (Some(o), None) => Some((false, vec![o])),
+            (None, Some(c)) => Some((true, c)),
+            (None, None) => closed_plan(face, &s.zone)?.map(|x| (false, vec![x])),
+        })
     };
     let mut plans: Vec<Planned> = Vec::with_capacity(distinct.len());
     for (&i, found) in distinct
@@ -255,11 +450,18 @@ pub(super) fn clear(
             let Some(s) = seen.get(i).and_then(Option::as_ref) else {
                 continue;
             };
-            unreachable.extend(s.pieces.iter().map(|&(at, area)| Piece { at, area, z }));
-            let Some(planned) = plan_of.get(i).copied().flatten().and_then(|k| plans.get(k)) else {
+            let planned = plan_of.get(i).copied().flatten().and_then(|k| plans.get(k));
+            let kept_closed = matches!(planned, Some(Some((true, _))));
+            let pieces = if kept_closed {
+                &s.closed_pieces
+            } else {
+                &s.pieces
+            };
+            unreachable.extend(pieces.iter().map(|&(at, area)| Piece { at, area, z }));
+            let Some(planned) = planned else {
                 continue;
             };
-            let Some((face_corners, lp)) = planned else {
+            let Some((_, planned)) = planned else {
                 // No room for a pass: the whole of the face's material stays.
                 let area: f64 = s.material.iter().map(Region::area).sum();
                 if let Some(at) = s
@@ -271,41 +473,43 @@ pub(super) fn clear(
                 }
                 continue;
             };
-            // A corner of the stock's grown outline is air.
-            let real = || face_corners.iter().filter(|(p, _)| in_stock(*p));
-            for &(at, area) in real() {
-                // A piece larger than any corner's sliver is a part of the region too narrow
-                // for a pass: a warning, like a whole region that narrow.
-                let list = if area > NECK_AREA * l.radius * l.radius {
-                    &mut narrow
-                } else {
-                    &mut corners
-                };
-                list.push(Piece { at, area, z });
-            }
-            report
-                .corners
-                .extend(real().map(|&(p, area)| (li, p, area)));
-            left.extend(lp.left.iter().map(|&(at, area)| Piece { at, area, z }));
-            report.left.extend(lp.left.iter().map(|&(at, area)| Left {
-                region: li,
-                z,
-                at,
-                area,
-            }));
-            report.max_engagement_deg = report
-                .max_engagement_deg
-                .max(lp.max_engagement.to_degrees());
-            report.loops += lp.loops;
-            report.plunges += lp.plunges;
-            for (tally, bound) in [(&mut at_min, &lp.at_min), (&mut at_max, &lp.at_max)] {
-                tally.0 = tally.0.saturating_add(bound.0);
-                if tally.1.is_none() {
-                    tally.1 = bound.1.map(|q| Vec3::new(q.x, q.y, z));
+            for (face_corners, lp) in planned {
+                // A corner of the stock's grown outline is air.
+                let real = || face_corners.iter().filter(|(p, _)| in_stock(*p));
+                for &(at, area) in real() {
+                    // A piece larger than any corner's sliver is a part of the region too narrow
+                    // for a pass: a warning, like a whole region that narrow.
+                    let list = if area > NECK_AREA * l.radius * l.radius {
+                        &mut narrow
+                    } else {
+                        &mut corners
+                    };
+                    list.push(Piece { at, area, z });
                 }
-            }
-            if !lp.chains.is_empty() {
-                todo.push(lp);
+                report
+                    .corners
+                    .extend(real().map(|&(p, area)| (li, p, area)));
+                left.extend(lp.left.iter().map(|&(at, area)| Piece { at, area, z }));
+                report.left.extend(lp.left.iter().map(|&(at, area)| Left {
+                    region: li,
+                    z,
+                    at,
+                    area,
+                }));
+                report.max_engagement_deg = report
+                    .max_engagement_deg
+                    .max(lp.max_engagement.to_degrees());
+                report.loops += lp.loops;
+                report.plunges += lp.plunges;
+                for (tally, bound) in [(&mut at_min, &lp.at_min), (&mut at_max, &lp.at_max)] {
+                    tally.0 = tally.0.saturating_add(bound.0);
+                    if tally.1.is_none() {
+                        tally.1 = bound.1.map(|q| Vec3::new(q.x, q.y, z));
+                    }
+                }
+                if !lp.chains.is_empty() {
+                    todo.push(lp);
+                }
             }
         }
         // The face nearest to the tool comes next; a face's chains keep their order (a chain
@@ -345,6 +549,12 @@ pub(super) fn clear(
                     ctx.tool.profile(rho + super::CHORD_TOL)
                 })
                 .min(stood);
+                // Beside the stock no material stands over the footprint at any height: the
+                // rapid goes down to the level (and its standoff).
+                let beside = l
+                    .edge
+                    .is_some_and(|o| o.outside(first) >= l.radius + o.clearance - EDGE_TOL);
+                let top = if beside { z } else { top };
                 chains.push(crate::adaptive::lift(c, z, top, li));
                 if c.track.pts.len() == 1 {
                     segs.push((first, first));

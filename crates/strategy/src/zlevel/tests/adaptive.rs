@@ -7,10 +7,23 @@ use crate::adaptive::PLAN_MARGIN_DEG;
 use crate::adaptive::Report;
 use crate::engagement;
 use crate::engagement::Sampling;
+use crate::zlevel::adaptive::EDGE_CLEARANCE;
 use pathcraft_geom::Polyline;
 use pathcraft_geom::Region;
 use pathcraft_geom::Segment;
 use pathcraft_geom::Vertex;
+
+/// How far `p` lies outside the stock's outline (negative inside).
+fn outside_stock(c: &Context, p: Vec2) -> f64 {
+    let (lo, hi) = (c.stock.min.xy(), c.stock.max.xy());
+    let dx = (lo.x - p.x).max(p.x - hi.x);
+    let dy = (lo.y - p.y).max(p.y - hi.y);
+    if dx <= 0.0 && dy <= 0.0 {
+        dx.max(dy)
+    } else {
+        Vec2::new(dx.max(0.0), dy.max(0.0)).length()
+    }
+}
 
 /// A stepped part as one closed mesh: tier k is the rectangle `(x0, y0, x1, y1)` from the top of
 /// the tier under it (z = 0 for the first) up to its `top`, each strictly inside the one under
@@ -250,6 +263,33 @@ fn every_level_of_a_stepped_part_is_cut_within_the_target() {
         assert_eq!(chain.enters_material, chain.points.len() == 1);
         assert_eq!(chain.entry_room, 0.0);
     }
+    // Every level is open to the stock's edge: it is entered from beside the stock, where the
+    // tool goes down in air to the level itself, and cut from the edge inwards without a
+    // plunge.
+    assert_eq!(report.plunges, 0);
+    let r = c.tool.effective_diameter() / 2.0;
+    for z in levels.iter().map(|l| l.z) {
+        let first = plan
+            .toolpath
+            .chains
+            .iter()
+            .find(|ch| ch.points[0].z == z)
+            .unwrap();
+        assert!(
+            outside_stock(&c, first.points[0].xy()) >= r + EDGE_CLEARANCE - 1e-6,
+            "z = {z}: the level starts at {}",
+            first.points[0]
+        );
+        assert_eq!(first.material_top, z);
+    }
+    for ch in &plan.toolpath.chains {
+        let beside = outside_stock(&c, ch.points[0].xy()) >= r + EDGE_CLEARANCE - 1e-6;
+        assert!(
+            beside || ch.material_top > ch.points[0].z,
+            "{}",
+            ch.points[0]
+        );
+    }
     // The tool keeps the wall margin off the part, on walls and floors.
     let pos = positions(&plan, 0.2);
     assert!(xy_clearance(&part, &pos, WALL_MARGIN) >= 3.0 + WALL_MARGIN - 1e-6);
@@ -283,9 +323,10 @@ fn every_level_of_a_stepped_part_is_cut_within_the_target() {
         plan.toolpath.chains.len(),
         offset.toolpath.chains.len()
     );
-    // Offset passes slot: that is what the adaptive passes are for.
+    // Offset passes slot: that is what the adaptive passes are for. Cut from the stock's edge
+    // inwards at half offset's stepover, the adaptive passes are about twice as long.
     assert!(om > 170.0 && am <= target);
-    assert!(al < 6.0 * ol && at < 4.0 * ot);
+    assert!(al < 3.0 * ol && at < 2.5 * ot);
 }
 
 /// A box in the middle of its stock: every level has the same region and the same material.
@@ -314,7 +355,8 @@ fn level_chains(plan: &Plan) -> Vec<(f64, Vec<&Chain>)> {
 /// Levels under one another with the same region are planned once (the same path at each
 /// height), and each is entered from what the level above left: its entries' material stands
 /// no higher than the level above where that level's tool went, and never lower than the level
-/// above (a rapid stops over it).
+/// above (a rapid stops over it), except beside the stock, where no material stands over the
+/// footprint and the rapid goes down to the level.
 #[test]
 fn levels_under_one_another_share_a_plan_and_are_entered_from_the_level_above() {
     let (part, c) = boxed();
@@ -324,6 +366,8 @@ fn levels_under_one_another_share_a_plan_and_are_entered_from_the_level_above() 
         levels.iter().map(|l| l.0).collect::<Vec<_>>(),
         [6.0, 4.0, 2.0]
     );
+    let r = c.tool.effective_diameter() / 2.0;
+    let beside = |ch: &Chain| outside_stock(&c, ch.points[0].xy()) >= r + EDGE_CLEARANCE - 1e-6;
     let flat = |c: &Chain| c.points.iter().map(|p| p.xy()).collect::<Vec<_>>();
     let first: Vec<_> = levels[0].1.iter().map(|c| flat(c)).collect();
     for (k, (z, chains)) in levels.iter().enumerate() {
@@ -332,22 +376,24 @@ fn levels_under_one_another_share_a_plan_and_are_entered_from_the_level_above() 
             "z = {z}"
         );
         let above = if k == 0 { 8.0 } else { levels[k - 1].0 };
-        for c in chains {
-            assert!(c.group == k && c.points.iter().all(|p| p.z == *z));
+        for ch in chains {
+            assert!(ch.group == k && ch.points.iter().all(|p| p.z == *z));
+            if beside(ch) {
+                assert_eq!(ch.material_top, *z, "z = {z}: beside the stock");
+                continue;
+            }
             assert!(
-                c.material_top >= above && c.material_top <= 8.0,
+                ch.material_top >= above && ch.material_top <= 8.0,
                 "z = {z}: an entry under material at {}",
-                c.material_top
+                ch.material_top
             );
-        }
-        // Every entry lies where the level above's tool stood (the levels share a plan), so
-        // the material over it stands at that level's floor exactly, whether or not other
-        // moves of that level pass around the footprint.
-        for c in chains {
+            // Every other entry lies where the level above's tool stood (the levels share a
+            // plan), so the material over it stands at that level's floor exactly, whether or
+            // not other moves of that level pass around the footprint.
             assert_eq!(
-                c.material_top, above,
+                ch.material_top, above,
                 "z = {z}: the entry at {}",
-                c.points[0]
+                ch.points[0]
             );
         }
     }
@@ -411,10 +457,12 @@ fn what_earlier_operations_cut_is_not_cut_again() {
                 .sum::<f64>()
         })
         .sum();
-    // What is cut there is the pass along the boss's walls: the material's section holds a
-    // sliver within its tolerance of them (it never holds less than the stock has).
+    // What is cut there is the pass along the boss's walls, once on each of the three levels:
+    // the material's section holds a sliver within its tolerance of them (it never holds less
+    // than the stock has). The pass runs round the boss (12 × 10 mm) at the tool's reach.
+    let walls = 2.0 * (12.0 + 10.0) + 2.0 * m::PI * (3.0 + WALL_MARGIN);
     assert!(
-        above < 0.05 * first_above,
+        above <= 3.0 * walls + 0.1 && above < 0.1 * first_above,
         "{above} mm of {first_above} above z = 6"
     );
     let lower = |p: &Plan| -> Vec<Chain> {
@@ -635,5 +683,192 @@ fn what_the_passes_cannot_cut_is_reported_with_its_place_and_levels() {
         notes[0].message.contains("near (18.501, 15)") && notes[0].message.contains("not cut"),
         "{}",
         notes[0].message
+    );
+}
+
+/// A frame flush with the stock's outline, `[0, 36] × [0, 28]` with the opening
+/// `[8, 28] × [8, 20]`, 6 mm high: the levels' material is the pocket inside it.
+fn frame() -> (Mesh, Context) {
+    let mut b = Builder::default();
+    let sq = |b: &mut Builder, r: (f64, f64, f64, f64), z: f64| -> Vec<u32> {
+        [(r.0, r.1), (r.2, r.1), (r.2, r.3), (r.0, r.3)]
+            .iter()
+            .map(|&(x, y)| b.v(v3(x, y, z)))
+            .collect()
+    };
+    let (outer, inner) = ((0.0, 0.0, 36.0, 28.0), (8.0, 8.0, 28.0, 20.0));
+    let (o0, o1, i0, i1) = (
+        sq(&mut b, outer, 0.0),
+        sq(&mut b, outer, 6.0),
+        sq(&mut b, inner, 0.0),
+        sq(&mut b, inner, 6.0),
+    );
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        b.quad(o1[i], o1[j], i1[j], i1[i]); // top
+        b.quad(o0[i], i0[i], i0[j], o0[j]); // bottom
+        b.quad(o0[i], o0[j], o1[j], o1[i]); // outer walls
+        b.quad(i0[i], i1[i], i1[j], i0[j]); // the opening's walls
+    }
+    let stock = Aabb3 {
+        min: v3(0.0, 0.0, 0.0),
+        max: v3(36.0, 28.0, 6.0),
+    };
+    let mut c = ctx(stock, heights(0.0));
+    c.heights.step_down = Some(1.5);
+    c.heights.bottom = Some(2.0);
+    (b.mesh(), c)
+}
+
+/// Closed material keeps its entry (D71): a pocket whose levels do not reach the stock's edge
+/// is entered with two plunges on each level, never from beside the stock, and cut within the
+/// target.
+#[test]
+fn closed_material_is_entered_with_two_plunges() {
+    let (part, c) = frame();
+    assert!((volume(&part) - (36.0 * 28.0 - 20.0 * 12.0) * 6.0).abs() < 1e-9);
+    let (plan, report) = planned(&adaptive(), &c, &part);
+    let pocket = vec![rect((8.0, 8.0, 28.0, 20.0))];
+    let levels = cut_levels(&c, &plan, &|_| pocket.clone());
+    assert_eq!(levels.len(), 3);
+    for l in &levels {
+        assert!(
+            l.max_deg <= 90.0 && l.max_deg > 30.0,
+            "z = {}: {}",
+            l.z,
+            l.max_deg
+        );
+        assert_eq!(l.plunges, 2, "z = {}", l.z);
+    }
+    assert_eq!(report.plunges, 6);
+    for ch in &plan.toolpath.chains {
+        let p = ch.points[0].xy();
+        assert!(p.x > 8.0 && p.x < 28.0 && p.y > 8.0 && p.y < 20.0, "{p}");
+        assert!(ch.material_top > ch.points[0].z);
+    }
+}
+
+/// A fixture where the tool would go beside the stock keeps every level inside the stock's
+/// outline, as without the edge entries: the levels are entered as closed material and no
+/// tool position comes nearer to the fixture than the tool's radius. A fixture lower than the
+/// lowest level less the clearance, or beyond the band the tool would sweep, leaves the edge
+/// entries; one with a coordinate that is not finite counts as standing there.
+#[test]
+fn a_fixture_beside_the_stock_keeps_the_levels_in_the_stock() {
+    let (part, c) = stepped();
+    let r = c.tool.effective_diameter() / 2.0;
+    let jaw = |x0: f64, top: f64| Aabb3 {
+        min: v3(x0, 0.0, -10.0),
+        max: v3(x0 + 10.0, 30.0, top),
+    };
+    let with = |f: Aabb3| {
+        let mut c = c.clone();
+        c.fixtures = vec![f];
+        c
+    };
+    let beside = |c: &Context, p: &Plan| {
+        p.toolpath
+            .chains
+            .iter()
+            .filter(|ch| outside_stock(c, ch.points[0].xy()) >= r + EDGE_CLEARANCE - 1e-6)
+            .count()
+    };
+    let (open, open_report) = planned(&adaptive(), &c, &part);
+    assert!(beside(&c, &open) >= 6 && open_report.plunges == 0);
+
+    // A vise jaw 4 mm beside the stock's +x side, as high as the stock: out of reach of the
+    // tool along the stock's edge, in reach of the passes beside it (the outermost 4.2 mm
+    // out, two passes of 1.2 mm from the one that cuts the stock's first 1.2 mm).
+    let clamped = with(jaw(44.0, 10.0));
+    let (plan, report) = planned(&adaptive(), &clamped, &part);
+    assert_eq!(beside(&clamped, &plan), 0);
+    assert!(report.plunges > 0);
+    let pos = positions(&plan, 0.2);
+    assert!(pos.iter().all(|p| outside_stock(&clamped, p.xy()) <= 1e-9));
+    assert!(pos.iter().all(|p| p.x <= 44.0 - r));
+    // The same with its top just above the lowest level (3.001) less the clearance, a wide
+    // holder reaching a jaw beyond the band, or a box that is not finite.
+    let mut holder = c.clone();
+    holder.fixtures = vec![jaw(60.0, 60.0)];
+    holder.tool.holder = vec![pathcraft_tool::HolderSection {
+        z0: 50.0,
+        z1: 80.0,
+        d0: 50.0,
+        d1: 50.0,
+    }];
+    let mut nan = jaw(44.0, 10.0);
+    nan.min.y = f64::NAN;
+    for c in [with(jaw(44.0, 2.001 + 1e-3)), holder, with(nan)] {
+        let (plan, _) = planned(&adaptive(), &c, &part);
+        assert_eq!(beside(&c, &plan), 0, "{:?}", c.fixtures);
+    }
+    // Lower than that, or beyond the band the tool sweeps: the levels are entered from beside
+    // the stock as without the fixture.
+    let band = 40.0 + 4.2 + r + EDGE_CLEARANCE;
+    for f in [jaw(44.0, 2.001 - 1e-3), jaw(band + 1e-3, 10.0)] {
+        let c = with(f);
+        let (plan, report) = planned(&adaptive(), &c, &part);
+        assert!(beside(&c, &plan) >= 6 && report.plunges == 0, "{f:?}");
+        // The tool passes over the low jaw and keeps its radius off the far one.
+        assert!(
+            positions(&plan, 0.2)
+                .iter()
+                .all(|p| p.x <= f.min.x - r || p.z >= f.max.z + EDGE_CLEARANCE)
+        );
+    }
+}
+
+/// What the open edge would reach is cut or reported on every level (golden rule 2): a block
+/// 2 mm off the stock's edge leaves a strip narrower than the tool beside it. A level planned
+/// from the stock's edge reaches the strip from outside the stock; a level kept as closed
+/// material (its passes cut apart by the block cost more than the closed entries) cannot, and
+/// warns of the strip as unreachable.
+#[test]
+fn a_strip_the_closed_material_leaves_beside_the_stock_is_reported() {
+    let tiers: [Tier; 2] = [
+        ((0.0, 0.0, 80.0, 60.0), 3.0),
+        ((2.0, 20.0, 40.0, 40.0), 10.0),
+    ];
+    let stock = Aabb3 {
+        min: v3(0.0, 0.0, 0.0),
+        max: v3(80.0, 60.0, 10.0),
+    };
+    let mut c = ctx(stock, heights(0.0));
+    c.heights.step_down = Some(1.5);
+    c.heights.bottom = Some(3.0);
+    let (plan, _) = planned(&adaptive(), &c, &steps(&tiers));
+    // The levels whose passes run beside the strip, outside the stock.
+    let mut levels: Vec<(f64, bool)> = Vec::new();
+    for ch in &plan.toolpath.chains {
+        let Some(z) = ch.points.iter().map(|p| p.z).reduce(f64::min) else {
+            continue;
+        };
+        if z < 3.0 + 1e-6 {
+            continue;
+        }
+        let beside = ch
+            .points
+            .iter()
+            .any(|p| (p.z - z).abs() < 1e-9 && p.x < 0.5 && p.y > 21.0 && p.y < 39.0);
+        match levels.iter_mut().find(|(lz, _)| (*lz - z).abs() < 1e-9) {
+            Some(l) => l.1 |= beside,
+            None => levels.push((z, beside)),
+        }
+    }
+    assert!(!levels.is_empty());
+    let uncut = levels.iter().any(|&(_, beside)| !beside);
+    let reported = plan.diagnostics.iter().any(|d| {
+        d.code == code::UNREACHABLE
+            && d.message
+                .split_once("near (")
+                .and_then(|(_, rest)| rest.split_once(')'))
+                .and_then(|(xy, _)| xy.split_once(", "))
+                .and_then(|(x, y)| Some((x.parse::<f64>().ok()?, y.parse::<f64>().ok()?)))
+                .is_some_and(|(x, y)| x < 2.0 && (20.0..=40.0).contains(&y))
+    });
+    assert!(
+        !uncut || reported,
+        "levels {levels:?}: {:?}",
+        plan.diagnostics
     );
 }

@@ -793,8 +793,8 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Entries into closed material are two vertical plunges, since a level move after a ramp or a
   helix reads a full slot (D71): neither leaves a level floor beyond its last footprint. A helix
   that closes with a level lap would; linking has none. A tool that cannot plunge needs an open side or a hole; a
-  region open to the stock's edge is entered from outside only where one of its passes runs in
-  air or within two tool diameters of it.
+  drawing's region open to the stock's edge is entered from outside only where one of its passes
+  runs in air or within two tool diameters of it.
 - A part of a region less than twice the corner radius wider than the tool (6.6 mm for a
   6 mm tool at the default) gets no pass, although circles down to 0.1 mm would fit from
   6.2 mm: a neck that narrow is reported with the corners, a region that narrow is not cut.
@@ -813,20 +813,29 @@ Items that belong to no work package yet. Remove an item when a package takes it
   at y = 26; the reproducers are in the commit that added this item.
 - Adaptive plans around a round island with 4–8 mm tools can take over two minutes.
 - Z-level roughing with adaptive passes (`zlevel.adaptive`, `strategy::zlevel::adaptive`)
-  against offset passes at the default stepovers, 6 mm tool, target 90°: on the stepped test
-  part (two bosses, 40 × 30 × 10 mm, six levels) 3.9 times the path and 2.6 times the time at
-  the cut feed with feed modulation; `corpus/18-stepped-bosses` through `job.run` 2.5 times the
-  estimated cycle time (2607 s against 1035 s). Every level's region is closed around the
-  part's section and its passes are cut from the deepest outwards, so each level opens with two
-  plunges and a trochoidal groove although the stock's edge is open; passes from the stock's
-  edge inwards would need neither.
-- The oracle reads 94.4° on `corpus/18-stepped-bosses` with adaptive passes (target 90°) and
-  93.9° on the stepped test part: within the D71 limit by 0.6°. No corpus job uses adaptive
-  passes on levels.
-- The in-process material's section after Z-level roughing with adaptive passes is `too_large`
-  (the stepped test part: 651 loops in 33 chains, "more than 32000000 pieces"), so an operation
-  after it that reads the material (rest machining, feed modulation, adaptive passes again)
-  fails with that error.
+  against offset passes at the default stepovers (0.2 and 0.4), 6 mm tool, target 90°: on the
+  stepped test part (two bosses, 40 × 30 × 10 mm, six levels) 2.4 times the path and 2.0 times
+  the time at the cut feed with feed modulation, 2.4 times the `job.run` cycle-time estimate
+  (390 s against 161 s); `corpus/18-stepped-bosses` through `job.run` 2.5 times (2563 s
+  against 1035 s), and 1.45 times (1501 s) with the adaptive stepover at 0.4. A level open
+  beside the stock is planned both from the stock's edge inwards and as closed material, and
+  the cheaper kept: the part cuts the passes around the stock into pieces with an entry each,
+  so on the corpus part at stepover 0.2 eleven of its fourteen levels stay closed, each entered
+  with two plunges and a trochoidal groove. Pieces linked round the part's walls without a
+  retract would need neither.
+- Closed material at a Z-level is entered with two plunges on every level, also where the
+  level above was entered at the same place: one plunge per level would need the pair's first
+  hole drilled through the levels below (a deeper plunge than the entries of D71).
+- A fixture within reach of the band beside the stock turns the edge entries off for the whole
+  operation, also on the levels above the fixture's top.
+- The oracle reads 93.2° on `corpus/18-stepped-bosses` with adaptive passes (target 90°, at
+  stepover 0.2 and 0.4) and 90.6° on the stepped test part: within the D71 limit by 1.8°. No
+  corpus job uses adaptive passes on levels.
+- The in-process material's section after Z-level roughing with adaptive passes whose levels
+  are planned as closed material is `too_large` (the stepped test part so planned: 651 loops in
+  33 chains, "more than 32000000 pieces"), so an operation after it that reads the material
+  (rest machining, feed modulation, adaptive passes again) fails with that error. Planned from
+  the stock's edge inwards (no loop), the section of the same part is read.
 - Adaptive passes on Z-levels take a flat end mill only and not `rest`; a level cuts what a
   level above left uncut at more than one step's depth; the area named for a part of a
   level's region too narrow for a pass is `rest::pieces`' estimate (36 mm² for a channel of

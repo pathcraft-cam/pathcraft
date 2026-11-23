@@ -31,6 +31,20 @@
 //! between the samples (where the slopes beside two samples would carry the engagement over
 //! the limit between them, the walk samples finer, `walk`).
 //!
+//! **A region open beside the stock** (`Open`, the levels of `zlevel`: the region's outer
+//! boundary is the stock's outline grown, with air outside it) is first cut from the stock's
+//! edge inwards, as offset pocketing clears an open face, and the passes above follow on what
+//! is left. Its passes there are not the region's offsets but the stock's outline's
+//! (`open_passes`): closed curves the stepover apart, the outermost in air beside the stock,
+//! each travelled the other way round than the region's outer boundary, so that the material
+//! is on the cut side and the walk's loops and leads stay on the cleared side towards the edge.
+//! Where the part cuts such a curve, its pieces a tool radius off the zone's edge along the
+//! walls are cut, each entered from the tool, from its free start or from its cleared side
+//! (`Level::lead_in`); the band along the walls is left to the walls' own passes, which cut it
+//! towards the walls. A curve that would cut less than `OPEN_MIN_DEG` of engagement is left
+//! out. These leads and links are checked in the zone at a spacing that keeps them within the
+//! wall margin (`fine_step`); the region's other leads at a quarter of the tool radius.
+//!
 //! **From pass to pass** the tool goes on in the same chain where it can: a straight move to
 //! the start of a lead arc of three tool radii that ends tangent on the next pass (a straight
 //! cut's engagement is not passed on such an arc: 2·arccos(1 − a/4R) ≤ arccos(1 − a/R) for a
@@ -62,6 +76,12 @@
 //!    gap g. Half-way the walk grows its first loops, since at the far end the tool would
 //!    stand at the end of a slot again. A tool that cannot plunge and finds no free place is
 //!    an error.
+//!
+//! A pass around the stock's outline (see above) gets, after a free place on it, an entry from
+//! beside the stock: the chain starts on the outermost such pass, which runs in air beside the
+//! stock, beside the middle of the pass's longest straight move, and leads onto the pass as
+//! from the pass before (`Level::beside_stock`). Plunges are then needed only where neither
+//! applies.
 //!
 //! **What may stay uncut.** A slot or a neck is cut by a trochoid whose circles are as wide as
 //! the part lets the tool centre move, down to circles of `walk::MIN_LOOP_RADIUS`. The walk
@@ -192,6 +212,19 @@ const REACH_INSET: f64 = 0.01;
 const MIN_LEFT: f64 = 1e-4;
 /// How far (mm) above a level its material is taken (as `pocket` does).
 const EPS: f64 = 1e-9;
+/// The largest spacing (mm) at which a pass around the stock's outline, and a lead or link on
+/// a level open beside the stock, is checked to lie in the zone ([`fine_step`]).
+const OPEN_SAMPLE: f64 = 0.1;
+/// A pass around the stock's outline that engages less than this (degrees) is left to the
+/// region's own passes: what it would cut is a sliver along a wall (thinner than 1.5 % of the
+/// tool radius on a straight pass), which the pass along the walls takes.
+const OPEN_MIN_DEG: f64 = 10.0;
+/// What the offsets' arithmetic may leave of a distance from the stock's outline (mm).
+const EDGE_TOL: f64 = 1e-6;
+/// How near (mm) a place's distance to the zone's edge comes to its distance to the zone's
+/// edge beside the stock where that edge is the nearest (the material chain writes its arcs as
+/// chords within 1e-4 mm).
+const AIR_TOL: f64 = 1e-3;
 
 /// The parameters of adaptive clearing, from the job's `adaptive` kind
 /// (`crate::adaptive_params`) or built by a caller.
@@ -311,6 +344,37 @@ pub(crate) struct Settings {
     pub can_plunge: bool,
 }
 
+/// Where a region is open beside the stock (Z-level roughing's levels, `crate::zlevel`): the
+/// stock's outline in the plane, which the region's outer boundary runs around with air outside
+/// it, so that the passes along it can be cut from the stock's edge inwards and entered from
+/// beside the stock.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Open {
+    /// The stock's outline.
+    pub min: Vec2,
+    pub max: Vec2,
+    /// How far (mm) outside the outline the outermost pass runs: the region's outer boundary
+    /// is the outline grown by this and by the planner's `base`.
+    pub reach: f64,
+    /// How far (mm) the tool keeps off the outline where it goes down beside it.
+    pub clearance: f64,
+    /// How far (mm) beyond `reach` the zone ends beside the stock.
+    pub slack: f64,
+}
+
+impl Open {
+    /// The distance (mm) of `p` from the outline: positive outside it, negative inside.
+    pub(crate) fn outside(&self, p: Vec2) -> f64 {
+        let dx = (self.min.x - p.x).max(p.x - self.max.x);
+        let dy = (self.min.y - p.y).max(p.y - self.max.y);
+        if dx <= 0.0 && dy <= 0.0 {
+            dx.max(dy)
+        } else {
+            Vec2::new(dx.max(0.0), dy.max(0.0)).length()
+        }
+    }
+}
+
 /// One chain of a level's plan, in the plane.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Chain2 {
@@ -346,6 +410,16 @@ struct Level<'a> {
     open: bool,
     plunges: usize,
     avoid: Option<Side>,
+    /// Where the region is open beside the stock, and its outermost pass that keeps the tool
+    /// off the stock (where an entry from beside the stock goes down).
+    edge: Option<(&'a Open, &'a Route)>,
+    /// Whether the passes open to the stock's edge are being cut, from the edge inwards.
+    outward: bool,
+    /// The distance between passes (mm).
+    over: f64,
+    /// The spacing (mm) at which a lead or link is checked to lie in the zone: finer on a
+    /// level open beside the stock ([`fine_step`]), whose leads run along the part's walls.
+    fine: f64,
 }
 
 impl Level<'_> {
@@ -405,7 +479,12 @@ impl Level<'_> {
     fn cut(&mut self, ring: &Route) -> Result<(), Fail> {
         self.w.cancel.check().map_err(|_| Fail::Cancelled)?;
         let whole: Vec<Segment> = ring.segments().collect();
-        if self.w.measure(&whole)?.max <= NO_CUT {
+        let least = if self.outward {
+            m::deg_to_rad(OPEN_MIN_DEG)
+        } else {
+            NO_CUT
+        };
+        if self.w.measure(&whole)?.max <= least {
             return Ok(());
         }
         let route = match self.open.then(|| self.out.last()).flatten() {
@@ -419,6 +498,13 @@ impl Level<'_> {
                 None => return Ok(()),
             },
         };
+        self.follow(route)
+    }
+
+    /// Walks `route` from the chain being written, which ends at its start: where the walk
+    /// stops, the chain ends and the rest of the route is taken up again at its next place free
+    /// of material.
+    fn follow(&mut self, route: Route) -> Result<(), Fail> {
         let mut route = route;
         for _ in 0..MAX_RESUMES {
             let Walked::Stuck(s, _) = self.w.walk(&route, &mut self.out)? else {
@@ -447,6 +533,160 @@ impl Level<'_> {
             route = rest;
         }
         Ok(())
+    }
+
+    /// An entry from beside the stock for `ring`, a pass open to the stock's edge being cut
+    /// from the edge inwards (see the module note): the chain starts on the region's outermost
+    /// pass that keeps the tool off the stock, beside the middle of `ring`'s longest straight
+    /// move, and leads onto `ring` as from the pass before ([`Level::warm`]). `None` where there
+    /// is no such pass, the tool there would not be in air, or no lead measures within the limit.
+    fn beside_stock(&mut self, ring: &Route) -> Result<Option<Route>, Fail> {
+        let Some((open, air)) = self.edge.filter(|_| self.outward) else {
+            return Ok(None);
+        };
+        let r = self.s.radius;
+        let aim = match ring.longest_line() {
+            Some((start, len)) => ring.at(start + 0.5 * len),
+            None => ring.at(0.0),
+        };
+        let Some((q, _)) = aim
+            .and_then(|(p, _)| air.nearest(p))
+            .and_then(|(_, s)| air.at(s))
+        else {
+            return Ok(None);
+        };
+        // The tool goes down there beside the stock: its footprint keeps the clearance off the
+        // stock's outline, so no material stands over it at any height.
+        if open.outside(q) < r + open.clearance - EDGE_TOL
+            || !clear_at(&self.w.material, q, r)
+            || self.w.zone.room(q) < -EDGE_TOL
+        {
+            return Ok(None);
+        }
+        self.open_at(q)?;
+        match self.warm(q, ring)? {
+            Some(route) => Ok(Some(route)),
+            None => {
+                self.out = Out::default();
+                self.open = false;
+                Ok(None)
+            }
+        }
+    }
+
+    /// Cuts `piece`, a part of a pass around the stock's outline that ends where the zone does
+    /// (at a wall of the part): from the tool when it is near its start, else from its start
+    /// where that is free, else along a lead arc from the cleared side ([`Level::lead_in`]).
+    /// A piece none of these reach is left to the region's own passes, which come after.
+    fn cut_open(&mut self, piece: &Route) -> Result<(), Fail> {
+        self.w.cancel.check().map_err(|_| Fail::Cancelled)?;
+        let whole: Vec<Segment> = piece.segments().collect();
+        if self.w.measure(&whole)?.max < m::deg_to_rad(OPEN_MIN_DEG) {
+            return Ok(());
+        }
+        let Some((start, _)) = piece.at(0.0) else {
+            return Ok(());
+        };
+        let r = self.s.radius;
+        if let Some(q) = self.open.then(|| self.out.last()).flatten() {
+            let link = Segment {
+                a: q,
+                b: start,
+                bulge: 0.0,
+            };
+            let near = (start - q).length();
+            if near <= 10.0 * path::MIN_PIECE {
+                return self.follow(piece.clone());
+            }
+            if near <= LINK_RADII * r
+                && self.w.zone.holds(std::slice::from_ref(&link), self.fine)
+                && self.w.measure(std::slice::from_ref(&link))?.max <= self.s.limit
+            {
+                let mut segs = vec![link];
+                segs.extend(piece.segments());
+                return self.follow(Route::new(segs));
+            }
+        }
+        if clear_at(&self.w.material, start, r) {
+            self.open_at(start)?;
+            return self.follow(piece.clone());
+        }
+        match self.lead_in(piece)? {
+            Some(route) => self.follow(route),
+            None => Ok(()),
+        }
+    }
+
+    /// An entry onto the open `piece` from its cleared side, starting where the tool's
+    /// footprint is free (a pass or two out, where the passes before it cut): a lead arc
+    /// tangent at its start; else a straight move to its start, square to it, along which the
+    /// walk loops where it would pass the limit; else a lead arc a lead's length further on,
+    /// where the arc would leave the zone before it (the piece's start is then left to the
+    /// region's own passes). The chain opens where the entry starts; the route is the entry and
+    /// the piece from where it ends.
+    fn lead_in(&mut self, piece: &Route) -> Result<Option<Route>, Fail> {
+        let r = self.s.radius;
+        let lead_r = LEAD_RADII * r;
+        let heights = [1.0, 1.5, 2.0, 3.0].map(|k| k * self.over);
+        let Some((s0, d_s0)) = piece.at(0.0) else {
+            return Ok(None);
+        };
+        let arc_onto = |h: f64, ahead: f64| -> Option<(Vec2, Segment)> {
+            if !(h > 0.0 && h < lead_r && ahead < piece.len()) {
+                return None;
+            }
+            let theta = m::acos(1.0 - h / lead_r);
+            let (p0, d0) = piece.at(ahead)?;
+            let c = p0 + d0.perp() * (self.s.side * lead_r);
+            let v = p0 - c;
+            let (sn, cs) = (m::sin(-self.s.side * theta), m::cos(-self.s.side * theta));
+            let start = c + Vec2::new(v.x * cs - v.y * sn, v.x * sn + v.y * cs);
+            Some((
+                start,
+                Segment {
+                    a: start,
+                    b: p0,
+                    bulge: self.s.side * m::tan(theta / 4.0),
+                },
+            ))
+        };
+        let square = |h: f64| -> (Vec2, Segment) {
+            let start = s0 + d_s0.perp() * (self.s.side * h);
+            (
+                start,
+                Segment {
+                    a: start,
+                    b: s0,
+                    bulge: 0.0,
+                },
+            )
+        };
+        let mut tries: Vec<(Vec2, Segment, f64)> = Vec::new();
+        tries.extend(
+            heights
+                .iter()
+                .filter_map(|&h| arc_onto(h, 0.0).map(|(p, a)| (p, a, 0.0))),
+        );
+        tries.extend(heights.iter().map(|&h| {
+            let (p, a) = square(h);
+            (p, a, 0.0)
+        }));
+        tries.extend(heights.iter().filter_map(|&h| {
+            let ahead = lead_r * m::sin(m::acos(1.0 - (h / lead_r).min(1.0)));
+            arc_onto(h, ahead).map(|(p, a)| (p, a, ahead))
+        }));
+        for (start, entry, ahead) in tries {
+            if !clear_at(&self.w.material, start, r)
+                || !self.w.zone.holds(std::slice::from_ref(&entry), self.fine)
+            {
+                continue;
+            }
+            self.open_at(start)?;
+            let mut segs = vec![entry];
+            segs.extend(piece.sub(ahead, piece.len()));
+            return Ok(Some(Route::new(segs)));
+        }
+        Ok(None)
     }
 
     /// The route from the tool at `q` onto `ring` and round it, in the chain being written:
@@ -493,7 +733,7 @@ impl Level<'_> {
                 b: p0,
                 bulge: self.s.side * m::tan(theta / 4.0),
             });
-            if !self.w.zone.holds(&segs, 0.25 * r) {
+            if !self.w.zone.holds(&segs, self.fine) {
                 continue;
             }
             segs.extend(ring.rotated(s0).segments());
@@ -509,7 +749,7 @@ impl Level<'_> {
                 b: pn,
                 bulge: 0.0,
             }];
-            if self.w.zone.holds(&segs, 0.25 * r) {
+            if self.w.zone.holds(&segs, self.fine) {
                 segs.extend(ring.rotated(s_near).segments());
                 return Ok(Some(Route::new(segs)));
             }
@@ -532,6 +772,10 @@ impl Level<'_> {
                 self.open_at(p)?;
                 return Ok(Some(ring.rotated(s)));
             }
+        }
+        // 1b. From beside the stock, for a pass open to the stock's edge.
+        if let Some(route) = self.beside_stock(ring)? {
+            return Ok(Some(route));
         }
         // 2. A free place on another pass, joined by a straight move in the zone.
         let mut best: Option<(f64, Vec2, f64)> = None;
@@ -557,7 +801,7 @@ impl Level<'_> {
                     b: to,
                     bulge: 0.0,
                 }];
-                if self.w.zone.holds(&link, 0.25 * r) {
+                if self.w.zone.holds(&link, self.fine) {
                     best = Some((dist, p, s));
                 }
             }
@@ -595,21 +839,20 @@ impl Level<'_> {
     }
 }
 
-/// Plans one level of a region: `passes` (every depth's curves, depth 0 first) cut from the
-/// deepest outwards on `material`, the tool centre kept in `zone`. `outside` is everything
-/// beyond the reach of the pass along the walls, for finding what stays uncut.
+/// Plans one level of `ground`'s region on `material`: the passes open to the stock's edge
+/// from the edge inwards, then every depth's curves from the deepest outwards, the tool centre
+/// kept in the zone. What stays uncut is what lies within the reach of the pass along the walls.
 ///
 /// `zlevel` plans a level of a 3D part with it ([`Planner::clear`]): the level's material as
 /// `material`, the passes from the level's own region.
 fn clear_level(
-    passes: &Passes,
-    zone: &Zone,
-    outside: &[Region],
+    ground: &Ground,
     material: &[Region],
     s: &Settings,
     reverse: bool,
     cancel: &Cancel,
 ) -> Result<LevelPlan, Fail> {
+    let (passes, zone, outside) = (&ground.passes, &ground.zone, &ground.outside);
     if material.is_empty() {
         return Ok(LevelPlan::default());
     }
@@ -637,7 +880,48 @@ fn clear_level(
         open: false,
         plunges: 0,
         avoid,
+        edge: ground.edge.as_ref().zip(ground.air.as_ref()),
+        outward: false,
+        over: ground.over,
+        fine: if ground.edge.is_some() {
+            fine_step(s.radius, ground.rho)
+        } else {
+            0.25 * s.radius
+        },
     };
+    // Where the region is open beside the stock, the passes around the stock's outline first,
+    // from the edge inwards (`Ground::open`).
+    if level.edge.is_some() {
+        level.outward = true;
+        for pieces in &ground.open {
+            let mut todo: Vec<&(Route, bool)> = pieces.iter().collect();
+            while !todo.is_empty() {
+                // The piece nearest to the tool comes next (the first without a tool position).
+                let at = level.open.then(|| level.out.last()).flatten();
+                let pick = at.map_or(0, |q| {
+                    todo.iter()
+                        .enumerate()
+                        .map(|(i, (r, closed))| {
+                            let d = if *closed {
+                                r.nearest(q).map(|n| n.0)
+                            } else {
+                                r.at(0.0).map(|(p, _)| (p - q).length())
+                            };
+                            (d.unwrap_or(f64::INFINITY), i)
+                        })
+                        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+                        .map_or(0, |(_, i)| i)
+                });
+                let (piece, closed) = todo.remove(pick.min(todo.len().saturating_sub(1)));
+                if *closed {
+                    level.cut(piece)?;
+                } else {
+                    level.cut_open(piece)?;
+                }
+            }
+        }
+        level.outward = false;
+    }
     // Each depth's curves from the deepest outwards; after a depth, the curves of the narrow
     // parts under it, the shallowest first: a trochoid along the pass around them has mostly
     // left them nothing to cut.
@@ -714,6 +998,238 @@ pub(crate) struct Ground {
     /// What the corner radius of the pass along the walls leaves of the zone's reach: a point
     /// in each piece and its area (mm²).
     pub corners: Vec<(Vec2, f64)>,
+    /// Where the region is open beside the stock; the pass in air beside it there; and the
+    /// passes around the stock's outline inside that one, from the edge inwards
+    /// ([`open_passes`]).
+    edge: Option<Open>,
+    air: Option<Route>,
+    open: Vec<Pieces>,
+    /// The distance between passes (mm) and the smallest radius of a pass's corners away from
+    /// the walls.
+    over: f64,
+    rho: f64,
+}
+
+/// The pieces of a pass in the zone, each with whether it is the whole closed pass.
+type Pieces = Vec<(Route, bool)>;
+
+/// The passes around `open`'s outline (see the module note): closed curves `over` apart from
+/// the outline grown by `open.reach` inwards, their corners rounded with `rho`, each travelled
+/// with the outline's inside on its right (`reverse`: on its left). The first, the reach
+/// outside the outline, is the pass in air beside the stock, where the tool goes down; it is
+/// `None` (and there are no others) unless all of it lies in `zone`. Each of the others comes
+/// as its pieces in the zone, each with whether it is the whole curve; a piece ends where the
+/// zone does, at a wall of the part.
+fn open_passes(
+    open: &Open,
+    over: f64,
+    rho: f64,
+    zone: &Zone,
+    r: f64,
+    reverse: bool,
+    cancel: &Cancel,
+) -> Result<(Option<Route>, Vec<Pieces>), Fail> {
+    let step = fine_step(r, rho);
+    let mut air = None;
+    let mut rings = Vec::new();
+    let mut pieces_left = MAX_ENTRIES;
+    for k in 0..=MAX_RINGS {
+        cancel.check().map_err(|_| Fail::Cancelled)?;
+        // The curve runs `d` outside the outline: the outline moved out by `d - g`, rounded
+        // with `g`.
+        let d = open.reach - over * k as f64;
+        let g = d.max(rho);
+        let (min, max) = (
+            open.min - Vec2::new(d - g, d - g),
+            open.max + Vec2::new(d - g, d - g),
+        );
+        let (w, h) = (max.x - min.x, max.y - min.y);
+        if !(g > 0.0 && w > 2.0 * path::MIN_PIECE && h > 2.0 * path::MIN_PIECE) {
+            // The last: the outline's middle line, which the curves round it leave a band
+            // along (less than a pass wide).
+            let (lo, hi) = (open.min, open.max);
+            let half = 0.5 * (hi.x - lo.x).min(hi.y - lo.y);
+            let mid = (lo + hi) * 0.5;
+            let (a, b) = if hi.x - lo.x >= hi.y - lo.y {
+                (Vec2::new(lo.x + half, mid.y), Vec2::new(hi.x - half, mid.y))
+            } else {
+                (Vec2::new(mid.x, lo.y + half), Vec2::new(mid.x, hi.y - half))
+            };
+            let line = Route::new([Segment { a, b, bulge: 0.0 }]);
+            if k > 0 && !line.is_empty() {
+                let pieces = clip(&line, false, open, zone, step, r);
+                if !pieces.is_empty() {
+                    rings.push(pieces);
+                }
+            }
+            break;
+        }
+        let Ok(region) = crate::zlevel::material::grown_rect(min, max, g) else {
+            break;
+        };
+        // Against the boundary's own direction (counter-clockwise): the inside on the right.
+        let ring = Route::of(region.outer(), !reverse);
+        if ring.is_empty() {
+            break;
+        }
+        let pieces = clip(&ring, true, open, zone, step, r);
+        if k == 0 {
+            match pieces.as_slice() {
+                [(whole, true)] => air = Some(whole.clone()),
+                _ => break,
+            }
+            continue;
+        }
+        pieces_left = pieces_left.saturating_sub(pieces.len());
+        if pieces_left == 0 {
+            return Err(Fail::TooLarge(format!(
+                "more than {MAX_ENTRIES} pieces of passes around the stock on one level"
+            )));
+        }
+        rings.push(pieces);
+    }
+    Ok((air, rings))
+}
+
+/// The spacing (mm) at which a curve whose radius is at least `rho` (or a line) is checked to
+/// lie in the zone, for a tool of radius `r`. Between two samples s apart it can reach at most
+/// s²/8 · (1/ρ + 1/R) into a rounded corner of the zone's edge (whose radius is at least R:
+/// the part grown by the tool's reach); at s² = 4·`WALL_MARGIN` / (1/ρ + 1/R) that is half the
+/// wall margin the zone keeps off the part.
+fn fine_step(r: f64, rho: f64) -> f64 {
+    let k = 1.0 / r + 1.0 / rho.min(r);
+    let s = (4.0 * crate::WALL_MARGIN / k).sqrt();
+    if s.is_finite() && s > 0.0 {
+        s.min(OPEN_SAMPLE)
+    } else {
+        OPEN_SAMPLE
+    }
+}
+
+/// The pieces of `ring` (a closed curve when `closed`) in `zone` and a tool radius `r` off the
+/// zone's edge along the part's walls (`open` says where the edge beside the stock is), sampled
+/// `step` apart, with whether a piece is the whole closed curve: each ends where the ring leaves
+/// that, found to within 1e-6 mm on its inside. Pieces shorter than a quarter of `r` are left out (the
+/// region's own passes cut there).
+fn clip(
+    ring: &Route,
+    closed: bool,
+    open: &Open,
+    zone: &Zone,
+    step: f64,
+    r: f64,
+) -> Vec<(Route, bool)> {
+    let total = ring.len();
+    let n = ((total / step).ceil().clamp(4.0, 4_000_000.0)) as usize;
+    let at = |j: usize| total * j as f64 / n as f64;
+    // In the zone, and a tool radius off its edge unless that edge is the one beside the stock:
+    // the walls' own passes cut the band along them, towards the walls.
+    let inside = |s: f64| {
+        ring.at(s).is_some_and(|(p, _)| {
+            let room = zone.room(p);
+            let air = open.reach + open.slack - open.outside(p);
+            room >= -EDGE_TOL && (room >= r || room >= air - AIR_TOL)
+        })
+    };
+    // Samples 0..n; a closed ring's sample n is its sample 0.
+    let count = if closed { n } else { n + 1 };
+    let flags: Vec<bool> = (0..count).map(|j| inside(at(j))).collect();
+    let Some(first_out) = flags.iter().position(|f| !f) else {
+        return vec![(ring.clone(), closed)];
+    };
+    // Where the ring crosses the zone's edge between an inside and an outside sample.
+    let edge = |s_in: f64, s_out: f64| {
+        let (mut a, mut b) = (s_in, s_out);
+        for _ in 0..40 {
+            if (b - a).abs() <= EDGE_TOL {
+                break;
+            }
+            let mid = 0.5 * (a + b);
+            let wrapped = if closed { mid.rem_euclid(total) } else { mid };
+            if inside(wrapped) {
+                a = mid;
+            } else {
+                b = mid;
+            }
+        }
+        a
+    };
+    // The runs of inside samples, as sample numbers: a closed ring's from its first outside
+    // sample round once (none across its end), an open route's from its start.
+    let begin = if closed { first_out } else { 0 };
+    let flag = |j: usize| flags.get(j % count).copied().unwrap_or(false);
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut j = begin;
+    while j < begin + count {
+        if !flag(j) {
+            j += 1;
+            continue;
+        }
+        let start = j;
+        while j < begin + count && flag(j) {
+            j += 1;
+        }
+        runs.push((start, j - 1));
+    }
+    let dt = total / n as f64;
+    let mut out = Vec::new();
+    for (a, b) in runs {
+        let s0 = if !closed && a == 0 {
+            0.0
+        } else {
+            edge(at(a), at(a) - dt)
+        };
+        let s1 = if !closed && b == n {
+            total
+        } else {
+            edge(at(b), at(b) + dt)
+        };
+        if s1 - s0 < 0.25 * r {
+            continue;
+        }
+        let piece = if closed {
+            Route::new(ring.rotated(s0.rem_euclid(total)).sub(0.0, s1 - s0))
+        } else {
+            Route::new(ring.sub(s0, s1))
+        };
+        if !piece.is_empty() {
+            out.push((piece, false));
+        }
+    }
+    out
+}
+
+/// What a level's plan costs, in mm at the cut feed: each move's length over its feed scale,
+/// and `chain_cost` for each chain (the retract before it and the way down to it, which
+/// linking adds).
+pub(crate) fn cost(plan: &LevelPlan, chain_cost: f64) -> f64 {
+    let moves: f64 = plan
+        .chains
+        .iter()
+        .map(|c| {
+            let t = &c.track;
+            t.pts
+                .windows(2)
+                .enumerate()
+                .map(|(k, w)| {
+                    let (Some(&a), Some(&b)) = (w.first(), w.get(1)) else {
+                        return 0.0;
+                    };
+                    let len = match t.bends.get(k).copied().unwrap_or(Bend2::Straight) {
+                        Bend2::Straight => (b - a).length(),
+                        Bend2::Arc { center, ccw } => {
+                            let (r0, r1) = (a - center, b - center);
+                            let (a0, a1) = (m::atan2(r0.y, r0.x), m::atan2(r1.y, r1.x));
+                            let turn = if ccw { a1 - a0 } else { a0 - a1 }.rem_euclid(2.0 * m::PI);
+                            r0.length() * turn
+                        }
+                    };
+                    len / c.scales.get(k).copied().filter(|s| *s > 0.0).unwrap_or(1.0)
+                })
+                .sum::<f64>()
+        })
+        .sum();
+    moves + chain_cost * plan.chains.len() as f64
 }
 
 /// Adaptive clearing's checked parameters for one tool: what plans a level's material apart
@@ -818,11 +1334,13 @@ impl Planner {
 
     /// The passes of `region`, whose tool-centre zone is `zone` (the region shrunk by the
     /// planner's `base`), and what bounds them. `None` when the region leaves no room for a
-    /// pass with the corner radius.
+    /// pass with the corner radius. With `open`, the passes that run around the stock's
+    /// outline are cut from the stock's edge inwards and entered from beside it.
     pub(crate) fn ground(
         &self,
         region: &Region,
         zone: &[Region],
+        open: Option<&Open>,
         cancel: &Cancel,
     ) -> Result<Option<Ground>, Fail> {
         let r = self.settings.radius;
@@ -859,11 +1377,28 @@ impl Planner {
         // zone's reach.
         let corners = rest::pieces(&grow(zone, r)?, &grow(&passes.walls, r)?, r, cancel)
             .map_err(|_| Fail::Cancelled)?;
+        let (air, open_rings) = match open {
+            Some(o) => open_passes(
+                o,
+                self.layout.over,
+                self.layout.inner_radius,
+                &Zone::new(zone),
+                r,
+                self.layout.reverse,
+                cancel,
+            )?,
+            None => (None, Vec::new()),
+        };
         Ok(Some(Ground {
             passes,
             zone: Zone::new(zone),
             outside,
             corners,
+            edge: open.copied(),
+            open: open_rings,
+            air,
+            over: self.layout.over,
+            rho: self.layout.inner_radius,
         }))
     }
 
@@ -875,9 +1410,7 @@ impl Planner {
         cancel: &Cancel,
     ) -> Result<LevelPlan, Fail> {
         clear_level(
-            &ground.passes,
-            &ground.zone,
-            &ground.outside,
+            ground,
             material,
             &self.settings,
             self.layout.reverse,
@@ -1045,7 +1578,7 @@ pub fn plan_with_report(a: &Adaptive, ctx: &Context) -> Result<(Plan, Report), S
             &format!("of region {ri} the tool cannot reach, left uncut"),
         ));
         let Some(ground) = planner
-            .ground(region, &zone, &ctx.cancel)
+            .ground(region, &zone, None, &ctx.cancel)
             .map_err(|f| fail(ri, f))?
         else {
             let b = region.bbox();
