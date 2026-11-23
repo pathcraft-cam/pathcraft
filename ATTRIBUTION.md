@@ -246,7 +246,9 @@ Notes:
   ("All files in the `libfuzzer` directory are licensed NCSA") still name NCSA, the licence LLVM
   used before 2019; the files themselves do not. Apache-2.0 with the LLVM exception is Apache-2.0
   with added permissions; NCSA, should it apply, is a permissive notice licence that is not on
-  the allow-list of AGENTS.md rule 5. The owner decides whether the tool stays.
+  the allow-list of AGENTS.md rule 5. The owner allowed both, Apache-2.0 WITH LLVM-exception
+  and NCSA, for the `fuzz/` development crate only (2026-11-23): it is outside the workspace and
+  never linked into a PathCraft binary, so the allow-list for shipped code is unchanged.
 * **Also built for it**, with rows in the "Desktop UI" table (their licences unchanged): `cc`,
   `find-msvc-tools`, `jobserver`, `libc`, `shlex` (build time: compiling libFuzzer).
 
