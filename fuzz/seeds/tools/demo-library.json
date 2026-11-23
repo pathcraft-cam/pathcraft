@@ -1,0 +1,217 @@
+{
+  "schema": "pathcraft.tools/1",
+  "tools": [
+    {
+      "id": "flat3",
+      "tool": {
+        "number": 1,
+        "name": "3 mm flat end mill, 2 flutes (demo)",
+        "cutter": {
+          "kind": "flat",
+          "d": 3.0
+        },
+        "flute_length": 12.0,
+        "shank_d": 3.0,
+        "stickout": 20.0,
+        "gauge_length": 60.0,
+        "flutes": 2,
+        "center_cutting": true
+      },
+      "demo": true,
+      "notes": "Demo tool (D58) without feed presets: the public tables PathCraft's demo presets come from cover end mills from 1/4 in and warn that small end mills need lighter feeds. Take this tool's feeds from its maker. Measure the tool's lengths."
+    },
+    {
+      "id": "flat6.35",
+      "tool": {
+        "number": 2,
+        "name": "6.35 mm (1/4 in) flat end mill, 2 flutes (demo)",
+        "cutter": {
+          "kind": "flat",
+          "d": 6.35
+        },
+        "flute_length": 19.0,
+        "shank_d": 6.35,
+        "stickout": 30.0,
+        "gauge_length": 70.0,
+        "flutes": 2,
+        "center_cutting": true
+      },
+      "presets": [
+        {
+          "material": "aluminium",
+          "rpm": 12223.0,
+          "cut": 1862.0,
+          "plunge": 582.0,
+          "step_down": 1.5875,
+          "step_over": 2.54,
+          "demo": true
+        },
+        {
+          "material": {
+            "plastic": {
+              "kind": "acrylic"
+            }
+          },
+          "rpm": 8000.0,
+          "cut": 2844.0,
+          "plunge": 388.0,
+          "step_down": 1.5875,
+          "step_over": 2.54,
+          "demo": true
+        }
+      ],
+      "demo": true,
+      "notes": "Demo tool (D58). Presets worked out from TC 9-524 Fundamentals of Machine Tools (US Army, 1996) Tables 8-1, 8-3 and 4-4 for aluminium, and NAVEDTRA 12204-A Machinery Repairman (US Navy, 1993) chapter 3 and Table 7-4 for acrylic; both public domain. Demo values: check against your tool maker's figures. Measure the tool's lengths."
+    },
+    {
+      "id": "ball6.35",
+      "tool": {
+        "number": 3,
+        "name": "6.35 mm (1/4 in) ball end mill, 2 flutes (demo)",
+        "cutter": {
+          "kind": "ball",
+          "d": 6.35
+        },
+        "flute_length": 19.0,
+        "shank_d": 6.35,
+        "stickout": 30.0,
+        "gauge_length": 70.0,
+        "flutes": 2,
+        "center_cutting": true
+      },
+      "presets": [
+        {
+          "material": "aluminium",
+          "rpm": 12223.0,
+          "cut": 1862.0,
+          "plunge": 582.0,
+          "step_down": 1.5875,
+          "step_over": 2.54,
+          "demo": true
+        },
+        {
+          "material": {
+            "plastic": {
+              "kind": "acrylic"
+            }
+          },
+          "rpm": 8000.0,
+          "cut": 2844.0,
+          "plunge": 388.0,
+          "step_down": 1.5875,
+          "step_over": 2.54,
+          "demo": true
+        }
+      ],
+      "demo": true,
+      "notes": "Demo tool (D58). Presets worked out from TC 9-524 Fundamentals of Machine Tools (US Army, 1996) Tables 8-1, 8-3 and 4-4 for aluminium, and NAVEDTRA 12204-A Machinery Repairman (US Navy, 1993) chapter 3 and Table 7-4 for acrylic; both public domain. Demo values: check against your tool maker's figures. Measure the tool's lengths."
+    },
+    {
+      "id": "bull6.35r1",
+      "tool": {
+        "number": 4,
+        "name": "6.35 mm (1/4 in) bull-nose end mill R1, 2 flutes (demo)",
+        "cutter": {
+          "kind": "bull",
+          "d": 6.35,
+          "r": 1.0
+        },
+        "flute_length": 19.0,
+        "shank_d": 6.35,
+        "stickout": 30.0,
+        "gauge_length": 70.0,
+        "flutes": 2,
+        "center_cutting": true
+      },
+      "presets": [
+        {
+          "material": "aluminium",
+          "rpm": 12223.0,
+          "cut": 1862.0,
+          "plunge": 582.0,
+          "step_down": 1.5875,
+          "step_over": 2.54,
+          "demo": true
+        },
+        {
+          "material": {
+            "plastic": {
+              "kind": "acrylic"
+            }
+          },
+          "rpm": 8000.0,
+          "cut": 2844.0,
+          "plunge": 388.0,
+          "step_down": 1.5875,
+          "step_over": 2.54,
+          "demo": true
+        }
+      ],
+      "demo": true,
+      "notes": "Demo tool (D58). Presets worked out from TC 9-524 Fundamentals of Machine Tools (US Army, 1996) Tables 8-1, 8-3 and 4-4 for aluminium, and NAVEDTRA 12204-A Machinery Repairman (US Navy, 1993) chapter 3 and Table 7-4 for acrylic; both public domain. Demo values: check against your tool maker's figures. Measure the tool's lengths."
+    },
+    {
+      "id": "vbit90",
+      "tool": {
+        "number": 5,
+        "name": "90° V-bit, 6.35 mm (1/4 in), 2 flutes (demo)",
+        "cutter": {
+          "kind": "vbit",
+          "d": 6.35,
+          "angle": 90.0,
+          "tip_d": 0.0
+        },
+        "flute_length": 4.0,
+        "shank_d": 6.35,
+        "stickout": 20.0,
+        "gauge_length": 60.0,
+        "flutes": 2,
+        "center_cutting": true
+      },
+      "demo": true,
+      "notes": "Demo tool (D58) without feed presets, for the engraving, chamfering and V-carving operations of roadmap M5: until they come, every operation refuses it. Measure the tool's angle, tip and lengths."
+    },
+    {
+      "id": "chamfer90",
+      "tool": {
+        "number": 6,
+        "name": "90° chamfer mill, 12.7 mm (1/2 in), tip 1 mm, 2 flutes (demo)",
+        "cutter": {
+          "kind": "chamfer",
+          "d": 12.7,
+          "angle": 90.0,
+          "tip_d": 1.0
+        },
+        "flute_length": 7.0,
+        "shank_d": 6.35,
+        "stickout": 25.0,
+        "gauge_length": 65.0,
+        "flutes": 2,
+        "center_cutting": false
+      },
+      "demo": true,
+      "notes": "Demo tool (D58) without feed presets, for the engraving, chamfering and V-carving operations of roadmap M5: until they come, every operation refuses it. Measure the tool's angle, tip and lengths."
+    },
+    {
+      "id": "engraver30",
+      "tool": {
+        "number": 7,
+        "name": "30° engraver, tip 0.2 mm, 3.175 mm (1/8 in), 1 flute (demo)",
+        "cutter": {
+          "kind": "engraver",
+          "d": 3.175,
+          "angle": 30.0,
+          "tip_flat": 0.2
+        },
+        "flute_length": 6.0,
+        "shank_d": 3.175,
+        "stickout": 20.0,
+        "gauge_length": 60.0,
+        "flutes": 1,
+        "center_cutting": true
+      },
+      "demo": true,
+      "notes": "Demo tool (D58) without feed presets, for the engraving, chamfering and V-carving operations of roadmap M5: until they come, every operation refuses it. Measure the tool's angle, tip and lengths."
+    }
+  ]
+}

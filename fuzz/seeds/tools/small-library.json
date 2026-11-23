@@ -1,0 +1,33 @@
+{
+  "schema": "pathcraft.tools/1",
+  "tools": [
+    {
+      "id": "flat6",
+      "tool": {
+        "number": 7,
+        "name": "6 mm flat",
+        "cutter": {
+          "kind": "flat",
+          "d": 6.0
+        },
+        "flute_length": 20.0,
+        "shank_d": 6.0,
+        "stickout": 30.0,
+        "gauge_length": 70.0,
+        "flutes": 2,
+        "center_cutting": true
+      },
+      "presets": [
+        {
+          "material": "aluminium",
+          "rpm": 12000.0,
+          "cut": 1800.0,
+          "plunge": 500.0,
+          "step_down": 1.5,
+          "step_over": 2.4
+        }
+      ],
+      "notes": "my own"
+    }
+  ]
+}

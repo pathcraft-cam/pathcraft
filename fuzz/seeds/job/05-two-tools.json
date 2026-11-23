@@ -1,0 +1,46 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": { "name": "05-two-tools", "notes": "A 120 x 80 x 30 mm block faced 3 mm: a 12 mm end mill roughs to 0.3 mm above the part, a 6 mm end mill finishes; one file per tool." },
+  "machine": { "ref": { "id": "generic-grbl-300x300" } },
+  "tools": [
+    {
+      "id": "flat12",
+      "tool": {
+        "number": 1, "name": "12 mm flat", "cutter": { "kind": "flat", "d": 12 },
+        "flute_length": 25, "shank_d": 12, "stickout": 35, "gauge_length": 75,
+        "flutes": 3, "center_cutting": true
+      }
+    },
+    {
+      "id": "flat6",
+      "tool": {
+        "number": 2, "name": "6 mm flat", "cutter": { "kind": "flat", "d": 6 },
+        "flute_length": 20, "shank_d": 6, "stickout": 30, "gauge_length": 70,
+        "flutes": 2, "center_cutting": true
+      }
+    }
+  ],
+  "parts": [
+    { "id": "block", "source": { "path": "part.stl", "sha256": "37ccb9bbcd899ad4a6d7a12e41296b60887b542126d73e5a3e22c310b1280e5f", "format": "stl" } }
+  ],
+  "setups": [
+    {
+      "id": "top",
+      "stock": { "shape": { "box": { "min": [0, 0, 0], "max": [120, 80, 33] } }, "material": "aluminium" },
+      "wcs": { "register": "G54", "origin": { "stock_corner": { "x": "min", "y": "min", "z": "top" } } },
+      "operations": [
+        {
+          "id": "rough", "tool": "flat12", "kind": { "facing": { "stepover": 0.7 } },
+          "feeds": { "rpm": 12000, "cut": 1800, "plunge": 300 },
+          "heights": { "step_down": 1.0, "allowance_z": 0.3 }
+        },
+        {
+          "id": "finish", "tool": "flat6", "kind": { "facing": { "stepover": 0.4 } },
+          "feeds": { "rpm": 20000, "cut": 1000, "plunge": 300 },
+          "heights": { "step_down": 3.0 }
+        }
+      ]
+    }
+  ]
+}

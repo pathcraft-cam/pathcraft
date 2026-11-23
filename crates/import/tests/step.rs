@@ -387,3 +387,51 @@ fn mutated_files_never_panic() {
         let _ = read(&bytes, MM, Limits::default());
     }
 }
+
+/// Checks a seed of the fuzz corpus (`fuzz/seeds/step`, docs/workflow.md, "Fuzzing") against
+/// the bytes generated here; `PATHCRAFT_BLESS=1` rewrites it.
+fn fuzz_seed(name: &str, bytes: &[u8]) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fuzz/seeds/step")
+        .join(name);
+    if std::env::var_os("PATHCRAFT_BLESS").is_some() {
+        std::fs::write(&path, bytes).unwrap();
+    }
+    assert!(
+        std::fs::read(&path).is_ok_and(|b| b == bytes),
+        "{} is out of date; regenerate it with PATHCRAFT_BLESS=1",
+        path.display()
+    );
+}
+
+/// The seeds are the solids the tests generate in code, one per kind of surface the import
+/// tessellates, small enough for the fuzzer to mutate quickly.
+#[test]
+fn the_fuzz_seeds_are_current() {
+    use pathcraft_import::step;
+    let seeds = [
+        ("box-mm.step", step::box_file([10.0, 20.0, 30.0], false)),
+        ("box-inch.step", step::box_file([1.0, 2.0, 3.0], true)),
+        ("cylinder.step", step::cylinder_file(5.0, 10.0, true)),
+        ("cone.step", step::cone_file(5.0, 10.0, true)),
+        ("sphere.step", step::sphere_file(5.0)),
+        ("torus.step", step::torus_file(10.0, 2.0)),
+        (
+            "block-fillet-hole.step",
+            step::block_file([40.0, 30.0, 10.0], 2.0, &[[20.0, 15.0, 3.0]]),
+        ),
+        (
+            "bspline-top.step",
+            step::bspline_top_file([20.0, 20.0, 5.0], 1.0, true),
+        ),
+    ];
+    for (name, text) in seeds {
+        if let Err(e) = read(text.as_bytes(), MM, Limits::default()) {
+            assert!(
+                matches!(e, StepError::UnitsMismatch { .. }),
+                "{name} does not import: {e}"
+            );
+        }
+        fuzz_seed(name, text.as_bytes());
+    }
+}

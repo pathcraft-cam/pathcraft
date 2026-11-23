@@ -13,6 +13,7 @@ mod assets;
 mod corpus;
 mod dist;
 mod docs;
+mod fuzz;
 mod layers;
 mod roadmap;
 mod site;
@@ -70,7 +71,15 @@ commands:
                    missing) at its pinned commit: every file checked against its SHA256SUMS,
                    then every STEP file imported with pathcraft-cli: at least the floor
                    imported, every failure an import error (docs/workflow.md, \"Corpus files\");
-                   `ci` names it as not run when the corpus is missing and cannot be cloned";
+                   `ci` names it as not run when the corpus is missing and cannot be cloned
+  fuzz [--minutes <m> | --hours <h>] [--jobs <n>] [target...]
+                   run the `cargo fuzz` targets of fuzz/ (the G-code reader, the STL, DXF, SVG,
+                   3MF and STEP imports, the job, machine and tool library loaders; all of them
+                   unless named) on their seeds in fuzz/seeds/, each for the given time (15
+                   minutes unless given), --jobs of them at once (one per core unless given);
+                   lists every crash, out-of-memory input and timeout and fails on one. Needs
+                   a nightly toolchain with cargo-fuzz; not part of `ci` (docs/workflow.md,
+                   \"Fuzzing\")";
 
 /// The gates `ci` cannot run yet; it names them so a green run is not mistaken for a full one.
 const PENDING_GATES: &[&str] = &[];
@@ -98,6 +107,9 @@ fn main() -> ExitCode {
             step_corpus::Gate::Passed => Ok(()),
             step_corpus::Gate::Skipped(why) => Err(format!("step-corpus: not run: {why}")),
         }),
+        Some("fuzz") => {
+            workspace_root().and_then(|root| fuzz::run(&root, args.get(1..).unwrap_or_default()))
+        }
         Some("floors") => workspace_root()
             .and_then(|root| floors(&root, has(&args, "--check"), has(&args, "--raise"))),
         Some("-h" | "--help" | "help") => {

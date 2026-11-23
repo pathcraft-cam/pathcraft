@@ -406,3 +406,56 @@ fn hostile_bytes_never_panic() {
         let _ = read(&mb, MM, Limits::default());
     }
 }
+
+/// Checks a seed of the fuzz corpus (`fuzz/seeds/svg`, docs/workflow.md, "Fuzzing") against
+/// the bytes generated here; `PATHCRAFT_BLESS=1` rewrites it.
+fn fuzz_seed(name: &str, bytes: &[u8]) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fuzz/seeds/svg")
+        .join(name);
+    if std::env::var_os("PATHCRAFT_BLESS").is_some() {
+        std::fs::write(&path, bytes).unwrap();
+    }
+    assert!(
+        std::fs::read(&path).is_ok_and(|b| b == bytes),
+        "{} is out of date; regenerate it with PATHCRAFT_BLESS=1",
+        path.display()
+    );
+}
+
+/// The seeds hold what the corpus drawing (`10-svg-bracket`, copied next to them) does not:
+/// every basic shape, every path command, and nested transforms.
+#[test]
+fn the_fuzz_seeds_are_current() {
+    let shapes = svg(
+        "<rect x=\"10\" y=\"10\" width=\"30\" height=\"20\" rx=\"3\"/>\n\
+         <circle cx=\"70\" cy=\"20\" r=\"8\"/>\n\
+         <ellipse cx=\"70\" cy=\"60\" rx=\"12\" ry=\"6\"/>\n\
+         <polygon points=\"10,50 30,50 20,70\"/>\n\
+         <polyline points=\"10,80 20,90 30,80 40,90\"/>\n\
+         <line x1=\"50\" y1=\"80\" x2=\"90\" y2=\"90\"/>",
+    );
+    let paths = svg(
+        "<path d=\"M10 10 H40 V30 L10 30 Z m5 5 h10 v5 l-10 0 z\"/>\n\
+         <path d=\"M50,10 C60,0 70,20 80,10 S95,25 90,30 Q80,40 70,30 T50,30 z\"/>\n\
+         <path d=\"M20 60 A10 10 0 1 0 40 60 a10,5 30 0,1 -20,0 z\"/>\n\
+         <path d=\"M60 60l10-5 10 5-10 5zM1e1 9.5e1L2e1,9.5e1\"/>",
+    );
+    let transforms = sized(
+        "4in",
+        "4in",
+        "0 0 100 100",
+        "<g transform=\"translate(10 10) rotate(30)\">\n\
+         <g transform=\"scale(2, 0.5) skewX(10)\">\n\
+         <rect width=\"10\" height=\"10\" transform=\"matrix(1 0 0 1 5 5)\"/>\n\
+         </g>\n\
+         <circle cx=\"30\" cy=\"30\" r=\"5\" style=\"fill:none\"/>\n\
+         <text x=\"1\" y=\"1\">ignored</text>\n\
+         </g>",
+    );
+    ok(&shapes);
+    ok(&paths);
+    fuzz_seed("shapes.svg", shapes.as_bytes());
+    fuzz_seed("paths.svg", paths.as_bytes());
+    fuzz_seed("transforms-inch.svg", transforms.as_bytes());
+}

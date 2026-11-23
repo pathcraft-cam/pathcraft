@@ -1,0 +1,91 @@
+# The fuzz targets of `cargo xtask fuzz` (docs/workflow.md, "Fuzzing"). Not a workspace member:
+# it needs a nightly toolchain and libFuzzer, which no normal build, test or release uses.
+[package]
+name = "pathcraft-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+# A development tool, never shipped (ATTRIBUTION.md, "Fuzzing").
+libfuzzer-sys = "0.4.13"
+pathcraft-gcode = { path = "../crates/gcode" }
+pathcraft-geom = { path = "../crates/geom" }
+pathcraft-import = { path = "../crates/import", features = ["step"] }
+pathcraft-job = { path = "../crates/job" }
+pathcraft-mesh = { path = "../crates/mesh" }
+
+# Debug assertions and overflow checks stay on: an overflow is a panic a debug build would show.
+[profile.release]
+debug = 1
+debug-assertions = true
+overflow-checks = true
+
+[[bin]]
+name = "gcode"
+path = "fuzz_targets/gcode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "stl"
+path = "fuzz_targets/stl.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dxf"
+path = "fuzz_targets/dxf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "svg"
+path = "fuzz_targets/svg.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "threemf"
+path = "fuzz_targets/threemf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "step"
+path = "fuzz_targets/step.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "job"
+path = "fuzz_targets/job.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "machine"
+path = "fuzz_targets/machine.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tools"
+path = "fuzz_targets/tools.rs"
+test = false
+doc = false
+bench = false

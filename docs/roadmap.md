@@ -648,6 +648,11 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 **Owner decisions and actions**
 
+- The 24 h fuzzing run (M5.31, M5 exit criterion) is outstanding:
+  `cargo xtask fuzz --hours 24 --jobs 9` on a machine with at least nine cores (or in rounds with
+  fewer `--jobs`), every finding fixed with its regression test or, in the oracle's paths, filed
+  as an `oracle` issue (docs/workflow.md, "Fuzzing"). The targets have run for 15 to 20 minutes
+  each.
 - Publishing the docs site (M5.33): CI builds it from every commit and keeps it as the
   `docs-site` artifact only. Where it goes (GitHub Pages needs a public repository or a paid
   plan for a private one; another host), under which address, and from which branch or tag is

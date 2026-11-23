@@ -1,0 +1,6 @@
+# The working corpus and the findings of a run; the checked-in seeds are in seeds/.
+/target/
+/corpus/
+/artifacts/
+/coverage/
+/logs/

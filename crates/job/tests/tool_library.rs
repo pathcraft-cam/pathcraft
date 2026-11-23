@@ -332,3 +332,27 @@ fn a_job_tool_saved_back_is_the_users() {
     demo.presets.clear();
     assert!(demo.entry(1).presets.is_empty());
 }
+
+/// Checks a seed of the fuzz corpus (`fuzz/seeds/tools`, docs/workflow.md, "Fuzzing") against
+/// the bytes generated here; `PATHCRAFT_BLESS=1` rewrites it.
+fn fuzz_seed(name: &str, bytes: &[u8]) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fuzz/seeds/tools")
+        .join(name);
+    if std::env::var_os("PATHCRAFT_BLESS").is_some() {
+        std::fs::write(&path, bytes).unwrap();
+    }
+    assert!(
+        std::fs::read(&path).is_ok_and(|b| b == bytes),
+        "{} is out of date; regenerate it with PATHCRAFT_BLESS=1",
+        path.display()
+    );
+}
+
+/// The seeds are the demo library and the small library of these tests.
+#[test]
+fn the_fuzz_seeds_are_current() {
+    fuzz_seed("demo-library.json", demo_library().to_json().as_bytes());
+    let small = ToolLibrary::from_json(&library_json().to_string()).unwrap();
+    fuzz_seed("small-library.json", small.to_json().as_bytes());
+}

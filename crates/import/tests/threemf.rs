@@ -1035,3 +1035,46 @@ fn hostile_bytes_never_panic() {
         let _ = read(&b, MM, Limits::default());
     }
 }
+
+/// Checks a seed of the fuzz corpus (`fuzz/seeds/threemf`, docs/workflow.md, "Fuzzing") against
+/// the bytes generated here; `PATHCRAFT_BLESS=1` rewrites it.
+fn fuzz_seed(name: &str, bytes: &[u8]) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fuzz/seeds/threemf")
+        .join(name);
+    if std::env::var_os("PATHCRAFT_BLESS").is_some() {
+        std::fs::write(&path, bytes).unwrap();
+    }
+    assert!(
+        std::fs::read(&path).is_ok_and(|b| b == bytes),
+        "{} is out of date; regenerate it with PATHCRAFT_BLESS=1",
+        path.display()
+    );
+}
+
+/// The seeds are packages every reader path meets: stored and deflated entries, Zip64 records,
+/// an inch model, and components placed with transforms.
+#[test]
+fn the_fuzz_seeds_are_current() {
+    let cube = cube_model("unit=\"millimeter\"");
+    fuzz_seed("cube-stored.3mf", &package(&cube, false));
+    fuzz_seed("cube-deflated.3mf", &package(&cube, true));
+    fuzz_seed("cube-zip64.3mf", &zip(&parts(&cube, true), true));
+    fuzz_seed(
+        "cube-inch.3mf",
+        &package(&cube_model("unit=\"inch\""), false),
+    );
+    let assembly = model(
+        "unit=\"millimeter\"",
+        &format!(
+            "{}\n<object id=\"2\" type=\"model\"><components>\
+             <component objectid=\"1\"/>\
+             <component objectid=\"1\" transform=\"1 0 0 0 1 0 0 0 1 20 0 0\"/>\
+             </components></object>",
+            cube_object(1, 10.0)
+        ),
+        "<item objectid=\"2\" transform=\"0 1 0 -1 0 0 0 0 1 5 5 0\"/>",
+    );
+    ok(&package(&assembly, false));
+    fuzz_seed("components.3mf", &package(&assembly, true));
+}
