@@ -1,0 +1,22 @@
+[package]
+name = "pathcraft-nest"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.pathcraft]
+layer = 2
+
+[features]
+# Nesting with sparrow on jagua-rs (M5; ATTRIBUTION.md, "Nesting"). Off by default.
+nest = ["dep:sparrow", "dep:jagua-rs", "dep:rand"]
+
+[dependencies]
+# sparrow is not on crates.io (the crate of that name there is another program): its repository
+# at a pinned revision, allowed in deny.toml by the owner (2026-11-23).
+sparrow = { git = "https://github.com/JeroenGar/sparrow", rev = "b8ef03312b7a195895f6c5332c6674dd78420ede", optional = true }
+# MPL-2.0, used unmodified from crates.io (AGENTS.md rule 5); the version sparrow pins.
+jagua-rs = { version = "=2.0.0", features = ["spp"], optional = true }
+rand = { version = "0.10", default-features = false, optional = true }

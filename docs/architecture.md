@@ -51,6 +51,7 @@ L4   pathcraft-post   pathcraft-gcode    ┊   pathcraft-oracle   (oracle: side 
 L3   pathcraft-linking                   ┊
           |                              ┊
 L2   pathcraft-strategy  (one module per operation)
+     pathcraft-nest      (nesting, `nest` feature)
           |
 L1   pathcraft-job   pathcraft-ir   pathcraft-import
           |
@@ -67,6 +68,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L1 | `pathcraft-ir` | Machine-neutral toolpath IR (§4) | L0 |
 | L1 | `pathcraft-import` | DXF, SVG, 3MF and STEP (§3) to geom/mesh; tessellation. Takes `&[u8]`, never touches the file system | L0 |
 | L2 | `pathcraft-strategy` | One module per operation kind (`facing`, `profile`, `pocket`, `adaptive`, `drill`, `dropcutter`, `waterline`, `zlevel`) behind a common `Strategy` trait, plus the shared selection, track, slope and unreachable-material code, the area an operation cuts (`area`), a setup's in-process material (`material`), engagement geometry (`engagement`), feed modulation (`feed`), 3D rest machining (`rest3d`) and the order-preserving parallel map (`par`, §10) | L0, L1 |
+| L2 | `pathcraft-nest` | Nesting: part outlines packed onto a sheet with sparrow on jagua-rs, both behind the `nest` feature, off by default (ATTRIBUTION.md, "Nesting") | L0, L1 |
 | L3 | `pathcraft-linking` | Entries (plunge, ramp, helix), leads, retract policy, ordering, keep-down links, feeds within the machine's limits (`crates/linking/src/`) | L0–L2 |
 | L4 | `pathcraft-post` | Post processors: IR to joint values (inverse kinematics) to text, driven by dialect data (§6) | L0–L3 |
 | L4 | `pathcraft-gcode` | G-code lexer, parser and modal interpreter producing canonical motions (§7) | **geom only** |
@@ -140,7 +142,7 @@ Notes on the layers:
 ### Workspace layout
 
 ```
-crates/{geom,mesh,tool,kin,job,ir,import,strategy,linking,post,gcode,reference,engine,mcp,ui-egui}/
+crates/{geom,mesh,tool,kin,job,ir,import,strategy,nest,linking,post,gcode,reference,engine,mcp,ui-egui}/
 apps/pathcraft/         # desktop app (L7)
 apps/pathcraft-cli/     # CLI, including `pathcraft-cli mcp` (L7)
 oracle/                 # pathcraft-oracle crate + tolerances.json   [ORACLE]
@@ -1647,7 +1649,7 @@ it: the oracle verifies every program on the platform that produced it.
 | Hash-map iteration | No `HashMap`/`HashSet` iteration in anything that influences output. Use `BTreeMap`/`IndexMap`. Enforced by the `disallowed-types` list of the workspace `clippy.toml`, with an allow-attribute and comment where only lookup is used. |
 | Parallelism | `rayon` only as `par_iter().map(pure).collect()` (order-preserving, `strategy::par`). No parallel float reductions; budgets, counts and orders that accumulate across items are evaluated sequentially over the ordered results. `xtask golden` runs each case with `RAYON_NUM_THREADS=1` and `=8` and compares bytes. |
 | Transcendentals | `sin/cos/atan2/sqrt…`: `sqrt` is IEEE-exact. Everything else goes through the `libm` crate (pure Rust), wrapped in `geom::m`, never `f64::sin`. Platform libm results differ in the last ulp. `disallowed-methods` enforces this. |
-| Dependencies | A dependency that influences output (offset kernels, geometry, import) is audited for `std` transcendental calls before it is adopted, and the audit is recorded in `ATTRIBUTION.md`. One that uses them is fixed upstream, forked, or kept out of output-affecting code. The cross-platform golden comparison catches any slip. The STEP parser (`ruststep`, §3) calls none and computes no geometry; a STEP part's mesh is PathCraft's own arithmetic. Goldens use parts generated in code. |
+| Dependencies | A dependency that influences output (offset kernels, geometry, import) is audited for `std` transcendental calls before it is adopted, and the audit is recorded in `ATTRIBUTION.md`. One that uses them is fixed upstream, forked, or kept out of output-affecting code. The cross-platform golden comparison catches any slip. The STEP parser (`ruststep`, §3) calls none and computes no geometry; a STEP part's mesh is PathCraft's own arithmetic. Nesting (sparrow on jagua-rs) calls them, so its placements may differ between platforms: they are a command's result stored in the job, and G-code is made from the stored placements only (ATTRIBUTION.md, "Nesting"). Goldens use parts generated in code. |
 | FMA / fast-math | Rust never fuses implicitly. `mul_add` is banned outside `geom::m`. |
 | Float formatting | `core::fmt` (exact, platform independent) via `post::fmt_fixed`. |
 | Time, randomness, environment | No timestamps, user names, hostnames or paths in output. Optional header metadata comes only from the job. Any RNG is seeded from the job. `Instant::now` and `SystemTime::now` are disallowed methods, except in the desktop app's `WorkClock` (`apps/pathcraft`), which bounds how much playback work a frame does and never reaches a command's result or a file (§9.1), and in the measurements of dev tools and examples (`xtask`, the benches). The engine's thread in the app (§9.1) changes only when a result is taken, never what it is. |
@@ -1671,7 +1673,7 @@ Linux x86_64 run is on.
 ## 11. The wasm boundary
 
 * **Must compile to `wasm32-unknown-unknown`**: geom, mesh, tool, kin, job, ir, import, strategy,
-  linking, post, gcode, oracle, reference, engine. CI job: `cargo xtask wasm-check`.
+  nest, linking, post, gcode, oracle, reference, engine. CI job: `cargo xtask wasm-check`.
 * Rules for those crates: no `std::fs`, `std::net`, `std::process`, `std::thread::spawn`, or
   `std::time::Instant` (no wall-clock time at all: `Host` offers only `read` and `write`; a
   report that needs the time would get it through a `Host` method). No C/C++ build
@@ -1689,6 +1691,12 @@ Linux x86_64 run is on.
   optional dependencies, and is only turned on by another portable crate's native feature; the
   native-only walk does not follow it. `wasm-check` builds without it, and `pathcraft-import`
   refuses to compile it for wasm32.
+* **Gated features.** `nest` of `pathcraft-nest` is off by default and no crate turns it on, but
+  `cargo xtask ci` lints and tests the workspace with it, `wasm-check` builds it, and `deny.toml`
+  checks its graph (`GATED_FEATURES` in `xtask`). It links `getrandom` (never called) and reads
+  the clock (`web-time` on wasm32-unknown-unknown, which needs a JavaScript host), against the
+  rules above; `cargo xtask layers` fails with it on, so it stays off until the owner decides
+  (ATTRIBUTION.md, "Nesting").
 * Native-only crates: `tokio` (if a front end ever uses it), `wgpu`/`eframe` (ui; eframe does
   have a web backend, but the browser build is a later decision), `rfd`, `clap`, and
   `serialport` if a sender ever lands.

@@ -435,8 +435,9 @@ Exit criteria:
 
 Blocked by: — (packages: M5.2, M5.11 and M5.22 wait for the oracle-only session the owner
 assigns and for its tolerance values; M5.23, M5.24 and M5.25 each for the owner's sign-off of
-that controller; M5.16 for the owner's word on sparrow's source; M5.29's macOS package for the
-owner's licence review of the objc2 crates and `dispatch`; the Smoothieware column of M5.21 and
+that controller; M5.19 for the owner's word on `getrandom` and the clock in sparrow and jagua-rs
+(ATTRIBUTION.md, "Nesting"); M5.29's macOS package for the owner's licence review of the objc2
+crates and `dispatch`; the Smoothieware column of M5.21 and
 M5.26 for M1.18)
 
 Goal: the committed v1 controllers (GRBL 1.1, Smoothieware, LinuxCNC) with goldens, plus each
