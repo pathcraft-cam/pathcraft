@@ -25,6 +25,7 @@ pub mod feed;
 #[cfg(test)]
 mod kind_tests;
 pub mod material;
+pub mod outline;
 pub mod par;
 pub mod planar;
 pub mod pocket;
