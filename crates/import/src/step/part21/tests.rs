@@ -1,11 +1,17 @@
 //! The reader's grammar element by element, its limits, and hostile statements.
 
 use super::*;
+use pathcraft_geom::Cancel;
 use record::Tally;
 use statements::Statement;
 
 fn limits() -> Limits {
     Limits::default()
+}
+
+/// [`super::read`] with a token nothing sets.
+fn read(bytes: &[u8], l: &Limits) -> Result<Exchange, StepError> {
+    super::read(bytes, l, &Cancel::never())
 }
 
 /// Reads one DATA statement (without its `;`).
@@ -636,4 +642,54 @@ fn unread_instances_keep_their_keywords() {
     assert_eq!(u.keywords, ["MANIFOLD_SOLID_BREP", "REPRESENTATION_ITEM"]);
     assert_eq!(u.refs, [1]);
     assert_eq!(u.name, "(MANIFOLD_SOLID_BREP REPRESENTATION_ITEM)");
+}
+
+/// Whitespace, wherever it stands, is scanned in linear time (a regression: every character
+/// trimmed the statement read so far, so 200 KB of spaces took 12.8 s).
+#[test]
+#[allow(clippy::disallowed_methods)] // Instant: the test measures the scan's time.
+fn whitespace_is_scanned_in_linear_time() {
+    let mb = 10 << 20;
+    let spaces = " ".repeat(mb / 2);
+    let lines = "\n".repeat(mb / 2);
+    let text = FILE
+        .replace("ISO-10303-21;", &format!("{spaces}ISO-10303-21;"))
+        .replace(
+            "#1=CARTESIAN_POINT(",
+            &format!("{lines}#1=CARTESIAN_POINT({spaces}"),
+        );
+    let t = std::time::Instant::now();
+    let x = read(text.as_bytes(), &limits()).unwrap();
+    let elapsed = t.elapsed();
+    assert_eq!(x.instances.len(), 2);
+    // Line numbers count the blank lines; the scan stays linear (well under a second in a debug
+    // build; the bound leaves room for a loaded machine, and a quadratic scan takes hours).
+    assert_eq!(x.unread.get(&3).map(|u| u.line), Some(11 + mb / 2));
+    assert!(elapsed.as_secs_f64() < 3.0, "{elapsed:?}");
+}
+
+/// The parse checks its cancellation token: in the scan, between statements and between
+/// parameters; a set token stops it at the next checkpoint.
+#[test]
+fn the_parse_checks_its_cancellation_token() {
+    let statements: String = (1..=70_000).map(|i| format!("#{i}=A();")).collect();
+    let list = "0,".repeat(140_000);
+    let big = format!(
+        "ISO-10303-21;HEADER;ENDSEC;DATA;{statements}#0=A(({list}0));ENDSEC;END-ISO-10303-21;"
+    );
+    let mut l = limits();
+    l.max_entities = 100_000;
+    let whole = Cancel::new();
+    assert!(super::read(big.as_bytes(), &l, &whole).is_ok());
+    let n = whole.checks();
+    // The scan: about a million characters, a check every 65 536; the parse: 70 001 statements
+    // and 140 001 parameters, a check every 65 536 of them.
+    assert!(n >= 15 + 3, "{n} checkpoints");
+    for k in [0, 5, n - 1] {
+        assert_eq!(
+            super::read(big.as_bytes(), &l, &Cancel::after(k)),
+            Err(StepError::Cancelled),
+            "checkpoint {k} of {n}"
+        );
+    }
 }

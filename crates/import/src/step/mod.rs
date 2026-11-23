@@ -62,8 +62,8 @@
 //! reachable from the solid are checked for cycles and depth before they are followed; the
 //! number of faces, control points, samples and triangles is capped; and PathCraft's
 //! tessellation counts its steps against [`Limits::max_work`] (a deterministic bound on its time;
-//! architecture §11 forbids wall-clock time below L6). The parse stays bounded by the file
-//! caps.
+//! architecture §11 forbids wall-clock time below L6). The parse is linear in the file's size,
+//! stays bounded by the file caps, and checks the cancellation token as it goes.
 //!
 //! Determinism: every point of the mesh is PathCraft's own arithmetic (transcendentals through
 //! `geom::m`), so the mesh is the same on every platform; solids in entity order, faces in shell
@@ -332,8 +332,8 @@ pub fn read(
     read_cancellable(bytes, units_in_file, limits, &Cancel::never())
 }
 
-/// [`read`], checking `cancel` between its stages and while it tessellates (M2e.9): a set token
-/// stops it with [`StepError::Cancelled`]. The parse runs to its end.
+/// [`read`], checking `cancel` between its stages, while it parses and while it tessellates
+/// (M2e.9): a set token stops it with [`StepError::Cancelled`].
 pub fn read_cancellable(
     bytes: &[u8],
     units_in_file: Units,
@@ -347,7 +347,7 @@ pub fn read_cancellable(
             limit: limits.max_bytes,
         });
     }
-    let exchange = part21::read(bytes, &limits)?;
+    let exchange = part21::read(bytes, &limits, cancel)?;
     stop(cancel)?;
     import(&exchange, units_in_file, &limits, cancel)
 }

@@ -863,8 +863,8 @@ Items that belong to no work package yet. Remove an item when a package takes it
   `crates/ui-egui/examples/view3d_bench.rs` checks the 3D view by hand on a wgpu adapter.
 - Some single steps check no cancellation token: a Z-level face's opening (up to about 0.3 s on
   `17-hemisphere-r25`), the waterline's net and a raster interval's trace (about 0.2 s and
-  0.25 s on its D53 job), the parse of a STEP file (`step::part21`), and in the oracle the rasterising of the
-  part (about 0.1 s on `17-hemisphere-r25`).
+  0.25 s on its D53 job), and in the oracle the rasterising of the part (about 0.1 s on
+  `17-hemisphere-r25`).
 - The engine keeps an imported part per placement (`engine::parts_cache`), so a part turned or
   moved (the *Arrange* group, *Move / turn*) is imported again: a large STEP part is tessellated
   again in the `view.scene` that follows. `part.transform` and `op.region` are not long commands,

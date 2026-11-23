@@ -9,6 +9,7 @@ use super::Name;
 use super::Parameter;
 use super::Record;
 use super::text;
+use pathcraft_geom::Cancel;
 
 /// Why a statement was not read.
 #[derive(Debug)]
@@ -31,21 +32,45 @@ fn outcome<T>(r: Result<T, Fail>) -> Outcome<T> {
     }
 }
 
-/// What reading the statements so far has counted over the file.
+/// Parameters and statements between two checks of the cancellation token.
+const CHECK_EVERY: usize = 1 << 16;
+
+/// What reading the statements so far has counted over the file, and the cancellation token
+/// it checks.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Tally {
     /// The parameters the file may still hold (of [`Limits::max_parameters`]).
     pub parameters_left: usize,
     /// Strings with a control directive that did not decode (see `text::string`).
     pub lossy_strings: usize,
+    cancel: Cancel,
+    until_check: usize,
 }
 
 impl Tally {
+    /// A tally that nothing cancels.
+    #[cfg(test)]
     pub(super) fn new(limits: &Limits) -> Tally {
+        Tally::with_cancel(limits, Cancel::never())
+    }
+
+    pub(super) fn with_cancel(limits: &Limits, cancel: Cancel) -> Tally {
         Tally {
             parameters_left: limits.max_parameters,
             lossy_strings: 0,
+            cancel,
+            until_check: 0,
         }
+    }
+
+    /// One statement or parameter read: a checkpoint of the token every [`CHECK_EVERY`].
+    pub(super) fn tick(&mut self) -> Result<(), StepError> {
+        if self.until_check == 0 {
+            self.cancel.check().map_err(|_| StepError::Cancelled)?;
+            self.until_check = CHECK_EVERY;
+        }
+        self.until_check = self.until_check.saturating_sub(1);
+        Ok(())
     }
 }
 
@@ -275,6 +300,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parameter(&mut self) -> Result<Parameter, Fail> {
+        self.tally.tick().map_err(Fail::Fatal)?;
         if self.tally.parameters_left == 0 {
             return Err(Fail::Fatal(StepError::TooLarge {
                 what: "parameters",

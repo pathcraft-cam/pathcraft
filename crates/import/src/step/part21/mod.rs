@@ -20,7 +20,8 @@
 //! runs, which checks the depth again; the length of a list, of a string or binary, and the
 //! number of parameters over the file are capped by [`Limits`]. An integer beyond 64 bits and a
 //! real beyond the range of `f64` are errors of the file, never a panic or an infinity; every
-//! position in the text is read with `get`.
+//! position in the text is read with `get`. Both passes are linear in the size of the file and
+//! check the import's cancellation token every 65536 characters, statements or parameters.
 //!
 //! What the reader is lenient about, each without effect on the solid: a reverse solidus in a
 //! string that starts no control directive is read as itself (file paths in `FILE_NAME`); hex
@@ -42,6 +43,7 @@ mod text;
 use super::Limits;
 use super::StepError;
 use crate::Warning;
+use pathcraft_geom::Cancel;
 use record::Tally;
 use statements::Statement;
 use statements::instance_id;
@@ -124,13 +126,14 @@ pub(crate) struct Exchange {
     pub warnings: Vec<Warning>,
 }
 
-/// Reads the exchange structure of `bytes`. A file larger than [`Limits::max_bytes`] is the
-/// caller's to reject.
-pub(crate) fn read(bytes: &[u8], limits: &Limits) -> Result<Exchange, StepError> {
+/// Reads the exchange structure of `bytes`, checking `cancel` as it goes (every 65536
+/// characters of the scan, statements and parameters of the parse): a set token stops it with
+/// [`StepError::Cancelled`]. A file larger than [`Limits::max_bytes`] is the caller's to reject.
+pub(crate) fn read(bytes: &[u8], limits: &Limits, cancel: &Cancel) -> Result<Exchange, StepError> {
     let text = statements::decode(bytes);
-    let stmts = statements::statements(&text, limits)?;
+    let stmts = statements::statements(&text, limits, cancel)?;
     let (header, data) = sections(&stmts)?;
-    let mut tally = Tally::new(limits);
+    let mut tally = Tally::with_cancel(limits, cancel.clone());
     let mut out = Exchange::default();
     let mut lossy_line = None;
     let mut note_lossy = |tally: &Tally, before: usize, line: usize| {
@@ -139,6 +142,7 @@ pub(crate) fn read(bytes: &[u8], limits: &Limits) -> Result<Exchange, StepError>
         }
     };
     for s in header {
+        tally.tick()?;
         let before = tally.lossy_strings;
         if let Err(reason) = record::header_entity(&s.text, s.line, limits, &mut tally)? {
             out.header_unread
@@ -148,6 +152,7 @@ pub(crate) fn read(bytes: &[u8], limits: &Limits) -> Result<Exchange, StepError>
     }
     out.instances.reserve(data.len());
     for s in data {
+        tally.tick()?;
         let id = instance_id(s).ok_or_else(|| StepError::Syntax {
             message: format!("line {}: not an entity instance", s.line),
         })?;

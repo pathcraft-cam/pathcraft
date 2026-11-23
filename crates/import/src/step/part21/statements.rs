@@ -5,6 +5,7 @@
 
 use super::super::Limits;
 use super::super::StepError;
+use pathcraft_geom::Cancel;
 use std::borrow::Cow;
 
 /// The file as text. ISO 10303-21 files are 8-bit; bytes that are not UTF-8 are read as
@@ -31,63 +32,94 @@ enum State {
     Comment,
 }
 
+/// Characters between two checks of the cancellation token in [`statements`].
+const CHECK_EVERY: usize = 1 << 16;
+
 /// Splits `text` into statements; rejects nesting deeper than `max_nesting`, more than
 /// `max_entities` statements, and a file that ends inside a string, a comment or a statement.
-pub(super) fn statements(text: &str, limits: &Limits) -> Result<Vec<Statement>, StepError> {
+/// One pass, linear in the length of `text`, checking `cancel` every [`CHECK_EVERY`]
+/// characters.
+pub(super) fn statements(
+    text: &str,
+    limits: &Limits,
+    cancel: &Cancel,
+) -> Result<Vec<Statement>, StepError> {
     let mut out = Vec::new();
     let mut state = State::Normal;
     let mut depth = 0usize;
     let mut line = 1usize;
     let mut current = String::new();
+    // Whether the statement being read has begun: spaces and comments before its first
+    // character are not kept, and it starts on the line of that character.
+    let mut started = false;
     let mut start = 1usize;
+    let mut comment_line = 1usize;
+    let mut until_check = 0usize;
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
-        if current.trim().is_empty() {
-            start = line;
+        if until_check == 0 {
+            cancel.check().map_err(|_| StepError::Cancelled)?;
+            until_check = CHECK_EVERY;
         }
+        until_check = until_check.saturating_sub(1);
         if c == '\n' {
             line = line.saturating_add(1);
         }
         match state {
-            State::Normal => match c {
-                '\'' => {
-                    state = State::String;
-                    current.push(c);
-                }
-                '/' if chars.peek() == Some(&'*') => {
+            State::Normal => {
+                let comment = c == '/' && chars.peek() == Some(&'*');
+                if comment {
                     chars.next();
                     state = State::Comment;
-                    current.push(' ');
-                }
-                '(' => {
-                    depth = depth.saturating_add(1);
-                    if depth > limits.max_nesting {
-                        return Err(StepError::TooDeep {
-                            line,
-                            limit: limits.max_nesting,
-                        });
+                    comment_line = line;
+                    if started {
+                        current.push(' ');
                     }
-                    current.push(c);
+                    continue;
                 }
-                ')' => {
-                    depth = depth.saturating_sub(1);
-                    current.push(c);
-                }
-                ';' => {
-                    if out.len() >= limits.max_entities {
-                        return Err(StepError::TooLarge {
-                            what: "entity instances",
-                            limit: limits.max_entities,
-                        });
+                if !started {
+                    if c.is_whitespace() {
+                        continue;
                     }
-                    out.push(Statement {
-                        text: std::mem::take(&mut current).trim().to_owned(),
-                        line: start,
-                    });
-                    depth = 0;
+                    started = true;
+                    start = line;
                 }
-                _ => current.push(c),
-            },
+                match c {
+                    '\'' => {
+                        state = State::String;
+                        current.push(c);
+                    }
+                    '(' => {
+                        depth = depth.saturating_add(1);
+                        if depth > limits.max_nesting {
+                            return Err(StepError::TooDeep {
+                                line,
+                                limit: limits.max_nesting,
+                            });
+                        }
+                        current.push(c);
+                    }
+                    ')' => {
+                        depth = depth.saturating_sub(1);
+                        current.push(c);
+                    }
+                    ';' => {
+                        if out.len() >= limits.max_entities {
+                            return Err(StepError::TooLarge {
+                                what: "entity instances",
+                                limit: limits.max_entities,
+                            });
+                        }
+                        out.push(Statement {
+                            text: std::mem::take(&mut current).trim().to_owned(),
+                            line: start,
+                        });
+                        started = false;
+                        depth = 0;
+                    }
+                    _ => current.push(c),
+                }
+            }
             // A quote inside a string is written twice; the second quote of the pair opens
             // the string again, which is the same as staying in it.
             State::String => {
@@ -104,14 +136,14 @@ pub(super) fn statements(text: &str, limits: &Limits) -> Result<Vec<Statement>, 
             }
         }
     }
-    let inside = match state {
-        State::String => "a string",
-        State::Comment => "a comment",
-        State::Normal if !current.trim().is_empty() => "a statement",
+    let (inside, from) = match state {
+        State::String => ("a string", start),
+        State::Comment => ("a comment", comment_line),
+        State::Normal if started => ("a statement", start),
         State::Normal => return Ok(out),
     };
     Err(StepError::Syntax {
-        message: format!("the file ends inside {inside} that starts on line {start}"),
+        message: format!("the file ends inside {inside} that starts on line {from}"),
     })
 }
 
@@ -213,6 +245,11 @@ pub(super) fn outline(s: &Statement, parameters_left: &mut usize) -> Option<Outl
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`super::statements`] with a token nothing sets.
+    fn statements(text: &str, limits: &Limits) -> Result<Vec<Statement>, StepError> {
+        super::statements(text, limits, &Cancel::never())
+    }
 
     fn limits(nesting: usize, entities: usize) -> Limits {
         Limits {
