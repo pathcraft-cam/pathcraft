@@ -1818,6 +1818,57 @@ fn a_loop_disc_along_the_arcs_of_earlier_loops() {
     check_definition(&a, &b, &r, v(30.0, 23.0), v(43.0, 36.0), 60);
 }
 
+fn curve(pts: &[(f64, f64, f64)]) -> Polyline {
+    Polyline::new(
+        pts.iter()
+            .map(|&(x, y, b)| Vertex::arc(v(x, y), b))
+            .collect(),
+        true,
+    )
+    .unwrap()
+}
+
+/// From adaptive clearing of a pocket with an island a tool diameter from a wall (8 mm tool):
+/// the cut so far has two segments about 1e-6 mm long, left by earlier moves, and the next
+/// move's band starts between their ends.
+#[test]
+fn a_band_starting_on_micrometre_segments_of_a_cut() {
+    let cut = curve(&[
+        (57.682293474072125, 45.52110812079375, -0.35819040870422436),
+        (60.90728385125731, 41.5969062803497, -0.3066495175937529),
+        (58.39323929684043, 37.88315663696475, -0.08005222507903745),
+        (
+            57.121942202351896,
+            37.163980756191904,
+            -3.824334116053764e-8,
+        ),
+        (57.12194096654516, 37.16398029799473, -3.136684073590248e-8),
+        (57.12193995294764, 37.163979922185774, -0.044410983851669826),
+        (55.753577836306626, 36.79073305376383, -0.044410992198101414),
+        (54.3408074871654, 36.665, 0.0),
+        (53.665, 36.665, -0.41421356237309503),
+        (49.665, 40.665, -0.2831499534993499),
+        (51.86385004132322, 44.236534519833, -0.14308527656706949),
+        (53.93011051957413, 45.772695626505005, -0.19891235050773812),
+        (57.44118347250838, 45.640460630924, -0.01465418565855943),
+    ]);
+    let island = poly(&[(64.0, 49.0), (69.0, 49.0), (69.0, 45.0), (64.0, 45.0)]);
+    let outer = poly(&[(44.0, 35.0), (85.0, 35.0), (85.0, 57.0), (44.0, 57.0)]);
+    let a = [Region::new(outer, vec![island, cut]).unwrap()];
+    let b = [Region::new(
+        curve(&[
+            (57.1219402028817, 37.163980014853166, 0.1989123673796605),
+            (59.75793681179502, 39.60862814873701, 0.1989123673796605),
+            (59.893240616058, 43.201186499168664, 0.7138195631198958),
+            (52.32948092986243, 43.01856334117144, 0.7138195631198767),
+        ]),
+        vec![],
+    )
+    .unwrap()];
+    let res = difference(&a, &b, OffsetLimits::default()).unwrap();
+    check_definition(&a, &b, &res, v(44.0, 35.0), v(85.0, 57.0), 300);
+}
+
 /// The narrowed difference (indices and tests only near `b`'s box) gives the same bits as the
 /// one that indexes and tests everything, on material cut move by move along random walks of
 /// lines and arcs (each move from the end of the last, now and then back along the wall or a

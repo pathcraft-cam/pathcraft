@@ -20,7 +20,9 @@
 //! furthest left is taken, which traces the boundary of a face of a subdivision with the face
 //! on its left (M. de Berg, O. Cheong, M. van Kreveld, M. Overmars, "Computational Geometry:
 //! Algorithms and Applications", 3rd ed., Springer 2008, §2.2), so regions that touch at a
-//! point stay apart. The closed curves become regions as offsets do: counter-clockwise curves
+//! point stay apart. Pieces shorter than the stitching tolerance are dropped and their ends
+//! joined across the gap; where several in a row leave a gap wider than that (a segment about
+//! that long, split inside), the chain runs on along the dropped pieces. The closed curves become regions as offsets do: counter-clockwise curves
 //! are outer boundaries, clockwise ones holes. Arcs stay arcs.
 
 use crate::Aabb2;
@@ -178,16 +180,23 @@ fn difference_in(
         }
     }
 
+    // Pieces shorter than `STITCH_EPS`, dropped by `split`: `a`'s as they run, `b`'s reversed
+    // as `b`'s pieces enter the result.
+    let mut short: Vec<Seg> = Vec::new();
     let a_pieces: Vec<Seg> = a_segs
         .iter()
         .zip(a_splits.iter_mut())
-        .flat_map(|(s, sp)| split(s, sp))
+        .flat_map(|(s, sp)| split(s, sp, &mut short))
         .collect();
+    let a_short = short.len();
     let b_pieces: Vec<Seg> = b_segs
         .iter()
         .zip(b_splits.iter_mut())
-        .flat_map(|(s, sp)| split(s, sp))
+        .flat_map(|(s, sp)| split(s, sp, &mut short))
         .collect();
+    for s in short.iter_mut().skip(a_short) {
+        *s = reversed(s);
+    }
     // Only `b`'s pieces near `a` are classified against `a`, and a piece of `a` is found
     // along one only when its start lies within `STITCH_EPS` of the other's: `a`'s pieces
     // starting farther from `b`'s box are never found, so they are left out of the index.
@@ -224,7 +233,7 @@ fn difference_in(
             pieces.push(reversed(piece));
         }
     }
-    let loops = stitch(&pieces)?;
+    let loops = stitch(&pieces, &short)?;
     let regions = group(loops).map_err(|e| match e {
         GeomError::OffsetFailed { at } => GeomError::BooleanFailed { at },
         other => other,
@@ -281,8 +290,8 @@ fn segments(regions: &[&Region], limit: usize) -> Result<Vec<Seg>, GeomError> {
 }
 
 /// The pieces of `s` between its sorted split points; pieces shorter than `STITCH_EPS` are
-/// left out (their ends are joined across the gap).
-fn split(s: &Seg, sp: &mut Vec<(f64, Vec2)>) -> Vec<Seg> {
+/// left out (their ends are joined across the gap) and go to `short`.
+fn split(s: &Seg, sp: &mut Vec<(f64, Vec2)>, short: &mut Vec<Seg>) -> Vec<Seg> {
     sp.sort_by(|x, y| x.0.total_cmp(&y.0));
     sp.dedup_by(|x, y| (x.1 - y.1).length() <= POINT_EPS);
     let mut out = Vec::new();
@@ -290,10 +299,14 @@ fn split(s: &Seg, sp: &mut Vec<(f64, Vec2)>) -> Vec<Seg> {
         let (Some(&(t0, p0)), Some(&(t1, p1))) = (w.first(), w.get(1)) else {
             continue;
         };
+        let piece = s.sub(t0, t1, p0, p1);
         if (p1 - p0).length() <= STITCH_EPS {
+            if (p1 - p0).length() >= crate::MIN_SEGMENT {
+                short.push(Seg::new(piece));
+            }
             continue;
         }
-        out.push(Seg::new(s.sub(t0, t1, p0, p1)));
+        out.push(Seg::new(piece));
     }
     out
 }
@@ -382,12 +395,45 @@ fn curvature(s: &Seg) -> f64 {
     }
 }
 
+/// The unused piece of `set` leaving `end` (its start within `STITCH_EPS`) that turns furthest
+/// left from the direction `t_in` (ties: curving furthest left, then the earlier piece).
+fn leaving(set: &[Seg], starts: &Points, used: &[bool], end: Vec2, t_in: Vec2) -> Option<usize> {
+    starts
+        .near(end)
+        .into_iter()
+        .map(|c| c as usize)
+        .filter(|&c| !used.get(c).copied().unwrap_or(true))
+        .filter_map(|c| Some((c, set.get(c)?)))
+        .filter(|(_, p)| (p.a - end).length() <= STITCH_EPS)
+        .map(|(c, p)| {
+            let t = p.tangents().0;
+            let turn = crate::m::atan2(t_in.cross(t), t_in.dot(t));
+            (c, turn, curvature(p))
+        })
+        .reduce(|best, cand| {
+            let better = if (cand.1 - best.1).abs() > SAME_TURN {
+                cand.1 > best.1
+            } else {
+                cand.2 > best.2
+            };
+            if better { cand } else { best }
+        })
+        .map(|(c, _, _)| c)
+}
+
 /// Joins pieces end to end into closed curves; at a point several pieces leave, the one
-/// turning furthest left (ties: curving furthest left, then the earlier piece). A chain that
-/// cannot close is an error; curves without area are dropped.
-fn stitch(pieces: &[Seg]) -> Result<Vec<Polyline>, GeomError> {
+/// turning furthest left (ties: curving furthest left, then the earlier piece). Where no piece
+/// leaves the end of a chain, the gap is one that pieces shorter than `STITCH_EPS` left when
+/// `split` dropped them: several in a row (a segment of the input about `STITCH_EPS` long,
+/// split inside) leave a gap wider than one. The chain then runs on along the `short` pieces,
+/// chosen by the same rule, until a piece leaves where they end; they add no vertex, so the
+/// curve crosses the gap as it crosses any other. A chain that cannot close even so is an
+/// error; curves without area are dropped.
+fn stitch(pieces: &[Seg], short: &[Seg]) -> Result<Vec<Polyline>, GeomError> {
     let starts = Points::new(pieces.iter().map(|p| p.a), STITCH_EPS);
+    let short_starts = Points::new(short.iter().map(|p| p.a), STITCH_EPS);
     let mut used = vec![false; pieces.len()];
+    let mut short_used = vec![false; short.len()];
     let mut out = Vec::new();
     for first in 0..pieces.len() {
         if used.get(first).copied().unwrap_or(true) {
@@ -400,45 +446,35 @@ fn stitch(pieces: &[Seg]) -> Result<Vec<Polyline>, GeomError> {
             *u = true;
         }
         let mut chain = vec![*p0];
-        let mut last = *p0;
-        // Every step uses up one piece, so this ends.
+        let mut end = p0.b;
+        let mut t_in = p0.tangents().1;
+        // Every step uses up one piece or one short piece, so this ends.
         loop {
-            let end = last.b;
             if (end - p0.a).length() <= STITCH_EPS {
                 break;
             }
-            let t_in = last.tangents().1;
-            let next = starts
-                .near(end)
-                .into_iter()
-                .map(|c| c as usize)
-                .filter(|&c| !used.get(c).copied().unwrap_or(true))
-                .filter_map(|c| Some((c, pieces.get(c)?)))
-                .filter(|(_, p)| (p.a - end).length() <= STITCH_EPS)
-                .map(|(c, p)| {
-                    let t = p.tangents().0;
-                    let turn = crate::m::atan2(t_in.cross(t), t_in.dot(t));
-                    (c, turn, curvature(p))
-                })
-                .reduce(|best, cand| {
-                    let better = if (cand.1 - best.1).abs() > SAME_TURN {
-                        cand.1 > best.1
-                    } else {
-                        cand.2 > best.2
-                    };
-                    if better { cand } else { best }
-                });
-            let Some((next, _, _)) = next else {
+            if let Some(next) = leaving(pieces, &starts, &used, end, t_in) {
+                if let Some(u) = used.get_mut(next) {
+                    *u = true;
+                }
+                let Some(p) = pieces.get(next) else {
+                    break;
+                };
+                chain.push(*p);
+                end = p.b;
+                t_in = p.tangents().1;
+            } else if let Some(next) = leaving(short, &short_starts, &short_used, end, t_in) {
+                if let Some(u) = short_used.get_mut(next) {
+                    *u = true;
+                }
+                let Some(p) = short.get(next) else {
+                    break;
+                };
+                end = p.b;
+                t_in = p.tangents().1;
+            } else {
                 return Err(GeomError::BooleanFailed { at: end });
-            };
-            if let Some(u) = used.get_mut(next) {
-                *u = true;
             }
-            let Some(p) = pieces.get(next) else {
-                break;
-            };
-            chain.push(*p);
-            last = *p;
         }
         let vertices: Vec<Vertex> = chain.iter().map(|p| Vertex::arc(p.a, p.bulge)).collect();
         if let Ok(p) = Polyline::new(vertices, true)
