@@ -65,7 +65,8 @@ the library; the status bar at the bottom always shows the job's machine and dia
 
 - **The dialect.** The same job gives different program text for GRBL and for LinuxCNC:
   number formats, the modes set in the preamble, the longest line the controller takes.
-- **Travel.** A program that would leave the machine's travel is blocked by the verifier.
+- **Travel.** A job whose moves would leave the machine's travel is refused, with the axis
+  and the operation named.
 - **Feed limits.** A feed above what the machine allows is limited, and the run says so.
 - **Spindle.** A speed outside the spindle's range is an error. On a machine whose spindle
   is only switched (the trim router), set the dial to the speed the program's header names.

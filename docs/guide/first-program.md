@@ -47,8 +47,8 @@ the 3D view plays the program back on the verifier's stock. The examples are rea
 6. **Calculate.** Press *Calculate all*. This generates the toolpaths, writes the G-code and
    verifies it, in one step.
 7. **Read the verification.** The *Verify* tab lists what the verifier found, in three groups.
-   A blocking finding (a gouge into the part, a collision with a clamp, a move outside the
-   machine's travel) means no program is written. *Locate* shows where a finding is. Fix the
+   A blocking finding (a gouge into the part, a collision with a clamp) means no program is
+   written. *Locate* shows where a finding is. Fix the
    job where the finding points, never the G-code, and calculate again. A warning (material
    left where the tool cannot reach, for example) comes with a program that passed; read each
    one and *Acknowledge* it when it is what you expect.
