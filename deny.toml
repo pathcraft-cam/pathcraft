@@ -2,6 +2,9 @@
 # owner decision (AGENTS.md, "Owner questions").
 
 [graph]
+# No `targets` list: cargo deny then judges the crates of every target in Cargo.lock, which
+# holds each release target (Linux, Windows and macOS on x86_64 and arm64, wasm32; architecture
+# §11) and the platforms beyond them (Android, iOS, Redox, WASI). A list would narrow the check.
 all-features = false
 # Optional features that are off by default but must pass the same checks: `nest` brings sparrow
 # and jagua-rs (M5.16; ATTRIBUTION.md, "Nesting").
