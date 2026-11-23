@@ -96,9 +96,6 @@ Agent time is not what limits progress; these items are (D39). In order:
       values are yours, and whether the `drill` cutter kind's sweep joins M5.2;
     - which of grblHAL, Mach3/4 and FluidNC are in v1.0 (M5.23–M5.25), and how GRBL 1.1 is
       signed off without hardware (docs/roadmap.md, "Open");
-    - sparrow, the nesting library (M5.16): the crates.io crate of that name is another
-      program, so it would be a git dependency at a pinned revision, which needs your entry in
-      `deny.toml`;
     - whether the machine library (M5.27) may name real products or holds generic machines only
       (rule 8), and which machines you want in it;
     - the licence review of the objc2 crates and `dispatch` before a macOS package (M5.29), and

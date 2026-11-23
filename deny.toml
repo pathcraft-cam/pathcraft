@@ -3,6 +3,9 @@
 
 [graph]
 all-features = false
+# Optional features that are off by default but must pass the same checks: `nest` brings sparrow
+# and jagua-rs (M5.16; ATTRIBUTION.md, "Nesting").
+features = ["pathcraft-nest/nest"]
 
 [advisories]
 version = 2
@@ -74,4 +77,7 @@ features = [{ crate = "tokio", deny = ["net"] }]
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = []
+# Owner decision (2026-11-23, M5.16): sparrow's source is https://github.com/JeroenGar/sparrow. The
+# crates.io crate named `sparrow` is another program, so sparrow is a git dependency at a pinned
+# `rev` (crates/nest/Cargo.toml).
+allow-git = ["https://github.com/JeroenGar/sparrow"]

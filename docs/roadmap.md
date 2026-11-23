@@ -435,8 +435,8 @@ Exit criteria:
 
 Blocked by: — (packages: M5.2, M5.11 and M5.22 wait for the oracle-only session the owner
 assigns and for its tolerance values; M5.23, M5.24 and M5.25 each for the owner's sign-off of
-that controller; M5.16 for the owner's word on sparrow's source; M5.29's macOS package for the
-owner's licence review of the objc2 crates and `dispatch`; the Smoothieware column of M5.21 and
+that controller; M5.29's macOS package for the owner's licence review of the objc2 crates and
+`dispatch`; the Smoothieware column of M5.21 and
 M5.26 for M1.18)
 
 Goal: the committed v1 controllers (GRBL 1.1, Smoothieware, LinuxCNC) with goldens, plus each
@@ -520,7 +520,7 @@ M5.25, 20 h together) leave the total.
 | M5.16 | Nesting's dependencies: sparrow (MIT) and jagua-rs (MPL-2.0, unmodified from crates.io): each licence file read and recorded in `ATTRIBUTION.md`, jagua-rs and what comes with it marked there as MPL-2.0 with the place of its source, the audit for `std` transcendentals, `getrandom`, threads and time (architecture §10, §11), a build for `wasm32-unknown-unknown`, behind a `nest` feature. The crates.io crate named `sparrow` is another program, so sparrow comes from its git repository at a pinned revision, which needs the owner's entry in `deny.toml` | 3 | |
 | M5.17 | Shared change: nesting in the job format (additive, D27): instances of a part with a stored placement each, and the nesting parameters (gap, allowed rotations per part, keep-outs and stock flaws); every instance machined by the part's operations, validation of placements against the stock | 4 | |
 | M5.18 | Part outlines for nesting: a drawing's regions, and a mesh or STEP part's silhouette on XY as regions with holes, grown by half the separation; a part lying in another part's hole is `unsupported` | 5 | |
-| M5.19 | `job.nest`: the outlines packed onto one sheet with sparrow (separation from the tool diameter plus the gap, rotations, clamps, keep-outs and flaws as holes), its random search seeded from the job and bounded by a time parameter, the placements stored by one `job.edit`; parts that do not fit are an error naming them; native and wasm; CLI and MCP (after M5.16–M5.18) | 8 | |
+| M5.19 | `job.nest`: the outlines packed onto one sheet with sparrow (separation from the tool diameter plus the gap, rotations, clamps, keep-outs and flaws as holes), its random search seeded from the job and bounded by a count budget (owner, 2026-11-23; architecture §11), the placements stored by one `job.edit`; parts that do not fit are an error naming them; native and wasm; CLI and MCP (after M5.16–M5.18) | 8 | |
 | M5.20 | Nesting in the UI (a *Nest* action with its parameters and the instances in the 3D view) and the mixed corpus sheet of DXF, SVG and mesh parts: no gouge in a neighbouring part, every gap at least the separation, the stored job's G-code byte-identical on every platform (after M5.19) | 4 | |
 | M5.21 | The corpus on every v1 dialect: `verify-corpus` and the goldens run every corpus part and applicable operation on each v1 dialect (GRBL 1.1, LinuxCNC, Smoothieware once M1.18 is in, and each conditional dialect that lands), with a floor per dialect | 6 | |
 | M5.22 | Oracle: reader profiles for the conditional controllers the owner signed off (grblHAL, Mach3/4, FluidNC): arc tolerance, comment forms, the I/J mode and M6 as each controller documents them (owner paths, D33: the oracle-only session the owner assigns; lands before M5.23–M5.25) | 6 | |

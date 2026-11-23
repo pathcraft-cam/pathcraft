@@ -37,7 +37,8 @@ commands:
                    leaves out `cargo test` (the gates below still run their own tests):
                    CI's pull request check, while `main` runs the full set
   layers           crate layer rules, licence fields and lint headers (architecture §2)
-  wasm-check       build the L0–L5 and L4½ crates for wasm32-unknown-unknown (§11)
+  wasm-check       build the L0–L5 and L4½ crates for wasm32-unknown-unknown (§11), with
+                   the optional features the gates check (`nest`)
   assets           every asset attributed, no font files (golden rule 8)
   docs             status lines, open owner questions and milestone states agree (golden rule 6)
   site [--check]   the docs site from the repository (commands, formats, machines, dialects,
@@ -173,13 +174,27 @@ fn layers(root: &Path) -> Result<(), String> {
     let root = root
         .canonicalize()
         .map_err(|e| format!("{}: {e}", root.display()))?;
-    layers::run(&metadata(&root)?, &root)
+    // With the gated features on, so that the walk sees their dependencies and the allowances
+    // that cover them (layers::FEATURE_ALLOWANCES).
+    let mut cmd = cargo();
+    cmd.args(["metadata", "--format-version", "1", "--locked"]);
+    cmd.args(["--features", GATED_FEATURES]);
+    let text = output(&root, cmd)?;
+    let meta =
+        serde_json::from_str(&text).map_err(|e| format!("cargo metadata: invalid JSON: {e}"))?;
+    layers::run(&meta, &root)
 }
+
+/// Features that are off by default but pass the same gates as the default build: clippy, the
+/// full test and wasm-check turn them on, and `deny.toml` lists them for cargo deny. `nest`
+/// brings sparrow and jagua-rs (M5.16; ATTRIBUTION.md, "Nesting").
+const GATED_FEATURES: &str = "pathcraft-nest/nest";
 
 fn wasm_check(root: &Path) -> Result<(), String> {
     let crates = layers::workspace_crates(&metadata(root)?)?;
     let mut cmd = cargo();
     cmd.args(["build", "--locked", "--target", "wasm32-unknown-unknown"]);
+    cmd.args(["--features", GATED_FEATURES]);
     let mut names = Vec::new();
     for c in crates.iter().filter(|c| c.is_portable()) {
         cmd.args(["--package", &c.name]);
@@ -373,6 +388,8 @@ fn ci(no_deny: bool, quick: bool) -> Result<(), String> {
                     "--workspace",
                     "--all-targets",
                     "--locked",
+                    "--features",
+                    GATED_FEATURES,
                     "--",
                     "-D",
                     "warnings",
@@ -454,13 +471,20 @@ const GOLDEN_TESTS: &[&str] = &[
     "corpus_tests::goldens_match",
 ];
 
-/// The `cargo test` arguments of the `test` gate: the whole workspace but the golden tests,
-/// which the `golden` gate of the same run runs with 1 and with 8 threads.
+/// The `cargo test` arguments of the `test` gate: the whole workspace with the gated features but
+/// the golden tests, which the `golden` gate of the same run runs with 1 and with 8 threads.
 fn full_test_args() -> Vec<String> {
-    let mut args: Vec<String> = ["test", "--workspace", "--locked", "--"]
-        .iter()
-        .map(|s| (*s).to_owned())
-        .collect();
+    let mut args: Vec<String> = [
+        "test",
+        "--workspace",
+        "--locked",
+        "--features",
+        GATED_FEATURES,
+        "--",
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect();
     for t in GOLDEN_TESTS {
         args.push("--skip".to_owned());
         args.push((*t).to_owned());
@@ -1026,8 +1050,18 @@ mod tests {
     #[test]
     fn the_full_test_skips_exactly_the_golden_tests() {
         let args = full_test_args();
-        assert_eq!(args[..4], ["test", "--workspace", "--locked", "--"]);
-        let skipped: Vec<&str> = args[4..]
+        assert_eq!(
+            args[..6],
+            [
+                "test",
+                "--workspace",
+                "--locked",
+                "--features",
+                GATED_FEATURES,
+                "--"
+            ]
+        );
+        let skipped: Vec<&str> = args[6..]
             .chunks(2)
             .map(|c| {
                 assert_eq!(c[0], "--skip");

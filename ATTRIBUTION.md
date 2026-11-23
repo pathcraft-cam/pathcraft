@@ -108,6 +108,126 @@ Notes:
 | `toml_edit` | 0.19.15 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | proc-macro-crate | build time only (through proc-macro-crate) |
 | `winnow` | 0.5.40 | MIT | `LICENSE-MIT` | yes | toml_edit | build time only |
 
+### Nesting (the `nest` feature of `pathcraft-nest`)
+
+Nesting (M5) packs part outlines with sparrow (Gardeyn and Vanden Berghe, arXiv:2509.13329) on
+jagua-rs, its collision detection engine. Both are used unmodified, only in `pathcraft-nest` (L2)
+behind its `nest` feature, which is off by default; `cargo xtask ci` builds, lints and tests the
+crate with it, `cargo xtask wasm-check` builds it for wasm32-unknown-unknown, and `deny.toml`
+checks its graph (`[graph] features`). Each row was read from the crate source in
+`~/.cargo/registry/src` (sparrow from its checkout in `~/.cargo/git`); where a crate ships no
+licence file, the files at the commit it was published from were read.
+
+Notes:
+
+* **sparrow comes from its repository, not crates.io.** The crates.io crate named `sparrow` is
+  another program. The owner named the source (2026-11-23): `https://github.com/JeroenGar/sparrow`,
+  pinned at `b8ef03312b7a195895f6c5332c6674dd78420ede` (2026-11-17; package version 0.3.0) and
+  allowed in `deny.toml`'s `allow-git`. Its latest tag, `v0.3.0` (`c5e64b3b7a`, 2026-10-01),
+  predates the split of its command-line program into a crate of its own, so there its library
+  depends on clap, ctrlc, jiff, fern, num_cpus and test-case; it also uses jagua-rs 1.0.
+* **jagua-rs is MPL-2.0.** Version 2.0.0, unmodified from crates.io
+  (<https://crates.io/crates/jagua-rs/2.0.0>); its source is
+  <https://github.com/JeroenGar/jagua-rs>, published from commit
+  `783a1f27171c3ee64c0ac7282d961ff210bb97ee` (directory `jagua-rs`). MPL-2.0 is copyleft per
+  file: no file of jagua-rs is changed in this repository, and a binary built with `nest` names
+  where that source is (AGENTS.md rule 5; release packaging, M5.29). Its files carry no Exhibit B
+  notice, so the MPL's secondary-licence compatibility applies. No other crate in this graph is
+  MPL-2.0.
+* **Apache-2.0 only**: `approx` 0.5.1, which `geo-types` uses for its float comparisons. A binary
+  built with `nest` carries Apache-2.0's notice and attribution conditions for everyone who
+  receives PathCraft under MIT as well.
+* **Transcendentals (architecture §10).** jagua-rs works in `f32` and calls `std`'s `f32::sin_cos`
+  for every rotation (`Transformation::from_rotation`) and `f32::atan2` when it decomposes one;
+  sparrow's normal distribution (`rand_distr::Normal`, which picks a layout from its pool of
+  infeasible ones) reaches `std`'s `f64::exp` and `f64::ln` in its tail and rejection steps
+  (rand_distr and num-traits are built with `std` here); sparrow's failure-based shrink decay calls
+  `f32::powi` with a variable exponent. These may differ in the last bit between platforms, so the
+  same seed may give different placements on different platforms. The offsetting jagua-rs
+  delegates to `geo`'s buffer runs through `i_overlay` and `i_float`, whose round joins call
+  `libm`, not `std`. Without rotation (angle 0), `sin_cos` returns 0 and 1 exactly everywhere.
+  Placements are therefore a command's result stored in the job (M5.17), never recomputed when
+  G-code is made: G-code depends only on the stored placements.
+* **Randomness.** sparrow takes its generator from the caller (`Xoshiro256PlusPlus`, seeded with
+  `seed_from_u64`) and derives every worker's from it; its library calls no `rand::rng()`, no
+  `from_os_rng` and no `getrandom`. But sparrow depends on `getrandom` 0.4 (feature `wasm_js`)
+  directly and on rand's default features (`sys_rng`, `thread_rng`), so `getrandom` is linked
+  though never called. The owner allowed it, with `web-time`, `wasm-bindgen` and `js-sys`, for
+  the `nest` feature only (2026-11-23; architecture §11, "The `nest` exception");
+  `cargo xtask layers` rejects any other path to them.
+* **Threads.** sparrow's separator runs its workers (3 by default) with rayon: on native targets
+  in a thread pool of its own with one thread per worker, on wasm32 on rayon's global pool, which
+  runs on the calling thread where threads are unsupported. Each worker has its own generator and
+  copy of the layout; the separator sums their integer counts and takes the first worker with the
+  lowest loss in worker order, so the result does not depend on the thread count or scheduling,
+  only on the number of workers. jagua-rs imports items with an order-preserving
+  `into_par_iter().collect()`.
+* **Time.** sparrow bounds its exploration and compression phases by wall-clock time through its
+  `Terminator` trait (`BasicTerminator` compares `Instant::now()` with a deadline); the default
+  compression decay (`ShrinkDecayStrategy::TimeBased`) computes its shrink step from the elapsed
+  time. Both are replaceable: a `Terminator` that counts its `kill()` checks (the checks come in
+  the same order on every run) and `ShrinkDecayStrategy::FailureBased` make a run depend only on
+  the seed, the budget and the number of workers (`crates/nest/src/smoke_tests.rs`). The clock is
+  still read, but decides nothing: jagua-rs stamps every saved solution with `Instant::now()`,
+  and sparrow measures elapsed time for its log and its listener's reports. `jagua_rs::Instant`
+  is `std::time::Instant` on native targets and wasm32-wasip1, and `web_time::Instant` on
+  wasm32-unknown-unknown, which calls the browser's `performance.now()` through wasm-bindgen.
+* **wasm32-unknown-unknown.** It builds; there the feature adds `web-time`, `wasm-bindgen`,
+  `js-sys` and their helpers, so the module needs a JavaScript host (the browser) for the clock
+  and for `getrandom`'s `wasm_js` backend.
+* **Panics and files.** Both crates `unwrap`, `expect` and assert in library code, and sparrow
+  creates its thread pool with `unwrap`. sparrow's `util::io` and `util::svg_exporter` use
+  `std::fs`; nothing calls them.
+* **What M5.19 must do to stay deterministic**: seed the generator from the job; bound the search
+  by a count (a `Terminator` like the smoke test's), never the clock; use `FailureBased` shrink decay; fix the number of workers;
+  never call the `svg` and file helpers, or `export`, which needs an `Instant`; validate every
+  outline before it reaches jagua-rs (finite coordinates, simple polygons without holes, counts
+  capped) and check the stored placements with PathCraft's own geometry, allowing for jagua-rs's
+  `f32` coordinates; catch an escaped panic, which wasm cannot (architecture §13).
+* **Also reached through the feature**, with rows in the tables above and below, their licences
+  unchanged (through `nest` they reach L2, not only the UI): `bumpalo`, `cfg-if`,
+  `crossbeam-deque`, `crossbeam-epoch`, `crossbeam-utils`, `document-features`, `either`,
+  `futures-core`, `futures-task`, `futures-util`, `getrandom` 0.4.3, `itertools` 0.15.0, `itoa`,
+  `js-sys`, `libc`, `libm`, `litrs`, `log`, `memchr`, `num-traits`, `once_cell`, `ordered-float`,
+  `pin-project-lite`, `proc-macro2`, `quote`, `rayon`, `rayon-core`, `serde`, `serde_core`,
+  `serde_derive`, `serde_json`, `slab`, `slotmap`, `smallvec`, `syn` 3, `thiserror` and
+  `thiserror-impl` 2, `unicode-ident`, `wasm-bindgen` and its macro crates, `web-time`, `zmij`.
+  `libm` keeps its features, so `geom::m` is unchanged with `nest` on.
+
+| Crate | Version read | Licence | Licence files read | MIT terms | Used by | Output |
+|---|---|---|---|---|---|---|
+| `anyhow` | 1.0.105 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | jagua-rs, sparrow | error values; no float code |
+| `approx` | 0.5.1 | Apache-2.0 | `LICENSE` | **Apache-2.0 only** | geo-types | approximate float comparison; no transcendentals |
+| `byteorder` | 1.5.0 | Unlicense OR MIT | `COPYING`, `LICENSE-MIT`, `UNLICENSE` | yes (MIT) | hash32 | through rstar's heapless; no transcendentals |
+| `chacha20` | 0.10.2 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | rand (`std_rng`) | a generator sparrow does not use; no float code |
+| `cpufeatures` | 0.3.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | chacha20; native targets only | CPU feature detection for chacha20; no float code |
+| `dtoa` | 1.0.11 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | numfmt | number formatting for sparrow's log only |
+| `float-cmp` | 0.10.0 | MIT | `LICENSE` | yes | jagua-rs, sparrow | approximate float comparison; no transcendentals |
+| `float_next_after` | 2.0.0 | MIT | `LICENSE` | yes | geo | next representable float; no transcendentals |
+| `geo` | 0.33.1 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `georust/geo@5ab50b072e` (its published commit) | yes | jagua-rs (default features off) | jagua-rs uses its buffer (through i_overlay) and polygon area, which call no `std` transcendentals; its geodesic, haversine, rhumb and affine algorithms do, and are not called |
+| `geo-types` | 0.7.20 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | geo, jagua-rs | geometry types; `hypot` only in line-measure helpers jagua-rs does not call; `powi(2)` |
+| `geographiclib-rs` | 0.2.7 | MIT | `LICENSE` | yes | geo | geodesics, not called; uses `libm` |
+| `hash32` | 0.3.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | heapless | hashing; no float code |
+| `heapless` | 0.8.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | rstar | fixed-capacity containers; no float code |
+| `i_float` | 1.16.0 | MIT | `LICENSE` | yes | i_overlay, i_shape | fixed-point adapter of the buffer; every transcendental through `libm` |
+| `i_key_sort` | 0.10.3 | MIT | none in the crate; `LICENSE` (MIT) at `iShape-Rust/iKeySort@10a9a72f0c` (its published commit) | yes | i_overlay | integer sorting; no float code |
+| `i_overlay` | 4.5.2 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `iShape-Rust/iOverlay@9448d8da87` (its published commit) | yes | geo (buffer) | integer boolean operations and outlines; the round joins jagua-rs uses call `libm` through i_float; the miter join (`std` `f64::cos`, `tan`) and strokes are not used |
+| `i_shape` | 1.18.0 | MIT | `LICENSE` | yes | i_overlay | shape types; no transcendentals |
+| `i_tree` | 0.18.0 | MIT | `LICENSE` | yes | i_overlay | trees; no float code |
+| `jagua-rs` | 2.0.0 | MPL-2.0 | `LICENSE` | **MPL-2.0**, unmodified (see the note above) | pathcraft-nest, sparrow (feature `spp`) | the collision detection engine, in `f32`: `std` `f32::sin_cos` and `atan2` for rotations (see the notes); `Instant::now()` stamps saved solutions |
+| `numfmt` | 1.2.0 | MIT | `LICENSE` | yes | sparrow | number formatting for sparrow's log only (`std` `log10`, `powi`) |
+| `rand` | 0.10.4 | MIT OR Apache-2.0 | `COPYRIGHT`, `LICENSE-APACHE`, `LICENSE-MIT` | yes | sparrow, geo, rand_distr, pathcraft-nest | `Xoshiro256PlusPlus`, uniform ranges, `choose`, `shuffle`: integer and float arithmetic, no transcendentals; `ln`/`exp` only in weighted sampling, which sparrow does not use |
+| `rand_core` | 0.10.1 | MIT OR Apache-2.0 | `COPYRIGHT`, `LICENSE-APACHE`, `LICENSE-MIT` | yes | rand, rand_pcg, chacha20, getrandom | generator traits; no float code |
+| `rand_distr` | 0.6.0 | MIT OR Apache-2.0 | `COPYRIGHT`, `LICENSE-APACHE`, `LICENSE-MIT` | yes | sparrow | `Normal` (ziggurat): `exp` and `ln` through num-traits, `std` in this graph (see the notes) |
+| `rand_pcg` | 0.10.3 | MIT OR Apache-2.0 | `COPYRIGHT`, `LICENSE-APACHE`, `LICENSE-MIT` | yes | geo | a generator geo's buffer does not use; no float code |
+| `robust` | 1.2.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | geo | Shewchuk's adaptive predicates; no transcendentals |
+| `rstar` | 0.12.2 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `georust/rstar@c8c5bf9e41` (its published commit) | yes | geo, geo-types | R-tree; its bulk load and removal size the tree with `std` `f32::log` and `powf`; not on jagua-rs's paths |
+| `sif-itree` | 0.4.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | geo | interval tree; no transcendentals |
+| `sparrow` | 0.3.0 at `b8ef033120` | MIT | `LICENSE` | yes | pathcraft-nest (git, see the note above) | the search: seeded by the caller, `std` `f32::powi` in its overlap proxy (`powi(2)`) and failure-based decay; time and threads in the notes |
+| `stable_deref_trait` | 1.2.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | heapless | a marker trait; no float code |
+| `svg` | 0.18.0 | Apache-2.0 OR MIT | `LICENSE.md` (both licences and their notices) | yes | jagua-rs, sparrow | SVG export, not called |
+| `tap` | 1.0.1 | MIT | `LICENSE.txt` | yes | sparrow | method-chaining helpers; no float code |
+
 ### Desktop UI (L6 and L7 only)
 
 The desktop app and its UI crate (M2.1): egui 0.37.0, eframe 0.37.0 on wgpu 30.0.1, winit
@@ -288,7 +408,7 @@ Notes:
 | `linux-raw-sys` | 0.4.15 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | `COPYRIGHT`, `LICENSE-APACHE`, `LICENSE-Apache-2.0_WITH_LLVM-exception`, `LICENSE-MIT` | yes | winit; Linux | UI only (L6/L7); does not reach G-code or any command output |
 | `litrs` | 1.0.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `lock_api` | 0.4.14 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
-| `log` | 0.4.34 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; winit; rfd; pathcraft (captures rfd's failures); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `log` | 0.4.35 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; winit; rfd; pathcraft (captures rfd's failures); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `memmap2` | 0.9.11 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; Linux | UI only (L6/L7); does not reach G-code or any command output |
 | `moxcms` | 0.8.1 | BSD-3-Clause OR Apache-2.0 | `LICENSE-APACHE.md`, `LICENSE.md` | no MIT option; BSD-3-Clause binds no one beyond a notice, like MIT | eframe; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `naga` | 30.0.1 | MIT OR Apache-2.0 | `LICENSE.APACHE`, `LICENSE.MIT` | yes | eframe; ui-egui (through wgpu: the 3D view's shader validation test); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |

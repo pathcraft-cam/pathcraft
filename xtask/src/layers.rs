@@ -10,6 +10,9 @@
 //!   through normal or build dependencies (architecture §11);
 //! - an L4½ crate (the oracle and the verification reference, which judge the generators'
 //!   output) has no `allow` list, or its list names a generator crate ([`GENERATORS`]);
+//! - with the features the gates turn on (`GATED_FEATURES` in main.rs), a crate allowed in
+//!   [`FEATURE_ALLOWANCES`] reaches, through its edges into that feature's optional dependencies,
+//!   a native-only crate the allowance does not list; those edges are left out of the walk above;
 //! - a feature named in a crate's `native_features` (a native-only feature, such as import's
 //!   `step`) is on by default, enables a dependency that is not optional, or is enabled by a
 //!   portable crate's feature that is not native itself; the native-only walk does not follow
@@ -41,6 +44,34 @@ pub const NATIVE_ONLY: &[&str] = &[
     "cc",
     "bindgen",
     "getrandom",
+    // The clock and the JavaScript host on wasm32-unknown-unknown (§11: no wall-clock time).
+    "web-time",
+    "wasm-bindgen",
+    "js-sys",
+];
+
+/// Native-only crates that one feature of one portable crate may reach, by the owner's decision.
+/// Narrow on purpose: only paths that start at the crate's edges into that feature's optional
+/// dependencies may reach them; every other path, the crate's own other dependencies included,
+/// is checked against [`NATIVE_ONLY`] as usual, and below the feature only the listed crates are
+/// allowed.
+pub struct FeatureAllowance {
+    pub krate: &'static str,
+    pub feature: &'static str,
+    pub allow: &'static [&'static str],
+}
+
+pub const FEATURE_ALLOWANCES: &[FeatureAllowance] = &[
+    // Owner, 2026-11-23 ("Allow for nest"; architecture §11): sparrow links getrandom but never
+    // calls it (its generator is seeded from the job), and jagua-rs reads the clock only to stamp
+    // solutions (web-time, with wasm-bindgen and js-sys, in the browser). Nesting runs natively
+    // and in the browser; a count budget bounds the search and G-code comes from the placements
+    // stored in the job.
+    FeatureAllowance {
+        krate: "pathcraft-nest",
+        feature: "nest",
+        allow: &["getrandom", "web-time", "wasm-bindgen", "js-sys"],
+    },
 ];
 
 /// The crates that generate toolpaths and programs. The L4½ crates judge their output and may
@@ -112,17 +143,23 @@ impl Crate {
         out
     }
 
-    /// The optional dependencies the native features turn on (`dep:x`, `x`, `x/f`, `x?/f`).
+    /// The optional dependencies the native features turn on.
     pub fn native_deps(&self) -> BTreeSet<String> {
+        self.native_features
+            .iter()
+            .flat_map(|f| self.feature_deps(f))
+            .collect()
+    }
+
+    /// The optional dependencies `feature` turns on (`dep:x`, `x`, `x/f`, `x?/f`).
+    pub fn feature_deps(&self, feature: &str) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
-        for f in &self.native_features {
-            for g in self.feature_closure(f) {
-                for e in self.features.get(&g).into_iter().flatten() {
-                    let name = e.strip_prefix("dep:").unwrap_or(e);
-                    let name = name.split('/').next().unwrap_or(name).trim_end_matches('?');
-                    if self.optional_deps.contains(name) {
-                        out.insert(name.to_owned());
-                    }
+        for g in self.feature_closure(feature) {
+            for e in self.features.get(&g).into_iter().flatten() {
+                let name = e.strip_prefix("dep:").unwrap_or(e);
+                let name = name.split('/').next().unwrap_or(name).trim_end_matches('?');
+                if self.optional_deps.contains(name) {
+                    out.insert(name.to_owned());
                 }
             }
         }
@@ -406,7 +443,9 @@ fn check_native_features(crates: &[Crate]) -> Vec<String> {
     errs
 }
 
-/// Walks the resolved graph (normal and build edges) from every portable crate.
+/// Walks the resolved graph (normal and build edges) from every portable crate. The edges of a
+/// [`FEATURE_ALLOWANCES`] crate into its feature's optional dependencies are cut from that walk
+/// and walked apart, where only the allowance's crates may be reached.
 fn check_native_only(meta: &Value, crates: &[Crate]) -> Result<Vec<String>, String> {
     let names: BTreeMap<&str, &str> = meta
         .get("packages")
@@ -445,49 +484,106 @@ fn check_native_only(meta: &Value, crates: &[Crate]) -> Result<Vec<String>, Stri
         edges.insert(id, next);
     }
 
-    // Edges into the optional dependencies of native-only features are not followed.
-    let skip: BTreeMap<&str, BTreeSet<String>> = crates
+    // Edges into the optional dependencies of native-only features are not followed; edges into
+    // those of an allowed feature are followed apart, below.
+    let mut skip: BTreeMap<&str, BTreeSet<String>> = crates
         .iter()
         .map(|c| (c.id.as_str(), c.native_deps()))
         .collect();
+    let mut allowed_starts: Vec<(&Crate, &FeatureAllowance, Vec<&str>)> = Vec::new();
+    for a in FEATURE_ALLOWANCES {
+        let Some(c) = crates.iter().find(|c| c.name == a.krate) else {
+            continue;
+        };
+        let gated = c.feature_deps(a.feature);
+        let starts = edges
+            .get(c.id.as_str())
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|n| gated.contains(names.get(n).copied().unwrap_or(n)))
+            .collect();
+        skip.entry(c.id.as_str()).or_default().extend(gated);
+        allowed_starts.push((c, a, starts));
+    }
+
     let mut errs = Vec::new();
     for c in crates.iter().filter(|c| c.is_portable()) {
-        // Breadth-first, remembering the parent of each node to print the path.
-        let mut parent: BTreeMap<&str, &str> = BTreeMap::new();
-        let mut queue = std::collections::VecDeque::from([c.id.as_str()]);
-        let mut seen = BTreeSet::from([c.id.as_str()]);
-        while let Some(id) = queue.pop_front() {
-            let name = names.get(id).copied().unwrap_or(id);
-            if id != c.id && NATIVE_ONLY.contains(&name) {
-                let mut path = vec![name];
-                let mut at = id;
-                while let Some(p) = parent.get(at) {
-                    path.push(names.get(p).copied().unwrap_or(p));
-                    at = p;
-                }
-                path.reverse();
-                errs.push(format!(
-                    "{} ({}) reaches the native-only crate {name}: {}",
-                    c.name,
-                    layer_str(&c.layer),
-                    path.join(" -> ")
-                ));
-                continue;
-            }
-            let skipped = skip.get(id);
-            for next in edges.get(id).into_iter().flatten() {
-                let next_name = names.get(next).copied().unwrap_or(next);
-                if skipped.is_some_and(|s| s.contains(next_name)) {
-                    continue;
-                }
-                if seen.insert(next) {
-                    parent.insert(next, id);
-                    queue.push_back(next);
-                }
-            }
+        let found = walk(&[c.id.as_str()], false, &edges, &names, &skip, &[]);
+        for (name, path) in found {
+            errs.push(format!(
+                "{} ({}) reaches the native-only crate {name}: {}",
+                c.name,
+                layer_str(&c.layer),
+                path.join(" -> ")
+            ));
+        }
+    }
+    for (c, a, starts) in allowed_starts {
+        for (name, path) in walk(&starts, true, &edges, &names, &skip, a.allow) {
+            errs.push(format!(
+                "{} ({}) reaches the native-only crate {name} through its feature `{}`, which \
+                 allows only {:?}: {} -> {}",
+                c.name,
+                layer_str(&c.layer),
+                a.feature,
+                a.allow,
+                c.name,
+                path.join(" -> ")
+            ));
         }
     }
     Ok(errs)
+}
+
+/// Breadth-first from `starts`: each native-only crate not in `allowed` that is reached, with the
+/// path to it (crates are not walked below a native-only crate, allowed or not). The starts
+/// themselves are checked only with `check_starts`.
+fn walk<'a>(
+    starts: &[&'a str],
+    check_starts: bool,
+    edges: &BTreeMap<&'a str, Vec<&'a str>>,
+    names: &BTreeMap<&'a str, &'a str>,
+    skip: &BTreeMap<&str, BTreeSet<String>>,
+    allowed: &[&str],
+) -> Vec<(&'a str, Vec<&'a str>)> {
+    let name_of = |id: &'a str| names.get(id).copied().unwrap_or(id);
+    let mut found = Vec::new();
+    let mut parent: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut queue: std::collections::VecDeque<&str> = starts.iter().copied().collect();
+    let mut seen: BTreeSet<&str> = starts.iter().copied().collect();
+    let roots: BTreeSet<&str> = if check_starts {
+        BTreeSet::new()
+    } else {
+        seen.clone()
+    };
+    while let Some(id) = queue.pop_front() {
+        let name = name_of(id);
+        if !roots.contains(id) && NATIVE_ONLY.contains(&name) {
+            if !allowed.contains(&name) {
+                let mut path = vec![name];
+                let mut at = id;
+                while let Some(p) = parent.get(at) {
+                    path.push(name_of(p));
+                    at = p;
+                }
+                path.reverse();
+                found.push((name, path));
+            }
+            continue;
+        }
+        let skipped = skip.get(id);
+        for next in edges.get(id).into_iter().flatten() {
+            if skipped.is_some_and(|s| s.contains(name_of(next))) {
+                continue;
+            }
+            if seen.insert(next) {
+                parent.insert(next, id);
+                queue.push_back(next);
+            }
+        }
+    }
+    found
 }
 
 /// Checks licence fields, lint headers and `deny_calls` (reads source files).
@@ -1055,6 +1151,126 @@ mod tests {
             &["step"],
         );
         assert_eq!(errors(&m), Vec::<String>::new());
+    }
+
+    /// `pathcraft-nest` with sparrow and rand behind a feature, sparrow reaching the allowed
+    /// crates as in the real graph; `nest_deps` are pathcraft-nest's dependencies, `other` a second
+    /// L2 crate's.
+    fn nest_workspace(nest_deps: Vec<&str>, other: Vec<&str>, sparrow: Vec<&str>) -> Value {
+        meta(
+            &[
+                ("pathcraft-nest", json!(2), None, nest_deps, "crates/nest"),
+                (
+                    "pathcraft-strategy",
+                    json!(2),
+                    None,
+                    other,
+                    "crates/strategy",
+                ),
+            ],
+            &[
+                ("sparrow", sparrow),
+                ("rand", vec!["getrandom"]),
+                ("getrandom", vec!["wasm-bindgen", "js-sys"]),
+                ("web-time", vec!["wasm-bindgen", "js-sys"]),
+                ("wasm-bindgen", vec![]),
+                ("js-sys", vec!["wasm-bindgen"]),
+                ("tokio", vec![]),
+            ],
+        )
+    }
+
+    fn with_nest_feature(m: &mut Value, feature: &str) {
+        with_features(
+            m,
+            "pathcraft-nest",
+            json!({ feature: ["dep:sparrow", "dep:rand"] }),
+            &["sparrow", "rand"],
+            &[],
+        );
+    }
+
+    /// Owner, 2026-11-23: `nest` may reach getrandom, web-time, wasm-bindgen and js-sys.
+    #[test]
+    fn the_nest_feature_may_reach_getrandom_and_the_clock() {
+        let real_sparrow = vec!["getrandom", "web-time", "rand"];
+        let mut m = nest_workspace(vec!["sparrow", "rand"], vec![], real_sparrow.clone());
+        with_nest_feature(&mut m, "nest");
+        assert_eq!(errors(&m), Vec::<String>::new());
+
+        // Without the allowance the same graph fails.
+        let m = nest_workspace(vec!["sparrow", "rand"], vec![], real_sparrow);
+        let e = errors(&m);
+        assert_eq!(e.len(), 2, "{e:?}");
+        assert!(
+            e[0].contains("pathcraft-nest (L2) reaches the native-only crate getrandom"),
+            "{e:?}"
+        );
+        assert!(
+            e[1].contains("pathcraft-nest (L2) reaches the native-only crate web-time"),
+            "{e:?}"
+        );
+    }
+
+    /// The allowance covers only `pathcraft-nest`'s edges into its `nest` dependencies.
+    #[test]
+    fn the_nest_allowance_is_narrow() {
+        let real_sparrow = || vec!["getrandom", "web-time", "rand"];
+
+        // Another crate reaching getrandom, even through the same rand, still fails.
+        let mut m = nest_workspace(vec!["sparrow", "rand"], vec!["rand"], real_sparrow());
+        with_nest_feature(&mut m, "nest");
+        let e = errors(&m);
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert!(
+            e[0].contains("pathcraft-strategy (L2) reaches the native-only crate getrandom: pathcraft-strategy -> rand -> getrandom"),
+            "{e:?}"
+        );
+
+        // Another feature of pathcraft-nest is not allowed.
+        let mut m = nest_workspace(vec!["sparrow", "rand"], vec![], real_sparrow());
+        with_nest_feature(&mut m, "other");
+        let e = errors(&m);
+        assert_eq!(e.len(), 2, "{e:?}");
+        assert!(
+            e[0].contains("pathcraft-nest (L2) reaches the native-only crate getrandom"),
+            "{e:?}"
+        );
+        assert!(
+            e[1].contains("pathcraft-nest (L2) reaches the native-only crate web-time"),
+            "{e:?}"
+        );
+
+        // A dependency of pathcraft-nest outside the feature is checked as usual.
+        let mut m = nest_workspace(vec!["sparrow", "rand"], vec![], real_sparrow());
+        with_features(
+            &mut m,
+            "pathcraft-nest",
+            json!({ "nest": ["dep:sparrow"] }),
+            &["sparrow"],
+            &[],
+        );
+        let e = errors(&m);
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert!(
+            e[0].contains("pathcraft-nest (L2) reaches the native-only crate getrandom: pathcraft-nest -> rand -> getrandom"),
+            "{e:?}"
+        );
+
+        // Below the feature, only the listed crates are allowed.
+        let mut m = nest_workspace(
+            vec!["sparrow", "rand"],
+            vec![],
+            vec!["getrandom", "web-time", "tokio"],
+        );
+        with_nest_feature(&mut m, "nest");
+        let e = errors(&m);
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert!(
+            e[0].contains("reaches the native-only crate tokio through its feature `nest`"),
+            "{e:?}"
+        );
+        assert!(e[0].contains("pathcraft-nest -> sparrow -> tokio"), "{e:?}");
     }
 
     #[test]
