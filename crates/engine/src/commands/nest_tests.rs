@@ -906,12 +906,7 @@ fn a_flood_of_overlapping_instances_is_reported_bounded() {
     let (files, job) = tag_job(100.0, 60.0, move |v| {
         v["setups"][0]["nesting"] = json!({ "instances": list.clone() });
     });
-    let started = std::time::Instant::now();
     let e = job_run(&files, &job).unwrap_err();
-    eprintln!(
-        "{n} coincident instances refused in {:?}",
-        started.elapsed()
-    );
     assert_eq!(e.code, "nest_layout", "{e}");
     let d = layout_diagnostics(&e);
     assert_eq!(d.len(), crate::nesting::MAX_REPORTED + 1, "{d:#?}");

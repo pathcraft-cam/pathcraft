@@ -360,7 +360,9 @@ impl Shell {
 fn copies_by_part(out: &Value) -> String {
     let mut by: Vec<(&str, usize)> = Vec::new();
     for i in out["instances"].as_array().map_or(&[][..], Vec::as_slice) {
-        let Some(p) = i["part"].as_str() else { continue };
+        let Some(p) = i["part"].as_str() else {
+            continue;
+        };
         match by.iter_mut().find(|(q, _)| *q == p) {
             Some((_, n)) => *n += 1,
             None => by.push((p, 1)),
@@ -426,7 +428,10 @@ fn nest_params(
         }
         list.push(e);
     }
-    if !list.iter().any(|e| e["copies"].as_u64().is_some_and(|c| c > 0)) {
+    if !list
+        .iter()
+        .any(|e| e["copies"].as_u64().is_some_and(|c| c > 0))
+    {
         return Err("No part to nest: give a part 1 copy or more".to_owned());
     }
     let mut params = json!({
