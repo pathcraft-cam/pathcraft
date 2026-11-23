@@ -112,7 +112,8 @@ Notes:
 
 Nesting (M5) packs part outlines with sparrow (Gardeyn and Vanden Berghe, arXiv:2509.13329) on
 jagua-rs, its collision detection engine. Both are used unmodified, only in `pathcraft-nest` (L2)
-behind its `nest` feature, which is off by default; `cargo xtask ci` builds, lints and tests the
+behind its `nest` feature, which is off by default and on in `pathcraft-engine`'s default `nest`
+feature (so in the CLI, the MCP server and the app); `cargo xtask ci` builds, lints and tests the
 crate with it, `cargo xtask wasm-check` builds it for wasm32-unknown-unknown, and `deny.toml`
 checks its graph (`[graph] features`). Each row was read from the crate source in
 `~/.cargo/registry/src` (sparrow from its checkout in `~/.cargo/git`); where a crate ships no
@@ -178,12 +179,17 @@ Notes:
 * **Panics and files.** Both crates `unwrap`, `expect` and assert in library code, and sparrow
   creates its thread pool with `unwrap`. sparrow's `util::io` and `util::svg_exporter` use
   `std::fs`; nothing calls them.
-* **What M5.19 must do to stay deterministic**: seed the generator from the job; bound the search
-  by a count (a `Terminator` like the smoke test's), never the clock; use `FailureBased` shrink decay; fix the number of workers;
-  never call the `svg` and file helpers, or `export`, which needs an `Instant`; validate every
-  outline before it reaches jagua-rs (finite coordinates, simple polygons without holes, counts
-  capped) and check the stored placements with PathCraft's own geometry, allowing for jagua-rs's
-  `f32` coordinates; catch an escaped panic, which wasm cannot (architecture §13).
+* **How `job.nest` uses them** (`crates/nest/src/pack.rs`): only sparrow's placement search
+  (`sample::search::search_placement` with `eval::lbf_evaluator::LBFEvaluator`, its
+  left-bottom-fill construction) on a jagua-rs `Layout` whose container is the sheet with
+  holes; not sparrow's optimiser, so no `Terminator`, no shrink decay, no worker threads and no
+  `rand_distr`. The generator is seeded from the job per attempt; the search runs on the
+  calling thread and is bounded by a count of attempts; nothing saves a solution, exports or
+  reads the clock. Every input is validated before it reaches jagua-rs (finite coordinates
+  within 100 m, at most 4096 vertices, simple polygons or their convex hull, no holes, sizes
+  above 0.01 mm, counts capped), and the placements are checked with PathCraft's own `f64`
+  geometry before they are stored, with a margin for jagua-rs's `f32`. jagua-rs still turns
+  items with `f32::sin_cos`, so placements may differ between platforms; they are stored.
 * **Also reached through the feature**, with rows in the tables above and below, their licences
   unchanged (through `nest` they reach L2, not only the UI): `bumpalo`, `cfg-if`,
   `crossbeam-deque`, `crossbeam-epoch`, `crossbeam-utils`, `document-features`, `either`,

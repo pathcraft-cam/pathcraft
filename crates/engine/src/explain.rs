@@ -458,6 +458,22 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Nothing to do; Undo takes it back.",
     ),
     e(
+        "nest_layout",
+        "Parts placed too close",
+        "Placed parts overlap, lie on a clamp, keep-out or flaw, or come closer than the room the \
+         tool needs plus the nesting gap. Nesting never stores such a layout; a layout placed by \
+         hand is still machined and verified.",
+        "Nest the setup again, or move the parts the message names apart.",
+    ),
+    e(
+        "does_not_fit",
+        "Parts do not fit on the stock",
+        "Nesting found no place on the stock for the parts the message names, with the room the \
+         tool needs around each and clear of clamps, keep-outs and flaws. Nothing was changed.",
+        "Use a larger stock, fewer copies, more allowed turns or a smaller gap, or try a larger \
+         search budget or another seed.",
+    ),
+    e(
         "verification_failed",
         "Program failed verification: nothing was written",
         "PathCraft's check of the G-code found at least one problem that makes the program unsafe \

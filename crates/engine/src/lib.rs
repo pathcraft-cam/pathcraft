@@ -84,6 +84,12 @@ pub mod code {
     pub const UNDONE: &str = "undone";
     /// Which step `job.redo` made again (info).
     pub const REDONE: &str = "redone";
+    /// Stored instances of a setup overlap, lie on a fixture, a keep-out or a flaw, or come
+    /// closer than the separation (a warning where the setup is machined; `job.nest` stores no
+    /// such layout).
+    pub const NEST_LAYOUT: &str = "nest_layout";
+    /// `job.nest` found no place on the stock for some instances.
+    pub const DOES_NOT_FIT: &str = "does_not_fit";
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

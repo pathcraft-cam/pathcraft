@@ -2501,6 +2501,885 @@
   },
   {
     "docs": {
+      "body": "Nesting places copies of the setup's parts on its box stock. The parts are those its operations machine, those with instances and those `parts` names (with their `copies`); existing instances keep their ids, new ones are `<part>-<n>`. Each part is its outline seen along +Z (a drawing's regions, a solid's silhouette; holes filled, several pieces as one rigid part). Parts keep `separation` mm apart, by default the largest cutting diameter among the operations machining them plus the setup's nesting `gap`, and keep that far from every fixture, keep-out and flaw; their material stays on the stock. A part turns only by its `nest_rotations`, or by quarter turns when it has none. The search (sparrow on jagua-rs) is random but repeatable: `seed` (default: derived from the job) and `budget` (attempts, default 16) decide it, never the clock. The placements are checked with the true outlines before they are stored; on the session's job (`session: true`) they are one undo step, a job given by `path` or inline comes back in `job`. G-code is made from the stored placements; `job.run` checks them again and warns (`nest_layout`) where hand-edited instances come too close. Call it after adding the parts and their operations, then `job.run`.\n\nErrors: `does_not_fit` names the instances that found no place: use a larger stock, fewer copies, more turns, a smaller separation, or a larger budget or another seed; `invalid_params` for a value out of range, without exactly one of `path`, `session: true` and `job`, or when no operation gives a tool diameter (give `separation`); `unknown_reference` for a setup or part that is not in the job; `unsupported` for a stock that is no box, a fixture in the machine frame, or a part inside another's hole; `invalid_value` or `too_large` for an outline the packer cannot take (it names the part); `nest_layout` when the packed layout fails its check (nothing is stored; another seed); `io` or `part_changed` when a part file cannot be read or has changed; `no_open_job` with `session: true` and no open job; `cancelled`; `invalid_job` when the job is not valid.",
+      "examples": [
+        {
+          "expect": {
+            "error": "no_open_job"
+          },
+          "params": {
+            "session": true
+          },
+          "title": "No job open in the session"
+        },
+        {
+          "expect": {
+            "error": "invalid_params"
+          },
+          "params": {
+            "budget": 0,
+            "job": {
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
+                  "id": "block",
+                  "source": {
+                    "format": "stl",
+                    "path": "part.stl",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "facing": {}
+                      },
+                      "tool": "flat6"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            }
+          },
+          "title": "A budget of no attempts"
+        },
+        {
+          "expect": {
+            "error": "invalid_params"
+          },
+          "params": {
+            "job": {
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
+                  "id": "block",
+                  "source": {
+                    "format": "stl",
+                    "path": "part.stl",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "facing": {}
+                      },
+                      "tool": "flat6"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            },
+            "separation": -2
+          },
+          "title": "A negative separation"
+        },
+        {
+          "expect": {
+            "error": "unknown_reference"
+          },
+          "params": {
+            "job": {
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
+                  "id": "block",
+                  "source": {
+                    "format": "stl",
+                    "path": "part.stl",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "facing": {}
+                      },
+                      "tool": "flat6"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            },
+            "parts": [
+              {
+                "copies": 4,
+                "part": "lid"
+              }
+            ]
+          },
+          "title": "Copies of a part the job does not have"
+        },
+        {
+          "expect": {
+            "error": "io"
+          },
+          "params": {
+            "job": {
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
+                  "id": "block",
+                  "source": {
+                    "format": "stl",
+                    "path": "part.stl",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "facing": {}
+                      },
+                      "tool": "flat6"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            },
+            "parts": [
+              {
+                "copies": 4,
+                "part": "block"
+              }
+            ],
+            "seed": 7
+          },
+          "title": "Four copies of the block, its file not at hand"
+        }
+      ],
+      "read_only": true,
+      "summary": "Pack a setup's part instances onto its stock, apart by the tool diameter plus the gap, clear of fixtures, keep-outs and flaws, and store their placements."
+    },
+    "id": "job.nest",
+    "output_schema": {
+      "$defs": {
+        "Diagnostic": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Location"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            }
+          },
+          "required": [
+            "severity",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "EditResult": {
+          "description": "The result of an edit, undo or redo.",
+          "properties": {
+            "changed": {
+              "description": "JSON pointers into the job of every value the step changed (empty when nothing changed).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "modified": {
+              "type": "boolean"
+            },
+            "op_id": {
+              "description": "The id of the added operation (`op.add`).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "redo": {
+              "description": "Steps that can be redone now.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "undo": {
+              "description": "Steps that can be undone now.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "changed",
+            "modified",
+            "undo",
+            "redo"
+          ],
+          "type": "object"
+        },
+        "Instance": {
+          "additionalProperties": false,
+          "description": "One instance of a part on the stock.",
+          "properties": {
+            "id": {
+              "description": "Unique among the instances of the whole job.",
+              "type": "string"
+            },
+            "part": {
+              "description": "A `parts[].id`.",
+              "type": "string"
+            },
+            "placement": {
+              "$ref": "#/$defs/Placement",
+              "description": "Default: where the part lies."
+            }
+          },
+          "required": [
+            "id",
+            "part"
+          ],
+          "type": "object"
+        },
+        "Location": {
+          "description": "Where a diagnostic points.",
+          "oneOf": [
+            {
+              "description": "A JSON pointer into the command's params.",
+              "properties": {
+                "kind": {
+                  "const": "param",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A place in a file: a JSON pointer, or a line and column.",
+              "properties": {
+                "column": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "file",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An operation by id.",
+              "properties": {
+                "kind": {
+                  "const": "op",
+                  "type": "string"
+                },
+                "op_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "op_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A point in the workpiece frame (mm).",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "point",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A line of a G-code program (1-based).",
+              "properties": {
+                "kind": {
+                  "const": "gcode_line",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "line"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "NestView": {
+          "description": "What `job.nest` did.",
+          "properties": {
+            "attempts": {
+              "description": "The attempts the search made.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "budget": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "edit": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/EditResult"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The edit stored in the session (`session: true`)."
+            },
+            "gap": {
+              "description": "The setup's nesting gap (mm).",
+              "format": "double",
+              "type": "number"
+            },
+            "instances": {
+              "description": "The setup's instances with their placements, in machining order.",
+              "items": {
+                "$ref": "#/$defs/Instance"
+              },
+              "type": "array"
+            },
+            "job": {
+              "description": "The nested job (`path` or `job`), with every default written out."
+            },
+            "min_gap": {
+              "description": "The smallest distance (mm) measured between two parts' outlines, or a part and a\nfixture, keep-out or flaw, within twice the separation plus 1 mm; absent when none came that\nclose.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "seed": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "separation": {
+              "description": "The separation kept (mm).",
+              "format": "double",
+              "type": "number"
+            },
+            "setup": {
+              "type": "string"
+            },
+            "tool_diameter": {
+              "description": "The largest cutting diameter (mm) of the operations that machine the parts, if any.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "setup",
+            "separation",
+            "gap",
+            "seed",
+            "budget",
+            "attempts",
+            "instances"
+          ],
+          "type": "object"
+        },
+        "Placement": {
+          "additionalProperties": false,
+          "description": "Where an instance lies on the stock: the part as its `transform` places it in the job\nframe, turned by `rotation_deg` about `axis` through the job frame's origin and then moved\nby `offset`. A placement moves a part in the plane of the stock only, so `offset` is\nperpendicular to `axis`.",
+          "properties": {
+            "axis": {
+              "description": "The unit vector the instance turns about, in the job frame: the tool axis of the\nsetup's operations. This build places parts about +Z only (`unsupported_axis_mode`\notherwise). Default: `[0, 0, 1]`.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "offset": {
+              "description": "The move in the job frame (mm), perpendicular to `axis`. Default: none.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "rotation_deg": {
+              "description": "The turn in degrees, counter-clockwise seen from the tip of `axis`. Default: 0.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "type": "object"
+        },
+        "Severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A command's result: the value plus every warning (warnings never vanish).",
+      "properties": {
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "type": "array"
+        },
+        "value": {
+          "$ref": "#/$defs/NestView"
+        }
+      },
+      "required": [
+        "value",
+        "diagnostics"
+      ],
+      "title": "Output",
+      "type": "object"
+    },
+    "params_schema": {
+      "$defs": {
+        "NestPart": {
+          "additionalProperties": false,
+          "description": "Instances of one part to place.",
+          "properties": {
+            "copies": {
+              "description": "How many instances (1 to 4096).",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "part": {
+              "description": "A `parts[].id`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "part",
+            "copies"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "budget": {
+          "default": null,
+          "description": "The most attempts the search makes (1 to 1000); each places every instance once, the\nfirst that places them all is kept. Default: 16.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "job": {
+          "default": null,
+          "description": "The job itself; the nested job comes back in `job`."
+        },
+        "parts": {
+          "description": "How many instances of which parts to place (each part once, 1 to 4096 copies). Parts the\nlist leaves out keep their number of instances, or get one if the setup's operations\nmachine them. Default: the setup's parts as they are.",
+          "items": {
+            "$ref": "#/$defs/NestPart"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "path": {
+          "default": null,
+          "description": "Path of the job file; the nested job comes back in `job`, nothing is written. Give this,\n`session` or `job`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seed": {
+          "default": null,
+          "description": "The seed of the search. Default: a number derived from the nesting problem, so the same\njob nests the same way every time.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "separation": {
+          "default": null,
+          "description": "The least distance (mm, 0 to 1000) between the material of two parts, and between a\npart and a fixture, keep-out or flaw. Default: the largest cutting diameter of the\noperations that machine the parts plus the nesting `gap`.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "session": {
+          "default": false,
+          "description": "True: the job open in the session; the placements are stored there as one undo step.",
+          "type": "boolean"
+        },
+        "setup": {
+          "default": null,
+          "description": "The setup id. Default: the job's only setup.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "NestParams",
+      "type": "object"
+    }
+  },
+  {
+    "docs": {
       "body": "Call it to start a job from nothing; to start from an existing job or a built-in example, use `job.open`. The job has no tools, parts or setups yet; add them with `job.edit` and `op.add`. Returns the job as `job.get` does. It replaces the open job and its history.\n\nErrors: `invalid_job` when `machine` is not an id of the machine library (`machine.list` lists them); `unsaved_changes` when the open job has unsaved edits: save them with `job.save`, or pass `discard: true` to drop them.",
       "examples": [
         {

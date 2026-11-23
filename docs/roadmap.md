@@ -913,10 +913,21 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - An index selection (`curves`, `regions`) on a part with several instances in a setup is
   `unsupported`. To mean "these curves of every instance", `strategy::planar` and the
   reference's own reading (`reference::select`, an owner path, D36) both have to read it so.
-- Nothing checks that the instances of a setup keep clear of each other, of the keep-outs, the
-  flaws and the fixtures, or keep the `gap`: `job.nest` (M5.19) packs them so, and a placement
-  edited by hand is judged only by the oracle, against the placed parts. The check needs the
-  part outlines of M5.18.
+- `job.nest` places each part once by sparrow's left-bottom-fill construction and keeps the
+  first attempt that places every instance; it does not compact the layout. sparrow's
+  strip-length optimiser would pack denser but takes no holes (its collision tracker knows only
+  other items and the strip's exterior): compaction on a sheet with holes needs that upstream,
+  or a search of PathCraft's own. The owner accepted the uncompacted layout for v1 and left
+  denser packing to v1.x (2026-11-23).
+- A part of several regions is packed as their convex hull, which wastes the room between the
+  pieces; a bridged union of the regions would be tighter.
+- The separation is one number for the whole setup (the largest tool machining any packed part);
+  a separation per pair of parts from the tools that cut each would pack parts cut with small
+  tools closer.
+- A fixture is a hole of the sheet wherever its footprint is, whatever its height (a clamp
+  under the stock included).
+- The CLI reaches `job.nest` through `call` only; a friendly `nest` subcommand that writes the
+  nested job would save the `job.save` round trip of a session.
 - A keep-out or a flaw is a box. A flaw with an outline (a polygon standing along the
   placements' axis) is a further shape variant, an additive change.
 

@@ -1,0 +1,807 @@
+//! `job.nest` (M5.19): a setup's instances packed onto its stock and their placements stored as
+//! one edit (`pathcraft_nest`, architecture §3 "Nesting").
+//!
+//! **What is packed.** The setup's parts: every part an operation of the setup machines, every
+//! part with instances in it, and every part `parts` names. Each gets `copies` instances when
+//! `parts` names it, else as many as it has, else one. Existing instances keep their ids (the
+//! first ones of a part, in their order); new ones are `<part>-<n>`, the first free n.
+//!
+//! **Separation.** Parts keep `separation` mm between their material: by default the largest
+//! cutting diameter among the setup's operations that machine the packed parts (a tool's
+//! nominal or measured diameter, whichever is larger; a laser's spot) plus the setup's nesting
+//! `gap`. A profile outside a part sweeps a band one tool diameter wide around it, so two parts
+//! that far apart are each cut without touching the other, and the gap is left on top. The
+//! largest tool counts because the packer knows no per-part tool. Fixtures (their footprint,
+//! whatever their height), keep-outs and flaws keep the same separation from every part; a
+//! part's material stays on the stock.
+//!
+//! **Outlines.** Each part's outline (`strategy::outline`, its silhouette seen along +Z) is grown
+//! by half the separation plus the packer's margin (`pathcraft_nest::margin`) and made a polygon
+//! that holds it (`pathcraft_nest::shape`): holes filled, arcs replaced by edges outside them,
+//! several regions joined by their convex hull. The stock is grown by half the separation, the
+//! holes by the same as the parts.
+//!
+//! **Turns.** A part's `nest_rotations`, or the quarter turns (`nesting::DEFAULT_TURNS`) when
+//! it has none. Stored turns are exactly those values.
+//!
+//! **Search.** `pathcraft_nest::pack`: sparrow's placement search on jagua-rs, `budget`
+//! attempts at most, seeded by `seed` or by a number derived from the nesting problem (the
+//! setup, its stock, fixtures and nesting parameters, the instances' ids and parts, the parts'
+//! files, transforms and turns, the separation), so nesting the same job again gives the same
+//! placements and changes nothing. Placements' moves are rounded to 0.1 µm.
+//!
+//! **Check.** Before anything is stored, the placements are checked with the parts' true
+//! outlines in `f64` (`pathcraft_nest::check`, `strategy::outline::check_holes`): every part on
+//! the stock, no two parts and no part and hole closer than the separation. A layout that fails
+//! is a `nest_layout` error and nothing is stored. `job.run` runs the same check on stored
+//! placements (`nesting::check_stored`).
+//!
+//! **Storing.** On the session's job the new `nesting` is one undo step, as `job.edit` makes
+//! it; a job given by `path` or inline comes back with the placements in `job` (nothing is
+//! written).
+
+use crate::Command;
+use crate::CommandDocs;
+use crate::CommandError;
+use crate::Ctx;
+use crate::Diagnostic;
+use crate::Example;
+use crate::Expect;
+use crate::Location;
+use crate::Output;
+use crate::Severity;
+use crate::code;
+use crate::commands::edit::EditResult;
+use crate::commands::job::example_job;
+use crate::edit::PatchOp;
+use crate::load::JobSource;
+use crate::load::Loaded;
+use crate::load::PartGeom;
+use crate::load::load_job;
+use crate::load::load_part;
+use crate::nesting;
+use crate::pipeline;
+use pathcraft_geom::Vec2;
+use pathcraft_job::Instance;
+use pathcraft_job::MAX_INSTANCES;
+use pathcraft_job::Nesting;
+use pathcraft_job::Placement;
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde::Serialize;
+use serde_json::Value;
+use serde_json::json;
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+
+pub struct Nest;
+
+/// The attempts of the search when `budget` is not given.
+pub const DEFAULT_BUDGET: u32 = 16;
+/// The largest `separation` (mm).
+pub const MAX_SEPARATION: f64 = 1000.0;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NestParams {
+    /// Path of the job file; the nested job comes back in `job`, nothing is written. Give this,
+    /// `session` or `job`.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// True: the job open in the session; the placements are stored there as one undo step.
+    #[serde(default)]
+    pub session: bool,
+    /// The job itself; the nested job comes back in `job`.
+    #[serde(default)]
+    pub job: Option<Value>,
+    /// The setup id. Default: the job's only setup.
+    #[serde(default)]
+    pub setup: Option<String>,
+    /// How many instances of which parts to place (each part once, 1 to 4096 copies). Parts the
+    /// list leaves out keep their number of instances, or get one if the setup's operations
+    /// machine them. Default: the setup's parts as they are.
+    #[serde(default)]
+    pub parts: Option<Vec<NestPart>>,
+    /// The seed of the search. Default: a number derived from the nesting problem, so the same
+    /// job nests the same way every time.
+    #[serde(default)]
+    pub seed: Option<u64>,
+    /// The most attempts the search makes (1 to 1000); each places every instance once, the
+    /// first that places them all is kept. Default: 16.
+    #[serde(default)]
+    pub budget: Option<u32>,
+    /// The least distance (mm, 0 to 1000) between the material of two parts, and between a
+    /// part and a fixture, keep-out or flaw. Default: the largest cutting diameter of the
+    /// operations that machine the parts plus the nesting `gap`.
+    #[serde(default)]
+    pub separation: Option<f64>,
+}
+
+/// Instances of one part to place.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NestPart {
+    /// A `parts[].id`.
+    pub part: String,
+    /// How many instances (1 to 4096).
+    pub copies: usize,
+}
+
+/// What `job.nest` did.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct NestView {
+    pub setup: String,
+    /// The separation kept (mm).
+    pub separation: f64,
+    /// The largest cutting diameter (mm) of the operations that machine the parts, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_diameter: Option<f64>,
+    /// The setup's nesting gap (mm).
+    pub gap: f64,
+    pub seed: u64,
+    pub budget: u32,
+    /// The attempts the search made.
+    pub attempts: u32,
+    /// The smallest distance (mm) measured between two parts' outlines, or a part and a
+    /// fixture, keep-out or flaw, within twice the separation plus 1 mm; absent when none came that
+    /// close.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_gap: Option<f64>,
+    /// The setup's instances with their placements, in machining order.
+    pub instances: Vec<Instance>,
+    /// The edit stored in the session (`session: true`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edit: Option<EditResult>,
+    /// The nested job (`path` or `job`), with every default written out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub job: Option<Value>,
+}
+
+fn param(pointer: &str) -> Location {
+    Location::Param {
+        pointer: pointer.to_owned(),
+    }
+}
+
+fn bad(pointer: &str, message: impl Into<String>) -> CommandError {
+    CommandError::new(code::INVALID_PARAMS, message).at(param(pointer))
+}
+
+impl Command for Nest {
+    const ID: &'static str = "job.nest";
+    type Params = NestParams;
+    type Output = NestView;
+
+    fn docs() -> CommandDocs {
+        CommandDocs {
+            summary: "Pack a setup's part instances onto its stock, apart by the tool diameter plus the gap, clear of fixtures, keep-outs and flaws, and store their placements.".into(),
+            body: "Nesting places copies of the setup's parts on its box stock. The parts are \
+                   those its operations machine, those with instances and those `parts` names \
+                   (with their `copies`); existing instances keep their ids, new ones are \
+                   `<part>-<n>`. Each part is its outline seen along +Z (a drawing's regions, a \
+                   solid's silhouette; holes filled, several pieces as one rigid part). Parts \
+                   keep `separation` mm apart, by default the largest cutting diameter among \
+                   the operations machining them plus the setup's nesting `gap`, and keep that \
+                   far from every fixture, keep-out and flaw; their material stays on the \
+                   stock. A part turns only by its `nest_rotations`, or by quarter turns when it \
+                   has none. The search (sparrow on jagua-rs) is random but repeatable: `seed` \
+                   (default: derived from the job) and `budget` (attempts, default 16) decide \
+                   it, never the clock. The placements are checked with the true outlines \
+                   before they are stored; on the session's job (`session: true`) they are one \
+                   undo step, a job given by `path` or inline comes back in `job`. G-code is \
+                   made from the stored placements; `job.run` checks them again and warns \
+                   (`nest_layout`) where hand-edited instances come too close. Call it after \
+                   adding the parts and their operations, then `job.run`.\n\n\
+                   Errors: `does_not_fit` names the instances that found no place: use a larger \
+                   stock, fewer copies, more turns, a smaller separation, or a larger budget or \
+                   another seed; `invalid_params` for a value out of range, without exactly one \
+                   of `path`, `session: true` and `job`, or when no operation gives a tool \
+                   diameter (give `separation`); `unknown_reference` for a setup or part that \
+                   is not in the job; `unsupported` for a stock that is no box, a fixture in \
+                   the machine frame, or a part inside another's hole; `invalid_value` or \
+                   `too_large` for an outline the packer cannot take (it names the part); \
+                   `nest_layout` when the packed layout fails its check (nothing is stored; \
+                   another seed); `io` or `part_changed` when a part file cannot be read or has \
+                   changed; `no_open_job` with `session: true` and no open job; `cancelled`; \
+                   `invalid_job` when the job is not valid."
+                .into(),
+            read_only: true,
+            examples: vec![
+                Example {
+                    title: "No job open in the session".into(),
+                    before: vec![],
+                    params: json!({ "session": true }),
+                    expect: Expect::Error(code::NO_OPEN_JOB.into()),
+                },
+                Example {
+                    title: "A budget of no attempts".into(),
+                    before: vec![],
+                    params: json!({ "job": example_job(), "budget": 0 }),
+                    expect: Expect::Error(code::INVALID_PARAMS.into()),
+                },
+                Example {
+                    title: "A negative separation".into(),
+                    before: vec![],
+                    params: json!({ "job": example_job(), "separation": -2 }),
+                    expect: Expect::Error(code::INVALID_PARAMS.into()),
+                },
+                Example {
+                    title: "Copies of a part the job does not have".into(),
+                    before: vec![],
+                    params: json!({ "job": example_job(), "parts": [{ "part": "lid", "copies": 4 }] }),
+                    expect: Expect::Error(code::UNKNOWN_REFERENCE.into()),
+                },
+                Example {
+                    title: "Four copies of the block, its file not at hand".into(),
+                    before: vec![],
+                    params: json!({ "job": example_job(), "parts": [{ "part": "block", "copies": 4 }], "seed": 7 }),
+                    expect: Expect::Error(code::IO.into()),
+                },
+            ],
+        }
+    }
+
+    fn run(ctx: &mut Ctx, p: NestParams) -> Result<Output<NestView>, CommandError> {
+        let budget = p.budget.unwrap_or(DEFAULT_BUDGET);
+        if !(1..=pathcraft_nest::MAX_ATTEMPTS).contains(&budget) {
+            return Err(bad(
+                "/budget",
+                format!(
+                    "budget {budget} is outside 1 to {} attempts",
+                    pathcraft_nest::MAX_ATTEMPTS
+                ),
+            ));
+        }
+        if let Some(s) = p.separation
+            && !(s.is_finite() && (0.0..=MAX_SEPARATION).contains(&s))
+        {
+            return Err(bad(
+                "/separation",
+                format!("separation {s} mm is outside 0 to {MAX_SEPARATION}"),
+            ));
+        }
+        if let Some(list) = &p.parts {
+            if list.is_empty() {
+                return Err(bad(
+                    "/parts",
+                    "`parts` names no part; leave it out to nest the setup's parts",
+                ));
+            }
+            let mut seen = BTreeSet::new();
+            for (i, e) in list.iter().enumerate() {
+                if !(1..=MAX_INSTANCES).contains(&e.copies) {
+                    return Err(bad(
+                        &format!("/parts/{i}/copies"),
+                        format!("{} copies; give 1 to {MAX_INSTANCES}", e.copies),
+                    ));
+                }
+                if !seen.insert(e.part.as_str()) {
+                    return Err(bad(
+                        &format!("/parts/{i}/part"),
+                        format!("part `{}` is named twice", e.part),
+                    ));
+                }
+            }
+        }
+        let loaded = load_job(
+            ctx,
+            &JobSource {
+                path: p.path.clone(),
+                job: p.job.clone(),
+                session: p.session,
+            },
+        )?;
+        let si = pipeline::setup_index(&loaded, p.setup.as_deref())?;
+        if let Some(list) = &p.parts {
+            for (i, e) in list.iter().enumerate() {
+                if loaded.job.part(&e.part).is_none() {
+                    return Err(CommandError::new(
+                        code::UNKNOWN_REFERENCE,
+                        format!("no part `{}` in the job", e.part),
+                    )
+                    .at(param(&format!("/parts/{i}/part"))));
+                }
+            }
+        }
+        let job = &loaded.job;
+        let s = job
+            .setups
+            .get(si)
+            .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no setup"))?;
+        let Some(sheet) = nesting::sheet(s) else {
+            return Err(CommandError::new(
+                code::UNSUPPORTED,
+                "instances are placed on a stock of a given size; give the stock as a `box`",
+            )
+            .at(loaded.locate(&format!("/setups/{si}/stock/shape"))));
+        };
+        let fail = |e: pathcraft_strategy::StrategyError| pipeline::strategy_error(&loaded, e);
+        let holes = nesting::sheet_holes(s, si).map_err(fail)?;
+
+        let instances = plan(job, si, p.parts.as_deref())?;
+        if instances.is_empty() {
+            return Err(bad(
+                "/parts",
+                "nothing to nest: no operation of the setup machines a part, no part has \
+                 instances and `parts` names none",
+            ));
+        }
+        let ids: BTreeSet<String> = instances.iter().map(|i| i.part.clone()).collect();
+        let gap = s.nesting.as_ref().map_or(0.0, |n| n.gap);
+        let tool = nesting::tool_diameter(job, s, &ids);
+        let mut diagnostics = Vec::new();
+        let separation = match (p.separation, tool) {
+            (Some(sep), tool) => {
+                let need = tool.unwrap_or(0.0) + gap;
+                if sep < need {
+                    diagnostics.push(Diagnostic::new(
+                        Severity::Warning,
+                        code::NEST_LAYOUT,
+                        format!(
+                            "the separation of {sep} mm is less than the largest tool's {} mm \
+                             plus the gap of {gap} mm: a tool may cut into a neighbouring \
+                             part, which job.run's verification then reports",
+                            tool.unwrap_or(0.0)
+                        ),
+                        Some(param("/separation")),
+                    ));
+                }
+                sep
+            }
+            (None, Some(d)) => d + gap,
+            (None, None) => {
+                return Err(bad(
+                    "/separation",
+                    "no operation of the setup machines the parts to nest, so no tool \
+                     diameter gives their separation; give `separation`",
+                ));
+            }
+        };
+        if !(separation.is_finite() && separation <= MAX_SEPARATION) {
+            return Err(bad(
+                "/separation",
+                format!("the separation of {separation} mm is above {MAX_SEPARATION}"),
+            ));
+        }
+        let why = match (p.separation, tool) {
+            (Some(_), _) => "as given".to_owned(),
+            (None, Some(d)) => format!("the largest tool's {d} mm plus the gap of {gap} mm"),
+            (None, None) => String::new(),
+        };
+
+        // The parts, their true outlines and their packer's polygons.
+        let mut geoms: BTreeMap<String, (usize, PartGeom)> = BTreeMap::new();
+        for id in &ids {
+            ctx.checkpoint()?;
+            let Some((pi, part)) = job.parts.iter().enumerate().find(|(_, q)| &q.id == id) else {
+                continue;
+            };
+            let (geom, d) = load_part(ctx, &loaded, pi, part, true)?;
+            diagnostics.extend(d);
+            geoms.insert(id.clone(), (pi, geom));
+        }
+        let diameter = geoms
+            .values()
+            .map(|(_, g)| {
+                let b = g.bbox();
+                let (w, h) = (b.max.x - b.min.x, b.max.y - b.min.y);
+                (w * w + h * h).sqrt()
+            })
+            .fold(0.0, f64::max)
+            + separation;
+        let half_sep = separation / 2.0;
+        let area = sheet.grown(half_sep);
+        let half_diagonal = 0.5 * (area.max - area.min).length();
+        let margin = pathcraft_nest::margin(half_diagonal, diameter);
+        let mut outlines = BTreeMap::new();
+        let mut shapes = BTreeMap::new();
+        for (id, (pi, geom)) in &geoms {
+            let at = format!("/parts/{pi}");
+            let raw = nesting::outline_of(geom, 0.0, &ctx.cancel, &at).map_err(fail)?;
+            let grown =
+                nesting::outline_of(geom, half_sep + margin, &ctx.cancel, &at).map_err(fail)?;
+            let shape = pathcraft_nest::shape::shape(&grown.regions, *pi)
+                .map_err(|e| fail(nesting::nest_error(e, &at, |k| Some(format!("/parts/{k}")))))?;
+            outlines.insert(id.clone(), raw);
+            shapes.insert(id.clone(), shape);
+        }
+
+        let mut items = Vec::with_capacity(instances.len());
+        for inst in &instances {
+            let (Some(shape), Some(part)) = (shapes.get(&inst.part), job.part(&inst.part)) else {
+                return Err(CommandError::new(
+                    code::INVALID_JOB,
+                    format!("instance `{}`: no part `{}`", inst.id, inst.part),
+                ));
+            };
+            items.push(Item {
+                points: shape.points.clone(),
+                turns: nesting::turns(part),
+            });
+        }
+        let pack_sheet = PackSheet {
+            area,
+            holes: holes
+                .iter()
+                .map(|h| h.rect.grown(half_sep + margin))
+                .collect(),
+        };
+        let seed = p
+            .seed
+            .unwrap_or_else(|| derived_seed(job, si, &instances, separation));
+        let (placements, attempts) = pack(
+            ctx,
+            &loaded,
+            si,
+            &instances,
+            &items,
+            &pack_sheet,
+            seed,
+            budget,
+        )?;
+
+        let mut placed = instances;
+        for (inst, pl) in placed.iter_mut().zip(&placements) {
+            inst.placement = Placement {
+                offset: [round(pl.offset.x), round(pl.offset.y), 0.0],
+                rotation_deg: pl.angle_deg,
+                ..Placement::default()
+            };
+        }
+
+        // The check of what is stored, with the true outlines in f64.
+        let (problems, min_gap) = nesting::check_layout(
+            si,
+            &placed,
+            &outlines,
+            sheet,
+            &holes,
+            separation,
+            &why,
+            &ctx.cancel,
+        )
+        .map_err(fail)?;
+        if let Some(first) = problems.first() {
+            let mut e = CommandError::new(
+                code::NEST_LAYOUT,
+                format!(
+                    "the packed layout failed its check, so nothing was stored (another seed \
+                     may pass): {}",
+                    first.message
+                ),
+            );
+            e.diagnostics = problems
+                .iter()
+                .map(|q| {
+                    Diagnostic::new(Severity::Error, code::NEST_LAYOUT, q.message.clone(), None)
+                })
+                .collect();
+            return Err(e);
+        }
+
+        let mut nesting_value: Nesting = s.nesting.clone().unwrap_or_default();
+        nesting_value.instances = placed.clone();
+        let value = serde_json::to_value(&nesting_value)
+            .map_err(|e| CommandError::new(code::INVALID_JOB, format!("the nesting: {e}")))?;
+        let pointer = format!("/setups/{si}/nesting");
+        ctx.checkpoint()?;
+        let summary = format!(
+            "nest {} instances on setup `{}` (seed {seed})",
+            placed.len(),
+            s.id
+        );
+        let setup_id = s.id.clone();
+        let (edit, job_out) = if loaded.session {
+            let new = crate::commands::edit::apply_and_validate(
+                ctx,
+                &[PatchOp::Add {
+                    path: pointer,
+                    value,
+                }],
+                "/setup",
+            )?;
+            let out = crate::commands::edit::commit(ctx, new, Self::ID, summary, None)?;
+            diagnostics.extend(out.diagnostics);
+            (Some(out.value), None)
+        } else {
+            let mut v = serde_json::to_value(&loaded.job)
+                .map_err(|e| CommandError::new(code::INVALID_JOB, format!("the job: {e}")))?;
+            match v.pointer_mut(&format!("/setups/{si}")) {
+                Some(Value::Object(o)) => {
+                    o.insert("nesting".into(), value);
+                }
+                _ => return Err(CommandError::new(code::INVALID_JOB, "no setup")),
+            }
+            let new = crate::commands::edit::validate(ctx, &v, "/job")?;
+            let out = serde_json::to_value(&new)
+                .map_err(|e| CommandError::new(code::INVALID_JOB, format!("the job: {e}")))?;
+            (None, Some(out))
+        };
+        Ok(Output {
+            value: NestView {
+                setup: setup_id,
+                separation,
+                tool_diameter: tool,
+                gap,
+                seed,
+                budget,
+                attempts,
+                min_gap,
+                instances: placed,
+                edit,
+                job: job_out,
+            },
+            diagnostics,
+        })
+    }
+}
+
+/// `x` rounded to 0.1 µm.
+fn round(x: f64) -> f64 {
+    (x * 1e4).round() / 1e4
+}
+
+/// One instance's polygon and turns.
+#[cfg_attr(not(feature = "nest"), allow(dead_code))]
+struct Item {
+    points: Vec<Vec2>,
+    turns: Vec<f64>,
+}
+
+/// The sheet as the packer takes it.
+#[cfg_attr(not(feature = "nest"), allow(dead_code))]
+struct PackSheet {
+    area: pathcraft_nest::Rect,
+    holes: Vec<pathcraft_nest::Rect>,
+}
+
+/// The instances setup `si` will hold (module docs, "What is packed"), unplaced.
+fn plan(
+    job: &pathcraft_job::Job,
+    si: usize,
+    parts: Option<&[NestPart]>,
+) -> Result<Vec<Instance>, CommandError> {
+    let Some(s) = job.setups.get(si) else {
+        return Ok(Vec::new());
+    };
+    let existing: Vec<&Instance> = s.nesting.iter().flat_map(|n| &n.instances).collect();
+    let machined: BTreeSet<&str> = s
+        .operations
+        .iter()
+        .filter_map(|op| match (&op.geometry.part, job.parts.as_slice()) {
+            (Some(id), _) => Some(id.as_str()),
+            (None, [only]) => Some(only.id.as_str()),
+            _ => None,
+        })
+        .collect();
+    let listed: BTreeMap<&str, usize> = parts
+        .unwrap_or_default()
+        .iter()
+        .map(|e| (e.part.as_str(), e.copies))
+        .collect();
+    let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+    for part in &job.parts {
+        let id = part.id.as_str();
+        let have = existing.iter().filter(|i| i.part == id).count();
+        let n = match listed.get(id) {
+            Some(&c) => c,
+            None if have > 0 => have,
+            None if machined.contains(id) => 1,
+            None => 0,
+        };
+        if n > 0 {
+            count.insert(id, n);
+        }
+    }
+    let total: usize = count.values().sum();
+    if total > MAX_INSTANCES {
+        return Err(CommandError::new(
+            code::TOO_LARGE,
+            format!("{total} instances; a setup holds at most {MAX_INSTANCES}"),
+        )
+        .at(param("/parts")));
+    }
+    let mut used: BTreeSet<String> = job
+        .setups
+        .iter()
+        .enumerate()
+        .filter(|(k, _)| *k != si)
+        .flat_map(|(_, s)| s.nesting.iter().flat_map(|n| &n.instances))
+        .map(|i| i.id.clone())
+        .collect();
+    let mut out = Vec::with_capacity(total);
+    let mut kept: BTreeMap<&str, usize> = BTreeMap::new();
+    for inst in &existing {
+        let want = count.get(inst.part.as_str()).copied().unwrap_or(0);
+        let k = kept.entry(inst.part.as_str()).or_default();
+        if *k < want && !used.contains(&inst.id) {
+            *k += 1;
+            used.insert(inst.id.clone());
+            out.push(Instance {
+                id: inst.id.clone(),
+                part: inst.part.clone(),
+                placement: Placement::default(),
+            });
+        }
+    }
+    for part in &job.parts {
+        let id = part.id.as_str();
+        let want = count.get(id).copied().unwrap_or(0);
+        let have = kept.get(id).copied().unwrap_or(0);
+        let mut n = 1usize;
+        for _ in have..want {
+            while used.contains(&format!("{id}-{n}")) {
+                n += 1;
+            }
+            let new = format!("{id}-{n}");
+            used.insert(new.clone());
+            out.push(Instance {
+                id: new,
+                part: id.to_owned(),
+                placement: Placement::default(),
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// The default seed: the first 8 bytes of the SHA-256 of the nesting problem (module docs).
+fn derived_seed(
+    job: &pathcraft_job::Job,
+    si: usize,
+    instances: &[Instance],
+    separation: f64,
+) -> u64 {
+    let s = job.setups.get(si);
+    // A setup without `nesting` reads as the defaults, so nesting it again keeps the seed.
+    let n = s.and_then(|s| s.nesting.clone()).unwrap_or_default();
+    let problem = json!({
+        "nest": "pathcraft.nest/1",
+        "setup": s.map(|s| &s.id),
+        "stock": s.map(|s| &s.stock),
+        "fixtures": s.map(|s| &s.fixtures),
+        "gap": n.gap,
+        "keep_outs": n.keep_outs,
+        "flaws": n.flaws,
+        "instances": instances.iter().map(|i| [&i.id, &i.part]).collect::<Vec<_>>(),
+        "parts": job.parts.iter().map(|p| json!({
+            "id": p.id, "sha256": p.source.sha256, "transform": p.transform,
+            "units": p.units_in_file, "turns": p.nest_rotations,
+        })).collect::<Vec<_>>(),
+        "separation": separation,
+    });
+    let d = crate::sha256::digest(problem.to_string().as_bytes());
+    let mut b = [0u8; 8];
+    for (o, i) in b.iter_mut().zip(d) {
+        *o = i;
+    }
+    u64::from_be_bytes(b)
+}
+
+/// Runs the packer; its failures become located errors.
+#[cfg(feature = "nest")]
+#[allow(clippy::too_many_arguments)]
+fn pack(
+    ctx: &Ctx,
+    loaded: &Loaded,
+    si: usize,
+    instances: &[Instance],
+    items: &[Item],
+    sheet: &PackSheet,
+    seed: u64,
+    budget: u32,
+) -> Result<(Vec<pathcraft_nest::Placement>, u32), CommandError> {
+    use pathcraft_nest::pack::PackError;
+    let pack_items: Vec<pathcraft_nest::pack::PackItem> = items
+        .iter()
+        .map(|i| pathcraft_nest::pack::PackItem {
+            points: i.points.clone(),
+            rotations_deg: i.turns.clone(),
+        })
+        .collect();
+    let s = pathcraft_nest::pack::Sheet {
+        area: sheet.area,
+        holes: sheet.holes.clone(),
+    };
+    let part_at = |k: usize| {
+        instances
+            .get(k)
+            .and_then(|i| loaded.job.parts.iter().position(|p| p.id == i.part))
+            .map(|pi| format!("/parts/{pi}"))
+    };
+    let stock_at = format!("/setups/{si}/stock");
+    match pathcraft_nest::pack::pack(
+        &pack_items,
+        &s,
+        pathcraft_nest::pack::Budget {
+            seed,
+            attempts: budget,
+        },
+        &ctx.cancel,
+    ) {
+        Ok(p) => Ok((p.placements, p.attempts)),
+        Err(PackError::Nest(pathcraft_nest::NestError::Cancelled)) => Err(crate::cancelled()),
+        Err(PackError::Nest(e)) => Err(pipeline::strategy_error(
+            loaded,
+            nesting::nest_error(e, &stock_at, part_at),
+        )),
+        Err(PackError::DoesNotFit {
+            larger,
+            unplaced,
+            attempts,
+        }) => {
+            let name = |k: &usize| {
+                instances
+                    .get(*k)
+                    .map(|i| format!("`{}` (part `{}`)", i.id, i.part))
+                    .unwrap_or_default()
+            };
+            let (list, why) = if larger.is_empty() {
+                (
+                    &unplaced,
+                    format!(
+                        "found no place on the stock in {attempts} attempts (seed {seed}); a \
+                         larger stock, fewer copies, more turns (`nest_rotations`), a smaller \
+                         separation, a larger `budget` or another seed may help"
+                    ),
+                )
+            } else {
+                (
+                    &larger,
+                    "are larger than the stock in every turn they may take, with the \
+                     separation around them"
+                        .to_owned(),
+                )
+            };
+            let names: Vec<String> = list.iter().map(name).collect();
+            let mut e = CommandError::new(
+                code::DOES_NOT_FIT,
+                format!(
+                    "{} {} {why}; nothing was stored",
+                    if names.len() == 1 {
+                        "instance"
+                    } else {
+                        "instances"
+                    },
+                    names.join(", ")
+                ),
+            )
+            .at(loaded.locate(&stock_at));
+            e.diagnostics = list
+                .iter()
+                .map(|k| {
+                    Diagnostic::new(
+                        Severity::Error,
+                        code::DOES_NOT_FIT,
+                        format!("instance {} does not fit on the stock", name(k)),
+                        part_at(*k).map(|p| loaded.locate(&p)),
+                    )
+                })
+                .collect();
+            Err(e)
+        }
+    }
+}
+
+/// Without the `nest` feature there is no packer.
+#[cfg(not(feature = "nest"))]
+#[allow(clippy::too_many_arguments)]
+fn pack(
+    _ctx: &Ctx,
+    _loaded: &Loaded,
+    _si: usize,
+    _instances: &[Instance],
+    _items: &[Item],
+    _sheet: &PackSheet,
+    _seed: u64,
+    _budget: u32,
+) -> Result<(Vec<pathcraft_nest::Placement>, u32), CommandError> {
+    Err(CommandError::new(
+        code::UNSUPPORTED,
+        "this build has no nesting (pathcraft-engine's `nest` feature)",
+    ))
+}
+
+#[cfg(test)]
+#[path = "nest_tests.rs"]
+mod tests;

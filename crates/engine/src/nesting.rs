@@ -9,9 +9,12 @@
 //! its parts back unchanged.
 //!
 //! Where a setup is machined or verified, an instance that reaches beyond the stock, seen
-//! along the placement's axis, is refused ([`Stock::Holds`]). Whether two instances overlap,
-//! or one lies on a keep-out, a flaw or a fixture, is not checked here: that needs the parts'
-//! outlines.
+//! along the placement's axis, is refused ([`Stock::Holds`]), and the layout is checked with
+//! the parts' outlines ([`check_stored`], `pathcraft_nest::check`): instances that overlap,
+//! lie on a fixture, a keep-out or a flaw, or come closer than the separation are `nest_layout`
+//! warnings (the oracle judges the program against every placed part); an instance in another
+//! instance's hole is `unsupported`. `job.nest` (`commands::nest`) packs instances so and runs
+//! the same check before it stores them.
 //!
 //! Source: a rigid motion in homogeneous coordinates, a turn about an axis through the origin
 //! followed by a move (Shirley and Marschner, *Fundamentals of Computer Graphics*, 3rd ed.,
@@ -27,7 +30,9 @@ use pathcraft_job::Placement;
 use pathcraft_job::Setup;
 use pathcraft_job::StockShape;
 use pathcraft_mesh::Mesh;
+use pathcraft_strategy::outline;
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 /// How far (mm) an instance may reach beyond the stock before it counts as outside: room for
@@ -208,6 +213,350 @@ fn on_stock(
                 ),
             ));
         }
+    }
+    Ok(())
+}
+
+/// The turns nesting gives an instance of a part without `nest_rotations` (whose format default,
+/// any turn, is no list a packer can try): the quarter turns, which keep a drawing's axis-aligned
+/// edges axis-aligned.
+pub const DEFAULT_TURNS: [f64; 4] = [0.0, 90.0, 180.0, 270.0];
+
+/// The turns nesting may give an instance of `part`.
+pub(crate) fn turns(part: &pathcraft_job::Part) -> Vec<f64> {
+    part.nest_rotations
+        .clone()
+        .unwrap_or_else(|| DEFAULT_TURNS.to_vec())
+}
+
+/// The outline of `part` (job frame, seen along +Z) grown by `grow`; errors are at `pointer`.
+pub(crate) fn outline_of(
+    part: &PartGeom,
+    grow: f64,
+    cancel: &pathcraft_geom::Cancel,
+    pointer: &str,
+) -> Result<outline::Outline, pathcraft_strategy::StrategyError> {
+    let shape = match part {
+        PartGeom::Drawing { curves, .. } => outline::Part::Drawing(curves),
+        PartGeom::Solid(m) => outline::Part::Mesh(m),
+    };
+    let params = outline::Params {
+        axis: pathcraft_geom::UnitVec3::Z,
+        grow,
+        limits: outline::Limits::default(),
+    };
+    outline::outline(shape, &params, cancel, pointer)
+}
+
+/// The largest cutting diameter (mm) among the operations of setup `s` that machine one of
+/// `parts` (an operation's `geometry.part`, or the job's only part): a tool's nominal or
+/// measured diameter, whichever is larger, or a laser's spot. `None` when no operation does.
+pub(crate) fn tool_diameter(
+    job: &pathcraft_job::Job,
+    s: &Setup,
+    parts: &BTreeSet<String>,
+) -> Option<f64> {
+    s.operations
+        .iter()
+        .filter(|op| {
+            let part = match (&op.geometry.part, job.parts.as_slice()) {
+                (Some(id), _) => Some(id.as_str()),
+                (None, [only]) => Some(only.id.as_str()),
+                _ => None,
+            };
+            part.is_some_and(|p| parts.contains(p))
+        })
+        .filter_map(|op| {
+            if let Some(t) = job.tool(&op.tool) {
+                Some(t.tool.cutter.diameter().max(t.tool.effective_diameter()))
+            } else {
+                job.lasers
+                    .iter()
+                    .find(|l| l.id == op.tool)
+                    .map(|l| l.laser.spot_d)
+            }
+        })
+        .filter(|d| d.is_finite())
+        .reduce(f64::max)
+}
+
+/// A place on the stock no instance may come near: a fixture, a keep-out or a flaw.
+#[derive(Debug, Clone)]
+pub(crate) struct SheetHole {
+    /// What it is, for messages (``fixture `clamp` ``).
+    pub what: String,
+    /// Its footprint in the job frame (X and Y of its box), whatever its height.
+    pub rect: pathcraft_nest::Rect,
+}
+
+/// The fixtures, keep-outs and flaws of setup `si`. A fixture in the machine frame is
+/// `unsupported` (as the strategies have it).
+pub(crate) fn sheet_holes(
+    s: &Setup,
+    si: usize,
+) -> Result<Vec<SheetHole>, pathcraft_strategy::StrategyError> {
+    let rect = |min: [f64; 3], max: [f64; 3]| pathcraft_nest::Rect {
+        min: pathcraft_geom::Vec2::new(min[0].min(max[0]), min[1].min(max[1])),
+        max: pathcraft_geom::Vec2::new(min[0].max(max[0]), min[1].max(max[1])),
+    };
+    let mut out = Vec::new();
+    for (i, f) in s.fixtures.iter().enumerate() {
+        let pointer = format!("/setups/{si}/fixtures/{i}");
+        if f.frame == pathcraft_job::FixtureFrame::Machine {
+            return Err(pathcraft_strategy::StrategyError::new(
+                code::UNSUPPORTED,
+                format!("{pointer}/frame"),
+                "fixtures in the machine frame are not implemented yet",
+            ));
+        }
+        match f.shape {
+            pathcraft_job::FixtureShape::Box { min, max } => out.push(SheetHole {
+                what: format!("fixture `{}`", f.name),
+                rect: rect(min, max),
+            }),
+        }
+    }
+    if let Some(n) = &s.nesting {
+        for (what, list) in [("keep-out", &n.keep_outs), ("flaw", &n.flaws)] {
+            for (i, r) in list.iter().enumerate() {
+                match r.shape {
+                    pathcraft_job::FixtureShape::Box { min, max } => out.push(SheetHole {
+                        what: if r.name.is_empty() {
+                            format!("{what} {i}")
+                        } else {
+                            format!("{what} `{}`", r.name)
+                        },
+                        rect: rect(min, max),
+                    }),
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The stock's footprint in the job frame (a box stock), or `None`.
+pub(crate) fn sheet(s: &Setup) -> Option<pathcraft_nest::Rect> {
+    match &s.stock.shape {
+        StockShape::Box { min, max } => Some(pathcraft_nest::Rect {
+            min: pathcraft_geom::Vec2::new(min[0], min[1]),
+            max: pathcraft_geom::Vec2::new(max[0], max[1]),
+        }),
+        _ => None,
+    }
+}
+
+/// The placement of an instance for the outline checks (+Z: `Job::validate` refuses others).
+pub(crate) fn flat(p: &Placement) -> pathcraft_nest::Placement {
+    pathcraft_nest::Placement {
+        angle_deg: p.rotation_deg,
+        offset: pathcraft_geom::Vec2::new(p.offset[0], p.offset[1]),
+    }
+}
+
+/// A problem of a layout: its message and the pointer of the instance's placement.
+pub(crate) struct LayoutProblem {
+    pub message: String,
+    pub pointer: String,
+}
+
+/// Checks the layout of `instances` of setup `si` (`pathcraft_nest::check`) with the parts'
+/// true `outlines` (by part id), and that no instance lies in another's hole
+/// (`outline::check_holes`, an `unsupported` error). `why` says where `separation` comes from,
+/// for the messages.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn check_layout(
+    si: usize,
+    instances: &[Instance],
+    outlines: &BTreeMap<String, outline::Outline>,
+    sheet: pathcraft_nest::Rect,
+    holes: &[SheetHole],
+    separation: f64,
+    why: &str,
+    cancel: &pathcraft_geom::Cancel,
+) -> Result<(Vec<LayoutProblem>, Option<f64>), pathcraft_strategy::StrategyError> {
+    let at = |k: usize| format!("/setups/{si}/nesting/instances/{k}/placement");
+    let mut placed = Vec::new();
+    let mut index = Vec::new();
+    for (k, inst) in instances.iter().enumerate() {
+        if let Some(o) = outlines.get(&inst.part) {
+            placed.push(pathcraft_nest::check::Placed {
+                regions: &o.regions,
+                placement: flat(&inst.placement),
+            });
+            index.push(k);
+        }
+    }
+    let rects: Vec<pathcraft_nest::Rect> = holes.iter().map(|h| h.rect).collect();
+    let pointer = format!("/setups/{si}/nesting/instances");
+    let report = pathcraft_nest::check::check(&placed, sheet, &rects, separation, cancel)
+        .map_err(|e| nest_error(e, &pointer, |k| index.get(k).map(|&i| at(i))))?;
+    let name = |k: usize| {
+        index
+            .get(k)
+            .and_then(|&i| instances.get(i))
+            .map(|i| format!("instance `{}` (part `{}`)", i.id, i.part))
+            .unwrap_or_default()
+    };
+    let other = |o: &pathcraft_nest::check::Other| match o {
+        pathcraft_nest::check::Other::Part(k) => name(*k),
+        pathcraft_nest::check::Other::Hole(h) => {
+            holes.get(*h).map(|h| h.what.clone()).unwrap_or_default()
+        }
+    };
+    let mut problems = Vec::new();
+    for f in &report.findings {
+        use pathcraft_nest::check::Finding;
+        let (part, message) = match f {
+            Finding::OffSheet { part, extent } => (
+                *part,
+                format!(
+                    "{} reaches beyond the stock: its outline spans {} to {}",
+                    name(*part),
+                    extent.min,
+                    extent.max
+                ),
+            ),
+            Finding::Overlap { part, other: o, at } => (
+                *part,
+                format!("{} overlaps {} near {at}", name(*part), other(o)),
+            ),
+            Finding::TooClose {
+                part,
+                other: o,
+                gap,
+                at,
+            } => (
+                *part,
+                format!(
+                    "{} comes {gap} mm from {} near {at}; nesting keeps {separation} mm ({why})",
+                    name(*part),
+                    other(o)
+                ),
+            ),
+        };
+        problems.push(LayoutProblem {
+            message,
+            pointer: index.get(part).map(|&i| at(i)).unwrap_or_default(),
+        });
+    }
+    // A part inside another's hole is not supported (M5.18).
+    let pointers: Vec<String> = index.iter().map(|&i| at(i)).collect();
+    let holed: Vec<outline::Placed> = index
+        .iter()
+        .zip(&placed)
+        .zip(&pointers)
+        .filter_map(|((&i, p), ptr)| {
+            let o = instances.get(i).and_then(|inst| outlines.get(&inst.part))?;
+            Some(outline::Placed {
+                outline: o,
+                placement: outline::Placement {
+                    angle_deg: p.placement.angle_deg,
+                    offset: p.placement.offset,
+                },
+                pointer: ptr,
+            })
+        })
+        .collect();
+    outline::check_holes(&holed, &outline::Limits::default(), cancel, &pointer)?;
+    Ok((problems, report.min_gap))
+}
+
+/// A [`pathcraft_nest::NestError`] as a strategy error: at the item's pointer (`at`) or at
+/// `pointer`.
+pub(crate) fn nest_error(
+    e: pathcraft_nest::NestError,
+    pointer: &str,
+    at: impl Fn(usize) -> Option<String>,
+) -> pathcraft_strategy::StrategyError {
+    use pathcraft_nest::NestError;
+    let place = |item: Option<usize>| item.and_then(&at).unwrap_or_else(|| pointer.to_owned());
+    match e {
+        NestError::Invalid { item, message } => {
+            pathcraft_strategy::StrategyError::new(code::INVALID_VALUE, place(item), message)
+        }
+        NestError::TooLarge { item, message } => {
+            pathcraft_strategy::StrategyError::new(code::TOO_LARGE, place(item), message)
+        }
+        NestError::Cancelled => {
+            pathcraft_strategy::StrategyError::new(code::CANCELLED, pointer, "cancelled")
+        }
+    }
+}
+
+/// The layout check of a setup's stored placements, where it is machined (`job.run`,
+/// `toolpath.generate`, `gcode.verify`): instances that overlap, lie on a fixture, a keep-out
+/// or a flaw, or come closer than the separation (the largest tool machining them plus the
+/// gap) are `nest_layout` warnings at their placements; the oracle judges the program against
+/// every placed part. An instance in another's hole is `unsupported`. `parts` are the job's
+/// parts in the job frame, before placing.
+pub(crate) fn check_stored(
+    loaded: &Loaded,
+    si: usize,
+    parts: &BTreeMap<String, PartGeom>,
+    cancel: &pathcraft_geom::Cancel,
+    diagnostics: &mut Vec<crate::Diagnostic>,
+) -> Result<(), CommandError> {
+    let s = setup(loaded, si)?;
+    let Some(n) = s.nesting.as_ref().filter(|n| !n.instances.is_empty()) else {
+        return Ok(());
+    };
+    let Some(sheet) = sheet(s) else {
+        return Ok(());
+    };
+    let fail = |e: pathcraft_strategy::StrategyError| crate::pipeline::strategy_error(loaded, e);
+    let holes = sheet_holes(s, si).map_err(fail)?;
+    let ids: BTreeSet<String> = n.instances.iter().map(|i| i.part.clone()).collect();
+    let mut outlines = BTreeMap::new();
+    for id in &ids {
+        let (Some(pi), Some(geom)) = (
+            loaded.job.parts.iter().position(|p| &p.id == id),
+            parts.get(id),
+        ) else {
+            continue;
+        };
+        match outline_of(geom, 0.0, cancel, &format!("/parts/{pi}")) {
+            Ok(o) => {
+                outlines.insert(id.clone(), o);
+            }
+            Err(e) if e.code == code::CANCELLED => return Err(crate::cancelled()),
+            // A part without an outline (a drawing of open curves only) is machined as stored;
+            // say that its layout is not checked.
+            Err(e) => diagnostics.push(crate::Diagnostic::new(
+                crate::Severity::Warning,
+                code::NEST_LAYOUT,
+                format!(
+                    "the layout of the instances of part `{id}` is not checked: {}",
+                    e.message
+                ),
+                Some(loaded.locate(&e.pointer)),
+            )),
+        }
+    }
+    let tool = tool_diameter(&loaded.job, s, &ids);
+    let separation = tool.unwrap_or(0.0) + n.gap;
+    let why = match tool {
+        Some(d) => format!("the largest tool's {d} mm plus the gap of {} mm", n.gap),
+        None => format!("the gap of {} mm; no operation machines these parts", n.gap),
+    };
+    let (problems, _) = check_layout(
+        si,
+        &n.instances,
+        &outlines,
+        sheet,
+        &holes,
+        separation,
+        &why,
+        cancel,
+    )
+    .map_err(fail)?;
+    for p in problems {
+        diagnostics.push(crate::Diagnostic::new(
+            crate::Severity::Warning,
+            code::NEST_LAYOUT,
+            p.message,
+            Some(loaded.locate(&p.pointer)),
+        ));
     }
     Ok(())
 }

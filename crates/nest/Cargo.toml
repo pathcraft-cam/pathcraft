@@ -10,10 +10,12 @@ publish.workspace = true
 layer = 2
 
 [features]
-# Nesting with sparrow on jagua-rs (M5; ATTRIBUTION.md, "Nesting"). Off by default.
+# Nesting with sparrow on jagua-rs (M5; ATTRIBUTION.md, "Nesting"). Off by default; the engine's
+# default `nest` feature turns it on.
 nest = ["dep:sparrow", "dep:jagua-rs", "dep:rand"]
 
 [dependencies]
+pathcraft-geom = { path = "../geom" }
 # sparrow is not on crates.io (the crate of that name there is another program): its repository
 # at a pinned revision, allowed in deny.toml by the owner (2026-11-23).
 sparrow = { git = "https://github.com/JeroenGar/sparrow", rev = "b8ef03312b7a195895f6c5332c6674dd78420ede", optional = true }
