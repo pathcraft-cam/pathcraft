@@ -19,10 +19,15 @@
 //!   with no `PATHCRAFT_*` variable (version and built-in machines, as `dist` checks), and
 //!   the packed desktop app prints its version. The file lists are printed with each
 //!   package's size and SHA-256.
+//! - **Reproducible:** with `SOURCE_DATE_EPOCH` set (the release workflow sets the time of the
+//!   tagged commit), the `.deb` is rewritten to depend only on its files and that time, and the
+//!   files the NSIS setup installs carry it ([`stamp`]); the zip never holds a build time
+//!   (`dist`). Without it the `.deb` and the setup carry the build time, and the run says so.
 
 mod icons;
 pub mod licences;
 mod listing;
+mod stamp;
 
 use serde_json::Value;
 use serde_json::json;
@@ -506,6 +511,27 @@ pub fn run(root: &Path, meta: &Value, opts: &Options) -> Result<(), String> {
             }
         };
         stage(root, meta, &stage_dir)?;
+        let epoch = stamp::source_date_epoch(std::env::var("SOURCE_DATE_EPOCH").ok().as_deref())?;
+        // The setup stores each file's modification time: the staged files and a copy of the
+        // executables get the epoch (the build's own files keep their times for cargo).
+        let binaries = match epoch {
+            Some(epoch) => {
+                let copy = base.join("bin");
+                clear(&copy)?;
+                for name in ["pathcraft", "pathcraft-cli"] {
+                    for file in [name.to_owned(), format!("{name}.exe")] {
+                        if binaries.join(&file).is_file() {
+                            write(&copy.join(&file), &read(&binaries.join(&file))?)?;
+                            make_executable(&copy.join(&file))?;
+                        }
+                    }
+                }
+                stamp::settle_times(&copy, epoch)?;
+                stamp::settle_times(&stage_dir, epoch)?;
+                copy
+            }
+            None => binaries,
+        };
         let depends = if opts.formats.contains(&Format::Deb) {
             deb_depends(&[
                 read(&binaries.join("pathcraft"))?,
@@ -525,6 +551,29 @@ pub fn run(root: &Path, meta: &Value, opts: &Options) -> Result<(), String> {
             .arg("--formats")
             .arg(wanted.join(","));
         super::run(&stage_dir, cmd)?;
+        if opts.formats.contains(&Format::Deb) {
+            let path = one_file(&out, ".deb")?;
+            match epoch {
+                Some(epoch) => {
+                    write(&path, &stamp::deb(&read(&path)?, epoch)?)?;
+                    println!(
+                        "package: {} rewritten for SOURCE_DATE_EPOCH={epoch}: every time is \
+                         the epoch, entries in name order",
+                        path.display()
+                    );
+                }
+                None => println!(
+                    "package: SOURCE_DATE_EPOCH is not set: {} carries the build time and \
+                     this file system's order, so another build gives other bytes",
+                    path.display()
+                ),
+            }
+        }
+        if opts.formats.contains(&Format::Nsis) && epoch.is_none() {
+            println!(
+                "package: SOURCE_DATE_EPOCH is not set: the setup stores the build's file times"
+            );
+        }
         for f in &opts.formats {
             let built = match f {
                 Format::Deb => check_deb(&out, &scratch, &version)?,
