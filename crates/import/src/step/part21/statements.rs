@@ -176,11 +176,17 @@ pub(super) struct Outline {
     pub refs: Vec<u64>,
 }
 
-/// The [`Outline`] of the entity instance statement `s` (`#n=…`), outside its strings. Each
+/// The [`Outline`] of the entity instance statement `s` (`#n=…`) or header entity, outside its
+/// strings. Each
 /// keyword and reference counts as a parameter against `parameters_left`; `None` once it runs
 /// out. A keyword is cut to its first 80 characters.
 pub(super) fn outline(s: &Statement, parameters_left: &mut usize) -> Option<Outline> {
-    let body = s.text.split_once('=').map_or("", |(_, r)| r).trim_start();
+    // After `#n=` in an instance; a header entity is all record.
+    let body = match s.text.split_once('=') {
+        Some((_, r)) if s.text.starts_with('#') => r,
+        _ => s.text.as_str(),
+    }
+    .trim_start();
     // Records are at depth 0 in a simple instance, at depth 1 in a complex one.
     let level = usize::from(body.starts_with('('));
     let mut out = Outline::default();

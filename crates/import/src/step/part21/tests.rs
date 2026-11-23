@@ -619,6 +619,9 @@ fn outlines_statements_without_their_grammar() {
         outline("#5=(A(B(1),.T.) MANIFOLD_SOLID_BREP('x',#7) !USER(#PI, #99999999999999999999),)");
     assert_eq!(o.keywords, ["A", "MANIFOLD_SOLID_BREP", "!USER"]);
     assert_eq!(o.refs, [7]);
+    let o = outline("FILE_NAME('a=B(#1)',(((#2))");
+    assert_eq!(o.keywords, ["FILE_NAME"]);
+    assert_eq!(o.refs, [2]);
     let o = outline("#5 = A(1) b(2) C2(#3)x");
     assert_eq!(o.keywords, ["A", "C2"]);
     assert_eq!(o.refs, [3]);
