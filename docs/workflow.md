@@ -80,6 +80,40 @@ git clone git@github.com:p3rd1x/pathcraft-corpus.git local/corpus
 - The parts that can be generated in code live in `corpus/`
   ([corpus/README.md](../corpus/README.md)).
 
+## Fuzzing
+
+`fuzz/` holds the `cargo fuzz` (libFuzzer) targets for everything that reads untrusted bytes
+(golden rule 3): the G-code reader, the STL, DXF, SVG, 3MF and STEP imports, and the job, machine
+and tool library loaders. Each target calls the entry point the engine calls, with the default
+limits. The crate is not a workspace member: it needs a nightly toolchain and compiles libFuzzer
+(C++), so no build, test or release touches it and `cargo xtask ci` does not run it.
+
+```sh
+rustup toolchain install nightly --profile minimal
+cargo +nightly install cargo-fuzz --locked
+cargo xtask fuzz                      # every target, 15 minutes each, one per core
+cargo xtask fuzz --minutes 5 step     # one target
+cargo xtask fuzz --hours 24 --jobs 9  # the release run (M5 exit criterion): 24 h on every target
+```
+
+- **Seeds** are checked in under `fuzz/seeds/<target>/`: copies of corpus parts, corpus jobs,
+  golden programs and library machines, and files generated in code by the tests named
+  `the_fuzz_seeds_are_current` (`PATHCRAFT_BLESS=1` rewrites those). What a run adds goes to
+  `fuzz/corpus/`, which is not tracked. A new seed is a file PathCraft generated or already
+  holds, never one from outside (golden rule 8).
+- **Findings** are files in `fuzz/artifacts/<target>/`: `crash-…` (a panic), `oom-…` (an input
+  that needs more than the memory cap: an allocation sized by input) and `timeout-…` (an input
+  slower than the time cap). The run goes on past them, lists them at its end and fails; the
+  caps are constants of `xtask/src/fuzz.rs`.
+- **A finding is fixed** with its regression test in the crate's own tests (golden rule 3):
+  shrink it with `cargo +nightly fuzz tmin <target> <file>`, find the cause, write a small
+  synthetic test that fails before the fix. A finding in the oracle's paths (`crates/gcode`
+  above all) is not fixed by the session that found it: it becomes an `oracle` issue with the
+  shrunk input, the target and the stack.
+- The STEP target lets a panic inside the ISO 10303-21 parser's crates unwind, because the
+  import catches it and returns an error (architecture §3); every other panic ends the input
+  as a crash.
+
 ## Worktrees
 
 Local agents each work in their own git worktree on their own branch, never in a checkout

@@ -1,0 +1,32 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": { "name": "01-block", "notes": "A 100 x 60 x 20 mm block faced 1 mm down from 21 mm stock (the docs' example job)." },
+  "machine": { "ref": { "id": "generic-grbl-300x300" } },
+  "tools": [
+    {
+      "id": "flat6",
+      "tool": {
+        "number": 1, "name": "6 mm flat", "cutter": { "kind": "flat", "d": 6 },
+        "flute_length": 20, "shank_d": 6, "stickout": 30, "gauge_length": 70,
+        "flutes": 2, "center_cutting": true
+      }
+    }
+  ],
+  "parts": [
+    { "id": "block", "source": { "path": "part.stl", "sha256": "e8d0d205e45d244683fdf304f785c688e43badb6d7297ebfca379b01abbdd688", "format": "stl" } }
+  ],
+  "setups": [
+    {
+      "id": "top",
+      "stock": { "shape": { "box": { "min": [0, 0, 0], "max": [100, 60, 21] } }, "material": "aluminium" },
+      "wcs": { "register": "G54", "origin": { "stock_corner": { "x": "min", "y": "min", "z": "top" } } },
+      "operations": [
+        {
+          "id": "op-1", "tool": "flat6", "kind": { "facing": {} },
+          "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 }
+        }
+      ]
+    }
+  ]
+}

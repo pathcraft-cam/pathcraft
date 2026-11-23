@@ -1,0 +1,10 @@
+<?xml version="1.0"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="4in" height="4in" viewBox="0 0 100 100">
+<g transform="translate(10 10) rotate(30)">
+<g transform="scale(2, 0.5) skewX(10)">
+<rect width="10" height="10" transform="matrix(1 0 0 1 5 5)"/>
+</g>
+<circle cx="30" cy="30" r="5" style="fill:none"/>
+<text x="1" y="1">ignored</text>
+</g>
+</svg>

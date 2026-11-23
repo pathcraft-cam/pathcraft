@@ -1,0 +1,33 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": { "name": "17-hemisphere-r25", "notes": "A hemisphere R25 on a 54 x 54 x 10 mm block, roughed level by level from 36 mm stock with a 6 mm end mill, leaving 0.3 mm. Its steep-and-shallow finishing job (D53) is built by the tests in crates/engine/src/corpus_3d_tests.rs." },
+  "machine": { "ref": { "id": "generic-grbl-300x300" } },
+  "tools": [
+    {
+      "id": "flat6",
+      "tool": {
+        "number": 1, "name": "6 mm flat", "cutter": { "kind": "flat", "d": 6 },
+        "flute_length": 30, "shank_d": 6, "stickout": 45, "gauge_length": 85,
+        "flutes": 2, "center_cutting": true
+      }
+    }
+  ],
+  "parts": [
+    { "id": "part", "source": { "path": "part.stl", "sha256": "66a23b6535f022ea46783497659974eebd0c2cd8d2ca740a2e8433a4cd9abc7d", "format": "stl" } }
+  ],
+  "setups": [
+    {
+      "id": "top",
+      "stock": { "shape": { "box": { "min": [-27, -27, 0], "max": [27, 27, 36] } }, "material": "aluminium" },
+      "wcs": { "register": "G54", "origin": { "stock_corner": { "x": "min", "y": "min", "z": "top" } } },
+      "operations": [
+        {
+          "id": "rough", "tool": "flat6", "kind": { "zlevel": {} },
+          "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 },
+          "heights": { "step_down": 2, "allowance_xy": 0.3, "allowance_z": 0.3 }
+        }
+      ]
+    }
+  ]
+}

@@ -768,4 +768,28 @@ mod tests {
             let _ = read_mm(&b);
         }
     }
+
+    /// The ASCII and the small binary seed of the fuzz corpus (`fuzz/seeds/stl`,
+    /// docs/workflow.md, "Fuzzing") are the cubes written here; `PATHCRAFT_BLESS=1` rewrites
+    /// them.
+    #[test]
+    fn the_fuzz_seeds_are_current() {
+        let seeds = [
+            ("cube-ascii.stl", ascii(&cube(10.0), "cube").into_bytes()),
+            ("cube-binary.stl", write_binary(&cube(10.0))),
+        ];
+        for (name, bytes) in seeds {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fuzz/seeds/stl")
+                .join(name);
+            if std::env::var_os("PATHCRAFT_BLESS").is_some() {
+                std::fs::write(&path, &bytes).unwrap();
+            }
+            assert!(
+                std::fs::read(&path).is_ok_and(|b| b == bytes),
+                "{} is out of date; regenerate it with PATHCRAFT_BLESS=1",
+                path.display()
+            );
+        }
+    }
 }

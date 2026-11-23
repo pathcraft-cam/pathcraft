@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/*", "oracle", "xtask"]
+# The fuzz targets need a nightly toolchain and libFuzzer (docs/workflow.md, "Fuzzing").
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.0.0"

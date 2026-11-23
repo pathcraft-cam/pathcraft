@@ -1,0 +1,18 @@
+{
+  "$schema": "../schemas/pathcraft.machine-1.json",
+  "schema": "pathcraft.machine/1",
+  "id": "generic-grbl-300x300",
+  "name": "Generic GRBL router 300x300",
+  "notes": "A generic 3-axis desktop router for tests and examples; not a product. Limits are typical values, check your machine.",
+  "axes": [
+    { "kind": "linear", "name": "X", "dir": [1, 0, 0], "min": 0, "max": 300, "max_feed": 5000, "max_accel": 500 },
+    { "kind": "linear", "name": "Y", "dir": [0, 1, 0], "min": 0, "max": 300, "max_feed": 5000, "max_accel": 500 },
+    { "kind": "linear", "name": "Z", "dir": [0, 0, 1], "min": -80, "max": 0, "max_feed": 1000, "max_accel": 200 }
+  ],
+  "kinematics": { "part_side": [], "tool_side": ["X", "Y", "Z"] },
+  "feeds": { "max_cut": 4000, "max_plunge": 800, "rapid_estimate": 5000 },
+  "spindle": { "control": "pwm", "min_rpm": 8000, "max_rpm": 24000, "directions": ["cw"], "spinup_s": 3.0 },
+  "tool_change": { "type": "manual", "procedure": "split_files" },
+  "controller": { "dialect": "grbl-1.1", "overrides": {} },
+  "wcs_hint": { "G54": [150, 150, -40] }
+}
