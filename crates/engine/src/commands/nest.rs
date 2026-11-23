@@ -40,8 +40,9 @@
 //! placements (`nesting::check_stored`).
 //!
 //! **Storing.** On the session's job the new `nesting` (and the turns given) is one undo step,
-//! as `job.edit` makes it; a job given by `path` or inline comes back with the placements in `job` (nothing is
-//! written).
+//! as `job.edit` makes it; a job given by `path` or inline comes back with the placements in
+//! `job`, or is written to `output` as `job.save` writes a job (the CLI's `nest`). Nothing is
+//! written unless the layout passed its check.
 
 use crate::Command;
 use crate::CommandDocs;
@@ -55,6 +56,7 @@ use crate::Output;
 use crate::Severity;
 use crate::code;
 use crate::commands::edit::EditResult;
+use crate::commands::edit::Saved;
 use crate::commands::job::example_job;
 use crate::edit::PatchOp;
 use crate::load::JobSource;
@@ -87,16 +89,21 @@ pub const MAX_SEPARATION: f64 = 1000.0;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NestParams {
-    /// Path of the job file; the nested job comes back in `job`, nothing is written. Give this,
-    /// `session` or `job`.
+    /// Path of the job file; the nested job comes back in `job`, or is written to `output`.
+    /// Give this, `session` or `job`.
     #[serde(default)]
     pub path: Option<String>,
     /// True: the job open in the session; the placements are stored there as one undo step.
     #[serde(default)]
     pub session: bool,
-    /// The job itself; the nested job comes back in `job`.
+    /// The job itself; the nested job comes back in `job`, or is written to `output`.
     #[serde(default)]
     pub job: Option<Value>,
+    /// Where to write the nested job (with `path` or `job`; it may be the file `path` names).
+    /// The result then has `written` in place of `job`. The session's job is saved with
+    /// `job.save`.
+    #[serde(default)]
+    pub output: Option<String>,
     /// The setup id. Default: the job's only setup.
     #[serde(default)]
     pub setup: Option<String>,
@@ -164,9 +171,12 @@ pub struct NestView {
     /// The edit stored in the session (`session: true`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub edit: Option<EditResult>,
-    /// The nested job (`path` or `job`), with every default written out.
+    /// The nested job (`path` or `job`, without `output`), with every default written out.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub job: Option<Value>,
+    /// The file the nested job was written to (`output`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub written: Option<Saved>,
 }
 
 fn param(pointer: &str) -> Location {
@@ -201,30 +211,41 @@ impl Command for Nest {
                    (default: derived from the job) and `budget` (attempts, default 16) decide \
                    it, never the clock. The placements are checked with the true outlines \
                    before they are stored; on the session's job (`session: true`) they are one \
-                   undo step, a job given by `path` or inline comes back in `job`. G-code is \
+                   undo step, a job given by `path` or inline comes back in `job`, or is \
+                   written to `output` in the job file's canonical form (`written` names the \
+                   file; relative part paths are then read from its directory, with a \
+                   `part_paths_relative` warning when that is another one). G-code is \
                    made from the stored placements; `job.run` checks them again and warns \
                    (`nest_layout`) where hand-edited instances come too close. Call it after \
                    adding the parts and their operations, then `job.run`.\n\n\
                    Errors: `does_not_fit` names the instances that found no place: use a larger \
                    stock, fewer copies, more turns, a smaller separation, or a larger budget or \
                    another seed; `invalid_params` for a value out of range, without exactly one \
-                   of `path`, `session: true` and `job`, or when no operation gives a tool \
+                   of `path`, `session: true` and `job`, with `output` on the session's job \
+                   (save it with `job.save`), or when no operation gives a tool \
                    diameter (give `separation`); `unknown_reference` for a setup or part that \
                    is not in the job; `unsupported` for a stock that is no box, a fixture in \
                    the machine frame, or a part inside another's hole; `invalid_value` or \
                    `too_large` for an outline the packer cannot take (it names the part); \
                    `nest_layout` when the packed layout fails its check (nothing is stored; \
                    another seed); `io` or `part_changed` when a part file cannot be read or has \
-                   changed; `no_open_job` with `session: true` and no open job; `cancelled`; \
+                   changed, `io` also when `output` cannot be written (nothing else is \
+                   changed); `no_open_job` with `session: true` and no open job; `cancelled`; \
                    `invalid_job` when the job is not valid."
                 .into(),
-            read_only: true,
+            read_only: false,
             examples: vec![
                 Example {
                     title: "No job open in the session".into(),
                     before: vec![],
                     params: json!({ "session": true }),
                     expect: Expect::Error(code::NO_OPEN_JOB.into()),
+                },
+                Example {
+                    title: "The session's job is not written by `output`".into(),
+                    before: vec![],
+                    params: json!({ "session": true, "output": "nested.json" }),
+                    expect: Expect::Error(code::INVALID_PARAMS.into()),
                 },
                 Example {
                     title: "A budget of no attempts".into(),
@@ -269,6 +290,13 @@ impl Command for Nest {
                     "budget {budget} is outside 1 to {} attempts",
                     pathcraft_nest::MAX_ATTEMPTS
                 ),
+            ));
+        }
+        if p.session && p.output.is_some() {
+            return Err(bad(
+                "/output",
+                "`output` writes a job given by `path` or inline; the session's job is saved \
+                 with job.save",
             ));
         }
         if let Some(s) = p.separation
@@ -551,7 +579,7 @@ impl Command for Nest {
             s.id
         );
         let setup_id = s.id.clone();
-        let (edit, job_out) = if loaded.session {
+        let (edit, job_out, written) = if loaded.session {
             let mut ops = vec![PatchOp::Add {
                 path: pointer,
                 value,
@@ -565,7 +593,7 @@ impl Command for Nest {
             let new = crate::commands::edit::apply_and_validate(ctx, &ops, "/setup")?;
             let out = crate::commands::edit::commit(ctx, new, Self::ID, summary, None)?;
             diagnostics.extend(out.diagnostics);
-            (Some(out.value), None)
+            (Some(out.value), None, None)
         } else {
             let mut v = serde_json::to_value(&loaded.job)
                 .map_err(|e| CommandError::new(code::INVALID_JOB, format!("the job: {e}")))?;
@@ -576,9 +604,38 @@ impl Command for Nest {
                 _ => return Err(CommandError::new(code::INVALID_JOB, "no setup")),
             }
             let new = crate::commands::edit::validate(ctx, &v, "/job")?;
-            let out = serde_json::to_value(&new)
-                .map_err(|e| CommandError::new(code::INVALID_JOB, format!("the job: {e}")))?;
-            (None, Some(out))
+            match &p.output {
+                Some(path) => {
+                    diagnostics.extend(crate::commands::edit::part_path_warnings(
+                        &new,
+                        p.path.as_deref(),
+                        path,
+                    ));
+                    let text = new.to_json();
+                    ctx.host.write(path, text.as_bytes()).map_err(|e| {
+                        CommandError::new(code::IO, format!("cannot write {path}: {e}")).at(
+                            Location::File {
+                                path: path.clone(),
+                                pointer: None,
+                                line: None,
+                                column: None,
+                            },
+                        )
+                    })?;
+                    let saved = Saved {
+                        path: path.clone(),
+                        bytes: text.len(),
+                        sha256: crate::sha256::hex(text.as_bytes()),
+                    };
+                    (None, None, Some(saved))
+                }
+                None => {
+                    let out = serde_json::to_value(&new).map_err(|e| {
+                        CommandError::new(code::INVALID_JOB, format!("the job: {e}"))
+                    })?;
+                    (None, Some(out), None)
+                }
+            }
         };
         Ok(Output {
             value: NestView {
@@ -593,6 +650,7 @@ impl Command for Nest {
                 instances: placed,
                 edit,
                 job: job_out,
+                written,
             },
             diagnostics,
         })

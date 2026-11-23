@@ -397,8 +397,10 @@ instance carries the `placement` stored for it, and G-code follows from the file
   points, or by their convex hull where no bridge fits; `nest::shape`, `nest::bridge`), grown by
   half the separation plus a margin for the packer's `f32`; its placements are checked with the true
   outlines in `f64` before they are stored, as one undo step, with the setup's `gap` and the
-  parts' `nest_rotations` when the command sets them (`gap`, `parts[].rotations`). Parts that
-  find no place are a `does_not_fit` error naming them.
+  parts' `nest_rotations` when the command sets them (`gap`, `parts[].rotations`). A job given
+  by path or inline comes back nested, or is written to `output` as `job.save` writes a job (the
+  CLI's `nest`), only after the check. Parts that find no place are a `does_not_fit` error
+  naming them.
 
 **Operations.** Each kind's fields and defaults are in the schema; its algorithm, with its
 source, in the strategy module's `//!` docs:
@@ -1305,9 +1307,9 @@ so `job.validate` is `job_validate`), with the params schema as `inputSchema` an
   refused. The machine library is loaded at start ("Where the data comes from"), not through
   the roots; the built-in examples (`builtin:…`) are readable without a root, never writable.
 * Commands whose docs are not `read_only` (they write files: `job.save`, `job.run` with an
-  output, `sim.render_png` with an output, `tools.save`) carry MCP's `destructiveHint`, the others
-  `readOnlyHint`, so hosts can ask the user before a write. Every tool carries
-  `openWorldHint: false`.
+  output, `job.nest` with an output, `sim.render_png` with an output, `tools.save`) carry MCP's
+  `destructiveHint`, the others `readOnlyHint`, so hosts can ask the user before a write. Every
+  tool carries `openWorldHint: false`.
 * **No machine control.** The registry has no command that talks to a machine (§1), so neither
   the MCP server nor the control channel can move one.
 * **Implementation:** a hand-rolled, synchronous stdio JSON-RPC loop with no dependency beyond

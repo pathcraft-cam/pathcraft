@@ -788,3 +788,69 @@ fn the_scene_names_each_instance_and_its_run() {
         .clone();
     assert!(scene["parts"][0].get("instances").is_none());
 }
+
+/// `output` writes the nested job of a `path` or inline job in its canonical form, the same
+/// job that comes back in `job` without it; the session's job and a failed nest write nothing.
+#[test]
+fn output_writes_the_nested_job() {
+    let (mut files, job) = tag_job(100.0, 60.0, |_| {});
+    files.push(("job.json", serde_json::to_vec(&job).unwrap()));
+    let mut ctx = ctx_with(&files);
+    let read = |ctx: &Ctx, path: &str| ctx.host.read(path).ok();
+    let params =
+        json!({ "path": "job.json", "parts": [{ "part": "tag", "copies": 4 }], "seed": 9 });
+    let plain = nest(&mut ctx, params.clone()).unwrap();
+    assert!(plain["value"].get("written").is_none());
+    let mut with = params.clone();
+    with["output"] = json!("nested.json");
+    let v = nest(&mut ctx, with).unwrap();
+    assert!(v["value"].get("job").is_none(), "{v:#}");
+    assert!(!v["diagnostics"].to_string().contains("part_paths_relative"));
+    let bytes = read(&ctx, "nested.json").unwrap();
+    let written = &v["value"]["written"];
+    assert_eq!(written["path"], json!("nested.json"));
+    assert_eq!(written["bytes"], json!(bytes.len()));
+    assert_eq!(written["sha256"], json!(sha256::hex(&bytes)));
+    // The file is the job `job` gives, as job.save writes one, and nests to itself.
+    let text = String::from_utf8(bytes.clone()).unwrap();
+    assert!(text.ends_with("}\n"));
+    let stored: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(stored, plain["value"]["job"]);
+    assert_eq!(
+        stored["setups"][0]["nesting"]["instances"],
+        v["value"]["instances"]
+    );
+    let again = nest(
+        &mut ctx,
+        json!({ "path": "nested.json", "output": "nested.json", "seed": 9 }),
+    )
+    .unwrap();
+    assert_eq!(again["value"]["instances"], v["value"]["instances"]);
+    assert_eq!(read(&ctx, "nested.json").unwrap(), bytes);
+    // The input was not touched.
+    assert_eq!(
+        read(&ctx, "job.json").unwrap(),
+        serde_json::to_vec(&job).unwrap()
+    );
+
+    // Another directory, or an inline job: the relative part path is named.
+    let mut moved = params.clone();
+    moved["output"] = json!("out/nested.json");
+    let v = nest(&mut ctx, moved).unwrap();
+    assert!(v["diagnostics"].to_string().contains("part_paths_relative"));
+    let v = nest(&mut ctx, json!({ "job": job, "output": "inline.json" })).unwrap();
+    assert!(v["diagnostics"].to_string().contains("part_paths_relative"));
+    assert!(read(&ctx, "inline.json").is_some());
+
+    // Nothing is written when the parts do not fit, or for the session's job.
+    let mut many = params.clone();
+    many["parts"][0]["copies"] = json!(60);
+    many["output"] = json!("many.json");
+    assert_eq!(nest(&mut ctx, many).unwrap_err().code, "does_not_fit");
+    assert!(read(&ctx, "many.json").is_none());
+    let mut ctx = open(&files, &job);
+    let e = nest(&mut ctx, json!({ "session": true, "output": "s.json" })).unwrap_err();
+    assert_eq!(e.code, "invalid_params");
+    assert!(read(&ctx, "s.json").is_none());
+    assert!(get(&mut ctx)["job"]["setups"][0].get("nesting").is_none());
+}

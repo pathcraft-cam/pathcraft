@@ -933,8 +933,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
   tools closer.
 - A fixture is a hole of the sheet wherever its footprint is, whatever its height (a clamp
   under the stock included).
-- The CLI reaches `job.nest` through `call` only; a friendly `nest` subcommand that writes the
-  nested job would save the `job.save` round trip of a session.
 - A keep-out or a flaw is a box. A flaw with an outline (a polygon standing along the
   placements' axis) is a further shape variant, an additive change.
 - The part the oracle derives for a 2D job (D36, `reference::derive`, an owner path) takes each
