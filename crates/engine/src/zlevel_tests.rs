@@ -374,7 +374,14 @@ fn zlevel_with_adaptive_passes_runs_within_its_engagement_target() {
     // The adaptive passes warn of nothing the offset passes do not (the oracle reads a cell
     // of leftover at each boss corner, with either): all of this part could be cut.
     assert_eq!(adaptive_warnings, warnings(&v));
-    eprintln!("offset levels: cycle time {:.0} s", cycle(&v));
+    let offset_cycle = cycle(&v);
+    eprintln!("offset levels: cycle time {offset_cycle:.0} s");
+    // The pieces of the passes around the stock go on round the bosses' walls without a
+    // retract: the adaptive levels' cycle is 350 s against the offset levels' 161 s.
+    assert!(
+        adaptive_cycle < 2.3 * offset_cycle,
+        "{adaptive_cycle:.0} s against {offset_cycle:.0} s"
+    );
     let o = &v["value"]["report"]["engagement"]["operations"][0];
     assert!(o.get("target_deg").is_none(), "{o:#}");
     assert!(o["max"]["deg"].as_f64().unwrap() > 170.0, "{o:#}");

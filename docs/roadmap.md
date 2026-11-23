@@ -814,23 +814,29 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Adaptive plans around a round island with 4–8 mm tools can take over two minutes.
 - Z-level roughing with adaptive passes (`zlevel.adaptive`, `strategy::zlevel::adaptive`)
   against offset passes at the default stepovers (0.2 and 0.4), 6 mm tool, target 90°: on the
-  stepped test part (two bosses, 40 × 30 × 10 mm, six levels) 2.4 times the path and 2.0 times
-  the time at the cut feed with feed modulation, 2.4 times the `job.run` cycle-time estimate
-  (390 s against 161 s); `corpus/18-stepped-bosses` through `job.run` 2.5 times (2563 s
-  against 1035 s), and 1.45 times (1501 s) with the adaptive stepover at 0.4. A level open
+  stepped test part (two bosses, 40 × 30 × 10 mm, six levels) 2.7 times the path and 2.1 times
+  the time at the cut feed with feed modulation, 2.2 times the `job.run` cycle-time estimate
+  (350 s against 161 s); `corpus/18-stepped-bosses` through `job.run` 2.3 times (2427 s
+  against 1035 s), and 1.28 times (1321 s) with the adaptive stepover at 0.4. A level open
   beside the stock is planned both from the stock's edge inwards and as closed material, and
-  the cheaper kept: the part cuts the passes around the stock into pieces with an entry each,
-  so on the corpus part at stepover 0.2 eleven of its fourteen levels stay closed, each entered
-  with two plunges and a trochoidal groove. Pieces linked round the part's walls without a
-  retract would need neither.
+  the cheaper kept. The part cuts the passes around the stock into pieces, which are linked
+  round its walls without a retract where a link through what the level has cut, or in air
+  beside the stock, costs less than a new chain. What such links cannot join keeps a chain of
+  its own: nested pieces open towards a boss (each ends on one side of it and the next starts
+  on the other, the material between them not yet cut) and the pieces between two bosses: one
+  to seven chains a level on the corpus part. There at stepover 0.2 six of the fourteen levels
+  stay closed, each entered with two plunges and a trochoidal groove: their passes from the
+  stock's edge are longer than the closed material's. Taking ready pieces of the next passes
+  first where they are nearer (down a column between two walls, a short link each) saved under
+  1 % of the cycle and is not built.
 - Closed material at a Z-level is entered with two plunges on every level, also where the
   level above was entered at the same place: one plunge per level would need the pair's first
   hole drilled through the levels below (a deeper plunge than the entries of D71).
 - A fixture within reach of the band beside the stock turns the edge entries off for the whole
   operation, also on the levels above the fixture's top.
-- The oracle reads 93.2° on `corpus/18-stepped-bosses` with adaptive passes (target 90°, at
-  stepover 0.2 and 0.4) and 90.6° on the stepped test part: within the D71 limit by 1.8°. No
-  corpus job uses adaptive passes on levels.
+- The oracle reads 94.8° on `corpus/18-stepped-bosses` with adaptive passes at stepover 0.2
+  and 93.2° at 0.4 (target 90°), and 90.6° on the stepped test part: within the D71 limit by
+  0.2°. No corpus job uses adaptive passes on levels.
 - The in-process material's section after Z-level roughing with adaptive passes whose levels
   are planned as closed material is `too_large` (the stepped test part so planned: 651 loops in
   33 chains, "more than 32000000 pieces"), so an operation after it that reads the material

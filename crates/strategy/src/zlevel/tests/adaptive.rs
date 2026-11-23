@@ -3,6 +3,7 @@
 //! path against offset passes.
 
 use super::*;
+use crate::adaptive::LINK_DEG;
 use crate::adaptive::PLAN_MARGIN_DEG;
 use crate::adaptive::Report;
 use crate::engagement;
@@ -189,6 +190,70 @@ fn cut_levels(c: &Context, plan: &Plan, material: &dyn Fn(f64) -> Vec<Region>) -
     out
 }
 
+/// The most each of `report`'s links engages, degrees, measured with `engagement` on its
+/// level's material (`material(z)`) less what the plan's moves before it swept. A link is found
+/// in its level's moves where its first move starts and the moves from there reach its end
+/// after its length (the tool may have passed its start before).
+fn link_engagement(
+    c: &Context,
+    plan: &Plan,
+    report: &Report,
+    material: &dyn Fn(f64) -> Vec<Region>,
+) -> Vec<f64> {
+    let r = c.tool.effective_diameter() / 2.0;
+    let sampling = Sampling {
+        spacing: 0.03,
+        max_samples: 10_000_000,
+    };
+    let mut out = vec![0.0; report.links.len()];
+    let mut zs: Vec<f64> = report.links.iter().map(|l| l.z).collect();
+    zs.dedup();
+    for z in zs {
+        let moves: Vec<Segment> = plan
+            .toolpath
+            .chains
+            .iter()
+            .filter(|ch| ch.points[0].z == z && ch.points.len() > 1)
+            .flat_map(|ch| engagement::chain_moves(ch, plan.toolpath.axis).unwrap())
+            .collect();
+        // Where each link of the level starts among its moves.
+        let mut starts: Vec<(usize, usize)> = Vec::new();
+        for (k, link) in report.links.iter().enumerate().filter(|l| l.1.z == z) {
+            let (a, b) = (link.moves[0].a, link.moves.last().unwrap().b);
+            let len: f64 = link.moves.iter().map(Segment::length).sum();
+            let from = starts.last().map_or(0, |s| s.0);
+            let follows = |i: usize| {
+                let mut run = 0.0;
+                for m in &moves[i..] {
+                    run += m.length();
+                    if (m.b - b).length() < 1e-6 && (run - len).abs() <= 1e-6 + 1e-4 * len {
+                        return true;
+                    }
+                    if run > len + 1e-3 {
+                        return false;
+                    }
+                }
+                false
+            };
+            let i = (from..moves.len())
+                .find(|&i| (moves[i].a - a).length() < 1e-9 && follows(i))
+                .unwrap_or_else(|| panic!("z = {z}: the link from {a} to {b} is not in the plan"));
+            starts.push((i, k));
+        }
+        let mut after = material(z);
+        let mut done = 0;
+        for (i, k) in starts {
+            for m in &moves[done..i] {
+                after = engagement::remove_swept(&after, m, r).unwrap();
+            }
+            done = i;
+            let p = engagement::along(&after, &report.links[k].moves, r, sampling).unwrap();
+            out[k] = p.max.to_degrees();
+        }
+    }
+    out
+}
+
 fn planned(z: &ZLevel, c: &Context, part: &Mesh) -> (Plan, Report) {
     let (plan, report) = plan_with_report(z, c, part).unwrap();
     (plan, report.unwrap())
@@ -290,7 +355,37 @@ fn every_level_of_a_stepped_part_is_cut_within_the_target() {
             ch.points[0]
         );
     }
-    // The tool keeps the wall margin off the part, on walls and floors.
+    // The pieces the bosses cut the passes around the stock into are linked round the bosses'
+    // walls in the same chain, through what the level has cut or in air beside the stock: every
+    // link, measured on the layer as the moves before it left it, cuts nothing (a sliver of a
+    // footprint's rounding at most). Each level is one chain or two.
+    let links = link_engagement(&c, &plan, &report, &|z| layer(&c, &TIERS, z));
+    let outside = report
+        .links
+        .iter()
+        .filter(|l| l.moves.iter().any(|m| outside_stock(&c, m.b) > 0.0))
+        .count();
+    eprintln!(
+        "{} links, {outside} of them beside the stock, the most engaging {:.4}°",
+        links.len(),
+        links.iter().copied().fold(0.0, f64::max)
+    );
+    // Some run through the air beside the stock, the others through what the level has cut.
+    assert!(links.len() >= levels.len() && outside > 0 && outside < links.len());
+    for (l, deg) in report.links.iter().zip(&links) {
+        assert!(
+            *deg <= LINK_DEG,
+            "z = {}: the link from {} engages {deg:.3}°",
+            l.z,
+            l.moves[0].a
+        );
+    }
+    assert!(
+        plan.toolpath.chains.len() <= 2 * levels.len(),
+        "{} chains",
+        plan.toolpath.chains.len()
+    );
+    // The tool keeps the wall margin off the part, on walls and floors, links included.
     let pos = positions(&plan, 0.2);
     assert!(xy_clearance(&part, &pos, WALL_MARGIN) >= 3.0 + WALL_MARGIN - 1e-6);
     // The plan warns of nothing: all of it could be cut.
@@ -488,7 +583,7 @@ fn adaptive_levels_are_the_same_on_any_number_of_threads() {
     let (part, c) = stepped();
     let z = adaptive();
     let p = crate::par::testing::same_on_any_threads(|| plan(&z, &c, &part)).unwrap();
-    assert!(p.toolpath.chains.len() > 10);
+    assert!(p.toolpath.chains.len() >= 6);
     assert!(plan(&z, &c, &part).unwrap() == p);
 }
 
@@ -783,6 +878,9 @@ fn a_fixture_beside_the_stock_keeps_the_levels_in_the_stock() {
     let (plan, report) = planned(&adaptive(), &clamped, &part);
     assert_eq!(beside(&clamped, &plan), 0);
     assert!(report.plunges > 0);
+    // Nor are the levels' pieces linked round the walls: links belong to levels open beside
+    // the stock.
+    assert!(!open_report.links.is_empty() && report.links.is_empty());
     let pos = positions(&plan, 0.2);
     assert!(pos.iter().all(|p| outside_stock(&clamped, p.xy()) <= 1e-9));
     assert!(pos.iter().all(|p| p.x <= 44.0 - r));
