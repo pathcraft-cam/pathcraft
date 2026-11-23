@@ -731,14 +731,26 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Verify the citations marked "Not verified" in `local/research/` before an algorithm relies on
   them, and the controller facts in the dialect open items (FluidNC, GRBL M6).
 - PR template: the clean-room statement from CONTRIBUTING.md as a checkbox.
-- Installers (M5.29), for the release workflow (M5.30): the NSIS setup has been compiled by
-  makensis on Linux from stand-in executables only; on the first Windows build, read the COPYING
-  of the NSIS 3.09 that cargo-packager downloads there, and install, start, uninstall and use
-  the PATH option on a clean Windows. The `.deb`'s `libc6` dependency is read from the
-  executables, so release builds run on the oldest supported glibc (2.35, Ubuntu 22.04). The
-  `.deb` stamps its files with the build time (cargo-packager 0.11.8 sets the tar entries'
-  modification time), which a reproducible build has to settle. The AppImage starts the desktop
-  app only; `pathcraft-cli` is inside it but not on the PATH.
+- Installers (M5.29): the NSIS setup has been compiled by makensis on Linux from stand-in
+  executables only; on the first Windows build, read the COPYING of the NSIS 3.09 that
+  cargo-packager downloads there, and install, start, uninstall and use the PATH option on a
+  clean Windows (the release workflow's upgrade test runs the setup silently, which installs
+  the default components only). The AppImage starts the desktop app only; `pathcraft-cli` is
+  inside it but not on the PATH.
+- Release workflow (M5.30; docs/workflow.md, "Releases"): it has never run, because no tag has
+  been pushed. Rehearse it with a `v0.0.0` tag before the v1.0 tag. Checked only locally, on
+  Linux: two separate builds of the executables, the `.deb` and the zip give the same bytes, the
+  NSIS setup compiled twice from stand-in executables is the same, and the `.deb` upgrade script
+  passes on the real package. Not checked anywhere: the workflow file itself (`actionlint` was
+  not available; the YAML parses and its shell steps pass `shellcheck`), every Windows step
+  (cargo-packager and NSIS on the runner, `upgrade-nsis.ps1`), and whether two Windows builds
+  give the same executables: if the comparison fails there on the linker's time stamp,
+  `-C link-arg=/Brepro` beside `+crt-static` in `.cargo/config.toml` is the first thing to try.
+  Both builders are the same runner image with the same paths, so the comparison does not show
+  that a build in another directory or with another linker gives the same bytes. The upgrade
+  from an older version runs for the first time with the second release. The workflow uses
+  GitHub's own Linux and Windows runners (four builds of 20 to 40 minutes each, estimated); if
+  the Actions minutes (D46) do not cover a release, where it runs is the owner's decision.
 
 **Import and G-code reading**
 

@@ -64,18 +64,26 @@ fn octal(f: &[u8]) -> Result<usize, String> {
     usize::from_str_radix(t, 8).map_err(|_| format!("tar: {t:?} is not an octal number"))
 }
 
-/// Sets a header's time to `epoch` and writes its checksum again.
+/// Writes `text` into the header field at `at`; a text of another length is an error.
+fn put(h: &mut [u8], at: usize, text: &str) -> Result<(), String> {
+    match h.get_mut(at..at.saturating_add(text.len())) {
+        Some(f) if text.len() == 12 || text.len() == 8 => {
+            f.copy_from_slice(text.as_bytes());
+            Ok(())
+        }
+        _ => Err("tar: a header field does not fit".to_owned()),
+    }
+}
+
+/// Sets the time of a 512-byte header to `epoch` and writes its checksum again.
 fn stamp_header(h: &mut [u8], epoch: u64) -> Result<(), String> {
-    let cut = || "tar: a header is cut off".to_owned();
-    h.get_mut(136..148)
-        .ok_or_else(cut)?
-        .copy_from_slice(format!("{epoch:011o}\0").as_bytes());
-    h.get_mut(148..156).ok_or_else(cut)?.fill(b' ');
+    if h.len() != 512 || epoch > MAX_EPOCH {
+        return Err("tar: a header is cut off, or the time does not fit".to_owned());
+    }
+    put(h, 136, &format!("{epoch:011o}\0"))?;
+    put(h, 148, "        ")?;
     let sum: u32 = h.iter().map(|&b| u32::from(b)).sum();
-    h.get_mut(148..156)
-        .ok_or_else(cut)?
-        .copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
-    Ok(())
+    put(h, 148, &format!("{sum:06o}\0 "))
 }
 
 /// The records of a tar archive, every header stamped with `epoch`. A pax record (`x`, `g`) is an
@@ -101,7 +109,12 @@ fn records(tar: &[u8], epoch: u64) -> Result<Vec<Record>, String> {
             .ok_or("tar: an entry is cut off")?;
         let start = blocks.len();
         blocks.extend_from_slice(tar.get(at..end).unwrap_or_default());
-        stamp_header(blocks.get_mut(start..).unwrap_or_default(), epoch)?;
+        stamp_header(
+            blocks
+                .get_mut(start..start.saturating_add(512))
+                .unwrap_or_default(),
+            epoch,
+        )?;
         match kind {
             b'L' => {}
             b'x' | b'g' => {
@@ -404,6 +417,50 @@ mod tests {
         let text = String::from_utf8_lossy(&control[sums[1].data.clone()]).into_owned();
         let paths: Vec<&str> = text.lines().map(|l| &l[34..]).collect();
         assert_eq!(paths, ["usr/bin/pathcraft", "usr/bin/pathcraft-cli"]);
+    }
+
+    /// The checksum of a header as tar readers work it out.
+    fn checksum_holds(h: &[u8]) -> bool {
+        let sum: u32 = h
+            .iter()
+            .enumerate()
+            .map(|(i, &b)| {
+                if (148..156).contains(&i) {
+                    32
+                } else {
+                    u32::from(b)
+                }
+            })
+            .sum();
+        octal(&h[148..156]).unwrap() == sum as usize
+    }
+
+    /// Regression: the checksum was summed over the header and the entry's data, which
+    /// panicked on the first real package (a sum of more than six octal digits) and would
+    /// have written a wrong checksum for a small one.
+    #[test]
+    fn an_entry_with_much_data_keeps_a_valid_header() {
+        let big = vec![0xffu8; 200_000];
+        let long = "n".repeat(150);
+        let t = tar_of(&[(&long, b'0', &big), ("a", b'0', b"x")], 5);
+        let out = tar(&t, 1_700_000_000).unwrap();
+        let entries = listing::tar_entries(&out).unwrap();
+        assert_eq!(entries[0].name, "a");
+        assert_eq!(entries[1].name, long);
+        assert_eq!(&out[entries[1].data.clone()], &big[..]);
+        let mut at = 0;
+        let mut headers = 0;
+        while out[at..at + 512].iter().any(|&b| b != 0) {
+            assert!(checksum_holds(&out[at..at + 512]), "header at {at}");
+            headers += 1;
+            at += 512
+                + octal(&out[at + 124..at + 136])
+                    .unwrap()
+                    .next_multiple_of(512);
+        }
+        assert_eq!(headers, 3, "two entries and one long-name record");
+        assert!(stamp_header(&mut [0u8; 600], 1).is_err());
+        assert!(stamp_header(&mut [0u8; 512], MAX_EPOCH + 1).is_err());
     }
 
     #[test]

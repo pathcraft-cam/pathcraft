@@ -114,6 +114,39 @@ cargo xtask fuzz --hours 24 --jobs 9  # the release run (M5 exit criterion): 24 
   import catches it and returns an error (architecture §3); every other panic ends the input
   as a crash.
 
+## Releases
+
+A release is a tag `v<version>` on a commit of `main` whose `Cargo.toml` carries that version
+(`[workspace.package]`); the tag starts `.github/workflows/release.yml`, and nothing else does.
+Pushing the tag and publishing the release are the owner's steps.
+
+- **What is built.** Linux x86_64: the `.deb` and the portable zip, on Ubuntu 22.04, because the
+  `.deb` depends on the glibc its executables were linked against and 2.35 is the oldest
+  supported (the job fails on a newer one). Windows x86_64: the per-user NSIS setup and the
+  portable zip. Each is `cargo xtask package`, which reads every package back before it counts
+  as built (its module docs). The AppImage and the macOS packages are not released
+  ([roadmap](roadmap.md), "Open"); nothing is signed (v1.0 ships unsigned).
+- **Reproducible.** Every platform is built twice, on two runners, from the tagged commit and
+  `Cargo.lock` with no cache, and `.github/release/compare.sh` fails the run unless the two sets
+  of packages are the same bytes. `SOURCE_DATE_EPOCH` is the time of the tagged commit: the
+  packages carry it in place of the build time (`xtask/src/package/stamp.rs`), and the zip
+  holds no time at all. The same command with the same `SOURCE_DATE_EPOCH` gives the same
+  packages locally.
+- **Upgrade.** `.github/release/upgrade-deb.sh` and `upgrade-nsis.ps1` install the previous
+  published release's package, install the new one over it, check the installed version and that
+  the installed CLI runs from an empty directory, and uninstall without leftovers. Before the
+  first release there is no previous package: the new one is installed fresh and over itself, and
+  the run warns that no upgrade was tested.
+- **The release.** Only when the comparison and both upgrade tests pass, the first builder's
+  four packages and `SHA256SUMS` are attached to a **draft** release. The owner reads it, checks
+  a download against `SHA256SUMS`, and publishes. A failed run attaches nothing; fix the cause
+  on `main` and tag a new version, or delete the tag and push it again while no release was
+  published.
+- **Rehearsal.** A tag of the current version on any commit (say `v0.0.0`) runs everything and
+  ends in a draft, which is deleted afterwards together with the tag.
+- The workflow's actions are pinned by commit (its `release` job can write to the repository),
+  and it installs the cargo-packager version that `cargo xtask package` checks for.
+
 ## Worktrees
 
 Local agents each work in their own git worktree on their own branch, never in a checkout
