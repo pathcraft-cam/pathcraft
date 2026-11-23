@@ -28,7 +28,8 @@
 //! pass is followed by the walk
 //! (`walk`), which writes a move only after it measured within the limit: the target less
 //! [`PLAN_MARGIN_DEG`], which covers what a finer sampling than [`SAMPLE_SPACING`] may find
-//! between the samples.
+//! between the samples (where the slopes beside two samples would carry the engagement over
+//! the limit between them, the walk samples finer, `walk`).
 //!
 //! **From pass to pass** the tool goes on in the same chain where it can: a straight move to
 //! the start of a lead arc of three tool radii that ends tangent on the next pass (a straight

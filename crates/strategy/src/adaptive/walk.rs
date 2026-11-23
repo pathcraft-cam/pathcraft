@@ -83,6 +83,16 @@
 //! [`MIN_LOOP_RADIUS`], or a dead end), the walk stops and says where (`Walked::Stuck`); the
 //! caller reports what stays uncut.
 //!
+//! **Between the samples.** The samples are a 32nd of the tool radius apart (2° of turn on
+//! arcs), and the engagement can change by more than ten degrees over that: where the tool's
+//! edge runs into a cusp it rises steeply, and where the edge passes the cusp's tip it falls as
+//! steeply (a pass along a wall meeting the scallops a groove left, after a bow), so a peak over
+//! the limit can lie between two samples that both read within it. Where the slope beside two
+//! samples, carried across the gap between them, would pass the limit (`gap_peak`), the gap
+//! gets a sample in its middle, until no gap would or the gaps are [`MIN_SPACING`] long. The
+//! margin the plan keeps below the target (`PLAN_MARGIN_DEG`) is for what this still misses: a
+//! profile that bends upwards between its samples.
+//!
 //! The candidates are measured on the material before them (`engagement::along`), which reads
 //! at least what cutting them move by move would (a later part of a candidate never meets more
 //! material than is there before it). What is cut is taken out of the material with
@@ -94,6 +104,7 @@ use super::bow;
 use super::bow::Loop;
 use super::path::MIN_PIECE;
 use super::path::Out;
+use super::path::Piece;
 use super::path::Route;
 use super::path::TAU;
 use super::path::Zone;
@@ -126,6 +137,10 @@ const MAX_GROW: usize = 64;
 /// How far (radians, 6°) a bow keeps to the circle before the first and after the last
 /// engagement sample that meets material: three samples' turn.
 const BOW_MARGIN: f64 = 0.105;
+/// Most rounds of samples added between the samples of one measurement: halving the plan's
+/// spacing (a 32nd of the tool radius) this often reaches [`MIN_SPACING`] for tools up to 0.5 m
+/// across.
+const MAX_REFINE: usize = 14;
 /// An engagement this small (radians) cuts nothing.
 pub(super) const NO_CUT: f64 = 1e-9;
 
@@ -135,6 +150,31 @@ const STEP_DOWN: [f64; 2] = [0.85, 0.8];
 const STEP_REFINE: usize = 2;
 /// The next step to try after one found below a step over the limit, as a multiple of it.
 const STEP_UP: f64 = 1.15;
+
+/// The most the engagement may reach between samples `j` and `j + 1` of a profile, as their
+/// slopes beside them tell: the sample before carried on with the slope it arrived with, and the
+/// sample after carried back with the slope it leaves with. A peak between two samples is a
+/// rise into a fall; the rise shows in the slope before, the fall in the slope after. Samples
+/// that do not follow each other along the path (two at one vertex) bound nothing.
+pub(super) fn gap_peak(samples: &[engagement::Sample], j: usize) -> f64 {
+    let (Some(a), Some(b)) = (samples.get(j), samples.get(j + 1)) else {
+        return 0.0;
+    };
+    let h = b.distance - a.distance;
+    if h <= 0.0 {
+        return 0.0;
+    }
+    let slope = |p: Option<&engagement::Sample>, q: Option<&engagement::Sample>| match (p, q) {
+        (Some(p), Some(q)) if q.distance > p.distance => {
+            (q.engagement.angle - p.engagement.angle) / (q.distance - p.distance)
+        }
+        _ => 0.0,
+    };
+    let before = j.checked_sub(1).and_then(|i| samples.get(i));
+    let rise = slope(before, Some(a)).max(0.0);
+    let fall = (-slope(Some(b), samples.get(j + 2))).max(0.0);
+    (a.engagement.angle + rise * h).max(b.engagement.angle + fall * h)
+}
 
 /// An advance along a pass with the loop at its end, both measured within the limit.
 struct Advance {
@@ -230,7 +270,7 @@ impl<'a> Walker<'a> {
 
     /// The engagement along `segs` on the material as it is. Along an arc the samples are at
     /// most [`TURN_STEP`] of turn apart: on a tight arc the engagement changes within a fraction
-    /// of a millimetre.
+    /// of a millimetre. Gaps the limit may be passed in get samples of their own (`refined`).
     pub fn measure(&self, segs: &[Segment]) -> Result<Profile, Fail> {
         self.measure_on(&self.material, segs)
     }
@@ -250,7 +290,92 @@ impl<'a> Walker<'a> {
                 .max(MIN_SPACING),
             ..self.sampling
         };
-        engagement::along(material, segs, self.radius, sampling).map_err(Fail::from)
+        let profile = engagement::along(material, segs, self.radius, sampling)?;
+        self.refined(material, segs, profile)
+    }
+
+    /// `profile` of `segs` on `material` with samples added where its engagement may pass the
+    /// limit between two samples within it: where the slope beside them, carried across the
+    /// gap, would take it over (`gap_peak`), a sample in the middle, until no gap would or the
+    /// gaps are [`MIN_SPACING`] long.
+    fn refined(
+        &self,
+        material: &[Region],
+        segs: &[Segment],
+        profile: Profile,
+    ) -> Result<Profile, Fail> {
+        let mut samples = profile.samples;
+        let mut budget = self.sampling.max_samples.saturating_sub(samples.len());
+        for _ in 0..MAX_REFINE {
+            let mut added = Vec::new();
+            for j in 0..samples.len().saturating_sub(1) {
+                if gap_peak(&samples, j) <= self.limit {
+                    continue;
+                }
+                let (Some(a), Some(b)) = (samples.get(j), samples.get(j + 1)) else {
+                    continue;
+                };
+                if a.engagement.angle > self.limit || b.engagement.angle > self.limit {
+                    continue;
+                }
+                let piece = segs.get(a.move_index).copied().and_then(Piece::new);
+                let Some(piece) = piece.filter(|_| a.move_index == b.move_index) else {
+                    continue;
+                };
+                if b.distance - a.distance < 2.0 * MIN_SPACING {
+                    continue;
+                }
+                budget = budget.checked_sub(1).ok_or(Fail::Engagement(
+                    engagement::EngagementError::TooManySamples {
+                        limit: self.sampling.max_samples,
+                    },
+                ))?;
+                let t = 0.5 * (a.t + b.t);
+                let (centre, direction) = (piece.point(t), piece.dir(t));
+                added.push((
+                    j + 1,
+                    engagement::Sample {
+                        move_index: a.move_index,
+                        t,
+                        distance: 0.5 * (a.distance + b.distance),
+                        centre,
+                        direction,
+                        engagement: engagement::engagement(
+                            material,
+                            centre,
+                            direction,
+                            self.radius,
+                        )?,
+                    },
+                ));
+            }
+            if added.is_empty() {
+                break;
+            }
+            let mut merged = Vec::with_capacity(samples.len() + added.len());
+            let mut next = added.into_iter().peekable();
+            for (i, s) in samples.into_iter().enumerate() {
+                while let Some((_, x)) = next.next_if(|(at, _)| *at == i) {
+                    merged.push(x);
+                }
+                merged.push(s);
+            }
+            samples = merged;
+        }
+        let mut max = 0.0;
+        let mut max_at = None;
+        for (i, s) in samples.iter().enumerate() {
+            if max_at.is_none() || s.engagement.angle > max {
+                max = s.engagement.angle;
+                max_at = Some(i);
+            }
+        }
+        Ok(Profile {
+            samples,
+            max,
+            max_at,
+            skipped: profile.skipped,
+        })
     }
 
     /// The path length at which `p` first passes the limit.
