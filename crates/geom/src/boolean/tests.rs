@@ -1817,3 +1817,57 @@ fn a_loop_disc_along_the_arcs_of_earlier_loops() {
     let r = assert_identities(&a, &b, "loop disc along loops");
     check_definition(&a, &b, &r, v(30.0, 23.0), v(43.0, 36.0), 60);
 }
+
+/// The narrowed difference (indices and tests only near `b`'s box) gives the same bits as the
+/// one that indexes and tests everything, on material cut move by move along random walks of
+/// lines and arcs (each move from the end of the last, now and then back along the wall or a
+/// jump), and on the cut-away part (`a ∖ (a ∖ b)`), whose operands share boundaries.
+#[test]
+fn narrowed_differences_match_the_full_computation() {
+    let lim = OffsetLimits::default();
+    let same = |a: &[Region], b: &[Region], what: &str| -> Option<Vec<Region>> {
+        let narrow = difference_in(a, b, lim, true);
+        let full = difference_in(a, b, lim, false);
+        assert_eq!(format!("{narrow:?}"), format!("{full:?}"), "{what}");
+        narrow.ok()
+    };
+    let mut steps = 0;
+    for seed in 1..=6u64 {
+        let mut rnd = xorshift(0x5eed_d1ff_0000_0000 ^ seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let island = if seed % 2 == 0 {
+            circle_curve(v(30.0, 20.0), 4.0 + 3.0 * rnd())
+        } else {
+            poly(&[(25.0, 17.0), (25.0, 23.0), (35.0, 23.0), (35.0, 17.0)])
+        };
+        let outer = poly(&[(0.0, 0.0), (60.0, 0.0), (60.0, 40.0), (0.0, 40.0)]);
+        let mut material = vec![Region::new(outer, vec![island]).unwrap()];
+        let r = 1.5 + 2.5 * rnd();
+        let mut p = v(10.0 + 40.0 * rnd(), 5.0 + 30.0 * rnd());
+        for i in 0..120 {
+            let q = if i % 17 == 16 {
+                v(5.0 + 50.0 * rnd(), 5.0 + 30.0 * rnd())
+            } else if i % 11 == 10 {
+                // Along the wall: the band's side on the boundary.
+                v(p.x, r)
+            } else {
+                let t = 2.0 * m::PI * rnd();
+                let l = 0.3 + 4.0 * rnd();
+                p + v(m::cos(t), m::sin(t)) * l
+            };
+            if !(r..=60.0 - r).contains(&q.x) || !(r..=40.0 - r).contains(&q.y) {
+                continue;
+            }
+            let bulge = if rnd() < 0.5 { 0.0 } else { 1.2 * rnd() - 0.6 };
+            let b = [band(crate::Segment { a: p, b: q, bulge }, r)];
+            let what = format!("seed {seed} move {i}");
+            if let Some(next) = same(&material, &b, &what) {
+                same(&material, &next, &format!("{what}, the cut-away part"));
+                same(&b, &material, &format!("{what}, swapped"));
+                material = next;
+                steps += 1;
+            }
+            p = q;
+        }
+    }
+    assert!(steps > 400, "{steps}");
+}

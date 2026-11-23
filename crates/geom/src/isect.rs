@@ -7,8 +7,6 @@
 //! the sweep. Collinear and co-circular overlaps report the endpoints of each segment that lie
 //! on the other, which is what splitting needs.
 
-use std::collections::BTreeMap;
-
 use crate::Aabb2;
 use crate::Segment;
 use crate::Vec2;
@@ -320,10 +318,12 @@ fn circle_circle(
     }
 }
 
-/// A uniform grid of segment boxes for neighbourhood queries; deterministic (BTreeMap).
+/// A uniform grid of segment boxes for neighbourhood queries; deterministic. The registrations
+/// (cell, box) are kept in one array sorted by cell, so building costs one sort and no
+/// allocation per cell, and a query reads each row of cells as one contiguous run.
 pub(crate) struct Grid {
     cell: f64,
-    cells: BTreeMap<(i64, i64), Vec<u32>>,
+    entries: Vec<((i64, i64), u32)>,
 }
 
 impl Grid {
@@ -346,8 +346,9 @@ impl Grid {
         // Coarsen until the registrations fit a budget linear in the input (long segments over
         // many cells would otherwise cost quadratic memory).
         let budget = 16usize.saturating_mul(boxes.len()).saturating_add(1 << 16);
+        let mut total;
         loop {
-            let mut total = 0usize;
+            total = 0usize;
             for b in boxes {
                 let (x0, y0) = Self::key(cell, b.min - Vec2::new(pad, pad));
                 let (x1, y1) = Self::key(cell, b.max + Vec2::new(pad, pad));
@@ -360,17 +361,18 @@ impl Grid {
             }
             cell *= 2.0;
         }
-        let mut cells: BTreeMap<(i64, i64), Vec<u32>> = BTreeMap::new();
+        let mut entries = Vec::with_capacity(total.min(budget));
         for (i, b) in boxes.iter().enumerate() {
             let (x0, y0) = Self::key(cell, b.min - Vec2::new(pad, pad));
             let (x1, y1) = Self::key(cell, b.max + Vec2::new(pad, pad));
             for x in x0..=x1 {
                 for y in y0..=y1 {
-                    cells.entry((x, y)).or_default().push(i as u32);
+                    entries.push(((x, y), i as u32));
                 }
             }
         }
-        Grid { cell, cells }
+        entries.sort_unstable();
+        Grid { cell, entries }
     }
 
     fn key(cell: f64, p: Vec2) -> (i64, i64) {
@@ -383,14 +385,65 @@ impl Grid {
         let (x1, y1) = Self::key(self.cell, b.max);
         let mut out = Vec::new();
         for x in x0..=x1 {
-            for y in y0..=y1 {
-                if let Some(v) = self.cells.get(&(x, y)) {
-                    out.extend_from_slice(v);
-                }
-            }
+            let from = self.entries.partition_point(|e| e.0 < (x, y0));
+            let row = self.entries.get(from..).unwrap_or_default();
+            out.extend(
+                row.iter()
+                    .take_while(|e| e.0.0 == x && e.0.1 <= y1)
+                    .map(|e| e.1),
+            );
         }
         out.sort_unstable();
         out.dedup();
+        out
+    }
+}
+
+/// An index of points for "which points lie within `reach` of this one" queries; deterministic.
+/// Each point is registered in the one cell of side `reach` that holds it, in an array sorted
+/// by cell; a query reads the cells around its point's box, one cell wider on every side than
+/// the box needs so that the rounding of the box's corners cannot leave a point out. A query
+/// returns every point within `reach` (in both coordinates) and possibly some farther ones:
+/// callers filter by their own exact distance test.
+pub(crate) struct Points {
+    cell: f64,
+    entries: Vec<((i64, i64), u32)>,
+}
+
+impl Points {
+    pub fn new(points: impl Iterator<Item = Vec2>, reach: f64) -> Self {
+        let cell = reach.max(POINT_EPS);
+        let mut entries: Vec<((i64, i64), u32)> = points
+            .enumerate()
+            .map(|(i, p)| (Grid::key(cell, p), i as u32))
+            .collect();
+        entries.sort_unstable();
+        Points { cell, entries }
+    }
+
+    /// Indices of the points that may lie within `reach` of `p`, sorted and unique.
+    pub fn near(&self, p: Vec2) -> Vec<u32> {
+        let r = Vec2::new(self.cell, self.cell);
+        let (x0, y0) = Grid::key(self.cell, p - r);
+        let (x1, y1) = Grid::key(self.cell, p + r);
+        let (x0, y0) = (x0.saturating_sub(1), y0.saturating_sub(1));
+        let (x1, y1) = (x1.saturating_add(1), y1.saturating_add(1));
+        let mut out = Vec::new();
+        let mut x = x0;
+        while x <= x1 {
+            let from = self.entries.partition_point(|e| e.0 < (x, y0));
+            let row = self.entries.get(from..).unwrap_or_default();
+            out.extend(
+                row.iter()
+                    .take_while(|e| e.0.0 == x && e.0.1 <= y1)
+                    .map(|e| e.1),
+            );
+            match x.checked_add(1) {
+                Some(n) => x = n,
+                None => break,
+            }
+        }
+        out.sort_unstable();
         out
     }
 }
@@ -547,6 +600,125 @@ mod tests {
         // A sub-arc keeps the circle: the quarter from (1, 0) to (0, 1).
         let q = Seg::new(u.sub(0.0, 0.5, u.a, u.at(0.5)));
         assert!((q.arc.unwrap().3 - m::PI / 2.0).abs() < 1e-15);
+    }
+
+    fn xorshift(mut seed: u64) -> impl FnMut() -> f64 {
+        move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        }
+    }
+
+    /// The grid as it was kept before, one list of boxes per cell in a map, for comparison.
+    fn reference_query(g: &Grid, boxes: &[Aabb2], pad: f64, b: Aabb2) -> Vec<u32> {
+        let mut cells: std::collections::BTreeMap<(i64, i64), Vec<u32>> = Default::default();
+        for (i, bx) in boxes.iter().enumerate() {
+            let (x0, y0) = Grid::key(g.cell, bx.min - Vec2::new(pad, pad));
+            let (x1, y1) = Grid::key(g.cell, bx.max + Vec2::new(pad, pad));
+            for x in x0..=x1 {
+                for y in y0..=y1 {
+                    cells.entry((x, y)).or_default().push(i as u32);
+                }
+            }
+        }
+        let (x0, y0) = Grid::key(g.cell, b.min);
+        let (x1, y1) = Grid::key(g.cell, b.max);
+        let mut out = Vec::new();
+        for x in x0..=x1 {
+            for y in y0..=y1 {
+                if let Some(v) = cells.get(&(x, y)) {
+                    out.extend_from_slice(v);
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// The sorted array answers every query as the map of cells did: boxes of mixed sizes
+    /// (points among them), padded or not, coarsened or not, queried by points and boxes.
+    #[test]
+    fn grid_queries_match_a_map_of_cells() {
+        let mut rnd = xorshift(0x6121_d000_0000_0001);
+        for case in 0..40 {
+            let n = 1 + (rnd() * 300.0) as usize;
+            let spread = [1e-5, 1.0, 100.0][case % 3];
+            let boxes: Vec<Aabb2> = (0..n)
+                .map(|i| {
+                    let p = Vec2::new(rnd() - 0.5, rnd() - 0.5) * spread;
+                    let s = if i % 3 == 0 {
+                        Vec2::ZERO
+                    } else {
+                        Vec2::new(rnd(), rnd()) * spread * [0.01, 0.2, 2.0][i % 3]
+                    };
+                    Aabb2 { min: p, max: p + s }
+                })
+                .collect();
+            let pad = [0.0, 1e-6, 0.05 * spread][case % 3];
+            let g = Grid::new(&boxes, pad, 0.0);
+            for _ in 0..200 {
+                let p = Vec2::new(rnd() - 0.5, rnd() - 0.5) * spread * 1.2;
+                let q = Aabb2 {
+                    min: p,
+                    max: p + Vec2::new(rnd(), rnd()) * spread * [0.0, 0.05, 0.5][case % 3],
+                };
+                assert_eq!(g.query(q), reference_query(&g, &boxes, pad, q), "{case}");
+            }
+        }
+    }
+
+    /// A point query returns every point within reach (in both coordinates), sorted, and the
+    /// same points within a distance as the grid of padded points.
+    #[test]
+    fn points_near_a_point() {
+        let mut rnd = xorshift(0x9017_5000_0000_0001);
+        let reach = 1e-6;
+        for case in 0..20 {
+            // Clusters a few reaches across, so that many points lie near each query.
+            let centres: Vec<Vec2> = (0..5)
+                .map(|_| Vec2::new(rnd() * 50.0, rnd() * 50.0))
+                .collect();
+            let pts: Vec<Vec2> = (0..400)
+                .map(|i| centres[i % 5] + Vec2::new(rnd() - 0.5, rnd() - 0.5) * (6.0 * reach))
+                .collect();
+            let index = Points::new(pts.iter().copied(), reach);
+            let boxes: Vec<Aabb2> = pts.iter().map(|&p| Aabb2 { min: p, max: p }).collect();
+            let grid = Grid::new(&boxes, reach, 0.0);
+            for k in 0..400 {
+                let q = centres[k % 5] + Vec2::new(rnd() - 0.5, rnd() - 0.5) * (8.0 * reach);
+                let near = index.near(q);
+                assert!(near.windows(2).all(|w| w[0] < w[1]), "{case}");
+                let within: Vec<u32> = (0..pts.len() as u32)
+                    .filter(|&i| {
+                        let d = pts[i as usize] - q;
+                        d.x.abs() <= reach && d.y.abs() <= reach
+                    })
+                    .collect();
+                assert!(within.iter().all(|i| near.contains(i)), "{case}");
+                let close = |v: Vec<u32>| -> Vec<u32> {
+                    v.into_iter()
+                        .filter(|&i| (pts[i as usize] - q).length() <= reach)
+                        .collect()
+                };
+                assert_eq!(
+                    close(near),
+                    close(grid.query(Aabb2 { min: q, max: q })),
+                    "{case}"
+                );
+            }
+        }
+        // No points, a non-finite query, coordinates at the ends of the key range.
+        assert!(
+            Points::new(std::iter::empty(), reach)
+                .near(Vec2::ZERO)
+                .is_empty()
+        );
+        let far = Points::new([Vec2::new(1e300, -1e300), Vec2::ZERO].into_iter(), reach);
+        assert_eq!(far.near(Vec2::new(1e300, -1e300)), [0]);
+        assert_eq!(far.near(Vec2::new(f64::NAN, 0.0)), [1]);
     }
 
     #[test]
