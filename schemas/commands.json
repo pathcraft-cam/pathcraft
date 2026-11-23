@@ -2501,7 +2501,7 @@
   },
   {
     "docs": {
-      "body": "Nesting places copies of the setup's parts on its box stock. The parts are those its operations machine, those with instances and those `parts` names (with their `copies`); existing instances keep their ids, new ones are `<part>-<n>`. Each part is its outline seen along +Z (a drawing's regions, a solid's silhouette; holes filled, several pieces as one rigid part). Parts keep `separation` mm apart, by default the largest cutting diameter among the operations machining them plus the setup's nesting `gap`, and keep that far from every fixture, keep-out and flaw; their material stays on the stock. A part turns only by its `nest_rotations`, or by quarter turns when it has none; `parts[].rotations` sets them and `gap` the setup's gap, both stored with the placements in the same undo step. The search (sparrow on jagua-rs) is random but repeatable: `seed` (default: derived from the job) and `budget` (attempts, default 16) decide it, never the clock. The placements are checked with the true outlines before they are stored; on the session's job (`session: true`) they are one undo step, a job given by `path` or inline comes back in `job`. G-code is made from the stored placements; `job.run` checks them again and warns (`nest_layout`) where hand-edited instances come too close. Call it after adding the parts and their operations, then `job.run`.\n\nErrors: `does_not_fit` names the instances that found no place: use a larger stock, fewer copies, more turns, a smaller separation, or a larger budget or another seed; `invalid_params` for a value out of range, without exactly one of `path`, `session: true` and `job`, or when no operation gives a tool diameter (give `separation`); `unknown_reference` for a setup or part that is not in the job; `unsupported` for a stock that is no box, a fixture in the machine frame, or a part inside another's hole; `invalid_value` or `too_large` for an outline the packer cannot take (it names the part); `nest_layout` when the packed layout fails its check (nothing is stored; another seed); `io` or `part_changed` when a part file cannot be read or has changed; `no_open_job` with `session: true` and no open job; `cancelled`; `invalid_job` when the job is not valid.",
+      "body": "Nesting places copies of the setup's parts on its box stock. The parts are those its operations machine, those with instances and those `parts` names (with their `copies`); existing instances keep their ids, new ones are `<part>-<n>`. Each part is its outline seen along +Z (a drawing's regions, a solid's silhouette; holes filled, several pieces as one rigid part). Parts keep `separation` mm apart, by default the largest cutting diameter among the operations machining them plus the setup's nesting `gap`, and keep that far from every fixture, keep-out and flaw; their material stays on the stock. A part turns only by its `nest_rotations`, or by quarter turns when it has none; `parts[].rotations` sets them and `gap` the setup's gap, both stored with the placements in the same undo step. The search (sparrow on jagua-rs) is random but repeatable: `seed` (default: derived from the job) and `budget` (attempts, default 16) decide it, never the clock. The placements are checked with the true outlines before they are stored; on the session's job (`session: true`) they are one undo step, a job given by `path` or inline comes back in `job`, or is written to `output` in the job file's canonical form (`written` names the file; relative part paths are then read from its directory, with a `part_paths_relative` warning when that is another one). G-code is made from the stored placements; `job.run` checks them again and warns (`nest_layout`) where hand-edited instances come too close. Call it after adding the parts and their operations, then `job.run`.\n\nErrors: `does_not_fit` names the instances that found no place: use a larger stock, fewer copies, more turns, a smaller separation, or a larger budget or another seed; `invalid_params` for a value out of range, without exactly one of `path`, `session: true` and `job`, with `output` on the session's job (save it with `job.save`), or when no operation gives a tool diameter (give `separation`); `unknown_reference` for a setup or part that is not in the job; `unsupported` for a stock that is no box, a fixture in the machine frame, or a part inside another's hole; `invalid_value` or `too_large` for an outline the packer cannot take (it names the part); `nest_layout` when the packed layout fails its check (nothing is stored; another seed); `io` or `part_changed` when a part file cannot be read or has changed, `io` also when `output` cannot be written (nothing else is changed); `no_open_job` with `session: true` and no open job; `cancelled`; `invalid_job` when the job is not valid.",
       "examples": [
         {
           "expect": {
@@ -2511,6 +2511,16 @@
             "session": true
           },
           "title": "No job open in the session"
+        },
+        {
+          "expect": {
+            "error": "invalid_params"
+          },
+          "params": {
+            "output": "nested.json",
+            "session": true
+          },
+          "title": "The session's job is not written by `output`"
         },
         {
           "expect": {
@@ -2999,7 +3009,7 @@
           "title": "Four copies of the block, its file not at hand"
         }
       ],
-      "read_only": true,
+      "read_only": false,
       "summary": "Pack a setup's part instances onto its stock, apart by the tool diameter plus the gap, clear of fixtures, keep-outs and flaws, and store their placements."
     },
     "id": "job.nest",
@@ -3273,7 +3283,7 @@
               "type": "array"
             },
             "job": {
-              "description": "The nested job (`path` or `job`), with every default written out."
+              "description": "The nested job (`path` or `job`, without `output`), with every default written out."
             },
             "min_gap": {
               "description": "The smallest distance (mm) measured between two parts' outlines, or a part and a\nfixture, keep-out or flaw, within twice the separation plus 1 mm; absent when none came that\nclose.",
@@ -3303,6 +3313,17 @@
                 "number",
                 "null"
               ]
+            },
+            "written": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Saved"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The file the nested job was written to (`output`)."
             }
           },
           "required": [
@@ -3346,6 +3367,28 @@
               "type": "number"
             }
           },
+          "type": "object"
+        },
+        "Saved": {
+          "properties": {
+            "bytes": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "path": {
+              "type": "string"
+            },
+            "sha256": {
+              "description": "SHA-256 of the written bytes, hex.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "bytes",
+            "sha256"
+          ],
           "type": "object"
         },
         "Severity": {
@@ -3437,7 +3480,15 @@
         },
         "job": {
           "default": null,
-          "description": "The job itself; the nested job comes back in `job`."
+          "description": "The job itself; the nested job comes back in `job`, or is written to `output`."
+        },
+        "output": {
+          "default": null,
+          "description": "Where to write the nested job (with `path` or `job`; it may be the file `path` names).\nThe result then has `written` in place of `job`. The session's job is saved with\n`job.save`.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "parts": {
           "description": "How many instances of which parts to place (each part once, 1 to 4096 copies). Parts the\nlist leaves out keep their number of instances, or get one if the setup's operations\nmachine them. Default: the setup's parts as they are.",
@@ -3451,7 +3502,7 @@
         },
         "path": {
           "default": null,
-          "description": "Path of the job file; the nested job comes back in `job`, nothing is written. Give this,\n`session` or `job`.",
+          "description": "Path of the job file; the nested job comes back in `job`, or is written to `output`.\nGive this, `session` or `job`.",
           "type": [
             "string",
             "null"
