@@ -704,3 +704,78 @@ fn the_default_limits_bound_the_memory_of_the_parse() {
     assert!(tree <= 512 << 20, "{tree} bytes of parameters");
     assert!(l.max_parameters >= 10 * 970_875, "{}", l.max_parameters);
 }
+
+/// A UTF-8 byte order mark before `ISO-10303-21;` is skipped (a regression: it was refused).
+#[test]
+fn a_byte_order_mark_is_skipped() {
+    let with_bom = format!("\u{feff}{FILE}");
+    let x = read(with_bom.as_bytes(), &limits()).unwrap();
+    assert_eq!(x, read(FILE.as_bytes(), &limits()).unwrap());
+    // Only at the start.
+    let inside = FILE.replace("DATA;", "\u{feff}DATA;");
+    assert!(read(inside.as_bytes(), &limits()).is_err());
+}
+
+/// Statements outside the HEADER and DATA sections, after the DATA section's `ENDSEC;` or after
+/// the end, are a warning naming the first; a file without `END-ISO-10303-21;` is a warning
+/// (a regression: both were silent).
+#[test]
+fn statements_outside_the_sections_and_a_missing_end_are_warnings() {
+    let warnings = |text: &str| -> Vec<String> {
+        read(text.as_bytes(), &limits())
+            .unwrap()
+            .warnings
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    };
+    assert!(warnings(FILE).is_empty());
+    let after = FILE.replace(
+        "END-ISO-10303-21;",
+        "#777777=GARBAGE(;\nEND-ISO-10303-21;\nX;",
+    );
+    let w = warnings(&after);
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(
+        w[0].starts_with("line 13: 2 statements outside the HEADER and DATA sections (the first is #777777=GARBAGE)"),
+        "{w:?}"
+    );
+    let anchor = FILE.replace("DATA;", "ANCHOR;\n<a>=#1;\nENDSEC;\nDATA;");
+    let w = warnings(&anchor);
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(
+        w[0].contains("3 statements outside") && w[0].contains("ANCHOR"),
+        "{w:?}"
+    );
+    let no_end = FILE.replace("END-ISO-10303-21;", "");
+    let w = warnings(&no_end);
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(w[0].contains("does not end with END-ISO-10303-21"), "{w:?}");
+    let end_first = FILE
+        .replace("END-ISO-10303-21;", "")
+        .replace("HEADER;", "END-ISO-10303-21;HEADER;");
+    let w = warnings(&end_first);
+    assert_eq!(w.len(), 2, "{w:?}");
+}
+
+/// An instance name used twice is an error of the file whether or not either statement can be
+/// read (a regression: it was caught only when both were).
+#[test]
+fn an_instance_name_used_twice_is_an_error_even_when_unread() {
+    for (a, b) in [
+        ("#3=A(1 2);", "#3=B(;"),
+        ("#3=A(1);", "#3=B(1 2);"),
+        ("#3=A(1 2);", "#3=B(1);"),
+        ("#3=A(1);", "#3=B(1);"),
+    ] {
+        let text = FILE.replace("#3=A(1 2);", &format!("{a}\n{b}"));
+        assert_eq!(
+            read(text.as_bytes(), &limits()),
+            Err(StepError::Malformed {
+                id: Some(3),
+                message: "line 12: the instance name is used twice".into()
+            }),
+            "{a} {b}"
+        );
+    }
+}

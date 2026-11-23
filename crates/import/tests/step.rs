@@ -630,3 +630,26 @@ fn unread_instances_the_import_looks_for_are_errors() {
     let (_, report) = read(other.as_bytes(), MM, Limits::default()).unwrap();
     assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
 }
+
+/// A byte order mark is skipped; what follows the DATA section other than the end, and a
+/// missing end, reach the import's warnings.
+#[test]
+fn the_brackets_of_the_file_are_checked_with_warnings() {
+    let good = box_step(Opts::default());
+    let with_bom = format!("\u{feff}{good}");
+    let (_, report) = read(with_bom.as_bytes(), MM, Limits::default()).unwrap();
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    let after = good.replace("END-ISO-10303-21;", "#777777=GARBAGE(;\nEND-ISO-10303-21;");
+    let (_, report) = read(after.as_bytes(), MM, Limits::default()).unwrap();
+    let w: Vec<String> = report.warnings.iter().map(ToString::to_string).collect();
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(
+        w[0].contains("1 statements outside the HEADER and DATA sections"),
+        "{w:?}"
+    );
+    let no_end = good.replace("END-ISO-10303-21;", "");
+    let (_, report) = read(no_end.as_bytes(), MM, Limits::default()).unwrap();
+    let w: Vec<String> = report.warnings.iter().map(ToString::to_string).collect();
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(w[0].contains("END-ISO-10303-21"), "{w:?}");
+}

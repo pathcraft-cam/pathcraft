@@ -33,7 +33,11 @@
 //! instance is kept as [`Unread`] with the keywords and references the statement scanner still
 //! finds in it, and the import fails when the solid needs it or when it is one of the instances
 //! the import looks for by keyword (`model`), and warns otherwise. The import reads one DATA
-//! section; a file with several is `unsupported`.
+//! section; a file with several is `unsupported`. A UTF-8 byte order mark before
+//! `ISO-10303-21;` is skipped. Statements outside the HEADER and DATA sections (other
+//! sections, anything after the DATA section's `ENDSEC;` or after the end) and a file without
+//! `END-ISO-10303-21;` are warnings. An instance name used twice is an error of the file,
+//! found by the statement scanner whether or not either statement can be read.
 
 mod iso8859;
 mod record;
@@ -49,6 +53,7 @@ use statements::Statement;
 use statements::instance_id;
 use statements::keyword;
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 /// A parameter of a record (one attribute value, or an element of a list).
 #[derive(Debug, Clone, PartialEq)]
@@ -130,11 +135,41 @@ pub(crate) struct Exchange {
 /// characters of the scan, statements and parameters of the parse): a set token stops it with
 /// [`StepError::Cancelled`]. A file larger than [`Limits::max_bytes`] is the caller's to reject.
 pub(crate) fn read(bytes: &[u8], limits: &Limits, cancel: &Cancel) -> Result<Exchange, StepError> {
+    // A byte order mark some editors write is no part of the exchange structure.
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     // The decoded text (a copy when the file is not UTF-8) is dropped before the parse.
     let stmts = statements::statements(&statements::decode(bytes), limits, cancel)?;
-    let (header, data) = sections(&stmts)?;
+    let Sections {
+        header,
+        data,
+        outside,
+        ended,
+    } = sections(&stmts)?;
     let mut tally = Tally::with_cancel(limits, cancel.clone());
     let mut out = Exchange::default();
+    if let Some(first) = outside.first() {
+        let mut word = keyword(first);
+        if word.len() > 80 {
+            word = word.chars().take(80).collect();
+            word.push('…');
+        }
+        out.warnings.push(Warning {
+            line: Some(first.line),
+            message: format!(
+                "{} statements outside the HEADER and DATA sections (the first is {word}) were not read",
+                outside.len()
+            ),
+        });
+    }
+    if !ended {
+        out.warnings.push(Warning {
+            line: None,
+            message: "the file does not end with END-ISO-10303-21; it may be cut short after its DATA section".into(),
+        });
+    }
+    // Instance names as the statement scanner finds them, so that a name used twice is caught
+    // whether or not either statement can be read.
+    let mut names = BTreeSet::new();
     let mut lossy_line = None;
     let mut note_lossy = |tally: &Tally, before: usize, line: usize| {
         if tally.lossy_strings > before && lossy_line.is_none() {
@@ -156,6 +191,12 @@ pub(crate) fn read(bytes: &[u8], limits: &Limits, cancel: &Cancel) -> Result<Exc
         let id = instance_id(s).ok_or_else(|| StepError::Syntax {
             message: format!("line {}: not an entity instance", s.line),
         })?;
+        if !names.insert(id) {
+            return Err(StepError::Malformed {
+                id: Some(id),
+                message: format!("line {}: the instance name is used twice", s.line),
+            });
+        }
         let before = tally.lossy_strings;
         match record::instance(id, &s.text, s.line, limits, &mut tally)? {
             Ok(e) => out.instances.push(e),
@@ -223,9 +264,19 @@ fn unread(
     })
 }
 
-/// The statements of the HEADER section (empty when the file has none) and of the one DATA
-/// section, without their `HEADER`, `DATA` and `ENDSEC`.
-fn sections(stmts: &[Statement]) -> Result<(&[Statement], &[Statement]), StepError> {
+/// The sections of the file: the statements of the HEADER section (empty when the file has
+/// none) and of the one DATA section, without their `HEADER`, `DATA` and `ENDSEC`; the
+/// statements outside both and outside the `ISO-10303-21;` and `END-ISO-10303-21;` brackets
+/// (other sections, such as `ANCHOR`, `REFERENCE` or `SIGNATURE`, and anything after the end);
+/// and whether `END-ISO-10303-21;` follows the DATA section.
+struct Sections<'a> {
+    header: &'a [Statement],
+    data: &'a [Statement],
+    outside: Vec<&'a Statement>,
+    ended: bool,
+}
+
+fn sections(stmts: &[Statement]) -> Result<Sections<'_>, StepError> {
     let syntax = |message: &str| StepError::Syntax {
         message: message.into(),
     };
@@ -254,6 +305,16 @@ fn sections(stmts: &[Statement]) -> Result<(&[Statement], &[Statement]), StepErr
         .position(|s| keyword(s) == "ENDSEC")
         .ok_or_else(|| syntax("the DATA section has no ENDSEC"))?;
     let data = rest.get(..end).unwrap_or_default();
+    // The statements read or known, by index: the brackets, the sections and their keywords.
+    let data_end = first.saturating_add(end);
+    let mut known = vec![false; stmts.len()];
+    let mut mark = |from: usize, to: usize| {
+        for k in known.get_mut(from..=to).unwrap_or_default() {
+            *k = true;
+        }
+    };
+    mark(0, 0);
+    mark(first.saturating_sub(1), data_end);
 
     let before = stmts.get(..first.saturating_sub(1)).unwrap_or_default();
     let header = match before.iter().position(|s| keyword(s) == "HEADER") {
@@ -264,10 +325,30 @@ fn sections(stmts: &[Statement]) -> Result<(&[Statement], &[Statement]), StepErr
                 .iter()
                 .position(|s| keyword(s) == "ENDSEC")
                 .ok_or_else(|| syntax("the HEADER section has no ENDSEC"))?;
+            mark(h, h.saturating_add(1).saturating_add(end));
             after.get(..end).unwrap_or_default()
         }
     };
-    Ok((header, data))
+    let after_data = stmts.get(data_end.saturating_add(1)..).unwrap_or_default();
+    let close = after_data
+        .iter()
+        .position(|s| keyword(s) == "END-ISO-10303-21");
+    if let Some(c) = close {
+        let c = data_end.saturating_add(1).saturating_add(c);
+        mark(c, c);
+    }
+    let outside = stmts
+        .iter()
+        .zip(&known)
+        .filter(|(_, k)| !**k)
+        .map(|(s, _)| s)
+        .collect();
+    Ok(Sections {
+        header,
+        data,
+        outside,
+        ended: close.is_some(),
+    })
 }
 
 #[cfg(test)]
