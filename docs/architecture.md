@@ -1093,6 +1093,18 @@ page for every command, format, machine, dialect and doc, and no empty page; ext
 not fetched. The same inputs give the same bytes. CI builds the site on Linux x86_64 and keeps
 it as the run's `docs-site` artifact; it is published nowhere yet (docs/roadmap.md, "Open").
 
+**The user guide** is the Markdown of [docs/guide/](guide/README.md), a section of the site
+(M5.34). It is the one place that tells a user how to work with the program, and two things
+keep it from drifting. Its command lines are run: the test `every_command_line_of_the_guide_runs`
+(`apps/pathcraft-cli/tests/user_guide.rs`) writes each page's files into an empty directory,
+runs every `pathcraft-cli` line of its `sh` blocks with the built binary as a fresh
+installation would, and holds each `json output` block against the answer; a `pathcraft-cli`
+line outside a block that runs is refused. And a control of the app is written in emphasis
+(`*Calculate all*`), which `every_app_label_of_the_guide_is_in_the_app` requires to be a label
+in the app's sources. Its jobs name their parts in the built-in examples (`builtin:examples/…`),
+so a reader runs them without any file but the one shown. A workflow gets its page with its
+operation, never before.
+
 * **One path in.** The `Registry` erases types to `invoke(id, serde_json::Value) ->
   Result<Value, CommandError>`. **UI, CLI, MCP and the control channel all go through
   `invoke`**; the UI dispatches by id through the shell's `Dispatch` trait
