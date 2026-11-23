@@ -72,8 +72,10 @@ Notes:
   everyone who receives PathCraft under MIT as well (AGENTS.md rule 5): a binary built with the
   `step` feature carries Apache-2.0's notice and attribution conditions for them.
 * **Maintenance**: `ruststep`'s last release is 0.4.0 of 2024-09-20, and its repository's last
-  commit is of 2025-03-20. Its parser panics on an integer or an exponent beyond `i64`; the
-  import catches that at its one documented boundary (architecture §3).
+  commit is of 2025-03-20 (`ricosjp/ruststep@cd89e5a`, read 2026-11-23); that commit still
+  depends on `proc-macro-error` and still panics as 0.4.0 does. Its parser panics on an integer
+  or an exponent beyond `i64`; the import catches that at its one documented boundary
+  (architecture §3).
 * **Transcendental audit (architecture §10)**: `ruststep`'s parser calls no transcendental
   function and computes no geometry; it reads a real with `std`'s correctly rounded
   `str::parse::<f64>`. Every point of the mesh is PathCraft's own arithmetic, through `geom::m`.

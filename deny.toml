@@ -17,7 +17,8 @@ yanked = "deny"
 # (architecture §3); it reaches only the native-only `step` feature of pathcraft-import.
 ignore = [
     # proc-macro-error: build time only, in ruststep's derive macros. Accepted for v1 by the
-    # owner (D51).
+    # owner (D51). ruststep 0.4.0 is its latest release and its repository still needs the crate
+    # (docs/roadmap.md, "Open").
     { id = "RUSTSEC-2024-0370", reason = "build-time helper of ruststep's derive macros; native-only step feature" },
 ]
 

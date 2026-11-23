@@ -712,10 +712,14 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 - `miniz_oxide` 0.9 waits until `png` and `flate2` use it (one version in the graph).
 - `ruststep` (D51), the STEP parser: its derive macros need the unmaintained `proc-macro-error`
-  at build time, its last release is from 2024, and it panics on an integer or an exponent
-  beyond `i64` (caught at the import boundary). Evaluated again before v1.0: an upstream
-  release, or PathCraft's own ISO 10303-21 reader (the import uses only the syntax tree), which
-  would also end the panic boundary and let the `step` feature build for wasm.
+  at build time, and it panics on an integer or an exponent beyond `i64` (caught at the import
+  boundary). No upstream release ends either: 0.4.0 of 2024-09-20 is the latest, and the
+  repository's last commit (2025-03-20) still has both. The alternative is PathCraft's own
+  ISO 10303-21 reader, about 10 h: the import already splits the file into statements
+  (`import::step::scan`) and uses only the syntax tree of one entity instance, so the reader is
+  the instance and parameter grammar. It would take 23 crates out of the graph, the two
+  Apache-2.0-only ones among them, end the panic boundary and let the `step` feature build for
+  wasm. The owner decides between it and keeping `ruststep` for v1.0 (M5.32).
 - Verify the citations marked "Not verified" in `local/research/` before an algorithm relies on
   them, and the controller facts in the dialect open items (FluidNC, GRBL M6).
 - PR template: the clean-room statement from CONTRIBUTING.md as a checkbox.
