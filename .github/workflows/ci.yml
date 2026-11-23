@@ -9,7 +9,7 @@
 # To save minutes, pull requests run CI only once they are ready for review (not as drafts), a new
 # push cancels the run it replaces (on a pull request, and on main, where the newest run covers
 # the commits before it), and a pull request or push to main that changes only Markdown runs
-# just the `assets`, `docs` and `site --check` gates.
+# just the `assets`, `attribution`, `docs` and `site --check` gates.
 # Runners (docs/roadmap.md, "CI"): the Linux jobs run on Ubicloud (4 vCPU; 2 vCPU for cargo
 # deny), Windows and macOS on GitHub. The matrix keeps GitHub's image names, so the job and
 # check names do not depend on the provider; `runs-on` maps the Linux names to Ubicloud labels.
@@ -97,7 +97,7 @@ jobs:
           done <<<"$changed"
           echo "markdown_only=$markdown_only" >> "$GITHUB_OUTPUT"
           if [ "$markdown_only" = true ]; then
-            echo "Markdown-only change: running the assets and docs gates only." >> "$GITHUB_STEP_SUMMARY"
+            echo "Markdown-only change: running the assets, attribution and docs gates only." >> "$GITHUB_STEP_SUMMARY"
           fi
       # The full check's target directory reaches about 10.4 GB, and rust-cache restores the
       # previous cache beside it when Cargo.toml or Cargo.lock change, which outgrows the free
@@ -127,7 +127,7 @@ jobs:
         if: always() && runner.os == 'Linux' && steps.changes.outputs.markdown_only != 'true'
         run: df -h / && du -sh target
       - if: steps.changes.outputs.markdown_only == 'true'
-        run: cargo xtask assets && cargo xtask docs && cargo xtask site --check
+        run: cargo xtask assets && cargo xtask attribution && cargo xtask docs && cargo xtask site --check
       # The docs site of this commit, as an artifact only (no deployment, no extra permissions).
       - name: docs site
         if: matrix.os == 'ubuntu-24.04'

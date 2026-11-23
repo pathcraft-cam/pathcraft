@@ -10,6 +10,7 @@
 )]
 
 mod assets;
+mod attribution;
 mod corpus;
 mod dist;
 mod docs;
@@ -41,6 +42,9 @@ commands:
   wasm-check       build the L0–L5 and L4½ crates for wasm32-unknown-unknown (§11), with
                    the optional features the gates check (`nest`)
   assets           every asset attributed, no font files (golden rule 8)
+  attribution      every third-party crate that `cargo metadata` resolves for a release target
+                   (the workspace with the gated features, and fuzz/) has a row in
+                   ATTRIBUTION.md with the locked version (golden rule 5)
   docs             status lines, open owner questions and milestone states agree (golden rule 6)
   site [--check]   the docs site from the repository (commands, formats, machines, dialects,
                    docs) written to target/site/; --check builds it in memory only: every
@@ -91,6 +95,7 @@ fn main() -> ExitCode {
         Some("layers") => workspace_root().and_then(|root| layers(&root)),
         Some("wasm-check") => workspace_root().and_then(|root| wasm_check(&root)),
         Some("assets") => workspace_root().and_then(|root| assets(&root)),
+        Some("attribution") => workspace_root().and_then(|root| attribution(&root)),
         Some("docs") => workspace_root().and_then(|root| docs(&root)),
         Some("roadmap") => workspace_root().and_then(|root| roadmap(&root)),
         Some("site") => workspace_root().and_then(|root| site(&root, has(&args, "--check"))),
@@ -263,6 +268,72 @@ fn assets(root: &Path) -> Result<(), String> {
     }
 }
 
+/// The third-party crates `cargo metadata` resolves for each release target, for one manifest.
+fn release_graph(
+    root: &Path,
+    manifest: &str,
+    features: Option<&str>,
+    graph: &mut BTreeMap<attribution::Crate, std::collections::BTreeSet<String>>,
+) -> Result<Vec<usize>, String> {
+    let mut counts = Vec::new();
+    for target in attribution::RELEASE_TARGETS {
+        let mut cmd = cargo();
+        cmd.args(["metadata", "--format-version", "1", "--locked"]);
+        cmd.args(["--manifest-path", manifest, "--filter-platform", target]);
+        if let Some(features) = features {
+            cmd.args(["--features", features]);
+        }
+        let meta = serde_json::from_str(&output(root, cmd)?)
+            .map_err(|e| format!("cargo metadata: invalid JSON: {e}"))?;
+        let crates = attribution::graph_crates(&meta)?;
+        counts.push(crates.len());
+        for c in crates {
+            graph.entry(c).or_default().insert((*target).to_owned());
+        }
+    }
+    Ok(counts)
+}
+
+fn attribution(root: &Path) -> Result<(), String> {
+    let mut graph = BTreeMap::new();
+    let workspace = release_graph(root, "Cargo.toml", Some(GATED_FEATURES), &mut graph)?;
+    let in_workspace = graph.len();
+    // The fuzz crate is no workspace member and has its own lock file (ATTRIBUTION.md, "Fuzzing").
+    release_graph(root, "fuzz/Cargo.toml", None, &mut graph)?;
+    let mut locked = attribution::locked_crates(&read(root, "Cargo.lock")?.1);
+    locked.extend(attribution::locked_crates(
+        &read(root, "fuzz/Cargo.lock")?.1,
+    ));
+    let rows = attribution::rows(&read(root, "ATTRIBUTION.md")?.1);
+    let report = attribution::check(&graph, &locked, &rows);
+    for note in &report.notes {
+        println!("attribution: note: {note}");
+    }
+    if !report.errors.is_empty() {
+        return Err(format!(
+            "attribution: {} violation(s)\n  {}",
+            report.errors.len(),
+            report.errors.join("\n  ")
+        ));
+    }
+    let per_target: Vec<String> = attribution::RELEASE_TARGETS
+        .iter()
+        .zip(&workspace)
+        .map(|(t, n)| format!("{t} {n}"))
+        .collect();
+    println!(
+        "attribution: {} third-party crates ({in_workspace} in the workspace graph: {}; {} more \
+         under fuzz/), {} rows, {} of them for locked crates outside the release targets; every \
+         crate has its row at the locked version",
+        graph.len(),
+        per_target.join(", "),
+        graph.len() - in_workspace,
+        rows.len(),
+        report.notes.len()
+    );
+    Ok(())
+}
+
 fn read(root: &Path, path: &str) -> Result<(String, String), String> {
     std::fs::read_to_string(root.join(path))
         .map(|text| (path.to_owned(), text))
@@ -422,6 +493,7 @@ fn ci(no_deny: bool, quick: bool) -> Result<(), String> {
         ("layers", Box::new(|| layers(&root))),
         ("wasm-check", Box::new(|| wasm_check(&root))),
         ("assets", Box::new(|| assets(&root))),
+        ("attribution", Box::new(|| attribution(&root))),
         ("docs", Box::new(|| docs(&root))),
         ("site --check", Box::new(|| site(&root, true))),
         ("golden", Box::new(|| golden(&root, false))),
