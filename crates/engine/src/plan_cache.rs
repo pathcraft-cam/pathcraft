@@ -16,8 +16,9 @@
 //!   selection, the lead and helix-entry flags;
 //! * for `planar` and `solid`, which the pipeline sets from the operation's part: that part as
 //!   the job states it (every field: its file's `sha256`, which the pipeline has just checked
-//!   against the file, its format, units and transform) and the file's resolved path; the
-//!   part in the workpiece frame follows from it and the WCS origin above;
+//!   against the file, its format, units and transform), the file's resolved path and the
+//!   placements of the part's instances in the setup, in order; the part in the workpiece
+//!   frame follows from them and the WCS origin above;
 //! * for `material`, given only to an operation that reads it
 //!   ([`pathcraft_strategy::reads_material`]): the keys of every enabled operation before it in
 //!   the setup, in order. The material is the stock and those operations' cuts (their pointers,
@@ -62,6 +63,9 @@ pub(crate) type Key = [u8; 32];
 pub(crate) struct PartSource<'a> {
     pub path: &'a str,
     pub part: &'a Part,
+    /// The placements of the part's instances in the setup, in order (`crate::nesting`);
+    /// empty when the part is machined where it lies.
+    pub placements: Vec<pathcraft_job::Placement>,
 }
 
 /// Appends `bytes` with its length first, so no two field sequences give the same stream.
@@ -125,6 +129,7 @@ pub(crate) fn key(
             field(&mut s, b"part");
             field(&mut s, p.path.as_bytes());
             field(&mut s, format!("{:?}", p.part).as_bytes());
+            field(&mut s, format!("{:?}", p.placements).as_bytes());
         }
         None => field(&mut s, b"no part"),
     }

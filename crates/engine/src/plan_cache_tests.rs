@@ -363,6 +363,7 @@ fn the_key_covers_every_input_of_a_strategy() {
     let source = PartSource {
         path: "corpus/block/part.stl",
         part,
+        placements: Vec::new(),
     };
     let base = key(&facing(), &c, Some(&source), None);
     let k = |c: &Context| key(&facing(), c, Some(&source), None);
@@ -457,6 +458,7 @@ fn the_key_covers_every_input_of_a_strategy() {
             Some(&PartSource {
                 path: source.path,
                 part: &p,
+                placements: Vec::new(),
             }),
             None,
         )
@@ -474,8 +476,31 @@ fn the_key_covers_every_input_of_a_strategy() {
     let moved = PartSource {
         path: "elsewhere/part.stl",
         part,
+        placements: Vec::new(),
     };
     assert_ne!(key(&facing(), &c, Some(&moved), None), base);
+    // The placements of the part's instances in the setup, each field and their order.
+    let placed = |placements: Vec<pathcraft_job::Placement>| {
+        let s = PartSource {
+            path: source.path,
+            part,
+            placements,
+        };
+        key(&facing(), &c, Some(&s), None)
+    };
+    let here = pathcraft_job::Placement::default();
+    let there = pathcraft_job::Placement {
+        offset: [1e-12, 0.0, 0.0],
+        ..here
+    };
+    let turned = pathcraft_job::Placement {
+        rotation_deg: 90.0,
+        ..here
+    };
+    assert_ne!(placed(vec![here]), base, "one instance where the part lies");
+    assert_ne!(placed(vec![there]), placed(vec![here]));
+    assert_ne!(placed(vec![turned]), placed(vec![here]));
+    assert_ne!(placed(vec![here, there]), placed(vec![there, here]));
     let with = |earlier: &[Key]| key(&facing(), &c, Some(&source), Some(earlier));
     assert_ne!(with(&[]), base, "reading the material is in the key");
     assert_ne!(with(&[[1; 32]]), with(&[]));

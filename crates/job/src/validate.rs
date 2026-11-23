@@ -66,6 +66,12 @@ impl Errors {
     }
 }
 
+/// Whether two turns in degrees are the same up to full turns (within 1e-9°).
+fn same_turn(a: f64, b: f64) -> bool {
+    let d = (a - b).rem_euclid(360.0);
+    d <= 1e-9 || 360.0 - d <= 1e-9
+}
+
 fn det3(m: [[f64; 3]; 3]) -> f64 {
     let [[a, b, c], [d, e, f], [g, h, i]] = m;
     a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
@@ -191,14 +197,32 @@ impl Job {
                     "the linear part must be invertible (its determinant is zero, so the part would collapse)",
                 );
             }
+            if let Some(turns) = &p.nest_rotations {
+                let ra = ptr(&at, "nest_rotations");
+                if turns.is_empty() {
+                    e.invalid(
+                        ra.clone(),
+                        "give at least one turn (`[0]` keeps the part as it lies), or leave the field out to allow any",
+                    );
+                }
+                for (k, v) in turns.iter().enumerate() {
+                    if !v.is_finite() {
+                        e.invalid(ptr(&ra, k), "must be finite");
+                    }
+                }
+            }
         }
 
         let mut setup_ids = BTreeSet::new();
         let mut op_ids = BTreeSet::new();
+        let mut instance_ids = BTreeSet::new();
         for (i, s) in self.setups.iter().enumerate() {
             let at = ptr("/setups", i);
             e.id(ptr(&at, "id"), &s.id, &mut setup_ids, "setup");
             self.check_setup(&mut e, &at, s);
+            if let Some(n) = &s.nesting {
+                self.check_nesting(&mut e, &at, s, n, &mut instance_ids);
+            }
             for (j, op) in s.operations.iter().enumerate() {
                 let oa = ptr(&ptr(&at, "operations"), j);
                 e.id(ptr(&oa, "id"), &op.id, &mut op_ids, "operation");
@@ -219,6 +243,140 @@ impl Job {
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         {
             e.invalid(ptr(at, "sha256"), "must be 64 lower-case hex digits");
+        }
+    }
+
+    /// The nesting `n` of setup `s` at `at`: its parameters and regions, and every instance's
+    /// id, part and placement. Whether an instance lies on the stock needs the part's
+    /// geometry, so the engine checks it when it places the instances (`job.run`).
+    fn check_nesting(
+        &self,
+        e: &mut Errors,
+        at: &str,
+        s: &Setup,
+        n: &Nesting,
+        ids: &mut BTreeSet<String>,
+    ) {
+        let na = ptr(at, "nesting");
+        e.non_negative(ptr(&na, "gap"), n.gap);
+        for (field, regions) in [("keep_outs", &n.keep_outs), ("flaws", &n.flaws)] {
+            for (k, r) in regions.iter().enumerate() {
+                let ba = ptr(&ptr(&ptr(&ptr(&na, field), k), "shape"), "box");
+                match r.shape {
+                    FixtureShape::Box { min, max } => {
+                        for (name, v) in [("min", min), ("max", max)] {
+                            if !v.iter().all(|x| x.is_finite()) {
+                                e.invalid(ptr(&ba, name), format!("{v:?} is not finite"));
+                            }
+                        }
+                        e.box_(&ba, min, max);
+                    }
+                }
+            }
+        }
+        let ia = ptr(&na, "instances");
+        if n.instances.len() > MAX_INSTANCES {
+            e.push(
+                code::TOO_LARGE,
+                ia.clone(),
+                format!(
+                    "{} instances; a setup holds at most {MAX_INSTANCES}",
+                    n.instances.len()
+                ),
+            );
+        }
+        if !n.instances.is_empty()
+            && let StockShape::FromPart { .. } = s.stock.shape
+        {
+            e.push(
+                code::UNSUPPORTED,
+                ptr(&ptr(&ptr(at, "stock"), "shape"), "from_part"),
+                "instances are placed on a stock of a given size; give the stock as a `box`",
+            );
+        }
+        for (k, inst) in n.instances.iter().enumerate() {
+            let at = ptr(&ia, k);
+            e.id(ptr(&at, "id"), &inst.id, ids, "instance");
+            let part = self.part(&inst.part);
+            if part.is_none() {
+                e.push(
+                    code::UNKNOWN_REFERENCE,
+                    ptr(&at, "part"),
+                    format!("no part `{}`", inst.part),
+                );
+            }
+            let pa = ptr(&at, "placement");
+            let p = &inst.placement;
+            let offset_ok = p.offset.iter().all(|x| x.is_finite());
+            if !offset_ok {
+                e.invalid(ptr(&pa, "offset"), format!("{:?} is not finite", p.offset));
+            }
+            let len2: f64 = p.axis.iter().map(|x| x * x).sum();
+            // NaN fails the comparison's negation, so it is refused too.
+            let unit = (len2 - 1.0).abs() <= 1e-9;
+            if !unit {
+                e.invalid(
+                    ptr(&pa, "axis"),
+                    format!("{:?} is not a unit vector", p.axis),
+                );
+            } else if p.axis != [0.0, 0.0, 1.0] {
+                e.push(
+                    code::UNSUPPORTED_AXIS_MODE,
+                    ptr(&pa, "axis"),
+                    "this build places instances about +Z only",
+                );
+            } else if offset_ok {
+                let along: f64 = p.offset.iter().zip(&p.axis).map(|(o, a)| o * a).sum();
+                if along != 0.0 {
+                    e.invalid(
+                        ptr(&pa, "offset"),
+                        format!(
+                            "{:?} moves the instance {along} mm along the axis; a placement \
+                             moves a part in the plane of the stock only",
+                            p.offset
+                        ),
+                    );
+                }
+            }
+            if !p.rotation_deg.is_finite() {
+                e.invalid(ptr(&pa, "rotation_deg"), "must be finite");
+            } else if let Some(turns) = part.and_then(|q| q.nest_rotations.as_ref())
+                && !turns.iter().any(|t| same_turn(*t, p.rotation_deg))
+            {
+                e.invalid(
+                    ptr(&pa, "rotation_deg"),
+                    format!(
+                        "{} is not one of the turns part `{}` allows ({turns:?}, `nest_rotations`)",
+                        p.rotation_deg, inst.part
+                    ),
+                );
+            }
+        }
+        // An index names a curve or region of the part's file; which instance's it means
+        // with several instances is not defined, so it is refused, never guessed (rule 2).
+        for (j, op) in s.operations.iter().enumerate() {
+            let Some(part) = self.operation_part(op) else {
+                continue;
+            };
+            if op.geometry.select != Selection::All && s.instances_of(part).nth(1).is_some() {
+                e.push(
+                    code::UNSUPPORTED,
+                    ptr(&ptr(&ptr(&ptr(at, "operations"), j), "geometry"), "select"),
+                    format!(
+                        "part `{part}` has several instances in this setup; a selection by \
+                         index over several instances is not implemented, use `all`"
+                    ),
+                );
+            }
+        }
+    }
+
+    /// The id of the part an operation reads: its `geometry.part`, or the job's only part.
+    fn operation_part<'a>(&'a self, op: &'a Operation) -> Option<&'a str> {
+        match (&op.geometry.part, self.parts.as_slice()) {
+            (Some(id), _) => Some(id.as_str()),
+            (None, [only]) => Some(only.id.as_str()),
+            _ => None,
         }
     }
 

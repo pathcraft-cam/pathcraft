@@ -232,7 +232,8 @@ Job { schema: "pathcraft.job/1", $schema }
 ├─ meta: { name, notes }                       # no timestamps, no user names (determinism)
 ├─ machine: { ref: { id } } | { inline: Machine }   # §5; an inline copy keeps a job portable
 ├─ tools: [{ id, tool: Tool, presets: [FeedPreset] }]   # copied from the user's library
-├─ parts: [{ id, source: { path, sha256, format }, transform, units_in_file }]
+├─ parts: [{ id, source: { path, sha256, format }, transform, units_in_file,
+│            nest_rotations }]                 # the turns nesting may give its instances
 └─ setups: [Setup]
      ├─ id, name
      ├─ stock: { shape: box | cylinder | from_part { part, offset } | from_mesh { source },
@@ -244,6 +245,8 @@ Job { schema: "pathcraft.job/1", $schema }
      ├─ fixtures: [{ name, shape: box { min, max }, frame: workpiece | machine }]
      ├─ clearance: plane { clearance_z, safe_z } | cylinder { clearance_r, safe_r }
      ├─ verify_part: part id                   # what the oracle judges against (D30)
+     ├─ nesting: { gap, keep_outs, flaws: [{ name, shape: box { min, max } }],
+     │             instances: [{ id, part, placement: { offset, rotation_deg, axis } }] }
      └─ operations: [Operation]
           ├─ id (stable, user-visible, e.g. "op-3"), name, enabled, tool (a tools[].id)
           ├─ tool_axis: fixed [x, y, z] | indexed { joints } | wrapped { joint }
@@ -340,6 +343,40 @@ order they start in the file) or `regions` (indices over the regions the closed 
 into, even-odd, in the order of their outer curves). The strategies (`strategy::planar`) and the
 verification reference (`reference::select`) implement these rules independently (see "What a
 2D job is verified against").
+
+**Nesting.** A setup's `nesting` holds the instances of parts on its stock and the parameters
+a packing keeps. The packing is a random, timed search, so its result is data of the job: every
+instance carries the `placement` stored for it, and G-code follows from the file alone (§10).
+
+* An **instance** is `{ id, part, placement }`; instance ids are unique in the job. A
+  `placement` takes the part as its `transform` places it in the job frame, turns it by
+  `rotation_deg` about `axis` (a unit vector through the job frame's origin, counter-clockwise
+  seen from its tip; default +Z) and moves it by `offset` (job frame, mm; default none). It
+  moves a part in the plane of the stock only: `offset` is perpendicular to `axis`. This build
+  places about +Z; another axis is `unsupported_axis_mode` (golden rule 7). The default
+  placement leaves the instance where the part lies.
+* **Every instance is machined by the part's operations.** In a setup, a part with instances
+  is all its instances together, in the order of `instances`, and not the part where it lies:
+  an operation's geometry, `verify_part`, the part a 2D job's verification is derived from and
+  the scene read the placed instances (`engine::nesting`). A part without instances in the
+  setup is machined where it lies, and a setup without instances is machined as one without
+  `nesting`. `select` `all` takes every instance. An index selection (`curves`, `regions`) on
+  a part with several instances in the setup is `unsupported`; with one instance it reads as
+  it does without nesting.
+* **The parameters** are what a packing keeps, not what machining reads: `gap` (mm, 0 or more;
+  the least distance between the material two instances keep, on top of the room the tools
+  need), `keep_outs` and `flaws` (named shapes in the job frame, as a fixture's; what they
+  cover of the stock, seen along the placements' axis, takes no part), and a part's
+  `nest_rotations` (the turns in degrees an instance of it may have; default any). An
+  instance's `rotation_deg` is one of its part's `nest_rotations`, up to full turns.
+* **Validation.** `Job::validate` checks the parameters and every instance's id, part and
+  placement (finite, the axis, the plane, the allowed turns), at most
+  `pathcraft_job::MAX_INSTANCES` instances per setup, and that a setup with instances has a
+  `box` stock (a `from_part` stock would follow the instances it should hold). Whether an
+  instance lies on the stock needs the part's geometry: the engine refuses an instance whose
+  bounding box reaches beyond the stock, seen along the axis, when it reads the setup's parts
+  (`invalid_job` at the instance's `placement`). Whether instances overlap each other, a
+  keep-out, a flaw or a fixture is not checked: it needs the parts' outlines.
 
 **Operations.** Each kind's fields and defaults are in the schema; its algorithm, with its
 source, in the strategy module's `//!` docs:
