@@ -120,6 +120,28 @@ pub struct PartView {
     /// and so on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub curve_lines: Option<Vec<usize>>,
+    /// The part's instances in the setup (`setups[].nesting.instances`, M5.20), in the order
+    /// their triangles or curves follow each other in this part: instance `k` is the run of
+    /// `triangles` (a solid) or `curves` (a drawing, counted as `curve_lines` counts them)
+    /// after those of the instances before it. Absent for a part without instances, which is
+    /// shown where it lies.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instances: Option<Vec<InstanceView>>,
+}
+
+/// One placed instance of a part (`PartView::instances`).
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct InstanceView {
+    /// The instance's id (`nesting.instances[].id`).
+    pub id: String,
+    /// Its bounding box, in the scene's frame.
+    pub bbox: Box3,
+    /// A solid's: how many of the part's triangles are this instance's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub triangles: Option<usize>,
+    /// A drawing's: how many of the part's curves are this instance's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub curves: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -264,6 +286,7 @@ fn part_view(id: &str, part: &PartGeom, origin: Vec3, tol: f64) -> Result<PartVi
                 lines_f32: None,
                 lines: None,
                 curve_lines: None,
+                instances: None,
             })
         }
         PartGeom::Drawing { curves, z } => {
@@ -295,6 +318,7 @@ fn part_view(id: &str, part: &PartGeom, origin: Vec3, tol: f64) -> Result<PartVi
                 lines_f32: Some(base64::encode(&f32_le(values.into_iter()))),
                 lines: Some(lines),
                 curve_lines: Some(curve_lines),
+                instances: None,
             })
         }
     }
@@ -318,9 +342,11 @@ impl Command for Scene {
                    without operations has its stock and coordinate origin all the same: they \
                    come in its workpiece frame, without a toolpath. A job without a setup has \
                    its parts in the job frame, without stock (`setup` empty, the info \
-                   `job_frame`). The preview is for looking at; only the \
-                   oracle's verdict on the posted program counts (architecture §9.1). Call it to \
-                   check where parts, stock and toolpath are before running; distances are in \
+                   `job_frame`). A part with instances in the setup (`nesting`) is drawn at \
+                   every placement, its instances' triangles or curves one after another, and \
+                   `instances` says which run is which instance's, with its box. The preview \
+                   is for looking at; only the oracle's verdict on the posted program counts \
+                   (architecture §9.1). Call it to check where parts, stock and toolpath are before running; distances are in \
                    mm.\n\n\
                    Errors: `no_open_job` with `session: true` and no open job; `io` when a part \
                    file cannot be read (missing, or outside the MCP server's workspace roots); \
@@ -446,12 +472,16 @@ impl Command for Scene {
             Some((index, setup))
         };
         let parts = pipeline::load_parts(ctx, &loaded, &mut diagnostics)?;
-        // A setup shows its instances where they are placed, on the stock or not.
-        let parts = match setup {
-            Some((index, _)) => {
-                crate::nesting::placed_parts(&loaded, index, parts, crate::nesting::Stock::Any)?
-            }
-            None => parts,
+        // A setup shows its instances where they are placed, on the stock or not, and says
+        // which triangles or curves are which instance's.
+        let (parts, spans) = match setup {
+            Some((index, _)) => crate::nesting::placed_parts_with_spans(
+                &loaded,
+                index,
+                parts,
+                crate::nesting::Stock::Any,
+            )?,
+            None => (parts, Default::default()),
         };
         let setup_id = setup.map(|(_, s)| s.id.clone()).unwrap_or_default();
         let (frame, origin, stock, start) = match setup {
@@ -488,9 +518,26 @@ impl Command for Scene {
         let part_views = parts
             .iter()
             .map(|(id, part)| {
-                part_view(id, part, origin, tol).map_err(|e| {
+                let mut view = part_view(id, part, origin, tol).map_err(|e| {
                     CommandError::new(code::IMPORT_FAILED, format!("part `{id}`: {e}"))
-                })
+                })?;
+                if let Some(list) = spans.get(id) {
+                    let solid = view.kind == PartKind::Solid;
+                    view.instances = Some(
+                        list.iter()
+                            .map(|s| InstanceView {
+                                id: s.id.clone(),
+                                bbox: Box3::of(Aabb3 {
+                                    min: s.bbox.min - origin,
+                                    max: s.bbox.max - origin,
+                                }),
+                                triangles: solid.then_some(s.count),
+                                curves: (!solid).then_some(s.count),
+                            })
+                            .collect(),
+                    );
+                }
+                Ok(view)
             })
             .collect::<Result<Vec<_>, _>>()?;
 

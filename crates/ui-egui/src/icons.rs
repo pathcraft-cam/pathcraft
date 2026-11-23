@@ -121,10 +121,12 @@ pub enum Icon {
     LayFlat,
     // Move / turn (M2e.7): arrows four ways from a point, and an arc with a head around them.
     MoveTurn,
+    // Nest parts (M5.20): a sheet with three shapes packed on it, a square, a disc and a bar.
+    Nest,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 74] = [
+    pub const ALL: [Icon; 75] = [
         Icon::NewJob,
         Icon::Open,
         Icon::Save,
@@ -199,6 +201,7 @@ impl Icon {
         Icon::MirrorY,
         Icon::LayFlat,
         Icon::MoveTurn,
+        Icon::Nest,
     ];
 
     /// The shapes of the icon in `rect` (a square is best; a wider or taller one centres the
@@ -697,6 +700,13 @@ impl Icon {
                     )
                 };
                 g.poly(&[side(1.0), end, side(-1.0)]);
+            }
+            Icon::Nest => {
+                // The sheet, and on it a square, a disc and a bar, apart from each other.
+                g.closed(&[(1.0, 2.0), (15.0, 2.0), (15.0, 14.0), (1.0, 14.0)]);
+                g.closed(&[(3.0, 4.0), (7.5, 4.0), (7.5, 8.5), (3.0, 8.5)]);
+                g.circle(11.5, 6.25, 2.25);
+                g.closed(&[(3.0, 10.5), (13.0, 10.5), (13.0, 12.0), (3.0, 12.0)]);
             }
             Icon::Preferences => {
                 // Three sliders, each knob at another place on its track.

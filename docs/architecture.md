@@ -358,7 +358,9 @@ instance carries the `placement` stored for it, and G-code follows from the file
 * **Every instance is machined by the part's operations.** In a setup, a part with instances
   is all its instances together, in the order of `instances`, and not the part where it lies:
   an operation's geometry, `verify_part`, the part a 2D job's verification is derived from and
-  the scene read the placed instances (`engine::nesting`). A part without instances in the
+  the scene read the placed instances (`engine::nesting`); `view.scene` says which of a part's
+  triangles or curves are each instance's (`instances`), so the 3D view shows and picks each
+  by its id. A part without instances in the
   setup is machined where it lies, and a setup without instances is machined as one without
   `nesting`. `select` `all` takes every instance. An index selection (`curves`, `regions`) on
   a part with several instances in the setup is `unsupported`; with one instance it reads as
@@ -393,8 +395,9 @@ instance carries the `placement` stored for it, and G-code follows from the file
   (2026-11-23). The outlines go to the packer as simple polygons that hold them (holes filled, arcs
   replaced by edges outside them, several regions by their convex hull), grown by half the
   separation plus a margin for the packer's `f32`; its placements are checked with the true
-  outlines in `f64` before they are stored, as one undo step. Parts that find no place are a
-  `does_not_fit` error naming them.
+  outlines in `f64` before they are stored, as one undo step, with the setup's `gap` and the
+  parts' `nest_rotations` when the command sets them (`gap`, `parts[].rotations`). Parts that
+  find no place are a `does_not_fit` error naming them.
 
 **Operations.** Each kind's fields and defaults are in the schema; its algorithm, with its
 source, in the strategy module's `//!` docs:
@@ -1339,7 +1342,7 @@ a desktop app's working directory is wherever its launcher started it) and the t
 `Settings` and `FileManager` (`files.rs`), and optionally a `WorkClock` (`lib.rs`) that bounds
 playback's work per frame; without one, the buttons that need it are disabled with the reason, and
 without a `WorkClock` one `sim.advance` call reaches the step. A long command (`busy::LONG`:
-`job.run`, `sim.render_png`, `sim.stock`, `part.import`, `view.scene`) goes through
+`job.run`, `job.nest`, `sim.render_png`, `sim.stock`, `part.import`, `view.scene`) goes through
 `Dispatch::start` and `poll`; the app's dispatcher is a worker thread that owns the engine and runs
 every command in order (M2e.8), and the defaults run it at once, with the same result. While one
 runs the shell invokes nothing: frames keep drawing, every action that would run a command is
@@ -1610,7 +1613,10 @@ chosen is shaded under them, read with `op.region` once per change of the choice
 *Arrange* buttons, *Lay flat* (a click on a face turns it down, `lay_flat.rs`, `view3d/face.rs`)
 and *Move / turn* (handles dragged in the view under a ghost of the result, sent on *Done*,
 `move_turn.rs`, `view3d/handles.rs`) each send steps in the frame the view shows, never a matrix,
-as one `part.transform`, one undo step. The exact quarter turns and mirrors are the engine's, and
+as one `part.transform`, one undo step. **Copies are placed only by `job.nest`** (`nest.rs`):
+the Geometry tab's *Nest parts…* opens the active setup's nesting editor in the inspector
+(copies and turns per part, the gap, attempts, seed), whose *Nest* is one `job.nest`, one undo
+step; each instance is drawn where it is placed and picked by its id, which selects its part. The exact quarter turns and mirrors are the engine's, and
 so is a drawing's rule: a button or handle the engine would refuse (`drawing_refusal`) is disabled
 or not drawn. **Playback shows what the oracle checked:** the stock comes from `sim.stock`,
 the oracle's stock model, never from the toolpath preview, and the path is the program as the oracle

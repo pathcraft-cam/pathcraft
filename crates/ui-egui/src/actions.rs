@@ -95,6 +95,9 @@ pub const ACTIONS: &[Action] = &[
     // *Move / turn*'s banner (M2e.7): the drags of the handles so far as one `part.transform`
     // (the turns, then the move), one undo step. The drags themselves run nothing.
     act(crate::move_turn::DONE, &["part.transform"]),
+    // The Nest group (M5.20): the nesting editor's *Nest* packs copies of the parts onto the
+    // active setup's stock and stores their placements, one `job.nest`, one undo step.
+    act(crate::nest::APPLY, &["job.nest"]),
     // Ribbon, Toolpaths tab. The run order is the job tree's (M2c.7): [`ROWS`], [`GESTURES`].
     calculate("Calculate setup"),
     // The strip beside the ribbon tabs.
@@ -290,6 +293,8 @@ pub const OPENERS: &[(&str, &str)] = &[
     // The Arrange group's *Move / turn* (M2e.7): the handles in the 3D view; *Done* applies
     // what they were dragged to.
     (crate::move_turn::MOVE_TURN, crate::move_turn::DONE),
+    // The Nest group's *Nest parts…* (M5.20): the nesting editor in the inspector.
+    (crate::nest::NEST, crate::nest::APPLY),
     // A changed job tool's *Update library tool* (M2d.8): the prompt, since the library is
     // outside the job's undo.
     (
@@ -399,6 +404,8 @@ pub const LOCAL: &[&str] = &[
     crate::lay_flat::CANCEL,
     // *Move / turn*'s banner (M2e.7): Cancel (or Escape) ends the mode and sends nothing.
     crate::move_turn::CANCEL,
+    // The nesting editor's close (M5.20): nothing is sent.
+    crate::nest::CLOSE,
     // The unsaved edits prompt's Cancel (M2b.14): the job stays as it is; the same label in
     // the "Program out of date" prompt (D61, M2b.23) exports nothing.
     crate::basics::CANCEL,

@@ -293,6 +293,7 @@ fn an_empty_scene_is_an_error_not_a_panic() {
         setup: "s".into(),
         frame: Frame::Job,
         wcs_origin: None,
+        instances: vec![],
         stock: None,
         solids: vec![],
         drawings: vec![],
@@ -451,6 +452,7 @@ pub(crate) fn synthetic(n: usize) -> Scene {
         }
     }
     Scene {
+        instances: vec![],
         setup: "top".into(),
         frame: Frame::Workpiece,
         wcs_origin: None,
@@ -591,4 +593,94 @@ fn levels_of_detail_stay_within_their_tolerance() {
     assert_eq!(b.pick_lod(f64::NAN), None);
     // A short toolpath is always drawn in full.
     assert!(buffers::build(&synthetic(1000)).unwrap().lods.is_empty());
+}
+
+/// `view.scene`'s instances (M5.20): each part's runs of triangles or curves, in order, with
+/// their boxes; a solid's triangle or a drawing's curve finds its instance, and the picks name
+/// it and outline its box. Counts that do not add up, a drawing without curve runs, a box that
+/// does not read or too many instances are errors, never a panic.
+#[test]
+fn instances_decode_with_their_runs_and_bad_ones_are_errors() {
+    let with = |v: &mut Value| {
+        v["parts"][0]["instances"] = json!([
+            { "id": "c-1", "bbox": { "min": [0, 0, 0], "max": [10, 10, 10] }, "triangles": 8 },
+            { "id": "c-2", "bbox": { "min": [0, 0, 0], "max": [10, 10, 5] }, "triangles": 4 }
+        ]);
+        v["parts"][1]["instances"] = json!([
+            { "id": "o-1", "bbox": { "min": [0, 0, 10], "max": [10, 0, 10] }, "curves": 1 },
+            { "id": "o-2", "bbox": { "min": [10, 0, 10], "max": [10, 10, 10] }, "curves": 1 }
+        ]);
+    };
+    let mut v = value();
+    with(&mut v);
+    let s = Scene::from_value(&v).unwrap();
+    let ids: Vec<&str> = s.instances.iter().map(|i| i.id.as_str()).collect();
+    assert_eq!(ids, ["c-1", "c-2", "o-1", "o-2"]);
+    assert_eq!(s.instance_of("cube", 7).unwrap().id, "c-1");
+    assert_eq!(s.instance_of("cube", 8).unwrap().id, "c-2");
+    assert!(s.instance_of("cube", 12).is_none());
+    assert_eq!(s.instance_of("outline", 1).unwrap().id, "o-2");
+    let pick = pick::PickScene::new(s);
+    let p = pick::Picked::Instance {
+        part: "cube".into(),
+        instance: "c-2".into(),
+    };
+    assert_eq!(p.describe(), "Instance c-2 of cube");
+    assert_eq!(pick.outline(&p).len(), 12);
+    assert_eq!(filter::PickKind::of(&p), filter::PickKind::Part);
+    // A scene without instances has none.
+    assert!(Scene::from_value(&value()).unwrap().instances.is_empty());
+
+    type Edit = Box<dyn Fn(&mut Value)>;
+    let cases: Vec<(&str, Edit)> = vec![
+        (
+            "hold 13 triangles",
+            Box::new(|v| v["parts"][0]["instances"][0]["triangles"] = json!(9)),
+        ),
+        (
+            "is not a count",
+            Box::new(|v| v["parts"][0]["instances"][0]["triangles"] = json!(-1)),
+        ),
+        (
+            "/curves is missing",
+            Box::new(|v| {
+                v["parts"][1]["instances"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("curves");
+            }),
+        ),
+        (
+            "need its curve_lines",
+            Box::new(|v| {
+                v["parts"][1].as_object_mut().unwrap().remove("curve_lines");
+            }),
+        ),
+        (
+            "bbox: min is above max",
+            Box::new(|v| v["parts"][0]["instances"][1]["bbox"]["min"] = json!([0, 0, 50])),
+        ),
+        (
+            "/id is not a string",
+            Box::new(|v| v["parts"][0]["instances"][1]["id"] = json!(3)),
+        ),
+        (
+            "is not a list",
+            Box::new(|v| v["parts"][0]["instances"] = json!({})),
+        ),
+        (
+            "more than 4096 instances",
+            Box::new(|v| {
+                let one = json!({ "id": "x", "bbox": { "min": [0, 0, 0], "max": [1, 1, 1] }, "triangles": 0 });
+                v["parts"][0]["instances"] = json!(vec![one; 4097]);
+            }),
+        ),
+    ];
+    for (want, edit) in cases {
+        let mut v = value();
+        with(&mut v);
+        edit(&mut v);
+        let e = Scene::from_value(&v).unwrap_err();
+        assert!(e.contains(want), "{want}: {e}");
+    }
 }

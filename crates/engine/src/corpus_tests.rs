@@ -116,14 +116,27 @@ enum Source {
     Stl(fn() -> Mesh),
     Dxf(fn() -> String),
     Svg(fn() -> String),
+    /// Several parts of a job, one file of each format at most (M5.20's nested sheet of a DXF,
+    /// an SVG and an STL part): `part.dxf`, `part.svg`, `part.stl`.
+    Sheet(&'static [Source]),
 }
 
 impl Source {
+    /// The part files: this one, or each of a sheet's.
+    fn files(&self) -> Vec<&Source> {
+        match self {
+            Source::Sheet(list) => list.iter().flat_map(Source::files).collect(),
+            one => vec![one],
+        }
+    }
+
+    /// The file's name (a sheet is no file of its own: its files have their names).
     fn file(&self) -> &'static str {
         match self {
             Source::Stl(_) => "part.stl",
             Source::Dxf(_) => "part.dxf",
             Source::Svg(_) => "part.svg",
+            Source::Sheet(_) => "",
         }
     }
 
@@ -131,6 +144,7 @@ impl Source {
         match self {
             Source::Stl(f) => pathcraft_mesh::stl::write_binary(&f()),
             Source::Dxf(f) | Source::Svg(f) => f().into_bytes(),
+            Source::Sheet(_) => Vec::new(),
         }
     }
 }
@@ -612,9 +626,43 @@ fn freeform(x: f64, y: f64) -> f64 {
     4.0 + bump(22.0, 20.0, 16.0, 12.0, 9.0) + bump(45.0, 18.0, 10.0, 10.0, 6.0)
 }
 
-/// Every corpus entry, 3D then 2D.
+/// The nesting corpus (M5.20): a sheet of a DXF, an SVG and an STL part, several instances of
+/// each, placed by `job.nest` and stored in the job; the drawings profiled.
+const ENTRIES_NEST: &[Entry] = &[Entry {
+    name: "21-nest-sheet",
+    part: Source::Sheet(&[
+        // A plate 36 × 24 mm with 4 mm corners and a hole of 9 mm.
+        Source::Dxf(|| {
+            dxf(
+                4,
+                &[rounded_rect(0.0, 0.0, 36.0, 24.0, 4.0)],
+                &[(12.0, 12.0, 4.5)],
+            )
+        }),
+        // A tab: a slot 34 × 16 mm drawn with arcs, a hole of 8 mm in one end (SVG, y up).
+        Source::Svg(|| {
+            concat!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="34mm" height="16mm" viewBox="0 0 34 16">"#,
+                "\n",
+                r#"<path d="M 8 0 L 26 0 A 8 8 0 0 1 26 16 L 8 16 A 8 8 0 0 1 8 0 Z"/>"#,
+                "\n",
+                r#"<circle cx="8" cy="8" r="4"/>"#,
+                "\n</svg>\n"
+            )
+            .to_owned()
+        }),
+        // A block 22 × 14 mm as high as the sheet, a solid neighbour of the drawings.
+        Source::Stl(|| lattice_box(Vec3::ZERO, Vec3::new(22.0, 14.0, 6.0), [2, 2, 1])),
+    ]),
+}];
+
+/// Every corpus entry, 3D then 2D, then the nested sheet.
 fn all_entries() -> impl Iterator<Item = &'static Entry> {
-    ENTRIES.iter().chain(ENTRIES_2D).chain(ENTRIES_3D)
+    ENTRIES
+        .iter()
+        .chain(ENTRIES_2D)
+        .chain(ENTRIES_3D)
+        .chain(ENTRIES_NEST)
 }
 
 fn job_path(e: &Entry) -> String {
@@ -634,7 +682,11 @@ fn corpus_directories_match_the_entries() {
     let names: Vec<&str> = all_entries().map(|e| e.name).collect();
     assert_eq!(dirs, names);
     for e in all_entries() {
-        for f in ["job.json", "expect.json", "README.md", e.part.file()] {
+        let parts = e.part.files().into_iter().map(Source::file);
+        for f in ["job.json", "expect.json", "README.md"]
+            .into_iter()
+            .chain(parts)
+        {
             assert!(
                 root().join("corpus").join(e.name).join(f).is_file(),
                 "corpus/{}/{f} is missing",
@@ -651,23 +703,34 @@ fn corpus_parts_are_generated_by_code() {
     let mut stale = Vec::new();
     for e in all_entries() {
         let dir = root().join("corpus").join(e.name);
-        let stl = e.part.bytes();
-        let hash = sha256::hex(&stl);
-        let committed = std::fs::read(dir.join(e.part.file())).unwrap_or_default();
-        let job_text = std::fs::read_to_string(dir.join("job.json")).unwrap();
-        let job: Value = serde_json::from_str(&job_text).unwrap();
-        let recorded = job["parts"][0]["source"]["sha256"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        if committed == stl && recorded == hash {
-            continue;
-        }
-        if bless() {
-            std::fs::write(dir.join(e.part.file()), &stl).unwrap();
-            std::fs::write(dir.join("job.json"), job_text.replace(&recorded, &hash)).unwrap();
-        } else {
-            stale.push(e.name);
+        for part in e.part.files() {
+            let file = part.file();
+            let stl = part.bytes();
+            let hash = sha256::hex(&stl);
+            let committed = std::fs::read(dir.join(file)).unwrap_or_default();
+            let job_text = std::fs::read_to_string(dir.join("job.json")).unwrap();
+            let job: Value = serde_json::from_str(&job_text).unwrap();
+            // The job's part read from this file.
+            let recorded =
+                job["parts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|p| p["source"]["path"] == file)
+                    .unwrap_or_else(|| panic!("corpus/{}: no part reads {file}", e.name))["source"]
+                    ["sha256"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned();
+            if committed == stl && recorded == hash {
+                continue;
+            }
+            if bless() {
+                std::fs::write(dir.join(file), &stl).unwrap();
+                std::fs::write(dir.join("job.json"), job_text.replace(&recorded, &hash)).unwrap();
+            } else {
+                stale.push(format!("{}/{file}", e.name));
+            }
         }
     }
     assert!(

@@ -2501,7 +2501,7 @@
   },
   {
     "docs": {
-      "body": "Nesting places copies of the setup's parts on its box stock. The parts are those its operations machine, those with instances and those `parts` names (with their `copies`); existing instances keep their ids, new ones are `<part>-<n>`. Each part is its outline seen along +Z (a drawing's regions, a solid's silhouette; holes filled, several pieces as one rigid part). Parts keep `separation` mm apart, by default the largest cutting diameter among the operations machining them plus the setup's nesting `gap`, and keep that far from every fixture, keep-out and flaw; their material stays on the stock. A part turns only by its `nest_rotations`, or by quarter turns when it has none. The search (sparrow on jagua-rs) is random but repeatable: `seed` (default: derived from the job) and `budget` (attempts, default 16) decide it, never the clock. The placements are checked with the true outlines before they are stored; on the session's job (`session: true`) they are one undo step, a job given by `path` or inline comes back in `job`. G-code is made from the stored placements; `job.run` checks them again and warns (`nest_layout`) where hand-edited instances come too close. Call it after adding the parts and their operations, then `job.run`.\n\nErrors: `does_not_fit` names the instances that found no place: use a larger stock, fewer copies, more turns, a smaller separation, or a larger budget or another seed; `invalid_params` for a value out of range, without exactly one of `path`, `session: true` and `job`, or when no operation gives a tool diameter (give `separation`); `unknown_reference` for a setup or part that is not in the job; `unsupported` for a stock that is no box, a fixture in the machine frame, or a part inside another's hole; `invalid_value` or `too_large` for an outline the packer cannot take (it names the part); `nest_layout` when the packed layout fails its check (nothing is stored; another seed); `io` or `part_changed` when a part file cannot be read or has changed; `no_open_job` with `session: true` and no open job; `cancelled`; `invalid_job` when the job is not valid.",
+      "body": "Nesting places copies of the setup's parts on its box stock. The parts are those its operations machine, those with instances and those `parts` names (with their `copies`); existing instances keep their ids, new ones are `<part>-<n>`. Each part is its outline seen along +Z (a drawing's regions, a solid's silhouette; holes filled, several pieces as one rigid part). Parts keep `separation` mm apart, by default the largest cutting diameter among the operations machining them plus the setup's nesting `gap`, and keep that far from every fixture, keep-out and flaw; their material stays on the stock. A part turns only by its `nest_rotations`, or by quarter turns when it has none; `parts[].rotations` sets them and `gap` the setup's gap, both stored with the placements in the same undo step. The search (sparrow on jagua-rs) is random but repeatable: `seed` (default: derived from the job) and `budget` (attempts, default 16) decide it, never the clock. The placements are checked with the true outlines before they are stored; on the session's job (`session: true`) they are one undo step, a job given by `path` or inline comes back in `job`. G-code is made from the stored placements; `job.run` checks them again and warns (`nest_layout`) where hand-edited instances come too close. Call it after adding the parts and their operations, then `job.run`.\n\nErrors: `does_not_fit` names the instances that found no place: use a larger stock, fewer copies, more turns, a smaller separation, or a larger budget or another seed; `invalid_params` for a value out of range, without exactly one of `path`, `session: true` and `job`, or when no operation gives a tool diameter (give `separation`); `unknown_reference` for a setup or part that is not in the job; `unsupported` for a stock that is no box, a fixture in the machine frame, or a part inside another's hole; `invalid_value` or `too_large` for an outline the packer cannot take (it names the part); `nest_layout` when the packed layout fails its check (nothing is stored; another seed); `io` or `part_changed` when a part file cannot be read or has changed; `no_open_job` with `session: true` and no open job; `cancelled`; `invalid_job` when the job is not valid.",
       "examples": [
         {
           "expect": {
@@ -2606,6 +2606,101 @@
             }
           },
           "title": "A budget of no attempts"
+        },
+        {
+          "expect": {
+            "error": "invalid_params"
+          },
+          "params": {
+            "gap": -1,
+            "job": {
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
+                  "id": "block",
+                  "source": {
+                    "format": "stl",
+                    "path": "part.stl",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "facing": {}
+                      },
+                      "tool": "flat6"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            }
+          },
+          "title": "A gap that is no number of millimetres"
         },
         {
           "expect": {
@@ -3297,6 +3392,18 @@
             "part": {
               "description": "A `parts[].id`.",
               "type": "string"
+            },
+            "rotations": {
+              "default": null,
+              "description": "The turns (degrees, 1 to 360 finite values) the part may take, stored as its\n`nest_rotations` with the placements (the same undo step). Default: the part's\n`nest_rotations`, else the quarter turns.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
             }
           },
           "required": [
@@ -3316,6 +3423,15 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "gap": {
+          "default": null,
+          "description": "The setup's nesting gap (mm, 0 to 1000), stored in its `nesting` with the placements\n(the same undo step). Default: the gap the setup has.",
+          "format": "double",
+          "type": [
+            "number",
             "null"
           ]
         },
@@ -17657,7 +17773,7 @@
   },
   {
     "docs": {
-      "body": "Imports the job's parts (a changed file is an error) and resolves the setup's stock and WCS. The toolpath is the program the last `toolpath.generate` or `job.run` left in the session for the same job source (`path`, `session` or inline) and setup; it is not regenerated, so it is absent until one of them ran, and it is what that run produced even if the job changed since. Arcs become chords within `tolerance`, drill cycles their G81 path. Bulk arrays are base64 of little-endian numbers (see the output schema). A setup without operations has its stock and coordinate origin all the same: they come in its workpiece frame, without a toolpath. A job without a setup has its parts in the job frame, without stock (`setup` empty, the info `job_frame`). The preview is for looking at; only the oracle's verdict on the posted program counts (architecture §9.1). Call it to check where parts, stock and toolpath are before running; distances are in mm.\n\nErrors: `no_open_job` with `session: true` and no open job; `io` when a part file cannot be read (missing, or outside the MCP server's workspace roots); `invalid_params` for a parameter out of range (`tolerance`).",
+      "body": "Imports the job's parts (a changed file is an error) and resolves the setup's stock and WCS. The toolpath is the program the last `toolpath.generate` or `job.run` left in the session for the same job source (`path`, `session` or inline) and setup; it is not regenerated, so it is absent until one of them ran, and it is what that run produced even if the job changed since. Arcs become chords within `tolerance`, drill cycles their G81 path. Bulk arrays are base64 of little-endian numbers (see the output schema). A setup without operations has its stock and coordinate origin all the same: they come in its workpiece frame, without a toolpath. A job without a setup has its parts in the job frame, without stock (`setup` empty, the info `job_frame`). A part with instances in the setup (`nesting`) is drawn at every placement, its instances' triangles or curves one after another, and `instances` says which run is which instance's, with its box. The preview is for looking at; only the oracle's verdict on the posted program counts (architecture §9.1). Call it to check where parts, stock and toolpath are before running; distances are in mm.\n\nErrors: `no_open_job` with `session: true` and no open job; `io` when a part file cannot be read (missing, or outside the MCP server's workspace roots); `invalid_params` for a parameter out of range (`tolerance`).",
       "examples": [
         {
           "expect": {
@@ -18033,6 +18149,42 @@
           ],
           "type": "object"
         },
+        "InstanceView": {
+          "description": "One placed instance of a part (`PartView::instances`).",
+          "properties": {
+            "bbox": {
+              "$ref": "#/$defs/Box3",
+              "description": "Its bounding box, in the scene's frame."
+            },
+            "curves": {
+              "description": "A drawing's: how many of the part's curves are this instance's.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "The instance's id (`nesting.instances[].id`).",
+              "type": "string"
+            },
+            "triangles": {
+              "description": "A solid's: how many of the part's triangles are this instance's.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "bbox"
+          ],
+          "type": "object"
+        },
         "Location": {
           "description": "Where a diagnostic points.",
           "oneOf": [
@@ -18230,6 +18382,16 @@
             },
             "id": {
               "type": "string"
+            },
+            "instances": {
+              "description": "The part's instances in the setup (`setups[].nesting.instances`, M5.20), in the order\ntheir triangles or curves follow each other in this part: instance `k` is the run of\n`triangles` (a solid) or `curves` (a drawing, counted as `curve_lines` counts them)\nafter those of the instances before it. Absent for a part without instances, which is\nshown where it lies.",
+              "items": {
+                "$ref": "#/$defs/InstanceView"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
             },
             "kind": {
               "$ref": "#/$defs/PartKind"

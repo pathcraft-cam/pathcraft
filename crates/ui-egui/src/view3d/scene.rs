@@ -14,6 +14,9 @@ pub const MAX_TRIANGLES: usize = 50_000_000;
 pub const MAX_LINES: usize = 16_000_000;
 /// Most curves of a drawing.
 pub const MAX_CURVES: usize = MAX_LINES;
+/// Most instances of a part: the job format's cap on a setup's (`pathcraft_job::MAX_INSTANCES`,
+/// M5.17; a test keeps them equal).
+pub const MAX_INSTANCES: usize = 4096;
 
 /// An axis-aligned box in mm.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -107,6 +110,25 @@ impl Drawing {
     }
 }
 
+/// One placed instance of a part (`view.scene`'s `parts[].instances`, M5.20): instance `id` of
+/// part `part` is the run `first .. first + count` of the part's triangles (a solid) or curves
+/// (a drawing), and lies in `bounds`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Instance {
+    pub part: String,
+    pub id: String,
+    pub bounds: Bounds,
+    pub first: usize,
+    pub count: usize,
+}
+
+impl Instance {
+    /// Whether triangle or curve `index` of its part is this instance's.
+    pub fn holds(&self, index: usize) -> bool {
+        index >= self.first && index - self.first < self.count
+    }
+}
+
 /// A point of the toolpath: the tool tip and the tool axis (golden rule 7: the axis is carried,
 /// never assumed to be +Z).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -196,6 +218,9 @@ pub struct Scene {
     pub solids: Vec<Solid>,
     pub drawings: Vec<Drawing>,
     pub toolpath: Option<Toolpath>,
+    /// The parts' placed instances, part after part, each part's in order (M5.20); empty when no
+    /// part has instances.
+    pub instances: Vec<Instance>,
 }
 
 /// One part's bounding box in the scene's frame (M2b.16: placement and its notices).
@@ -575,6 +600,7 @@ impl Scene {
         };
         let mut solids = Vec::new();
         let mut drawings = Vec::new();
+        let mut instances = Vec::new();
         let mut triangle_budget = MAX_TRIANGLES;
         let mut line_budget = MAX_LINES;
         for (i, p) in field(v, "", "parts")?
@@ -586,7 +612,17 @@ impl Scene {
             let path = format!("/parts/{i}");
             let id = text(p, &path, "id")?.to_owned();
             match text(p, &path, "kind")? {
-                "solid" => solids.push(solid(p, &path, id, &mut triangle_budget)?),
+                "solid" => {
+                    let s = solid(p, &path, id.clone(), &mut triangle_budget)?;
+                    instances.extend(part_instances(
+                        p,
+                        &path,
+                        &id,
+                        "triangles",
+                        s.triangles.len(),
+                    )?);
+                    solids.push(s);
+                }
                 "drawing" => {
                     let pts = triples(p, &path, "lines_f32", line_budget.saturating_mul(2))?;
                     if pts.len() % 2 != 0 {
@@ -595,6 +631,12 @@ impl Scene {
                     line_budget = line_budget.saturating_sub(pts.len() / 2);
                     let lines = pts.as_chunks::<2>().0.to_vec();
                     let curves = curve_lines(p, &path, lines.len())?;
+                    if p.get("instances").is_some() && curves.is_empty() {
+                        return Err(format!(
+                            "{path}/instances: a drawing's instances need its curve_lines"
+                        ));
+                    }
+                    instances.extend(part_instances(p, &path, &id, "curves", curves.len())?);
                     drawings.push(Drawing { id, lines, curves });
                 }
                 other => return Err(format!("{path}/kind: unknown part kind `{other}`")),
@@ -612,6 +654,57 @@ impl Scene {
             solids,
             drawings,
             toolpath,
+            instances,
         })
     }
+
+    /// The instance of part `part` whose run holds its triangle or curve `index`.
+    pub fn instance_of(&self, part: &str, index: usize) -> Option<&Instance> {
+        self.instances
+            .iter()
+            .find(|i| i.part == part && i.holds(index))
+    }
+}
+
+/// The instances of part `id` (`p`, at `path`) whose runs of `key` (`triangles` or `curves`)
+/// must add up to `total`; none when the part has none. Every count, id and box is checked.
+fn part_instances(
+    p: &Value,
+    path: &str,
+    id: &str,
+    key: &str,
+    total: usize,
+) -> Result<Vec<Instance>, String> {
+    let Some(list) = p.get("instances") else {
+        return Ok(Vec::new());
+    };
+    let at = format!("{path}/instances");
+    let list = list
+        .as_array()
+        .ok_or_else(|| format!("{at} is not a list"))?;
+    if list.len() > MAX_INSTANCES {
+        return Err(format!("{at}: more than {MAX_INSTANCES} instances"));
+    }
+    let mut out = Vec::with_capacity(list.len());
+    let mut first = 0usize;
+    for (k, inst) in list.iter().enumerate() {
+        let here = format!("{at}/{k}");
+        let count = count(inst, &here, key)?;
+        out.push(Instance {
+            part: id.to_owned(),
+            id: text(inst, &here, "id")?.to_owned(),
+            bounds: bounds(field(inst, &here, "bbox")?, &format!("{here}/bbox"))?,
+            first,
+            count,
+        });
+        first = first
+            .checked_add(count)
+            .ok_or_else(|| format!("{here}/{key}: too many"))?;
+    }
+    if first != total {
+        return Err(format!(
+            "{at}: the instances hold {first} {key}, but the part has {total}"
+        ));
+    }
+    Ok(out)
 }

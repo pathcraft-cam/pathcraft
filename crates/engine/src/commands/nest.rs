@@ -22,7 +22,9 @@
 //! holes by the same as the parts.
 //!
 //! **Turns.** A part's `nest_rotations`, or the quarter turns (`nesting::DEFAULT_TURNS`) when
-//! it has none. Stored turns are exactly those values.
+//! it has none. Stored turns are exactly those values. `parts[].rotations` sets a part's
+//! `nest_rotations` and `gap` the setup's nesting gap (M5.20, the UI's *Nest* editor): both
+//! count from the start (separation, seed, packing) and are stored with the placements.
 //!
 //! **Search.** `pathcraft_nest::pack`: sparrow's placement search on jagua-rs, `budget`
 //! attempts at most, seeded by `seed` or by a number derived from the nesting problem (the
@@ -36,8 +38,8 @@
 //! is a `nest_layout` error and nothing is stored. `job.run` runs the same check on stored
 //! placements (`nesting::check_stored`).
 //!
-//! **Storing.** On the session's job the new `nesting` is one undo step, as `job.edit` makes
-//! it; a job given by `path` or inline comes back with the placements in `job` (nothing is
+//! **Storing.** On the session's job the new `nesting` (and the turns given) is one undo step,
+//! as `job.edit` makes it; a job given by `path` or inline comes back with the placements in `job` (nothing is
 //! written).
 
 use crate::Command;
@@ -115,6 +117,10 @@ pub struct NestParams {
     /// operations that machine the parts plus the nesting `gap`.
     #[serde(default)]
     pub separation: Option<f64>,
+    /// The setup's nesting gap (mm, 0 to 1000), stored in its `nesting` with the placements
+    /// (the same undo step). Default: the gap the setup has.
+    #[serde(default)]
+    pub gap: Option<f64>,
 }
 
 /// Instances of one part to place.
@@ -125,6 +131,11 @@ pub struct NestPart {
     pub part: String,
     /// How many instances (1 to 4096).
     pub copies: usize,
+    /// The turns (degrees, 1 to 360 finite values) the part may take, stored as its
+    /// `nest_rotations` with the placements (the same undo step). Default: the part's
+    /// `nest_rotations`, else the quarter turns.
+    #[serde(default)]
+    pub rotations: Option<Vec<f64>>,
 }
 
 /// What `job.nest` did.
@@ -184,7 +195,8 @@ impl Command for Nest {
                    the operations machining them plus the setup's nesting `gap`, and keep that \
                    far from every fixture, keep-out and flaw; their material stays on the \
                    stock. A part turns only by its `nest_rotations`, or by quarter turns when it \
-                   has none. The search (sparrow on jagua-rs) is random but repeatable: `seed` \
+                   has none; `parts[].rotations` sets them and `gap` the setup's gap, both \
+                   stored with the placements in the same undo step. The search (sparrow on jagua-rs) is random but repeatable: `seed` \
                    (default: derived from the job) and `budget` (attempts, default 16) decide \
                    it, never the clock. The placements are checked with the true outlines \
                    before they are stored; on the session's job (`session: true`) they are one \
@@ -217,6 +229,12 @@ impl Command for Nest {
                     title: "A budget of no attempts".into(),
                     before: vec![],
                     params: json!({ "job": example_job(), "budget": 0 }),
+                    expect: Expect::Error(code::INVALID_PARAMS.into()),
+                },
+                Example {
+                    title: "A gap that is no number of millimetres".into(),
+                    before: vec![],
+                    params: json!({ "job": example_job(), "gap": -1 }),
                     expect: Expect::Error(code::INVALID_PARAMS.into()),
                 },
                 Example {
@@ -260,6 +278,14 @@ impl Command for Nest {
                 format!("separation {s} mm is outside 0 to {MAX_SEPARATION}"),
             ));
         }
+        if let Some(g) = p.gap
+            && !(g.is_finite() && (0.0..=MAX_SEPARATION).contains(&g))
+        {
+            return Err(bad(
+                "/gap",
+                format!("gap {g} mm is outside 0 to {MAX_SEPARATION}"),
+            ));
+        }
         if let Some(list) = &p.parts {
             if list.is_empty() {
                 return Err(bad(
@@ -281,9 +307,24 @@ impl Command for Nest {
                         format!("part `{}` is named twice", e.part),
                     ));
                 }
+                if let Some(turns) = &e.rotations {
+                    let max = pathcraft_nest::MAX_ROTATIONS;
+                    if !(1..=max).contains(&turns.len()) {
+                        return Err(bad(
+                            &format!("/parts/{i}/rotations"),
+                            format!("{} turns; give 1 to {max}", turns.len()),
+                        ));
+                    }
+                    if let Some(k) = turns.iter().position(|t| !t.is_finite()) {
+                        return Err(bad(
+                            &format!("/parts/{i}/rotations/{k}"),
+                            "a turn must be a finite number of degrees",
+                        ));
+                    }
+                }
             }
         }
-        let loaded = load_job(
+        let mut loaded = load_job(
             ctx,
             &JobSource {
                 path: p.path.clone(),
@@ -292,17 +333,35 @@ impl Command for Nest {
             },
         )?;
         let si = pipeline::setup_index(&loaded, p.setup.as_deref())?;
+        // The parts whose turns the call sets, by index, with the turns.
+        let mut new_turns: Vec<(usize, Vec<f64>)> = Vec::new();
         if let Some(list) = &p.parts {
             for (i, e) in list.iter().enumerate() {
-                if loaded.job.part(&e.part).is_none() {
+                let Some(pi) = loaded.job.parts.iter().position(|q| q.id == e.part) else {
                     return Err(CommandError::new(
                         code::UNKNOWN_REFERENCE,
                         format!("no part `{}` in the job", e.part),
                     )
                     .at(param(&format!("/parts/{i}/part"))));
+                };
+                if let Some(t) = &e.rotations {
+                    new_turns.push((pi, t.clone()));
                 }
             }
         }
+        // The gap and the turns given are the job's from here on: the separation, the default
+        // seed, the packing and what is stored all read them.
+        for (pi, turns) in &new_turns {
+            if let Some(part) = loaded.job.parts.get_mut(*pi) {
+                part.nest_rotations = Some(turns.clone());
+            }
+        }
+        if let Some(g) = p.gap
+            && let Some(s) = loaded.job.setups.get_mut(si)
+        {
+            s.nesting.get_or_insert_with(Nesting::default).gap = g;
+        }
+        let loaded = loaded;
         let job = &loaded.job;
         let s = job
             .setups
@@ -492,14 +551,17 @@ impl Command for Nest {
         );
         let setup_id = s.id.clone();
         let (edit, job_out) = if loaded.session {
-            let new = crate::commands::edit::apply_and_validate(
-                ctx,
-                &[PatchOp::Add {
-                    path: pointer,
-                    value,
-                }],
-                "/setup",
-            )?;
+            let mut ops = vec![PatchOp::Add {
+                path: pointer,
+                value,
+            }];
+            for (pi, turns) in &new_turns {
+                ops.push(PatchOp::Add {
+                    path: format!("/parts/{pi}/nest_rotations"),
+                    value: json!(turns),
+                });
+            }
+            let new = crate::commands::edit::apply_and_validate(ctx, &ops, "/setup")?;
             let out = crate::commands::edit::commit(ctx, new, Self::ID, summary, None)?;
             diagnostics.extend(out.diagnostics);
             (Some(out.value), None)

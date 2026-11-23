@@ -225,6 +225,9 @@ pub enum Selection {
     Op(String),
     /// A new operation of this kind (`facing`, `profile`, `pocket`, `drill`), not yet added.
     NewOp(String),
+    /// The nesting editor of a setup, by id (M5.20, `crate::nest`): copies of the parts packed
+    /// onto its stock.
+    Nest(String),
     /// The calculated program of a setup (its G-code and its export state).
     Program(String),
     /// A placeholder row of the job tree for what the job still needs (M2b.18): the inspector
@@ -297,7 +300,8 @@ impl Selection {
             Selection::Setup(s)
             | Selection::SetupItem(s, _)
             | Selection::Group(s, _)
-            | Selection::Program(s) => Some(s),
+            | Selection::Program(s)
+            | Selection::Nest(s) => Some(s),
             Selection::Todo(t) => t.setup(),
             Selection::Op(id) => {
                 let j = job?;
@@ -503,7 +507,8 @@ impl Shell {
                 Selection::Setup(id)
                 | Selection::SetupItem(id, _)
                 | Selection::Group(id, _)
-                | Selection::Program(id),
+                | Selection::Program(id)
+                | Selection::Nest(id),
                 Some(j),
             ) => j.setup_index(id).is_none(),
             (

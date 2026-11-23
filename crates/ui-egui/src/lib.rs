@@ -48,6 +48,7 @@ mod labels;
 pub mod lay_flat;
 pub mod messages;
 pub mod move_turn;
+pub mod nest;
 pub mod panels;
 pub mod placement;
 pub mod prefs;

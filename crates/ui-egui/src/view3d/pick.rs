@@ -97,6 +97,12 @@ pub enum Picked {
         curve: usize,
     },
     Segment(SegmentPick),
+    /// Instance `instance` of part `part` (M5.20, `view.scene`'s `instances`): a solid's or a
+    /// drawing's copy placed on the stock by nesting.
+    Instance {
+        part: String,
+        instance: String,
+    },
 }
 
 impl Picked {
@@ -104,6 +110,7 @@ impl Picked {
     pub fn describe(&self) -> String {
         match self {
             Picked::Part { id } => format!("Part {id}"),
+            Picked::Instance { part, instance } => format!("Instance {instance} of {part}"),
             // Numbered from 1, as the editors number them (M2b.15).
             Picked::Contour { part, curve } => format!(
                 "Contour {} of {part}",
@@ -169,6 +176,8 @@ pub struct PickScene {
     pub toolpath: Option<Toolpath>,
     drawing_boxes: Vec<Vec<Bounds>>,
     path_boxes: Vec<Bounds>,
+    /// The parts' placed instances (M5.20).
+    instances: Vec<super::scene::Instance>,
     /// The playback path's, for the path of this many segments ([`PickScene::set_playback`]).
     playback_boxes: Option<(usize, Vec<Bounds>)>,
 }
@@ -379,7 +388,20 @@ impl PickScene {
             drawing_boxes,
             path_boxes,
             playback_boxes: None,
+            instances: scene.instances,
         }
+    }
+
+    /// The instance of part `part` whose run holds its triangle or curve `index`.
+    pub fn instance_of(&self, part: &str, index: usize) -> Option<&super::scene::Instance> {
+        self.instances
+            .iter()
+            .find(|i| i.part == part && i.holds(index))
+    }
+
+    /// The parts' placed instances (M5.20), part after part.
+    pub fn instances(&self) -> &[super::scene::Instance] {
+        &self.instances
     }
 
     /// The same scene without its culling boxes: every line is looked at (the tests' reference).
@@ -411,12 +433,6 @@ impl PickScene {
     /// The drawing with this id.
     pub fn drawing(&self, id: &str) -> Option<&Drawing> {
         self.drawings.iter().find(|d| d.id == id)
-    }
-
-    /// The nearest solid hit of the ray through `ndc`: (solid index, depth towards the eye).
-    fn solid_hit(&mut self, camera: &Camera, aspect: f64, ndc: [f64; 2]) -> Option<(usize, f64)> {
-        self.solid_ray_hit(camera, aspect, ndc)
-            .map(|(i, depth, _)| (i, depth))
     }
 
     /// The nearest solid hit of the ray through `ndc`: (solid index, depth towards the eye, the
@@ -561,27 +577,44 @@ impl PickScene {
             }
         }
         let hit = if filter.solids {
-            self.solid_hit(camera, aspect, ndc)
+            self.solid_ray_hit(camera, aspect, ndc)
+                .map(|(i, depth, h)| (i, depth, h.triangle))
         } else {
             None
         };
         // A line hidden behind a surface is not picked.
-        let best = best.filter(|n| hit.is_none_or(|(_, depth)| n.depth >= depth - tol));
+        let best = best.filter(|n| hit.is_none_or(|(_, depth, _)| n.depth >= depth - tol));
+        let parts = filter.kinds.contains(PickKind::Part);
         match (best, hit) {
             (Some(n), _) if n.kind == 0 => {
                 let d = self.drawings.get(n.owner)?;
-                Some(Picked::Contour {
-                    part: d.id.clone(),
-                    curve: d.curve_of(n.index)?,
-                })
+                let curve = d.curve_of(n.index)?;
+                // A drawing's copy placed by nesting is picked as that copy (M5.20).
+                match self.instance_of(&d.id, curve).filter(|_| parts) {
+                    Some(i) => Some(Picked::Instance {
+                        part: d.id.clone(),
+                        instance: i.id.clone(),
+                    }),
+                    None => Some(Picked::Contour {
+                        part: d.id.clone(),
+                        curve,
+                    }),
+                }
             }
             (Some(n), _) => Some(Picked::Segment(match filter.playback {
                 Some((sim, _)) => playback_segment(sim, n.index)?,
                 None => preview_segment(self.toolpath.as_ref()?, n.index)?,
             })),
-            (None, Some((i, _))) if filter.kinds.contains(PickKind::Part) => Some(Picked::Part {
-                id: self.solids.get(i)?.id.clone(),
-            }),
+            (None, Some((i, _, triangle))) if parts => {
+                let id = self.solids.get(i)?.id.clone();
+                match self.instance_of(&id, triangle) {
+                    Some(inst) => Some(Picked::Instance {
+                        part: id,
+                        instance: inst.id.clone(),
+                    }),
+                    None => Some(Picked::Part { id }),
+                }
+            }
             (None, Some(_)) => None,
             (None, None) => None,
         }
@@ -662,6 +695,12 @@ impl PickScene {
                     .collect()
             }
             Picked::Segment(s) => vec![[s.from, s.to]],
+            Picked::Instance { part, instance } => self
+                .instances
+                .iter()
+                .find(|i| i.part == *part && i.id == *instance)
+                .map(|i| box_edges(&i.bounds))
+                .unwrap_or_default(),
         }
     }
 }

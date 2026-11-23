@@ -32,6 +32,9 @@
 //! - The control channel holds `command.run` (and whatever came after it) until the command is
 //!   done, and answers `ui.state` with the `busy` it reports (docs/control-protocol.md).
 //!
+//! **Nesting** (M5.20): `job.nest` packs copies of the parts off the UI thread too, with
+//! *Cancel* (`crate::nest`); a cancelled nest stores nothing.
+//!
 //! **Import** (M2e.9): `part.import` reads a part off the UI thread too, from every place the
 //! UI imports (the ribbon, the 3D view's empty state, the start screen, the recent files,
 //! dropped files); the `job.new` and `job.edit` that follow it are quick and run when it is
@@ -66,8 +69,9 @@ use std::sync::mpsc;
 
 /// The commands the shell starts with [`Dispatch::start`](crate::Dispatch::start), and the
 /// control channel's `command.run` too: the ones that can take seconds.
-pub const LONG: [&str; 5] = [
+pub const LONG: [&str; 6] = [
     "job.run",
+    "job.nest",
     "sim.render_png",
     "sim.stock",
     "part.import",
@@ -142,6 +146,8 @@ pub(crate) enum Task {
     Import(Box<crate::files::Import>),
     /// The 3D view's scene, for the setup selected when it started.
     Scene { setup: Option<String> },
+    /// `job.nest` for a setup (M5.20, `crate::nest`).
+    Nest { setup: String },
 }
 
 /// The egui memory key of the running command's reason ([`reason`]).
@@ -263,6 +269,7 @@ impl Shell {
             }
             Task::Import(im) => self.import_cancelled(*im),
             Task::Scene { setup } => self.scene_cancelled(setup, error),
+            Task::Nest { setup } => self.nest_cancelled(&setup),
         }
     }
 
@@ -449,6 +456,10 @@ impl Shell {
             Task::Import(im) => self.import_resume(*im, result),
             Task::Scene { setup } => {
                 self.scene_loaded(setup, result);
+                Next::Done
+            }
+            Task::Nest { setup } => {
+                self.nest_resume(&setup, result);
                 Next::Done
             }
         }

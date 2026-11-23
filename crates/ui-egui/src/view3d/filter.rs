@@ -45,7 +45,8 @@ impl PickKind {
     /// The kind of a pick.
     pub fn of(p: &Picked) -> PickKind {
         match p {
-            Picked::Part { .. } => PickKind::Part,
+            // A copy of a part placed by nesting is a part (M5.20).
+            Picked::Part { .. } | Picked::Instance { .. } => PickKind::Part,
             Picked::Contour { .. } => PickKind::Contour,
             Picked::Segment(_) => PickKind::Segment,
         }

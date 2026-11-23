@@ -73,6 +73,7 @@ fn two_op_scene() -> Scene {
     .map(|c| c.id())
     .to_vec();
     Scene {
+        instances: vec![],
         setup: "top".into(),
         frame: Frame::Workpiece,
         wcs_origin: None,
