@@ -28,6 +28,7 @@ mod heightfield;
 mod section;
 #[cfg(test)]
 mod tests;
+mod union;
 
 pub use heightfield::Above;
 pub use heightfield::Heightfield;

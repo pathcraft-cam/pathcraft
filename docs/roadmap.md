@@ -847,10 +847,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
   and 93.2° at 0.4 (target 90°), and 90.6° on the stepped test part: within the D71 limit by
   0.2°. No corpus job uses adaptive passes on levels.
 - The in-process material's section after Z-level roughing with adaptive passes whose levels
-  are planned as closed material is `too_large` (the stepped test part so planned: 651 loops in
-  33 chains, "more than 32000000 pieces"), so an operation after it that reads the material
-  (rest machining, feed modulation, adaptive passes again) fails with that error. Planned from
-  the stock's edge inwards (no loop), the section of the same part is read.
+  are planned as closed material takes up to 3 s a height at a tolerance of 0.01 mm and 2 s at
+  0.05 mm (the stepped test part so planned: up to 45 000 swept polygons, most of the time in
+  the arrangements of the union's leaves), and an operation that reads it pays that on every
+  level.
 - Adaptive passes on Z-levels take a flat end mill only and not `rest`; a level cuts what a
   level above left uncut at more than one step's depth; the area named for a part of a
   level's region too narrow for a pass is `rest::pieces`' estimate (36 mm² for a channel of

@@ -14,7 +14,8 @@
 //! the slab's triangles cover already in exact arithmetic and which is kept as a second,
 //! orientation-independent cover of the part's cross-section. `subtract_cover` labels the
 //! faces the same way but arranges only rings that hold the boundary of the covered union (a
-//! nesting outline's contour, `crate::outline`).
+//! nesting outline's contour, `crate::outline`); `faces_where` keeps the faces any test of a
+//! point accepts (the in-process material's section, `crate::material`).
 //!
 //! A face is labelled at one point inside it: from the middle of a boundary edge along the
 //! normal into the face, halfway to the nearest boundary crossing. Where a face's boundaries
@@ -44,10 +45,10 @@ use pathcraft_mesh::Mesh;
 use std::collections::BTreeMap;
 
 /// How far (mm) the copies of a vertex where boundaries meet move into their face.
-const PINCH: f64 = 1e-4;
+pub(crate) const PINCH: f64 = 1e-4;
 /// How far (mm) a boundary may move when points it can do without are left out: far below
 /// the wall margin (1e-3 mm), which leaves room for it beside the posts' rounding (7e-4 mm).
-const SIMPLIFY: f64 = 1e-5;
+pub(crate) const SIMPLIFY: f64 = 1e-5;
 /// Points left out in a row at most.
 const MAX_SKIPPED: usize = 256;
 /// Faces and rings with less area (mm²) are dropped.
@@ -132,7 +133,7 @@ fn clip(poly: &[Vec3], h: f64, keep_above: bool) -> Vec<Vec3> {
 }
 
 /// A uniform grid over convex polygons, for point-in-any-polygon queries.
-struct PolyGrid<'a> {
+pub(crate) struct PolyGrid<'a> {
     polys: &'a [Vec<Vec2>],
     min: Vec2,
     cell: f64,
@@ -142,7 +143,7 @@ struct PolyGrid<'a> {
 }
 
 impl<'a> PolyGrid<'a> {
-    fn new(polys: &'a [Vec<Vec2>]) -> Self {
+    pub(crate) fn new(polys: &'a [Vec<Vec2>]) -> Self {
         let bb = polys
             .iter()
             .filter_map(|p| Aabb2::from_points(p.iter().copied()))
@@ -205,7 +206,7 @@ impl<'a> PolyGrid<'a> {
         (f(p.x - self.min.x, self.nx), f(p.y - self.min.y, self.ny))
     }
 
-    fn covers(&self, p: Vec2) -> bool {
+    pub(crate) fn covers(&self, p: Vec2) -> bool {
         if self.nx == 0 {
             return false;
         }
@@ -277,15 +278,35 @@ fn labelled(
     limit: usize,
     cancel: &Cancel,
 ) -> Result<Vec<Region>, SubtractError> {
+    let mut rings = region_rings(prev, limit)?;
+    rings.extend(extra);
+    let grid = PolyGrid::new(cover);
+    let keep = |q: Vec2| {
+        prev.iter().any(|r| r.contains(q)) && !grid.covers(q) && !slice::inside_even_odd(section, q)
+    };
+    faces_where(&rings, &keep, limit, cancel)
+}
+
+/// The boundaries of `regions` as closed rings of points.
+pub(crate) fn region_rings(regions: &[Region], limit: usize) -> Result<Vec<Vec<Vec2>>, GeomError> {
     let mut rings: Vec<Vec<Vec2>> = Vec::new();
-    for r in prev {
+    for r in regions {
         for b in std::iter::once(r.outer()).chain(r.holes()) {
             rings.push(b.linearize(ARC_TOL, limit)?);
         }
     }
-    rings.extend(extra);
-    let arr = arrange_cancellable(&rings, limit, cancel)?;
-    let grid = PolyGrid::new(cover);
+    Ok(rings)
+}
+
+/// The faces of the arrangement of the closed rings `rings` whose point inside `keep` accepts,
+/// as regions (see the module note). `limit` and `cancel` as for [`subtract`].
+pub(crate) fn faces_where(
+    rings: &[Vec<Vec2>],
+    keep: &dyn Fn(Vec2) -> bool,
+    limit: usize,
+    cancel: &Cancel,
+) -> Result<Vec<Region>, SubtractError> {
+    let arr = arrange_cancellable(rings, limit, cancel)?;
     let mut out = Vec::new();
     for (k, face) in arr.faces.iter().enumerate() {
         if k.is_multiple_of(FACES_PER_CHECK) {
@@ -302,10 +323,7 @@ fn labelled(
         let Some(q) = inside_point(&cycles) else {
             continue;
         };
-        if !prev.iter().any(|r| r.contains(q))
-            || grid.covers(q)
-            || slice::inside_even_odd(section, q)
-        {
+        if !keep(q) {
             continue;
         }
         if let Some(r) = region(face, &arr.vertices)? {
