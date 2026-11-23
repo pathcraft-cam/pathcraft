@@ -389,7 +389,8 @@ instance carries the `placement` stored for it, and G-code follows from the file
   flaws as holes: sparrow's placement search (its left-bottom-fill construction) on a jagua-rs
   layout, a number of attempts seeded from the job, never the clock. sparrow's strip-length
   optimiser is not used: its collision tracker takes no holes and its container is a plain
-  strip. The outlines go to the packer as simple polygons that hold them (holes filled, arcs
+  strip. The owner accepted this placement search, without compaction, as v1's packing
+  (2026-11-23). The outlines go to the packer as simple polygons that hold them (holes filled, arcs
   replaced by edges outside them, several regions by their convex hull), grown by half the
   separation plus a margin for the packer's `f32`; its placements are checked with the true
   outlines in `f64` before they are stored, as one undo step. Parts that find no place are a
