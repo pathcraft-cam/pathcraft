@@ -133,6 +133,83 @@ pub(super) fn instance_id(s: &Statement) -> Option<u64> {
     digits.parse().ok()
 }
 
+/// The keywords and entity references of an entity instance statement, found without its
+/// grammar: what the import still knows of an instance the recursive descent could not read.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(super) struct Outline {
+    /// The keywords of its records, in order: the one of a simple instance (and of anything
+    /// after its record), the partial records' of a complex one.
+    pub keywords: Vec<String>,
+    /// The entity names `#n` it refers to, in order.
+    pub refs: Vec<u64>,
+}
+
+/// The [`Outline`] of the entity instance statement `s` (`#n=…`), outside its strings. Each
+/// keyword and reference counts as a parameter against `parameters_left`; `None` once it runs
+/// out. A keyword is cut to its first 80 characters.
+pub(super) fn outline(s: &Statement, parameters_left: &mut usize) -> Option<Outline> {
+    let body = s.text.split_once('=').map_or("", |(_, r)| r).trim_start();
+    // Records are at depth 0 in a simple instance, at depth 1 in a complex one.
+    let level = usize::from(body.starts_with('('));
+    let mut out = Outline::default();
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut word = String::new();
+    let mut words = 0usize;
+    // The digits of a reference `#n` being read: its value (`None` beyond 64 bits, a name the
+    // file cannot define) and how many there are.
+    let mut reference: Option<(Option<u64>, usize)> = None;
+    let take = |n: &mut usize| -> Option<()> {
+        *n = n.checked_sub(1)?;
+        Some(())
+    };
+    for c in body.chars().chain(std::iter::once(' ')) {
+        if in_string {
+            in_string = c != '\'';
+            continue;
+        }
+        if let Some((value, digits)) = reference {
+            if let Some(d) = c.to_digit(10) {
+                let value = value
+                    .and_then(|v| v.checked_mul(10))
+                    .and_then(|v| v.checked_add(u64::from(d)));
+                reference = Some((value, digits.saturating_add(1)));
+                continue;
+            }
+            if let (Some(n), true) = (value, digits > 0) {
+                take(parameters_left)?;
+                out.refs.push(n);
+            }
+            reference = None;
+        }
+        let in_word = c.is_ascii_alphanumeric() || c == '_' || c == '!';
+        if in_word && (depth == level || words > 0) {
+            words = words.saturating_add(1);
+            if word.len() < 80 {
+                word.push(c);
+            }
+            continue;
+        }
+        if words > 0 {
+            let w = std::mem::take(&mut word);
+            words = 0;
+            let first = w.strip_prefix('!').unwrap_or(&w).chars().next();
+            if depth == level && first.is_some_and(|f| f.is_ascii_uppercase()) {
+                take(parameters_left)?;
+                out.keywords.push(w);
+            }
+        }
+        match c {
+            '\'' => in_string = true,
+            '(' => depth = depth.saturating_add(1),
+            ')' => depth = depth.saturating_sub(1),
+            '#' => reference = Some((Some(0), 0)),
+            _ => {}
+        }
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

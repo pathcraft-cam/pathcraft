@@ -1,6 +1,7 @@
 //! The reader's grammar element by element, its limits, and hostile statements.
 
 use super::*;
+use record::Tally;
 use statements::Statement;
 
 fn limits() -> Limits {
@@ -14,8 +15,7 @@ fn one_with(text: &str, l: &Limits) -> Result<Result<EntityInstance, String>, St
         line: 7,
     };
     let id = instance_id(&s).expect("an instance name");
-    let mut budget = l.max_parameters;
-    record::instance(id, text, 7, l, &mut budget)
+    record::instance(id, text, 7, l, &mut Tally::new(l))
 }
 
 fn one(text: &str) -> EntityInstance {
@@ -220,19 +220,7 @@ fn reads_strings_and_their_control_directives() {
     assert_eq!(string("'Größe'"), "Größe");
     // Semicolons, parentheses and comment marks inside strings are text.
     assert_eq!(string("'(;/* x */)'"), "(;/* x */)");
-    for text in [
-        "#1=A('open)",
-        "#1=A('\\X\\E')",
-        "#1=A('\\X2\\00E9')",
-        "#1=A('\\X2\\00E\\X0\\')",
-        "#1=A('\\X2\\\\X0\\')",
-        "#1=A('\\X2\\D83D\\X0\\')",
-        "#1=A('\\X4\\00110000\\X0\\')",
-        "#1=A('\\S\\')",
-        "#1=A('\\PB\\\\S\\a')",
-    ] {
-        unread_reason(text);
-    }
+    unread_reason("#1=A('open)");
 }
 
 #[test]
@@ -416,7 +404,9 @@ fn reads_the_exchange_structure() {
         Some(&Unread {
             line: 11,
             name: "A".into(),
-            reason: "expected `,` or `)` at `2)`".into()
+            reason: "expected `,` or `)` at `2)`".into(),
+            keywords: vec!["A".into()],
+            refs: vec![],
         })
     );
     let bad_header = FILE.replace("FILE_SCHEMA((", "FILE_SCHEMA(((");
@@ -502,8 +492,148 @@ fn hostile_statements_are_errors() {
             line: 1,
         };
         let id = instance_id(&s).unwrap_or(1);
-        let mut budget = l.max_parameters;
-        let r = record::instance(id, text, 1, &l, &mut budget);
+        let r = record::instance(id, text, 1, &l, &mut Tally::new(&l));
         assert!(matches!(r, Ok(Err(_))), "{text}: {r:?}");
     }
+}
+
+/// The string and whether it is lossy.
+fn decoded(param: &str) -> (String, bool) {
+    let text = format!("#1=A({param})");
+    let l = limits();
+    let mut tally = Tally::new(&l);
+    let e = record::instance(1, &text, 7, &l, &mut tally)
+        .unwrap()
+        .unwrap_or_else(|e| panic!("{param}: {e}"));
+    let EntityInstance::Simple { record, .. } = e else {
+        panic!("{e:?}")
+    };
+    let [Parameter::String(s)] = record.args.as_slice() else {
+        panic!("{record:?}")
+    };
+    assert!(tally.lossy_strings <= 1);
+    (s.clone(), tally.lossy_strings == 1)
+}
+
+/// `\S\` after every code page of ISO 8859 parts 1 to 9 (`\PA\` to `\PI\`).
+#[test]
+fn reads_page_characters_of_every_iso_8859_part() {
+    let exact = |p: &str, s: &str| {
+        assert_eq!(decoded(p), (s.to_owned(), false), "{p}");
+    };
+    exact(r"'\PE\\S\d\S\e'", "фх");
+    exact(r"'\PB\\S\!'", "Ą");
+    exact(r"'\PD\\S\%'", "Ĩ");
+    exact(r"'\PF\\S\G'", "ا");
+    exact(r"'\PG\\S\A\PA\\S\i'", "Αé");
+    exact(r"'\PH\\S\`'", "א");
+    exact(r"'\PI\\S\p'", "ğ");
+    exact(r"'\PC\\S\!'", "Ħ");
+    // The page holds for its string only; an apostrophe as the character is written twice.
+    exact(r"'\S\'''", "§");
+    exact(r"'\PE\\S\'''", "Ї");
+    assert_eq!(
+        args(r"'\PE\\S\d','\S\d'"),
+        [Parameter::String("ф".into()), Parameter::String("ä".into())]
+    );
+}
+
+/// A control directive that does not decode becomes U+FFFD: the string, and the instance that
+/// holds it, are still read (a regression: such a string made the whole instance unread, and an
+/// assembly or a second solid named with it went unseen).
+#[test]
+fn directives_that_do_not_decode_are_lossy_not_unread() {
+    let lossy = |p: &str, s: &str| {
+        assert_eq!(decoded(p), (s.to_owned(), true), "{p}");
+    };
+    lossy(r"'\X\E'", "\u{FFFD}E");
+    lossy(r"'a\X\'", "a\u{FFFD}");
+    lossy(r"'\X2\00E9'", "é\u{FFFD}");
+    lossy(r"'\X2\00E\X0\'", "\u{FFFD}00E\\X0\\");
+    lossy(r"'\X2\\X0\'", "\u{FFFD}");
+    lossy(r"'b\X2\D800\X0\'", "b\u{FFFD}");
+    lossy(r"'\X2\D83D0041\X0\'", "\u{FFFD}A");
+    lossy(r"'\X4\00110000\X0\x'", "\u{FFFD}x");
+    lossy(r"'\S\'", "\u{FFFD}");
+    lossy("'\\S\\\u{7f}'", "\u{FFFD}\u{7f}");
+    // ISO 8859-3 leaves 0xA5 undefined.
+    lossy(r"'\PC\\S\%'", "\u{FFFD}");
+    let small = Limits {
+        max_string_len: 2,
+        ..limits()
+    };
+    assert_eq!(
+        fatal(r"#1=A('\X2\00E9\X0\\X\\S\')", &small),
+        StepError::TooLarge {
+            what: "characters in a string",
+            limit: 2
+        }
+    );
+}
+
+/// A lossy string is a warning of the file with its line.
+#[test]
+fn lossy_strings_are_a_warning() {
+    let text = FILE.replace(
+        r"#1=CARTESIAN_POINT(''",
+        r"#1=CARTESIAN_POINT('\X2\D800\X0\'",
+    );
+    let x = read(text.as_bytes(), &limits()).unwrap();
+    assert_eq!(x.instances.len(), 2);
+    assert_eq!(x.warnings.len(), 1, "{:?}", x.warnings);
+    assert_eq!(x.warnings[0].line, Some(9));
+    assert!(
+        x.warnings[0].message.starts_with("1 strings"),
+        "{:?}",
+        x.warnings
+    );
+    assert!(
+        read(FILE.as_bytes(), &limits())
+            .unwrap()
+            .warnings
+            .is_empty()
+    );
+}
+
+/// The statement scanner's outline of an instance: the keywords of its records and its
+/// references, outside strings, counted against the parameter budget.
+#[test]
+fn outlines_statements_without_their_grammar() {
+    let outline = |t: &str| {
+        let s = Statement {
+            text: t.to_owned(),
+            line: 1,
+        };
+        statements::outline(&s, &mut { usize::MAX }).unwrap()
+    };
+    let o = outline("#5=NEXT_ASSEMBLY_USAGE_OCCURRENCE('#9 X(','','',#1,#22,$,)");
+    assert_eq!(o.keywords, ["NEXT_ASSEMBLY_USAGE_OCCURRENCE"]);
+    assert_eq!(o.refs, [1, 22]);
+    let o =
+        outline("#5=(A(B(1),.T.) MANIFOLD_SOLID_BREP('x',#7) !USER(#PI, #99999999999999999999),)");
+    assert_eq!(o.keywords, ["A", "MANIFOLD_SOLID_BREP", "!USER"]);
+    assert_eq!(o.refs, [7]);
+    let o = outline("#5 = A(1) b(2) C2(#3)x");
+    assert_eq!(o.keywords, ["A", "C2"]);
+    assert_eq!(o.refs, [3]);
+    let s = Statement {
+        text: "#5=A(#1,#2)".into(),
+        line: 1,
+    };
+    assert!(statements::outline(&s, &mut 3).is_some());
+    assert!(statements::outline(&s, &mut 2).is_none());
+}
+
+/// An unread instance keeps the keywords of its records; a complex one is named by them.
+#[test]
+fn unread_instances_keep_their_keywords() {
+    let text = FILE.replace(
+        "#3=A(1 2);",
+        "#3=(MANIFOLD_SOLID_BREP(#1) REPRESENTATION_ITEM('box'),);",
+    );
+    let x = read(text.as_bytes(), &limits()).unwrap();
+    let u = x.unread.get(&3).unwrap();
+    assert_eq!(u.keywords, ["MANIFOLD_SOLID_BREP", "REPRESENTATION_ITEM"]);
+    assert_eq!(u.refs, [1]);
+    assert_eq!(u.name, "(MANIFOLD_SOLID_BREP REPRESENTATION_ITEM)");
 }

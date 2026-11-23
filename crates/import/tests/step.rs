@@ -483,3 +483,150 @@ fn the_fuzz_seeds_are_current() {
         fuzz_seed(name, text.as_bytes());
     }
 }
+
+/// The DATA section of a generated file, every instance name raised by `by`: a second copy of
+/// its solid, in a representation of its own.
+fn renumbered_data(text: &str, by: u64) -> String {
+    let start = text.find("DATA;\n").unwrap() + "DATA;\n".len();
+    let end = text.find("\nENDSEC;\nEND-ISO").unwrap();
+    let mut out = String::new();
+    let mut chars = text[start..end].chars().peekable();
+    while let Some(c) = chars.next() {
+        out.push(c);
+        if c == '#' {
+            let mut n = String::new();
+            while let Some(d) = chars.next_if(char::is_ascii_digit) {
+                n.push(d);
+            }
+            out.push_str(&(n.parse::<u64>().unwrap() + by).to_string());
+        }
+    }
+    out
+}
+
+fn unsupported(text: &str) -> (Option<u64>, String) {
+    match err(text, MM) {
+        StepError::Unsupported { id, what } => (id, what),
+        e => panic!("expected unsupported, got {e:?}"),
+    }
+}
+
+/// Strings coded with `\PE\\S\…` (ISO 8859-5) or holding a `\X2\` code that is no character
+/// are read: an assembly, a solid with voids and a second solid named with them are seen, as
+/// they were before PathCraft's own reader (a regression: the string made the instance unread,
+/// and the import missed it).
+#[test]
+fn instances_named_in_any_iso_8859_part_are_seen() {
+    let good = box_step(Opts::default());
+    let (_, stmt) = first(&good, "MANIFOLD_SOLID_BREP");
+    let (shell, _) = first(&good, "CLOSED_SHELL");
+    let assembly = append(
+        &good,
+        r"#9000=NEXT_ASSEMBLY_USAGE_OCCURRENCE('\PE\\S\d\S\e','','',#1,#2,$);",
+    );
+    let (id, what) = unsupported(&assembly);
+    assert_eq!(id, Some(9000));
+    assert!(
+        what.contains("an assembly (NEXT_ASSEMBLY_USAGE_OCCURRENCE)"),
+        "{what}"
+    );
+    let voids = append(
+        &good,
+        &format!(r"#9000=BREP_WITH_VOIDS('\PE\\S\d',#{shell},(#{shell}));"),
+    );
+    let (id, what) = unsupported(&voids);
+    assert_eq!(id, Some(9000));
+    assert!(what.contains("BREP_WITH_VOIDS"), "{what}");
+
+    // A single solid named in Cyrillic imports without a word.
+    let named = good.replace(&stmt, &stmt.replace("'box'", r"'\PE\\S\d\S\e'"));
+    let (_, report) = read(named.as_bytes(), MM, Limits::default()).unwrap();
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    // A name with a lone surrogate imports, with a warning.
+    let lossy = good.replace(&stmt, &stmt.replace("'box'", r"'b\X2\D800\X0\'"));
+    let (_, report) = read(lossy.as_bytes(), MM, Limits::default()).unwrap();
+    let w: Vec<String> = report.warnings.iter().map(ToString::to_string).collect();
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(w[0].contains("U+FFFD"), "{w:?}");
+    // A second solid so named, in a representation of its own, is not dropped.
+    let second = renumbered_data(&good, 10_000).replace("'box'", r"'b\X2\D800\X0\'");
+    let (_, what) = unsupported(&append(&good, &second));
+    assert!(
+        what.contains("solids in separate representations"),
+        "{what}"
+    );
+}
+
+/// An instance the import looks for by keyword (a solid, a solid with voids, an assembly, a
+/// representation that holds the solid) is an error naming it when it breaks the grammar of
+/// ISO 10303-21, never a warning or "no solid".
+#[test]
+fn unread_instances_the_import_looks_for_are_errors() {
+    let good = box_step(Opts::default());
+    let (solid, stmt) = first(&good, "MANIFOLD_SOLID_BREP");
+    let (shell, _) = first(&good, "CLOSED_SHELL");
+    let (_, rep) = first(&good, "ADVANCED_BREP_SHAPE_REPRESENTATION");
+    let ctx = &rep[rep.rfind('#').unwrap() + 1..rep.rfind(')').unwrap()];
+    let broken = |s: &str| s.replace(");", ",);");
+
+    let (id, what) = unsupported(&append(
+        &good,
+        "#9000=NEXT_ASSEMBLY_USAGE_OCCURRENCE('1','','',#1,#2,$,);",
+    ));
+    assert_eq!(id, Some(9000));
+    assert!(what.starts_with("an assembly"), "{what}");
+    assert!(
+        what.contains("NEXT_ASSEMBLY_USAGE_OCCURRENCE on line"),
+        "{what}"
+    );
+    assert!(what.contains("breaks the grammar"), "{what}");
+
+    let (id, what) = unsupported(&append(
+        &good,
+        &format!("#9000=BREP_WITH_VOIDS('',#{shell},(#{shell}),);"),
+    ));
+    assert_eq!(id, Some(9000));
+    assert!(
+        what.starts_with("a solid with voids (BREP_WITH_VOIDS"),
+        "{what}"
+    );
+
+    // The only solid: named, not "the file has no B-rep solid".
+    let (id, what) = unsupported(&good.replace(&stmt, &broken(&stmt)));
+    assert_eq!(id, Some(solid as u64));
+    assert!(what.starts_with("the solid (MANIFOLD_SOLID_BREP"), "{what}");
+
+    // A second solid is not dropped.
+    let second = renumbered_data(&good, 10_000);
+    let (_, second_stmt) = first(&second, "MANIFOLD_SOLID_BREP");
+    let two = append(&good, &second.replace(&second_stmt, &broken(&second_stmt)));
+    let (id, what) = unsupported(&two);
+    assert_eq!(id, Some(solid as u64 + 10_000));
+    assert!(what.contains("MANIFOLD_SOLID_BREP"), "{what}");
+
+    // A complex instance with a solid among its partial records.
+    let complex = good.replace(
+        &stmt,
+        &format!("#{solid}=(MANIFOLD_SOLID_BREP(#{shell}) REPRESENTATION_ITEM('box'),);"),
+    );
+    let (id, what) = unsupported(&complex);
+    assert_eq!(id, Some(solid as u64));
+    assert!(what.contains("MANIFOLD_SOLID_BREP"), "{what}");
+
+    // A second representation of the solid, which could state another unit.
+    let rep = append(
+        &good,
+        &format!("#9000=SHAPE_REPRESENTATION('',(#{solid}),#{ctx} #1);"),
+    );
+    let (id, what) = unsupported(&rep);
+    assert_eq!(id, Some(9000));
+    assert!(
+        what.starts_with("SHAPE_REPRESENTATION on line")
+            && what.contains(&format!("refers to the solid #{solid}")),
+        "{what}"
+    );
+    // An unread instance that is none of these stays a warning.
+    let other = append(&good, &format!("#9000=STYLED_ITEM('',(),#{solid},);"));
+    let (_, report) = read(other.as_bytes(), MM, Limits::default()).unwrap();
+    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+}

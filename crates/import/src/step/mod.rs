@@ -34,8 +34,11 @@
 //! * the bounding boxes agree: the mesh holds every B-rep vertex, and lies within the bound of
 //!   the solid's edges and of its curved surfaces (below), both within [`TOLERANCE_MM`];
 //! * an entity instance that breaks the grammar of ISO 10303-21 is an error when the solid
-//!   needs it, and a warning naming it otherwise; a number out of range is an error of the
-//!   file.
+//!   needs it or when it is one the import finds by keyword (a `MANIFOLD_SOLID_BREP`, a
+//!   `BREP_WITH_VOIDS`, a `NEXT_ASSEMBLY_USAGE_OCCURRENCE`, a representation that refers to the
+//!   solid), and a warning naming it otherwise; a string whose control directive does not
+//!   decode is read with U+FFFD and a warning, so it never hides its instance; a number out of
+//!   range is an error of the file.
 //!
 //! The upper bound of the mesh is the union of every edge curve's bound (a line: its vertices; a
 //! circle or ellipse: the conic's box; a B-spline: its control points) and of every curved
@@ -399,6 +402,7 @@ fn import(
             ),
         });
     }
+    warnings.extend(exchange.warnings.iter().cloned());
     if part.other_faces > 0 {
         warnings.push(Warning {
             line: None,

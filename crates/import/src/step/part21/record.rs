@@ -31,16 +31,33 @@ fn outcome<T>(r: Result<T, Fail>) -> Outcome<T> {
     }
 }
 
+/// What reading the statements so far has counted over the file.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Tally {
+    /// The parameters the file may still hold (of [`Limits::max_parameters`]).
+    pub parameters_left: usize,
+    /// Strings with a control directive that did not decode (see `text::string`).
+    pub lossy_strings: usize,
+}
+
+impl Tally {
+    pub(super) fn new(limits: &Limits) -> Tally {
+        Tally {
+            parameters_left: limits.max_parameters,
+            lossy_strings: 0,
+        }
+    }
+}
+
 /// Reads the entity instance `#id=…` (its id already read by `statements::instance_id`).
-/// `budget` is the number of parameters the file may still hold.
 pub(super) fn instance(
     id: u64,
     text: &str,
     line: usize,
     limits: &Limits,
-    budget: &mut usize,
+    tally: &mut Tally,
 ) -> Outcome<EntityInstance> {
-    let mut p = Parser::new(text, line, Some(id), limits, budget);
+    let mut p = Parser::new(text, line, Some(id), limits, tally);
     outcome(p.instance(id))
 }
 
@@ -49,9 +66,9 @@ pub(super) fn header_entity(
     text: &str,
     line: usize,
     limits: &Limits,
-    budget: &mut usize,
+    tally: &mut Tally,
 ) -> Outcome<Record> {
-    let mut p = Parser::new(text, line, None, limits, budget);
+    let mut p = Parser::new(text, line, None, limits, tally);
     outcome(p.whole(Parser::simple_record))
 }
 
@@ -63,7 +80,7 @@ struct Parser<'a> {
     line: usize,
     id: Option<u64>,
     limits: &'a Limits,
-    budget: &'a mut usize,
+    tally: &'a mut Tally,
 }
 
 fn upper(c: u8) -> bool {
@@ -85,7 +102,7 @@ impl<'a> Parser<'a> {
         line: usize,
         id: Option<u64>,
         limits: &'a Limits,
-        budget: &'a mut usize,
+        tally: &'a mut Tally,
     ) -> Self {
         Parser {
             text,
@@ -95,7 +112,7 @@ impl<'a> Parser<'a> {
             line,
             id,
             limits,
-            budget,
+            tally,
         }
     }
 
@@ -258,13 +275,13 @@ impl<'a> Parser<'a> {
     }
 
     fn parameter(&mut self) -> Result<Parameter, Fail> {
-        if *self.budget == 0 {
+        if self.tally.parameters_left == 0 {
             return Err(Fail::Fatal(StepError::TooLarge {
                 what: "parameters",
                 limit: self.limits.max_parameters,
             }));
         }
-        *self.budget = self.budget.saturating_sub(1);
+        self.tally.parameters_left = self.tally.parameters_left.saturating_sub(1);
         self.ws();
         let Some(c) = self.peek() else {
             return self.syntax("a parameter");
@@ -280,9 +297,12 @@ impl<'a> Parser<'a> {
             }
             b'#' | b'@' => Parameter::Ref(self.name()?),
             b'\'' => {
-                let (s, end) = text::string(self.text, self.pos, self.limits.max_string_len)?;
-                self.pos = end;
-                Parameter::String(s)
+                let s = text::string(self.text, self.pos, self.limits.max_string_len)?;
+                self.pos = s.end;
+                if s.lossy {
+                    self.tally.lossy_strings = self.tally.lossy_strings.saturating_add(1);
+                }
+                Parameter::String(s.text)
             }
             b'"' => {
                 let (bits, end) = text::binary(self.b, self.pos, self.limits.max_string_len)?;

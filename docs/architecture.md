@@ -558,7 +558,10 @@ validated, and any failure is an error that suggests exporting STL or 3MF:
 * the reader bounds what it reads (the file's size, its statements, the nesting depth, the
   length of lists and strings, the number of parameters), and an integer or real out of range
   is an error, never a panic; an entity instance that breaks the grammar is an error when the
-  solid needs it and a warning otherwise.
+  solid needs it or when it is one the import finds by keyword (a solid, a solid with voids, an
+  assembly, a representation that refers to the solid), and a warning otherwise; a string whose
+  control directive does not decode is read with U+FFFD in its place and a warning, and never
+  hides its instance.
 
 The reader computes no geometry and calls no transcendental function (reals are read by `std`'s
 correctly rounded `str::parse`); every point of the mesh is PathCraft's own arithmetic through

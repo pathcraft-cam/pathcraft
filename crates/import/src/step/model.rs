@@ -178,6 +178,23 @@ impl Part {
                 _ => {}
             }
         }
+        // The instances above are found by keyword, so one that breaks the grammar must not
+        // hide: an unread solid, solid with voids or assembly is an error naming it.
+        for (&id, u) in index.unread {
+            let root = u
+                .keywords
+                .iter()
+                .find_map(|k| ROOTS.iter().find(|(r, _, _)| r == k));
+            if let Some((k, what, advice)) = root {
+                return Err(StepError::Unsupported {
+                    id: Some(id),
+                    what: format!(
+                        "{what} ({k} on line {}, which breaks the grammar of ISO 10303-21: {}){advice}",
+                        u.line, u.reason
+                    ),
+                });
+            }
+        }
         if solid_ids.is_empty() {
             return Err(match tessellated_model(index) {
                 Some((id, name)) => StepError::Unsupported {
@@ -223,6 +240,18 @@ impl Part {
     }
 }
 
+/// The keywords the import looks for over the whole file, what each instance is and the advice
+/// its error adds: an unread one is an error naming it (`Part::read`).
+const ROOTS: [(&str, &str, &str); 3] = [
+    ("MANIFOLD_SOLID_BREP", "the solid", ""),
+    ("BREP_WITH_VOIDS", "a solid with voids", ""),
+    (
+        "NEXT_ASSEMBLY_USAGE_OCCURRENCE",
+        "an assembly",
+        "; export the part on its own,",
+    ),
+];
+
 /// The tessellated model of a file (AP242's `TESSELLATED_SOLID`, or else its
 /// `TESSELLATED_SHELL`) with the lowest instance name, whether or not the parser reads it.
 fn tessellated_model(index: &Index<'_>) -> Option<(u64, &'static str)> {
@@ -236,7 +265,7 @@ fn tessellated_model(index: &Index<'_>) -> Option<(u64, &'static str)> {
             let unread = index
                 .unread
                 .iter()
-                .find(|(_, u)| u.name == name)
+                .find(|(_, u)| u.keywords.iter().any(|k| k == name))
                 .map(|(&id, _)| id);
             let id = match (read, unread) {
                 (Some(a), Some(b)) => a.min(b),
@@ -484,6 +513,20 @@ fn solid_unit(index: &Index<'_>, solids: &[u64]) -> Result<(Unit, Option<f64>), 
                 let entry = reps.entry(id).or_insert((ctx, BTreeSet::new()));
                 entry.1.extend(held);
             }
+        }
+    }
+    // Representations are found by their shape, so one that breaks the grammar and refers to
+    // a solid could hold it in another unit: an error naming it.
+    for (&id, u) in index.unread {
+        let rep = u.keywords.iter().any(|k| k.ends_with("REPRESENTATION"));
+        if let Some(solid) = u.refs.iter().find(|r| wanted.contains(r)).filter(|_| rep) {
+            return Err(StepError::Unsupported {
+                id: Some(id),
+                what: format!(
+                    "{} on line {}, which refers to the solid #{solid} and breaks the grammar of ISO 10303-21 ({}),",
+                    u.name, u.line, u.reason
+                ),
+            });
         }
     }
     if reps.values().all(|(_, held)| held.len() < wanted.len()) && wanted.len() > 1 {
