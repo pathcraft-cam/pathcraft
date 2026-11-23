@@ -13,8 +13,8 @@ yanked = "deny"
 # An unmaintained (not vulnerable) crate that ruststep, the STEP parser, depends on
 # (architecture §3); it reaches only the native-only `step` feature of pathcraft-import.
 ignore = [
-    # proc-macro-error: build time only, in ruststep's derive macros. Accepted for v1 by the
-    # owner (D51).
+    # proc-macro-error: build time only, in ruststep's derive macros. Accepted by the owner
+    # only until PathCraft's own ISO 10303-21 reader replaces ruststep (D51, 2026-11-23; M5.36).
     { id = "RUSTSEC-2024-0370", reason = "build-time helper of ruststep's derive macros; native-only step feature" },
 ]
 

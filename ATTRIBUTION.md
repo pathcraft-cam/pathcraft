@@ -76,7 +76,8 @@ Notes:
   function and computes no geometry; it reads a real with `std`'s correctly rounded
   `str::parse::<f64>`. Every point of the mesh is PathCraft's own arithmetic, through `geom::m`.
 * **Unmaintained**: `proc-macro-error` (RUSTSEC-2024-0370, build time only, through
-  `ruststep-derive`) is ignored in `deny.toml` with its reason, accepted for v1 by the owner (D51).
+  `ruststep-derive`) is ignored in `deny.toml` with its reason, accepted by the owner only until
+  PathCraft's own ISO 10303-21 reader replaces `ruststep` (D51, 2026-11-23; roadmap M5.36).
 * **No randomness, clock, thread or network** is linked through the feature.
 * **Also reached through the feature**, with rows in the tables above and below (their licences
   unchanged; through STEP they reach the import, not only the UI): `either`, `equivalent`,

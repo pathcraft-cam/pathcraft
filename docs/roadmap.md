@@ -431,7 +431,7 @@ Exit criteria:
 - [ ] Rest machining after a 6 mm rough with a 2 mm tool: coverage ≥ 99.5 % and removed volume = the analytic remaining volume ±2 %.
 - [ ] Cycle-time estimate within ±10 % of the times measured on two real machines (owner-provided logs).
 
-## M5 — v1.0 release (≈ 230 h)
+## M5 — v1.0 release (≈ 240 h)
 
 Blocked by: — (packages: M5.2, M5.11 and M5.22 wait for the oracle-only session the owner
 assigns and for its tolerance values; M5.23, M5.24 and M5.25 each for the owner's sign-off of
@@ -537,6 +537,7 @@ M5.25, 20 h together) leave the total.
 | M5.33 | Docs site: a static site built in CI from the repository (the generator a build tool, its licence read first): the command reference generated from `schemas/commands.json`, the format references from `schemas/`, the machine library and the dialect notes; a gate checks its links and that every command and machine has its page | 6 | |
 | M5.34 | User guide on the site: installing and the first start per platform (unsigned builds), from a part to a verified program in the app and the CLI, a page per workflow (2.5D, 3D, V-carving, engraving and text, PCB, nesting, laser), choosing a machine and controller; its command lines run as tests (after M5.33 and the operations it describes) | 8 | |
 | M5.35 | MCP tool docs and the agent tutorial: every tool's description, parameters and examples complete (a test refuses a command without a summary, a body and an example), and a tutorial that takes an agent from a part to verified G-code over `pathcraft-cli mcp`, its calls replayed as a test against the stdio server (after M5.33) | 6 | |
+| M5.36 | Own ISO 10303-21 reader for STEP import (owner, 2026-11-23, D51): the exchange structure parsed by PathCraft's own bounded reader under the existing entity mapping, ruststep and its dependencies removed, the `catch_unwind` boundary and the RUSTSEC ignore dropped, STEP built for wasm | 10 | |
 
 Exit criteria:
 - [ ] Every corpus part × every applicable op × every v1 dialect: 0 errors (`cargo xtask verify-corpus`, M5.21); the floors in `corpus/` are all at or above M4 values.
@@ -711,11 +712,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
 **Dependencies and releases**
 
 - `miniz_oxide` 0.9 waits until `png` and `flate2` use it (one version in the graph).
-- `ruststep` (D51), the STEP parser: its derive macros need the unmaintained `proc-macro-error`
-  at build time, its last release is from 2024, and it panics on an integer or an exponent
-  beyond `i64` (caught at the import boundary). Evaluated again before v1.0: an upstream
-  release, or PathCraft's own ISO 10303-21 reader (the import uses only the syntax tree), which
-  would also end the panic boundary and let the `step` feature build for wasm.
 - Verify the citations marked "Not verified" in `local/research/` before an algorithm relies on
   them, and the controller facts in the dialect open items (FluidNC, GRBL M6).
 - PR template: the clean-room statement from CONTRIBUTING.md as a checkbox.

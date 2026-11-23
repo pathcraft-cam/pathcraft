@@ -560,7 +560,9 @@ validated, and any failure is an error that suggests exporting STL or 3MF:
 The parser computes no geometry and calls no transcendental function; every point of the mesh
 is PathCraft's own arithmetic through `geom::m` (§10), so a STEP part's mesh is the same on
 every platform. `ruststep`'s derive macros need the unmaintained `proc-macro-error` at build
-time, which the owner accepted for v1 (D51), to be evaluated again later (roadmap, "Open").
+time. The owner decided (D51, 2026-11-23) that PathCraft's own ISO 10303-21 reader replaces
+`ruststep` before v1.0 (roadmap, M5.36): its last release (0.4.0) fixes neither that nor its
+panics on oversized numbers, and no upstream release is in sight.
 The STEP files it is tested on are real CAD exports from the corpus repository
 (docs/workflow.md, "Corpus files", D50), never committed here; `cargo xtask step-corpus` imports
 each at the pinned commit and holds a floor on how many import, every failure an error. Unit
