@@ -12,7 +12,9 @@
 //! starts from the previous one's material, so a level only adds the triangles of its slab
 //! (between its height and the previous one) and the section at its height (`slice`), which
 //! the slab's triangles cover already in exact arithmetic and which is kept as a second,
-//! orientation-independent cover of the part's cross-section.
+//! orientation-independent cover of the part's cross-section. `subtract_cover` labels the
+//! faces the same way but arranges only rings that hold the boundary of the covered union (a
+//! nesting outline's contour, `crate::outline`).
 //!
 //! A face is labelled at one point inside it: from the middle of a boundary edge along the
 //! normal into the face, halfway to the nearest boundary crossing. Where a face's boundaries
@@ -245,16 +247,45 @@ pub(crate) fn subtract(
     if slab.is_empty() && section.is_empty() {
         return Ok(prev.to_vec());
     }
+    let rings = slab.iter().chain(section).cloned().collect();
+    labelled(prev, rings, slab, section, limit, cancel)
+}
+
+/// `prev` minus the union of the convex polygons `cover`, arranging only `prev`'s boundaries
+/// and the closed rings `boundary`, which must hold the boundary of that union (the union is
+/// then the same on the whole of each face). `limit` and `cancel` as for [`subtract`].
+pub(crate) fn subtract_cover(
+    prev: &[Region],
+    boundary: Vec<Vec<Vec2>>,
+    cover: &[Vec<Vec2>],
+    limit: usize,
+    cancel: &Cancel,
+) -> Result<Vec<Region>, SubtractError> {
+    if cover.is_empty() {
+        return Ok(prev.to_vec());
+    }
+    labelled(prev, boundary, cover, &[], limit, cancel)
+}
+
+/// The faces of the arrangement of `prev`'s boundaries and the rings `extra` that lie in `prev`, outside
+/// every polygon of `cover` and outside the even-odd inside of `section`.
+fn labelled(
+    prev: &[Region],
+    extra: Vec<Vec<Vec2>>,
+    cover: &[Vec<Vec2>],
+    section: &[Vec<Vec2>],
+    limit: usize,
+    cancel: &Cancel,
+) -> Result<Vec<Region>, SubtractError> {
     let mut rings: Vec<Vec<Vec2>> = Vec::new();
     for r in prev {
         for b in std::iter::once(r.outer()).chain(r.holes()) {
             rings.push(b.linearize(ARC_TOL, limit)?);
         }
     }
-    rings.extend(slab.iter().cloned());
-    rings.extend(section.iter().cloned());
+    rings.extend(extra);
     let arr = arrange_cancellable(&rings, limit, cancel)?;
-    let grid = PolyGrid::new(slab);
+    let grid = PolyGrid::new(cover);
     let mut out = Vec::new();
     for (k, face) in arr.faces.iter().enumerate() {
         if k.is_multiple_of(FACES_PER_CHECK) {

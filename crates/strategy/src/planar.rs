@@ -104,27 +104,10 @@ pub fn selected_regions(ctx: &Context, select: &Selection) -> Result<Vec<Region>
         };
     let build = |idx: &[usize], loops: &[Polyline]| -> Result<Vec<Region>, StrategyError> {
         regions_from_loops(loops).map_err(|e| {
-            let name = |k: usize| idx.get(k).copied().unwrap_or(k);
-            let msg = match e {
-                GeomError::Crossing { first, second, at } if first == second => {
-                    format!("curve {} crosses itself at {at}", name(first))
-                }
-                GeomError::Crossing { first, second, at } => {
-                    format!(
-                        "curves {} and {} cross or touch at {at}",
-                        name(first),
-                        name(second)
-                    )
-                }
-                GeomError::Degenerate { curve } => {
-                    format!("curve {} encloses no area", name(curve))
-                }
-                other => other.to_string(),
-            };
             StrategyError::new(
                 code::INVALID_VALUE,
                 format!("{}/geometry", ctx.op_pointer),
-                msg,
+                loops_error(e, idx),
             )
         })
     };
@@ -167,6 +150,28 @@ pub fn selected_regions(ctx: &Context, select: &Selection) -> Result<Vec<Region>
             at,
             "faces and edges select 3D parts",
         )),
+    }
+}
+
+/// What is wrong with closed curves that `geom::regions_from_loops` refused, naming the curves
+/// by their indices in the drawing (`idx[k]` is the index of loop `k`).
+pub(crate) fn loops_error(e: GeomError, idx: &[usize]) -> String {
+    let name = |k: usize| idx.get(k).copied().unwrap_or(k);
+    match e {
+        GeomError::Crossing { first, second, at } if first == second => {
+            format!("curve {} crosses itself at {at}", name(first))
+        }
+        GeomError::Crossing { first, second, at } => {
+            format!(
+                "curves {} and {} cross or touch at {at}",
+                name(first),
+                name(second)
+            )
+        }
+        GeomError::Degenerate { curve } => {
+            format!("curve {} encloses no area", name(curve))
+        }
+        other => other.to_string(),
     }
 }
 
