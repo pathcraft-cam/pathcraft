@@ -693,3 +693,14 @@ fn the_parse_checks_its_cancellation_token() {
         );
     }
 }
+
+/// The default cap on parameters bounds the memory of the parsed tree (a regression: 40 million
+/// parameters let a 78 MB file take 1.68 GB), with room for ten times the largest file of the
+/// STEP corpus (970 875 parameters, `nist_stc_09_asme1_ap242-e3.stp`).
+#[test]
+fn the_default_limits_bound_the_memory_of_the_parse() {
+    let l = Limits::default();
+    let tree = l.max_parameters * std::mem::size_of::<Parameter>();
+    assert!(tree <= 512 << 20, "{tree} bytes of parameters");
+    assert!(l.max_parameters >= 10 * 970_875, "{}", l.max_parameters);
+}

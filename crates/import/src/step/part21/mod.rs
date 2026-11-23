@@ -130,8 +130,8 @@ pub(crate) struct Exchange {
 /// characters of the scan, statements and parameters of the parse): a set token stops it with
 /// [`StepError::Cancelled`]. A file larger than [`Limits::max_bytes`] is the caller's to reject.
 pub(crate) fn read(bytes: &[u8], limits: &Limits, cancel: &Cancel) -> Result<Exchange, StepError> {
-    let text = statements::decode(bytes);
-    let stmts = statements::statements(&text, limits, cancel)?;
+    // The decoded text (a copy when the file is not UTF-8) is dropped before the parse.
+    let stmts = statements::statements(&statements::decode(bytes), limits, cancel)?;
     let (header, data) = sections(&stmts)?;
     let mut tally = Tally::with_cancel(limits, cancel.clone());
     let mut out = Exchange::default();

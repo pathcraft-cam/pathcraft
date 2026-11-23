@@ -117,7 +117,10 @@ pub struct Limits {
     pub max_list_len: usize,
     /// Characters in one string (hex digits in one binary).
     pub max_string_len: usize,
-    /// Parameters in the whole file, nested ones included (each is a node of the parsed tree).
+    /// Parameters in the whole file, nested ones included (each is a node of the parsed tree,
+    /// 40 bytes plus its share of the lists that hold it). This bounds the memory of the parse:
+    /// the other parts of it (the text, the statements, the strings) are bounded by
+    /// [`Limits::max_bytes`].
     pub max_parameters: usize,
     /// Length of the longest chain of references from a solid (the readers follow them).
     pub max_reference_depth: usize,
@@ -138,7 +141,9 @@ impl Default for Limits {
             max_nesting: 32,
             max_list_len: 1_000_000,
             max_string_len: 1 << 20,
-            max_parameters: 40_000_000,
+            // Ten times the largest file of the STEP corpus (970 875 parameters in a 5.3 MB
+            // file); about 0.45 GB of parsed tree at the cap.
+            max_parameters: 10_000_000,
             max_reference_depth: 64,
             max_faces: 200_000,
             max_triangles: 20_000_000,
