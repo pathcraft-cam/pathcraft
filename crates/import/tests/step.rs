@@ -1,5 +1,5 @@
 //! STEP import: a box generated in code, its units, the validation (faces and edges PathCraft
-//! does not read, a parser panic) and hostile input. The real CAD files are the corpus (M3.12).
+//! does not read, instances that break the grammar, numbers out of range) and hostile input. The real CAD files are the corpus (M3.12).
 #![cfg(feature = "step")]
 
 use pathcraft_geom::Vec3;
@@ -18,9 +18,8 @@ struct Opts {
     offset_surface: bool,
     /// Edge 0's curve is an OFFSET_CURVE_3D, which PathCraft does not read.
     offset_curve: bool,
-    /// An entity the solid does not use holds an integer beyond `i64`, on which the parser
-    /// (ruststep 0.4.0) panics.
-    parser_panic: bool,
+    /// An entity the solid does not use holds an integer beyond `i64`.
+    huge_integer: bool,
     /// Face 0 refers to itself (a cycle).
     cycle: bool,
     /// The solid's shell is used reversed (ORIENTED_CLOSED_SHELL .F.): inside out.
@@ -70,7 +69,7 @@ fn box_step(o: Opts) -> String {
             &format!("#90002=OFFSET_CURVE_3D('',#{line},0.,.F.,#{dir});"),
         );
     }
-    if o.parser_panic {
+    if o.huge_integer {
         t = append(
             &t,
             "#90003=INTEGER_REPRESENTATION_ITEM('',99999999999999999999);",
@@ -211,19 +210,55 @@ fn an_edge_that_is_not_read_is_an_error() {
     );
 }
 
-/// The parser panics on an integer beyond `i64` (ruststep 0.4.0 expects it to fit); the panic is
-/// caught at the import boundary, even in an entity the solid does not use.
+/// An integer beyond `i64` is an error of the file, even in an entity the solid does not use
+/// (the parser of M3.5 to M5.35, ruststep 0.4.0, panicked on it; M5.36).
 #[test]
-fn a_parser_panic_is_an_error() {
-    let e = err(
-        &box_step(Opts {
-            parser_panic: true,
-            ..Opts::default()
-        }),
-        MM,
+fn an_integer_beyond_64_bits_is_an_error() {
+    let text = box_step(Opts {
+        huge_integer: true,
+        ..Opts::default()
+    });
+    let line = text.lines().position(|l| l.starts_with("#90003=")).unwrap() + 1;
+    let e = err(&text, MM);
+    assert_eq!(
+        e,
+        StepError::Malformed {
+            id: Some(90003),
+            message: format!("line {line}: the integer 99999999999999999999 is beyond 64 bits"),
+        }
     );
-    assert!(matches!(e, StepError::Panicked { .. }), "{e:?}");
-    assert!(e.to_string().starts_with("the STEP parser failed"), "{e}");
+    assert!(
+        e.to_string()
+            .ends_with("export the part as STL or 3MF instead"),
+        "{e}"
+    );
+}
+
+/// A real beyond the range of `f64` is an error of the file, wherever it stands.
+#[test]
+fn a_real_beyond_f64_is_an_error() {
+    let text = append(
+        &box_step(Opts::default()),
+        "#90010=MEASURE_REPRESENTATION_ITEM('',LENGTH_MEASURE(1.E999),#1);",
+    );
+    let e = err(&text, MM);
+    assert!(
+        matches!(&e, StepError::Malformed { id: Some(90010), message } if message.contains("beyond the range of a 64-bit float")),
+        "{e:?}"
+    );
+}
+
+/// An instance that breaks the grammar is an error naming it and why when the solid needs it.
+#[test]
+fn an_unreadable_instance_the_solid_needs_is_an_error() {
+    let good = box_step(Opts::default());
+    let (plane, stmt) = first(&good, "PLANE");
+    let text = good.replace(&stmt, &format!("#{plane}=PLANE('',#1 #2);"));
+    let e = err(&text, MM);
+    assert!(
+        matches!(&e, StepError::Unsupported { id: Some(id), what } if *id == plane as u64 && what.contains("breaks the grammar of ISO 10303-21 (expected `,` or `)` at `#2)`)")),
+        "{e:?}"
+    );
 }
 
 #[test]
@@ -252,7 +287,7 @@ fn a_reference_cycle_is_an_error() {
 
 /// AP242's tessellated geometry without a B-rep (as in the corpus file
 /// `nist_ftc_08_asme1_ap242-e1-tg.stp`): the error names the tessellated model and says why it
-/// is not read, whether or not the parser reads the instance (it rejects an empty list).
+/// is not read, also when it holds an empty list.
 #[test]
 fn a_tessellated_model_without_a_solid_is_named() {
     let no_brep =
@@ -294,14 +329,27 @@ fn files_without_a_solid_are_errors() {
 fn faces_outside_the_solid_are_a_warning() {
     let text = box_step(Opts::default()).replace(
         "ENDSEC;\nEND-ISO",
-        "#9000=ADVANCED_FACE('',(#1),#1,.T.);\n#9001=COMPLEX_TRIANGULATED_SURFACE_SET('',#1,0,(),(),(),());\nENDSEC;\nEND-ISO",
+        "#9000=ADVANCED_FACE('',(#1),#1,.T.);\n#9001=COMPLEX_TRIANGULATED_SURFACE_SET('',#1,0,(),(),(),());\n#9002=DRAUGHTING_MODEL('' #1);\nENDSEC;\nEND-ISO",
     );
     let (_, report) = read(text.as_bytes(), MM, Limits::default()).unwrap();
     let w: Vec<String> = report.warnings.iter().map(ToString::to_string).collect();
     assert_eq!(w.len(), 2, "{w:?}");
     assert!(w[0].contains("1 entity instances"), "{w:?}");
-    assert!(w[0].contains("COMPLEX_TRIANGULATED_SURFACE_SET"), "{w:?}");
+    assert!(w[0].contains("DRAUGHTING_MODEL"), "{w:?}");
     assert!(w[1].contains("1 faces outside the solid"), "{w:?}");
+}
+
+/// A header entity that breaks the grammar is a warning: the header holds no geometry.
+#[test]
+fn an_unreadable_header_entity_is_a_warning() {
+    let text = box_step(Opts::default());
+    let (start, rest) = text.split_once("HEADER;").unwrap();
+    let text = format!("{start}HEADER;\nFILE_DESCRIPTION(('x') 2);{rest}");
+    let (_, report) = read(text.as_bytes(), MM, Limits::default()).unwrap();
+    let w: Vec<String> = report.warnings.iter().map(ToString::to_string).collect();
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(w[0].contains("1 entities of the file's header"), "{w:?}");
+    assert!(w[0].contains("FILE_DESCRIPTION"), "{w:?}");
 }
 
 #[test]

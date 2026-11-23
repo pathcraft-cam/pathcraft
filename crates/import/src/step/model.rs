@@ -4,14 +4,14 @@
 
 use super::Limits;
 use super::StepError;
-use super::Unread;
+use super::part21::EntityInstance;
+use super::part21::Name;
+use super::part21::Parameter;
+use super::part21::Record;
+use super::part21::Unread;
 use pathcraft_geom::Aabb3;
 use pathcraft_geom::Vec3;
 use pathcraft_mesh::stl::Units;
-use ruststep::ast::EntityInstance;
-use ruststep::ast::Name;
-use ruststep::ast::Parameter;
-use ruststep::ast::Record;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
@@ -79,7 +79,7 @@ impl<'a> Index<'a> {
         for e in entities {
             let (id, inst) = match e {
                 EntityInstance::Simple { id, record } => (*id, Inst::Simple(record)),
-                EntityInstance::Complex { id, subsuper } => (*id, Inst::Complex(&subsuper.0)),
+                EntityInstance::Complex { id, records } => (*id, Inst::Complex(records)),
             };
             if map.insert(id, inst).is_some() {
                 return Err(StepError::Malformed {
@@ -99,8 +99,8 @@ impl<'a> Index<'a> {
             Some(u) => StepError::Unsupported {
                 id: Some(id),
                 what: format!(
-                    "{} (line {}), which the STEP parser cannot read,",
-                    u.name, u.line
+                    "{} (line {}), which breaks the grammar of ISO 10303-21 ({}),",
+                    u.name, u.line, u.reason
                 ),
             },
             None => StepError::Malformed {
@@ -249,10 +249,7 @@ fn tessellated_model(index: &Index<'_>) -> Option<(u64, &'static str)> {
 // ---- record access ----
 
 pub(super) fn args(r: &Record) -> &[Parameter] {
-    match &r.parameter {
-        Parameter::List(v) => v,
-        _ => &[],
-    }
+    &r.args
 }
 
 pub(super) fn arg(id: u64, r: &Record, i: usize) -> Result<&Parameter, StepError> {
@@ -325,7 +322,7 @@ fn collect_refs(p: &Parameter, out: &mut Vec<u64>) {
 fn refs_of(inst: Inst<'_>) -> Vec<u64> {
     let mut out = Vec::new();
     for r in inst.records() {
-        collect_refs(&r.parameter, &mut out);
+        r.args.iter().for_each(|p| collect_refs(p, &mut out));
     }
     out
 }
@@ -342,7 +339,7 @@ fn check_numbers(id: u64, inst: Inst<'_>) -> Result<(), StepError> {
         }
     }
     for r in inst.records() {
-        if !finite(&r.parameter) {
+        if !r.args.iter().all(finite) {
             return Err(StepError::Malformed {
                 id: Some(id),
                 message: format!("{} has a NaN or infinite number", r.name),
@@ -546,7 +543,7 @@ fn angle_unit(index: &Index<'_>, id: u64, depth: usize) -> Option<f64> {
             [.., p, n] => (p, n),
             _ => return None,
         };
-        let plain = matches!(prefix, Parameter::NotProvided | Parameter::Omitted);
+        let plain = matches!(prefix, Parameter::Unset | Parameter::Derived);
         return (plain && matches!(name, Parameter::Enumeration(n) if n == "RADIAN"))
             .then_some(1.0);
     }
@@ -604,7 +601,7 @@ fn length_unit(index: &Index<'_>, id: u64, depth: usize) -> Result<Unit, StepErr
             return Err(unsupported(format!("{name:?}")));
         }
         let mm_per_unit = match prefix {
-            Parameter::NotProvided | Parameter::Omitted => 1e3,
+            Parameter::Unset | Parameter::Derived => 1e3,
             Parameter::Enumeration(p) => match p.as_str() {
                 "KILO" => 1e6,
                 "HECTO" => 1e5,

@@ -1,0 +1,509 @@
+//! The reader's grammar element by element, its limits, and hostile statements.
+
+use super::*;
+use statements::Statement;
+
+fn limits() -> Limits {
+    Limits::default()
+}
+
+/// Reads one DATA statement (without its `;`).
+fn one_with(text: &str, l: &Limits) -> Result<Result<EntityInstance, String>, StepError> {
+    let s = Statement {
+        text: text.to_owned(),
+        line: 7,
+    };
+    let id = instance_id(&s).expect("an instance name");
+    let mut budget = l.max_parameters;
+    record::instance(id, text, 7, l, &mut budget)
+}
+
+fn one(text: &str) -> EntityInstance {
+    one_with(text, &limits())
+        .unwrap()
+        .unwrap_or_else(|e| panic!("{text}: {e}"))
+}
+
+/// The reason the statement is unread.
+fn unread_reason(text: &str) -> String {
+    match one_with(text, &limits()) {
+        Ok(Err(reason)) => reason,
+        other => panic!("{text}: expected unread, got {other:?}"),
+    }
+}
+
+fn fatal(text: &str, l: &Limits) -> StepError {
+    match one_with(text, l) {
+        Err(e) => e,
+        other => panic!("{text}: expected an error of the file, got {other:?}"),
+    }
+}
+
+/// The arguments of the simple instance `#1=A(<args>)`.
+fn args(params: &str) -> Vec<Parameter> {
+    match one(&format!("#1=A({params})")) {
+        EntityInstance::Simple { record, .. } => record.args,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn arg(param: &str) -> Parameter {
+    let mut a = args(param);
+    assert_eq!(a.len(), 1, "{param}");
+    a.remove(0)
+}
+
+fn string(s: &str) -> String {
+    match arg(s) {
+        Parameter::String(s) => s,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn reads_simple_and_complex_instances() {
+    assert_eq!(
+        one("#12=CARTESIAN_POINT('',(1.,2.,3.))"),
+        EntityInstance::Simple {
+            id: 12,
+            record: Record {
+                name: "CARTESIAN_POINT".into(),
+                args: vec![
+                    Parameter::String(String::new()),
+                    Parameter::List(vec![
+                        Parameter::Real(1.0),
+                        Parameter::Real(2.0),
+                        Parameter::Real(3.0)
+                    ]),
+                ],
+            },
+        }
+    );
+    assert_eq!(
+        one("#3 = ( A(1) B ( ) C2_X('x') )"),
+        EntityInstance::Complex {
+            id: 3,
+            records: vec![
+                Record {
+                    name: "A".into(),
+                    args: vec![Parameter::Integer(1)]
+                },
+                Record {
+                    name: "B".into(),
+                    args: vec![]
+                },
+                Record {
+                    name: "C2_X".into(),
+                    args: vec![Parameter::String("x".into())]
+                },
+            ],
+        }
+    );
+    // User-defined keywords, spaces and line breaks between tokens.
+    assert_eq!(
+        one("#4=!MY_ENTITY ( 1 ,\n\t2 )"),
+        EntityInstance::Simple {
+            id: 4,
+            record: Record {
+                name: "!MY_ENTITY".into(),
+                args: vec![Parameter::Integer(1), Parameter::Integer(2)]
+            }
+        }
+    );
+}
+
+#[test]
+fn malformed_instances_are_unread() {
+    for text in [
+        "#1=()",
+        "#1=A",
+        "#1=A(1",
+        "#1=A(1,)",
+        "#1=A(,1)",
+        "#1=A(1 2)",
+        "#1=A(1) B(2)",
+        "#1=a(1)",
+        "#1=A(1)x",
+        "#1=(A(1)",
+        "#1=A(?)",
+        "#1=A(#)",
+        "#1=A(B(1,2))",
+        "#1=A(B())",
+    ] {
+        assert!(!unread_reason(text).is_empty(), "{text}");
+    }
+    assert_eq!(unread_reason("#1=A(1 2)"), "expected `,` or `)` at `2)`");
+    assert_eq!(unread_reason("#1=A(1"), "expected `,` or `)` at the end");
+}
+
+#[test]
+fn reads_integers_and_reals() {
+    assert_eq!(
+        args("0,+5,-12,9223372036854775807,-9223372036854775808"),
+        [
+            Parameter::Integer(0),
+            Parameter::Integer(5),
+            Parameter::Integer(-12),
+            Parameter::Integer(i64::MAX),
+            Parameter::Integer(i64::MIN),
+        ]
+    );
+    assert_eq!(
+        args("1.,-1.5E-3,+2.5E+2,0.,1.E-400,12.75"),
+        [
+            Parameter::Real(1.0),
+            Parameter::Real(-0.0015),
+            Parameter::Real(250.0),
+            Parameter::Real(0.0),
+            Parameter::Real(0.0),
+            Parameter::Real(12.75),
+        ]
+    );
+    for text in [
+        "#1=A(.5)",
+        "#1=A(1.e5)",
+        "#1=A(1.E)",
+        "#1=A(-)",
+        "#1=A(1.E+)",
+    ] {
+        unread_reason(text);
+    }
+}
+
+#[test]
+fn numbers_out_of_range_are_errors_of_the_file() {
+    let l = limits();
+    let e = fatal("#9=A(9223372036854775808)", &l);
+    assert_eq!(
+        e,
+        StepError::Malformed {
+            id: Some(9),
+            message: "line 7: the integer 9223372036854775808 is beyond 64 bits".into()
+        }
+    );
+    let digits = "9".repeat(5000);
+    let e = fatal(&format!("#9=A(({digits}))"), &l);
+    assert!(e.to_string().contains("…"), "{e}");
+    assert!(e.to_string().len() < 300, "{e}");
+    for text in [
+        "#9=A(1.E400)",
+        "#9=A(-1.E99999999999999999999999999)",
+        "#9=A(B(1.E309))",
+    ] {
+        let e = fatal(text, &l);
+        assert!(
+            e.to_string().contains("beyond the range of a 64-bit float"),
+            "{text}: {e}"
+        );
+    }
+    let e = fatal("#9=A(#99999999999999999999)", &l);
+    assert!(e.to_string().contains("beyond 64 bits"), "{e}");
+}
+
+#[test]
+fn reads_strings_and_their_control_directives() {
+    assert_eq!(string("''"), "");
+    assert_eq!(string("'a b'"), "a b");
+    assert_eq!(string("'it''s'"), "it's");
+    assert_eq!(string("'a\\\\b'"), "a\\b");
+    assert_eq!(string("'caf\\X\\E9'"), "café");
+    assert_eq!(string("'caf\\X\\e9'"), "café");
+    assert_eq!(string("'\\X2\\00E9004C\\X0\\x'"), "éLx");
+    assert_eq!(string("'\\X2\\D83DDE00\\X0\\'"), "😀");
+    assert_eq!(string("'\\X4\\0001F600000000E9\\X0\\'"), "😀é");
+    assert_eq!(string("'caf\\S\\i'"), "café");
+    assert_eq!(string("'\\PA\\caf\\S\\i'"), "café");
+    // A reverse solidus that starts no directive is itself (paths in FILE_NAME).
+    assert_eq!(string("'C:\\parts\\a.stp'"), "C:\\parts\\a.stp");
+    // Line breaks are not part of the string; UTF-8 and ISO 8859-1 text is kept.
+    assert_eq!(string("'ab\r\ncd'"), "abcd");
+    assert_eq!(string("'Größe'"), "Größe");
+    // Semicolons, parentheses and comment marks inside strings are text.
+    assert_eq!(string("'(;/* x */)'"), "(;/* x */)");
+    for text in [
+        "#1=A('open)",
+        "#1=A('\\X\\E')",
+        "#1=A('\\X2\\00E9')",
+        "#1=A('\\X2\\00E\\X0\\')",
+        "#1=A('\\X2\\\\X0\\')",
+        "#1=A('\\X2\\D83D\\X0\\')",
+        "#1=A('\\X4\\00110000\\X0\\')",
+        "#1=A('\\S\\')",
+        "#1=A('\\PB\\\\S\\a')",
+    ] {
+        unread_reason(text);
+    }
+}
+
+#[test]
+fn reads_enumerations_binaries_names_and_omitted_values() {
+    assert_eq!(
+        args(".T.,.UNSPECIFIED.,.AXIS2_X.,$,*"),
+        [
+            Parameter::Enumeration("T".into()),
+            Parameter::Enumeration("UNSPECIFIED".into()),
+            Parameter::Enumeration("AXIS2_X".into()),
+            Parameter::Unset,
+            Parameter::Derived,
+        ]
+    );
+    assert_eq!(
+        args("#12,@3,#PI,@E2"),
+        [
+            Parameter::Ref(Name::Entity(12)),
+            Parameter::Ref(Name::Value(3)),
+            Parameter::Ref(Name::ConstantEntity("PI".into())),
+            Parameter::Ref(Name::ConstantValue("E2".into())),
+        ]
+    );
+    let bits = |s: &str| s.chars().map(|c| c == '1').collect::<Vec<bool>>();
+    assert_eq!(
+        args("\"0\",\"0A5\",\"3F\",\"1c\""),
+        [
+            Parameter::Binary(vec![]),
+            Parameter::Binary(bits("10100101")),
+            Parameter::Binary(bits("1")),
+            Parameter::Binary(bits("100")),
+        ]
+    );
+    for text in [
+        "#1=A(.t.)",
+        "#1=A(.T)",
+        "#1=A(..)",
+        "#1=A(\"4F\")",
+        "#1=A(\"0G\")",
+        "#1=A(\"1\")",
+        "#1=A(\"0F)",
+        "#1=A(@)",
+    ] {
+        unread_reason(text);
+    }
+}
+
+#[test]
+fn reads_lists_and_typed_parameters() {
+    assert_eq!(
+        args("(),((1,2),(3)),LENGTH_MEASURE(2.5),A((1.,#2)),B(C(.F.))"),
+        [
+            Parameter::List(vec![]),
+            Parameter::List(vec![
+                Parameter::List(vec![Parameter::Integer(1), Parameter::Integer(2)]),
+                Parameter::List(vec![Parameter::Integer(3)]),
+            ]),
+            Parameter::Typed {
+                keyword: "LENGTH_MEASURE".into(),
+                parameter: Box::new(Parameter::Real(2.5)),
+            },
+            Parameter::Typed {
+                keyword: "A".into(),
+                parameter: Box::new(Parameter::List(vec![
+                    Parameter::Real(1.0),
+                    Parameter::Ref(Name::Entity(2)),
+                ])),
+            },
+            Parameter::Typed {
+                keyword: "B".into(),
+                parameter: Box::new(Parameter::Typed {
+                    keyword: "C".into(),
+                    parameter: Box::new(Parameter::Enumeration("F".into())),
+                }),
+            },
+        ]
+    );
+}
+
+#[test]
+fn limits_are_errors_of_the_file() {
+    let small = Limits {
+        max_nesting: 3,
+        max_list_len: 3,
+        max_string_len: 4,
+        max_parameters: 5,
+        ..Limits::default()
+    };
+    assert_eq!(
+        fatal("#1=A((((1))))", &small),
+        StepError::TooDeep { line: 7, limit: 3 }
+    );
+    assert!(one_with("#1=A(((1)))", &small).unwrap().is_ok());
+    assert!(one_with("#1=A(1,2,3)", &small).unwrap().is_ok());
+    assert_eq!(
+        fatal("#1=A(1,2,3,4)", &small),
+        StepError::TooLarge {
+            what: "parameters in a list",
+            limit: 3
+        }
+    );
+    assert_eq!(
+        fatal("#1=(A()B()C()D())", &small),
+        StepError::TooLarge {
+            what: "records in a complex instance",
+            limit: 3
+        }
+    );
+    assert!(one_with("#1=A('abcd')", &small).unwrap().is_ok());
+    for text in ["#1=A('abcde')", "#1=A('\\X2\\00410041004100410041\\X0\\')"] {
+        assert_eq!(
+            fatal(text, &small),
+            StepError::TooLarge {
+                what: "characters in a string",
+                limit: 4
+            }
+        );
+    }
+    assert_eq!(
+        fatal("#1=A(\"0FFFFF\")", &small),
+        StepError::TooLarge {
+            what: "hex digits in a binary",
+            limit: 4
+        }
+    );
+    assert_eq!(
+        fatal("#1=A((1,2),(3,4))", &small),
+        StepError::TooLarge {
+            what: "parameters",
+            limit: 5
+        }
+    );
+}
+
+/// The parameter budget spans the whole file.
+#[test]
+fn the_parameter_count_is_capped_over_the_file() {
+    let l = Limits {
+        max_parameters: 4,
+        ..Limits::default()
+    };
+    let file = |data: &str| {
+        format!("ISO-10303-21;HEADER;FILE_NAME('a');ENDSEC;DATA;{data}ENDSEC;END-ISO-10303-21;")
+    };
+    assert!(read(file("#1=A(1,2);#2=A(3);").as_bytes(), &l).is_ok());
+    assert_eq!(
+        read(file("#1=A(1,2);#2=A(3,4);").as_bytes(), &l),
+        Err(StepError::TooLarge {
+            what: "parameters",
+            limit: 4
+        })
+    );
+}
+
+const FILE: &str = "ISO-10303-21;
+HEADER;
+/* a comment; with (parentheses */
+FILE_DESCRIPTION(('PathCraft test'),'2;1');
+FILE_NAME('a.stp','2026-11-23T00:00:00',('C:\\users\\a'),(''),'','','');
+FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));
+ENDSEC;
+DATA;
+#1=CARTESIAN_POINT('',(0.,0.,0.)); /* trailing */
+#2=( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );
+#3=A(1 2);
+ENDSEC;
+END-ISO-10303-21;
+";
+
+#[test]
+fn reads_the_exchange_structure() {
+    let x = read(FILE.as_bytes(), &limits()).unwrap();
+    assert!(x.header_unread.is_empty(), "{:?}", x.header_unread);
+    assert_eq!(x.instances.len(), 2);
+    assert!(matches!(
+        &x.instances[1],
+        EntityInstance::Complex { id: 2, records } if records.len() == 3
+    ));
+    assert_eq!(
+        x.unread.get(&3),
+        Some(&Unread {
+            line: 11,
+            name: "A".into(),
+            reason: "expected `,` or `)` at `2)`".into()
+        })
+    );
+    let bad_header = FILE.replace("FILE_SCHEMA((", "FILE_SCHEMA(((");
+    let x = read(bad_header.as_bytes(), &limits()).unwrap();
+    assert_eq!(x.header_unread.len(), 1);
+    assert_eq!(x.header_unread[0].name, "FILE_SCHEMA");
+    assert_eq!(x.header_unread[0].line, 6);
+}
+
+#[test]
+fn a_broken_exchange_structure_is_an_error() {
+    let l = limits();
+    let syntax = |text: &str, what: &str| match read(text.as_bytes(), &l) {
+        Err(StepError::Syntax { message }) => {
+            assert!(message.contains(what), "{message}");
+        }
+        other => panic!("{what}: {other:?}"),
+    };
+    syntax(
+        "HEADER;ENDSEC;DATA;ENDSEC;",
+        "does not start with ISO-10303-21",
+    );
+    syntax(&FILE.replace("DATA;", "DTA;"), "no DATA section");
+    syntax(
+        &FILE.replace("ENDSEC;\nEND-ISO", "END-ISO"),
+        "the DATA section has no ENDSEC",
+    );
+    syntax(
+        &FILE.replacen("ENDSEC;\nDATA;", "DATA;", 1),
+        "the HEADER section has no ENDSEC",
+    );
+    syntax(
+        &FILE.replace("#3=A(1 2);", "A(1);"),
+        "line 11: not an entity instance",
+    );
+    syntax(
+        &FILE.replace("/* trailing */", "/* trailing"),
+        "inside a comment",
+    );
+    syntax(&FILE.replace("#3=A(1 2);", "#3=A('x);"), "inside a string");
+    let two = FILE.replace("ENDSEC;\nEND-ISO", "ENDSEC;\nDATA;\nENDSEC;\nEND-ISO");
+    assert!(matches!(
+        read(two.as_bytes(), &l),
+        Err(StepError::Unsupported { .. })
+    ));
+}
+
+/// Hostile statements end in an error, never a panic or an unbounded recursion.
+#[test]
+fn hostile_statements_are_errors() {
+    let l = limits();
+    let deep = format!("#1=A({}1{})", "(".repeat(100_000), ")".repeat(100_000));
+    assert!(matches!(
+        one_with(&deep, &l),
+        Err(StepError::TooDeep { .. })
+    ));
+    let typed = format!("#1=A({}1{})", "B(".repeat(100_000), ")".repeat(100_000));
+    assert!(matches!(
+        one_with(&typed, &l),
+        Err(StepError::TooDeep { .. })
+    ));
+    for text in [
+        "#1=A('",
+        "#1=A('\\",
+        "#1=A('\\X",
+        "#1=A('\\X2\\",
+        "#1=A('\\X4\\0001",
+        "#1=A('\\S",
+        "#1=A('\\P",
+        "#1=A(\"",
+        "#1=A(\"2",
+        "#1=A(.",
+        "#1=A(.X",
+        "#1=A(#",
+        "#1=A(1.",
+        "#1=A(1.E",
+        "#1=(",
+        "#1=",
+        "#1",
+    ] {
+        let s = Statement {
+            text: text.to_owned(),
+            line: 1,
+        };
+        let id = instance_id(&s).unwrap_or(1);
+        let mut budget = l.max_parameters;
+        let r = record::instance(id, text, 1, &l, &mut budget);
+        assert!(matches!(r, Ok(Err(_))), "{text}: {r:?}");
+    }
+}

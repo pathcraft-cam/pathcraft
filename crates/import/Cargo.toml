@@ -14,7 +14,7 @@ native_features = ["step"]
 [features]
 # STEP import (architecture §3). Native only: a panic inside the ISO 10303-21 parser (ruststep)
 # can only be caught where panics unwind; the browser build reads STL and 3MF.
-step = ["dep:ruststep"]
+step = []
 
 [dependencies]
 # Deflate for the ZIP container of 3MF; pure Rust, no C (ATTRIBUTION.md).
@@ -22,6 +22,8 @@ miniz_oxide = { version = "0.8.9", default-features = false, features = ["with-a
 roxmltree = { version = "0.21.1", default-features = false, features = ["std", "positions"] }
 pathcraft-geom = { path = "../geom" }
 pathcraft-mesh = { path = "../mesh" }
-# The ISO 10303-21 parser of the STEP import: only its syntax tree is used (architecture §3).
-# Apache-2.0 only (ATTRIBUTION.md).
-ruststep = { version = "0.4.0", default-features = false, optional = true }
+
+[dev-dependencies]
+# The former ISO 10303-21 parser, only for the differential test of PathCraft's own reader
+# (M5.36); Apache-2.0 only (ATTRIBUTION.md).
+ruststep = { version = "0.4.0", default-features = false }
