@@ -12,7 +12,7 @@ use super::text;
 
 /// Why a statement was not read.
 #[derive(Debug)]
-pub(crate) enum Fail {
+pub(super) enum Fail {
     /// The statement breaks the grammar: it becomes [`super::Unread`].
     Syntax(String),
     /// A limit or a number out of range: the file is not read.

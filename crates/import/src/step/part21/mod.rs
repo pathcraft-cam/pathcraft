@@ -30,8 +30,8 @@
 //! warns otherwise. The import reads one DATA section; a file with several is `unsupported`.
 
 mod record;
-pub(crate) mod statements;
-pub(crate) mod text;
+mod statements;
+mod text;
 
 use super::Limits;
 use super::StepError;
@@ -165,7 +165,7 @@ fn unread(s: &Statement, reason: String) -> Unread {
 
 /// The statements of the HEADER section (empty when the file has none) and of the one DATA
 /// section, without their `HEADER`, `DATA` and `ENDSEC`.
-pub(crate) fn sections(stmts: &[Statement]) -> Result<(&[Statement], &[Statement]), StepError> {
+fn sections(stmts: &[Statement]) -> Result<(&[Statement], &[Statement]), StepError> {
     let syntax = |message: &str| StepError::Syntax {
         message: message.into(),
     };

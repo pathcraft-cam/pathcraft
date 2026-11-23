@@ -364,7 +364,7 @@ Exit criteria:
 
 Blocked by: —
 
-Goal: 3D parts: STEP (the `ruststep` parser, PathCraft's own reading and tessellation, and the
+Goal: 3D parts: STEP (PathCraft's own parser, reading and tessellation, and the
 validation of the mesh, architecture §3, D52) and 3MF import, ball and bull-nose cutters,
 drop-cutter raster finishing, waterline, Z-level roughing with allowance, hemisphere and
 freeform corpus parts. The oracle (owner approval) gains the golden-section sweep and exact part check for ball
@@ -863,7 +863,7 @@ Items that belong to no work package yet. Remove an item when a package takes it
   `crates/ui-egui/examples/view3d_bench.rs` checks the 3D view by hand on a wgpu adapter.
 - Some single steps check no cancellation token: a Z-level face's opening (up to about 0.3 s on
   `17-hemisphere-r25`), the waterline's net and a raster interval's trace (about 0.2 s and
-  0.25 s on its D53 job), the parse of a STEP file (ruststep), and in the oracle the rasterising of the
+  0.25 s on its D53 job), the parse of a STEP file (`step::part21`), and in the oracle the rasterising of the
   part (about 0.1 s on `17-hemisphere-r25`).
 - The engine keeps an imported part per placement (`engine::parts_cache`), so a part turned or
   moved (the *Arrange* group, *Move / turn*) is imported again: a large STEP part is tessellated

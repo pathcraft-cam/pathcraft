@@ -9,7 +9,7 @@ use std::borrow::Cow;
 
 /// The file as text. ISO 10303-21 files are 8-bit; bytes that are not UTF-8 are read as
 /// ISO 8859-1, so a stray accented byte in a name does not stop the import.
-pub(crate) fn decode(bytes: &[u8]) -> Cow<'_, str> {
+pub(super) fn decode(bytes: &[u8]) -> Cow<'_, str> {
     match std::str::from_utf8(bytes) {
         Ok(s) => Cow::Borrowed(s),
         Err(_) => Cow::Owned(bytes.iter().map(|&b| char::from(b)).collect()),
@@ -19,7 +19,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Cow<'_, str> {
 /// A statement up to and without its `;`, comments replaced by a space, and the 1-based line it
 /// starts on.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Statement {
+pub(super) struct Statement {
     pub text: String,
     pub line: usize,
 }
@@ -33,7 +33,7 @@ enum State {
 
 /// Splits `text` into statements; rejects nesting deeper than `max_nesting`, more than
 /// `max_entities` statements, and a file that ends inside a string, a comment or a statement.
-pub(crate) fn statements(text: &str, limits: &Limits) -> Result<Vec<Statement>, StepError> {
+pub(super) fn statements(text: &str, limits: &Limits) -> Result<Vec<Statement>, StepError> {
     let mut out = Vec::new();
     let mut state = State::Normal;
     let mut depth = 0usize;
@@ -125,7 +125,7 @@ pub(super) fn keyword(s: &Statement) -> String {
 }
 
 /// The instance name `#n` that starts an entity instance statement.
-pub(crate) fn instance_id(s: &Statement) -> Option<u64> {
+pub(super) fn instance_id(s: &Statement) -> Option<u64> {
     let t = s.text.strip_prefix('#')?;
     let digits: String = t.chars().take_while(char::is_ascii_digit).collect();
     let after = t.get(digits.len()..)?.trim_start();

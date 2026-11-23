@@ -110,9 +110,6 @@ cargo xtask fuzz --hours 24 --jobs 9  # the release run (M5 exit criterion): 24 
   synthetic test that fails before the fix. A finding in the oracle's paths (`crates/gcode`
   above all) is not fixed by the session that found it: it becomes an `oracle` issue with the
   shrunk input, the target and the stack.
-- The STEP target lets a panic inside the ISO 10303-21 parser's crates unwind, because the
-  import catches it and returns an error (architecture §3); every other panic ends the input
-  as a crash.
 
 ## Worktrees
 

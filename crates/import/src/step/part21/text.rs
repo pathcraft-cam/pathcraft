@@ -10,7 +10,7 @@ use super::record::Fail;
 /// Reads the string whose opening apostrophe is at byte `start` of `s`; returns it decoded and
 /// the position after its closing apostrophe. More than `max_chars` characters is an error of
 /// the file.
-pub(crate) fn string(s: &str, start: usize, max_chars: usize) -> Result<(String, usize), Fail> {
+pub(super) fn string(s: &str, start: usize, max_chars: usize) -> Result<(String, usize), Fail> {
     let b = s.as_bytes();
     let mut out = String::new();
     let mut count = 0usize;

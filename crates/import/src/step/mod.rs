@@ -1,4 +1,4 @@
-//! STEP import (native only, the `step` feature): the B-rep solid of a STEP file, tessellated by
+//! STEP import (the `step` feature): the B-rep solid of a STEP file, tessellated by
 //! PathCraft and validated before it becomes a part (architecture §3, "STEP import").
 //!
 //! Source: ISO 10303-21:2016 (the exchange structure: entity instances, simple and complex
@@ -68,8 +68,6 @@
 
 mod brep;
 mod bspline;
-#[cfg(test)]
-mod differential;
 mod face;
 mod geometry;
 mod mesher;

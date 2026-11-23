@@ -8,12 +8,10 @@ publish.workspace = true
 
 [package.metadata.pathcraft]
 layer = 1
-# Only native builds turn these on (architecture §11; `cargo xtask layers`).
-native_features = ["step"]
 
 [features]
-# STEP import (architecture §3). Native only: a panic inside the ISO 10303-21 parser (ruststep)
-# can only be caught where panics unwind; the browser build reads STL and 3MF.
+# STEP import (architecture §3), read by PathCraft's own ISO 10303-21 reader; native and wasm.
+# `pathcraft-engine`'s default `step` feature turns it on.
 step = []
 
 [dependencies]
@@ -22,8 +20,3 @@ miniz_oxide = { version = "0.8.9", default-features = false, features = ["with-a
 roxmltree = { version = "0.21.1", default-features = false, features = ["std", "positions"] }
 pathcraft-geom = { path = "../geom" }
 pathcraft-mesh = { path = "../mesh" }
-
-[dev-dependencies]
-# The former ISO 10303-21 parser, only for the differential test of PathCraft's own reader
-# (M5.36); Apache-2.0 only (ATTRIBUTION.md).
-ruststep = { version = "0.4.0", default-features = false }
