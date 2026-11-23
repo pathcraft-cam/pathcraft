@@ -981,6 +981,29 @@
         "d1"
       ]
     },
+    "Instance": {
+      "description": "One instance of a part on the stock.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Unique among the instances of the whole job.",
+          "type": "string"
+        },
+        "part": {
+          "description": "A `parts[].id`.",
+          "type": "string"
+        },
+        "placement": {
+          "description": "Default: where the part lies.",
+          "$ref": "#/$defs/Placement"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "part"
+      ]
+    },
     "Kinematics": {
       "description": "The serial chain (architecture §5.1), each side ordered from the machine base outwards.\nLinear axes are listed on the tool side by G-code convention.",
       "type": "object",
@@ -1448,6 +1471,58 @@
       },
       "additionalProperties": false
     },
+    "NestRegion": {
+      "description": "A place on the stock closed to parts: everything of the stock that `shape` covers, seen\nalong the placements' axis.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Default: empty.",
+          "type": "string"
+        },
+        "shape": {
+          "description": "In the job frame, mm.",
+          "$ref": "#/$defs/FixtureShape"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "shape"
+      ]
+    },
+    "Nesting": {
+      "description": "Nesting of a setup (architecture §3, \"Nesting\"): the instances of parts on the stock with\nthe placement stored for each, and the parameters a packing keeps. The placements are data\nof the job, so its G-code follows from the file alone (architecture §10).\n\nA part with instances in the setup is machined there once per instance, and not where it\nlies itself: wherever the setup reads the part (an operation's geometry, `verify_part`), it\nreads all its instances, in the order of `instances`. A part without instances is machined\nwhere it lies.",
+      "type": "object",
+      "properties": {
+        "flaws": {
+          "description": "Flaws of the stock (a knot, a scratch, a hole from an earlier job) a packing puts no\npart on. Default: none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NestRegion"
+          }
+        },
+        "gap": {
+          "description": "The least distance (mm) a packing leaves between the material two instances keep, on\ntop of the room the tools need between them; 0 or more. Default: 0.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "instances": {
+          "description": "The instances, in the order they are machined in. Default: none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Instance"
+          }
+        },
+        "keep_outs": {
+          "description": "Places on the stock a packing puts no part in (besides the setup's fixtures).\nDefault: none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NestRegion"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "OpKind": {
       "description": "The operation and its parameters; one variant per strategy module.",
       "oneOf": [
@@ -1622,6 +1697,17 @@
         "id": {
           "type": "string"
         },
+        "nest_rotations": {
+          "description": "The turns (degrees) nesting may give an instance of this part, such as `[0, 180]` for a\npart that must follow the grain: the `placement.rotation_deg` of every instance of the\npart (`setups[].nesting.instances`) is one of them, up to full turns. At least one.\nDefault: any turn.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
         "source": {
           "$ref": "#/$defs/PartSource"
         },
@@ -1683,6 +1769,38 @@
         "sha256",
         "format"
       ]
+    },
+    "Placement": {
+      "description": "Where an instance lies on the stock: the part as its `transform` places it in the job\nframe, turned by `rotation_deg` about `axis` through the job frame's origin and then moved\nby `offset`. A placement moves a part in the plane of the stock only, so `offset` is\nperpendicular to `axis`.",
+      "type": "object",
+      "properties": {
+        "axis": {
+          "description": "The unit vector the instance turns about, in the job frame: the tool axis of the\nsetup's operations. This build places parts about +Z only (`unsupported_axis_mode`\notherwise). Default: `[0, 0, 1]`.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "offset": {
+          "description": "The move in the job frame (mm), perpendicular to `axis`. Default: none.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "rotation_deg": {
+          "description": "The turn in degrees, counter-clockwise seen from the tip of `axis`. Default: 0.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false
     },
     "Pocket": {
       "description": "Clears the inside of the selected regions of a 2D part down to `heights.bottom`.",
@@ -1921,6 +2039,17 @@
           "description": "Default: empty.",
           "type": "string",
           "default": ""
+        },
+        "nesting": {
+          "description": "Parts placed on the stock, each as often as it has instances, and the parameters they\nwere packed with. Default: none (every part is machined once, where it lies).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Nesting"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "operations": {
           "type": "array",

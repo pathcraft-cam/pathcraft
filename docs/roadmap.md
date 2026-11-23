@@ -908,6 +908,18 @@ Items that belong to no work package yet. Remove an item when a package takes it
   set), a spindle with discrete speeds (a trim router's dial) has no field, and a machine whose
   controller handles M6 (LinuxCNC) still gets one file per tool until a post writes M6.
 
+**Nesting** (the job format of M5.17; architecture §3 "Nesting")
+
+- An index selection (`curves`, `regions`) on a part with several instances in a setup is
+  `unsupported`. To mean "these curves of every instance", `strategy::planar` and the
+  reference's own reading (`reference::select`, an owner path, D36) both have to read it so.
+- Nothing checks that the instances of a setup keep clear of each other, of the keep-outs, the
+  flaws and the fixtures, or keep the `gap`: `job.nest` (M5.19) packs them so, and a placement
+  edited by hand is judged only by the oracle, against the placed parts. The check needs the
+  part outlines of M5.18.
+- A keep-out or a flaw is a box. A flaw with an outline (a polygon standing along the
+  placements' axis) is a further shape variant, an additive change.
+
 **4th axis** (beyond the packages of M6 and M7; architecture §12.1)
 
 - At an index position the strategies see the stock's bounding box, not what the other positions

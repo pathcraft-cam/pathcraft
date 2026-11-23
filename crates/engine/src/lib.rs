@@ -22,6 +22,7 @@ pub mod cycle_time;
 pub mod edit;
 pub mod explain;
 mod load;
+pub mod nesting;
 pub use load::PartGeom;
 pub mod parts_cache;
 mod pipeline;
@@ -445,6 +446,9 @@ impl Default for Registry {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod nesting_tests;
 
 #[cfg(test)]
 mod tests;

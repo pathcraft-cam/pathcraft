@@ -3,8 +3,8 @@
 //! An item's id is its one name (tools, parts, setups and operations; the UI shows it as
 //! "Name"). Ids are unique per kind, operations across the whole job. Only tools and parts are
 //! named by other fields: an operation's `tool`; a setup's `verify_part`, its `from_part` stock
-//! and `part_point` origin, and its operations' `geometry.part`. Nothing names a setup or an
-//! operation. A rename changes the id and every one of those fields together, so the job stays
+//! and `part_point` origin, its nesting instances' `part`, and its operations' `geometry.part`.
+//! Nothing names a setup or an operation. A rename changes the id and every one of those fields together, so the job stays
 //! valid; [`Job::references`] lists the fields, so that a front end can put the rename in the
 //! same edit as other changes (one undo step).
 
@@ -110,6 +110,10 @@ impl Job {
                     if s.verify_part.as_deref() == Some(id) {
                         out.push(ptr(&at, "verify_part"));
                     }
+                    let instances = ptr(&ptr(&at, "nesting"), "instances");
+                    for (k, _) in s.instances_of(id) {
+                        out.push(ptr(&ptr(&instances, k), "part"));
+                    }
                 }
                 ItemKind::Setup | ItemKind::Operation => return out,
             }
@@ -192,6 +196,9 @@ impl Job {
                     }
                     if let Some(p) = &mut s.verify_part {
                         rename(p);
+                    }
+                    for i in s.nesting.iter_mut().flat_map(|n| &mut n.instances) {
+                        rename(&mut i.part);
                     }
                     for o in &mut s.operations {
                         if let Some(p) = &mut o.geometry.part {
