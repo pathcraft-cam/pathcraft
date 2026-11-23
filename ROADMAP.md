@@ -96,11 +96,6 @@ Agent time is not what limits progress; these items are (D39). In order:
       values are yours, and whether the `drill` cutter kind's sweep joins M5.2;
     - which of grblHAL, Mach3/4 and FluidNC are in v1.0 (M5.23–M5.25), and how GRBL 1.1 is
       signed off without hardware (docs/roadmap.md, "Open");
-    - nesting (M5.19, after M5.16): sparrow links `getrandom` (never called; the generator is
-      seeded by the caller) and jagua-rs reads the clock (only to stamp solutions; `web-time` on
-      wasm32-unknown-unknown), which architecture §11 and `cargo xtask layers` keep out of
-      L0–L5. Whether `pathcraft-nest`'s `nest` feature may link them anyway, nesting stays
-      native-only, or sparrow is changed upstream or forked (ATTRIBUTION.md, "Nesting");
     - whether the machine library (M5.27) may name real products or holds generic machines only
       (rule 8), and which machines you want in it;
     - the licence review of the objc2 crates and `dispatch` before a macOS package (M5.29), and

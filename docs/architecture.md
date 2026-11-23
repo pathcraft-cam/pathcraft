@@ -1652,7 +1652,7 @@ it: the oracle verifies every program on the platform that produced it.
 | Dependencies | A dependency that influences output (offset kernels, geometry, import) is audited for `std` transcendental calls before it is adopted, and the audit is recorded in `ATTRIBUTION.md`. One that uses them is fixed upstream, forked, or kept out of output-affecting code. The cross-platform golden comparison catches any slip. The STEP parser (`ruststep`, §3) calls none and computes no geometry; a STEP part's mesh is PathCraft's own arithmetic. Nesting (sparrow on jagua-rs) calls them, so its placements may differ between platforms: they are a command's result stored in the job, and G-code is made from the stored placements only (ATTRIBUTION.md, "Nesting"). Goldens use parts generated in code. |
 | FMA / fast-math | Rust never fuses implicitly. `mul_add` is banned outside `geom::m`. |
 | Float formatting | `core::fmt` (exact, platform independent) via `post::fmt_fixed`. |
-| Time, randomness, environment | No timestamps, user names, hostnames or paths in output. Optional header metadata comes only from the job. Any RNG is seeded from the job. `Instant::now` and `SystemTime::now` are disallowed methods, except in the desktop app's `WorkClock` (`apps/pathcraft`), which bounds how much playback work a frame does and never reaches a command's result or a file (§9.1), and in the measurements of dev tools and examples (`xtask`, the benches). The engine's thread in the app (§9.1) changes only when a result is taken, never what it is. |
+| Time, randomness, environment | No timestamps, user names, hostnames or paths in output. Optional header metadata comes only from the job. Any RNG is seeded from the job. Nesting (§11, "The `nest` exception") takes its seed from the job and a count budget, and its placements are stored in the job, so G-code never depends on its search. `Instant::now` and `SystemTime::now` are disallowed methods, except in the desktop app's `WorkClock` (`apps/pathcraft`), which bounds how much playback work a frame does and never reaches a command's result or a file (§9.1), and in the measurements of dev tools and examples (`xtask`, the benches). The engine's thread in the app (§9.1) changes only when a result is taken, never what it is. |
 | Inverse kinematics | Solution choice follows the fixed policy in §5.1 (hints, least travel, fixed tie-breaks). No iterative solver whose result depends on start values or thread count. |
 | IDs | Op ids and region ids are deterministic (sequential, or derived from the input). No UUIDv4. |
 | Inputs | Part files are hashed. Import is deterministic (stable triangle order). |
@@ -1677,10 +1677,10 @@ Linux x86_64 run is on.
 * Rules for those crates: no `std::fs`, `std::net`, `std::process`, `std::thread::spawn`, or
   `std::time::Instant` (no wall-clock time at all: `Host` offers only `read` and `write`; a
   report that needs the time would get it through a `Host` method). No C/C++ build
-  dependencies (no `cc`, no `bindgen`), and no `getrandom`. `rayon` sits behind the default-on
-  `parallel` feature of `pathcraft-strategy` (forwarded by `pathcraft-engine`), and is a
-  dependency of native targets only, so a wasm32 build runs the same loops in order, feature on
-  or off, and starts no thread. `strategy::par` is PathCraft's only use of it: independent
+  dependencies (no `cc`, no `bindgen`), and no `getrandom` (one exception, below: `nest`).
+  `rayon` sits behind the default-on `parallel` feature of `pathcraft-strategy` (forwarded by
+  `pathcraft-engine`), and is a dependency of native targets only, so a wasm32 build runs the
+  same loops in order, feature on or off, and starts no thread. `strategy::par` is PathCraft's only use of it: independent
   items (raster passes, waterline levels, Z-level faces) mapped in order, everything that
   accumulates across them taken in order afterwards (§10).
 * I/O is bytes in and bytes out (`&[u8]` importers, `Host` trait in engine).
@@ -1691,15 +1691,20 @@ Linux x86_64 run is on.
   optional dependencies, and is only turned on by another portable crate's native feature; the
   native-only walk does not follow it. `wasm-check` builds without it, and `pathcraft-import`
   refuses to compile it for wasm32.
-* **Gated features.** `nest` of `pathcraft-nest` is off by default and no crate turns it on, but
-  `cargo xtask ci` lints and tests the workspace with it, `wasm-check` builds it, and `deny.toml`
-  checks its graph (`GATED_FEATURES` in `xtask`). It links `getrandom` (never called) and reads
-  the clock (`web-time` on wasm32-unknown-unknown, which needs a JavaScript host), against the
-  rules above; `cargo xtask layers` fails with it on, so it stays off until the owner decides
-  (ATTRIBUTION.md, "Nesting").
+* **Gated features.** `nest` of `pathcraft-nest` is off by default; `cargo xtask ci` lints and
+  tests the workspace with it, `layers` and `wasm-check` check it, and `deny.toml` checks its
+  graph (`GATED_FEATURES` in `xtask`).
+* **The `nest` exception** (owner, 2026-11-23): `nest` alone may reach `getrandom`, and on
+  wasm32-unknown-unknown `web-time`, `wasm-bindgen` and `js-sys` (a JavaScript host), so that
+  nesting runs natively and in the browser. `getrandom` is linked but never called (sparrow's
+  generator is seeded from the job); jagua-rs reads the clock only to stamp solutions, and it
+  decides nothing. The search is bounded by a count budget, never the clock, and G-code is made only
+  from the placements stored in the job (§10). `cargo xtask layers` holds the exception to that
+  crate and feature (`FEATURE_ALLOWANCES`); every other path to these crates fails.
 * Native-only crates: `tokio` (if a front end ever uses it), `wgpu`/`eframe` (ui; eframe does
   have a web backend, but the browser build is a later decision), `rfd`, `clap`, and
-  `serialport` if a sender ever lands.
+  `serialport` if a sender ever lands; for L0–L5 also `web-time`, `wasm-bindgen` and `js-sys`
+  (the clock and a JavaScript host), outside the `nest` exception.
 
 ---
 

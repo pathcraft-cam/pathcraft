@@ -174,7 +174,15 @@ fn layers(root: &Path) -> Result<(), String> {
     let root = root
         .canonicalize()
         .map_err(|e| format!("{}: {e}", root.display()))?;
-    layers::run(&metadata(&root)?, &root)
+    // With the gated features on, so that the walk sees their dependencies and the allowances
+    // that cover them (layers::FEATURE_ALLOWANCES).
+    let mut cmd = cargo();
+    cmd.args(["metadata", "--format-version", "1", "--locked"]);
+    cmd.args(["--features", GATED_FEATURES]);
+    let text = output(&root, cmd)?;
+    let meta =
+        serde_json::from_str(&text).map_err(|e| format!("cargo metadata: invalid JSON: {e}"))?;
+    layers::run(&meta, &root)
 }
 
 /// Features that are off by default but pass the same gates as the default build: clippy, the

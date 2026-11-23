@@ -152,10 +152,9 @@ Notes:
   `seed_from_u64`) and derives every worker's from it; its library calls no `rand::rng()`, no
   `from_os_rng` and no `getrandom`. But sparrow depends on `getrandom` 0.4 (feature `wasm_js`)
   directly and on rand's default features (`sys_rng`, `thread_rng`), so `getrandom` is linked
-  though never called. Architecture §11 and `cargo xtask layers` keep `getrandom` out of L0–L5:
-  with `nest` turned on by default, the layer check fails
-  (`pathcraft-nest -> rand -> getrandom`), so no crate turns it on until the owner decides
-  (ROADMAP.md, owner list).
+  though never called. The owner allowed it, with `web-time`, `wasm-bindgen` and `js-sys`, for
+  the `nest` feature only (2026-11-23; architecture §11, "The `nest` exception");
+  `cargo xtask layers` rejects any other path to them.
 * **Threads.** sparrow's separator runs its workers (3 by default) with rayon: on native targets
   in a thread pool of its own with one thread per worker, on wasm32 on rayon's global pool, which
   runs on the calling thread where threads are unsupported. Each worker has its own generator and
@@ -177,10 +176,10 @@ Notes:
   `js-sys` and their helpers, so the module needs a JavaScript host (the browser) for the clock
   and for `getrandom`'s `wasm_js` backend.
 * **Panics and files.** Both crates `unwrap`, `expect` and assert in library code, and sparrow
-  creates its thread pool with `unwrap`. sparrow's `util::io` and `util::svg_exporter` use `std::fs`; nothing calls them.
+  creates its thread pool with `unwrap`. sparrow's `util::io` and `util::svg_exporter` use
+  `std::fs`; nothing calls them.
 * **What M5.19 must do to stay deterministic**: seed the generator from the job; bound the search
-  by a count (a `Terminator` like the smoke test's) rather than the clock, or treat a time bound
-  as making the result unrepeatable; use `FailureBased` shrink decay; fix the number of workers;
+  by a count (a `Terminator` like the smoke test's), never the clock; use `FailureBased` shrink decay; fix the number of workers;
   never call the `svg` and file helpers, or `export`, which needs an `Instant`; validate every
   outline before it reaches jagua-rs (finite coordinates, simple polygons without holes, counts
   capped) and check the stored placements with PathCraft's own geometry, allowing for jagua-rs's
