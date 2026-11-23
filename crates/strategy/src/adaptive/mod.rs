@@ -45,6 +45,21 @@
 //! out. These leads and links are checked in the zone at a spacing that keeps them within the
 //! wall margin (`fine_step`); the region's other leads at a quarter of the tool radius.
 //!
+//! **Links round the part's walls** (`Level::link`). On such a level the tool goes on from one
+//! piece to the next in the same chain where a link costs less than a new chain would
+//! (`Open::chain_cost`: the retract and the way back down; the link's moves at feed
+//! modulation's highest scale), and likewise wherever the plan would open a chain at a free
+//! place (a pass entered at a free place, a walk taken up again). A link leaves where the tool
+//! stands or from a little back along the route it has just cut (off the scallops the pieces'
+//! ends leave along a wall), goes straight onto a rail, along it either way, and straight on to
+//! where the next piece is entered (its free start, or the start of its lead), joining the rail
+//! at its point nearest to there or a little along it; or it goes straight there. A rail is a
+//! route the tool has cut along to its end on this level, or the pass in air beside the stock.
+//! Every move of a link lies in the zone and is measured to engage at most `LINK_DEG`: a link
+//! runs where the level has cut or in air beside the stock, never through material. The
+//! shortest link that measures so is taken; where none does, the piece gets an entry of its own.
+//! (No published algorithm: a short list of such ways, each measured.)
+//!
 //! **From pass to pass** the tool goes on in the same chain where it can: a straight move to
 //! the start of a lead arc of three tool radii that ends tangent on the next pass (a straight
 //! cut's engagement is not passed on such an arc: 2·arccos(1 − a/4R) ≤ arccos(1 − a/R) for a
@@ -221,6 +236,22 @@ const OPEN_SAMPLE: f64 = 0.1;
 const OPEN_MIN_DEG: f64 = 10.0;
 /// What the offsets' arithmetic may leave of a distance from the stock's outline (mm).
 const EDGE_TOL: f64 = 1e-6;
+/// The most a link round the part's walls may engage (degrees): it runs where the level has
+/// cut or in air, and this is the rounding of a cleared footprint's edge (a sliver under
+/// 0.5 um deep on a 6 mm tool).
+pub(crate) const LINK_DEG: f64 = 1.0;
+/// How far (tool radii) back along the route it has just cut a link may leave from, besides
+/// where the tool stands: away from the scallops the passes' ends leave along a wall.
+const BACK_RADII: [f64; 4] = [0.25, 0.5, 1.0, 2.0];
+/// Most ways of a link measured whole, and most straight moves onto or off a rail measured,
+/// before the plan opens a new chain instead.
+const MAX_LINK_TRIES: usize = 32;
+const MAX_LEG_TRIES: usize = 256;
+/// Where a link may join a rail towards its end (tool radii along the rail from its nearest
+/// point).
+const JOIN_RADII: [f64; 7] = [0.0, 0.5, -0.5, 1.0, -1.0, 2.0, -2.0];
+/// Most rails a level keeps for its links.
+const MAX_RAILS: usize = 1024;
 /// How near (mm) a place's distance to the zone's edge comes to its distance to the zone's
 /// edge beside the stock where that edge is the nearest (the material chain writes its arcs as
 /// chords within 1e-4 mm).
@@ -287,6 +318,14 @@ pub struct Left {
     pub area: f64,
 }
 
+/// A link of a level's plan in place of a new chain: its height and its moves in the plane
+/// (`Level::link`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Link {
+    pub z: f64,
+    pub moves: Vec<Segment>,
+}
+
 /// What a plan did, beside its chains.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Report {
@@ -295,6 +334,10 @@ pub struct Report {
     /// Loops (corner loops and the circles of trochoids) and vertical plunges over all levels.
     pub loops: usize,
     pub plunges: usize,
+    /// The links on levels open beside the stock that went on in the same chain round the
+    /// part's walls, through what the level had cut or in air beside the stock, in place of a
+    /// retract.
+    pub links: Vec<Link>,
     /// Every piece of material left where the walk could not go on within the target, at every
     /// level.
     pub left: Vec<Left>,
@@ -360,6 +403,10 @@ pub(crate) struct Open {
     pub clearance: f64,
     /// How far (mm) beyond `reach` the zone ends beside the stock.
     pub slack: f64,
+    /// What a new chain costs on this level, in mm at the cut feed ([`cost`]'s chain term: the
+    /// retract and the way back down). A link round the part's walls (`Level::link`) is taken
+    /// in place of a new chain where it costs less; 0 takes none.
+    pub chain_cost: f64,
 }
 
 impl Open {
@@ -394,6 +441,9 @@ pub(crate) struct LevelPlan {
     pub max_engagement: f64,
     pub loops: usize,
     pub plunges: usize,
+    /// The moves of each link that went on in the same chain through what the level had cut or
+    /// in air, in place of a new chain (`Level::link`).
+    pub links: Vec<Vec<Segment>>,
     pub at_min: (usize, Option<Vec2>),
     pub at_max: (usize, Option<Vec2>),
 }
@@ -420,6 +470,14 @@ struct Level<'a> {
     /// The spacing (mm) at which a lead or link is checked to lie in the zone: finer on a
     /// level open beside the stock ([`fine_step`]), whose leads run along the part's walls.
     fine: f64,
+    /// On a level open beside the stock: the routes the tool has cut along to their end, each
+    /// with whether it is a closed curve, and the pass in air beside the stock. Their footprint
+    /// is cleared (or in air), so a link may run along them ([`Level::link`]).
+    rails: Vec<(Route, bool)>,
+    /// On a level open beside the stock: the route last cut along to its end, where the tool
+    /// stands.
+    last: Option<Route>,
+    links: Vec<Vec<Segment>>,
 }
 
 impl Level<'_> {
@@ -498,22 +556,41 @@ impl Level<'_> {
                 None => return Ok(()),
             },
         };
-        self.follow(route)
+        if self.follow(route)? {
+            self.rail(ring.clone(), true);
+        }
+        Ok(())
+    }
+
+    /// Keeps `route`, which the tool has just cut along, as a rail for links (on a level open
+    /// beside the stock).
+    fn rail(&mut self, route: Route, closed: bool) {
+        if self.edge.is_some() && !route.is_empty() && self.rails.len() < MAX_RAILS {
+            self.rails.push((route, closed));
+        }
     }
 
     /// Walks `route` from the chain being written, which ends at its start: where the walk
     /// stops, the chain ends and the rest of the route is taken up again at its next place free
-    /// of material.
-    fn follow(&mut self, route: Route) -> Result<(), Fail> {
+    /// of material (or a link goes on to it, [`Level::enter`]). Whether the whole route was
+    /// cut.
+    fn follow(&mut self, route: Route) -> Result<bool, Fail> {
         let mut route = route;
         for _ in 0..MAX_RESUMES {
             let Walked::Stuck(s, _) = self.w.walk(&route, &mut self.out)? else {
-                return Ok(());
+                if self.edge.is_some() {
+                    self.rail(route.clone(), false);
+                    self.last = Some(route);
+                }
+                return Ok(true);
             };
+            self.last = None;
+            if self.edge.is_some() {
+                self.rail(Route::new(route.sub(0.0, s)), false);
+            }
             // The walk stopped: the chain ends there, and the rest of the route goes on from
             // its next place free of material, if it has one. What stays uncut between the two
             // is found at the end.
-            self.close();
             let total = route.len();
             let r = self.s.radius;
             let n = (((total - s) / (0.5 * r)).ceil().clamp(1.0, 4096.0)) as usize;
@@ -524,15 +601,195 @@ impl Level<'_> {
                         .at(at)
                         .is_some_and(|(p, _)| clear_at(&self.w.material, p, r))
                 });
-            let Some(at) = free else { return Ok(()) };
-            let rest = Route::new(route.sub(at, total));
-            let Some((p, _)) = rest.at(0.0) else {
-                return Ok(());
+            let rest = free.map(|at| Route::new(route.sub(at, total)));
+            let Some((rest, (p, _))) = rest.and_then(|r| r.at(0.0).map(|a| (r, a))) else {
+                self.close();
+                return Ok(false);
             };
-            self.open_at(p)?;
-            route = rest;
+            let link = self.enter(p)?;
+            route = joined(link, &rest);
         }
-        Ok(())
+        Ok(false)
+    }
+
+    /// Goes on to `t`, where the tool's footprint is free: along a link where one costs less
+    /// than a new chain ([`Level::link`]), else in a new chain that starts at `t`. The link's
+    /// moves, which come before the route from `t`.
+    fn enter(&mut self, t: Vec2) -> Result<Vec<Segment>, Fail> {
+        if let Some(segs) = self.link(t)? {
+            self.links.push(segs.clone());
+            return Ok(segs);
+        }
+        self.open_at(t)?;
+        Ok(Vec::new())
+    }
+
+    /// A link from the tool to `t` in the chain being written, on a level open beside the
+    /// stock (see the module note): moves in the zone that run only where the tool's footprint
+    /// is cleared or in air, each measured to engage at most [`LINK_DEG`], and that cost less
+    /// than a new chain (`Open::chain_cost`, the moves at feed modulation's highest scale). The
+    /// tool leaves from where it stands, or from a little back along the route it has just cut
+    /// (away from the wall it stopped at); it goes straight to a rail (a route it cut along
+    /// before on this level, or the pass in air beside the stock), along it either way and
+    /// straight on to `t`, or straight to `t`. The shortest such link that measures so is
+    /// taken; `None` when none does.
+    fn link(&mut self, t: Vec2) -> Result<Option<Vec<Segment>>, Fail> {
+        let Some((open, _)) = self.edge else {
+            return Ok(None);
+        };
+        let Some(q) = self.open.then(|| self.out.last()).flatten() else {
+            return Ok(None);
+        };
+        let scale = if self.s.nominal.is_some() {
+            feed::MAX_SCALE
+        } else {
+            1.0
+        };
+        let budget = open.chain_cost * scale;
+        if !(budget.is_finite() && budget > (t - q).length()) {
+            return Ok(None);
+        }
+        let r = self.s.radius;
+        // Where the tool may leave from, with the moves back to there and their length.
+        let mut exits: Vec<(Vec2, Vec<Segment>, f64)> = vec![(q, Vec::new(), 0.0)];
+        let ends_here = |l: &&Route| {
+            l.at(l.len())
+                .is_some_and(|(p, _)| (p - q).length() <= EDGE_TOL)
+        };
+        if let Some(last) = self.last.as_ref().filter(ends_here) {
+            let len = last.len();
+            for k in BACK_RADII {
+                let b = k * r;
+                if b >= len {
+                    break;
+                }
+                if let Some((p, _)) = last.at(len - b) {
+                    exits.push((p, reversed(&last.sub(len - b, len)), b));
+                }
+            }
+        }
+        // Where a way may join each rail towards `t`: the rail's nearest point, or a little
+        // along it either way, so that the move onto `t` comes in at a slant off the line the
+        // passes' ends make along a wall.
+        let joins: Vec<Vec<(f64, Vec2, f64)>> = self
+            .rails
+            .iter()
+            .map(|(rail, closed)| {
+                let Some((_, s0)) = rail.nearest(t) else {
+                    return Vec::new();
+                };
+                let total = rail.len();
+                JOIN_RADII
+                    .iter()
+                    .filter_map(|k| {
+                        let s = s0 + k * r;
+                        let s = if *closed {
+                            s.rem_euclid(total)
+                        } else if (0.0..=total).contains(&s) {
+                            s
+                        } else {
+                            return None;
+                        };
+                        rail.at(s).map(|(b, _)| (s, b, (t - b).length()))
+                    })
+                    .collect()
+            })
+            .collect();
+        // Every way, by its length: (length, exit, rail, the length along it the way joins at
+        // and the join towards `t`).
+        type Way = (f64, usize, Option<(usize, f64, usize)>);
+        let mut ways: Vec<Way> = Vec::new();
+        for (ei, (e, _, back)) in exits.iter().enumerate() {
+            let direct = back + (t - *e).length();
+            if direct < budget {
+                ways.push((direct, ei, None));
+            }
+            for (ri, ((rail, closed), joins)) in self.rails.iter().zip(&joins).enumerate() {
+                let Some((da, sa)) = rail.nearest(*e) else {
+                    continue;
+                };
+                for (ji, &(sb, _, db)) in joins.iter().enumerate() {
+                    let len = back + da + travel_len(rail, *closed, sa, sb) + db;
+                    if len < budget {
+                        ways.push((len, ei, Some((ri, sa, ji))));
+                    }
+                }
+            }
+        }
+        ways.sort_by(|a, b| {
+            let key = |w: &Way| w.2.map(|v| (v.0, v.2));
+            a.0.total_cmp(&b.0)
+                .then(a.1.cmp(&b.1))
+                .then(key(a).cmp(&key(b)))
+        });
+        // The straight moves off and onto a rail are measured once each (at most
+        // `MAX_LEG_TRIES`), and a way is measured whole (at most `MAX_LINK_TRIES`) only where
+        // both are clear.
+        let most = m::deg_to_rad(LINK_DEG);
+        // A way that cannot be measured (too many samples) is not taken.
+        let clear = |w: &Walker, segs: &[Segment]| -> Result<bool, Fail> {
+            if !w.zone.holds(segs, self.fine) {
+                return Ok(false);
+            }
+            match w.measure(segs) {
+                Ok(p) => Ok(p.max <= most),
+                Err(Fail::Cancelled) => Err(Fail::Cancelled),
+                Err(_) => Ok(false),
+            }
+        };
+        let mut legs: Vec<((usize, usize, usize), bool)> = Vec::new();
+        let (mut leg_tries, mut tries) = (0usize, 0usize);
+        let mut leg = |w: &Walker, key: (usize, usize, usize), a: Vec2, b: Vec2| {
+            if let Some(&(_, ok)) = legs.iter().find(|(k, _)| *k == key) {
+                return Ok(Some(ok));
+            }
+            if (b - a).length() < path::MIN_PIECE {
+                return Ok(Some(true));
+            }
+            if leg_tries >= MAX_LEG_TRIES {
+                return Ok(None);
+            }
+            leg_tries += 1;
+            let ok = clear(w, &[line(a, b)])?;
+            legs.push((key, ok));
+            Ok::<_, Fail>(Some(ok))
+        };
+        for &(_, ei, via) in &ways {
+            if tries >= MAX_LINK_TRIES {
+                break;
+            }
+            let Some((e, back, _)) = exits.get(ei) else {
+                continue;
+            };
+            let mut segs = back.clone();
+            let mut at = *e;
+            if let Some((ri, sa, ji)) = via {
+                let (Some((rail, closed)), Some(&(sb, b, _))) =
+                    (self.rails.get(ri), joins.get(ri).and_then(|j| j.get(ji)))
+                else {
+                    continue;
+                };
+                let Some((a, _)) = rail.at(sa) else {
+                    continue;
+                };
+                // Off the rail: keyed by exit and rail; onto `t`: by rail and join.
+                if leg(&self.w, (0, ei, ri), at, a)? != Some(true)
+                    || leg(&self.w, (1, ri, ji), b, t)? != Some(true)
+                {
+                    continue;
+                }
+                segs.push(line(at, a));
+                segs.extend(travel(rail, *closed, sa, sb));
+                at = b;
+            }
+            segs.push(line(at, t));
+            let segs: Vec<Segment> = Route::new(segs).segments().collect();
+            tries += 1;
+            if clear(&self.w, &segs)? {
+                return Ok(Some(segs));
+            }
+        }
+        Ok(None)
     }
 
     /// An entry from beside the stock for `ring`, a pass open to the stock's edge being cut
@@ -596,7 +853,7 @@ impl Level<'_> {
             };
             let near = (start - q).length();
             if near <= 10.0 * path::MIN_PIECE {
-                return self.follow(piece.clone());
+                return self.follow(piece.clone()).map(|_| ());
             }
             if near <= LINK_RADII * r
                 && self.w.zone.holds(std::slice::from_ref(&link), self.fine)
@@ -604,17 +861,19 @@ impl Level<'_> {
             {
                 let mut segs = vec![link];
                 segs.extend(piece.segments());
-                return self.follow(Route::new(segs));
+                return self.follow(Route::new(segs)).map(|_| ());
             }
         }
-        if clear_at(&self.w.material, start, r) {
-            self.open_at(start)?;
-            return self.follow(piece.clone());
-        }
-        match self.lead_in(piece)? {
-            Some(route) => self.follow(route),
-            None => Ok(()),
-        }
+        let entry = if clear_at(&self.w.material, start, r) {
+            Some((start, piece.clone()))
+        } else {
+            self.lead_in(piece)
+        };
+        let Some((t, route)) = entry else {
+            return Ok(());
+        };
+        let link = self.enter(t)?;
+        self.follow(joined(link, &route)).map(|_| ())
     }
 
     /// An entry onto the open `piece` from its cleared side, starting where the tool's
@@ -622,15 +881,13 @@ impl Level<'_> {
     /// tangent at its start; else a straight move to its start, square to it, along which the
     /// walk loops where it would pass the limit; else a lead arc a lead's length further on,
     /// where the arc would leave the zone before it (the piece's start is then left to the
-    /// region's own passes). The chain opens where the entry starts; the route is the entry and
-    /// the piece from where it ends.
-    fn lead_in(&mut self, piece: &Route) -> Result<Option<Route>, Fail> {
+    /// region's own passes). Where the entry starts, and the route from there: the entry and the
+    /// piece from where it ends.
+    fn lead_in(&self, piece: &Route) -> Option<(Vec2, Route)> {
         let r = self.s.radius;
         let lead_r = LEAD_RADII * r;
         let heights = [1.0, 1.5, 2.0, 3.0].map(|k| k * self.over);
-        let Some((s0, d_s0)) = piece.at(0.0) else {
-            return Ok(None);
-        };
+        let (s0, d_s0) = piece.at(0.0)?;
         let arc_onto = |h: f64, ahead: f64| -> Option<(Vec2, Segment)> {
             if !(h > 0.0 && h < lead_r && ahead < piece.len()) {
                 return None;
@@ -681,12 +938,11 @@ impl Level<'_> {
             {
                 continue;
             }
-            self.open_at(start)?;
             let mut segs = vec![entry];
             segs.extend(piece.sub(ahead, piece.len()));
-            return Ok(Some(Route::new(segs)));
+            return Some((start, Route::new(segs)));
         }
-        Ok(None)
+        None
     }
 
     /// The route from the tool at `q` onto `ring` and round it, in the chain being written:
@@ -769,8 +1025,8 @@ impl Level<'_> {
             if let Some((p, _)) = ring.at(s)
                 && clear_at(&self.w.material, p, r)
             {
-                self.open_at(p)?;
-                return Ok(Some(ring.rotated(s)));
+                let link = self.enter(p)?;
+                return Ok(Some(joined(link, &ring.rotated(s))));
             }
         }
         // 1b. From beside the stock, for a pass open to the stock's edge.
@@ -809,12 +1065,8 @@ impl Level<'_> {
         if let Some((_, p, s)) = best
             && let Some((to, _)) = ring.at(s)
         {
-            self.open_at(p)?;
-            let mut segs = vec![Segment {
-                a: p,
-                b: to,
-                bulge: 0.0,
-            }];
+            let mut segs = self.enter(p)?;
+            segs.push(line(p, to));
             segs.extend(ring.rotated(s).segments());
             return Ok(Some(Route::new(segs)));
         }
@@ -888,10 +1140,14 @@ fn clear_level(
         } else {
             0.25 * s.radius
         },
+        rails: Vec::new(),
+        last: None,
+        links: Vec::new(),
     };
     // Where the region is open beside the stock, the passes around the stock's outline first,
     // from the edge inwards (`Ground::open`).
-    if level.edge.is_some() {
+    if let Some((_, air)) = level.edge {
+        level.rail(air.clone(), true);
         level.outward = true;
         for pieces in &ground.open {
             let mut todo: Vec<&(Route, bool)> = pieces.iter().collect();
@@ -982,6 +1238,7 @@ fn clear_level(
         max_engagement: t.max_engagement,
         loops: t.loops,
         plunges: level.plunges,
+        links: level.links,
         at_min: t.at_min,
         at_max: t.at_max,
     })
@@ -1230,6 +1487,56 @@ pub(crate) fn cost(plan: &LevelPlan, chain_cost: f64) -> f64 {
         })
         .sum();
     moves + chain_cost * plan.chains.len() as f64
+}
+
+/// The straight move from `a` to `b`.
+fn line(a: Vec2, b: Vec2) -> Segment {
+    Segment { a, b, bulge: 0.0 }
+}
+
+/// `segs` travelled the other way.
+fn reversed(segs: &[Segment]) -> Vec<Segment> {
+    segs.iter()
+        .rev()
+        .map(|g| Segment {
+            a: g.b,
+            b: g.a,
+            bulge: -g.bulge,
+        })
+        .collect()
+}
+
+/// `link` before `route`.
+fn joined(link: Vec<Segment>, route: &Route) -> Route {
+    Route::new(link.into_iter().chain(route.segments()))
+}
+
+/// How far it is along `rail` (a closed curve when `closed`, then either way round) from
+/// length `sa` to length `sb`.
+fn travel_len(rail: &Route, closed: bool, sa: f64, sb: f64) -> f64 {
+    let d = (sb - sa).abs();
+    if closed { d.min(rail.len() - d) } else { d }
+}
+
+/// The moves along `rail` from length `sa` to length `sb`, the shorter way round a closed
+/// curve ([`travel_len`]).
+fn travel(rail: &Route, closed: bool, sa: f64, sb: f64) -> Vec<Segment> {
+    let total = rail.len();
+    let (lo, hi) = (sa.min(sb), sa.max(sb));
+    let inner = rail.sub(lo, hi);
+    let round = closed && hi - lo > total - (hi - lo);
+    // From `lo` to `hi` inside, or from `hi` round the end to `lo`.
+    let forward = if round {
+        let mut segs = rail.sub(hi, total);
+        segs.extend(rail.sub(0.0, lo));
+        segs
+    } else {
+        inner
+    };
+    match (round, sa <= sb) {
+        (false, true) | (true, false) => forward,
+        _ => reversed(&forward),
+    }
 }
 
 /// Adaptive clearing's checked parameters for one tool: what plans a level's material apart
@@ -1694,6 +2001,10 @@ pub fn plan_with_report(a: &Adaptive, ctx: &Context) -> Result<(Plan, Report), S
                 .max(lp.max_engagement.to_degrees());
             report.loops += lp.loops;
             report.plunges += lp.plunges;
+            report.links.extend(lp.links.iter().map(|moves| Link {
+                z,
+                moves: moves.clone(),
+            }));
             report.left.extend(lp.left.iter().map(|&(at, area)| Left {
                 region: p.ri,
                 z,

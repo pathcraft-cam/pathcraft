@@ -39,12 +39,15 @@
 //! entered from beside the stock (`adaptive`'s module note), and as closed material on its part
 //! within the stock's outline grown by `base` (as without the reach); the plan that costs less
 //! (`adaptive::cost`: each move's length over its feed scale, and each chain about its retract
-//! and way down) is kept. The part cuts the passes around the stock into pieces with an entry
-//! each, which on a part with bosses in the middle can cost more than the closed material's
-//! plunges and groove save. A chain that starts with the tool's footprint the clearance off the
-//! stock's outline has no material over it at any height (the stock is a box, the zone keeps
-//! the tool off everything of the part above the level): its material top is the level itself,
-//! and the rapid goes down beside the stock. The reach is given up for the whole operation when
+//! and way down) is kept. The part cuts the passes around the stock into pieces. The tool goes
+//! on from one to the next round the part's walls in the same chain where a link through what
+//! the level has cut, or through the air beside the stock, costs less than a new chain on that
+//! level (`adaptive`'s module note); the others are entered apart, which on a part with bosses
+//! in the middle can still cost more than the closed material's plunges and groove save. A
+//! chain that starts with the tool's footprint the clearance off the stock's outline has no
+//! material over it at any height (the stock is a box, the zone keeps the tool off everything
+//! of the part above the level): its material top is the level itself, and the rapid goes down
+//! beside the stock. The reach is given up for the whole operation when
 //! a fixture of the setup stands where the tool would go beside the stock ([`edge`]): above the
 //! lowest level less the clearance, within the clearance of the band the tool and its widest
 //! part below the fixture's top would sweep there.
@@ -129,6 +132,7 @@ pub(super) fn edge(ctx: &Context, radius: f64, over: f64, lowest: f64) -> Option
         reach: radius - over + over * passes,
         clearance: EDGE_CLEARANCE,
         slack: EDGE_SLACK,
+        chain_cost: 0.0,
     };
     let blocks = |f: &Aabb3| {
         let finite = [f.min, f.max]
@@ -360,10 +364,17 @@ pub(super) fn clear(
             let lp = planner.clear(&g, &s.material, &ctx.cancel)?;
             Ok(Some((g.corners, lp)))
         };
+        // A chain costs about its retract to the safe height and the way back down, as if
+        // cut: the rapids are faster than the cut feed, the last step down slower.
+        let chain_cost = (2.0 * (ctx.safe_z - p.level.z)).max(0.0);
         let Some(edge) = l.edge.as_ref() else {
             return Ok(closed_plan(face, &s.zone)?.map(|x| (false, vec![x])));
         };
-        let open = match planner.ground(face, &s.zone, Some(edge), &ctx.cancel)? {
+        let edge = Open {
+            chain_cost,
+            ..*edge
+        };
+        let open = match planner.ground(face, &s.zone, Some(&edge), &ctx.cancel)? {
             Some(g) => match planner.clear(&g, &s.material, &ctx.cancel) {
                 Ok(lp) => Some((g.corners, lp)),
                 // The passes around the stock meet the material's edges where the passes along
@@ -386,9 +397,6 @@ pub(super) fn clear(
             }
         }
         let closed = (!closed.is_empty()).then_some(closed);
-        // A chain costs about its retract to the safe height and the way back down, as if
-        // cut: the rapids are faster than the cut feed, the last step down slower.
-        let chain_cost = (2.0 * (ctx.safe_z - p.level.z)).max(0.0);
         let cost = |plans: &[(Vec<(Vec2, f64)>, LevelPlan)]| -> f64 {
             plans
                 .iter()
@@ -501,6 +509,12 @@ pub(super) fn clear(
                     .max(lp.max_engagement.to_degrees());
                 report.loops += lp.loops;
                 report.plunges += lp.plunges;
+                report
+                    .links
+                    .extend(lp.links.iter().map(|moves| crate::adaptive::Link {
+                        z,
+                        moves: moves.clone(),
+                    }));
                 for (tally, bound) in [(&mut at_min, &lp.at_min), (&mut at_max, &lp.at_max)] {
                     tally.0 = tally.0.saturating_add(bound.0);
                     if tally.1.is_none() {

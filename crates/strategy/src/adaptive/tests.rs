@@ -1085,6 +1085,52 @@ fn route_and_zone_geometry() {
     assert!(!clear_at(&material, v(5.0, 2.0), 0.5));
 }
 
+/// A link runs along a rail either way: along an open route from one length to another in
+/// whichever direction they lie, round a closed curve the shorter way (across its start where
+/// that is shorter), joined end to end.
+#[test]
+fn links_travel_along_a_rail_the_shorter_way() {
+    // The square [0, 4]², counter-clockwise from the origin: 16 mm round.
+    let square = Route::of(&rect(0.0, 0.0, 4.0, 4.0), false);
+    assert!((square.len() - 16.0).abs() < 1e-9);
+    let ends = |segs: &[Segment]| {
+        let len: f64 = segs.iter().map(Segment::length).sum();
+        assert!(segs.windows(2).all(|w| (w[0].b - w[1].a).length() < 1e-12));
+        (segs[0].a, segs[segs.len() - 1].b, len)
+    };
+    let close = |p: Vec2, q: Vec2| (p - q).length() < 1e-9;
+    // From (2, 0) to (4, 2): forwards, 4 mm.
+    let (a, b, len) = ends(&travel(&square, true, 2.0, 6.0));
+    assert!(close(a, v(2.0, 0.0)) && close(b, v(4.0, 2.0)) && (len - 4.0).abs() < 1e-9);
+    assert!((travel_len(&square, true, 2.0, 6.0) - 4.0).abs() < 1e-9);
+    // Backwards, the same way travelled the other way.
+    let (a, b, len) = ends(&travel(&square, true, 6.0, 2.0));
+    assert!(close(a, v(4.0, 2.0)) && close(b, v(2.0, 0.0)) && (len - 4.0).abs() < 1e-9);
+    // From (2, 0) to (0, 2) the short way is back across the start: 4 mm, not 12.
+    for (sa, sb, from, to) in [
+        (2.0, 14.0, v(2.0, 0.0), v(0.0, 2.0)),
+        (14.0, 2.0, v(0.0, 2.0), v(2.0, 0.0)),
+    ] {
+        let (a, b, len) = ends(&travel(&square, true, sa, sb));
+        assert!(close(a, from) && close(b, to) && (len - 4.0).abs() < 1e-9);
+        assert!((travel_len(&square, true, sa, sb) - 4.0).abs() < 1e-9);
+    }
+    // An open route has no way across its start: 12 mm, either way.
+    let (a, b, len) = ends(&travel(&square, false, 14.0, 2.0));
+    assert!(close(a, v(0.0, 2.0)) && close(b, v(2.0, 0.0)) && (len - 12.0).abs() < 1e-9);
+    assert!((travel_len(&square, false, 14.0, 2.0) - 12.0).abs() < 1e-9);
+    // An arc travelled the other way keeps its circle.
+    let arc = Segment {
+        a: v(2.0, 0.0),
+        b: v(0.0, 2.0),
+        bulge: m::tan(m::PI / 8.0),
+    };
+    let back = reversed(&[arc]);
+    let (g, h) = (arc.arc().unwrap(), back[0].arc().unwrap());
+    assert!(back[0].a == arc.b && back[0].b == arc.a);
+    assert!((g.center - h.center).length() < 1e-9 && (g.sweep + h.sweep).abs() < 1e-9);
+}
+
 /// Two rooms of 20 mm joined by a neck `w` wide and 10 mm long.
 fn dumbbell(w: f64) -> Polyline {
     let (a, b) = (10.0 - 0.5 * w, 10.0 + 0.5 * w);
