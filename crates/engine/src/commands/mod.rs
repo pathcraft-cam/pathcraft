@@ -4,6 +4,7 @@ pub mod edit;
 pub mod job;
 pub mod machine;
 pub mod meta;
+pub mod nest;
 pub mod part;
 pub mod region;
 pub mod render;
@@ -25,6 +26,7 @@ pub fn register(r: &mut Registry) {
     r.add::<edit::Get>();
     r.add::<edit::Save>();
     r.add::<edit::Edit>();
+    r.add::<nest::Nest>();
     r.add::<edit::OpAdd>();
     r.add::<edit::OpUpdate>();
     r.add::<edit::OpRemove>();

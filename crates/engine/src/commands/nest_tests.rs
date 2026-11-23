@@ -1,0 +1,577 @@
+//! `job.nest` (M5.19): instances packed onto the stock apart by the separation, clear of
+//! fixtures, keep-outs and flaws, stored as one undo step; parts that do not fit named; the
+//! nested job machined and verified; hand-placed layouts checked by `job.run`.
+
+use crate::CommandError;
+use crate::Ctx;
+use crate::Registry;
+use crate::commands::job::example_job_with;
+use crate::sha256;
+use crate::tests::box_stl;
+use crate::tests::ctx_with;
+use crate::tests::dxf_loop;
+use pathcraft_geom::Vec3;
+use serde_json::Value;
+use serde_json::json;
+
+/// A tag 20 × 10 mm, drawn from its corner.
+const TAG: [(f64, f64); 4] = [(0.0, 0.0), (20.0, 0.0), (20.0, 10.0), (0.0, 10.0)];
+
+/// The docs' job (a 6 mm end mill, the stock from the job frame's zero, 21 high) with the tag as
+/// its part on the stock top, profiled from outside 3 mm deep, the stock `w` × `h`; `edit`
+/// changes the job.
+fn tag_job(w: f64, h: f64, edit: impl Fn(&mut Value)) -> (Vec<(&'static str, Vec<u8>)>, Value) {
+    let dxf = dxf_loop(&TAG);
+    let job = example_job_with(|v| {
+        v["parts"] = json!([{
+            "id": "tag",
+            "source": { "path": "tag.dxf", "sha256": sha256::hex(&dxf), "format": "dxf" },
+            "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 21]]
+        }]);
+        v["setups"][0]["stock"]["shape"]["box"] = json!({ "min": [0, 0, 0], "max": [w, h, 21] });
+        v["setups"][0]["operations"][0]["kind"] = json!({ "profile": {} });
+        v["setups"][0]["operations"][0]["heights"] = json!({ "bottom": -3.0 });
+        edit(v);
+    });
+    (vec![("tag.dxf", dxf)], job)
+}
+
+/// A session with `job` open.
+fn open(files: &[(&str, Vec<u8>)], job: &Value) -> Ctx {
+    let mut ctx = ctx_with(files);
+    Registry::new()
+        .invoke(&mut ctx, "job.open", json!({ "job": job }))
+        .unwrap();
+    ctx
+}
+
+fn nest(ctx: &mut Ctx, params: Value) -> Result<Value, CommandError> {
+    Registry::new().invoke(ctx, "job.nest", params)
+}
+
+fn get(ctx: &mut Ctx) -> Value {
+    Registry::new().invoke(ctx, "job.get", json!({})).unwrap()["value"].clone()
+}
+
+/// The axis-aligned boxes `[x0, y0, x1, y1]` of rectangles `w` × `h` drawn from their corner at
+/// the instances' placements (quarter turns only).
+fn boxes(instances: &Value, w: f64, h: f64) -> Vec<[f64; 4]> {
+    instances
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| {
+            let p = &i["placement"];
+            let off = |k: usize| p["offset"][k].as_f64().unwrap_or(0.0);
+            let deg = p["rotation_deg"].as_f64().unwrap_or(0.0);
+            let (s, c) = pathcraft_geom::m::sin_cos_deg(deg);
+            let corners = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)]
+                .map(|(x, y)| (c * x - s * y + off(0), s * x + c * y + off(1)));
+            let xs = corners.map(|q| q.0);
+            let ys = corners.map(|q| q.1);
+            [
+                xs.iter().copied().fold(f64::INFINITY, f64::min),
+                ys.iter().copied().fold(f64::INFINITY, f64::min),
+                xs.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+                ys.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+            ]
+        })
+        .collect()
+}
+
+/// The distance between two axis-aligned boxes (0 when they touch or overlap).
+fn box_gap(a: [f64; 4], b: [f64; 4]) -> f64 {
+    let dx = (b[0] - a[2]).max(a[0] - b[2]).max(0.0);
+    let dy = (b[1] - a[3]).max(a[1] - b[3]).max(0.0);
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// Every box on the stock `w` × `h` and every two boxes at least `sep` apart.
+fn assert_layout(b: &[[f64; 4]], w: f64, h: f64, sep: f64) {
+    for (i, x) in b.iter().enumerate() {
+        assert!(
+            x[0] >= 0.0 && x[1] >= 0.0 && x[2] <= w && x[3] <= h,
+            "{i}: {x:?}"
+        );
+        for (j, y) in b.iter().enumerate().skip(i + 1) {
+            let g = box_gap(*x, *y);
+            assert!(g >= sep, "{i} and {j} are {g} mm apart: {x:?} {y:?}");
+        }
+    }
+}
+
+#[test]
+fn rectangles_that_fit_are_packed_and_stored() {
+    let (files, job) = tag_job(100.0, 60.0, |_| {});
+    let mut ctx = open(&files, &job);
+    let v = nest(
+        &mut ctx,
+        json!({ "session": true, "parts": [{ "part": "tag", "copies": 6 }] }),
+    )
+    .unwrap_or_else(|e| panic!("{e} {:#?}", e.diagnostics));
+    let out = &v["value"];
+    assert_eq!(out["separation"], json!(6.0));
+    assert_eq!(out["tool_diameter"], json!(6.0));
+    assert_eq!(out["instances"].as_array().unwrap().len(), 6);
+    let ids: Vec<&str> = out["instances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["tag-1", "tag-2", "tag-3", "tag-4", "tag-5", "tag-6"]);
+    assert_layout(&boxes(&out["instances"], 20.0, 10.0), 100.0, 60.0, 6.0);
+    assert!(out["min_gap"].as_f64().unwrap() >= 6.0, "{out:#}");
+    // One undo step, and the job holds what the result says.
+    assert_eq!(out["edit"]["undo"], json!(1));
+    let job = get(&mut ctx)["job"].clone();
+    assert_eq!(job["setups"][0]["nesting"]["instances"], out["instances"]);
+    for i in out["instances"].as_array().unwrap() {
+        assert_eq!(i["placement"]["offset"][2], json!(0.0));
+        let r = i["placement"]["rotation_deg"].as_f64().unwrap_or(0.0);
+        assert!([0.0, 90.0, 180.0, 270.0].contains(&r), "{r}");
+    }
+}
+
+/// A part 80 mm long goes on a stock 40 mm wide and 100 mm long only turned.
+#[test]
+fn a_turn_makes_a_part_fit() {
+    let long = dxf_loop(&[(0.0, 0.0), (80.0, 0.0), (80.0, 10.0), (0.0, 10.0)]);
+    let (_, job) = tag_job(40.0, 100.0, |v| {
+        v["parts"][0]["source"]["sha256"] = json!(sha256::hex(&long));
+    });
+    let files = vec![("tag.dxf", long)];
+    let mut ctx = open(&files, &job);
+    let v = nest(&mut ctx, json!({ "session": true })).unwrap();
+    let inst = &v["value"]["instances"][0];
+    let r = inst["placement"]["rotation_deg"].as_f64().unwrap();
+    assert!(r == 90.0 || r == 270.0, "{inst}");
+    assert_layout(
+        &boxes(&v["value"]["instances"], 80.0, 10.0),
+        40.0,
+        100.0,
+        6.0,
+    );
+
+    // Held to its turns, it is larger than the stock: named, nothing stored.
+    let (_, job) = tag_job(40.0, 100.0, |v| {
+        v["parts"][0]["source"]["sha256"] = json!(sha256::hex(&files[0].1));
+        v["parts"][0]["nest_rotations"] = json!([0, 180]);
+    });
+    let mut ctx = open(&files, &job);
+    let e = nest(&mut ctx, json!({ "session": true })).unwrap_err();
+    assert_eq!(e.code, "does_not_fit");
+    assert!(e.message.contains("`tag-1` (part `tag`)"), "{e}");
+    assert!(e.message.contains("larger than the stock"), "{e}");
+    assert_eq!(get(&mut ctx)["undo"], json!([]));
+}
+
+#[test]
+fn instances_that_do_not_fit_are_named_and_nothing_is_stored() {
+    let (files, job) = tag_job(60.0, 40.0, |_| {});
+    let mut ctx = open(&files, &job);
+    let e = nest(
+        &mut ctx,
+        json!({ "session": true, "parts": [{ "part": "tag", "copies": 12 }], "budget": 2 }),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "does_not_fit", "{e}");
+    assert!(e.message.contains("in 2 attempts"), "{e}");
+    assert!(!e.diagnostics.is_empty());
+    for d in &e.diagnostics {
+        assert_eq!(d.code, "does_not_fit");
+        assert!(d.message.contains("(part `tag`)"), "{}", d.message);
+    }
+    assert!(get(&mut ctx)["job"]["setups"][0].get("nesting").is_none());
+}
+
+/// A keep-out across the middle of the stock, a flaw and a clamp: every instance keeps the
+/// separation from each.
+#[test]
+fn keep_outs_flaws_and_fixtures_are_kept_clear() {
+    let (files, job) = tag_job(120.0, 60.0, |v| {
+        v["setups"][0]["fixtures"] = json!([
+            { "name": "clamp", "shape": { "box": { "min": [0, 45, 21], "max": [30, 60, 30] } } }
+        ]);
+        v["setups"][0]["nesting"] = json!({
+            "keep_outs": [{ "name": "middle", "shape": { "box": { "min": [50, 0, 0], "max": [70, 60, 21] } } }],
+            "flaws": [{ "name": "knot", "shape": { "box": { "min": [95, 25, 0], "max": [100, 30, 21] } } }]
+        });
+    });
+    let mut ctx = open(&files, &job);
+    let v = nest(
+        &mut ctx,
+        json!({ "session": true, "parts": [{ "part": "tag", "copies": 4 }] }),
+    )
+    .unwrap_or_else(|e| panic!("{e} {:#?}", e.diagnostics));
+    let b = boxes(&v["value"]["instances"], 20.0, 10.0);
+    assert_layout(&b, 120.0, 60.0, 6.0);
+    let holes = [
+        [0.0, 45.0, 30.0, 60.0],
+        [50.0, 0.0, 70.0, 60.0],
+        [95.0, 25.0, 100.0, 30.0],
+    ];
+    for x in &b {
+        for h in &holes {
+            assert!(box_gap(*x, *h) >= 6.0, "{x:?} is near {h:?}");
+        }
+    }
+    // The keep-outs and flaws stay as they were.
+    let n = &get(&mut ctx)["job"]["setups"][0]["nesting"];
+    assert_eq!(n["keep_outs"][0]["name"], json!("middle"));
+    assert_eq!(n["flaws"][0]["name"], json!("knot"));
+}
+
+/// The gap adds to the tool diameter: 6 + 4 mm between the tags' material, measured on the
+/// stored placements.
+#[test]
+fn the_gap_is_kept_on_top_of_the_tool() {
+    let (files, job) = tag_job(100.0, 80.0, |v| {
+        v["setups"][0]["nesting"] = json!({ "gap": 4 });
+    });
+    let mut ctx = open(&files, &job);
+    let v = nest(
+        &mut ctx,
+        json!({ "session": true, "parts": [{ "part": "tag", "copies": 8 }] }),
+    )
+    .unwrap_or_else(|e| panic!("{e} {:#?}", e.diagnostics));
+    assert_eq!(v["value"]["separation"], json!(10.0));
+    assert_layout(
+        &boxes(&v["value"]["instances"], 20.0, 10.0),
+        100.0,
+        80.0,
+        10.0,
+    );
+    // Packed, not spread: some pair comes within a millimetre of the separation.
+    let min = v["value"]["min_gap"].as_f64().unwrap();
+    assert!((10.0..11.0).contains(&min), "{min}");
+}
+
+/// A drawing with a hole (a frame, the hole filled for packing) and a mesh part (a box,
+/// its silhouette) nest together; the nested job runs, and the oracle passes without a gouge
+/// in any part.
+#[test]
+fn a_drawing_with_a_hole_and_a_mesh_part_nest_and_run() {
+    // A 30 × 30 frame with a 10 × 10 window.
+    let mut t = String::from(
+        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
+    );
+    for ring in [
+        [(0.0, 0.0), (30.0, 0.0), (30.0, 30.0), (0.0, 30.0)],
+        [(10.0, 10.0), (20.0, 10.0), (20.0, 20.0), (10.0, 20.0)],
+    ] {
+        t += "0\nLWPOLYLINE\n8\n0\n90\n4\n70\n1\n";
+        for (x, y) in ring {
+            t += &format!("10\n{x}\n20\n{y}\n");
+        }
+    }
+    t += "0\nENDSEC\n0\nEOF\n";
+    let frame = t.into_bytes();
+    let stl = box_stl(Vec3::new(0.0, 0.0, 0.0), Vec3::new(25.0, 15.0, 21.0));
+    let job = example_job_with(|v| {
+        v["parts"] = json!([
+            { "id": "frame",
+              "source": { "path": "frame.dxf", "sha256": sha256::hex(&frame), "format": "dxf" },
+              "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 21]] },
+            { "id": "block",
+              "source": { "path": "block.stl", "sha256": sha256::hex(&stl), "format": "stl" } }
+        ]);
+        v["setups"][0]["stock"]["shape"]["box"] = json!({ "min": [0, 0, 0], "max": [120, 80, 21] });
+        v["setups"][0]["operations"] = json!([
+            { "id": "op-1", "tool": "flat6", "kind": { "profile": {} },
+              "geometry": { "part": "frame" },
+              "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 }, "heights": { "bottom": -3 } },
+        ]);
+    });
+    let files = vec![("frame.dxf", frame), ("block.stl", stl)];
+    let mut ctx = open(&files, &job);
+    let v = nest(
+        &mut ctx,
+        json!({ "session": true, "parts": [
+            { "part": "frame", "copies": 2 }, { "part": "block", "copies": 2 }
+        ] }),
+    )
+    .unwrap_or_else(|e| panic!("{e} {:#?}", e.diagnostics));
+    let inst = v["value"]["instances"].as_array().unwrap();
+    let parts: Vec<&str> = inst.iter().map(|i| i["part"].as_str().unwrap()).collect();
+    assert_eq!(parts, ["frame", "frame", "block", "block"]);
+    let mut b = boxes(&json!(inst[..2]), 30.0, 30.0);
+    b.extend(boxes(&json!(inst[2..]), 25.0, 15.0));
+    assert_layout(&b, 120.0, 80.0, 6.0);
+
+    // Machine the frames only; the oracle judges the program against both placed frames.
+    let run = Registry::new()
+        .invoke(&mut ctx, "job.run", json!({ "session": true }))
+        .unwrap_or_else(|e| panic!("{e} {:#?}", e.diagnostics));
+    assert_eq!(run["value"]["report"]["pass"], json!(true), "{run:#}");
+    assert_eq!(
+        run["value"]["report"]["metrics"]["max_gouge_mm"],
+        json!(0.0)
+    );
+    assert!(
+        !run["diagnostics"].to_string().contains("nest_layout"),
+        "{:#}",
+        run["diagnostics"]
+    );
+}
+
+/// `job.run` after nesting: every instance profiled, the oracle passes with no gouge, and the
+/// layout check has nothing to say.
+#[test]
+fn the_nested_job_runs_and_verifies() {
+    let (files, job) = tag_job(100.0, 60.0, |_| {});
+    let mut ctx = open(&files, &job);
+    nest(
+        &mut ctx,
+        json!({ "session": true, "parts": [{ "part": "tag", "copies": 5 }] }),
+    )
+    .unwrap();
+    let run = Registry::new()
+        .invoke(&mut ctx, "job.run", json!({ "session": true }))
+        .unwrap_or_else(|e| panic!("{e} {:#?}", e.diagnostics));
+    assert_eq!(run["value"]["report"]["pass"], json!(true), "{run:#}");
+    assert_eq!(
+        run["value"]["report"]["metrics"]["max_gouge_mm"],
+        json!(0.0)
+    );
+    assert!(!run["diagnostics"].to_string().contains("nest_layout"));
+}
+
+/// The same job, seed and budget give the same placements bit for bit; nesting the nested job
+/// again (the default seed comes from the problem, not the placements) changes nothing.
+#[test]
+fn nesting_is_repeatable() {
+    let (files, job) = tag_job(100.0, 60.0, |v| {
+        v["parts"][0]["nest_rotations"] = json!([0, 90, 180, 270, 33]);
+    });
+    let params = json!({ "session": true, "parts": [{ "part": "tag", "copies": 7 }] });
+    let mut a = open(&files, &job);
+    let mut b = open(&files, &job);
+    let va = nest(&mut a, params.clone()).unwrap();
+    let vb = nest(&mut b, params.clone()).unwrap();
+    assert_eq!(va["value"]["instances"], vb["value"]["instances"]);
+    assert_eq!(va["value"]["seed"], vb["value"]["seed"]);
+    let again = nest(&mut a, json!({ "session": true })).unwrap();
+    assert_eq!(again["value"]["instances"], va["value"]["instances"]);
+    assert_eq!(again["value"]["edit"]["changed"], json!([]));
+    assert!(again["diagnostics"].to_string().contains("no_change"));
+    // Another seed is another search.
+    let other = nest(&mut b, json!({ "session": true, "seed": 12345 })).unwrap();
+    assert_eq!(other["value"]["seed"], json!(12345));
+    // An inline job comes back nested, the same way.
+    let inline = nest(
+        &mut ctx_with(&files),
+        json!({ "job": job, "parts": [{ "part": "tag", "copies": 7 }] }),
+    )
+    .unwrap();
+    assert_eq!(
+        inline["value"]["job"]["setups"][0]["nesting"]["instances"],
+        va["value"]["instances"]
+    );
+    assert!(inline["value"].get("edit").is_none());
+}
+
+#[test]
+fn job_undo_takes_the_whole_nest_back() {
+    let (files, job) = tag_job(100.0, 60.0, |_| {});
+    let mut ctx = open(&files, &job);
+    let before = get(&mut ctx)["job"].clone();
+    let v = nest(
+        &mut ctx,
+        json!({ "session": true, "parts": [{ "part": "tag", "copies": 3 }] }),
+    )
+    .unwrap();
+    assert_eq!(v["value"]["edit"]["changed"], json!(["/setups/0/nesting"]));
+    let r = Registry::new();
+    let u = r.invoke(&mut ctx, "job.undo", json!({})).unwrap();
+    assert_eq!(u["value"]["undo"], json!(0));
+    assert_eq!(get(&mut ctx)["job"], before);
+    r.invoke(&mut ctx, "job.redo", json!({})).unwrap();
+    assert_eq!(
+        get(&mut ctx)["job"]["setups"][0]["nesting"]["instances"],
+        v["value"]["instances"]
+    );
+}
+
+#[test]
+fn bad_parameters_are_refused() {
+    let (files, job) = tag_job(100.0, 60.0, |_| {});
+    let err = |params: Value| {
+        let mut ctx = open(&files, &job);
+        let mut p = params;
+        p["session"] = json!(true);
+        let e = nest(&mut ctx, p).unwrap_err();
+        assert!(get(&mut ctx)["undo"].as_array().unwrap().is_empty());
+        e
+    };
+    for (params, code, at) in [
+        (json!({ "budget": 0 }), "invalid_params", "/budget"),
+        (json!({ "budget": 1001 }), "invalid_params", "/budget"),
+        (json!({ "separation": -1 }), "invalid_params", "/separation"),
+        (
+            json!({ "separation": 1e9 }),
+            "invalid_params",
+            "/separation",
+        ),
+        (json!({ "parts": [] }), "invalid_params", "/parts"),
+        (
+            json!({ "parts": [{ "part": "tag", "copies": 0 }] }),
+            "invalid_params",
+            "/parts/0/copies",
+        ),
+        (
+            json!({ "parts": [{ "part": "tag", "copies": 5000 }] }),
+            "invalid_params",
+            "/parts/0/copies",
+        ),
+        (
+            json!({ "parts": [{ "part": "tag", "copies": 1 }, { "part": "tag", "copies": 2 }] }),
+            "invalid_params",
+            "/parts/1/part",
+        ),
+        (
+            json!({ "parts": [{ "part": "lid", "copies": 1 }] }),
+            "unknown_reference",
+            "/parts/0/part",
+        ),
+        (json!({ "setup": "bottom" }), "unknown_reference", "/setup"),
+    ] {
+        let e = err(params.clone());
+        assert_eq!(e.code, code, "{params}: {e}");
+        assert_eq!(
+            e.location,
+            Some(crate::Location::Param { pointer: at.into() }),
+            "{params}"
+        );
+    }
+    // Garbage types are parse errors of the params.
+    assert_eq!(err(json!({ "budget": "many" })).code, "invalid_params");
+    assert_eq!(err(json!({ "seed": -3 })).code, "invalid_params");
+
+    // No operation gives a tool: the separation must be given.
+    let (files2, bare) = tag_job(100.0, 60.0, |v| v["setups"][0]["operations"] = json!([]));
+    let mut ctx = open(&files2, &bare);
+    let e = nest(
+        &mut ctx,
+        json!({ "session": true, "parts": [{ "part": "tag", "copies": 2 }] }),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "invalid_params");
+    let ok = nest(
+        &mut ctx,
+        json!({ "session": true, "parts": [{ "part": "tag", "copies": 2 }], "separation": 3 }),
+    )
+    .unwrap();
+    assert_eq!(ok["value"]["separation"], json!(3.0));
+    // Nothing to nest at all.
+    let e = nest(&mut ctx_with(&files2), json!({ "job": bare })).unwrap_err();
+    assert_eq!(e.code, "invalid_params");
+
+    // A separation below the tool's is allowed with a warning.
+    let mut ctx = open(&files, &job);
+    let v = nest(&mut ctx, json!({ "session": true, "separation": 2 })).unwrap();
+    assert!(
+        v["diagnostics"].to_string().contains("nest_layout"),
+        "{v:#}"
+    );
+
+    // A stock that is no box.
+    let (_, from_part) = tag_job(100.0, 60.0, |v| {
+        v["setups"][0]["stock"]["shape"] = json!({ "from_part": { "part": "tag", "offset": 5 } });
+    });
+    let e = nest(&mut ctx_with(&files), json!({ "job": from_part })).unwrap_err();
+    assert_eq!(e.code, "unsupported", "{e}");
+
+    // A changed part file.
+    let (_, changed) = tag_job(100.0, 60.0, |v| {
+        v["parts"][0]["source"]["sha256"] = json!("0".repeat(64));
+    });
+    let e = nest(&mut ctx_with(&files), json!({ "job": changed })).unwrap_err();
+    assert_eq!(e.code, "part_changed");
+
+    // Cancelled before anything is stored.
+    let mut ctx = open(&files, &job);
+    ctx.cancel = pathcraft_geom::Cancel::after(3);
+    let e = nest(
+        &mut ctx,
+        json!({ "session": true, "parts": [{ "part": "tag", "copies": 3 }] }),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "cancelled");
+    ctx.cancel = pathcraft_geom::Cancel::never();
+    assert!(get(&mut ctx)["undo"].as_array().unwrap().is_empty());
+}
+
+/// Hand-placed instances that come closer than the separation: `job.run` warns at the
+/// instance's placement (the oracle still judges the program); one in another's hole is
+/// `unsupported`.
+#[test]
+fn job_run_checks_hand_placed_layouts() {
+    // 8 mm apart; the separation is 6 + 5 = 11.
+    let (files, job) = tag_job(100.0, 60.0, |v| {
+        v["setups"][0]["nesting"] = json!({ "gap": 5, "instances": [
+            { "id": "a", "part": "tag", "placement": { "offset": [10, 10, 0] } },
+            { "id": "b", "part": "tag", "placement": { "offset": [38, 10, 0] } }
+        ] });
+    });
+    let mut ctx = ctx_with(&files);
+    let v = Registry::new()
+        .invoke(&mut ctx, "job.run", json!({ "job": job }))
+        .unwrap_or_else(|e| panic!("{e} {:#?}", e.diagnostics));
+    let warn: Vec<&Value> = v["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["code"] == json!("nest_layout"))
+        .collect();
+    assert_eq!(warn.len(), 1, "{:#}", v["diagnostics"]);
+    let msg = warn[0]["message"].as_str().unwrap();
+    assert!(
+        msg.contains("instance `a`") && msg.contains("instance `b`"),
+        "{msg}"
+    );
+    assert!(msg.contains("comes 8 mm"), "{msg}");
+    assert_eq!(warn[0]["severity"], json!("warning"));
+    assert_eq!(
+        warn[0]["location"],
+        json!({ "kind": "param", "pointer": "/job/setups/0/nesting/instances/0/placement" })
+    );
+
+    // A tag in the window of a frame part.
+    let frame = {
+        let mut t = String::from(
+            "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
+        );
+        for ring in [
+            [(0.0, 0.0), (50.0, 0.0), (50.0, 40.0), (0.0, 40.0)],
+            [(5.0, 5.0), (45.0, 5.0), (45.0, 35.0), (5.0, 35.0)],
+        ] {
+            t += "0\nLWPOLYLINE\n8\n0\n90\n4\n70\n1\n";
+            for (x, y) in ring {
+                t += &format!("10\n{x}\n20\n{y}\n");
+            }
+        }
+        t += "0\nENDSEC\n0\nEOF\n";
+        t.into_bytes()
+    };
+    let (mut files, job) = tag_job(100.0, 60.0, |v| {
+        v["parts"].as_array_mut().unwrap().push(json!({
+            "id": "frame",
+            "source": { "path": "frame.dxf", "sha256": "0".repeat(64), "format": "dxf" },
+            "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 21]]
+        }));
+        v["setups"][0]["operations"][0]["geometry"] = json!({ "part": "tag" });
+        v["setups"][0]["nesting"] = json!({ "instances": [
+            { "id": "f", "part": "frame", "placement": { "offset": [10, 10, 0] } },
+            { "id": "t", "part": "tag", "placement": { "offset": [25, 25, 0] } }
+        ] });
+    });
+    let mut job = job;
+    job["parts"][1]["source"]["sha256"] = json!(sha256::hex(&frame));
+    files.push(("frame.dxf", frame));
+    let e = Registry::new()
+        .invoke(&mut ctx_with(&files), "job.run", json!({ "job": job }))
+        .unwrap_err();
+    assert_eq!(e.code, "unsupported", "{e}");
+    assert!(e.message.contains("hole"), "{e}");
+}

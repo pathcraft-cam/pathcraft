@@ -2129,6 +2129,7 @@ dependencies = [
  "pathcraft-job",
  "pathcraft-linking",
  "pathcraft-mesh",
+ "pathcraft-nest",
  "pathcraft-oracle",
  "pathcraft-post",
  "pathcraft-reference",
@@ -2226,6 +2227,7 @@ name = "pathcraft-nest"
 version = "0.0.0"
 dependencies = [
  "jagua-rs",
+ "pathcraft-geom",
  "rand",
  "sparrow",
 ]

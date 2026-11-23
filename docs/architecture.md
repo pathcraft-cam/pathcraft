@@ -68,7 +68,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L1 | `pathcraft-ir` | Machine-neutral toolpath IR (§4) | L0 |
 | L1 | `pathcraft-import` | DXF, SVG, 3MF and STEP (§3) to geom/mesh; tessellation. Takes `&[u8]`, never touches the file system | L0 |
 | L2 | `pathcraft-strategy` | One module per operation kind (`facing`, `profile`, `pocket`, `adaptive`, `drill`, `dropcutter`, `waterline`, `zlevel`) behind a common `Strategy` trait, plus the shared selection, track, slope and unreachable-material code, the area an operation cuts (`area`), a setup's in-process material (`material`), engagement geometry (`engagement`), feed modulation (`feed`), 3D rest machining (`rest3d`), a part's outline for nesting (`outline`) and the order-preserving parallel map (`par`, §10) | L0, L1 |
-| L2 | `pathcraft-nest` | Nesting: part outlines packed onto a sheet with sparrow on jagua-rs, both behind the `nest` feature, off by default (ATTRIBUTION.md, "Nesting") | L0, L1 |
+| L2 | `pathcraft-nest` | Nesting: an outline as the packer's polygon (`shape`), the packing onto a sheet with holes with sparrow on jagua-rs (`pack`, behind the `nest` feature, ATTRIBUTION.md "Nesting"), the layout check in `f64` (`check`) | L0, L1 |
 | L3 | `pathcraft-linking` | Entries (plunge, ramp, helix), leads, retract policy, ordering, keep-down links, feeds within the machine's limits (`crates/linking/src/`) | L0–L2 |
 | L4 | `pathcraft-post` | Post processors: IR to joint values (inverse kinematics) to text, driven by dialect data (§6) | L0–L3 |
 | L4 | `pathcraft-gcode` | G-code lexer, parser and modal interpreter producing canonical motions (§7) | **geom only** |
@@ -345,7 +345,7 @@ verification reference (`reference::select`) implement these rules independently
 2D job is verified against").
 
 **Nesting.** A setup's `nesting` holds the instances of parts on its stock and the parameters
-a packing keeps. The packing is a random, timed search, so its result is data of the job: every
+a packing keeps. The packing is a random search, so its result is data of the job: every
 instance carries the `placement` stored for it, and G-code follows from the file alone (§10).
 
 * An **instance** is `{ id, part, placement }`; instance ids are unique in the job. A
@@ -375,8 +375,25 @@ instance carries the `placement` stored for it, and G-code follows from the file
   `box` stock (a `from_part` stock would follow the instances it should hold). Whether an
   instance lies on the stock needs the part's geometry: the engine refuses an instance whose
   bounding box reaches beyond the stock, seen along the axis, when it reads the setup's parts
-  (`invalid_job` at the instance's `placement`). Whether instances overlap each other, a
-  keep-out, a flaw or a fixture is not checked: it needs the parts' outlines.
+  (`invalid_job` at the instance's `placement`). There it also checks the layout with the
+  parts' outlines (`pathcraft_nest::check`, `engine::nesting`): instances that overlap, lie on
+  a fixture, a keep-out or a flaw, or come closer than the separation are `nest_layout`
+  warnings at their placements, since the oracle judges the program against every placed part;
+  an instance in another's hole is `unsupported`.
+* **Packing** (`job.nest`, `commands/nest.rs`, `pathcraft-nest`). The **separation** between
+  the material of two parts, and between a part and a fixture's footprint, a keep-out or a
+  flaw, is the largest cutting diameter among the operations that machine the packed parts plus
+  the `gap` (a profile outside a part sweeps one tool diameter around it), or the command's
+  `separation`; a part's material stays on the stock. A part turns by its `nest_rotations`, or
+  by quarter turns when it has none. The sheet is the stock box with fixtures, keep-outs and
+  flaws as holes: sparrow's placement search (its left-bottom-fill construction) on a jagua-rs
+  layout, a number of attempts seeded from the job, never the clock. sparrow's strip-length
+  optimiser is not used: its collision tracker takes no holes and its container is a plain
+  strip. The outlines go to the packer as simple polygons that hold them (holes filled, arcs
+  replaced by edges outside them, several regions by their convex hull), grown by half the
+  separation plus a margin for the packer's `f32`; its placements are checked with the true
+  outlines in `f64` before they are stored, as one undo step. Parts that find no place are a
+  `does_not_fit` error naming them.
 
 **Operations.** Each kind's fields and defaults are in the schema; its algorithm, with its
 source, in the strategy module's `//!` docs:
@@ -1196,7 +1213,8 @@ editing, with its undo and redo stacks (`job.new`, `job.open`, `job.get`, `job.s
 or creating a job over unsaved edits is `unsaved_changes` unless `discard: true`. Edits are
 `job.edit` (a JSON Patch, RFC 6902, so every field is editable with one general command),
 `op.add`, `op.update` (a JSON Merge Patch, RFC 7396, of one operation by its stable id),
-`op.remove`, `op.move`, `job.rename`, `part.transform` (a part's transform changed by steps,
+`op.remove`, `op.move`, `job.rename`, `job.nest` (a setup's instances packed onto its stock,
+"Nesting" in §3), `part.transform` (a part's transform changed by steps,
 move, turn, mirror, scale and lay flat, in the job frame or a setup's workpiece frame; exact at
 quarter turns and axis mirrors, its moved column on the placement grid), `job.undo` and
 `job.redo`. An item's id is its one name,
@@ -1728,9 +1746,10 @@ Linux x86_64 run is on.
   optional dependencies, and is only turned on by another portable crate's native feature; the
   native-only walk does not follow it. `wasm-check` builds without it, and `pathcraft-import`
   refuses to compile it for wasm32.
-* **Gated features.** `nest` of `pathcraft-nest` is off by default; `cargo xtask ci` lints and
-  tests the workspace with it, `layers` and `wasm-check` check it, and `deny.toml` checks its
-  graph (`GATED_FEATURES` in `xtask`).
+* **Gated features.** `nest` of `pathcraft-nest` is off by default and turned on by
+  `pathcraft-engine`'s default `nest` feature (without it `job.nest` is `unsupported`); `cargo
+  xtask ci` lints and tests the workspace with it, `layers` and `wasm-check` check it, and
+  `deny.toml` checks its graph (`GATED_FEATURES` in `xtask`).
 * **The `nest` exception** (owner, 2026-11-23): `nest` alone may reach `getrandom`, and on
   wasm32-unknown-unknown `web-time`, `wasm-bindgen` and `js-sys` (a JavaScript host), so that
   nesting runs natively and in the browser. `getrandom` is linked but never called (sparrow's
