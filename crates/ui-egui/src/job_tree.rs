@@ -403,6 +403,8 @@ pub fn label(node: &Selection) -> Option<String> {
         Selection::NewOp(_) => NEW_OPERATION.to_owned(),
         Selection::Program(id) => format!("Program of {id}"),
         Selection::Todo(t) => t.label(),
+        // The nesting editor (M5.20) is opened from the ribbon and has no row.
+        Selection::Nest(_) => return None,
     })
 }
 
@@ -907,6 +909,7 @@ impl Shell {
             | Selection::Parts
             | Selection::Setup(_)
             | Selection::NewSetup
+            | Selection::Nest(_)
             | Selection::Todo(Todo::Machine | Todo::Part | Todo::Setup) => Vec::new(),
         }
     }

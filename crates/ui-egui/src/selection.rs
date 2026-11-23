@@ -1,7 +1,8 @@
 //! What the 3D view's selection does in the shell (architecture §9.1, M2b.6).
 //!
 //! Hovering and picking are the view's own state (`view3d::ViewSelection`), never a command.
-//! A click shows what it picked: a part or a contour selects its part in the inspector (a
+//! A click shows what it picked: a part, an instance of a part placed by nesting (named by its
+//! id, its box outlined, M5.20) or a contour selects its part in the inspector (a
 //! contour keeps an operation that is being edited, whose editor says how its contours are
 //! chosen), a toolpath
 //! segment selects its operation and makes its G-code line the G-code tab's current line, and
@@ -56,7 +57,7 @@ impl Shell {
                     self.select_nothing();
                 }
             }
-            Some(Picked::Part { id }) => {
+            Some(Picked::Part { id }) | Some(Picked::Instance { part: id, .. }) => {
                 if has_part(self, &id) {
                     self.select(Selection::Part(id));
                 }
@@ -123,6 +124,13 @@ impl Shell {
                 }
                 if let Some(s) = &sel.segment {
                     theme::label(ui, Picked::Segment(s.clone()).describe());
+                }
+                if let Some((part, instance)) = &sel.instance {
+                    let p = Picked::Instance {
+                        part: part.clone(),
+                        instance: instance.clone(),
+                    };
+                    theme::label(ui, p.describe());
                 }
                 if ui
                     .add(ActionButton::new(CLEAR_PICKS).icon(Icon::Remove))

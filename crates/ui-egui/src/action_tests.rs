@@ -495,6 +495,14 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click(crate::move_turn::CANCEL);
     s.click("Part block");
     s.click("Remove part block");
+    // The Nest group (M5.20): the nesting editor, closed with nothing sent; opened again, its
+    // Nest, one `job.nest`, which Undo takes back.
+    s.click(crate::nest::NEST);
+    s.click(crate::nest::CLOSE);
+    s.click(crate::nest::NEST);
+    s.click(crate::nest::APPLY);
+    s.click("Job");
+    s.click("Undo");
 
     // Passing calculations, the view, export.
     s.click("Calculate all");

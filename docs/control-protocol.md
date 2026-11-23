@@ -118,7 +118,7 @@ effects. So a command from the channel runs between UI actions, never during one
 requests of one connection run in the order sent. A connection waits for each answer before it
 reads its next line.
 
-A long command (`job.run`, `sim.render_png`, `sim.stock`, `part.import`, `view.scene`), whether
+A long command (`job.run`, `job.nest`, `sim.render_png`, `sim.stock`, `part.import`, `view.scene`), whether
 the UI or `command.run` started it, runs while the window keeps drawing. Meanwhile a
 `command.run`, and every request that arrives after it, waits in order until the long command is
 done; a `ui.state` or `ui.screenshot` before them is answered at once, and a `ui.cancel` always

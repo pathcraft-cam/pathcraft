@@ -167,11 +167,16 @@ pub struct ViewSelection {
     pub contours: Option<(String, Vec<usize>)>,
     /// A picked toolpath segment.
     pub segment: Option<SegmentPick>,
+    /// A picked instance of a part (M5.20): the part's id and the instance's.
+    pub instance: Option<(String, String)>,
 }
 
 impl ViewSelection {
     pub fn is_empty(&self) -> bool {
-        self.part.is_none() && self.contours.is_none() && self.segment.is_none()
+        self.part.is_none()
+            && self.contours.is_none()
+            && self.segment.is_none()
+            && self.instance.is_none()
     }
 
     /// Applies a click: a plain click selects what it hit and nothing else (empty space clears
@@ -216,6 +221,12 @@ impl ViewSelection {
                     *self = ViewSelection::default();
                 }
                 self.segment = Some(s.clone());
+            }
+            Some(Picked::Instance { part, instance }) => {
+                if !toggle {
+                    *self = ViewSelection::default();
+                }
+                self.instance = Some((part.clone(), instance.clone()));
             }
         }
     }
@@ -1326,6 +1337,12 @@ impl View3d {
         }
         if let Some(s) = &self.selection.segment {
             selected.push(Picked::Segment(s.clone()));
+        }
+        if let Some((part, instance)) = &self.selection.instance {
+            selected.push(Picked::Instance {
+                part: part.clone(),
+                instance: instance.clone(),
+            });
         }
         let draw = |p: &Picked, stroke: egui::Stroke| {
             for [a, b] in scene.outline(p) {

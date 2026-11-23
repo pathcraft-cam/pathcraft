@@ -39,7 +39,8 @@
 //! * Geometry: Import (Import part… with the file dialog; the formats it reads in its
 //!   tooltip), Arrange (Lay flat, Move / turn, then Turn 90° about X, Y and Z, Mirror in X and
 //!   Y: the part selected in the job tree or the 3D view, each one `part.transform`,
-//!   [`crate::arrange`]).
+//!   [`crate::arrange`]), Nest (Nest parts…: the nesting editor of the active setup in the
+//!   inspector, whose *Nest* runs `job.nest`, [`crate::nest`]).
 //!   A part is placed on the stock, moved and scaled in its inspector;
 //! * Toolpaths: Add 2D, and Add 3D once the job format has 3D operations (one button per
 //!   operation kind), and Calculate (Calculate setup) while the job has more than one setup:
@@ -99,7 +100,7 @@ pub fn entry_point(tab: RibbonTab) -> &'static str {
 pub fn groups(tab: RibbonTab, setups: usize) -> Vec<&'static str> {
     match tab {
         RibbonTab::Job => vec!["New", "File", "History", "Setups", "Tools", "Preferences"],
-        RibbonTab::Geometry => vec!["Import", "Arrange"],
+        RibbonTab::Geometry => vec!["Import", "Arrange", "Nest"],
         RibbonTab::Toolpaths => {
             let mut g = vec!["Add 2D"];
             if OP_KINDS.iter().any(|(k, _)| KINDS_3D.contains(k)) {
@@ -135,6 +136,7 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         crate::arrange::MIRROR_Y => Icon::MirrorY,
         crate::arrange::LAY_FLAT => Icon::LayFlat,
         crate::move_turn::MOVE_TURN => Icon::MoveTurn,
+        crate::nest::NEST => Icon::Nest,
         "Add facing" => Icon::Facing,
         "Add profile" => Icon::Profile,
         "Add pocket" => Icon::Pocket,
@@ -152,7 +154,7 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
 /// What a ribbon or strip button does, in plain words, for its tooltip (the start screen's
 /// buttons too).
 pub fn what(label: &str) -> Option<&'static str> {
-    if let Some(w) = crate::arrange::what(label) {
+    if let Some(w) = crate::arrange::what(label).or_else(|| crate::nest::what(label)) {
         return Some(w);
     }
     Some(match label {
@@ -666,6 +668,18 @@ impl Shell {
             });
             if let Some(label) = clicked {
                 self.arrange(label);
+            }
+        });
+        // Copies of the parts packed onto the active setup's stock (M5.20, `crate::nest`).
+        theme::ribbon_group(ui, "Nest", |ui| {
+            let why = self.nest_why_not().err();
+            if ribbon_button(
+                ui,
+                crate::nest::NEST,
+                Size::Large,
+                why.as_deref().map_or(Ok(()), Err),
+            ) {
+                self.open_nest();
             }
         });
     }

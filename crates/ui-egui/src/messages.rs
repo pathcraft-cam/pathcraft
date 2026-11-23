@@ -113,8 +113,10 @@ pub mod code {
     /// A command or an action that runs one was asked for while a long command runs; it did
     /// not run (M2e.8).
     pub const COMMAND_RUNNING: &str = "command_running";
+    /// Copies of the parts were placed on the stock (M5.20): how many, how far apart, the seed.
+    pub const NESTED: &str = "nested";
 
-    pub const ALL: [&str; 30] = [
+    pub const ALL: [&str; 31] = [
         START_UP,
         INVALID_FIELD,
         NOTHING_CHANGED,
@@ -145,6 +147,7 @@ pub mod code {
         SHOW_FOLDER_FAILED,
         PREFS_NOT_SAVED,
         COMMAND_RUNNING,
+        NESTED,
     ];
 }
 
@@ -383,6 +386,15 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
          action ran nothing: PathCraft runs one command at a time, in order.",
         "Wait until the command named at the top right is done, then try again.",
     ),
+    ui(
+        code::NESTED,
+        "Parts nested",
+        "Copies of the parts were placed on the stock by the nesting search and stored in the \
+         job as one change: the message says how many, the least distance kept between them \
+         (the largest tool's diameter plus the gap), the closest they came and the seed.",
+        "Calculate to machine every copy where it lies; Undo takes the nest back. Nest again \
+         with another seed or more attempts for another layout.",
+    ),
 ];
 
 /// The explanation of an engine code or of one of the shell's own.
@@ -434,6 +446,7 @@ impl Shell {
             Scope::Edit(key) if key.starts_with("setup:") || key == "new-setup" => {
                 "properties".to_owned()
             }
+            Scope::Edit(key) if key.starts_with("nest:") => "nesting".to_owned(),
             _ => scope.label(),
         }
     }
@@ -456,6 +469,7 @@ impl Scope {
                 Some(("setup", id)) => format!("setup {id}"),
                 Some(("part", id)) => format!("part {id}"),
                 Some(("tool", id)) => format!("tool {id}"),
+                Some(("nest", id)) => format!("nesting of setup {id}"),
                 _ => key.replace('-', " "),
             },
         }

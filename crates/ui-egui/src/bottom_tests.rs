@@ -34,7 +34,7 @@ const STAR_DXF: &[u8] = include_bytes!("../../../corpus/14-star-pocket/part.dxf"
 pub(crate) struct Files(Rc<RefCell<BTreeMap<String, Vec<u8>>>>);
 
 impl Files {
-    fn with(files: &[(&str, &[u8])]) -> Files {
+    pub(crate) fn with(files: &[(&str, &[u8])]) -> Files {
         let f = Files::default();
         for (path, bytes) in files {
             f.0.borrow_mut().insert((*path).to_owned(), bytes.to_vec());

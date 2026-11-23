@@ -112,6 +112,10 @@ pub(crate) enum Place {
     /// A new operation appended to setup `n`; the engine gives it the first free `op-<n>` id
     /// when it has none.
     NewOp(usize),
+    /// No value of the job: the parameters of a command (the *Nest* editor's, M5.20,
+    /// `crate::nest`), which the command checks itself. Leaving a field checks nothing against
+    /// the job validator.
+    Params,
 }
 
 /// A rename of an item by its editor (M2c.1): its kind as `job.references` and `job.rename`
@@ -507,6 +511,9 @@ impl Shell {
     ///
     /// A changed Name renames the item wherever the job names it (M2c.1), as the edit will.
     fn edited_job(&mut self, place: &Place, value: &Value) -> Option<(Value, String)> {
+        if matches!(place, Place::Params) {
+            return None;
+        }
         let rename = self.rename_of(place, value);
         let references = match &rename {
             Some(r) => self.references(r),
@@ -528,7 +535,7 @@ impl Shell {
                     .ok()
                     .flatten()
             }
-            Place::Append(_) => None,
+            Place::Append(_) | Place::Params => None,
         };
         let value = match resolved {
             Some((op, entry)) => {
@@ -571,6 +578,8 @@ impl Shell {
                     None => ptr,
                 }
             }
+            // A command's parameters put nothing into the job (returned above).
+            Place::Params => return None,
         };
         Some((job, base))
     }
@@ -748,6 +757,7 @@ impl Shell {
                     Selection::NewSetup => self.new_setup_editor(ui),
                     Selection::Op(id) => self.op_editor(ui, &id),
                     Selection::NewOp(kind) => self.new_op_editor(ui, &kind),
+                    Selection::Nest(setup) => self.nest_editor(ui, &setup),
                     Selection::Program(id) => self.program_inspector(ui, &id),
                     // A placeholder of the tree (M2b.18): where its step is done.
                     Selection::Todo(t) => self.todo_inspector(ui, &t),
@@ -1135,6 +1145,8 @@ impl Shell {
             Place::At(p) => p.clone(),
             Place::Append(p) => p.clone(),
             Place::NewOp(s) => format!("/setups/{s}/operations"),
+            // A command's parameters are no patch of the job.
+            Place::Params => return,
         };
         let mut ops = json_patch(&base, old, new);
         if ops.is_empty() {

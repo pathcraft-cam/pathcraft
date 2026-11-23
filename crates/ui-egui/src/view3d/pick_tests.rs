@@ -56,6 +56,7 @@ pub(super) fn scene() -> Scene {
     .to_vec();
     Scene {
         wcs_origin: None,
+        instances: vec![],
         setup: "top".into(),
         frame: Frame::Workpiece,
         stock: None,
@@ -336,6 +337,7 @@ fn during_playback_the_path_run_so_far_is_picked_with_its_step_and_line() {
 fn empty_scenes_and_hostile_queries_pick_nothing() {
     let c = top_camera();
     let mut empty = PickScene::new(Scene {
+        instances: vec![],
         setup: "top".into(),
         frame: Frame::Job,
         wcs_origin: None,
