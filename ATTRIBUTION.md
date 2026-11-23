@@ -1,9 +1,11 @@
 # Attribution
 
 Every third-party dependency and every asset in PathCraft, with its licence (AGENTS.md rules 5
-and 8). `cargo deny check licenses` and `cargo xtask assets` enforce parts of this file; the
-licences below were verified from the licence files in each crate, not from its `license` field
-alone.
+and 8). `cargo deny check licenses`, `cargo xtask attribution` and `cargo xtask assets` enforce
+parts of this file; the licences below were verified from the licence files in each crate, not
+from its `license` field alone. `cargo xtask attribution` holds the "Dependencies" tables to the
+graph `cargo metadata` resolves for every release target (and for `fuzz/`): each crate has a row
+at its locked version.
 
 ## Dependencies
 
@@ -46,8 +48,8 @@ crates that influence output; dev-only crates are not audited.
 | `rayon-core` | 1.13.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | via rayon | the thread pool (native only); no float code outside its tests; `build.rs` only prints a rerun line (its `links` key keeps one copy), no C |
 | `crossbeam-deque` | 0.8.8 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | via rayon-core | rayon's work queues; no float code |
 | `crossbeam-epoch` | 0.9.21 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | via crossbeam-deque | rayon's work queues; no float code |
-| `crossbeam-utils` | 0.8.23 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | via rayon-core, crossbeam-deque, crossbeam-epoch | synchronisation primitives; no float code |
-| `either` | 1.19.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | via rayon | a sum type; no float code |
+| `crossbeam-utils` | 0.8.23 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | via rayon-core, crossbeam-deque, crossbeam-epoch; in the desktop UI graph through winit for other targets only (Android, iOS, web, Redox) | synchronisation primitives; no float code |
+| `either` | 1.19.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | via rayon; the desktop UI through egui (L6/L7); the `step` feature through itertools | a sum type; no float code |
 | `pulldown-cmark` | 0.13.6 | MIT | `LICENSE` | yes | xtask (`cargo xtask site`, the docs site: Markdown to HTML; default features off, `html` on; a dev tool, not shipped) | dev only: the site, not G-code or any command output; its `build.rs` is empty without the `gen-tests` feature, no C |
 | `pulldown-cmark-escape` | 0.11.0 | MIT | `LICENSE` | yes | via pulldown-cmark (HTML escaping) | dev only |
 | `unicase` | 2.10.0 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | via pulldown-cmark (case-insensitive link labels) | dev only |
@@ -70,8 +72,10 @@ Notes:
   everyone who receives PathCraft under MIT as well (AGENTS.md rule 5): a binary built with the
   `step` feature carries Apache-2.0's notice and attribution conditions for them.
 * **Maintenance**: `ruststep`'s last release is 0.4.0 of 2024-09-20, and its repository's last
-  commit is of 2025-03-20. Its parser panics on an integer or an exponent beyond `i64`; the
-  import catches that at its one documented boundary (architecture §3).
+  commit is of 2025-03-20 (`ricosjp/ruststep@cd89e5a`, read 2026-11-23); that commit still
+  depends on `proc-macro-error` and still panics as 0.4.0 does. Its parser panics on an integer
+  or an exponent beyond `i64`; the import catches that at its one documented boundary
+  (architecture §3).
 * **Transcendental audit (architecture §10)**: `ruststep`'s parser calls no transcendental
   function and computes no geometry; it reads a real with `std`'s correctly rounded
   `str::parse::<f64>`. Every point of the mesh is PathCraft's own arithmetic, through `geom::m`.
@@ -275,9 +279,12 @@ audited for transcendental calls. Each row was generated from the lock file and 
 files read in the crate source (`~/.cargo/registry/src`); where a crate ships no licence file,
 the files at the repository commit it was published from (`.cargo_vcs_info.json`) were read.
 "Used by" names the dependency that pulls the crate in and the Tier 1 desktops it is built for.
-Crates that appear in `Cargo.lock` but are built for no target with the features in use
-(egui_glow, glutin, glow and their helpers; glifo, for vello_cpu's unused `text` feature) are
-not listed.
+Some crates of the graph are compiled for no target with the features in use: optional
+dependencies that `cargo metadata` resolves although their feature is off (eframe's `glow`
+backend: egui_glow, glutin and its helpers; glifo, for vello_cpu's `text` feature; termcolor;
+five objc2 framework crates). `cargo tree` and `cargo deny` leave them out; their rows say "not
+compiled". Crates that are only in `Cargo.lock` and in no graph (objc2-ui-kit's optional iOS
+frameworks, such as objc2-cloud-kit) are not listed.
 
 Notes:
 
@@ -362,6 +369,7 @@ Notes:
 | `calloop-wayland-source` | 0.4.1 | MIT | `LICENSE.txt` | yes | eframe; Linux | UI only (L6/L7); does not reach G-code or any command output |
 | `cc` | 1.8.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; Linux | build time only |
 | `cfg_aliases` | 0.2.2 | MIT | `LICENSE`, `NOTICES.md` | yes | winit; Linux/Windows/macOS | build time only |
+| `cgl` | 0.3.2 | MIT OR Apache-2.0 | `COPYING`, `LICENSE-APACHE`, `LICENSE-MIT` | yes | glutin; macOS | not compiled: an optional dependency whose feature is off, which `cargo metadata` still resolves (see the text above the notes) |
 | `clipboard-win` | 5.4.3 | BSL-1.0 | none in the crate; `LICENSE` at `DoumanAsh/clipboard-win@ed27008ae5` (its published commit) | no MIT option: BSL-1.0 (allowed; notice condition) | eframe; Windows | UI only (L6/L7); does not reach G-code or any command output |
 | `codespan-reporting` | 0.13.1 | Apache-2.0 | `LICENSE` | **Apache-2.0 only** | eframe; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `color` | 0.3.3 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
@@ -371,7 +379,6 @@ Notes:
 | `core-foundation-sys` | 0.8.7 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `core-graphics` | 0.23.2 | MIT OR Apache-2.0 | `COPYRIGHT`, `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `core-graphics-types` | 0.1.3 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; macOS | UI only (L6/L7); does not reach G-code or any command output |
-| `crossbeam-utils` | 0.8.23 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7) through it; also linked through rayon (Dependencies table), no float code |
 | `crunchy` | 0.2.4 | MIT | `LICENSE` | yes | eframe; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
 | `cursor-icon` | 1.2.0 | MIT OR Apache-2.0 OR Zlib | `LICENSE-APACHE`, `LICENSE-MIT`, `LICENSE-ZLIB` | yes | winit; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `dispatch` | 0.2.0 | MIT | **none**: no licence file in the crate or its repository (`SSheldon/rust-dispatch`); only the `license = "MIT"` field | yes | winit; macOS | UI only (L6/L7); does not reach G-code or any command output |
@@ -385,8 +392,8 @@ Notes:
 | `egui` | 0.37.0 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `emilk/egui@841a328ba2` (the `0.37.0` tag; its published commit 7c0b404022 is not on GitHub) | yes | ui-egui, app (GUI toolkit); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `egui-wgpu` | 0.37.0 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `emilk/egui@841a328ba2` (the `0.37.0` tag; its published commit 7c0b404022 is not on GitHub) | yes | eframe; ui-egui (the 3D view's paint callback, feature `wgpu`); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `egui-winit` | 0.37.0 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `emilk/egui@841a328ba2` (the `0.37.0` tag; its published commit 7c0b404022 is not on GitHub) | yes | eframe; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `egui_glow` | 0.37.0 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `emilk/egui@841a328ba2` (the `0.37.0` tag; its published commit 7c0b404022 is not on GitHub) | yes | eframe (its `glow` feature, off); Linux/Windows/macOS/web | not compiled: an optional dependency whose feature is off, which `cargo metadata` still resolves (see the text above the notes) |
 | `egui_kittest` | 0.37.0 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `emilk/egui@9d317be94f` (its published commit) | yes | ui-egui (dev, `harness` feature: headless test harness); pathcraft (feature `snapshot`, with its `wgpu` feature: the offscreen snapshot example); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
-| `either` | 1.19.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7) through it; also linked through rayon (Dependencies table), no float code |
 | `emath` | 0.37.0 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `emilk/egui@841a328ba2` (the `0.37.0` tag; its published commit 7c0b404022 is not on GitHub) | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `epaint` | 0.37.0 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `emilk/egui@841a328ba2` (the `0.37.0` tag; its published commit 7c0b404022 is not on GitHub) | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `epaint_default_fonts` | 0.37.0 | (MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0 | none for the code in the crate; `fonts/UFL.txt`, `fonts/OFL.txt`, `fonts/Hack-Regular.txt` (MIT and Bitstream Vera), `fonts/emoji-icon-font-mit-license.txt`, `fonts/egui-icons.txt` (a subset of emoji-icon-font, its MIT licence) | no (fonts: OFL-1.1, Ubuntu Font Licence; D45, this crate only) | epaint (`default_fonts` and `monochrome_emoji_fonts`, the bundled UI fonts); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
@@ -411,7 +418,12 @@ Notes:
 | `getrandom` | 0.3.4 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; winit; Linux | UI only (L6/L7); does not reach G-code or any command output |
 | `getrandom` | 0.4.3 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | build time only |
 | `gl_generator` | 0.14.0 | Apache-2.0 | none in the crate; `LICENSE` at `brendanzab/gl-rs@ea503e8d5f` (its published commit) | **Apache-2.0 only** | eframe; Windows | build time only |
+| `glifo` | 0.3.0 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | vello_cpu (its `text` feature, off); Linux/Windows/macOS/web | not compiled: an optional dependency whose feature is off, which `cargo metadata` still resolves (see the text above the notes) |
 | `glow` | 0.17.0 | MIT OR Apache-2.0 OR Zlib | `LICENSE-APACHE`, `LICENSE-MIT`, `LICENSE-ZLIB` | yes | eframe; Linux/Windows | UI only (L6/L7); does not reach G-code or any command output |
+| `glutin` | 0.32.3 | Apache-2.0 | `LICENSE` | **Apache-2.0 only** | eframe (its `glow` feature, off); Linux/Windows/macOS | not compiled: an optional dependency whose feature is off, which `cargo metadata` still resolves (see the text above the notes) |
+| `glutin-winit` | 0.5.0 | MIT | `LICENSE` | yes | eframe (its `glow` feature, off); Linux/Windows/macOS | not compiled: an optional dependency whose feature is off, which `cargo metadata` still resolves (see the text above the notes) |
+| `glutin_egl_sys` | 0.7.1 | Apache-2.0 | `LICENSE` | **Apache-2.0 only** | glutin; Linux/Windows | not compiled: an optional dependency whose feature is off, which `cargo metadata` still resolves (see the text above the notes) |
+| `glutin_glx_sys` | 0.6.1 | Apache-2.0 | `LICENSE` | **Apache-2.0 only** | glutin; Linux | not compiled: an optional dependency whose feature is off, which `cargo metadata` still resolves (see the text above the notes) |
 | `glutin_wgl_sys` | 0.6.1 | Apache-2.0 | `LICENSE` | **Apache-2.0 only** | eframe; Windows | UI only (L6/L7); does not reach G-code or any command output |
 | `gpu-allocator` | 0.28.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe; Linux/Windows | UI only (L6/L7); does not reach G-code or any command output |
 | `guillotiere` | 0.7.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
@@ -439,8 +451,8 @@ Notes:
 | `libloading` | 0.8.9 | ISC | `LICENSE` | no MIT option: ISC (allowed; notice condition) | winit; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `libredox` | 0.1.25 | MIT | `LICENSE` | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
 | `linebender_resource_handle` | 0.1.1 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
-| `linux-raw-sys` | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | `COPYRIGHT`, `LICENSE-APACHE`, `LICENSE-Apache-2.0_WITH_LLVM-exception`, `LICENSE-MIT` | yes | winit; Linux | UI only (L6/L7); does not reach G-code or any command output |
 | `linux-raw-sys` | 0.4.15 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | `COPYRIGHT`, `LICENSE-APACHE`, `LICENSE-Apache-2.0_WITH_LLVM-exception`, `LICENSE-MIT` | yes | winit; Linux | UI only (L6/L7); does not reach G-code or any command output |
+| `linux-raw-sys` | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | `COPYRIGHT`, `LICENSE-APACHE`, `LICENSE-Apache-2.0_WITH_LLVM-exception`, `LICENSE-MIT` | yes | winit; Linux | UI only (L6/L7); does not reach G-code or any command output |
 | `litrs` | 1.0.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `lock_api` | 0.4.14 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `log` | 0.4.35 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; winit; rfd; pathcraft (captures rfd's failures); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
@@ -461,12 +473,17 @@ Notes:
 | `objc2` | 0.6.5 | MIT | none in the crate; `LICENSE.md` at `madsmtm/objc2@d7d2fa23ce` (its published commit); it notes that the crates derive from Apple SDK headers (Xcode licence), see the note below the table | yes | eframe; rfd; macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `objc2-app-kit` | 0.2.2 | MIT | none in the crate; `LICENSE.txt` at `madsmtm/objc2@e282618be4` (its published commit) | yes | winit; macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `objc2-app-kit` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | none in the crate; `LICENSE.md` at `madsmtm/objc2@7b1abfd750` (its published commit); it notes that the crates derive from Apple SDK headers (Xcode licence), see the note below the table | yes | eframe; rfd; macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `objc2-core-data` | 0.2.2 | MIT | none in the crate; `LICENSE.txt` at `madsmtm/objc2@e282618be4` (its published commit) | yes | objc2-app-kit 0.2.2 (its `objc2-core-data` feature, off); macOS | not compiled: an optional dependency whose feature is off, which `cargo metadata` still resolves (see the text above the notes) |
 | `objc2-core-foundation` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | none in the crate; `LICENSE.md` at `madsmtm/objc2@7b1abfd750` (its published commit); it notes that the crates derive from Apple SDK headers (Xcode licence), see the note below the table | yes | eframe; rfd; macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `objc2-core-graphics` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | none in the crate; `LICENSE.md` at `madsmtm/objc2@7b1abfd750` (its published commit); it notes that the crates derive from Apple SDK headers (Xcode licence), see the note below the table | yes | eframe; macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `objc2-core-image` | 0.2.2 | MIT | none in the crate; `LICENSE.txt` at `madsmtm/objc2@e282618be4` (its published commit) | yes | objc2-app-kit 0.2.2 (its `objc2-core-image` feature, off); macOS | not compiled: an optional dependency whose feature is off, which `cargo metadata` still resolves (see the text above the notes) |
 | `objc2-encode` | 4.1.0 | MIT | none in the crate; `LICENSE.md` at `madsmtm/objc2@8d214f5477` (its published commit); it notes that the crates derive from Apple SDK headers (Xcode licence), see the note below the table | yes | winit; macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `objc2-foundation` | 0.2.2 | MIT | none in the crate; `LICENSE.txt` at `madsmtm/objc2@e282618be4` (its published commit) | yes | winit; macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `objc2-foundation` | 0.3.2 | MIT | none in the crate; `LICENSE.md` at `madsmtm/objc2@7b1abfd750` (its published commit); it notes that the crates derive from Apple SDK headers (Xcode licence), see the note below the table | yes | eframe; rfd; macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `objc2-io-surface` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | none in the crate; `LICENSE.md` at `madsmtm/objc2@7b1abfd750` (its published commit); it notes that the crates derive from Apple SDK headers (Xcode licence), see the note below the table | yes | objc2-core-graphics (its `objc2-io-surface` feature, off); macOS | not compiled: an optional dependency whose feature is off, which `cargo metadata` still resolves (see the text above the notes) |
+| `objc2-metal` | 0.2.2 | MIT | none in the crate; `LICENSE.txt` at `madsmtm/objc2@e282618be4` (its published commit) | yes | objc2-core-image, objc2-quartz-core 0.2.2; macOS | not compiled: an optional dependency whose feature is off, which `cargo metadata` still resolves (see the text above the notes) |
 | `objc2-metal` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | none in the crate; `LICENSE.md` at `madsmtm/objc2@7b1abfd750` (its published commit); it notes that the crates derive from Apple SDK headers (Xcode licence), see the note below the table | yes | eframe; macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `objc2-quartz-core` | 0.2.2 | MIT | none in the crate; `LICENSE.txt` at `madsmtm/objc2@e282618be4` (its published commit) | yes | objc2-app-kit 0.2.2 (its `objc2-quartz-core` feature, off); macOS | not compiled: an optional dependency whose feature is off, which `cargo metadata` still resolves (see the text above the notes) |
 | `objc2-quartz-core` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | none in the crate; `LICENSE.md` at `madsmtm/objc2@7b1abfd750` (its published commit); it notes that the crates derive from Apple SDK headers (Xcode licence), see the note below the table | yes | eframe; macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `objc2-ui-kit` | 0.2.2 | MIT | none in the crate; `LICENSE.txt` at `madsmtm/objc2@e282618be4` (its published commit) | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
 | `objc2-ui-kit` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | none in the crate; `LICENSE.md` at `madsmtm/objc2@7b1abfd750` (its published commit); it notes that the crates derive from Apple SDK headers (Xcode licence), see the note below the table | yes | eframe; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
@@ -505,8 +522,8 @@ Notes:
 | `redox_syscall` | 0.4.1 | MIT | `LICENSE` | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
 | `redox_syscall` | 0.5.18 | MIT | `LICENSE` | yes | egui; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
 | `redox_syscall` | 0.9.4 | MIT | `LICENSE` | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
-| `rfd` | 0.18.0 | MIT | `LICENSE`, and `src/backend/xdg_desktop_portal/window_identifier/LICENSE` (MIT) | yes | pathcraft (the native open and save dialogs, feature `xdg-portal` only, M2b.5); Linux/Windows/macOS | UI only (L7); picks paths, does not reach G-code or any command output |
 | `renderdoc-sys` | 1.1.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe; Linux/Windows | UI only (L6/L7); does not reach G-code or any command output |
+| `rfd` | 0.18.0 | MIT | `LICENSE`, and `src/backend/xdg_desktop_portal/window_identifier/LICENSE` (MIT) | yes | pathcraft (the native open and save dialogs, feature `xdg-portal` only, M2b.5); Linux/Windows/macOS | UI only (L7); picks paths, does not reach G-code or any command output |
 | `rustc-hash` | 1.1.0 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `rustc-hash` | 2.1.3 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `rustc_version` | 0.4.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | build time only |
@@ -536,6 +553,7 @@ Notes:
 | `static_assertions` | 1.1.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `strict-num` | 0.1.1 | MIT | `LICENSE` | yes | winit; Linux | UI only (L6/L7); does not reach G-code or any command output |
 | `syn` | 2.0.119 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; winit; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `termcolor` | 1.4.1 | Unlicense OR MIT | `COPYING`, `LICENSE-MIT`, `UNLICENSE` | yes (MIT) | codespan-reporting (its `termcolor` feature, off); Linux/Windows/macOS/web | not compiled: an optional dependency whose feature is off, which `cargo metadata` still resolves (see the text above the notes) |
 | `thiserror` | 1.0.69 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; Linux | UI only (L6/L7); does not reach G-code or any command output |
 | `thiserror` | 2.0.21 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; winit; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `thiserror-impl` | 1.0.69 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; Linux | UI only (L6/L7); does not reach G-code or any command output |
