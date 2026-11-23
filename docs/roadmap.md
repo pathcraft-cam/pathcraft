@@ -729,15 +729,11 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 - The D53 job on the hemisphere R25 (`corpus/17-hemisphere-r25`; test
   `the_d53_job_on_the_hemisphere_r25_leaves_the_analytic_scallop_and_covers_99_percent`,
-  ignored, 35 minutes): ball R3, raster at stepover 1.0 mm up to 45°, waterline at step-down
-  0.8 mm from 45°. The scallop near the top lies in the oracle.md §3 band (0.0343 mm normal to
-  the sphere, band [0.0310, 0.0375]); the coverage within scallop_max + tol is 92.2 %, short of
-  the M3 criterion's 99 %: the cells past the oracle's achievable-surface work cap
-  (`PROFILE_WORK_CAP`; 90 515 cells, 7.76 % of the stock's, mostly the ball's fillet at the
-  dome's foot) count as uncovered; 0.06 % of the stock is uncovered otherwise. The cap and the
-  run time (about 50 ms a move on this mesh, most of it the exact part check of the ball
-  against every triangle in reach) are the owner's (oracle paths, D33); until they change, the
-  part's corpus job is Z-level roughing and the D53 job runs only in that test. Constant-scallop
+  about 50 s): ball R3, raster at stepover 1.0 mm up to 45°, waterline at step-down 0.8 mm
+  from 45°. The scallop near the top lies in the oracle.md §3 band (0.0343 mm normal to the
+  sphere, band [0.0310, 0.0375]) and the coverage within scallop_max + tol is 99.877 %. The
+  part's corpus job is Z-level roughing; making the D53 job its corpus job is open.
+  Constant-scallop
   waterline levels are a
   generator option D54 left open: at step-down 1.0 mm the waterline leaves normal cusps above
   scallop_max + tol between 45° and about 51°.

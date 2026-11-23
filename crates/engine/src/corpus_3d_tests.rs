@@ -265,10 +265,6 @@ zlevel_allowance! {
 /// normal to the surface (D54): the band from the sphere's centre outwards (the normal of a
 /// sphere), the coverage by the oracle.
 #[test]
-#[ignore = "about 35 minutes: the oracle sweeps a ball and checks it exactly against the 35 904 \
-            triangles of the whole hemisphere along 40 000 moves; and it fails today, coverage \
-            92.2 %: the cells the oracle's achievable-surface work cap leaves unjudged count as \
-            uncovered (docs/roadmap.md, Open)"]
 fn the_d53_job_on_the_hemisphere_r25_leaves_the_analytic_scallop_and_covers_99_percent() {
     let checked = check(d53_job());
     let g = &checked.generated;
