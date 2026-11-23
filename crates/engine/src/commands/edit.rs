@@ -563,8 +563,8 @@ impl Command for Edit {
                    the job as the edit would have left it), nothing changes. `changed` lists the \
                    pointers of the values that changed. Removing an optional field sets it back \
                    to its default. Call it for any change no other command makes (stock, WCS, \
-                   fixtures, tools, parts); `op.add` and `op.update` are shorter for \
-                   operations.\n\n\
+                   fixtures, tools, parts, a setup's `nesting` with its instances and their \
+                   placements); `op.add` and `op.update` are shorter for operations.\n\n\
                    Errors: `invalid_params` when a patch operation does not apply: read the \
                    pointers again with `job.get`; `invalid_job`: fix the fields the diagnostics \
                    point at; `no_open_job`: call `job.open` or `job.new` first."
@@ -587,6 +587,32 @@ impl Command for Edit {
                     before: open_example(),
                     params: json!({ "patch": [
                         { "op": "replace", "path": "/setups/0/stock/shape/box/max/0", "value": -5 }
+                    ] }),
+                    expect: Expect::Error(code::INVALID_JOB.into()),
+                },
+                Example {
+                    title: "Place two instances of the part on the stock".into(),
+                    before: open_example(),
+                    params: json!({ "patch": [
+                        { "op": "add", "path": "/setups/0/nesting", "value": { "instances": [
+                            { "id": "block-1", "part": "block" },
+                            { "id": "block-2", "part": "block",
+                              "placement": { "offset": [50, 0, 0], "rotation_deg": 180 } }
+                        ] } }
+                    ] }),
+                    expect: Expect::Ok(Some(json!({
+                        "changed": ["/setups/0/nesting"],
+                        "modified": true, "undo": 1, "redo": 0
+                    }))),
+                },
+                Example {
+                    title: "Two instances with one id are rejected".into(),
+                    before: open_example(),
+                    params: json!({ "patch": [
+                        { "op": "add", "path": "/setups/0/nesting", "value": { "instances": [
+                            { "id": "block-1", "part": "block" },
+                            { "id": "block-1", "part": "block" }
+                        ] } }
                     ] }),
                     expect: Expect::Error(code::INVALID_JOB.into()),
                 },

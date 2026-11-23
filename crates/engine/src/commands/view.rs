@@ -446,6 +446,13 @@ impl Command for Scene {
             Some((index, setup))
         };
         let parts = pipeline::load_parts(ctx, &loaded, &mut diagnostics)?;
+        // A setup shows its instances where they are placed, on the stock or not.
+        let parts = match setup {
+            Some((index, _)) => {
+                crate::nesting::placed_parts(&loaded, index, parts, crate::nesting::Stock::Any)?
+            }
+            None => parts,
+        };
         let setup_id = setup.map(|(_, s)| s.id.clone()).unwrap_or_default();
         let (frame, origin, stock, start) = match setup {
             None => {

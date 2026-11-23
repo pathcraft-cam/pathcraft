@@ -282,7 +282,9 @@ impl Command for Run {
                    line (`sim.render_png` gives the failing run's `ops`, which name the operation \
                    of a line). Change the job where the finding points (the operation's heights, \
                    feeds or geometry, the stock, the fixtures) and run again; never edit the \
-                   G-code instead. `invalid_job`: fix the fields the diagnostics point at. `io`: \
+                   G-code instead. `invalid_job`: fix the fields the diagnostics point at; an \
+                   instance of the setup's `nesting` that reaches beyond the stock is one, \
+                   located at its `placement`. `io`: \
                    a part file cannot be read, or the output cannot be written (missing, or \
                    outside the MCP server's workspace roots). `part_changed`: a part file is not \
                    the one the job was made with (its SHA-256 differs from \

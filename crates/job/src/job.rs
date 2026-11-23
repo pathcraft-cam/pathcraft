@@ -127,6 +127,12 @@ pub struct Part {
     /// Units of the coordinates in the file; STL has none of its own. Default: `mm`.
     #[serde(default)]
     pub units_in_file: Units,
+    /// The turns (degrees) nesting may give an instance of this part, such as `[0, 180]` for a
+    /// part that must follow the grain: the `placement.rotation_deg` of every instance of the
+    /// part (`setups[].nesting.instances`) is one of them, up to full turns. At least one.
+    /// Default: any turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nest_rotations: Option<Vec<f64>>,
 }
 
 pub const IDENTITY: [[f64; 4]; 3] = [
@@ -195,7 +201,136 @@ pub struct Setup {
     /// derived from the drawing and the operations.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verify_part: Option<String>,
+    /// Parts placed on the stock, each as often as it has instances, and the parameters they
+    /// were packed with. Default: none (every part is machined once, where it lies).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nesting: Option<Nesting>,
     pub operations: Vec<Operation>,
+}
+
+/// Nesting of a setup (architecture §3, "Nesting"): the instances of parts on the stock with
+/// the placement stored for each, and the parameters a packing keeps. The placements are data
+/// of the job, so its G-code follows from the file alone (architecture §10).
+///
+/// A part with instances in the setup is machined there once per instance, and not where it
+/// lies itself: wherever the setup reads the part (an operation's geometry, `verify_part`), it
+/// reads all its instances, in the order of `instances`. A part without instances is machined
+/// where it lies.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Nesting {
+    /// The least distance (mm) a packing leaves between the material two instances keep, on
+    /// top of the room the tools need between them; 0 or more. Default: 0.
+    #[serde(default)]
+    pub gap: f64,
+    /// Places on the stock a packing puts no part in (besides the setup's fixtures).
+    /// Default: none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keep_outs: Vec<NestRegion>,
+    /// Flaws of the stock (a knot, a scratch, a hole from an earlier job) a packing puts no
+    /// part on. Default: none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flaws: Vec<NestRegion>,
+    /// The instances, in the order they are machined in. Default: none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub instances: Vec<Instance>,
+}
+
+/// The most instances a setup holds (a cap on input-sized work, AGENTS.md rule 3).
+pub const MAX_INSTANCES: usize = 4096;
+
+/// A place on the stock closed to parts: everything of the stock that `shape` covers, seen
+/// along the placements' axis.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NestRegion {
+    /// Default: empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// In the job frame, mm.
+    pub shape: FixtureShape,
+}
+
+/// One instance of a part on the stock.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Instance {
+    /// Unique among the instances of the whole job.
+    pub id: String,
+    /// A `parts[].id`.
+    pub part: String,
+    /// Default: where the part lies.
+    #[serde(default, skip_serializing_if = "Placement::is_identity")]
+    pub placement: Placement,
+}
+
+/// Where an instance lies on the stock: the part as its `transform` places it in the job
+/// frame, turned by `rotation_deg` about `axis` through the job frame's origin and then moved
+/// by `offset`. A placement moves a part in the plane of the stock only, so `offset` is
+/// perpendicular to `axis`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Placement {
+    /// The move in the job frame (mm), perpendicular to `axis`. Default: none.
+    #[serde(default, skip_serializing_if = "is_zero3")]
+    pub offset: [f64; 3],
+    /// The turn in degrees, counter-clockwise seen from the tip of `axis`. Default: 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rotation_deg: f64,
+    /// The unit vector the instance turns about, in the job frame: the tool axis of the
+    /// setup's operations. This build places parts about +Z only (`unsupported_axis_mode`
+    /// otherwise). Default: `[0, 0, 1]`.
+    #[serde(default = "axis_z", skip_serializing_if = "is_axis_z")]
+    pub axis: [f64; 3],
+}
+
+impl Default for Placement {
+    fn default() -> Self {
+        Placement {
+            offset: [0.0; 3],
+            rotation_deg: 0.0,
+            axis: AXIS_Z,
+        }
+    }
+}
+
+impl Placement {
+    /// Whether the placement leaves the part where it lies.
+    pub fn is_identity(&self) -> bool {
+        *self == Placement::default()
+    }
+}
+
+const AXIS_Z: [f64; 3] = [0.0, 0.0, 1.0];
+
+fn axis_z() -> [f64; 3] {
+    AXIS_Z
+}
+
+fn is_axis_z(a: &[f64; 3]) -> bool {
+    *a == AXIS_Z
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
+fn is_zero3(v: &[f64; 3]) -> bool {
+    *v == [0.0; 3]
+}
+
+impl Setup {
+    /// The setup's instances of part `part`, in order, with their indices in
+    /// `nesting.instances`.
+    pub fn instances_of<'a>(
+        &'a self,
+        part: &'a str,
+    ) -> impl Iterator<Item = (usize, &'a Instance)> + 'a {
+        self.nesting
+            .iter()
+            .flat_map(|n| n.instances.iter().enumerate())
+            .filter(move |(_, i)| i.part == part)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

@@ -378,6 +378,9 @@ impl Command for Region {
                 parts.insert(want, geom);
             }
         }
+        // The area of every instance the setup places (`crate::nesting`).
+        let parts =
+            crate::nesting::placed_parts(&candidate, si, parts, crate::nesting::Stock::Any)?;
         let bbox = |id: &str| -> Option<Aabb3> { parts.get(id).map(PartGeom::bbox) };
         let fail = |e: pathcraft_strategy::StrategyError| pipeline::strategy_error(&candidate, e);
         let mut c = pathcraft_strategy::Context::from_job(job, si, oi, &bbox).map_err(fail)?;

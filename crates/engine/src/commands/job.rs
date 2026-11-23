@@ -41,7 +41,10 @@ impl Command for Validate {
                    Errors: `invalid_job` with `diagnostics` listing every problem with a JSON \
                    pointer into the job (or line and column for syntax errors): fix each one and \
                    validate again. Multi-axis values this build cannot machine report \
-                   `unsupported_axis_mode`. `invalid_params` without exactly one of `path`, \
+                   `unsupported_axis_mode`. A setup's `nesting` is checked for its parameters \
+                   and each instance's id, part and placement; whether an instance lies on the \
+                   stock needs the part's file, so `job.run` checks that. `invalid_params` \
+                   without exactly one of `path`, \
                    `session: true` and `job`; `io` when the file cannot be read (missing, or \
                    outside the MCP server's workspace roots)."
                 .into(),
@@ -86,6 +89,27 @@ impl Command for Validate {
                         v["setups"][0]["operations"][0]["heights"] = serde_json::json!({ "step_down": 2 });
                     }) }),
                     expect: Expect::Ok(None),
+                },
+                Example { before: vec![],
+                    title: "Two instances of the part on the stock, the second a quarter turn on".into(),
+                    params: serde_json::json!({ "job": example_job_with(|v| {
+                        v["setups"][0]["nesting"] = serde_json::json!({ "gap": 2, "instances": [
+                            { "id": "block-1", "part": "block" },
+                            { "id": "block-2", "part": "block",
+                              "placement": { "offset": [80, 10, 0], "rotation_deg": 90 } }
+                        ] });
+                    }) }),
+                    expect: Expect::Ok(None),
+                },
+                Example { before: vec![],
+                    title: "An instance turned by an angle its part does not allow".into(),
+                    params: serde_json::json!({ "job": example_job_with(|v| {
+                        v["parts"][0]["nest_rotations"] = serde_json::json!([0, 180]);
+                        v["setups"][0]["nesting"] = serde_json::json!({ "instances": [
+                            { "id": "block-1", "part": "block", "placement": { "rotation_deg": 90 } }
+                        ] });
+                    }) }),
+                    expect: Expect::Error(code::INVALID_JOB.into()),
                 },
                 Example { before: vec![], title: "Neither path nor job".into(), params: serde_json::json!({}), expect: Expect::Error(code::INVALID_PARAMS.into()) },
             ],

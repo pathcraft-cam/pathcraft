@@ -107,6 +107,18 @@ pub(crate) fn load_parts(
     Ok(parts)
 }
 
+/// The parts of setup `setup` as it machines them, in the job frame: every part of the job,
+/// a part with instances in the setup as all of them, each on the stock (`crate::nesting`).
+pub(crate) fn setup_parts(
+    ctx: &Ctx,
+    loaded: &Loaded,
+    setup: usize,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<BTreeMap<String, PartGeom>, CommandError> {
+    let parts = load_parts(ctx, loaded, diagnostics)?;
+    crate::nesting::placed_parts(loaded, setup, parts, crate::nesting::Stock::Holds)
+}
+
 /// The context of a setup's first operation (stock, WCS origin and safe_z are per setup).
 pub(crate) fn setup_context(
     loaded: &Loaded,
@@ -156,7 +168,7 @@ pub(crate) fn generate(
         .setups
         .get(setup_index)
         .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no setup"))?;
-    let parts = load_parts(ctx, loaded, &mut diagnostics)?;
+    let parts = setup_parts(ctx, loaded, setup_index, &mut diagnostics)?;
     let first = setup_context(loaded, setup_index, &parts)?;
     let bbox = |id: &str| -> Option<Aabb3> { parts.get(id).map(PartGeom::bbox) };
     let spinup = job
@@ -209,7 +221,14 @@ pub(crate) fn generate(
             &c,
             source
                 .as_ref()
-                .map(|(path, part)| plan_cache::PartSource { path, part })
+                .map(|(path, part)| plan_cache::PartSource {
+                    path,
+                    part,
+                    placements: setup
+                        .instances_of(&part.id)
+                        .map(|(_, i)| i.placement)
+                        .collect(),
+                })
                 .as_ref(),
             reads.then_some(keys.as_slice()),
         );
@@ -1253,7 +1272,7 @@ pub(crate) fn check_files(
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
     let setup_id = setup;
     let setup = setup_index(loaded, setup_id)?;
-    let parts = load_parts(ctx, loaded, &mut diagnostics)?;
+    let parts = setup_parts(ctx, loaded, setup, &mut diagnostics)?;
     let context = setup_context(loaded, setup, &parts)?;
     let machine = machine(ctx, loaded)?;
     let start = Pose::new(Vec3::new(0.0, 0.0, context.safe_z), UnitVec3::Z);
