@@ -2068,7 +2068,7 @@ impl<'a> Run<'a> {
         met.removed_volume_mm3 = removed * area;
         if shapes
             .iter()
-            .any(|s| !matches!(s, CutterShape::Flat { .. }))
+            .any(|s| matches!(s, CutterShape::Ball { .. } | CutterShape::Bull { .. }))
         {
             met.scallop_mm = Some(scallop);
         }

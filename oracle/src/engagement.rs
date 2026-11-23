@@ -18,7 +18,8 @@
 //! moved outward by the edge offset `e = cell·√2/2`. A ring point is *engaged* when the stock
 //! before the piece, in the cell that holds the point, stands more than the height noise above
 //! the lowest point of the cutter's cylindrical flank there (`p.z + ρ`, `ρ` the corner radius: 0
-//! for a flat end mill, `R` for a ball). The engagement at `p` is the angle of the engaged ring
+//! for a flat end mill, `R` for a ball; for a cone cutter the cone height, where its body
+//! starts). The engagement at `p` is the angle of the engaged ring
 //! points; the piece's engagement is the largest over its positions.
 //!
 //! The front half of the ring is never reached by the piece's own sweep before the tool arrives
@@ -281,7 +282,7 @@ fn measure(
     }
     let steps = steps as usize;
     let n = ring.points.len();
-    let flank = shape.corner();
+    let flank = shape.flank_base();
     let bottom = hm.bottom();
     let position = |k: usize| -> Vec3 {
         let t = t0 + (t1 - t0) * (k as f64 / steps as f64);

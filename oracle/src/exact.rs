@@ -14,6 +14,14 @@
 //! * **The cutter lies wholly inside the part.** A point-in-solid test of the tip at the
 //!   move's start (and end) finds it; the depth is the tip's distance to the surface.
 //!
+//! A cone cutter (V-bit, chamfer mill, engraver) is a convex solid of revolution whose section
+//! is a convex polygon: tip flat, flank, side and flute top. A point's depth in it is the
+//! smallest of its distances to those edges' lines in its meridian plane, `min(z, (a − r) cos θ
+//! + z sin θ, R − r, L − z)` (`z` above the tip, `r` from the axis, `a` the tip radius, `θ` the
+//! half angle): concave, so the same golden-section and bisection apply. The cone shrunk by a
+//! depth `d` (every point at least `d` inside) is again such a solid, the hull of up to three
+//! coaxial discs, and the feasibility test asks GJK whether the triangle meets it.
+//!
 //! Source: golden-section search, J. Kiefer, "Sequential minimax search for a maximum", Proc.
 //! AMS 4 (1953); concavity of partial maxima, S. Boyd and L. Vandenberghe, "Convex
 //! Optimization" (2004), §3.2.5; polygon clipping, I. E. Sutherland and G. W. Hodgman,
@@ -22,6 +30,7 @@
 use crate::fk::PoseSegment;
 use crate::heightmap::Unsupported;
 use crate::heightmap::require_z;
+use crate::profile::Cone;
 use crate::profile::CutterShape;
 use crate::solid::Bvh;
 use pathcraft_geom::Vec3;
@@ -120,7 +129,12 @@ impl ExactPart {
                     CutterShape::Flat { .. } => {
                         max_along(a, b, &|c: Vec3| depth_static(tri, c, r, l))
                     }
-                    _ => max_along(a, b, &|c: Vec3| depth_shape(tri, c, cutter)),
+                    CutterShape::Cone { .. } => {
+                        max_along(a, b, &|c: Vec3| depth_cone(tri, c, cutter))
+                    }
+                    CutterShape::Ball { .. } | CutterShape::Bull { .. } => {
+                        max_along(a, b, &|c: Vec3| depth_shape(tri, c, cutter))
+                    }
                 };
                 take(ExactGouge {
                     depth: d,
@@ -154,21 +168,29 @@ impl ExactPart {
     /// meets the triangle", which holds exactly for `z` up to the triangle's contact height
     /// because the cutter only grows as it descends. A ball or bull-nose cutter meets it when
     /// the triangle comes within `ρ` of the core ([`depth_shape`]; GJK), a flat end mill when
-    /// the triangle clipped to `z ≥ tip` comes within `R` of the axis. An undecided GJK counts
-    /// as a meeting, which can only raise the opening.
+    /// the triangle clipped to `z ≥ tip` comes within `R` of the axis, a cone cutter when GJK
+    /// finds the triangle meeting the cone continued by its body ([`ConeBody`]). An undecided
+    /// GJK counts as a meeting, which can only raise the opening.
     pub fn opening(
         &self,
         cutter: &CutterShape,
         x: f64,
         y: f64,
     ) -> Result<Option<f64>, Unsupported> {
-        let (r, rho) = (cutter.radius(), cutter.corner());
+        let r = cutter.radius();
+        // The highest point of the profile: the cone height, or the corner radius.
+        let rho = cutter.cone().map_or(cutter.corner().unwrap_or(0.0), |k| k.height);
         if !(x.is_finite() && y.is_finite()) {
             return Err(invalid(format!(
                 "the opening at ({x}, {y}): not a finite XY"
             )));
         }
-        if !(r.is_finite() && r > 0.0 && rho.is_finite() && (0.0..=r).contains(&rho)) {
+        if !(r.is_finite()
+            && r > 0.0
+            && rho.is_finite()
+            && rho >= 0.0
+            && (rho <= r || cutter.cone().is_some()))
+        {
             return Err(invalid(format!(
                 "the opening for a cutter of radius {r} and corner {rho}: not a valid cutter"
             )));
@@ -182,7 +204,7 @@ impl ExactPart {
             if best.is_some_and(|b| top <= b) {
                 return;
             }
-            if let Some(z) = contact_height(tri, x, y, r, rho) {
+            if let Some(z) = contact_height(tri, x, y, cutter) {
                 best = Some(best.map_or(z, |b| b.max(z)));
             }
         });
@@ -237,8 +259,13 @@ pub fn out_of_reach(tri: &[Vec3; 3], a: Vec3, b: Vec3, cutter: &CutterShape, tol
 /// ends' supports: one distance query ([`within_body`]) answers for the whole move, where the
 /// depth search asks one per position and depth tried. "Not within" is only answered on a
 /// lower bound of the distance, so a triangle is left out only when it is truly clear.
+/// A cone cutter is not a core grown by a ball, so it is never left out here: its triangles
+/// go to the depth search.
 fn clear_of_sweep(tri: &[Vec3; 3], a: Vec3, b: Vec3, cutter: &CutterShape, tol: f64) -> bool {
-    let (r, l, rho) = (cutter.radius(), cutter.flute_length(), cutter.corner());
+    let (r, l) = (cutter.radius(), cutter.flute_length());
+    let Some(rho) = cutter.corner() else {
+        return false;
+    };
     let core = |c: Vec3| Core {
         x: c.x,
         y: c.y,
@@ -326,15 +353,22 @@ fn invalid(message: String) -> Unsupported {
     }
 }
 
-/// The highest tip height at which the cutter of radius `r` and corner `ρ`, axis +Z through
-/// `(x, y)` and without upper end, meets the triangle: `max p_z − profile(|p_xy − (x, y)|)`
-/// over its points within `r`. `None` when none is within `r`.
-fn contact_height(tri: &[Vec3; 3], x: f64, y: f64, r: f64, rho: f64) -> Option<f64> {
+/// The highest tip height at which the cutter, axis +Z through `(x, y)` and without upper end,
+/// meets the triangle: `max p_z − profile(|p_xy − (x, y)|)` over its points within its radius.
+/// `None` when none is within the radius.
+fn contact_height(tri: &[Vec3; 3], x: f64, y: f64, cutter: &CutterShape) -> Option<f64> {
+    let r = cutter.radius();
     let lowest = tri[0].z.min(tri[1].z).min(tri[2].z);
     let top = tri[0].z.max(tri[1].z).max(tri[2].z);
+    // Any height above the triangle stands in for the cutter's missing upper end.
+    let above = top + r + 1.0;
+    let cone = cutter.cone();
+    let rho = cone.map_or(cutter.corner().unwrap_or(0.0), |k| k.height);
     let meets = |z: f64| -> bool {
-        // Any height above the triangle stands in for the cutter's missing upper end.
-        let above = top + r + 1.0;
+        if let Some(k) = cone {
+            return ConeBody::new(Vec3::new(x, y, z), &k, above - z, 0.0)
+                .is_some_and(|body| within_body(tri, &|d: Vec3| body.support(d), 0.0));
+        }
         if rho <= 0.0 {
             feasible(tri, Vec3::new(x, y, z), r, above - z, 0.0)
         } else {
@@ -348,7 +382,8 @@ fn contact_height(tri: &[Vec3; 3], x: f64, y: f64, r: f64, rho: f64) -> Option<f
             within(tri, &core, rho)
         }
     };
-    // The profile lies between 0 and ρ, so the contact is within [lowest − ρ, top].
+    // The profile lies between 0 and ρ (the cone height for a cone cutter), so the contact is
+    // within [lowest − ρ, top].
     let mut lo = lowest - rho;
     let mut hi = top;
     if !meets(lo) {
@@ -452,7 +487,11 @@ pub fn depth_static(tri: &[Vec3; 3], c: Vec3, r: f64, l: f64) -> f64 {
 /// shrunk by `d − ρ`); up to `ρ` it asks whether the triangle, clipped to `z ≤ c_z + L − d`,
 /// comes within `ρ − d` of the core ([`within`], GJK).
 pub fn depth_shape(tri: &[Vec3; 3], c: Vec3, shape: &CutterShape) -> f64 {
-    let (r, l, rho) = (shape.radius(), shape.flute_length(), shape.corner());
+    if shape.cone().is_some() {
+        return depth_cone(tri, c, shape);
+    }
+    let (r, l) = (shape.radius(), shape.flute_length());
+    let rho = shape.corner().unwrap_or(0.0);
     let core = Core {
         x: c.x,
         y: c.y,
@@ -501,6 +540,107 @@ pub fn depth_shape(tri: &[Vec3; 3], c: Vec3, shape: &CutterShape) -> f64 {
         }
     }
     lo
+}
+
+/// `max_{y∈T} depth(y)` for a cone cutter with its tip at `c` (module docs): a point `z`
+/// above the tip and `r` from the axis lies `min(z, (a − r) cos θ + z sin θ, R − r, L − z)`
+/// inside it, the smallest distance to the lines of its section's edges (the section is
+/// convex, so that is the distance to its boundary). The expression is concave in the point,
+/// and in `(y, t)` as the cutter moves along a line. Bisection on the depth `d`: feasible when
+/// the triangle meets the cone shrunk by `d` ([`ConeBody`], GJK; an undecided search counts as
+/// a meeting, a deeper reading, on the safe side).
+pub fn depth_cone(tri: &[Vec3; 3], c: Vec3, shape: &CutterShape) -> f64 {
+    let Some(k) = shape.cone() else {
+        return depth_shape(tri, c, shape);
+    };
+    let l = shape.flute_length();
+    let (cos, sin) = cos_sin(k.tan);
+    let value = |y: Vec3| {
+        let r = ((y.x - c.x) * (y.x - c.x) + (y.y - c.y) * (y.y - c.y)).sqrt();
+        let z = y.z - c.z;
+        z.min((k.tip - r) * cos + z * sin)
+            .min(k.radius - r)
+            .min(l - z)
+    };
+    let centroid = (tri[0] + tri[1] + tri[2]) * (1.0 / 3.0);
+    let mut lo = value(centroid)
+        .max(value(tri[0]))
+        .max(value(tri[1]))
+        .max(value(tri[2]));
+    let mut hi = k.radius.min(l / 2.0);
+    if lo >= hi {
+        return hi;
+    }
+    let feasible_at = |d: f64| -> bool {
+        ConeBody::new(c, &k, l, d)
+            .is_some_and(|body| within_body(tri, &|v: Vec3| body.support(v), 0.0))
+    };
+    for _ in 0..BISECT_STEPS {
+        if hi - lo <= 1e-10 {
+            break;
+        }
+        let mid = 0.5 * (lo + hi);
+        if feasible_at(mid) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
+}
+
+/// `cos θ` and `sin θ` of the half angle whose tangent is `tan` (exact for 45°: both √½).
+fn cos_sin(tan: f64) -> (f64, f64) {
+    let cos = 1.0 / (1.0 + tan * tan).sqrt();
+    (cos, tan * cos)
+}
+
+/// A cone cutter with its tip at `c` and flutes `l` long, shrunk by `d` (every point at least
+/// `d` inside the cutter): the points `z` above the tip with `d ≤ z ≤ l − d` and `r ≤ min(R −
+/// d, a + z tan θ − d / cos θ)` (the section's edge lines moved inward by `d`). The bound on `r`
+/// is concave in `z`, so the solid is the hull of the discs at the ends of its `z` range and at
+/// the bend: up to three coaxial discs.
+#[derive(Debug, Clone, Copy)]
+struct ConeBody {
+    c: Vec3,
+    /// `(height above the tip, radius)` of each disc.
+    discs: [(f64, f64); 3],
+}
+
+impl ConeBody {
+    /// `None` when nothing of the cutter lies `d` inside it.
+    fn new(c: Vec3, k: &Cone, l: f64, d: f64) -> Option<ConeBody> {
+        let (cos, _) = cos_sin(k.tan);
+        let side = k.radius - d;
+        let lin = |z: f64| k.tip + z * k.tan - d / cos;
+        let rad = |z: f64| side.min(lin(z)).max(0.0);
+        let (z_lo, z_hi) = (d, l - d);
+        let z0 = z_lo.max((d / cos - k.tip) / k.tan);
+        if !(side >= 0.0 && z0 <= z_hi && lin(z0) >= -1e-12) {
+            return None;
+        }
+        let z1 = ((side - k.tip + d / cos) / k.tan).clamp(z0, z_hi);
+        Some(ConeBody {
+            c,
+            discs: [(z0, rad(z0)), (z1, rad(z1)), (z_hi, rad(z_hi))],
+        })
+    }
+
+    fn support(&self, v: Vec3) -> Vec3 {
+        let h = (v.x * v.x + v.y * v.y).sqrt();
+        let (ux, uy) = if h > 0.0 { (v.x / h, v.y / h) } else { (0.0, 0.0) };
+        let mut best = self.c;
+        let mut bv = f64::NEG_INFINITY;
+        for &(z, r) in &self.discs {
+            let p = Vec3::new(self.c.x + r * ux, self.c.y + r * uy, self.c.z + z);
+            let pv = p.dot(v);
+            if pv > bv {
+                bv = pv;
+                best = p;
+            }
+        }
+        best
+    }
 }
 
 /// A vertical solid cylinder of radius `a` around `(x, y)` from `z0` to `z1` (a segment when
