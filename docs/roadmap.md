@@ -930,6 +930,17 @@ Items that belong to no work package yet. Remove an item when a package takes it
   nested job would save the `job.save` round trip of a session.
 - A keep-out or a flaw is a box. A flaw with an outline (a polygon standing along the
   placements' axis) is a further shape variant, an additive change.
+- The part the oracle derives for a 2D job (D36, `reference::derive`, an owner path) takes each
+  profile to remove everything outside its own part, so on a sheet of several profiled parts the
+  other parts' instances are neither protected by it nor counted as kept: a cut into them is no
+  gouge there, and they and the sheet between them are leftover (`21-nest-sheet`: 10 warnings,
+  17 % coverage). `corpus_nest_tests` checks the corpus sheet against the stock with every
+  instance standing (built with the reference's own derivation); a derived part that keeps every
+  part's instances is the owner's to decide.
+- A solid part on a sheet is a neighbour only: `profile` reads drawings, so a mesh or STEP
+  part's instances are not cut out (a profile of a solid's silhouette, M5.18's outline, would).
+- The job tree lists no instances, and the nesting editor (`crate::nest`) has no row of its own:
+  instances are shown and picked in the 3D view, and nested from the Geometry tab.
 
 **4th axis** (beyond the packages of M6 and M7; architecture §12.1)
 

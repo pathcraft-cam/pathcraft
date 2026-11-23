@@ -1,0 +1,138 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": {
+    "name": "21-nest-sheet",
+    "notes": "A nested sheet: three instances each of a DXF plate, an SVG tab and an STL block, placed by job.nest (seed 2026) and stored; the drawings profiled 4 mm deep, outlines outside, holes inside, the blocks left standing as their neighbours."
+  },
+  "machine": {
+    "ref": {
+      "id": "generic-grbl-300x300"
+    }
+  },
+  "tools": [
+    {
+      "id": "flat6",
+      "tool": {
+        "number": 1,
+        "name": "6 mm flat",
+        "cutter": {
+          "kind": "flat",
+          "d": 6
+        },
+        "flute_length": 20,
+        "shank_d": 6,
+        "stickout": 30,
+        "gauge_length": 70,
+        "flutes": 2,
+        "center_cutting": true
+      }
+    }
+  ],
+  "parts": [
+    {
+      "id": "plate",
+      "source": {
+        "path": "part.dxf",
+        "sha256": "543ce59ad9c297a80602a9cf234ee399b8a991228b1436ba37b0834a7a0ed670",
+        "format": "dxf"
+      },
+      "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 6]]
+    },
+    {
+      "id": "tab",
+      "source": {
+        "path": "part.svg",
+        "sha256": "13616cb3c49142a69fa44bcc5dbb01bf59d9edb2923355d2e583621e0f8eace2",
+        "format": "svg"
+      },
+      "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 6]]
+    },
+    {
+      "id": "block",
+      "source": {
+        "path": "part.stl",
+        "sha256": "44d29e0f820048f3a7d161116c98c33369ee8f11f0d0b964525a9fe953bda38f",
+        "format": "stl"
+      }
+    }
+  ],
+  "setups": [
+    {
+      "id": "top",
+      "stock": {
+        "shape": {
+          "box": {
+            "min": [0, 0, 0],
+            "max": [160, 110, 6]
+          }
+        },
+        "material": "aluminium"
+      },
+      "wcs": {
+        "register": "G54",
+        "origin": {
+          "stock_corner": {
+            "x": "min",
+            "y": "min",
+            "z": "top"
+          }
+        }
+      },
+      "nesting": {
+        "gap": 2,
+        "instances": [
+          { "id": "plate-1", "part": "plate", "placement": { "offset": [24.0276, 0.0075, 0], "rotation_deg": 90.0 } },
+          { "id": "plate-2", "part": "plate", "placement": { "offset": [0.004, 80.0191, 0], "rotation_deg": 270.0 } },
+          { "id": "plate-3", "part": "plate", "placement": { "offset": [32.0356, 36.0117, 0], "rotation_deg": 270.0 } },
+          { "id": "tab-1", "part": "tab", "placement": { "offset": [34.0159, 104.1386, 0], "rotation_deg": 180.0 } },
+          { "id": "tab-2", "part": "tab", "placement": { "offset": [32.0195, 78.065, 0], "rotation_deg": 270.0 } },
+          { "id": "tab-3", "part": "tab", "placement": { "offset": [56.0298, 74.0966, 0], "rotation_deg": 270.0 } },
+          { "id": "block-1", "part": "block", "placement": { "offset": [56.033, 85.9652, 0], "rotation_deg": 90.0 } },
+          { "id": "block-2", "part": "block", "placement": { "offset": [78.0765, 0.0082, 0], "rotation_deg": 90.0 } },
+          { "id": "block-3", "part": "block", "placement": { "offset": [78.0453, 82.1137, 0], "rotation_deg": 90.0 } }
+        ]
+      },
+      "operations": [
+        {
+          "id": "profile-plate",
+          "tool": "flat6",
+          "kind": {
+            "profile": {}
+          },
+          "geometry": {
+            "part": "plate"
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 1000,
+            "plunge": 300
+          },
+          "heights": {
+            "bottom": -4,
+            "step_down": 2
+          }
+        },
+        {
+          "id": "profile-tab",
+          "tool": "flat6",
+          "kind": {
+            "profile": {}
+          },
+          "geometry": {
+            "part": "tab"
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 1000,
+            "plunge": 300
+          },
+          "heights": {
+            "bottom": -4,
+            "step_down": 2
+          }
+        }
+      ]
+    }
+  ]
+}

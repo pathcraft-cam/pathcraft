@@ -146,12 +146,36 @@ pub(crate) enum Stock {
 pub(crate) fn placed_parts(
     loaded: &Loaded,
     setup_index: usize,
-    mut parts: BTreeMap<String, PartGeom>,
+    parts: BTreeMap<String, PartGeom>,
     stock: Stock,
 ) -> Result<BTreeMap<String, PartGeom>, CommandError> {
+    placed_parts_with_spans(loaded, setup_index, parts, stock).map(|(parts, _)| parts)
+}
+
+/// One instance among a placed part's instances ([`placed_parts_with_spans`]): its id, its box
+/// in the job frame and how much of the joined part it is, in order (a solid's triangles, a
+/// drawing's curves): instance `k` is the run after those of instances `0..k`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct InstanceSpan {
+    pub id: String,
+    pub bbox: pathcraft_geom::Aabb3,
+    pub count: usize,
+}
+
+/// Each part's [`InstanceSpan`]s, by part id.
+pub(crate) type Spans = BTreeMap<String, Vec<InstanceSpan>>;
+
+/// [`placed_parts`], and for each part with instances its [`InstanceSpan`]s in the order of the
+/// joined part: what `view.scene` tells the 3D view so that it can show and pick each instance.
+pub(crate) fn placed_parts_with_spans(
+    loaded: &Loaded,
+    setup_index: usize,
+    mut parts: BTreeMap<String, PartGeom>,
+    stock: Stock,
+) -> Result<(BTreeMap<String, PartGeom>, Spans), CommandError> {
     let s = setup(loaded, setup_index)?;
     let Some(n) = s.nesting.as_ref().filter(|n| !n.instances.is_empty()) else {
-        return Ok(parts);
+        return Ok((parts, BTreeMap::new()));
     };
     // `Job::validate` leaves a setup with instances no other stock than a box.
     let sheet = match (stock, &s.stock.shape) {
@@ -160,6 +184,7 @@ pub(crate) fn placed_parts(
     };
     let at = |k: usize| format!("/setups/{setup_index}/nesting/instances/{k}");
     let mut by_part: BTreeMap<&str, Vec<PartGeom>> = BTreeMap::new();
+    let mut spans: Spans = BTreeMap::new();
     let mut last: BTreeMap<&str, usize> = BTreeMap::new();
     for (k, inst) in n.instances.iter().enumerate() {
         let Some(part) = parts.get(&inst.part) else {
@@ -173,6 +198,17 @@ pub(crate) fn placed_parts(
             on_stock(inst, &placed, min, max)
                 .map_err(|e| e.at(loaded.locate(&format!("{}/placement", at(k)))))?;
         }
+        spans
+            .entry(inst.part.clone())
+            .or_default()
+            .push(InstanceSpan {
+                id: inst.id.clone(),
+                bbox: placed.bbox(),
+                count: match &placed {
+                    PartGeom::Solid(m) => m.triangle_count(),
+                    PartGeom::Drawing { curves, .. } => curves.len(),
+                },
+            });
         by_part.entry(inst.part.as_str()).or_default().push(placed);
         last.insert(inst.part.as_str(), k);
     }
@@ -184,7 +220,7 @@ pub(crate) fn placed_parts(
         })?;
         parts.insert(id.to_owned(), joined);
     }
-    Ok(parts)
+    Ok((parts, spans))
 }
 
 /// An error when `placed`, instance `inst` on the stock, reaches beyond the stock box

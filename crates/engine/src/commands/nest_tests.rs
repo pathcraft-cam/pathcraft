@@ -435,6 +435,18 @@ fn bad_parameters_are_refused() {
             "/parts/0/part",
         ),
         (json!({ "setup": "bottom" }), "unknown_reference", "/setup"),
+        (json!({ "gap": -1 }), "invalid_params", "/gap"),
+        (json!({ "gap": 1e9 }), "invalid_params", "/gap"),
+        (
+            json!({ "parts": [{ "part": "tag", "copies": 1, "rotations": [] }] }),
+            "invalid_params",
+            "/parts/0/rotations",
+        ),
+        (
+            json!({ "parts": [{ "part": "tag", "copies": 1, "rotations": vec![0.0; 361] }] }),
+            "invalid_params",
+            "/parts/0/rotations",
+        ),
     ] {
         let e = err(params.clone());
         assert_eq!(e.code, code, "{params}: {e}");
@@ -574,4 +586,129 @@ fn job_run_checks_hand_placed_layouts() {
         .unwrap_err();
     assert_eq!(e.code, "unsupported", "{e}");
     assert!(e.message.contains("hole"), "{e}");
+}
+
+/// The gap and a part's turns given to `job.nest` (M5.20, the UI's *Nest* editor) count for the
+/// separation and the packing, and are stored with the placements as one undo step.
+#[test]
+fn the_gap_and_turns_given_are_stored_with_the_layout() {
+    let (files, job) = tag_job(100.0, 80.0, |_| {});
+    let mut ctx = open(&files, &job);
+    let before = get(&mut ctx)["job"].clone();
+    let v = nest(
+        &mut ctx,
+        json!({ "session": true, "gap": 3, "parts": [
+            { "part": "tag", "copies": 6, "rotations": [0, 180] }
+        ] }),
+    )
+    .unwrap_or_else(|e| panic!("{e} {:#?}", e.diagnostics));
+    assert_eq!(v["value"]["separation"], json!(9.0));
+    assert_eq!(v["value"]["gap"], json!(3.0));
+    for i in v["value"]["instances"].as_array().unwrap() {
+        let r = i["placement"]["rotation_deg"].as_f64().unwrap_or(0.0);
+        assert!(r == 0.0 || r == 180.0, "{r}");
+    }
+    assert_layout(
+        &boxes(&v["value"]["instances"], 20.0, 10.0),
+        100.0,
+        80.0,
+        9.0,
+    );
+    let job = get(&mut ctx)["job"].clone();
+    assert_eq!(job["setups"][0]["nesting"]["gap"], json!(3.0));
+    assert_eq!(job["parts"][0]["nest_rotations"], json!([0.0, 180.0]));
+    assert_eq!(v["value"]["edit"]["undo"], json!(1));
+    // One undo takes back the layout, the gap and the turns together.
+    Registry::new()
+        .invoke(&mut ctx, "job.undo", json!({}))
+        .unwrap();
+    assert_eq!(get(&mut ctx)["job"], before);
+    // Nesting the nested job again with the same values changes nothing.
+    let (files, job) = tag_job(100.0, 80.0, |_| {});
+    let mut a = open(&files, &job);
+    let p = json!({ "session": true, "gap": 3, "parts": [
+        { "part": "tag", "copies": 6, "rotations": [0, 180] }
+    ] });
+    let first = nest(&mut a, p.clone()).unwrap();
+    let again = nest(&mut a, p).unwrap();
+    assert_eq!(again["value"]["instances"], first["value"]["instances"]);
+    assert_eq!(again["value"]["edit"]["changed"], json!([]));
+}
+
+/// `view.scene` tells each instance apart (M5.20): a part with instances comes with its
+/// instances' ids, boxes and runs of triangles or curves, which add up to the part's.
+#[test]
+fn the_scene_names_each_instance_and_its_run() {
+    let frame = dxf_loop(&[(0.0, 0.0), (30.0, 0.0), (30.0, 30.0), (0.0, 30.0)]);
+    let stl = box_stl(Vec3::new(0.0, 0.0, 0.0), Vec3::new(25.0, 15.0, 21.0));
+    let job = example_job_with(|v| {
+        v["parts"] = json!([
+            { "id": "frame",
+              "source": { "path": "frame.dxf", "sha256": sha256::hex(&frame), "format": "dxf" },
+              "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 21]] },
+            { "id": "block",
+              "source": { "path": "block.stl", "sha256": sha256::hex(&stl), "format": "stl" } }
+        ]);
+        v["setups"][0]["stock"]["shape"]["box"] = json!({ "min": [0, 0, 0], "max": [120, 80, 21] });
+        v["setups"][0]["operations"][0]["kind"] = json!({ "profile": {} });
+        v["setups"][0]["operations"][0]["geometry"] = json!({ "part": "frame" });
+        v["setups"][0]["operations"][0]["heights"] = json!({ "bottom": -3.0 });
+    });
+    let files = vec![("frame.dxf", frame), ("block.stl", stl)];
+    let mut ctx = open(&files, &job);
+    let v = nest(
+        &mut ctx,
+        json!({ "session": true, "parts": [
+            { "part": "frame", "copies": 2 }, { "part": "block", "copies": 3 }
+        ] }),
+    )
+    .unwrap_or_else(|e| panic!("{e} {:#?}", e.diagnostics));
+    let placed = v["value"]["instances"].as_array().unwrap().clone();
+    let scene = Registry::new()
+        .invoke(&mut ctx, "view.scene", json!({ "session": true }))
+        .unwrap()["value"]
+        .clone();
+    for part in scene["parts"].as_array().unwrap() {
+        let id = part["id"].as_str().unwrap();
+        let inst = part["instances"].as_array().unwrap();
+        let ids: Vec<&str> = inst.iter().map(|i| i["id"].as_str().unwrap()).collect();
+        let want: Vec<&str> = placed
+            .iter()
+            .filter(|i| i["part"] == id)
+            .map(|i| i["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, want, "{id}");
+        let (key, total) = match part["kind"].as_str().unwrap() {
+            "solid" => ("triangles", part["triangles"].as_u64().unwrap()),
+            _ => (
+                "curves",
+                part["curve_lines"].as_array().unwrap().len() as u64,
+            ),
+        };
+        let sum: u64 = inst.iter().map(|i| i[key].as_u64().unwrap()).sum();
+        assert_eq!(sum, total, "{id}");
+        // Each box is the instance's own: on the stock, and apart from the others.
+        for (k, a) in inst.iter().enumerate() {
+            let b = |v: &Value, m: &str, i: usize| v["bbox"][m][i].as_f64().unwrap();
+            assert!(
+                b(a, "min", 0) >= -1e-9 && b(a, "max", 0) <= 120.0 + 1e-9,
+                "{a}"
+            );
+            for c in inst.iter().skip(k + 1) {
+                let apart = b(a, "max", 0) <= b(c, "min", 0)
+                    || b(c, "max", 0) <= b(a, "min", 0)
+                    || b(a, "max", 1) <= b(c, "min", 1)
+                    || b(c, "max", 1) <= b(a, "min", 1);
+                assert!(apart, "{a} {c}");
+            }
+        }
+    }
+    // A part without instances has none.
+    let (files, job) = tag_job(100.0, 60.0, |_| {});
+    let mut ctx = open(&files, &job);
+    let scene = Registry::new()
+        .invoke(&mut ctx, "view.scene", json!({ "session": true }))
+        .unwrap()["value"]
+        .clone();
+    assert!(scene["parts"][0].get("instances").is_none());
 }

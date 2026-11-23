@@ -21,7 +21,8 @@ repository, with its source and licence (golden rule 8).
 
 ## A part directory
 
-- `part.stl`, `part.dxf` or `part.svg`: written by the generator in
+- `part.stl`, `part.dxf` or `part.svg` (a sheet of several parts, such as the nested
+  `21-nest-sheet`, one of each): written by the generator in
   [`crates/engine/src/corpus_tests.rs`](../crates/engine/src/corpus_tests.rs), never by hand.
 - `job.json`: the job (setups, tools, operations).
 - `expect.json`: the operations that apply and the **floors** (`min_coverage_pct`,
