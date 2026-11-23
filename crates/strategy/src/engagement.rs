@@ -22,7 +22,10 @@
 //!
 //! It is computed exactly up to rounding: the front half is split at every point where the
 //! circle meets a boundary segment (lines and arcs; generous near tangency, since an extra split
-//! never changes the result), and each piece is classified at its middle.
+//! never changes the result), and each piece is classified at its middle. The boundary is laid
+//! out once per material for that (`prepared`), so a measurement visits only what lies near the
+//! tool and on the probe's row; a caller with many paths on one material prepares it itself
+//! ([`Prepared`], [`along_on`], [`engagement_on`]).
 //!
 //! **Along a path** the moves (lines and arcs, a `Polyline`'s segments or a `Chain`'s moves
 //! projected along the tool axis) are sampled at a stated spacing, both ends of every move
@@ -39,9 +42,12 @@
 //! Angles are radians in the plane's frame, counter-clockwise from +x; all transcendental
 //! functions go through `geom::m` (architecture §10).
 
+mod prepared;
+
 use crate::Bend;
 use crate::Chain;
 use crate::code;
+use pathcraft_geom::ArcGeom;
 use pathcraft_geom::GeomError;
 use pathcraft_geom::MIN_SEGMENT;
 use pathcraft_geom::OffsetLimits;
@@ -52,6 +58,8 @@ use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec2;
 use pathcraft_geom::Vertex;
 use pathcraft_geom::m;
+pub use prepared::Prepared;
+use prepared::Scratch;
 use std::fmt;
 
 /// How far (mm) outside the edge the material is looked for: far above the rounding of the
@@ -165,6 +173,16 @@ pub fn engagement(
     direction: Vec2,
     radius: f64,
 ) -> Result<Engagement, EngagementError> {
+    engagement_on(&Prepared::new(material), centre, direction, radius)
+}
+
+/// [`engagement`] on prepared material.
+pub fn engagement_on(
+    material: &Prepared,
+    centre: Vec2,
+    direction: Vec2,
+    radius: f64,
+) -> Result<Engagement, EngagementError> {
     if !centre.is_finite() {
         return Err(EngagementError::NonFinite {
             what: "tool centre",
@@ -182,38 +200,33 @@ pub fn engagement(
     if !dir.is_finite() {
         return Err(EngagementError::NoDirection);
     }
-    Ok(measure(material, centre, dir, radius))
+    Ok(measure(
+        material,
+        &mut Scratch::default(),
+        centre,
+        dir,
+        radius,
+    ))
 }
 
 /// The engagement for checked input: `dir` a unit vector.
-fn measure(material: &[Region], c: Vec2, dir: Vec2, r: f64) -> Engagement {
+fn measure(material: &Prepared, scratch: &mut Scratch, c: Vec2, dir: Vec2, r: f64) -> Engagement {
     let nrm = dir.perp();
     let half = m::PI / 2.0;
     let mut cuts: Vec<f64> = vec![-half, half];
-    let reach = r + TOUCH;
-    for region in material {
-        let bb = region.bbox();
-        if bb.min.x > c.x + reach
-            || bb.max.x < c.x - reach
-            || bb.min.y > c.y + reach
-            || bb.max.y < c.y - reach
-        {
-            continue;
-        }
-        for b in std::iter::once(region.outer()).chain(region.holes()) {
-            for s in b.segments() {
-                let mut pts: Vec<Vec2> = Vec::new();
-                meet(&s, c, r, &mut pts);
-                for p in pts {
-                    let w = p - c;
-                    let phi = m::atan2(w.dot(nrm), w.dot(dir));
-                    if phi > -half && phi < half {
-                        cuts.push(phi);
-                    }
-                }
+    let mut pts = std::mem::take(&mut scratch.points);
+    material.near(c, r + TOUCH, |e| {
+        pts.clear();
+        meet(&e.seg, e.arc, c, r, &mut pts);
+        for p in &pts {
+            let w = *p - c;
+            let phi = m::atan2(w.dot(nrm), w.dot(dir));
+            if phi > -half && phi < half {
+                cuts.push(phi);
             }
         }
-    }
+    });
+    scratch.points = pts;
     cuts.sort_by(f64::total_cmp);
     let base = m::atan2(dir.y, dir.x);
     let mut arcs: Vec<EngagedArc> = Vec::new();
@@ -228,7 +241,7 @@ fn measure(material: &[Region], c: Vec2, dir: Vec2, r: f64) -> Engagement {
         let mid = 0.5 * (p0 + p1);
         let u = dir * m::cos(mid) + nrm * m::sin(mid);
         let probe = c + u * (r + OUTSIDE);
-        if !material.iter().any(|reg| reg.contains(probe)) {
+        if !material.contains(probe, scratch) {
             continue;
         }
         angle += p1 - p0;
@@ -245,12 +258,12 @@ fn measure(material: &[Region], c: Vec2, dir: Vec2, r: f64) -> Engagement {
 
 /// The points where segment `s` meets the circle of radius `r` around `c`, generously near
 /// tangency; for an arc on the circle itself, the arc's ends; and the segment's start when it
-/// lies on the circle.
-fn meet(s: &Segment, c: Vec2, r: f64, out: &mut Vec<Vec2>) {
+/// lies on the circle. `arc` is the segment's `Segment::arc`.
+fn meet(s: &Segment, arc: Option<ArcGeom>, c: Vec2, r: f64, out: &mut Vec<Vec2>) {
     if ((s.a - c).length() - r).abs() <= TOUCH {
         out.push(s.a);
     }
-    match s.arc() {
+    match arc {
         None => {
             let d = s.b - s.a;
             let dd = d.dot(d);
@@ -353,12 +366,23 @@ pub fn along(
     radius: f64,
     sampling: Sampling,
 ) -> Result<Profile, EngagementError> {
+    along_on(&Prepared::new(material), moves, radius, sampling)
+}
+
+/// [`along`] on prepared material.
+pub fn along_on(
+    material: &Prepared,
+    moves: &[Segment],
+    radius: f64,
+    sampling: Sampling,
+) -> Result<Profile, EngagementError> {
     check_radius(radius)?;
     let plan = plan(moves, sampling)?;
     let mut samples = Vec::with_capacity(plan.count);
+    let mut scratch = Scratch::default();
     for mv in &plan.moves {
         for k in 0..=mv.steps {
-            samples.push(mv.sample(k, material, radius));
+            samples.push(mv.sample(k, material, &mut scratch, radius));
         }
     }
     Ok(profile(samples, plan.skipped))
@@ -378,10 +402,12 @@ pub fn along_removing(
     let mut current = material.to_vec();
     let mut samples = Vec::with_capacity(plan.count);
     let mut planned = plan.moves.iter().peekable();
+    let mut scratch = Scratch::default();
     for (i, s) in moves.iter().enumerate() {
         if let Some(mv) = planned.next_if(|mv| mv.index == i) {
+            let prepared = Prepared::new(&current);
             for k in 0..=mv.steps {
-                samples.push(mv.sample(k, &current, radius));
+                samples.push(mv.sample(k, &prepared, &mut scratch, radius));
             }
         }
         current = remove_swept(&current, s, radius)?;
@@ -513,7 +539,7 @@ struct Planned {
 }
 
 impl Planned {
-    fn sample(&self, k: usize, material: &[Region], radius: f64) -> Sample {
+    fn sample(&self, k: usize, material: &Prepared, scratch: &mut Scratch, radius: f64) -> Sample {
         let t = if self.steps == 0 {
             0.0
         } else {
@@ -548,7 +574,7 @@ impl Planned {
             distance: self.before + self.length * t,
             centre,
             direction,
-            engagement: measure(material, centre, direction, radius),
+            engagement: measure(material, scratch, centre, direction, radius),
         }
     }
 }
