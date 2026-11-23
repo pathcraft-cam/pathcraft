@@ -33,6 +33,7 @@ With the pinned Rust toolchain (`rust-toolchain.toml`; rustup picks it up):
 cargo run --release -p pathcraft              # desktop app
 cargo run --release -p pathcraft-cli -- --help  # CLI
 cargo xtask dist                                # portable zip of both, with the licence texts
+cargo xtask package                             # installers of this platform (needs cargo-packager)
 ```
 
 Both carry the built-in machine library and examples and run from any directory; your own
