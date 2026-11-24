@@ -54,64 +54,6 @@ crates that influence output; dev-only crates are not audited.
 | `pulldown-cmark-escape` | 0.11.0 | MIT | `LICENSE` | yes | via pulldown-cmark (HTML escaping) | dev only |
 | `unicase` | 2.10.0 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | via pulldown-cmark (case-insensitive link labels) | dev only |
 
-### STEP import (the native-only `step` feature of `pathcraft-import`)
-
-STEP files are parsed with `ruststep` 0.4.0 from crates.io (architecture §3): its ISO 10303-21
-parser turns each entity instance into a syntax tree (`ruststep::ast`), and nothing else of the
-crate is used. PathCraft reads the solid's topology from that tree, evaluates the curves and
-surfaces and tessellates the faces itself (D52). The feature is off by default and only the native
-front ends (`apps/pathcraft`, `apps/pathcraft-cli`) turn it on through `pathcraft-engine/step`;
-`cargo xtask wasm-check` builds without it and `cargo xtask layers` checks that it stays so.
-Each row was read from the crate source in `~/.cargo/registry/src`; where a crate ships no
-licence file, the files at the commit it was published from were read.
-
-Notes:
-
-* **`ruststep` and `ruststep-derive` are Apache-2.0 only** (the `LICENSE` of `ricosjp/ruststep`,
-  read at the commits the crates were published from; the crates carry none). Apache-2.0 binds
-  everyone who receives PathCraft under MIT as well (AGENTS.md rule 5): a binary built with the
-  `step` feature carries Apache-2.0's notice and attribution conditions for them.
-* **Maintenance**: `ruststep`'s last release is 0.4.0 of 2024-09-20, and its repository's last
-  commit is of 2025-03-20 (`ricosjp/ruststep@cd89e5a`, read 2026-11-23); that commit still
-  depends on `proc-macro-error` and still panics as 0.4.0 does. Its parser panics on an integer
-  or an exponent beyond `i64`; the import catches that at its one documented boundary
-  (architecture §3).
-* **Transcendental audit (architecture §10)**: `ruststep`'s parser calls no transcendental
-  function and computes no geometry; it reads a real with `std`'s correctly rounded
-  `str::parse::<f64>`. Every point of the mesh is PathCraft's own arithmetic, through `geom::m`.
-* **Unmaintained**: `proc-macro-error` (RUSTSEC-2024-0370, build time only, through
-  `ruststep-derive`) is ignored in `deny.toml` with its reason, accepted for v1 by the owner (D51).
-* **No randomness, clock, thread or network** is linked through the feature.
-* **Also reached through the feature**, with rows in the tables above and below (their licences
-  unchanged; through STEP they reach the import, not only the UI): `either`, `equivalent`,
-  `hashbrown` 0.17.1, `indexmap`, `memchr`, `once_cell`, `proc-macro2`, `quote`, `rustc_version`,
-  `semver`, `serde`, `serde_core`, `serde_derive`, `syn` 2 and 3, `thiserror` and
-  `thiserror-impl` 1, `unicode-ident`, `version_check`. None of them holds float code on this path.
-
-| Crate | Version read | Licence | Licence files read | MIT terms | Used by | Output |
-|---|---|---|---|---|---|---|
-| `aho-corasick` | 1.1.5 | Unlicense OR MIT | `COPYING`, `LICENSE-MIT`, `UNLICENSE` | yes | regex, regex-automata | through regex; no float code |
-| `convert_case` | 0.4.0 | MIT | none in the crate or at its published commit (`rutrum/convert-case@300d9eef9e`); the repository's current `LICENSE` is MIT | yes | derive_more | build time only |
-| `derive-new` | 0.5.9 | MIT | `LICENSE` | yes | ruststep | build time only (proc-macro) |
-| `derive_more` | 0.99.20 | MIT | `LICENSE` | yes | ruststep | build time only (proc-macro) |
-| `Inflector` | 0.11.4 | BSD-2-Clause | none in the crate; `LICENSE.md` (BSD-2-Clause) at `whatisinternet/inflector@a4a95eac75` (its published commit) | yes (BSD-2-Clause: notice, like MIT) | ruststep, ruststep-derive | name case conversion for ruststep; no float code |
-| `itertools` | 0.10.5 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | ruststep | through ruststep; no float code |
-| `lazy_static` | 1.5.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | Inflector | through Inflector; no float code |
-| `minimal-lexical` | 0.2.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT`, `LICENSE.md` | yes | nom | nom's float parsing, which ruststep does not call; no transcendentals |
-| `nom` | 7.1.3 | MIT | `LICENSE` | yes | ruststep | parser combinators; no float code on this path (ruststep reads reals with `std`) |
-| `proc-macro-crate` | 1.3.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | ruststep-derive | build time only |
-| `proc-macro-error-attr` | 1.0.4 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | proc-macro-error | build time only (proc-macro) |
-| `proc-macro-error` | 1.0.4 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | ruststep-derive | build time only. Unmaintained (RUSTSEC-2024-0370, `deny.toml` ignore, D51) |
-| `regex-automata` | 0.4.18 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | regex | through regex; no float code |
-| `regex-syntax` | 0.8.11 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | regex, regex-automata | through regex; no float code |
-| `regex` | 1.13.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | Inflector | through Inflector; no float code |
-| `ruststep-derive` | 0.4.0 | Apache-2.0 | none in the crate; `LICENSE` (Apache-2.0) at `ricosjp/ruststep@07c3e374a8` (its published commit) | **Apache-2.0 only** | ruststep | build time only (proc-macro) |
-| `ruststep` | 0.4.0 | Apache-2.0 | none in the crate; `LICENSE` (Apache-2.0) at `ricosjp/ruststep@697aacdcbb` (its published commit) | **Apache-2.0 only** | pathcraft-import | the ISO 10303-21 parser (nom), of which only the syntax tree is used; reals read by `std`'s correctly rounded `str::parse`; no transcendentals |
-| `syn` | 1.0.109 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | derive-new, proc-macro-error | build time only |
-| `toml_datetime` | 0.6.11 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | toml_edit | build time only |
-| `toml_edit` | 0.19.15 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | proc-macro-crate | build time only (through proc-macro-crate) |
-| `winnow` | 0.5.40 | MIT | `LICENSE-MIT` | yes | toml_edit | build time only |
-
 ### Nesting (the `nest` feature of `pathcraft-nest`)
 
 Nesting (M5) packs part outlines with sparrow (Gardeyn and Vanden Berghe, arXiv:2509.13329) on
@@ -693,3 +635,4 @@ rule 8). A path ending in `/` covers a directory.
 | `corpus/21-nest-sheet/part.stl` | The PathCraft contributors | generated by `ENTRIES_NEST` in `crates/engine/src/corpus_tests.rs` (`PATHCRAFT_BLESS=1`) | MIT OR Apache-2.0 |
 | `crates/job/src/demo_tools.rs` | The PathCraft contributors | original: the demo tool library of a fresh installation (D58), every tool and preset marked demo data. The presets are worked out (module note, formulas there) from *TC 9-524 Fundamentals of Machine Tools*, Department of the Army, 1996 (Tables 8-1, 8-3, 4-4; "approved for public release; distribution is unlimited"), and *NAVEDTRA 12204-A Machinery Repairman*, Department of the Navy, 1993 (chapter 3, plastics; Table 7-4; distribution statement A), both works of the US government and in the public domain (17 U.S.C. § 105); no tool or CAM vendor's data. A test (`demo_presets_follow_their_sources`) works every preset out again from the sources' values | MIT OR Apache-2.0 |
 | `fuzz/seeds/` | The PathCraft contributors | the seed corpus of the fuzz targets: copies of `corpus/*/part.*`, `corpus/*/job.json`, `tests/golden/*/expected*.nc` and `machines/*.json` (rows above), and files generated by the tests named `the_fuzz_seeds_are_current` in `crates/mesh/src/stl.rs`, `crates/import/tests/` and `crates/job/tests/tool_library.rs` (`PATHCRAFT_BLESS=1`) | MIT OR Apache-2.0 |
+| `crates/import/src/step/part21/iso8859.rs` | Unicode, Inc. (the mapping data); the PathCraft contributors (the code) | the upper halves of ISO 8859-2 to 8859-9 as Unicode code points, the entries 0xA0 to 0xFF of the Unicode Consortium's mapping tables `8859-2.TXT` to `8859-9.TXT` (https://www.unicode.org/Public/MAPPINGS/ISO8859/, table version 2.0), unchanged; the Unicode copyright and permission notice is in the file's module documentation | Unicode-3.0 (the data); MIT OR Apache-2.0 (the code) |
