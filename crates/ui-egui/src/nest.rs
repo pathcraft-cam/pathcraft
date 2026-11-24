@@ -11,9 +11,10 @@
 //! whole nest back, and the earlier layout with it. The editor stays open afterwards, its fields
 //! read again from the job, so that the parts can be nested once more.
 //!
-//! **What is sent.** A part with 1 or more copies is listed with them; one with 0 is left out
-//! (a part that is on the sheet already keeps its instances, so 0 copies of it is an error here
-//! and nothing is sent). A part's turns are sent only when they differ from its
+//! **What is sent.** A part with 1 or more copies is listed with them. A part with 0 is listed
+//! with `copies: 0` when the setup machines it or it has instances: `job.nest` then places none
+//! of it, and a part the setup machines stays where it lies, the copies packed around it (the
+//! Messages tab names it). Other parts with 0 are left out. A part's turns are sent only when they differ from its
 //! `nest_rotations` (an empty field keeps them; a part without any turns by quarter turns), the
 //! gap only when it differs from the setup's, the attempts and the seed only when given (else
 //! `job.nest`'s 16 attempts and the seed derived from the job). The shell reads the turns as
@@ -155,7 +156,10 @@ pub(crate) fn fields(parts: &[String]) -> Vec<Field> {
                 &format!("/copies/{id}"),
                 Kind::Int { required: true },
             )
-            .hint("How many copies of the part to place on the stock; 0 leaves it off"),
+            .hint(
+                "How many copies of the part to place on the stock; 0 places none, and a part \
+                 the setup machines then stays where it lies, the copies packed around it",
+            ),
         );
         per_part.push(
             Field::new(
@@ -325,10 +329,13 @@ impl Shell {
                     None => String::new(),
                 };
                 let text = format!(
-                    "Placed {n} copies on the stock{}: at least {} mm apart{closest}; seed {}, {attempts}",
+                    "Placed {n} copies{} on the stock{}: at least {} mm apart{closest}; seed {}, \
+                     {attempts}{}",
+                    copies_by_part(out),
                     self.of_setup(setup),
                     mm(&out["separation"]).unwrap_or_default(),
                     out["seed"],
+                    where_they_lie(out),
                 );
                 self.msgs
                     .push(Severity::Info, code::NESTED, text, None, None);
@@ -348,6 +355,45 @@ impl Shell {
     }
 }
 
+/// The parts of `job.nest`'s result `out` with their copies, in the order they come:
+/// ` (4 of plate, 2 of block)`.
+fn copies_by_part(out: &Value) -> String {
+    let mut by: Vec<(&str, usize)> = Vec::new();
+    for i in out["instances"].as_array().map_or(&[][..], Vec::as_slice) {
+        let Some(p) = i["part"].as_str() else {
+            continue;
+        };
+        match by.iter_mut().find(|(q, _)| *q == p) {
+            Some((_, n)) => *n += 1,
+            None => by.push((p, 1)),
+        }
+    }
+    if by.is_empty() {
+        return String::new();
+    }
+    let list: Vec<String> = by.iter().map(|(p, n)| format!("{n} of {p}")).collect();
+    format!(" ({})", list.join(", "))
+}
+
+/// The parts machined where they lie (`job.nest`'s `fixed`), for the message: `; machined where
+/// it lies, the copies around it: lid`.
+fn where_they_lie(out: &Value) -> String {
+    let fixed: Vec<&str> = out["fixed"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    match fixed.as_slice() {
+        [] => String::new(),
+        [one] => format!("; {one} has no copy and is machined where it lies"),
+        many => format!(
+            "; {} have no copy and are machined where they lie",
+            many.join(", ")
+        ),
+    }
+}
+
 /// The `job.nest` parameters for the editor's `values` (module docs, "What is sent"), or why
 /// nothing can be sent.
 fn nest_params(
@@ -362,10 +408,8 @@ fn nest_params(
     for id in parts {
         let copies = values["copies"][id].as_u64().unwrap_or(0);
         if copies == 0 {
-            if instances_of(setup, id) > 0 {
-                return Err(format!(
-                    "Copies of {id}: 0, but {id} is on the stock already; give 1 or more"
-                ));
+            if instances_of(setup, id) > 0 || machined(job, setup, id) {
+                list.push(json!({ "part": id, "copies": 0 }));
             }
             continue;
         }
@@ -384,7 +428,10 @@ fn nest_params(
         }
         list.push(e);
     }
-    if list.is_empty() {
+    if !list
+        .iter()
+        .any(|e| e["copies"].as_u64().is_some_and(|c| c > 0))
+    {
         return Err("No part to nest: give a part 1 copy or more".to_owned());
     }
     let mut params = json!({

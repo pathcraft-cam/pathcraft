@@ -1,7 +1,4 @@
-//! The panic boundary around the ISO 10303-21 parser (`ruststep`), which panics on some
-//! malformed numbers (architecture §3, the one documented place PathCraft catches a
-//! dependency's panic; the native front ends' last-resort guard is separate, §13); and the
-//! tessellation of the solids, PathCraft's own (D52, `mesher`).
+//! The tessellation of the solids, PathCraft's own (D52, `mesher`).
 
 use super::Limits;
 use super::StepError;
@@ -9,30 +6,8 @@ use super::brep::Brep;
 use super::mesher;
 use super::model::Index;
 use super::model::Part;
-use super::shorten;
 use super::work::Work;
 use pathcraft_geom::Cancel;
-use std::any::Any;
-use std::panic::AssertUnwindSafe;
-use std::panic::catch_unwind;
-
-/// Runs `f`, turning a panic into an error. Only plain data crosses the boundary: what `f`
-/// builds is dropped with it, and its inputs are only read.
-pub(super) fn guarded<T>(f: impl FnOnce() -> T) -> Result<T, StepError> {
-    catch_unwind(AssertUnwindSafe(f)).map_err(|p| StepError::Panicked {
-        message: panic_message(p.as_ref()),
-    })
-}
-
-fn panic_message(p: &(dyn Any + Send)) -> String {
-    if let Some(s) = p.downcast_ref::<&str>() {
-        shorten(s)
-    } else if let Some(s) = p.downcast_ref::<String>() {
-        shorten(s)
-    } else {
-        "a panic without a message".into()
-    }
-}
 
 /// One face's triangles in the file's units, oriented outwards.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -71,23 +46,4 @@ pub(super) fn solids(
         });
     }
     Ok((out, work.used()))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_panic_becomes_an_error() {
-        assert_eq!(guarded(|| 7), Ok(7));
-        let e = guarded(|| -> u8 { panic!("boom {}", 1) }).unwrap_err();
-        assert_eq!(
-            e,
-            StepError::Panicked {
-                message: "boom 1".into()
-            }
-        );
-        let e = guarded(|| -> u8 { std::panic::panic_any(5_i32) }).unwrap_err();
-        assert!(e.to_string().contains("without a message"), "{e}");
-    }
 }

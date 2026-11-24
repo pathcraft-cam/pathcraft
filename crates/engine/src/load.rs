@@ -569,7 +569,7 @@ pub(crate) fn tessellation_tolerance(format: PartFormat) -> Option<f64> {
     None
 }
 
-/// This build reads no STEP (the `step` feature is off, as in the browser build).
+/// This build reads no STEP (`pathcraft-engine` built without its default `step` feature).
 #[cfg(not(feature = "step"))]
 pub(crate) fn import_step(
     path: &str,
@@ -580,7 +580,7 @@ pub(crate) fn import_step(
     Err(CommandError::new(
         code::UNSUPPORTED,
         format!(
-            "{path}: this build of PathCraft does not read STEP (the browser build reads STL and 3MF); export the part as STL or 3MF"
+            "{path}: this build of PathCraft does not read STEP (built without the `step` feature); export the part as STL or 3MF"
         ),
     ))
 }

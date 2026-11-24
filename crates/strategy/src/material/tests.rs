@@ -1014,3 +1014,63 @@ fn a_bounded_heightfield_holds_the_material_anywhere_in_its_cells() {
     assert_eq!(coarse.bound_in_disc(p2(-10.0, 30.0), 2.0), Some(-20.0));
     assert_eq!(coarse.bound_in_disc(p2(f64::NAN, 30.0), 2.0), None);
 }
+
+/// A trochoidal pass: 400 circles of radius 2 whose centres advance 0.05 mm along y = 30, each
+/// in two half arcs and joined by a short line, cut with a 6 mm flat end mill. Every point of
+/// the stock is many times inside the stadiums and sectors the pass sweeps; the section reads
+/// and holds exactly the stock less the swept area within the tolerance: every point farther
+/// than the tool's radius from the path is held, none nearer than the radius less the
+/// tolerance.
+#[test]
+fn a_trochoidal_pass_is_read_within_the_tolerance() {
+    let (r, step, n, z) = (2.0, 0.05, 400usize, -3.0);
+    let centre = |k: usize| p2(30.0 + step * k as f64, 30.0);
+    let mut points = Vec::new();
+    let mut bends = Vec::new();
+    for k in 0..n {
+        let c = centre(k);
+        let arc = Bend::Arc {
+            center: v(c.x, c.y, z),
+            ccw: true,
+        };
+        if k > 0 {
+            bends.push(Bend::Straight);
+        }
+        points.push(v(c.x + r, c.y, z));
+        points.push(v(c.x - r, c.y, z));
+        points.push(v(c.x + r, c.y, z));
+        bends.push(arc);
+        bends.push(arc);
+    }
+    let path = chain(points, bends);
+    let ip = material(vec![cut(0, flat(6.0), vec![path])]);
+    // The distance from p to the path: the circles and the lines between them.
+    let dist = |p: Vec2| {
+        let mut d = f64::INFINITY;
+        for k in 0..n {
+            d = d.min(((p - centre(k)).length() - r).abs());
+        }
+        // The joining lines lie on y = 30 from x = 32 + step·k to 32 + step·(k+1).
+        let (x0, x1) = (30.0 + r, 30.0 + r + step * (n - 1) as f64);
+        let x = p.x.clamp(x0, x1);
+        d.min((p - p2(x, 30.0)).length())
+    };
+    for tol in [TOL, 0.05] {
+        let regions = ip.regions_at(UnitVec3::Z, -1.0, tol).unwrap();
+        let mut checked = (0, 0);
+        for i in 0..=220 {
+            for j in 0..=120 {
+                let p = p2(22.0 + 0.1 * i as f64, 24.0 + 0.1 * j as f64);
+                let d = dist(p);
+                if d > 3.0 {
+                    assert!(holds(&regions, p), "tol {tol}: {p} at {d}");
+                    checked.0 += 1;
+                } else if d < 3.0 - tol {
+                    assert!(!holds(&regions, p), "tol {tol}: {p} at {d}");
+                    checked.1 += 1;
+                }
+            }
+        }
+        assert!(checked.0 > 5_000 && checked.1 > 10_000, "{checked:?}");
+    }
+}

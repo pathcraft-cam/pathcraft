@@ -1,6 +1,7 @@
 //! `cargo xtask docs`: the bookkeeping in the docs agrees with itself (AGENTS.md, golden rule 6).
 //!
-//! - `ROADMAP.md` and every file in `docs/` start with `> **Last reviewed:** <YYYY-MM-DD>`.
+//! - `ROADMAP.md` and every file in `docs/` and `docs/guide/` start with
+//!   `> **Last reviewed:** <YYYY-MM-DD>`.
 //! - The package tables of `docs/roadmap.md` parse (`cargo xtask roadmap` reads them).
 //! - `ROADMAP.md` has a milestone table `| Milestone | … | State | Blocked by |` with a row for
 //!   every `## Mn` milestone of `docs/roadmap.md` and no other. A State starts with `complete`,
@@ -28,7 +29,7 @@ const TABLE_HEADER: &str = "| Milestone |";
 const STATES: [&str; 4] = ["complete", "packages done", "under way", "not started"];
 
 pub struct Inputs<'a> {
-    /// `ROADMAP.md` and `docs/*.md`: (path, text); they need the status line.
+    /// `ROADMAP.md`, `docs/*.md` and `docs/guide/*.md`: (path, text); they need the status line.
     pub status_docs: &'a [(String, String)],
     /// Every doc searched for markers: (path, text).
     pub marked_docs: &'a [(String, String)],

@@ -970,3 +970,61 @@ fn a_strip_the_closed_material_leaves_beside_the_stock_is_reported() {
         plan.diagnostics
     );
 }
+
+/// The in-process material after levels planned as closed material (a vise jaw beside the
+/// stock keeps them inside its outline, so they are cleared with loops): its section reads at
+/// every level, holds the part and none of what the passes cleared, and a rest pass after it
+/// plans on it. One arrangement of every stadium the loops sweep met the arrangement's cap
+/// here ("more than 32000000 pieces" at z = 7.5 and 9 with a tolerance of 0.01 mm).
+#[test]
+fn the_material_after_closed_levels_is_read_and_a_rest_pass_runs() {
+    let (part, c) = stepped();
+    let mut closed = c.clone();
+    closed.fixtures = vec![Aabb3 {
+        min: v3(44.0, 0.0, -10.0),
+        max: v3(54.0, 30.0, 10.0),
+    }];
+    // The rough leaves 0.5 mm on the part for the rest pass to take.
+    closed.heights.allowance_xy = Some(0.5);
+    closed.heights.allowance_z = Some(0.5);
+    let (rough, report) = planned(&adaptive(), &closed, &part);
+    assert!(report.loops > 300 && report.plunges > 0, "{report:?}");
+    let first = cut_of(&closed, &rough);
+    let ip = InProcess::new(REST_OP, c.stock, vec![Arc::clone(&first)]);
+    for tol in [0.01, crate::rest3d::SECTION_TOL] {
+        for z in [4.5, 6.0, 7.5, 9.0] {
+            let regions = ip.regions_at(UnitVec3::Z, z, tol).unwrap();
+            let held = |p: Vec2| regions.iter().any(|r| r.contains(p));
+            // The tier that rises above z stays whole.
+            let (t, _) = *TIERS.iter().find(|t| t.1 > z).unwrap();
+            for p in [
+                ((t.0 + t.2) / 2.0, (t.1 + t.3) / 2.0),
+                (t.0 + 0.01, t.1 + 0.01),
+                (t.2 - 0.01, t.3 - 0.01),
+            ] {
+                assert!(held(Vec2::new(p.0, p.1)), "z = {z}, tol {tol}: {p:?}");
+            }
+            // What the levels cleared is gone: beside the upper boss above 6, and beside the
+            // lower tier and in front of the jaw below.
+            let cleared = if z > 6.0 {
+                [(11.0, 15.0), (29.0, 15.0), (20.0, 8.0)]
+            } else {
+                [(4.0, 15.0), (36.0, 15.0), (20.0, 3.0)]
+            };
+            for p in cleared {
+                assert!(!held(Vec2::new(p.0, p.1)), "z = {z}, tol {tol}: {p:?}");
+            }
+        }
+    }
+    // A rest pass without the allowance reads the material at every level it plans and takes
+    // the skin the rough left.
+    let mut rc = rest_ctx(&closed, 6.0, 1.5, vec![first]);
+    rc.heights.allowance_xy = Some(0.0);
+    rc.heights.allowance_z = Some(0.0);
+    let rest = ZLevel {
+        rest: true,
+        ..ZLevel::default()
+    };
+    let r = plan(&rest, &rc, &part).unwrap();
+    assert!(!r.toolpath.chains.is_empty());
+}

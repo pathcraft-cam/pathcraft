@@ -5,16 +5,31 @@
 //! `nesting.instances` (a drawing's curves instance after instance, a solid's triangles
 //! likewise), and no longer the part where it lies. Everything after it (the strategies, the
 //! part the oracle judges against, the scene) reads the placed parts, so every instance is
-//! machined by the part's operations and judged like a part. A setup without instances gets
+//! machined by the part's operations. A setup without instances gets
 //! its parts back unchanged.
 //!
 //! Where a setup is machined or verified, an instance that reaches beyond the stock, seen
-//! along the placement's axis, is refused ([`Stock::Holds`]), and the layout is checked with
-//! the parts' outlines ([`check_stored`], `pathcraft_nest::check`): instances that overlap,
-//! lie on a fixture, a keep-out or a flaw, or come closer than the separation are `nest_layout`
-//! warnings (the oracle judges the program against every placed part); an instance in another
-//! instance's hole is `unsupported`. `job.nest` (`commands::nest`) packs instances so and runs
-//! the same check before it stores them.
+//! along the placement's axis, is refused ([`Stock::Holds`]), and then the layout is checked
+//! with the parts' outlines ([`check_stored`], `pathcraft_nest::check`). It holds every instance
+//! and every part the setup's operations machine without instances, at its own position (a
+//! *fixed* part, measured against the instances only).
+//!
+//! * Two parts that overlap, or come closer than the largest cutting diameter of the operations
+//!   that machine either of them, refuse the setup (a `nest_layout` error naming both and the
+//!   place): a profile around one would cut into the other. The oracle cannot back this up: the
+//!   part a 2D job is verified against is derived from the joined curves (D36), so a cut of one
+//!   instance inside another counts as material meant to be removed.
+//! * Parts at least that far apart but closer than the separation (the largest tool plus the
+//!   gap), and instances on a fixture, a keep-out or a flaw or beyond the stock, are
+//!   `nest_layout` warnings.
+//! * An instance in another part's hole is `unsupported`.
+//! * A part without an outline (a drawing of open curves only) is checked by its boxes: an
+//!   instance or fixed part of it whose box comes within the larger cutting diameter of another
+//!   part's box refuses the setup.
+//!
+//! At most [`MAX_REPORTED`] problems are reported, then how many more; the check stops early
+//! once that many are found and the setup is refused. `job.nest` (`commands::nest`) packs
+//! instances so and runs the same check before it stores them; there every problem refuses.
 //!
 //! Source: a rigid motion in homogeneous coordinates, a turn about an axis through the origin
 //! followed by a move (Shirley and Marschner, *Fundamentals of Computer Graphics*, 3rd ed.,
@@ -390,59 +405,230 @@ pub(crate) fn flat(p: &Placement) -> pathcraft_nest::Placement {
     }
 }
 
-/// A problem of a layout: its message and the pointer of the instance's placement.
+/// The most layout problems reported; the rest are counted.
+pub const MAX_REPORTED: usize = 20;
+
+/// A problem of a layout: its message, the pointer of the instance's placement (or of the
+/// part machined where it lies) and whether it refuses the setup.
 pub(crate) struct LayoutProblem {
     pub message: String,
     pub pointer: String,
+    pub refuses: bool,
 }
 
-/// Checks the layout of `instances` of setup `si` (`pathcraft_nest::check`) with the parts'
-/// true `outlines` (by part id), and that no instance lies in another's hole
-/// (`outline::check_holes`, an `unsupported` error). `why` says where `separation` comes from,
-/// for the messages.
+/// What [`check_layout`] found.
+pub(crate) struct Layout {
+    /// The first [`MAX_REPORTED`] problems.
+    pub problems: Vec<LayoutProblem>,
+    /// The smallest gap measured (`pathcraft_nest::check::Report::min_gap`).
+    pub min_gap: Option<f64>,
+    /// Problems beyond `problems`, counted.
+    pub more: usize,
+    /// The check stopped once the setup was refused: there may be more.
+    pub stopped: bool,
+    /// A problem that refuses the setup was found (the first is among `problems`).
+    pub decisive: bool,
+}
+
+impl Layout {
+    /// Whether a problem refuses the setup.
+    pub fn refused(&self) -> bool {
+        self.decisive || self.problems.iter().any(|p| p.refuses)
+    }
+
+    /// "N more problems", when there are.
+    pub fn more_note(&self) -> Option<String> {
+        match (self.more, self.stopped) {
+            (0, false) => None,
+            (n, false) => Some(format!("and {n} more layout problems")),
+            (0, true) => Some(
+                "and possibly more layout problems: the check stopped once the layout was refused"
+                    .to_owned(),
+            ),
+            (n, true) => Some(format!(
+                "and {n} more layout problems at least: the check stopped once the layout was refused"
+            )),
+        }
+    }
+}
+
+/// What a layout is held to.
+pub(crate) struct Rules<'a> {
+    /// The distance (mm) parts keep, and where it comes from (for messages).
+    pub separation: f64,
+    pub why: &'a str,
+    /// Each part's largest cutting diameter ([`cutting`]): two parts closer than the larger of
+    /// theirs refuse the layout.
+    pub cutting: &'a BTreeMap<String, f64>,
+    /// Every finding refuses (`job.nest`'s check of what it would store).
+    pub all_refuse: bool,
+}
+
+/// A part the setup machines without instances, where it lies: its id and index in the job.
+#[derive(Debug, Clone)]
+pub(crate) struct Fixed {
+    pub part: String,
+    pub index: usize,
+}
+
+/// The parts the operations of setup `s` machine (an operation's `geometry.part`, or the job's
+/// only part).
+pub(crate) fn machined<'a>(job: &'a pathcraft_job::Job, s: &'a Setup) -> BTreeSet<&'a str> {
+    s.operations
+        .iter()
+        .filter_map(|op| match (&op.geometry.part, job.parts.as_slice()) {
+            (Some(id), _) => Some(id.as_str()),
+            (None, [only]) => Some(only.id.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The parts setup `s` machines that have none of `instances`: they are machined where they lie.
+pub(crate) fn fixed_parts(
+    job: &pathcraft_job::Job,
+    s: &Setup,
+    instances: &[Instance],
+) -> Vec<Fixed> {
+    machined(job, s)
+        .into_iter()
+        .filter(|id| !instances.iter().any(|i| i.part == *id))
+        .filter_map(|id| {
+            let index = job.parts.iter().position(|p| p.id == id)?;
+            Some(Fixed {
+                part: id.to_owned(),
+                index,
+            })
+        })
+        .collect()
+}
+
+/// Each part's largest cutting diameter among the operations of setup `s` ([`tool_diameter`]),
+/// for the parts some operation machines.
+pub(crate) fn cutting(job: &pathcraft_job::Job, s: &Setup) -> BTreeMap<String, f64> {
+    job.parts
+        .iter()
+        .filter_map(|p| {
+            let one = BTreeSet::from([p.id.clone()]);
+            tool_diameter(job, s, &one).map(|d| (p.id.clone(), d))
+        })
+        .collect()
+}
+
+/// One part in the layout check.
+struct Entry<'a> {
+    name: String,
+    part: &'a str,
+    pointer: String,
+    outline: &'a outline::Outline,
+    placement: pathcraft_nest::Placement,
+    fixed: bool,
+}
+
+/// Checks the layout of `instances` and `fixed` parts of setup `si` (`pathcraft_nest::check`)
+/// with the parts' true `outlines` (by part id) against `rules` (module docs), and that no
+/// instance lies in another's hole (`outline::check_holes`, an `unsupported` error; not looked
+/// for when the check stopped early).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check_layout(
     si: usize,
     instances: &[Instance],
+    fixed: &[Fixed],
     outlines: &BTreeMap<String, outline::Outline>,
     sheet: pathcraft_nest::Rect,
     holes: &[SheetHole],
-    separation: f64,
-    why: &str,
+    rules: &Rules<'_>,
     cancel: &pathcraft_geom::Cancel,
-) -> Result<(Vec<LayoutProblem>, Option<f64>), pathcraft_strategy::StrategyError> {
-    let at = |k: usize| format!("/setups/{si}/nesting/instances/{k}/placement");
-    let mut placed = Vec::new();
-    let mut index = Vec::new();
+) -> Result<Layout, pathcraft_strategy::StrategyError> {
+    use pathcraft_nest::check::Finding;
+    use pathcraft_nest::check::Other;
+    let mut entries = Vec::new();
     for (k, inst) in instances.iter().enumerate() {
         if let Some(o) = outlines.get(&inst.part) {
-            placed.push(pathcraft_nest::check::Placed {
-                regions: &o.regions,
+            entries.push(Entry {
+                name: format!("instance `{}` (part `{}`)", inst.id, inst.part),
+                part: &inst.part,
+                pointer: format!("/setups/{si}/nesting/instances/{k}/placement"),
+                outline: o,
                 placement: flat(&inst.placement),
+                fixed: false,
             });
-            index.push(k);
         }
     }
+    for f in fixed {
+        if let Some(o) = outlines.get(&f.part) {
+            entries.push(Entry {
+                name: format!(
+                    "part `{}` (machined where it lies, without instances)",
+                    f.part
+                ),
+                part: &f.part,
+                pointer: format!("/parts/{}", f.index),
+                outline: o,
+                placement: pathcraft_nest::Placement {
+                    angle_deg: 0.0,
+                    offset: pathcraft_geom::Vec2::new(0.0, 0.0),
+                },
+                fixed: true,
+            });
+        }
+    }
+    let placed: Vec<pathcraft_nest::check::Placed> = entries
+        .iter()
+        .map(|e| pathcraft_nest::check::Placed {
+            regions: &e.outline.regions,
+            placement: e.placement,
+            fixed: e.fixed,
+        })
+        .collect();
+    // The least distance between two parts: the larger cutting diameter of the two.
+    let hard = |a: usize, b: usize| {
+        let d = |k: usize| {
+            entries
+                .get(k)
+                .and_then(|e| rules.cutting.get(e.part))
+                .copied()
+                .unwrap_or(0.0)
+        };
+        d(a).max(d(b))
+    };
+    let refuses = |f: &Finding| {
+        rules.all_refuse
+            || match f {
+                Finding::Overlap {
+                    other: Other::Part(_),
+                    ..
+                } => true,
+                Finding::TooClose {
+                    part,
+                    other: Other::Part(o),
+                    gap,
+                    ..
+                } => *gap < hard(*part, *o) - pathcraft_nest::check::SLACK,
+                _ => false,
+            }
+    };
     let rects: Vec<pathcraft_nest::Rect> = holes.iter().map(|h| h.rect).collect();
     let pointer = format!("/setups/{si}/nesting/instances");
-    let report = pathcraft_nest::check::check(&placed, sheet, &rects, separation, cancel)
-        .map_err(|e| nest_error(e, &pointer, |k| index.get(k).map(|&i| at(i))))?;
-    let name = |k: usize| {
-        index
-            .get(k)
-            .and_then(|&i| instances.get(i))
-            .map(|i| format!("instance `{}` (part `{}`)", i.id, i.part))
-            .unwrap_or_default()
+    let report = pathcraft_nest::check::check(
+        &placed,
+        sheet,
+        &rects,
+        rules.separation,
+        MAX_REPORTED,
+        &refuses,
+        cancel,
+    )
+    .map_err(|e| nest_error(e, &pointer, |k| entries.get(k).map(|e| e.pointer.clone())))?;
+    let name = |k: usize| entries.get(k).map(|e| e.name.clone()).unwrap_or_default();
+    let other = |o: &Other| match o {
+        Other::Part(k) => name(*k),
+        Other::Hole(h) => holes.get(*h).map(|h| h.what.clone()).unwrap_or_default(),
     };
-    let other = |o: &pathcraft_nest::check::Other| match o {
-        pathcraft_nest::check::Other::Part(k) => name(*k),
-        pathcraft_nest::check::Other::Hole(h) => {
-            holes.get(*h).map(|h| h.what.clone()).unwrap_or_default()
-        }
-    };
+    let (separation, why) = (rules.separation, rules.why);
     let mut problems = Vec::new();
     for f in &report.findings {
-        use pathcraft_nest::check::Finding;
+        let refused = refuses(f);
         let (part, message) = match f {
             Finding::OffSheet { part, extent } => (
                 *part,
@@ -453,9 +639,35 @@ pub(crate) fn check_layout(
                     extent.max
                 ),
             ),
+            Finding::Overlap {
+                part,
+                other: o @ Other::Part(_),
+                at,
+            } if refused && !rules.all_refuse => (
+                *part,
+                format!(
+                    "{} overlaps {} near {at}: a cut of one would go through the other",
+                    name(*part),
+                    other(o)
+                ),
+            ),
             Finding::Overlap { part, other: o, at } => (
                 *part,
                 format!("{} overlaps {} near {at}", name(*part), other(o)),
+            ),
+            Finding::TooClose {
+                part,
+                other: o @ Other::Part(k),
+                gap,
+                at,
+            } if refused && !rules.all_refuse => (
+                *part,
+                format!(
+                    "{} comes {gap} mm from {} near {at}, less than the {} mm cutting diameter of the operations machining them: a profile around one would cut into the other; nesting keeps {separation} mm ({why})",
+                    name(*part),
+                    other(o),
+                    hard(*part, *k)
+                ),
             ),
             Finding::TooClose {
                 part,
@@ -473,29 +685,35 @@ pub(crate) fn check_layout(
         };
         problems.push(LayoutProblem {
             message,
-            pointer: index.get(part).map(|&i| at(i)).unwrap_or_default(),
+            pointer: entries
+                .get(part)
+                .map(|e| e.pointer.clone())
+                .unwrap_or_default(),
+            refuses: refused,
         });
     }
     // A part inside another's hole is not supported (M5.18).
-    let pointers: Vec<String> = index.iter().map(|&i| at(i)).collect();
-    let holed: Vec<outline::Placed> = index
-        .iter()
-        .zip(&placed)
-        .zip(&pointers)
-        .filter_map(|((&i, p), ptr)| {
-            let o = instances.get(i).and_then(|inst| outlines.get(&inst.part))?;
-            Some(outline::Placed {
-                outline: o,
+    if !report.stopped {
+        let holed: Vec<outline::Placed> = entries
+            .iter()
+            .map(|e| outline::Placed {
+                outline: e.outline,
                 placement: outline::Placement {
-                    angle_deg: p.placement.angle_deg,
-                    offset: p.placement.offset,
+                    angle_deg: e.placement.angle_deg,
+                    offset: e.placement.offset,
                 },
-                pointer: ptr,
+                pointer: &e.pointer,
             })
-        })
-        .collect();
-    outline::check_holes(&holed, &outline::Limits::default(), cancel, &pointer)?;
-    Ok((problems, report.min_gap))
+            .collect();
+        outline::check_holes(&holed, &outline::Limits::default(), cancel, &pointer)?;
+    }
+    Ok(Layout {
+        problems,
+        min_gap: report.min_gap,
+        more: report.more,
+        stopped: report.stopped,
+        decisive: report.decisive,
+    })
 }
 
 /// A [`pathcraft_nest::NestError`] as a strategy error: at the item's pointer (`at`) or at
@@ -521,11 +739,11 @@ pub(crate) fn nest_error(
 }
 
 /// The layout check of a setup's stored placements, where it is machined (`job.run`,
-/// `toolpath.generate`, `gcode.verify`): instances that overlap, lie on a fixture, a keep-out
-/// or a flaw, or come closer than the separation (the largest tool machining them plus the
-/// gap) are `nest_layout` warnings at their placements; the oracle judges the program against
-/// every placed part. An instance in another's hole is `unsupported`. `parts` are the job's
-/// parts in the job frame, before placing.
+/// `toolpath.generate`, `gcode.verify`), with the parts the setup machines without instances
+/// where they lie (module docs): a layout that refuses is a `nest_layout` error at the first
+/// refusing problem, every problem in its diagnostics; otherwise each problem is a `nest_layout`
+/// warning at its placement. An instance in another's hole is `unsupported`. `parts` are the
+/// job's parts in the job frame, before placing.
 pub(crate) fn check_stored(
     loaded: &Loaded,
     si: usize,
@@ -542,8 +760,11 @@ pub(crate) fn check_stored(
     };
     let fail = |e: pathcraft_strategy::StrategyError| crate::pipeline::strategy_error(loaded, e);
     let holes = sheet_holes(s, si).map_err(fail)?;
-    let ids: BTreeSet<String> = n.instances.iter().map(|i| i.part.clone()).collect();
+    let fixed = fixed_parts(&loaded.job, s, &n.instances);
+    let mut ids: BTreeSet<String> = n.instances.iter().map(|i| i.part.clone()).collect();
+    ids.extend(fixed.iter().map(|f| f.part.clone()));
     let mut outlines = BTreeMap::new();
+    let mut unchecked: BTreeMap<String, String> = BTreeMap::new();
     for id in &ids {
         let (Some(pi), Some(geom)) = (
             loaded.job.parts.iter().position(|p| &p.id == id),
@@ -556,17 +777,21 @@ pub(crate) fn check_stored(
                 outlines.insert(id.clone(), o);
             }
             Err(e) if e.code == code::CANCELLED => return Err(crate::cancelled()),
-            // A part without an outline (a drawing of open curves only) is machined as stored;
-            // say that its layout is not checked.
-            Err(e) => diagnostics.push(crate::Diagnostic::new(
-                crate::Severity::Warning,
-                code::NEST_LAYOUT,
-                format!(
-                    "the layout of the instances of part `{id}` is not checked: {}",
-                    e.message
-                ),
-                Some(loaded.locate(&e.pointer)),
-            )),
+            // A part without an outline (a drawing of open curves only) is checked by its boxes
+            // below; say that its outline is not.
+            Err(e) => {
+                diagnostics.push(crate::Diagnostic::new(
+                    crate::Severity::Warning,
+                    code::NEST_LAYOUT,
+                    format!(
+                        "the layout of part `{id}` and its instances is checked by their boxes \
+                         only: {}",
+                        e.message
+                    ),
+                    Some(loaded.locate(&e.pointer)),
+                ));
+                unchecked.insert(id.clone(), e.message);
+            }
         }
     }
     let tool = tool_diameter(&loaded.job, s, &ids);
@@ -575,24 +800,201 @@ pub(crate) fn check_stored(
         Some(d) => format!("the largest tool's {d} mm plus the gap of {} mm", n.gap),
         None => format!("the gap of {} mm; no operation machines these parts", n.gap),
     };
-    let (problems, _) = check_layout(
+    let cutting = cutting(&loaded.job, s);
+    if let Some((message, pointer)) = box_conflict(
         si,
         &n.instances,
+        &fixed,
+        parts,
+        &unchecked,
+        &cutting,
+        cancel,
+    )? {
+        let mut e = CommandError::new(
+            code::NEST_LAYOUT,
+            format!(
+                "the layout of setup `{}` may cut parts into each other, so it is not machined: \
+                 {message}; move the parts apart",
+                s.id
+            ),
+        )
+        .at(loaded.locate(&pointer));
+        e.diagnostics = std::mem::take(diagnostics);
+        return Err(e);
+    }
+    let rules = Rules {
+        separation,
+        why: &why,
+        cutting: &cutting,
+        all_refuse: false,
+    };
+    let layout = check_layout(
+        si,
+        &n.instances,
+        &fixed,
         &outlines,
         sheet,
         &holes,
-        separation,
-        &why,
+        &rules,
         cancel,
     )
     .map_err(fail)?;
-    for p in problems {
-        diagnostics.push(crate::Diagnostic::new(
-            crate::Severity::Warning,
+    let note = layout.more_note();
+    let refused = layout.refused();
+    let mut found: Vec<crate::Diagnostic> = layout
+        .problems
+        .iter()
+        .map(|p| {
+            let severity = if p.refuses {
+                crate::Severity::Error
+            } else {
+                crate::Severity::Warning
+            };
+            crate::Diagnostic::new(
+                severity,
+                code::NEST_LAYOUT,
+                p.message.clone(),
+                Some(loaded.locate(&p.pointer)),
+            )
+        })
+        .collect();
+    if let Some(note) = note {
+        let severity = if refused {
+            crate::Severity::Error
+        } else {
+            crate::Severity::Warning
+        };
+        found.push(crate::Diagnostic::new(
+            severity,
             code::NEST_LAYOUT,
-            p.message,
-            Some(loaded.locate(&p.pointer)),
+            note,
+            None,
         ));
     }
+    if refused {
+        // The first refusing problem is always kept (`pathcraft_nest::check::Report::decisive`).
+        let first = layout.problems.iter().find(|p| p.refuses);
+        let mut e = CommandError::new(
+            code::NEST_LAYOUT,
+            format!(
+                "the layout of setup `{}` would cut parts into each other, so it is not \
+                 machined: {}; move the parts apart or nest the setup again",
+                s.id,
+                first.map_or("two parts come closer than their tool's diameter", |p| {
+                    p.message.as_str()
+                })
+            ),
+        );
+        if let Some(first) = first {
+            e = e.at(loaded.locate(&first.pointer));
+        }
+        e.diagnostics = std::mem::take(diagnostics);
+        e.diagnostics.extend(found);
+        return Err(e);
+    }
+    diagnostics.extend(found);
     Ok(())
+}
+
+/// The box (job frame, X and Y) that holds `b` turned and moved by `pl`.
+fn placed_box(b: pathcraft_geom::Aabb3, pl: &pathcraft_nest::Placement) -> pathcraft_geom::Aabb2 {
+    use pathcraft_geom::Vec2;
+    let corners = [
+        Vec2::new(b.min.x, b.min.y),
+        Vec2::new(b.max.x, b.min.y),
+        Vec2::new(b.max.x, b.max.y),
+        Vec2::new(b.min.x, b.max.y),
+    ]
+    .map(|c| pl.apply(c));
+    let mut out = pathcraft_geom::Aabb2 {
+        min: corners[0],
+        max: corners[0],
+    };
+    for c in &corners[1..] {
+        out.min = out.min.min(*c);
+        out.max = out.max.max(*c);
+    }
+    out
+}
+
+/// For parts without an outline (`unchecked`, by id with the reason): the first instance or
+/// fixed part of one whose box comes within the larger cutting diameter of another's box (the
+/// conservative stand-in for the outline check), as a message and the pointer of its placement.
+/// Pairs of two fixed parts are not compared.
+#[allow(clippy::too_many_arguments)]
+fn box_conflict(
+    si: usize,
+    instances: &[Instance],
+    fixed: &[Fixed],
+    parts: &BTreeMap<String, PartGeom>,
+    unchecked: &BTreeMap<String, String>,
+    cutting: &BTreeMap<String, f64>,
+    cancel: &pathcraft_geom::Cancel,
+) -> Result<Option<(String, String)>, CommandError> {
+    if unchecked.is_empty() {
+        return Ok(None);
+    }
+    // (name, part, pointer, box, fixed)
+    let mut boxes = Vec::new();
+    for (k, inst) in instances.iter().enumerate() {
+        if let Some(g) = parts.get(&inst.part) {
+            boxes.push((
+                format!("instance `{}` (part `{}`)", inst.id, inst.part),
+                inst.part.as_str(),
+                format!("/setups/{si}/nesting/instances/{k}/placement"),
+                placed_box(g.bbox(), &flat(&inst.placement)),
+                false,
+            ));
+        }
+    }
+    for f in fixed {
+        if let Some(g) = parts.get(&f.part) {
+            let b = g.bbox();
+            boxes.push((
+                format!(
+                    "part `{}` (machined where it lies, without instances)",
+                    f.part
+                ),
+                f.part.as_str(),
+                format!("/parts/{}", f.index),
+                pathcraft_geom::Aabb2 {
+                    min: pathcraft_geom::Vec2::new(b.min.x, b.min.y),
+                    max: pathcraft_geom::Vec2::new(b.max.x, b.max.y),
+                },
+                true,
+            ));
+        }
+    }
+    let d = |part: &str| cutting.get(part).copied().unwrap_or(0.0);
+    let mut compared = 0usize;
+    for (i, a) in boxes.iter().enumerate() {
+        let Some(why) = unchecked.get(a.1) else {
+            continue;
+        };
+        for (j, b) in boxes.iter().enumerate() {
+            if i == j || (a.4 && b.4) {
+                continue;
+            }
+            compared = compared.saturating_add(1);
+            if compared.is_multiple_of(4096) && cancel.check().is_err() {
+                return Err(crate::cancelled());
+            }
+            let reach = d(a.1).max(d(b.1));
+            let near = a.3.min.x <= b.3.max.x + reach
+                && b.3.min.x <= a.3.max.x + reach
+                && a.3.min.y <= b.3.max.y + reach
+                && b.3.min.y <= a.3.max.y + reach;
+            if near {
+                return Ok(Some((
+                    format!(
+                        "{} has no outline to check ({why}), and its box comes within the {reach} \
+                         mm cutting diameter of {}'s box",
+                        a.0, b.0
+                    ),
+                    a.2.clone(),
+                )));
+            }
+        }
+    }
+    Ok(None)
 }

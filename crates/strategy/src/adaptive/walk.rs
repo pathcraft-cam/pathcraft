@@ -112,6 +112,7 @@ use super::path::circle;
 use super::path::disc;
 use super::split;
 use crate::engagement;
+use crate::engagement::Prepared;
 use crate::engagement::Profile;
 use crate::engagement::Sampling;
 use crate::feed;
@@ -290,8 +291,9 @@ impl<'a> Walker<'a> {
                 .max(MIN_SPACING),
             ..self.sampling
         };
-        let profile = engagement::along(material, segs, self.radius, sampling)?;
-        self.refined(material, segs, profile)
+        let material = Prepared::new(material);
+        let profile = engagement::along_on(&material, segs, self.radius, sampling)?;
+        self.refined(&material, segs, profile)
     }
 
     /// `profile` of `segs` on `material` with samples added where its engagement may pass the
@@ -300,7 +302,7 @@ impl<'a> Walker<'a> {
     /// gaps are [`MIN_SPACING`] long.
     fn refined(
         &self,
-        material: &[Region],
+        material: &Prepared,
         segs: &[Segment],
         profile: Profile,
     ) -> Result<Profile, Fail> {
@@ -340,7 +342,7 @@ impl<'a> Walker<'a> {
                         distance: 0.5 * (a.distance + b.distance),
                         centre,
                         direction,
-                        engagement: engagement::engagement(
+                        engagement: engagement::engagement_on(
                             material,
                             centre,
                             direction,
