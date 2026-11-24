@@ -869,6 +869,15 @@ impl Shell {
         }
     }
 
+    /// Files named on the app's command line (an installer's file type starts the app with a
+    /// job file): opened on the first frame as files dropped onto the window are, so a job file
+    /// opens and parts are imported, and a path that cannot be used (`Err`, with why) is said.
+    /// The paths are absolute; the caller makes a relative one so.
+    pub fn with_files_to_open(mut self, paths: Vec<Result<String, String>>) -> Self {
+        self.dropped.extend(paths);
+        self
+    }
+
     /// Files dropped onto the window this frame: a job file opens the job, parts are imported
     /// into it (or into a new job, as [`Shell::import_into_job_in`]). At most one job file opens
     /// at a time; every file that is not used is said, with why.

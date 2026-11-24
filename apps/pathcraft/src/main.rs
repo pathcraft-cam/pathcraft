@@ -63,7 +63,7 @@ use std::io::Write;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
-usage: pathcraft [--machines <dir>] [--control <port>]
+usage: pathcraft [--machines <dir>] [--control <port>] [<file>...]
        pathcraft --version
 
 Opens the PathCraft desktop app, from any directory. A machine id is looked up in --machines
@@ -80,7 +80,10 @@ else the jobs of $PATHCRAFT_EXAMPLES when it is set.
 
 --control <port> opens the control channel for agents on 127.0.0.1:<port> only (0: any free
 port; docs/control-protocol.md) and prints {\"control\": {\"address\", \"token\"}} as one line on
-stdout. The token is $PATHCRAFT_CONTROL_TOKEN when set, else a new random one.";
+stdout. The token is $PATHCRAFT_CONTROL_TOKEN when set, else a new random one.
+
+Files given are opened as if dropped onto the window: a job file (.json) opens, parts (STL, 3MF, STEP,
+DXF, SVG) are imported into it.";
 
 /// The registry behind the last-resort guard: every UI action runs here.
 pub struct GuardedEngine {
@@ -119,35 +122,78 @@ struct Args {
     machines: Option<String>,
     /// `--control <port>`: the control channel's port (0: the system picks one).
     control: Option<u16>,
+    /// Files to open as if dropped onto the window: a job file opens, parts are imported (the
+    /// installers' file type starts the app with a job file). `Err` holds an argument that is
+    /// not valid text, shown lossily.
+    files: Vec<Result<String, String>>,
 }
 
-/// `--machines <dir>` and `--control <port>`, each at most once; anything else is a usage error.
-fn parse(args: &[String]) -> Result<Args, String> {
+/// `--machines <dir>` and `--control <port>`, each at most once, then the files to open; an
+/// unknown flag is a usage error. An argument that is not valid text (`Err`, shown lossily) is
+/// a file the app says it cannot use, or a usage error as a flag's value.
+fn parse(args: &[Result<String, String>]) -> Result<Args, String> {
     let mut out = Args::default();
     let mut rest = args;
+    let flag = |a: &Result<String, String>, name: &str| a.as_deref() == Ok(name);
     loop {
         match rest {
             [] => return Ok(out),
-            [flag, value, tail @ ..] if flag == "--machines" && out.machines.is_none() => {
+            [f, Ok(value), tail @ ..] if flag(f, "--machines") && out.machines.is_none() => {
                 out.machines = Some(value.clone());
                 rest = tail;
             }
-            [flag, value, tail @ ..] if flag == "--control" && out.control.is_none() => {
+            [f, Ok(value), tail @ ..] if flag(f, "--control") && out.control.is_none() => {
                 let port = value.parse::<u16>().map_err(|_| {
                     format!("--control needs a port number from 0 to 65535, not {value:?}")
                 })?;
                 out.control = Some(port);
                 rest = tail;
             }
-            [flag] if flag == "--machines" || flag == "--control" => {
-                return Err(format!("{flag} needs a value"));
+            [Ok(f)] if f == "--machines" || f == "--control" => {
+                return Err(format!("{f} needs a value"));
             }
-            [flag, ..] if flag == "--machines" || flag == "--control" => {
-                return Err(format!("{flag} given twice"));
+            [Ok(f), Err(value), ..] if f == "--machines" || f == "--control" => {
+                return Err(format!("{f}: {value} is not valid text"));
             }
-            [other, ..] => return Err(format!("unknown argument {other}")),
+            [Ok(f), ..] if f == "--machines" || f == "--control" => {
+                return Err(format!("{f} given twice"));
+            }
+            [Ok(other), ..] if other.starts_with('-') => {
+                return Err(format!("unknown argument {other}"));
+            }
+            [file, tail @ ..] => {
+                out.files.push(file.clone());
+                rest = tail;
+            }
         }
     }
+}
+
+/// The files named on the command line as the shell opens them: absolute paths (a relative one
+/// is taken from `cwd`), or why one cannot be used.
+fn files_to_open(
+    files: &[Result<String, String>],
+    cwd: Option<&std::path::Path>,
+) -> Vec<Result<String, String>> {
+    files
+        .iter()
+        .map(|f| match f {
+            Err(shown) => Err(format!(
+                "{shown}: the path is not valid text; rename the file or its directory"
+            )),
+            Ok(p) if std::path::Path::new(p).is_absolute() => Ok(p.clone()),
+            Ok(p) => match cwd.map(|d| d.join(p)) {
+                Some(full) => full
+                    .to_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| format!("{p}: the path is not valid text")),
+                None => Err(format!(
+                    "{p}: the current directory is unknown, so the relative path cannot be \
+                     opened; give its absolute path"
+                )),
+            },
+        })
+        .collect()
 }
 
 /// The machine library in its lookup order (architecture §9, "Where the data comes from"):
@@ -217,12 +263,23 @@ fn start_control(port: u16) -> Result<(control::Server, Inbox), String> {
 fn main() -> ExitCode {
     // The last-resort guard's crash reports (§13).
     pathcraft_mcp::crash::install(pathcraft_mcp::crash::default_dir());
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if matches!(args.as_slice(), [a] if a == "-V" || a == "--version") {
+    // Not `std::env::args`, which panics on an argument that is not valid text (a file name
+    // from the file manager, say).
+    let args: Vec<Result<String, String>> = std::env::args_os()
+        .skip(1)
+        .map(|a| {
+            a.into_string()
+                .map_err(|a| a.to_string_lossy().into_owned())
+        })
+        .collect();
+    if matches!(args.as_slice(), [Ok(a)] if a == "-V" || a == "--version") {
         println!("pathcraft {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
-    if args.iter().any(|a| a == "-h" || a == "--help") {
+    if args
+        .iter()
+        .any(|a| matches!(a.as_deref(), Ok("-h" | "--help")))
+    {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
     }
@@ -241,6 +298,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let files = files_to_open(&args.files, std::env::current_dir().ok().as_deref());
     let (machines, sources, mut notices) =
         library(args.machines, &pathcraft_mcp::library::process_env);
     let (prop, mono, font_problems) = fonts::find();
@@ -284,14 +342,19 @@ fn main() -> ExitCode {
     let mut shell = Some(Controlled {
         shell: ui
             .with_examples(examples, examples_note)
-            .with_notices(notices),
+            .with_notices(notices)
+            .with_files_to_open(files),
         inbox,
     });
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("PathCraft")
             .with_app_id("pathcraft")
-            .with_icon(icon::icon())
+            .with_icon(eframe::egui::IconData {
+                rgba: icon::pixels(),
+                width: icon::SIZE,
+                height: icon::SIZE,
+            })
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([800.0, 600.0])
             // Job and part files dropped onto the window (M2b.5).

@@ -688,6 +688,14 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - macOS: the objc2 crates are generated from Apple SDK headers, whose Xcode licence may bear on
   redistribution, and `dispatch` 0.2.0 ships no licence file (ATTRIBUTION.md, "Desktop UI").
   Deferred to before the first macOS release (M5); nothing is distributed for macOS until then.
+  M5.29's `.app` and `.dmg` wait on it: `[package.metadata.packager.macos]` of `apps/pathcraft`
+  is prepared, and `cargo xtask package` refuses `app` and `dmg` until the owner has decided.
+- The AppImage's runtime and `AppRun` (AppImageKit `5735cc5`, put in by linuxdeploy's
+  appimagetool) are MIT, with squashfuse (BSD-2-Clause) linked in, and by the runtime's build
+  script also liblzma of xz and libappimage's hash library, whose licences are unread
+  (ATTRIBUTION.md, "Build tools"). The owner decides whether the AppImage ships, with those
+  notices added to it (and which xz the runtime holds found out), or is left to v1.x; until then
+  `cargo xtask package` builds and checks it but it is not a release asset.
 - D42: whether automatic recalculation is fast enough for large jobs (manual until then), and how
   much simulation and verification productive use needs.
 - Patent freedom-to-operate review before adaptive Stage B (the owner commissions it).
@@ -715,6 +723,14 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Verify the citations marked "Not verified" in `local/research/` before an algorithm relies on
   them, and the controller facts in the dialect open items (FluidNC, GRBL M6).
 - PR template: the clean-room statement from CONTRIBUTING.md as a checkbox.
+- Installers (M5.29), for the release workflow (M5.30): the NSIS setup has been compiled by
+  makensis on Linux from stand-in executables only; on the first Windows build, read the COPYING
+  of the NSIS 3.09 that cargo-packager downloads there, and install, start, uninstall and use
+  the PATH option on a clean Windows. The `.deb`'s `libc6` dependency is read from the
+  executables, so release builds run on the oldest supported glibc (2.35, Ubuntu 22.04). The
+  `.deb` stamps its files with the build time (cargo-packager 0.11.8 sets the tar entries'
+  modification time), which a reproducible build has to settle. The AppImage starts the desktop
+  app only; `pathcraft-cli` is inside it but not on the PATH.
 
 **Import and G-code reading**
 

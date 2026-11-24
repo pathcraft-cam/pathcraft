@@ -175,8 +175,14 @@ local/                  # gitignored: research notes, STEP corpus (docs/workflow
 * Release binaries need nothing beside them: the machine library and examples are built in (§9,
   "Where the data comes from"), and on Windows x86_64 the C runtime is linked statically
   (`+crt-static` in `.cargo/config.toml`), so no Visual C++ Redistributable is needed.
-  `cargo xtask dist` packs the host's portable zip with the licence texts (`LICENSE-MIT`,
-  `LICENSE-APACHE`, `NOTICE`, `ATTRIBUTION.md`, the licences of egui's fonts, D45).
+  `cargo xtask dist` packs the host's portable zip, and `cargo xtask package` the installers
+  (M5.29: a per-user NSIS setup, a `.deb` and an AppImage, with cargo-packager, a build tool
+  listed in `ATTRIBUTION.md`). Every package carries the licence texts under `licences/`
+  (`LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`, `ATTRIBUTION.md`, the licences of egui's fonts,
+  D45, and jagua-rs's MPL-2.0 text with a note naming where its source is, AGENTS.md rule 5) and
+  icons rendered from the one drawn in code; the Linux packages register the job type
+  `application/x-pathcraft-job` (`*.pcjob.json`), and the app opens files given on its command
+  line. xtask reads each package back and fails if a licence text is missing.
 
 ---
 
