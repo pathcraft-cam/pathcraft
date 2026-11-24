@@ -530,7 +530,7 @@ fn arc_corners_near_a_half_turn_are_not_cusps() {
         );
         assert!(g[0].contains(v(-d + 1e-3, 0.0)) && g[0].contains(v(c + d - 1e-3, 0.0)));
     }
-    let mut seed = 0x1e45_0f_a7c5_u64;
+    let mut seed = 0x001e_450f_a7c5_u64;
     let mut rnd = move || {
         seed ^= seed << 13;
         seed ^= seed >> 7;
