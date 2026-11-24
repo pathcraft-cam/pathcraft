@@ -825,15 +825,17 @@ Items that belong to no work package yet. Remove an item when a package takes it
   against offset passes at the default stepovers (0.2 and 0.4), 6 mm tool, target 90°: on the
   stepped test part (two bosses, 40 × 30 × 10 mm, six levels) 2.7 times the path and 2.1 times
   the time at the cut feed with feed modulation, 2.2 times the `job.run` cycle-time estimate
-  (350 s against 161 s); `corpus/18-stepped-bosses` through `job.run` 2.3 times (2427 s
-  against 1035 s), and 1.28 times (1321 s) with the adaptive stepover at 0.4. A level open
+  (350 s against 161 s); `corpus/18-stepped-bosses` through `job.run` 2.3 times (2413 s
+  against 1035 s), and 1.27 times (1313 s) with the adaptive stepover at 0.4. A level open
   beside the stock is planned both from the stock's edge inwards and as closed material, and
   the cheaper kept. The part cuts the passes around the stock into pieces, which are linked
   round its walls without a retract where a link through what the level has cut, or in air
-  beside the stock, costs less than a new chain. What such links cannot join keeps a chain of
-  its own: nested pieces open towards a boss (each ends on one side of it and the next starts
-  on the other, the material between them not yet cut) and the pieces between two bosses: one
-  to seven chains a level on the corpus part. There at stepover 0.2 six of the fourteen levels
+  beside the stock, costs less than a new chain; where a boss's band stands between two pieces,
+  a bridge along one of the region's passes round the boss's cleared sides opens the way. What
+  stays apart keeps a chain of its own: nested pieces open towards a boss whose way round it,
+  even over a bridge, is longer than a link's budget (the chain cost is still a proxy for the
+  machine's retract), and the pieces between two bosses: one to seven chains a level on the
+  corpus part (55 at stepover 0.2, 35 at 0.4). There at stepover 0.2 six of the fourteen levels
   stay closed, each entered with two plunges and a trochoidal groove: their passes from the
   stock's edge are longer than the closed material's. Taking ready pieces of the next passes
   first where they are nearer (down a column between two walls, a short link each) saved under

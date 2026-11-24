@@ -42,8 +42,9 @@
 //! and way down) is kept. The part cuts the passes around the stock into pieces. The tool goes
 //! on from one to the next round the part's walls in the same chain where a link through what
 //! the level has cut, or through the air beside the stock, costs less than a new chain on that
-//! level (`adaptive`'s module note); the others are entered apart, which on a part with bosses
-//! in the middle can still cost more than the closed material's plunges and groove save. A
+//! level, if need be over a bridge cut across a boss's band (`adaptive`'s module note); the
+//! others are entered apart, which on a part with bosses in the middle can still cost more than
+//! the closed material's plunges and groove save. A
 //! chain that starts with the tool's footprint the clearance off the stock's outline has no
 //! material over it at any height (the stock is a box, the zone keeps the tool off everything
 //! of the part above the level): its material top is the level itself, and the rapid goes down
