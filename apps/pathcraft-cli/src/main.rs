@@ -51,7 +51,7 @@ commands (each is one registry command):
                                         job.nest: pack the setup's part instances onto its
                                         stock and write the job with their placements (-o may
                                         be the job file itself). --copies: instances of a
-                                        part; --gap: the room kept on top of the tool
+                                        part (0: it stays where it lies); --gap: the room kept on top of the tool
                                         diameter; --separation: the distance between parts
                                         instead of tool diameter plus gap; --seed and
                                         --budget (attempts, default 16): the search, the
@@ -635,6 +635,13 @@ mod tests {
                 "parts": [{ "part": "tag", "copies": 6 }, { "part": "a=b", "copies": 2 }],
                 "gap": 1.5, "separation": 8.0, "seed": u64::MAX, "budget": 32
             })
+        );
+        // No copy of a part is a count too: the part stays where it lies.
+        assert_eq!(
+            p(&["nest", "j.json", "-o", "n.json", "--copies", "lid=0"])
+                .unwrap()
+                .params,
+            json!({ "path": "j.json", "output": "n.json", "parts": [{ "part": "lid", "copies": 0 }] })
         );
         assert_eq!(
             p(&["nest", "j.json", "--output", "j.json"]).unwrap().params,
