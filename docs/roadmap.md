@@ -832,11 +832,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
   the D71 limit by 3.7° (`engine::engagement_tests`). The corpus pockets are compared in M4.12.
 - `op.region` shades an adaptive operation with its pocket's area; the slivers its corner
   radius leaves in the walls' corners (reported as `engagement_limited`) are not cut out of it.
-- `geom::difference` fails ("a boolean operation failed to close a boundary") where a corner
-  of the subtracted region lands within `STITCH_EPS` (1e-6 mm) of a run of boundary segments
-  about 1e-6 mm long: cutting the adaptive plan of an 8 mm tool, target 67°, stepover 0.052 in
-  44–85 × 35–57 around the island 64–69 × 45–49 move by move stops there
-  (`adaptive::tests::an_island_a_tool_diameter_from_a_wall`); the plan itself is made.
 - Adaptive planning time is not bounded by a test and grows with the loops a level needs: a
   pocket up to 50 × 40 mm around a round island, 4–8 mm tools, target 40°–90°, stepover 0.05–0.25
   plans in up to 3.4 s (1000 random layouts, 0.4 s on average;
