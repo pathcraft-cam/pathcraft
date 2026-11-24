@@ -971,6 +971,27 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - The job tree lists no instances, and the nesting editor (`crate::nest`) has no row of its own:
   instances are shown and picked in the 3D view, and nested from the Geometry tab.
 
+**User guide** (M5.34; [docs/guide/](guide/README.md), architecture §9 "The user guide")
+
+- Four workflow pages of M5.34 wait for their operations and are written with them: engraving
+  and text (M5.3, M5.4, with chamfering M5.5), V-carving (M5.7, M5.8), PCB (M5.9) and laser
+  (M5.13). The guide's index says these are missing; each page drops its sentence there.
+- The installing page describes the portable zip of `cargo xtask dist`, the only package there
+  is. The installers (M5.29) and the releases with their checksums (M5.30) add their sections
+  to it: the setup, AppImage, `.deb` and `.dmg`, the download address, updating over an old
+  version, uninstalling.
+- The first-start steps for an unsigned build (Windows: "More info", "Run anyway"; macOS:
+  "Open Anyway" under Privacy & Security) are written from the owner's wording and the
+  platforms' documented behaviour; nobody has followed them with a PathCraft build on a clean
+  Windows or macOS machine. The owner checks them with the first packages (the M5 exit
+  criterion on release packaging).
+- `job.nest` on a job file returns the nested job and writes nothing, so on the command line
+  the guide saves `value.job` with `jq`. A `nest` subcommand of the CLI with `-o` would make
+  that one step without a second tool.
+- The guide has no pictures: the repository generates none of the app (rule 8 allows only
+  images made in code). Pictures of the app drawn by a test through the headless UI harness
+  would be the way, each with its `ATTRIBUTION.md` row.
+
 **4th axis** (beyond the packages of M6 and M7; architecture §12.1)
 
 - At an index position the strategies see the stock's bounding box, not what the other positions

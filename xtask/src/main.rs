@@ -367,6 +367,15 @@ fn docs(root: &Path) -> Result<(), String> {
         .filter(|n| n.ends_with(".md"))
         .map(|n| format!("docs/{n}"))
         .collect();
+    // The user guide's pages are docs too.
+    names.extend(
+        std::fs::read_dir(root.join("docs/guide"))
+            .map_err(|e| format!("cannot read docs/guide/: {e}"))?
+            .filter_map(Result::ok)
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| n.ends_with(".md"))
+            .map(|n| format!("docs/guide/{n}")),
+    );
     names.sort();
     names.insert(0, "ROADMAP.md".to_owned());
     let status_docs = names

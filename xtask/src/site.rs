@@ -7,6 +7,11 @@
 //! - **Dialects:** a page per dialect of `pathcraft_post::dialects::all()`: its facts read from
 //!   the `Dialect` value, its notes from the `//!` docs of the module that defines it.
 //! - **Docs:** the repository's Markdown docs (`docs/*.md` and the top-level ones).
+//! - **Guide:** the user guide, `docs/guide/*.md` (M5.34); its `README.md` is the section's
+//!   index. Its command lines run as a test (`apps/pathcraft-cli/tests/user_guide.rs`).
+//!
+//! A doc's link to a repository file that has a page of its own (a machine of the library, a
+//! format's schema, `schemas/commands.json`) goes to that page.
 //!
 //! Pages link to each other relatively, so the site works from any directory or host. Output is
 //! a function of the inputs alone: no time, no host, ordered maps only (architecture §10). The
@@ -53,6 +58,8 @@ pub struct Inputs {
     pub dialects: Vec<DialectDoc>,
     /// Markdown docs: (repository path, text).
     pub docs: Vec<(String, String)>,
+    /// The user guide's pages, `docs/guide/*.md`: (repository path, text).
+    pub guide: Vec<(String, String)>,
     /// Every repository file, for the docs' links to files that are not pages.
     pub repo_files: BTreeSet<String>,
 }
@@ -145,9 +152,19 @@ pub fn machine_page(stem: &str) -> String {
 pub fn dialect_page(id: &str) -> String {
     format!("dialects/{id}.html")
 }
-/// `docs/x.md` → `docs/x.html`; a top-level `X.md` → `project/x.html`.
+/// `docs/x.md` → `docs/x.html`; a top-level `X.md` → `project/x.html`; the guide's
+/// `docs/guide/x.md` → `guide/x.html` and its `README.md` → `guide/index.html`.
 pub fn doc_page(repo_path: &str) -> String {
     let stem = repo_path.strip_suffix(".md").unwrap_or(repo_path);
+    if let Some(s) = stem
+        .strip_prefix(GUIDE_DIR)
+        .and_then(|s| s.strip_prefix('/'))
+    {
+        return match s {
+            "README" => GUIDE_INDEX.to_owned(),
+            s => format!("guide/{s}.html"),
+        };
+    }
     match stem.strip_prefix("docs/") {
         Some(s) => format!("docs/{s}.html"),
         None => format!("project/{}.html", stem.to_lowercase()),
@@ -162,7 +179,12 @@ fn format_id(stem: &str) -> String {
     }
 }
 
+/// The user guide's directory and the page of its `README.md`.
+const GUIDE_DIR: &str = "docs/guide";
+const GUIDE_INDEX: &str = "guide/index.html";
+
 const SECTIONS: &[(&str, &str)] = &[
+    (GUIDE_INDEX, "Guide"),
     ("commands/index.html", "Commands"),
     ("formats/index.html", "Formats"),
     ("machines/index.html", "Machines"),
@@ -725,6 +747,37 @@ impl Builder<'_> {
         self.add("docs/index.html".to_owned(), "Docs", &body);
         inp.docs.len()
     }
+
+    /// The user guide: a page per file; the section's index is its `README.md`.
+    fn guide(&mut self) -> usize {
+        let inp = self.inp;
+        for (repo_path, md) in &inp.guide {
+            let path = doc_page(repo_path);
+            if path != GUIDE_INDEX && !safe_name(path.trim_start_matches("guide/")) {
+                self.problems
+                    .push(format!("{repo_path}: not a safe file name"));
+                continue;
+            }
+            let title = md
+                .lines()
+                .find_map(|l| l.strip_prefix("# "))
+                .unwrap_or(repo_path)
+                .trim()
+                .to_owned();
+            let html = self.md_block(md, GUIDE_DIR, &path, true);
+            let body = format!(
+                "{html}<p class=\"meta\">From <a href=\"{GITHUB_BLOB}{}\"><code>{}</code></a>.</p>\n",
+                esc(repo_path),
+                esc(repo_path)
+            );
+            self.add(path, &title, &body);
+        }
+        if !self.pages.contains_key(GUIDE_INDEX) {
+            self.problems
+                .push(format!("{GUIDE_DIR}/README.md: the guide has no index"));
+        }
+        inp.guide.len()
+    }
 }
 
 /// The travel of the linear axes, `X 300 × Y 300 × Z 60`.
@@ -812,11 +865,23 @@ fn pretty(v: &Value) -> String {
 
 /// Builds every page. The same inputs give the same bytes.
 pub fn build(inp: &Inputs) -> Site {
-    let doc_pages = inp
+    let mut doc_pages: BTreeMap<String, String> = inp
         .docs
         .iter()
+        .chain(&inp.guide)
         .map(|(p, _)| (p.clone(), doc_page(p)))
         .collect();
+    // Repository files with a page of their own.
+    doc_pages.insert(
+        "schemas/commands.json".to_owned(),
+        "commands/index.html".to_owned(),
+    );
+    for (stem, _) in &inp.formats {
+        doc_pages.insert(format!("schemas/{stem}.json"), format_page(stem));
+    }
+    for m in &inp.machines {
+        doc_pages.insert(format!("machines/{}.json", m.stem), machine_page(&m.stem));
+    }
     let mut b = Builder {
         inp,
         links: Links {
@@ -831,7 +896,14 @@ pub fn build(inp: &Inputs) -> Site {
     let n_machines = b.machines();
     let n_dialects = b.dialects();
     let n_docs = b.docs();
+    let n_guide = b.guide();
     let counts = [
+        (
+            GUIDE_INDEX,
+            "Guide",
+            n_guide,
+            "installing, from a part to a verified program, the workflows, choosing a machine",
+        ),
         (
             "commands/index.html",
             "Commands",
@@ -902,7 +974,7 @@ pub fn required(inp: &Inputs) -> Vec<(String, String)> {
     for d in &inp.dialects {
         r.push((dialect_page(&d.id), format!("dialect `{}`", d.id)));
     }
-    for (p, _) in &inp.docs {
+    for (p, _) in inp.docs.iter().chain(&inp.guide) {
         r.push((doc_page(p), format!("doc `{p}`")));
     }
     r
@@ -1095,12 +1167,19 @@ impl Inputs {
             let text = read_text(root, &p)?;
             docs.push((p, text));
         }
+        let mut guide = Vec::new();
+        for name in list(root, GUIDE_DIR, ".md")? {
+            let p = format!("{GUIDE_DIR}/{name}");
+            let text = read_text(root, &p)?;
+            guide.push((p, text));
+        }
         Ok(Inputs {
             commands,
             formats,
             machines,
             dialects: dialect_docs,
             docs,
+            guide,
             repo_files,
         })
     }
@@ -1130,8 +1209,9 @@ pub fn summary(site: &Site) -> String {
             .count()
     };
     format!(
-        "{} files: {} commands, {} formats, {} machines, {} dialects, {} docs",
+        "{} files: {} guide pages, {} commands, {} formats, {} machines, {} dialects, {} docs",
         site.pages.len(),
+        count("guide/") + usize::from(site.pages.contains_key(GUIDE_INDEX)),
         count("commands/"),
         count("formats/"),
         count("machines/"),
