@@ -16,9 +16,9 @@ use super::model::arg_ref;
 use super::model::face_record;
 use super::model::ref_list;
 use super::model::vertex_point;
+use super::part21::Parameter;
+use super::part21::Record;
 use pathcraft_geom::Vec3;
-use ruststep::ast::Parameter;
-use ruststep::ast::Record;
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq)]

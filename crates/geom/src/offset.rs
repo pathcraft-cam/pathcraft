@@ -6,7 +6,10 @@
 //! radius would reach zero), close the gaps at convex corners with arcs around the original
 //! vertex, split the raw offset curves at all their mutual intersections, discard every piece
 //! closer to the original curves than the offset distance, and join the rest end to end into
-//! closed curves. Regions from loops use the even-odd nesting rule (a loop inside an even number
+//! closed curves. Where two lines meet at a reflex corner, the overlap of their raw offsets past
+//! their crossing is discarded by its parameters, not by its distance: at a nearly straight
+//! corner it is too close to the offset distance for the distance test to see.
+//! Regions from loops use the even-odd nesting rule (a loop inside an even number
 //! of other loops is an outer boundary).
 
 use crate::Aabb2;
@@ -63,6 +66,9 @@ impl Default for OffsetLimits {
 struct Raw {
     seg: Seg,
     seq: usize,
+    /// The range of its parameter that pruning may keep: all of it, or less where a corner
+    /// cut ([`corner_cuts`]) takes the rest away; an empty range for the join at such a corner.
+    keep: (f64, f64),
 }
 
 /// The raw offset of one segment to the left by `dl`; `None` when an arc shrinks to its centre.
@@ -117,11 +123,23 @@ fn raw_curve(
             None => s.arc.map(|(c, ..)| (c, c)),
         }
     };
+    let cuts = corner_cuts(&segs, &offs, dl);
+    let cut_at = |c: usize| cuts.get(c).copied().flatten();
     for i in 0..n {
         if let Some(Some(o)) = offs.get(i) {
-            push(out, *o, limit)?;
+            // Kept between the cuts of its corners: `i` before it, `i + 1` after it.
+            let lo = cut_at(i).map_or(0.0, |c| c.on_next);
+            let hi = cut_at((i + 1) % n).map_or(1.0, |c| c.on_prev);
+            push(out, *o, (lo, hi), limit)?;
         }
         let j = (i + 1) % n;
+        // The join at a cut corner lies in the overlap, entirely too close to the boundary. It
+        // stays in the raw curve, so the crossings everything else is split at stay the same.
+        let keep = if cut_at(j).is_some() {
+            (1.0, 0.0)
+        } else {
+            (0.0, 1.0)
+        };
         let (Some((_, e)), Some((s2, _)), Some(si), Some(sj)) =
             (ends(i), ends(j), segs.get(i), segs.get(j))
         else {
@@ -154,17 +172,76 @@ fn raw_curve(
                 bulge: 0.0,
             }
         };
-        push(out, Seg::new(join), limit)?;
+        push(out, Seg::new(join), keep, limit)?;
     }
     Ok(())
 }
 
-fn push(out: &mut Vec<Raw>, seg: Seg, limit: usize) -> Result<(), GeomError> {
+/// Where the raw offsets of two lines that meet at a reflex corner cross: the parameters of
+/// the crossing on the earlier and on the later one.
+#[derive(Debug, Clone, Copy)]
+struct Cut {
+    on_prev: f64,
+    on_next: f64,
+}
+
+/// The cuts at the corners of a boundary, the one at index `c` where segment `c − 1` meets
+/// segment `c`. At a reflex corner of two lines, on the side the offset moves to, the two raw
+/// offsets overlap past their crossing, and every point of that overlap is closer than the
+/// offset distance to the other line's segment: the distance to a segment is convex along a
+/// line, it is the offset distance at the crossing (which lies on both raw offsets) and less at
+/// the raw offset's end. Pruning drops the overlap by its parameters instead of by the distance
+/// test, which cannot see it at a nearly straight corner: turning by θ, the overlap falls short
+/// of the distance by only about d·θ²/4, below any rounding tolerance, and was kept as a spike
+/// of zero width that pinches the curve. The crossing is computed with the arguments in the
+/// raw curve's order, as splitting computes it, so the parameters match the split points bit
+/// for bit.
+fn corner_cuts(segs: &[Seg], offs: &[Option<Seg>], dl: f64) -> Vec<Option<Cut>> {
+    let n = segs.len();
+    (0..n)
+        .map(|c| {
+            let i = (c + n - 1) % n;
+            if i == c {
+                return None;
+            }
+            let (si, sc) = (segs.get(i)?, segs.get(c)?);
+            let (oi, oc) = (offs.get(i)?.as_ref()?, offs.get(c)?.as_ref()?);
+            if si.arc.is_some() || sc.arc.is_some() {
+                return None;
+            }
+            let cross = (si.b - si.a).cross(sc.b - sc.a);
+            if cross * dl <= 0.0 {
+                return None;
+            }
+            // Segment 0 comes first in the raw curve, segment n − 1 last.
+            let found = if c == 0 {
+                intersections(oc, oi)
+                    .into_iter()
+                    .map(|(_, w, u)| (u, w))
+                    .collect::<Vec<_>>()
+            } else {
+                intersections(oi, oc)
+                    .into_iter()
+                    .map(|(_, u, w)| (u, w))
+                    .collect()
+            };
+            found
+                .into_iter()
+                .find(|&(u, w)| u > 0.0 && u <= 1.0 && (0.0..1.0).contains(&w))
+                .map(|(u, w)| Cut {
+                    on_prev: u,
+                    on_next: w,
+                })
+        })
+        .collect()
+}
+
+fn push(out: &mut Vec<Raw>, seg: Seg, keep: (f64, f64), limit: usize) -> Result<(), GeomError> {
     if out.len() >= limit {
         return Err(GeomError::TooComplex { limit });
     }
     let seq = out.len();
-    out.push(Raw { seg, seq });
+    out.push(Raw { seg, seq, keep });
     Ok(())
 }
 
@@ -253,7 +330,11 @@ pub fn offset_loops(
             if short && (p1 - p0).length() <= POINT_EPS {
                 continue;
             }
-            let mid = r.seg.at((t0 + t1) / 2.0);
+            let t_mid = (t0 + t1) / 2.0;
+            if t_mid < r.keep.0 || t_mid > r.keep.1 {
+                continue;
+            }
+            let mid = r.seg.at(t_mid);
             let near = ogrid.query(Aabb2 { min: mid, max: mid });
             let closest = near
                 .iter()

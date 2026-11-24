@@ -195,6 +195,29 @@ fn zlevel_roughing_of_a_hemisphere_on_a_block_passes_the_oracle_with_its_allowan
     assert!(least <= allowance + 0.05, "{least}");
 }
 
+/// Z-level roughing of a hemisphere whose rings have different point counts, joined by zippers
+/// of triangles: at the rings' seam the sections have nearly straight reflex corners, and
+/// offsetting them left a spike of zero width that failed the next offset ("offsetting failed
+/// to close a curve", at step-downs of 0.5, 1 and 2 mm).
+#[test]
+fn zlevel_roughing_of_a_zipper_meshed_hemisphere_passes_the_oracle() {
+    use crate::dropcutter_tests::phis;
+    let mesh = crate::dropcutter_tests::dome(25.0, 10.0, 30.0, &phis(0.6 / 25.0, 0.3, 0.02), 0.5);
+    let stl = pathcraft_mesh::stl::write_binary(&mesh);
+    let job = mesh_job(
+        &stl,
+        [-30.0, -30.0, 0.0],
+        [30.0, 30.0, 36.0],
+        json!({ "kind": "flat", "d": 6 }),
+        json!([{
+            "id": "rough", "tool": "flat6", "kind": { "zlevel": {} },
+            "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 },
+            "heights": { "step_down": 1.0, "allowance_xy": 0.3, "allowance_z": 0.3 }
+        }]),
+    );
+    assert_passes(check(stl, job).judged.report());
+}
+
 /// A 3D operation on a drawing: job validation refuses it at the operation's part, and the
 /// verification reference, which derives a part from drawings only (D36), refuses it at its
 /// kind (the catch-all arm of #92), for every 3D kind.

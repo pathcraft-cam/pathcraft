@@ -10,10 +10,6 @@
     clippy::indexing_slicing
 )]
 
-// The STEP reader catches its parser's panics, which wasm cannot (architecture §3, §11).
-#[cfg(all(feature = "step", target_arch = "wasm32"))]
-compile_error!("the `step` feature is native-only (architecture §11)");
-
 mod drawing;
 pub mod dxf;
 #[cfg(feature = "step")]

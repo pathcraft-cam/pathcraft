@@ -238,7 +238,7 @@ fn an_instance_is_picked_by_its_id() {
 }
 
 /// More copies than the stock holds: `does_not_fit` names them in the Messages tab, and the job
-/// is as it was. A part on the sheet given 0 copies, or turns that are no numbers, send nothing.
+/// is as it was. Turns that are no numbers send nothing.
 #[test]
 fn errors_are_shown_and_nothing_is_stored() {
     let files = files();
@@ -360,12 +360,62 @@ fn the_editor_starts_from_the_job_and_sends_only_changes() {
             { "part": "plate", "copies": 1 }, { "part": "block", "copies": 2 }
         ] })
     );
-    // 0 copies of a part on the sheet: an error; 0 of the others: left out.
+    // 0 copies of a part on the sheet, or of one the setup machines: sent as 0, so that
+    // `job.nest` places none (the machined plate stays where it lies).
+    let both = ["plate".to_owned(), "block".to_owned()];
     let mut v = src.clone();
     v["copies"]["block"] = json!(0);
-    assert!(super::nest_params(&j, 0, &["plate".into(), "block".into()], &src, &v).is_err());
+    let p = super::nest_params(&j, 0, &both, &src, &v).unwrap();
+    assert_eq!(
+        p["parts"],
+        json!([{ "part": "plate", "copies": 1 }, { "part": "block", "copies": 0 }])
+    );
     v["copies"]["block"] = json!(2);
     v["copies"]["plate"] = json!(0);
-    let p = super::nest_params(&j, 0, &["plate".into(), "block".into()], &src, &v).unwrap();
-    assert_eq!(p["parts"], json!([{ "part": "block", "copies": 2 }]));
+    let p = super::nest_params(&j, 0, &both, &src, &v).unwrap();
+    assert_eq!(
+        p["parts"],
+        json!([{ "part": "plate", "copies": 0 }, { "part": "block", "copies": 2 }])
+    );
+    // A part neither machined nor on the sheet with 0 copies is left out; no copy at all is an
+    // error.
+    let k = sheet_job();
+    let src = source(&k, 0);
+    let p = super::nest_params(&k, 0, &both, &src, &src).unwrap();
+    assert_eq!(p["parts"], json!([{ "part": "plate", "copies": 1 }]));
+    let mut v = src.clone();
+    v["copies"]["plate"] = json!(0);
+    assert!(super::nest_params(&k, 0, &both, &src, &v).is_err());
+}
+
+/// "Copies of plate: 0" with the plate machined: it gets no copy, stays where it lies (the
+/// blocks packed around it), and the message names the parts.
+#[test]
+fn zero_copies_of_a_machined_part_leave_it_where_it_lies() {
+    let files = files();
+    let mut h = nest_editor(&files);
+    let mut s = Script::new(&mut h);
+    s.type_into("Copies of plate", "0");
+    s.type_into("Copies of block", "2");
+    s.click(APPLY);
+    assert_eq!(
+        nest_params(&h)["parts"],
+        json!([{ "part": "plate", "copies": 0 }, { "part": "block", "copies": 2 }])
+    );
+    let after = job(&h);
+    let inst = after["setups"][0]["nesting"]["instances"]
+        .as_array()
+        .unwrap();
+    assert_eq!(inst.len(), 2, "{inst:?}");
+    assert!(inst.iter().all(|i| i["part"] == json!("block")), "{inst:?}");
+    let placed = messages(&h, code::NESTED);
+    assert_eq!(placed.len(), 1, "{:?}", h.state().problem_lines());
+    assert!(
+        placed[0].starts_with("Placed 2 copies (2 of block) on the stock"),
+        "{placed:?}"
+    );
+    assert!(
+        placed[0].contains("plate has no copy and is machined where it lies"),
+        "{placed:?}"
+    );
 }

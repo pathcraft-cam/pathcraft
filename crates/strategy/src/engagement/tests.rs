@@ -643,3 +643,184 @@ fn hostile_input_never_panics() {
     let _ = along(&plate, &[huge], 1.0, sampling(0.5));
     let _ = swept(&huge, 1.0);
 }
+
+/// The engagement as it is defined, without the prepared boundary: every boundary segment is
+/// met with the circle, every piece classified with `Region::contains`.
+fn plain(material: &[Region], c: Vec2, dir: Vec2, r: f64) -> Engagement {
+    let nrm = dir.perp();
+    let half = m::PI / 2.0;
+    let mut cuts = vec![-half, half];
+    for region in material {
+        for b in std::iter::once(region.outer()).chain(region.holes()) {
+            for s in b.segments() {
+                let mut pts = Vec::new();
+                meet(&s, s.arc(), c, r, &mut pts);
+                for p in pts {
+                    let w = p - c;
+                    let phi = m::atan2(w.dot(nrm), w.dot(dir));
+                    if phi > -half && phi < half {
+                        cuts.push(phi);
+                    }
+                }
+            }
+        }
+    }
+    cuts.sort_by(f64::total_cmp);
+    let base = m::atan2(dir.y, dir.x);
+    let mut arcs: Vec<EngagedArc> = Vec::new();
+    let mut angle = 0.0;
+    for w in cuts.windows(2) {
+        let (p0, p1) = (w[0], w[1]);
+        if p1 - p0 <= MIN_PIECE {
+            continue;
+        }
+        let mid = 0.5 * (p0 + p1);
+        let probe = c + (dir * m::cos(mid) + nrm * m::sin(mid)) * (r + OUTSIDE);
+        if !material.iter().any(|reg| reg.contains(probe)) {
+            continue;
+        }
+        angle += p1 - p0;
+        match arcs.last_mut() {
+            Some(last) if last.to >= base + p0 - 2.0 * MIN_PIECE => last.to = base + p1,
+            _ => arcs.push(EngagedArc {
+                from: base + p0,
+                to: base + p1,
+            }),
+        }
+    }
+    Engagement { angle, arcs }
+}
+
+/// A plate with a round hole and a square one, a second plate beside it, and what a tool of
+/// 1.5 mm leaves of them after a few straight and curved moves: boundaries of lines and arcs
+/// of every size, in several regions.
+fn cut_plates() -> Vec<Region> {
+    let plate = Region::new(
+        poly(&[(0.0, 0.0), (40.0, 0.0), (40.0, 30.0), (0.0, 30.0)]),
+        vec![
+            circle(v(12.0, 14.0), 5.0),
+            poly(&[(24.0, 8.0), (32.0, 8.0), (32.0, 16.0), (24.0, 16.0)]),
+        ],
+    )
+    .unwrap();
+    let mut material = vec![plate, rect(44.0, 2.0, 52.0, 28.0)];
+    let moves = [
+        line(v(-3.0, 24.0), v(43.0, 21.0)),
+        Segment {
+            a: v(5.0, 5.0),
+            b: v(9.0, 5.0),
+            bulge: 1.0,
+        },
+        Segment {
+            a: v(30.0, 27.0),
+            b: v(36.0, 21.0),
+            bulge: -0.4,
+        },
+        line(v(36.0, 3.0), v(48.0, 9.0)),
+        Segment {
+            a: v(18.0, 20.0),
+            b: v(18.0, 20.5),
+            bulge: 1.0,
+        },
+    ];
+    for s in &moves {
+        material = remove_swept(&material, s, 1.5).unwrap();
+    }
+    assert!(material.len() >= 3, "{} regions", material.len());
+    material
+}
+
+/// The prepared boundary leaves out only what cannot count: a point is in the material
+/// exactly when a region contains it, on rows through the boundary's vertices too, and a
+/// measurement reads bit for bit what meeting every segment and asking every region reads.
+#[test]
+fn prepared_material_reads_what_the_regions_read() {
+    let material = cut_plates();
+    let prepared = Prepared::new(&material);
+    let mut scratch = Scratch::default();
+    let mut rows: Vec<f64> = (0..=140).map(|k| -2.0 + 0.25 * f64::from(k)).collect();
+    for region in &material {
+        for b in std::iter::once(region.outer()).chain(region.holes()) {
+            rows.extend(b.vertices().iter().map(|vx| vx.p.y));
+        }
+    }
+    let (mut inside, mut outside) = (0, 0);
+    for &y in &rows {
+        for k in 0..=450 {
+            let p = v(-2.0 + 0.125 * f64::from(k) + 1e-3, y);
+            let want = material.iter().any(|reg| reg.contains(p));
+            assert_eq!(prepared.contains(p, &mut scratch), want, "{p}");
+            if want {
+                inside += 1;
+            } else {
+                outside += 1;
+            }
+        }
+    }
+    assert!(
+        inside > 10_000 && outside > 10_000,
+        "{inside} in, {outside} out"
+    );
+
+    let mut cutting = 0;
+    for r in [0.4, 1.5, 3.0] {
+        for i in 0..=56 {
+            for j in 0..=34 {
+                let c = v(-1.0 + f64::from(i), -1.0 + f64::from(j) * 0.97);
+                let turn = 0.7 * f64::from(i + 3 * j);
+                let dir = v(m::cos(turn), m::sin(turn));
+                let got = measure(&prepared, &mut scratch, c, dir, r);
+                assert_eq!(got, plain(&material, c, dir, r), "{c} {dir} {r}");
+                cutting += usize::from(got.angle > 0.0 && got.angle < m::PI);
+            }
+        }
+    }
+    assert!(cutting > 1000, "{cutting} positions cut");
+
+    // Along a path, on the regions and on what was prepared from them.
+    let moves = [
+        line(v(-3.0, 10.0), v(55.0, 12.0)),
+        Segment {
+            a: v(55.0, 12.0),
+            b: v(20.0, 26.0),
+            bulge: 0.6,
+        },
+    ];
+    let on = along_on(&prepared, &moves, 1.5, sampling(0.1)).unwrap();
+    assert_eq!(on, along(&material, &moves, 1.5, sampling(0.1)).unwrap());
+    for s in &on.samples {
+        assert_eq!(s.engagement, plain(&material, s.centre, s.direction, 1.5));
+    }
+    assert_eq!(
+        engagement_on(&prepared, v(20.0, 3.0), v(0.0, 2.0), 1.5).unwrap(),
+        engagement(&material, v(20.0, 3.0), v(0.0, 2.0), 1.5).unwrap()
+    );
+}
+
+/// No material, a point far outside it and a NaN are no reason to panic: nothing is engaged.
+#[test]
+fn prepared_material_without_boundary_or_with_far_points() {
+    let empty = Prepared::new(&[]);
+    let mut scratch = Scratch::default();
+    assert!(!empty.contains(v(1.0, 2.0), &mut scratch));
+    assert_eq!(
+        measure(&empty, &mut scratch, v(0.0, 0.0), v(1.0, 0.0), R).angle,
+        0.0
+    );
+    let plate = [rect(0.0, 0.0, 10.0, 10.0)];
+    let prepared = Prepared::new(&plate);
+    for p in [
+        v(5.0, 1e300),
+        v(5.0, -1e300),
+        v(1e300, 5.0),
+        v(f64::NAN, f64::NAN),
+    ] {
+        assert!(!prepared.contains(p, &mut scratch), "{p}");
+    }
+    assert!(prepared.contains(v(-1e300, 5.0), &mut scratch) == plate[0].contains(v(-1e300, 5.0)));
+    assert_eq!(
+        measure(&prepared, &mut scratch, v(1e300, 5.0), v(1.0, 0.0), R).angle,
+        0.0
+    );
+    assert_eq!(eng(&plate, v(5.0, 5.0), v(1.0, 0.0)).angle, m::PI);
+}

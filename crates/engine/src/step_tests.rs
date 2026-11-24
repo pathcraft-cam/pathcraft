@@ -1,5 +1,5 @@
 //! STEP parts in `part.import` and `job.run` (architecture §3, "STEP import"): read and verified
-//! with the `step` feature, an error that suggests STL or 3MF without it (the browser build).
+//! with the `step` feature (on by default), an error that suggests STL or 3MF without it.
 
 use crate::Location;
 use crate::Registry;
@@ -249,8 +249,8 @@ fn job_run_reads_an_stp_part_in_any_case() {
     }
 }
 
-/// Without the `step` feature (the browser build), a STEP part is an `unsupported` error that
-/// says so and suggests STL or 3MF.
+/// Without the `step` feature (`--no-default-features`), a STEP part is an `unsupported` error
+/// that says so and suggests STL or 3MF.
 #[cfg(not(feature = "step"))]
 #[test]
 fn builds_without_step_say_so() {

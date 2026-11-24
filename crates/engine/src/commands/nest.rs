@@ -4,7 +4,10 @@
 //! **What is packed.** The setup's parts: every part an operation of the setup machines, every
 //! part with instances in it, and every part `parts` names. Each gets `copies` instances when
 //! `parts` names it, else as many as it has, else one. Existing instances keep their ids (the
-//! first ones of a part, in their order); new ones are `<part>-<n>`, the first free n.
+//! first ones of a part, in their order); new ones are `<part>-<n>`, the first free n. A part
+//! the setup machines that `parts` gives 0 copies is not on the sheet as instances: it is
+//! machined where it lies (`fixed` in the result), its box (grown as a fixture's) is a hole of
+//! the sheet, and the check measures the instances against its outline.
 //!
 //! **Separation.** Parts keep `separation` mm between their material: by default the largest
 //! cutting diameter among the setup's operations that machine the packed parts (a tool's
@@ -37,7 +40,8 @@
 //! outlines in `f64` (`pathcraft_nest::check`, `strategy::outline::check_holes`): every part on
 //! the stock, no two parts and no part and hole closer than the separation. A layout that fails
 //! is a `nest_layout` error and nothing is stored. `job.run` runs the same check on stored
-//! placements (`nesting::check_stored`).
+//! placements (`nesting::check_stored`) and refuses parts closer than the tool's diameter, so a
+//! `separation` below the largest tool's diameter is refused here.
 //!
 //! **Storing.** On the session's job the new `nesting` (and the turns given) is one undo step,
 //! as `job.edit` makes it; a job given by `path` or inline comes back with the placements in
@@ -107,7 +111,7 @@ pub struct NestParams {
     /// The setup id. Default: the job's only setup.
     #[serde(default)]
     pub setup: Option<String>,
-    /// How many instances of which parts to place (each part once, 1 to 4096 copies). Parts the
+    /// How many instances of which parts to place (each part once, 0 to 4096 copies). Parts the
     /// list leaves out keep their number of instances, or get one if the setup's operations
     /// machine them. Default: the setup's parts as they are.
     #[serde(default)]
@@ -137,7 +141,8 @@ pub struct NestParams {
 pub struct NestPart {
     /// A `parts[].id`.
     pub part: String,
-    /// How many instances (1 to 4096).
+    /// How many instances (0 to 4096). 0 puts none on the sheet: a part the setup's operations
+    /// machine is then machined where it lies, and the instances are packed around it.
     pub copies: usize,
     /// The turns (degrees, 1 to 360 finite values) the part may take, stored as its
     /// `nest_rotations` with the placements (the same undo step). Default: the part's
@@ -168,6 +173,10 @@ pub struct NestView {
     pub min_gap: Option<f64>,
     /// The setup's instances with their placements, in machining order.
     pub instances: Vec<Instance>,
+    /// The parts the setup's operations machine that have no instance (`copies: 0`): machined
+    /// where they lie, the instances packed around them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub fixed: Vec<String>,
     /// The edit stored in the session (`session: true`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub edit: Option<EditResult>,
@@ -214,13 +223,17 @@ impl Command for Nest {
                    undo step, a job given by `path` or inline comes back in `job`, or is \
                    written to `output` in the job file's canonical form (`written` names the \
                    file; relative part paths are then read from its directory, with a \
-                   `part_paths_relative` warning when that is another one). G-code is \
-                   made from the stored placements; `job.run` checks them again and warns \
-                   (`nest_layout`) where hand-edited instances come too close. Call it after \
+                   `part_paths_relative` warning when that is another one). \
+                   `copies: 0` places none of a part; one the setup machines then stays where \
+                   it lies (`fixed`), the copies packed around it. G-code is made from the \
+                   stored placements; `job.run` checks them again, refuses (`nest_layout`) \
+                   parts that overlap or come closer than the tool's diameter and warns where \
+                   they are only short of the separation. Call it after \
                    adding the parts and their operations, then `job.run`.\n\n\
                    Errors: `does_not_fit` names the instances that found no place: use a larger \
                    stock, fewer copies, more turns, a smaller separation, or a larger budget or \
-                   another seed; `invalid_params` for a value out of range, without exactly one \
+                   another seed; `invalid_params` for a value out of range (a `separation` below the largest \
+                   tool's diameter among them), without exactly one \
                    of `path`, `session: true` and `job`, with `output` on the session's job \
                    (save it with `job.save`), or when no operation gives a tool \
                    diameter (give `separation`); `unknown_reference` for a setup or part that \
@@ -324,10 +337,10 @@ impl Command for Nest {
             }
             let mut seen = BTreeSet::new();
             for (i, e) in list.iter().enumerate() {
-                if !(1..=MAX_INSTANCES).contains(&e.copies) {
+                if e.copies > MAX_INSTANCES {
                     return Err(bad(
                         &format!("/parts/{i}/copies"),
-                        format!("{} copies; give 1 to {MAX_INSTANCES}", e.copies),
+                        format!("{} copies; give 0 to {MAX_INSTANCES}", e.copies),
                     ));
                 }
                 if !seen.insert(e.part.as_str()) {
@@ -415,10 +428,25 @@ impl Command for Nest {
             ));
         }
         let ids: BTreeSet<String> = instances.iter().map(|i| i.part.clone()).collect();
+        // Parts the setup machines that get no instance stay where they lie, and the instances
+        // are packed around them.
+        let fixed = nesting::fixed_parts(job, s, &instances);
+        let mut all_ids = ids.clone();
+        all_ids.extend(fixed.iter().map(|f| f.part.clone()));
         let gap = s.nesting.as_ref().map_or(0.0, |n| n.gap);
-        let tool = nesting::tool_diameter(job, s, &ids);
+        let tool = nesting::tool_diameter(job, s, &all_ids);
         let mut diagnostics = Vec::new();
         let separation = match (p.separation, tool) {
+            (Some(sep), Some(d)) if sep < d - pathcraft_nest::check::SLACK => {
+                return Err(bad(
+                    "/separation",
+                    format!(
+                        "the separation of {sep} mm is less than the largest tool's {d} mm: a \
+                         profile around one part would cut into its neighbour, and job.run \
+                         refuses such a layout; give at least {d} mm"
+                    ),
+                ));
+            }
             (Some(sep), tool) => {
                 let need = tool.unwrap_or(0.0) + gap;
                 if sep < need {
@@ -427,8 +455,8 @@ impl Command for Nest {
                         code::NEST_LAYOUT,
                         format!(
                             "the separation of {sep} mm is less than the largest tool's {} mm \
-                             plus the gap of {gap} mm: a tool may cut into a neighbouring \
-                             part, which job.run's verification then reports",
+                             plus the gap of {gap} mm: job.run warns where parts come closer \
+                             than that",
                             tool.unwrap_or(0.0)
                         ),
                         Some(param("/separation")),
@@ -459,7 +487,7 @@ impl Command for Nest {
 
         // The parts, their true outlines and their packer's polygons.
         let mut geoms: BTreeMap<String, (usize, PartGeom)> = BTreeMap::new();
-        for id in &ids {
+        for id in &all_ids {
             ctx.checkpoint()?;
             let Some((pi, part)) = job.parts.iter().enumerate().find(|(_, q)| &q.id == id) else {
                 continue;
@@ -469,8 +497,9 @@ impl Command for Nest {
             geoms.insert(id.clone(), (pi, geom));
         }
         let diameter = geoms
-            .values()
-            .map(|(_, g)| {
+            .iter()
+            .filter(|(id, _)| ids.contains(*id))
+            .map(|(_, (_, g))| {
                 let b = g.bbox();
                 let (w, h) = (b.max.x - b.min.x, b.max.y - b.min.y);
                 (w * w + h * h).sqrt()
@@ -486,6 +515,10 @@ impl Command for Nest {
         for (id, (pi, geom)) in &geoms {
             let at = format!("/parts/{pi}");
             let raw = nesting::outline_of(geom, 0.0, &ctx.cancel, &at).map_err(fail)?;
+            if !ids.contains(id) {
+                outlines.insert(id.clone(), raw);
+                continue;
+            }
             let grown =
                 nesting::outline_of(geom, half_sep + margin, &ctx.cancel, &at).map_err(fail)?;
             let shape = pathcraft_nest::shape::shape(&grown.regions, *pi)
@@ -511,7 +544,15 @@ impl Command for Nest {
             area,
             holes: holes
                 .iter()
-                .map(|h| h.rect.grown(half_sep + margin))
+                .map(|h| h.rect)
+                .chain(fixed.iter().filter_map(|f| {
+                    let b = geoms.get(&f.part)?.1.bbox();
+                    Some(pathcraft_nest::Rect {
+                        min: Vec2::new(b.min.x, b.min.y),
+                        max: Vec2::new(b.max.x, b.max.y),
+                    })
+                }))
+                .map(|r| r.grown(half_sep + margin))
                 .collect(),
         };
         let seed = p
@@ -537,19 +578,27 @@ impl Command for Nest {
             };
         }
 
-        // The check of what is stored, with the true outlines in f64.
-        let (problems, min_gap) = nesting::check_layout(
+        // The check of what is stored, with the true outlines in f64: every problem refuses.
+        let cutting = nesting::cutting(job, s);
+        let rules = nesting::Rules {
+            separation,
+            why: &why,
+            cutting: &cutting,
+            all_refuse: true,
+        };
+        let layout = nesting::check_layout(
             si,
             &placed,
+            &fixed,
             &outlines,
             sheet,
             &holes,
-            separation,
-            &why,
+            &rules,
             &ctx.cancel,
         )
         .map_err(fail)?;
-        if let Some(first) = problems.first() {
+        let min_gap = layout.min_gap;
+        if let Some(first) = layout.problems.first() {
             let mut e = CommandError::new(
                 code::NEST_LAYOUT,
                 format!(
@@ -558,11 +607,12 @@ impl Command for Nest {
                     first.message
                 ),
             );
-            e.diagnostics = problems
+            e.diagnostics = layout
+                .problems
                 .iter()
-                .map(|q| {
-                    Diagnostic::new(Severity::Error, code::NEST_LAYOUT, q.message.clone(), None)
-                })
+                .map(|q| q.message.clone())
+                .chain(layout.more_note())
+                .map(|m| Diagnostic::new(Severity::Error, code::NEST_LAYOUT, m, None))
                 .collect();
             return Err(e);
         }
@@ -648,6 +698,7 @@ impl Command for Nest {
                 attempts,
                 min_gap,
                 instances: placed,
+                fixed: fixed.iter().map(|f| f.part.clone()).collect(),
                 edit,
                 job: job_out,
                 written,
@@ -686,15 +737,7 @@ fn plan(
         return Ok(Vec::new());
     };
     let existing: Vec<&Instance> = s.nesting.iter().flat_map(|n| &n.instances).collect();
-    let machined: BTreeSet<&str> = s
-        .operations
-        .iter()
-        .filter_map(|op| match (&op.geometry.part, job.parts.as_slice()) {
-            (Some(id), _) => Some(id.as_str()),
-            (None, [only]) => Some(only.id.as_str()),
-            _ => None,
-        })
-        .collect();
+    let machined = nesting::machined(job, s);
     let listed: BTreeMap<&str, usize> = parts
         .unwrap_or_default()
         .iter()

@@ -1,6 +1,8 @@
 //! `cargo xtask dist`: the portable zip of the host platform (M5.28). It builds both executables
-//! in release mode, puts them in one folder with the licence texts (LICENSE-MIT, LICENSE-APACHE,
-//! NOTICE, ATTRIBUTION.md, and the licences of egui's bundled fonts, D45), starts the packed CLI
+//! in release mode, puts them in one folder with the licence texts under `licences/`, as every
+//! package carries them (`package::licences`: LICENSE-MIT, LICENSE-APACHE, NOTICE,
+//! ATTRIBUTION.md, the licences of egui's bundled fonts, D45, and jagua-rs's MPL-2.0 text with
+//! the note on its source, M5.29), starts the packed CLI
 //! from an empty directory with no `PATHCRAFT_*` variable (it must name its version and list the
 //! built-in machines), and zips the folder into `<target>/dist/pathcraft-<version>-<host>.zip`.
 //!
@@ -15,19 +17,6 @@ use std::io::Write as _;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
-
-/// The licence texts of egui's bundled fonts, in `epaint_default_fonts`'s `fonts/` (ATTRIBUTION.md,
-/// "egui's bundled fonts are used (D45)").
-const FONT_LICENCES: &[&str] = &[
-    "UFL.txt",
-    "OFL.txt",
-    "Hack-Regular.txt",
-    "emoji-icon-font-mit-license.txt",
-    "egui-icons.txt",
-];
-
-/// The repository's licence files, at the top of the folder.
-const LICENCES: &[&str] = &["LICENSE-MIT", "LICENSE-APACHE", "NOTICE", "ATTRIBUTION.md"];
 
 /// The executables.
 const BINARIES: &[&str] = &["pathcraft", "pathcraft-cli"];
@@ -121,30 +110,8 @@ fn read(path: &Path) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// The directory of the one `epaint_default_fonts` in the dependency graph.
-fn font_dir(meta: &Value) -> Result<PathBuf, String> {
-    let found: Vec<&str> = meta["packages"]
-        .as_array()
-        .ok_or("cargo metadata: no packages")?
-        .iter()
-        .filter(|p| p["name"] == "epaint_default_fonts")
-        .filter_map(|p| p["manifest_path"].as_str())
-        .collect();
-    match found.as_slice() {
-        [one] => Path::new(one)
-            .parent()
-            .map(|d| d.join("fonts"))
-            .ok_or_else(|| format!("{one}: no directory")),
-        [] => Err("cargo metadata: epaint_default_fonts is not in the graph".to_owned()),
-        more => Err(format!(
-            "cargo metadata: {} versions of epaint_default_fonts; ATTRIBUTION.md names one",
-            more.len()
-        )),
-    }
-}
-
 /// The workspace version (that of `pathcraft-cli`).
-fn version(meta: &Value) -> Result<String, String> {
+pub fn version(meta: &Value) -> Result<String, String> {
     meta["packages"]
         .as_array()
         .and_then(|ps| ps.iter().find(|p| p["name"] == "pathcraft-cli"))
@@ -167,7 +134,7 @@ fn host_triple(root: &Path) -> Result<String, String> {
 
 /// Runs the packed CLI from an empty directory with no `PATHCRAFT_*` variable and an empty
 /// configuration directory: it must name its version and list the built-in machines.
-fn smoke_test(cli: &Path, scratch: &Path, version: &str) -> Result<(), String> {
+pub fn smoke_test(cli: &Path, scratch: &Path, version: &str) -> Result<(), String> {
     let empty = scratch.join("empty");
     let config = scratch.join("config");
     for d in [&empty, &config] {
@@ -245,20 +212,19 @@ pub fn run(root: &Path, meta: &Value) -> Result<(), String> {
             executable: true,
         });
     }
-    for l in LICENCES {
+    for (path, bytes) in super::package::licences::files(root, meta)? {
         entries.push(Entry {
-            name: format!("{folder}/{l}"),
-            bytes: read(&root.join(l))?,
+            name: format!("{folder}/licences/{path}"),
+            bytes,
             executable: false,
         });
     }
-    let fonts = font_dir(meta)?;
-    for l in FONT_LICENCES {
-        entries.push(Entry {
-            name: format!("{folder}/licences/egui-fonts/{l}"),
-            bytes: read(&fonts.join(l))?,
-            executable: false,
-        });
+    let missing = super::package::licences::missing(entries.iter().map(|e| e.name.as_str()));
+    if !missing.is_empty() {
+        return Err(format!(
+            "dist: the zip lacks licences/{}",
+            missing.join(", licences/")
+        ));
     }
     // The CLI as packed, run from a copy outside the workspace.
     let dist = target.join("dist");

@@ -175,8 +175,14 @@ local/                  # gitignored: research notes, STEP corpus (docs/workflow
 * Release binaries need nothing beside them: the machine library and examples are built in (§9,
   "Where the data comes from"), and on Windows x86_64 the C runtime is linked statically
   (`+crt-static` in `.cargo/config.toml`), so no Visual C++ Redistributable is needed.
-  `cargo xtask dist` packs the host's portable zip with the licence texts (`LICENSE-MIT`,
-  `LICENSE-APACHE`, `NOTICE`, `ATTRIBUTION.md`, the licences of egui's fonts, D45).
+  `cargo xtask dist` packs the host's portable zip, and `cargo xtask package` the installers
+  (M5.29: a per-user NSIS setup, a `.deb` and an AppImage, with cargo-packager, a build tool
+  listed in `ATTRIBUTION.md`). Every package carries the licence texts under `licences/`
+  (`LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`, `ATTRIBUTION.md`, the licences of egui's fonts,
+  D45, and jagua-rs's MPL-2.0 text with a note naming where its source is, AGENTS.md rule 5) and
+  icons rendered from the one drawn in code; the Linux packages register the job type
+  `application/x-pathcraft-job` (`*.pcjob.json`), and the app opens files given on its command
+  line. xtask reads each package back and fails if a licence text is missing.
 
 ---
 
@@ -377,11 +383,16 @@ instance carries the `placement` stored for it, and G-code follows from the file
   `box` stock (a `from_part` stock would follow the instances it should hold). Whether an
   instance lies on the stock needs the part's geometry: the engine refuses an instance whose
   bounding box reaches beyond the stock, seen along the axis, when it reads the setup's parts
-  (`invalid_job` at the instance's `placement`). There it also checks the layout with the
-  parts' outlines (`pathcraft_nest::check`, `engine::nesting`): instances that overlap, lie on
-  a fixture, a keep-out or a flaw, or come closer than the separation are `nest_layout`
-  warnings at their placements, since the oracle judges the program against every placed part;
-  an instance in another's hole is `unsupported`.
+  (`invalid_job` at the instance's `placement`). Then it checks the layout with the parts'
+  outlines (`pathcraft_nest::check`, `engine::nesting`), the instances together with every
+  part the setup's operations machine without instances, where it lies. Two parts that overlap,
+  or come closer than the largest cutting diameter of the operations machining either, refuse
+  the setup (`nest_layout` error naming both and the place): a profile of one would cut into
+  the other, and the oracle cannot see it, since a 2D job's derived part (D36) counts a cut of
+  one instance in another as material meant to be removed. Parts closer than the separation
+  but at least that far apart, and instances on a fixture, a keep-out or a flaw, are
+  `nest_layout` warnings; an instance in another's hole is `unsupported`. At most 20 problems
+  are reported, then how many more; the check stops once the setup is refused.
 * **Packing** (`job.nest`, `commands/nest.rs`, `pathcraft-nest`). The **separation** between
   the material of two parts, and between a part and a fixture's footprint, a keep-out or a
   flaw, is the largest cutting diameter among the operations that machine the packed parts plus
@@ -540,11 +551,13 @@ ignores with a warning and rejects is in its module docs (`import::dxf`, `import
 `import::threemf`, `import::step`); every reader bounds its input (sizes, counts, nesting) and
 rejects what it cannot read rather than skipping it silently.
 
-**STEP import** (`import::step`). `ruststep` parses each entity instance of the file into its
-syntax tree (ISO 10303-21), behind the native-only `step` feature (§11): the desktop app and the
-CLI turn it on, and a build without it answers a STEP part with `unsupported` and the advice to
-export STL or 3MF. `ruststep` is Apache-2.0 only, which `ATTRIBUTION.md` marks (AGENTS.md
-rule 5), and only its syntax tree is used. PathCraft reads the solid's topology from that tree,
+**STEP import** (`import::step`). PathCraft's own reader of ISO 10303-21 (`import::step::part21`)
+parses the file into a tree of entity instances, records and parameters, behind the `step`
+feature, which `pathcraft-engine` turns on by default and which builds for wasm as well; a build
+without it answers a STEP part with `unsupported` and the advice to export STL or 3MF. The owner
+decided (D51, 2026-11-23) that this reader replaces the `ruststep` crate: ruststep's last release
+needed the unmaintained `proc-macro-error` and panicked on oversized numbers, which the import
+could catch only on native builds. PathCraft reads the solid's topology from the tree,
 evaluates the curves and surfaces and tessellates the faces itself (D52), within
 **0.01 mm** (`TOLERANCE_MM`, equal to the oracle's gouge limit, so the mesh's own error stays
 within what verification judges anyway). A wrong mesh is as dangerous as a wrong unit, because
@@ -556,14 +569,17 @@ validated, and any failure is an error that suggests exporting STL or 3MF:
 * every face the file declares (`ADVANCED_FACE`) appears in the tessellated mesh;
 * the mesh is closed (watertight and manifold);
 * the bounding box of the STEP geometry and of the mesh agree within the tolerance;
-* a panic inside the parser (`ruststep` panics on an integer or an exponent beyond `i64`) is
-  caught with `catch_unwind` at the import boundary, the one documented place where PathCraft
-  catches a dependency's panic (it cannot be caught on wasm, hence native-only).
+* the reader bounds what it reads (the file's size, its statements, the nesting depth, the
+  length of lists and strings, the number of parameters), and an integer or real out of range
+  is an error, never a panic; an entity instance that breaks the grammar is an error when the
+  solid needs it or when it is one the import finds by keyword (a solid, a solid with voids, an
+  assembly, a representation that refers to the solid), and a warning otherwise; a string whose
+  control directive does not decode is read with U+FFFD in its place and a warning, and never
+  hides its instance.
 
-The parser computes no geometry and calls no transcendental function; every point of the mesh
-is PathCraft's own arithmetic through `geom::m` (§10), so a STEP part's mesh is the same on
-every platform. `ruststep`'s derive macros need the unmaintained `proc-macro-error` at build
-time, which the owner accepted for v1 (D51), to be evaluated again later (roadmap, "Open").
+The reader computes no geometry and calls no transcendental function (reals are read by `std`'s
+correctly rounded `str::parse`); every point of the mesh is PathCraft's own arithmetic through
+`geom::m` (§10), so a STEP part's mesh is the same on every platform.
 The STEP files it is tested on are real CAD exports from the corpus repository
 (docs/workflow.md, "Corpus files", D50), never committed here; `cargo xtask step-corpus` imports
 each at the pinned commit and holds a floor on how many import, every failure an error. Unit
@@ -1095,6 +1111,18 @@ static site tool would be a second toolchain, with a theme and fonts to audit, r
 page for every command, format, machine, dialect and doc, and no empty page; external links are
 not fetched. The same inputs give the same bytes. CI builds the site on Linux x86_64 and keeps
 it as the run's `docs-site` artifact; it is published nowhere yet (docs/roadmap.md, "Open").
+
+**The user guide** is the Markdown of [docs/guide/](guide/README.md), a section of the site
+(M5.34). It is the one place that tells a user how to work with the program, and two things
+keep it from drifting. Its command lines are run: the test `every_command_line_of_the_guide_runs`
+(`apps/pathcraft-cli/tests/user_guide.rs`) writes each page's files into an empty directory,
+runs every `pathcraft-cli` line of its `sh` blocks with the built binary as a fresh
+installation would, and holds each `json output` block against the answer; a `pathcraft-cli`
+line outside a block that runs is refused. And a control of the app is written in emphasis
+(`*Calculate all*`), which `every_app_label_of_the_guide_is_in_the_app` requires to be a label
+in the app's sources. Its jobs name their parts in the built-in examples (`builtin:examples/…`),
+so a reader runs them without any file but the one shown. A workflow gets its page with its
+operation, never before.
 
 * **One path in.** The `Registry` erases types to `invoke(id, serde_json::Value) ->
   Result<Value, CommandError>`. **UI, CLI, MCP and the control channel all go through
@@ -1714,7 +1742,7 @@ it: the oracle verifies every program on the platform that produced it.
 | Hash-map iteration | No `HashMap`/`HashSet` iteration in anything that influences output. Use `BTreeMap`/`IndexMap`. Enforced by the `disallowed-types` list of the workspace `clippy.toml`, with an allow-attribute and comment where only lookup is used. |
 | Parallelism | `rayon` only as `par_iter().map(pure).collect()` (order-preserving, `strategy::par`). No parallel float reductions; budgets, counts and orders that accumulate across items are evaluated sequentially over the ordered results. `xtask golden` runs each case with `RAYON_NUM_THREADS=1` and `=8` and compares bytes. |
 | Transcendentals | `sin/cos/atan2/sqrt…`: `sqrt` is IEEE-exact. Everything else goes through the `libm` crate (pure Rust), wrapped in `geom::m`, never `f64::sin`. Platform libm results differ in the last ulp. `disallowed-methods` enforces this. |
-| Dependencies | A dependency that influences output (offset kernels, geometry, import) is audited for `std` transcendental calls before it is adopted, and the audit is recorded in `ATTRIBUTION.md`. One that uses them is fixed upstream, forked, or kept out of output-affecting code. The cross-platform golden comparison catches any slip. The STEP parser (`ruststep`, §3) calls none and computes no geometry; a STEP part's mesh is PathCraft's own arithmetic. Nesting (sparrow on jagua-rs) calls them, so its placements may differ between platforms: they are a command's result stored in the job, and G-code is made from the stored placements only (ATTRIBUTION.md, "Nesting"). Goldens use parts generated in code. |
+| Dependencies | A dependency that influences output (offset kernels, geometry, import) is audited for `std` transcendental calls before it is adopted, and the audit is recorded in `ATTRIBUTION.md`. One that uses them is fixed upstream, forked, or kept out of output-affecting code. The cross-platform golden comparison catches any slip. A STEP part's mesh is PathCraft's own arithmetic, its ISO 10303-21 reader included (§3). Nesting (sparrow on jagua-rs) calls them, so its placements may differ between platforms: they are a command's result stored in the job, and G-code is made from the stored placements only (ATTRIBUTION.md, "Nesting"). Goldens use parts generated in code. |
 | FMA / fast-math | Rust never fuses implicitly. `mul_add` is banned outside `geom::m`. |
 | Float formatting | `core::fmt` (exact, platform independent) via `post::fmt_fixed`. |
 | Time, randomness, environment | No timestamps, user names, hostnames or paths in output. Optional header metadata comes only from the job. Any RNG is seeded from the job. Nesting (§11, "The `nest` exception") takes its seed from the job and a count budget, and its placements are stored in the job, so G-code never depends on its search. `Instant::now` and `SystemTime::now` are disallowed methods, except in the desktop app's `WorkClock` (`apps/pathcraft`), which bounds how much playback work a frame does and never reaches a command's result or a file (§9.1), and in the measurements of dev tools and examples (`xtask`, the benches). The engine's thread in the app (§9.1) changes only when a result is taken, never what it is. |
@@ -1750,16 +1778,16 @@ Linux x86_64 run is on.
   accumulates across them taken in order afterwards (§10).
 * I/O is bytes in and bytes out (`&[u8]` importers, `Host` trait in engine).
 * **Native-only features.** A portable crate may have a feature that only native builds turn on,
-  listed as `native_features` in its `[package.metadata.pathcraft]`: `step` in
-  `pathcraft-import` and `pathcraft-engine` (the STEP parser's panics are caught, §3, which
-  wasm cannot). `cargo xtask layers` checks that such a feature is off by default, enables only
+  listed as `native_features` in its `[package.metadata.pathcraft]`; no crate has one at
+  present. `cargo xtask layers` checks that such a feature is off by default, enables only
   optional dependencies, and is only turned on by another portable crate's native feature; the
-  native-only walk does not follow it. `wasm-check` builds without it, and `pathcraft-import`
-  refuses to compile it for wasm32.
+  native-only walk does not follow it, and `wasm-check` builds without it.
 * **Gated features.** `nest` of `pathcraft-nest` is off by default and turned on by
   `pathcraft-engine`'s default `nest` feature (without it `job.nest` is `unsupported`); `cargo
   xtask ci` lints and tests the workspace with it, `layers` and `wasm-check` check it, and
-  `deny.toml` checks its graph (`GATED_FEATURES` in `xtask`).
+  `deny.toml` checks its graph (`GATED_FEATURES` in `xtask`). `step` of `pathcraft-import`, the
+  STEP import (§3), is off by default and turned on by `pathcraft-engine`'s default `step`
+  feature, so the gates, `wasm-check` included, build it with the engine; it adds no dependency.
 * **The `nest` exception** (owner, 2026-11-23): `nest` alone may reach `getrandom`, and on
   wasm32-unknown-unknown `web-time`, `wasm-bindgen` and `js-sys` (a JavaScript host), so that
   nesting runs natively and in the browser. `getrandom` is linked but never called (sparrow's

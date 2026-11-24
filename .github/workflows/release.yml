@@ -1,0 +1,247 @@
+# The release (M5.30; docs/workflow.md, "Releases"). A tag `v<version>` builds the packages of
+# every released platform twice, on two separate runners, compares the two builds byte for byte,
+# installs the new packages over the previous release's, and only then attaches the packages and
+# their SHA-256 checksums to a draft GitHub release. The owner reads the draft and publishes it;
+# nothing here publishes.
+#
+# - Linux x86_64 (`.deb`, portable zip) is built on Ubuntu 22.04, the oldest glibc PathCraft
+#   supports (2.35): the `.deb` depends on the glibc its executables were linked against.
+# - Windows x86_64 (per-user NSIS setup, portable zip) is built on GitHub's Windows runner.
+# - Not released: the AppImage (the notices of its runtime are open) and macOS (the owner's
+#   licence review of the objc2 crates is open); docs/roadmap.md, "Open". Nothing is signed:
+#   v1.0 ships unsigned (owner, 2026-11-03).
+# - Clean builds: no cache is restored, so both builders compile everything from the tagged
+#   commit and Cargo.lock.
+# - Actions are pinned by commit, because the `release` job can write to the repository.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+# One run per tag; a release build is never cancelled half-way.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  build:
+    name: build (${{ matrix.os }}, ${{ matrix.builder }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+        # The same steps on two runners: `compare` holds their packages against each other.
+        builder: [first, second]
+        include:
+          - os: ubuntu-22.04
+            formats: deb,zip
+          - os: windows-latest
+            formats: nsis,zip
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The tag names the version the workspace builds, and the packages carry the time of the
+      # tagged commit instead of the build time (SOURCE_DATE_EPOCH, `cargo xtask package`).
+      - name: version and time of the tagged commit
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          if [ -z "$version" ] || [ "$TAG" != "v$version" ]; then
+            echo "::error::the tag is $TAG, but Cargo.toml builds version \"$version\" (expected the tag v$version)"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+      # The runner's rustup installs the toolchain from rust-toolchain.toml on first use.
+      - run: rustup show active-toolchain
+      # cargo-packager with native TLS (ATTRIBUTION.md, "Build tools"), which needs OpenSSL's
+      # headers on Linux. `cargo xtask package` checks the version it runs.
+      - name: OpenSSL headers for cargo-packager
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libssl-dev pkg-config
+      - name: cargo-packager
+        run: >
+          cargo install cargo-packager --version 0.11.8 --locked
+          --no-default-features --features cli,native-tls,native-tls/alpn
+      - name: packages
+        env:
+          FORMATS: ${{ matrix.formats }}
+        run: cargo xtask package --format "$FORMATS"
+      - name: collect the packages
+        run: |
+          mkdir packages
+          shopt -s nullglob
+          cp target/package/out/*.deb target/package/out/*-setup.exe target/dist/*.zip packages/
+          ls -l packages
+          [ "$(find packages -type f | wc -l)" -eq 2 ] || { echo "::error::expected two packages"; exit 1; }
+      # A build on a newer glibc would install nowhere older (docs/roadmap.md, M5.29).
+      - name: the .deb installs on glibc 2.35
+        if: runner.os == 'Linux'
+        run: |
+          depends=$(dpkg-deb -f packages/*.deb Depends)
+          echo "Depends: $depends"
+          needed=$(sed -n 's/.*libc6 (>= \([0-9.]*\)).*/\1/p' <<<"$depends")
+          [ -n "$needed" ] || { echo "::error::the .deb names no libc6 version"; exit 1; }
+          dpkg --compare-versions "$needed" le 2.35 || { echo "::error::the .deb needs glibc $needed, newer than 2.35"; exit 1; }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-${{ runner.os }}-${{ matrix.builder }}
+          path: packages/
+          if-no-files-found: error
+          retention-days: 14
+
+  # Reproducible builds: the second builder's packages must be the first's, byte for byte.
+  compare:
+    name: compare the two builds
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: packages-*
+          path: builds
+      - name: compare
+        run: |
+          status=0
+          for os in Linux Windows; do
+            if ! .github/release/compare.sh "builds/packages-$os-first" "builds/packages-$os-second" > result.txt 2>&1; then
+              status=1
+            fi
+            cat result.txt
+            { echo "### $os"; echo '```'; cat result.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          done
+          exit "$status"
+
+  # A new package installs over the old version: the previous published release's .deb, then
+  # this one. Before the first release there is no previous one; the script then installs the
+  # new package fresh and over itself, and the run says so.
+  upgrade-linux:
+    name: upgrade (.deb)
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages-Linux-first
+          path: new
+      - name: the previous release's .deb
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # The newest published release that is not this tag (drafts are not listed as latest).
+          previous=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 20 \
+            --json tagName --jq "[.[] | select(.tagName != \"$TAG\")][0].tagName // \"\"")
+          if [ -z "$previous" ]; then
+            echo "::warning::no previous release: the upgrade from an older version is not tested, only installing $TAG fresh and over itself"
+            exit 0
+          fi
+          gh release download "$previous" --repo "$GITHUB_REPOSITORY" --pattern '*_amd64.deb' --dir previous
+          echo "deb=$(ls previous/*_amd64.deb)" >> "$GITHUB_OUTPUT"
+          echo "Upgrading from $previous." >> "$GITHUB_STEP_SUMMARY"
+      - name: install over the previous release
+        env:
+          TAG: ${{ github.ref_name }}
+          PREVIOUS: ${{ steps.previous.outputs.deb }}
+        run: |
+          if [ -n "$PREVIOUS" ]; then
+            .github/release/upgrade-deb.sh new/*.deb "${TAG#v}" "$PREVIOUS"
+          else
+            .github/release/upgrade-deb.sh new/*.deb "${TAG#v}"
+          fi
+
+  upgrade-windows:
+    name: upgrade (NSIS setup)
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages-Windows-first
+          path: new
+      - name: the previous release's setup
+        id: previous
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          previous=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 20 \
+            --json tagName --jq "[.[] | select(.tagName != \"$TAG\")][0].tagName // \"\"")
+          if [ -z "$previous" ]; then
+            echo "::warning::no previous release: the upgrade from an older version is not tested, only installing $TAG fresh and over itself"
+            exit 0
+          fi
+          gh release download "$previous" --repo "$GITHUB_REPOSITORY" --pattern '*-setup.exe' --dir previous
+          echo "setup=$(ls previous/*-setup.exe)" >> "$GITHUB_OUTPUT"
+          echo "Upgrading from $previous." >> "$GITHUB_STEP_SUMMARY"
+      - name: install over the previous release
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+          PREVIOUS: ${{ steps.previous.outputs.setup }}
+        run: |
+          $new = (Get-ChildItem new -Filter *-setup.exe | Select-Object -First 1).FullName
+          $version = $env:TAG -replace '^v', ''
+          if ($env:PREVIOUS) {
+            .github/release/upgrade-nsis.ps1 -New $new -Version $version -Previous (Resolve-Path $env:PREVIOUS).Path
+          } else {
+            .github/release/upgrade-nsis.ps1 -New $new -Version $version
+          }
+
+  # The draft release: the first builder's packages (the second's are the same bytes) and
+  # SHA256SUMS. Only this job can write to the repository.
+  release:
+    name: draft release
+    needs: [compare, upgrade-linux, upgrade-windows]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: packages-*-first
+          path: assets
+          merge-multiple: true
+      - name: SHA-256 checksums
+        working-directory: assets
+        run: |
+          LC_ALL=C sha256sum -- * > ../SHA256SUMS
+          mv ../SHA256SUMS .
+          cat SHA256SUMS
+          [ "$(wc -l < SHA256SUMS)" -eq 4 ] || { echo "::error::expected four packages"; exit 1; }
+      - name: draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cat > notes.md <<EOF
+          The packages are not signed: Windows SmartScreen and browsers may warn about the
+          setup. Check a download against \`SHA256SUMS\` (\`sha256sum -c SHA256SUMS
+          --ignore-missing\`; on Windows \`Get-FileHash <file>\`). Each package was built twice
+          on separate machines with the same result, and holds the licence texts under
+          \`licences/\`.
+
+          - \`pathcraft_${TAG#v}_amd64.deb\`: Debian and Ubuntu on x86_64, glibc 2.35 or newer
+          - \`pathcraft_${TAG#v}_x64-setup.exe\`: Windows 10 and 11 on x86_64, installs per user
+          - \`pathcraft-${TAG#v}-<platform>.zip\`: portable, unpack and run
+          EOF
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "PathCraft ${TAG#v}" --notes-file notes.md --generate-notes assets/*
