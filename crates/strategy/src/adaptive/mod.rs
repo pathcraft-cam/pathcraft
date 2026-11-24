@@ -467,8 +467,10 @@ pub(crate) struct LevelPlan {
     /// The moves of each link that went on in the same chain through what the level had cut or
     /// in air, in place of a new chain (`Level::link`).
     pub links: Vec<Vec<Segment>>,
-    /// The moves of each bridge the plan cut (`Level::bridge`).
+    /// The moves of each bridge the plan cut whole (`Level::bridge`), and whether it cut any,
+    /// whole or in part.
     pub bridges: Vec<Vec<Segment>>,
+    pub bridged: bool,
     pub at_min: (usize, Option<Vec2>),
     pub at_max: (usize, Option<Vec2>),
 }
@@ -505,8 +507,10 @@ struct Level<'a> {
     links: Vec<Vec<Segment>>,
     /// Whether a bridge is being cut ([`Level::bridge`]): no other bridge starts within it.
     bridging: bool,
-    /// The moves of each bridge cut.
+    /// The moves of each bridge cut whole.
     bridges: Vec<Vec<Segment>>,
+    /// Whether any bridge was cut, whole or in part.
+    bridged: bool,
 }
 
 impl Level<'_> {
@@ -649,11 +653,19 @@ impl Level<'_> {
             self.links.push(segs.clone());
             return Ok(segs);
         }
-        if self.bridge(t)?
-            && let Some(segs) = self.link(t)?
-        {
-            self.links.push(segs.clone());
-            return Ok(segs);
+        if self.bridge(t)? {
+            // A bridge along the pass `t` lies on can end there.
+            if self
+                .out
+                .last()
+                .is_some_and(|q| (t - q).length() <= 10.0 * path::MIN_PIECE)
+            {
+                return Ok(Vec::new());
+            }
+            if let Some(segs) = self.link(t)? {
+                self.links.push(segs.clone());
+                return Ok(segs);
+            }
         }
         self.open_at(t)?;
         Ok(Vec::new())
@@ -668,7 +680,9 @@ impl Level<'_> {
     /// plan's limit on the material as it stands (so the walk needs no loop on it), and its
     /// length with the ways from the tool and to `t` is below a link's budget: it cuts what the
     /// region's pass would cut later at the cut feed, which then runs there in cleared space.
-    /// The shortest such bridge is cut; whether one was (the chain goes on where it ends).
+    /// The candidates are taken shortest first and at most [`MAX_BRIDGE_TRIES`] of them are
+    /// measured; the first that passes is cut. Whether a whole bridge was cut (the chain then
+    /// goes on where it ends).
     fn bridge(&mut self, t: Vec2) -> Result<bool, Fail> {
         let Some((open, _)) = self.edge else {
             return Ok(false);
@@ -732,7 +746,11 @@ impl Level<'_> {
             self.bridging = true;
             let done = self.follow(Route::new(segs.clone()));
             self.bridging = false;
-            done?;
+            // A bridge the walk stopped on has still cut some of the band.
+            self.bridged = true;
+            if !done? {
+                return Ok(false);
+            }
             self.bridges.push(segs);
             return Ok(self.open);
         }
@@ -1260,6 +1278,7 @@ fn clear_level(
         links: Vec::new(),
         bridging: false,
         bridges: Vec::new(),
+        bridged: false,
     };
     // Where the region is open beside the stock, the passes around the stock's outline first,
     // from the edge inwards (`Ground::open`).
@@ -1357,6 +1376,7 @@ fn clear_level(
         plunges: level.plunges,
         links: level.links,
         bridges: level.bridges,
+        bridged: level.bridged,
         at_min: t.at_min,
         at_max: t.at_max,
     })
@@ -1383,6 +1403,17 @@ pub(crate) struct Ground {
     /// the walls.
     over: f64,
     rho: f64,
+}
+
+impl Ground {
+    /// The same ground with bridges turned off (`Open::bridges`).
+    pub(crate) fn without_bridges(&self) -> Ground {
+        let mut g = self.clone();
+        if let Some(e) = g.edge.as_mut() {
+            e.bridges = false;
+        }
+        g
+    }
 }
 
 /// The pieces of a pass in the zone, each with whether it is the whole closed pass.

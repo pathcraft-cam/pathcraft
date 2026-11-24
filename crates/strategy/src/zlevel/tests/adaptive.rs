@@ -471,6 +471,11 @@ fn bridges_round_a_boss_are_cut_within_the_target_and_linked_through_cleared_spa
         // It cuts: it is not a link in disguise.
         assert!(p.max.to_degrees() > LINK_DEG, "z = {}: {a}", b.z);
     }
+    // No link is empty (a bridge that ends where the next piece is entered needs none).
+    for l in &report.links {
+        let len: f64 = l.moves.iter().map(Segment::length).sum();
+        assert!(len > 0.0, "z = {}: an empty link", l.z);
+    }
     // A link leaves from the end of a bridge, and every link cuts nothing.
     let links = link_engagement(&c, &plan, &report, &|z| layer(&c, &TIERS, z));
     let mut after_bridge = 0;
