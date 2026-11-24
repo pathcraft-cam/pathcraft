@@ -423,12 +423,14 @@ pub(crate) struct Layout {
     pub more: usize,
     /// The check stopped once the setup was refused: there may be more.
     pub stopped: bool,
+    /// A problem that refuses the setup was found (the first is among `problems`).
+    pub decisive: bool,
 }
 
 impl Layout {
     /// Whether a problem refuses the setup.
     pub fn refused(&self) -> bool {
-        self.problems.iter().any(|p| p.refuses)
+        self.decisive || self.problems.iter().any(|p| p.refuses)
     }
 
     /// "N more problems", when there are.
@@ -437,11 +439,11 @@ impl Layout {
             (0, false) => None,
             (n, false) => Some(format!("and {n} more layout problems")),
             (0, true) => Some(
-                "and possibly more layout problems: the check stopped once the layout was                  refused"
+                "and possibly more layout problems: the check stopped once the layout was refused"
                     .to_owned(),
             ),
             (n, true) => Some(format!(
-                "and {n} more layout problems at least: the check stopped once the layout was                  refused"
+                "and {n} more layout problems at least: the check stopped once the layout was refused"
             )),
         }
     }
@@ -658,7 +660,7 @@ pub(crate) fn check_layout(
             } if refused && !rules.all_refuse => (
                 *part,
                 format!(
-                    "{} comes {gap} mm from {} near {at}, less than the {} mm cutting diameter                      of the operations machining them: a profile around one would cut into the                      other; nesting keeps {separation} mm ({why})",
+                    "{} comes {gap} mm from {} near {at}, less than the {} mm cutting diameter of the operations machining them: a profile around one would cut into the other; nesting keeps {separation} mm ({why})",
                     name(*part),
                     other(o),
                     hard(*part, *k)
@@ -707,6 +709,7 @@ pub(crate) fn check_layout(
         min_gap: report.min_gap,
         more: report.more,
         stopped: report.stopped,
+        decisive: report.decisive,
     })
 }
 
@@ -758,6 +761,7 @@ pub(crate) fn check_stored(
     let mut ids: BTreeSet<String> = n.instances.iter().map(|i| i.part.clone()).collect();
     ids.extend(fixed.iter().map(|f| f.part.clone()));
     let mut outlines = BTreeMap::new();
+    let mut unchecked: BTreeMap<String, String> = BTreeMap::new();
     for id in &ids {
         let (Some(pi), Some(geom)) = (
             loaded.job.parts.iter().position(|p| &p.id == id),
@@ -770,17 +774,21 @@ pub(crate) fn check_stored(
                 outlines.insert(id.clone(), o);
             }
             Err(e) if e.code == code::CANCELLED => return Err(crate::cancelled()),
-            // A part without an outline (a drawing of open curves only) is machined as stored;
-            // say that its layout is not checked.
-            Err(e) => diagnostics.push(crate::Diagnostic::new(
-                crate::Severity::Warning,
-                code::NEST_LAYOUT,
-                format!(
-                    "the layout of part `{id}` and its instances is not checked: {}",
-                    e.message
-                ),
-                Some(loaded.locate(&e.pointer)),
-            )),
+            // A part without an outline (a drawing of open curves only) is checked by its boxes
+            // below; say that its outline is not.
+            Err(e) => {
+                diagnostics.push(crate::Diagnostic::new(
+                    crate::Severity::Warning,
+                    code::NEST_LAYOUT,
+                    format!(
+                        "the layout of part `{id}` and its instances is checked by their boxes \
+                         only: {}",
+                        e.message
+                    ),
+                    Some(loaded.locate(&e.pointer)),
+                ));
+                unchecked.insert(id.clone(), e.message);
+            }
         }
     }
     let tool = tool_diameter(&loaded.job, s, &ids);
@@ -790,6 +798,27 @@ pub(crate) fn check_stored(
         None => format!("the gap of {} mm; no operation machines these parts", n.gap),
     };
     let cutting = cutting(&loaded.job, s);
+    if let Some((message, pointer)) = box_conflict(
+        si,
+        &n.instances,
+        &fixed,
+        parts,
+        &unchecked,
+        &cutting,
+        cancel,
+    )? {
+        let mut e = CommandError::new(
+            code::NEST_LAYOUT,
+            format!(
+                "the layout of setup `{}` may cut parts into each other, so it is not machined: \
+                 {message}; move the parts apart",
+                s.id
+            ),
+        )
+        .at(loaded.locate(&pointer));
+        e.diagnostics = std::mem::take(diagnostics);
+        return Err(e);
+    }
     let rules = Rules {
         separation,
         why: &why,
@@ -839,20 +868,130 @@ pub(crate) fn check_stored(
             None,
         ));
     }
-    if let Some(first) = layout.problems.iter().find(|p| p.refuses) {
+    if refused {
+        // The first refusing problem is always kept (`pathcraft_nest::check::Report::decisive`).
+        let first = layout.problems.iter().find(|p| p.refuses);
         let mut e = CommandError::new(
             code::NEST_LAYOUT,
             format!(
                 "the layout of setup `{}` would cut parts into each other, so it is not \
                  machined: {}; move the parts apart or nest the setup again",
-                s.id, first.message
+                s.id,
+                first.map_or("two parts come closer than their tool's diameter", |p| {
+                    p.message.as_str()
+                })
             ),
-        )
-        .at(loaded.locate(&first.pointer));
+        );
+        if let Some(first) = first {
+            e = e.at(loaded.locate(&first.pointer));
+        }
         e.diagnostics = std::mem::take(diagnostics);
         e.diagnostics.extend(found);
         return Err(e);
     }
     diagnostics.extend(found);
     Ok(())
+}
+
+/// The box (job frame, X and Y) that holds `b` turned and moved by `pl`.
+fn placed_box(b: pathcraft_geom::Aabb3, pl: &pathcraft_nest::Placement) -> pathcraft_geom::Aabb2 {
+    use pathcraft_geom::Vec2;
+    let corners = [
+        Vec2::new(b.min.x, b.min.y),
+        Vec2::new(b.max.x, b.min.y),
+        Vec2::new(b.max.x, b.max.y),
+        Vec2::new(b.min.x, b.max.y),
+    ]
+    .map(|c| pl.apply(c));
+    let mut out = pathcraft_geom::Aabb2 {
+        min: corners[0],
+        max: corners[0],
+    };
+    for c in &corners[1..] {
+        out.min = out.min.min(*c);
+        out.max = out.max.max(*c);
+    }
+    out
+}
+
+/// For parts without an outline (`unchecked`, by id with the reason): the first instance or
+/// fixed part of one whose box comes within the larger cutting diameter of another's box (the
+/// conservative stand-in for the outline check), as a message and the pointer of its placement.
+/// Pairs of two fixed parts are not compared.
+#[allow(clippy::too_many_arguments)]
+fn box_conflict(
+    si: usize,
+    instances: &[Instance],
+    fixed: &[Fixed],
+    parts: &BTreeMap<String, PartGeom>,
+    unchecked: &BTreeMap<String, String>,
+    cutting: &BTreeMap<String, f64>,
+    cancel: &pathcraft_geom::Cancel,
+) -> Result<Option<(String, String)>, CommandError> {
+    if unchecked.is_empty() {
+        return Ok(None);
+    }
+    // (name, part, pointer, box, fixed)
+    let mut boxes = Vec::new();
+    for (k, inst) in instances.iter().enumerate() {
+        if let Some(g) = parts.get(&inst.part) {
+            boxes.push((
+                format!("instance `{}` (part `{}`)", inst.id, inst.part),
+                inst.part.as_str(),
+                format!("/setups/{si}/nesting/instances/{k}/placement"),
+                placed_box(g.bbox(), &flat(&inst.placement)),
+                false,
+            ));
+        }
+    }
+    for f in fixed {
+        if let Some(g) = parts.get(&f.part) {
+            let b = g.bbox();
+            boxes.push((
+                format!(
+                    "part `{}` (machined where it lies, without instances)",
+                    f.part
+                ),
+                f.part.as_str(),
+                format!("/parts/{}", f.index),
+                pathcraft_geom::Aabb2 {
+                    min: pathcraft_geom::Vec2::new(b.min.x, b.min.y),
+                    max: pathcraft_geom::Vec2::new(b.max.x, b.max.y),
+                },
+                true,
+            ));
+        }
+    }
+    let d = |part: &str| cutting.get(part).copied().unwrap_or(0.0);
+    let mut compared = 0usize;
+    for (i, a) in boxes.iter().enumerate() {
+        let Some(why) = unchecked.get(a.1) else {
+            continue;
+        };
+        for (j, b) in boxes.iter().enumerate() {
+            if i == j || (a.4 && b.4) {
+                continue;
+            }
+            compared = compared.saturating_add(1);
+            if compared.is_multiple_of(4096) && cancel.check().is_err() {
+                return Err(crate::cancelled());
+            }
+            let reach = d(a.1).max(d(b.1));
+            let near = a.3.min.x <= b.3.max.x + reach
+                && b.3.min.x <= a.3.max.x + reach
+                && a.3.min.y <= b.3.max.y + reach
+                && b.3.min.y <= a.3.max.y + reach;
+            if near {
+                return Ok(Some((
+                    format!(
+                        "{} has no outline to check ({why}), and its box comes within the {reach} \
+                         mm cutting diameter of {}'s box",
+                        a.0, b.0
+                    ),
+                    a.2.clone(),
+                )));
+            }
+        }
+    }
+    Ok(None)
 }

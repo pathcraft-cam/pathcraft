@@ -932,3 +932,99 @@ fn an_instance_beyond_the_stock_is_refused_before_the_layout() {
     assert_eq!(e.code, "invalid_job", "{e}");
     assert!(e.message.contains("outside the stock"), "{e}");
 }
+
+/// The review's input: a grid of hand-placed tags 7 mm apart (at least the 6 mm tool, below the
+/// separation of 8 mm: 24 warnings, more than the cap) and, after them in the sweep (by the
+/// boxes' left edges), two tags 1 mm apart above the grid: curves that do not cross, so nothing
+/// else stops the profile cutting one into the other. That problem comes after the cap and
+/// still refuses the setup.
+#[test]
+fn a_refusal_after_more_warnings_than_the_cap_refuses_the_setup() {
+    let mut list = Vec::new();
+    for c in 0..4 {
+        for r in 0..4 {
+            list.push(json!({ "id": format!("g{c}{r}"), "part": "tag",
+                "placement": { "offset": [f64::from(c) * 27.0, f64::from(r) * 17.0, 0] } }));
+        }
+    }
+    list.push(json!({ "id": "x", "part": "tag", "placement": { "offset": [82, 70, 0] } }));
+    list.push(json!({ "id": "y", "part": "tag", "placement": { "offset": [82, 81, 0] } }));
+    let (files, job) = tag_job(110.0, 100.0, move |v| {
+        v["setups"][0]["nesting"] = json!({ "gap": 2, "instances": list.clone() });
+    });
+    let e = job_run(&files, &job).unwrap_err();
+    assert_eq!(e.code, "nest_layout", "{e}");
+    assert!(
+        e.message.contains("instance `x`") && e.message.contains("comes 1 mm"),
+        "{e}"
+    );
+    assert_eq!(
+        e.location,
+        Some(crate::Location::Param {
+            pointer: "/job/setups/0/nesting/instances/16/placement".into()
+        })
+    );
+    let d = layout_diagnostics(&e);
+    assert_eq!(d.len(), crate::nesting::MAX_REPORTED + 1, "{d:#?}");
+    assert_eq!(
+        d.iter()
+            .filter(|d| d.severity == crate::Severity::Error)
+            .count(),
+        2,
+        "the refusal and the note of more: {d:#?}"
+    );
+}
+
+/// A part of open curves only has no outline: its instances are checked by their boxes, and
+/// one whose box comes within the tool's diameter of another instance refuses the setup.
+#[test]
+fn a_part_without_an_outline_is_checked_by_its_boxes() {
+    // An open L of two lines.
+    let mark = {
+        let mut t = String::from(
+            "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
+        );
+        t += "0\nLWPOLYLINE\n8\n0\n90\n3\n70\n0\n";
+        for (x, y) in [(0.0, 10.0), (0.0, 0.0), (10.0, 0.0)] {
+            t += &format!("10\n{x}\n20\n{y}\n");
+        }
+        t += "0\nENDSEC\n0\nEOF\n";
+        t.into_bytes()
+    };
+    let hash = sha256::hex(&mark);
+    let at = |mx: f64| {
+        let hash = hash.clone();
+        tag_job(100.0, 60.0, move |v| {
+            v["parts"].as_array_mut().unwrap().push(json!({
+                "id": "mark",
+                "source": { "path": "mark.dxf", "sha256": hash, "format": "dxf" },
+                "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 21]]
+            }));
+            v["setups"][0]["operations"][0]["geometry"] = json!({ "part": "tag" });
+            v["setups"][0]["nesting"] = json!({ "instances": [
+                { "id": "a", "part": "tag", "placement": { "offset": [10, 10, 0] } },
+                { "id": "m", "part": "mark", "placement": { "offset": [mx, 10, 0] } }
+            ] });
+        })
+    };
+    // On the tag.
+    let (mut files, job) = at(15.0);
+    files.push(("mark.dxf", mark.clone()));
+    let e = job_run(&files, &job).unwrap_err();
+    assert_eq!(e.code, "nest_layout", "{e}");
+    assert!(
+        e.message.contains("instance `m`") && e.message.contains("no outline"),
+        "{e}"
+    );
+    // Far from it: machined, with a warning that its outline is not checked.
+    let (mut files, job) = at(70.0);
+    files.push(("mark.dxf", mark));
+    let v = job_run(&files, &job).unwrap_or_else(|e| panic!("{e} {:#?}", e.diagnostics));
+    assert!(
+        v["diagnostics"]
+            .to_string()
+            .contains("checked by their boxes only"),
+        "{:#}",
+        v["diagnostics"]
+    );
+}

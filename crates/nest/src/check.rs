@@ -92,9 +92,13 @@ pub struct Report {
     /// The sweep stopped early (`max_findings` found, one of them decisive): there may be
     /// findings beyond `findings` and `more`, and `min_gap` covers only what was measured.
     pub stopped: bool,
+    /// A decisive finding was found. The first one is always among `findings` (it takes the
+    /// place of the last finding that is not decisive when the cap is reached).
+    pub decisive: bool,
 }
 
-/// Findings as they are found: the first `cap` kept, the rest counted.
+/// Findings as they are found: the first `cap` kept, the rest counted, but never the first
+/// decisive one.
 struct Found<'d> {
     kept: Vec<Finding>,
     more: usize,
@@ -105,13 +109,21 @@ struct Found<'d> {
 
 impl Found<'_> {
     fn push(&mut self, f: Finding) {
-        if !self.seen_decisive && (self.decisive)(&f) {
+        let first_decisive = !self.seen_decisive && (self.decisive)(&f);
+        if first_decisive {
             self.seen_decisive = true;
         }
         if self.kept.len() < self.cap {
             self.kept.push(f);
-        } else {
-            self.more = self.more.saturating_add(1);
+            return;
+        }
+        self.more = self.more.saturating_add(1);
+        // The first decisive finding is kept in place of the last one that is not: what
+        // decides the outcome is never only counted.
+        if first_decisive
+            && let Some(slot) = self.kept.iter_mut().rev().find(|k| !(self.decisive)(k))
+        {
+            *slot = f;
         }
     }
 
@@ -271,6 +283,7 @@ pub fn check(
     });
     report.findings = findings;
     report.more = found.more;
+    report.decisive = found.seen_decisive;
     Ok(report)
 }
 
@@ -879,5 +892,33 @@ mod tests {
                 })
                 .collect();
         assert_eq!(pairs, [(0, Other::Part(4)), (1, Other::Part(4))], "{r:?}");
+    }
+
+    /// More findings than the cap that are not decisive, then a decisive one: it is kept (in
+    /// place of a warning) and the report says a decisive finding was found.
+    #[test]
+    fn a_decisive_finding_after_the_cap_is_kept() {
+        let a = [rect(0.0, 0.0, 2.0, 2.0)];
+        // 30 parts in a row 1 mm apart (closer than 1.5), then two overlapping far right.
+        let mut placed: Vec<Placed> = (0..30)
+            .map(|k| Placed {
+                regions: &a,
+                placement: at(f64::from(k) * 3.0, 0.0, 0.0),
+                fixed: false,
+            })
+            .collect();
+        for x in [95.0, 96.0] {
+            placed.push(Placed {
+                regions: &a,
+                placement: at(x, 40.0, 0.0),
+                fixed: false,
+            });
+        }
+        let overlap = |f: &Finding| matches!(f, Finding::Overlap { .. });
+        let r = check(&placed, sheet(), &[], 1.5, 20, &overlap, &Cancel::never()).unwrap();
+        assert!(r.decisive, "{r:?}");
+        assert_eq!(r.findings.len(), 20);
+        assert_eq!(r.findings.iter().filter(|f| overlap(f)).count(), 1, "{r:?}");
+        assert_eq!(r.more, 29 + 1 - 20);
     }
 }
