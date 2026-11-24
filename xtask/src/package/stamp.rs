@@ -336,7 +336,7 @@ mod tests {
             ("usr/bin/pathcraft-cli", b'0', b"\x7fELF cli"),
             (&long, b'0', b"long"),
         ];
-        let mut sums = vec![
+        let mut sums = [
             format!("{h1}  usr/bin/pathcraft\n"),
             format!("{h2}  usr/bin/pathcraft-cli\n"),
         ];
