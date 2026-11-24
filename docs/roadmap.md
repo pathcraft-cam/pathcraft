@@ -837,7 +837,12 @@ Items that belong to no work package yet. Remove an item when a package takes it
   grouping finds no outer boundary for the island's ring ("offsetting failed"). Pocket and
   adaptive meet it on such layouts, e.g. a 4 mm tool with the island's top at y = 22 and the wall
   at y = 26; the reproducers are in the commit that added this item.
-- Adaptive plans around a round island with 4–8 mm tools can take over two minutes.
+- Adaptive planning time is not bounded by a test and grows with the loops a level needs: a
+  pocket up to 50 × 40 mm around a round island, 4–8 mm tools, target 40°–90°, stepover 0.05–0.25
+  plans in up to 3.4 s (1000 random layouts, 0.4 s on average;
+  `strategy/examples/adaptive_island_bench`). About 60 % of that is `geom::difference`, which
+  builds its grids over the whole material for every move's band (`isect::Grid`, a `BTreeMap`
+  of point cells); the engagement measurements are about 30 %.
 - Z-level roughing with adaptive passes (`zlevel.adaptive`, `strategy::zlevel::adaptive`)
   against offset passes at the default stepovers (0.2 and 0.4), 6 mm tool, target 90°: on the
   stepped test part (two bosses, 40 × 30 × 10 mm, six levels) 2.7 times the path and 2.1 times
