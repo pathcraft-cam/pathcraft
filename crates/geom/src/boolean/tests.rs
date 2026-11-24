@@ -1817,3 +1817,140 @@ fn a_loop_disc_along_the_arcs_of_earlier_loops() {
     let r = assert_identities(&a, &b, "loop disc along loops");
     check_definition(&a, &b, &r, v(30.0, 23.0), v(43.0, 36.0), 60);
 }
+
+fn curve(pts: &[(f64, f64, f64)]) -> Polyline {
+    Polyline::new(
+        pts.iter()
+            .map(|&(x, y, b)| Vertex::arc(v(x, y), b))
+            .collect(),
+        true,
+    )
+    .unwrap()
+}
+
+/// From adaptive clearing of a pocket with an island a tool diameter from a wall (8 mm tool):
+/// the cut so far has two segments about 1e-6 mm long, left by earlier moves, and the next
+/// move's band starts between their ends.
+#[test]
+fn a_band_starting_on_micrometre_segments_of_a_cut() {
+    let cut = curve(&[
+        (57.682293474072125, 45.52110812079375, -0.35819040870422436),
+        (60.90728385125731, 41.5969062803497, -0.3066495175937529),
+        (58.39323929684043, 37.88315663696475, -0.08005222507903745),
+        (
+            57.121942202351896,
+            37.163980756191904,
+            -3.824334116053764e-8,
+        ),
+        (57.12194096654516, 37.16398029799473, -3.136684073590248e-8),
+        (57.12193995294764, 37.163979922185774, -0.044410983851669826),
+        (55.753577836306626, 36.79073305376383, -0.044410992198101414),
+        (54.3408074871654, 36.665, 0.0),
+        (53.665, 36.665, -0.41421356237309503),
+        (49.665, 40.665, -0.2831499534993499),
+        (51.86385004132322, 44.236534519833, -0.14308527656706949),
+        (53.93011051957413, 45.772695626505005, -0.19891235050773812),
+        (57.44118347250838, 45.640460630924, -0.01465418565855943),
+    ]);
+    let island = poly(&[(64.0, 49.0), (69.0, 49.0), (69.0, 45.0), (64.0, 45.0)]);
+    let outer = poly(&[(44.0, 35.0), (85.0, 35.0), (85.0, 57.0), (44.0, 57.0)]);
+    let a = [Region::new(outer, vec![island, cut]).unwrap()];
+    let b = [Region::new(
+        curve(&[
+            (57.1219402028817, 37.163980014853166, 0.1989123673796605),
+            (59.75793681179502, 39.60862814873701, 0.1989123673796605),
+            (59.893240616058, 43.201186499168664, 0.7138195631198958),
+            (52.32948092986243, 43.01856334117144, 0.7138195631198767),
+        ]),
+        vec![],
+    )
+    .unwrap()];
+    let res = difference(&a, &b, OffsetLimits::default()).unwrap();
+    check_definition(&a, &b, &res, v(44.0, 35.0), v(85.0, 57.0), 300);
+}
+
+/// The narrowed difference (indices and tests only near `b`'s box) gives the same bits as the
+/// one that indexes and tests everything, on material cut move by move along random walks of
+/// lines and arcs (each move from the end of the last, now and then back along the wall or a
+/// jump), and on the cut-away part (`a ∖ (a ∖ b)`), whose operands share boundaries.
+#[test]
+fn narrowed_differences_match_the_full_computation() {
+    let lim = OffsetLimits::default();
+    let same = |a: &[Region], b: &[Region], what: &str| -> Option<Vec<Region>> {
+        let narrow = difference_in(a, b, lim, true);
+        let full = difference_in(a, b, lim, false);
+        assert_eq!(format!("{narrow:?}"), format!("{full:?}"), "{what}");
+        narrow.ok()
+    };
+    let mut steps = 0;
+    for seed in 1..=6u64 {
+        let mut rnd = xorshift(0x5eed_d1ff_0000_0000 ^ seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let island = if seed % 2 == 0 {
+            circle_curve(v(30.0, 20.0), 4.0 + 3.0 * rnd())
+        } else {
+            poly(&[(25.0, 17.0), (25.0, 23.0), (35.0, 23.0), (35.0, 17.0)])
+        };
+        let outer = poly(&[(0.0, 0.0), (60.0, 0.0), (60.0, 40.0), (0.0, 40.0)]);
+        let mut material = vec![Region::new(outer, vec![island]).unwrap()];
+        let r = 1.5 + 2.5 * rnd();
+        let mut p = v(10.0 + 40.0 * rnd(), 5.0 + 30.0 * rnd());
+        for i in 0..120 {
+            let q = if i % 17 == 16 {
+                v(5.0 + 50.0 * rnd(), 5.0 + 30.0 * rnd())
+            } else if i % 11 == 10 {
+                // Along the wall: the band's side on the boundary.
+                v(p.x, r)
+            } else {
+                let t = 2.0 * m::PI * rnd();
+                let l = 0.3 + 4.0 * rnd();
+                p + v(m::cos(t), m::sin(t)) * l
+            };
+            if !(r..=60.0 - r).contains(&q.x) || !(r..=40.0 - r).contains(&q.y) {
+                continue;
+            }
+            let bulge = if rnd() < 0.5 { 0.0 } else { 1.2 * rnd() - 0.6 };
+            let b = [band(crate::Segment { a: p, b: q, bulge }, r)];
+            let what = format!("seed {seed} move {i}");
+            if let Some(next) = same(&material, &b, &what) {
+                same(&material, &next, &format!("{what}, the cut-away part"));
+                same(&b, &material, &format!("{what}, swapped"));
+                material = next;
+                steps += 1;
+            }
+            p = q;
+        }
+    }
+    assert!(steps > 400, "{steps}");
+}
+
+/// A region whose boundary has a long run of segments shorter than `STITCH_EPS` (a notch 6e-4
+/// mm wide and 4e-4 mm deep, its two sides cut into 1000 segments of 5e-7 mm each): every one
+/// is dropped, and the gap is far wider than the short pieces a chain may cross. The difference
+/// is an error or keeps the notch, never a boundary moved across it.
+#[test]
+fn a_long_run_of_segments_shorter_than_the_stitching_tolerance_is_not_bridged() {
+    let n = 1000;
+    let (x0, w, depth) = (5.0, 6e-4, 4e-4);
+    let mut pts = vec![(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)];
+    let run = |pts: &mut Vec<(f64, f64)>, from: (f64, f64), to: (f64, f64)| {
+        for i in 0..n {
+            let t = i as f64 / n as f64;
+            pts.push((from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t));
+        }
+    };
+    let apex = (x0 + w / 2.0, 10.0 - depth);
+    run(&mut pts, (x0 + w, 10.0), apex);
+    run(&mut pts, apex, (x0, 10.0));
+    pts.push((0.0, 10.0));
+    let a = [Region::new(poly(&pts), vec![]).unwrap()];
+    let b = [disc(v(2.0, 2.0), 1.0)];
+    match difference(&a, &b, OffsetLimits::default()) {
+        Err(e) => assert!(matches!(e, GeomError::BooleanFailed { .. }), "{e:?}"),
+        Ok(res) => {
+            // Inside the notch, half-way down: outside `a`, so outside the result.
+            assert!(!inside(&res, v(apex.0, 10.0 - depth / 2.0)));
+            assert!(boundary_distance(&res, v(apex.0, apex.1)) < 1e-9);
+            assert!((area(&res) - (area(&a) - m::PI)).abs() < 1e-9);
+        }
+    }
+}

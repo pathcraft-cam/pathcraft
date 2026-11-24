@@ -20,7 +20,10 @@
 //! furthest left is taken, which traces the boundary of a face of a subdivision with the face
 //! on its left (M. de Berg, O. Cheong, M. van Kreveld, M. Overmars, "Computational Geometry:
 //! Algorithms and Applications", 3rd ed., Springer 2008, §2.2), so regions that touch at a
-//! point stay apart. The closed curves become regions as offsets do: counter-clockwise curves
+//! point stay apart. Pieces shorter than the stitching tolerance are dropped and their ends
+//! joined across the gap; where two in a row leave a gap wider than that (a segment about
+//! that long, split inside), the chain runs on along the dropped pieces the result keeps, at
+//! most twice the tolerance along them; a longer run of them is an error. The closed curves become regions as offsets do: counter-clockwise curves
 //! are outer boundaries, clockwise ones holes. Arcs stay arcs.
 
 use crate::Aabb2;
@@ -32,6 +35,7 @@ use crate::Vec2;
 use crate::Vertex;
 use crate::isect::Grid;
 use crate::isect::POINT_EPS;
+use crate::isect::Points;
 use crate::isect::Seg;
 use crate::isect::intersections_touching;
 use crate::offset::group;
@@ -41,6 +45,11 @@ use crate::offset::group;
 const ON_EPS: f64 = 1e-6;
 /// Pieces whose ends are this close (mm) are joined; shorter pieces are dropped.
 const STITCH_EPS: f64 = 1e-6;
+/// Dropped pieces in a row that a chain may run along to cross one gap: their lengths add up to
+/// at most this (mm). Two, the most one split inside a segment about `STITCH_EPS` long leaves
+/// (the case this exists for); a longer run of short segments is a shape, not a gap, and
+/// crossing it would move the boundary, so it stays an error.
+const MAX_BRIDGE: f64 = 2.0 * STITCH_EPS;
 /// A meeting point farther (mm) than this from a segment is moved onto it to split it (`on`);
 /// crossings computed in the usual way lie within the rounding of both segments, far closer.
 const OFF_SEGMENT: f64 = 1e-10;
@@ -60,6 +69,17 @@ pub fn difference(
     a: &[Region],
     b: &[Region],
     limits: OffsetLimits,
+) -> Result<Vec<Region>, GeomError> {
+    difference_in(a, b, limits, true)
+}
+
+/// [`difference`]; `narrow` skips the work that cannot change the result far from `b`'s box
+/// (the tests compare the two).
+fn difference_in(
+    a: &[Region],
+    b: &[Region],
+    limits: OffsetLimits,
+    narrow: bool,
 ) -> Result<Vec<Region>, GeomError> {
     let pad = |bb: Aabb2| Aabb2 {
         min: bb.min - Vec2::new(ON_EPS, ON_EPS),
@@ -105,6 +125,11 @@ pub fn difference(
     // Pairs that meet more than once, which includes every pair that overlaps.
     let mut overlapping: Vec<(usize, usize)> = Vec::new();
     for (i, s) in a_segs.iter().enumerate() {
+        // Every point two segments meet at lies within `END_SNAP` (= `ON_EPS`) of both, so a
+        // segment whose box misses `b`'s box (both padded by `ON_EPS`) meets none of `b`'s.
+        if narrow && !overlap(pad(rough_box(s)), b_box) {
+            continue;
+        }
         for j in b_grid.query(pad(s.bbox())) {
             let j = j as usize;
             let Some(t) = b_segs.get(j) else { continue };
@@ -161,39 +186,83 @@ pub fn difference(
         }
     }
 
+    // Pieces shorter than `STITCH_EPS`, dropped by `split`.
+    let mut a_short: Vec<Seg> = Vec::new();
+    let mut b_short: Vec<Seg> = Vec::new();
     let a_pieces: Vec<Seg> = a_segs
         .iter()
         .zip(a_splits.iter_mut())
-        .flat_map(|(s, sp)| split(s, sp))
+        .flat_map(|(s, sp)| split(s, sp, &mut a_short))
         .collect();
     let b_pieces: Vec<Seg> = b_segs
         .iter()
         .zip(b_splits.iter_mut())
-        .flat_map(|(s, sp)| split(s, sp))
+        .flat_map(|(s, sp)| split(s, sp, &mut b_short))
         .collect();
-    let a_side = SetSide::new(&a_pieces, &touched);
+    // Only `b`'s pieces near `a` are classified against `a`, and a piece of `a` is found
+    // along one only when its start lies within `STITCH_EPS` of the other's: `a`'s pieces
+    // starting farther from `b`'s box are never found, so they are left out of the index.
+    let reach = Aabb2 {
+        min: b_box.min - Vec2::new(STITCH_EPS, STITCH_EPS),
+        max: b_box.max + Vec2::new(STITCH_EPS, STITCH_EPS),
+    };
+    let a_near: Vec<Seg> = a_pieces
+        .iter()
+        .filter(|p| !narrow || overlap(Aabb2 { min: p.a, max: p.a }, reach))
+        .copied()
+        .collect();
+    let a_side = SetSide::new(&a_near, &touched);
     let b_side = SetSide::new(&b_pieces, &others);
-    let mut pieces: Vec<Seg> = Vec::new();
-    for piece in &a_pieces {
-        let keep = if !overlap(pad(piece.bbox()), b_box) {
+    // Whether a piece of `a` or of `b` belongs to the result's boundary, by the other set's
+    // side.
+    let keep_a = |piece: &Seg, side: &SetSide| {
+        if (narrow && !overlap(pad(rough_box(piece)), b_box)) || !overlap(pad(piece.bbox()), b_box)
+        {
             true
         } else {
-            match b_side.classify(piece) {
+            match side.classify(piece) {
                 Class::Out => true,
                 Class::In => false,
                 Class::On { same } => !same,
             }
-        };
-        if keep {
+        }
+    };
+    let keep_b = |piece: &Seg, side: &SetSide| {
+        overlap(pad(piece.bbox()), a_box) && side.classify(piece) == Class::In
+    };
+    let mut pieces: Vec<Seg> = Vec::new();
+    for piece in &a_pieces {
+        if keep_a(piece, &b_side) {
             pieces.push(*piece);
         }
     }
     for piece in &b_pieces {
-        if overlap(pad(piece.bbox()), a_box) && a_side.classify(piece) == Class::In {
+        if keep_b(piece, &a_side) {
             pieces.push(reversed(piece));
         }
     }
-    let loops = stitch(&pieces)?;
+    // The short pieces the result's boundary would keep, classified as the others are, against
+    // the other set's pieces short ones included (two boundaries that run together are split
+    // alike, so a short piece of one lies along a short piece of the other): `a`'s as they run,
+    // `b`'s reversed. `stitch` may cross a gap along them.
+    let mut short: Vec<Seg> = Vec::new();
+    if !a_short.is_empty() || !b_short.is_empty() {
+        let with = |long: &[Seg], short: &[Seg]| -> Vec<Seg> {
+            long.iter().chain(short).copied().collect()
+        };
+        let b_all = with(&b_pieces, &b_short);
+        let a_all = with(&a_near, &a_short);
+        let b_all_side = SetSide::new(&b_all, &others);
+        let a_all_side = SetSide::new(&a_all, &touched);
+        short.extend(a_short.iter().filter(|p| keep_a(p, &b_all_side)));
+        short.extend(
+            b_short
+                .iter()
+                .filter(|p| keep_b(p, &a_all_side))
+                .map(reversed),
+        );
+    }
+    let loops = stitch(&pieces, &short)?;
     let regions = group(loops).map_err(|e| match e {
         GeomError::OffsetFailed { at } => GeomError::BooleanFailed { at },
         other => other,
@@ -212,6 +281,21 @@ fn on(s: &Seg, u: f64, p: Vec2) -> Vec2 {
     } else {
         p
     }
+}
+
+/// A box holding [`Seg::bbox`], found without its angle tests: the chord's box, for an arc
+/// widened to its circle's box. The circle's extreme points are computed as `Seg::bbox`
+/// computes them, so the box holds them exactly.
+fn rough_box(s: &Seg) -> Aabb2 {
+    let mut bb = Aabb2 {
+        min: s.a.min(s.b),
+        max: s.a.max(s.b),
+    };
+    if let Some((c, r, _, _)) = s.arc {
+        bb.add(c + Vec2::new(r, r));
+        bb.add(c - Vec2::new(r, r));
+    }
+    bb
 }
 
 fn overlap(x: Aabb2, y: Aabb2) -> bool {
@@ -235,8 +319,8 @@ fn segments(regions: &[&Region], limit: usize) -> Result<Vec<Seg>, GeomError> {
 }
 
 /// The pieces of `s` between its sorted split points; pieces shorter than `STITCH_EPS` are
-/// left out (their ends are joined across the gap).
-fn split(s: &Seg, sp: &mut Vec<(f64, Vec2)>) -> Vec<Seg> {
+/// left out (their ends are joined across the gap) and go to `short`.
+fn split(s: &Seg, sp: &mut Vec<(f64, Vec2)>, short: &mut Vec<Seg>) -> Vec<Seg> {
     sp.sort_by(|x, y| x.0.total_cmp(&y.0));
     sp.dedup_by(|x, y| (x.1 - y.1).length() <= POINT_EPS);
     let mut out = Vec::new();
@@ -244,10 +328,14 @@ fn split(s: &Seg, sp: &mut Vec<(f64, Vec2)>) -> Vec<Seg> {
         let (Some(&(t0, p0)), Some(&(t1, p1))) = (w.first(), w.get(1)) else {
             continue;
         };
+        let piece = s.sub(t0, t1, p0, p1);
         if (p1 - p0).length() <= STITCH_EPS {
+            if (p1 - p0).length() >= crate::MIN_SEGMENT {
+                short.push(Seg::new(piece));
+            }
             continue;
         }
-        out.push(Seg::new(s.sub(t0, t1, p0, p1)));
+        out.push(Seg::new(piece));
     }
     out
 }
@@ -275,19 +363,15 @@ enum Class {
 /// indexed by their start points, and its regions.
 struct SetSide<'a> {
     pieces: &'a [Seg],
-    grid: Grid,
+    starts: Points,
     regions: &'a [&'a Region],
 }
 
 impl<'a> SetSide<'a> {
     fn new(pieces: &'a [Seg], regions: &'a [&'a Region]) -> Self {
-        let starts: Vec<Aabb2> = pieces
-            .iter()
-            .map(|p| Aabb2 { min: p.a, max: p.a })
-            .collect();
         SetSide {
             pieces,
-            grid: Grid::new(&starts, STITCH_EPS, 0.0),
+            starts: Points::new(pieces.iter().map(|p| p.a), STITCH_EPS),
             regions,
         }
     }
@@ -295,11 +379,8 @@ impl<'a> SetSide<'a> {
     /// The pieces from `from` to `to` (ends within `STITCH_EPS`) along which `piece` runs: its
     /// points at a quarter, a half and three quarters lie within `ON_EPS` of them.
     fn along(&self, piece: &Seg, from: Vec2, to: Vec2) -> impl Iterator<Item = &Seg> {
-        self.grid
-            .query(Aabb2 {
-                min: from,
-                max: from,
-            })
+        self.starts
+            .near(from)
             .into_iter()
             .filter_map(|k| self.pieces.get(k as usize))
             .filter(move |q| (q.a - from).length() <= STITCH_EPS)
@@ -343,16 +424,46 @@ fn curvature(s: &Seg) -> f64 {
     }
 }
 
+/// The unused piece of `set` leaving `end` (its start within `STITCH_EPS`) that turns furthest
+/// left from the direction `t_in` (ties: curving furthest left, then the earlier piece).
+fn leaving(set: &[Seg], starts: &Points, used: &[bool], end: Vec2, t_in: Vec2) -> Option<usize> {
+    starts
+        .near(end)
+        .into_iter()
+        .map(|c| c as usize)
+        .filter(|&c| !used.get(c).copied().unwrap_or(true))
+        .filter_map(|c| Some((c, set.get(c)?)))
+        .filter(|(_, p)| (p.a - end).length() <= STITCH_EPS)
+        .map(|(c, p)| {
+            let t = p.tangents().0;
+            let turn = crate::m::atan2(t_in.cross(t), t_in.dot(t));
+            (c, turn, curvature(p))
+        })
+        .reduce(|best, cand| {
+            let better = if (cand.1 - best.1).abs() > SAME_TURN {
+                cand.1 > best.1
+            } else {
+                cand.2 > best.2
+            };
+            if better { cand } else { best }
+        })
+        .map(|(c, _, _)| c)
+}
+
 /// Joins pieces end to end into closed curves; at a point several pieces leave, the one
-/// turning furthest left (ties: curving furthest left, then the earlier piece). A chain that
-/// cannot close is an error; curves without area are dropped.
-fn stitch(pieces: &[Seg]) -> Result<Vec<Polyline>, GeomError> {
-    let starts: Vec<Aabb2> = pieces
-        .iter()
-        .map(|p| Aabb2 { min: p.a, max: p.a })
-        .collect();
-    let grid = Grid::new(&starts, STITCH_EPS, 0.0);
+/// turning furthest left (ties: curving furthest left, then the earlier piece). Where no piece
+/// leaves the end of a chain, the gap is one that pieces shorter than `STITCH_EPS` left when
+/// `split` dropped them: several in a row (a segment of the input about `STITCH_EPS` long,
+/// split inside) leave a gap wider than one. The chain then runs on along the `short` pieces
+/// (those the result's boundary keeps), chosen by the same rule, until a piece leaves where
+/// they end, at most `MAX_BRIDGE` along them; they add no vertex, so the curve crosses the gap
+/// as it crosses any other. A chain that cannot close even so is an error; curves without area
+/// are dropped.
+fn stitch(pieces: &[Seg], short: &[Seg]) -> Result<Vec<Polyline>, GeomError> {
+    let starts = Points::new(pieces.iter().map(|p| p.a), STITCH_EPS);
+    let short_starts = Points::new(short.iter().map(|p| p.a), STITCH_EPS);
     let mut used = vec![false; pieces.len()];
+    let mut short_used = vec![false; short.len()];
     let mut out = Vec::new();
     for first in 0..pieces.len() {
         if used.get(first).copied().unwrap_or(true) {
@@ -365,45 +476,39 @@ fn stitch(pieces: &[Seg]) -> Result<Vec<Polyline>, GeomError> {
             *u = true;
         }
         let mut chain = vec![*p0];
-        let mut last = *p0;
-        // Every step uses up one piece, so this ends.
+        let mut end = p0.b;
+        let mut t_in = p0.tangents().1;
+        // How far the chain has run along short pieces since the last piece.
+        let mut bridged = 0.0;
+        // Every step uses up one piece or one short piece, so this ends.
         loop {
-            let end = last.b;
             if (end - p0.a).length() <= STITCH_EPS {
                 break;
             }
-            let t_in = last.tangents().1;
-            let next = grid
-                .query(Aabb2 { min: end, max: end })
-                .into_iter()
-                .map(|c| c as usize)
-                .filter(|&c| !used.get(c).copied().unwrap_or(true))
-                .filter_map(|c| Some((c, pieces.get(c)?)))
-                .filter(|(_, p)| (p.a - end).length() <= STITCH_EPS)
-                .map(|(c, p)| {
-                    let t = p.tangents().0;
-                    let turn = crate::m::atan2(t_in.cross(t), t_in.dot(t));
-                    (c, turn, curvature(p))
-                })
-                .reduce(|best, cand| {
-                    let better = if (cand.1 - best.1).abs() > SAME_TURN {
-                        cand.1 > best.1
-                    } else {
-                        cand.2 > best.2
-                    };
-                    if better { cand } else { best }
-                });
-            let Some((next, _, _)) = next else {
+            if let Some(next) = leaving(pieces, &starts, &used, end, t_in) {
+                if let Some(u) = used.get_mut(next) {
+                    *u = true;
+                }
+                let Some(p) = pieces.get(next) else {
+                    break;
+                };
+                chain.push(*p);
+                end = p.b;
+                t_in = p.tangents().1;
+                bridged = 0.0;
+            } else if let Some(next) = leaving(short, &short_starts, &short_used, end, t_in)
+                && let Some(p) = short.get(next)
+                && bridged + (p.b - p.a).length() <= MAX_BRIDGE
+            {
+                if let Some(u) = short_used.get_mut(next) {
+                    *u = true;
+                }
+                bridged += (p.b - p.a).length();
+                end = p.b;
+                t_in = p.tangents().1;
+            } else {
                 return Err(GeomError::BooleanFailed { at: end });
-            };
-            if let Some(u) = used.get_mut(next) {
-                *u = true;
             }
-            let Some(p) = pieces.get(next) else {
-                break;
-            };
-            chain.push(*p);
-            last = *p;
         }
         let vertices: Vec<Vertex> = chain.iter().map(|p| Vertex::arc(p.a, p.bulge)).collect();
         if let Ok(p) = Polyline::new(vertices, true)
