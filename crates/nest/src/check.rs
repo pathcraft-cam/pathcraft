@@ -16,7 +16,11 @@
 //! it as such.
 //!
 //! The work is bounded: pairs are found by a sweep over the parts' boxes grown by the
-//! separation, and only edges within reach of the other part are compared.
+//! separation and measured as they are found, and only edges within reach of the other part are
+//! compared. At most `max_findings` findings are kept, the rest only counted; once that many are
+//! found and one of them is decisive (the caller's judgement, e.g. one that refuses the layout),
+//! the sweep stops. A [fixed](Placed::fixed) part (one that lies where it is, not placed by
+//! nesting) is measured only against the parts that are not fixed.
 
 use crate::NestError;
 use crate::Placement;
@@ -44,6 +48,9 @@ const PER_CHECK: usize = 256;
 pub struct Placed<'a> {
     pub regions: &'a [Region],
     pub placement: Placement,
+    /// The part lies where it is (not placed by nesting): it is measured against the parts that
+    /// are not fixed, never against another fixed part, the sheet or its holes.
+    pub fixed: bool,
 }
 
 /// What a finding is about besides its part.
@@ -80,6 +87,50 @@ pub struct Report {
     /// come within twice the separation plus 1 mm of each other are measured); `None` when none
     /// did.
     pub min_gap: Option<f64>,
+    /// Findings beyond the first `max_findings`, counted, not kept.
+    pub more: usize,
+    /// The sweep stopped early (`max_findings` found, one of them decisive): there may be
+    /// findings beyond `findings` and `more`, and `min_gap` covers only what was measured.
+    pub stopped: bool,
+    /// A decisive finding was found. The first one is always among `findings` (it takes the
+    /// place of the last finding that is not decisive when the cap is reached).
+    pub decisive: bool,
+}
+
+/// Findings as they are found: the first `cap` kept, the rest counted, but never the first
+/// decisive one.
+struct Found<'d> {
+    kept: Vec<Finding>,
+    more: usize,
+    cap: usize,
+    decisive: &'d dyn Fn(&Finding) -> bool,
+    seen_decisive: bool,
+}
+
+impl Found<'_> {
+    fn push(&mut self, f: Finding) {
+        let first_decisive = !self.seen_decisive && (self.decisive)(&f);
+        if first_decisive {
+            self.seen_decisive = true;
+        }
+        if self.kept.len() < self.cap {
+            self.kept.push(f);
+            return;
+        }
+        self.more = self.more.saturating_add(1);
+        // The first decisive finding is kept in place of the last one that is not: what
+        // decides the outcome is never only counted.
+        if first_decisive
+            && let Some(slot) = self.kept.iter_mut().rev().find(|k| !(self.decisive)(k))
+        {
+            *slot = f;
+        }
+    }
+
+    /// The cap reached and a decisive finding among them: nothing more is needed.
+    fn done(&self) -> bool {
+        self.seen_decisive && self.kept.len() >= self.cap
+    }
 }
 
 /// A part's polygons, placed.
@@ -89,13 +140,17 @@ struct Poly {
 }
 
 /// Checks the layout of `parts` on `sheet` with `holes` (rectangles of the job frame where no
-/// part may come) at `separation` (mm, finite, 0 or more). A part's outline that cannot be
-/// placed or made a polygon is an error naming it; `cancel` stops the check.
+/// part may come) at `separation` (mm, finite, 0 or more), keeping at most `max_findings`
+/// findings (module docs); `decisive` says which finding settles the outcome, so that the check
+/// may stop once `max_findings` are found and one of them is decisive. A part's outline that
+/// cannot be placed or made a polygon is an error naming it; `cancel` stops the check.
 pub fn check(
     parts: &[Placed<'_>],
     sheet: Rect,
     holes: &[Rect],
     separation: f64,
+    max_findings: usize,
+    decisive: &dyn Fn(&Finding) -> bool,
     cancel: &Cancel,
 ) -> Result<Report, NestError> {
     if !(separation.is_finite() && separation >= 0.0) {
@@ -113,6 +168,13 @@ pub fn check(
         });
     }
     let mut report = Report::default();
+    let mut found = Found {
+        kept: Vec::new(),
+        more: 0,
+        cap: max_findings,
+        decisive,
+        seen_decisive: false,
+    };
     let mut budget = MAX_POINTS;
     let mut polys = Vec::with_capacity(parts.len());
     for (k, p) in parts.iter().enumerate() {
@@ -124,8 +186,8 @@ pub fn check(
             && poly.bbox.min.y >= sheet.min.y - SLACK
             && poly.bbox.max.x <= sheet.max.x + SLACK
             && poly.bbox.max.y <= sheet.max.y + SLACK;
-        if !inside {
-            report.findings.push(Finding::OffSheet {
+        if !inside && !p.fixed {
+            found.push(Finding::OffSheet {
                 part: k,
                 extent: poly.bbox,
             });
@@ -154,8 +216,10 @@ pub fn check(
         });
     }
 
-    // Pairs whose boxes come within the reach: a sweep over the boxes' left edges. The reach is
-    // beyond the separation, so that the smallest gap of a packed layout is measured.
+    // Pairs whose boxes come within the reach: a sweep over the boxes' left edges, each pair
+    // measured as it is found. The reach is beyond the separation, so that the smallest gap of a
+    // packed layout is measured.
+    let fixed = |k: usize| parts.get(k).is_some_and(|p| p.fixed);
     let reach = 2.0 * separation + 1.0;
     let mut order: Vec<usize> = (0..polys.len()).collect();
     order.sort_by(|&a, &b| {
@@ -163,9 +227,8 @@ pub fn check(
         let kb = polys.get(b).map_or(0.0, |p| p.bbox.min.x);
         ka.total_cmp(&kb).then(a.cmp(&b))
     });
-    let mut pairs = Vec::new();
     let mut compared = 0usize;
-    for (n, &i) in order.iter().enumerate() {
+    'sweep: for (n, &i) in order.iter().enumerate() {
         let Some(a) = polys.get(i) else { continue };
         for &j in order.iter().skip(n + 1) {
             let Some(b) = polys.get(j) else { continue };
@@ -176,41 +239,51 @@ pub fn check(
             if compared.is_multiple_of(PER_CHECK) {
                 cancel.check().map_err(|_| NestError::Cancelled)?;
             }
-            if near(a.bbox, b.bbox, reach) {
-                pairs.push((i.min(j), i.max(j)));
+            if (fixed(i) && fixed(j)) || !near(a.bbox, b.bbox, reach) {
+                continue;
+            }
+            let (lo, hi) = (i.min(j), i.max(j));
+            let (Some(pa), Some(pb)) = (polys.get(lo), polys.get(hi)) else {
+                continue;
+            };
+            let m = measure(pa, pb, reach);
+            note(&mut report, &mut found, lo, Other::Part(hi), m, separation);
+            if found.done() {
+                report.stopped = true;
+                break 'sweep;
             }
         }
     }
-    pairs.sort_unstable();
-    let mut found = Vec::new();
-    for (n, &(i, j)) in pairs.iter().enumerate() {
-        if n.is_multiple_of(PER_CHECK) {
-            cancel.check().map_err(|_| NestError::Cancelled)?;
-        }
-        let (Some(a), Some(b)) = (polys.get(i), polys.get(j)) else {
-            continue;
-        };
-        let m = measure(a, b, reach);
-        note(&mut report, &mut found, i, Other::Part(j), m, separation);
-    }
-    for (i, a) in polys.iter().enumerate() {
-        if i.is_multiple_of(PER_CHECK) {
-            cancel.check().map_err(|_| NestError::Cancelled)?;
-        }
-        for (h, b) in hole_polys.iter().enumerate() {
-            if near(a.bbox, b.bbox, reach) {
-                let m = measure(a, b, reach);
-                note(&mut report, &mut found, i, Other::Hole(h), m, separation);
+    if !report.stopped {
+        'holes: for (i, a) in polys.iter().enumerate() {
+            if i.is_multiple_of(PER_CHECK) {
+                cancel.check().map_err(|_| NestError::Cancelled)?;
+            }
+            if fixed(i) {
+                continue;
+            }
+            for (h, b) in hole_polys.iter().enumerate() {
+                if near(a.bbox, b.bbox, reach) {
+                    let m = measure(a, b, reach);
+                    note(&mut report, &mut found, i, Other::Hole(h), m, separation);
+                    if found.done() {
+                        report.stopped = true;
+                        break 'holes;
+                    }
+                }
             }
         }
     }
-    found.sort_by_key(|f: &(usize, Other, Finding)| (f.0, other_key(f.1)));
-    report.findings.extend(found.into_iter().map(|f| f.2));
-    report.findings.sort_by_key(|f| match f {
-        Finding::OffSheet { part, .. }
-        | Finding::Overlap { part, .. }
-        | Finding::TooClose { part, .. } => *part,
+    let mut findings = found.kept;
+    findings.sort_by_key(|f| match f {
+        Finding::OffSheet { part, .. } => (*part, 0, (0, 0)),
+        Finding::Overlap { part, other, .. } | Finding::TooClose { part, other, .. } => {
+            (*part, 1, other_key(*other))
+        }
     });
+    report.findings = findings;
+    report.more = found.more;
+    report.decisive = found.seen_decisive;
     Ok(report)
 }
 
@@ -231,7 +304,7 @@ enum Measure {
 
 fn note(
     report: &mut Report,
-    found: &mut Vec<(usize, Other, Finding)>,
+    found: &mut Found<'_>,
     part: usize,
     other: Other,
     m: Measure,
@@ -241,21 +314,17 @@ fn note(
         Measure::Far => {}
         Measure::Overlap(at) => {
             report.min_gap = Some(0.0);
-            found.push((part, other, Finding::Overlap { part, other, at }));
+            found.push(Finding::Overlap { part, other, at });
         }
         Measure::Gap(gap, at) => {
             report.min_gap = Some(report.min_gap.map_or(gap, |g| g.min(gap)));
             if gap < separation - SLACK {
-                found.push((
+                found.push(Finding::TooClose {
                     part,
                     other,
-                    Finding::TooClose {
-                        part,
-                        other,
-                        gap,
-                        at,
-                    },
-                ));
+                    gap,
+                    at,
+                });
             }
         }
     }
@@ -509,9 +578,19 @@ mod tests {
             .map(|(r, p)| Placed {
                 regions: r,
                 placement: *p,
+                fixed: false,
             })
             .collect();
-        check(&placed, sheet(), holes, sep, &Cancel::never()).unwrap()
+        check(
+            &placed,
+            sheet(),
+            holes,
+            sep,
+            usize::MAX,
+            &|_| false,
+            &Cancel::never(),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -671,26 +750,175 @@ mod tests {
         let p = [Placed {
             regions: &a,
             placement: at(f64::NAN, 0.0, 0.0),
+            fixed: false,
         }];
         assert!(matches!(
-            check(&p, sheet(), &[], 1.0, &Cancel::never()),
+            check(
+                &p,
+                sheet(),
+                &[],
+                1.0,
+                usize::MAX,
+                &|_| false,
+                &Cancel::never()
+            ),
             Err(NestError::Invalid { item: Some(0), .. })
         ));
         let ok = [Placed {
             regions: &a,
             placement: at(0.0, 0.0, 0.0),
+            fixed: false,
         }];
-        assert!(check(&ok, sheet(), &[], f64::INFINITY, &Cancel::never()).is_err());
-        assert!(check(&ok, sheet(), &[], -1.0, &Cancel::never()).is_err());
+        assert!(
+            check(
+                &ok,
+                sheet(),
+                &[],
+                f64::INFINITY,
+                usize::MAX,
+                &|_| false,
+                &Cancel::never()
+            )
+            .is_err()
+        );
+        assert!(
+            check(
+                &ok,
+                sheet(),
+                &[],
+                -1.0,
+                usize::MAX,
+                &|_| false,
+                &Cancel::never()
+            )
+            .is_err()
+        );
         let bad = Rect {
             min: Vec2::new(1.0, 0.0),
             max: Vec2::new(0.0, 1.0),
         };
-        assert!(check(&ok, bad, &[], 1.0, &Cancel::never()).is_err());
-        assert!(check(&ok, sheet(), &[bad], 1.0, &Cancel::never()).is_err());
+        assert!(check(&ok, bad, &[], 1.0, usize::MAX, &|_| false, &Cancel::never()).is_err());
+        assert!(
+            check(
+                &ok,
+                sheet(),
+                &[bad],
+                1.0,
+                usize::MAX,
+                &|_| false,
+                &Cancel::never()
+            )
+            .is_err()
+        );
         assert_eq!(
-            check(&ok, sheet(), &[], 1.0, &Cancel::after(0)),
+            check(
+                &ok,
+                sheet(),
+                &[],
+                1.0,
+                usize::MAX,
+                &|_| false,
+                &Cancel::after(0)
+            ),
             Err(NestError::Cancelled)
         );
+    }
+
+    /// Many coincident parts (each pair overlaps): the findings are capped, the sweep stops once
+    /// the cap is reached with a decisive finding, and without one every finding is counted.
+    #[test]
+    fn findings_are_capped_and_the_sweep_stops_once_decided() {
+        let a = [rect(0.0, 0.0, 10.0, 10.0)];
+        let placed: Vec<Placed> = (0..300)
+            .map(|_| Placed {
+                regions: &a,
+                placement: at(5.0, 5.0, 0.0),
+                fixed: false,
+            })
+            .collect();
+        let pairs = 300 * 299 / 2;
+        let r = check(&placed, sheet(), &[], 1.0, 20, &|_| false, &Cancel::never()).unwrap();
+        assert_eq!(r.findings.len(), 20);
+        assert_eq!(r.more, pairs - 20);
+        assert!(!r.stopped);
+        let overlap = |f: &Finding| matches!(f, Finding::Overlap { .. });
+        let r = check(&placed, sheet(), &[], 1.0, 20, &overlap, &Cancel::never()).unwrap();
+        assert_eq!(r.findings.len(), 20);
+        assert_eq!(r.more, 0);
+        assert!(r.stopped);
+        assert_eq!(r.min_gap, Some(0.0));
+    }
+
+    /// A fixed part is measured against the placed parts only: not against another fixed part,
+    /// the sheet or a hole.
+    #[test]
+    fn fixed_parts_meet_only_placed_parts() {
+        let a = [rect(0.0, 0.0, 20.0, 10.0)];
+        let hole = Rect {
+            min: Vec2::new(50.0, 0.0),
+            max: Vec2::new(60.0, 10.0),
+        };
+        let p = |x: f64, fixed: bool| Placed {
+            regions: &a,
+            placement: at(x, 0.0, 0.0),
+            fixed,
+        };
+        // Two fixed parts on each other, one on the hole and beyond the sheet, a placed one on
+        // the first fixed part.
+        let parts = [
+            p(0.0, true),
+            p(5.0, true),
+            p(85.0, true),
+            p(52.0, true),
+            p(10.0, false),
+        ];
+        let r = check(
+            &parts,
+            sheet(),
+            &[hole],
+            1.0,
+            20,
+            &|_| false,
+            &Cancel::never(),
+        )
+        .unwrap();
+        let pairs: Vec<(usize, Other)> =
+            r.findings
+                .iter()
+                .map(|f| match f {
+                    Finding::Overlap { part, other, .. }
+                    | Finding::TooClose { part, other, .. } => (*part, *other),
+                    Finding::OffSheet { part, .. } => (*part, Other::Hole(usize::MAX)),
+                })
+                .collect();
+        assert_eq!(pairs, [(0, Other::Part(4)), (1, Other::Part(4))], "{r:?}");
+    }
+
+    /// More findings than the cap that are not decisive, then a decisive one: it is kept (in
+    /// place of a warning) and the report says a decisive finding was found.
+    #[test]
+    fn a_decisive_finding_after_the_cap_is_kept() {
+        let a = [rect(0.0, 0.0, 2.0, 2.0)];
+        // 30 parts in a row 1 mm apart (closer than 1.5), then two overlapping far right.
+        let mut placed: Vec<Placed> = (0..30)
+            .map(|k| Placed {
+                regions: &a,
+                placement: at(f64::from(k) * 3.0, 0.0, 0.0),
+                fixed: false,
+            })
+            .collect();
+        for x in [95.0, 96.0] {
+            placed.push(Placed {
+                regions: &a,
+                placement: at(x, 40.0, 0.0),
+                fixed: false,
+            });
+        }
+        let overlap = |f: &Finding| matches!(f, Finding::Overlap { .. });
+        let r = check(&placed, sheet(), &[], 1.5, 20, &overlap, &Cancel::never()).unwrap();
+        assert!(r.decisive, "{r:?}");
+        assert_eq!(r.findings.len(), 20);
+        assert_eq!(r.findings.iter().filter(|f| overlap(f)).count(), 1, "{r:?}");
+        assert_eq!(r.more, 29 + 1 - 20);
     }
 }

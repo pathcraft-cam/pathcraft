@@ -461,8 +461,10 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "nest_layout",
         "Parts placed too close",
         "Placed parts overlap, lie on a clamp, keep-out or flaw, or come closer than the room the \
-         tool needs plus the nesting gap. Nesting never stores such a layout; a layout placed by \
-         hand is still machined and verified.",
+         tool needs plus the nesting gap. Nesting never stores such a layout. A layout placed by \
+         hand where parts overlap or come closer than the tool's diameter is not machined, since \
+         a cut around one part would go into the other; one that is only short of the gap is \
+         machined with a warning.",
         "Nest the setup again, or move the parts the message names apart.",
     ),
     e(

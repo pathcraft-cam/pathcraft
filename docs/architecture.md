@@ -383,11 +383,16 @@ instance carries the `placement` stored for it, and G-code follows from the file
   `box` stock (a `from_part` stock would follow the instances it should hold). Whether an
   instance lies on the stock needs the part's geometry: the engine refuses an instance whose
   bounding box reaches beyond the stock, seen along the axis, when it reads the setup's parts
-  (`invalid_job` at the instance's `placement`). There it also checks the layout with the
-  parts' outlines (`pathcraft_nest::check`, `engine::nesting`): instances that overlap, lie on
-  a fixture, a keep-out or a flaw, or come closer than the separation are `nest_layout`
-  warnings at their placements, since the oracle judges the program against every placed part;
-  an instance in another's hole is `unsupported`.
+  (`invalid_job` at the instance's `placement`). Then it checks the layout with the parts'
+  outlines (`pathcraft_nest::check`, `engine::nesting`), the instances together with every
+  part the setup's operations machine without instances, where it lies. Two parts that overlap,
+  or come closer than the largest cutting diameter of the operations machining either, refuse
+  the setup (`nest_layout` error naming both and the place): a profile of one would cut into
+  the other, and the oracle cannot see it, since a 2D job's derived part (D36) counts a cut of
+  one instance in another as material meant to be removed. Parts closer than the separation
+  but at least that far apart, and instances on a fixture, a keep-out or a flaw, are
+  `nest_layout` warnings; an instance in another's hole is `unsupported`. At most 20 problems
+  are reported, then how many more; the check stops once the setup is refused.
 * **Packing** (`job.nest`, `commands/nest.rs`, `pathcraft-nest`). The **separation** between
   the material of two parts, and between a part and a fixture's footprint, a keep-out or a
   flaw, is the largest cutting diameter among the operations that machine the packed parts plus

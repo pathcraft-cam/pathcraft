@@ -215,17 +215,27 @@ fn nest_sheet_every_gap_is_at_least_the_separation() {
         outlines.insert(p.id.clone(), o);
     }
     let holes = nesting::sheet_holes(s, 0).unwrap();
-    let (problems, min_gap) = nesting::check_layout(
+    let cutting = nesting::cutting(&loaded.job, s);
+    let rules = nesting::Rules {
+        separation: SEPARATION,
+        why: "the test's",
+        cutting: &cutting,
+        all_refuse: false,
+    };
+    let fixed = nesting::fixed_parts(&loaded.job, s, &n.instances);
+    assert!(fixed.is_empty());
+    let layout = nesting::check_layout(
         0,
         &n.instances,
+        &fixed,
         &outlines,
         nesting::sheet(s).unwrap(),
         &holes,
-        SEPARATION,
-        "the test's",
+        &rules,
         &ctx.cancel,
     )
     .unwrap();
+    let (problems, min_gap) = (layout.problems, layout.min_gap);
     let messages: Vec<&str> = problems.iter().map(|p| p.message.as_str()).collect();
     assert!(messages.is_empty(), "{messages:#?}");
     let min_gap = min_gap.unwrap();
