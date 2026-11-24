@@ -133,6 +133,7 @@ pub(super) fn edge(ctx: &Context, radius: f64, over: f64, lowest: f64) -> Option
         clearance: EDGE_CLEARANCE,
         slack: EDGE_SLACK,
         chain_cost: 0.0,
+        bridges: true,
     };
     let blocks = |f: &Aabb3| {
         let finite = [f.min, f.max]
@@ -374,17 +375,36 @@ pub(super) fn clear(
             chain_cost,
             ..*edge
         };
-        let open = match planner.ground(face, &s.zone, Some(&edge), &ctx.cancel)? {
-            Some(g) => match planner.clear(&g, &s.material, &ctx.cancel) {
-                Ok(lp) => Some((g.corners, lp)),
-                // The passes around the stock meet the material's edges where the passes along
-                // the walls do not; where a boolean operation fails on what they leave, the
-                // face is planned as closed material.
-                Err(Fail::Geom(_)) => None,
-                Err(e) => return Err(e),
-            },
-            None => None,
+        let open_plan = |edge: &Open| -> Result<Option<_>, Fail> {
+            Ok(
+                match planner.ground(face, &s.zone, Some(edge), &ctx.cancel)? {
+                    Some(g) => match planner.clear(&g, &s.material, &ctx.cancel) {
+                        Ok(lp) => Some((g.corners, lp)),
+                        // The passes around the stock meet the material's edges where the passes
+                        // along the walls do not; where a boolean operation fails on what they
+                        // leave, the face is planned as closed material.
+                        Err(Fail::Geom(_)) => None,
+                        Err(e) => return Err(e),
+                    },
+                    None => None,
+                },
+            )
         };
+        let mut open = open_plan(&edge)?;
+        // A bridge changes what the region's own passes find after it, which can cost more
+        // than the chain it saves: where the plan cut one, the plan without bridges is made
+        // too, and the cheaper kept.
+        if edge.bridges && open.as_ref().is_some_and(|(_, lp)| !lp.bridges.is_empty()) {
+            let plain = open_plan(&Open {
+                bridges: false,
+                ..edge
+            })?;
+            if let (Some(o), Some(p)) = (&open, &plain)
+                && crate::adaptive::cost(&p.1, chain_cost) < crate::adaptive::cost(&o.1, chain_cost)
+            {
+                open = plain;
+            }
+        }
         // Each piece of the closed face needs room for a pass, else that alternative is out.
         let mut closed = Vec::new();
         for (g, z) in &s.closed {
@@ -512,6 +532,12 @@ pub(super) fn clear(
                 report
                     .links
                     .extend(lp.links.iter().map(|moves| crate::adaptive::Link {
+                        z,
+                        moves: moves.clone(),
+                    }));
+                report
+                    .bridges
+                    .extend(lp.bridges.iter().map(|moves| crate::adaptive::Link {
                         z,
                         moves: moves.clone(),
                     }));
