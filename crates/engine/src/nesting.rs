@@ -23,6 +23,9 @@
 //!   gap), and instances on a fixture, a keep-out or a flaw or beyond the stock, are
 //!   `nest_layout` warnings.
 //! * An instance in another part's hole is `unsupported`.
+//! * A part without an outline (a drawing of open curves only) is checked by its boxes: an
+//!   instance or fixed part of it whose box comes within the larger cutting diameter of another
+//!   part's box refuses the setup.
 //!
 //! At most [`MAX_REPORTED`] problems are reported, then how many more; the check stops early
 //! once that many are found and the setup is refused. `job.nest` (`commands::nest`) packs
