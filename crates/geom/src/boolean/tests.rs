@@ -1922,3 +1922,35 @@ fn narrowed_differences_match_the_full_computation() {
     }
     assert!(steps > 400, "{steps}");
 }
+
+/// A region whose boundary has a long run of segments shorter than `STITCH_EPS` (a notch 6e-4
+/// mm wide and 4e-4 mm deep, its two sides cut into 1000 segments of 5e-7 mm each): every one
+/// is dropped, and the gap is far wider than the short pieces a chain may cross. The difference
+/// is an error or keeps the notch, never a boundary moved across it.
+#[test]
+fn a_long_run_of_segments_shorter_than_the_stitching_tolerance_is_not_bridged() {
+    let n = 1000;
+    let (x0, w, depth) = (5.0, 6e-4, 4e-4);
+    let mut pts = vec![(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)];
+    let run = |pts: &mut Vec<(f64, f64)>, from: (f64, f64), to: (f64, f64)| {
+        for i in 0..n {
+            let t = i as f64 / n as f64;
+            pts.push((from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t));
+        }
+    };
+    let apex = (x0 + w / 2.0, 10.0 - depth);
+    run(&mut pts, (x0 + w, 10.0), apex);
+    run(&mut pts, apex, (x0, 10.0));
+    pts.push((0.0, 10.0));
+    let a = [Region::new(poly(&pts), vec![]).unwrap()];
+    let b = [disc(v(2.0, 2.0), 1.0)];
+    match difference(&a, &b, OffsetLimits::default()) {
+        Err(e) => assert!(matches!(e, GeomError::BooleanFailed { .. }), "{e:?}"),
+        Ok(res) => {
+            // Inside the notch, half-way down: outside `a`, so outside the result.
+            assert!(!inside(&res, v(apex.0, 10.0 - depth / 2.0)));
+            assert!(boundary_distance(&res, v(apex.0, apex.1)) < 1e-9);
+            assert!((area(&res) - (area(&a) - m::PI)).abs() < 1e-9);
+        }
+    }
+}

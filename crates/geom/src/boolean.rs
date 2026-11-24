@@ -21,8 +21,9 @@
 //! on its left (M. de Berg, O. Cheong, M. van Kreveld, M. Overmars, "Computational Geometry:
 //! Algorithms and Applications", 3rd ed., Springer 2008, §2.2), so regions that touch at a
 //! point stay apart. Pieces shorter than the stitching tolerance are dropped and their ends
-//! joined across the gap; where several in a row leave a gap wider than that (a segment about
-//! that long, split inside), the chain runs on along the dropped pieces. The closed curves become regions as offsets do: counter-clockwise curves
+//! joined across the gap; where two in a row leave a gap wider than that (a segment about
+//! that long, split inside), the chain runs on along the dropped pieces the result keeps, at
+//! most twice the tolerance along them; a longer run of them is an error. The closed curves become regions as offsets do: counter-clockwise curves
 //! are outer boundaries, clockwise ones holes. Arcs stay arcs.
 
 use crate::Aabb2;
@@ -44,6 +45,11 @@ use crate::offset::group;
 const ON_EPS: f64 = 1e-6;
 /// Pieces whose ends are this close (mm) are joined; shorter pieces are dropped.
 const STITCH_EPS: f64 = 1e-6;
+/// Dropped pieces in a row that a chain may run along to cross one gap: their lengths add up to
+/// at most this (mm). Two, the most one split inside a segment about `STITCH_EPS` long leaves
+/// (the case this exists for); a longer run of short segments is a shape, not a gap, and
+/// crossing it would move the boundary, so it stays an error.
+const MAX_BRIDGE: f64 = 2.0 * STITCH_EPS;
 /// A meeting point farther (mm) than this from a segment is moved onto it to split it (`on`);
 /// crossings computed in the usual way lie within the rounding of both segments, far closer.
 const OFF_SEGMENT: f64 = 1e-10;
@@ -180,23 +186,19 @@ fn difference_in(
         }
     }
 
-    // Pieces shorter than `STITCH_EPS`, dropped by `split`: `a`'s as they run, `b`'s reversed
-    // as `b`'s pieces enter the result.
-    let mut short: Vec<Seg> = Vec::new();
+    // Pieces shorter than `STITCH_EPS`, dropped by `split`.
+    let mut a_short: Vec<Seg> = Vec::new();
+    let mut b_short: Vec<Seg> = Vec::new();
     let a_pieces: Vec<Seg> = a_segs
         .iter()
         .zip(a_splits.iter_mut())
-        .flat_map(|(s, sp)| split(s, sp, &mut short))
+        .flat_map(|(s, sp)| split(s, sp, &mut a_short))
         .collect();
-    let a_short = short.len();
     let b_pieces: Vec<Seg> = b_segs
         .iter()
         .zip(b_splits.iter_mut())
-        .flat_map(|(s, sp)| split(s, sp, &mut short))
+        .flat_map(|(s, sp)| split(s, sp, &mut b_short))
         .collect();
-    for s in short.iter_mut().skip(a_short) {
-        *s = reversed(s);
-    }
     // Only `b`'s pieces near `a` are classified against `a`, and a piece of `a` is found
     // along one only when its start lies within `STITCH_EPS` of the other's: `a`'s pieces
     // starting farther from `b`'s box are never found, so they are left out of the index.
@@ -211,27 +213,54 @@ fn difference_in(
         .collect();
     let a_side = SetSide::new(&a_near, &touched);
     let b_side = SetSide::new(&b_pieces, &others);
-    let mut pieces: Vec<Seg> = Vec::new();
-    for piece in &a_pieces {
-        let keep = if (narrow && !overlap(pad(rough_box(piece)), b_box))
-            || !overlap(pad(piece.bbox()), b_box)
+    // Whether a piece of `a` or of `b` belongs to the result's boundary, by the other set's
+    // side.
+    let keep_a = |piece: &Seg, side: &SetSide| {
+        if (narrow && !overlap(pad(rough_box(piece)), b_box)) || !overlap(pad(piece.bbox()), b_box)
         {
             true
         } else {
-            match b_side.classify(piece) {
+            match side.classify(piece) {
                 Class::Out => true,
                 Class::In => false,
                 Class::On { same } => !same,
             }
-        };
-        if keep {
+        }
+    };
+    let keep_b = |piece: &Seg, side: &SetSide| {
+        overlap(pad(piece.bbox()), a_box) && side.classify(piece) == Class::In
+    };
+    let mut pieces: Vec<Seg> = Vec::new();
+    for piece in &a_pieces {
+        if keep_a(piece, &b_side) {
             pieces.push(*piece);
         }
     }
     for piece in &b_pieces {
-        if overlap(pad(piece.bbox()), a_box) && a_side.classify(piece) == Class::In {
+        if keep_b(piece, &a_side) {
             pieces.push(reversed(piece));
         }
+    }
+    // The short pieces the result's boundary would keep, classified as the others are, against
+    // the other set's pieces short ones included (two boundaries that run together are split
+    // alike, so a short piece of one lies along a short piece of the other): `a`'s as they run,
+    // `b`'s reversed. `stitch` may cross a gap along them.
+    let mut short: Vec<Seg> = Vec::new();
+    if !a_short.is_empty() || !b_short.is_empty() {
+        let with = |long: &[Seg], short: &[Seg]| -> Vec<Seg> {
+            long.iter().chain(short).copied().collect()
+        };
+        let b_all = with(&b_pieces, &b_short);
+        let a_all = with(&a_near, &a_short);
+        let b_all_side = SetSide::new(&b_all, &others);
+        let a_all_side = SetSide::new(&a_all, &touched);
+        short.extend(a_short.iter().filter(|p| keep_a(p, &b_all_side)));
+        short.extend(
+            b_short
+                .iter()
+                .filter(|p| keep_b(p, &a_all_side))
+                .map(reversed),
+        );
     }
     let loops = stitch(&pieces, &short)?;
     let regions = group(loops).map_err(|e| match e {
@@ -425,10 +454,11 @@ fn leaving(set: &[Seg], starts: &Points, used: &[bool], end: Vec2, t_in: Vec2) -
 /// turning furthest left (ties: curving furthest left, then the earlier piece). Where no piece
 /// leaves the end of a chain, the gap is one that pieces shorter than `STITCH_EPS` left when
 /// `split` dropped them: several in a row (a segment of the input about `STITCH_EPS` long,
-/// split inside) leave a gap wider than one. The chain then runs on along the `short` pieces,
-/// chosen by the same rule, until a piece leaves where they end; they add no vertex, so the
-/// curve crosses the gap as it crosses any other. A chain that cannot close even so is an
-/// error; curves without area are dropped.
+/// split inside) leave a gap wider than one. The chain then runs on along the `short` pieces
+/// (those the result's boundary keeps), chosen by the same rule, until a piece leaves where
+/// they end, at most `MAX_BRIDGE` along them; they add no vertex, so the curve crosses the gap
+/// as it crosses any other. A chain that cannot close even so is an error; curves without area
+/// are dropped.
 fn stitch(pieces: &[Seg], short: &[Seg]) -> Result<Vec<Polyline>, GeomError> {
     let starts = Points::new(pieces.iter().map(|p| p.a), STITCH_EPS);
     let short_starts = Points::new(short.iter().map(|p| p.a), STITCH_EPS);
@@ -448,6 +478,8 @@ fn stitch(pieces: &[Seg], short: &[Seg]) -> Result<Vec<Polyline>, GeomError> {
         let mut chain = vec![*p0];
         let mut end = p0.b;
         let mut t_in = p0.tangents().1;
+        // How far the chain has run along short pieces since the last piece.
+        let mut bridged = 0.0;
         // Every step uses up one piece or one short piece, so this ends.
         loop {
             if (end - p0.a).length() <= STITCH_EPS {
@@ -463,13 +495,15 @@ fn stitch(pieces: &[Seg], short: &[Seg]) -> Result<Vec<Polyline>, GeomError> {
                 chain.push(*p);
                 end = p.b;
                 t_in = p.tangents().1;
-            } else if let Some(next) = leaving(short, &short_starts, &short_used, end, t_in) {
+                bridged = 0.0;
+            } else if let Some(next) = leaving(short, &short_starts, &short_used, end, t_in)
+                && let Some(p) = short.get(next)
+                && bridged + (p.b - p.a).length() <= MAX_BRIDGE
+            {
                 if let Some(u) = short_used.get_mut(next) {
                     *u = true;
                 }
-                let Some(p) = short.get(next) else {
-                    break;
-                };
+                bridged += (p.b - p.a).length();
                 end = p.b;
                 t_in = p.tangents().1;
             } else {
