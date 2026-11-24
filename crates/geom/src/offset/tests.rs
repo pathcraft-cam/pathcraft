@@ -483,6 +483,120 @@ fn a_neck_twice_the_distance_wide_splits() {
     }
 }
 
+/// A lens of two arcs of radius `r` meeting at tips of `tip` radians, counter-clockwise, with
+/// its first tip at `at`; with `flat` > 0 the arcs stop short of the tips and a line of that
+/// length closes each (a leaf).
+fn lens(at: Vec2, r: f64, tip: f64, flat: f64) -> Polyline {
+    let c = 2.0 * r * m::sin(tip / 2.0);
+    let b = m::tan(tip / 4.0);
+    if flat == 0.0 {
+        return Polyline::new(
+            vec![Vertex::arc(at, b), Vertex::arc(at + v(c, 0.0), b)],
+            true,
+        )
+        .unwrap();
+    }
+    let h = v(flat, 0.0);
+    Polyline::new(
+        vec![
+            Vertex::line(at),
+            Vertex::arc(at + h, b),
+            Vertex::line(at + h + v(c, 0.0)),
+            Vertex::arc(at + h * 2.0 + v(c, 0.0), b),
+        ],
+        true,
+    )
+    .unwrap()
+}
+
+/// Ordinary corners between two arcs, turning by up to nearly a half turn, are not cusps: a
+/// lens (two arcs of 5 mm meeting at 30°, the tip a left turn of 150°) grows round its tips by
+/// any distance, and so do lenses and leaves of other sizes and angles, alone and as islands,
+/// growing and shrinking, checked against the definition.
+#[test]
+fn arc_corners_near_a_half_turn_are_not_cusps() {
+    let l = region(lens(v(0.0, 0.0), 5.0, m::deg_to_rad(30.0), 0.0), vec![]);
+    let c = 10.0 * m::sin(m::deg_to_rad(15.0));
+    // Convex: the area grows by the perimeter times d plus a disc of radius d.
+    let perimeter = 2.0 * 5.0 * m::deg_to_rad(30.0);
+    for d in [1.0, 2.5, 3.0, 6.0] {
+        let g = off(&l, d);
+        assert_eq!(g.len(), 1, "d {d}");
+        let expect = l.area() + perimeter * d + m::PI * d * d;
+        assert!(
+            close(total_area(&g), expect, 1e-5),
+            "d {d}: {} {expect}",
+            total_area(&g)
+        );
+        assert!(g[0].contains(v(-d + 1e-3, 0.0)) && g[0].contains(v(c + d - 1e-3, 0.0)));
+    }
+    let mut seed = 0x1e45_0f_a7c5_u64;
+    let mut rnd = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let mut checked = 0;
+    for case in 0..CASES_LENS {
+        let r = 1.0 + 9.0 * rnd();
+        let tip = m::deg_to_rad(5.0 + 170.0 * rnd());
+        let flat = if case % 3 == 0 {
+            0.2 + 2.0 * rnd()
+        } else {
+            0.0
+        };
+        let shape = lens(v(0.0, 0.0), r, tip, flat);
+        let r0 = if case % 2 == 0 {
+            region(shape, vec![])
+        } else {
+            let b = shape.bbox();
+            let pad = 8.0;
+            region(
+                rect(b.min.x - pad, b.min.y - pad, b.max.x + pad, b.max.y + pad),
+                vec![shape.reversed()],
+            )
+        };
+        let b = r0.bbox();
+        for d in [
+            0.05 + 0.3 * rnd(),
+            -(0.05 + 0.1 * rnd()),
+            0.5 + 6.0 * rnd(),
+            -(0.5 + 6.0 * rnd()),
+        ] {
+            let res = r0.offset(d, OffsetLimits::default()).unwrap_or_else(|e| {
+                panic!("case {case}, r {r}, tip {tip}, flat {flat}, d {d}: {e}")
+            });
+            for _ in 0..POINTS_LENS {
+                let p = v(
+                    b.min.x - 7.0 + (b.max.x - b.min.x + 14.0) * rnd(),
+                    b.min.y - 7.0 + (b.max.y - b.min.y + 14.0) * rnd(),
+                );
+                let dist = boundary_distance(&r0, p);
+                if (dist - d.abs()).abs() < 1e-4 {
+                    continue;
+                }
+                let inside = r0.contains(p);
+                let expect = if d < 0.0 {
+                    inside && dist > -d
+                } else {
+                    inside || dist < d
+                };
+                assert_eq!(
+                    res.iter().any(|x| x.contains(p)),
+                    expect,
+                    "case {case}, r {r}, tip {tip}, flat {flat}, d {d}, p {p}"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > CASES_LENS * POINTS_LENS, "{checked}");
+}
+
+const CASES_LENS: usize = 120;
+const POINTS_LENS: usize = 40;
+
 /// Zero-width pinches on random layouts, checked against the definition of the offset: one or
 /// two rectangular or round islands, each exactly twice the distance from a wall or from each
 /// other, the result offset again in both directions.

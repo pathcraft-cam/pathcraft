@@ -176,20 +176,22 @@ fn curvature(s: &Seg) -> f64 {
 /// outgoing one leave the vertex together, and if the outgoing one bends to the right of the
 /// other (κ_in + κ_out < 0) the region on the left is the sliver between them, a left turn.
 /// Cusps arise where a zero-width pinch was cut out of a region (`cancel_opposite`), and the
-/// cut's ends carry rounding, so the residual angle α can disagree. The curvatures decide when
-/// the two segments, α apart, would cross within 2α/|κ_in + κ_out| of the vertex, closer than
-/// the shorter segment and the offset distance: a valid boundary does not cross itself, so
-/// such an α is rounding. Two straight segments doubling back are a slit into the region: the
-/// right turn when offsetting to the left, so the join goes round the slit's end.
+/// cut's ends carry rounding: they are joined within `STITCH_EPS`, which tilts a segment's end
+/// tangent by up to about `STITCH_EPS` / its chord. So the curvatures decide only when the
+/// residual angle α is within that rounding and the two segments, α apart, would also cross
+/// within 2α/|κ_in + κ_out| of the vertex (to second order), closer than the shorter segment
+/// and the offset distance; any larger α is a real corner and its sign decides, however
+/// sharp (two arcs meeting at the tips of a lens). Two straight segments doubling back are a
+/// slit into the region: the right turn when offsetting to the left, so the join goes round
+/// the slit's end.
 fn turn_sign(si: &Seg, sj: &Seg, t_in: Vec2, t_out: Vec2, dl: f64) -> (f64, bool) {
     let cross = t_in.cross(t_out);
     if t_in.dot(t_out) < 0.0 {
         let k = curvature(si) + curvature(sj);
-        let reach = (si.b - si.a)
-            .length()
-            .min((sj.b - sj.a).length())
-            .min(dl.abs());
-        if k != 0.0 && cross.abs() <= k.abs() * reach / 2.0 {
+        let shorter = (si.b - si.a).length().min((sj.b - sj.a).length());
+        let rounding = STITCH_EPS / shorter.max(STITCH_EPS);
+        let reach = shorter.min(dl.abs());
+        if k != 0.0 && cross.abs() <= rounding && cross.abs() <= k.abs() * reach / 2.0 {
             return (-k, true);
         }
         if cross.abs() <= 1e-12 {
