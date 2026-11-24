@@ -194,6 +194,58 @@ fn a_ring_inside_another_is_dropped() {
     assert!((area(&u) - (900.0 + 100.0 + 10.0 * W)).abs() < 1e-9);
 }
 
+/// A piece in the mouth of a U whose corner reaches into the U's polygon: its first point is
+/// inside the U, but it is not held by it, so it is not dropped as an island (the union would
+/// not hold it); the caller packs the hull.
+#[test]
+fn a_ring_that_crosses_another_is_not_dropped_as_inside() {
+    let u = vec![
+        Vec2::new(0.0, 0.0),
+        Vec2::new(30.0, 0.0),
+        Vec2::new(30.0, 30.0),
+        Vec2::new(20.0, 30.0),
+        Vec2::new(20.0, 10.0),
+        Vec2::new(10.0, 10.0),
+        Vec2::new(10.0, 30.0),
+        Vec2::new(0.0, 30.0),
+    ];
+    // Its first corner 0.005 mm inside the U's floor, the rest in the mouth.
+    let piece = vec![
+        Vec2::new(15.0, 9.995),
+        Vec2::new(18.0, 14.0),
+        Vec2::new(15.0, 25.0),
+        Vec2::new(12.0, 14.0),
+    ];
+    assert!(inside(&u, piece[0]) && !inside(&u, piece[2]));
+    assert_eq!(bridged(&[u.clone(), piece.clone()], W, MAX_VERTICES), None);
+    assert_eq!(bridged(&[piece.clone(), u.clone()], W, MAX_VERTICES), None);
+    // Touching the floor from outside is no bridge either; clear of it, the piece is bridged.
+    let mut touching = piece.clone();
+    touching[0].y = 10.0;
+    assert_eq!(bridged(&[u.clone(), touching], W, MAX_VERTICES), None);
+    let mut clear_of_it = piece.clone();
+    clear_of_it[0].y = 10.02;
+    let rings = [u.clone(), clear_of_it];
+    let joined = bridged(&rings, W, MAX_VERTICES).unwrap();
+    assert_union(&rings, &joined);
+    // Through `shape`: the hull, which holds both.
+    let region = |pts: &[Vec2]| {
+        let line = pts
+            .iter()
+            .map(|&p| pathcraft_geom::Vertex::line(p))
+            .collect();
+        let outer = pathcraft_geom::Polyline::new(line, true).unwrap();
+        pathcraft_geom::Region::new(outer, vec![]).unwrap()
+    };
+    let s = crate::shape::shape(&[region(&u), region(&piece)], 0).unwrap();
+    assert_eq!(s.points, s.hull);
+    // More vertices in all the rings than twice the limit: no work is done on them.
+    assert_eq!(
+        bridged(&[u.clone(), rect(40.0, 0.0, 50.0, 10.0)], W, 5),
+        None
+    );
+}
+
 #[test]
 fn rings_without_a_bridge_give_none() {
     let a = rect(0.0, 0.0, 10.0, 10.0);

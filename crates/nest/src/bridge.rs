@@ -30,7 +30,9 @@
 //! corner too sharp for a mouth, makes a bridge fail.
 //!
 //! **Polygons inside others.** The caller fills holes, so a polygon inside another one (an
-//! island in a hole) adds nothing and is dropped first.
+//! island in a hole) adds nothing and is dropped first: one whose first point lies inside the
+//! other and whose boundary keeps clear of the other's. A polygon that crosses or touches
+//! another is not inside it and takes no bridge to it, so [`bridged`] gives up.
 //!
 //! The work is bounded: each pair of polygons is measured once, edges whose boxes lie farther
 //! apart than the best distance so far are skipped, and each bridge is checked in one pass over
@@ -48,8 +50,8 @@ const MIN_MOUTH: f64 = 0.125;
 /// `rings` (simple polygons that neither touch nor cross, in any direction, without a repeated
 /// first point) as one simple counter-clockwise polygon that holds them all: the rings joined
 /// by bridges `width` mm wide (module docs). `None` when no such polygon is found: fewer than
-/// one ring, a ring without area, rings that touch, a bridge that would touch something, or
-/// more than `max_vertices` vertices in the result.
+/// one ring, a ring without area, rings that touch or cross, a bridge that would touch
+/// something, or more than `max_vertices` vertices in the result (or twice that in `rings`).
 pub fn bridged(rings: &[Vec<Vec2>], width: f64, max_vertices: usize) -> Option<Vec<Vec2>> {
     if !(width.is_finite() && width > 0.0) || rings.is_empty() {
         return None;
@@ -75,21 +77,42 @@ pub fn bridged(rings: &[Vec<Vec2>], width: f64, max_vertices: usize) -> Option<V
         boxes.push(crate::shape::bounds(&r));
         ccw.push(r);
     }
-    // A ring inside another one adds nothing (the rings do not cross, so one point decides).
-    let outer: Vec<usize> = (0..ccw.len())
-        .filter(|&i| {
-            !(0..ccw.len()).any(|j| {
-                let (Some(a), Some(b), Some(ri), Some(rj)) =
-                    (boxes.get(i), boxes.get(j), ccw.get(i), ccw.get(j))
-                else {
-                    return false;
-                };
-                // Of two equal boxes the earlier ring stays.
-                let within = b.0.x <= a.0.x && b.0.y <= a.0.y && b.1.x >= a.1.x && b.1.y >= a.1.y;
-                j != i && within && (a != b || j < i) && ri.first().is_some_and(|&p| inside(rj, p))
-            })
-        })
-        .collect();
+    // The work below is bounded by the vertices of all rings, dropped ones included.
+    let all = ccw.iter().map(Vec::len).fold(0usize, usize::saturating_add);
+    if all > max_vertices.saturating_mul(2) {
+        return None;
+    }
+    // A ring inside another one adds nothing. One point inside says so only when the two
+    // boundaries stay apart: a ring that crosses or touches the other is not held by it, and
+    // no bridge joins the two either.
+    let mut outer: Vec<usize> = Vec::with_capacity(ccw.len());
+    for i in 0..ccw.len() {
+        let (Some(a), Some(ri)) = (boxes.get(i), ccw.get(i)) else {
+            return None;
+        };
+        let mut held = false;
+        for j in 0..ccw.len() {
+            let (Some(b), Some(rj)) = (boxes.get(j), ccw.get(j)) else {
+                return None;
+            };
+            // Of two equal boxes the earlier ring stays.
+            let within = b.0.x <= a.0.x && b.0.y <= a.0.y && b.1.x >= a.1.x && b.1.y >= a.1.y;
+            if j == i || !within || (a == b && j > i) || !ri.first().is_some_and(|&p| inside(rj, p))
+            {
+                continue;
+            }
+            let mut link = Link::none();
+            measure(rj, *b, ri, *a, &mut link);
+            if !(link.d > MIN_LENGTH && link.d.is_finite()) {
+                return None;
+            }
+            held = true;
+            break;
+        }
+        if !held {
+            outer.push(i);
+        }
+    }
     let total: usize = outer
         .iter()
         .filter_map(|&i| ccw.get(i))
