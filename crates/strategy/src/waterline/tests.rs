@@ -841,3 +841,113 @@ fn a_cancel_inside_a_levels_contours_stops_the_waterline() {
     assert_eq!(lines.len(), 2, "{lines:?}");
     assert!(inside.len() > 100, "{}", inside.len());
 }
+
+/// A prism over the convex polygon `poly` (counter-clockwise) from `z0` to `z1`, faces outwards.
+fn prism(b: &mut Builder, poly: &[Vec2], z0: f64, z1: f64) {
+    let n = poly.len();
+    let low: Vec<u32> = poly.iter().map(|p| b.v(v3(p.x, p.y, z0))).collect();
+    let top: Vec<u32> = poly.iter().map(|p| b.v(v3(p.x, p.y, z1))).collect();
+    for k in 1..n - 1 {
+        b.tri(top[0], top[k], top[k + 1]);
+        b.tri(low[0], low[k + 1], low[k]);
+    }
+    for k in 0..n {
+        let j = (k + 1) % n;
+        b.quad(low[k], low[j], top[j], top[k]);
+    }
+}
+
+/// The rectangle `[x0, x1] × [y0, y1]` turned by `deg` degrees about the origin.
+fn turned(x0: f64, x1: f64, y0: f64, y1: f64, deg: f64) -> Vec<Vec2> {
+    let (s, c) = (m::sin(deg.to_radians()), m::cos(deg.to_radians()));
+    [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+        .iter()
+        .map(|&(x, y)| Vec2::new(c * x - s * y, s * x + c * y))
+        .collect()
+}
+
+/// A plate `[-20, 20]² × [0, 2]` with two blocks up to z = 10 that leave a slot `width` wide
+/// along the y axis between them, 20 mm long and open at both ends, all turned by `deg`.
+fn slotted(width: f64, deg: f64) -> Mesh {
+    let mut b = Builder::default();
+    cuboid(&mut b, v3(-20.0, -20.0, 0.0), v3(20.0, 20.0, 2.0));
+    prism(
+        &mut b,
+        &turned(-12.0, -width / 2.0, -10.0, 10.0, deg),
+        2.0,
+        10.0,
+    );
+    prism(
+        &mut b,
+        &turned(width / 2.0, 12.0, -10.0, 10.0, deg),
+        2.0,
+        10.0,
+    );
+    b.mesh()
+}
+
+fn slot_heights() -> Heights {
+    Heights {
+        top: Some(10.0),
+        bottom: Some(2.0),
+        step_down: Some(4.0),
+        ..Heights::default()
+    }
+}
+
+/// The chain points of `plan` at height `z` whose position in the slot's frame (turned back by
+/// `deg`) lies within `half` of the slot's axis and `along` of its middle.
+fn in_slot(plan: &Plan, z: f64, deg: f64, half: f64, along: f64) -> Vec<Vec2> {
+    let (s, c) = (m::sin(deg.to_radians()), m::cos(deg.to_radians()));
+    plan.toolpath
+        .chains
+        .iter()
+        .flat_map(|ch| ch.points.iter())
+        .filter(|p| (p.z - z).abs() < 1e-9)
+        .map(|p| Vec2::new(c * p.x + s * p.y, -s * p.x + c * p.y))
+        .filter(|q| q.x.abs() <= half && q.y.abs() <= along)
+        .collect()
+}
+
+#[test]
+fn a_slot_narrower_than_the_net_spacing_gets_its_loops() {
+    // The tool (6 mm) fits the 6.4 mm slot with 0.4 mm to spare, about half the net's spacing
+    // (0.75 mm): along the axes no node of the net lies in that room, turned some do.
+    for cutter in [
+        Cutter::Flat { d: 6.0 },
+        Cutter::Ball { d: 6.0 },
+        Cutter::Bull { d: 6.0, r: 1.0 },
+    ] {
+        for deg in [0.0, 90.0, 30.0] {
+            let part = slotted(6.4, deg);
+            let c = ctx(stock(20.0, 10.0), cutter, slot_heights());
+            let plan = super::plan(&Waterline::default(), &c, &part).unwrap();
+            assert!(
+                !plan
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.severity == Severity::Warning),
+                "{cutter:?} {deg}: {:?}",
+                plan.diagnostics
+            );
+            for z in [6.0, 2.0 + Z_MARGIN] {
+                // Both walls are followed along the whole slot: at every millimetre along it a
+                // point of a loop lies within 1 mm, on either side of the axis.
+                let pts = in_slot(&plan, z, deg, 0.2, 10.5);
+                assert!(!pts.is_empty(), "{cutter:?} {deg} z = {z}");
+                for side in [-1.0, 1.0] {
+                    for k in -9..=9 {
+                        let y = k as f64;
+                        assert!(
+                            pts.iter()
+                                .any(|q| (q.y - y).abs() <= 1.0
+                                    && (q.x * side - 0.197).abs() < 0.002),
+                            "{cutter:?} {deg} z = {z}: no loop at {y} on side {side}"
+                        );
+                    }
+                }
+            }
+            assert_safe_and_tight(&part, &cutter, &plan, 0.0);
+        }
+    }
+}
