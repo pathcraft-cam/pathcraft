@@ -60,6 +60,8 @@ pub(crate) const MAX_SEARCH_DROPS: usize = 60_000;
 /// Nodes of one finer net at most, and nodes dropped on for all finer nets of a level.
 pub(crate) const MAX_PATCH_NODES: usize = 1_000_000;
 pub(crate) const MAX_PATCH_DROPS: usize = 400_000;
+/// Looking at this many nodes of a finer net costs as much of that as one drop.
+const PATCH_SCAN: usize = 64;
 /// A finer net's spacing as a fraction of the one before it, the net's own first.
 pub(crate) const PATCH_FRACTION: f64 = 1.0 / 4.0;
 /// A blocked disc is taken this much (mm) smaller, and a part point this much (mm) lower, than
@@ -643,7 +645,8 @@ impl Finder<'_> {
             }
             Some(best)
         };
-        let mut far: Vec<Option<f64>> = vec![None; w * hgt];
+        // (As `f32`, negative for the nodes within reach: a net may have millions of nodes.)
+        let mut far: Vec<f32> = vec![-1.0; w * hgt];
         let mut firsts = Vec::new();
         for j in 0..hgt {
             cancel.check().map_err(|_| PlaceError::Cancelled)?;
@@ -652,7 +655,7 @@ impl Finder<'_> {
                     && let Some(d) = beyond(i, j)
                     && let Some(f) = far.get_mut(at(i, j))
                 {
-                    *f = Some(d);
+                    *f = d.min(f64::from(f32::MAX)) as f32;
                     firsts.push((i, j));
                 }
             }
@@ -667,7 +670,11 @@ impl Finder<'_> {
             let mut stack = vec![(i, j)];
             let (mut count, mut deepest, mut depth) = (0usize, (i, j), f64::NEG_INFINITY);
             while let Some((a, b)) = stack.pop() {
-                let Some(d) = far.get(at(a, b)).copied().flatten() else {
+                let Some(d) = far
+                    .get(at(a, b))
+                    .map(|&d| f64::from(d))
+                    .filter(|&d| d >= 0.0)
+                else {
                     continue;
                 };
                 match seen.get_mut(at(a, b)) {
@@ -729,7 +736,8 @@ pub(crate) struct Patch {
 /// The finer net with the spacing `hf` for `group` on the coarse net `net`: over the group's
 /// cells and two cells around them, heights by `base` on the nodes in those cells only (the
 /// rest counts as blocked, like a net's border). `None` when it would have more than
-/// [`MAX_PATCH_NODES`] nodes or need more drops than `drops` has left.
+/// [`MAX_PATCH_NODES`] nodes or need more drops than `drops` has left (which its drops and a
+/// share of its nodes are taken from).
 pub(crate) fn patch(
     net: &Net,
     base: &DropCutter,
@@ -767,6 +775,12 @@ pub(crate) fn patch(
         return Ok(None);
     }
     let (nx, ny) = (nx as usize, ny as usize);
+    // Looking at its nodes counts against the drops too, so many large nets with few nodes to
+    // drop on stay bounded.
+    let Some(left) = drops.checked_sub((nodes as usize) / PATCH_SCAN) else {
+        return Ok(None);
+    };
+    *drops = left;
     let masked = |p: Vec2| net.cell_of(p).is_some_and(|c| mask.contains(&c));
     let fine = Net::masked(base, origin, hf, nx, ny, &masked, drops)?;
     Ok(fine.map(|net| Patch { net, keep }))
