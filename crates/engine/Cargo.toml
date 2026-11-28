@@ -8,19 +8,17 @@ publish.workspace = true
 
 [package.metadata.pathcraft]
 layer = 5
-# Only native builds turn these on (architecture §11; `cargo xtask layers`).
-native_features = ["step"]
 
 [features]
-default = ["parallel", "nest"]
+default = ["parallel", "nest", "step"]
 # The strategies' independent work on several cores (pathcraft-strategy's `parallel`,
 # architecture §10, §11); the same result without it.
 parallel = ["pathcraft-strategy/parallel"]
 # `job.nest` (M5.19): the packer of pathcraft-nest, sparrow on jagua-rs (MPL-2.0, unmodified;
 # ATTRIBUTION.md, "Nesting"). Without it `job.nest` answers `unsupported`.
 nest = ["pathcraft-nest/nest"]
-# STEP parts through pathcraft-import's native-only `step` feature (architecture §3, §11); the
-# desktop app and the CLI turn it on, the wasm build never does.
+# STEP parts through pathcraft-import's `step` feature (architecture §3), native and wasm.
+# Without it a STEP part is `unsupported`.
 step = ["pathcraft-import/step"]
 
 [dependencies]

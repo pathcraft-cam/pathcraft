@@ -42,8 +42,9 @@
 //! and way down) is kept. The part cuts the passes around the stock into pieces. The tool goes
 //! on from one to the next round the part's walls in the same chain where a link through what
 //! the level has cut, or through the air beside the stock, costs less than a new chain on that
-//! level (`adaptive`'s module note); the others are entered apart, which on a part with bosses
-//! in the middle can still cost more than the closed material's plunges and groove save. A
+//! level, if need be over a bridge cut across a boss's band (`adaptive`'s module note); the
+//! others are entered apart, which on a part with bosses in the middle can still cost more than
+//! the closed material's plunges and groove save. A
 //! chain that starts with the tool's footprint the clearance off the stock's outline has no
 //! material over it at any height (the stock is a box, the zone keeps the tool off everything
 //! of the part above the level): its material top is the level itself, and the rapid goes down
@@ -133,6 +134,7 @@ pub(super) fn edge(ctx: &Context, radius: f64, over: f64, lowest: f64) -> Option
         clearance: EDGE_CLEARANCE,
         slack: EDGE_SLACK,
         chain_cost: 0.0,
+        bridges: true,
     };
     let blocks = |f: &Aabb3| {
         let finite = [f.min, f.max]
@@ -374,15 +376,51 @@ pub(super) fn clear(
             chain_cost,
             ..*edge
         };
+        // A bridge changes what the region's own passes find after it, which can cost more
+        // than the chain it saves: where the plan cut one, or failed, the plan without bridges
+        // is made too (as without them), and the cheaper kept.
         let open = match planner.ground(face, &s.zone, Some(&edge), &ctx.cancel)? {
-            Some(g) => match planner.clear(&g, &s.material, &ctx.cancel) {
-                Ok(lp) => Some((g.corners, lp)),
-                // The passes around the stock meet the material's edges where the passes along
-                // the walls do not; where a boolean operation fails on what they leave, the
-                // face is planned as closed material.
-                Err(Fail::Geom(_)) => None,
-                Err(e) => return Err(e),
-            },
+            Some(g) => {
+                let bridged = planner.clear(&g, &s.material, &ctx.cancel);
+                let again = match &bridged {
+                    Ok(lp) => lp.bridged,
+                    Err(Fail::Geom(_) | Fail::TooLarge(_)) => true,
+                    Err(_) => false,
+                };
+                let bridged = match bridged {
+                    Ok(lp) => Some(lp),
+                    Err(Fail::Geom(_) | Fail::TooLarge(_)) if again => None,
+                    Err(e) => return Err(e),
+                };
+                let plain = if again {
+                    match planner.clear(&g.without_bridges(), &s.material, &ctx.cancel) {
+                        Ok(lp) => Some(lp),
+                        // The passes around the stock meet the material's edges where the
+                        // passes along the walls do not; where a boolean operation fails on
+                        // what they leave, the face is planned as closed material.
+                        Err(Fail::Geom(_)) => None,
+                        Err(e) if bridged.is_none() || matches!(e, Fail::Cancelled) => {
+                            return Err(e);
+                        }
+                        Err(_) => None,
+                    }
+                } else {
+                    None
+                };
+                let lp = match (bridged, plain) {
+                    (Some(b), Some(p)) => {
+                        if crate::adaptive::cost(&p, chain_cost)
+                            < crate::adaptive::cost(&b, chain_cost)
+                        {
+                            Some(p)
+                        } else {
+                            Some(b)
+                        }
+                    }
+                    (b, p) => b.or(p),
+                };
+                lp.map(|lp| (g.corners, lp))
+            }
             None => None,
         };
         // Each piece of the closed face needs room for a pass, else that alternative is out.
@@ -512,6 +550,12 @@ pub(super) fn clear(
                 report
                     .links
                     .extend(lp.links.iter().map(|moves| crate::adaptive::Link {
+                        z,
+                        moves: moves.clone(),
+                    }));
+                report
+                    .bridges
+                    .extend(lp.bridges.iter().map(|moves| crate::adaptive::Link {
                         z,
                         moves: moves.clone(),
                     }));

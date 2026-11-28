@@ -56,6 +56,15 @@ impl Fixture {
 
     /// [`Fixture::new`] with `extra` files beside the corpus ones.
     fn with(recent: Option<&[u8]>, extra: &[(&str, &[u8])]) -> Fixture {
+        Fixture::opening(recent, extra, Vec::new())
+    }
+
+    /// [`Fixture::with`], the app started with `open` on its command line.
+    fn opening(
+        recent: Option<&[u8]>,
+        extra: &[(&str, &[u8])],
+        open: Vec<Result<String, String>>,
+    ) -> Fixture {
         let mut all: Vec<(&str, &[u8])> = vec![
             (JOB, POCKET_JOB),
             ("/w/07/part.dxf", POCKET_DXF),
@@ -82,7 +91,8 @@ impl Fixture {
         let shell = Shell::new(Box::new(engine))
             .with_dialog(Box::new(dialog.clone()))
             .with_settings(Box::new(settings.clone()))
-            .with_examples(vec![example], None);
+            .with_examples(vec![example], None)
+            .with_files_to_open(open);
         Fixture {
             h: harness_sized(shell, TALL),
             dialog,
@@ -726,4 +736,39 @@ fn a_drop_is_bounded() {
         "{}",
         f.message()
     );
+}
+
+/// Files on the app's command line (the installers' file type, M5.29) are opened on the first
+/// frame as a drop: the job file opens and becomes a recent file, a path that cannot be used is
+/// said with why.
+#[test]
+fn files_given_at_start_open_as_a_drop() {
+    // As the app says it (the lossy name's U+FFFD left out: the test fonts have no glyph).
+    let bad = "/w/bad.json: the path is not valid text".to_owned();
+    let mut f = Fixture::opening(None, &[], vec![Ok(JOB.to_owned()), Err(bad)]);
+    f.h.run();
+    // The start-up reads, then the job.
+    let ran = f.ran(0);
+    assert_eq!(ran.last().map(String::as_str), Some("job.open"), "{ran:?}");
+    assert_eq!(ran.iter().filter(|id| *id == "job.open").count(), 1);
+    let open =
+        f.h.state()
+            .log()
+            .iter()
+            .find(|r| r.id == "job.open")
+            .unwrap();
+    assert_eq!(open.params["path"], JOB);
+    assert!(f.h.state().job().is_some());
+    assert_eq!(paths(&f.stored()), [JOB]);
+    let m = f.h.state().messages().current();
+    assert!(
+        m.iter()
+            .any(|m| m.code == code::DROPPED_PATH_UNUSABLE && m.text.contains("not valid text")),
+        "{}",
+        f.message()
+    );
+    // Nothing is opened again on later frames.
+    let from = f.log_len();
+    f.h.run();
+    assert!(!f.ran(from).contains(&"job.open".to_owned()));
 }

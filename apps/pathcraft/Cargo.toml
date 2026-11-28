@@ -9,6 +9,53 @@ publish.workspace = true
 [package.metadata.pathcraft]
 layer = 7
 
+# The installers (M5.29), built by `cargo xtask package` with cargo-packager (a build tool, not
+# shipped; ATTRIBUTION.md, "Build tools"). xtask adds what is computed at packaging time (name,
+# version, the binaries' and output directories, the deb's libc6 version) and runs
+# cargo-packager in a staging directory, which holds the paths named here: the icons rendered
+# from `src/icon.rs`, the licence texts, the MIME type and the NSIS template from `packaging/`.
+[package.metadata.packager]
+productName = "PathCraft"
+identifier = "io.github.p3rd1x.pathcraft"
+publisher = "The PathCraft contributors"
+authors = ["The PathCraft contributors"]
+copyright = "The PathCraft contributors, MIT OR Apache-2.0"
+description = "CAM for CNC mills and routers: parts to verified G-code"
+longDescription = """PathCraft turns parts (STL, 3MF, STEP, DXF, SVG) into G-code for CNC mills \
+and routers, and verifies every program before it is written. It runs as a desktop app, a \
+command-line tool and an MCP server (pathcraft-cli)."""
+homepage = "https://github.com/p3rd1x/pathcraft"
+category = "Graphics and Design"
+icons = ["icons/*.png"]
+resources = ["licences"]
+binaries = [{ path = "pathcraft", main = true }, { path = "pathcraft-cli", main = false }]
+# Only Linux reads it: Windows sees `.json` as the extension of `*.pcjob.json`, and
+# taking over `.json` is not PathCraft's to do, so the NSIS template registers no file type.
+fileAssociations = [{ extensions = ["pcjob.json"], mimeType = "application/x-pathcraft-job", description = "PathCraft job", name = "PathCraft job" }]
+
+[package.metadata.packager.deb]
+packageName = "pathcraft"
+section = "graphics"
+priority = "optional"
+files = { "mime/pathcraft.xml" = "/usr/share/mime/packages/pathcraft.xml" }
+
+[package.metadata.packager.appimage]
+files = { "mime/pathcraft.xml" = "/usr/share/mime/packages/pathcraft.xml" }
+
+# Per user, no administrator rights (owner, 2026-11-03). PathCraft's own template: Start menu
+# and uninstall entries, pathcraft-cli on the PATH as an option, no plugin DLLs. zlib, because
+# NSIS's LZMA and bzip2 modules are under other licences (ATTRIBUTION.md, "Build tools").
+[package.metadata.packager.nsis]
+installMode = "currentUser"
+compression = "zlib"
+template = "installer.nsi"
+installerIcon = "icons/pathcraft.ico"
+
+# Prepared only: nothing is distributed for macOS before the owner's licence review of the
+# objc2 crates and `dispatch` (docs/roadmap.md, "Open").
+[package.metadata.packager.macos]
+minimumSystemVersion = "13.0"
+
 [dependencies]
 # eframe on wgpu (M2.1). No default features: the bundled fonts come through crates/ui-egui (no
 # `system_fonts`); no `links` (opening URLs), no web screen reader; accesskit for screen readers is

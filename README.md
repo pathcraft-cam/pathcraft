@@ -33,6 +33,7 @@ With the pinned Rust toolchain (`rust-toolchain.toml`; rustup picks it up):
 cargo run --release -p pathcraft              # desktop app
 cargo run --release -p pathcraft-cli -- --help  # CLI
 cargo xtask dist                                # portable zip of both, with the licence texts
+cargo xtask package                             # installers of this platform (needs cargo-packager)
 ```
 
 Both carry the built-in machine library and examples and run from any directory; your own
@@ -62,6 +63,7 @@ the two tools (into `%LOCALAPPDATA%\pathcraft-tools\bin`, or `-Prefix <dir>`). E
 | [docs/oracle.md](docs/oracle.md) | The verifier: inputs, pipeline, tolerances, analytic tests, reference corpus (owner-owned) |
 | [docs/gcode.md](docs/gcode.md) | Safe G-code output subset, cross-controller hazards, parser specification |
 | [docs/control-protocol.md](docs/control-protocol.md) | The desktop app's control channel for agents: methods, token, limits, error codes |
+| [docs/guide/](docs/guide/README.md) | For users: installing and the first start, from a part to a verified program in the app and the CLI, 2.5D, 3D, nesting, choosing a machine; every command line run as a test |
 | [docs/agent-tutorial.md](docs/agent-tutorial.md) | For agents: from a part to verified G-code over `pathcraft-cli mcp`, every request replayed as a test |
 | [docs/roadmap.md](docs/roadmap.md) | Stage gates, milestones M0–M7 with measurable exit criteria, blocking questions, open items |
 | [AGENTS.md](AGENTS.md) | Rules for everyone, human or AI agent, who changes this repository |

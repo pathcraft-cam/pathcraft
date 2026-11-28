@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The job file type of the Linux packages (M5.29; shared-mime-info specification 0.21,
+     "Adding MIME information"). `cargo xtask package` puts it in the .deb and the AppImage at
+     /usr/share/mime/packages/pathcraft.xml; the .desktop file names the type. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-pathcraft-job">
+    <comment>PathCraft job</comment>
+    <sub-class-of type="application/json"/>
+    <glob pattern="*.pcjob.json" weight="60"/>
+  </mime-type>
+</mime-info>

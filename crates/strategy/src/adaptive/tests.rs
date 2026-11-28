@@ -1616,3 +1616,56 @@ fn bow_geometry() {
         );
     }
 }
+
+/// Layouts with an island exactly a tool diameter from a wall, so that the reachable area
+/// pinches to zero width along the island's side (`geom::offset` failed on each): tool,
+/// target, stepover, outer rectangle, island. Planned, and cut move by move on the level's
+/// material within the target (the pocket's test:
+/// `pocket::tests::an_island_a_tool_diameter_from_a_wall`).
+#[test]
+fn an_island_a_tool_diameter_from_a_wall() {
+    type Rect = (f64, f64, f64, f64);
+    let layouts: [(f64, f64, f64, Rect, Rect); 4] = [
+        (
+            8.0,
+            67.0,
+            0.052,
+            (44.0, 35.0, 85.0, 57.0),
+            (64.0, 45.0, 69.0, 49.0),
+        ),
+        (
+            4.0,
+            80.0,
+            0.108,
+            (40.0, 11.0, 85.0, 26.0),
+            (66.0, 19.0, 74.0, 22.0),
+        ),
+        (
+            4.0,
+            70.0,
+            0.25,
+            (34.0, 17.0, 50.0, 50.0),
+            (40.0, 36.0, 45.0, 46.0),
+        ),
+        (
+            4.0,
+            44.0,
+            0.103,
+            (38.0, 5.0, 86.0, 26.0),
+            (66.0, 16.0, 71.0, 22.0),
+        ),
+    ];
+    let runs = par::map(&layouts, |&(d, target, stepover, o, i)| {
+        let mut c = ctx(vec![rect(o.0, o.1, o.2, o.3), rect(i.0, i.1, i.2, i.3)]);
+        c.tool = tool(d);
+        let mut a = Adaptive::for_tool(d);
+        a.target_engagement_deg = target;
+        a.stepover = stepover;
+        let (planned, _) =
+            plan_with_report(&a, &c).unwrap_or_else(|e| panic!("{o:?} {i:?}: {}", e.message));
+        let cut = cut_first_level(&c, &planned, CHECK_SPACING);
+        assert!(cut.max_deg <= target, "{o:?} {i:?}: {}", cut.max_deg);
+        d
+    });
+    assert_eq!(runs.len(), 4);
+}

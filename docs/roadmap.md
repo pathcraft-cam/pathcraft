@@ -364,7 +364,7 @@ Exit criteria:
 
 Blocked by: —
 
-Goal: 3D parts: STEP (the `ruststep` parser, PathCraft's own reading and tessellation, and the
+Goal: 3D parts: STEP (PathCraft's own parser, reading and tessellation, and the
 validation of the mesh, architecture §3, D52) and 3MF import, ball and bull-nose cutters,
 drop-cutter raster finishing, waterline, Z-level roughing with allowance, hemisphere and
 freeform corpus parts. The oracle (owner approval) gains the golden-section sweep and exact part check for ball
@@ -431,7 +431,7 @@ Exit criteria:
 - [ ] Rest machining after a 6 mm rough with a 2 mm tool: coverage ≥ 99.5 % and removed volume = the analytic remaining volume ±2 %.
 - [ ] Cycle-time estimate within ±10 % of the times measured on two real machines (owner-provided logs).
 
-## M5 — v1.0 release (≈ 230 h)
+## M5 — v1.0 release (≈ 240 h)
 
 Blocked by: — (packages: M5.2, M5.11 and M5.22 wait for the oracle-only session the owner
 assigns and for its tolerance values; M5.23, M5.24 and M5.25 each for the owner's sign-off of
@@ -537,6 +537,7 @@ M5.25, 20 h together) leave the total.
 | M5.33 | Docs site: a static site built in CI from the repository (the generator a build tool, its licence read first): the command reference generated from `schemas/commands.json`, the format references from `schemas/`, the machine library and the dialect notes; a gate checks its links and that every command and machine has its page | 6 | |
 | M5.34 | User guide on the site: installing and the first start per platform (unsigned builds), from a part to a verified program in the app and the CLI, a page per workflow (2.5D, 3D, V-carving, engraving and text, PCB, nesting, laser), choosing a machine and controller; its command lines run as tests (after M5.33 and the operations it describes) | 8 | |
 | M5.35 | MCP tool docs and the agent tutorial: every tool's description, parameters and examples complete (a test refuses a command without a summary, a body and an example), and a tutorial that takes an agent from a part to verified G-code over `pathcraft-cli mcp`, its calls replayed as a test against the stdio server (after M5.33) | 6 | |
+| M5.36 | Own ISO 10303-21 reader for STEP import (owner, 2026-11-23, D51): the exchange structure parsed by PathCraft's own bounded reader under the existing entity mapping, ruststep and its dependencies removed, the `catch_unwind` boundary and the RUSTSEC ignore dropped, STEP built for wasm | 10 | |
 
 Exit criteria:
 - [ ] Every corpus part × every applicable op × every v1 dialect: 0 errors (`cargo xtask verify-corpus`, M5.21); the floors in `corpus/` are all at or above M4 values.
@@ -687,6 +688,14 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - macOS: the objc2 crates are generated from Apple SDK headers, whose Xcode licence may bear on
   redistribution, and `dispatch` 0.2.0 ships no licence file (ATTRIBUTION.md, "Desktop UI").
   Deferred to before the first macOS release (M5); nothing is distributed for macOS until then.
+  M5.29's `.app` and `.dmg` wait on it: `[package.metadata.packager.macos]` of `apps/pathcraft`
+  is prepared, and `cargo xtask package` refuses `app` and `dmg` until the owner has decided.
+- The AppImage's runtime and `AppRun` (AppImageKit `5735cc5`, put in by linuxdeploy's
+  appimagetool) are MIT, with squashfuse (BSD-2-Clause) linked in, and by the runtime's build
+  script also liblzma of xz and libappimage's hash library, whose licences are unread
+  (ATTRIBUTION.md, "Build tools"). The owner decides whether the AppImage ships, with those
+  notices added to it (and which xz the runtime holds found out), or is left to v1.x; until then
+  `cargo xtask package` builds and checks it but it is not a release asset.
 - D42: whether automatic recalculation is fast enough for large jobs (manual until then), and how
   much simulation and verification productive use needs.
 - Patent freedom-to-operate review before adaptive Stage B (the owner commissions it).
@@ -711,18 +720,29 @@ Items that belong to no work package yet. Remove an item when a package takes it
 **Dependencies and releases**
 
 - `miniz_oxide` 0.9 waits until `png` and `flate2` use it (one version in the graph).
-- `ruststep` (D51), the STEP parser: its derive macros need the unmaintained `proc-macro-error`
-  at build time, and it panics on an integer or an exponent beyond `i64` (caught at the import
-  boundary). No upstream release ends either: 0.4.0 of 2024-09-20 is the latest, and the
-  repository's last commit (2025-03-20) still has both. The alternative is PathCraft's own
-  ISO 10303-21 reader, about 10 h: the import already splits the file into statements
-  (`import::step::scan`) and uses only the syntax tree of one entity instance, so the reader is
-  the instance and parameter grammar. It would take 23 crates out of the graph, the two
-  Apache-2.0-only ones among them, end the panic boundary and let the `step` feature build for
-  wasm. The owner decides between it and keeping `ruststep` for v1.0 (M5.32).
 - Verify the citations marked "Not verified" in `local/research/` before an algorithm relies on
   them, and the controller facts in the dialect open items (FluidNC, GRBL M6).
 - PR template: the clean-room statement from CONTRIBUTING.md as a checkbox.
+- Installers (M5.29): the NSIS setup has been compiled by makensis on Linux from stand-in
+  executables only; on the first Windows build, read the COPYING of the NSIS 3.09 that
+  cargo-packager downloads there, and install, start, uninstall and use the PATH option on a
+  clean Windows (the release workflow's upgrade test runs the setup silently, which installs
+  the default components only). The AppImage starts the desktop app only; `pathcraft-cli` is
+  inside it but not on the PATH.
+- Release workflow (M5.30; docs/workflow.md, "Releases"): it has never run, because no tag has
+  been pushed. Rehearse it with a `v0.0.0` tag before the v1.0 tag. Checked only locally, on
+  Linux: two separate builds of the executables, the `.deb` and the zip give the same bytes, the
+  NSIS setup compiled twice from stand-in executables is the same, and the `.deb` upgrade script
+  passes on the real package. Not checked anywhere: the workflow file itself (`actionlint` was
+  not available; the YAML parses and its shell steps pass `shellcheck`), every Windows step
+  (cargo-packager and NSIS on the runner, `upgrade-nsis.ps1`), and whether two Windows builds
+  give the same executables: if the comparison fails there on the linker's time stamp,
+  `-C link-arg=/Brepro` beside `+crt-static` in `.cargo/config.toml` is the first thing to try.
+  Both builders are the same runner image with the same paths, so the comparison does not show
+  that a build in another directory or with another linker gives the same bytes. The upgrade
+  from an older version runs for the first time with the second release. The workflow uses
+  GitHub's own Linux and Windows runners (four builds of 20 to 40 minutes each, estimated); if
+  the Actions minutes (D46) do not cover a release, where it runs is the owner's decision.
 
 **Import and G-code reading**
 
@@ -746,9 +766,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
   waterline levels are a
   generator option D54 left open: at step-down 1.0 mm the waterline leaves normal cusps above
   scallop_max + tol between 45° and about 51°.
-- Z-level roughing fails on a closed hemisphere mesh whose rings have different point counts
-  (`dropcutter_tests::dome` with rings every 0.6 mm: "offsetting failed to close a curve" near
-  the rings' seam, at several step-downs); the same sphere as lat-long quads roughs.
 - The oracle's target beside a wall (oracle path): the allowance is dilated from part cell
   centres, so on a wall along a cell boundary the outermost 0.05 mm strip of the allowance a
   roughing leaves reads as leftover up to the wall's height (`18-stepped-bosses`,
@@ -815,25 +832,27 @@ Items that belong to no work package yet. Remove an item when a package takes it
   the D71 limit by 3.7° (`engine::engagement_tests`). The corpus pockets are compared in M4.12.
 - `op.region` shades an adaptive operation with its pocket's area; the slivers its corner
   radius leaves in the walls' corners (reported as `engagement_limited`) are not cut out of it.
-- `geom::offset` fails on a region that pinches to zero width: an island exactly two offset
-  distances from a wall gives two offsets meeting along a stretch from opposite sides, and the
-  grouping finds no outer boundary for the island's ring ("offsetting failed"). Pocket and
-  adaptive meet it on such layouts, e.g. a 4 mm tool with the island's top at y = 22 and the wall
-  at y = 26; the reproducers are in the commit that added this item.
-- Adaptive plans around a round island with 4–8 mm tools can take over two minutes.
+- Adaptive planning time is not bounded by a test and grows with the loops a level needs: a
+  pocket up to 50 × 40 mm around a round island, 4–8 mm tools, target 40°–90°, stepover 0.05–0.25
+  plans in up to 3.4 s (1000 random layouts, 0.4 s on average;
+  `strategy/examples/adaptive_island_bench`). About 60 % of that is `geom::difference`, which
+  builds its grids over the whole material for every move's band (`isect::Grid`, a `BTreeMap`
+  of point cells); the engagement measurements are about 30 %.
 - Z-level roughing with adaptive passes (`zlevel.adaptive`, `strategy::zlevel::adaptive`)
   against offset passes at the default stepovers (0.2 and 0.4), 6 mm tool, target 90°: on the
   stepped test part (two bosses, 40 × 30 × 10 mm, six levels) 2.7 times the path and 2.1 times
   the time at the cut feed with feed modulation, 2.2 times the `job.run` cycle-time estimate
-  (350 s against 161 s); `corpus/18-stepped-bosses` through `job.run` 2.3 times (2427 s
-  against 1035 s), and 1.28 times (1321 s) with the adaptive stepover at 0.4. A level open
+  (350 s against 161 s); `corpus/18-stepped-bosses` through `job.run` 2.3 times (2413 s
+  against 1035 s), and 1.27 times (1313 s) with the adaptive stepover at 0.4. A level open
   beside the stock is planned both from the stock's edge inwards and as closed material, and
   the cheaper kept. The part cuts the passes around the stock into pieces, which are linked
   round its walls without a retract where a link through what the level has cut, or in air
-  beside the stock, costs less than a new chain. What such links cannot join keeps a chain of
-  its own: nested pieces open towards a boss (each ends on one side of it and the next starts
-  on the other, the material between them not yet cut) and the pieces between two bosses: one
-  to seven chains a level on the corpus part. There at stepover 0.2 six of the fourteen levels
+  beside the stock, costs less than a new chain; where a boss's band stands between two pieces,
+  a bridge along one of the region's passes round the boss's cleared sides opens the way. What
+  stays apart keeps a chain of its own: nested pieces open towards a boss whose way round it,
+  even over a bridge, is longer than a link's budget (the chain cost is still a proxy for the
+  machine's retract), and the pieces between two bosses: one to seven chains a level on the
+  corpus part (55 at stepover 0.2, 35 at 0.4). There at stepover 0.2 six of the fourteen levels
   stay closed, each entered with two plunges and a trochoidal groove: their passes from the
   stock's edge are longer than the closed material's. Taking ready pieces of the next passes
   first where they are nearer (down a column between two walls, a short link each) saved under
@@ -847,10 +866,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
   and 93.2° at 0.4 (target 90°), and 90.6° on the stepped test part: within the D71 limit by
   0.2°. No corpus job uses adaptive passes on levels.
 - The in-process material's section after Z-level roughing with adaptive passes whose levels
-  are planned as closed material is `too_large` (the stepped test part so planned: 651 loops in
-  33 chains, "more than 32000000 pieces"), so an operation after it that reads the material
-  (rest machining, feed modulation, adaptive passes again) fails with that error. Planned from
-  the stock's edge inwards (no loop), the section of the same part is read.
+  are planned as closed material takes up to 4.3 s a height at a tolerance of 0.01 mm and
+  2.2 s at 0.05 mm (release build; the stepped test part so planned, most of the time in the
+  arrangements of the union's leaves), and an operation that reads it pays that on every
+  level.
 - Adaptive passes on Z-levels take a flat end mill only and not `rest`; a level cuts what a
   level above left uncut at more than one step's depth; the area named for a part of a
   level's region too narrow for a pass is `rest::pieces`' estimate (36 mm² for a channel of
@@ -871,8 +890,8 @@ Items that belong to no work package yet. Remove an item when a package takes it
   `crates/ui-egui/examples/view3d_bench.rs` checks the 3D view by hand on a wgpu adapter.
 - Some single steps check no cancellation token: a Z-level face's opening (up to about 0.3 s on
   `17-hemisphere-r25`), the waterline's net and a raster interval's trace (about 0.2 s and
-  0.25 s on its D53 job), the parse of a STEP file (ruststep), and in the oracle the rasterising of the
-  part (about 0.1 s on `17-hemisphere-r25`).
+  0.25 s on its D53 job), and in the oracle the rasterising of the part (about 0.1 s on
+  `17-hemisphere-r25`).
 - The engine keeps an imported part per placement (`engine::parts_cache`), so a part turned or
   moved (the *Arrange* group, *Move / turn*) is imported again: a large STEP part is tessellated
   again in the `view.scene` that follows. `part.transform` and `op.region` are not long commands,
@@ -928,15 +947,11 @@ Items that belong to no work package yet. Remove an item when a package takes it
   other items and the strip's exterior): compaction on a sheet with holes needs that upstream,
   or a search of PathCraft's own. The owner accepted the uncompacted layout for v1 and left
   denser packing to v1.x (2026-11-23).
-- A part of several regions is packed as their convex hull, which wastes the room between the
-  pieces; a bridged union of the regions would be tighter.
 - The separation is one number for the whole setup (the largest tool machining any packed part);
   a separation per pair of parts from the tools that cut each would pack parts cut with small
   tools closer.
 - A fixture is a hole of the sheet wherever its footprint is, whatever its height (a clamp
   under the stock included).
-- The CLI reaches `job.nest` through `call` only; a friendly `nest` subcommand that writes the
-  nested job would save the `job.save` round trip of a session.
 - A keep-out or a flaw is a box. A flaw with an outline (a polygon standing along the
   placements' axis) is a further shape variant, an additive change.
 - The part the oracle derives for a 2D job (D36, `reference::derive`, an owner path) takes each
@@ -950,6 +965,27 @@ Items that belong to no work package yet. Remove an item when a package takes it
   part's instances are not cut out (a profile of a solid's silhouette, M5.18's outline, would).
 - The job tree lists no instances, and the nesting editor (`crate::nest`) has no row of its own:
   instances are shown and picked in the 3D view, and nested from the Geometry tab.
+
+**User guide** (M5.34; [docs/guide/](guide/README.md), architecture §9 "The user guide")
+
+- Four workflow pages of M5.34 wait for their operations and are written with them: engraving
+  and text (M5.3, M5.4, with chamfering M5.5), V-carving (M5.7, M5.8), PCB (M5.9) and laser
+  (M5.13). The guide's index says these are missing; each page drops its sentence there.
+- The installing page describes the portable zip of `cargo xtask dist`, the only package there
+  is. The installers (M5.29) and the releases with their checksums (M5.30) add their sections
+  to it: the setup, AppImage, `.deb` and `.dmg`, the download address, updating over an old
+  version, uninstalling.
+- The first-start steps for an unsigned build (Windows: "More info", "Run anyway"; macOS:
+  "Open Anyway" under Privacy & Security) are written from the owner's wording and the
+  platforms' documented behaviour; nobody has followed them with a PathCraft build on a clean
+  Windows or macOS machine. The owner checks them with the first packages (the M5 exit
+  criterion on release packaging).
+- `job.nest` on a job file returns the nested job and writes nothing, so on the command line
+  the guide saves `value.job` with `jq`. A `nest` subcommand of the CLI with `-o` would make
+  that one step without a second tool.
+- The guide has no pictures: the repository generates none of the app (rule 8 allows only
+  images made in code). Pictures of the app drawn by a test through the headless UI harness
+  would be the way, each with its `ATTRIBUTION.md` row.
 
 **4th axis** (beyond the packages of M6 and M7; architecture §12.1)
 

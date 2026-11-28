@@ -60,6 +60,20 @@
 //! shortest link that measures so is taken; where none does, the piece gets an entry of its own.
 //! (No published algorithm: a short list of such ways, each measured.)
 //!
+//! **Bridges across a wall's band** (`Level::bridge`). A piece open towards a boss ends on one
+//! side of it and the next piece starts on the other: the pieces stop a tool radius off the
+//! zone's edge, and the band along the boss's wall between them is left to the region's own
+//! passes, so no link runs through it, and the way back along the pieces is longer than a new
+//! chain costs. Where no link reaches the next piece, the tool cuts a bridge: straight onto one
+//! of the region's passes within two tool radii of it and along that pass in its own direction
+//! to its point nearest to where the next piece is entered, round the boss's sides the pieces
+//! have cleared. It is cut only where the whole of it measures within the plan's limit on the
+//! material as it stands, so it cuts the band a stepover deep where the pieces made it ready and
+//! needs no loop; it is work the region's pass would do later, which then runs there in cleared
+//! space. A link then goes on from its end, and the next pieces' links run along it as a rail.
+//! A bridge changes what the region's passes find after it, so a level that cut one is planned
+//! without bridges too and the plan of the smaller `cost` kept.
+//!
 //! **From pass to pass** the tool goes on in the same chain where it can: a straight move to
 //! the start of a lead arc of three tool radii that ends tangent on the next pass (a straight
 //! cut's engagement is not passed on such an arc: 2·arccos(1 − a/4R) ≤ arccos(1 − a/R) for a
@@ -252,6 +266,10 @@ const MAX_LEG_TRIES: usize = 256;
 const JOIN_RADII: [f64; 7] = [0.0, 0.5, -0.5, 1.0, -1.0, 2.0, -2.0];
 /// Most rails a level keeps for its links.
 const MAX_RAILS: usize = 1024;
+/// How far (tool radii) a bridge's pass may lie from the tool and from where the next piece
+/// is entered ([`Level::bridge`]), and the most bridges measured for one entry.
+const BRIDGE_RADII: f64 = 2.0;
+const MAX_BRIDGE_TRIES: usize = 8;
 /// How near (mm) a place's distance to the zone's edge comes to its distance to the zone's
 /// edge beside the stock where that edge is the nearest (the material chain writes its arcs as
 /// chords within 1e-4 mm).
@@ -338,6 +356,9 @@ pub struct Report {
     /// part's walls, through what the level had cut or in air beside the stock, in place of a
     /// retract.
     pub links: Vec<Link>,
+    /// The bridges cut on such levels where no link reached the next piece, each followed by a
+    /// link where one then reached it (`Level::bridge`).
+    pub bridges: Vec<Link>,
     /// Every piece of material left where the walk could not go on within the target, at every
     /// level.
     pub left: Vec<Left>,
@@ -407,6 +428,8 @@ pub(crate) struct Open {
     /// retract and the way back down). A link round the part's walls (`Level::link`) is taken
     /// in place of a new chain where it costs less; 0 takes none.
     pub chain_cost: f64,
+    /// Whether a piece no link reaches may be reached over a bridge (`Level::bridge`).
+    pub bridges: bool,
 }
 
 impl Open {
@@ -444,6 +467,10 @@ pub(crate) struct LevelPlan {
     /// The moves of each link that went on in the same chain through what the level had cut or
     /// in air, in place of a new chain (`Level::link`).
     pub links: Vec<Vec<Segment>>,
+    /// The moves of each bridge the plan cut whole (`Level::bridge`), and whether it cut any,
+    /// whole or in part.
+    pub bridges: Vec<Vec<Segment>>,
+    pub bridged: bool,
     pub at_min: (usize, Option<Vec2>),
     pub at_max: (usize, Option<Vec2>),
 }
@@ -478,6 +505,12 @@ struct Level<'a> {
     /// stands.
     last: Option<Route>,
     links: Vec<Vec<Segment>>,
+    /// Whether a bridge is being cut ([`Level::bridge`]): no other bridge starts within it.
+    bridging: bool,
+    /// The moves of each bridge cut whole.
+    bridges: Vec<Vec<Segment>>,
+    /// Whether any bridge was cut, whole or in part.
+    bridged: bool,
 }
 
 impl Level<'_> {
@@ -620,8 +653,108 @@ impl Level<'_> {
             self.links.push(segs.clone());
             return Ok(segs);
         }
+        if self.bridge(t)? {
+            // A bridge along the pass `t` lies on can end there.
+            if self
+                .out
+                .last()
+                .is_some_and(|q| (t - q).length() <= 10.0 * path::MIN_PIECE)
+            {
+                return Ok(Vec::new());
+            }
+            if let Some(segs) = self.link(t)? {
+                self.links.push(segs.clone());
+                return Ok(segs);
+            }
+        }
         self.open_at(t)?;
         Ok(Vec::new())
+    }
+
+    /// Where no link reaches `t` (a piece open towards a part's wall starts on the far side of
+    /// the band along that wall, which the region's own passes cut; see the module note): cuts
+    /// a bridge, a straight move from the tool onto one of the region's passes and that pass in
+    /// its own direction to its point nearest to `t`, so that a link can go on from there along
+    /// what it cut. The bridge is taken only where the region's pass lies within
+    /// [`BRIDGE_RADII`] of both ends, it lies in the zone, the whole of it measures within the
+    /// plan's limit on the material as it stands (so the walk needs no loop on it), and its
+    /// length with the ways from the tool and to `t` is below a link's budget: it cuts what the
+    /// region's pass would cut later at the cut feed, which then runs there in cleared space.
+    /// The candidates are taken shortest first and at most [`MAX_BRIDGE_TRIES`] of them are
+    /// measured; the first that passes is cut. Whether a whole bridge was cut (the chain then
+    /// goes on where it ends).
+    fn bridge(&mut self, t: Vec2) -> Result<bool, Fail> {
+        let Some((open, _)) = self.edge else {
+            return Ok(false);
+        };
+        if !open.bridges || self.bridging {
+            return Ok(false);
+        }
+        let Some(q) = self.open.then(|| self.out.last()).flatten() else {
+            return Ok(false);
+        };
+        let scale = if self.s.nominal.is_some() {
+            feed::MAX_SCALE
+        } else {
+            1.0
+        };
+        let budget = open.chain_cost * scale;
+        if !budget.is_finite() {
+            return Ok(false);
+        }
+        let reach = BRIDGE_RADII * self.s.radius;
+        // Every pass of the region near both ends, with the part from its point nearest to the
+        // tool to its point nearest to `t` in its own direction, by the way's length.
+        let mut ways: Vec<(f64, usize, f64, f64)> = Vec::new();
+        for (i, pass) in self.all.iter().flatten().enumerate() {
+            let (Some((da, sa)), Some((db, sb))) = (pass.nearest(q), pass.nearest(t)) else {
+                continue;
+            };
+            if da > reach || db > reach {
+                continue;
+            }
+            let along = (sb - sa).rem_euclid(pass.len());
+            let len = da + along + db;
+            if along > path::MIN_PIECE && len < budget {
+                ways.push((len, i, sa, along));
+            }
+        }
+        ways.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        for &(_, i, sa, along) in ways.iter().take(MAX_BRIDGE_TRIES) {
+            let Some(pass) = self.all.iter().flatten().nth(i) else {
+                continue;
+            };
+            let part = Route::new(pass.rotated(sa).sub(0.0, along));
+            let Some((start, _)) = part.at(0.0) else {
+                continue;
+            };
+            // The move onto the pass cuts into the band as the pass does.
+            let mut segs = Vec::new();
+            if (start - q).length() > 10.0 * path::MIN_PIECE {
+                segs.push(line(q, start));
+            }
+            segs.extend(part.segments());
+            let segs: Vec<Segment> = Route::new(segs).segments().collect();
+            if !self.w.zone.holds(&segs, self.fine) {
+                continue;
+            }
+            match self.w.measure(&segs) {
+                Ok(p) if p.max <= self.s.limit => {}
+                Err(Fail::Cancelled) => return Err(Fail::Cancelled),
+                _ => continue,
+            }
+            self.bridging = true;
+            let done = self.follow(Route::new(segs.clone()));
+            self.bridging = false;
+            // A bridge the walk stopped on has still cut some of the band.
+            self.bridged = true;
+            if !done? {
+                return Ok(false);
+            }
+            self.bridges.push(segs);
+            return Ok(self.open);
+        }
+        Ok(false)
     }
 
     /// A link from the tool to `t` in the chain being written, on a level open beside the
@@ -1143,6 +1276,9 @@ fn clear_level(
         rails: Vec::new(),
         last: None,
         links: Vec::new(),
+        bridging: false,
+        bridges: Vec::new(),
+        bridged: false,
     };
     // Where the region is open beside the stock, the passes around the stock's outline first,
     // from the edge inwards (`Ground::open`).
@@ -1239,6 +1375,8 @@ fn clear_level(
         loops: t.loops,
         plunges: level.plunges,
         links: level.links,
+        bridges: level.bridges,
+        bridged: level.bridged,
         at_min: t.at_min,
         at_max: t.at_max,
     })
@@ -1265,6 +1403,17 @@ pub(crate) struct Ground {
     /// the walls.
     over: f64,
     rho: f64,
+}
+
+impl Ground {
+    /// The same ground with bridges turned off (`Open::bridges`).
+    pub(crate) fn without_bridges(&self) -> Ground {
+        let mut g = self.clone();
+        if let Some(e) = g.edge.as_mut() {
+            e.bridges = false;
+        }
+        g
+    }
 }
 
 /// The pieces of a pass in the zone, each with whether it is the whole closed pass.
@@ -2002,6 +2151,10 @@ pub fn plan_with_report(a: &Adaptive, ctx: &Context) -> Result<(Plan, Report), S
             report.loops += lp.loops;
             report.plunges += lp.plunges;
             report.links.extend(lp.links.iter().map(|moves| Link {
+                z,
+                moves: moves.clone(),
+            }));
+            report.bridges.extend(lp.bridges.iter().map(|moves| Link {
                 z,
                 moves: moves.clone(),
             }));

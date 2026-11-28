@@ -4,7 +4,8 @@
 //! Three steps, each in a module of its own:
 //!
 //! 1. [`shape`]: a part's outline (`pathcraft_strategy::outline`, grown by half the separation)
-//!    as one simple polygon that holds it, for the packer.
+//!    as one simple polygon that holds it, for the packer; several regions are joined by thin
+//!    bridges ([`bridge`]).
 //! 2. [`pack`] (the `nest` feature): the polygons placed on the sheet, a rectangle with holes
 //!    (clamps, keep-outs, flaws), by sparrow's placement search (Gardeyn and Vanden Berghe, "An
 //!    open-source heuristic for the 2D irregular strip packing problem", arXiv:2509.13329, §4,
@@ -28,6 +29,7 @@
     clippy::unimplemented
 )]
 
+pub mod bridge;
 pub mod check;
 #[cfg(feature = "nest")]
 pub mod pack;
