@@ -39,8 +39,6 @@
 use super::net::Cutters;
 use super::net::Net;
 use super::net::PlaceError;
-use super::net::bisect;
-use super::net::height;
 use crate::WALL_MARGIN;
 use pathcraft_geom::Cancel;
 use pathcraft_geom::Vec2;
@@ -61,8 +59,8 @@ pub(crate) const MAX_SEARCH_DROPS: usize = 60_000;
 /// Nodes of one finer net at most, and nodes dropped on for all finer nets of a level.
 pub(crate) const MAX_PATCH_NODES: usize = 1_000_000;
 pub(crate) const MAX_PATCH_DROPS: usize = 400_000;
-/// A finer net's spacing as a fraction of the narrowest room it is made for.
-const PATCH_FRACTION: f64 = 1.0 / 3.0;
+/// A finer net's spacing as a fraction of the one before it, the net's own first.
+pub(crate) const PATCH_FRACTION: f64 = 1.0 / 4.0;
 /// A blocked disc is taken this much (mm) smaller, and a part point this much (mm) lower, than
 /// computed: above the rounding of a drop (the bull-nose edge solve's 1e-7 mm) and the needle's
 /// radius.
@@ -281,13 +279,12 @@ struct Sample {
     top: f64,
 }
 
-/// Room for the tool the net did not see: the net's cell, a location free for the vertex cutter
-/// in it and about how wide the room is there (mm).
+/// Room for the tool the net did not see: the net's cell and a location free for the vertex
+/// cutter in it.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Room {
     pub cell: (usize, usize),
     pub at: Vec2,
-    pub width: f64,
 }
 
 /// What the search of one level found.
@@ -482,14 +479,7 @@ impl Finder<'_> {
                 };
                 cancel.check().map_err(|_| PlaceError::Cancelled)?;
                 match self.square(cut, o, net.h, [c0, c1, c2, c3], limit, &mut budget)? {
-                    Outcome::Free(p) => {
-                        let (at, width) = self.centred(cut, p, limit)?;
-                        out.rooms.push(Room {
-                            cell: (i, j),
-                            at,
-                            width,
-                        });
-                    }
+                    Outcome::Free(at) => out.rooms.push(Room { cell: (i, j), at }),
                     Outcome::Stopped => {
                         out.stopped.get_or_insert(centre);
                         return Ok(out);
@@ -499,48 +489,6 @@ impl Finder<'_> {
             }
         }
         Ok(out)
-    }
-
-    /// From the free location `p`: the middle of the shorter of the free stretches through it
-    /// along x and along y (the middle of a chord of a strip lies on its centre line), and the
-    /// width of a strip with those two chords; a stretch longer than the net's spacing either
-    /// way counts as that long.
-    fn centred(&self, cut: &Cutters, p: Vec2, limit: f64) -> Result<(Vec2, f64), DropError> {
-        let h = self.net.h;
-        let chord = |dir: Vec2| -> Result<(Vec2, Vec2), DropError> {
-            let mut ends = [p, p];
-            for (k, sign) in [(0usize, -1.0), (1, 1.0)] {
-                let far = p + dir * (sign * h);
-                let end = if height(&cut.vertex, far)? > limit {
-                    bisect(&cut.vertex, p, far, limit)?.0
-                } else {
-                    far
-                };
-                if let Some(e) = ends.get_mut(k) {
-                    *e = end;
-                }
-            }
-            Ok((ends[0], ends[1]))
-        };
-        let (x0, x1) = chord(Vec2::new(1.0, 0.0))?;
-        let (y0, y1) = chord(Vec2::new(0.0, 1.0))?;
-        let (ex, ey) = ((x1 - x0).length(), (y1 - y0).length());
-        let mid = if ex <= ey {
-            (x0 + x1) * 0.5
-        } else {
-            (y0 + y1) * 0.5
-        };
-        let at = if height(&cut.vertex, mid)? <= limit {
-            mid
-        } else {
-            p
-        };
-        let width = if ex + ey > 0.0 {
-            ex * ey / (ex * ex + ey * ey).sqrt()
-        } else {
-            0.0
-        };
-        Ok((at, width))
     }
 
     /// The pieces of the level's space no tool position reaches: connected sets of nodes that
@@ -713,14 +661,15 @@ pub(crate) struct Patch {
     pub keep: BTreeSet<(usize, usize)>,
 }
 
-/// The finer net for `group` on the coarse net `net`: over the group's cells and two cells
-/// around them, its spacing a fraction of the narrowest room, heights by `base` on the nodes
-/// in those cells only (the rest counts as blocked, like a net's border). `None` when it would
-/// have more than [`MAX_PATCH_NODES`] nodes or need more drops than `drops` has left.
+/// The finer net with the spacing `hf` for `group` on the coarse net `net`: over the group's
+/// cells and two cells around them, heights by `base` on the nodes in those cells only (the
+/// rest counts as blocked, like a net's border). `None` when it would have more than
+/// [`MAX_PATCH_NODES`] nodes or need more drops than `drops` has left.
 pub(crate) fn patch(
     net: &Net,
     base: &DropCutter,
     group: &[Room],
+    hf: f64,
     drops: &mut usize,
 ) -> Result<Option<Patch>, DropError> {
     let cells: BTreeSet<(usize, usize)> = group.iter().map(|r| r.cell).collect();
@@ -734,7 +683,6 @@ pub(crate) fn patch(
             .collect()
     };
     let (mask, keep) = (grown(2), grown(1));
-    let width = group.iter().map(|r| r.width).fold(f64::INFINITY, f64::min);
     let (Some(i0), Some(i1), Some(j0), Some(j1)) = (
         mask.iter().map(|c| c.0).min(),
         mask.iter().map(|c| c.0).max(),
@@ -743,7 +691,9 @@ pub(crate) fn patch(
     ) else {
         return Ok(None);
     };
-    let hf = (width * PATCH_FRACTION).clamp(0.5 * STOP, net.h);
+    if !(hf.is_finite() && hf > 0.0) {
+        return Ok(None);
+    }
     let origin = net.node(i0, j0);
     let nx = ((i1 + 1 - i0) as f64 * net.h / hf).ceil();
     let ny = ((j1 + 1 - j0) as f64 * net.h / hf).ceil();

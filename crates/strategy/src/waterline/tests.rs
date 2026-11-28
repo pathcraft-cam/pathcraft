@@ -951,3 +951,104 @@ fn a_slot_narrower_than_the_net_spacing_gets_its_loops() {
         }
     }
 }
+
+fn warnings(plan: &Plan) -> Vec<&Diagnostic> {
+    plan.diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Warning)
+        .collect()
+}
+
+#[test]
+fn a_slot_the_tool_does_not_fit_is_a_warning_with_its_place_and_levels() {
+    // 4 mm, the tool's exact 6 mm, and 6.003 mm, which the tool fits but not its margins: no
+    // loop enters the slot, and one warning names it over both levels.
+    for width in [4.0, 6.0, 6.003] {
+        let part = slotted(width, 0.0);
+        let c = ctx(stock(20.0, 10.0), Cutter::Flat { d: 6.0 }, slot_heights());
+        let plan = super::plan(&Waterline::default(), &c, &part).unwrap();
+        for z in [6.0, 2.0 + Z_MARGIN] {
+            assert!(in_slot(&plan, z, 0.0, 1.0, 6.5).is_empty(), "{width}");
+        }
+        let w = warnings(&plan);
+        assert_eq!(w.len(), 1, "{width}: {:?}", plan.diagnostics);
+        assert_eq!(w[0].code, code::UNREACHABLE);
+        assert_eq!(w[0].pointer, "/setups/0/operations/0/geometry");
+        assert!(
+            w[0].message.contains("narrower than the tool")
+                && w[0].message.contains("on the levels from z = 6 to 2"),
+            "{width}: {}",
+            w[0].message
+        );
+        // The place lies in the slot.
+        let at: Vec<f64> = w[0]
+            .message
+            .split(['(', ')'])
+            .nth(1)
+            .unwrap()
+            .split(", ")
+            .map(|v| v.parse().unwrap())
+            .collect();
+        assert!(at[0].abs() <= width / 2.0 && at[1].abs() <= 10.0, "{at:?}");
+        assert_safe_and_tight(&part, &Cutter::Flat { d: 6.0 }, &plan, 0.0);
+    }
+}
+
+#[test]
+fn a_pocket_the_tool_just_fits_gets_a_closed_loop() {
+    // A square pocket of 6.4 mm for the 6 mm tool: its free space, 0.4 mm a side, holds no
+    // node of the net.
+    let mut b = Builder::default();
+    cuboid(&mut b, v3(-20.0, -20.0, 0.0), v3(20.0, 20.0, 2.0));
+    for (x0, x1, y0, y1) in [
+        (-12.0, -3.2, -12.0, 12.0),
+        (3.2, 12.0, -12.0, 12.0),
+        (-3.2, 3.2, -12.0, -3.2),
+        (-3.2, 3.2, 3.2, 12.0),
+    ] {
+        prism(&mut b, &turned(x0, x1, y0, y1, 0.0), 2.0, 10.0);
+    }
+    let part = b.mesh();
+    for cutter in [Cutter::Flat { d: 6.0 }, Cutter::Ball { d: 6.0 }] {
+        let c = ctx(stock(20.0, 10.0), cutter, slot_heights());
+        let plan = super::plan(&Waterline::default(), &c, &part).unwrap();
+        assert!(warnings(&plan).is_empty(), "{:?}", plan.diagnostics);
+        // (The level z = 2 lies below what the tool reaches on the floor at 2.)
+        let levels = rings_by_level(&plan);
+        for z in [6.0, 2.0 + Z_MARGIN] {
+            let (_, rings) = levels.iter().find(|l| (l.0 - z).abs() < 1e-9).unwrap();
+            let inner: Vec<&Vec<Vec2>> = rings
+                .iter()
+                .filter(|r| r.iter().all(|p| p.x.abs() < 1.0 && p.y.abs() < 1.0))
+                .collect();
+            assert_eq!(inner.len(), 1, "{cutter:?} z = {z}");
+            // The square of the tool's centres, 0.4 mm less the margins a side.
+            // (The finer net cuts each corner short by less than its spacing.)
+            let a = area(inner[0]).abs();
+            assert!(
+                a > 0.12 && a < 0.396 * 0.396 + 1e-6,
+                "{cutter:?} z = {z}: {a}"
+            );
+        }
+        assert_safe_and_tight(&part, &cutter, &plan, 0.0);
+    }
+}
+
+#[test]
+fn a_search_that_runs_out_of_drops_says_where() {
+    // A slot 6.0045 mm wide leaves the vertex cutter 0.0005 mm, less than the search resolves:
+    // every cell along it is split down to the smallest squares, more than a level's budget.
+    let part = slotted(6.0045, 0.0);
+    let c = ctx(stock(20.0, 10.0), Cutter::Flat { d: 6.0 }, slot_heights());
+    let plan = super::plan(&Waterline::default(), &c, &part).unwrap();
+    let w = warnings(&plan);
+    assert!(
+        w.iter().any(|d| d.code == code::UNREACHABLE
+            && d.message.contains("stopped near")
+            && d.message
+                .contains(&format!("{} drops", narrow::MAX_SEARCH_DROPS))),
+        "{:?}",
+        plan.diagnostics
+    );
+    assert_safe_and_tight(&part, &Cutter::Flat { d: 6.0 }, &plan, 0.0);
+}

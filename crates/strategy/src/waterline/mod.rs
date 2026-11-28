@@ -763,21 +763,43 @@ impl Fine<'_> {
     /// The loops through the rooms of `group` (rooms whose cells touch), made safe like the
     /// net's own: traced on a finer net over the group's cells (`narrow::patch`) and kept where
     /// they run through those cells or the cells next to them (as open pieces where they
-    /// leave them: the net's own loops go on from there); and the rooms that got no loop,
-    /// because the finer net would be too large or the room is finer than the margins.
+    /// leave them: the net's own loops go on from there); and the rooms that got no loop. The
+    /// finer net's spacing is a quarter of the net's, and a quarter of that again while a room
+    /// has no loop through or beside its cell, down to what the search resolves and while the
+    /// finer net is not too large.
     fn loops(
         &self,
         group: &[Room],
         drops: &mut usize,
     ) -> Result<(Vec<(usize, Vec<Piece>)>, Vec<Room>), PlaceError> {
-        let none = || Ok((Vec::new(), group.to_vec()));
+        let mut best = (Vec::new(), group.to_vec());
+        let mut hf = self.finder.net.h * narrow::PATCH_FRACTION;
+        while hf >= 0.5 * narrow::STOP && !best.1.is_empty() {
+            match self.traced(group, hf, drops)? {
+                Some(traced) => best = traced,
+                None => break,
+            }
+            hf *= narrow::PATCH_FRACTION;
+        }
+        Ok(best)
+    }
+
+    /// [`Fine::loops`] on a finer net of the spacing `hf`; `None` when that net would be too
+    /// large or a loop of it cannot be kept off the part.
+    #[allow(clippy::type_complexity)]
+    fn traced(
+        &self,
+        group: &[Room],
+        hf: f64,
+        drops: &mut usize,
+    ) -> Result<Option<(Vec<(usize, Vec<Piece>)>, Vec<Room>)>, PlaceError> {
         let (net, cut) = (self.finder.net, &self.probe.cut);
-        let Some(patch) = narrow::patch(net, &cut.base, group, drops)? else {
-            return none();
+        let Some(patch) = narrow::patch(net, &cut.base, group, hf, drops)? else {
+            return Ok(None);
         };
         let found = match patch.net.contours(cut, self.limit, self.probe.cancel) {
             Ok(found) => found,
-            Err(PlaceError::Unresolved { .. }) => return none(),
+            Err(PlaceError::Unresolved { .. }) => return Ok(None),
             Err(e) => return Err(e),
         };
         let mut rings = Vec::new();
@@ -823,7 +845,7 @@ impl Fine<'_> {
             })
             .copied()
             .collect();
-        Ok((rings, untraced))
+        Ok(Some((rings, untraced)))
     }
 }
 
