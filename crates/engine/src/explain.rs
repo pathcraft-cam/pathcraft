@@ -690,6 +690,22 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Limit the region to the part, or check the bottom height.",
     ),
     e(
+        "shank_lift",
+        "Shank keeps the cutter off the part",
+        "Where the part is deeper than the flute length, or the space beside the cutter is \
+         narrower than the shank, the finishing pass lifts the tool so that the shank does not \
+         touch the part; the flutes leave the surface there uncut. The first place is marked.",
+        "Use a tool with longer flutes or a slimmer shank (a reduced-neck cutter) for that area.",
+    ),
+    e(
+        "holder_lift",
+        "Holder keeps the cutter off the part",
+        "Where the part rises above the tip by more than the stickout, the finishing pass lifts \
+         the tool so that the holder does not touch the part; the flutes leave the surface there \
+         uncut. The first place is marked.",
+        "Clamp the tool with a longer stickout or use a slimmer holder for that area.",
+    ),
+    e(
         "held_at_bottom",
         "Held at the bottom height",
         "Where the part lies lower than the operation's bottom height, the tool tip rides on the \

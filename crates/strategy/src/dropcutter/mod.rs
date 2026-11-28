@@ -69,6 +69,19 @@
 //! smaller allowance everywhere, exactly `allowance_z` above a flat floor and exactly
 //! `allowance_xy` beside a vertical wall.
 //!
+//! **Shank and holder** ([`body`]). The tool above its flutes is dropped too: the shank as a
+//! flat end mill of `shank_d` whose bottom lies `flute_length` above the tip, each holder section
+//! as flat discs from `z0` up (a widening frustum as a staircase outside it), each grown by
+//! `allowance_xy` like the cutter. The surface is the highest of the cutter's height and the
+//! pieces' heights less their offsets, and the upper bound over a move the highest of their
+//! widened drops, so the argument above holds for the whole tool (each piece is a flat end mill;
+//! the samples also lie close enough for the narrowest piece). A piece that cannot reach the
+//! part's highest point from the bottom height is left out, and a grid of the part's highest
+//! point per cell skips the others where the part within their reach stays below them. Where a
+//! piece holds the tip more than [`surface::CHORD_TOL`] above the cutter's own height, the
+//! flutes leave the surface uncut: a warning (`shank_lift`, `holder_lift`) gives the first
+//! location, the count and the largest lift.
+//!
 //! **Contact.** Where the cutter has no part within its radius (the boundary reaches beyond the
 //! part) there is no surface to ride on: the pass ends at the last point with contact (found by
 //! bisection) and starts again at the next, and the strategy reports the stretches it leaves
@@ -90,6 +103,7 @@
 //! over the in-process heightfield's bound instead of the stock top (`leftover`,
 //! [`crate::rest3d`]).
 
+pub mod body;
 mod leftover;
 pub mod surface;
 
@@ -319,9 +333,14 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
         None => None,
     };
     ctx.checkpoint()?;
-    let mut surf = Surface::new(&bvh, cutter, a_xy, a_z, bottom, MAX_DROPS).map_err(drop_err)?;
+    let pieces = body::pieces(tool)
+        .map_err(|msg| StrategyError::new(code::TOO_LARGE, format!("{op}/tool/holder"), msg))?;
+    let grid = body::HeightGrid::new(part);
+    let mut surf = Surface::new(&bvh, cutter, a_xy, a_z, bottom, MAX_DROPS)
+        .and_then(|s| s.with_body(&pieces, a_xy, &grid))
+        .map_err(drop_err)?;
     surf.mask = region.as_ref();
-    let spacing = sample_spacing(surf.grown());
+    let spacing = sample_spacing(surf.grown(), surf.smallest_radius());
     let rings = boundary_rings(&r.boundary, ctx, surf.grown().diameter() / 2.0).map_err(|msg| {
         StrategyError::new(
             code::INVALID_VALUE,
@@ -456,6 +475,38 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
             ),
         });
     }
+    for (lift, code, what, why) in [
+        (
+            surf.shank_lift,
+            SHANK_LIFT,
+            "the shank",
+            "is wider than the space beside the cutter or the part is deeper there than the flute \
+             length",
+        ),
+        (
+            surf.holder_lift,
+            HOLDER_LIFT,
+            "the holder",
+            "would reach the part: the part rises more than the stickout above the tip there",
+        ),
+    ] {
+        if let Some(l) = lift {
+            diagnostics.push(Diagnostic {
+                severity: Severity::Warning,
+                code,
+                pointer: format!("{op}/tool"),
+                message: format!(
+                    "{what} holds the tool up to {} mm above where the cutter would touch the \
+                     part ({} cutter locations, the first at ({}, {})): it {why}, and the \
+                     flutes leave the part's surface uncut there",
+                    num(l.most),
+                    l.count,
+                    num(l.at.x),
+                    num(l.at.y)
+                ),
+            });
+        }
+    }
     if let Some((p, n)) = surf.floored {
         diagnostics.push(Diagnostic {
             severity: Severity::Info,
@@ -576,9 +627,9 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
 /// samples lies at least `R − e` from the move between them (it enters the cutter's side by at
 /// most e); for a rounded cutter also at most `√(8·r·e)`, the chord of its corner circle with
 /// sag e; at most [`MAX_SPACING`].
-fn sample_spacing(cutter: pathcraft_tool::Cutter) -> f64 {
+fn sample_spacing(cutter: pathcraft_tool::Cutter, smallest_r: f64) -> f64 {
     let e = surface::CHORD_TOL;
-    let big_r = cutter.diameter() / 2.0;
+    let big_r = (cutter.diameter() / 2.0).min(smallest_r);
     // The surface's cutter is an end mill (`Surface::new` refuses the others); a cone kind's
     // straight flank needs no finer spacing than its radius's.
     let r = cutter.corner_radius().unwrap_or(0.0);
@@ -595,6 +646,11 @@ pub const MAX_ALLOWANCE: f64 = 1000.0;
 pub const OFF_PART: &str = "off_part";
 /// Diagnostic: the tip rides on the bottom height where the part lies lower (an info).
 pub const HELD_AT_BOTTOM: &str = "held_at_bottom";
+/// Diagnostic: the shank holds the tool above where its cutter would touch the part, which
+/// leaves the surface there uncut (a warning, with the first location).
+pub const SHANK_LIFT: &str = "shank_lift";
+/// Diagnostic: the same for the holder (a warning, with the first location).
+pub const HOLDER_LIFT: &str = "holder_lift";
 
 /// The boundary as closed rings of points, grouped by region (the stock: one rectangle).
 fn boundary_rings(b: &Boundary, ctx: &Context, reach: f64) -> Result<Vec<Vec<Vec<Vec2>>>, String> {
