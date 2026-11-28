@@ -606,8 +606,9 @@ The parts: 01-block, 02-wide-plate, 03-inch-block, 04-offset-wcs and 05-two-tool
 06-profile-plate, 07-pocket-rect, 08-pocket-island, 09-drill-grid, 10-svg-bracket, 11-inch-dxf,
 12-nested-pockets, 13-slot-inside, 14-star-pocket, 15-plate-two-tools and 16-linuxcnc-plate
 (profile, pocket and drill on DXF and SVG drawings; 15-plate-two-tools also faces);
-17-hemisphere-r25, 18-stepped-bosses, 19-thin-wall (a wall of 0.8 mm) and 20-freeform (Z-level
-roughing on meshes generated in code). Planned: a chamfered block, engraved text
+17-hemisphere-r25 (the steep-and-shallow finishing of D53 with a ball end mill: raster up to
+45°, waterline below), 18-stepped-bosses, 19-thin-wall (a wall of 0.8 mm) and 20-freeform
+(Z-level roughing; all four on meshes generated in code). Planned: a chamfered block, engraved text
 (single-line font) and a PCB isolation board (M5).
 
 `cargo xtask verify-corpus` runs every part's whole job through engine → post → oracle

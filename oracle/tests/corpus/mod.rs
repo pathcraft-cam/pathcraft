@@ -1,5 +1,6 @@
 //! Corpus programs for the oracle's tests: the golden programs in `tests/golden` with a verify
-//! input built from their corpus job (stock, WCS, tools, dialect; a box stands for the part).
+//! input built from their corpus job (stock, WCS, tools of any cutter kind the oracle judges,
+//! dialect; a box stands for the part).
 #![allow(dead_code)]
 
 use crate::common::*;
@@ -7,6 +8,8 @@ use pathcraft_gcode::Profile;
 use pathcraft_oracle::ProgramFile;
 use pathcraft_oracle::SnapshotAt;
 use pathcraft_oracle::VerifyInput;
+use pathcraft_oracle::profile::ToolModel;
+use pathcraft_tool::Cutter;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -85,11 +88,23 @@ pub fn corpus_input(job: &Path) -> VerifyInput {
     inp.tools.clear();
     for t in j["tools"].as_array().unwrap() {
         let t = &t["tool"];
-        assert_eq!(t["cutter"]["kind"], "flat", "{}", job.display());
         let n = t["number"].as_u64().unwrap() as u32;
-        let mut tool = flat_tool(n, num(&t["cutter"]["d"]));
+        // The job's cutter as written, of any kind the tool format has; the oracle's own
+        // reading of it must accept it, or the corpus job cannot be judged here.
+        let cutter: Cutter = serde_json::from_value(t["cutter"].clone())
+            .unwrap_or_else(|e| panic!("{}: T{n}: cutter {}: {e}", job.display(), t["cutter"]));
+        let mut tool = flat_tool(n, cutter.diameter());
+        tool.name = format!("T{n} {}", cutter.kind_name());
+        tool.cutter = cutter;
         tool.flute_length = num(&t["flute_length"]);
         tool.shank_d = num(&t["shank_d"]);
+        if let Err(e) = ToolModel::from_tool(&tool) {
+            panic!(
+                "{}: T{n} ({}): the oracle cannot judge this cutter: {e}",
+                job.display(),
+                cutter.kind()
+            );
+        }
         inp.tools.insert(n, tool);
     }
     let machine = j["machine"]["ref"]["id"].as_str().unwrap();
