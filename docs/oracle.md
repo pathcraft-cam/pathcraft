@@ -70,8 +70,13 @@ is byte for byte what it was before the measurement existed.
 **Tools** are read as data, without `pathcraft-tool`'s helpers: a flat, ball or bull-nose end
 mill becomes the oracle's own cutter shape, its measured diameter (`measured_d`) replacing the
 nominal one; a bull-nose keeps its corner radius as written, and the oracle checks it
-(`0 < r < d/2`, finite) itself, else `invalid_input`. Any other cutter kind would be the `block`
-finding `invalid_input` too; `pathcraft-tool` has no other kind.
+(`0 < r < d/2`, finite) itself, else `invalid_input`. A V-bit, chamfer mill or engraver becomes
+the oracle's cone (`profile::cone_shape`): its tip flat (`tip_d`, an engraver's `tip_flat`), its
+included angle and its body diameter, checked by the oracle itself (angle above 0° and below
+180°, tip at least 0 and below the diameter, a finite cone height), else `invalid_input`. A
+measured diameter on a cone kind is `invalid_input` too: its cut width comes from its angle and
+tip, and the oracle cannot know which of them the measurement changed. Any other cutter kind
+(the drill, when it comes) is `invalid_input` until the oracle simulates it.
 
 **The part** is exactly the mesh the job used (for a 2D job without `verify_part`, the mesh
 `pathcraft-reference` derives, above), so strategies and oracle never judge different
@@ -271,15 +276,16 @@ pub trait HeightField: StockModel {
    spot remains for leftover and coverage. A sideways gouge into a wall parallel to the grid is
    the worst case: it can be up to half a cell (0.025 mm at c = 0.05) wide without containing a
    cell centre, which is why the exact check exists. Maximum undetectable gouge depth: ball `≈ c²/(4R)` (0.0004 mm at c = 0.05 mm, R = 1.5);
-   V-bit of half-angle β: `c/(√2·tan β)` (**0.061 mm** for β = 30° at c = 0.05). V-bit and engraver
-   tools (M5) therefore get a finer grid (§3).
+   V-bit of half-angle β: `c/(√2·tan β)` (**0.061 mm** for β = 30° at c = 0.05). Where a cone
+   cutter cuts, the heightmap gouge finder therefore runs again on finer cells (step 4,
+   "Engraving region"; §3).
 
 3b. **Exact part check.** For every feed move, the oracle measures, without the grid, how deep
    the swept cutter enters the part solid (the closed mesh, §1). The cutter is the solid of
    revolution of its profile from the tip up to `flute_length` (every supported cutter is its
    *core*, the vertical solid cylinder of radius `R − ρ` from `ρ` above the tip, grown by its
    corner radius `ρ`: a segment for a ball, `ρ = R`; the cylinder of radius `R` for a flat end
-   mill, `ρ = 0`); above that, the shank check
+   mill, `ρ = 0`; a cone cutter is the solid of its section, below); above that, the shank check
    applies. A move gouges if its depth exceeds `tol.gouge`. Two cases cover every gouge:
    * The swept cutter crosses the part surface. The depth is how deep a point of the part
      surface lies inside the cutter. Every supported cutter is convex and translates along a
@@ -290,12 +296,24 @@ pub trait HeightField: StockModel {
      the tip at the move's start and end (ray-crossing parity, the majority of three fixed skew
      rays) finds it; the depth is the tip's distance to the surface.
 
+   A cone cutter (V-bit, chamfer mill, engraver: tip radius `a`, half angle `θ`, body radius
+   `R`) is a convex solid of revolution whose section is a convex polygon (tip flat, flank,
+   side, flute top), so a point `z` above the tip and `r` from the axis lies
+   `min(z, (a − r) cos θ + z sin θ, R − r, L − z)` inside it, its smallest distance to the
+   lines of those edges: concave, so the same two searches apply. The cone shrunk by a depth
+   `d` is again such a solid, the hull of up to three coaxial discs, and the bisection asks GJK
+   whether the triangle meets it (undecided counts as meeting: a deeper reading). On an arc a
+   cone grows by its mitred offset: the cone of the same angle whose tip, flank and side lie
+   `ε_arc` outside the original's (from the tip lowered by `ε_arc`, its tip radius grows by
+   `ε_arc (1 − sin θ) / cos θ`), which holds the cone grown by a ball because the section is
+   convex.
+
    A `gouge` has location, depth and line, on walls and floors alike. This is a second,
    independent gouge finder next to the heightmap comparison in step 4; a gouge either one finds
    fails the program.
 
    **Opening at one XY** (`ExactPart::opening`). The same exact geometry answers, for a flat,
-   ball or bull-nose cutter with its axis +Z through one XY, the lowest tip height at which it
+   ball, bull-nose or cone cutter (a cone: GJK against the cone continued by its body) with its axis +Z through one XY, the lowest tip height at which it
    touches the part surface without entering it (the cutter continued upward without end). Per
    triangle within the radius, bisection to 1e-9 mm on the tip height of "the cutter meets the
    triangle", which is monotone because the cutter only grows as it descends: for a ball or
@@ -317,7 +335,8 @@ pub trait HeightField: StockModel {
      outward by the edge offset `e = cell·√2/2`. A ring point is engaged when the stock
      *before the piece*, in the cell that holds the point, stands more than `height_noise_mm`
      above the lowest point of the cutter's cylindrical flank (`p.z + ρ`; `ρ` is 0 for a flat
-     end mill, the corner radius for a bull-nose, `R` for a ball). The engagement at `p` is
+     end mill, the corner radius for a bull-nose, `R` for a ball, the cone height for a cone
+     cutter, where its body starts). The engagement at `p` is
      the angle of the engaged ring points, with the axial depth there (the highest engaged
      stock above the flank's lowest point, and the mean over the engaged arc); a piece's engagement is its largest over the
      positions along it. The piece's own sweep never reaches the front half of the ring before
@@ -390,6 +409,22 @@ pub trait HeightField: StockModel {
      the grid would read as a full-depth gouge wherever a cell centre fell into it. The report
      gives location, depth, and the line of the move that caused it (the move that produced the
      cell's final height, step 3).
+   * **Engraving region** (`oracle::fine`, M5.2; proposed, open for the owner). Where a cone
+     cutter cuts, the same gouge rule runs again on `cell_vbit_engraver_mm` (0.01 mm) cells. The
+     region is the tiles (squares of 256 × 256 fine cells on one global lattice, 2.56 mm at
+     0.01 mm) whose centre lies within the cutter's radius plus half a tile's diagonal of one of
+     its feed moves. When a tool is a cone cutter, the run logs every feed piece the main grid
+     sweeps (lines and arc chords of every tool, with their blame tags); after the run each tile
+     in turn starts from the stock box and takes, in program order, every logged piece that can
+     reach it, with the same exact per-cell sweep. A cell's height is a minimum over moves, so
+     the tile holds the final stock at its centres, blamed on the earliest move that reached
+     them. Memory is one tile and the log, never the region at once. Its gouges are reported
+     with the detail `heightmap 0.01 mm` and count in `max_gouge_mm`; leftover and coverage stay
+     on the main grid. Bounds: at most 2²² logged pieces, at most the cell cap (64 M) of fine
+     cells over the region, and at most 2²² tiles in the box of one move; past any of them the
+     region is judged on the main grid alone, with the warning `grid_coarsened` (the exact part
+     check still judges every gouge). The report gives `fine_cell_mm` and `fine_cells` when the
+     region was judged on fine cells.
    * **Unexpected leftover**: `(stock_h[q] − max(target[q], ach[q]))·cos θ[q] > scallop_max + tol.leftover`
      and `q` not excused by a declared ignore region, with `cos θ[q]` the slope of the part
      facet that gives `part_h[q]` (1 where no part covers `q`; on a shared edge the larger).
@@ -430,7 +465,7 @@ pub trait HeightField: StockModel {
    | Severity | Effect | Findings |
    |---|---|---|
    | **block** | The program fails. `job.run` returns the error `verification_failed` with every finding as a diagnostic, and writes no file (architecture §13). | `parse_error` and `unsupported_construct` (step 1), `unsupported_axis_mode`, `unsupported` (a construct or input this build cannot judge yet: keep-down rapids, an arc of too many chords, a machine-frame fixture without `wcs_origin`, a stock that needs more cells than the cap even at the coarsest cell size), `invalid_input` (malformed oracle input: non-finite limits, bad tool data or another cutter kind (§1), stock coordinates too large for the grid), `preamble`, `feed_limit`, `rpm_limit`, `feed_missing` (feed move without F), `unknown_tool`, `envelope`, `start_unknown`, `rapid_contact`, `rapid_clearance`, `shank_contact`, `fixture_contact`, `spindle_off_cut`, `ramp_angle`, `gouge` (either finder), `part_not_closed` |
-   | **warn** | The file is written. The warning stays visible until the job changes and can be acknowledged, not hidden (architecture §9.1). | `unexpected_leftover` (each region with location, area and max height), `engagement_over_target` (step 3c, D71), `envelope_span_only` (no `wcs_origin`), `grid_coarsened` (by the cell cap, §3), `gcode_warning` (a parser warning not listed in step 1, with its code) |
+   | **warn** | The file is written. The warning stays visible until the job changes and can be acknowledged, not hidden (architecture §9.1). | `unexpected_leftover` (each region with location, area and max height), `engagement_over_target` (step 3c, D71), `envelope_span_only` (no `wcs_origin`), `grid_coarsened` (by the cell cap, §3, or an engraving region past its bounds, step 4), `gcode_warning` (a parser warning not listed in step 1, with its code) |
    | **metric** | A number in the report; the corpus compares it with its floors (§5). | coverage, removed volume, max leftover, the radial engagement per operation (step 3c), measured scallop (`scallop_mm`: the highest stock above its target among the cells counted as covered outside ignore regions, normal to the part's surface; reported for programs with a ball or bull-nose cutter), `ignored_leftover` (leftover in a declared `ignore_region`, with its area), resolution and error bounds, the blind-spot statement, runtime |
 
    Leftover is not a safety finding on its own: material that one file leaves and the next one
@@ -446,7 +481,7 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 |---|---|---|
 | Heightmap cell size | **0.05 mm** (corpus and default verify) | Below desktop-mill repeatability (~0.02–0.05 mm), so the simulation is not the weakest link. Memory: 100×100 mm stock → 4 M cells × 4 B = 16 MB; 300×300 mm → 36 M cells = 144 MB. |
 | Cell-count cap | 64 M cells; above this, cell becomes 0.1 then 0.2 mm, *and the report says so* | Keeps verify usable for full-bed jobs. The coarsening is deterministic. |
-| Cell size for V-bit / engraver moves | **0.01 mm**, on tiles covering only the engraving region (planned with these tools in M5; not applied yet) | Brings the V-bit blind depth to ≈ 0.012 mm at β = 30°, close to `tol.gouge`. |
+| Cell size for V-bit / engraver moves | **0.01 mm**, on tiles covering only the engraving region (§2 step 4; tile size, piece log and bounds proposed in M5.2, open for the owner) | Brings the V-bit blind depth to ≈ 0.012 mm at β = 30°, close to `tol.gouge`. |
 | Sweep accuracy | exact per cell (golden section to 1e-7 mm) | No sampling error term. |
 | Arc chordal error in sim | ≤ cell / 20 (0.0025 mm) from arc to chord, along every axis; the exact part, fixture and shank checks grow and lower the cutter by it | The chord lies inside the arc, so growing the cutter keeps those checks on the safe side. |
 | `tol.gouge` | **0.01 mm** | Gouges are the worst failure. At the corpus cell size this is the strictest value that still clears f32 noise and post rounding (0.001 mm). It holds everywhere, walls included, because the exact part check (§2, step 3b) does not depend on the grid. |
@@ -468,10 +503,10 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 
 The oracle reads `cell_mm`, the cap and coarsening, the arc chord fraction, `gouge_mm`,
 `leftover_mm`, the scallop default, the rapid values, `height_noise_mm`,
-`engagement_over_target_deg`, `feed_relative` and
+`engagement_over_target_deg`, `feed_relative`, `cell_vbit_engraver_mm` and
 `volume_relative_max` from the file. The search accuracy (1e-7 mm) is a constant in the code;
 the ramp, rpm and envelope checks are exact comparisons; `scallop_abs_mm` is used by the
-analytic tests. The file's fields for these, and for the V-bit cell, the post arc rounding and
+analytic tests. The file's fields for these, and for the post arc rounding and
 the hole centroid, record the decided values and are not read.
 
 Rationale for "slow and simple": with a 6 mm tool at 0.05 mm, a 1 mm move touches ~3 k cells
@@ -569,6 +604,14 @@ before it left.
 * **Injected faults**: one feed move pushed 0.5 mm into a wall must give a
   gouge at the right line; one G0 moved through stock must give a rapid-contact error at the right line;
   a missing `G21` must fail; F above the limit must fail.
+* **V-grooves** (`oracle/tests/vbit.rs`, M5.2): a V-bit, an engraver and a chamfer mill cut a
+  groove along a row of 0.01 mm cell centres; every cell of its section matches
+  `−d + profile(|y − y₀|)` to f32 rounding, the deepest is `−d`, and the width at the surface is
+  `tip + 2 d tan θ` within one cell. The cone's profile, its exact depth and its opening match
+  their closed forms. Faults injected into a part with a 60° V-groove are gouges of both finders:
+  the groove 0.05 mm too deep (0.025 mm into the walls), 0.05 mm off its path (0.043 mm), and cut
+  by a 90° V-bit (too wide). A 0.04 mm line between the main grid's cell centres is found on the
+  fine cells alone.
 * **Metamorphic tests** (transformations with a known effect on the report): translating part,
   stock and program together by a whole number of cells gives the same report, translated; a 90°
   rotation about Z that maps grid onto grid gives the same counts and extremes
