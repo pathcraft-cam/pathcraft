@@ -69,7 +69,7 @@ const R_SAFE: f64 = 2e-6;
 const Z_SAFE: f64 = 1e-6;
 /// The lowest part of a triangle looked at for a point that blocks a square starts this far
 /// (mm) above the level.
-const LOW: f64 = 1e-3;
+const LOW: f64 = 2.0 * Z_SAFE;
 
 /// The vertex cutter as the search sees it: the base cutter's radius and corner radius (0 flat,
 /// the radius for a ball) and the vertex cutter's growth over it in the plane.
