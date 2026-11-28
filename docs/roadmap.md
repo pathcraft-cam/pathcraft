@@ -785,6 +785,17 @@ Items that belong to no work package yet. Remove an item when a package takes it
   radii plus the spacing is not named, and an inside corner never is.
   Every loop ends with a feed up to the stock top; the in-process material
   (`strategy::material`), which a `rest` raster reads, would let it and a plain raster stop lower.
+- Waterline loops cut a sharp corner of the free space short: the net's contour joins the
+  crossings of a cell's edges, and a loop is refined only where a move would touch the part,
+  never outwards. In a square pocket with vertical walls the loop passes the corner of the
+  tool-centre square at 0.646 mm for a 6 mm flat end mill (spacing 0.75 mm; loop area 204.06 of
+  204.38 mm²) and at 0.296 mm for a 3 mm one (spacing 0.375 mm), so the walls keep material
+  beside every inside corner, without a diagnostic. On the finer net of `waterline::narrow` a
+  0.396 mm square came out 4 % small. A vertex where two boundary pieces of a cell meet would
+  close it.
+- Waterline: a square pocket of 20 mm under a 6 mm flat end mill (stock 40 mm, the pocket's
+  walls 0.002 mm off a line of the net) is refused with "cannot be kept off the part near
+  (-7, 6.998): a feature there is finer than the margin", where a pocket of 20.3 mm is cut.
 - Oracle run time for rounded cutters (oracle path): one waterline loop of about 200 moves takes
   about 90 s with a bull-nose in the test build; the waterline tests are the suite's slowest.
 
