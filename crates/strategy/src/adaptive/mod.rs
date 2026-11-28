@@ -473,6 +473,9 @@ pub(crate) struct LevelPlan {
     pub bridged: bool,
     pub at_min: (usize, Option<Vec2>),
     pub at_max: (usize, Option<Vec2>),
+    /// The material left after every move of the plan: the given material less each move's
+    /// exact band.
+    pub remaining: Vec<Region>,
 }
 
 /// The state of a level's plan while its passes are cut.
@@ -1379,6 +1382,7 @@ fn clear_level(
         bridged: level.bridged,
         at_min: t.at_min,
         at_max: t.at_max,
+        remaining: level.w.material,
     })
 }
 
