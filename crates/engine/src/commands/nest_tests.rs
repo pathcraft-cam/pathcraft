@@ -315,6 +315,82 @@ fn a_drawing_with_a_hole_and_a_mesh_part_nest_and_run() {
     );
 }
 
+/// A part of two rails 40 mm apart on a stock it fills: the tag goes between the rails (the
+/// rails are joined by a bridge, not by their convex hull, which would leave it no room), the
+/// same on 1 and 8 threads, and the job runs and verifies.
+#[test]
+fn a_part_is_nested_between_the_pieces_of_another() {
+    let mut t = String::from(
+        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
+    );
+    for ring in [
+        [(0.0, 0.0), (10.0, 0.0), (10.0, 60.0), (0.0, 60.0)],
+        [(50.0, 0.0), (60.0, 0.0), (60.0, 60.0), (50.0, 60.0)],
+    ] {
+        t += "0\nLWPOLYLINE\n8\n0\n90\n4\n70\n1\n";
+        for (x, y) in ring {
+            t += &format!("10\n{x}\n20\n{y}\n");
+        }
+    }
+    t += "0\nENDSEC\n0\nEOF\n";
+    let rails = t.into_bytes();
+    let (mut files, job) = tag_job(62.0, 62.0, |v| {
+        let mut part = v["parts"][0].clone();
+        part["id"] = json!("rails");
+        part["source"]["path"] = json!("rails.dxf");
+        part["source"]["sha256"] = json!(sha256::hex(&rails));
+        part["nest_rotations"] = json!([0]);
+        v["parts"].as_array_mut().unwrap().push(part);
+        let mut op = v["setups"][0]["operations"][0].clone();
+        op["id"] = json!("op-rails");
+        op["geometry"] = json!({ "part": "rails" });
+        v["setups"][0]["operations"][0]["geometry"] = json!({ "part": "tag" });
+        v["setups"][0]["operations"]
+            .as_array_mut()
+            .unwrap()
+            .push(op);
+    });
+    files.push(("rails.dxf", rails));
+    let both = || {
+        let mut ctx = open(&files, &job);
+        let v = nest(&mut ctx, json!({ "session": true, "seed": 3 }))
+            .unwrap_or_else(|e| panic!("{e} {:#?}", e.diagnostics));
+        let run = Registry::new()
+            .invoke(&mut ctx, "job.run", json!({ "session": true }))
+            .unwrap_or_else(|e| panic!("{e} {:#?}", e.diagnostics));
+        (v["value"].clone(), run)
+    };
+    let (out, run) = pathcraft_strategy::par::with_threads(1, both).unwrap();
+    let (eight, _) = pathcraft_strategy::par::with_threads(8, both).unwrap();
+    assert_eq!(out["instances"], eight["instances"]);
+    assert_eq!(out["separation"], json!(6.0));
+    let inst = out["instances"].as_array().unwrap();
+    let by = |part: &str| {
+        let i = inst.iter().find(|i| i["part"] == json!(part)).unwrap();
+        json!([i])
+    };
+    let rails = boxes(&by("rails"), 60.0, 60.0)[0];
+    let tag = boxes(&by("tag"), 20.0, 10.0)[0];
+    assert!(rails[0] >= 0.0 && rails[1] >= 0.0 && rails[2] <= 62.0 && rails[3] <= 62.0);
+    // Between the rails, the separation from each, and within their length.
+    assert!(
+        tag[0] >= rails[0] + 16.0 && tag[2] <= rails[0] + 44.0,
+        "{tag:?} {rails:?}"
+    );
+    assert!(
+        tag[1] >= rails[1] && tag[3] <= rails[3],
+        "{tag:?} {rails:?}"
+    );
+    assert!(out["min_gap"].as_f64().unwrap() >= 6.0, "{out:#}");
+
+    assert_eq!(run["value"]["report"]["pass"], json!(true), "{run:#}");
+    assert_eq!(
+        run["value"]["report"]["metrics"]["max_gouge_mm"],
+        json!(0.0)
+    );
+    assert!(!run["diagnostics"].to_string().contains("nest_layout"));
+}
+
 /// `job.run` after nesting: every instance profiled, the oracle passes with no gouge, and the
 /// layout check has nothing to say.
 #[test]
@@ -414,11 +490,14 @@ fn bad_parameters_are_refused() {
             "/separation",
         ),
         (json!({ "parts": [] }), "invalid_params", "/parts"),
+        // No copy of the only part: nothing to nest.
         (
             json!({ "parts": [{ "part": "tag", "copies": 0 }] }),
             "invalid_params",
-            "/parts/0/copies",
+            "/parts",
         ),
+        // Below the tool's diameter a profile would cut into the neighbour.
+        (json!({ "separation": 2 }), "invalid_params", "/separation"),
         (
             json!({ "parts": [{ "part": "tag", "copies": 5000 }] }),
             "invalid_params",
@@ -479,9 +558,14 @@ fn bad_parameters_are_refused() {
     let e = nest(&mut ctx_with(&files2), json!({ "job": bare })).unwrap_err();
     assert_eq!(e.code, "invalid_params");
 
-    // A separation below the tool's is allowed with a warning.
+    // A separation at least the tool's but below the tool's plus the gap is allowed with a
+    // warning.
     let mut ctx = open(&files, &job);
-    let v = nest(&mut ctx, json!({ "session": true, "separation": 2 })).unwrap();
+    let v = nest(
+        &mut ctx,
+        json!({ "session": true, "separation": 7, "gap": 3 }),
+    )
+    .unwrap();
     assert!(
         v["diagnostics"].to_string().contains("nest_layout"),
         "{v:#}"
@@ -515,7 +599,7 @@ fn bad_parameters_are_refused() {
 }
 
 /// Hand-placed instances that come closer than the separation: `job.run` warns at the
-/// instance's placement (the oracle still judges the program); one in another's hole is
+/// instance's placement when they are at least the tool's diameter apart; one in another's hole is
 /// `unsupported`.
 #[test]
 fn job_run_checks_hand_placed_layouts() {
@@ -711,4 +795,378 @@ fn the_scene_names_each_instance_and_its_run() {
         .unwrap()["value"]
         .clone();
     assert!(scene["parts"][0].get("instances").is_none());
+}
+
+/// `output` writes the nested job of a `path` or inline job in its canonical form, the same
+/// job that comes back in `job` without it; the session's job and a failed nest write nothing.
+#[test]
+fn output_writes_the_nested_job() {
+    let (mut files, job) = tag_job(100.0, 60.0, |_| {});
+    files.push(("job.json", serde_json::to_vec(&job).unwrap()));
+    let mut ctx = ctx_with(&files);
+    let read = |ctx: &Ctx, path: &str| ctx.host.read(path).ok();
+    let params =
+        json!({ "path": "job.json", "parts": [{ "part": "tag", "copies": 4 }], "seed": 9 });
+    let plain = nest(&mut ctx, params.clone()).unwrap();
+    assert!(plain["value"].get("written").is_none());
+    let mut with = params.clone();
+    with["output"] = json!("nested.json");
+    let v = nest(&mut ctx, with).unwrap();
+    assert!(v["value"].get("job").is_none(), "{v:#}");
+    assert!(!v["diagnostics"].to_string().contains("part_paths_relative"));
+    let bytes = read(&ctx, "nested.json").unwrap();
+    let written = &v["value"]["written"];
+    assert_eq!(written["path"], json!("nested.json"));
+    assert_eq!(written["bytes"], json!(bytes.len()));
+    assert_eq!(written["sha256"], json!(sha256::hex(&bytes)));
+    // The file is the job `job` gives, as job.save writes one, and nests to itself.
+    let text = String::from_utf8(bytes.clone()).unwrap();
+    assert!(text.ends_with("}\n"));
+    let stored: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(stored, plain["value"]["job"]);
+    assert_eq!(
+        stored["setups"][0]["nesting"]["instances"],
+        v["value"]["instances"]
+    );
+    let again = nest(
+        &mut ctx,
+        json!({ "path": "nested.json", "output": "nested.json", "seed": 9 }),
+    )
+    .unwrap();
+    assert_eq!(again["value"]["instances"], v["value"]["instances"]);
+    assert_eq!(read(&ctx, "nested.json").unwrap(), bytes);
+    // The input was not touched.
+    assert_eq!(
+        read(&ctx, "job.json").unwrap(),
+        serde_json::to_vec(&job).unwrap()
+    );
+
+    // Another directory, or an inline job: the relative part path is named.
+    let mut moved = params.clone();
+    moved["output"] = json!("out/nested.json");
+    let v = nest(&mut ctx, moved).unwrap();
+    assert!(v["diagnostics"].to_string().contains("part_paths_relative"));
+    let v = nest(&mut ctx, json!({ "job": job, "output": "inline.json" })).unwrap();
+    assert!(v["diagnostics"].to_string().contains("part_paths_relative"));
+    assert!(read(&ctx, "inline.json").is_some());
+
+    // Nothing is written when the parts do not fit, or for the session's job.
+    let mut many = params.clone();
+    many["parts"][0]["copies"] = json!(60);
+    many["output"] = json!("many.json");
+    assert_eq!(nest(&mut ctx, many).unwrap_err().code, "does_not_fit");
+    assert!(read(&ctx, "many.json").is_none());
+    let mut ctx = open(&files, &job);
+    let e = nest(&mut ctx, json!({ "session": true, "output": "s.json" })).unwrap_err();
+    assert_eq!(e.code, "invalid_params");
+    assert!(read(&ctx, "s.json").is_none());
+    assert!(get(&mut ctx)["job"]["setups"][0].get("nesting").is_none());
+}
+
+/// `job.run` on `job`.
+fn job_run(files: &[(&str, Vec<u8>)], job: &Value) -> Result<Value, CommandError> {
+    Registry::new().invoke(&mut ctx_with(files), "job.run", json!({ "job": job }))
+}
+
+/// The `nest_layout` diagnostics of an error.
+fn layout_diagnostics(e: &CommandError) -> Vec<&crate::Diagnostic> {
+    e.diagnostics
+        .iter()
+        .filter(|d| d.code == "nest_layout")
+        .collect()
+}
+
+/// Two hand-placed instances of a drawing that overlap, or come closer than the 6 mm end mill
+/// that profiles them, refuse the setup (the oracle's derived part cannot see a cut of one in
+/// the other, D36); at the tool's diameter but below the separation it is a warning.
+#[test]
+fn instances_closer_than_the_tool_refuse_the_setup() {
+    let at = |bx: f64| {
+        tag_job(100.0, 60.0, move |v| {
+            v["setups"][0]["nesting"] = json!({ "gap": 5, "instances": [
+                { "id": "a", "part": "tag", "placement": { "offset": [10, 10, 0] } },
+                { "id": "b", "part": "tag", "placement": { "offset": [bx, 10, 0] } }
+            ] });
+        })
+    };
+    // Overlapping (a spans x 10 to 30).
+    let (files, job) = at(20.0);
+    let e = job_run(&files, &job).unwrap_err();
+    assert_eq!(e.code, "nest_layout", "{e}");
+    assert!(
+        e.message.contains("instance `a`") && e.message.contains("instance `b`"),
+        "{e}"
+    );
+    assert!(
+        e.message.contains("overlaps") && e.message.contains("near"),
+        "{e}"
+    );
+    assert_eq!(
+        e.location,
+        Some(crate::Location::Param {
+            pointer: "/job/setups/0/nesting/instances/0/placement".into()
+        })
+    );
+    let d = layout_diagnostics(&e);
+    assert_eq!(d.len(), 1, "{d:#?}");
+    assert_eq!(d[0].severity, crate::Severity::Error);
+    // 1 mm apart: a 6 mm profile cuts into the neighbour.
+    let (files, job) = at(31.0);
+    let e = job_run(&files, &job).unwrap_err();
+    assert_eq!(e.code, "nest_layout", "{e}");
+    assert!(e.message.contains("comes 1 mm"), "{e}");
+    assert!(e.message.contains("6 mm cutting diameter"), "{e}");
+    // The other commands that machine the setup refuse it too.
+    let e = Registry::new()
+        .invoke(
+            &mut ctx_with(&files),
+            "toolpath.generate",
+            json!({ "job": job }),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "nest_layout", "{e}");
+    // 6 mm apart, the tool's diameter: below the separation of 11 mm, a warning.
+    let (files, job) = at(36.0);
+    let v = job_run(&files, &job).unwrap_or_else(|e| panic!("{e} {:#?}", e.diagnostics));
+    let warn: Vec<&Value> = v["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["code"] == json!("nest_layout"))
+        .collect();
+    assert_eq!(warn.len(), 1, "{:#}", v["diagnostics"]);
+    assert_eq!(warn[0]["severity"], json!("warning"));
+    assert!(warn[0]["message"].as_str().unwrap().contains("comes 6 mm"));
+}
+
+/// A tag at (60, 30) to (80, 40), drawn where it lies: the second part of [`two_part_job`].
+const LID: [(f64, f64); 4] = [(60.0, 30.0), (80.0, 30.0), (80.0, 40.0), (60.0, 40.0)];
+
+/// The tag job with a second part `lid` (where it lies, [`LID`]) that a second profile
+/// machines; `nesting` is the setup's nesting.
+fn two_part_job(nesting: Value) -> (Vec<(&'static str, Vec<u8>)>, Value) {
+    let lid = dxf_loop(&LID);
+    let hash = sha256::hex(&lid);
+    let (mut files, job) = tag_job(100.0, 60.0, move |v| {
+        v["parts"].as_array_mut().unwrap().push(json!({
+            "id": "lid",
+            "source": { "path": "lid.dxf", "sha256": hash, "format": "dxf" },
+            "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 21]]
+        }));
+        let mut op = v["setups"][0]["operations"][0].clone();
+        v["setups"][0]["operations"][0]["geometry"] = json!({ "part": "tag" });
+        op["id"] = json!("profile-lid");
+        op["geometry"] = json!({ "part": "lid" });
+        v["setups"][0]["operations"]
+            .as_array_mut()
+            .unwrap()
+            .push(op);
+        v["setups"][0]["nesting"] = nesting.clone();
+    });
+    files.push(("lid.dxf", lid));
+    (files, job)
+}
+
+/// A part the setup machines without instances is in the layout check where it lies: an
+/// instance of another part placed on it refuses the setup, one beside it does not.
+#[test]
+fn a_part_machined_where_it_lies_is_in_the_layout_check() {
+    let (files, job) = two_part_job(json!({ "instances": [
+        { "id": "t1", "part": "tag", "placement": { "offset": [0, 0, 0] } },
+        { "id": "t2", "part": "tag", "placement": { "offset": [0, 40, 0] } },
+        { "id": "t3", "part": "tag", "placement": { "offset": [65, 32, 0] } }
+    ] }));
+    let e = job_run(&files, &job).unwrap_err();
+    assert_eq!(e.code, "nest_layout", "{e}");
+    assert!(
+        e.message.contains("instance `t3`")
+            && e.message.contains("part `lid` (machined where it lies"),
+        "{e}"
+    );
+    // Moved clear of the lid by more than the separation: machined and verified.
+    let (files, job) = two_part_job(json!({ "instances": [
+        { "id": "t1", "part": "tag", "placement": { "offset": [0, 0, 0] } },
+        { "id": "t2", "part": "tag", "placement": { "offset": [0, 40, 0] } },
+        { "id": "t3", "part": "tag", "placement": { "offset": [30, 0, 0] } }
+    ] }));
+    let v = job_run(&files, &job).unwrap_or_else(|e| panic!("{e} {:#?}", e.diagnostics));
+    assert_eq!(v["value"]["report"]["pass"], json!(true), "{v:#}");
+    assert!(
+        !v["diagnostics"].to_string().contains("nest_layout"),
+        "{v:#}"
+    );
+}
+
+/// `copies: 0` leaves a machined part off the sheet: it gets no instance, is machined where it
+/// lies, the instances are packed around it, and the nested job runs without a layout problem.
+#[test]
+fn zero_copies_leave_a_part_where_it_lies() {
+    let (files, job) = two_part_job(Value::Null);
+    let mut ctx = open(&files, &job);
+    let v = nest(
+        &mut ctx,
+        json!({ "session": true, "parts": [
+            { "part": "tag", "copies": 4 }, { "part": "lid", "copies": 0 }
+        ] }),
+    )
+    .unwrap_or_else(|e| panic!("{e} {:#?}", e.diagnostics));
+    let out = &v["value"];
+    assert_eq!(out["fixed"], json!(["lid"]));
+    let inst = out["instances"].as_array().unwrap();
+    assert_eq!(inst.len(), 4);
+    assert!(inst.iter().all(|i| i["part"] == json!("tag")), "{out:#}");
+    // Every tag keeps the separation from the lid's box.
+    let lid = [60.0, 30.0, 80.0, 40.0];
+    for b in boxes(&out["instances"], 20.0, 10.0) {
+        assert!(box_gap(b, lid) >= 6.0 - 1e-9, "{b:?}");
+    }
+    let run = Registry::new()
+        .invoke(&mut ctx, "job.run", json!({ "session": true }))
+        .unwrap_or_else(|e| panic!("{e} {:#?}", e.diagnostics));
+    assert_eq!(run["value"]["report"]["pass"], json!(true), "{run:#}");
+    assert!(!run["diagnostics"].to_string().contains("nest_layout"));
+    // Without `copies: 0` the lid is packed as one instance.
+    let mut ctx = open(&files, &job);
+    let v = nest(
+        &mut ctx,
+        json!({ "session": true, "parts": [{ "part": "tag", "copies": 4 }] }),
+    )
+    .unwrap();
+    assert!(v["value"].get("fixed").is_none(), "{v:#}");
+    assert_eq!(v["value"]["instances"].as_array().unwrap().len(), 5);
+}
+
+/// Rule 3: 4096 coincident instances of a small drawing (every pair overlaps, 8,386,560 pairs)
+/// are refused with a bounded report: at most `MAX_REPORTED` problems and a note of more, the
+/// check stopped early.
+#[test]
+fn a_flood_of_overlapping_instances_is_reported_bounded() {
+    let n = pathcraft_job::MAX_INSTANCES;
+    let list: Vec<Value> = (0..n)
+        .map(|k| json!({ "id": format!("t{k}"), "part": "tag" }))
+        .collect();
+    let (files, job) = tag_job(100.0, 60.0, move |v| {
+        v["setups"][0]["nesting"] = json!({ "instances": list.clone() });
+    });
+    let e = job_run(&files, &job).unwrap_err();
+    assert_eq!(e.code, "nest_layout", "{e}");
+    let d = layout_diagnostics(&e);
+    assert_eq!(d.len(), crate::nesting::MAX_REPORTED + 1, "{d:#?}");
+    assert!(d.iter().all(|d| d.severity == crate::Severity::Error));
+    assert!(
+        d.last().unwrap().message.contains("more layout problems"),
+        "{:?}",
+        d.last()
+    );
+}
+
+/// The cheap check comes first: an instance beyond the stock is refused as such, before the
+/// outlines are compared.
+#[test]
+fn an_instance_beyond_the_stock_is_refused_before_the_layout() {
+    let (files, job) = tag_job(100.0, 60.0, |v| {
+        v["setups"][0]["nesting"] = json!({ "instances": [
+            { "id": "a", "part": "tag", "placement": { "offset": [85, 10, 0] } },
+            { "id": "b", "part": "tag", "placement": { "offset": [80, 10, 0] } }
+        ] });
+    });
+    let e = job_run(&files, &job).unwrap_err();
+    assert_eq!(e.code, "invalid_job", "{e}");
+    assert!(e.message.contains("outside the stock"), "{e}");
+}
+
+/// The review's input: a grid of hand-placed tags 7 mm apart (at least the 6 mm tool, below the
+/// separation of 8 mm: 24 warnings, more than the cap) and, after them in the sweep (by the
+/// boxes' left edges), two tags 1 mm apart above the grid: curves that do not cross, so nothing
+/// else stops the profile cutting one into the other. That problem comes after the cap and
+/// still refuses the setup.
+#[test]
+fn a_refusal_after_more_warnings_than_the_cap_refuses_the_setup() {
+    let mut list = Vec::new();
+    for c in 0..4 {
+        for r in 0..4 {
+            list.push(json!({ "id": format!("g{c}{r}"), "part": "tag",
+                "placement": { "offset": [f64::from(c) * 27.0, f64::from(r) * 17.0, 0] } }));
+        }
+    }
+    list.push(json!({ "id": "x", "part": "tag", "placement": { "offset": [82, 70, 0] } }));
+    list.push(json!({ "id": "y", "part": "tag", "placement": { "offset": [82, 81, 0] } }));
+    let (files, job) = tag_job(110.0, 100.0, move |v| {
+        v["setups"][0]["nesting"] = json!({ "gap": 2, "instances": list.clone() });
+    });
+    let e = job_run(&files, &job).unwrap_err();
+    assert_eq!(e.code, "nest_layout", "{e}");
+    assert!(
+        e.message.contains("instance `x`") && e.message.contains("comes 1 mm"),
+        "{e}"
+    );
+    assert_eq!(
+        e.location,
+        Some(crate::Location::Param {
+            pointer: "/job/setups/0/nesting/instances/16/placement".into()
+        })
+    );
+    let d = layout_diagnostics(&e);
+    assert_eq!(d.len(), crate::nesting::MAX_REPORTED + 1, "{d:#?}");
+    assert_eq!(
+        d.iter()
+            .filter(|d| d.severity == crate::Severity::Error)
+            .count(),
+        2,
+        "the refusal and the note of more: {d:#?}"
+    );
+}
+
+/// A part of open curves only has no outline: its instances are checked by their boxes, and
+/// one whose box comes within the tool's diameter of another instance refuses the setup.
+#[test]
+fn a_part_without_an_outline_is_checked_by_its_boxes() {
+    // An open L of two lines.
+    let mark = {
+        let mut t = String::from(
+            "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
+        );
+        t += "0\nLWPOLYLINE\n8\n0\n90\n3\n70\n0\n";
+        for (x, y) in [(0.0, 10.0), (0.0, 0.0), (10.0, 0.0)] {
+            t += &format!("10\n{x}\n20\n{y}\n");
+        }
+        t += "0\nENDSEC\n0\nEOF\n";
+        t.into_bytes()
+    };
+    let hash = sha256::hex(&mark);
+    let at = |mx: f64| {
+        let hash = hash.clone();
+        tag_job(100.0, 60.0, move |v| {
+            v["parts"].as_array_mut().unwrap().push(json!({
+                "id": "mark",
+                "source": { "path": "mark.dxf", "sha256": hash, "format": "dxf" },
+                "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 21]]
+            }));
+            v["setups"][0]["operations"][0]["geometry"] = json!({ "part": "tag" });
+            v["setups"][0]["nesting"] = json!({ "instances": [
+                { "id": "a", "part": "tag", "placement": { "offset": [10, 10, 0] } },
+                { "id": "m", "part": "mark", "placement": { "offset": [mx, 10, 0] } }
+            ] });
+        })
+    };
+    // On the tag.
+    let (mut files, job) = at(15.0);
+    files.push(("mark.dxf", mark.clone()));
+    let e = job_run(&files, &job).unwrap_err();
+    assert_eq!(e.code, "nest_layout", "{e}");
+    assert!(
+        e.message.contains("instance `m`") && e.message.contains("no outline"),
+        "{e}"
+    );
+    // Far from it: machined, with a warning that its outline is not checked.
+    let (mut files, job) = at(70.0);
+    files.push(("mark.dxf", mark));
+    let v = job_run(&files, &job).unwrap_or_else(|e| panic!("{e} {:#?}", e.diagnostics));
+    assert!(
+        v["diagnostics"]
+            .to_string()
+            .contains("checked by their boxes only"),
+        "{:#}",
+        v["diagnostics"]
+    );
 }

@@ -1,4 +1,4 @@
-//! STEP import (native only, the `step` feature): the B-rep solid of a STEP file, tessellated by
+//! STEP import (the `step` feature): the B-rep solid of a STEP file, tessellated by
 //! PathCraft and validated before it becomes a part (architecture §3, "STEP import").
 //!
 //! Source: ISO 10303-21:2016 (the exchange structure: entity instances, simple and complex
@@ -8,9 +8,9 @@
 //! surfaces); ISO 10303-41 (`si_unit`, `conversion_based_unit`, `length_measure_with_unit`,
 //! `global_unit_assigned_context`); the bound of a B-spline or NURBS curve or surface by its
 //! control points is the convex-hull property (L. Piegl and W. Tiller, "The NURBS Book",
-//! 2nd ed., 1997, §2.3 and §4.2, positive weights). `ruststep` parses each entity instance into
-//! its syntax tree (records and parameters), and nothing else of it is used; PathCraft reads
-//! the solid's topology from that tree (`model`, `brep`), evaluates the curves and surfaces
+//! 2nd ed., 1997, §2.3 and §4.2, positive weights). PathCraft's own reader (`part21`) parses
+//! the file into a tree of entity instances, records and parameters; PathCraft reads the
+//! solid's topology from that tree (`model`, `brep`), evaluates the curves and surfaces
 //! (`geometry`, `bspline`) and tessellates the faces (`mesher`, `face`, `refine`; D52).
 //!
 //! The tessellation: every edge is sampled once, within half of [`TOLERANCE_MM`], and both faces
@@ -33,9 +33,12 @@
 //!   exactly two triangles, once in each direction, and the enclosed volume is positive;
 //! * the bounding boxes agree: the mesh holds every B-rep vertex, and lies within the bound of
 //!   the solid's edges and of its curved surfaces (below), both within [`TOLERANCE_MM`];
-//! * a panic inside the parser is caught with `catch_unwind` (the one place PathCraft catches
-//!   a dependency's panic; it cannot be caught on wasm, hence native only). `ruststep` 0.4.0
-//!   panics on an integer or an exponent beyond `i64` (`tessellate::guarded`).
+//! * an entity instance that breaks the grammar of ISO 10303-21 is an error when the solid
+//!   needs it or when it is one the import finds by keyword (a `MANIFOLD_SOLID_BREP`, a
+//!   `BREP_WITH_VOIDS`, a `NEXT_ASSEMBLY_USAGE_OCCURRENCE`, a representation that refers to the
+//!   solid), and a warning naming it otherwise; a string whose control directive does not
+//!   decode is read with U+FFFD and a warning, so it never hides its instance; a number out of
+//!   range is an error of the file.
 //!
 //! The upper bound of the mesh is the union of every edge curve's bound (a line: its vertices; a
 //! circle or ellipse: the conic's box; a B-spline: its control points) and of every curved
@@ -54,12 +57,13 @@
 //! part of the part and are named in a warning.
 //!
 //! Hostile input: the byte size, the number of entity instances and the nesting depth of
-//! parentheses are capped by a linear scan before the recursive parser runs; the references
+//! parentheses are capped by a linear scan before the recursive parser runs, and the parser
+//! caps the length of lists and strings and the number of parameters (`part21`); the references
 //! reachable from the solid are checked for cycles and depth before they are followed; the
 //! number of faces, control points, samples and triangles is capped; and PathCraft's
 //! tessellation counts its steps against [`Limits::max_work`] (a deterministic bound on its time;
-//! architecture §11 forbids wall-clock time below L6). The parse stays bounded by the file
-//! caps.
+//! architecture §11 forbids wall-clock time below L6). The parse is linear in the file's size,
+//! stays bounded by the file caps, and checks the cancellation token as it goes.
 //!
 //! Determinism: every point of the mesh is PathCraft's own arithmetic (transcendentals through
 //! `geom::m`), so the mesh is the same on every platform; solids in entity order, faces in shell
@@ -71,10 +75,10 @@ mod face;
 mod geometry;
 mod mesher;
 mod model;
+mod part21;
 mod predicates;
 mod refine;
 mod sample;
-mod scan;
 mod tessellate;
 mod validate;
 mod work;
@@ -93,10 +97,7 @@ use pathcraft_geom::Cancel;
 use pathcraft_geom::Vec3;
 use pathcraft_mesh::Mesh;
 use pathcraft_mesh::stl::Units;
-use ruststep::ast::EntityInstance;
-use std::collections::BTreeMap;
 use std::fmt;
-use std::str::FromStr;
 
 /// The tessellation tolerance (mm): the largest distance between the mesh and the B-rep's edges
 /// and faces that the tessellation allows. Equal to the oracle's gouge limit, so the mesh's
@@ -112,6 +113,15 @@ pub struct Limits {
     pub max_entities: usize,
     /// Nesting depth of parentheses (the parser recurses per level).
     pub max_nesting: usize,
+    /// Parameters in one list (or records in one complex instance).
+    pub max_list_len: usize,
+    /// Characters in one string (hex digits in one binary).
+    pub max_string_len: usize,
+    /// Parameters in the whole file, nested ones included (each is a node of the parsed tree,
+    /// 40 bytes plus its share of the lists that hold it). This bounds the memory of the parse:
+    /// the other parts of it (the text, the statements, the strings) are bounded by
+    /// [`Limits::max_bytes`].
+    pub max_parameters: usize,
     /// Length of the longest chain of references from a solid (the readers follow them).
     pub max_reference_depth: usize,
     /// Faces over all solids.
@@ -129,6 +139,11 @@ impl Default for Limits {
             max_bytes: 256 << 20,
             max_entities: 5_000_000,
             max_nesting: 32,
+            max_list_len: 1_000_000,
+            max_string_len: 1 << 20,
+            // Ten times the largest file of the STEP corpus (970 875 parameters in a 5.3 MB
+            // file); about 0.45 GB of parsed tree at the cap.
+            max_parameters: 10_000_000,
             max_reference_depth: 64,
             max_faces: 200_000,
             max_triangles: 20_000_000,
@@ -162,8 +177,6 @@ pub enum StepError {
     UnitsAmbiguous,
     /// The file's unit family disagrees with the part's `units_in_file`.
     UnitsMismatch { file: Units, part: Units },
-    /// The parser panicked; the message is the panic's.
-    Panicked { message: String },
     /// Faces of the solid that are missing from the mesh.
     FacesMissing {
         declared: usize,
@@ -230,9 +243,6 @@ impl fmt::Display for StepError {
                 part.name(),
                 file.name()
             ),
-            StepError::Panicked { message } => {
-                write!(f, "the STEP parser failed: {message}")
-            }
             StepError::FacesMissing {
                 declared,
                 meshed,
@@ -327,8 +337,8 @@ pub fn read(
     read_cancellable(bytes, units_in_file, limits, &Cancel::never())
 }
 
-/// [`read`], checking `cancel` between its stages and while it tessellates (M2e.9): a set token
-/// stops it with [`StepError::Cancelled`]. The parse runs to its end.
+/// [`read`], checking `cancel` between its stages, while it parses and while it tessellates
+/// (M2e.9): a set token stops it with [`StepError::Cancelled`].
 pub fn read_cancellable(
     bytes: &[u8],
     units_in_file: Units,
@@ -342,14 +352,21 @@ pub fn read_cancellable(
             limit: limits.max_bytes,
         });
     }
-    let text = scan::decode(bytes);
-    let statements = scan::statements(&text, &limits)?;
+    let exchange = part21::read(bytes, &limits, cancel)?;
     stop(cancel)?;
-    let (entities, unread) = tessellate::guarded(|| parse_data(scan::data_section(&statements)?))??;
-    drop(statements);
-    stop(cancel)?;
+    import(&exchange, units_in_file, &limits, cancel)
+}
 
-    let index = model::Index::new(&entities, &unread)?;
+/// The import of the parsed file: its solid read, tessellated and validated.
+fn import(
+    exchange: &part21::Exchange,
+    units_in_file: Units,
+    limits: &Limits,
+    cancel: &Cancel,
+) -> Result<(Mesh, StepReport), StepError> {
+    let limits = *limits;
+    let unread = &exchange.unread;
+    let index = model::Index::new(&exchange.instances, unread)?;
     let part = model::Part::read(&index, &limits)?;
     let unit = part.unit;
     if unit.family != units_in_file {
@@ -373,12 +390,24 @@ pub fn read_cancellable(
         warnings.push(Warning {
             line: unread.values().next().map(|u| u.line),
             message: format!(
-                "{} entity instances the STEP parser cannot read (such as {}) are not part of the solid and were skipped",
+                "{} entity instances that break the grammar of ISO 10303-21 (such as {}) are not part of the solid and were skipped",
                 unread.len(),
                 names.join(", ")
             ),
         });
     }
+    if let Some(first) = exchange.header_unread.first() {
+        warnings.push(Warning {
+            line: Some(first.line),
+            message: format!(
+                "{} entities of the file's header cannot be read (such as {}: {}) and were skipped; the header holds no geometry",
+                exchange.header_unread.len(),
+                first.name,
+                first.reason
+            ),
+        });
+    }
+    warnings.extend(exchange.warnings.iter().cloned());
     if part.other_faces > 0 {
         warnings.push(Warning {
             line: None,
@@ -407,53 +436,4 @@ pub fn read_cancellable(
 #[track_caller]
 fn stop(cancel: &Cancel) -> Result<(), StepError> {
     cancel.check().map_err(|_| StepError::Cancelled)
-}
-
-/// An entity instance the parser could not read: its line and entity name.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Unread {
-    pub line: usize,
-    pub name: String,
-}
-
-/// Parses the DATA section one instance at a time (see `scan`).
-fn parse_data(
-    stmts: &[scan::Statement],
-) -> Result<(Vec<EntityInstance>, BTreeMap<u64, Unread>), StepError> {
-    let mut entities = Vec::with_capacity(stmts.len());
-    let mut unread = BTreeMap::new();
-    for s in stmts {
-        let id = scan::instance_id(s).ok_or_else(|| StepError::Syntax {
-            message: format!("line {}: not an entity instance", s.line),
-        })?;
-        match EntityInstance::from_str(&format!("{};", s.text)) {
-            Ok(e) => entities.push(e),
-            Err(_) => {
-                let name = s
-                    .text
-                    .split_once('=')
-                    .map(|(_, r)| r.trim_start())
-                    .unwrap_or_default()
-                    .chars()
-                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-                    .collect::<String>();
-                let name = if name.is_empty() {
-                    "a complex instance".to_owned()
-                } else {
-                    name
-                };
-                unread.insert(id, Unread { line: s.line, name });
-            }
-        }
-    }
-    Ok((entities, unread))
-}
-
-/// The first 300 characters of a message (parser errors can quote much of the file).
-fn shorten(s: &str) -> String {
-    let mut out: String = s.chars().take(300).collect();
-    if out.len() < s.len() {
-        out.push('…');
-    }
-    out.replace('\n', " ")
 }

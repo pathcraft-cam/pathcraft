@@ -13,11 +13,11 @@
 //! - with the features the gates turn on (`GATED_FEATURES` in main.rs), a crate allowed in
 //!   [`FEATURE_ALLOWANCES`] reaches, through its edges into that feature's optional dependencies,
 //!   a native-only crate the allowance does not list; those edges are left out of the walk above;
-//! - a feature named in a crate's `native_features` (a native-only feature, such as import's
-//!   `step`) is on by default, enables a dependency that is not optional, or is enabled by a
-//!   portable crate's feature that is not native itself; the native-only walk does not follow
-//!   the optional dependencies such a feature enables, because the wasm build never turns it on
-//!   (`cargo xtask wasm-check` builds without it);
+//! - a feature named in a crate's `native_features` (a native-only feature; none at present,
+//!   architecture §11) is on by default, enables a dependency that is not optional, or is
+//!   enabled by a portable crate's feature that is not native itself; the native-only walk does
+//!   not follow the optional dependencies such a feature enables, because the wasm build never
+//!   turns it on (`cargo xtask wasm-check` builds without it);
 //! - a crate whose metadata lists `deny_calls` calls one of those methods (a source grep),
 //!   except in the files its `allow_calls` names for that method; an `allow_calls` entry for a
 //!   missing file or a method not in `deny_calls` is an error too;

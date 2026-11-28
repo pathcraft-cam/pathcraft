@@ -46,6 +46,16 @@ commands (each is one registry command):
   render <job.json> -o <out.png> [--setup <id>] [--gcode <file.nc>]... [--tool <n>]...
          [--size <px>]                  sim.render_png: hillshade of the oracle's final stock
                                         (of the setup's program, or of the --gcode files)
+  nest <job.json> -o <nested.json> [--setup <id>] [--copies <part>=<n>]... [--gap <mm>]
+       [--separation <mm>] [--seed <n>] [--budget <n>]
+                                        job.nest: pack the setup's part instances onto its
+                                        stock and write the job with their placements (-o may
+                                        be the job file itself). --copies: instances of a
+                                        part (0: it stays where it lies); --gap: the room kept on top of the tool
+                                        diameter; --separation: the distance between parts
+                                        instead of tool diameter plus gap; --seed and
+                                        --budget (attempts, default 16): the search, the
+                                        same seed giving the same layout
   call <id> [<params-json> | @<file>]   any registry command by id
   mcp [--root <dir>]...                 MCP server on stdin/stdout (every command is a tool)
 
@@ -70,6 +80,7 @@ pub const SUBCOMMANDS: &[(&str, &str)] = &[
     ("run", "job.run"),
     ("verify", "gcode.verify"),
     ("render", "sim.render_png"),
+    ("nest", "job.nest"),
 ];
 
 #[derive(Debug, PartialEq)]
@@ -131,6 +142,37 @@ fn parse(
         .map(|v| {
             v.parse::<u32>()
                 .map_err(|_| format!("--size {v}: not a pixel count"))
+        })
+        .transpose()?;
+    let mut copies = Vec::new();
+    while let Some(c) = take_value(&mut args, "--copies")? {
+        let entry = c
+            .rsplit_once('=')
+            .filter(|(part, _)| !part.is_empty())
+            .and_then(|(part, n)| Some(json!({ "part": part, "copies": n.parse::<u64>().ok()? })))
+            .ok_or_else(|| format!("--copies {c}: give <part>=<n>, n a count"))?;
+        copies.push(entry);
+    }
+    let mm = |args: &mut Vec<String>, flag: &str| -> Result<Option<f64>, String> {
+        take_value(args, flag)?
+            .map(|v| match v.parse::<f64>() {
+                Ok(x) if x.is_finite() => Ok(x),
+                _ => Err(format!("{flag} {v}: not a number of millimetres")),
+            })
+            .transpose()
+    };
+    let gap = mm(&mut args, "--gap")?;
+    let separation = mm(&mut args, "--separation")?;
+    let seed = take_value(&mut args, "--seed")?
+        .map(|v| {
+            v.parse::<u64>()
+                .map_err(|_| format!("--seed {v}: not a whole number from 0 to 2^64 - 1"))
+        })
+        .transpose()?;
+    let budget = take_value(&mut args, "--budget")?
+        .map(|v| {
+            v.parse::<u32>()
+                .map_err(|_| format!("--budget {v}: not a number of attempts"))
         })
         .transpose()?;
     if let Some(unknown) = args.iter().find(|a| a.starts_with("--")) {
@@ -211,6 +253,28 @@ fn parse(
             }
             ("sim.render_png".to_owned(), p)
         }
+        "nest" => {
+            let out = output.clone().ok_or("nest needs -o <nested.json>")?;
+            let mut p = json!({ "path": one("a job file")?, "output": out });
+            if let Some(s) = setup.clone() {
+                p["setup"] = json!(s);
+            }
+            if !copies.is_empty() {
+                p["parts"] = json!(copies);
+            }
+            for (key, value) in [("gap", gap), ("separation", separation)] {
+                if let Some(x) = value {
+                    p[key] = json!(x);
+                }
+            }
+            if let Some(n) = seed {
+                p["seed"] = json!(n);
+            }
+            if let Some(n) = budget {
+                p["budget"] = json!(n);
+            }
+            ("job.nest".to_owned(), p)
+        }
         "call" => {
             let (id, raw) = match rest.as_slice() {
                 [id] => (id.clone(), "{}".to_owned()),
@@ -234,10 +298,19 @@ fn parse(
             });
         }
     };
-    let setup_ok = matches!(sub.as_str(), "generate" | "run" | "verify" | "render");
+    let setup_ok = matches!(
+        sub.as_str(),
+        "generate" | "run" | "verify" | "render" | "nest"
+    );
+    let nest_options = !copies.is_empty()
+        || gap.is_some()
+        || separation.is_some()
+        || seed.is_some()
+        || budget.is_some();
     if (setup.is_some() && !setup_ok)
         || (inch && sub != "import")
-        || (output.is_some() && !matches!(sub.as_str(), "run" | "render"))
+        || (output.is_some() && !matches!(sub.as_str(), "run" | "render" | "nest"))
+        || (nest_options && sub != "nest")
         || (job.is_some() && sub != "verify")
         || (!tools.is_empty() && !matches!(sub.as_str(), "verify" | "render"))
         || ((!gcode.is_empty() || size.is_some()) && sub != "render")
@@ -533,6 +606,47 @@ mod tests {
             p(&["render", "j.json", "-o", "s.png"]).unwrap().params,
             json!({ "path": "j.json", "output": "s.png" })
         );
+        let c = p(&[
+            "nest",
+            "j.json",
+            "-o",
+            "nested.json",
+            "--setup",
+            "top",
+            "--copies",
+            "tag=6",
+            "--copies",
+            "a=b=2",
+            "--gap",
+            "1.5",
+            "--seed",
+            "18446744073709551615",
+            "--budget",
+            "32",
+            "--separation",
+            "8",
+        ])
+        .unwrap();
+        assert_eq!(c.id, "job.nest");
+        assert_eq!(
+            c.params,
+            json!({
+                "path": "j.json", "output": "nested.json", "setup": "top",
+                "parts": [{ "part": "tag", "copies": 6 }, { "part": "a=b", "copies": 2 }],
+                "gap": 1.5, "separation": 8.0, "seed": u64::MAX, "budget": 32
+            })
+        );
+        // No copy of a part is a count too: the part stays where it lies.
+        assert_eq!(
+            p(&["nest", "j.json", "-o", "n.json", "--copies", "lid=0"])
+                .unwrap()
+                .params,
+            json!({ "path": "j.json", "output": "n.json", "parts": [{ "part": "lid", "copies": 0 }] })
+        );
+        assert_eq!(
+            p(&["nest", "j.json", "--output", "j.json"]).unwrap().params,
+            json!({ "path": "j.json", "output": "j.json" })
+        );
         let c = p(&["call", "command.describe", "@params.json"]).unwrap();
         assert_eq!(c.params, json!({ "id": "job.validate" }));
         assert_eq!(
@@ -565,6 +679,26 @@ mod tests {
             &["render", "j.json", "-o", "s.png", "--size", "big"],
             &["run", "j.json", "--gcode", "a.nc"],
             &["verify", "a.nc", "--job", "j", "--size", "9"],
+            &["nest", "j.json"],
+            &["nest", "-o", "n.json"],
+            &["nest", "a.json", "b.json", "-o", "n.json"],
+            &["nest", "j.json", "-o", "n.json", "--copies", "tag"],
+            &["nest", "j.json", "-o", "n.json", "--copies", "=3"],
+            &["nest", "j.json", "-o", "n.json", "--copies", "tag=many"],
+            &["nest", "j.json", "-o", "n.json", "--copies", "tag=-1"],
+            &["nest", "j.json", "-o", "n.json", "--gap", "wide"],
+            &["nest", "j.json", "-o", "n.json", "--gap", "nan"],
+            &["nest", "j.json", "-o", "n.json", "--separation", "inf"],
+            &["nest", "j.json", "-o", "n.json", "--seed", "-1"],
+            &["nest", "j.json", "-o", "n.json", "--seed", "1.5"],
+            &["nest", "j.json", "-o", "n.json", "--budget", "lots"],
+            &["nest", "j.json", "-o", "n.json", "--budget"],
+            &["nest", "j.json", "-o", "n.json", "--tool", "1"],
+            &["run", "j.json", "--copies", "tag=2"],
+            &["run", "j.json", "--seed", "1"],
+            &["validate", "j.json", "--gap", "1"],
+            &["render", "j.json", "-o", "s.png", "--budget", "4"],
+            &["generate", "j.json", "--separation", "4"],
         ] {
             assert!(p(args).is_err(), "{args:?}");
         }

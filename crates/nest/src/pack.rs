@@ -795,4 +795,57 @@ mod tests {
             Err(PackError::Nest(NestError::Cancelled))
         );
     }
+
+    /// A part of two bars joined by a bridge leaves the room between them to another item;
+    /// as the bars' convex hull it fills the sheet.
+    #[test]
+    fn a_bridged_part_takes_another_between_its_pieces() {
+        let bars = [
+            vec![
+                Vec2::new(0.0, 0.0),
+                Vec2::new(10.0, 0.0),
+                Vec2::new(10.0, 60.0),
+                Vec2::new(0.0, 60.0),
+            ],
+            vec![
+                Vec2::new(50.0, 0.0),
+                Vec2::new(60.0, 0.0),
+                Vec2::new(60.0, 60.0),
+                Vec2::new(50.0, 60.0),
+            ],
+        ];
+        let joined = crate::bridge::bridged(&bars, 0.1, MAX_VERTICES).unwrap();
+        let s = sheet(61.0, 61.0);
+        let items = vec![
+            PackItem {
+                points: joined.clone(),
+                rotations_deg: vec![0.0],
+            },
+            item(20.0, 10.0, &[0.0, 90.0]),
+        ];
+        let p = pack(&items, &s, budget(5), &Cancel::never()).unwrap();
+        let frame = corners(&items[0], &p.placements[0]);
+        let tag = corners(&items[1], &p.placements[1]);
+        assert!(within(&frame, &s.area) && within(&tag, &s.area));
+        // The tag lies between the bars: right of the left one, left of the right one.
+        let (lo, hi) = bounds(&tag);
+        let left = frame[0].x.min(frame[1].x);
+        assert!(
+            lo.x >= left + 10.0 - 1e-3 && hi.x <= left + 50.0 + 1e-3,
+            "{tag:?}"
+        );
+        // The same on every run.
+        assert_eq!(pack(&items, &s, budget(5), &Cancel::never()).unwrap(), p);
+        let hull = vec![
+            PackItem {
+                points: convex_hull(&joined),
+                rotations_deg: vec![0.0],
+            },
+            item(20.0, 10.0, &[0.0, 90.0]),
+        ];
+        assert!(matches!(
+            pack(&hull, &s, budget(5), &Cancel::never()),
+            Err(PackError::DoesNotFit { .. })
+        ));
+    }
 }

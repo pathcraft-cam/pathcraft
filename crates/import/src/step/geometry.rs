@@ -33,11 +33,11 @@ use super::model::as_ref;
 use super::model::direction;
 use super::model::malformed;
 use super::model::point;
+use super::part21::Parameter;
+use super::part21::Record;
 use super::work::Work;
 use pathcraft_geom::Vec3;
 use pathcraft_geom::m;
-use ruststep::ast::Parameter;
-use ruststep::ast::Record;
 
 const TAU: f64 = 2.0 * m::PI;
 /// Control points of one curve or surface.

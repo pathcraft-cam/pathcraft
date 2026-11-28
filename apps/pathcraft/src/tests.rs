@@ -77,20 +77,21 @@ fn every_registry_command_is_reachable_from_the_shell() {
 
 #[test]
 fn arguments() {
-    let args = |v: &[&str]| parse(&v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
+    let args = |v: &[&str]| parse(&v.iter().map(|s| Ok((*s).to_owned())).collect::<Vec<_>>());
     assert_eq!(args(&[]), Ok(Args::default()));
     assert_eq!(
         args(&["--machines", "m"]),
         Ok(Args {
             machines: Some("m".into()),
-            control: None
+            ..Args::default()
         })
     );
     assert_eq!(
         args(&["--control", "0", "--machines", "m"]),
         Ok(Args {
             machines: Some("m".into()),
-            control: Some(0)
+            control: Some(0),
+            ..Args::default()
         })
     );
     assert!(args(&["--machines"]).is_err());
@@ -106,7 +107,47 @@ fn arguments() {
             .unwrap_err()
             .contains("twice")
     );
-    assert!(args(&["x"]).unwrap_err().contains("unknown argument x"));
+    assert!(args(&["-x"]).unwrap_err().contains("unknown argument -x"));
+    // Files to open (M5.29: the installers' file type), after or between the flags.
+    assert_eq!(
+        args(&["a.pcjob.json", "--machines", "m", "/p/b.stl"]),
+        Ok(Args {
+            machines: Some("m".into()),
+            files: vec![Ok("a.pcjob.json".into()), Ok("/p/b.stl".into())],
+            ..Args::default()
+        })
+    );
+    // An argument that is not valid text: a file the app says it cannot use, or a usage error
+    // as a flag's value.
+    let bad = || Err("\u{fffd}.json".to_owned());
+    assert_eq!(parse(&[bad()]).unwrap().files, vec![bad()]);
+    assert!(
+        parse(&[Ok("--machines".into()), bad()])
+            .unwrap_err()
+            .contains("not valid text")
+    );
+}
+
+/// Relative files from the command line are made absolute from the current directory; one
+/// that is not valid text, or relative without a current directory, is said with why.
+#[test]
+fn files_to_open_are_absolute() {
+    let cwd = std::env::temp_dir();
+    let abs = cwd.join("x.stl").to_str().unwrap().to_owned();
+    let given = [
+        Ok(abs.clone()),
+        Ok("job.pcjob.json".to_owned()),
+        Err("\u{fffd}.stl".to_owned()),
+    ];
+    let out = files_to_open(&given, Some(&cwd));
+    assert_eq!(out[0], Ok(abs));
+    assert_eq!(
+        out[1],
+        Ok(cwd.join("job.pcjob.json").to_str().unwrap().to_owned())
+    );
+    assert!(out[2].as_ref().unwrap_err().contains("not valid text"));
+    let out = files_to_open(&given[1..2], None);
+    assert!(out[0].as_ref().unwrap_err().contains("absolute path"));
 }
 
 /// M2b.5: the recent files go to the configuration directory through the desktop host and

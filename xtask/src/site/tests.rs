@@ -1,7 +1,7 @@
 use super::*;
 use serde_json::json;
 
-/// A small site: one command, one format, one machine, one dialect, one doc.
+/// A small site: one command, one format, one machine, one dialect, one doc, a guide of two pages.
 fn inputs() -> Inputs {
     let commands = json!([{
         "id": "job.thing",
@@ -59,6 +59,20 @@ fn inputs() -> Inputs {
             "docs/a.md".to_owned(),
             "# A\n\n## Part two\n\n[license](../LICENSE-MIT), [self](#a)\n".to_owned(),
         )],
+        guide: vec![
+            (
+                "docs/guide/README.md".to_owned(),
+                "# User guide\n\n[first](first.md), [design](../a.md#part-two), \
+                 [the machine](../../machines/m1.json), \
+                 [its format](../../schemas/pathcraft.machine-1.json#controller), \
+                 [commands](../../schemas/commands.json)\n"
+                    .to_owned(),
+            ),
+            (
+                "docs/guide/first.md".to_owned(),
+                "# First\n\n```sh exit=1\npathcraft-cli list\n```\n\n[up](README.md)\n".to_owned(),
+            ),
+        ],
         repo_files: ["LICENSE-MIT", "docs/a.md", "crates/post/src/dialects/d.rs"]
             .iter()
             .map(|s| (*s).to_owned())
@@ -82,6 +96,8 @@ fn a_small_site_builds_and_passes_its_check() {
             "docs/index.html",
             "formats/index.html",
             "formats/pathcraft.machine-1.html",
+            "guide/first.html",
+            "guide/index.html",
             "index.html",
             "machines/index.html",
             "machines/m1.html",
@@ -192,6 +208,40 @@ fn a_command_without_summary_or_examples_is_a_problem() {
 }
 
 #[test]
+fn the_guide_links_to_pages_and_keeps_its_command_blocks() {
+    let inp = inputs();
+    let site = build(&inp);
+    let index = &site.pages["guide/index.html"];
+    for href in [
+        "first.html",
+        "../docs/a.html#part-two",
+        "../machines/m1.html",
+        "../formats/pathcraft.machine-1.html#controller",
+        "../commands/index.html",
+    ] {
+        assert!(
+            index.contains(&format!("href=\"{href}\"")),
+            "{href}: {index}"
+        );
+    }
+    let first = &site.pages["guide/first.html"];
+    assert!(
+        first.contains("<pre><code class=\"language-sh\">pathcraft-cli list"),
+        "{first}"
+    );
+    assert!(first.contains("href=\"index.html\""), "{first}");
+    assert!(site.pages["index.html"].contains("href=\"guide/index.html\">Guide</a> (2)"));
+    // A guide without its README has no index page.
+    let mut inp = inputs();
+    inp.guide.remove(0);
+    let errs = problems(&build(&inp), &inp);
+    assert!(
+        errs.iter().any(|e| e.contains("the guide has no index")),
+        "{errs:?}"
+    );
+}
+
+#[test]
 fn the_same_inputs_give_the_same_bytes() {
     let a = build(&inputs()).pages;
     let b = build(&inputs()).pages;
@@ -223,5 +273,6 @@ fn the_repository_site_passes_its_check() {
     assert!(commands >= 30, "{commands} commands");
     assert!(inp.machines.len() >= 10);
     assert_eq!(inp.dialects.len(), dialects::all().len());
+    assert!(inp.guide.len() >= 7, "{} guide pages", inp.guide.len());
     assert_eq!(site.pages, build(&inp).pages);
 }

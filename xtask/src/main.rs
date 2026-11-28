@@ -16,8 +16,14 @@ mod dist;
 mod docs;
 mod fuzz;
 mod layers;
+mod package;
 mod roadmap;
 mod site;
+// The app's icon drawn in code, rendered at every size for the packages (M5.29).
+// The window icon's `SIZE` and `pixels` serve the app only.
+#[allow(dead_code)]
+#[path = "../../apps/pathcraft/src/icon.rs"]
+mod app_icon;
 // PathCraft's own SHA-256 (FIPS 180-4), shared with the engine without a dependency on it.
 #[path = "../../crates/engine/src/sha256.rs"]
 mod sha256;
@@ -59,9 +65,18 @@ commands:
                    corpus parts) for review; --wasi runs the comparison built for
                    wasm32-wasip1 under wasmtime
   dist             the portable zip of this platform: both executables built in release mode
-                   with LICENSE-MIT, LICENSE-APACHE, NOTICE, ATTRIBUTION.md and the licences of
-                   egui's fonts, the packed CLI checked from an empty directory, written to
+                   with the licence texts under licences/ (LICENSE-MIT, LICENSE-APACHE, NOTICE,
+                   ATTRIBUTION.md, egui's font licences, jagua-rs's MPL-2.0 text and the note on
+                   its source), the packed CLI checked from an empty directory, written to
                    <target>/dist/pathcraft-<version>-<host>.zip
+  package [--format <f>[,<f>...]] [--binaries <dir>]
+                   the installers with cargo-packager 0.11.8 (ATTRIBUTION.md, \"Build tools\"):
+                   deb, appimage (Linux), nsis (the per-user Windows setup; on another host
+                   from Windows executables in --binaries), zip (as `dist`); by default what
+                   this host builds. Icons rendered from the one drawn in code, the licence
+                   texts in every package; each package read back and checked, its CLI and
+                   app run, its files listed; written to <target>/package/out. macOS (app,
+                   dmg) waits for the owner's licence review
   verify-corpus    run every corpus job through pathcraft-cli, on its machine's dialect and
                    on every other dialect of the build (or its listed skip): no error, every
                    metric meets its floor, no floor lowered (oracle.md §5); writes
@@ -107,6 +122,10 @@ fn main() -> ExitCode {
             }
         }),
         Some("dist") => workspace_root().and_then(|root| dist::run(&root, &metadata(&root)?)),
+        Some("package") => workspace_root().and_then(|root| {
+            let opts = package::parse_args(&args[1..], std::env::consts::OS)?;
+            package::run(&root, &metadata(&root)?, &opts)
+        }),
         Some("verify-corpus") => workspace_root().and_then(|root| verify_corpus(&root)),
         Some("step-corpus") => workspace_root().and_then(|root| match step_corpus_gate(&root)? {
             step_corpus::Gate::Passed => Ok(()),
@@ -348,6 +367,15 @@ fn docs(root: &Path) -> Result<(), String> {
         .filter(|n| n.ends_with(".md"))
         .map(|n| format!("docs/{n}"))
         .collect();
+    // The user guide's pages are docs too.
+    names.extend(
+        std::fs::read_dir(root.join("docs/guide"))
+            .map_err(|e| format!("cannot read docs/guide/: {e}"))?
+            .filter_map(Result::ok)
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| n.ends_with(".md"))
+            .map(|n| format!("docs/guide/{n}")),
+    );
     names.sort();
     names.insert(0, "ROADMAP.md".to_owned());
     let status_docs = names
