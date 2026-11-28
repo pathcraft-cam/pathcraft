@@ -2114,7 +2114,7 @@ impl<'a> Run<'a> {
                     met.fine_cells = r.cells;
                 }
             }
-            for (_, (depth, _)) in &r.gouges {
+            for (depth, _) in r.gouges.values() {
                 met.max_gouge_mm = met.max_gouge_mm.max(*depth);
             }
             fine_gouges = r.gouges;

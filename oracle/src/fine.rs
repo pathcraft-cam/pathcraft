@@ -111,8 +111,7 @@ impl FineLog {
             (y1 / s).floor(),
         );
         let n = (b - a + 1.0) * (d - c + 1.0);
-        if !(n.is_finite() && n >= 1.0 && n <= MAX_BOX_TILES && a.abs() < 1e15 && c.abs() < 1e15)
-        {
+        if !((1.0..=MAX_BOX_TILES).contains(&n) && a.abs() < 1e15 && c.abs() < 1e15) {
             return None;
         }
         Some((a as i64, b as i64, c as i64, d as i64))

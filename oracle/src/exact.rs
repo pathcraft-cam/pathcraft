@@ -16,9 +16,9 @@
 //!
 //! A cone cutter (V-bit, chamfer mill, engraver) is a convex solid of revolution whose section
 //! is a convex polygon: tip flat, flank, side and flute top. A point's depth in it is the
-//! smallest of its distances to those edges' lines in its meridian plane, `min(z, (a − r) cos θ
-//! + z sin θ, R − r, L − z)` (`z` above the tip, `r` from the axis, `a` the tip radius, `θ` the
-//! half angle): concave, so the same golden-section and bisection apply. The cone shrunk by a
+//! smallest of its distances to those edges' lines in its meridian plane,
+//! `min(z, (a − r) cos θ + z sin θ, R − r, L − z)` (`z` above the tip, `r` from the axis, `a`
+//! the tip radius, `θ` the half angle): concave, so the same golden-section and bisection apply. The cone shrunk by a
 //! depth `d` (every point at least `d` inside) is again such a solid, the hull of up to three
 //! coaxial discs, and the feasibility test asks GJK whether the triangle meets it.
 //!
@@ -179,7 +179,9 @@ impl ExactPart {
     ) -> Result<Option<f64>, Unsupported> {
         let r = cutter.radius();
         // The highest point of the profile: the cone height, or the corner radius.
-        let rho = cutter.cone().map_or(cutter.corner().unwrap_or(0.0), |k| k.height);
+        let rho = cutter
+            .cone()
+            .map_or(cutter.corner().unwrap_or(0.0), |k| k.height);
         if !(x.is_finite() && y.is_finite()) {
             return Err(invalid(format!(
                 "the opening at ({x}, {y}): not a finite XY"
@@ -230,7 +232,7 @@ const REACH_MARGIN: f64 = 1e-6;
 /// * A point at XY distance `ρ ≤ R` from the axis is outside the cutter when it lies below
 ///   `tip + profile(ρ)`, and the profile does not decrease with `ρ`. A triangle whose top is
 ///   below `lowest tip + profile(D)` (less the slack) is outside the cutter all along the move.
-/// * A ball or bull-nose cutter that passes these is asked once more, exactly
+/// * A ball, bull-nose or cone cutter that passes these is asked once more, exactly
 ///   ([`clear_of_sweep`]).
 pub fn out_of_reach(tri: &[Vec3; 3], a: Vec3, b: Vec3, cutter: &CutterShape, tol: f64) -> bool {
     let d = xy_distance(tri, a, b);
@@ -259,12 +261,26 @@ pub fn out_of_reach(tri: &[Vec3; 3], a: Vec3, b: Vec3, cutter: &CutterShape, tol
 /// ends' supports: one distance query ([`within_body`]) answers for the whole move, where the
 /// depth search asks one per position and depth tried. "Not within" is only answered on a
 /// lower bound of the distance, so a triangle is left out only when it is truly clear.
-/// A cone cutter is not a core grown by a ball, so it is never left out here: its triangles
-/// go to the depth search.
+/// For a cone cutter: whether the triangle misses the cone shrunk by `tol` ([`ConeBody`]) at
+/// every position of the move. A point deeper than `tol` lies in that shrunk cone, and the
+/// shrunk cones along the move sweep the hull of the two at its ends, so one GJK query
+/// answers for the whole move. "Misses" is only answered on a lower bound of the distance.
 fn clear_of_sweep(tri: &[Vec3; 3], a: Vec3, b: Vec3, cutter: &CutterShape, tol: f64) -> bool {
     let (r, l) = (cutter.radius(), cutter.flute_length());
     let Some(rho) = cutter.corner() else {
-        return false;
+        let Some(k) = cutter.cone() else {
+            return false;
+        };
+        let (Some(ca), Some(cb)) = (ConeBody::new(a, &k, l, tol), ConeBody::new(b, &k, l, tol))
+        else {
+            // Nothing of the cutter lies `tol` inside it: no depth can exceed `tol`.
+            return true;
+        };
+        let swept = |d: Vec3| {
+            let (pa, pb) = (ca.support(d), cb.support(d));
+            if pb.dot(d) > pa.dot(d) { pb } else { pa }
+        };
+        return !within_body(tri, &swept, REACH_MARGIN);
     };
     let core = |c: Vec3| Core {
         x: c.x,
@@ -628,7 +644,11 @@ impl ConeBody {
 
     fn support(&self, v: Vec3) -> Vec3 {
         let h = (v.x * v.x + v.y * v.y).sqrt();
-        let (ux, uy) = if h > 0.0 { (v.x / h, v.y / h) } else { (0.0, 0.0) };
+        let (ux, uy) = if h > 0.0 {
+            (v.x / h, v.y / h)
+        } else {
+            (0.0, 0.0)
+        };
         let mut best = self.c;
         let mut bv = f64::NEG_INFINITY;
         for &(z, r) in &self.discs {
