@@ -98,6 +98,7 @@ fn every_kind() -> Vec<(&'static str, Value)> {
         ("dropcutter", json!({ "dropcutter": { "stepover": 1 } })),
         ("waterline", json!({ "waterline": {} })),
         ("zlevel", json!({ "zlevel": {} })),
+        ("vcarve", json!({ "vcarve": {} })),
     ];
     for (name, kind) in &kinds {
         let k: OpKind = serde_json::from_value(kind.clone()).unwrap();
@@ -110,6 +111,7 @@ fn every_kind() -> Vec<(&'static str, Value)> {
             OpKind::Dropcutter(_) => "dropcutter",
             OpKind::Waterline(_) => "waterline",
             OpKind::Zlevel(_) => "zlevel",
+            OpKind::Vcarve(_) => "vcarve",
         };
         assert_eq!(listed, *name);
     }
@@ -199,29 +201,35 @@ fn a_cone_tool_is_validated_at_its_field() {
 }
 
 #[test]
-fn every_operation_kind_refuses_the_cone_kinds_at_its_tool() {
+fn every_operation_kind_refuses_the_cutters_it_does_not_cut_with_at_its_tool() {
+    let refusals = |name: &str, kind: &Value, tool_id: &str| -> Vec<DataError> {
+        job_errors(|v| {
+            let op = &mut v["setups"][0]["operations"][0];
+            op["tool"] = json!(tool_id);
+            op["kind"] = kind.clone();
+        })
+        .into_iter()
+        .filter(|e| e.location.to_string() == "/setups/0/operations/0/tool")
+        .inspect(|e| assert_eq!(e.code, code::UNSUPPORTED, "{name} with {tool_id}"))
+        .collect()
+    };
     for (name, kind) in every_kind() {
+        let taken = match name {
+            "dropcutter" | "waterline" | "zlevel" => "flat, ball and bull-nose end mills",
+            "vcarve" => "V-bits",
+            _ => "flat end mills",
+        };
         for (tool_id, cutter) in cones() {
-            let errs = job_errors(|v| {
-                let op = &mut v["setups"][0]["operations"][0];
-                op["tool"] = json!(tool_id);
-                op["kind"] = kind.clone();
-            });
-            let refusals: Vec<&DataError> = errs
-                .iter()
-                .filter(|e| e.location.to_string() == "/setups/0/operations/0/tool")
-                .collect();
-            assert_eq!(refusals.len(), 1, "{name} with {tool_id}: {errs:?}");
-            let e = refusals[0];
-            assert_eq!(e.code, code::UNSUPPORTED, "{name} with {tool_id}");
+            let found = refusals(name, &kind, tool_id);
+            // V-carving cuts with the V-bit, and with no other cone.
+            if name == "vcarve" && tool_id == "vbit" {
+                assert!(found.is_empty(), "{found:?}");
+                continue;
+            }
+            assert_eq!(found.len(), 1, "{name} with {tool_id}: {found:?}");
             let c: Cutter = serde_json::from_value(cutter.clone()).unwrap();
-            let taken = if matches!(name, "dropcutter" | "waterline" | "zlevel") {
-                "flat, ball and bull-nose end mills"
-            } else {
-                "flat end mills"
-            };
             assert_eq!(
-                e.message,
+                found[0].message,
                 format!(
                     "operation `op-1` ({name}) does not cut with {}s, and tool `{tool_id}` is \
                      one (cutter kind `{tool_id}`); {name} cuts with {taken}",
@@ -229,7 +237,6 @@ fn every_operation_kind_refuses_the_cone_kinds_at_its_tool() {
                 )
             );
         }
-        // Its end mill passes the check (the strategy narrows it further when planned).
         let j: Job = serde_json::from_value({
             let mut v = job();
             v["setups"][0]["operations"][0]["kind"] = kind.clone();
@@ -237,12 +244,28 @@ fn every_operation_kind_refuses_the_cone_kinds_at_its_tool() {
         })
         .unwrap();
         let op = &j.setups[0].operations[0];
-        assert_eq!(j.operation_cutter_problem(op), None, "{name}");
-        for c in [
+        let end_mills = [
             Cutter::Flat { d: 6.0 },
             Cutter::Ball { d: 6.0 },
             Cutter::Bull { d: 6.0, r: 1.0 },
-        ] {
+        ];
+        if name == "vcarve" {
+            // An end mill has no flank angle to carve a wall with.
+            let found = refusals(name, &kind, "flat6");
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert_eq!(
+                found[0].message,
+                "operation `op-1` (vcarve) does not cut with flat end mills, and tool `flat6` \
+                 is one (cutter kind `flat`); vcarve cuts with V-bits"
+            );
+            for c in end_mills {
+                assert!(!op.kind.takes_cutter(&c), "{c:?}");
+            }
+            continue;
+        }
+        // Its end mill passes the check (the strategy narrows it further when planned).
+        assert_eq!(j.operation_cutter_problem(op), None, "{name}");
+        for c in end_mills {
             assert!(op.kind.takes_cutter(&c), "{name} {c:?}");
         }
     }

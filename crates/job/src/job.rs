@@ -552,6 +552,7 @@ pub enum OpKind {
     Waterline(Waterline),
     Zlevel(Zlevel),
     Adaptive(Adaptive),
+    Vcarve(Vcarve),
 }
 
 impl OpKind {
@@ -566,6 +567,7 @@ impl OpKind {
             OpKind::Waterline(_) => "waterline",
             OpKind::Zlevel(_) => "zlevel",
             OpKind::Adaptive(_) => "adaptive",
+            OpKind::Vcarve(_) => "vcarve",
         }
     }
 
@@ -803,6 +805,23 @@ impl Adaptive {
         )
     }
 }
+
+/// V-carving of the selected regions of a 2D part with a V-bit: the tool follows each region's
+/// medial axis (its centre lines) at the depth where the bit is as wide as the region, so its
+/// flanks cut the drawn outline at `heights.top` and sloped walls below it, and sharp corners
+/// stay sharp. The depth at a place where the region is `w` wide is `(w − tip_d) / 2 /
+/// tan(angle / 2)` below `heights.top`.
+///
+/// The depth is limited by the bit's cutting depth (the height of its cone, at most its flute
+/// length) and by `heights.bottom` when given (the operation's maximum depth; default: none).
+/// Where the region is wider than the bit cuts at the limit, the tool follows the centre line at
+/// the limit and the walls beside it are not cut: each such place is a warning
+/// (`depth_limited`, `unreachable`). `heights.step_down` cuts in passes that far apart
+/// (default: one pass at full depth). The allowances do not apply, and the tool enters by
+/// plunging: a ramp or helix entry and leads are `unsupported`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Vcarve {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]

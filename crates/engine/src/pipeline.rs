@@ -912,7 +912,7 @@ pub(crate) fn verify_input(
         },
         dialect: profile,
         // The tools a program of this build can call: a tool of a kind no operation cuts with
-        // (the cone kinds, M5.1) is left out, so a job that merely lists one is verified as
+        // (the chamfer mill and the engraver, M5.1) is left out, so a job that merely lists one is verified as
         // before, and a file that calls it is the oracle's `unknown_tool`, which blocks.
         tools: job
             .tools
@@ -1062,7 +1062,8 @@ pub(crate) fn engagement_target(kind: &pathcraft_job::OpKind) -> Option<f64> {
         | OpKind::Pocket(_)
         | OpKind::Drill(_)
         | OpKind::Dropcutter(_)
-        | OpKind::Waterline(_) => None,
+        | OpKind::Waterline(_)
+        | OpKind::Vcarve(_) => None,
         OpKind::Zlevel(z) => z.adaptive.as_ref().map(|a| a.target_engagement_deg),
     }
 }

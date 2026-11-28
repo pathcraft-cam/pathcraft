@@ -1,0 +1,754 @@
+//! V-carving: a V-bit follows the medial axis of 2D regions at the depth where it is as wide as
+//! the region, so its flanks cut the drawn outline at the top and sloped walls below it.
+//!
+//! Source: the medial axis transform, H. Blum, "A transformation for extracting new descriptors
+//! of shape", in W. Wathen-Dunn (ed.), "Models for the Perception of Speech and Visual Form",
+//! MIT Press 1967: a region is the union of its maximal inscribed discs, whose centres are the
+//! medial axis and whose radii are the clearance r along it (`geom::medial_axis`, M5.6). The
+//! depth is elementary geometry of the cone (`pathcraft_tool`, module docs): a cone of half
+//! angle θ with a tip flat of radius a, its tip h below the top, cuts the disc of radius
+//! a + h·tan θ out of the top plane. It cuts exactly the maximal disc of radius r at
+//!
+//! ```text
+//! h(r) = (r − a) / tan θ
+//! ```
+//!
+//! and no deeper tip keeps both walls. The cone at an axis point lies inside the cones of the
+//! discs around it, so the tool moving along the axis at h(r) carves the surface whose depth at
+//! a point p of the region is (d(p) − a) / tan θ, d being the distance to the outline: walls at
+//! the bit's angle from the outline down, meeting along the axis. In a convex corner r falls
+//! to 0 and the tool rises to the top, which is what keeps the corner sharp.
+//!
+//! # The path
+//!
+//! Each selected region's axis is a graph of edges whose points carry r, with r linear between
+//! two points within the axis tolerance ([`AXIS_TOL`], in position and radius). The edges are
+//! joined into trails (walks that use every edge once: from a node with an odd number of unused
+//! edges, a corner first, along the unused edge of lowest index until none is left), so an
+//! axis whose nodes with an odd number of edges (corners and junctions of three) number n is
+//! cut in n/2 chains, the fewest there are. A disc's axis is one node: a single plunge.
+//!
+//! - **Wall margin.** The clearance is taken [`margin`] smaller than it is, so that the
+//!   coordinates the post rounds to 0.001 mm never cut into a wall (as `WALL_MARGIN` for the
+//!   end mills; a rounded height moves a flank sideways by tan θ times as much). The tool
+//!   therefore leaves the top that much before a corner.
+//! - **Corner branches of a nearly straight vertex.** A polyline that stands for a curve has a
+//!   branch into every vertex. Leaving out the branch into a corner of turn ε, from the node of
+//!   clearance r it leaves, leaves a sliver r·(1/cos(ε/2) − 1) wide at the vertex; branches
+//!   whose sliver is below [`SLIVER`] are not cut.
+//! - **Depth limits.** The tip never goes below the bit's cutting depth (the height of its
+//!   cone, where the body begins, at most the flute length) nor below `heights.bottom` (the
+//!   operation's maximum depth, when given). Where h(r) is more, the tool follows the axis at
+//!   the limit: an info (`depth_limited`) names the limit and the deepest place, and since the
+//!   bit is then narrower than the region, the strips along both walls stay uncut: an
+//!   `unreachable` warning with the widest strip and the wall point beside it.
+//! - **A tip flat** wider than the region (r < a, every sharp corner of a region when a > 0)
+//!   cuts nothing there: an `unreachable` warning with the length of axis and the first place.
+//! - **Passes.** With `heights.step_down` the carving is cut in levels spread evenly down to
+//!   its deepest point: pass k follows the axis at min(h, level k) wherever h is below level
+//!   k − 1, so no pass repeats what the one before finished.
+//! - **Descent.** A move that descends steeper than the tool's ramp limit is an error naming
+//!   it; the path is never flattened to fit.
+//!
+//! Every chain is entered by a plunge onto its first point (no depth at a corner) with the
+//! stock top as the material under the tool: the oracle sweeps a rapid as the bit's body
+//! cylinder, which does not fit the groove an earlier pass cut.
+
+#[cfg(test)]
+mod tests;
+
+use crate::Chain;
+use crate::Context;
+use crate::Diagnostic;
+use crate::Plan;
+use crate::Severity;
+use crate::Strategy;
+use crate::StrategyError;
+use crate::Toolpath;
+use crate::WALL_MARGIN;
+use crate::code;
+use crate::fixed_axis;
+use crate::planar;
+use pathcraft_geom::GeomError;
+use pathcraft_geom::MedialAxis;
+use pathcraft_geom::MedialAxisError;
+use pathcraft_geom::MedialNodeKind;
+use pathcraft_geom::MedialOptions;
+use pathcraft_geom::MedialPoint;
+use pathcraft_geom::Vec2;
+use pathcraft_geom::Vec3;
+use pathcraft_geom::m;
+use pathcraft_geom::medial_axis_cancellable;
+use pathcraft_job::Vcarve;
+use pathcraft_tool::Cutter;
+
+/// How far (mm) the path's straight moves may be from the medial axis, in position and in
+/// clearance radius (`geom::MedialOptions::tolerance`).
+pub const AXIS_TOL: f64 = 1e-3;
+/// A corner branch is left out when the sliver it would cut at its vertex is narrower than
+/// this (mm), far below the oracle's leftover tolerance (module docs).
+pub const SLIVER: f64 = 1e-3;
+/// Caps on input-sized work (AGENTS.md rule 3).
+pub const MAX_LEVELS: usize = 10_000;
+pub const MAX_POINTS: usize = 5_000_000;
+
+/// Depths closer than this (mm) are equal.
+const EPS: f64 = 1e-9;
+
+/// How much (mm) smaller than it is the clearance is taken for a cone of flank slope `t`
+/// (tan θ): the post's rounding moves the path sideways by up to 0.0007 mm and its height by
+/// 0.0005 mm, which moves a flank sideways by `t` times that.
+pub fn margin(t: f64) -> f64 {
+    WALL_MARGIN * (1.0 + t)
+}
+
+/// The V-bit as the carving needs it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Bit {
+    /// Radius of the tip flat (mm).
+    a: f64,
+    /// tan θ of the half angle.
+    t: f64,
+    /// The deepest the tip may cut (mm): the cone's height, at most the flute length.
+    reach: f64,
+    /// Whether `reach` is the flute length (else the cone's height).
+    by_flutes: bool,
+}
+
+impl Bit {
+    fn of(ctx: &Context) -> Result<Bit, StrategyError> {
+        let tool = &ctx.tool;
+        let at = format!("{}/tool", ctx.op_pointer);
+        let refuse = |what: String| Err(StrategyError::new(code::UNSUPPORTED, at.clone(), what));
+        let (d, tip_d) = match tool.cutter {
+            Cutter::Vbit { d, tip_d, .. } => (d, tip_d),
+            Cutter::Flat { .. }
+            | Cutter::Ball { .. }
+            | Cutter::Bull { .. }
+            | Cutter::Chamfer { .. }
+            | Cutter::Engraver { .. } => {
+                return refuse(format!(
+                    "vcarve cuts with V-bits only: tool T{} ({}) is a {} (cutter kind `{}`)",
+                    tool.number,
+                    tool.name,
+                    tool.cutter.kind_name(),
+                    tool.cutter.kind()
+                ));
+            }
+        };
+        if tool.measured_d.is_some() {
+            // `Tool::validate` refuses it too: a cone's cut width comes from its angle and tip.
+            return refuse(format!(
+                "tool T{} ({}) has a measured diameter, which says nothing about a V-bit's \
+                 angle or tip; remove `measured_d`",
+                tool.number, tool.name
+            ));
+        }
+        let cone = tool.cutter.cone_height().filter(|h| *h > 0.0);
+        let (Some(cone), true) = (cone, tool.flute_length > 0.0) else {
+            return Err(StrategyError::new(
+                code::INVALID_VALUE,
+                at,
+                format!(
+                    "tool T{} ({}) is no V-bit this operation can cut with: its angle, tip, \
+                     diameter and flute length must give a cone of some height",
+                    tool.number, tool.name
+                ),
+            ));
+        };
+        let a = tip_d / 2.0;
+        // tan θ from the tool's own cone, so the depth is the inverse of `Cutter::radius_at`.
+        let t = (d / 2.0 - a) / cone;
+        let by_flutes = tool.flute_length < cone;
+        Ok(Bit {
+            a,
+            t,
+            reach: cone.min(tool.flute_length),
+            by_flutes,
+        })
+    }
+
+    /// The depth h(r) at which the bit is as wide as a disc of clearance `r` (module docs),
+    /// with the wall margin; at most 0 where the tip flat does not fit.
+    fn depth(&self, r: f64) -> f64 {
+        (r - margin(self.t) - self.a) / self.t
+    }
+}
+
+/// A point of a trail: where, the depth the walls ask for there (at most 0: not cut), the
+/// clearance and a wall point at that distance.
+#[derive(Debug, Clone, Copy)]
+struct Want {
+    p: Vec2,
+    h: f64,
+    r: f64,
+    wall: Vec2,
+}
+
+/// The axis as trails (module docs): each a walk along edges, as points. Corner branches
+/// narrower than [`SLIVER`] are left out. A node without edges is a trail of one point.
+fn trails(axis: &MedialAxis) -> Vec<Vec<MedialPoint>> {
+    let n = axis.nodes.len();
+    let node = |i: u32| axis.nodes.get(i as usize);
+    // The edges that are cut.
+    let kept: Vec<bool> = axis
+        .edges
+        .iter()
+        .map(|e| {
+            let (Some(a), Some(b)) = (node(e.a), node(e.b)) else {
+                return false;
+            };
+            let sliver = |corner: &pathcraft_geom::MedialNode,
+                          other: &pathcraft_geom::MedialNode| {
+                match corner.kind {
+                    MedialNodeKind::Corner { turn } => {
+                        let c = m::cos(turn / 2.0);
+                        // A turn of π or more has no sliver to measure: keep the branch.
+                        (c > 0.0).then(|| other.r * (1.0 / c - 1.0))
+                    }
+                    MedialNodeKind::ArcCentre | MedialNodeKind::Inner => None,
+                }
+            };
+            let narrow = |s: Option<f64>| s.is_some_and(|s| s < SLIVER);
+            e.points.len() >= 2 && !narrow(sliver(a, b)) && !narrow(sliver(b, a))
+        })
+        .collect();
+    // Each node's edges in index order; a loop edge is listed at both of its ends.
+    let mut at_node: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (k, e) in axis.edges.iter().enumerate() {
+        if kept.get(k) != Some(&true) {
+            continue;
+        }
+        for end in [e.a, e.b] {
+            if let Some(list) = at_node.get_mut(end as usize) {
+                list.push(k);
+            }
+        }
+    }
+    let mut used = vec![false; axis.edges.len()];
+    let unused_at = |i: usize, used: &[bool]| -> usize {
+        at_node.get(i).map_or(0, |l| {
+            // A loop edge is listed twice and counts twice, as a node's degree does.
+            l.iter().filter(|&&k| used.get(k) == Some(&false)).count()
+        })
+    };
+    let is_corner = |i: usize| {
+        matches!(
+            axis.nodes.get(i).map(|n| n.kind),
+            Some(MedialNodeKind::Corner { .. })
+        )
+    };
+    let mut out: Vec<Vec<MedialPoint>> = Vec::new();
+    loop {
+        // Odd nodes first (a walk from one ends in another, so none is entered twice), corners
+        // before the others; then any node left (closed walks).
+        let odd = |want_corner: bool, used: &[bool]| {
+            (0..n).find(|&i| unused_at(i, used) % 2 == 1 && (!want_corner || is_corner(i)))
+        };
+        let Some(start) = odd(true, &used)
+            .or_else(|| odd(false, &used))
+            .or_else(|| (0..n).find(|&i| unused_at(i, &used) > 0))
+        else {
+            break;
+        };
+        let mut trail: Vec<MedialPoint> = Vec::new();
+        let mut here = start;
+        while let Some(&k) = at_node
+            .get(here)
+            .and_then(|l| l.iter().find(|&&k| used.get(k) == Some(&false)))
+        {
+            if let Some(u) = used.get_mut(k) {
+                *u = true;
+            }
+            let Some(e) = axis.edges.get(k) else { break };
+            let forward = e.a as usize == here;
+            let pts: Box<dyn Iterator<Item = &MedialPoint>> = if forward {
+                Box::new(e.points.iter())
+            } else {
+                Box::new(e.points.iter().rev())
+            };
+            for (i, q) in pts.enumerate() {
+                // The edge starts on the point the trail stands on.
+                if i == 0 && !trail.is_empty() {
+                    continue;
+                }
+                // Walking an edge backwards swaps its sides.
+                trail.push(if forward {
+                    *q
+                } else {
+                    MedialPoint {
+                        left: q.right,
+                        right: q.left,
+                        ..*q
+                    }
+                });
+            }
+            here = if forward { e.b } else { e.a } as usize;
+        }
+        if trail.len() >= 2 {
+            out.push(trail);
+        }
+    }
+    // Nodes without an edge that is cut, other than the corners whose branch was left out: a
+    // disc's centre, or the centre of a polygon that stands for one. A single plunge.
+    for (i, nd) in axis.nodes.iter().enumerate() {
+        let bare = at_node.get(i).is_none_or(Vec::is_empty);
+        if bare && !is_corner(i) {
+            out.push(vec![MedialPoint {
+                p: nd.p,
+                r: nd.r,
+                left: nd.p,
+                right: nd.p,
+            }]);
+        }
+    }
+    out
+}
+
+/// The pieces of `trail` a pass cuts: where the wanted depth is more than `hi` (what the passes
+/// before cut), at the depth min(wanted, `lo`). Each piece is a list of (point, depth) with at
+/// least two different points; a trail of one point gives that point when it is deeper than
+/// `hi`.
+fn pass(trail: &[Want], hi: f64, lo: f64) -> Vec<Vec<(Vec2, f64)>> {
+    let mut out: Vec<Vec<(Vec2, f64)>> = Vec::new();
+    if let [only] = trail {
+        if only.h > hi + EPS {
+            out.push(vec![(only.p, only.h.min(lo))]);
+        }
+        return out;
+    }
+    let mut cur: Vec<(Vec2, f64)> = Vec::new();
+    let flush = |cur: &mut Vec<(Vec2, f64)>, out: &mut Vec<Vec<(Vec2, f64)>>| {
+        let moved = cur
+            .first()
+            .is_some_and(|f| cur.iter().any(|q| q.0 != f.0 || q.1 != f.1));
+        if moved {
+            out.push(std::mem::take(cur));
+        } else {
+            cur.clear();
+        }
+    };
+    for w in trail.windows(2) {
+        let (Some(&u), Some(&v)) = (w.first(), w.get(1)) else {
+            continue;
+        };
+        // Where the wanted depth crosses `hi` and `lo` inside the move.
+        let mut cuts = [0.0, 1.0, 1.0, 1.0];
+        let mut n = 1;
+        for level in [hi, lo] {
+            let (du, dv) = (u.h - level, v.h - level);
+            if (du < 0.0) != (dv < 0.0) && du != dv {
+                let s = du / (du - dv);
+                if s > 0.0
+                    && s < 1.0
+                    && let Some(c) = cuts.get_mut(n)
+                {
+                    *c = s;
+                    n += 1;
+                }
+            }
+        }
+        let stops = cuts.get_mut(..=n).unwrap_or(&mut []);
+        stops.sort_by(f64::total_cmp);
+        let at = |s: f64| (u.p + (v.p - u.p) * s, u.h + (v.h - u.h) * s);
+        for pair in stops.windows(2) {
+            let (Some(&s0), Some(&s1)) = (pair.first(), pair.get(1)) else {
+                continue;
+            };
+            if s1 <= s0 {
+                continue;
+            }
+            let (_, mid) = at(0.5 * (s0 + s1));
+            if mid > hi + EPS {
+                for s in [s0, s1] {
+                    // The ends of the move are its own points, exactly.
+                    let (p, h) = if s == 0.0 {
+                        (u.p, u.h)
+                    } else if s == 1.0 {
+                        (v.p, v.h)
+                    } else {
+                        at(s)
+                    };
+                    let q = (p, h.clamp(hi, lo));
+                    if cur.last() != Some(&q) {
+                        cur.push(q);
+                    }
+                }
+            } else {
+                flush(&mut cur, &mut out);
+            }
+        }
+    }
+    flush(&mut cur, &mut out);
+    out
+}
+
+/// What a region's trails leave uncut, for its diagnostics.
+#[derive(Debug, Clone, Copy, Default)]
+struct Left {
+    /// Length of axis (mm) where the wanted depth is beyond the limit, the deepest wanted depth
+    /// and its place (axis point, clearance, wall point).
+    limited: f64,
+    deepest: Option<Want>,
+    /// Length of axis (mm) where the tip flat does not fit, and the first such place.
+    flat: f64,
+    flat_at: Option<Vec2>,
+}
+
+impl Left {
+    /// Measures `trail` against the depth `limit` and the tip radius `a`.
+    fn add(&mut self, trail: &[Want], limit: f64, a: f64) {
+        // The length of the move u→v on which `f` (linear along it) is above `level`.
+        let above = |fu: f64, fv: f64, level: f64, len: f64| -> f64 {
+            let (du, dv) = (fu - level, fv - level);
+            if du <= 0.0 && dv <= 0.0 {
+                0.0
+            } else if du >= 0.0 && dv >= 0.0 {
+                len
+            } else {
+                len * du.max(dv) / (du.max(dv) - du.min(dv))
+            }
+        };
+        for q in trail {
+            if q.h > limit + EPS && self.deepest.is_none_or(|d| q.h > d.h) {
+                self.deepest = Some(*q);
+            }
+        }
+        if let [only] = trail
+            && only.r < a
+        {
+            self.flat_at = self.flat_at.or(Some(only.p));
+        }
+        for w in trail.windows(2) {
+            let (Some(u), Some(v)) = (w.first(), w.get(1)) else {
+                continue;
+            };
+            let len = (v.p - u.p).length();
+            self.limited += above(u.h, v.h, limit + EPS, len);
+            // Below the tip radius: −r above −a.
+            let short = above(-u.r, -v.r, -a, len);
+            if short > 0.0 {
+                self.flat += short;
+                self.flat_at = self.flat_at.or(Some(if u.r < v.r { u.p } else { v.p }));
+            }
+        }
+    }
+}
+
+impl Strategy for Vcarve {
+    fn plan(&self, ctx: &Context) -> Result<Plan, StrategyError> {
+        let op = ctx.op_pointer.as_str();
+        let axis = fixed_axis(&ctx.tool_axis, op)?;
+        let bit = Bit::of(ctx)?;
+        let err = |code, field: &str, msg: String| {
+            Err(StrategyError::new(code, format!("{op}{field}"), msg))
+        };
+        let h = ctx.heights;
+        for (name, v) in [
+            ("allowance_xy", h.allowance_xy),
+            ("allowance_z", h.allowance_z),
+        ] {
+            if v.is_some_and(|v| v != 0.0) {
+                return err(
+                    code::UNSUPPORTED,
+                    &format!("/heights/{name}"),
+                    "V-carving cuts the drawn outline with the bit's flanks; leaving an \
+                     allowance is not implemented"
+                        .to_owned(),
+                );
+            }
+        }
+        let top = h.top.unwrap_or(ctx.stock.max.z);
+        if !top.is_finite() {
+            return err(
+                code::INVALID_VALUE,
+                "/heights/top",
+                "must be finite".to_owned(),
+            );
+        }
+        // The operation's maximum depth, when it gives one.
+        let own = match h.bottom {
+            Some(b) if !(b.is_finite() && b < top - EPS) => {
+                return err(
+                    code::INVALID_VALUE,
+                    "/heights/bottom",
+                    format!("{b} is not below the top {top}"),
+                );
+            }
+            Some(b) => Some(top - b),
+            None => None,
+        };
+        let by_bottom = own.is_some_and(|o| o < bit.reach);
+        let limit = own.map_or(bit.reach, |o| o.min(bit.reach));
+        if let Some(s) = h.step_down
+            && !(s.is_finite() && s > 0.0)
+        {
+            return err(
+                code::INVALID_VALUE,
+                "/heights/step_down",
+                format!("must be above 0 mm, is {s}"),
+            );
+        }
+
+        // Every region's trails with the depth its walls ask for.
+        let regions = planar::selected_regions(ctx, &ctx.select)?;
+        let opts = MedialOptions {
+            tolerance: AXIS_TOL,
+            ..MedialOptions::default()
+        };
+        let mut diagnostics = Vec::new();
+        let mut budget = MAX_POINTS;
+        let mut wanted: Vec<Vec<Vec<Want>>> = Vec::with_capacity(regions.len());
+        let mut deepest: f64 = 0.0;
+        for (ri, region) in regions.iter().enumerate() {
+            ctx.checkpoint()?;
+            let medial = medial_axis_cancellable(region, &opts, &ctx.cancel).map_err(|e| {
+                let at = format!("{op}/geometry");
+                match e {
+                    MedialAxisError::Cancelled => crate::cancelled(op),
+                    MedialAxisError::Geom(GeomError::TooComplex { .. }) => {
+                        StrategyError::new(code::TOO_LARGE, at, format!("region {ri}: {e}"))
+                    }
+                    MedialAxisError::Geom(_)
+                    | MedialAxisError::OutOfRange
+                    | MedialAxisError::Unresolved { .. } => {
+                        StrategyError::new(code::INVALID_VALUE, at, format!("region {ri}: {e}"))
+                    }
+                }
+            })?;
+            let mut left = Left::default();
+            let mut of_region = Vec::new();
+            for trail in trails(&medial) {
+                budget = budget.checked_sub(trail.len()).ok_or_else(|| {
+                    StrategyError::new(
+                        code::TOO_LARGE,
+                        format!("{op}/geometry"),
+                        format!("the centre lines have more than {MAX_POINTS} points"),
+                    )
+                })?;
+                let trail: Vec<Want> = trail
+                    .iter()
+                    .map(|q| Want {
+                        p: q.p,
+                        h: bit.depth(q.r),
+                        r: q.r,
+                        wall: q.left,
+                    })
+                    .collect();
+                if trail.iter().any(|q| !(q.h.is_finite() && q.p.is_finite())) {
+                    return err(
+                        code::INVALID_VALUE,
+                        "/geometry",
+                        format!("region {ri}: its centre line has a point that is not finite"),
+                    );
+                }
+                left.add(&trail, limit, bit.a);
+                deepest = trail.iter().fold(deepest, |d, q| d.max(q.h));
+                of_region.push(trail);
+            }
+            report(&mut diagnostics, ctx, ri, &left, &bit, limit, by_bottom);
+            wanted.push(of_region);
+        }
+        let depth = deepest.min(limit);
+        if depth <= EPS {
+            return err(
+                code::NOTHING_TO_CUT,
+                "/geometry",
+                "no region among the selection is wide enough for the bit to carve".to_owned(),
+            );
+        }
+        if top - depth < ctx.stock.min.z - EPS {
+            return err(
+                code::INVALID_VALUE,
+                "/heights/bottom",
+                format!(
+                    "the carving would reach {:.3}, below the stock bottom {}: the regions are \
+                     wider than the stock is thick for this bit; set `heights.bottom` to limit \
+                     the depth",
+                    top - depth,
+                    ctx.stock.min.z
+                ),
+            );
+        }
+
+        // The levels of the passes: one at the limit, or evenly spread down to the deepest cut.
+        let levels: Vec<f64> = match h.step_down {
+            None => vec![limit],
+            Some(step) => {
+                let n = (depth / step - EPS).ceil().max(1.0);
+                if !(n.is_finite() && n <= MAX_LEVELS as f64) {
+                    return err(
+                        code::TOO_LARGE,
+                        "/heights/step_down",
+                        format!("more than {MAX_LEVELS} passes"),
+                    );
+                }
+                let n = n as usize;
+                (1..=n)
+                    .map(|k| {
+                        if k == n {
+                            limit
+                        } else {
+                            depth * (k as f64 / n as f64)
+                        }
+                    })
+                    .collect()
+            }
+        };
+
+        let material_top = ctx.stock.max.z.max(top);
+        let ramp_limit = ctx.tool.ramp_limit();
+        let mut chains = Vec::new();
+        let mut budget = MAX_POINTS;
+        for (ri, of_region) in wanted.iter().enumerate() {
+            ctx.checkpoint()?;
+            let mut hi = 0.0;
+            for &lo in &levels {
+                for trail in of_region {
+                    for piece in pass(trail, hi, lo) {
+                        budget = budget.checked_sub(piece.len()).ok_or_else(|| {
+                            StrategyError::new(
+                                code::TOO_LARGE,
+                                format!("{op}/heights/step_down"),
+                                format!("the passes have more than {MAX_POINTS} points"),
+                            )
+                        })?;
+                        let points: Vec<Vec3> = piece
+                            .iter()
+                            .map(|&(p, d)| Vec3::new(p.x, p.y, top - d))
+                            .collect();
+                        check_descent(ctx, &points, ramp_limit)?;
+                        chains.push(Chain {
+                            points,
+                            bends: Vec::new(),
+                            material_top,
+                            enters_material: true,
+                            dwell: None,
+                            group: ri,
+                            entry_room: 0.0,
+                            waste: None,
+                            lead_room: [0.0, 0.0],
+                            line_room: [0.0, 0.0],
+                            feed_scale: Vec::new(),
+                            power: Vec::new(),
+                        });
+                    }
+                }
+                hi = lo;
+            }
+        }
+        if chains.is_empty() {
+            return err(
+                code::NOTHING_TO_CUT,
+                "/geometry",
+                "no region among the selection is wide enough for the bit to carve".to_owned(),
+            );
+        }
+        Ok(Plan {
+            toolpath: Toolpath {
+                axis,
+                chains,
+                reorder: true,
+            },
+            diagnostics,
+        })
+    }
+}
+
+/// An error when a move of `points` descends steeper than the tool may ramp (`limit`, degrees
+/// from the plane normal to the tool axis; 90: it can plunge).
+fn check_descent(ctx: &Context, points: &[Vec3], limit: f64) -> Result<(), StrategyError> {
+    if limit >= 90.0 {
+        return Ok(());
+    }
+    for w in points.windows(2) {
+        let (Some(&a), Some(&b)) = (w.first(), w.get(1)) else {
+            continue;
+        };
+        let drop = a.z - b.z;
+        if drop <= EPS {
+            continue;
+        }
+        let angle = m::atan2(drop, (b.xy() - a.xy()).length()).to_degrees();
+        if angle > limit + 1e-9 {
+            return Err(StrategyError::new(
+                code::INVALID_VALUE,
+                format!("{}/tool", ctx.op_pointer),
+                format!(
+                    "the centre line descends at {angle:.1}° near {}, steeper than tool T{} \
+                     ({}) may ramp ({limit}°): V-carving needs a bit that cuts at its centre",
+                    a.xy(),
+                    ctx.tool.number,
+                    ctx.tool.name
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Region `ri`'s diagnostics for what its trails leave (module docs).
+fn report(
+    out: &mut Vec<Diagnostic>,
+    ctx: &Context,
+    ri: usize,
+    left: &Left,
+    bit: &Bit,
+    limit: f64,
+    by_bottom: bool,
+) {
+    let pointer = format!("{}/geometry", ctx.op_pointer);
+    if let Some(d) = left.deepest {
+        let which = if by_bottom {
+            "the operation's maximum depth (`heights.bottom`)".to_owned()
+        } else if bit.by_flutes {
+            format!("the flute length of tool T{}", ctx.tool.number)
+        } else {
+            format!(
+                "the cutting depth of tool T{} (the height of its cone)",
+                ctx.tool.number
+            )
+        };
+        out.push(Diagnostic {
+            severity: Severity::Info,
+            code: code::DEPTH_LIMITED,
+            pointer: pointer.clone(),
+            message: format!(
+                "region {ri}: carving to its walls would take the bit {:.3} mm deep at {}, \
+                 where the region is {:.3} mm wide; the depth is limited to {limit:.3} mm by \
+                 {which}, along {:.3} mm of the centre lines",
+                d.h,
+                d.p,
+                2.0 * d.r,
+                left.limited
+            ),
+        });
+        // At the limit the bit is this much narrower than the region, on each side.
+        let strip = (d.h - limit) * bit.t;
+        out.push(Diagnostic {
+            severity: Severity::Warning,
+            code: code::UNREACHABLE,
+            pointer: pointer.clone(),
+            message: format!(
+                "region {ri}: at the limited depth the bit does not reach the walls: a strip \
+                 up to {strip:.3} mm wide is left uncut along them, the widest at the wall \
+                 near {} (the tool passes at {})",
+                d.wall, d.p
+            ),
+        });
+    }
+    if let Some(p) = left.flat_at {
+        out.push(Diagnostic {
+            severity: Severity::Warning,
+            code: code::UNREACHABLE,
+            pointer,
+            message: format!(
+                "region {ri}: narrower than the bit's tip flat ({} mm) along {:.3} mm of its \
+                 centre lines, first near {p}; it is not carved there (a tip flat leaves every \
+                 sharp corner so)",
+                2.0 * bit.a,
+                left.flat
+            ),
+        });
+    }
+}
