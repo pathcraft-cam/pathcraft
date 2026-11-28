@@ -277,15 +277,16 @@ impl<'a> Surface<'a> {
     /// The highest tip height the pieces above the flutes ask for at `p`, above `at_least`
     /// (`None`: none asks for more), each widened by `widen_by` (0: the pieces themselves);
     /// with which piece asked for the most. A piece is skipped where the part within its reach
-    /// stays below what it would need to ask for more.
+    /// stays below what it would need to ask for more; each piece dropped spends a query.
     fn body_height(
-        &self,
+        &mut self,
         p: Vec2,
         at_least: f64,
         widen_by: f64,
     ) -> Result<Option<(f64, Kind)>, SurfaceError> {
         let mut best: Option<(f64, Kind)> = None;
-        for s in &self.body {
+        for i in 0..self.body.len() {
+            let Some(&s) = self.body.get(i) else { break };
             let floor = best.map_or(at_least, |b| b.0);
             let cutter = if widen_by > 0.0 {
                 widen(s.grown, widen_by)
@@ -300,6 +301,7 @@ impl<'a> Surface<'a> {
                     Some(_) => {}
                 }
             }
+            self.spend()?;
             let c = if widen_by > 0.0 {
                 DropCutter::new(self.bvh, &cutter, UnitVec3::Z)?
                     .drop_at(Vec3::new(p.x, p.y, 0.0))?
