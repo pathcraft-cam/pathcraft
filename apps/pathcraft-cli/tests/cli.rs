@@ -296,6 +296,222 @@ fn run_writes_a_verified_program_and_verify_reads_it() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+/// A job with a 20 × 10 mm tag drawn in `tag.dxf`, profiled from outside with the 6 mm end
+/// mill on a 100 × 60 mm stock, in `dir`.
+fn tag_job(dir: &Path) {
+    let mut dxf = String::from(
+        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n\
+         0\nLWPOLYLINE\n8\n0\n90\n4\n70\n1\n",
+    );
+    for (x, y) in [(0, 0), (20, 0), (20, 10), (0, 10)] {
+        dxf += &format!("10\n{x}\n20\n{y}\n");
+    }
+    dxf += "0\nENDSEC\n0\nEOF\n";
+    let job = example_job_with(|v| {
+        v["parts"] = json!([{
+            "id": "tag",
+            "source": { "path": "tag.dxf", "sha256": sha256::hex(dxf.as_bytes()), "format": "dxf" },
+            "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 21]]
+        }]);
+        v["setups"][0]["stock"]["shape"]["box"] = json!({ "min": [0, 0, 0], "max": [100, 60, 21] });
+        v["setups"][0]["operations"][0]["kind"] = json!({ "profile": {} });
+        v["setups"][0]["operations"][0]["heights"] = json!({ "bottom": -3.0 });
+    });
+    std::fs::write(dir.join("tag.dxf"), dxf).unwrap();
+    std::fs::write(
+        dir.join("job.json"),
+        serde_json::to_vec_pretty(&job).unwrap(),
+    )
+    .unwrap();
+}
+
+/// `nest` writes the job with the placements `call job.nest` gives, the same bytes for the same
+/// seed; the written job runs and verifies; a nest that fails writes nothing.
+#[test]
+fn nest_writes_the_nested_job() {
+    let d = tempdir("nest");
+    tag_job(&d);
+    let before = std::fs::read(d.join("job.json")).unwrap();
+    let args = [
+        "--copies", "tag=5", "--gap", "1", "--seed", "7", "--budget", "8",
+    ];
+    let nest = |out: &str| {
+        run(
+            &d,
+            &[&["nest", "job.json", "-o", out][..], &args[..]].concat(),
+        )
+    };
+    let (code, v) = nest("nested.json");
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["ok"], json!(true));
+    let value = &v["value"];
+    assert_eq!(value["separation"], json!(7.0));
+    assert_eq!(value["gap"], json!(1.0));
+    assert_eq!(value["seed"], json!(7));
+    assert_eq!(value["budget"], json!(8));
+    assert_eq!(value["instances"].as_array().unwrap().len(), 5);
+    assert!(value["min_gap"].as_f64().unwrap() >= 7.0, "{v}");
+    assert!(value.get("job").is_none());
+    assert_eq!(value["written"]["path"], json!("nested.json"));
+    let bytes = std::fs::read(d.join("nested.json")).unwrap();
+    assert_eq!(value["written"]["sha256"], json!(sha256::hex(&bytes)));
+    assert_eq!(std::fs::read(d.join("job.json")).unwrap(), before);
+
+    // The file holds what `call job.nest` returns for the same parameters.
+    let stored: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(stored["setups"][0]["nesting"]["gap"], json!(1.0));
+    assert_eq!(
+        stored["setups"][0]["nesting"]["instances"],
+        value["instances"]
+    );
+    let params = json!({
+        "path": "job.json", "parts": [{ "part": "tag", "copies": 5 }],
+        "gap": 1, "seed": 7, "budget": 8
+    });
+    let (code, called) = run(&d, &["call", "job.nest", &params.to_string()]);
+    assert_eq!(code, 0, "{called}");
+    assert_eq!(called["value"]["job"], stored);
+
+    // The same seed gives the same bytes; the job file itself may be the output.
+    let (code, _) = nest("again.json");
+    assert_eq!(code, 0);
+    assert_eq!(std::fs::read(d.join("again.json")).unwrap(), bytes);
+    std::fs::copy(d.join("job.json"), d.join("own.json")).unwrap();
+    let (code, v) = run(
+        &d,
+        &[&["nest", "own.json", "-o", "own.json"][..], &args[..]].concat(),
+    );
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(std::fs::read(d.join("own.json")).unwrap(), bytes);
+    // Nested again without options it keeps its instances and its gap.
+    let (code, v) = run(&d, &["nest", "own.json", "-o", "own.json", "--seed", "7"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["value"]["instances"].as_array().unwrap().len(), 5);
+    assert_eq!(v["value"]["separation"], json!(7.0));
+
+    // The nested job is a job like any other: it runs and verifies.
+    let (code, v) = run(&d, &["run", "nested.json", "-o", "out.nc"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["value"]["report"]["pass"], json!(true));
+    assert!(d.join("out.nc").exists());
+
+    // Too many copies: exit code 1, the instances named, nothing written.
+    let (code, v) = run(
+        &d,
+        &["nest", "job.json", "-o", "full.json", "--copies", "tag=80"],
+    );
+    assert_eq!((code, v["ok"].clone()), (1, json!(false)), "{v}");
+    assert_eq!(v["error"]["code"], json!("does_not_fit"));
+    assert!(!d.join("full.json").exists());
+    let (code, v) = run(
+        &d,
+        &["nest", "job.json", "-o", "full.json", "--copies", "lid=2"],
+    );
+    assert_eq!(
+        (code, v["error"]["code"].clone()),
+        (1, json!("unknown_reference"))
+    );
+    // Bad usage: no output, a count that is none.
+    for bad in [
+        &["nest", "job.json"][..],
+        &["nest", "job.json", "-o", "x.json", "--copies", "tag"],
+        &["nest", "job.json", "-o", "x.json", "--gap", "nan"],
+    ] {
+        let (code, _) = run(&d, bad);
+        assert_eq!(code, 2, "{bad:?}");
+    }
+    assert!(!d.join("full.json").exists() && !d.join("x.json").exists());
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// `--copies <part>=0` places none of a part: one the setup machines stays where it lies
+/// (`fixed`) and the others are packed around it; with no copy of anything there is nothing to
+/// nest and nothing is written.
+#[test]
+fn nest_with_no_copy_of_a_part_leaves_it_where_it_lies() {
+    let d = tempdir("nest-zero");
+    tag_job(&d);
+    // A second part, a 20 × 10 mm lid drawn at (60, 30), profiled like the tag.
+    let mut dxf = String::from(
+        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n\
+         0\nLWPOLYLINE\n8\n0\n90\n4\n70\n1\n",
+    );
+    for (x, y) in [(60, 30), (80, 30), (80, 40), (60, 40)] {
+        dxf += &format!("10\n{x}\n20\n{y}\n");
+    }
+    dxf += "0\nENDSEC\n0\nEOF\n";
+    let mut job: Value =
+        serde_json::from_slice(&std::fs::read(d.join("job.json")).unwrap()).unwrap();
+    let mut lid = job["parts"][0].clone();
+    lid["id"] = json!("lid");
+    lid["source"]["path"] = json!("lid.dxf");
+    lid["source"]["sha256"] = json!(sha256::hex(dxf.as_bytes()));
+    job["parts"].as_array_mut().unwrap().push(lid);
+    let mut op = job["setups"][0]["operations"][0].clone();
+    op["id"] = json!("op-lid");
+    op["geometry"] = json!({ "part": "lid" });
+    job["setups"][0]["operations"][0]["geometry"] = json!({ "part": "tag" });
+    job["setups"][0]["operations"]
+        .as_array_mut()
+        .unwrap()
+        .push(op);
+    std::fs::write(d.join("lid.dxf"), dxf).unwrap();
+    std::fs::write(d.join("job.json"), serde_json::to_vec_pretty(&job).unwrap()).unwrap();
+
+    let (code, v) = run(
+        &d,
+        &[
+            "nest",
+            "job.json",
+            "-o",
+            "nested.json",
+            "--copies",
+            "tag=3",
+            "--copies",
+            "lid=0",
+            "--seed",
+            "7",
+        ],
+    );
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["value"]["fixed"], json!(["lid"]));
+    let inst = v["value"]["instances"].as_array().unwrap();
+    assert_eq!(inst.len(), 3);
+    assert!(inst.iter().all(|i| i["part"] == json!("tag")), "{v}");
+    let stored: Value =
+        serde_json::from_slice(&std::fs::read(d.join("nested.json")).unwrap()).unwrap();
+    assert_eq!(
+        stored["setups"][0]["nesting"]["instances"],
+        v["value"]["instances"]
+    );
+    // The lid is machined where it lies, the tags around it: the job runs and verifies.
+    let (code, v) = run(&d, &["run", "nested.json", "-o", "out.nc"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["value"]["report"]["pass"], json!(true));
+
+    // No copy of any part: the command refuses, and writes nothing.
+    let (code, v) = run(
+        &d,
+        &[
+            "nest",
+            "job.json",
+            "-o",
+            "none.json",
+            "--copies",
+            "tag=0",
+            "--copies",
+            "lid=0",
+        ],
+    );
+    assert_eq!(
+        (code, v["error"]["code"].clone()),
+        (1, json!("invalid_params")),
+        "{v}"
+    );
+    assert!(!d.join("none.json").exists());
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 /// M0 exit criterion: `pathcraft-cli run` and the same call through MCP `job_run` produce
 /// byte-identical output, and both include a passing verify report.
 #[test]

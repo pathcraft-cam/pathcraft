@@ -449,6 +449,29 @@ fn directory(path: &str) -> &str {
         .unwrap_or_default()
 }
 
+/// A `part_paths_relative` warning for each relative part path of `job` when it is written to
+/// `path` in another directory than that of `old` (the file it came from, if any).
+pub(crate) fn part_path_warnings(job: &Job, old: Option<&str>, path: &str) -> Vec<Diagnostic> {
+    let moved = old.is_none_or(|old| directory(old) != directory(path));
+    let mut diagnostics = Vec::new();
+    for (i, part) in job.parts.iter().enumerate() {
+        let rel = &part.source.path;
+        if moved && !is_absolute(rel) {
+            diagnostics.push(Diagnostic::new(
+                Severity::Warning,
+                code::PART_PATHS_RELATIVE,
+                format!(
+                    "part path `{rel}` is relative; it is now read from the directory of {path}"
+                ),
+                Some(Location::Job {
+                    pointer: format!("/parts/{i}/source/path"),
+                }),
+            ));
+        }
+    }
+    diagnostics
+}
+
 impl Command for Save {
     const ID: &'static str = "job.save";
     type Params = SaveParams;
@@ -491,26 +514,7 @@ impl Command for Save {
             CommandError::new(code::INVALID_PARAMS, "the job has no file yet; give `path`")
                 .at(param("/path"))
         })?;
-        let mut diagnostics = Vec::new();
-        let moved = d
-            .path
-            .as_deref()
-            .is_none_or(|old| directory(old) != directory(&path));
-        for (i, part) in d.job().parts.iter().enumerate() {
-            let rel = &part.source.path;
-            if moved && !is_absolute(rel) {
-                diagnostics.push(Diagnostic::new(
-                    Severity::Warning,
-                    code::PART_PATHS_RELATIVE,
-                    format!(
-                        "part path `{rel}` is relative; it is now read from the directory of {path}"
-                    ),
-                    Some(Location::Job {
-                        pointer: format!("/parts/{i}/source/path"),
-                    }),
-                ));
-            }
-        }
+        let diagnostics = part_path_warnings(d.job(), d.path.as_deref(), &path);
         let text = d.job().to_json();
         ctx.host.write(&path, text.as_bytes()).map_err(|e| {
             CommandError::new(code::IO, format!("cannot write {path}: {e}")).at(Location::File {

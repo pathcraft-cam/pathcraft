@@ -68,7 +68,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L1 | `pathcraft-ir` | Machine-neutral toolpath IR (§4) | L0 |
 | L1 | `pathcraft-import` | DXF, SVG, 3MF and STEP (§3) to geom/mesh; tessellation. Takes `&[u8]`, never touches the file system | L0 |
 | L2 | `pathcraft-strategy` | One module per operation kind (`facing`, `profile`, `pocket`, `adaptive`, `drill`, `dropcutter`, `waterline`, `zlevel`) behind a common `Strategy` trait, plus the shared selection, track, slope and unreachable-material code, the area an operation cuts (`area`), a setup's in-process material (`material`), engagement geometry (`engagement`), feed modulation (`feed`), 3D rest machining (`rest3d`), a part's outline for nesting (`outline`) and the order-preserving parallel map (`par`, §10) | L0, L1 |
-| L2 | `pathcraft-nest` | Nesting: an outline as the packer's polygon (`shape`), the packing onto a sheet with holes with sparrow on jagua-rs (`pack`, behind the `nest` feature, ATTRIBUTION.md "Nesting"), the layout check in `f64` (`check`) | L0, L1 |
+| L2 | `pathcraft-nest` | Nesting: an outline as the packer's polygon (`shape`, several regions joined by `bridge`), the packing onto a sheet with holes with sparrow on jagua-rs (`pack`, behind the `nest` feature, ATTRIBUTION.md "Nesting"), the layout check in `f64` (`check`) | L0, L1 |
 | L3 | `pathcraft-linking` | Entries (plunge, ramp, helix), leads, retract policy, ordering, keep-down links, feeds within the machine's limits (`crates/linking/src/`) | L0–L2 |
 | L4 | `pathcraft-post` | Post processors: IR to joint values (inverse kinematics) to text, driven by dialect data (§6) | L0–L3 |
 | L4 | `pathcraft-gcode` | G-code lexer, parser and modal interpreter producing canonical motions (§7) | **geom only** |
@@ -404,11 +404,14 @@ instance carries the `placement` stored for it, and G-code follows from the file
   optimiser is not used: its collision tracker takes no holes and its container is a plain
   strip. The owner accepted this placement search, without compaction, as v1's packing
   (2026-11-23). The outlines go to the packer as simple polygons that hold them (holes filled, arcs
-  replaced by edges outside them, several regions by their convex hull), grown by half the
-  separation plus a margin for the packer's `f32`; its placements are checked with the true
+  replaced by edges outside them, several regions joined by thin bridges between their nearest
+  points, or by their convex hull where no bridge fits; `nest::shape`, `nest::bridge`), grown by
+  half the separation plus a margin for the packer's `f32`; its placements are checked with the true
   outlines in `f64` before they are stored, as one undo step, with the setup's `gap` and the
-  parts' `nest_rotations` when the command sets them (`gap`, `parts[].rotations`). Parts that
-  find no place are a `does_not_fit` error naming them.
+  parts' `nest_rotations` when the command sets them (`gap`, `parts[].rotations`). A job given
+  by path or inline comes back nested, or is written to `output` as `job.save` writes a job (the
+  CLI's `nest`), only after the check. Parts that find no place are a `does_not_fit` error
+  naming them.
 
 **Operations.** Each kind's fields and defaults are in the schema; its algorithm, with its
 source, in the strategy module's `//!` docs:
@@ -1332,9 +1335,9 @@ so `job.validate` is `job_validate`), with the params schema as `inputSchema` an
   refused. The machine library is loaded at start ("Where the data comes from"), not through
   the roots; the built-in examples (`builtin:…`) are readable without a root, never writable.
 * Commands whose docs are not `read_only` (they write files: `job.save`, `job.run` with an
-  output, `sim.render_png` with an output, `tools.save`) carry MCP's `destructiveHint`, the others
-  `readOnlyHint`, so hosts can ask the user before a write. Every tool carries
-  `openWorldHint: false`.
+  output, `job.nest` with an output, `sim.render_png` with an output, `tools.save`) carry MCP's
+  `destructiveHint`, the others `readOnlyHint`, so hosts can ask the user before a write. Every
+  tool carries `openWorldHint: false`.
 * **No machine control.** The registry has no command that talks to a machine (§1), so neither
   the MCP server nor the control channel can move one.
 * **Implementation:** a hand-rolled, synchronous stdio JSON-RPC loop with no dependency beyond
