@@ -413,6 +413,7 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
         sight,
         needle,
         part,
+        bvh: &bvh,
         shape: seen,
     };
     // Space is out of the tool's reach beyond the far corner of a square the vertex cutter just
@@ -748,6 +749,9 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
     })
 }
 
+/// Loops (each with its point count and its pieces) and the rooms that got none.
+type Traced = (Vec<(usize, Vec<Piece>)>, Vec<Room>);
+
 /// What traces the room the net did not see on a finer net.
 struct Fine<'a> {
     finder: &'a Finder<'a>,
@@ -767,11 +771,7 @@ impl Fine<'_> {
     /// finer net's spacing is a quarter of the net's, and a quarter of that again while a room
     /// has no loop through or beside its cell, down to what the search resolves and while the
     /// finer net is not too large.
-    fn loops(
-        &self,
-        group: &[Room],
-        drops: &mut usize,
-    ) -> Result<(Vec<(usize, Vec<Piece>)>, Vec<Room>), PlaceError> {
+    fn loops(&self, group: &[Room], drops: &mut usize) -> Result<Traced, PlaceError> {
         let mut best = (Vec::new(), group.to_vec());
         let mut hf = self.finder.net.h * narrow::PATCH_FRACTION;
         while hf >= 0.5 * narrow::STOP && !best.1.is_empty() {
@@ -786,13 +786,12 @@ impl Fine<'_> {
 
     /// [`Fine::loops`] on a finer net of the spacing `hf`; `None` when that net would be too
     /// large or a loop of it cannot be kept off the part.
-    #[allow(clippy::type_complexity)]
     fn traced(
         &self,
         group: &[Room],
         hf: f64,
         drops: &mut usize,
-    ) -> Result<Option<(Vec<(usize, Vec<Piece>)>, Vec<Room>)>, PlaceError> {
+    ) -> Result<Option<Traced>, PlaceError> {
         let (net, cut) = (self.finder.net, &self.probe.cut);
         let Some(patch) = narrow::patch(net, &cut.base, group, hf, drops)? else {
             return Ok(None);

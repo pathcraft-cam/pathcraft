@@ -777,8 +777,12 @@ Items that belong to no work package yet. Remove an item when a package takes it
   moves would certify every move of a pass.
 - Drop-cutter finishing checks neither shank nor holder against the part; only verification
   finds a wide shank or a short stickout in a deep pocket.
-- Waterline: free space narrower than the CL-net's spacing can get no loop and no diagnostic (the
-  oracle sees the leftover); a check against `zlevel::material` or a finer net would find it.
+- Waterline: of the free space between the CL-net's nodes (`waterline::narrow` finds, traces
+  or reports it), two kinds get neither a loop nor a diagnostic: open space that holds no node
+  (only a rounded cutter's tip enters it, by at most spacing² / (8 · radius)), and the end of a
+  taper (two walls closing to the tool's width) narrower than the finer net that traces it. The
+  space out of reach is found on the net's nodes, so a blind slot shorter than about 1.4 tool
+  radii plus the spacing is not named, and an inside corner never is.
   Every loop ends with a feed up to the stock top; the in-process material
   (`strategy::material`), which a `rest` raster reads, would let it and a plain raster stop lower.
 - Oracle run time for rounded cutters (oracle path): one waterline loop of about 200 moves takes

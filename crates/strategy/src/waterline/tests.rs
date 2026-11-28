@@ -812,6 +812,13 @@ fn the_loops_are_the_same_on_any_number_of_threads() {
         ..Waterline::default()
     };
     crate::par::testing::same_on_any_threads(|| super::plan(&w, &c, &island)).unwrap();
+    // Room between the net's nodes (a turned slot the tool just fits), and space out of reach.
+    for width in [6.4, 5.0] {
+        let slot = slotted(width, 30.0);
+        let c = ctx(stock(20.0, 10.0), Cutter::Ball { d: 6.0 }, slot_heights());
+        let p = crate::par::testing::same_on_any_threads(|| super::plan(&w, &c, &slot)).unwrap();
+        assert_eq!(warnings(&p).len(), usize::from(width < 6.0));
+    }
 }
 
 #[test]
@@ -1051,4 +1058,49 @@ fn a_search_that_runs_out_of_drops_says_where() {
         plan.diagnostics
     );
     assert_safe_and_tight(&part, &Cutter::Flat { d: 6.0 }, &plan, 0.0);
+}
+
+#[test]
+fn parts_the_net_sees_whole_get_no_warning() {
+    // Pockets with square corners, a boss, a dome and a freeform bump: nothing lies between
+    // the net's nodes or out of the tool's reach, and nothing is said.
+    let dome = hemisphere(10.0, 64, 24);
+    let bump = height_field(15.0, 30, |x, y| {
+        2.0 + 6.0 / (1.0 + (x * x + y * y) / 30.0) + 0.5 * m::cos(0.6 * x + 0.3 * y)
+    });
+    let island = pocket_with_island();
+    for (part, st, heights) in [
+        (&island, stock(25.0, 10.0), step(2.0)),
+        (&dome, stock(14.0, 10.0), step(1.0)),
+        (&bump, stock(16.0, 9.0), step(1.0)),
+    ] {
+        for cutter in [
+            Cutter::Flat { d: 4.0 },
+            Cutter::Ball { d: 4.0 },
+            Cutter::Bull { d: 4.0, r: 1.0 },
+        ] {
+            let c = ctx(st, cutter, heights);
+            let plan = super::plan(&Waterline::default(), &c, part).unwrap();
+            assert!(
+                warnings(&plan).is_empty(),
+                "{cutter:?}: {:?}",
+                plan.diagnostics
+            );
+        }
+    }
+    // The pocket's floor between the island and the walls is 5 mm wide: a 6 mm tool does not
+    // reach it, and each side of it is named on the floor's level.
+    let c = ctx(
+        stock(25.0, 10.0),
+        Cutter::Bull { d: 6.0, r: 1.0 },
+        step(2.0),
+    );
+    let plan = super::plan(&Waterline::default(), &c, &island).unwrap();
+    let w = warnings(&plan);
+    assert_eq!(w.len(), 4, "{:?}", plan.diagnostics);
+    assert!(w.iter().all(|d| {
+        d.code == code::UNREACHABLE
+            && d.message
+                .contains("on the level z = 4 is narrower than the tool")
+    }));
 }

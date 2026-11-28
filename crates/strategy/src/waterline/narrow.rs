@@ -19,9 +19,9 @@
 //!
 //! The search is for the *vertex* cutter (the parent module's note): where it fits, a loop has
 //! room. Its blocked disc around a part point is the base cutter's grown by the vertex cutter's
-//! growth `g`. The discs come from points of the part that the drops themselves name (a drop's
-//! contact point, the point of the touched triangle nearest the square, the part's top above a
-//! node), so the search needs no geometry beyond the drop-cutter.
+//! growth `g`. The discs come from points of the part that the drops name (a drop's contact
+//! point, the part's top above a node) and from the triangles within the cutter's radius of a
+//! square: of each, the point nearest the square among those above the level.
 //!
 //! Which cells are searched: those whose corners are all blocked, that no single point of the
 //! part blocks as a whole (decided once per cell for every level, `Sight`), where the level is
@@ -43,6 +43,7 @@ use crate::WALL_MARGIN;
 use pathcraft_geom::Cancel;
 use pathcraft_geom::Vec2;
 use pathcraft_geom::Vec3;
+use pathcraft_mesh::Bvh;
 use pathcraft_mesh::Contact;
 use pathcraft_mesh::DropCutter;
 use pathcraft_mesh::DropError;
@@ -66,6 +67,9 @@ pub(crate) const PATCH_FRACTION: f64 = 1.0 / 4.0;
 /// radius.
 const R_SAFE: f64 = 2e-6;
 const Z_SAFE: f64 = 1e-6;
+/// The lowest part of a triangle looked at for a point that blocks a square starts this far
+/// (mm) above the level.
+const LOW: f64 = 1e-3;
 
 /// The vertex cutter as the search sees it: the base cutter's radius and corner radius (0 flat,
 /// the radius for a ball) and the vertex cutter's growth over it in the plane.
@@ -123,19 +127,42 @@ impl Shape {
 /// The point of the triangle whose projection is nearest `p` in the plane, the highest of them
 /// where several lie above each other (a vertical triangle).
 fn top_point_near(t: &[Vec3; 3], p: Vec2) -> Vec3 {
+    near_above(t, p, f64::NEG_INFINITY).unwrap_or(t[0])
+}
+
+/// The point of the triangle's part at or above the height `zc` whose projection is nearest
+/// `p` in the plane (the highest of them where several lie above each other); `None` when the
+/// triangle lies below `zc`.
+fn near_above(t: &[Vec3; 3], p: Vec2, zc: f64) -> Option<Vec3> {
     let (a, b, c) = (t[0], t[1], t[2]);
     let area = (b.xy() - a.xy()).cross(c.xy() - a.xy());
     if area.abs() > 1e-12 {
         let wa = (b.xy() - p).cross(c.xy() - p) / area;
         let wb = (c.xy() - p).cross(a.xy() - p) / area;
         let wc = 1.0 - wa - wb;
-        if wa >= 0.0 && wb >= 0.0 && wc >= 0.0 {
-            return Vec3::new(p.x, p.y, wa * a.z + wb * b.z + wc * c.z);
+        let z = wa * a.z + wb * b.z + wc * c.z;
+        if wa >= 0.0 && wb >= 0.0 && wc >= 0.0 && z >= zc {
+            return Some(Vec3::new(p.x, p.y, z));
         }
     }
-    let mut best = a;
-    let mut best_d = f64::INFINITY;
+    // The part at or above `zc`: a convex polygon of at most four corners.
+    let mut poly: Vec<Vec3> = Vec::with_capacity(4);
     for (u, v) in [(a, b), (b, c), (c, a)] {
+        if u.z >= zc {
+            poly.push(u);
+        }
+        if (u.z >= zc) != (v.z >= zc) {
+            let s = ((zc - u.z) / (v.z - u.z)).clamp(0.0, 1.0);
+            let x = u + (v - u) * s;
+            poly.push(Vec3::new(x.x, x.y, zc.max(u.z.min(v.z))));
+        }
+    }
+    let n = poly.len();
+    let mut best: Option<(Vec3, f64)> = None;
+    for k in 0..n {
+        let (Some(&u), Some(&v)) = (poly.get(k), poly.get((k + 1) % n)) else {
+            continue;
+        };
         let e = v.xy() - u.xy();
         let ee = e.dot(e);
         let q = if ee > 0.0 {
@@ -147,12 +174,15 @@ fn top_point_near(t: &[Vec3; 3], p: Vec2) -> Vec3 {
             v
         };
         let d = (q.xy() - p).length();
-        if d < best_d - 1e-12 || (d <= best_d + 1e-12 && q.z > best.z) {
-            best_d = best_d.min(d);
-            best = q;
-        }
+        best = match best {
+            Some((bq, bd)) if !(d < bd - 1e-12 || (d <= bd + 1e-12 && q.z > bq.z)) => {
+                Some((bq, bd))
+            }
+            Some((_, bd)) => Some((q, bd.min(d))),
+            None => Some((q, d)),
+        };
     }
-    best
+    best.map(|b| b.0)
 }
 
 /// Whether the square with the corners `pts` lies in the union of the open discs `(centre,
@@ -308,6 +338,7 @@ pub(crate) struct Finder<'a> {
     pub sight: Sight,
     pub needle: DropCutter<'a>,
     pub part: &'a Mesh,
+    pub bvh: &'a Bvh,
     pub shape: Shape,
 }
 
@@ -338,10 +369,20 @@ impl Finder<'_> {
         Ok(Sample { p, contact, top })
     }
 
-    /// Whether the points of the part that `samples` name block the square `pts` (centre
-    /// `centre`) at `limit`, one alone or two together.
+    /// The points of triangle `t` that may block a square around `centre` at `limit`: the
+    /// nearest of its part just above the level, and of its parts high enough for a wider
+    /// section of a rounded cutter.
+    fn blockers(&self, t: &[Vec3; 3], centre: Vec2, limit: f64) -> [Option<Vec3>; 3] {
+        let c = self.shape.c.clamp(0.0, self.shape.r);
+        [LOW, 0.25 * c + LOW, c + LOW].map(|dz| near_above(t, centre, limit + dz))
+    }
+
+    /// Whether the square `pts` (centre `centre`) holds no free location of the vertex cutter
+    /// at `limit`, because one point of the part blocks all of it (a point that `samples`
+    /// name, or one of a triangle near it), or two of the named points do together.
     fn covered(&self, pts: &[Vec2; 4], centre: Vec2, samples: &[Sample], limit: f64) -> bool {
-        let mut named: Vec<Vec3> = Vec::with_capacity(3 * samples.len());
+        let blocks = |q: Vec3| limit < self.shape.level(q, pts);
+        let mut named: Vec<Vec3> = Vec::with_capacity(5 * samples.len());
         for s in samples {
             if s.top.is_finite() {
                 named.push(Vec3::new(s.p.x, s.p.y, s.top));
@@ -349,11 +390,30 @@ impl Finder<'_> {
             if let Some(c) = s.contact {
                 named.push(c.point);
                 if let Some(t) = self.part.triangle(c.triangle) {
-                    named.push(top_point_near(&t, centre));
+                    named.extend(self.blockers(&t, centre, limit).into_iter().flatten());
                 }
             }
         }
-        if named.iter().any(|&q| limit < self.shape.level(q, pts)) {
+        if named.iter().any(|&q| blocks(q)) {
+            return true;
+        }
+        // Any triangle a point of which could reach the whole square.
+        let reach = self.shape.r + self.shape.g;
+        let mut found = false;
+        self.bvh.for_each_in_xy(
+            centre - Vec2::new(reach, reach),
+            centre + Vec2::new(reach, reach),
+            |_, t| {
+                if !found && t.iter().any(|v| v.z > limit) {
+                    found = self
+                        .blockers(t, centre, limit)
+                        .into_iter()
+                        .flatten()
+                        .any(blocks);
+                }
+            },
+        );
+        if found {
             return true;
         }
         let discs: Vec<(Vec2, f64)> = named
@@ -456,6 +516,11 @@ impl Finder<'_> {
                 let by_loop =
                     (i - 1..=i + 1).any(|a| (j - 1..=j + 1).any(|b| looped.contains(&(a, b))));
                 if !open || by_loop || !wanted(centre) {
+                    continue;
+                }
+                let pts =
+                    [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)].map(|(a, b)| net.node(a, b));
+                if self.covered(&pts, centre, &[], limit) {
                     continue;
                 }
                 if budget < 4 {
@@ -705,4 +770,218 @@ pub(crate) fn patch(
     let masked = |p: Vec2| net.cell_of(p).is_some_and(|c| mask.contains(&c));
     let fine = Net::masked(base, origin, hf, nx, ny, &masked, drops)?;
     Ok(fine.map(|net| Patch { net, keep }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pathcraft_geom::UnitVec3;
+    use pathcraft_tool::Cutter;
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> f64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 >> 11) as f64 / (1u64 << 53) as f64
+        }
+
+        fn range(&mut self, lo: f64, hi: f64) -> f64 {
+            lo + (hi - lo) * self.next()
+        }
+    }
+
+    /// The base shapes of the tests with their vertex cutters (grown by 0.002 mm).
+    fn shapes() -> [(Shape, Cutter); 3] {
+        let g = 0.002;
+        [
+            (Shape { r: 3.0, c: 0.0, g }, Cutter::Flat { d: 6.004 }),
+            (
+                Shape { r: 3.0, c: 3.0, g },
+                Cutter::Bull { d: 6.004, r: 3.0 },
+            ),
+            (
+                Shape { r: 3.0, c: 1.0, g },
+                Cutter::Bull { d: 6.004, r: 1.0 },
+            ),
+        ]
+    }
+
+    /// A thin post `[-w, w]² × [0, top]`.
+    fn post(w: f64, top: f64) -> Mesh {
+        let v: Vec<Vec3> = (0..8)
+            .map(|i| {
+                Vec3::new(
+                    if i & 1 == 0 { -w } else { w },
+                    if i & 2 == 0 { -w } else { w },
+                    if i & 4 == 0 { 0.0 } else { top },
+                )
+            })
+            .collect();
+        let quads = [
+            [0, 2, 3, 1],
+            [4, 5, 7, 6],
+            [0, 1, 5, 4],
+            [2, 6, 7, 3],
+            [0, 4, 6, 2],
+            [1, 3, 7, 5],
+        ];
+        let t = quads
+            .iter()
+            .flat_map(|q| [[q[0], q[1], q[2]], [q[0], q[2], q[3]]])
+            .collect();
+        Mesh::new(v, t).unwrap()
+    }
+
+    #[test]
+    fn a_point_of_the_part_blocks_the_vertex_cutter_where_its_disc_says() {
+        // The top of a thin post is a point of the part: wherever the disc of a level says the
+        // vertex cutter is blocked, its drop is above that level; and the disc is no smaller
+        // than the cutter's section by more than the safety and the post's width.
+        let part = post(1e-4, 5.0);
+        let bvh = Bvh::new(&part).unwrap();
+        let q = Vec3::new(0.0, 0.0, 5.0);
+        let mut rng = Rng(0x5eed_0001);
+        for (shape, vertex) in shapes() {
+            let dc = DropCutter::new(&bvh, &vertex, UnitVec3::Z).unwrap();
+            let (mut blocked, mut tight) = (0, 0);
+            for _ in 0..400 {
+                let p = Vec2::new(rng.range(-3.2, 3.2), rng.range(-3.2, 3.2));
+                let limit = rng.range(1.0, 5.2);
+                let h = dc
+                    .drop_at(Vec3::new(p.x, p.y, 0.0))
+                    .unwrap()
+                    .map_or(f64::NEG_INFINITY, |c| c.tip.z);
+                let d = p.length();
+                if d < shape.rho(q.z - limit) {
+                    blocked += 1;
+                    assert!(h > limit, "{shape:?} {p} at {limit}: {h}");
+                }
+                // The same from the level a point blocks a set below.
+                if limit < shape.level(q, &[p]) {
+                    assert!(h > limit, "{shape:?} {p} below {limit}: {h}");
+                } else if h > limit + 1e-3 && d > 1e-3 {
+                    // Blocked well above the level although the point does not say so: only
+                    // by the post's width.
+                    tight += 1;
+                    assert!(d + 3e-4 >= shape.rho(q.z - limit), "{shape:?} {p} {limit}");
+                }
+            }
+            assert!(blocked > 50, "{shape:?}: {blocked} {tight}");
+        }
+        // No disc at or below the level, the full radius well above it.
+        let (ball, _) = shapes()[1];
+        assert_eq!(ball.rho(0.0), 0.0);
+        assert_eq!(ball.rho(-1.0), 0.0);
+        assert!((ball.rho(3.5) - 3.002).abs() < 1e-5);
+        assert!(ball.level(q, &[Vec2::new(3.01, 0.0)]) == f64::NEG_INFINITY);
+    }
+
+    #[test]
+    fn two_discs_cover_a_square_only_when_every_point_of_it_lies_in_one() {
+        let mut rng = Rng(0x5eed_0002);
+        let (mut yes, mut no) = (0, 0);
+        for _ in 0..3000 {
+            let d1 = (
+                Vec2::new(rng.range(-2.0, 0.0), rng.range(-1.0, 1.0)),
+                rng.range(0.5, 2.5),
+            );
+            let d2 = (
+                Vec2::new(rng.range(0.0, 2.0), rng.range(-1.0, 1.0)),
+                rng.range(0.5, 2.5),
+            );
+            let o = Vec2::new(rng.range(-2.0, 1.5), rng.range(-1.5, 1.0));
+            let s = rng.range(0.05, 1.0);
+            let pts = [
+                o,
+                o + Vec2::new(s, 0.0),
+                o + Vec2::new(s, s),
+                o + Vec2::new(0.0, s),
+            ];
+            let inside = |p: Vec2| (p - d1.0).length() < d1.1 || (p - d2.0).length() < d2.1;
+            let all = (0..=20).all(|i| {
+                (0..=20).all(|j| inside(o + Vec2::new(s * i as f64 / 20.0, s * j as f64 / 20.0)))
+            });
+            if two_cover(&pts, d1, d2) {
+                yes += 1;
+                assert!(all, "{pts:?} {d1:?} {d2:?}");
+            } else if all {
+                // Not claimed although the samples lie inside: the square touches the rim.
+                no += 1;
+            }
+        }
+        assert!(yes > 100, "{yes}");
+        assert!(no < yes / 5, "{no} of {yes} covered squares not found");
+        // A square across the lens of two discs that neither holds alone.
+        let pts = [
+            Vec2::new(-0.2, -0.2),
+            Vec2::new(0.2, -0.2),
+            Vec2::new(0.2, 0.2),
+            Vec2::new(-0.2, 0.2),
+        ];
+        let (d1, d2) = ((Vec2::new(-2.9, 0.0), 3.0), (Vec2::new(2.9, 0.0), 3.0));
+        assert!(two_cover(&pts, d1, d2));
+        assert!(!two_cover(&pts, d1, (Vec2::new(3.1, 0.0), 3.0)));
+    }
+
+    #[test]
+    fn the_point_of_a_triangle_nearest_in_the_plane_is_its_top_there() {
+        // A vertical triangle: above the nearest point of its base line, its highest point.
+        let wall = [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(4.0, 0.0, 0.0),
+            Vec3::new(4.0, 0.0, 8.0),
+        ];
+        assert_eq!(
+            top_point_near(&wall, Vec2::new(2.0, 1.0)),
+            Vec3::new(2.0, 0.0, 4.0)
+        );
+        assert_eq!(
+            top_point_near(&wall, Vec2::new(9.0, -1.0)),
+            Vec3::new(4.0, 0.0, 8.0)
+        );
+        // A sloped one: the point above, or the nearest on its rim.
+        let slope = [
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(4.0, 0.0, 1.0),
+            Vec3::new(0.0, 4.0, 5.0),
+        ];
+        let q = top_point_near(&slope, Vec2::new(1.0, 1.0));
+        assert!((q - Vec3::new(1.0, 1.0, 2.0)).length() < 1e-12, "{q:?}");
+        let q = top_point_near(&slope, Vec2::new(2.0, -3.0));
+        assert!((q - Vec3::new(2.0, 0.0, 1.0)).length() < 1e-12, "{q:?}");
+        // One without area.
+        let dot = [Vec3::new(1.0, 1.0, 1.0); 3];
+        assert_eq!(top_point_near(&dot, Vec2::ZERO), dot[0]);
+    }
+
+    #[test]
+    fn rooms_whose_cells_touch_are_one_group() {
+        let room = |i: usize, j: usize| Room {
+            cell: (i, j),
+            at: Vec2::ZERO,
+        };
+        let rooms = [
+            room(5, 5),
+            room(20, 5),
+            room(7, 6),
+            room(9, 8),
+            room(22, 7),
+            room(40, 40),
+        ];
+        let cells: Vec<Vec<(usize, usize)>> = groups(&rooms)
+            .iter()
+            .map(|g| g.iter().map(|r| r.cell).collect())
+            .collect();
+        assert_eq!(
+            cells,
+            vec![
+                vec![(5, 5), (7, 6), (9, 8)],
+                vec![(20, 5), (22, 7)],
+                vec![(40, 40)]
+            ]
+        );
+    }
 }
