@@ -633,6 +633,115 @@ fn open_degenerate_and_bad_input_are_errors() {
     );
 }
 
+/// A plate `[-20, 20]² × [0, 2]` with a square pocket of `side` in a block up to z = 10.
+fn square_pocket(side: f64) -> Mesh {
+    let s = side / 2.0;
+    let mut b = Builder::default();
+    cuboid(&mut b, v3(-20.0, -20.0, 0.0), v3(20.0, 20.0, 2.0));
+    for (x0, x1, y0, y1) in [
+        (-18.0, -s, -18.0, 18.0),
+        (s, 18.0, -18.0, 18.0),
+        (-s, s, -18.0, -s),
+        (-s, s, s, 18.0),
+    ] {
+        cuboid(&mut b, v3(x0, y0, 2.0), v3(x1, y1, 10.0));
+    }
+    b.mesh()
+}
+
+/// The loop of `plan` at height `z` that lies inside the square pocket of `side`.
+fn pocket_loop(plan: &Plan, z: f64, side: f64) -> Vec<Vec2> {
+    let levels = rings_by_level(plan);
+    let (_, rings) = levels.iter().find(|l| (l.0 - z).abs() < 1e-9).unwrap();
+    let inner: Vec<&Vec<Vec2>> = rings
+        .iter()
+        .filter(|r| {
+            r.iter()
+                .all(|p| p.x.abs() < side / 2.0 && p.y.abs() < side / 2.0)
+        })
+        .collect();
+    assert_eq!(inner.len(), 1, "side {side} z = {z}");
+    inner[0].clone()
+}
+
+#[test]
+fn a_wall_the_vertex_cutters_width_from_a_line_of_the_net_is_followed() {
+    // A 20 mm pocket under a 6 mm flat end mill in a 40 mm stock: the net's line y = 6.998 is
+    // free for the tool, whose centre may go up to 7, but lies on the boundary of the vertex
+    // cutter (radius 3.002) against the wall at y = 10. A vertex for the crossing of that line
+    // with the wall at x = -10 was searched along the line only, where no step leaves that
+    // boundary, and the plan was refused as "finer than the margin".
+    let part = square_pocket(20.0);
+    let heights = Heights {
+        top: Some(10.0),
+        bottom: Some(2.0),
+        step_down: Some(4.0),
+        ..Heights::default()
+    };
+    let c = ctx(stock(20.0, 10.0), Cutter::Flat { d: 6.0 }, heights);
+    let plan = super::plan(&Waterline::default(), &c, &part).unwrap();
+    for z in [6.0, 2.0 + Z_MARGIN] {
+        // Each wall is followed at the radius and the margins.
+        let ring = pocket_loop(&plan, z, 20.0);
+        for wall in [
+            Vec2::new(1.0, 0.0),
+            Vec2::new(-1.0, 0.0),
+            Vec2::new(0.0, 1.0),
+            Vec2::new(0.0, -1.0),
+        ] {
+            let far = ring.iter().map(|p| p.dot(wall)).fold(f64::MIN, f64::max);
+            assert!((far - 6.9975).abs() < 0.001, "z = {z} {wall}: {far}");
+        }
+    }
+    assert_safe_and_tight(&part, &Cutter::Flat { d: 6.0 }, &plan, 0.0);
+}
+
+#[test]
+fn pockets_with_walls_on_and_beside_the_nets_lines_all_get_their_loop() {
+    // Pocket sizes in steps of 0.5 µm across the 4 µm in which a line of the net lies between
+    // the tool's boundary and the vertex cutter's (sides from 19.9965 to 20 mm were refused),
+    // and one spacing further, where the next line does; three cutters. Every plan has the
+    // pocket's loop on both levels, of the area of the tool centres' square less what the
+    // net cuts the corners short by.
+    let heights = Heights {
+        top: Some(10.0),
+        bottom: Some(2.0),
+        step_down: Some(4.0),
+        ..Heights::default()
+    };
+    let mut plans = 0;
+    for base in [20.0, 21.5] {
+        for k in -10..=3 {
+            let side = base + k as f64 * 0.0005;
+            let part = square_pocket(side);
+            for cutter in [
+                Cutter::Flat { d: 6.0 },
+                Cutter::Ball { d: 6.0 },
+                Cutter::Bull { d: 6.0, r: 1.0 },
+            ] {
+                let c = ctx(stock(20.0, 10.0), cutter, heights);
+                let plan = match super::plan(&Waterline::default(), &c, &part) {
+                    Ok(plan) => plan,
+                    Err(e) => panic!("side {side} {cutter:?}: {e:?}"),
+                };
+                let full = (side - 6.004) * (side - 6.004);
+                for z in [6.0, 2.0 + Z_MARGIN] {
+                    let a = area(&pocket_loop(&plan, z, side)).abs();
+                    assert!(
+                        a <= full + 1e-6 && a > full - 1.5,
+                        "side {side} {cutter:?}: {a}"
+                    );
+                }
+                if k % 5 == 0 {
+                    assert_safe_and_tight(&part, &cutter, &plan, 0.0);
+                }
+                plans += 1;
+            }
+        }
+    }
+    assert_eq!(plans, 84);
+}
+
 #[test]
 fn the_plan_is_deterministic() {
     let part = height_field(15.0, 30, |x, y| {

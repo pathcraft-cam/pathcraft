@@ -139,10 +139,20 @@ impl Cutters<'_> {
         if height(&self.vertex, x)? <= limit {
             return Ok(x);
         }
-        match self.search(x, n, limit) {
+        let mut found = match self.search(x, n, limit) {
             Err(PlaceError::Unresolved { .. }) if n != fallback => self.search(b, fallback, limit),
             r => r,
+        };
+        // Another part of the boundary may run along the search's line within the gap (a wall
+        // parallel to a line of the net, the vertex cutter's width from it): no step along the
+        // line leaves it, a step across does.
+        let across = Vec2::new(-n.y, n.x);
+        for side in [across, -across] {
+            if matches!(found, Err(PlaceError::Unresolved { .. })) {
+                found = self.search(x, side, limit);
+            }
         }
+        found
     }
 
     /// `p` if the vertex cutter is free there, else the nearest free point from it along the
