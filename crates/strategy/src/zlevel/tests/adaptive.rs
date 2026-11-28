@@ -380,8 +380,10 @@ fn every_level_of_a_stepped_part_is_cut_within_the_target() {
             l.moves[0].a
         );
     }
+    // Where no link reaches the next piece, a bridge across the boss's band lets one go on:
+    // one chain a level.
     assert!(
-        plan.toolpath.chains.len() <= 2 * levels.len(),
+        plan.toolpath.chains.len() <= levels.len(),
         "{} chains",
         plan.toolpath.chains.len()
     );
@@ -422,6 +424,77 @@ fn every_level_of_a_stepped_part_is_cut_within_the_target() {
     // inwards at half offset's stepover, the adaptive passes are about twice as long.
     assert!(om > 170.0 && am <= target);
     assert!(al < 3.0 * ol && at < 2.5 * ot);
+}
+
+/// Pieces of the passes around the stock that open towards a boss end on one side of its band
+/// and start on the other: the plan cuts a bridge along one of the region's passes round the
+/// boss's cleared sides and links on from its end. Every bridge is cut within the plan's limit,
+/// measured apart from the planner on the layer as the moves before it left it; a link goes on
+/// from the end of each, and that link, like every other, cuts nothing (at most `LINK_DEG`),
+/// running through what the level has cut or in air beside the stock.
+#[test]
+fn bridges_round_a_boss_are_cut_within_the_target_and_linked_through_cleared_space() {
+    let (part, c) = stepped();
+    let (plan, report) = planned(&adaptive(), &c, &part);
+    assert!(!report.bridges.is_empty(), "no bridge was cut");
+    let target = pathcraft_job::ADAPTIVE_TARGET_DEG;
+    let r = c.tool.effective_diameter() / 2.0;
+    let sampling = Sampling {
+        spacing: 0.03,
+        max_samples: 10_000_000,
+    };
+    // Each bridge is in the plan, and measured on the layer less the moves before it.
+    for b in &report.bridges {
+        let moves: Vec<Segment> = plan
+            .toolpath
+            .chains
+            .iter()
+            .filter(|ch| ch.points[0].z == b.z && ch.points.len() > 1)
+            .flat_map(|ch| engagement::chain_moves(ch, plan.toolpath.axis).unwrap())
+            .collect();
+        let a = b.moves[0].a;
+        let i = moves
+            .iter()
+            .position(|m| (m.a - a).length() < 1e-9 && (m.b - b.moves[0].b).length() < 1e-6)
+            .unwrap_or_else(|| panic!("z = {}: the bridge from {a} is not in the plan", b.z));
+        let mut after = layer(&c, &TIERS, b.z);
+        for m in &moves[..i] {
+            after = engagement::remove_swept(&after, m, r).unwrap();
+        }
+        let p = engagement::along(&after, &b.moves, r, sampling).unwrap();
+        assert!(
+            p.max.to_degrees() <= target - PLAN_MARGIN_DEG + 0.5,
+            "z = {}: the bridge from {a} engages {:.2}°",
+            b.z,
+            p.max.to_degrees()
+        );
+        // It cuts: it is not a link in disguise.
+        assert!(p.max.to_degrees() > LINK_DEG, "z = {}: {a}", b.z);
+    }
+    // No link is empty (a bridge that ends where the next piece is entered needs none).
+    for l in &report.links {
+        let len: f64 = l.moves.iter().map(Segment::length).sum();
+        assert!(len > 0.0, "z = {}: an empty link", l.z);
+    }
+    // A link leaves from the end of a bridge, and every link cuts nothing.
+    let links = link_engagement(&c, &plan, &report, &|z| layer(&c, &TIERS, z));
+    let mut after_bridge = 0;
+    for b in &report.bridges {
+        let end = b.moves.last().unwrap().b;
+        for (l, deg) in report.links.iter().zip(&links) {
+            if l.z == b.z && (l.moves[0].a - end).length() < 1e-6 {
+                after_bridge += 1;
+                assert!(*deg <= LINK_DEG, "z = {}: {deg:.3}° after a bridge", l.z);
+            }
+        }
+    }
+    assert!(after_bridge > 0, "no link goes on from a bridge");
+    assert!(links.iter().all(|d| *d <= LINK_DEG), "{links:?}");
+    eprintln!(
+        "{} bridges, {after_bridge} links from their ends, {} chains",
+        report.bridges.len(),
+        plan.toolpath.chains.len()
+    );
 }
 
 /// A box in the middle of its stock: every level has the same region and the same material.
