@@ -152,7 +152,19 @@ fn check(curves: Vec<Polyline>, kind: OpKind, samples: usize) {
 }
 
 fn check_in(c: Context, curves: Vec<Polyline>, kind: OpKind, samples: usize) {
-    let r = 3.0;
+    check_except(c, curves, kind, samples, &|_| false);
+}
+
+/// [`check_in`] with the coverage of the points where `skip` holds not checked; returns the
+/// plan.
+fn check_except(
+    c: Context,
+    curves: Vec<Polyline>,
+    kind: OpKind,
+    samples: usize,
+    skip: &dyn Fn(Vec2) -> bool,
+) -> Plan {
+    let r = c.tool.effective_diameter() / 2.0;
     let p = plan(&kind, &c).unwrap();
     let region = &regions_from_loops(&curves).unwrap()[0];
     let zone = region.offset(-r, OffsetLimits::default()).unwrap();
@@ -186,7 +198,7 @@ fn check_in(c: Context, curves: Vec<Polyline>, kind: OpKind, samples: usize) {
             bb.min.x + rnd() * (bb.max.x - bb.min.x),
             bb.min.y + rnd() * (bb.max.y - bb.min.y),
         );
-        if !region.contains(q) {
+        if !region.contains(q) || skip(q) {
             continue;
         }
         let reach = if zone.iter().any(|z| z.contains(q)) {
@@ -205,6 +217,7 @@ fn check_in(c: Context, curves: Vec<Polyline>, kind: OpKind, samples: usize) {
         checked += 1;
     }
     assert!(checked > samples / 4, "{checked}");
+    p
 }
 
 fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Polyline {
@@ -243,6 +256,64 @@ fn offset_pockets_cover_and_never_gouge() {
                 curves.clone(),
                 pocket(PocketPattern::Offset, stepover),
                 1500,
+            );
+        }
+    }
+}
+
+/// Layouts with an island exactly a tool diameter from a wall, so that the reachable area
+/// pinches to zero width along the island's side (`geom::offset` failed on each): tool, outer
+/// rectangle, island, and the strip between the island and the wall. The tool centre keeps the
+/// wall margin, so the strip is too narrow: offset and zigzag pockets cover the rest, never
+/// gouge, and report the strip as unreachable.
+#[test]
+fn an_island_a_tool_diameter_from_a_wall() {
+    type Rect = (f64, f64, f64, f64);
+    let layouts: [(f64, Rect, Rect, Rect); 4] = [
+        (
+            8.0,
+            (44.0, 35.0, 85.0, 57.0),
+            (64.0, 45.0, 69.0, 49.0),
+            (64.0, 49.0, 69.0, 57.0),
+        ),
+        (
+            4.0,
+            (40.0, 11.0, 85.0, 26.0),
+            (66.0, 19.0, 74.0, 22.0),
+            (66.0, 22.0, 74.0, 26.0),
+        ),
+        (
+            4.0,
+            (34.0, 17.0, 50.0, 50.0),
+            (40.0, 36.0, 45.0, 46.0),
+            (40.0, 46.0, 45.0, 50.0),
+        ),
+        (
+            4.0,
+            (38.0, 5.0, 86.0, 26.0),
+            (66.0, 16.0, 71.0, 22.0),
+            (66.0, 22.0, 71.0, 26.0),
+        ),
+    ];
+    for (d, o, i, gap) in layouts {
+        let curves = vec![rect(o.0, o.1, o.2, o.3), rect(i.0, i.1, i.2, i.3)];
+        let in_gap = |q: Vec2| q.x > gap.0 && q.x < gap.2 && q.y > gap.1 && q.y < gap.3;
+        for pattern in [PocketPattern::Offset, PocketPattern::Zigzag] {
+            let mut c = ctx(curves.clone());
+            c.tool = tool(d);
+            let p = check_except(c, curves.clone(), pocket(pattern, 0.4), 1500, &in_gap);
+            assert!(
+                p.diagnostics.iter().any(|g| g.code == code::UNREACHABLE
+                    && g.message.split(" near ").nth(1).is_some_and(|at| {
+                        let xy: Vec<f64> = at
+                            .trim_matches(|ch| ch == '(' || ch == ')')
+                            .split(", ")
+                            .filter_map(|n| n.parse().ok())
+                            .collect();
+                        xy.len() == 2 && in_gap(v(xy[0], xy[1]))
+                    })),
+                "{o:?} {pattern:?}: {:?}",
+                p.diagnostics
             );
         }
     }

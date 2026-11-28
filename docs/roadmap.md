@@ -832,11 +832,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
   the D71 limit by 3.7° (`engine::engagement_tests`). The corpus pockets are compared in M4.12.
 - `op.region` shades an adaptive operation with its pocket's area; the slivers its corner
   radius leaves in the walls' corners (reported as `engagement_limited`) are not cut out of it.
-- `geom::offset` fails on a region that pinches to zero width: an island exactly two offset
-  distances from a wall gives two offsets meeting along a stretch from opposite sides, and the
-  grouping finds no outer boundary for the island's ring ("offsetting failed"). Pocket and
-  adaptive meet it on such layouts, e.g. a 4 mm tool with the island's top at y = 22 and the wall
-  at y = 26; the reproducers are in the commit that added this item.
 - Adaptive planning time is not bounded by a test and grows with the loops a level needs: a
   pocket up to 50 × 40 mm around a round island, 4–8 mm tools, target 40°–90°, stepover 0.05–0.25
   plans in up to 3.4 s (1000 random layouts, 0.4 s on average;

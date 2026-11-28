@@ -8,9 +8,13 @@
 //! closer to the original curves than the offset distance, and join the rest end to end into
 //! closed curves. Where two lines meet at a reflex corner, the overlap of their raw offsets past
 //! their crossing is discarded by its parameters, not by its distance: at a nearly straight
-//! corner it is too close to the offset distance for the distance test to see.
-//! Regions from loops use the even-odd nesting rule (a loop inside an even number
-//! of other loops is an outer boundary).
+//! corner it is too close to the offset distance for the distance test to see. Where the region
+//! pinches to zero width (two sides exactly twice the distance apart), the kept pieces along the
+//! pinch come in pairs running opposite ways along one path; they bound nothing and are dropped,
+//! so the curves on either side join across the pinch and meet at cusps. A cusp turns the way
+//! the curvatures of its two segments say (differential geometry of plane curves: two curves
+//! leaving a point with one tangent separate as (κ₁ − κ₂)s²/2). Regions from loops use the
+//! even-odd nesting rule (a loop inside an even number of other loops is an outer boundary).
 
 use crate::Aabb2;
 use crate::GeomError;
@@ -151,15 +155,16 @@ fn raw_curve(
         let v = sj.a;
         let (_, t_in) = si.tangents();
         let (t_out, _) = sj.tangents();
-        let cross = t_in.cross(t_out);
-        let u_turn = cross.abs() <= 1e-12 && t_in.dot(t_out) < 0.0;
-        let gap = cross * dl < 0.0 || u_turn;
+        let (turn, cusp) = turn_sign(si, sj, t_in, t_out, dl);
+        let gap = turn * dl < 0.0;
         let join = if gap {
             let (pe, ps) = (e - v, s2 - v);
-            let mut ang = m::atan2(pe.cross(ps), pe.dot(ps));
-            if u_turn {
-                ang = -dl.signum() * m::PI;
-            }
+            // At a cusp the join is a half turn the way the boundary turns.
+            let ang = if cusp {
+                turn.signum() * m::PI
+            } else {
+                m::atan2(pe.cross(ps), pe.dot(ps))
+            };
             Segment {
                 a: e,
                 b: s2,
@@ -234,6 +239,42 @@ fn corner_cuts(segs: &[Seg], offs: &[Option<Seg>], dl: f64) -> Vec<Option<Cut>> 
                 })
         })
         .collect()
+}
+
+/// Signed curvature (positive: turning left) of a segment.
+fn curvature(s: &Seg) -> f64 {
+    s.arc.map_or(0.0, |(_, r, _, sweep)| sweep.signum() / r)
+}
+
+/// Which way the boundary turns at the vertex from `si` into `sj` (positive: left, negative:
+/// right), and whether the vertex is a cusp. At a cusp the tangents are antiparallel, up to
+/// rounding, and cannot tell; the curvatures decide: the reversed incoming segment and the
+/// outgoing one leave the vertex together, and if the outgoing one bends to the right of the
+/// other (κ_in + κ_out < 0) the region on the left is the sliver between them, a left turn.
+/// Cusps arise where a zero-width pinch was cut out of a region (`cancel_opposite`), and the
+/// cut's ends carry rounding: they are joined within `STITCH_EPS`, which tilts a segment's end
+/// tangent by up to about `STITCH_EPS` / its chord. So the curvatures decide only when the
+/// residual angle α is within that rounding and the two segments, α apart, would also cross
+/// within 2α/|κ_in + κ_out| of the vertex (to second order), closer than the shorter segment
+/// and the offset distance; any larger α is a real corner and its sign decides, however
+/// sharp (two arcs meeting at the tips of a lens). Two straight segments doubling back are a
+/// slit into the region: the right turn when offsetting to the left, so the join goes round
+/// the slit's end.
+fn turn_sign(si: &Seg, sj: &Seg, t_in: Vec2, t_out: Vec2, dl: f64) -> (f64, bool) {
+    let cross = t_in.cross(t_out);
+    if t_in.dot(t_out) < 0.0 {
+        let k = curvature(si) + curvature(sj);
+        let shorter = (si.b - si.a).length().min((sj.b - sj.a).length());
+        let rounding = STITCH_EPS / shorter.max(STITCH_EPS);
+        let reach = shorter.min(dl.abs());
+        if k != 0.0 && cross.abs() <= rounding && cross.abs() <= k.abs() * reach / 2.0 {
+            return (-k, true);
+        }
+        if cross.abs() <= 1e-12 {
+            return (-dl, true);
+        }
+    }
+    (cross, false)
 }
 
 fn push(out: &mut Vec<Raw>, seg: Seg, keep: (f64, f64), limit: usize) -> Result<(), GeomError> {
@@ -353,7 +394,60 @@ pub fn offset_loops(
             }
         }
     }
+    let pieces = cancel_opposite(pieces);
     stitch(pieces, &bridges)
+}
+
+/// Drops every pair of kept pieces that run along the same path in opposite directions. Where
+/// the region pinches to zero width (an island exactly twice the offset distance from a wall,
+/// two islands that far apart), the raw offsets of the two sides meet along a stretch from
+/// opposite sides; that stretch encloses nothing and bounds no area, so neither copy is part of
+/// a boundary, and the curves on either side join across its ends instead. Splitting at all
+/// intersections ends both copies at the same points (an overlap is split at its ends).
+fn cancel_opposite(pieces: Vec<Piece>) -> Vec<Piece> {
+    let starts: Vec<Aabb2> = pieces
+        .iter()
+        .map(|p| Aabb2 {
+            min: p.seg.a,
+            max: p.seg.a,
+        })
+        .collect();
+    let grid = Grid::new(&starts, STITCH_EPS, 0.0);
+    let mut dropped = vec![false; pieces.len()];
+    for (i, p) in pieces.iter().enumerate() {
+        if dropped.get(i).copied().unwrap_or(true) {
+            continue;
+        }
+        let mid = Seg::new(p.seg).at(0.5);
+        let twin = grid
+            .query(Aabb2 {
+                min: p.seg.b,
+                max: p.seg.b,
+            })
+            .into_iter()
+            .map(|j| j as usize)
+            .find(|&j| {
+                j != i
+                    && !dropped.get(j).copied().unwrap_or(true)
+                    && pieces.get(j).is_some_and(|q| {
+                        (q.seg.a - p.seg.b).length() <= STITCH_EPS
+                            && (q.seg.b - p.seg.a).length() <= STITCH_EPS
+                            && (Seg::new(q.seg).at(0.5) - mid).length() <= STITCH_EPS
+                    })
+            });
+        if let Some(j) = twin {
+            for k in [i, j] {
+                if let Some(d) = dropped.get_mut(k) {
+                    *d = true;
+                }
+            }
+        }
+    }
+    pieces
+        .into_iter()
+        .zip(dropped)
+        .filter_map(|(p, d)| (!d).then_some(p))
+        .collect()
 }
 
 /// Joins pieces end to end into closed curves, preferring the piece that followed in the raw
