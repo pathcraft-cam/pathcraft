@@ -875,7 +875,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
   channel of 67 mm² in the tests). Material a level above left that a lower level would cut is
   cut a step at a time from the top with the lower level's region; where those steps cut part
   of what a level above reported as unreachable, that warning still names its whole area, and
-  what the steps cannot cut is kept off and reported, with no plan to cut it later.
+  what the steps cannot cut is kept off and reported, with no plan to cut it later. The check
+  reads only a level's own material: material an earlier setup left hanging over a void (a
+  flipped setup) drops out of what the next level is checked against, and a pass through the
+  void under it is not measured, so a lower level can still cut it deeper than a step.
 
 **Desktop UI, engine and front ends**
 
