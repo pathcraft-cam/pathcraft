@@ -491,8 +491,8 @@ fn the_engine_thread_never_holds_the_window() {
     thread.finish(std::time::Duration::from_secs(5)).unwrap();
 }
 
-/// Cancel on the engine's thread (M2e.9): a `job.run` of `17-hemisphere-r25` cancelled in its
-/// strategy stage returns `cancelled` promptly, the session keeps no program, and the thread
+/// Cancel on the engine's thread (M2e.9): a `job.run` of `17-hemisphere-r25` cancelled while
+/// it calculates returns `cancelled` promptly, the session keeps no program, and the thread
 /// runs the next command normally. A cancel with nothing running, or after the result is in,
 /// does nothing.
 #[test]
@@ -508,7 +508,8 @@ fn cancel_stops_a_long_calculation_on_the_engine_thread() {
         w.start("job.run", json!({ "session": true })),
         pathcraft_ui_egui::Started::Running
     ));
-    // Well into the Z-level roughing, which takes about 28 s in a release build.
+    // Well into the calculation (its finishing passes, then their verification), which takes
+    // about 40 s.
     std::thread::sleep(std::time::Duration::from_millis(1500));
     assert!(w.poll().is_none());
     let t = std::time::Instant::now();
@@ -520,7 +521,7 @@ fn cancel_stops_a_long_calculation_on_the_engine_thread() {
         std::thread::sleep(std::time::Duration::from_millis(1));
     };
     let latency = t.elapsed();
-    println!("cancel latency in the strategy stage: {latency:?}");
+    println!("cancel latency: {latency:?}");
     assert_eq!(result.unwrap_err().code, pathcraft_engine::code::CANCELLED);
     assert!(latency < std::time::Duration::from_secs(2), "{latency:?}");
     // Nothing of the calculation is in the session: the scene has no toolpath.
