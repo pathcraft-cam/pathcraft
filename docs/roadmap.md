@@ -793,9 +793,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
   beside every inside corner, without a diagnostic. On the finer net of `waterline::narrow` a
   0.396 mm square came out 4 % small. A vertex where two boundary pieces of a cell meet would
   close it.
-- Waterline: a square pocket of 20 mm under a 6 mm flat end mill (stock 40 mm, the pocket's
-  walls 0.002 mm off a line of the net) is refused with "cannot be kept off the part near
-  (-7, 6.998): a feature there is finer than the margin", where a pocket of 20.3 mm is cut.
 - Oracle run time for rounded cutters (oracle path): one waterline loop of about 200 moves takes
   about 90 s with a bull-nose in the test build; the waterline tests are the suite's slowest.
 
