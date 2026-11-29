@@ -87,39 +87,60 @@ fn cuts(program: &pathcraft_ir::Program, op: &str) -> Vec<(Vec3, Vec3, Shape)> {
     out
 }
 
-/// The steep-and-shallow finishing job of D53 on `17-hemisphere-r25` (the M3 exit criterion's
-/// setup): its part and stock finished from fresh stock with a 6 mm ball long enough to reach
-/// the block top, by raster finishing (`dropcutter`) at stepover 1.0 mm where the part is
-/// shallower than 45° and waterline at step-down 0.8 mm where it is steeper, down to the block
-/// top. The waterline's step-down keeps its passes at most 1.0 mm apart along the sphere where
-/// it starts (0.8 / sin 45° · 25 / 28 mm), so it declares no larger scallop than the raster.
+/// The steep-and-shallow finishing job of D53 (the M3 exit criterion's setup), which is the
+/// corpus job of `17-hemisphere-r25`: its part finished from fresh stock with a 6 mm ball long
+/// enough to reach the block top, by raster finishing (`dropcutter`) at stepover 1.0 mm where
+/// the part is shallower than 45° and waterline at step-down 0.8 mm where it is steeper, down
+/// to the block top. The waterline's step-down keeps its passes at most 1.0 mm apart along the
+/// sphere where it starts (0.8 / sin 45° · 25 / 28 mm), so it declares no larger scallop than
+/// the raster.
 pub(crate) fn d53_job() -> Value {
-    let mut job = job_value("17-hemisphere-r25");
+    let job = job_value("17-hemisphere-r25");
     let top = job["setups"][0]["stock"]["shape"]["box"]["max"][2]
         .as_f64()
         .unwrap();
+    let ops = &job["setups"][0]["operations"];
+    let ids: Vec<&str> = ops
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["shallow", "steep"]);
+    let raster = &ops[0]["kind"]["dropcutter"];
+    assert_eq!(raster["stepover"].as_f64(), Some(1.0));
+    assert_eq!(raster["slope"]["max_deg"].as_f64(), Some(45.0));
+    assert_eq!(
+        ops[1]["kind"]["waterline"]["slope"]["min_deg"].as_f64(),
+        Some(45.0)
+    );
+    assert_eq!(ops[1]["heights"]["step_down"].as_f64(), Some(0.8));
+    // Down to the block top (the WCS's zero is the stock top).
+    assert_eq!(ops[1]["heights"]["bottom"].as_f64(), Some(CENTRE[2] - top));
+    let cutter = &job["tools"][0]["tool"]["cutter"];
+    assert_eq!(cutter["kind"], json!("ball"));
+    assert_eq!(cutter["d"].as_f64(), Some(2.0 * BALL_R));
+    job
+}
+
+/// Z-level roughing of the hemisphere R25 (the part and stock of `17-hemisphere-r25`, whose
+/// corpus job finishes it): a 6 mm end mill level by level at step-down 2 mm, leaving 0.3 mm.
+/// The terraces it leaves on the dome are leftover above the allowance.
+pub(crate) fn hemisphere_rough_job() -> Value {
+    let mut job = job_value("17-hemisphere-r25");
     job["tools"] = json!([{
-        "id": "ball6",
+        "id": "flat6",
         "tool": {
-            "number": 1, "name": "6 mm ball", "cutter": { "kind": "ball", "d": 6 },
+            "number": 1, "name": "6 mm flat", "cutter": { "kind": "flat", "d": 6 },
             "flute_length": 30, "shank_d": 6, "stickout": 45, "gauge_length": 85,
             "flutes": 2, "center_cutting": true
         }
     }]);
-    job["setups"][0]["operations"] = json!([
-        {
-            "id": "shallow", "tool": "ball6",
-            "kind": { "dropcutter": { "stepover": 1.0, "slope": { "max_deg": 45 } } },
-            "feeds": { "rpm": 18000, "cut": 2000, "plunge": 300 }
-        },
-        {
-            "id": "steep", "tool": "ball6",
-            "kind": { "waterline": { "slope": { "min_deg": 45 } } },
-            "feeds": { "rpm": 18000, "cut": 2000, "plunge": 300 },
-            // Down to the block top (the WCS's zero is the stock top).
-            "heights": { "step_down": 0.8, "bottom": CENTRE[2] - top }
-        }
-    ]);
+    job["setups"][0]["operations"] = json!([{
+        "id": "rough", "tool": "flat6", "kind": { "zlevel": {} },
+        "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 },
+        "heights": { "step_down": 2, "allowance_xy": 0.3, "allowance_z": 0.3 }
+    }]);
     job
 }
 
@@ -178,14 +199,19 @@ fn waterline_loop_radii_on_the_hemisphere_match_the_analytic_circles_at_ten_leve
 }
 
 /// M3 exit criterion: Z-level roughing leaves the allowance 0.3 ± 0.05 mm on the 3D corpus part
-/// `name` (its corpus job), with no gouge. The allowance left is the least distance from the
+/// `name` (its corpus job; on the hemisphere, whose corpus job finishes it,
+/// [`hemisphere_rough_job`]), with no gouge. The allowance left is the least distance from the
 /// roughed stock to the part: for a part that is a height field the removed space nearest to it
 /// is the top of a stock column, so it is the least distance from the cell centres at their
 /// final heights to the mesh, measured exactly (not along the axis, so walls count as floors
 /// do). Roughing leaves more elsewhere (terraces); the least distance is the allowance.
 fn zlevel_leaves_the_allowance(name: &str) {
     let allowance = 0.3;
-    let job = job_value(name);
+    let job = if name == "17-hemisphere-r25" {
+        hemisphere_rough_job()
+    } else {
+        job_value(name)
+    };
     let op = &job["setups"][0]["operations"][0];
     assert!(op["kind"].get("zlevel").is_some(), "{name}: {op}");
     assert_eq!(op["heights"]["allowance_xy"], json!(allowance));

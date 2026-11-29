@@ -1107,16 +1107,20 @@ struct Case {
 }
 
 fn case(e: &Entry) -> Case {
-    let ctx = ctx();
-    let loaded = load::load_job(
-        &ctx,
-        &load::JobSource {
+    case_of(
+        e.name,
+        load::JobSource {
             path: Some(job_path(e)),
             job: None,
             session: false,
         },
     )
-    .unwrap();
+}
+
+/// [`case`] of a job from `source`, named `name`.
+fn case_of(name: &'static str, source: load::JobSource) -> Case {
+    let ctx = ctx();
+    let loaded = load::load_job(&ctx, &source).unwrap();
     let g = pipeline::generate(&ctx, &loaded, None).unwrap();
     let machine = pipeline::machine(&ctx, &loaded).unwrap();
     let (posted, _) = pipeline::post(&loaded, machine, &g).unwrap();
@@ -1144,7 +1148,7 @@ fn case(e: &Entry) -> Case {
         .map(|t| (t.tool.number, t.tool.effective_diameter() / 2.0))
         .collect();
     Case {
-        name: e.name,
+        name,
         part: input.part.bbox(),
         stock: g.context.stock,
         safe_z: g.context.safe_z,
@@ -1760,8 +1764,24 @@ per_entry_2d! {
 /// 3D corpus part is solid there under the whole stock), (a) a 0.02 mm sideways gouge into the
 /// part's side at x = its least x (a grid-aligned wall, so only the exact part check sees it),
 /// (b) the same cutting move as a rapid, (c) a missing G21, (d) F above max_cut.
+///
+/// On `17-hemisphere-r25` the program is the Z-level roughing of the part
+/// (`corpus_3d_tests::hemisphere_rough_job`), not its corpus job: the oracle takes about 40 s
+/// for each of the six verifications of the finishing program (40 000 moves of a ball against
+/// 36 000 triangles), and about 4 s for each of the roughing program.
 fn injected_faults_3d(e: &Entry) {
-    let c = case(e);
+    let c = if e.name == "17-hemisphere-r25" {
+        case_of(
+            e.name,
+            load::JobSource {
+                path: None,
+                job: Some(crate::corpus_3d_tests::hemisphere_rough_job()),
+                session: false,
+            },
+        )
+    } else {
+        case(e)
+    };
     let mut checked = 0;
     for (k, file) in c.files.iter().enumerate() {
         let good = String::from_utf8(file.text.clone()).unwrap();

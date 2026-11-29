@@ -165,7 +165,7 @@ fn a_token_set_at_any_checkpoint_stops_job_run_and_changes_nothing() {
 
 #[test]
 fn an_unset_token_changes_no_result() {
-    for case in ["06-profile-plate", "07-pocket-rect", "17-hemisphere-r25"] {
+    for case in ["06-profile-plate", "07-pocket-rect", "20-freeform"] {
         let mut plain = ctx();
         let a = run_job(&mut plain, case);
         let mut checked = ctx();
@@ -181,8 +181,9 @@ fn an_unset_token_changes_no_result() {
     }
 }
 
-/// The strategies check the token inside their loops: a 3D operation of the hemisphere passes
-/// many checkpoints, and one set inside it stops the run there.
+/// The strategies check the token inside their loops: a 3D operation (the Z-level rough of
+/// `20-freeform`, whose checkpoints come in one order) passes many checkpoints, and one set
+/// inside it stops the run there.
 #[test]
 fn the_strategies_check_inside_their_loops() {
     let seen: Arc<Mutex<Vec<String>>> = Arc::default();
@@ -193,7 +194,7 @@ fn the_strategies_check_inside_their_loops() {
             v.push(at.file().replace('\\', "/"));
         }
     }));
-    run_job(&mut c, "17-hemisphere-r25").unwrap();
+    run_job(&mut c, "20-freeform").unwrap();
     let files = seen.lock().unwrap().clone();
     let in_strategy = files
         .iter()
@@ -209,7 +210,7 @@ fn the_strategies_check_inside_their_loops() {
         .unwrap() as u64;
     let mut c = ctx();
     c.cancel = Cancel::after(first + 3);
-    let e = run_job(&mut c, "17-hemisphere-r25").unwrap_err();
+    let e = run_job(&mut c, "20-freeform").unwrap_err();
     assert_eq!(e.code, code::CANCELLED);
     assert_eq!(c.cancel.checks(), first + 4);
 }
@@ -228,7 +229,7 @@ fn the_material_subtraction_and_the_contours_check_the_token() {
         .remove(0);
     // Coarse levels keep the test short.
     steep["setups"][0]["operations"][0]["heights"]["step_down"] = json!(3.0);
-    let zlevel = crate::corpus_3d_tests::job_value("17-hemisphere-r25");
+    let zlevel = crate::corpus_3d_tests::hemisphere_rough_job();
     let cases: [(Value, &[&str]); 2] = [
         (zlevel, &["zlevel/material.rs", "geom/src/arrange.rs"]),
         (steep, &["waterline/net.rs"]),
@@ -626,15 +627,10 @@ fn checkpoint_gaps() {
             &[],
         );
     }
-    // The 3D strategies the corpus jobs do not use: D53's raster and waterline finishing, and
-    // rest roughing and finishing after the corpus rough.
+    // The 3D strategies the corpus jobs do not use: rest roughing and finishing after a rough
+    // of the hemisphere.
     if std::env::var_os("PATHCRAFT_GAPS_3D").is_some() {
-        measure(
-            "toolpath.generate",
-            json!({ "job": crate::corpus_3d_tests::d53_job() }),
-            &[],
-        );
-        let mut job = crate::corpus_3d_tests::job_value("17-hemisphere-r25");
+        let mut job = crate::corpus_3d_tests::hemisphere_rough_job();
         let mut small = job["tools"][0].clone();
         small["id"] = json!("flat3");
         small["tool"]["number"] = json!(2);

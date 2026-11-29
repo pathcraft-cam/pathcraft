@@ -756,16 +756,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 **3D strategies**
 
-- The D53 job on the hemisphere R25 (`corpus/17-hemisphere-r25`; test
-  `the_d53_job_on_the_hemisphere_r25_leaves_the_analytic_scallop_and_covers_99_percent`,
-  about 50 s): ball R3, raster at stepover 1.0 mm up to 45°, waterline at step-down 0.8 mm
-  from 45°. The scallop near the top lies in the oracle.md §3 band (0.0343 mm normal to the
-  sphere, band [0.0310, 0.0375]) and the coverage within scallop_max + tol is 99.877 %. The
-  part's corpus job is Z-level roughing; making the D53 job its corpus job is open.
-  Constant-scallop
-  waterline levels are a
-  generator option D54 left open: at step-down 1.0 mm the waterline leaves normal cusps above
-  scallop_max + tol between 45° and about 51°.
+- Constant-scallop waterline levels are a generator option D54 left open: at step-down 1.0 mm
+  the waterline leaves normal cusps above scallop_max + tol between 45° and about 51° (the
+  corpus job of `17-hemisphere-r25`, the D53 job, steps down 0.8 mm).
 - The oracle's target beside a wall (oracle path): the allowance is dilated from part cell
   centres, so on a wall along a cell boundary the outermost 0.05 mm strip of the allowance a
   roughing leaves reads as leftover up to the wall's height (`18-stepped-bosses`,
