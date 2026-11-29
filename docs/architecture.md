@@ -467,11 +467,13 @@ centred at (k + ½)·L/n and spans `width` along the loop.
 
 **Unreachable material.** A round tool of radius r inside a region reaches its opening,
 (T ⊖ r) ⊕ r, and working around it leaves its closing, (T ⊕ r) ⊖ r (T: the region with the
-allowance applied). Pocket, inside profile and Z-level report every piece of T minus the
-opening, outside profile every piece of the closing minus T, larger than 0.1 mm², as an
-`unreachable` warning with its area and a point in it (`strategy::rest`). A drilled hole more
-than 0.05 mm larger than the tool is `hole_larger_than_tool` (a warning with its centre, D48):
-a drill cuts its own diameter.
+allowance applied; working around several regions, all of them together, so the gap between two
+regions the tool cannot pass and a hole it cannot enter are part of the closing, and no path of
+an outside profile runs between regions closer together than the tool). Pocket, inside profile
+and Z-level report every piece of T minus the opening, outside profile every piece of the
+closing minus T, larger than 0.1 mm², as an `unreachable` warning with its area and a point in
+or beside it (`strategy::rest`). A drilled hole more than 0.05 mm larger than the tool is
+`hole_larger_than_tool` (a warning with its centre, D48): a drill cuts its own diameter.
 
 **What a 2D job is verified against** (D30, D36). The oracle judges every program against a
 closed part mesh (oracle.md §1), and a drawing is not a solid. A setup's `verify_part` names a
