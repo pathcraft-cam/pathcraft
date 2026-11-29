@@ -61,6 +61,7 @@ pub use medial::medial_axis;
 pub use medial::medial_axis_cancellable;
 pub use offset::OffsetLimits;
 pub use offset::offset_loops;
+pub use offset::offset_regions;
 pub use offset::regions_from_loops;
 pub use triangulate::triangulate;
 pub use vec::Pose;
