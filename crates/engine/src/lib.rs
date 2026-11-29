@@ -524,3 +524,5 @@ mod laser_tests;
 mod machine_library_tests;
 #[cfg(test)]
 mod reuse_tests;
+#[cfg(test)]
+mod vcarve_tests;

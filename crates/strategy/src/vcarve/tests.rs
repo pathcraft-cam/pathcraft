@@ -155,6 +155,18 @@ fn cone(c: &Context) -> (f64, f64) {
     (m::tan(m::deg_to_rad(angle / 2.0)), tip_d / 2.0)
 }
 
+/// The chain's cutting points: without the move straight up that takes the tool out of the
+/// groove at its end.
+fn cut(ch: &Chain) -> &[Vec3] {
+    let n = ch.points.len();
+    match ch.points.as_slice() {
+        [.., a, b] if a.xy() == b.xy() && b.z == ch.material_top && a.z < b.z => {
+            &ch.points[..n - 1]
+        }
+        all => all,
+    }
+}
+
 /// Tool positions along the plan's chains, at most `step` apart.
 fn positions(p: &Plan, step: f64) -> Vec<Vec3> {
     let mut out = Vec::new();
@@ -236,7 +248,7 @@ fn the_tip_follows_the_centre_lines_at_the_analytic_v_depth() {
                 assert!(ch.bends.is_empty() && ch.feed_scale.is_empty() && ch.power.is_empty());
                 assert!(ch.enters_material);
                 assert_eq!(ch.material_top, 0.0);
-                for (k, q) in ch.points.iter().enumerate() {
+                for (k, q) in cut(ch).iter().enumerate() {
                     let want = (clearance(&walls, q.xy()) - margin(t) - a) / t;
                     assert!(
                         (-q.z - want).abs() <= 1e-6 / t + 1e-9,
@@ -248,7 +260,7 @@ fn the_tip_follows_the_centre_lines_at_the_analytic_v_depth() {
                 }
                 // Between two points the depth is linear; the axis is followed within its
                 // tolerance in position and radius.
-                for w in ch.points.windows(2) {
+                for w in cut(ch).windows(2) {
                     let mid = (w[0] + w[1]) * 0.5;
                     let want = (clearance(&walls, mid.xy()) - margin(t) - a) / t;
                     assert!(
@@ -320,8 +332,8 @@ fn a_rectangle_is_a_ridge_with_a_branch_into_each_corner() {
     // Four corners and two junctions of three branches: six ends, three chains.
     assert_eq!(p.toolpath.chains.len(), 3, "{:?}", p.toolpath.chains);
     let mut corners = Vec::new();
-    let mut ridge = 0.0;
-    let mut cut = 0.0;
+    let mut ridge = 0.0f64;
+    let mut length = 0.0;
     for ch in &p.toolpath.chains {
         assert_eq!(ch.group, 0);
         // Every chain starts at the top, the margin short of a corner.
@@ -330,7 +342,7 @@ fn a_rectangle_is_a_ridge_with_a_branch_into_each_corner() {
         let corner = v((q.x / 20.0).round() * 20.0, (q.y / 8.0).round() * 8.0);
         let off = q.xy() - corner;
         assert!((off.x.abs() - mg).abs() < 1e-9 && (off.y.abs() - mg).abs() < 1e-9);
-        for q in [q, *ch.points.last().unwrap()] {
+        for q in [q, *cut(ch).last().unwrap()] {
             if q.z == 0.0 {
                 corners.push((q.x.round(), q.y.round()));
             } else {
@@ -339,8 +351,8 @@ fn a_rectangle_is_a_ridge_with_a_branch_into_each_corner() {
                 assert!((q.x - 4.0).abs() < 1e-9 || (q.x - 16.0).abs() < 1e-9);
             }
         }
-        for w in ch.points.windows(2) {
-            cut += (w[1].xy() - w[0].xy()).length();
+        for w in cut(ch).windows(2) {
+            length += (w[1].xy() - w[0].xy()).length();
             if (w[0].z + 4.0 - mg).abs() < 1e-9 && (w[1].z + 4.0 - mg).abs() < 1e-9 {
                 assert!((w[0].y - 4.0).abs() < 1e-9 && (w[1].y - 4.0).abs() < 1e-9);
                 ridge += (w[1] - w[0]).length();
@@ -351,11 +363,24 @@ fn a_rectangle_is_a_ridge_with_a_branch_into_each_corner() {
     // cut once.
     assert!((ridge - 12.0).abs() < 1e-9, "{ridge}");
     assert!(
-        (cut - 12.0 - 4.0 * (4.0 - mg) * 2f64.sqrt()).abs() < 1e-9,
-        "{cut}"
+        (length - 12.0 - 4.0 * (4.0 - mg) * 2f64.sqrt()).abs() < 1e-9,
+        "{length}"
     );
     corners.sort_by(|a, b| a.partial_cmp(b).unwrap());
     assert_eq!(corners, [(0.0, 0.0), (0.0, 8.0), (20.0, 0.0), (20.0, 8.0)]);
+    // A chain that ends on the ridge leaves it straight up, to the stock top.
+    let exits = p
+        .toolpath
+        .chains
+        .iter()
+        .filter(|ch| cut(ch).len() < ch.points.len())
+        .inspect(|ch| {
+            let n = ch.points.len();
+            assert_eq!(ch.points[n - 1].xy(), ch.points[n - 2].xy());
+            assert_eq!(ch.points[n - 1].z, 0.0);
+        })
+        .count();
+    assert_eq!(exits, 2);
     // The same plan every time.
     assert_eq!(carve(&c).unwrap(), p);
 }
@@ -367,9 +392,13 @@ fn a_disc_is_one_plunge() {
     let c = ctx(vec![circle(5.0, 5.0, 4.0)], vbit(90.0, 0.0));
     let p = carve(&c).unwrap();
     assert_eq!(p.toolpath.chains.len(), 1);
+    // Down to the depth of its radius, and straight up again: no rapid inside the cone.
     assert_eq!(
         p.toolpath.chains[0].points,
-        vec![Vec3::new(5.0, 5.0, -(4.0 - 0.002))]
+        vec![
+            Vec3::new(5.0, 5.0, -(4.0 - 0.002)),
+            Vec3::new(5.0, 5.0, 0.0)
+        ]
     );
     assert_eq!(p.diagnostics, vec![]);
 
@@ -377,7 +406,7 @@ fn a_disc_is_one_plunge() {
     let p = carve(&c).unwrap();
     assert_eq!(p.toolpath.chains.len(), 1, "{:?}", p.toolpath.chains.len());
     let q = p.toolpath.chains[0].points[0];
-    assert_eq!(p.toolpath.chains[0].points.len(), 1);
+    assert_eq!(cut(&p.toolpath.chains[0]).len(), 1);
     let inradius = 4.0 * m::cos(m::PI / 256.0);
     assert!(q.xy().length() < 1e-6 && (q.z + inradius - 0.002).abs() < 1e-6);
     // The slivers left: 4·(1/cos(π/256) − 1) = 0.0003 mm.
@@ -389,7 +418,7 @@ fn a_disc_is_one_plunge() {
         .toolpath
         .chains
         .iter()
-        .flat_map(|ch| ch.points.windows(2))
+        .flat_map(|ch| cut(ch).windows(2))
         .map(|w| (w[1].xy() - w[0].xy()).length())
         .sum();
     assert!((cut - 12.0 * 4.0).abs() < 0.1, "{cut}");
@@ -421,7 +450,7 @@ fn the_depth_is_limited_by_the_bits_cutting_depth() {
         .toolpath
         .chains
         .iter()
-        .flat_map(|ch| ch.points.windows(2))
+        .flat_map(|ch| cut(ch).windows(2))
         .filter(|w| w[0].z == -3.175 && w[1].z == -3.175)
         .map(|w| (w[1] - w[0]).length())
         .sum();
@@ -495,7 +524,7 @@ fn the_depth_is_limited_by_the_operations_bottom() {
     c.heights.bottom = Some(-3.5);
     let p = carve(&c).unwrap();
     let (mut lowest, mut highest) = (0.0f64, f64::MIN);
-    for q in p.toolpath.chains.iter().flat_map(|ch| &ch.points) {
+    for q in p.toolpath.chains.iter().flat_map(cut) {
         lowest = lowest.min(q.z);
         highest = highest.max(q.z);
     }
@@ -554,8 +583,8 @@ fn a_step_down_cuts_in_passes() {
         // The chains come level by level; a chain's deepest point tells its level.
         let mut level = 1.0;
         for ch in &p.toolpath.chains {
-            let lo = ch.points.iter().fold(0.0, |d: f64, q| d.max(-q.z));
-            let hi = ch.points.iter().fold(f64::MAX, |d: f64, q| d.min(-q.z));
+            let lo = cut(ch).iter().fold(0.0, |d: f64, q| d.max(-q.z));
+            let hi = cut(ch).iter().fold(f64::MAX, |d: f64, q| d.min(-q.z));
             while lo > depth * level / n + 1e-9 {
                 level += 1.0;
             }
@@ -565,7 +594,7 @@ fn a_step_down_cuts_in_passes() {
                 hi >= depth * (level - 1.0) / n - 1e-9,
                 "{name}: a chain of level {level} from {hi} to {lo}"
             );
-            assert!(ch.points.len() >= 2 || name == "disc");
+            assert!(ch.points.len() >= 2);
         }
         assert_eq!(level, n, "{name}");
         // The envelope of all passes is the single pass's.
@@ -585,7 +614,7 @@ fn a_step_down_cuts_in_passes() {
         .chains
         .iter()
         .map(|ch| {
-            assert_eq!(ch.points.len(), 1);
+            assert_eq!(cut(ch).len(), 1);
             ch.points[0].z
         })
         .collect();

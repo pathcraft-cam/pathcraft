@@ -50,9 +50,13 @@
 //! - **Descent.** A move that descends steeper than the tool's ramp limit is an error naming
 //!   it; the path is never flattened to fit.
 //!
-//! Every chain is entered by a plunge onto its first point (no depth at a corner) with the
-//! stock top as the material under the tool: the oracle sweeps a rapid as the bit's body
-//! cylinder, which does not fit the groove an earlier pass cut.
+//! # Entering and leaving
+//!
+//! The oracle sweeps a rapid as the cylinder of the bit's body from its tip (oracle.md §2), and
+//! that cylinder does not fit the groove the cone cut. So every chain is entered by a plunge
+//! onto its first point (no depth at a corner) with the stock top as the material under the
+//! tool, and a chain that ends below the stock top ends with a move straight up to it, which
+//! linking feeds like a plunge: no rapid starts or ends inside a groove.
 
 #[cfg(test)]
 mod tests;
@@ -613,11 +617,17 @@ impl Strategy for Vcarve {
                                 format!("the passes have more than {MAX_POINTS} points"),
                             )
                         })?;
-                        let points: Vec<Vec3> = piece
+                        let mut points: Vec<Vec3> = piece
                             .iter()
                             .map(|&(p, d)| Vec3::new(p.x, p.y, top - d))
                             .collect();
                         check_descent(ctx, &points, ramp_limit)?;
+                        // Out of the groove by a feed move (module docs).
+                        if let Some(&end) = points.last()
+                            && end.z < material_top
+                        {
+                            points.push(Vec3::new(end.x, end.y, material_top));
+                        }
                         chains.push(Chain {
                             points,
                             bends: Vec::new(),

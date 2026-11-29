@@ -656,13 +656,325 @@ const ENTRIES_NEST: &[Entry] = &[Entry {
     ]),
 }];
 
-/// Every corpus entry, 3D then 2D, then the nested sheet.
+/// The drawing of `22-vcarve-letters` (mm): the block letters P (with its counter as a second
+/// curve) and C, 14 mm high with 3 mm strokes, and a five-pointed star, on a 44 × 22 mm plate.
+/// Original shapes, drawn here.
+fn carved_letters() -> Vec<Vec<(f64, f64, f64)>> {
+    let poly = |pts: &[(f64, f64)]| pts.iter().map(|&(x, y)| (x, y, 0.0)).collect::<Vec<_>>();
+    vec![
+        poly(&[
+            (4.0, 4.0),
+            (7.0, 4.0),
+            (7.0, 9.0),
+            (13.0, 9.0),
+            (13.0, 18.0),
+            (4.0, 18.0),
+        ]),
+        poly(&[(7.0, 12.0), (10.0, 12.0), (10.0, 15.0), (7.0, 15.0)]),
+        poly(&[
+            (16.0, 4.0),
+            (25.0, 4.0),
+            (25.0, 7.0),
+            (19.0, 7.0),
+            (19.0, 15.0),
+            (25.0, 15.0),
+            (25.0, 18.0),
+            (16.0, 18.0),
+        ]),
+        star(34.0, 11.0, 5, 6.0, 2.4),
+    ]
+}
+
+/// The size of `22-vcarve-letters`' plate and the included angle of the bit that carves it.
+const CARVED_PLATE: Vec3 = Vec3::new(44.0, 22.0, 6.0);
+const CARVED_ANGLE: f64 = 60.0;
+
+/// The plate `size` (from the origin) with the even-odd regions of the closed polygons `polys`
+/// V-carved into its top by a sharp bit of included angle `angle` (degrees): the finished
+/// shape a V-carving job is verified against.
+///
+/// The carved surface lies d / tan(angle / 2) below the top at a point of a region whose
+/// distance to the outline is d (H. Blum's medial axis transform: the region is the union of
+/// its maximal discs, and the bit cuts each disc's cone). It is built from the region's medial
+/// axis (`geom::medial_axis`, whose points carry the clearance and the two wall points that
+/// realise it), not from the strategy: between two neighbouring axis points a facet goes up to
+/// the wall on either side, a plane where the wall is a line and a piece of a cone (apex at the
+/// vertex, inside the true cone) around a reflex vertex. The top around the regions and on
+/// their islands is triangulated with every wall point as a vertex, so the mesh is closed;
+/// the generator checks that every edge has its opposite.
+fn carved_plate(size: Vec3, polys: &[Vec<(f64, f64, f64)>], angle: f64) -> Mesh {
+    use pathcraft_geom::Polyline;
+    use pathcraft_geom::Vec2;
+    use pathcraft_geom::Vertex;
+    use pathcraft_geom::m;
+    use std::collections::BTreeMap;
+
+    let t = m::tan(m::deg_to_rad(angle / 2.0));
+    let loops: Vec<Polyline> = polys
+        .iter()
+        .map(|p| {
+            assert!(p.iter().all(|v| v.2 == 0.0), "straight edges only");
+            Polyline::new(
+                p.iter()
+                    .map(|&(x, y, _)| Vertex::line(Vec2::new(x, y)))
+                    .collect(),
+                true,
+            )
+            .unwrap()
+        })
+        .collect();
+    let regions = pathcraft_geom::regions_from_loops(&loops).unwrap();
+    let top = size.z;
+    let lift = |p: Vec2, z: f64| Vec3::new(p.x, p.y, z);
+
+    // Vertices are welded on a 1e-6 mm lattice; a triangle with two welded corners is dropped.
+    let mut vertices: Vec<Vec3> = Vec::new();
+    let mut index: BTreeMap<[i64; 3], u32> = BTreeMap::new();
+    let mut triangles: Vec<[u32; 3]> = Vec::new();
+    let key = |p: Vec3| [p.x, p.y, p.z].map(|c| (c * 1e6).round() as i64);
+    let mut vertex = |p: Vec3| -> u32 {
+        *index.entry(key(p)).or_insert_with(|| {
+            vertices.push(p);
+            vertices.len() as u32 - 1
+        })
+    };
+    let mut face = |corners: &[Vec3], triangles: &mut Vec<[u32; 3]>| {
+        let ids: Vec<u32> = corners.iter().map(|&p| vertex(p)).collect();
+        for k in 1..ids.len() - 1 {
+            let tri = [ids[0], ids[k], ids[k + 1]];
+            if tri[0] != tri[1] && tri[1] != tri[2] && tri[2] != tri[0] {
+                triangles.push(tri);
+            }
+        }
+    };
+
+    // A closed curve's vertices with every wall point on it added, in the curve's order.
+    let refined = |curve: &Polyline, feet: &[Vec2]| -> Vec<Vec2> {
+        let vs: Vec<Vec2> = curve.vertices().iter().map(|v| v.p).collect();
+        let n = vs.len();
+        let mut on: Vec<(usize, f64, Vec2)> =
+            vs.iter().enumerate().map(|(k, &p)| (k, 0.0, p)).collect();
+        for &f in feet {
+            let best = (0..n)
+                .map(|k| {
+                    let (a, d) = (vs[k], vs[(k + 1) % n] - vs[k]);
+                    let s = ((f - a).dot(d) / d.dot(d)).clamp(0.0, 1.0);
+                    ((f - (a + d * s)).length(), k, s)
+                })
+                .min_by(|x, y| x.0.total_cmp(&y.0))
+                .unwrap();
+            if best.0 < 1e-6 {
+                on.push((best.1, best.2, f));
+            }
+        }
+        on.sort_by(|x, y| x.0.cmp(&y.0).then(x.1.total_cmp(&y.1)));
+        let flat = |p: Vec2| [(p.x * 1e6).round() as i64, (p.y * 1e6).round() as i64];
+        let mut out: Vec<Vec2> = Vec::new();
+        for (_, _, p) in on {
+            if out.last().map(|&q| flat(q)) != Some(flat(p)) {
+                out.push(p);
+            }
+        }
+        if out.len() > 1 && flat(out[0]) == flat(*out.last().unwrap()) {
+            out.pop();
+        }
+        out
+    };
+
+    // The carved surfaces, and the curves around them with their wall points.
+    let mut rims: Vec<Vec<Vec2>> = Vec::new();
+    let mut islands: Vec<Vec<Vec2>> = Vec::new();
+    for region in &regions {
+        let opts = pathcraft_geom::MedialOptions {
+            tolerance: 1e-4,
+            ..Default::default()
+        };
+        let axis = pathcraft_geom::medial_axis(region, &opts).unwrap();
+        let mut feet: Vec<Vec2> = Vec::new();
+        for edge in &axis.edges {
+            for w in edge.points.windows(2) {
+                let (a, b) = (w[0], w[1]);
+                let (pa, pb) = (lift(a.p, top - a.r / t), lift(b.p, top - b.r / t));
+                // Counter-clockwise seen from above: the surface faces up.
+                face(
+                    &[pa, pb, lift(b.left, top), lift(a.left, top)],
+                    &mut triangles,
+                );
+                face(
+                    &[pb, pa, lift(a.right, top), lift(b.right, top)],
+                    &mut triangles,
+                );
+                feet.extend([a.left, a.right, b.left, b.right]);
+            }
+        }
+        // A region lies left of its curves: its outer curve is a hole of the top around it,
+        // its holes are islands of top.
+        let mut rim = refined(region.outer(), &feet);
+        rim.reverse();
+        rims.push(rim);
+        for hole in region.holes() {
+            let mut island = refined(hole, &feet);
+            island.reverse();
+            islands.push(island);
+        }
+    }
+
+    // The top: the plate's rectangle less the regions, and the islands.
+    let mut pts: Vec<Vec2> = vec![
+        Vec2::new(0.0, 0.0),
+        Vec2::new(size.x, 0.0),
+        Vec2::new(size.x, size.y),
+        Vec2::new(0.0, size.y),
+    ];
+    let mut holes: Vec<Vec<u32>> = Vec::new();
+    for rim in &rims {
+        holes.push((pts.len() as u32..(pts.len() + rim.len()) as u32).collect());
+        pts.extend(rim);
+    }
+    for tri in pathcraft_geom::triangulate(&pts, &[0, 1, 2, 3], &holes).unwrap() {
+        face(&tri.map(|i| lift(pts[i as usize], top)), &mut triangles);
+    }
+    for island in &islands {
+        let ring: Vec<u32> = (0..island.len() as u32).collect();
+        for tri in pathcraft_geom::triangulate(island, &ring, &[]).unwrap() {
+            face(&tri.map(|i| lift(island[i as usize], top)), &mut triangles);
+        }
+    }
+    // The bottom and the four sides, facing out.
+    let c = |i: usize| {
+        Vec3::new(
+            if i & 1 == 0 { 0.0 } else { size.x },
+            if i & 2 == 0 { 0.0 } else { size.y },
+            if i & 4 == 0 { 0.0 } else { size.z },
+        )
+    };
+    for quad in [
+        [0, 2, 3, 1],
+        [0, 1, 5, 4],
+        [2, 6, 7, 3],
+        [0, 4, 6, 2],
+        [1, 3, 7, 5],
+    ] {
+        face(&quad.map(c), &mut triangles);
+    }
+
+    // Closed: every directed edge is used once, and its opposite too.
+    let mut edges: BTreeMap<(u32, u32), i32> = BTreeMap::new();
+    for tri in &triangles {
+        for k in 0..3 {
+            *edges.entry((tri[k], tri[(k + 1) % 3])).or_default() += 1;
+        }
+    }
+    for (&(a, b), &n) in &edges {
+        assert!(
+            n == 1 && edges.get(&(b, a)) == Some(&1),
+            "the carved plate is open at {:?} to {:?}",
+            vertices[a as usize],
+            vertices[b as usize]
+        );
+    }
+    Mesh::new(vertices, triangles).unwrap()
+}
+
+/// The V-carving corpus (M5.7): a drawing carved with a V-bit, verified against the model of
+/// its carved shape (`part.stl`, the setup's `verify_part`).
+const ENTRIES_CARVED: &[Entry] = &[Entry {
+    name: "22-vcarve-letters",
+    part: Source::Sheet(&[
+        Source::Dxf(|| dxf(4, &carved_letters(), &[])),
+        Source::Stl(|| carved_plate(CARVED_PLATE, &carved_letters(), CARVED_ANGLE)),
+    ]),
+}];
+
+/// Every corpus entry, 3D then 2D, then the nested sheet and the carved drawing.
 fn all_entries() -> impl Iterator<Item = &'static Entry> {
     ENTRIES
         .iter()
         .chain(ENTRIES_2D)
         .chain(ENTRIES_3D)
         .chain(ENTRIES_NEST)
+        .chain(ENTRIES_CARVED)
+}
+
+/// The model of `22-vcarve-letters` is the analytic V: at points all over the plate its top
+/// is the distance to the nearest outline over tan(angle / 2) below the plate's top inside the
+/// drawing's regions, measured without the medial axis, and the plate's top elsewhere.
+#[test]
+fn the_carved_letters_model_is_the_analytic_v() {
+    use pathcraft_geom::Polyline;
+    use pathcraft_geom::Vec2;
+    use pathcraft_geom::Vertex;
+    let polys = carved_letters();
+    let mesh = carved_plate(CARVED_PLATE, &polys, CARVED_ANGLE);
+    let t = pathcraft_geom::m::tan(pathcraft_geom::m::deg_to_rad(CARVED_ANGLE / 2.0));
+    let loops: Vec<Polyline> = polys
+        .iter()
+        .map(|p| {
+            Polyline::new(
+                p.iter()
+                    .map(|&(x, y, _)| Vertex::line(Vec2::new(x, y)))
+                    .collect(),
+                true,
+            )
+            .unwrap()
+        })
+        .collect();
+    let regions = pathcraft_geom::regions_from_loops(&loops).unwrap();
+    let walls: Vec<(Vec2, Vec2)> = polys
+        .iter()
+        .flat_map(|p| {
+            (0..p.len()).map(|k| {
+                let (a, b) = (p[k], p[(k + 1) % p.len()]);
+                (Vec2::new(a.0, a.1), Vec2::new(b.0, b.1))
+            })
+        })
+        .collect();
+    let clearance = |q: Vec2| {
+        walls
+            .iter()
+            .map(|&(a, b)| {
+                let d = b - a;
+                let s = ((q - a).dot(d) / d.dot(d)).clamp(0.0, 1.0);
+                (q - (a + d * s)).length()
+            })
+            .fold(f64::INFINITY, f64::min)
+    };
+    // The model's height at a point: the triangle above it (the top surface is a graph).
+    let height = |q: Vec2| -> f64 {
+        mesh.iter_triangles()
+            .filter_map(|[a, b, c]| {
+                let (u, v, w) = (b.xy() - a.xy(), c.xy() - a.xy(), q - a.xy());
+                let den = u.cross(v);
+                if den.abs() < 1e-12 {
+                    return None;
+                }
+                let (s, r) = (w.cross(v) / den, u.cross(w) / den);
+                (s >= -1e-9 && r >= -1e-9 && s + r <= 1.0 + 1e-9)
+                    .then(|| a.z + (b.z - a.z) * s + (c.z - a.z) * r)
+            })
+            .fold(f64::MIN, f64::max)
+    };
+    let (mut inside, mut deepest) = (0, 0.0f64);
+    for k in 1..=1500 {
+        let k = k as f64;
+        let q = Vec2::new(
+            CARVED_PLATE.x * (k * 0.754_877_666_246_693).fract(),
+            CARVED_PLATE.y * (k * 0.569_840_290_998_053).fract(),
+        );
+        let want = if regions.iter().any(|r| r.contains(q)) {
+            inside += 1;
+            clearance(q) / t
+        } else {
+            0.0
+        };
+        let got = CARVED_PLATE.z - height(q);
+        // Within the axis tolerance of the model (1e-4 mm in clearance).
+        assert!((got - want).abs() < 5e-4, "at {q}: {got}, the V is {want}");
+        deepest = deepest.max(got);
+    }
+    assert!(inside > 200, "{inside}");
+    // The star's centre is its deepest place: 2.4 mm from its inner corners.
+    assert!(deepest > 3.0 && deepest <= 2.4 / t + 1e-9, "{deepest}");
 }
 
 fn job_path(e: &Entry) -> String {

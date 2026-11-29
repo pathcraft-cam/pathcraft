@@ -724,6 +724,23 @@ fn verification_part(
             Some((*one).to_owned()),
         )),
         list if !list.is_empty() && list.iter().all(drawing) => {
+            // The derived part takes every removal down to a flat bottom at the walls
+            // (`pathcraft-reference`); a V-carving's walls slope, so it has no derived part.
+            if let Some(j) = s
+                .operations
+                .iter()
+                .position(|o| o.enabled && matches!(o.kind, pathcraft_job::OpKind::Vcarve(_)))
+            {
+                return Err(CommandError::new(
+                    code::UNSUPPORTED,
+                    format!(
+                        "operation {j} is a V-carving, whose sloped walls the part derived from \
+                         a drawing cannot describe: set the setup's `verify_part` to an STL, \
+                         STEP or 3MF model of the carved shape"
+                    ),
+                )
+                .at(at("/verify_part")));
+            }
             let cuts = setup_cuts(loaded, setup, context, parts)?;
             let mesh = pathcraft_reference::derive::derived_part(context.stock, &cuts).map_err(|e| {
                 CommandError::new(

@@ -112,7 +112,18 @@ fn a_job_that_lists_cone_tools_posts_the_same_program() {
     assert_eq!(plain["value"]["report"]["pass"], json!(true));
     let text = |v: &Value| v["value"]["files"][0]["text"].as_str().unwrap().to_owned();
     assert_eq!(text(&with), text(&plain));
-    assert_eq!(with["value"]["report"], plain["value"]["report"]);
+    // The oracle is given the V-bit too (`vcarve` cuts with it): the report is the same but
+    // for its grid, whose margin around the stock is the widest listed tool's.
+    let report = |v: &Value| {
+        let mut r = v["value"]["report"].clone();
+        r["metrics"]
+            .as_object_mut()
+            .unwrap()
+            .remove("grid_cells")
+            .unwrap();
+        r
+    };
+    assert_eq!(report(&with), report(&plain));
 }
 
 #[test]
