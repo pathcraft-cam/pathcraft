@@ -32,6 +32,7 @@ pub mod achievable;
 pub mod arc;
 pub mod engagement;
 pub mod exact;
+pub mod fine;
 pub mod fixture;
 pub mod fk;
 pub mod heightmap;
