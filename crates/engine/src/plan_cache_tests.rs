@@ -571,9 +571,10 @@ fn the_bounds_drop_the_least_recently_used_plan() {
     assert_eq!(session.len(), MAX_PLANS);
 }
 
-/// Rest machining and a pocket's feed modulation read the material; nothing else does.
+/// Rest machining, a pocket's feed modulation and drop-cutter finishing read the material;
+/// nothing else does.
 #[test]
-fn only_rest_machining_and_feed_modulation_read_the_material() {
+fn only_rest_machining_feed_modulation_and_dropcutter_read_the_material() {
     let reads = |v: Value| {
         let kind: OpKind = serde_json::from_value(v.clone()).unwrap();
         (v, pathcraft_strategy::reads_material(&kind))
@@ -586,7 +587,8 @@ fn only_rest_machining_and_feed_modulation_read_the_material() {
         (json!({ "pocket": {} }), false),
         (json!({ "pocket": { "rest": true } }), true),
         (json!({ "pocket": { "feed_modulation": true } }), true),
-        (json!({ "dropcutter": { "stepover": 1 } }), false),
+        // The shank and the holder clear the material (`dropcutter::body`).
+        (json!({ "dropcutter": { "stepover": 1 } }), true),
         (
             json!({ "dropcutter": { "stepover": 1, "rest": true } }),
             true,

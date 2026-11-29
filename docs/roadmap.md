@@ -768,8 +768,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Drop-cutter finishing certifies moves exactly where the widened cutter's bound holds, else by
   mid and quarter points; extending `DropCutter::above_along` (exact for level moves) to sloped
   moves would certify every move of a pass.
-- Drop-cutter finishing checks neither shank nor holder against the part; only verification
-  finds a wide shank or a short stickout in a deep pocket.
+- Waterline refuses a whole operation whose stock depth exceeds the stickout, or the flute
+  length with a shank wider than the cutter; dropping the shank and holder onto the part per
+  loop, as drop-cutter finishing does (`dropcutter::body`), would accept the jobs where they
+  stay clear and report the loops they lift.
 - Waterline: of the free space between the CL-net's nodes (`waterline::narrow` finds, traces
   or reports it), two kinds get neither a loop nor a diagnostic: open space that holds no node
   (only a rounded cutter's tip enters it, by at most spacing² / (8 · radius)), and the end of a
