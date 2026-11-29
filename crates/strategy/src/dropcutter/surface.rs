@@ -11,6 +11,10 @@ use pathcraft_mesh::DropCutter;
 use pathcraft_mesh::DropError;
 use pathcraft_tool::Cutter;
 
+use super::body::HeightGrid;
+use super::body::Kind;
+use super::body::Material;
+use super::body::Piece;
 use crate::slope::SlopeRegion;
 
 /// How far (mm) a straight move may dip below the cutter-location surface between two samples:
@@ -29,6 +33,14 @@ const MAX_DEPTH: usize = 48;
 const MIN_WIDEN: f64 = 1e-4;
 /// A point within this distance (mm) of the straight line through its neighbours is dropped.
 const COLLINEAR: f64 = 1e-6;
+/// How far (mm) the shank and the holder stay above where they would touch the part or the
+/// material, along the tool axis, on top of the allowances: more than [`CHORD_TOL`], so that a
+/// move dipping that much below the surface between two samples keeps them off the part (a tool
+/// lowered by δ from touching enters by at most δ); sideways, between samples, they may graze
+/// it by as little as the sample spacing allows the cutter (the module note of `dropcutter`). Not radial: a shank as wide as the cutter
+/// would otherwise be held off every wall deeper than the flutes that the cutter itself touches.
+pub const BODY_CLEARANCE: f64 = 0.01;
+const _: () = assert!(CHORD_TOL < BODY_CLEARANCE);
 /// The longest stretch (points) merged into one straight move, which bounds the merge's work.
 const MAX_MERGE: usize = 256;
 
@@ -68,6 +80,61 @@ pub struct Surface<'a> {
     /// surface's own, so a stretch outside the mask between two samples inside it stays on the
     /// surface.
     pub mask: Option<&'a SlopeRegion>,
+    /// The tool above its flutes (shank, holder), each piece grown by the radial allowance.
+    body: Vec<Section<'a>>,
+    /// The part's height per cell, which skips a piece where the part stays below it.
+    grid: Option<&'a HeightGrid>,
+    /// What stands before the operation (stock or in-process material), which the pieces clear
+    /// too; `None`: nothing the pieces could reach.
+    material: Option<&'a Material>,
+    /// Points the shank lifted above the cutter's own height by more than [`CHORD_TOL`]: the
+    /// first, how many, and the largest lift.
+    pub shank_lift: Option<Lift>,
+    /// The same for the holder.
+    pub holder_lift: Option<Lift>,
+}
+
+/// Where a piece of the tool above its flutes holds the tip above the cutter's own height (the
+/// flutes do not reach the part there): the first point, how many points, the largest lift (mm).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Lift {
+    pub at: Vec2,
+    pub count: usize,
+    pub most: f64,
+}
+
+impl Lift {
+    fn add(slot: &mut Option<Lift>, p: Vec2, by: f64) {
+        let l = slot.get_or_insert(Lift {
+            at: p,
+            count: 0,
+            most: 0.0,
+        });
+        l.count = l.count.saturating_add(1);
+        l.most = l.most.max(by);
+    }
+
+    /// `a`'s lifts followed by `b`'s.
+    fn merge(a: Option<Lift>, b: Option<Lift>) -> Option<Lift> {
+        match (a, b) {
+            (Some(x), Some(y)) => Some(Lift {
+                at: x.at,
+                count: x.count.saturating_add(y.count),
+                most: x.most.max(y.most),
+            }),
+            (x, y) => x.or(y),
+        }
+    }
+}
+
+/// A piece of the tool above its flutes, ready to drop.
+#[derive(Clone, Copy)]
+struct Section<'a> {
+    /// The piece grown by the radial allowance (its lowest point that far below the piece's).
+    grown: Cutter,
+    drop: DropCutter<'a>,
+    offset: f64,
+    kind: Kind,
 }
 
 /// The cutter grown by `a` in every direction (its Minkowski sum with a ball of radius `a`): a
@@ -142,6 +209,8 @@ pub struct Fork {
     pub used: usize,
     /// Its points raised to the floor: the first and how many.
     pub floored: Option<(Vec2, usize)>,
+    pub shank_lift: Option<Lift>,
+    pub holder_lift: Option<Lift>,
 }
 
 impl<'a> Surface<'a> {
@@ -169,7 +238,128 @@ impl<'a> Surface<'a> {
             limit: budget,
             floored: None,
             mask: None,
+            body: Vec::new(),
+            grid: None,
+            material: None,
+            shank_lift: None,
+            holder_lift: None,
         })
+    }
+
+    /// Adds the tool above its flutes: the tip then also stays where every one of `pieces` lies
+    /// [`BODY_CLEARANCE`] above touching the part (grown by the radial allowance `allowance_xy`
+    /// as the cutter is, and lifted by the axial one) and `material`. A piece that can reach
+    /// neither the part's nor the material's highest point from the floor is left out; `grid`
+    /// skips the others where the part stays below them.
+    pub fn with_body(
+        mut self,
+        pieces: &[Piece],
+        allowance_xy: f64,
+        grid: &'a HeightGrid,
+        material: Option<&'a Material>,
+    ) -> Result<Surface<'a>, SurfaceError> {
+        let c = BODY_CLEARANCE;
+        for p in pieces {
+            // The grown piece's lowest point lies `allowance_xy` below the piece's, as the
+            // grown cutter's does below the tip; its drop height is at most the part's highest
+            // point (every piece is flat-bottomed), so the tip it asks for is at most
+            // `grid.max + lift + c − offset`; the material asks for at most
+            // `material.max + c − offset`.
+            let part = grid.max + self.lift + c > self.floor + p.offset;
+            let stock = material.is_some_and(|m| m.max() + c > self.floor + p.offset);
+            if !(part || stock) {
+                continue;
+            }
+            let a = allowance_xy;
+            let grown = grow(p.cutter, a).unwrap_or_else(|| widen(p.cutter, a));
+            let drop = DropCutter::new(self.bvh, &grown, UnitVec3::Z)?;
+            self.body.push(Section {
+                grown,
+                drop,
+                offset: p.offset,
+                kind: p.kind,
+            });
+        }
+        self.grid = Some(grid);
+        self.material = material;
+        Ok(self)
+    }
+
+    /// The smallest radius of the cutter and the pieces above it that may touch the part (the
+    /// sample spacing's bound holds for each).
+    pub fn smallest_radius(&self) -> f64 {
+        self.body
+            .iter()
+            .map(|s| s.grown.diameter() / 2.0)
+            .fold(self.grown.diameter() / 2.0, f64::min)
+    }
+
+    /// The highest tip height the pieces above the flutes ask for at `p`, above `at_least`
+    /// (`None`: none asks for more), each widened by `widen_by` (0: the pieces themselves);
+    /// with which piece asked for the most. Each piece stays [`BODY_CLEARANCE`] above touching
+    /// the part and the material. A piece is skipped where the part (the material) within its reach
+    /// stays below what it would need to ask for more; each piece dropped onto the part spends
+    /// a query.
+    fn body_height(
+        &mut self,
+        p: Vec2,
+        at_least: f64,
+        widen_by: f64,
+    ) -> Result<Option<(f64, Kind)>, SurfaceError> {
+        let c = BODY_CLEARANCE;
+        let mut best: Option<(f64, Kind)> = None;
+        for i in 0..self.body.len() {
+            let Some(&s) = self.body.get(i) else { break };
+            let cutter = if widen_by > 0.0 {
+                widen(s.grown, widen_by)
+            } else {
+                s.grown
+            };
+            let reach = cutter.diameter() / 2.0;
+            // The material: a height no material within the piece's reach passes.
+            if let Some(m) = self.material {
+                let floor = best.map_or(at_least, |b| b.0);
+                let needed = floor + s.offset - c;
+                if m.quick(p, reach).is_some_and(|t| t > needed)
+                    && let Some(t) = m.within(p, reach)
+                    && t > needed
+                {
+                    best = Some((t + c - s.offset, s.kind));
+                }
+            }
+            // The part.
+            let floor = best.map_or(at_least, |b| b.0);
+            if let Some(grid) = self.grid {
+                match grid.max_within(p, reach) {
+                    None => continue,
+                    Some(top) if top + self.lift + c - s.offset <= floor => continue,
+                    Some(_) => {}
+                }
+            }
+            self.spend()?;
+            let hit = if widen_by > 0.0 {
+                DropCutter::new(self.bvh, &cutter, UnitVec3::Z)?
+                    .drop_at(Vec3::new(p.x, p.y, 0.0))?
+            } else {
+                s.drop.drop_at(Vec3::new(p.x, p.y, 0.0))?
+            };
+            if let Some(h) = hit {
+                let z = h.tip.z + self.lift + c - s.offset;
+                if z > floor {
+                    best = Some((z, s.kind));
+                }
+            }
+        }
+        Ok(best)
+    }
+
+    /// The height the pieces above the flutes alone ask for at `p` (never below the floor),
+    /// whatever the cutter finds there; `None` where none of them asks for more than the floor.
+    fn body_at(&mut self, p: Vec2) -> Result<Option<f64>, SurfaceError> {
+        if self.body.is_empty() {
+            return Ok(None);
+        }
+        Ok(self.body_height(p, self.floor, 0.0)?.map(|(z, _)| z))
     }
 
     /// The cutter (grown by the radial allowance) the surface is dropped with.
@@ -202,11 +392,30 @@ impl<'a> Surface<'a> {
         Some(z)
     }
 
-    /// The tip height at `p`, `None` where the cutter has no part beneath it.
+    /// The tip height at `p`, `None` where the cutter has no part beneath it. The pieces above
+    /// the flutes raise it where they would otherwise enter the part, which is counted.
     pub fn at(&mut self, p: Vec2) -> Result<Option<f64>, SurfaceError> {
         self.spend()?;
-        let c = self.drop.drop_at(Vec3::new(p.x, p.y, 0.0))?;
-        Ok(self.height(p, c.map(|c| c.tip.z), true))
+        let Some(c) = self.drop.drop_at(Vec3::new(p.x, p.y, 0.0))? else {
+            return Ok(None);
+        };
+        let own = c.tip.z;
+        let mut tip = own;
+        if !self.body.is_empty() {
+            // The pieces against the height the tip ends at (the floor included).
+            let at_least = (own + self.lift).max(self.floor);
+            if let Some((z, kind)) = self.body_height(p, at_least, 0.0)? {
+                tip = z - self.lift;
+                if z - at_least > CHORD_TOL {
+                    let slot = match kind {
+                        Kind::Shank => &mut self.shank_lift,
+                        Kind::Holder => &mut self.holder_lift,
+                    };
+                    Lift::add(slot, p, z - at_least);
+                }
+            }
+        }
+        Ok(self.height(p, Some(tip), true))
     }
 
     /// An upper bound of the tip height anywhere within `h` of `p` (the widened cutter's drop),
@@ -215,7 +424,18 @@ impl<'a> Surface<'a> {
         self.spend()?;
         let wide = widen(self.grown, h.max(MIN_WIDEN));
         let c = DropCutter::new(self.bvh, &wide, UnitVec3::Z)?.drop_at(Vec3::new(p.x, p.y, 0.0))?;
-        Ok(self.height(p, c.map(|c| c.tip.z), false))
+        let mut tip = c.map(|c| c.tip.z);
+        if !self.body.is_empty() {
+            // The widened pieces bound the pieces' heights within h as the widened cutter
+            // bounds the cutter's. They count also where the widened cutter has no part within
+            // its reach: a stretch between two samples with contact can lose it (a gap shorter
+            // than the spacing) while a wider piece still reaches the part or the material.
+            let at_least = tip.map_or(self.floor, |own| (own + self.lift).max(self.floor));
+            if let Some((z, _)) = self.body_height(p, at_least, h.max(MIN_WIDEN))? {
+                tip = Some(z - self.lift);
+            }
+        }
+        Ok(self.height(p, tip, false))
     }
 
     /// A surface like this one with the whole budget it started with and nothing floored yet:
@@ -231,6 +451,11 @@ impl<'a> Surface<'a> {
             limit: self.limit,
             floored: None,
             mask: self.mask,
+            body: self.body.clone(),
+            grid: self.grid,
+            material: self.material,
+            shank_lift: None,
+            holder_lift: None,
         }
     }
 
@@ -242,6 +467,8 @@ impl<'a> Surface<'a> {
             traced,
             used: self.used(),
             floored: self.floored,
+            shank_lift: self.shank_lift,
+            holder_lift: self.holder_lift,
         })
     }
 
@@ -260,6 +487,8 @@ impl<'a> Surface<'a> {
             (Some((at, a)), Some((_, b))) => Some((at, a.saturating_add(b))),
             (a, b) => a.or(b),
         };
+        self.shank_lift = Lift::merge(self.shank_lift, f.shank_lift);
+        self.holder_lift = Lift::merge(self.holder_lift, f.holder_lift);
         true
     }
 
@@ -449,9 +678,11 @@ impl<'a> Surface<'a> {
                 return Ok(());
             }
             Some(z) => z,
-            // No part within reach at the mid-point: the chord's height there is safe, and the
-            // halves are checked on their own.
-            None => chord,
+            // No part within the cutter's reach at the mid-point: the chord's height is safe for
+            // the cutter there, but the shank and the holder may still reach the part or the
+            // material (a gap narrower than the spacing beside a tall wall), so the point rises
+            // to their height where that is higher. The halves are checked on their own.
+            None => self.body_at(mid)?.map_or(chord, |z| z.max(chord)),
         };
         let m = Vec3::new(mid.x, mid.y, zm);
         self.refine(a, m, depth + 1, out)?;
