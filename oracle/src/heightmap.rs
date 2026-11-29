@@ -495,6 +495,34 @@ pub fn require_z(seg: &PoseSegment) -> Result<(), Unsupported> {
 }
 
 impl Heightmap {
+    /// The stock on the cells of `grid` alone: a tile of a finer lattice (the 0.01 mm tiles
+    /// over an engraving region, oracle.md §3). Cells whose centre lies in the stock box start
+    /// at its top, the others hold no stock.
+    pub fn tile(shape: &StockShape, grid: Grid) -> Result<Heightmap, Unsupported> {
+        let (min, max) = rows(shape)?;
+        let mut h = vec![f32::NEG_INFINITY; grid.cells()];
+        for j in 0..grid.ny {
+            let y = grid.cy(j);
+            if !(min.y..=max.y).contains(&y) {
+                continue;
+            }
+            for i in 0..grid.nx {
+                if (min.x..=max.x).contains(&grid.cx(i))
+                    && let Some(c) = h.get_mut(j * grid.nx + i)
+                {
+                    *c = max.z as f32;
+                }
+            }
+        }
+        Ok(Heightmap {
+            grid,
+            blame: vec![0; grid.cells()],
+            h,
+            bottom: min.z,
+            coarsened: false,
+        })
+    }
+
     pub fn bottom(&self) -> f64 {
         self.bottom
     }
@@ -818,9 +846,17 @@ pub fn part_heights(mesh: &Mesh, g: &Grid) -> Vec<f32> {
 /// divides out (oracle.md §2 step 4, D54). On a tie (a centre on a shared edge, both facets at
 /// the same height) the larger `cos θ` is kept, the measure closer to the axial one.
 pub fn part_surface(mesh: &Mesh, g: &Grid) -> (Vec<f32>, Vec<f32>) {
+    part_surface_of(mesh.iter_triangles(), g)
+}
+
+/// [`part_surface`] of the given triangles (for a tile: those whose box meets it).
+pub fn part_surface_of(
+    triangles: impl IntoIterator<Item = [Vec3; 3]>,
+    g: &Grid,
+) -> (Vec<f32>, Vec<f32>) {
     let mut out = vec![f32::NEG_INFINITY; g.cells()];
     let mut cos = vec![1.0f32; g.cells()];
-    for [p, q, r] in mesh.iter_triangles() {
+    for [p, q, r] in triangles {
         let det = (q.x - p.x) * (r.y - p.y) - (r.x - p.x) * (q.y - p.y);
         if det == 0.0 || !det.is_finite() {
             continue;

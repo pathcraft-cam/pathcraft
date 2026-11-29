@@ -96,7 +96,7 @@ fn on_a_flat_top_and_over_its_edge() {
     let part = ExactPart::new(&box_mesh(v(0.0, 0.0, 0.0), v(20.0, 20.0, 5.0)));
     let (r, c) = (3.0, 1.0);
     for cutter in [flat(r), ball(r), bull(r, c)] {
-        let cc = cutter.corner();
+        let cc = cutter.corner().unwrap_or(0.0);
         // Over the top, away from the edges: the tip rests on it.
         let z = opening(&part, &cutter, 10.0, 7.0).unwrap();
         assert!((z - 5.0).abs() < 1e-8, "{cutter:?}: {z}");
@@ -120,7 +120,7 @@ fn on_sloped_planes_every_cutter_sits_where_its_core_is_rho_from_the_plane() {
     for k in [0.1, -0.3, 0.7, 1.5] {
         let part = ExactPart::new(&prism(&[0.0, 40.0], |x| 10.0 + k * x, 20.0));
         for cutter in [flat(3.0), ball(3.0), bull(3.0, 1.0), ball(0.5)] {
-            let (r, c) = (cutter.radius(), cutter.corner());
+            let (r, c) = (cutter.radius(), cutter.corner().unwrap_or(0.0));
             let a = r - c;
             for x0 in [12.0, 20.3, 27.7] {
                 let want = 10.0 + k * x0 + a * k.abs() + c * (1.0 + k * k).sqrt() - c;

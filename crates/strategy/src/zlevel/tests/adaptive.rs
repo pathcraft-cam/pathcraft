@@ -270,6 +270,14 @@ fn every_level_of_a_stepped_part_is_cut_within_the_target() {
     let target = pathcraft_job::ADAPTIVE_TARGET_DEG;
     let (plan, report) = planned(&z, &c, &part);
     let levels = cut_levels(&c, &plan, &|z| layer(&c, &TIERS, z));
+    // No move meets material more than one layer above its level.
+    let all: Vec<f64> = super::levels(&part, 10.0, 3.0, 1.5, 0.0)
+        .unwrap()
+        .iter()
+        .map(|l| l.z)
+        .collect();
+    let deep = deep_cuts(&c, &plan, &all, 10.0, &|z| layer(&c, &TIERS, z));
+    assert!(deep.is_empty(), "{deep:?}");
     // 8.6, 7.2 and the floor at 6 around the upper boss; 5.8, 4.4 and the floor at 3 around
     // the lower. The level at the bottom itself lies in the base and has nothing to cut.
     assert_eq!(
@@ -1100,4 +1108,262 @@ fn the_material_after_closed_levels_is_read_and_a_rest_pass_runs() {
     };
     let r = plan(&rest, &rc, &part).unwrap();
     assert!(!r.toolpath.chains.is_empty());
+}
+
+/// A move that cuts material the levels above left over its layer: deeper than one step.
+#[derive(Debug, Clone, Copy)]
+struct Deep {
+    z: f64,
+    /// How far (mm) the material it meets reaches above the level.
+    depth: f64,
+    /// The material it meets there above the layer (mm²).
+    area: f64,
+}
+
+/// The moves of `plan` that meet material standing more than one layer above their level,
+/// measured apart from the planner in the plan's order: level `levels[k]` (top-down, every
+/// level of the plan, with or without chains) has the layer from it up to the level above
+/// (`start_top` for the first), whose material is `material(z)`; a move at a level cuts that
+/// layer and every layer above it within its radius (a flat end mill cuts everything above its
+/// tip), and meets a layer above its own where that layer still holds material.
+fn deep_cuts(
+    c: &Context,
+    plan: &Plan,
+    levels: &[f64],
+    start_top: f64,
+    material: &dyn Fn(f64) -> Vec<Region>,
+) -> Vec<Deep> {
+    let r = c.tool.effective_diameter() / 2.0;
+    let lim = OffsetLimits::default();
+    let mut layers: Vec<Vec<Region>> = levels.iter().map(|&z| material(z)).collect();
+    let tops: Vec<f64> = std::iter::once(start_top)
+        .chain(levels.iter().copied())
+        .collect();
+    let mut out = Vec::new();
+    for chain in &plan.toolpath.chains {
+        let z = chain.points[0].z;
+        let k = levels
+            .iter()
+            .position(|&l| l == z)
+            .expect("a chain off the levels");
+        let moves: Vec<Segment> = if chain.points.len() == 1 {
+            let p = chain.points[0].xy();
+            vec![Segment {
+                a: p,
+                b: p,
+                bulge: 0.0,
+            }]
+        } else {
+            engagement::chain_moves(chain, plan.toolpath.axis).unwrap()
+        };
+        for s in &moves {
+            let sw = engagement::swept(s, r).unwrap();
+            for (i, u) in layers[..=k].iter_mut().enumerate() {
+                if i < k {
+                    let outside = pathcraft_geom::difference(&sw, u, lim).unwrap();
+                    let met = pathcraft_geom::difference(&sw, &outside, lim).unwrap();
+                    // Slivers no wider than 0.01 mm are the arithmetic of two bands along one
+                    // path (the tool's wall margin is 0.001 mm).
+                    let area: f64 = met
+                        .iter()
+                        .filter(|g| !g.offset(-0.005, lim).unwrap().is_empty())
+                        .map(Region::area)
+                        .sum();
+                    if area > 1e-3 {
+                        out.push(Deep {
+                            z,
+                            depth: tops[i] - z,
+                            area,
+                        });
+                    }
+                }
+                *u = pathcraft_geom::difference(u, &sw, lim).unwrap();
+            }
+        }
+    }
+    out
+}
+
+/// The most any move of `plan` engages, degrees, at which level, and what is left of each
+/// level's layer after the plan: each move measured with
+/// `engagement` on the material of its own level's layer as every move before it left it (a
+/// move at a level cuts that layer and every layer above it within its radius), in the plan's
+/// order whatever it is.
+fn engagement_in_order(
+    c: &Context,
+    plan: &Plan,
+    levels: &[f64],
+    material: &dyn Fn(f64) -> Vec<Region>,
+) -> (f64, f64, Vec<Vec<Region>>) {
+    let r = c.tool.effective_diameter() / 2.0;
+    let sampling = Sampling {
+        spacing: 0.03,
+        max_samples: 10_000_000,
+    };
+    let mut layers: Vec<Vec<Region>> = levels.iter().map(|&z| material(z)).collect();
+    let (mut most, mut at_z) = (0.0f64, f64::NAN);
+    for chain in &plan.toolpath.chains {
+        let z = chain.points[0].z;
+        let k = levels
+            .iter()
+            .position(|&l| l == z)
+            .expect("a chain off the levels");
+        let moves: Vec<Segment> = if chain.points.len() == 1 {
+            let p = chain.points[0].xy();
+            vec![Segment {
+                a: p,
+                b: p,
+                bulge: 0.0,
+            }]
+        } else {
+            engagement::chain_moves(chain, plan.toolpath.axis).unwrap()
+        };
+        for s in &moves {
+            if chain.points.len() > 1 {
+                let p =
+                    engagement::along(&layers[k], std::slice::from_ref(s), r, sampling).unwrap();
+                if p.max.to_degrees() > most {
+                    (most, at_z) = (p.max.to_degrees(), z);
+                }
+            }
+            for layer in &mut layers[..=k] {
+                *layer = engagement::remove_swept(layer, s, r).unwrap();
+            }
+        }
+    }
+    (most, at_z, layers)
+}
+
+/// A boss 2.5 mm from the stock's edge on a tier 2 mm from it: the levels above the tier are
+/// cleared as closed material, which leaves the strip between the boss and the stock's edge
+/// (narrower than the tool from inside); the levels beside the tier have no room for a closed
+/// pass and are cleared from beside the stock, whose passes reach into that strip.
+const STRIP: [Tier; 3] = [
+    ((0.0, 0.0, 80.0, 60.0), 3.0),
+    ((2.0, 2.0, 78.0, 58.0), 5.0),
+    ((2.5, 20.0, 40.0, 40.0), 10.0),
+];
+
+fn strip() -> (Mesh, Context, Vec<f64>) {
+    let stock = Aabb3 {
+        min: v3(0.0, 0.0, 0.0),
+        max: v3(80.0, 60.0, 10.0),
+    };
+    let mut c = ctx(stock, heights(0.0));
+    c.heights.step_down = Some(1.5);
+    c.heights.bottom = Some(3.0);
+    let part = steps(&STRIP);
+    let levels: Vec<f64> = levels(&part, 10.0, 3.0, 1.5, 0.0)
+        .unwrap()
+        .iter()
+        .map(|l| l.z)
+        .collect();
+    (part, c, levels)
+}
+
+/// The roadmap's "a level cuts what a level above left uncut at more than one step's depth":
+/// on the strip part the first level beside the tier (z = 4.4) cut the strip the closed levels
+/// above left, 5.6 mm deep at a step-down of 1.4 mm (measured with `deep_cuts`). The column is
+/// now cut a step at a time from the top, with the lower level's region at each level above,
+/// before that level: no move meets material more than one layer above its level, every move
+/// keeps within the engagement target, measured apart from the planner in the plan's order,
+/// and the strip is cut wherever the lower region reaches it.
+#[test]
+fn material_a_level_above_left_is_cut_a_step_at_a_time() {
+    let (part, c, lv) = strip();
+    let (plan, report) = planned(&adaptive(), &c, &part);
+    let deep = deep_cuts(&c, &plan, &lv, 10.0, &|z| layer(&c, &STRIP, z));
+    assert!(deep.is_empty(), "{deep:?}");
+    // The steps up the column come after the levels above and before the level beside the
+    // tier: one at each closed level's height.
+    let zs: Vec<f64> = plan
+        .toolpath
+        .chains
+        .iter()
+        .map(|ch| ch.points[0].z)
+        .collect();
+    let back = zs.windows(2).position(|w| w[1] > w[0]).unwrap() + 1;
+    let is_step = |i: usize| i >= back && zs[i] > lv[4];
+    let up: Vec<f64> = (0..zs.len())
+        .filter(|&i| is_step(i))
+        .map(|i| zs[i])
+        .collect();
+    assert_eq!(up, lv[..4].to_vec(), "{zs:?}");
+    // Without them the level beside the tier cuts the column whole.
+    let mut without = plan.clone();
+    without.toolpath.chains = (0..zs.len())
+        .filter(|&i| !is_step(i))
+        .map(|i| plan.toolpath.chains[i].clone())
+        .collect();
+    let deep = deep_cuts(&c, &without, &lv, 10.0, &|z| layer(&c, &STRIP, z));
+    assert!(
+        deep.iter()
+            .any(|d| d.z == lv[4] && (d.depth - 5.6).abs() < 1e-9 && d.area > 30.0),
+        "{deep:?}"
+    );
+    let target = pathcraft_job::ADAPTIVE_TARGET_DEG;
+    let (most, at_z, layers) = engagement_in_order(&c, &plan, &lv, &|z| layer(&c, &STRIP, z));
+    assert!(most <= target, "{most:.2}° at z = {at_z}");
+    assert!(report.max_engagement_deg <= target - PLAN_MARGIN_DEG + 1e-9);
+    // Of the strip (2.5 × 20 mm on the closed levels) only its part over the tier stays,
+    // which the lower region does not reach (0.5 × 20 mm), and it stays reported.
+    for (z, l) in lv.iter().zip(&layers).take(4) {
+        let left: f64 = l.iter().map(Region::area).sum();
+        assert!(left < 10.5, "z = {z}: {left:.3} mm² left");
+    }
+    assert!(
+        plan.diagnostics
+            .iter()
+            .any(|d| d.code == code::UNREACHABLE && d.message.starts_with("material near (1, 30)"))
+    );
+    assert!(
+        plan.diagnostics
+            .iter()
+            .all(|d| !d.message.contains("more than one step")),
+        "{:?}",
+        plan.diagnostics
+    );
+    // The steps keep the wall margin off the part like every level.
+    let pos = positions(&plan, 0.2);
+    assert!(xy_clearance(&part, &pos, WALL_MARGIN) >= 3.0 + WALL_MARGIN - 1e-6);
+}
+
+/// Where the column is not cut from above (the steps turned off here), the level beside the
+/// tier keeps its passes off it: no move cuts deeper than a step, and what stands is reported
+/// with its place and levels.
+#[test]
+fn material_a_level_above_left_uncut_is_kept_off_and_reported() {
+    let (part, c, lv) = strip();
+    crate::zlevel::adaptive::NO_STEPS.with(|s| s.set(true));
+    let planned = plan_with_report(&adaptive(), &c, &part);
+    crate::zlevel::adaptive::NO_STEPS.with(|s| s.set(false));
+    let plan = planned.unwrap().0;
+    let deep = deep_cuts(&c, &plan, &lv, 10.0, &|z| layer(&c, &STRIP, z));
+    assert!(deep.is_empty(), "{deep:?}");
+    let zs: Vec<f64> = plan
+        .toolpath
+        .chains
+        .iter()
+        .map(|ch| ch.points[0].z)
+        .collect();
+    assert!(zs.windows(2).all(|w| w[0] >= w[1]), "{zs:?}");
+    let kept: Vec<&Diagnostic> = plan
+        .diagnostics
+        .iter()
+        .filter(|d| d.message.contains("more than one step"))
+        .collect();
+    assert_eq!(kept.len(), 1, "{:?}", plan.diagnostics);
+    let d = kept[0];
+    eprintln!("{}", d.message);
+    assert_eq!(
+        (d.severity, d.code),
+        (Severity::Warning, code::ENGAGEMENT_LIMITED)
+    );
+    assert!(
+        d.message.contains("on the levels from z = 4.4 to 3.001"),
+        "{}",
+        d.message
+    );
+    let (most, _, _) = engagement_in_order(&c, &plan, &lv, &|z| layer(&c, &STRIP, z));
+    assert!(most <= pathcraft_job::ADAPTIVE_TARGET_DEG);
 }
