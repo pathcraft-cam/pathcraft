@@ -719,3 +719,166 @@ fn cut_area_of_an_outside_profile_follows_the_shared_loop() {
     assert!(cut(v(-3.0, 10.0)) && cut(v(27.0, 10.0)) && cut(v(12.0, 24.0)));
     assert!(!cut(v(12.0, 10.0)) && !cut(v(5.0, 10.0)) && !cut(v(19.0, 10.0)));
 }
+
+/// The tabs of the lowest level's chains of one loop: for each gap between two stretches (from
+/// one's end to the next one's start, around the loop) its middle and its length.
+fn tab_gaps(p: &Plan, group: usize) -> Vec<(Vec2, f64)> {
+    let low: Vec<&Chain> = p
+        .toolpath
+        .chains
+        .iter()
+        .filter(|c| c.group == group && (c.points[0].z + 6.0).abs() < 1e-9)
+        .collect();
+    (0..low.len())
+        .map(|k| {
+            let a = low[k].points.last().unwrap().xy();
+            let b = low[(k + 1) % low.len()].points[0].xy();
+            ((a + b) * 0.5, (b - a).length())
+        })
+        .collect()
+}
+
+fn with_tabs(count: u32, width: f64) -> OpKind {
+    OpKind::Profile(Profile {
+        side: ProfileSide::Outside,
+        direction: CutDirection::Climb,
+        tabs: Some(Tabs {
+            count,
+            width,
+            height: 2.0,
+        }),
+    })
+}
+
+/// Two parts sharing one loop each keep their tabs, on their own stretch of it: neither is
+/// cut free without one.
+#[test]
+fn every_region_of_a_shared_loop_keeps_its_tabs() {
+    // Squares corner to corner, 5.94 mm apart: one tab each, in the middle of its square's
+    // stretch of the loop, which is the far corner's arc (a 4 mm span, 3.71 mm as the crow
+    // flies).
+    let c = ctx(vec![
+        rect(0.0, 0.0, 10.0, 10.0),
+        rect(14.2, 14.2, 24.2, 24.2),
+    ]);
+    let p = plan(&with_tabs(1, 4.0), &c).unwrap();
+    let gaps = tab_gaps(&p, 0);
+    assert_eq!(gaps.len(), 2, "{gaps:?}");
+    for (at, len) in &gaps {
+        assert!((len - 3.71).abs() < 0.01, "{gaps:?}");
+        let corner = if at.x < 12.0 {
+            v(0.0, 0.0)
+        } else {
+            v(24.2, 24.2)
+        };
+        assert!((*at - corner).length() < 3.0, "{gaps:?}");
+    }
+    assert!(gaps[0].0.x < 12.0 && gaps[1].0.x > 12.0, "{gaps:?}");
+    // Circles 6 mm apart, two tabs each: four tabs, two within the radius and the margin of
+    // either circle.
+    let c = ctx(vec![circle(0.0, 0.0, 5.0), circle(16.0, 0.0, 5.0)]);
+    let p = plan(&with_tabs(2, 3.0), &c).unwrap();
+    let gaps = tab_gaps(&p, 0);
+    assert_eq!(gaps.len(), 4, "{gaps:?}");
+    for cx in [0.0, 16.0] {
+        let own = gaps
+            .iter()
+            .filter(|g| ((g.0 - v(cx, 0.0)).length() - 8.0).abs() < 0.2)
+            .count();
+        assert_eq!(own, 2, "{gaps:?}");
+    }
+    // A region with too little of the loop for its tabs is named.
+    let e = plan(&with_tabs(1, 60.0), &c).unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE);
+    assert!(e.pointer.ends_with("/kind/profile/tabs/width"));
+    assert!(e.message.contains("region 0"), "{}", e.message);
+    // Far apart, each loop has its own tabs as before.
+    let c = ctx(vec![circle(0.0, 0.0, 5.0), circle(20.0, 0.0, 5.0)]);
+    let p = plan(&with_tabs(2, 3.0), &c).unwrap();
+    assert_eq!((tab_gaps(&p, 0).len(), tab_gaps(&p, 1).len()), (2, 2));
+}
+
+/// Grown outlines that just touch (regions the tool diameter and both wall margins apart, or
+/// touching once the allowance is on) are planned, not refused.
+#[test]
+fn outside_regions_whose_grown_outlines_touch_are_planned() {
+    let m = crate::WALL_MARGIN;
+    for gap in [6.0 + 2.0 * m, 6.0 + 2.0 * m + 1e-7] {
+        let (loops, d) = outside(&ctx(vec![
+            circle(0.0, 0.0, 5.0),
+            circle(10.0 + gap, 0.0, 5.0),
+        ]));
+        assert_eq!((loops, d.len()), (2, 0), "{gap}: {d:?}");
+        let g = gap / 2.0_f64.sqrt();
+        let (loops, d) = outside(&ctx(vec![
+            rect(0.0, 0.0, 10.0, 10.0),
+            rect(10.0 + g, 10.0 + g, 20.0 + g, 20.0 + g),
+        ]));
+        assert_eq!((loops, d.len()), (2, 0), "{gap}: {d:?}");
+    }
+    // Circles 1 mm apart whose allowances touch; a rectangle and a circle 1 mm apart.
+    let mut c = ctx(vec![circle(0.0, 0.0, 5.0), circle(11.0, 0.0, 5.0)]);
+    c.heights.allowance_xy = Some(0.5);
+    assert_eq!(outside(&c).0, 1);
+    let (loops, d) = outside(&ctx(vec![
+        rect(0.0, 0.0, 10.0, 10.0),
+        circle(16.0, 5.0, 5.0),
+    ]));
+    assert_eq!((loops, d.len()), (1, 1), "{d:?}");
+    // One region whose own grown outline touches itself: a dovetail notch with its mouth the
+    // tool diameter and both margins wide.
+    let dove = Polyline::new(
+        [
+            (0.0, 0.0),
+            (30.0, 0.0),
+            (30.0, 20.0),
+            (18.0 + m, 20.0),
+            (22.0, 8.0),
+            (8.0, 8.0),
+            (12.0 - m, 20.0),
+            (0.0, 20.0),
+        ]
+        .iter()
+        .map(|&(x, y)| Vertex::line(v(x, y)))
+        .collect(),
+        true,
+    )
+    .unwrap();
+    let p = plan(
+        &profile(ProfileSide::Outside, CutDirection::Climb),
+        &ctx(vec![dove]),
+    );
+    assert!(p.is_ok(), "{:?}", p.err());
+}
+
+/// A region selected twice is cut once.
+#[test]
+fn a_region_selected_twice_is_cut_once() {
+    let mut c = ctx(vec![
+        rect(0.0, 0.0, 10.0, 10.0),
+        rect(20.0, 0.0, 30.0, 10.0),
+    ]);
+    let k = profile(ProfileSide::Outside, CutDirection::Climb);
+    c.select = Selection::Regions(vec![0, 1]);
+    let once = plan(&k, &c).unwrap();
+    for ids in [vec![0, 1, 0], vec![0, 0, 1, 1]] {
+        c.select = Selection::Regions(ids);
+        assert_eq!(plan(&k, &c).unwrap(), once);
+    }
+    c.select = Selection::Regions(vec![0, 0]);
+    assert_eq!(plan(&k, &c).unwrap().toolpath.chains.len(), 4);
+    let a = crate::area::cut_area(&k, &c).unwrap();
+    assert_eq!(a.regions.len(), 1);
+}
+
+/// The search for what is left stops when the operation is cancelled.
+#[test]
+fn outside_leftover_search_is_cancellable() {
+    let mut c = ctx(vec![
+        rect(0.0, 0.0, 10.0, 20.0),
+        rect(14.0, 0.0, 24.0, 20.0),
+    ]);
+    c.cancel = pathcraft_geom::Cancel::after(0);
+    let e = plan(&profile(ProfileSide::Outside, CutDirection::Climb), &c).unwrap_err();
+    assert_eq!(e.code, code::CANCELLED);
+}

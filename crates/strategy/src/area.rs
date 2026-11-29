@@ -117,10 +117,10 @@ pub fn cut_area(kind: &OpKind, ctx: &Context) -> Result<CutArea, StrategyError> 
         }
         OpKind::Profile(p) => match p.side {
             ProfileSide::Outside => {
-                let regions = planar::selected_regions(ctx, &ctx.select)?;
-                for g in &crate::profile::outside_area(ctx, &regions, d)? {
+                let parts = crate::profile::distinct(planar::selected_regions(ctx, &ctx.select)?);
+                for g in &crate::profile::outside_area(ctx, &parts, d)? {
                     out.regions
-                        .extend(band(g, r).map_err(|e| geo("regions".to_owned(), e))?);
+                        .extend(band(&g.area, r).map_err(|e| geo("regions".to_owned(), e))?);
                 }
             }
             ProfileSide::Inside => {

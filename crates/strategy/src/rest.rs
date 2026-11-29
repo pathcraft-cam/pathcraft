@@ -31,8 +31,6 @@ use pathcraft_geom::OffsetLimits;
 use pathcraft_geom::Polyline;
 use pathcraft_geom::Region;
 use pathcraft_geom::Vec2;
-use pathcraft_geom::offset_loops;
-use pathcraft_geom::regions_from_loops;
 
 /// Pieces smaller than this (mm²) are not reported (roadmap M1 exit criterion).
 pub const MIN_AREA: f64 = 0.1;
@@ -61,15 +59,7 @@ pub fn opening(target: &[Region], r: f64) -> Result<Vec<Region>, GeomError> {
 /// meet. Every boundary of the set is offset in one go, so what lies within `r` of two regions
 /// belongs to one result.
 pub fn grow(set: &[Region], r: f64) -> Result<Vec<Region>, GeomError> {
-    let boundaries: Vec<Polyline> = set
-        .iter()
-        .flat_map(|z| std::iter::once(z.outer()).chain(z.holes()).cloned())
-        .collect();
-    if boundaries.is_empty() {
-        return Ok(Vec::new());
-    }
-    // Every boundary has its region on the left: growing moves them to the right.
-    regions_from_loops(&offset_loops(&boundaries, -r, OffsetLimits::default())?)
+    pathcraft_geom::offset_regions(set, r, OffsetLimits::default())
 }
 
 /// The closing of `target` by a disc of radius `r`: what stays when a tool of radius r works
@@ -83,15 +73,41 @@ pub fn closing(target: &[Region], r: f64) -> Result<Vec<Region>, GeomError> {
     Ok(out)
 }
 
+/// Why [`exact_pieces`] has no result.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ExactError {
+    Cancelled,
+    Geom(GeomError),
+}
+
+impl From<GeomError> for ExactError {
+    fn from(e: GeomError) -> Self {
+        ExactError::Geom(e)
+    }
+}
+
+impl From<Cancelled> for ExactError {
+    fn from(_: Cancelled) -> Self {
+        ExactError::Cancelled
+    }
+}
+
 /// The pieces of `larger` minus `smaller`, exactly: for each connected piece a point in or
 /// beside it (its centre of area, on its linearised outer boundary less its holes, rounded to
-/// 0.001 mm) and its area, in the order of the difference. Unlike [`pieces`] it finds the pieces that do not
-/// touch `larger`'s boundary (a hole filled by a closing) and measures a long piece whole (the
-/// strip between two parts).
-pub fn exact_pieces(larger: &[Region], smaller: &[Region]) -> Result<Vec<(Vec2, f64)>, GeomError> {
+/// 0.001 mm) and its area, in the order of the difference. Unlike [`pieces`] it finds the
+/// pieces that do not touch `larger`'s boundary (a hole filled by a closing) and measures a
+/// long piece whole (the strip between two parts). `cancel` is checked before the difference
+/// and for every piece.
+pub fn exact_pieces(
+    larger: &[Region],
+    smaller: &[Region],
+    cancel: &Cancel,
+) -> Result<Vec<(Vec2, f64)>, ExactError> {
+    cancel.check()?;
     let diff = pathcraft_geom::difference(larger, smaller, OffsetLimits::default())?;
     let mut out = Vec::with_capacity(diff.len());
     for piece in &diff {
+        cancel.check()?;
         // Centre of area by the shoelace sums (holes run clockwise and subtract themselves).
         let (mut a2, mut c) = (0.0, Vec2::ZERO);
         for b in std::iter::once(piece.outer()).chain(piece.holes()) {
@@ -684,7 +700,7 @@ mod tests {
         ];
         let close = closing(&two, 3.0).unwrap();
         assert_eq!(close.len(), 1);
-        let p = exact_pieces(&close, &two).unwrap();
+        let p = exact_pieces(&close, &two, &Cancel::never()).unwrap();
         assert_eq!(p.len(), 1, "{p:?}");
         assert_eq!(p[0].0, v(12.0, 10.0));
         assert!(p[0].1 > 70.0 && p[0].1 < 80.0, "{}", p[0].1);
@@ -699,7 +715,7 @@ mod tests {
         let close = closing(&apart, 3.0).unwrap();
         assert_eq!(close.len(), 2);
         assert!(
-            exact_pieces(&close, &apart)
+            exact_pieces(&close, &apart, &Cancel::never())
                 .unwrap()
                 .iter()
                 .all(|p| p.1 < MIN_AREA)
@@ -720,7 +736,7 @@ mod tests {
         let part = [Region::new(outer.outer().clone(), vec![hole]).unwrap()];
         let close = closing(&part, 3.0).unwrap();
         assert!(close.iter().all(|r| r.holes().is_empty()));
-        let p = exact_pieces(&close, &part).unwrap();
+        let p = exact_pieces(&close, &part, &Cancel::never()).unwrap();
         assert_eq!(p.len(), 1, "{p:?}");
         assert_eq!(p[0].0, v(20.0, 10.0));
         assert!((p[0].1 - 4.0 * m::PI).abs() < 1e-6, "{}", p[0].1);
@@ -740,7 +756,7 @@ mod tests {
             (0.0, 30.0),
         ])];
         let close = closing(&l, 3.0).unwrap();
-        let p = exact_pieces(&close, &l).unwrap();
+        let p = exact_pieces(&close, &l, &Cancel::never()).unwrap();
         assert_eq!(p.len(), 1, "{p:?}");
         let corner = 9.0 * (1.0 - m::PI / 4.0);
         assert!((p[0].1 - corner).abs() < 1e-6, "{} vs {corner}", p[0].1);

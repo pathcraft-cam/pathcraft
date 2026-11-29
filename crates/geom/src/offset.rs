@@ -615,6 +615,26 @@ impl Region {
     }
 }
 
+/// The regions `set` grown together by `delta` mm (shrunk when negative): every boundary of the
+/// set is offset in one go, so the result is the union of the grown regions, merged where they
+/// meet. The regions must be valid and must not overlap one another. Results that merely touch
+/// (grown regions exactly tangent) stay as the offset gives them, as with [`Region::offset`].
+pub fn offset_regions(
+    set: &[Region],
+    delta: f64,
+    limits: OffsetLimits,
+) -> Result<Vec<Region>, GeomError> {
+    let boundaries: Vec<Polyline> = set
+        .iter()
+        .flat_map(|r| std::iter::once(r.outer()).chain(r.holes()).cloned())
+        .collect();
+    if boundaries.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Every boundary has its region on the left; growing moves them to the right.
+    group(offset_loops(&boundaries, -delta, limits)?)
+}
+
 /// How close (mm) to their shared vertex two neighbouring segments may meet without crossing.
 const NEIGHBOUR_EPS: f64 = 1e-5;
 
