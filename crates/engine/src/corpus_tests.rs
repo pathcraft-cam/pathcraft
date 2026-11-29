@@ -950,7 +950,7 @@ fn the_carved_letters_model_is_the_analytic_v() {
                 }
                 let (s, r) = (w.cross(v) / den, u.cross(w) / den);
                 (s >= -1e-9 && r >= -1e-9 && s + r <= 1.0 + 1e-9)
-                    .then(|| a.z + (b.z - a.z) * s + (c.z - a.z) * r)
+                    .then_some(a.z + (b.z - a.z) * s + (c.z - a.z) * r)
             })
             .fold(f64::MIN, f64::max)
     };

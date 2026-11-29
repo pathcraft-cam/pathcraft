@@ -344,14 +344,20 @@ fn tool_entry_flat() -> ToolEntry {
 }
 
 /// D27: the change is additive. A job and a library written before the cone kinds read and
-/// write as they did: the corpus jobs (checked by `laser.rs` for the whole file) hold only end
-/// mills, and the demo library's end mills are unchanged.
+/// write as they did: the corpus jobs of that time (checked by `laser.rs` for the whole file)
+/// hold only end mills, and the demo library's end mills are unchanged. The corpus jobs written
+/// since for the operations that cut with a cone are named here.
 #[test]
 fn files_from_before_the_cone_kinds_read_unchanged() {
+    const SINCE: [&str; 1] = ["22-vcarve-letters"];
     let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
     let mut read = 0;
     for dir in std::fs::read_dir(&corpus).unwrap() {
-        let Ok(text) = std::fs::read_to_string(dir.unwrap().path().join("job.json")) else {
+        let dir = dir.unwrap();
+        if SINCE.contains(&dir.file_name().to_string_lossy().as_ref()) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(dir.path().join("job.json")) else {
             continue;
         };
         let v: Value = serde_json::from_str(&text).unwrap();
