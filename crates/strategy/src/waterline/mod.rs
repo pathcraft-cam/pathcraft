@@ -29,6 +29,7 @@
 //! A loop therefore lies between 0.001 and 0.002 mm (in the plane) outside the base cutter's
 //! exact contour, plus what lowering the tip by 0.0005 mm moves it on a slope.
 
+mod narrow;
 mod net;
 mod refine;
 #[cfg(test)]
@@ -47,6 +48,8 @@ use crate::facing::DEFAULT_STEP_DOWN;
 use crate::fixed_axis;
 use crate::slope::SlopeRegion;
 use crate::zlevel::slice;
+use narrow::Finder;
+use narrow::Room;
 use net::Cutters;
 use net::Net;
 use net::PlaceError;
@@ -62,6 +65,7 @@ use pathcraft_mesh::DropError;
 use pathcraft_mesh::Mesh;
 use pathcraft_tool::Cutter;
 use refine::Probe;
+use std::collections::BTreeSet;
 
 /// How far (mm) the check cutter's tip lies below the base cutter's: the posts' rounding of a
 /// height to 0.001 mm.
@@ -157,12 +161,25 @@ struct Missed {
 type Piece = (Vec<Vec2>, bool);
 
 /// One level's loops before they are ordered: each kept loop's point count (for the budget) and
-/// its pieces, then the error that stopped the level, if any; and the material the net misses.
+/// its pieces, then the error that stopped the level, if any; the material the net misses; and
+/// the space between the net's nodes (`narrow`): room for the tool that got no loop, where the
+/// search for such room stopped, and the pieces no tool position reaches (with their areas).
 #[derive(Default)]
 struct LevelLoops {
     rings: Vec<(usize, Vec<Piece>)>,
     failed: Option<StrategyError>,
     worst: Option<Missed>,
+    untraced: Vec<Vec2>,
+    stopped: Option<Vec2>,
+    unreached: Vec<(Vec2, f64)>,
+}
+
+/// A place on a level a diagnostic is about, with a size (an area, or 0).
+#[derive(Debug, Clone, Copy)]
+struct Spot {
+    at: Vec2,
+    z: f64,
+    size: f64,
 }
 
 /// Plans waterline finishing of `part` (a closed mesh in the workpiece frame, like
@@ -334,6 +351,7 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
             .map_err(|e| StrategyError::new(e.code(), format!("{op}/tool"), e.to_string()))
     };
     let (base, vertex, check, arc) = (new(&base_c)?, new(&vertex_c)?, new(&check_c)?, new(&arc_c)?);
+    let needle = new(&shape(0.5 * narrow::NEEDLE_D, 0.0))?;
     let region = match &w.slope {
         Some(s) => Some(SlopeRegion::new(
             part,
@@ -381,7 +399,26 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
             ),
         });
     }
-    let net = Net::new(&base, origin, spacing, nx, ny).map_err(drop_err)?;
+    let (net, drops) = Net::new(&base, origin, spacing, nx, ny).map_err(drop_err)?;
+    // What finds the space between the net's nodes (`narrow`).
+    let seen = narrow::Shape {
+        r: base_r,
+        c: corner,
+        g: 2.0 * margin,
+    };
+    let sight = narrow::Sight::new(&net, &drops, &needle, part, &seen).map_err(drop_err)?;
+    drop(drops);
+    let finder = Finder {
+        net: &net,
+        sight,
+        needle,
+        part,
+        bvh: &bvh,
+        shape: seen,
+    };
+    // Space is out of the tool's reach beyond the far corner of a square the vertex cutter just
+    // fits, plus what the net's free nodes leave unseen of the free space around them.
+    let reach = std::f64::consts::SQRT_2 * (base_r + 2.0 * margin) + spacing;
     let probe = Probe {
         cut: Cutters {
             base,
@@ -432,6 +469,8 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
             .contours(&probe.cut, limit, &ctx.cancel)
             .map_err(place_err(z))?;
         let mut out = LevelLoops::default();
+        // The cells of the net the loops pass through.
+        let mut looped: BTreeSet<(usize, usize)> = BTreeSet::new();
         for ring in found {
             if let Err(e) = ctx.checkpoint() {
                 out.failed = Some(e);
@@ -444,6 +483,13 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
                     return Ok(Some(out));
                 }
             };
+            for (k, &a) in ring.iter().enumerate() {
+                let b = ring.get((k + 1) % ring.len()).copied().unwrap_or(a);
+                let steps = ((b - a).length() / (0.5 * spacing)).ceil().clamp(1.0, 1e6) as usize;
+                looped.extend(
+                    (0..steps).filter_map(|i| net.cell_of(a + (b - a) * (i as f64 / steps as f64))),
+                );
+            }
             // Loops whose tool never overlaps the stock cut air.
             if !ring.iter().any(|&p| rect_dist(p, smin, smax) < radius) {
                 continue;
@@ -462,6 +508,33 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
             };
             out.rings.push((points, kept));
         }
+        // The space between the net's nodes: room for the tool there gets loops from a finer
+        // net of its own, or is reported; so is the space no tool position reaches.
+        let in_region = |p: Vec2| region.as_ref().is_none_or(|r| r.contains(p));
+        let near_stock = |p: Vec2| rect_dist(p, smin, smax) < radius && in_region(p);
+        let rooms = finder
+            .rooms(&probe.cut, limit, &looped, &near_stock, &ctx.cancel)
+            .map_err(place_err(z))?;
+        out.stopped = rooms.stopped;
+        let mut fine_drops = narrow::MAX_PATCH_DROPS;
+        for group in narrow::groups(&rooms.rooms) {
+            let fine = Fine {
+                finder: &finder,
+                probe: &probe,
+                limit,
+                reverse,
+                region: region.as_ref(),
+                stock: (smin, smax),
+                radius,
+            };
+            let (rings, untraced) = fine.loops(&group, &mut fine_drops).map_err(place_err(z))?;
+            out.rings.extend(rings);
+            out.untraced.extend(untraced.iter().map(|r| r.at));
+        }
+        let in_stock = |p: Vec2| rect_dist(p, smin, smax) <= 0.0 && in_region(p);
+        out.unreached = finder
+            .unreached(limit, &rooms.rooms, reach, &in_stock, &ctx.cancel)
+            .map_err(place_err(z))?;
         // Material the net is too coarse to see: a part corner above the limit (its own cutter
         // location is above it) in a cell whose corners are all free.
         for v in part.vertices() {
@@ -504,6 +577,7 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
 
     let mut chains: Vec<Chain> = Vec::new();
     let mut missed: Vec<Missed> = Vec::new();
+    let (mut untraced, mut stopped, mut unreached) = (Vec::new(), Vec::new(), Vec::new());
     let mut at: Option<Vec2> = None;
     let mut budget = MAX_POINTS;
     for (li, (level, done)) in levels.iter().zip(done).enumerate() {
@@ -530,6 +604,16 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
             return Err(e);
         }
         missed.extend(found.worst);
+        let spot = |at: Vec2, size: f64| Spot { at, z, size };
+        untraced.extend(found.untraced.iter().map(|&p| spot(p, 0.0)));
+        stopped.extend(found.stopped.map(|p| spot(p, 0.0)));
+        unreached.extend(
+            found
+                .unreached
+                .iter()
+                .filter(|u| u.1 >= crate::rest::MIN_AREA)
+                .map(|&(p, area)| spot(p, area)),
+        );
 
         // Nearest first from where the previous loop ended, each entered at its vertex nearest
         // to there.
@@ -579,6 +663,53 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
     }
 
     diagnostics.extend(report(&missed, radius, spacing, &format!("{op}/geometry")));
+    let warn = |spots: &[Spot],
+                one: &dyn Fn(Vec2, &str, f64) -> String,
+                more: &dyn Fn(usize) -> String| {
+        noted(spots, radius, &format!("{op}/geometry"), one, more)
+    };
+    diagnostics.extend(warn(
+        &unreached,
+        &|at, levels, area| {
+            format!(
+                "material near ({}, {}) {levels} is narrower than the tool and left uncut (up \
+                 to {} mm² per level)",
+                num(at.x),
+                num(at.y),
+                num(area)
+            )
+        },
+        &|n| format!("{n} more places with material narrower than the tool are left uncut"),
+    ));
+    diagnostics.extend(warn(
+        &untraced,
+        &|at, levels, _| {
+            format!(
+                "the tool fits the space near ({}, {}) {levels}, which is narrower than the \
+                 waterline's net spacing ({} mm), but no loop could be traced there: it is left \
+                 uncut",
+                num(at.x),
+                num(at.y),
+                num(spacing)
+            )
+        },
+        &|n| format!("{n} more places the tool fits get no loop and are left uncut"),
+    ));
+    diagnostics.extend(warn(
+        &stopped,
+        &|at, levels, _| {
+            format!(
+                "the search for space narrower than the waterline's net spacing ({} mm) stopped \
+                 near ({}, {}) {levels} after {} drops: space the tool fits may be left uncut \
+                 from there on",
+                num(spacing),
+                num(at.x),
+                num(at.y),
+                narrow::MAX_SEARCH_DROPS
+            )
+        },
+        &|n| format!("at {n} more places the search for narrow space stopped"),
+    ));
     if chains.is_empty() {
         let finer = match missed.first() {
             Some(m) => format!(
@@ -616,6 +747,105 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
         },
         diagnostics,
     })
+}
+
+/// Loops (each with its point count and its pieces) and the rooms that got none.
+type Traced = (Vec<(usize, Vec<Piece>)>, Vec<Room>);
+
+/// What traces the room the net did not see on a finer net.
+struct Fine<'a> {
+    finder: &'a Finder<'a>,
+    probe: &'a Probe<'a>,
+    limit: f64,
+    reverse: bool,
+    region: Option<&'a SlopeRegion>,
+    stock: (Vec2, Vec2),
+    radius: f64,
+}
+
+impl Fine<'_> {
+    /// The loops through the rooms of `group` (rooms whose cells touch), made safe like the
+    /// net's own: traced on a finer net over the group's cells (`narrow::patch`) and kept where
+    /// they run through those cells or the cells next to them (as open pieces where they
+    /// leave them: the net's own loops go on from there); and the rooms that got no loop. The
+    /// finer net's spacing is a quarter of the net's, and a quarter of that again while a room
+    /// has no loop through or beside its cell, down to what the search resolves and while the
+    /// finer net is not too large.
+    fn loops(&self, group: &[Room], drops: &mut usize) -> Result<Traced, PlaceError> {
+        let mut best = (Vec::new(), group.to_vec());
+        let mut hf = self.finder.net.h * narrow::PATCH_FRACTION;
+        while hf >= 0.5 * narrow::STOP && !best.1.is_empty() {
+            match self.traced(group, hf, drops)? {
+                Some(traced) => best = traced,
+                None => break,
+            }
+            hf *= narrow::PATCH_FRACTION;
+        }
+        Ok(best)
+    }
+
+    /// [`Fine::loops`] on a finer net of the spacing `hf`; `None` when that net would be too
+    /// large or a loop of it cannot be kept off the part.
+    fn traced(
+        &self,
+        group: &[Room],
+        hf: f64,
+        drops: &mut usize,
+    ) -> Result<Option<Traced>, PlaceError> {
+        let (net, cut) = (self.finder.net, &self.probe.cut);
+        let Some(patch) = narrow::patch(net, &cut.base, group, hf, drops)? else {
+            return Ok(None);
+        };
+        let found = match patch.net.contours(cut, self.limit, self.probe.cancel) {
+            Ok(found) => found,
+            Err(PlaceError::Unresolved { .. }) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let mut rings = Vec::new();
+        let mut cut_cells: BTreeSet<(usize, usize)> = BTreeSet::new();
+        for ring in found {
+            let mut ring = match self.probe.refine(&ring, self.limit) {
+                Ok(ring) => ring,
+                Err(PlaceError::Unresolved { .. }) => continue,
+                Err(e) => return Err(e),
+            };
+            if !ring
+                .iter()
+                .any(|&p| rect_dist(p, self.stock.0, self.stock.1) < self.radius)
+            {
+                continue;
+            }
+            let points = ring.len();
+            if self.reverse {
+                ring.reverse();
+            }
+            let inside: Vec<bool> = ring
+                .iter()
+                .map(|&p| {
+                    net.cell_of(p).is_some_and(|c| patch.keep.contains(&c))
+                        && self.region.is_none_or(|r| r.contains(p))
+                })
+                .collect();
+            let kept = pieces(&ring, &inside);
+            for (piece, _) in &kept {
+                cut_cells.extend(piece.iter().filter_map(|&p| net.cell_of(p)));
+            }
+            if !kept.is_empty() {
+                rings.push((points, kept));
+            }
+        }
+        // A room has its loop when one passes through its cell or a cell next to it.
+        let untraced = group
+            .iter()
+            .filter(|r| {
+                !cut_cells
+                    .iter()
+                    .any(|c| c.0.abs_diff(r.cell.0) <= 1 && c.1.abs_diff(r.cell.1) <= 1)
+            })
+            .copied()
+            .collect();
+        Ok(Some((rings, untraced)))
+    }
 }
 
 /// The pieces of the closed loop `ring` to keep where `inside` (one flag per vertex) says which
@@ -832,6 +1062,56 @@ fn report(missed: &[Missed], radius: f64, spacing: f64, pointer: &str) -> Vec<Di
                 places.len() - MAX_REPORTED
             ),
         });
+    }
+    out
+}
+
+/// One warning per place of `spots`, those near each other (within a tool radius) on any level
+/// as one place: `one` words a place from its first point, its levels ("on the level z = …")
+/// and its largest size on a level; `more` words the count of the places beyond the first
+/// [`MAX_REPORTED`].
+fn noted(
+    spots: &[Spot],
+    radius: f64,
+    pointer: &str,
+    one: &dyn Fn(Vec2, &str, f64) -> String,
+    more: &dyn Fn(usize) -> String,
+) -> Vec<Diagnostic> {
+    // Places: (first point, highest level, lowest level, largest size).
+    let mut places: Vec<(Vec2, f64, f64, f64)> = Vec::new();
+    for s in spots {
+        match places
+            .iter_mut()
+            .find(|q| (q.0 - s.at).length() <= SAME_PLACE * radius)
+        {
+            Some(q) => {
+                q.1 = q.1.max(s.z);
+                q.2 = q.2.min(s.z);
+                q.3 = q.3.max(s.size);
+            }
+            None => places.push((s.at, s.z, s.z, s.size)),
+        }
+    }
+    let warning = |message: String| Diagnostic {
+        severity: Severity::Warning,
+        code: code::UNREACHABLE,
+        pointer: pointer.to_owned(),
+        message,
+    };
+    let mut out: Vec<Diagnostic> = places
+        .iter()
+        .take(MAX_REPORTED)
+        .map(|&(at, hi, lo, size)| {
+            let levels = if hi - lo > SAME_LEVEL {
+                format!("on the levels from z = {} to {}", num(hi), num(lo))
+            } else {
+                format!("on the level z = {}", num(lo))
+            };
+            warning(one(at, &levels, size))
+        })
+        .collect();
+    if places.len() > MAX_REPORTED {
+        out.push(warning(more(places.len() - MAX_REPORTED)));
     }
     out
 }
