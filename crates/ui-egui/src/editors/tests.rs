@@ -26,12 +26,13 @@ mod stock;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
 const PART_PATH: &str = "/w/plate.dxf";
-const KINDS: [&str; 8] = [
+const KINDS: [&str; 9] = [
     "facing",
     "profile",
     "pocket",
     "adaptive",
     "drill",
+    "engrave",
     "zlevel",
     "dropcutter",
     "waterline",

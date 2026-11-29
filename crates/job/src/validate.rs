@@ -816,6 +816,52 @@ impl Job {
                 }
                 true
             }
+            OpKind::Engrave(_) => {
+                // Nothing may be dropped silently (rule 2): the tip runs on the curves at the
+                // bottom, so there is no wall or floor to leave an allowance on, and no waste
+                // side to lead from.
+                let ha = ptr(at, "heights");
+                for (name, v) in [
+                    ("allowance_xy", op.heights.allowance_xy),
+                    ("allowance_z", op.heights.allowance_z),
+                ] {
+                    if v.is_some() {
+                        e.push(
+                            code::UNSUPPORTED,
+                            ptr(&ha, name),
+                            format!(
+                                "an engraving follows its curves on centre at `bottom`; \
+                                 `{name}` does not apply, remove it"
+                            ),
+                        );
+                    }
+                }
+                let la = ptr(at, "linking");
+                for (name, lead) in [
+                    ("lead_in", &op.linking.lead_in),
+                    ("lead_out", &op.linking.lead_out),
+                ] {
+                    if lead.is_some() {
+                        e.push(
+                            code::UNSUPPORTED,
+                            ptr(&la, name),
+                            format!(
+                                "an engraving has no leads: the line it cuts is the drawing, \
+                                 with no waste side to lead from; remove `{name}`"
+                            ),
+                        );
+                    }
+                }
+                if matches!(op.linking.entry, Entry::Helix { .. }) {
+                    e.push(
+                        code::UNSUPPORTED,
+                        ptr(&ptr(&la, "entry"), "helix"),
+                        "an engraving has no room for a helix beside its line; enter with \
+                         `plunge`, or `ramp` along the curve",
+                    );
+                }
+                true
+            }
         };
 
         let geo = ptr(at, "geometry");
@@ -844,7 +890,7 @@ impl Job {
             },
         };
         if planar {
-            // Profile, pocket, drill and adaptive read the curves of a 2D drawing.
+            // Profile, pocket, drill, adaptive and engrave read the curves of a 2D drawing.
             if let Some(p) = part
                 && !matches!(p.source.format, PartFormat::Dxf | PartFormat::Svg)
             {
@@ -852,8 +898,9 @@ impl Job {
                     code::UNSUPPORTED,
                     ptr(&geo, "part"),
                     format!(
-                        "part `{}` is not a 2D drawing; profile, pocket, drill and adaptive read DXF or SVG curves",
-                        p.id
+                        "part `{}` is not a 2D drawing; {} reads DXF or SVG curves",
+                        p.id,
+                        op.kind.name()
                     ),
                 );
             }

@@ -53,6 +53,8 @@ pub enum Icon {
     // Adaptive clearing (M4.11): a pocket's wall and a looping pass inside it.
     Adaptive,
     Drill,
+    // Engraving (M5.3): a pointed cutter on the line it cuts.
+    Engrave,
     // The 3D operations (M3.10): Z-level roughing, raster finishing, waterline.
     ZLevel,
     Raster,
@@ -126,7 +128,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 75] = [
+    pub const ALL: [Icon; 76] = [
         Icon::NewJob,
         Icon::Open,
         Icon::Save,
@@ -150,6 +152,7 @@ impl Icon {
         Icon::Pocket,
         Icon::Adaptive,
         Icon::Drill,
+        Icon::Engrave,
         Icon::ZLevel,
         Icon::Raster,
         Icon::Waterline,
@@ -400,6 +403,23 @@ impl Icon {
                 g.circle(8.0, 11.0, 3.5);
                 g.line((3.0, 11.0), (13.0, 11.0));
                 g.arrow_down(8.0, 1.0, 9.5);
+            }
+            Icon::Engrave => {
+                // A pointed cutter standing on the curved line it engraves.
+                g.poly(&[
+                    (5.0, 1.5),
+                    (5.0, 4.5),
+                    (8.0, 10.5),
+                    (11.0, 4.5),
+                    (11.0, 1.5),
+                ]);
+                g.poly(&[
+                    (1.5, 12.0),
+                    (4.0, 10.8),
+                    (8.0, 10.5),
+                    (11.5, 11.6),
+                    (14.5, 14.0),
+                ]);
             }
             Icon::ZLevel => {
                 // Roughing level by level: the stock left as terraces.

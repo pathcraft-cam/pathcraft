@@ -1,7 +1,8 @@
 //! The cone cutter kinds through the engine (M5.1): a job that lists a V-bit, chamfer mill and
-//! engraver posts the G-code it posted without them, and every operation kind given one is
-//! `unsupported` at its `tool`, from the job's validation, from `Context::from_job` and from
-//! `strategy::plan`, never planned as an end mill.
+//! engraver posts the G-code it posted without them, and every operation kind given one it does
+//! not cut with (all but `engrave` with a V-bit or an engraver, M5.3) is `unsupported` at its
+//! `tool`, from the job's validation, from `Context::from_job` and from `strategy::plan`, never
+//! planned as an end mill.
 
 use super::*;
 use crate::tests::block_files;
@@ -73,6 +74,7 @@ fn every_kind() -> Vec<Value> {
         json!({ "dropcutter": { "stepover": 1 } }),
         json!({ "waterline": {} }),
         json!({ "zlevel": {} }),
+        json!({ "engrave": {} }),
     ];
     let mut seen = Vec::new();
     for k in &kinds {
@@ -86,9 +88,10 @@ fn every_kind() -> Vec<Value> {
             OpKind::Dropcutter(_) => 5,
             OpKind::Waterline(_) => 6,
             OpKind::Zlevel(_) => 7,
+            OpKind::Engrave(_) => 8,
         });
     }
-    assert_eq!(seen, (0..8).collect::<Vec<_>>());
+    assert_eq!(seen, (0..9).collect::<Vec<_>>());
     kinds
 }
 
@@ -109,7 +112,16 @@ fn a_job_that_lists_cone_tools_posts_the_same_program() {
     assert_eq!(plain["value"]["report"]["pass"], json!(true));
     let text = |v: &Value| v["value"]["files"][0]["text"].as_str().unwrap().to_owned();
     assert_eq!(text(&with), text(&plain));
-    assert_eq!(with["value"]["report"], plain["value"]["report"]);
+    // The oracle is given the V-bit and the engraver, which a program may call (`engrave`):
+    // its grid's margin around the stock is the largest tool's radius, the V-bit's 3.175 mm
+    // here, so it has more cells. Nothing else of the report differs.
+    let without_cells = |v: &Value| {
+        let mut r = v["value"]["report"].clone();
+        assert!(r["metrics"]["grid_cells"].is_u64());
+        r["metrics"]["grid_cells"] = Value::Null;
+        r
+    };
+    assert_eq!(without_cells(&with), without_cells(&plain));
 }
 
 #[test]
@@ -150,10 +162,11 @@ fn an_operation_given_a_cone_tool_is_unsupported_at_its_tool() {
 }
 
 /// The strategies' own checks, for a job that did not pass validation: `Context::from_job`
-/// gives no context for an operation whose tool is a cone, and `strategy::plan` refuses a
-/// context whose tool became one, for every operation kind.
+/// gives no context for an operation whose tool is a cone its kind does not cut with, and
+/// `strategy::plan` refuses a context whose tool became one, for every operation kind. Only
+/// `engrave` cuts with cones: with the V-bit and the engraver, not the chamfer mill.
 #[test]
-fn no_strategy_plans_with_a_cone_tool() {
+fn no_strategy_plans_with_a_cone_tool_its_kind_does_not_take() {
     let bbox = pathcraft_geom::Aabb3 {
         min: pathcraft_geom::Vec3::new(0.0, 0.0, 0.0),
         max: pathcraft_geom::Vec3::new(100.0, 60.0, 20.0),
@@ -166,7 +179,16 @@ fn no_strategy_plans_with_a_cone_tool() {
         let ctx = pathcraft_strategy::Context::from_job(&job, 0, 0, &|_| Some(bbox)).unwrap();
         let op_kind = job.setups[0].operations[0].kind.clone();
         let taken = op_kind.cutters_taken();
-        for tool in ["vbit", "chamfer", "engraver"] {
+        let refused: Vec<&str> = ["vbit", "chamfer", "engraver"]
+            .into_iter()
+            .filter(|t| !op_kind.takes_cutter(&job.tool(t).unwrap().tool.cutter))
+            .collect();
+        if matches!(op_kind, OpKind::Engrave(_)) {
+            assert_eq!(refused, ["chamfer"]);
+        } else {
+            assert_eq!(refused, ["vbit", "chamfer", "engraver"], "{kind}");
+        }
+        for tool in refused {
             job.setups[0].operations[0].tool = tool.to_owned();
             let e = pathcraft_strategy::Context::from_job(&job, 0, 0, &|_| Some(bbox)).unwrap_err();
             assert_eq!(
@@ -207,9 +229,9 @@ fn no_strategy_plans_with_a_cone_tool() {
     }
 }
 
-/// The oracle is given the tools a program can call: the cone tools of the job are left out
-/// (no operation cuts with them), and a G-code file that calls one is blocked as a call of a
-/// tool without definition.
+/// The oracle is given the tools a program can call: the job's chamfer mill is left out (no
+/// operation cuts with one), and a G-code file that calls it is blocked as a call of a tool
+/// without definition. The V-bit and the engraver, which `engrave` cuts with, are given.
 #[test]
 fn the_oracle_is_not_given_tools_no_operation_cuts_with() {
     let files = files_with(|_| {});
@@ -233,13 +255,13 @@ fn the_oracle_is_not_given_tools_no_operation_cuts_with() {
         pathcraft_geom::UnitVec3::Z,
     );
     let (input, _) = crate::pipeline::verify_input(&loaded, &m, 0, &c, &parts, start).unwrap();
-    assert_eq!(input.tools.keys().copied().collect::<Vec<_>>(), [1]);
+    assert_eq!(input.tools.keys().copied().collect::<Vec<_>>(), [1, 2, 4]);
     let posted = invoke(&files, "job.run").unwrap()["value"]["files"][0]["text"]
         .as_str()
         .unwrap()
         .to_owned();
     let judged = crate::verified::judge(
-        vec![(2, posted)],
+        vec![(3, posted)],
         &input,
         &[],
         &pathcraft_geom::Cancel::never(),

@@ -82,6 +82,27 @@ impl Command for Validate {
                     expect: Expect::Error(code::INVALID_JOB.into()),
                 },
                 Example { before: vec![],
+                    title: "Engraving a drawing's curves 0.3 mm deep; the 6 mm end mill's line is 6 mm wide".into(),
+                    params: serde_json::json!({ "job": example_job_with(|v| {
+                        v["parts"][0] = serde_json::json!({ "id": "plate",
+                            "source": { "path": "plate.dxf", "sha256": "0".repeat(64), "format": "dxf" } });
+                        v["setups"][0]["operations"][0]["kind"] = serde_json::json!({ "engrave": {} });
+                        v["setups"][0]["operations"][0]["heights"] = serde_json::json!({ "bottom": -0.3 });
+                    }) }),
+                    expect: Expect::Ok(None),
+                },
+                Example { before: vec![],
+                    title: "An engraving runs on its curves: an allowance is refused".into(),
+                    params: serde_json::json!({ "job": example_job_with(|v| {
+                        v["parts"][0] = serde_json::json!({ "id": "plate",
+                            "source": { "path": "plate.dxf", "sha256": "0".repeat(64), "format": "dxf" } });
+                        v["setups"][0]["operations"][0]["kind"] = serde_json::json!({ "engrave": {} });
+                        v["setups"][0]["operations"][0]["heights"] =
+                            serde_json::json!({ "bottom": -0.3, "allowance_xy": 0.1 });
+                    }) }),
+                    expect: Expect::Error(code::INVALID_JOB.into()),
+                },
+                Example { before: vec![],
                     title: "Z-level roughing of a 3D part with adaptive passes on every level".into(),
                     params: serde_json::json!({ "job": example_job_with(|v| {
                         v["setups"][0]["operations"][0]["kind"] =

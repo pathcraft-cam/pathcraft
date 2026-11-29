@@ -552,6 +552,7 @@ pub enum OpKind {
     Waterline(Waterline),
     Zlevel(Zlevel),
     Adaptive(Adaptive),
+    Engrave(Engrave),
 }
 
 impl OpKind {
@@ -566,6 +567,7 @@ impl OpKind {
             OpKind::Waterline(_) => "waterline",
             OpKind::Zlevel(_) => "zlevel",
             OpKind::Adaptive(_) => "adaptive",
+            OpKind::Engrave(_) => "engrave",
         }
     }
 
@@ -663,6 +665,15 @@ pub struct Tabs {
     /// Height above `heights.bottom` (mm).
     pub height: f64,
 }
+
+/// Engraves the selected curves of a 2D part: the tool's tip follows each curve on centre at
+/// `heights.bottom`, open curves as they are drawn and closed ones as loops, with an end mill, a
+/// V-bit or an engraver. The line is as wide as the cutter is at the depth below `heights.top`,
+/// which the run reports. `heights.step_down` cuts deep lines in several passes (default: one
+/// pass); the allowances do not apply.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Engrave {}
 
 /// Clears the inside of the selected regions of a 2D part down to `heights.bottom`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

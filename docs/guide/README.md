@@ -78,8 +78,9 @@ pathcraft-cli describe job.run
 
 ## What this version does not do
 
-V-carving, engraving and text, circuit boards (Gerber and drill files) and laser cutting have
-no operation yet, so they have no page here. The tool library already takes V-bits, chamfer
-mills and engravers, and two machines of the library carry a laser module, but every operation
-refuses them. A fourth axis is planned after version 1.0. The plan is the
+V-carving, engraved text, chamfering, circuit boards (Gerber and drill files) and laser cutting
+have no operation yet, so they have no page here. Engraving a drawing's curves with a V-bit, an
+engraver or an end mill is in [2D](2d.md#engraving). The tool library already takes chamfer
+mills, and two machines of the library carry a laser module, but every operation refuses
+them. A fourth axis is planned after version 1.0. The plan is the
 [roadmap](../roadmap.md).

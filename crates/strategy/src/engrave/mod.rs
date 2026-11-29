@@ -1,0 +1,254 @@
+//! Engrave: the tool's tip follows the selected curves of a drawing on centre at a depth.
+//!
+//! Source: no published algorithm: the tool-centre path is the drawing itself (`track`, arcs as
+//! arcs), open curves in the direction they are drawn and closed ones as loops from their first
+//! vertex, each at `heights.bottom`. The width of the line comes from the cutter's shape
+//! (`pathcraft_tool`, module docs): at the depth `h` below the top a cutter cuts as wide as its
+//! cross-section there, `2 ρ(h)`: `tip + 2 h tan(angle / 2)` for a V-bit or an engraver up to
+//! its body diameter, the diameter for a flat end mill, `2 √(h (d − h))` for a ball below its
+//! radius. Levels are spread evenly from the top to the bottom as in `profile`, one level by
+//! default; a curve's levels form one group (depth first), so linking orders the curves.
+//!
+//! A cutter that is narrower at the depth than its body (a cone, a ball below its radius)
+//! stands in its line with material beside and above its flank. Rapids must not touch any (the
+//! oracle sweeps a rapid with the cylinder of the cutter's radius), so each of its chains ends
+//! with a feed straight up to the material top, as a waterline loop's does; linking feeds it
+//! like a plunge. A flat end mill's cylinder is its own slot, and its chain ends at the depth.
+//!
+//! The depth stays within the cutter's cutting length (`flute_length`): above it the shank
+//! would rub the line. Deeper than a cone's flank is high, its cylindrical body cuts, and the
+//! line is as wide as the body; the diagnostic says so.
+
+#[cfg(test)]
+mod tests;
+
+use crate::Bend;
+use crate::Chain;
+use crate::Context;
+use crate::Diagnostic;
+use crate::Plan;
+use crate::Severity;
+use crate::Strategy;
+use crate::StrategyError;
+use crate::Toolpath;
+use crate::code;
+use crate::fixed_axis;
+use crate::planar;
+use crate::profile;
+use crate::track::Traced;
+use pathcraft_geom::Vec3;
+use pathcraft_job::Engrave;
+
+/// Heights closer than this are equal.
+const EPS: f64 = 1e-9;
+
+/// The width (mm) of the line the context's tool cuts with its tip `depth` below the surface:
+/// twice its cutting radius at that height. `None` deeper than its cutting length, and for a
+/// tool whose shape is none.
+pub fn cut_width(tool: &pathcraft_tool::Tool, depth: f64) -> Option<f64> {
+    tool.cutting_radius(depth).map(|r| 2.0 * r)
+}
+
+impl Strategy for Engrave {
+    fn plan(&self, ctx: &Context) -> Result<Plan, StrategyError> {
+        let op = ctx.op_pointer.as_str();
+        let axis = fixed_axis(&ctx.tool_axis, op)?;
+        let err = |code, field: &str, msg: String| {
+            Err(StrategyError::new(code, format!("{op}{field}"), msg))
+        };
+        let h = ctx.heights;
+        let tool = &ctx.tool;
+        // The tip runs on the curves at the bottom: nothing an allowance could be left on
+        // (the job's validation says the same; rule 2).
+        for (name, v) in [
+            ("allowance_xy", h.allowance_xy),
+            ("allowance_z", h.allowance_z),
+        ] {
+            if v.is_some() {
+                return err(
+                    code::UNSUPPORTED,
+                    &format!("/heights/{name}"),
+                    format!(
+                        "an engraving follows its curves on centre at `bottom`; `{name}` does \
+                         not apply, remove it"
+                    ),
+                );
+            }
+        }
+        let top = h.top.unwrap_or(ctx.stock.max.z);
+        let Some(bottom) = h.bottom else {
+            return err(
+                code::INVALID_VALUE,
+                "/heights/bottom",
+                "required: a 2D drawing has no depth of its own".to_owned(),
+            );
+        };
+        let depth = top - bottom;
+        if !(depth.is_finite() && depth > EPS) {
+            return err(
+                code::INVALID_VALUE,
+                "/heights/bottom",
+                format!("{bottom} is not below the top {top}"),
+            );
+        }
+        if depth > tool.flute_length + EPS {
+            // Deeper than the cutting length, the shank would rub the line it just cut.
+            return err(
+                code::INVALID_VALUE,
+                "/heights/bottom",
+                format!(
+                    "the engraving is {depth} mm deep, more than the cutting length \
+                     (flute_length) {} mm of tool T{} ({})",
+                    tool.flute_length, tool.number, tool.name
+                ),
+            );
+        }
+        let Some(width) = cut_width(tool, depth.min(tool.flute_length)) else {
+            return err(
+                code::INVALID_VALUE,
+                "/tool",
+                format!(
+                    "tool T{} ({}) has no cutting shape at {depth} mm above its tip",
+                    tool.number, tool.name
+                ),
+            );
+        };
+        let step = h.step_down.unwrap_or(depth);
+        if !(step.is_finite() && step > 0.0) {
+            return err(
+                code::INVALID_VALUE,
+                "/heights/step_down",
+                format!("must be above 0, is {step}"),
+            );
+        }
+        let levels = profile::levels(top, bottom, step, None).ok_or_else(|| {
+            StrategyError::new(
+                code::TOO_LARGE,
+                format!("{op}/heights/step_down"),
+                format!("more than {} levels", profile::MAX_LEVELS),
+            )
+        })?;
+
+        let mut diagnostics = vec![Diagnostic {
+            severity: Severity::Info,
+            code: code::CUT_WIDTH,
+            pointer: format!("{op}/heights/bottom"),
+            message: width_message(tool, depth, width),
+        }];
+
+        // Narrower at the top of the cut than the body: the body's cylinder holds material.
+        let lift_out = width < tool.effective_diameter() - EPS;
+        let mut budget = profile::MAX_POINTS;
+        let mut chains = Vec::new();
+        let mut group = 0;
+        for (ci, c) in planar::selected_curves(ctx, &ctx.select)? {
+            crate::checkpoint(&ctx.cancel, op)?;
+            // On the curve itself both sides are cut: chords are as good as tangents.
+            let path = Traced::new(c, None, false, &mut budget)
+                .map_err(|m| StrategyError::new(code::TOO_LARGE, format!("{op}/geometry"), m))?;
+            let whole = path.whole();
+            if whole.pts.len() < 2 {
+                // A drawing's curve has two vertices at least; never dropped without a word.
+                diagnostics.push(Diagnostic {
+                    severity: Severity::Warning,
+                    code: code::UNREACHABLE,
+                    pointer: format!("{op}/geometry"),
+                    message: format!("curve {ci} has no length; it is not engraved"),
+                });
+                continue;
+            }
+            let material = ctx.stock.max.z.max(top);
+            let mut prev = material;
+            for &z in &levels {
+                let (mut points, mut bends) = whole.lift(z);
+                if lift_out
+                    && material > z
+                    && let Some(&last) = points.last()
+                {
+                    if !bends.is_empty() {
+                        bends.push(Bend::Straight);
+                    }
+                    points.push(Vec3::new(last.x, last.y, material));
+                }
+                chains.push(Chain {
+                    points,
+                    bends,
+                    material_top: prev,
+                    enters_material: true,
+                    dwell: None,
+                    group,
+                    entry_room: 0.0,
+                    waste: None,
+                    lead_room: [0.0, 0.0],
+                    line_room: [0.0, 0.0],
+                    feed_scale: Vec::new(),
+                    power: Vec::new(),
+                });
+                prev = z;
+            }
+            group += 1;
+        }
+        if chains.is_empty() {
+            return err(
+                code::NOTHING_TO_CUT,
+                "/geometry",
+                "no curves to engrave among the selection".to_owned(),
+            );
+        }
+        Ok(Plan {
+            toolpath: Toolpath {
+                axis,
+                chains,
+                reorder: true,
+            },
+            diagnostics,
+        })
+    }
+}
+
+/// The `cut_width` diagnostic: the line's width at the surface for the tool and depth, its
+/// width at the bottom where the tool has a tip, and whether a cone's body cuts.
+fn width_message(tool: &pathcraft_tool::Tool, depth: f64, width: f64) -> String {
+    let cutter = tool.effective_cutter();
+    let mut m = format!(
+        "tool T{} ({}, {} {}) cuts a line {} mm wide at the top, {} mm deep",
+        tool.number,
+        tool.name,
+        if cutter.kind_name().starts_with('e') {
+            "an"
+        } else {
+            "a"
+        },
+        cutter.kind_name(),
+        mm(width),
+        mm(depth)
+    );
+    if let (Some(tip), Some(angle)) = (cutter.tip_diameter(), cutter.included_angle()) {
+        m.push_str(&format!(
+            " ({} mm at the tip, {}° included angle)",
+            mm(tip),
+            mm(angle)
+        ));
+        if let Some(cone) = cutter.cone_height()
+            && depth > cone + EPS
+        {
+            m.push_str(&format!(
+                "; this is deeper than its cone is high ({} mm), so its body cuts at the full \
+                 diameter",
+                mm(cone)
+            ));
+        }
+    }
+    m
+}
+
+/// A length to 0.001 mm, without trailing zeros.
+fn mm(x: f64) -> String {
+    let s = format!("{x:.3}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" {
+        "0".to_owned()
+    } else {
+        s.to_owned()
+    }
+}

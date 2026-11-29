@@ -656,13 +656,227 @@ const ENTRIES_NEST: &[Entry] = &[Entry {
     ]),
 }];
 
-/// Every corpus entry, 3D then 2D, then the nested sheet.
+/// The engraving corpus (M5.3): a drawing of open and closed curves engraved with a V-bit and
+/// with an end mill, and a 3D model of the engraved plate, which the job names as its
+/// `verify_part` (the reference derives no part for an engraving).
+const ENTRIES_ENGRAVE: &[Entry] = &[Entry {
+    name: "22-engrave-plate",
+    part: Source::Sheet(&[
+        Source::Dxf(|| dxf_curves(4, &engrave_curves())),
+        Source::Stl(engraved_plate),
+    ]),
+}];
+
+/// A curve of a drawing: whether it is closed, and its `(x, y, bulge)` vertices.
+type Curve = (bool, Vec<(f64, f64, f64)>);
+
+/// The drawing of `22-engrave-plate` on its 60 × 40 mm plate (mm): an open zigzag, an open
+/// quarter arc of radius 12 running on into a line, a circle of 8 mm and a closed frame of
+/// 30 × 9 mm with 2 mm corners.
+fn engrave_curves() -> Vec<Curve> {
+    vec![
+        (
+            false,
+            vec![
+                (6.0, 8.0, 0.0),
+                (14.0, 20.0, 0.0),
+                (22.0, 8.0, 0.0),
+                (30.0, 20.0, 0.0),
+            ],
+        ),
+        (
+            false,
+            vec![(36.0, 8.0, quarter()), (48.0, 20.0, 0.0), (54.0, 20.0, 0.0)],
+        ),
+        (true, vec![(16.0, 30.0, 1.0), (8.0, 30.0, 1.0)]),
+        (true, rounded_rect(24.0, 26.0, 30.0, 9.0, 2.0)),
+    ]
+}
+
+/// A DXF as [`dxf`] writes it, of LWPOLYLINEs that are open or closed.
+fn dxf_curves(units: u8, curves: &[Curve]) -> String {
+    let mut t = format!(
+        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n{units}\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n"
+    );
+    for (closed, p) in curves {
+        t += &format!(
+            "0\nLWPOLYLINE\n8\n0\n90\n{}\n70\n{}\n",
+            p.len(),
+            u8::from(*closed)
+        );
+        for &(x, y, b) in p {
+            t += &format!("10\n{x}\n20\n{y}\n");
+            if b != 0.0 {
+                t += &format!("42\n{b}\n");
+            }
+        }
+    }
+    t += "0\nENDSEC\n0\nEOF\n";
+    t
+}
+
+/// The depth of the V-bit's lines of `22-engrave-plate`, and of its end mill's frame (mm).
+const ENGRAVE_V_DEPTH: f64 = 0.2;
+const ENGRAVE_FRAME_DEPTH: f64 = 0.5;
+/// The model's V-grooves are stairs of this many steps (0.01 mm each).
+const ENGRAVE_V_STEPS: u32 = 20;
+/// How far (mm) the model's polygons may stray from the drawing's arcs and the bands' round
+/// ends, always away from the material that stays.
+const ENGRAVE_MODEL_TOL: f64 = 0.004;
+
+/// The engraved plate of `22-engrave-plate`, modelled without the strategy and without
+/// `pathcraft-tool`: the 60 × 40 × 6 mm plate minus what the cutters sweep on the drawing.
+///
+/// - The frame (curve 3), cut by a 1 mm flat end mill 0.5 mm deep, is a slot of that width.
+/// - The other curves, cut by a sharp 90° V-bit 0.2 mm deep, are V-grooves: at the height `h`
+///   above its point such a bit is `2 h` wide, so the groove is `2 h` wide at `h` above its
+///   bottom. The model has vertical walls only (`reference::derive`), so each groove is a
+///   stair of [`ENGRAVE_V_STEPS`] steps, every step as wide as the groove is at the step's
+///   top: the stair holds the whole groove, and what it removes beyond it is at most one step
+///   (0.01 mm) high, below `tol.leftover`.
+///
+/// Arcs are chords within [`ENGRAVE_MODEL_TOL`], and every band is grown by that much, as the
+/// reference grows a profile's (chords lie inside their arcs), so the model never stands
+/// inside a cut. A band is one outline ring ([`band_outline`]; two for a closed curve), so the
+/// stairs' rings lie inside one another without touching.
+fn engraved_plate() -> Mesh {
+    use pathcraft_geom::Polyline;
+    use pathcraft_geom::Vec2;
+    use pathcraft_geom::Vertex;
+    use pathcraft_reference::derive::Cut;
+    const LINEAR_TOL: f64 = ENGRAVE_MODEL_TOL;
+    use pathcraft_reference::derive::Removal;
+    let top = 6.0;
+    let stock = pathcraft_geom::Aabb3 {
+        min: Vec3::ZERO,
+        max: Vec3::new(60.0, 40.0, top),
+    };
+    let mut cuts = Vec::new();
+    for (i, (closed, vertices)) in engrave_curves().into_iter().enumerate() {
+        let curve = Polyline::new(
+            vertices
+                .iter()
+                .map(|&(x, y, b)| Vertex {
+                    p: Vec2::new(x, y),
+                    bulge: b,
+                })
+                .collect(),
+            closed,
+        )
+        .unwrap();
+        let pts = curve.linearize(LINEAR_TOL, 100_000).unwrap();
+        // (radius, bottom) of every band along this curve.
+        let bands: Vec<(f64, f64)> = if i == 3 {
+            vec![(0.5, top - ENGRAVE_FRAME_DEPTH)]
+        } else {
+            let step = ENGRAVE_V_DEPTH / f64::from(ENGRAVE_V_STEPS);
+            (1..=ENGRAVE_V_STEPS)
+                .map(|k| {
+                    (
+                        step * f64::from(k),
+                        top - ENGRAVE_V_DEPTH + step * f64::from(k - 1),
+                    )
+                })
+                .collect()
+        };
+        for (r, bottom) in bands {
+            cuts.push(Cut {
+                removal: Removal::Inside(band_outline(&pts, closed, r + LINEAR_TOL)),
+                bottom,
+            });
+        }
+    }
+    pathcraft_reference::derive::derived_part(stock, &cuts).unwrap()
+}
+
+/// The outline of the band of radius `r` around the polyline `pts` (closed back to its first
+/// point when `closed`), as rings for an even-odd fill: one ring around an open curve, with
+/// round ends; the outer and the inner ring of a closed one. On the outside of a turn the
+/// outline is an arc about the vertex, on the inside the corner where the two offset edges
+/// meet (`r` is far below every edge's length here). Arcs are polygons with their points
+/// `r` from the centre, at most 10° apart: they hold the circle of radius `0.9962 r`, which
+/// the callers' growth by [`ENGRAVE_MODEL_TOL`] covers for the radii used here (`r` ≤ 0.504 mm:
+/// 0.002 mm).
+fn band_outline(
+    pts: &[pathcraft_geom::Vec2],
+    closed: bool,
+    r: f64,
+) -> Vec<Vec<pathcraft_geom::Vec2>> {
+    use pathcraft_geom::Vec2;
+    use pathcraft_geom::m;
+    let n = pts.len();
+    assert!(n >= 2);
+    // The unit direction of the edge leaving point `i`.
+    let dir = |i: usize| {
+        let d = pts[(i + 1) % n] - pts[i];
+        d * (1.0 / d.length())
+    };
+    // An arc about `c` from the direction `from`, turning by `sweep` radians (counter-clockwise
+    // when positive), without its first point.
+    let arc = |out: &mut Vec<Vec2>, c: Vec2, from: Vec2, sweep: f64| {
+        let steps = (sweep.abs() / m::deg_to_rad(10.0)).ceil().max(1.0) as usize;
+        let a0 = m::atan2(from.y, from.x);
+        for k in 1..=steps {
+            let a = a0 + sweep * k as f64 / steps as f64;
+            out.push(c + Vec2::new(m::cos(a), m::sin(a)) * r);
+        }
+    };
+    // The offset on the `sign` side (+1 left, -1 right) at the vertex `i` between the edges
+    // with the directions `d0` and `d1`.
+    let join = |out: &mut Vec<Vec2>, i: usize, d0: Vec2, d1: Vec2, sign: f64| {
+        let (n0, n1) = (d0.perp() * sign, d1.perp() * sign);
+        let turn = m::atan2(d0.cross(d1), d0.dot(d1));
+        if turn * sign < 0.0 {
+            // The outside of the turn: an arc from n0 to n1.
+            out.push(pts[i] + n0 * r);
+            arc(out, pts[i], n0, turn);
+        } else {
+            // The inside (or straight on): where the offset edges meet.
+            out.push(pts[i] + (n0 + n1) * (r / (1.0 + n0.dot(n1))));
+        }
+    };
+    if closed {
+        [1.0, -1.0]
+            .into_iter()
+            .map(|sign| {
+                let mut ring = Vec::new();
+                for i in 0..n {
+                    join(&mut ring, i, dir((i + n - 1) % n), dir(i), sign);
+                }
+                ring
+            })
+            .collect()
+    } else {
+        let mut ring = Vec::new();
+        // Along the left side, round the end, back along the right side, round the start.
+        let first = dir(0);
+        let last = dir(n - 2);
+        ring.push(pts[0] + first.perp() * r);
+        for i in 1..n - 1 {
+            join(&mut ring, i, dir(i - 1), dir(i), 1.0);
+        }
+        ring.push(pts[n - 1] + last.perp() * r);
+        arc(&mut ring, pts[n - 1], last.perp(), -m::PI);
+        for i in (1..n - 1).rev() {
+            // Travelling back, the edges' directions are reversed and the side is the left
+            // of the reversed travel.
+            join(&mut ring, i, dir(i) * -1.0, dir(i - 1) * -1.0, 1.0);
+        }
+        ring.push(pts[0] - first.perp() * r);
+        arc(&mut ring, pts[0], first.perp() * -1.0, -m::PI);
+        ring.pop(); // the first point again
+        vec![ring]
+    }
+}
+
+/// Every corpus entry, 3D then 2D, then the nested sheet and the engraved plate.
 fn all_entries() -> impl Iterator<Item = &'static Entry> {
     ENTRIES
         .iter()
         .chain(ENTRIES_2D)
         .chain(ENTRIES_3D)
         .chain(ENTRIES_NEST)
+        .chain(ENTRIES_ENGRAVE)
 }
 
 fn job_path(e: &Entry) -> String {
@@ -2249,4 +2463,62 @@ fn the_reference_and_the_strategies_read_every_corpus_selection_alike() {
         }
     }
     assert!(compared > 50, "only {compared} selections compared");
+}
+
+/// M5.3: the engraved plate's program passes against its model, and the model catches what an
+/// engraving can get wrong, each as a blocking gouge: a V-bit line 0.05 mm too deep, a line
+/// 0.05 mm beside its curve, a V-bit of another angle (120°: a line 0.69 mm wide in a groove
+/// of 0.4 mm), and the end mill's frame 0.05 mm too deep. The V-bit faults are one short move
+/// along the zigzag's first edge each, since the oracle's exact check of a gouging cone takes
+/// seconds a move; the same move on its curve at its depth passes.
+#[test]
+fn c22_engrave_plate_faults_are_gouges() {
+    let c = case(&ENTRIES_ENGRAVE[0]);
+    let text = |k: usize| String::from_utf8(c.files[k].text.clone()).unwrap();
+    let good = pathcraft_oracle::verify_sequence(&c.files, &c.input);
+    assert!(good.pass, "{:?}", blocks(&good));
+    assert_eq!(good.count(oc::GOUGE), 0);
+    let gouged = |what: &str, r: &Report| {
+        assert!(!r.pass, "{what} passes");
+        assert!(r.count(oc::GOUGE) > 0, "{what}: {:?}", blocks(r));
+    };
+
+    // The V-bit's program cut down to one move from (x, y) at the height z, 1.2 mm along the
+    // zigzag's first edge (from (6, 8) towards (14, 20): the direction (2, 3) / √13).
+    let (v, flat) = (text(0), text(1));
+    let head = v.split("G0 X6 Y8\n").next().unwrap().to_owned();
+    assert!(head.contains("M3 S18000") && head.len() < v.len(), "{v}");
+    let one_move = |x: f64, y: f64, z: f64| {
+        format!(
+            "{head}G0 X{x} Y{y}\nG0 Z1\nG1 Z{z} F150\nG1 X{} Y{} F600\nG1 Z0 F150\nG0 Z5\nM5\nM9\nM30\n",
+            x + 0.6,
+            y + 0.9
+        )
+    };
+    let on_curve = verify_with(&c, 0, &one_move(6.0, 8.0, -0.2));
+    assert_eq!(on_curve.count(oc::GOUGE), 0, "{:?}", blocks(&on_curve));
+    gouged(
+        "a V-bit line 0.05 mm too deep",
+        &verify_with(&c, 0, &one_move(6.0, 8.0, -0.25)),
+    );
+    gouged(
+        "a V-bit line 0.05 mm beside its curve",
+        &verify_with(&c, 0, &one_move(6.05, 8.0, -0.2)),
+    );
+    assert!(flat.contains("G1 Z-0.5 F"), "{flat}");
+    gouged(
+        "the frame 0.05 mm too deep",
+        &verify_with(&c, 1, &flat.replacen("G1 Z-0.5 F", "G1 Z-0.55 F", 1)),
+    );
+    let mut wide = case(&ENTRIES_ENGRAVE[0]);
+    let bit = wide.input.tools.get_mut(&1).unwrap();
+    bit.cutter = pathcraft_tool::Cutter::Vbit {
+        d: 6.35,
+        angle: 120.0,
+        tip_d: 0.0,
+    };
+    gouged(
+        "a 120° V-bit in the 90° grooves",
+        &verify_with(&wide, 0, &one_move(6.0, 8.0, -0.2)),
+    );
 }

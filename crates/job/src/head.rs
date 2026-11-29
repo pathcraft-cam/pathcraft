@@ -51,7 +51,8 @@ impl OpKind {
             | OpKind::Dropcutter(_)
             | OpKind::Waterline(_)
             | OpKind::Zlevel(_)
-            | OpKind::Adaptive(_) => Head::Spindle,
+            | OpKind::Adaptive(_)
+            | OpKind::Engrave(_) => Head::Spindle,
         }
     }
 }

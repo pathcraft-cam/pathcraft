@@ -20,6 +20,7 @@ mod context;
 pub mod drill;
 pub mod dropcutter;
 pub mod engagement;
+pub mod engrave;
 pub mod facing;
 pub mod feed;
 #[cfg(test)]
@@ -84,6 +85,9 @@ pub mod code {
     /// Material adaptive clearing leaves although its tool reaches it, because cutting it would
     /// pass the engagement target (a warning, with the location).
     pub const ENGAGEMENT_LIMITED: &str = "engagement_limited";
+    /// How wide the line of an engraving is at the top, from the cutter's shape and the depth
+    /// (an info).
+    pub const CUT_WIDTH: &str = "cut_width";
 }
 
 /// Cutting chains along a fixed tool axis.
@@ -303,6 +307,7 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
         OpKind::Waterline(w) => waterline::plan(&waterline::Waterline::of(w), ctx, solid(ctx)?),
         OpKind::Zlevel(z) => zlevel::plan(&zlevel::ZLevel::of(z), ctx, solid(ctx)?),
         OpKind::Adaptive(a) => adaptive::plan(&adaptive_params(a, ctx), ctx),
+        OpKind::Engrave(e) => e.plan(ctx),
     }
 }
 
@@ -330,7 +335,11 @@ pub fn adaptive_params(a: &pathcraft_job::Adaptive, ctx: &Context) -> adaptive::
 /// cached plan of the others needs no key of the earlier operations (architecture §9 "Reuse").
 pub fn reads_material(kind: &OpKind) -> bool {
     match kind {
-        OpKind::Facing(_) | OpKind::Profile(_) | OpKind::Drill(_) | OpKind::Waterline(_) => false,
+        OpKind::Facing(_)
+        | OpKind::Profile(_)
+        | OpKind::Drill(_)
+        | OpKind::Waterline(_)
+        | OpKind::Engrave(_) => false,
         OpKind::Pocket(p) => p.rest || p.feed_modulation,
         OpKind::Dropcutter(d) => d.rest,
         OpKind::Zlevel(z) => z.rest || z.adaptive.is_some(),

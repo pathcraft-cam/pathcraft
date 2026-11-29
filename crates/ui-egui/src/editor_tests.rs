@@ -747,6 +747,50 @@ fn profile_drill_and_rotary_values_go_through_the_engine() {
     );
 }
 
+/// The Toolpaths tab adds an engraving (M5.3): its editor shows what an engraving has (a
+/// bottom, a step down that defaults to one pass, a plunge or ramp entry) and not what the
+/// validator refuses for it (allowances, leads), and the operation it adds is an `engrave`.
+#[test]
+fn an_engraving_is_added_from_the_ribbon() {
+    let mut h = ui(shell_with(files()));
+    build_pocket_job(&mut h);
+    click(&mut h, "Add engraving");
+    // Under the Tool: what sets the line's width.
+    h.get_by_label_contains(crate::editors::ENGRAVE_WIDTH_NOTE);
+    for (label, text) in [
+        ("Operation name", "lettering"),
+        ("Spindle (rpm)", "18000"),
+        ("Cut feed (mm/min)", "600"),
+        ("Plunge feed (mm/min)", "150"),
+        ("Bottom (mm)", "-0.3"),
+    ] {
+        type_into(&mut h, label, text);
+    }
+    if h.query_by_label("Retract").is_none() {
+        click(&mut h, "Advanced operation fields");
+    }
+    assert!(h.query_by_label("Step down (mm)").is_some());
+    assert!(h.query_by_label("Top (mm)").is_some());
+    for absent in [
+        "Allowance XY (mm)",
+        "Allowance Z (mm)",
+        "Lead-in",
+        "Lead-out",
+        "Lead feed (mm/min)",
+    ] {
+        assert!(h.query_by_label(absent).is_none(), "{absent}");
+    }
+    choose(&mut h, "Entry", "Ramp");
+    type_into(&mut h, "Ramp angle (deg)", "10");
+    click(&mut h, "Add the operation");
+    let op = &h.state().job().unwrap()["setups"][0]["operations"][1];
+    assert_eq!(op["id"], "lettering", "{:?}", h.state().problem_lines());
+    assert_eq!(op["kind"], json!({ "engrave": {} }));
+    assert_eq!(op["heights"], json!({ "bottom": -0.3 }));
+    assert_eq!(op["linking"]["entry"], json!({ "ramp": { "angle": 10.0 } }));
+    assert!(h.state().tree_row("Operation lettering").is_some());
+}
+
 // --- Forms without a window ---------------------------------------------------------------
 
 fn entry_field() -> Vec<Field> {
