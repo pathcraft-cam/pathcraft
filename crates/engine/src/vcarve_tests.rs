@@ -259,6 +259,47 @@ fn a_depth_limit_comes_with_located_diagnostics() {
     }
 }
 
+/// A bit with a tip flat through the oracle: it stays above the sharp model's ridge by the
+/// flat's depth (no gouge), every corner it cannot enter is reported by the plan, and a
+/// `heights.top` below the stock top is refused before anything is planned.
+#[test]
+fn a_tip_flat_and_a_lowered_top_through_the_engine() {
+    let (mut j, stl) = job(90.0, Some(90.0), |_| {});
+    j["tools"][1]["tool"]["cutter"]["tip_d"] = json!(0.4);
+    let v = run(&(j, stl)).unwrap_or_else(|e| panic!("{e}\n{:#?}", e.diagnostics));
+    let r = &v["value"]["report"];
+    assert_eq!(r["pass"], json!(true), "{r:#}");
+    assert_eq!(r["metrics"]["max_gouge_mm"], json!(0.0), "{r:#}");
+    let text = v["value"]["files"][0]["text"].as_str().unwrap();
+    // (4 − 0.2 − 0.002) / tan 45°.
+    assert_eq!(z_words(text).into_iter().fold(0.0, f64::min), -3.798);
+    assert!(
+        v["diagnostics"].as_array().unwrap().iter().any(|d| {
+            d["code"] == json!("unreachable")
+                && d["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("narrower than the bit's tip flat (0.4 mm)")
+        }),
+        "{v:#}"
+    );
+
+    let e = run(&job(90.0, Some(90.0), |op| {
+        op["heights"] = json!({ "top": -5 })
+    }))
+    .unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED, "{e}");
+    assert_eq!(
+        e.location,
+        Some(Location::File {
+            path: "j/job.json".into(),
+            pointer: Some("/setups/0/operations/0/heights/top".into()),
+            line: None,
+            column: None,
+        })
+    );
+}
+
 /// A drawing has no finished shape of its own, and the part derived from the job
 /// (`pathcraft-reference`) knows no V-carving: without `verify_part` the run names what it
 /// needs and writes nothing, never an unverified program.

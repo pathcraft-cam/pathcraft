@@ -28,14 +28,23 @@
 //! axis whose nodes with an odd number of edges (corners and junctions of three) number n is
 //! cut in n/2 chains, the fewest there are. A disc's axis is one node: a single plunge.
 //!
-//! - **Wall margin.** The clearance is taken [`margin`] smaller than it is, so that the
-//!   coordinates the post rounds to 0.001 mm never cut into a wall (as `WALL_MARGIN` for the
-//!   end mills; a rounded height moves a flank sideways by tan θ times as much). The tool
-//!   therefore leaves the top that much before a corner.
+//! - **Wall margin.** The clearance is taken [`margin`] smaller than it is, which makes up for
+//!   the post rounding coordinates to 0.001 mm (as `WALL_MARGIN` for the end mills; a rounded
+//!   height moves a flank sideways by tan θ times as much). The tool therefore leaves the top
+//!   that much before a corner. At the axis's listed points the flanks then stay off the
+//!   walls. Between two points of a curved branch the path is a chord within [`AXIS_TOL`] of
+//!   the axis in position and in clearance, so a flank may pass a wall by up to about
+//!   2·[`AXIS_TOL`] less the margin there: a bound of 0.002 mm, a fifth of the oracle's gouge
+//!   tolerance. Branches between two lines are straight and exact.
+//! - **The top.** The carving starts at the stock top. A `heights.top` anywhere else is
+//!   `unsupported`: below it the bit would be buried in material this plan cannot know to be
+//!   gone (the depth limits and the cut's width count from the surface that stands), above it
+//!   the walls would be narrower than drawn.
 //! - **Corner branches of a nearly straight vertex.** A polyline that stands for a curve has a
 //!   branch into every vertex. Leaving out the branch into a corner of turn ε, from the node of
 //!   clearance r it leaves, leaves a sliver r·(1/cos(ε/2) − 1) wide at the vertex; branches
-//!   whose sliver is below [`SLIVER`] are not cut.
+//!   whose sliver is below [`SLIVER`] are not cut. An edge from one corner to another (the
+//!   centre line of a lens or a half disc) is no branch and is always cut.
 //! - **Depth limits.** The tip never goes below the bit's cutting depth (the height of its
 //!   cone, where the body begins, at most the flute length) nor below `heights.bottom` (the
 //!   operation's maximum depth, when given). Where h(r) is more, the tool follows the axis at
@@ -44,6 +53,7 @@
 //!   `unreachable` warning with the widest strip and the wall point beside it.
 //! - **A tip flat** wider than the region (r < a, every sharp corner of a region when a > 0)
 //!   cuts nothing there: an `unreachable` warning with the length of axis and the first place.
+//!   A region that gets no chain at all is an `unreachable` warning of its own.
 //! - **Passes.** With `heights.step_down` the carving is cut in levels spread evenly down to
 //!   its deepest point: pass k follows the axis at min(h, level k) wherever h is below level
 //!   k − 1, so no pass repeats what the one before finished.
@@ -79,6 +89,7 @@ use pathcraft_geom::MedialAxisError;
 use pathcraft_geom::MedialNodeKind;
 use pathcraft_geom::MedialOptions;
 use pathcraft_geom::MedialPoint;
+use pathcraft_geom::Region;
 use pathcraft_geom::Vec2;
 use pathcraft_geom::Vec3;
 use pathcraft_geom::m;
@@ -191,9 +202,21 @@ struct Want {
 
 /// The axis as trails (module docs): each a walk along edges, as points. Corner branches
 /// narrower than [`SLIVER`] are left out. A node without edges is a trail of one point.
-fn trails(axis: &MedialAxis) -> Vec<Vec<MedialPoint>> {
+fn trails(axis: &MedialAxis, region: &Region) -> Result<Vec<Vec<MedialPoint>>, String> {
     let n = axis.nodes.len();
     let node = |i: u32| axis.nodes.get(i as usize);
+    // An edge has its two nodes and at least two points (`geom::MedialEdge`); anything else is
+    // no axis to cut along, and is never left out silently.
+    if let Some(k) = axis
+        .edges
+        .iter()
+        .position(|e| e.points.len() < 2 || node(e.a).is_none() || node(e.b).is_none())
+    {
+        return Err(format!(
+            "edge {k} of its medial axis is malformed (fewer than two points, or a node that \
+             does not exist)"
+        ));
+    }
     // The edges that are cut.
     let kept: Vec<bool> = axis
         .edges
@@ -202,6 +225,14 @@ fn trails(axis: &MedialAxis) -> Vec<Vec<MedialPoint>> {
             let (Some(a), Some(b)) = (node(e.a), node(e.b)) else {
                 return false;
             };
+            let is_corner =
+                |nd: &pathcraft_geom::MedialNode| matches!(nd.kind, MedialNodeKind::Corner { .. });
+            // The sliver is measured from the node where the branch leaves the rest of the
+            // axis. An edge between two corners (a lens, a half disc) is the region's whole
+            // centre line, not a branch: it is always cut.
+            if is_corner(a) && is_corner(b) {
+                return true;
+            }
             let sliver = |corner: &pathcraft_geom::MedialNode,
                           other: &pathcraft_geom::MedialNode| {
                 match corner.kind {
@@ -214,7 +245,7 @@ fn trails(axis: &MedialAxis) -> Vec<Vec<MedialPoint>> {
                 }
             };
             let narrow = |s: Option<f64>| s.is_some_and(|s| s < SLIVER);
-            e.points.len() >= 2 && !narrow(sliver(a, b)) && !narrow(sliver(b, a))
+            !narrow(sliver(a, b)) && !narrow(sliver(b, a))
         })
         .collect();
     // Each node's edges in index order; a loop edge is listed at both of its ends.
@@ -300,19 +331,43 @@ fn trails(axis: &MedialAxis) -> Vec<Vec<MedialPoint>> {
         }
     }
     // Nodes without an edge that is cut, other than the corners whose branch was left out: a
-    // disc's centre, or the centre of a polygon that stands for one. A single plunge.
+    // disc's centre, or the centre of a polygon that stands for one. A single plunge, with a
+    // wall point at its clearance: the foot of a branch that was left out, or for an axis
+    // without edges (a disc) the vertex of the outline at that distance.
     for (i, nd) in axis.nodes.iter().enumerate() {
         let bare = at_node.get(i).is_none_or(Vec::is_empty);
-        if bare && !is_corner(i) {
-            out.push(vec![MedialPoint {
-                p: nd.p,
-                r: nd.r,
-                left: nd.p,
-                right: nd.p,
-            }]);
+        if !bare || is_corner(i) {
+            continue;
         }
+        let foot = axis.edges.iter().find_map(|e| {
+            if e.a as usize == i {
+                e.points.first().map(|q| q.left)
+            } else if e.b as usize == i {
+                e.points.last().map(|q| q.left)
+            } else {
+                None
+            }
+        });
+        let on_outline = || {
+            std::iter::once(region.outer())
+                .chain(region.holes())
+                .flat_map(|c| c.vertices())
+                .map(|v| v.p)
+                .min_by(|a, b| {
+                    ((*a - nd.p).length() - nd.r)
+                        .abs()
+                        .total_cmp(&((*b - nd.p).length() - nd.r).abs())
+                })
+        };
+        let wall = foot.or_else(on_outline).unwrap_or(nd.p);
+        out.push(vec![MedialPoint {
+            p: nd.p,
+            r: nd.r,
+            left: wall,
+            right: wall,
+        }]);
     }
-    out
+    Ok(out)
 }
 
 /// The pieces of `trail` a pass cuts: where the wanted depth is more than `hi` (what the passes
@@ -468,12 +523,29 @@ impl Strategy for Vcarve {
                 );
             }
         }
-        let top = h.top.unwrap_or(ctx.stock.max.z);
-        if !top.is_finite() {
+        // The drawing is carved into the stock top: the depth limits, the width the bit cuts
+        // at the surface and the body's clearance all count from the surface that stands.
+        // What an earlier operation removed is not known here, so a top below the stock top
+        // would bury the bit in material this plan takes for gone, and one above it would
+        // carve narrower than drawn: both are refused, never cut.
+        let stock_top = ctx.stock.max.z;
+        let top = h.top.unwrap_or(stock_top);
+        if !top.is_finite() || !stock_top.is_finite() {
             return err(
                 code::INVALID_VALUE,
                 "/heights/top",
                 "must be finite".to_owned(),
+            );
+        }
+        if (top - stock_top).abs() > EPS {
+            return err(
+                code::UNSUPPORTED,
+                "/heights/top",
+                format!(
+                    "V-carving carves into the stock top ({stock_top}): a top of {top} is not \
+                     implemented (carving a surface that an earlier operation lowered needs the \
+                     material it left); remove `heights.top`"
+                ),
             );
         }
         // The operation's maximum depth, when it gives one.
@@ -528,7 +600,14 @@ impl Strategy for Vcarve {
             })?;
             let mut left = Left::default();
             let mut of_region = Vec::new();
-            for trail in trails(&medial) {
+            let found = trails(&medial, region).map_err(|what| {
+                StrategyError::new(
+                    code::INVALID_VALUE,
+                    format!("{op}/geometry"),
+                    format!("region {ri}: {what}"),
+                )
+            })?;
+            for trail in found {
                 budget = budget.checked_sub(trail.len()).ok_or_else(|| {
                     StrategyError::new(
                         code::TOO_LARGE,
@@ -606,12 +685,13 @@ impl Strategy for Vcarve {
             }
         };
 
-        let material_top = ctx.stock.max.z.max(top);
+        let material_top = top;
         let ramp_limit = ctx.tool.ramp_limit();
         let mut chains = Vec::new();
         let mut budget = MAX_POINTS;
         for (ri, of_region) in wanted.iter().enumerate() {
             ctx.checkpoint()?;
+            let before = chains.len();
             let mut hi = 0.0;
             for &lo in &levels {
                 for trail in of_region {
@@ -651,6 +731,22 @@ impl Strategy for Vcarve {
                     }
                 }
                 hi = lo;
+            }
+            // A region without a chain is said so, whatever the reason.
+            if chains.len() == before
+                && let Some(region) = regions.get(ri)
+            {
+                let b = region.bbox();
+                diagnostics.push(Diagnostic {
+                    severity: Severity::Warning,
+                    code: code::UNREACHABLE,
+                    pointer: format!("{op}/geometry"),
+                    message: format!(
+                        "region {ri} ({} to {}) is not carved at all: the bit fits nowhere in \
+                         it",
+                        b.min, b.max
+                    ),
+                });
             }
         }
         if chains.is_empty() {
@@ -732,11 +828,15 @@ fn report(
             message: format!(
                 "region {ri}: carving to its walls would take the bit {:.3} mm deep at {}, \
                  where the region is {:.3} mm wide; the depth is limited to {limit:.3} mm by \
-                 {which}, along {:.3} mm of the centre lines",
+                 {which}, {}",
                 d.h,
                 d.p,
                 2.0 * d.r,
-                left.limited
+                if left.limited > EPS {
+                    format!("along {:.3} mm of the centre lines", left.limited)
+                } else {
+                    "at the plunge in its centre".to_owned()
+                }
             ),
         });
         // At the limit the bit is this much narrower than the region, on each side.
@@ -747,9 +847,15 @@ fn report(
             pointer: pointer.clone(),
             message: format!(
                 "region {ri}: at the limited depth the bit does not reach the walls: a strip \
-                 up to {strip:.3} mm wide is left uncut along them, the widest at the wall \
+                 up to {strip:.3} mm wide is left uncut along them{}, the widest at the wall \
                  near {} (the tool passes at {})",
-                d.wall, d.p
+                if left.limited > EPS {
+                    ""
+                } else {
+                    ", all around the plunge"
+                },
+                d.wall,
+                d.p
             ),
         });
     }

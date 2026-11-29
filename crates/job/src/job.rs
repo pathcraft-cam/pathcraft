@@ -808,9 +808,10 @@ impl Adaptive {
 
 /// V-carving of the selected regions of a 2D part with a V-bit: the tool follows each region's
 /// medial axis (its centre lines) at the depth where the bit is as wide as the region, so its
-/// flanks cut the drawn outline at `heights.top` and sloped walls below it, and sharp corners
+/// flanks cut the drawn outline at the stock top and sloped walls below it, and sharp corners
 /// stay sharp. The depth at a place where the region is `w` wide is `(w − tip_d) / 2 /
-/// tan(angle / 2)` below `heights.top`.
+/// tan(angle / 2)` below the stock top. The carving starts at the stock top: a `heights.top`
+/// other than it is `unsupported`.
 ///
 /// The depth is limited by the bit's cutting depth (the height of its cone, at most its flute
 /// length) and by `heights.bottom` when given (the operation's maximum depth; default: none).

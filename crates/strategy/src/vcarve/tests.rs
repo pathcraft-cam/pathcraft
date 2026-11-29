@@ -74,6 +74,27 @@ fn slot(len: f64, r: f64) -> Polyline {
     .unwrap()
 }
 
+/// The upper half of the disc of radius 5 about (10, 0): a chord and an arc, two corners.
+fn half_disc() -> Polyline {
+    Polyline::new(
+        vec![Vertex::line(v(5.0, 0.0)), Vertex::arc(v(15.0, 0.0), 1.0)],
+        true,
+    )
+    .unwrap()
+}
+
+/// A lens between (4, 5) and (16, 5): two arcs, two corners.
+fn lens() -> Polyline {
+    Polyline::new(
+        vec![
+            Vertex::arc(v(4.0, 5.0), 0.4),
+            Vertex::arc(v(16.0, 5.0), 0.4),
+        ],
+        true,
+    )
+    .unwrap()
+}
+
 fn ngon(n: usize, r: f64) -> Polyline {
     let pts: Vec<(f64, f64)> = (0..n)
         .map(|k| {
@@ -229,6 +250,9 @@ fn shapes() -> Vec<(&'static str, Vec<Polyline>)> {
         ),
         ("slot", vec![slot(15.0, 3.0)]),
         ("ring", vec![circle(0.0, 0.0, 9.0), circle(1.0, 0.5, 4.0)]),
+        // Two corners joined by one edge of the axis: no junction at all.
+        ("half disc", vec![half_disc()]),
+        ("lens", vec![lens()]),
     ]
 }
 
@@ -248,10 +272,18 @@ fn the_tip_follows_the_centre_lines_at_the_analytic_v_depth() {
                 assert!(ch.bends.is_empty() && ch.feed_scale.is_empty() && ch.power.is_empty());
                 assert!(ch.enters_material);
                 assert_eq!(ch.material_top, 0.0);
+                let last = cut(ch).len() - 1;
                 for (k, q) in cut(ch).iter().enumerate() {
                     let want = (clearance(&walls, q.xy()) - margin(t) - a) / t;
+                    // The axis's own points are exact; a chain's ends are where a move of
+                    // the axis crosses the top, on a chord within the axis tolerance.
+                    let tol = if k == 0 || k == last {
+                        2.0 * AXIS_TOL
+                    } else {
+                        1e-6
+                    };
                     assert!(
-                        (-q.z - want).abs() <= 1e-6 / t + 1e-9,
+                        (-q.z - want).abs() <= tol / t + 1e-9,
                         "{name} {angle}° tip {tip_d}: point {k} at {q:?} is {} deep, the \
                          walls ask for {want}",
                         -q.z
@@ -314,7 +346,7 @@ fn the_walls_are_carved_to_the_analytic_v_depth() {
                     assert_eq!(got, 0.0, "{name} {angle}° at {q}, {d} outside");
                 }
             }
-            assert!(inside > 30, "{name}: {inside}");
+            assert!(inside > 20, "{name}: {inside}");
         }
     }
 }
@@ -516,19 +548,23 @@ fn the_depth_is_limited_by_the_bits_cutting_depth() {
     );
 }
 
-/// `heights.bottom` is the operation's maximum depth, from `heights.top`.
+/// `heights.bottom` is the operation's maximum depth, from the stock top.
 #[test]
 fn the_depth_is_limited_by_the_operations_bottom() {
     let mut c = ctx(vec![rect(0.0, 0.0, 20.0, 8.0)], vbit(90.0, 0.0));
-    c.heights.top = Some(-1.0);
-    c.heights.bottom = Some(-3.5);
+    // The stock top, said or not, is the same plan.
+    c.heights.top = Some(0.0);
+    c.heights.bottom = Some(-2.5);
     let p = carve(&c).unwrap();
     let (mut lowest, mut highest) = (0.0f64, f64::MIN);
     for q in p.toolpath.chains.iter().flat_map(cut) {
         lowest = lowest.min(q.z);
         highest = highest.max(q.z);
     }
-    assert_eq!((lowest, highest), (-3.5, -1.0));
+    assert_eq!((lowest, highest), (-2.5, 0.0));
+    let said = p.clone();
+    c.heights.top = None;
+    assert_eq!(carve(&c).unwrap(), said);
     assert_eq!(p.diagnostics.len(), 2);
     assert!(
         p.diagnostics[0]
@@ -551,10 +587,7 @@ fn the_depth_is_limited_by_the_operations_bottom() {
     // The rapids stop above the stock top, not above the carving's.
     assert!(p.toolpath.chains.iter().all(|ch| ch.material_top == 0.0));
 
-    for (bottom, what) in [
-        (-1.0, "-1 is not below the top -1"),
-        (f64::NAN, "NaN is not"),
-    ] {
+    for (bottom, what) in [(0.0, "0 is not below the top 0"), (f64::NAN, "NaN is not")] {
         c.heights.bottom = Some(bottom);
         let e = carve(&c).unwrap_err();
         assert_eq!(e.code, code::INVALID_VALUE);
@@ -670,8 +703,16 @@ fn a_tip_flat_leaves_the_corners_with_a_warning() {
     );
     let p = carve(&c).unwrap();
     assert!(p.toolpath.chains.iter().all(|ch| ch.group == 0));
-    assert_eq!(p.diagnostics.len(), 2);
+    assert_eq!(p.diagnostics.len(), 3, "{:?}", p.diagnostics);
     assert!(p.diagnostics[1].message.starts_with("region 1: narrower"));
+    assert_eq!(
+        (p.diagnostics[2].severity, p.diagnostics[2].code),
+        (Severity::Warning, code::UNREACHABLE)
+    );
+    assert_eq!(
+        p.diagnostics[2].message,
+        "region 1 ((30, 0) to (30.4, 5)) is not carved at all: the bit fits nowhere in it"
+    );
     let c = ctx(vec![rect(30.0, 0.0, 30.4, 5.0)], vbit(90.0, 0.5));
     let e = carve(&c).unwrap_err();
     assert_eq!(
@@ -1001,4 +1042,144 @@ fn a_pass_cuts_only_below_the_pass_before() {
     assert_eq!(flat(pass(&[w(1.0, 2.5)], 2.0, 3.0)), vec![vec![(1.0, 2.5)]]);
     assert!(pass(&[w(1.0, 2.5)], 2.5, 3.0).is_empty());
     assert!(pass(&[], 0.0, 1.0).is_empty());
+}
+
+/// A region whose axis is one edge between two corners (a half disc, a lens) is carved like
+/// any other: its only edge is the whole centre line, not a corner branch to leave out. Before
+/// the fix it got no chain and no diagnostic.
+#[test]
+fn a_region_between_two_corners_is_carved() {
+    for (name, curve) in [("half disc", half_disc()), ("lens", lens())] {
+        let alone = carve(&ctx(vec![curve.clone()], vbit(90.0, 0.0))).unwrap();
+        assert_eq!(alone.toolpath.chains.len(), 1, "{name}");
+        assert_eq!(alone.diagnostics, vec![], "{name}");
+        let deepest = cut(&alone.toolpath.chains[0])
+            .iter()
+            .fold(0.0, |d: f64, q| d.max(-q.z));
+        assert!(deepest > 2.0, "{name}: {deepest}");
+        // Beside a rectangle both regions get their chains.
+        let c = ctx(vec![rect(0.0, -20.0, 20.0, -12.0), curve], vbit(90.0, 0.0));
+        let both = carve(&c).unwrap();
+        for group in [0, 1] {
+            assert!(
+                both.toolpath.chains.iter().any(|ch| ch.group == group),
+                "{name}: region {group} has no chain"
+            );
+        }
+        assert_eq!(both.diagnostics, vec![], "{name}");
+    }
+}
+
+/// An axis that is not one (an edge without two points, or with a node that is not there) is
+/// an error, never an edge left out.
+#[test]
+fn a_malformed_axis_is_an_error() {
+    use pathcraft_geom::MedialEdge;
+    use pathcraft_geom::MedialNode;
+    let region = Region::new(rect(0.0, 0.0, 2.0, 2.0), vec![]).unwrap();
+    let node = |x: f64| MedialNode {
+        p: v(x, 1.0),
+        r: 1.0,
+        kind: MedialNodeKind::Inner,
+    };
+    let point = |x: f64| MedialPoint {
+        p: v(x, 1.0),
+        r: 1.0,
+        left: v(x, 2.0),
+        right: v(x, 0.0),
+    };
+    for edge in [
+        MedialEdge {
+            a: 0,
+            b: 1,
+            points: vec![point(0.5)],
+        },
+        MedialEdge {
+            a: 0,
+            b: 7,
+            points: vec![point(0.5), point(1.5)],
+        },
+    ] {
+        let axis = MedialAxis {
+            nodes: vec![node(0.5), node(1.5)],
+            edges: vec![edge],
+        };
+        let e = trails(&axis, &region).unwrap_err();
+        assert!(
+            e.starts_with("edge 0 of its medial axis is malformed"),
+            "{e}"
+        );
+    }
+}
+
+/// The carving starts at the stock top: a `heights.top` below it would bury the bit in
+/// material the plan takes for gone (the depth limit and the cut's width count from the
+/// surface that stands), one above it would carve narrower than drawn. Before the fix a top of
+/// −10 under a stock top of 0 planned the tip at −13.998 without a word.
+#[test]
+fn a_top_other_than_the_stock_top_is_refused() {
+    let mut tool = vbit(90.0, 0.0);
+    tool.cutter = Cutter::Vbit {
+        d: 12.7,
+        angle: 90.0,
+        tip_d: 0.0,
+    };
+    for top in [-10.0, -0.001, 0.5, f64::NAN, f64::INFINITY] {
+        let mut c = ctx(vec![rect(0.0, 0.0, 20.0, 8.0)], tool.clone());
+        c.heights.top = Some(top);
+        let e = carve(&c).unwrap_err();
+        assert_eq!(e.pointer, format!("{OP}/heights/top"), "{top}");
+        if top.is_finite() {
+            assert_eq!(e.code, code::UNSUPPORTED, "{top}");
+            assert!(
+                e.message.starts_with(&format!(
+                    "V-carving carves into the stock top (0): a top of {top}"
+                )),
+                "{}",
+                e.message
+            );
+        } else {
+            assert_eq!(e.code, code::INVALID_VALUE, "{top}");
+        }
+    }
+}
+
+/// A disc wider than the bit carves is one plunge at the limit; the warning names a point of
+/// its wall (not its centre) and says the strip runs all around.
+#[test]
+fn a_depth_limited_disc_names_a_wall_point() {
+    let c = ctx(vec![circle(0.0, 0.0, 20.0)], vbit(90.0, 0.0));
+    let p = carve(&c).unwrap();
+    assert_eq!(p.toolpath.chains.len(), 1);
+    assert_eq!(cut(&p.toolpath.chains[0]), [Vec3::new(0.0, 0.0, -6.35)]);
+    assert_eq!(p.diagnostics.len(), 2, "{:?}", p.diagnostics);
+    assert_eq!(
+        p.diagnostics[0].message,
+        "region 0: carving to its walls would take the bit 19.998 mm deep at (0, 0), where the \
+         region is 40.000 mm wide; the depth is limited to 6.350 mm by the cutting depth of \
+         tool T3 (the height of its cone), at the plunge in its centre"
+    );
+    let w = &p.diagnostics[1].message;
+    assert!(
+        w.starts_with(
+            "region 0: at the limited depth the bit does not reach the walls: a strip up to \
+             13.648 mm wide is left uncut along them, all around the plunge, the widest at the \
+             wall near ("
+        ),
+        "{w}"
+    );
+    assert!(
+        w.contains("near (20, 0) (the tool passes at (0, 0))")
+            || w.contains("near (-20, 0) (the tool passes at (0, 0))"),
+        "{w}"
+    );
+    // A polygon that stands for a disc: the wall point is the foot of a branch left out.
+    let c = ctx(vec![ngon(1024, 20.0)], vbit(90.0, 0.0));
+    let p = carve(&c).unwrap();
+    assert_eq!(p.toolpath.chains.len(), 1);
+    let w = &p.diagnostics[1].message;
+    let at = w.split("near (").nth(1).unwrap().split(')').next().unwrap();
+    let xy: Vec<f64> = at.split(", ").map(|x| x.parse().unwrap()).collect();
+    let r = (xy[0] * xy[0] + xy[1] * xy[1]).sqrt();
+    assert!((r - 20.0).abs() < 1e-3, "{w}");
 }
