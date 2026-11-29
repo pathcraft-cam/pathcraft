@@ -13,6 +13,7 @@ use pathcraft_tool::Cutter;
 
 use super::body::HeightGrid;
 use super::body::Kind;
+use super::body::Material;
 use super::body::Piece;
 use crate::slope::SlopeRegion;
 
@@ -32,6 +33,13 @@ const MAX_DEPTH: usize = 48;
 const MIN_WIDEN: f64 = 1e-4;
 /// A point within this distance (mm) of the straight line through its neighbours is dropped.
 const COLLINEAR: f64 = 1e-6;
+/// How far (mm) the shank and the holder stay above where they would touch the part or the
+/// material, along the tool axis, on top of the allowances: more than [`CHORD_TOL`], so that a
+/// move dipping that much below the surface between two samples leaves them clear (a tool
+/// lowered by δ from touching enters by at most δ). Not radial: a shank as wide as the cutter
+/// would otherwise be held off every wall deeper than the flutes that the cutter itself touches.
+pub const BODY_CLEARANCE: f64 = 0.01;
+const _: () = assert!(CHORD_TOL < BODY_CLEARANCE);
 /// The longest stretch (points) merged into one straight move, which bounds the merge's work.
 const MAX_MERGE: usize = 256;
 
@@ -75,6 +83,9 @@ pub struct Surface<'a> {
     body: Vec<Section<'a>>,
     /// The part's height per cell, which skips a piece where the part stays below it.
     grid: Option<&'a HeightGrid>,
+    /// What stands before the operation (stock or in-process material), which the pieces clear
+    /// too; `None`: nothing the pieces could reach.
+    material: Option<&'a Material>,
     /// Points the shank lifted above the cutter's own height by more than [`CHORD_TOL`]: the
     /// first, how many, and the largest lift.
     pub shank_lift: Option<Lift>,
@@ -228,31 +239,38 @@ impl<'a> Surface<'a> {
             mask: None,
             body: Vec::new(),
             grid: None,
+            material: None,
             shank_lift: None,
             holder_lift: None,
         })
     }
 
-    /// Adds the tool above its flutes: the tip then also stays where none of `pieces` (grown by
-    /// the radial allowance `allowance_xy`, like the cutter) enters the part. A piece that
-    /// cannot reach the part's highest point from the floor is left out; `grid` skips the others
-    /// where the part stays below them.
+    /// Adds the tool above its flutes: the tip then also stays where every one of `pieces` lies
+    /// [`BODY_CLEARANCE`] above touching the part (grown by the radial allowance `allowance_xy`
+    /// as the cutter is, and lifted by the axial one) and `material`. A piece that can reach
+    /// neither the part's nor the material's highest point from the floor is left out; `grid`
+    /// skips the others where the part stays below them.
     pub fn with_body(
         mut self,
         pieces: &[Piece],
         allowance_xy: f64,
         grid: &'a HeightGrid,
+        material: Option<&'a Material>,
     ) -> Result<Surface<'a>, SurfaceError> {
+        let c = BODY_CLEARANCE;
         for p in pieces {
             // The grown piece's lowest point lies `allowance_xy` below the piece's, as the
             // grown cutter's does below the tip; its drop height is at most the part's highest
             // point (every piece is flat-bottomed), so the tip it asks for is at most
-            // `grid.max + lift − offset`.
-            if grid.max + self.lift <= self.floor + p.offset {
+            // `grid.max + lift + c − offset`; the material asks for at most
+            // `material.max + c − offset`.
+            let part = grid.max + self.lift + c > self.floor + p.offset;
+            let stock = material.is_some_and(|m| m.max() + c > self.floor + p.offset);
+            if !(part || stock) {
                 continue;
             }
-            let grown =
-                grow(p.cutter, allowance_xy).unwrap_or_else(|| widen(p.cutter, allowance_xy));
+            let a = allowance_xy;
+            let grown = grow(p.cutter, a).unwrap_or_else(|| widen(p.cutter, a));
             let drop = DropCutter::new(self.bvh, &grown, UnitVec3::Z)?;
             self.body.push(Section {
                 grown,
@@ -262,6 +280,7 @@ impl<'a> Surface<'a> {
             });
         }
         self.grid = Some(grid);
+        self.material = material;
         Ok(self)
     }
 
@@ -276,40 +295,55 @@ impl<'a> Surface<'a> {
 
     /// The highest tip height the pieces above the flutes ask for at `p`, above `at_least`
     /// (`None`: none asks for more), each widened by `widen_by` (0: the pieces themselves);
-    /// with which piece asked for the most. A piece is skipped where the part within its reach
-    /// stays below what it would need to ask for more; each piece dropped spends a query.
+    /// with which piece asked for the most. Each piece stays [`BODY_CLEARANCE`] above touching
+    /// the part and the material. A piece is skipped where the part (the material) within its reach
+    /// stays below what it would need to ask for more; each piece dropped onto the part spends
+    /// a query.
     fn body_height(
         &mut self,
         p: Vec2,
         at_least: f64,
         widen_by: f64,
     ) -> Result<Option<(f64, Kind)>, SurfaceError> {
+        let c = BODY_CLEARANCE;
         let mut best: Option<(f64, Kind)> = None;
         for i in 0..self.body.len() {
             let Some(&s) = self.body.get(i) else { break };
-            let floor = best.map_or(at_least, |b| b.0);
             let cutter = if widen_by > 0.0 {
                 widen(s.grown, widen_by)
             } else {
                 s.grown
             };
             let reach = cutter.diameter() / 2.0;
+            // The material: a height no material within the piece's reach passes.
+            if let Some(m) = self.material {
+                let floor = best.map_or(at_least, |b| b.0);
+                let needed = floor + s.offset - c;
+                if m.quick(p, reach).is_some_and(|t| t > needed)
+                    && let Some(t) = m.within(p, reach)
+                    && t > needed
+                {
+                    best = Some((t + c - s.offset, s.kind));
+                }
+            }
+            // The part.
+            let floor = best.map_or(at_least, |b| b.0);
             if let Some(grid) = self.grid {
                 match grid.max_within(p, reach) {
                     None => continue,
-                    Some(top) if top + self.lift - s.offset <= floor => continue,
+                    Some(top) if top + self.lift + c - s.offset <= floor => continue,
                     Some(_) => {}
                 }
             }
             self.spend()?;
-            let c = if widen_by > 0.0 {
+            let hit = if widen_by > 0.0 {
                 DropCutter::new(self.bvh, &cutter, UnitVec3::Z)?
                     .drop_at(Vec3::new(p.x, p.y, 0.0))?
             } else {
                 s.drop.drop_at(Vec3::new(p.x, p.y, 0.0))?
             };
-            if let Some(c) = c {
-                let z = c.tip.z + self.lift - s.offset;
+            if let Some(h) = hit {
+                let z = h.tip.z + self.lift + c - s.offset;
                 if z > floor {
                     best = Some((z, s.kind));
                 }
@@ -383,13 +417,12 @@ impl<'a> Surface<'a> {
         let mut tip = c.map(|c| c.tip.z);
         if !self.body.is_empty() {
             // The widened pieces bound the pieces' heights within h as the widened cutter
-            // bounds the cutter's; with no part within the widened cutter's reach the move has
-            // no contact to keep, as without the pieces.
-            if let Some(own) = tip {
-                let at_least = (own + self.lift).max(self.floor);
-                if let Some((z, _)) = self.body_height(p, at_least, h.max(MIN_WIDEN))? {
-                    tip = Some(z - self.lift);
-                }
+            // bounds the cutter's. They count also where the widened cutter has no part within
+            // its reach: a stretch between two samples with contact can lose it (a gap shorter
+            // than the spacing) while a wider piece still reaches the part or the material.
+            let at_least = tip.map_or(self.floor, |own| (own + self.lift).max(self.floor));
+            if let Some((z, _)) = self.body_height(p, at_least, h.max(MIN_WIDEN))? {
+                tip = Some(z - self.lift);
             }
         }
         Ok(self.height(p, tip, false))
@@ -410,6 +443,7 @@ impl<'a> Surface<'a> {
             mask: self.mask,
             body: self.body.clone(),
             grid: self.grid,
+            material: self.material,
             shank_lift: None,
             holder_lift: None,
         }

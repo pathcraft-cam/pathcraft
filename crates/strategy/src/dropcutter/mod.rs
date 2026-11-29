@@ -72,12 +72,19 @@
 //! **Shank and holder** ([`body`]). The tool above its flutes is dropped too: the shank as a
 //! flat end mill of `shank_d` whose bottom lies `flute_length` above the tip, each holder section
 //! as flat discs from `z0` up (a widening frustum as a staircase outside it), each grown by
-//! `allowance_xy` like the cutter. The surface is the highest of the cutter's height and the
-//! pieces' heights less their offsets, and the upper bound over a move the highest of their
-//! widened drops, so the argument above holds for the whole tool (each piece is a flat end mill;
-//! the samples also lie close enough for the narrowest piece). A piece that cannot reach the
-//! part's highest point from the bottom height is left out, and a grid of the part's highest
-//! point per cell skips the others where the part within their reach stays below them. Where a
+//! `allowance_xy` like the cutter. Each piece clears what stands there before the operation as
+//! well as the part: the bare stock box when no earlier operation of the setup cut it, else a
+//! bound per cell of the in-process material (its bounded heightfield on cells of about a
+//! sixteenth of the narrowest piece's radius). It stays [`surface::BODY_CLEARANCE`] above
+//! touching either, along the axis: more than the chord tolerance a move may dip between
+//! samples. The surface is the highest of the cutter's height and the pieces' heights less
+//! their offsets, and the upper bound over a move the highest of their widened drops (also
+//! where the widened cutter reaches no part), so the argument above holds for the whole tool
+//! (each piece is a flat end mill; the samples also lie close enough for the narrowest piece).
+//! A piece that can reach neither the part's nor the material's highest point from the bottom
+//! height is left out (the material is not built at all when the stock's top is out of every
+//! piece's reach), and grids of the highest point per cell skip the others where what stands
+//! within their reach stays below them. Where a
 //! piece holds the tip more than [`surface::CHORD_TOL`] above the cutter's own height, the
 //! flutes leave the surface uncut: a warning (`shank_lift`, `holder_lift`) gives the first
 //! location, the count and the largest lift.
@@ -336,8 +343,22 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
     let pieces = body::pieces(tool)
         .map_err(|msg| StrategyError::new(code::TOO_LARGE, format!("{op}/tool/holder"), msg))?;
     let grid = body::HeightGrid::new(part);
+    // The material before the operation, when it could reach a piece from the bottom height.
+    let lowest = pieces
+        .iter()
+        .map(|p| p.offset)
+        .fold(f64::INFINITY, f64::min);
+    let narrowest = pieces
+        .iter()
+        .map(|p| p.cutter.diameter() / 2.0)
+        .fold(f64::INFINITY, f64::min);
+    let material = if stock.max.z + surface::BODY_CLEARANCE > bottom + lowest {
+        Some(body::material(ctx, axis, narrowest)?)
+    } else {
+        None
+    };
     let mut surf = Surface::new(&bvh, cutter, a_xy, a_z, bottom, MAX_DROPS)
-        .and_then(|s| s.with_body(&pieces, a_xy, &grid))
+        .and_then(|s| s.with_body(&pieces, a_xy, &grid, material.as_ref()))
         .map_err(drop_err)?;
     surf.mask = region.as_ref();
     let spacing = sample_spacing(surf.grown(), surf.smallest_radius());

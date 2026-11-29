@@ -332,7 +332,8 @@ pub fn reads_material(kind: &OpKind) -> bool {
     match kind {
         OpKind::Facing(_) | OpKind::Profile(_) | OpKind::Drill(_) | OpKind::Waterline(_) => false,
         OpKind::Pocket(p) => p.rest || p.feed_modulation,
-        OpKind::Dropcutter(d) => d.rest,
+        // The shank and the holder clear what the earlier operations left (`dropcutter::body`).
+        OpKind::Dropcutter(_) => true,
         OpKind::Zlevel(z) => z.rest || z.adaptive.is_some(),
         OpKind::Adaptive(_) => true,
     }

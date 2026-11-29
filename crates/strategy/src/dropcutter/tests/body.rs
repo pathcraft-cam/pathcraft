@@ -6,6 +6,8 @@ use crate::dropcutter::body::HeightGrid;
 use crate::dropcutter::body::Kind;
 use crate::dropcutter::body::MAX_HOLDER_SECTIONS;
 use crate::dropcutter::body::pieces;
+use crate::dropcutter::surface::BODY_CLEARANCE;
+use crate::dropcutter::surface::Surface;
 use pathcraft_tool::HolderSection;
 
 /// Every point of the plan's moves, `k` per move.
@@ -49,12 +51,14 @@ fn a_shank_wider_than_a_slot_holds_the_ball_above_its_walls() {
     // A 4 mm ball on a 10 mm shank 6 mm above its tip, across an 8 mm slot 15 mm deep: the
     // ball alone would reach the floor (z = 5) with the shank 9 mm into the walls. Every move
     // stays on or above the surface of the whole tool (the ball's and the shank's, less the
-    // flute length), the tip never goes below the walls' top less the flute length where the
-    // shank overlaps them, and the lift is reported where it starts.
+    // flute length, raised by the body's clearance) within the chord tolerance, so the shank
+    // never touches the part; the tip never goes below the walls' top less the flute length
+    // where the shank overlaps them, and the lift is reported where it starts. The stock's top
+    // is the part's: the bare stock asks for no more.
     let part = slot();
     let stock = Aabb3 {
         min: v3(-20.0, -10.0, 0.0),
-        max: v3(20.0, 10.0, 21.0),
+        max: v3(20.0, 10.0, 20.0),
     };
     let ball = Cutter::Ball { d: 4.0 };
     let mut c = ctx(stock, ball);
@@ -66,20 +70,20 @@ fn a_shank_wider_than_a_slot_holds_the_ball_above_its_walls() {
     let cutter = cl(&part, ball, stock.min.z);
     let shank = cl(&part, Cutter::Flat { d: 10.0 }, f64::NEG_INFINITY);
     let whole = |p: Vec2| match (cutter(p), shank(p)) {
-        (Some(a), Some(b)) => Some(a.max(b - 6.0)),
+        (Some(a), Some(b)) => Some(a.max(b - 6.0 + BODY_CLEARANCE)),
         (a, _) => a,
     };
     let (dip, moves) = worst_dip(&plan, &whole, 16);
     assert!(dip <= CHORD_TOL, "{dip} over {moves} moves");
     for p in samples(&plan, 16) {
         if p.x.abs() < 9.0 - 1e-6 {
-            assert!(p.z >= 14.0 - CHORD_TOL, "{p}");
+            assert!(p.z >= 14.0 + BODY_CLEARANCE - CHORD_TOL, "{p}");
         }
     }
     let d = diagnostic(&plan, SHANK_LIFT).expect("the lift is reported");
     assert_eq!(d.severity, Severity::Warning);
     assert_eq!(d.pointer, "/setups/0/operations/0/tool");
-    assert!(d.message.contains("up to 9 mm"), "{}", d.message);
+    assert!(d.message.contains("up to 9.01 mm"), "{}", d.message);
     assert!(diagnostic(&plan, HOLDER_LIFT).is_none());
 }
 
@@ -119,14 +123,16 @@ fn holder_tool(c: &mut Context) {
 fn a_short_stickout_holds_the_ball_where_the_holder_would_reach_a_boss() {
     // A boss 30 mm high on a floor: within the holder's reach of it the tip stays high enough
     // that no point of the holder (its cone, then its cylinder) reaches the boss's top, the
-    // lift is reported, and away from it the ball rides on the floor.
+    // lift is reported, and away from it the ball rides on the floor. The stock's top lies
+    // below the holder's reach from the floor (a bare stock up to the boss's top would hold the
+    // holder above it everywhere): only the part counts here.
     let mut b = Builder::default();
     b.field((-30.0, 30.0), (-30.0, 30.0), 6, &|_, _| 0.0);
     b.cuboid(v3(10.0, -5.0, -1.0), v3(20.0, 5.0, 30.0));
     let part = b.mesh();
     let stock = Aabb3 {
         min: v3(-30.0, -30.0, 0.0),
-        max: v3(30.0, 30.0, 31.0),
+        max: v3(30.0, 30.0, 9.0),
     };
     let mut c = ctx(stock, BALL);
     holder_tool(&mut c);
@@ -150,8 +156,8 @@ fn a_short_stickout_holds_the_ball_where_the_holder_would_reach_a_boss() {
     assert!(floor > 0);
     let d = diagnostic(&plan, HOLDER_LIFT).expect("the lift is reported");
     assert_eq!(d.severity, Severity::Warning);
-    // The deepest lift: the tip at 10 instead of the floor.
-    assert!(d.message.contains("up to 10 mm"), "{}", d.message);
+    // The deepest lift: the tip at 10 (and the clearance) instead of the floor.
+    assert!(d.message.contains("up to 10.01 mm"), "{}", d.message);
 }
 
 #[test]
@@ -279,6 +285,71 @@ fn the_height_grid_bounds_the_part_within_any_radius() {
             None => assert_eq!(highest, f64::NEG_INFINITY, "{p} {r}"),
         }
     }
+    // The disc query is closer and still a bound.
+    for _ in 0..2000 {
+        let p = v2(rnd(-25.0, 25.0), rnd(-25.0, 25.0));
+        let r = rnd(0.01, 30.0);
+        let highest = part
+            .vertices()
+            .iter()
+            .filter(|v| (v.xy() - p).length() <= r)
+            .map(|v| v.z)
+            .fold(f64::NEG_INFINITY, f64::max);
+        if let (Some(disc), Some(square)) = (grid.max_in_disc(p, r), grid.max_within(p, r)) {
+            assert!(
+                disc >= highest && disc <= square,
+                "{p} {r}: {disc} {square} {highest}"
+            );
+        }
+    }
     // Far off the part: nothing.
     assert_eq!(grid.max_within(v2(100.0, 0.0), 1.0), None);
+    assert_eq!(grid.max_in_disc(v2(100.0, 0.0), 1.0), None);
+}
+
+#[test]
+fn the_shank_clears_the_bare_stock_above_the_part() {
+    // The slot under a stock 2 mm above the part, with no earlier operation: the bare stock
+    // stands over the whole slot, so wherever the shank overlaps the stock's plan the tip stays
+    // the flute length (and the clearance) below the stock's top, also over the walls' top.
+    let part = slot();
+    let stock = Aabb3 {
+        min: v3(-20.0, -10.0, 0.0),
+        max: v3(20.0, 10.0, 22.0),
+    };
+    let ball = Cutter::Ball { d: 4.0 };
+    let mut c = ctx(stock, ball);
+    c.tool.flute_length = 6.0;
+    c.tool.shank_d = 10.0;
+    let mut r = raster(1.5);
+    r.boundary = rect(v2(-18.0, -8.0), v2(18.0, 8.0));
+    let plan = plan(&r, &c, &part).unwrap();
+    for p in samples(&plan, 16) {
+        assert!(p.z >= 22.0 - 6.0 + BODY_CLEARANCE - CHORD_TOL, "{p}");
+    }
+    assert!(diagnostic(&plan, SHANK_LIFT).is_some());
+}
+
+#[test]
+fn the_upper_bound_keeps_the_body_where_the_widened_cutter_has_no_part() {
+    // A fin 30 mm high 5 mm beside the point: the 2 mm ball widened by 0.5 mm reaches nothing,
+    // the 20 mm shank 6 mm above the tip does. The bound over the disc is the shank's, not
+    // "no contact" (a move between two samples with contact is then still held by it).
+    let mut b = Builder::default();
+    b.cuboid(v3(5.0, -1.0, 0.0), v3(6.0, 1.0, 30.0));
+    let part = b.mesh();
+    let bvh = Bvh::new(&part).unwrap();
+    let grid = HeightGrid::new(&part);
+    let mut t = tool(Cutter::Ball { d: 2.0 });
+    t.flute_length = 6.0;
+    t.shank_d = 20.0;
+    let ps = pieces(&t).unwrap();
+    let mut surf = Surface::new(&bvh, t.cutter, 0.0, 0.0, 0.0, 1000)
+        .unwrap()
+        .with_body(&ps, 0.0, &grid, None)
+        .unwrap();
+    let bound = surf.upper(v2(0.0, 0.0), 0.5).unwrap();
+    assert_eq!(bound, Some(30.0 + BODY_CLEARANCE - 6.0));
+    // The point itself: the cutter has no part beneath it, so no contact.
+    assert_eq!(surf.at(v2(0.0, 0.0)).unwrap(), None);
 }

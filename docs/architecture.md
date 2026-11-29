@@ -726,7 +726,8 @@ full tool-axis policy and return `unsupported_axis_mode` for the rest (golden ru
 before its operation (`strategy::material::InProcess`): the stock box and the cutting chains of
 the enabled operations before it in the same setup, in order, each with its tool. The engine's
 pipeline fills it for the operations that read it (`strategy::reads_material`: rest machining,
-a pocket's feed modulation and adaptive clearing, as its own kind or as `zlevel`'s passes) and leaves it out for the others, so no other plan can depend on
+a pocket's feed modulation, adaptive clearing, as its own kind or as `zlevel`'s passes, and
+drop-cutter finishing, whose shank and holder clear the material) and leaves it out for the others, so no other plan can depend on
 what came before it (§9 "Reuse"); nothing is computed until a strategy asks for a view: the
 section at a height (planar regions) or a heightfield on a capped grid. The model is conservative: every
 approximation removes less than the tool did, and only the strategies' chains count (entries,

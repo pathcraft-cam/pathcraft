@@ -1,7 +1,8 @@
 //! The tool above its flutes as drop-cutter sections: the shank from `flute_length` up and each
 //! holder section from its `z0` up, each a flat end mill whose lowest point lies `offset` above
-//! the tip, and a coarse grid of the part's highest point per cell that tells cheaply where a
-//! section cannot touch the part.
+//! the tip; grids of the highest point per cell (the part's, and the in-process material's
+//! bounds) that tell cheaply where a section cannot touch them; and the material the sections
+//! must clear besides the part ([`Material`]).
 //!
 //! Source: the inverse-tool-offset formulation of the drop-cutter (B. K. Choi, R. B. Jerard,
 //! "Sculptured Surface Machining: Theory and Applications", Kluwer 1998): with the tip at height
@@ -14,7 +15,11 @@
 //! staircase outside the cone: the envelope it gives is never above the frustum's); one that
 //! narrows upwards shows its bottom face to the part below, a flat disc of `d0`. The skip test
 //! is the bound `drop ≤ max p.z` of a flat-bottomed piece, with the maximum taken per cell of a
-//! uniform grid (a bounding-volume test, as in the BVH's pruning).
+//! uniform grid (a bounding-volume test, as in the BVH's pruning), and of coarser grids over it
+//! (a max-pyramid, as in hierarchical Z-buffering: N. Greene, M. Kass, G. Miller, "Hierarchical
+//! Z-buffer visibility", SIGGRAPH 1993). The material is the Z-map of the in-process stock of
+//! the same book's cutting-simulation chapter (after R. O. Anderson, "Detecting and eliminating
+//! collisions in NC machining", Computer-Aided Design 10(4), 1978), bounded per cell.
 
 use pathcraft_geom::Vec2;
 use pathcraft_mesh::Mesh;
@@ -89,24 +94,37 @@ pub fn pieces(tool: &Tool) -> Result<Vec<Piece>, String> {
     Ok(out)
 }
 
-/// The part's highest point per cell of a uniform grid over its plan, and of the coarser grids
-/// above it (each cell the highest of the 2 × 2 cells below it), so that a query touches a
-/// bounded number of cells whatever its radius.
+/// The highest point per cell of a uniform grid over a plan (the part's, or the in-process
+/// material's), and of the coarser grids above it (each cell the highest of the 2 × 2 cells
+/// below it), so that a query touches a bounded number of cells whatever its radius.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HeightGrid {
     min: Vec2,
-    /// The finest cell's side (mm).
-    cell: f64,
+    /// The finest cell's sides (mm); infinite for a grid of one cell.
+    cell: Vec2,
     /// From the finest: cells across, cells down, the heights row by row.
     levels: Vec<(usize, usize, Vec<f64>)>,
-    /// The part's highest point.
+    /// The highest point.
     pub max: f64,
 }
 
-/// The cells per side a query may span on the level it uses.
+/// The cells per side a skip query may span on the level it uses.
 const QUERY_CELLS: f64 = 8.0;
+/// A disc query uses the coarsest level whose cells are at most its radius over this (or the
+/// finest level): the cells it takes reach at most a cell's diagonal beyond the disc.
+const DISC_CELLS: f64 = 32.0;
 
 impl HeightGrid {
+    /// One cell at `max` everywhere.
+    fn one(min: Vec2, max: f64) -> HeightGrid {
+        HeightGrid {
+            min,
+            cell: Vec2::new(f64::INFINITY, f64::INFINITY),
+            levels: vec![(1, 1, vec![max])],
+            max,
+        }
+    }
+
     /// The grid of `mesh` (every triangle raises the cells its plan box overlaps to its highest
     /// corner).
     pub fn new(mesh: &Mesh) -> HeightGrid {
@@ -114,17 +132,12 @@ impl HeightGrid {
         let (min, size) = (b.min.xy(), b.max.xy() - b.min.xy());
         let span = size.x.max(size.y);
         let max = b.max.z;
-        let one = HeightGrid {
-            min,
-            cell: f64::INFINITY,
-            levels: vec![(1, 1, vec![max])],
-            max,
-        };
         if !(span.is_finite() && span > 0.0 && max.is_finite()) {
-            return one;
+            return HeightGrid::one(min, max);
         }
-        let cell = span / GRID_CELLS as f64;
-        let n = |s: f64| ((s / cell).ceil() as usize).clamp(1, GRID_CELLS);
+        let side = span / GRID_CELLS as f64;
+        let cell = Vec2::new(side, side);
+        let n = |s: f64| ((s / side).ceil() as usize).clamp(1, GRID_CELLS);
         let (nx, ny) = (n(size.x), n(size.y));
         let mut top = vec![f64::NEG_INFINITY; nx * ny];
         let mut work = 0usize;
@@ -141,7 +154,7 @@ impl HeightGrid {
             let (i0, i1, j0, j1) = range(min, cell, nx, ny, lo, hi);
             work = work.saturating_add((i1 - i0 + 1) * (j1 - j0 + 1));
             if work > MAX_GRID_WORK {
-                return one;
+                return HeightGrid::one(min, max);
             }
             for j in j0..=j1 {
                 for i in i0..=i1 {
@@ -151,6 +164,36 @@ impl HeightGrid {
                 }
             }
         }
+        HeightGrid::pyramid(min, cell, nx, ny, top, max)
+    }
+
+    /// The grid of `nx` × `ny` cells of sides `cell` from `min`, cell (i, j) at `tops[j·nx + i]`
+    /// (a missing or non-finite value counts as `fallback`, which must lie at or above it).
+    pub fn from_cells(
+        min: Vec2,
+        cell: Vec2,
+        nx: usize,
+        ny: usize,
+        tops: &[f64],
+        fallback: f64,
+    ) -> HeightGrid {
+        let ok = cell.x.is_finite() && cell.y.is_finite() && cell.x > 0.0 && cell.y > 0.0;
+        if !ok || nx == 0 || ny == 0 || nx.checked_mul(ny).is_none() {
+            return HeightGrid::one(min, fallback);
+        }
+        let top: Vec<f64> = (0..nx * ny)
+            .map(|k| {
+                tops.get(k)
+                    .copied()
+                    .filter(|v| v.is_finite())
+                    .unwrap_or(fallback)
+            })
+            .collect();
+        let max = top.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        HeightGrid::pyramid(min, cell, nx, ny, top, max)
+    }
+
+    fn pyramid(min: Vec2, cell: Vec2, nx: usize, ny: usize, top: Vec<f64>, max: f64) -> HeightGrid {
         let mut levels = vec![(nx, ny, top)];
         while let Some((nx, ny, top)) = levels.last()
             && (*nx > 1 || *ny > 1)
@@ -176,31 +219,62 @@ impl HeightGrid {
         }
     }
 
-    /// An upper bound of the part's height within `r` of `p`: the highest cell the square
-    /// around the disc overlaps, on the finest level where it spans at most [`QUERY_CELLS`]
-    /// cells per side; `None` when the square misses the part's plan box.
-    pub fn max_within(&self, p: Vec2, r: f64) -> Option<f64> {
+    /// Whether the square around the disc of radius `r` about `p` misses the grid's plan box.
+    fn misses(&self, p: Vec2, r: f64) -> bool {
         let Some((nx, ny, _)) = self.levels.first() else {
-            return Some(self.max);
+            return false;
         };
-        if !self.cell.is_finite() {
+        if !(self.cell.x.is_finite() && self.cell.y.is_finite()) {
+            return false;
+        }
+        let far = self.min + Vec2::new(*nx as f64 * self.cell.x, *ny as f64 * self.cell.y);
+        let (lo, hi) = (p - Vec2::new(r, r), p + Vec2::new(r, r));
+        !(hi.x >= self.min.x && hi.y >= self.min.y && lo.x <= far.x && lo.y <= far.y)
+    }
+
+    /// An upper bound of the height within `r` of `p`: the highest cell the square around the
+    /// disc overlaps, on the finest level where it spans at most [`QUERY_CELLS`] cells per
+    /// side; `None` when the square misses the grid's plan box.
+    pub fn max_within(&self, p: Vec2, r: f64) -> Option<f64> {
+        self.query(p, r, QUERY_CELLS, false)
+    }
+
+    /// An upper bound of the height within `r` of `p`, closer than [`HeightGrid::max_within`]:
+    /// the highest cell that meets the disc, on a level whose cells are at most `r /`
+    /// [`DISC_CELLS`] where the grid has one; `None` when the disc's square misses the grid.
+    pub fn max_in_disc(&self, p: Vec2, r: f64) -> Option<f64> {
+        self.query(p, r, DISC_CELLS, true)
+    }
+
+    fn query(&self, p: Vec2, r: f64, cells: f64, disc: bool) -> Option<f64> {
+        if !(p.is_finite() && r.is_finite() && r >= 0.0) {
             return Some(self.max);
         }
-        let (lo, hi) = (p - Vec2::new(r, r), p + Vec2::new(r, r));
-        let far = self.min + Vec2::new(*nx as f64, *ny as f64) * self.cell;
-        if !(hi.x >= self.min.x && hi.y >= self.min.y && lo.x <= far.x && lo.y <= far.y) {
+        if !(self.cell.x.is_finite() && self.cell.y.is_finite()) {
+            return Some(self.max);
+        }
+        if self.misses(p, r) {
             return None;
         }
+        let (lo, hi) = (p - Vec2::new(r, r), p + Vec2::new(r, r));
         let mut cell = self.cell;
         for (nx, ny, top) in &self.levels {
-            if 2.0 * r > QUERY_CELLS * cell && (*nx > 1 || *ny > 1) {
-                cell *= 2.0;
+            if 2.0 * r > cells * cell.x.max(cell.y) && (*nx > 1 || *ny > 1) {
+                cell = cell * 2.0;
                 continue;
             }
             let (i0, i1, j0, j1) = range(self.min, cell, *nx, *ny, lo, hi);
             let mut best = f64::NEG_INFINITY;
             for j in j0..=j1 {
                 for i in i0..=i1 {
+                    if disc {
+                        let a = self.min + Vec2::new(i as f64 * cell.x, j as f64 * cell.y);
+                        let b = a + cell;
+                        let near = Vec2::new(p.x.clamp(a.x, b.x), p.y.clamp(a.y, b.y));
+                        if (near - p).length() > r {
+                            continue;
+                        }
+                    }
                     if let Some(&c) = top.get(j * nx + i) {
                         best = best.max(c);
                     }
@@ -212,18 +286,18 @@ impl HeightGrid {
     }
 }
 
-/// The cells (inclusive ranges) of a grid at `min` with cells of side `cell`, `nx` × `ny`, that
-/// the box from `lo` to `hi` overlaps, clamped to the grid.
+/// The cells (inclusive ranges) of a grid at `min` with cells of sides `cell`, `nx` × `ny`,
+/// that the box from `lo` to `hi` overlaps, clamped to the grid.
 fn range(
     min: Vec2,
-    cell: f64,
+    cell: Vec2,
     nx: usize,
     ny: usize,
     lo: Vec2,
     hi: Vec2,
 ) -> (usize, usize, usize, usize) {
-    let idx = |v: f64, o: f64, n: usize| {
-        let k = ((v - o) / cell).floor();
+    let idx = |v: f64, o: f64, c: f64, n: usize| {
+        let k = ((v - o) / c).floor();
         if k.is_nan() || k < 0.0 {
             0
         } else {
@@ -231,9 +305,101 @@ fn range(
         }
     };
     (
-        idx(lo.x, min.x, nx),
-        idx(hi.x, min.x, nx),
-        idx(lo.y, min.y, ny),
-        idx(hi.y, min.y, ny),
+        idx(lo.x, min.x, cell.x, nx),
+        idx(hi.x, min.x, cell.x, nx),
+        idx(lo.y, min.y, cell.y, ny),
+        idx(hi.y, min.y, cell.y, ny),
     )
+}
+
+/// What stands before the operation, which the shank and the holder must clear as they must
+/// the part: the bare stock box when no earlier operation cut it, else the in-process
+/// material's bounds per cell.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Material {
+    /// Material up to `top` over the rectangle from `min` to `max`.
+    Box { min: Vec2, max: Vec2, top: f64 },
+    /// A height no material passes, per cell.
+    Grid(HeightGrid),
+}
+
+impl Material {
+    /// The highest the material stands anywhere.
+    pub fn max(&self) -> f64 {
+        match self {
+            Material::Box { top, .. } => *top,
+            Material::Grid(g) => g.max,
+        }
+    }
+
+    /// A cheap upper bound of the material within `r` of `p`; `None` where there is none.
+    pub fn quick(&self, p: Vec2, r: f64) -> Option<f64> {
+        match self {
+            Material::Box { .. } => self.within(p, r),
+            Material::Grid(g) => g.max_within(p, r),
+        }
+    }
+
+    /// A closer upper bound of the material within `r` of `p`; `None` where there is none.
+    pub fn within(&self, p: Vec2, r: f64) -> Option<f64> {
+        match self {
+            Material::Box { min, max, top } => {
+                let near = Vec2::new(p.x.clamp(min.x, max.x), p.y.clamp(min.y, max.y));
+                ((near - p).length() <= r || !p.is_finite() || !r.is_finite()).then_some(*top)
+            }
+            Material::Grid(g) => g.max_in_disc(p, r),
+        }
+    }
+}
+
+/// What stands before the operation of `ctx`, for pieces whose narrowest radius is `radius`:
+/// the bare stock box when no earlier operation cut it (or the caller gave no material), else
+/// the in-process material's bounded heightfield along `axis` on cells of about a sixteenth of
+/// that radius (within the rest heightfield's cell limits, coarser where the stock would need
+/// more than [`crate::material::MAX_CELLS`] of them: still bounds, only less close).
+pub fn material(
+    ctx: &crate::Context,
+    axis: pathcraft_geom::UnitVec3,
+    radius: f64,
+) -> Result<Material, crate::StrategyError> {
+    let stock = ctx.stock;
+    let bare = Material::Box {
+        min: stock.min.xy(),
+        max: stock.max.xy(),
+        top: stock.max.z,
+    };
+    let Some(m) = ctx.material.as_deref() else {
+        return Ok(bare);
+    };
+    if m.cuts().is_empty() {
+        return Ok(bare);
+    }
+    let size = stock.max.xy() - stock.min.xy();
+    let mut cell = (radius / 16.0).clamp(crate::rest3d::MIN_CELL, crate::rest3d::MAX_CELL);
+    if !cell.is_finite() {
+        cell = crate::rest3d::MAX_CELL;
+    }
+    for _ in 0..64 {
+        let cells = (size.x / cell).ceil().max(1.0) * (size.y / cell).ceil().max(1.0);
+        if cells.is_finite() && cells <= crate::material::MAX_CELLS as f64 {
+            break;
+        }
+        cell *= 2.0;
+    }
+    let field = m.heightfield_bounded(axis, cell, crate::rest3d::HEIGHT_TOL)?;
+    let (nx, ny) = field.dims();
+    let mut tops = Vec::with_capacity(nx.saturating_mul(ny).min(crate::material::MAX_CELLS));
+    for j in 0..ny {
+        for i in 0..nx {
+            tops.push(field.bound(i, j).unwrap_or(stock.max.z));
+        }
+    }
+    Ok(Material::Grid(HeightGrid::from_cells(
+        field.origin(),
+        field.cell_size(),
+        nx,
+        ny,
+        &tops,
+        stock.max.z,
+    )))
 }
