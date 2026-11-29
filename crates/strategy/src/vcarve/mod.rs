@@ -243,54 +243,60 @@ fn trails(axis: &MedialAxis) -> Vec<Vec<MedialPoint>> {
         )
     };
     let mut out: Vec<Vec<MedialPoint>> = Vec::new();
-    loop {
-        // Odd nodes first (a walk from one ends in another, so none is entered twice), corners
-        // before the others; then any node left (closed walks).
-        let odd = |want_corner: bool, used: &[bool]| {
-            (0..n).find(|&i| unused_at(i, used) % 2 == 1 && (!want_corner || is_corner(i)))
-        };
-        let Some(start) = odd(true, &used)
-            .or_else(|| odd(false, &used))
-            .or_else(|| (0..n).find(|&i| unused_at(i, &used) > 0))
-        else {
-            break;
-        };
-        let mut trail: Vec<MedialPoint> = Vec::new();
-        let mut here = start;
-        while let Some(&k) = at_node
-            .get(here)
-            .and_then(|l| l.iter().find(|&&k| used.get(k) == Some(&false)))
-        {
-            if let Some(u) = used.get_mut(k) {
-                *u = true;
-            }
-            let Some(e) = axis.edges.get(k) else { break };
-            let forward = e.a as usize == here;
-            let pts: Box<dyn Iterator<Item = &MedialPoint>> = if forward {
-                Box::new(e.points.iter())
-            } else {
-                Box::new(e.points.iter().rev())
-            };
-            for (i, q) in pts.enumerate() {
-                // The edge starts on the point the trail stands on.
-                if i == 0 && !trail.is_empty() {
-                    continue;
+    // Three passes over the nodes: the corners with an odd number of unused edges, then every
+    // such node, then any node with edges left (closed walks). A walk from an odd node ends in
+    // another odd node and makes both even, and changes no other node's parity, so no node
+    // turns odd behind a pass: one pass over the nodes each is enough.
+    for pass in 0..3 {
+        for start in 0..n {
+            loop {
+                let left = unused_at(start, &used);
+                let starts = match pass {
+                    0 => left % 2 == 1 && is_corner(start),
+                    1 => left % 2 == 1,
+                    _ => left > 0,
+                };
+                if !starts {
+                    break;
                 }
-                // Walking an edge backwards swaps its sides.
-                trail.push(if forward {
-                    *q
-                } else {
-                    MedialPoint {
-                        left: q.right,
-                        right: q.left,
-                        ..*q
+                let mut trail: Vec<MedialPoint> = Vec::new();
+                let mut here = start;
+                while let Some(&k) = at_node
+                    .get(here)
+                    .and_then(|l| l.iter().find(|&&k| used.get(k) == Some(&false)))
+                {
+                    if let Some(u) = used.get_mut(k) {
+                        *u = true;
                     }
-                });
+                    let Some(e) = axis.edges.get(k) else { break };
+                    let forward = e.a as usize == here;
+                    let pts: Box<dyn Iterator<Item = &MedialPoint>> = if forward {
+                        Box::new(e.points.iter())
+                    } else {
+                        Box::new(e.points.iter().rev())
+                    };
+                    for (i, q) in pts.enumerate() {
+                        // The edge starts on the point the trail stands on.
+                        if i == 0 && !trail.is_empty() {
+                            continue;
+                        }
+                        // Walking an edge backwards swaps its sides.
+                        trail.push(if forward {
+                            *q
+                        } else {
+                            MedialPoint {
+                                left: q.right,
+                                right: q.left,
+                                ..*q
+                            }
+                        });
+                    }
+                    here = if forward { e.b } else { e.a } as usize;
+                }
+                if trail.len() >= 2 {
+                    out.push(trail);
+                }
             }
-            here = if forward { e.b } else { e.a } as usize;
-        }
-        if trail.len() >= 2 {
-            out.push(trail);
         }
     }
     // Nodes without an edge that is cut, other than the corners whose branch was left out: a
