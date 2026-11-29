@@ -751,3 +751,34 @@ fn reflex_corners_of_any_turn_grow_without_a_pinch() {
         }
     }
 }
+
+#[test]
+fn regions_grow_together() {
+    let a = region(rect(0.0, 0.0, 10.0, 20.0), vec![]);
+    let b = region(rect(14.0, 0.0, 24.0, 20.0), vec![]);
+    let set = [a.clone(), b.clone()];
+    // 4 mm apart: grown by 3 they are one region, by 1 they stay two, each as on its own.
+    let one = offset_regions(&set, 3.0, OffsetLimits::default()).unwrap();
+    assert_eq!(one.len(), 1);
+    assert!(one[0].contains(v(12.0, 10.0)) && one[0].contains(v(12.0, 22.0)));
+    assert!(!one[0].contains(v(12.0, 23.0)));
+    let two = offset_regions(&set, 1.0, OffsetLimits::default()).unwrap();
+    assert_eq!(two.len(), 2);
+    assert!(close(
+        total_area(&two),
+        total_area(&off(&a, 1.0)) * 2.0,
+        1e-9
+    ));
+    // Grown until they just touch (by half the gap), nothing is refused.
+    let touch = offset_regions(&set, 2.0, OffsetLimits::default()).unwrap();
+    assert!(close(
+        total_area(&touch),
+        total_area(&off(&a, 2.0)) * 2.0,
+        1e-6
+    ));
+    assert!(
+        offset_regions(&[], 1.0, OffsetLimits::default())
+            .unwrap()
+            .is_empty()
+    );
+}
