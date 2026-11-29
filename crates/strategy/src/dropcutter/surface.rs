@@ -35,8 +35,9 @@ const MIN_WIDEN: f64 = 1e-4;
 const COLLINEAR: f64 = 1e-6;
 /// How far (mm) the shank and the holder stay above where they would touch the part or the
 /// material, along the tool axis, on top of the allowances: more than [`CHORD_TOL`], so that a
-/// move dipping that much below the surface between two samples leaves them clear (a tool
-/// lowered by δ from touching enters by at most δ). Not radial: a shank as wide as the cutter
+/// move dipping that much below the surface between two samples keeps them off the part (a tool
+/// lowered by δ from touching enters by at most δ); sideways, between samples, they may graze
+/// it by as little as the sample spacing allows the cutter (the module note of `dropcutter`). Not radial: a shank as wide as the cutter
 /// would otherwise be held off every wall deeper than the flutes that the cutter itself touches.
 pub const BODY_CLEARANCE: f64 = 0.01;
 const _: () = assert!(CHORD_TOL < BODY_CLEARANCE);
@@ -350,6 +351,15 @@ impl<'a> Surface<'a> {
             }
         }
         Ok(best)
+    }
+
+    /// The height the pieces above the flutes alone ask for at `p` (never below the floor),
+    /// whatever the cutter finds there; `None` where none of them asks for more than the floor.
+    fn body_at(&mut self, p: Vec2) -> Result<Option<f64>, SurfaceError> {
+        if self.body.is_empty() {
+            return Ok(None);
+        }
+        Ok(self.body_height(p, self.floor, 0.0)?.map(|(z, _)| z))
     }
 
     /// The cutter (grown by the radial allowance) the surface is dropped with.
@@ -668,9 +678,11 @@ impl<'a> Surface<'a> {
                 return Ok(());
             }
             Some(z) => z,
-            // No part within reach at the mid-point: the chord's height there is safe, and the
-            // halves are checked on their own.
-            None => chord,
+            // No part within the cutter's reach at the mid-point: the chord's height is safe for
+            // the cutter there, but the shank and the holder may still reach the part or the
+            // material (a gap narrower than the spacing beside a tall wall), so the point rises
+            // to their height where that is higher. The halves are checked on their own.
+            None => self.body_at(mid)?.map_or(chord, |z| z.max(chord)),
         };
         let m = Vec3::new(mid.x, mid.y, zm);
         self.refine(a, m, depth + 1, out)?;

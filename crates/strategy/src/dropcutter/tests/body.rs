@@ -5,6 +5,7 @@ use super::*;
 use crate::dropcutter::body::HeightGrid;
 use crate::dropcutter::body::Kind;
 use crate::dropcutter::body::MAX_HOLDER_SECTIONS;
+use crate::dropcutter::body::coarsened;
 use crate::dropcutter::body::pieces;
 use crate::dropcutter::surface::BODY_CLEARANCE;
 use crate::dropcutter::surface::Surface;
@@ -352,4 +353,84 @@ fn the_upper_bound_keeps_the_body_where_the_widened_cutter_has_no_part() {
     assert_eq!(bound, Some(30.0 + BODY_CLEARANCE - 6.0));
     // The point itself: the cutter has no part beneath it, so no contact.
     assert_eq!(surf.at(v2(0.0, 0.0)).unwrap(), None);
+}
+
+#[test]
+fn a_gap_narrower_than_the_spacing_keeps_the_holder_off_a_tall_block() {
+    // Low blocks (top 2) on either side of a gap |x| < 3.05, a tall block (top 30) from x = 10:
+    // a 6 mm flat end mill loses the part only for |x| < 0.05, narrower than the sample
+    // spacing, so the refinement meets the gap only at a mid-point without contact. The holder
+    // (20 mm from 5 mm above the tip) reaches the tall block from x = 0 on, and the points
+    // there rise to its height: no point of any move lets it into the block.
+    let mut b = Builder::default();
+    b.cuboid(v3(-20.0, -10.0, 0.0), v3(-3.05, 10.0, 2.0));
+    b.cuboid(v3(3.05, -10.0, 0.0), v3(9.0, 10.0, 2.0));
+    b.cuboid(v3(10.0, -10.0, 0.0), v3(20.0, 10.0, 30.0));
+    let part = b.mesh();
+    let bvh = Bvh::new(&part).unwrap();
+    let grid = HeightGrid::new(&part);
+    let mut t = tool(FLAT);
+    t.flute_length = 5.0;
+    t.stickout = 5.0;
+    t.holder = vec![HolderSection {
+        z0: 5.0,
+        z1: 40.0,
+        d0: 20.0,
+        d1: 20.0,
+    }];
+    let ps = pieces(&t).unwrap();
+    let mut surf = Surface::new(&bvh, FLAT, 0.0, 0.0, 0.0, 1_000_000)
+        .unwrap()
+        .with_body(&ps, 0.0, &grid, None)
+        .unwrap();
+    let traced = surf.trace(v2(-8.0, 0.0), v2(6.0, 0.0), 0.2191).unwrap();
+    assert!(!traced.runs.is_empty());
+    let mut near = 0;
+    for run in &traced.runs {
+        for w in run.windows(2) {
+            for i in 0..=64 {
+                let p = w[0] + (w[1] - w[0]) * (i as f64 / 64.0);
+                // Within the holder's radius of the tall block, the holder's face must stay
+                // above its top.
+                if 10.0 - p.x < 10.0 - 1e-9 {
+                    near += 1;
+                    assert!(
+                        p.z + 5.0 >= 30.0 + BODY_CLEARANCE - CHORD_TOL,
+                        "{p} on {} -> {}",
+                        w[0],
+                        w[1]
+                    );
+                }
+            }
+        }
+    }
+    assert!(near > 0);
+}
+
+#[test]
+fn a_material_too_large_to_build_is_built_on_coarser_cells_or_taken_as_the_stock() {
+    // A builder that is `too_large` below 0.4 mm: the third try (0.1, 0.2, 0.4) succeeds.
+    let too_large = |c: f64| StrategyError::new(code::TOO_LARGE, "", format!("{c}"));
+    let mut tried = Vec::new();
+    let got = coarsened(0.1, |c| {
+        tried.push(c);
+        if c < 0.4 { Err(too_large(c)) } else { Ok(c) }
+    })
+    .unwrap();
+    assert_eq!(got, Some(0.4));
+    assert_eq!(tried, vec![0.1, 0.2, 0.4]);
+    // Always too large: no material after four tries (the caller takes the bare stock box).
+    let mut n = 0;
+    let none: Option<f64> = coarsened(0.1, |c| {
+        n += 1;
+        Err(too_large(c))
+    })
+    .unwrap();
+    assert_eq!((none, n), (None, 4));
+    // Any other error is the caller's.
+    let e = coarsened(0.1, |_| -> Result<f64, _> {
+        Err(StrategyError::new(code::INVALID_VALUE, "/x", "bad"))
+    })
+    .unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE);
 }

@@ -352,11 +352,16 @@ impl Material {
     }
 }
 
+/// Builds of the material's heightfield `material` tries, each on cells twice as large as the
+/// last, before it takes the bare stock box.
+const MATERIAL_TRIES: usize = 4;
+
 /// What stands before the operation of `ctx`, for pieces whose narrowest radius is `radius`:
 /// the bare stock box when no earlier operation cut it (or the caller gave no material), else
 /// the in-process material's bounded heightfield along `axis` on cells of about a sixteenth of
 /// that radius (within the rest heightfield's cell limits, coarser where the stock would need
-/// more than [`crate::material::MAX_CELLS`] of them: still bounds, only less close).
+/// more than [`crate::material::MAX_CELLS`] of them or the earlier cuts too many cell updates:
+/// still bounds, only less close; the bare stock box after [`MATERIAL_TRIES`] builds).
 pub fn material(
     ctx: &crate::Context,
     axis: pathcraft_geom::UnitVec3,
@@ -386,7 +391,16 @@ pub fn material(
         }
         cell *= 2.0;
     }
-    let field = m.heightfield_bounded(axis, cell, crate::rest3d::HEIGHT_TOL)?;
+    // Too much work for the heightfield (many long earlier cuts, `material::heightfield`'s
+    // bound on cell updates): coarser cells, each still a bound (a cell keeps the stock's top
+    // unless a cut covers it whole), and past a few of them the bare stock box, which bounds
+    // any material.
+    let built = coarsened(cell, |c| {
+        m.heightfield_bounded(axis, c, crate::rest3d::HEIGHT_TOL)
+    })?;
+    let Some(field) = built else {
+        return Ok(bare);
+    };
     let (nx, ny) = field.dims();
     let mut tops = Vec::with_capacity(nx.saturating_mul(ny).min(crate::material::MAX_CELLS));
     for j in 0..ny {
@@ -402,4 +416,22 @@ pub fn material(
         &tops,
         stock.max.z,
     )))
+}
+
+/// `build` on cells of `cell`, then of twice that after each `too_large`, at most
+/// [`MATERIAL_TRIES`] times: the first build that succeeds, `None` when every one was too large,
+/// or the first other error.
+pub fn coarsened<T>(
+    cell: f64,
+    mut build: impl FnMut(f64) -> Result<T, crate::StrategyError>,
+) -> Result<Option<T>, crate::StrategyError> {
+    let mut cell = cell;
+    for _ in 0..MATERIAL_TRIES {
+        match build(cell) {
+            Ok(t) => return Ok(Some(t)),
+            Err(e) if e.code == crate::code::TOO_LARGE => cell *= 2.0,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(None)
 }
