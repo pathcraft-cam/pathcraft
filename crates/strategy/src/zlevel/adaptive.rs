@@ -60,9 +60,28 @@
 //! reaches (`unreachable`, as `super` reports it), what the walk could not cut within the
 //! target and what the walls' corner radius leaves (`engagement_limited`, as `adaptive`
 //! reports them: a corner's sliver as an info, a part of the region too narrow for a pass as
-//! a warning). Material a level above left stands over the next level's layer too; that
-//! level cuts it at more than one step's depth if its passes meet it, which the engagement
-//! angle does not weigh.
+//! a warning), and what a level keeps off (below).
+//!
+//! **Material the levels above left** stands over the next level's layer too: a part of a
+//! level's region too narrow for a pass, a corner's sliver, what the walk could not cut, the
+//! strip a closed plan leaves between the part and the stock's edge. A level whose passes meet
+//! it would cut it at more than one step's depth, which the engagement angle does not weigh.
+//! So each level keeps what its plan left of its layer (`LevelPlan::remaining`), and a face
+//! whose plan would cut into what the level above left (a piece wider than twice
+//! [`COLUMN_TOL`]) is planned again (the column):
+//!
+//! 1. The column is cut a step at a time from the top: at each level above, from the highest
+//!    whose material left reaches into the face, the face is planned on that level's material
+//!    left, less what still stands above that level, which it keeps off. The face keeps the tool
+//!    off everything of the part above its own level, so off everything above the higher one
+//!    too. Each step comes after the levels below it that were already cut, and before the
+//!    face's own level; its tool cuts only that level's layer. A step that cannot be planned
+//!    leaves its part of the column standing.
+//! 2. The face is then planned keeping off what still stands over its layer, as off a wall of
+//!    the part. That material is left, and reported as a warning with its place and levels.
+//!
+//! No move then cuts deeper than the step-down. Plans that meet no such material are kept as
+//! they were planned.
 //!
 //! **Determinism.** The levels' sections and the distinct levels' plans run side by side on
 //! the order-preserving `par` map; everything that accumulates is put together afterwards in
@@ -91,11 +110,13 @@ use crate::code;
 use crate::par;
 use crate::pocket;
 use pathcraft_geom::Aabb3;
+use pathcraft_geom::GeomError;
 use pathcraft_geom::OffsetLimits;
 use pathcraft_geom::Region;
 use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec2;
 use pathcraft_geom::Vec3;
+use std::borrow::Cow;
 
 /// What the walls' corner radius leaves is a part too narrow for a pass, not a corner's
 /// sliver, when its area passes this many squares of the tool radius (a corner of 25° leaves
@@ -111,6 +132,15 @@ const EDGE_TOL: f64 = 1e-6;
 /// How far (mm) the material chain's outline lies beyond the outermost pass's reach: the chain
 /// writes the outline's arcs as chords (within 1e-4 mm), which the pass must not cross.
 const EDGE_SLACK: f64 = 0.01;
+/// Material the levels above left over a level counts for its column (module note) where a piece
+/// of it is wider than twice this (mm) and larger than [`COLUMN_MIN_AREA`]: two levels' bands
+/// along one path leave slivers of their arithmetic between them.
+const COLUMN_TOL: f64 = 0.005;
+/// See [`COLUMN_TOL`] (mm²).
+const COLUMN_MIN_AREA: f64 = 1e-4;
+/// How often a face less the column over it is tried, each time with the column grown twice
+/// as far (`off`).
+const OFF_TRIES: usize = 4;
 
 /// Where the levels of `ctx` are open beside the stock, for a tool of `radius` whose lowest
 /// level is at `lowest` and passes `over` apart: the outermost pass runs at least the radius
@@ -184,6 +214,10 @@ fn widest(tool: &pathcraft_tool::Tool, height: f64) -> f64 {
     w
 }
 
+/// A face's plan: `None` where its region leaves no room for a pass, else each part's plan with
+/// what its walls' corner radius leaves; `true` with the closed material's plan.
+type Planned = Option<(bool, Vec<(Vec<(Vec2, f64)>, LevelPlan)>)>;
+
 /// What the levels are cleared in.
 pub(super) struct Levels<'a> {
     pub ctx: &'a Context,
@@ -205,6 +239,7 @@ pub(super) struct Levels<'a> {
 
 /// One face of a level's region: what the tool cannot reach of it, where the tool centre may
 /// go, and the material of the level's layer inside it.
+#[derive(Clone)]
 struct Seen {
     pieces: Vec<(Vec2, f64)>,
     zone: Vec<Region>,
@@ -242,15 +277,12 @@ pub(super) fn clear(
         let p = l.prepared.get(pi)?;
         Some((p, p.material.get(fi)?))
     };
-    let look = |key: &(usize, usize)| -> Result<Option<Seen>, StrategyError> {
-        let Some((p, face)) = face_of(key) else {
-            return Ok(None);
-        };
+    // A face at the level `z`: `None` where it holds no material of the stock.
+    let see = |face: &Region, z: f64| -> Result<Option<Seen>, StrategyError> {
         // Material outside the stock (the band the outline was grown by) is air.
         if !material::meets_rect(face, smin, smax) {
             return Ok(None);
         }
-        let z = p.level.z;
         let at_level = |e: pathcraft_geom::GeomError| {
             StrategyError::new(
                 code::INVALID_VALUE,
@@ -311,6 +343,12 @@ pub(super) fn clear(
             closed_pieces,
         }))
     };
+    let look = |key: &(usize, usize)| -> Result<Option<Seen>, StrategyError> {
+        let Some((p, face)) = face_of(key) else {
+            return Ok(None);
+        };
+        see(face, p.level.z)
+    };
     let mut seen: Vec<Option<Seen>> = Vec::with_capacity(faces.len());
     for found in par::map_until(&faces, look, Result::is_err) {
         match found {
@@ -351,14 +389,8 @@ pub(super) fn clear(
     // (`adaptive::cost`): the passes around the stock need an entry of their own wherever the
     // part cuts them apart, which can cost more than the closed material's entries save.
     // `true` with the closed material's plan.
-    type Planned = Option<(bool, Vec<(Vec<(Vec2, f64)>, LevelPlan)>)>;
-    let plan_face = |&i: &usize| -> Result<Planned, Fail> {
-        let (Some((p, face)), Some(s)) = (
-            faces.get(i).and_then(face_of),
-            seen.get(i).and_then(Option::as_ref),
-        ) else {
-            return Err(Fail::Geom("a level without its region".to_owned()));
-        };
+    // The plan of `face` at the level `z`, `s` being what it holds there.
+    let plan_on = |face: &Region, s: &Seen, z: f64| -> Result<Planned, Fail> {
         let closed_plan = |region: &Region, zone: &[Region]| -> Result<Option<_>, Fail> {
             let Some(g) = planner.ground(region, zone, None, &ctx.cancel)? else {
                 return Ok(None);
@@ -368,7 +400,7 @@ pub(super) fn clear(
         };
         // A chain costs about its retract to the safe height and the way back down, as if
         // cut: the rapids are faster than the cut feed, the last step down slower.
-        let chain_cost = (2.0 * (ctx.safe_z - p.level.z)).max(0.0);
+        let chain_cost = (2.0 * (ctx.safe_z - z)).max(0.0);
         let Some(edge) = l.edge.as_ref() else {
             return Ok(closed_plan(face, &s.zone)?.map(|x| (false, vec![x])));
         };
@@ -454,6 +486,15 @@ pub(super) fn clear(
             (None, None) => closed_plan(face, &s.zone)?.map(|x| (false, vec![x])),
         })
     };
+    let plan_face = |&i: &usize| -> Result<Planned, Fail> {
+        let (Some((p, face)), Some(s)) = (
+            faces.get(i).and_then(face_of),
+            seen.get(i).and_then(Option::as_ref),
+        ) else {
+            return Err(Fail::Geom("a level without its region".to_owned()));
+        };
+        plan_on(face, s, p.level.z)
+    };
     let mut plans: Vec<Planned> = Vec::with_capacity(distinct.len());
     for (&i, found) in distinct
         .iter()
@@ -473,38 +514,182 @@ pub(super) fn clear(
         }
     }
 
-    // 4. The levels in order.
+    // 4. The levels in order. A face's plan that would cut material the levels above left
+    // standing over its layer is planned again (the module note's column).
+    let geo = |e: pathcraft_geom::GeomError| {
+        StrategyError::new(
+            code::INVALID_VALUE,
+            geo_at.clone(),
+            format!("the material the levels left: {e}"),
+        )
+    };
+    let fail = |f: Fail, z: f64| {
+        let place = format!("the level at z = {}", num(z));
+        planner.error(f, op, &at, &place, ctx.tool.number)
+    };
     let mut report = Report::default();
-    let mut chains: Vec<Chain> = Vec::new();
-    let mut points = 0usize;
-    let mut swept: Vec<Swept> = Vec::new();
-    let mut tool_at: Option<Vec2> = None;
+    let mut out = Emit {
+        l,
+        chains: Vec::new(),
+        points: 0,
+        swept: Vec::new(),
+        tool_at: None,
+    };
     let mut unreachable: Vec<Piece> = Vec::new();
     let mut left: Vec<Piece> = Vec::new();
     let mut corners: Vec<Piece> = Vec::new();
     let mut narrow: Vec<Piece> = Vec::new();
+    let mut tall: Vec<Piece> = Vec::new();
     let mut at_min: (usize, Option<Vec3>) = (0, None);
     let mut at_max: (usize, Option<Vec3>) = (0, None);
+    // What each level left of its layer, top-down: its index, its height and the material.
+    let mut uncut: Vec<(usize, f64, Vec<Region>)> = Vec::new();
+    // The steps up a column planned so far: the face, the level and its material then.
+    let mut tried: Vec<(Region, usize, Vec<Region>)> = Vec::new();
     let mut next = 0usize;
     for (pi, prep) in l.prepared.iter().enumerate() {
         let (li, z) = (prep.li, prep.level.z);
-        // This level's faces that have a plan with chains, and what the others report.
-        let mut todo: Vec<&LevelPlan> = Vec::new();
+        // This level's faces with their plans: a face's own (`None`: no material), or the plans
+        // of its parts off the column over it.
+        let mut work: Vec<(Cow<Seen>, Option<Cow<Planned>>)> = Vec::new();
+        let mut left_here: Vec<Region> = Vec::new();
         while faces.get(next).is_some_and(|f| f.0 == pi) {
             let i = next;
             next += 1;
-            let Some(s) = seen.get(i).and_then(Option::as_ref) else {
+            let (Some(s), Some((_, face))) = (
+                seen.get(i).and_then(Option::as_ref),
+                faces.get(i).and_then(face_of),
+            ) else {
                 continue;
             };
             let planned = plan_of.get(i).copied().flatten().and_then(|k| plans.get(k));
-            let kept_closed = matches!(planned, Some(Some((true, _))));
+            let rest = left_by(&s.material, planned).map_err(geo)?;
+            let over = match uncut.last() {
+                Some(u) => common(&u.2, std::slice::from_ref(face)).map_err(geo)?,
+                None => Vec::new(),
+            };
+            let meets = matches!(planned, Some(Some(_)))
+                && !over.is_empty()
+                && stands(
+                    &pathcraft_geom::difference(&over, &rest, OffsetLimits::default())
+                        .map_err(geo)?,
+                )
+                .map_err(geo)?;
+            if !meets {
+                left_here.extend(rest);
+                work.push((Cow::Borrowed(s), planned.map(Cow::Borrowed)));
+                continue;
+            }
+            // The column first, a step at a time from the highest level whose material left
+            // reaches into the face, each step planned with this face (which keeps the tool
+            // off everything of the part above that level too) on that level's material left,
+            // less what still stands above it.
+            let mut first = uncut.len();
+            for (j, u) in uncut.iter().enumerate() {
+                if stands(&common(&u.2, std::slice::from_ref(face)).map_err(geo)?).map_err(geo)? {
+                    first = j;
+                    break;
+                }
+            }
+            for j in first..uncut.len() {
+                let keep = match j.checked_sub(1).and_then(|k| uncut.get(k)) {
+                    Some(u) => over_face(&u.2, face).map_err(geo)?,
+                    None => Vec::new(),
+                };
+                let parts = off(face, &keep).map_err(geo)?;
+                let Some(&(lj, zj, _)) = uncut.get(j) else {
+                    continue;
+                };
+                for part in &parts {
+                    let Some(u) = uncut.get(j) else {
+                        continue;
+                    };
+                    let mat = common(&u.2, std::slice::from_ref(part)).map_err(geo)?;
+                    if !stands(&mat).map_err(geo)? {
+                        continue;
+                    }
+                    let key = (part.clone(), j, mat.clone());
+                    if tried.contains(&key) {
+                        continue;
+                    }
+                    tried.push(key);
+                    ctx.checkpoint()?;
+                    let Some(mut sj) = see(part, zj)? else {
+                        continue;
+                    };
+                    sj.material = mat.clone();
+                    if no_steps() {
+                        continue;
+                    }
+                    // A step that cannot be planned leaves the column standing: the face keeps
+                    // off it below, and it is reported.
+                    let pj = match plan_on(part, &sj, zj) {
+                        Ok(p) => p,
+                        Err(Fail::Cancelled) => return Err(crate::cancelled(op)),
+                        Err(_) => continue,
+                    };
+                    let cut = pathcraft_geom::difference(
+                        &mat,
+                        &left_by(&mat, Some(&pj)).map_err(geo)?,
+                        OffsetLimits::default(),
+                    )
+                    .map_err(geo)?;
+                    if let Some(u) = uncut.get_mut(j) {
+                        u.2 = pathcraft_geom::difference(&u.2, &cut, OffsetLimits::default())
+                            .map_err(geo)?;
+                    }
+                    let mut todo: Vec<&LevelPlan> = Vec::new();
+                    for (_, lp) in pj.iter().flat_map(|(_, v)| v) {
+                        tally(&mut report, &mut at_min, &mut at_max, lp, zj);
+                        if !lp.chains.is_empty() {
+                            todo.push(lp);
+                        }
+                    }
+                    out.level(todo, zj, lj, ctx)?;
+                }
+            }
+            // Then the face, its passes kept off what still stands over its layer: that stays,
+            // and is reported.
+            let keep = match uncut.last() {
+                Some(u) => over_face(&u.2, face).map_err(geo)?,
+                None => Vec::new(),
+            };
+            let staying = common(&s.material, &keep).map_err(geo)?;
+            for g in &staying {
+                if let Some(p) = g.outer().vertices().first() {
+                    tall.push(Piece {
+                        at: p.p,
+                        area: g.area(),
+                        z,
+                    });
+                }
+            }
+            left_here.extend(staying);
+            for part in off(face, &keep).map_err(geo)? {
+                ctx.checkpoint()?;
+                let Some(sp) = see(&part, z)? else {
+                    continue;
+                };
+                if sp.material.is_empty() {
+                    work.push((Cow::Owned(sp), None));
+                    continue;
+                }
+                let pp = plan_on(&part, &sp, z).map_err(|f| fail(f, z))?;
+                left_here.extend(left_by(&sp.material, Some(&pp)).map_err(geo)?);
+                work.push((Cow::Owned(sp), Some(Cow::Owned(pp))));
+            }
+        }
+        // This level's faces that have a plan with chains, and what the others report.
+        let mut todo: Vec<&LevelPlan> = Vec::new();
+        for (s, planned) in &work {
+            let kept_closed = matches!(planned.as_deref(), Some(Some((true, _))));
             let pieces = if kept_closed {
                 &s.closed_pieces
             } else {
                 &s.pieces
             };
             unreachable.extend(pieces.iter().map(|&(at, area)| Piece { at, area, z }));
-            let Some(planned) = planned else {
+            let Some(planned) = planned.as_deref() else {
                 continue;
             };
             let Some((_, planned)) = planned else {
@@ -542,91 +727,16 @@ pub(super) fn clear(
                     at,
                     area,
                 }));
-                report.max_engagement_deg = report
-                    .max_engagement_deg
-                    .max(lp.max_engagement.to_degrees());
-                report.loops += lp.loops;
-                report.plunges += lp.plunges;
-                report
-                    .links
-                    .extend(lp.links.iter().map(|moves| crate::adaptive::Link {
-                        z,
-                        moves: moves.clone(),
-                    }));
-                report
-                    .bridges
-                    .extend(lp.bridges.iter().map(|moves| crate::adaptive::Link {
-                        z,
-                        moves: moves.clone(),
-                    }));
-                for (tally, bound) in [(&mut at_min, &lp.at_min), (&mut at_max, &lp.at_max)] {
-                    tally.0 = tally.0.saturating_add(bound.0);
-                    if tally.1.is_none() {
-                        tally.1 = bound.1.map(|q| Vec3::new(q.x, q.y, z));
-                    }
-                }
+                tally(&mut report, &mut at_min, &mut at_max, lp, z);
                 if !lp.chains.is_empty() {
                     todo.push(lp);
                 }
             }
         }
-        // The face nearest to the tool comes next; a face's chains keep their order (a chain
-        // starts in the hole the plunge before it made).
-        ctx.checkpoint()?;
-        let mut segs: Vec<(Vec2, Vec2)> = Vec::new();
-        while !todo.is_empty() {
-            let start = |lp: &LevelPlan| lp.chains.first().and_then(|c| c.track.first());
-            let pick = tool_at.map_or(0, |p| {
-                todo.iter()
-                    .enumerate()
-                    .map(|(i, lp)| (i, start(lp).map_or(f64::INFINITY, |s| (s - p).length())))
-                    .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
-                    .map_or(0, |(i, _)| i)
-            });
-            let lp = todo.remove(pick.min(todo.len().saturating_sub(1)));
-            for c in &lp.chains {
-                let Some(first) = c.track.first() else {
-                    continue;
-                };
-                points = points.saturating_add(c.track.pts.len());
-                if points > MAX_POINTS {
-                    return Err(StrategyError::new(
-                        code::TOO_LARGE,
-                        format!("{op}/geometry"),
-                        format!("more than {MAX_POINTS} points"),
-                    ));
-                }
-                // The material over the entry: what the levels above left there, and no
-                // higher than the lowest level whose tool stood at the entry itself.
-                let stood = swept
-                    .iter()
-                    .filter(|s| s.distance(first).is_some_and(|d| d <= ON_PATH))
-                    .map(|s| s.z)
-                    .fold(f64::INFINITY, f64::min);
-                let top = material_top(&swept, l.start_top, first, l.radius, &|rho| {
-                    ctx.tool.profile(rho + super::CHORD_TOL)
-                })
-                .min(stood);
-                // Beside the stock no material stands over the footprint at any height: the
-                // rapid goes down to the level (and its standoff).
-                let beside = l
-                    .edge
-                    .is_some_and(|o| o.outside(first) >= l.radius + o.clearance - EDGE_TOL);
-                let top = if beside { z } else { top };
-                chains.push(crate::adaptive::lift(c, z, top, li));
-                if c.track.pts.len() == 1 {
-                    segs.push((first, first));
-                } else {
-                    segments(&c.track, &mut segs);
-                }
-                tool_at = c.track.last();
-            }
-        }
-        ctx.checkpoint()?;
-        if !segs.is_empty() {
-            swept.push(Swept::new(z, l.radius.max(1.0), segs, l.radius));
-        }
+        out.level(todo, z, li, ctx)?;
+        uncut.push((li, z, left_here));
     }
+    let chains = out.chains;
 
     let mut diagnostics = super::report(&unreachable, l.radius, &format!("{op}/geometry"));
     let target = planner.target;
@@ -671,6 +781,26 @@ pub(super) fn clear(
         &|n| format!("{n} more places without room for a pass are not cut"),
     ));
     diagnostics.extend(super::noted(
+        &tall,
+        l.radius,
+        &super::Note {
+            severity: Severity::Warning,
+            code: code::ENGAGEMENT_LIMITED,
+            pointer: &at,
+        },
+        &|at, levels, area| {
+            format!(
+                "material near ({}, {}) {levels} is left uncut (up to {} mm² per level): the \
+                 levels above left it, so it stands more than one step over the level, and the \
+                 passes keep off it rather than cut deeper than the step-down",
+                num(at.x),
+                num(at.y),
+                num(area)
+            )
+        },
+        &|n| format!("{n} more places standing more than one step over a level are not cut"),
+    ));
+    diagnostics.extend(super::noted(
         &corners,
         l.radius,
         &super::Note {
@@ -693,4 +823,236 @@ pub(super) fn clear(
     ));
     diagnostics.extend(crate::adaptive::scale_notes(at_min, at_max, &at));
     Ok((chains, diagnostics, report))
+}
+
+/// What the levels have put out so far: the chains, their points, where each level's tool went
+/// and where the tool stands.
+struct Emit<'a, 'b> {
+    l: &'a Levels<'b>,
+    chains: Vec<Chain>,
+    points: usize,
+    swept: Vec<Swept>,
+    tool_at: Option<Vec2>,
+}
+
+impl Emit<'_, '_> {
+    /// Puts out the chains of `todo` at the level `z` (index `li`): the plan nearest to the tool
+    /// comes next, and a plan's chains keep their order (a chain starts in the hole the plunge
+    /// before it made).
+    fn level(
+        &mut self,
+        mut todo: Vec<&LevelPlan>,
+        z: f64,
+        li: usize,
+        ctx: &Context,
+    ) -> Result<(), StrategyError> {
+        let l = self.l;
+        let op = ctx.op_pointer.as_str();
+        ctx.checkpoint()?;
+        let mut segs: Vec<(Vec2, Vec2)> = Vec::new();
+        while !todo.is_empty() {
+            let start = |lp: &LevelPlan| lp.chains.first().and_then(|c| c.track.first());
+            let pick = self.tool_at.map_or(0, |p| {
+                todo.iter()
+                    .enumerate()
+                    .map(|(i, lp)| (i, start(lp).map_or(f64::INFINITY, |s| (s - p).length())))
+                    .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
+                    .map_or(0, |(i, _)| i)
+            });
+            let lp = todo.remove(pick.min(todo.len().saturating_sub(1)));
+            for c in &lp.chains {
+                let Some(first) = c.track.first() else {
+                    continue;
+                };
+                self.points = self.points.saturating_add(c.track.pts.len());
+                if self.points > MAX_POINTS {
+                    return Err(StrategyError::new(
+                        code::TOO_LARGE,
+                        format!("{op}/geometry"),
+                        format!("more than {MAX_POINTS} points"),
+                    ));
+                }
+                // The material over the entry: what the levels before left there, and no
+                // higher than the lowest level whose tool stood at the entry itself; a step up a
+                // column comes after lower levels, and its tool stands no lower than
+                // its own level.
+                let stood = self
+                    .swept
+                    .iter()
+                    .filter(|s| s.distance(first).is_some_and(|d| d <= ON_PATH))
+                    .map(|s| s.z)
+                    .fold(f64::INFINITY, f64::min);
+                let top = material_top(&self.swept, l.start_top, first, l.radius, &|rho| {
+                    ctx.tool.profile(rho + super::CHORD_TOL)
+                })
+                .min(stood)
+                .max(z);
+                // Beside the stock no material stands over the footprint at any height: the
+                // rapid goes down to the level (and its standoff).
+                let beside = l
+                    .edge
+                    .is_some_and(|o| o.outside(first) >= l.radius + o.clearance - EDGE_TOL);
+                let top = if beside { z } else { top };
+                self.chains.push(crate::adaptive::lift(c, z, top, li));
+                if c.track.pts.len() == 1 {
+                    segs.push((first, first));
+                } else {
+                    segments(&c.track, &mut segs);
+                }
+                self.tool_at = c.track.last();
+            }
+        }
+        ctx.checkpoint()?;
+        if !segs.is_empty() {
+            self.swept
+                .push(Swept::new(z, l.radius.max(1.0), segs, l.radius));
+        }
+        Ok(())
+    }
+}
+
+/// What a level plan did, into the report and the feed scale's bounds (at the level `z`).
+fn tally(
+    report: &mut Report,
+    at_min: &mut (usize, Option<Vec3>),
+    at_max: &mut (usize, Option<Vec3>),
+    lp: &LevelPlan,
+    z: f64,
+) {
+    report.max_engagement_deg = report
+        .max_engagement_deg
+        .max(lp.max_engagement.to_degrees());
+    report.loops += lp.loops;
+    report.plunges += lp.plunges;
+    report
+        .links
+        .extend(lp.links.iter().map(|moves| crate::adaptive::Link {
+            z,
+            moves: moves.clone(),
+        }));
+    report
+        .bridges
+        .extend(lp.bridges.iter().map(|moves| crate::adaptive::Link {
+            z,
+            moves: moves.clone(),
+        }));
+    for (t, bound) in [(at_min, &lp.at_min), (at_max, &lp.at_max)] {
+        t.0 = t.0.saturating_add(bound.0);
+        if t.1.is_none() {
+            t.1 = bound.1.map(|q| Vec3::new(q.x, q.y, z));
+        }
+    }
+}
+
+/// What a face's plan leaves of its `material`: all of it without a plan, else what none of
+/// the plan's parts cut (each part is planned on the whole material).
+fn left_by(material: &[Region], planned: Option<&Planned>) -> Result<Vec<Region>, GeomError> {
+    let Some(Some((_, plans))) = planned else {
+        return Ok(material.to_vec());
+    };
+    if let [(_, lp)] = plans.as_slice() {
+        return Ok(lp.remaining.clone());
+    }
+    let mut rest = material.to_vec();
+    for (_, lp) in plans {
+        let cut = pathcraft_geom::difference(material, &lp.remaining, OffsetLimits::default())?;
+        rest = pathcraft_geom::difference(&rest, &cut, OffsetLimits::default())?;
+    }
+    Ok(rest)
+}
+
+/// `face` less `keep` opened by [`COLUMN_TOL`] and grown by as much again, so that no boundary
+/// of the two coincides: what the levels above left often lies along the part's walls, which
+/// bound the face, and a band no wider than twice the tolerance along them (the wall margin)
+/// does not count for a column. Where its edges still come so close to the face's that the
+/// boolean operation cannot close a boundary, `keep` is grown by twice as much, up to
+/// [`OFF_TRIES`] times.
+fn off(face: &Region, keep: &[Region]) -> Result<Vec<Region>, GeomError> {
+    let mut core = Vec::new();
+    for g in keep {
+        core.extend(g.offset(-COLUMN_TOL, OffsetLimits::default())?);
+    }
+    if core.is_empty() {
+        return Ok(vec![face.clone()]);
+    }
+    let mut by = COLUMN_TOL;
+    let mut last = None;
+    for _ in 0..OFF_TRIES {
+        let mut grown = Vec::new();
+        for g in &core {
+            grown.extend(g.offset(COLUMN_TOL + by, OffsetLimits::default())?);
+        }
+        match pathcraft_geom::difference(
+            std::slice::from_ref(face),
+            &grown,
+            OffsetLimits::default(),
+        ) {
+            Ok(parts) => return Ok(parts),
+            Err(e @ GeomError::BooleanFailed { .. }) => last = Some(e),
+            Err(e) => return Err(e),
+        }
+        by *= 2.0;
+    }
+    Err(last.unwrap_or(GeomError::BooleanFailed {
+        at: face.outer().vertices().first().map_or(Vec2::ZERO, |v| v.p),
+    }))
+}
+
+/// The pieces of `left` (material a level left) of which a part that counts for a column
+/// ([`standing`]) lies in `face`, whole: their own edges cross the part's walls, which bound the
+/// face, where the face's edges would run along them.
+fn over_face(left: &[Region], face: &Region) -> Result<Vec<Region>, GeomError> {
+    let mut out = Vec::new();
+    for g in left {
+        if stands(&common(
+            std::slice::from_ref(g),
+            std::slice::from_ref(face),
+        )?)? {
+            out.push(g.clone());
+        }
+    }
+    Ok(out)
+}
+
+/// The points of `a` that lie in `b`.
+fn common(a: &[Region], b: &[Region]) -> Result<Vec<Region>, GeomError> {
+    if a.is_empty() || b.is_empty() {
+        return Ok(Vec::new());
+    }
+    let outside = pathcraft_geom::difference(a, b, OffsetLimits::default())?;
+    pathcraft_geom::difference(a, &outside, OffsetLimits::default())
+}
+
+/// The pieces of `set` that count for a column (module note): wider than twice [`COLUMN_TOL`] and
+/// larger than [`COLUMN_MIN_AREA`].
+fn standing(set: Vec<Region>) -> Result<Vec<Region>, GeomError> {
+    let mut out = Vec::new();
+    for g in set {
+        if g.area() > COLUMN_MIN_AREA && !g.offset(-COLUMN_TOL, OffsetLimits::default())?.is_empty()
+        {
+            out.push(g);
+        }
+    }
+    Ok(out)
+}
+
+/// Whether `set` holds a piece that counts for a column ([`standing`]).
+fn stands(set: &[Region]) -> Result<bool, GeomError> {
+    Ok(!standing(set.to_vec())?.is_empty())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests turn the steps up a column off, to see a face keep off it.
+    pub(super) static NO_STEPS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn no_steps() -> bool {
+    NO_STEPS.with(std::cell::Cell::get)
+}
+
+#[cfg(not(test))]
+fn no_steps() -> bool {
+    false
 }

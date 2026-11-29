@@ -930,9 +930,11 @@ fn material_top(
     let n = (radius / spacing).ceil() as i64;
     let remaining = |p: Vec2| -> f64 {
         let mut best = start_top;
+        // A level cut after a lower one (`adaptive`'s steps up a column) can stand anywhere in
+        // the list, so every level is read.
         for s in swept.iter().rev() {
             if s.z >= best {
-                break;
+                continue;
             }
             if let Some(h) = s.distance(p).and_then(profile) {
                 best = best.min(s.z + h);
