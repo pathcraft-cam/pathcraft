@@ -67,7 +67,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L1 | `pathcraft-job` | Pure serde job model: parts, stock, setups, WCS, machine definition, tool library, operations (§3, §5) | L0 |
 | L1 | `pathcraft-ir` | Machine-neutral toolpath IR (§4) | L0 |
 | L1 | `pathcraft-import` | DXF, SVG, 3MF and STEP (§3) to geom/mesh; tessellation. Takes `&[u8]`, never touches the file system | L0 |
-| L2 | `pathcraft-strategy` | One module per operation kind (`facing`, `profile`, `pocket`, `adaptive`, `drill`, `dropcutter`, `waterline`, `zlevel`) behind a common `Strategy` trait, plus the shared selection, track, slope and unreachable-material code, the area an operation cuts (`area`), a setup's in-process material (`material`), engagement geometry (`engagement`), feed modulation (`feed`), 3D rest machining (`rest3d`), a part's outline for nesting (`outline`) and the order-preserving parallel map (`par`, §10) | L0, L1 |
+| L2 | `pathcraft-strategy` | One module per operation kind (`facing`, `profile`, `pocket`, `adaptive`, `chamfer`, `drill`, `dropcutter`, `waterline`, `zlevel`) behind a common `Strategy` trait, plus the shared selection, track, slope and unreachable-material code, the area an operation cuts (`area`), a setup's in-process material (`material`), engagement geometry (`engagement`), feed modulation (`feed`), 3D rest machining (`rest3d`), a part's outline for nesting (`outline`) and the order-preserving parallel map (`par`, §10) | L0, L1 |
 | L2 | `pathcraft-nest` | Nesting: an outline as the packer's polygon (`shape`, several regions joined by `bridge`), the packing onto a sheet with holes with sparrow on jagua-rs (`pack`, behind the `nest` feature, ATTRIBUTION.md "Nesting"), the layout check in `f64` (`check`) | L0, L1 |
 | L3 | `pathcraft-linking` | Entries (plunge, ramp, helix), leads, retract policy, ordering, keep-down links, feeds within the machine's limits (`crates/linking/src/`) | L0–L2 |
 | L4 | `pathcraft-post` | Post processors: IR to joint values (inverse kinematics) to text, driven by dialect data (§6) | L0–L3 |
@@ -257,8 +257,8 @@ Job { schema: "pathcraft.job/1", $schema }
           ├─ id (stable, user-visible, e.g. "op-3"), name, enabled, tool (a tools[].id)
           ├─ tool_axis: fixed [x, y, z] | indexed { joints } | wrapped { joint }
           │             | simultaneous { policy }   # default fixed +Z; §12
-          ├─ kind: facing | profile | pocket | adaptive | drill | dropcutter | waterline
-          │        | zlevel
+          ├─ kind: facing | profile | pocket | adaptive | chamfer | drill | dropcutter
+          │        | waterline | zlevel
           ├─ geometry: { part, select: all | faces | edges | curves | regions }
           ├─ feeds: { rpm, cut, plunge, ramp, lead }   # mm/min
           ├─ heights: { top, bottom, step_down, allowance_xy, allowance_z }
@@ -340,7 +340,7 @@ reading a job and an error when generating or running it.
 **`Operation.kind` is a closed, tagged enum.** A new strategy adds a variant and a module, and
 touches nothing else; the variant extends `pathcraft.job/1` (D27).
 
-**Geometry selection.** The 2D operations (profile, pocket, adaptive, drill) read the curves of a drawing
+**Geometry selection.** The 2D operations (profile, pocket, adaptive, chamfer, drill) read the curves of a drawing
 (DXF or SVG), so their part must be one; the 3D operations (zlevel, waterline, dropcutter)
 machine a 3D part (STL, STEP or 3MF), the whole of it (`select` `all`; a drawing is
 `unsupported` at `geometry/part`). With several parts in the job, `geometry.part` names the
@@ -422,12 +422,14 @@ source, in the strategy module's `//!` docs:
 | `profile` | a drawing | `strategy::profile` | `side` `outside` (default: the regions remain), `inside` (cut out) or `on` (the tool centre on the curves; the only side for open ones); tabs (below) |
 | `pocket` | a drawing | `strategy::pocket` | Clears the regions, islands left standing; with `rest`, only the material the setup's earlier enabled operations left in them (the in-process material below), an error when none comes before it; `feed_modulation` (off by default, not with `rest`) scales each move's feed by its engagement (below) |
 | `adaptive` | a drawing | `strategy::adaptive` | Clears the regions like a pocket, keeping every level move's radial engagement within `target_engagement_deg` (Stage A: offset passes with rounded corners and loops, D21); always plans on the in-process material, so it clears only what the earlier operations left; enters with its own vertical plunge pairs or where the tool is free of material (D71), so `linking.entry` other than `plunge` and the leads are `unsupported`; `feed_modulation` on by default |
+| `chamfer` | a drawing | `strategy::chamfer` | Bevels the top edges (at `heights.top`) of the regions `width` wide with the flank of a chamfer mill or V-bit, the tip `tip_offset` below the bevel; `side` `outside` (default: the regions remain) or `inside` (the material around them); one pass, or passes of at most `step_down`; `heights.bottom` is not a depth but the floor the tip must clear; where the cone does not fit beside an edge, an `unreachable` warning with the place (the module's docs have the proof that the cone never enters the bevelled part) |
 | `drill` | a drawing | `strategy::drill` | Full circles; G81/G82/G83 semantics as plain moves, each peck its own chain retracting to `safe_z` |
 | `zlevel` | a 3D part | `strategy::zlevel` | Roughing level by level, never under an overhang; `rest` clears only what the earlier operations left (below); with `adaptive` (the `adaptive` kind's parameters) each level is cleared with adaptive passes on the in-process material of its layer, within `adaptive.target_engagement_deg` and entered as `adaptive` enters (D71), with a flat end mill; the offset passes' `stepover`, `pattern`, `angle` and `direction` changed from their defaults, `rest`, and a `linking.entry` other than `plunge` are then `unsupported` |
 | `waterline` | a 3D part | `strategy::waterline` | Closed loops of the cutter-location surface per level |
 | `dropcutter` | a 3D part | `strategy::dropcutter` | Raster on the cutter-location surface; `heights.top` and `step_down` are errors; `rest` as for `zlevel` |
 
-The 2D operations need `heights.bottom` (a drawing has no depth of its own). Unset heights are
+The 2D operations need `heights.bottom` (a drawing has no depth of its own), except `chamfer`,
+whose depth follows from its width and the tool's angle. Unset heights are
 derived from stock and part: `top` is the stock top (waterline: the part's top), `bottom` the
 part top plus `allowance_z` for facing, the part's lowest point for zlevel and waterline (never
 below the stock bottom) and the stock bottom for dropcutter, and `step_down` a quarter of the
@@ -481,7 +483,9 @@ modelled independently of the strategies, it catches their mistakes, including a
 either, the part is derived from the drawing and the operations: the stock minus what each
 operation removes down to its bottom (pocket, adaptive and profile `inside`: their regions; profile
 `outside`: everything outside them; profile `on`: a band of the tool diameter along the curves;
-drill: the drawn circles; facing: everything above its bottom). Operations
+drill: the drawn circles; facing: everything above its bottom). A derived part has vertical
+walls and flat floors, so a setup with a `chamfer` needs `verify_part` (`unsupported` at
+`verify_part` without it). Operations
 on several parts, or on 3D parts and drawings together, need `verify_part`. The run says which part it judged
 against (a `verify_part` info).
 
@@ -616,10 +620,10 @@ operation's kind does not take (`crates/job/src/cutter.rs`), so no strategy mode
 end mill. Facing, profile, pocket, adaptive and drill narrow it further when planned: they take flat end
 mills only, since they plan a flat floor at the tip and a vertical wall at the radius, which a
 rounded tip would not cut. The 3D operations take flat, ball and bull-nose end mills (`zlevel`
-with `adaptive` passes flat ones only: the engagement angle is a cylinder's). No
-operation takes a cone kind yet (engraving, chamfering and V-carving, M5). The oracle simulates
-the three end mills (§8) and is given the job's tools a program can call
-(`pathcraft_job::some_operation_takes`), so a job that only lists a cone tool is verified as
+with `adaptive` passes flat ones only: the engagement angle is a cylinder's). `chamfer` takes
+a chamfer mill or a V-bit, whose flank cuts the bevel, and no end mill. No operation takes an
+engraver yet (engraving, M5). The oracle (§8) is given the job's tools a program can call
+(`pathcraft_job::some_operation_takes`), so a job that only lists an engraver is verified as
 without it, and a program that calls one is blocked as `unknown_tool`.
 
 **Lasers.** A laser head is a kind of tool of its own, `pathcraft_tool::Laser`

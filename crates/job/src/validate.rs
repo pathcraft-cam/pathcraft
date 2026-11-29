@@ -792,6 +792,12 @@ impl Job {
                 }
                 true
             }
+            OpKind::Chamfer(c) => {
+                let ca = ptr(&kind, "chamfer");
+                e.positive(ptr(&ca, "width"), c.width);
+                e.non_negative(ptr(&ca, "tip_offset"), c.tip_offset);
+                true
+            }
             OpKind::Drill(d) => {
                 let da = ptr(&kind, "drill");
                 match d.cycle {
@@ -844,7 +850,7 @@ impl Job {
             },
         };
         if planar {
-            // Profile, pocket, drill and adaptive read the curves of a 2D drawing.
+            // Profile, pocket, drill, adaptive and chamfer read the curves of a 2D drawing.
             if let Some(p) = part
                 && !matches!(p.source.format, PartFormat::Dxf | PartFormat::Svg)
             {
@@ -852,8 +858,9 @@ impl Job {
                     code::UNSUPPORTED,
                     ptr(&geo, "part"),
                     format!(
-                        "part `{}` is not a 2D drawing; profile, pocket, drill and adaptive read DXF or SVG curves",
-                        p.id
+                        "part `{}` is not a 2D drawing; {} reads DXF or SVG curves",
+                        p.id,
+                        op.kind.name()
                     ),
                 );
             }
@@ -867,7 +874,8 @@ impl Job {
                     "faces and edges select 3D parts; a 2D drawing has curves and regions",
                 );
             }
-            if op.heights.bottom.is_none() {
+            // A chamfer's depth comes from its width and the tool's angle.
+            if op.heights.bottom.is_none() && !matches!(op.kind, OpKind::Chamfer(_)) {
                 e.invalid(
                     ptr(&ptr(at, "heights"), "bottom"),
                     "required: a 2D drawing has no depth of its own",

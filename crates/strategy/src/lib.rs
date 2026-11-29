@@ -16,6 +16,7 @@
 
 pub mod adaptive;
 pub mod area;
+pub mod chamfer;
 mod context;
 pub mod drill;
 pub mod dropcutter;
@@ -303,6 +304,7 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
         OpKind::Waterline(w) => waterline::plan(&waterline::Waterline::of(w), ctx, solid(ctx)?),
         OpKind::Zlevel(z) => zlevel::plan(&zlevel::ZLevel::of(z), ctx, solid(ctx)?),
         OpKind::Adaptive(a) => adaptive::plan(&adaptive_params(a, ctx), ctx),
+        OpKind::Chamfer(c) => c.plan(ctx),
     }
 }
 
@@ -331,6 +333,7 @@ pub fn adaptive_params(a: &pathcraft_job::Adaptive, ctx: &Context) -> adaptive::
 pub fn reads_material(kind: &OpKind) -> bool {
     match kind {
         OpKind::Facing(_) | OpKind::Profile(_) | OpKind::Drill(_) | OpKind::Waterline(_) => false,
+        OpKind::Chamfer(_) => false,
         OpKind::Pocket(p) => p.rest || p.feed_modulation,
         OpKind::Dropcutter(d) => d.rest,
         OpKind::Zlevel(z) => z.rest || z.adaptive.is_some(),

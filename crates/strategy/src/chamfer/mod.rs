@@ -1,0 +1,564 @@
+//! Chamfer: bevel the top edges of 2D regions with the flank of a chamfer mill or V-bit.
+//!
+//! Source: elementary geometry of the cone (`pathcraft_tool`, module docs: tip radius a, half
+//! angle θ, body radius R, flank radius ρ(h) = a + h·tan θ at height h above the tip) and
+//! mathematical morphology (J. Serra, "Image Analysis and Mathematical Morphology", Academic
+//! Press 1982, ch. II: dilation, erosion and their distance bounds), on the offset of
+//! `geom::offset` (Liu et al. 2007) as `profile` uses it.
+//!
+//! The part is the set T of its regions, standing with vertical walls up to the edge height
+//! `top`. A bevel of width W is D = W / tan θ deep. The tip runs e (`tip_offset`) below the
+//! bevel's lower end, at `top` − D − e, so the flank and not the tip cuts the edge; the cone is
+//! then c = ρ(e) = a + e·tan θ wide at the bevel's lower end, and the tool centre runs on the
+//! boundary of T grown by c (`outside`: every selected region grown together, so that
+//! neighbours closer than the cone is wide merge; of the regions shrunk by c for `inside`,
+//! where the material is around them). At the height w·D/W above the bevel's lower end the flank's
+//! radius is c + w, so the tool takes everything nearer than c + w to its path.
+//!
+//! **No gouge.** The bevelled part is, at that height, T shrunk by w (its erosion T ⊖ w). A
+//! point of T ⊖ w has the disc of radius w around it inside T, so it lies at least w further
+//! from any point outside T than T itself does; the path lies c from T, hence c + w from
+//! T ⊖ w, which the flank's radius never passes. Below the bevel the cone is narrower than c
+//! and stays off the wall. So the offset by c alone keeps the whole cone out of the bevelled
+//! part, around every corner and beside every neighbouring wall of T, and where the grown
+//! regions close a gap or a corner the tool is simply not there.
+//!
+//! **What it leaves.** Along straight and convex edges the cut is the bevel (a convex corner
+//! comes out mitred: the straight passes before and after it cut it). Where the cone's width c
+//! does not fit, in gaps, holes and pockets narrower than 2c and inside corners tighter than
+//! c, the centre cannot follow the edge at the distance c, and the flank does not reach the
+//! bevel's full width there. Those stretches are found on the edge itself: every point of it
+//! further than c from all paths lies on one. Each stretch longer than `MIN_STRETCH` is an
+//! `unreachable` warning with its location and length; its edge keeps material. An inside
+//! corner is rounded by the cone in any case.
+//!
+//! The path keeps `WALL_MARGIN` off the walls and the tip the same margin above its height, so
+//! that no rounded coordinate cuts into the bevel (a tip 0.001 mm high narrows the flank by
+//! 0.001·tan θ everywhere). With `heights.step_down` the bevel is cut in passes of growing
+//! depth on the same path; a higher pass is the same cone further from the part. Loops, arcs,
+//! leads and levels are `profile`'s (`track`).
+
+#[cfg(test)]
+mod tests;
+
+use crate::Chain;
+use crate::Context;
+use crate::Diagnostic;
+use crate::Plan;
+use crate::Severity;
+use crate::Strategy;
+use crate::StrategyError;
+use crate::Toolpath;
+use crate::WALL_MARGIN;
+use crate::code;
+use crate::fixed_axis;
+use crate::planar;
+use crate::profile::LINEARIZE_TOL;
+use crate::profile::MAX_POINTS;
+use crate::profile::traced;
+use crate::profile::track_rooms;
+use crate::track::Traced;
+use crate::track::Track;
+use pathcraft_geom::OffsetLimits;
+use pathcraft_geom::Polyline;
+use pathcraft_geom::Region;
+use pathcraft_geom::Side;
+use pathcraft_geom::Vec2;
+use pathcraft_geom::offset_loops;
+use pathcraft_geom::regions_from_loops;
+use pathcraft_job::Chamfer;
+use pathcraft_job::ChamferSide;
+use pathcraft_job::CutDirection;
+use pathcraft_tool::Cutter;
+
+/// At most this many passes (AGENTS.md rule 3).
+pub const MAX_PASSES: usize = 10_000;
+
+/// At most this many places the tool does not fit are reported one by one; the rest are
+/// counted.
+const MAX_REPORTED: usize = 20;
+
+/// Distance (mm) between the points of an edge that are checked for the tool's reach.
+const EDGE_STEP: f64 = 0.1;
+/// Edges are not checked further apart than this (mm): beyond it the check is `too_large`.
+const MAX_EDGE_STEP: f64 = 1.0;
+/// At most this many distances are computed by the check.
+const MAX_CHECKS: usize = 20_000_000;
+/// An edge point is reached when a path passes within the centre's offset and this (mm): the
+/// paths are measured on their linearisation, within `LINEARIZE_TOL` of their arcs.
+const REACH_TOL: f64 = 0.005;
+/// Unreached stretches of edge up to this long (mm) are not reported.
+const MIN_STRETCH: f64 = 0.25;
+
+/// Heights closer than this are equal.
+const EPS: f64 = 1e-9;
+
+/// The cone of the operation's tool: tip radius `a`, tan of the half angle `t`, body radius
+/// `big_r` and the height `h` where the flank meets the body.
+#[derive(Debug, Clone, Copy)]
+struct Cone {
+    a: f64,
+    t: f64,
+    big_r: f64,
+    h: f64,
+}
+
+/// The cone of a chamfer mill or V-bit, or `unsupported` at the operation's `tool` for every
+/// other cutter (`plan` refuses them first; this keeps a direct call from bevelling with one).
+fn cone(ctx: &Context) -> Result<Cone, StrategyError> {
+    let tool = &ctx.tool;
+    let at = format!("{}/tool", ctx.op_pointer);
+    match tool.cutter {
+        Cutter::Chamfer { .. } | Cutter::Vbit { .. } => {}
+        Cutter::Flat { .. }
+        | Cutter::Ball { .. }
+        | Cutter::Bull { .. }
+        | Cutter::Engraver { .. } => {
+            return Err(StrategyError::new(
+                code::UNSUPPORTED,
+                at,
+                format!(
+                    "chamfer cuts with the flank of a chamfer mill or V-bit: tool T{} ({}) is of \
+                     cutter kind `{}` ({})",
+                    tool.number,
+                    tool.name,
+                    tool.cutter.kind(),
+                    tool.cutter.kind_name()
+                ),
+            ));
+        }
+    }
+    let shape = || {
+        let h = tool.cutter.cone_height()?;
+        let a = tool.cutter.tip_diameter()? / 2.0;
+        let big_r = tool.cutter.diameter() / 2.0;
+        let t = (big_r - a) / h;
+        (h.is_finite() && h > 0.0 && t.is_finite() && t > 0.0 && a >= 0.0).then_some(Cone {
+            a,
+            t,
+            big_r,
+            h,
+        })
+    };
+    shape().ok_or_else(|| {
+        StrategyError::new(
+            code::INVALID_VALUE,
+            at,
+            format!(
+                "tool T{} ({}) is no cone: its angle, tip and diameter give no flank",
+                tool.number, tool.name
+            ),
+        )
+    })
+}
+
+/// The tip heights of the passes, the last the full bevel: `depth` below `top` in equal parts
+/// of at most `step`, each `under` further down; `None` for more than [`MAX_PASSES`].
+fn passes(top: f64, depth: f64, step: Option<f64>, under: f64) -> Option<Vec<f64>> {
+    let n = match step {
+        Some(s) => (depth / s - EPS).ceil().max(1.0),
+        None => 1.0,
+    };
+    if !(n.is_finite() && n <= MAX_PASSES as f64) {
+        return None;
+    }
+    let n = n as usize;
+    Some(
+        (1..=n)
+            .map(|k| {
+                let d = if k == n {
+                    depth
+                } else {
+                    depth * (k as f64 / n as f64)
+                };
+                top - d - under
+            })
+            .collect(),
+    )
+}
+
+/// Why [`unbevelled`] gave no answer.
+enum Unchecked {
+    Cancelled,
+    TooLarge(String),
+}
+
+/// The stretches of the regions' edges the tool does not bevel in full, each with the point in
+/// its middle and its length (mm): the edge points further than `off` (and [`REACH_TOL`]) from
+/// every path, where the flank that cuts the bevel's full width never comes. Edges are sampled
+/// every [`EDGE_STEP`] (further apart on long edges, to stay within [`MAX_CHECKS`]); stretches
+/// up to [`MIN_STRETCH`] are left out.
+fn unbevelled(
+    regions: &[Region],
+    paths: &[Traced],
+    off: f64,
+    cancel: &pathcraft_geom::Cancel,
+) -> Result<Vec<(Vec2, f64)>, Unchecked> {
+    let edges: Vec<(Vec2, Vec2)> = paths.iter().flat_map(Traced::edges).collect();
+    let too_large = |e: pathcraft_geom::GeomError| Unchecked::TooLarge(e.to_string());
+    let mut loops: Vec<(Vec<Vec2>, f64)> = Vec::new();
+    let mut budget = MAX_POINTS;
+    let mut perimeter = 0.0;
+    for r in regions {
+        for b in std::iter::once(r.outer()).chain(r.holes()) {
+            let mut pts = b.linearize(LINEARIZE_TOL, budget).map_err(too_large)?;
+            budget = budget.saturating_sub(pts.len());
+            if let Some(&first) = pts.first() {
+                pts.push(first);
+            }
+            let length: f64 = pts.windows(2).map(|w| (w[1] - w[0]).length()).sum();
+            if length.is_finite() && length > 0.0 {
+                perimeter += length;
+                loops.push((pts, length));
+            }
+        }
+    }
+    // One distance per sample and path edge.
+    let step = EDGE_STEP.max(perimeter * edges.len() as f64 / MAX_CHECKS as f64);
+    if step.is_nan() || step > MAX_EDGE_STEP {
+        return Err(Unchecked::TooLarge(format!(
+            "{perimeter:.0} mm of edges against {} path segments are too many to check where \
+             the tool fits",
+            edges.len()
+        )));
+    }
+    let reach = off + REACH_TOL;
+    let reached = |p: Vec2| {
+        edges.iter().any(|&(a, b)| {
+            let d = b - a;
+            let dd = d.dot(d);
+            let t = if dd > 0.0 {
+                ((p - a).dot(d) / dd).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            (p - (a + d * t)).length() <= reach
+        })
+    };
+    let mut out = Vec::new();
+    for (pts, length) in &loops {
+        cancel.check().map_err(|_| Unchecked::Cancelled)?;
+        let n = (length / step).ceil().max(1.0) as usize;
+        let each = length / n as f64;
+        // Sample k lies (k + ½)·each along the loop.
+        let mut samples: Vec<(Vec2, bool)> = Vec::with_capacity(n);
+        let mut walked = 0.0;
+        let mut k = 0;
+        for w in pts.windows(2) {
+            let (Some(&a), Some(&b)) = (w.first(), w.get(1)) else {
+                continue;
+            };
+            let len = (b - a).length();
+            while k < n && (k as f64 + 0.5) * each <= walked + len {
+                let t = if len > 0.0 {
+                    (((k as f64 + 0.5) * each - walked) / len).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let p = a + (b - a) * t;
+                samples.push((p, reached(p)));
+                k += 1;
+            }
+            walked += len;
+        }
+        let n = samples.len();
+        let Some(start) = samples.iter().position(|s| s.1) else {
+            // The whole loop: a hole or a pocket the tool does not fit in.
+            if let Some(&(p, _)) = samples.first() {
+                out.push((p, *length));
+            }
+            continue;
+        };
+        // From a reached sample once around: every run of unreached ones.
+        let mut run: Vec<Vec2> = Vec::new();
+        for i in 1..=n {
+            let Some(&(p, ok)) = samples.get((start + i) % n) else {
+                continue;
+            };
+            if !ok {
+                run.push(p);
+                continue;
+            }
+            let long = run.len() as f64 * each;
+            if let Some(&mid) = run.get(run.len() / 2)
+                && long > MIN_STRETCH
+            {
+                out.push((mid, long));
+            }
+            run.clear();
+        }
+    }
+    Ok(out)
+}
+
+impl Strategy for Chamfer {
+    fn plan(&self, ctx: &Context) -> Result<Plan, StrategyError> {
+        let op = ctx.op_pointer.as_str();
+        let axis = fixed_axis(&ctx.tool_axis, op)?;
+        let cone = cone(ctx)?;
+        let err = |code, field: &str, msg: String| {
+            Err(StrategyError::new(code, format!("{op}{field}"), msg))
+        };
+        let (width, under) = (self.width, self.tip_offset);
+        if !(width.is_finite() && width > 0.0) {
+            return err(
+                code::INVALID_VALUE,
+                "/kind/chamfer/width",
+                format!("must be above 0, is {width}"),
+            );
+        }
+        if !(under.is_finite() && under >= 0.0) {
+            return err(
+                code::INVALID_VALUE,
+                "/kind/chamfer/tip_offset",
+                format!("must not be negative, is {under}"),
+            );
+        }
+        let h = ctx.heights;
+        let allowance = |v: Option<f64>, field: &str| match v {
+            Some(a) if !(a.is_finite() && a >= 0.0) => Err(StrategyError::new(
+                code::INVALID_VALUE,
+                format!("{op}{field}"),
+                format!("must not be negative, is {a}"),
+            )),
+            other => Ok(other.unwrap_or(0.0)),
+        };
+        let allow_xy = allowance(h.allowance_xy, "/heights/allowance_xy")?;
+        let allow_z = allowance(h.allowance_z, "/heights/allowance_z")?;
+        let depth = width / cone.t;
+        // The flank must reach from the tip up to the top of the bevel.
+        let reach = depth + under;
+        let widest = cone.big_r - cone.a - under * cone.t;
+        let flank = ctx.tool.flute_length.min(cone.h);
+        if !(reach.is_finite() && reach <= flank * (1.0 + 1e-12)) {
+            let tool = format!("tool T{} ({})", ctx.tool.number, ctx.tool.name);
+            return if widest > 0.0 && cone.h <= ctx.tool.flute_length {
+                err(
+                    code::INVALID_VALUE,
+                    "/kind/chamfer/width",
+                    format!(
+                        "a bevel {width} mm wide with the tip {under} mm below it needs {reach:.3} \
+                         mm of flank, and the flank of {tool} is {:.3} mm high; with this tip \
+                         offset it bevels at most {widest:.3} mm",
+                        cone.h
+                    ),
+                )
+            } else if cone.h <= ctx.tool.flute_length {
+                err(
+                    code::INVALID_VALUE,
+                    "/kind/chamfer/tip_offset",
+                    format!(
+                        "the flank of {tool} is {:.3} mm high: with the tip {under} mm below the \
+                         bevel none of it is left to cut with",
+                        cone.h
+                    ),
+                )
+            } else {
+                err(
+                    code::INVALID_VALUE,
+                    "/kind/chamfer/width",
+                    format!(
+                        "a bevel {width} mm wide with the tip {under} mm below it needs {reach:.3} \
+                         mm of flank, more than the flute length {} mm of {tool}",
+                        ctx.tool.flute_length
+                    ),
+                )
+            };
+        }
+        let top = h.top.unwrap_or(ctx.stock.max.z);
+        if !top.is_finite() {
+            return err(
+                code::INVALID_VALUE,
+                "/heights/top",
+                format!("must be finite, is {top}"),
+            );
+        }
+        if let Some(s) = h.step_down
+            && !(s.is_finite() && s > 0.0)
+        {
+            return err(
+                code::INVALID_VALUE,
+                "/heights/step_down",
+                format!("must be above 0, is {s}"),
+            );
+        }
+        // Raised by the allowance and by the margin against rounding (module docs).
+        let lift = allow_z + WALL_MARGIN;
+        let Some(tips) = passes(top + lift, depth, h.step_down, under) else {
+            return err(
+                code::TOO_LARGE,
+                "/heights/step_down",
+                format!("more than {MAX_PASSES} passes"),
+            );
+        };
+        let lowest = tips.last().copied().unwrap_or(top);
+        if let Some(floor) = h.bottom
+            && lowest < floor - EPS
+        {
+            return err(
+                code::INVALID_VALUE,
+                "/heights/bottom",
+                format!(
+                    "the tip runs at {lowest:.3} ({depth:.3} mm of bevel and {under} mm of tip \
+                     offset below the edge at {top}), below the floor {floor}; use a narrower \
+                     bevel or a smaller tip offset"
+                ),
+            );
+        }
+
+        // How wide the cone is where the bevel ends: the centre stays that far from the walls.
+        let c = cone.a + under * cone.t;
+        let off = c + allow_xy + WALL_MARGIN;
+        let outside = self.side == ChamferSide::Outside;
+        let climb = self.direction == CutDirection::Climb;
+        // Climb keeps the remaining material on the right of the travel, conventional on the left.
+        let keep = Some(if climb { Side::Right } else { Side::Left });
+        let geo = |ri: usize, e: pathcraft_geom::GeomError| {
+            StrategyError::new(
+                code::INVALID_VALUE,
+                format!("{op}/geometry"),
+                format!("region {ri}: {e}"),
+            )
+        };
+        let mut diagnostics = Vec::new();
+        let mut budget = MAX_POINTS;
+        let too_many = |m: String| StrategyError::new(code::TOO_LARGE, format!("{op}/geometry"), m);
+        let mut paths: Vec<Traced> = Vec::new();
+        // The tool-centre areas the paths bound (for measuring room for leads).
+        let mut sets: Vec<Region> = Vec::new();
+        let regions = planar::selected_regions(ctx, &ctx.select)?;
+        let all = |e: pathcraft_geom::GeomError| {
+            StrategyError::new(
+                code::INVALID_VALUE,
+                format!("{op}/geometry"),
+                format!("the selected regions grown by {off:.3} mm: {e}"),
+            )
+        };
+        // The areas whose boundaries the centre follows.
+        if outside {
+            // Grown together: where two regions stand closer than the cone is wide, their
+            // grown areas merge, and the centre stays out of the gap between them.
+            let bounds: Vec<Polyline> = regions
+                .iter()
+                .flat_map(|r| std::iter::once(r.outer()).chain(r.holes()).cloned())
+                .collect();
+            // Every boundary has its region on the left: growing moves them to the right.
+            let loops = offset_loops(&bounds, -off, OffsetLimits::default()).map_err(all)?;
+            ctx.checkpoint()?;
+            sets = regions_from_loops(&loops).map_err(all)?;
+        } else {
+            for (ri, r) in regions.iter().enumerate() {
+                ctx.checkpoint()?;
+                sets.extend(
+                    r.offset(-off, OffsetLimits::default())
+                        .map_err(|e| geo(ri, e))?,
+                );
+            }
+        }
+        // Boundaries have their area on the left. Climb keeps the remaining material on the
+        // right: for `outside` that is the regions (reverse), for `inside` it is the material
+        // around them (keep).
+        let reverse = outside == climb;
+        for g in &sets {
+            for b in std::iter::once(g.outer()).chain(g.holes()) {
+                paths.push(traced(b, reverse, keep, &mut budget).map_err(too_many)?);
+            }
+        }
+        if paths.is_empty() {
+            return err(
+                code::NOTHING_TO_CUT,
+                "/geometry",
+                "no edges to bevel among the selection: chamfer follows closed curves the tool \
+                 fits beside"
+                    .to_owned(),
+            );
+        }
+
+        // Where the cone's width does not fit beside the edge (module docs).
+        ctx.checkpoint()?;
+        let unreached = unbevelled(&regions, &paths, off, &ctx.cancel).map_err(|e| match e {
+            Unchecked::Cancelled => crate::cancelled(op),
+            Unchecked::TooLarge(m) => too_many(m),
+        })?;
+        for (at, length) in unreached.iter().take(MAX_REPORTED) {
+            diagnostics.push(Diagnostic {
+                severity: Severity::Warning,
+                code: code::UNREACHABLE,
+                pointer: format!("{op}/geometry"),
+                message: format!(
+                    "the tool, {:.3} mm wide at its tip offset, does not fit beside {length:.1} mm \
+                     of edge near {at} (an inside corner, a gap, a hole or a pocket tighter than \
+                     that); the edge there is not bevelled, or only in part",
+                    2.0 * c
+                ),
+            });
+        }
+        if unreached.len() > MAX_REPORTED {
+            diagnostics.push(Diagnostic {
+                severity: Severity::Warning,
+                code: code::UNREACHABLE,
+                pointer: format!("{op}/geometry"),
+                message: format!(
+                    "{} more places where the tool does not fit beside the edge",
+                    unreached.len() - MAX_REPORTED
+                ),
+            });
+        }
+
+        // Room for leads, measured only when the operation asks for them.
+        let waste = Some(if climb { Side::Left } else { Side::Right });
+        let edges: Vec<(Vec2, Vec2)> = if ctx.wants_leads {
+            paths.iter().flat_map(Traced::edges).collect()
+        } else {
+            vec![]
+        };
+        let allowed = |p: Vec2| {
+            let inside = sets.iter().any(|r| r.contains(p));
+            if outside { !inside } else { inside }
+        };
+        // Whether the cone, as wide as it is at the stock's top, meets the stock box when it
+        // comes down at `p` to the tip height `z`: only then the entry lowers it into material.
+        let stock = ctx.stock;
+        let enters = |p: Vec2, z: f64| {
+            if z >= stock.max.z {
+                return false;
+            }
+            let rho = (cone.a + (stock.max.z - z) * cone.t).min(cone.big_r);
+            let dx = (stock.min.x - p.x).max(p.x - stock.max.x).max(0.0);
+            let dy = (stock.min.y - p.y).max(p.y - stock.max.y).max(0.0);
+            Vec2::new(dx, dy).length() < rho
+        };
+        let material_top = stock.max.z.max(top);
+        let mut chains = Vec::new();
+        for (gi, path) in paths.iter().enumerate() {
+            let whole: Track = path.whole();
+            let (lead_room, line_room) = track_rooms(&whole, waste, &edges, &allowed);
+            let start = whole.first();
+            for &z in &tips {
+                let (points, bends) = whole.lift(z);
+                chains.push(Chain {
+                    points,
+                    bends,
+                    material_top,
+                    enters_material: start.is_none_or(|p| enters(p, z)),
+                    dwell: None,
+                    group: gi,
+                    entry_room: 0.0,
+                    waste,
+                    lead_room,
+                    line_room,
+                    feed_scale: Vec::new(),
+                    power: Vec::new(),
+                });
+            }
+        }
+        Ok(Plan {
+            toolpath: Toolpath {
+                axis,
+                chains,
+                reorder: true,
+            },
+            diagnostics,
+        })
+    }
+}

@@ -1,0 +1,101 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": {
+    "name": "22-chamfered-block",
+    "notes": "A 60 x 40 x 12 mm block whose top edges are bevelled 2 mm at 45 degrees with a 90 degree chamfer mill, in two passes, the tip 0.5 mm below the bevel; verified against the mesh of the chamfered block."
+  },
+  "machine": {
+    "ref": {
+      "id": "generic-grbl-300x300"
+    }
+  },
+  "tools": [
+    {
+      "id": "chamfer12",
+      "tool": {
+        "number": 1,
+        "name": "12 mm 90 degree chamfer mill",
+        "cutter": {
+          "kind": "chamfer",
+          "d": 12,
+          "angle": 90,
+          "tip_d": 2
+        },
+        "flute_length": 6,
+        "shank_d": 12,
+        "stickout": 30,
+        "gauge_length": 70,
+        "flutes": 4,
+        "center_cutting": true
+      }
+    }
+  ],
+  "parts": [
+    {
+      "id": "outline",
+      "source": {
+        "path": "part.dxf",
+        "sha256": "315875d022a9ed8ee9bff96e3f16166e2aa73e801232c9acde72be872f13bcb1",
+        "format": "dxf"
+      },
+      "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 12]]
+    },
+    {
+      "id": "finished",
+      "source": {
+        "path": "part.stl",
+        "sha256": "62c1c57a1b9137f9723365af7d8913fb67e9a1250d25138125714eecf56a5345",
+        "format": "stl"
+      }
+    }
+  ],
+  "setups": [
+    {
+      "id": "top",
+      "stock": {
+        "shape": {
+          "box": {
+            "min": [0, 0, 0],
+            "max": [60, 40, 12]
+          }
+        },
+        "material": "aluminium"
+      },
+      "wcs": {
+        "register": "G54",
+        "origin": {
+          "stock_corner": {
+            "x": "min",
+            "y": "min",
+            "z": "top"
+          }
+        }
+      },
+      "verify_part": "finished",
+      "operations": [
+        {
+          "id": "chamfer",
+          "tool": "chamfer12",
+          "kind": {
+            "chamfer": {
+              "width": 2,
+              "tip_offset": 0.5
+            }
+          },
+          "geometry": {
+            "part": "outline"
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 800,
+            "plunge": 300
+          },
+          "heights": {
+            "step_down": 1
+          }
+        }
+      ]
+    }
+  ]
+}

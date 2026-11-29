@@ -224,6 +224,51 @@
         }
       ]
     },
+    "Chamfer": {
+      "description": "Bevels the top edges of the selected regions of a 2D part with the flank of a chamfer mill\nor V-bit, in one pass or, with `heights.step_down`, in passes of growing depth along the same\npath. The edges lie at `heights.top` (default: the stock top). The bevel is `width` wide\nacross the tool axis and `width` / tan(half the tool's included angle) deep, so a 90° tool\ncuts it as deep as wide. `heights.bottom`, when set, is the floor beside the edges: a tip\nthat would run below it is an error.",
+      "type": "object",
+      "properties": {
+        "direction": {
+          "description": "Default: `climb`.",
+          "$ref": "#/$defs/CutDirection",
+          "default": "climb"
+        },
+        "side": {
+          "description": "Default: `outside`.",
+          "$ref": "#/$defs/ChamferSide",
+          "default": "outside"
+        },
+        "tip_offset": {
+          "description": "How far (mm) the tip runs below the bevel's lower end, so that the flank cuts the edge\nand not the tip, where a cone hardly cuts; at least 0. The tool centre then runs the\ncone's radius at that height away from the wall. Default: 0.5.",
+          "type": "number",
+          "format": "double",
+          "default": 0.5
+        },
+        "width": {
+          "description": "Width of the bevel (mm), measured from the edge across the tool axis; above 0.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "width"
+      ]
+    },
+    "ChamferSide": {
+      "oneOf": [
+        {
+          "description": "The regions are the part that remains: the tool runs outside their outer boundaries and\ninside their holes, and bevels the regions' edges.",
+          "type": "string",
+          "const": "outside"
+        },
+        {
+          "description": "The regions are cut out (pockets, holes): the tool runs inside them and bevels the\nedges of the material around them.",
+          "type": "string",
+          "const": "inside"
+        }
+      ]
+    },
     "Clearance": {
       "description": "The clearance surface. Heights are in the workpiece frame along the tool axis.",
       "oneOf": [
@@ -1620,6 +1665,18 @@
           "additionalProperties": false,
           "required": [
             "adaptive"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "chamfer": {
+              "$ref": "#/$defs/Chamfer"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "chamfer"
           ]
         }
       ]

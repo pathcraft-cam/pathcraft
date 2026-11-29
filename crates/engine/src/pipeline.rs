@@ -724,6 +724,25 @@ fn verification_part(
             Some((*one).to_owned()),
         )),
         list if !list.is_empty() && list.iter().all(drawing) => {
+            // A part derived from a drawing has vertical walls and flat floors
+            // (`pathcraft-reference`): it has no bevel to judge a chamfer against.
+            if let Some(o) = s
+                .operations
+                .iter()
+                .find(|o| o.enabled && matches!(o.kind, pathcraft_job::OpKind::Chamfer(_)))
+            {
+                return Err(CommandError::new(
+                    code::UNSUPPORTED,
+                    format!(
+                        "operation `{}` (chamfer) bevels edges, and the part derived from a \
+                         drawing has none (vertical walls and flat floors only); set the setup's \
+                         `verify_part` to an STL, STEP or 3MF model of the finished, chamfered \
+                         shape",
+                        o.id
+                    ),
+                )
+                .at(at("/verify_part")));
+            }
             let cuts = setup_cuts(loaded, setup, context, parts)?;
             let mesh = pathcraft_reference::derive::derived_part(context.stock, &cuts).map_err(|e| {
                 CommandError::new(
@@ -912,8 +931,9 @@ pub(crate) fn verify_input(
         },
         dialect: profile,
         // The tools a program of this build can call: a tool of a kind no operation cuts with
-        // (the cone kinds, M5.1) is left out, so a job that merely lists one is verified as
-        // before, and a file that calls it is the oracle's `unknown_tool`, which blocks.
+        // (the engraver, until its operation comes) is left out, so a job that merely lists
+        // one is verified as before, and a file that calls it is the oracle's `unknown_tool`,
+        // which blocks.
         tools: job
             .tools
             .iter()
@@ -1062,7 +1082,8 @@ pub(crate) fn engagement_target(kind: &pathcraft_job::OpKind) -> Option<f64> {
         | OpKind::Pocket(_)
         | OpKind::Drill(_)
         | OpKind::Dropcutter(_)
-        | OpKind::Waterline(_) => None,
+        | OpKind::Waterline(_)
+        | OpKind::Chamfer(_) => None,
         OpKind::Zlevel(z) => z.adaptive.as_ref().map(|a| a.target_engagement_deg),
     }
 }

@@ -73,6 +73,7 @@ fn every_kind() -> Vec<Value> {
         json!({ "dropcutter": { "stepover": 1 } }),
         json!({ "waterline": {} }),
         json!({ "zlevel": {} }),
+        json!({ "chamfer": { "width": 1 } }),
     ];
     let mut seen = Vec::new();
     for k in &kinds {
@@ -86,9 +87,10 @@ fn every_kind() -> Vec<Value> {
             OpKind::Dropcutter(_) => 5,
             OpKind::Waterline(_) => 6,
             OpKind::Zlevel(_) => 7,
+            OpKind::Chamfer(_) => 8,
         });
     }
-    assert_eq!(seen, (0..8).collect::<Vec<_>>());
+    assert_eq!(seen, (0..9).collect::<Vec<_>>());
     kinds
 }
 

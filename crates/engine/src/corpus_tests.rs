@@ -656,13 +656,67 @@ const ENTRIES_NEST: &[Entry] = &[Entry {
     ]),
 }];
 
-/// Every corpus entry, 3D then 2D, then the nested sheet.
+/// The cone-cutter corpus (M5.5): operations that cut with a chamfer mill or a V-bit, each
+/// verified against a mesh of its finished shape (a part derived from a drawing has no bevel).
+const ENTRIES_CONE: &[Entry] = &[Entry {
+    name: "22-chamfered-block",
+    part: Source::Sheet(&[
+        // The block's outline, 60 × 40 mm, sharp corners.
+        Source::Dxf(|| {
+            dxf(
+                4,
+                &[vec![
+                    (0.0, 0.0, 0.0),
+                    (60.0, 0.0, 0.0),
+                    (60.0, 40.0, 0.0),
+                    (0.0, 40.0, 0.0),
+                ]],
+                &[],
+            )
+        }),
+        // The finished shape: the block 12 mm high, its top edges bevelled 2 mm at 45°.
+        Source::Stl(|| chamfered_block(60.0, 40.0, 12.0, 2.0, 2.0)),
+    ]),
+}];
+
+/// A block `w` × `d` × `h` from the origin whose four top edges are bevelled `width` wide and
+/// `depth` deep, the corners mitred: a closed mesh of the bottom, the four walls up to
+/// `h − depth`, the four bevel faces and the top, which is `width` smaller on every side.
+fn chamfered_block(w: f64, d: f64, h: f64, width: f64, depth: f64) -> Mesh {
+    let ring = |inset: f64, z: f64| {
+        [
+            Vec3::new(inset, inset, z),
+            Vec3::new(w - inset, inset, z),
+            Vec3::new(w - inset, d - inset, z),
+            Vec3::new(inset, d - inset, z),
+        ]
+    };
+    // 0..4 the bottom, 4..8 where the walls end, 8..12 the top; each counter-clockwise seen
+    // from +Z.
+    let mut vertices = Vec::new();
+    vertices.extend(ring(0.0, 0.0));
+    vertices.extend(ring(0.0, h - depth));
+    vertices.extend(ring(width, h));
+    let mut triangles = vec![[0, 2, 1], [0, 3, 2], [8, 9, 10], [8, 10, 11]];
+    for lower in [0u32, 4] {
+        for k in 0..4u32 {
+            let (a, b) = (lower + k, lower + (k + 1) % 4);
+            let (above_a, above_b) = (a + 4, b + 4);
+            triangles.push([a, b, above_b]);
+            triangles.push([a, above_b, above_a]);
+        }
+    }
+    Mesh::new(vertices, triangles).unwrap()
+}
+
+/// Every corpus entry, 3D then 2D, then the nested sheet and the cone-cutter parts.
 fn all_entries() -> impl Iterator<Item = &'static Entry> {
     ENTRIES
         .iter()
         .chain(ENTRIES_2D)
         .chain(ENTRIES_3D)
         .chain(ENTRIES_NEST)
+        .chain(ENTRIES_CONE)
 }
 
 fn job_path(e: &Entry) -> String {

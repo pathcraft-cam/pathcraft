@@ -552,6 +552,7 @@ pub enum OpKind {
     Waterline(Waterline),
     Zlevel(Zlevel),
     Adaptive(Adaptive),
+    Chamfer(Chamfer),
 }
 
 impl OpKind {
@@ -566,6 +567,7 @@ impl OpKind {
             OpKind::Waterline(_) => "waterline",
             OpKind::Zlevel(_) => "zlevel",
             OpKind::Adaptive(_) => "adaptive",
+            OpKind::Chamfer(_) => "chamfer",
         }
     }
 
@@ -662,6 +664,48 @@ pub struct Tabs {
     pub width: f64,
     /// Height above `heights.bottom` (mm).
     pub height: f64,
+}
+
+/// Bevels the top edges of the selected regions of a 2D part with the flank of a chamfer mill
+/// or V-bit, in one pass or, with `heights.step_down`, in passes of growing depth along the same
+/// path. The edges lie at `heights.top` (default: the stock top). The bevel is `width` wide
+/// across the tool axis and `width` / tan(half the tool's included angle) deep, so a 90° tool
+/// cuts it as deep as wide. `heights.bottom`, when set, is the floor beside the edges: a tip
+/// that would run below it is an error.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Chamfer {
+    /// Width of the bevel (mm), measured from the edge across the tool axis; above 0.
+    pub width: f64,
+    /// How far (mm) the tip runs below the bevel's lower end, so that the flank cuts the edge
+    /// and not the tip, where a cone hardly cuts; at least 0. The tool centre then runs the
+    /// cone's radius at that height away from the wall. Default: 0.5.
+    #[serde(default = "chamfer_tip_offset")]
+    pub tip_offset: f64,
+    /// Default: `outside`.
+    #[serde(default)]
+    pub side: ChamferSide,
+    /// Default: `climb`.
+    #[serde(default)]
+    pub direction: CutDirection,
+}
+
+pub const CHAMFER_TIP_OFFSET: f64 = 0.5;
+
+fn chamfer_tip_offset() -> f64 {
+    CHAMFER_TIP_OFFSET
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ChamferSide {
+    /// The regions are the part that remains: the tool runs outside their outer boundaries and
+    /// inside their holes, and bevels the regions' edges.
+    #[default]
+    Outside,
+    /// The regions are cut out (pockets, holes): the tool runs inside them and bevels the
+    /// edges of the material around them.
+    Inside,
 }
 
 /// Clears the inside of the selected regions of a 2D part down to `heights.bottom`.
