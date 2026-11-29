@@ -205,8 +205,8 @@ fn traced(
 
 /// The area the centre of the tool of diameter `d` bounds on region `ri`: the region grown
 /// (`outside`) or shrunk by the tool radius, `allowance_xy` and the wall margin. Its boundaries
-/// are the paths of an outside or inside profile; it is empty when the region is too narrow
-/// for the tool inside it.
+/// are the paths of an inside profile; it is empty when the region is too narrow for the tool
+/// inside it. An outside profile's are those of [`outside_area`].
 pub(crate) fn centre_area(
     ctx: &Context,
     r: &Region,
@@ -223,6 +223,37 @@ pub(crate) fn centre_area(
                 format!("region {ri}: {e}"),
             )
         })
+}
+
+/// The area the centre of the tool of diameter `d` stays out of when it cuts around `regions`:
+/// the union of the regions each grown by the tool radius, `allowance_xy` and the wall margin.
+/// Its boundaries are the paths of an outside profile, so no path runs closer than that to any
+/// region: regions closer together than the tool are cut around together.
+///
+/// Growing keeps a region in one piece, so the union has fewer regions than `regions` exactly
+/// when two grown regions meet. Otherwise it is the regions grown one by one, in their order.
+pub(crate) fn outside_area(
+    ctx: &Context,
+    regions: &[Region],
+    d: f64,
+) -> Result<Vec<Region>, StrategyError> {
+    let mut each = Vec::new();
+    for (ri, r) in regions.iter().enumerate() {
+        each.extend(centre_area(ctx, r, ri, true, d)?);
+    }
+    let off = d / 2.0 + ctx.heights.allowance_xy.unwrap_or(0.0) + crate::WALL_MARGIN;
+    let union = rest::grow(regions, off).map_err(|e| {
+        StrategyError::new(
+            code::INVALID_VALUE,
+            format!("{}/geometry", ctx.op_pointer),
+            format!("regions: {e}"),
+        )
+    })?;
+    Ok(if union.len() < each.len() {
+        union
+    } else {
+        each
+    })
 }
 
 impl Strategy for Profile {
@@ -306,11 +337,55 @@ impl Strategy for Profile {
         // Climb keeps the remaining material on the right of the travel, conventional on the left.
         let keep = Some(if climb { Side::Right } else { Side::Left });
         match self.side {
-            ProfileSide::Outside | ProfileSide::Inside => {
+            ProfileSide::Outside => {
                 let regions = planar::selected_regions(ctx, &ctx.select)?;
-                let outside = self.side == ProfileSide::Outside;
+                let geo = |e: pathcraft_geom::GeomError| {
+                    StrategyError::new(
+                        code::INVALID_VALUE,
+                        format!("{op}/geometry"),
+                        format!("regions: {e}"),
+                    )
+                };
+                let grown = outside_area(ctx, &regions, d)?;
+                // What the round tool leaves when it works around the regions: their inside
+                // corners, the holes it does not fit into and the gaps between regions it
+                // cannot pass. The tool centre stays out of `grown`, so the tool, which reaches
+                // the radius and the wall margin from its path, leaves `grown` shrunk by them
+                // (the closing of the regions together, `rest`): the leftover is that less
+                // the regions (with their allowance). It is taken from the very area the paths
+                // bound, so what no path passes is always reported.
+                let a = h.allowance_xy.unwrap_or(0.0);
+                let target = if a > 0.0 {
+                    rest::grow(&regions, a).map_err(geo)?
+                } else {
+                    regions
+                };
+                let mut closed = Vec::new();
+                for g in &grown {
+                    closed.extend(
+                        g.offset(-(d / 2.0 + crate::WALL_MARGIN), OffsetLimits::default())
+                            .map_err(geo)?,
+                    );
+                }
+                let left = rest::exact_pieces(&closed, &target).map_err(geo)?;
+                diagnostics.extend(rest::report(
+                    &left,
+                    &format!("{op}/geometry"),
+                    "of material the tool cannot reach, left on the part",
+                ));
+                // Boundaries have the area on their left. Climb keeps the remaining material
+                // (the regions) on the right: reverse.
+                for g in &grown {
+                    for b in std::iter::once(g.outer()).chain(g.holes()) {
+                        paths.push(traced(b, climb, keep, &mut budget).map_err(too_many)?);
+                    }
+                }
+                sets = grown;
+            }
+            ProfileSide::Inside => {
+                let regions = planar::selected_regions(ctx, &ctx.select)?;
                 for (ri, r) in regions.iter().enumerate() {
-                    let grown = centre_area(ctx, r, ri, outside, d)?;
+                    let grown = centre_area(ctx, r, ri, false, d)?;
                     if grown.is_empty() {
                         let b = r.bbox();
                         diagnostics.push(Diagnostic {
@@ -323,8 +398,8 @@ impl Strategy for Profile {
                             ),
                         });
                     }
-                    // Corners the round tool cannot follow: inside, the region's convex corners
-                    // keep material; outside, its inside corners do.
+                    // Corners the round tool cannot follow: the region's convex corners keep
+                    // material.
                     let a = h.allowance_xy.unwrap_or(0.0);
                     let geo = |e: pathcraft_geom::GeomError| {
                         StrategyError::new(
@@ -334,18 +409,13 @@ impl Strategy for Profile {
                         )
                     };
                     let target = if a > 0.0 {
-                        r.offset(if outside { a } else { -a }, OffsetLimits::default())
-                            .map_err(geo)?
+                        r.offset(-a, OffsetLimits::default()).map_err(geo)?
                     } else {
                         vec![r.clone()]
                     };
                     let rad = d / 2.0;
                     let left = if grown.is_empty() {
                         vec![] // already reported as too narrow
-                    } else if outside {
-                        let closed = rest::closing(&target, rad).map_err(geo)?;
-                        rest::pieces(&closed, &target, rad, &ctx.cancel)
-                            .map_err(|_| crate::cancelled(op))?
                     } else {
                         let opened = rest::opening(&target, rad).map_err(geo)?;
                         rest::pieces(&target, &opened, rad, &ctx.cancel)
@@ -359,13 +429,11 @@ impl Strategy for Profile {
                         ),
                     ));
                     // Boundaries have the region on their left. Climb keeps the remaining
-                    // material on the right: for `outside` that is the region (reverse), for
-                    // `inside` it is the surrounding material (keep).
-                    let reverse = outside == climb;
+                    // material (around the region) on the right: keep the direction.
                     sets.extend(grown.iter().cloned());
                     for g in &grown {
                         for b in std::iter::once(g.outer()).chain(g.holes()) {
-                            paths.push(traced(b, reverse, keep, &mut budget).map_err(too_many)?);
+                            paths.push(traced(b, !climb, keep, &mut budget).map_err(too_many)?);
                         }
                     }
                 }

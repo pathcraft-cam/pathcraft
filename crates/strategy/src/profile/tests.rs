@@ -549,3 +549,173 @@ fn tabs_on_arcs_end_where_the_rule_puts_them() {
     let top = &p.toolpath.chains[0];
     assert!(top.points.len() < 10, "{} points", top.points.len());
 }
+
+/// Shortest distance from `p` to the rectangle `x0..x1` × `y0..y1` (0 inside it).
+fn box_distance(p: Vec3, x0: f64, y0: f64, x1: f64, y1: f64) -> f64 {
+    let dx = (x0 - p.x).max(p.x - x1).max(0.0);
+    let dy = (y0 - p.y).max(p.y - y1).max(0.0);
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// Two parts 4 mm apart, less than the 6 mm tool: an outside profile goes around both together
+/// and never between them, and the material left between them is reported with its place.
+#[test]
+fn outside_regions_closer_than_the_tool_are_cut_around_together() {
+    let c = ctx(vec![
+        rect(0.0, 0.0, 10.0, 20.0),
+        rect(14.0, 0.0, 24.0, 20.0),
+    ]);
+    let p = plan(&profile(ProfileSide::Outside, CutDirection::Climb), &c).unwrap();
+    // One loop around both, four levels.
+    assert_eq!(p.toolpath.chains.len(), 4);
+    for ch in &p.toolpath.chains {
+        let path = crate::dense(ch);
+        for w in path.windows(2) {
+            for k in 0..=20 {
+                let q = w[0] + (w[1] - w[0]) * (k as f64 / 20.0);
+                let d = box_distance(q, 0.0, 0.0, 10.0, 20.0)
+                    .min(box_distance(q, 14.0, 0.0, 24.0, 20.0));
+                assert!(d >= 3.0 - 1e-9, "{q} is {d} mm from a part");
+            }
+        }
+    }
+    // The 4 x 20 strip between them (plus what the round tool leaves at its two ends) stays.
+    let between: Vec<_> = p
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == code::UNREACHABLE && d.message.contains("near (12"))
+        .collect();
+    assert_eq!(between.len(), 1, "{:?}", p.diagnostics);
+    assert_eq!(p.diagnostics.len(), 1, "{:?}", p.diagnostics);
+    // Far enough apart, each part has its own loop and nothing is reported.
+    let c = ctx(vec![
+        rect(0.0, 0.0, 10.0, 20.0),
+        rect(17.0, 0.0, 27.0, 20.0),
+    ]);
+    let p = plan(&profile(ProfileSide::Outside, CutDirection::Climb), &c).unwrap();
+    assert_eq!(p.toolpath.chains.len(), 8);
+    assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+}
+
+/// A 4 mm hole in a part cut from outside with a 6 mm tool is not cut: a warning with its place.
+#[test]
+fn a_hole_smaller_than_the_tool_is_reported() {
+    let c = ctx(vec![rect(0.0, 0.0, 40.0, 20.0), circle(20.0, 10.0, 2.0)]);
+    let p = plan(&profile(ProfileSide::Outside, CutDirection::Climb), &c).unwrap();
+    assert_eq!(p.toolpath.chains.len(), 4);
+    assert_eq!(p.diagnostics.len(), 1, "{:?}", p.diagnostics);
+    let d = &p.diagnostics[0];
+    assert_eq!((d.severity, d.code), (Severity::Warning, code::UNREACHABLE));
+    // π 2² mm² at the hole's centre.
+    assert!(
+        d.message.starts_with("about 12.57 mm²") && d.message.contains("near (20, 10)"),
+        "{}",
+        d.message
+    );
+}
+
+/// The loops (chain groups) and the diagnostics of an outside climb profile of `c`.
+fn outside(c: &Context) -> (usize, Vec<String>) {
+    let p = plan(&profile(ProfileSide::Outside, CutDirection::Climb), c).unwrap();
+    let groups: std::collections::BTreeSet<usize> =
+        p.toolpath.chains.iter().map(|c| c.group).collect();
+    assert!(p.diagnostics.iter().all(|d| d.code == code::UNREACHABLE));
+    (
+        groups.len(),
+        p.diagnostics.into_iter().map(|d| d.message).collect(),
+    )
+}
+
+/// Parts exactly one tool diameter apart: the tool keeps the wall margin from both, so it does
+/// not pass, and the strip between them is reported whole.
+#[test]
+fn outside_regions_a_tool_diameter_apart_are_not_cut_between() {
+    let (loops, d) = outside(&ctx(vec![
+        rect(0.0, 0.0, 10.0, 20.0),
+        rect(16.0, 0.0, 26.0, 20.0),
+    ]));
+    assert_eq!(loops, 1);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert!(d[0].contains("near (13, 10)"), "{}", d[0]);
+    // 6 x 20 less the two ends the tool rounds off; never more than the strip.
+    let area: f64 = d[0]
+        .split_whitespace()
+        .nth(1)
+        .and_then(|a| a.parse().ok())
+        .unwrap();
+    assert!((90.0..120.0).contains(&area), "{}", d[0]);
+    // A hair wider than the tool and its margins: cut between, nothing left.
+    let (loops, d) = outside(&ctx(vec![
+        rect(0.0, 0.0, 10.0, 20.0),
+        rect(16.01, 0.0, 26.0, 20.0),
+    ]));
+    assert_eq!((loops, d.len()), (2, 0), "{d:?}");
+}
+
+/// Round parts in a triangle, each pair 3 mm apart: one loop of arcs around the three, and the
+/// material in their middle is reported once.
+#[test]
+fn outside_round_regions_close_together_share_one_loop() {
+    let (loops, d) = outside(&ctx(vec![
+        circle(0.0, 0.0, 5.0),
+        circle(13.0, 0.0, 5.0),
+        circle(6.5, 11.0, 5.0),
+    ]));
+    assert_eq!(loops, 1);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert!(d[0].contains("near (6.5, 3.6"), "{}", d[0]);
+}
+
+/// An island in a hole (even-odd nesting): with 4 mm between them the 6 mm tool does not enter
+/// the ring, which is reported; with 10 mm it cuts the hole's wall and around the island.
+#[test]
+fn outside_ring_between_a_hole_and_its_island() {
+    let (loops, d) = outside(&ctx(vec![
+        rect(0.0, 0.0, 40.0, 20.0),
+        circle(20.0, 10.0, 8.0),
+        circle(20.0, 10.0, 4.0),
+    ]));
+    assert_eq!(loops, 1);
+    assert_eq!(d.len(), 1, "{d:?}");
+    // π (8² − 4²) mm².
+    assert!(d[0].starts_with("about 150.80 mm²"), "{}", d[0]);
+    let mut c = ctx(vec![
+        rect(0.0, 0.0, 40.0, 30.0),
+        circle(20.0, 15.0, 14.0),
+        circle(20.0, 15.0, 4.0),
+    ]);
+    c.stock.max.y = 40.0;
+    let (loops, d) = outside(&c);
+    assert_eq!((loops, d.len()), (3, 0), "{d:?}");
+}
+
+/// `allowance_xy` counts towards the room the tool needs: 7 mm apart with 0.6 mm left on each
+/// wall is too narrow for the 6 mm tool.
+#[test]
+fn outside_allowance_narrows_the_gap_between_regions() {
+    let mut c = ctx(vec![
+        rect(0.0, 0.0, 10.0, 20.0),
+        rect(17.0, 0.0, 27.0, 20.0),
+    ]);
+    assert_eq!(outside(&c).0, 2);
+    c.heights.allowance_xy = Some(0.6);
+    let (loops, d) = outside(&c);
+    assert_eq!(loops, 1);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert!(d[0].contains("near (13.5, 10)"), "{}", d[0]);
+}
+
+/// The area shown for an outside profile is the band along the shared loop: nothing of it lies
+/// between parts the tool cannot pass.
+#[test]
+fn cut_area_of_an_outside_profile_follows_the_shared_loop() {
+    let c = ctx(vec![
+        rect(0.0, 0.0, 10.0, 20.0),
+        rect(14.0, 0.0, 24.0, 20.0),
+    ]);
+    let a = crate::area::cut_area(&profile(ProfileSide::Outside, CutDirection::Climb), &c).unwrap();
+    assert!(!a.regions.is_empty());
+    let cut = |p: Vec2| a.regions.iter().any(|r| r.contains(p));
+    assert!(cut(v(-3.0, 10.0)) && cut(v(27.0, 10.0)) && cut(v(12.0, 24.0)));
+    assert!(!cut(v(12.0, 10.0)) && !cut(v(5.0, 10.0)) && !cut(v(19.0, 10.0)));
+}

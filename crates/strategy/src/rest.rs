@@ -8,6 +8,12 @@
 //! where the two boundaries part; each is found from boundary samples and measured by sampling
 //! a grid around it.
 //!
+//! Regions that work from outside are closed together: the dilation of a union is the union of
+//! the dilations (Serra, ch. II), which one offset of all boundaries gives, so the closing holds
+//! the gaps between regions the tool cannot pass and the holes it cannot enter. Those pieces need
+//! not touch the closing's boundary, so they are taken from the exact difference of the two sets
+//! (`geom::difference`) instead of from boundary samples.
+//!
 //! The grid is decided row by row: each boundary's crossings of a row's line are computed once
 //! and sorted, and a sample lies inside a boundary when an odd number of them lie right of it.
 //! That is the crossing-number test of [`Region::contains`] (Haines, "Point in Polygon
@@ -25,6 +31,8 @@ use pathcraft_geom::OffsetLimits;
 use pathcraft_geom::Polyline;
 use pathcraft_geom::Region;
 use pathcraft_geom::Vec2;
+use pathcraft_geom::offset_loops;
+use pathcraft_geom::regions_from_loops;
 
 /// Pieces smaller than this (mm²) are not reported (roadmap M1 exit criterion).
 pub const MIN_AREA: f64 = 0.1;
@@ -49,14 +57,62 @@ pub fn opening(target: &[Region], r: f64) -> Result<Vec<Region>, GeomError> {
     Ok(out)
 }
 
+/// The regions `set` grown by `r` (mm) together: the union of their offsets, merged where they
+/// meet. Every boundary of the set is offset in one go, so what lies within `r` of two regions
+/// belongs to one result.
+pub fn grow(set: &[Region], r: f64) -> Result<Vec<Region>, GeomError> {
+    let boundaries: Vec<Polyline> = set
+        .iter()
+        .flat_map(|z| std::iter::once(z.outer()).chain(z.holes()).cloned())
+        .collect();
+    if boundaries.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Every boundary has its region on the left: growing moves them to the right.
+    regions_from_loops(&offset_loops(&boundaries, -r, OffsetLimits::default())?)
+}
+
 /// The closing of `target` by a disc of radius `r`: what stays when a tool of radius r works
-/// around it from outside.
+/// around it from outside. The regions are grown together ([`grow`]): a gap between two of
+/// them that the tool cannot pass is part of the closing, as is a hole it cannot enter.
 pub fn closing(target: &[Region], r: f64) -> Result<Vec<Region>, GeomError> {
     let mut out = Vec::new();
-    for t in target {
-        for g in t.offset(r, OffsetLimits::default())? {
-            out.extend(g.offset(-r, OffsetLimits::default())?);
+    for g in grow(target, r)? {
+        out.extend(g.offset(-r, OffsetLimits::default())?);
+    }
+    Ok(out)
+}
+
+/// The pieces of `larger` minus `smaller`, exactly: for each connected piece a point in or
+/// beside it (its centre of area, on its linearised outer boundary less its holes, rounded to
+/// 0.001 mm) and its area, in the order of the difference. Unlike [`pieces`] it finds the pieces that do not
+/// touch `larger`'s boundary (a hole filled by a closing) and measures a long piece whole (the
+/// strip between two parts).
+pub fn exact_pieces(larger: &[Region], smaller: &[Region]) -> Result<Vec<(Vec2, f64)>, GeomError> {
+    let diff = pathcraft_geom::difference(larger, smaller, OffsetLimits::default())?;
+    let mut out = Vec::with_capacity(diff.len());
+    for piece in &diff {
+        // Centre of area by the shoelace sums (holes run clockwise and subtract themselves).
+        let (mut a2, mut c) = (0.0, Vec2::ZERO);
+        for b in std::iter::once(piece.outer()).chain(piece.holes()) {
+            let pts = b.linearize(1e-3, 200_000)?;
+            let n = pts.len();
+            for i in 0..n {
+                let (Some(&p), Some(&q)) = (pts.get(i), pts.get((i + 1) % n)) else {
+                    continue;
+                };
+                let w = p.cross(q);
+                a2 += w;
+                c = c + (p + q) * w;
+            }
         }
+        let at = if a2.abs() > f64::MIN_POSITIVE {
+            c * (1.0 / (3.0 * a2))
+        } else {
+            piece.bbox().min
+        };
+        let round = |x: f64| (x * 1000.0).round() / 1000.0;
+        out.push((Vec2::new(round(at.x), round(at.y)), piece.area()));
     }
     Ok(out)
 }
@@ -616,5 +672,78 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn regions_are_closed_together() {
+        // Two 10 x 20 parts 4 mm apart and a tool of radius 3: the closing holds the strip
+        // between them, less what the tool rounds off at its two ends.
+        let two = [
+            region(&[(0.0, 0.0), (10.0, 0.0), (10.0, 20.0), (0.0, 20.0)]),
+            region(&[(14.0, 0.0), (24.0, 0.0), (24.0, 20.0), (14.0, 20.0)]),
+        ];
+        let close = closing(&two, 3.0).unwrap();
+        assert_eq!(close.len(), 1);
+        let p = exact_pieces(&close, &two).unwrap();
+        assert_eq!(p.len(), 1, "{p:?}");
+        assert_eq!(p[0].0, v(12.0, 10.0));
+        assert!(p[0].1 > 70.0 && p[0].1 < 80.0, "{}", p[0].1);
+        // Boundary samples find only its two ends, each measured in its own box.
+        let sampled = pieces(&close, &two, 3.0, &Cancel::never()).unwrap();
+        assert_eq!(sampled.len(), 2, "{sampled:?}");
+        // 7 mm apart the tool passes: each part is its own closing and nothing is left.
+        let apart = [
+            region(&[(0.0, 0.0), (10.0, 0.0), (10.0, 20.0), (0.0, 20.0)]),
+            region(&[(17.0, 0.0), (27.0, 0.0), (27.0, 20.0), (17.0, 20.0)]),
+        ];
+        let close = closing(&apart, 3.0).unwrap();
+        assert_eq!(close.len(), 2);
+        assert!(
+            exact_pieces(&close, &apart)
+                .unwrap()
+                .iter()
+                .all(|p| p.1 < MIN_AREA)
+        );
+    }
+
+    #[test]
+    fn a_filled_hole_is_a_piece_though_it_touches_no_outer_boundary() {
+        let outer = region(&[(0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)]);
+        let hole = Polyline::new(
+            vec![
+                Vertex::arc(v(22.0, 10.0), 1.0),
+                Vertex::arc(v(18.0, 10.0), 1.0),
+            ],
+            true,
+        )
+        .unwrap();
+        let part = [Region::new(outer.outer().clone(), vec![hole]).unwrap()];
+        let close = closing(&part, 3.0).unwrap();
+        assert!(close.iter().all(|r| r.holes().is_empty()));
+        let p = exact_pieces(&close, &part).unwrap();
+        assert_eq!(p.len(), 1, "{p:?}");
+        assert_eq!(p[0].0, v(20.0, 10.0));
+        assert!((p[0].1 - 4.0 * m::PI).abs() < 1e-6, "{}", p[0].1);
+        // The boundary samples of the closing all lie on the part's outline: nothing found.
+        assert!(
+            pieces(&close, &part, 3.0, &Cancel::never())
+                .unwrap()
+                .is_empty()
+        );
+        // The corner of an L, found both ways, measures the same.
+        let l = [region(&[
+            (0.0, 0.0),
+            (40.0, 0.0),
+            (40.0, 10.0),
+            (10.0, 10.0),
+            (10.0, 30.0),
+            (0.0, 30.0),
+        ])];
+        let close = closing(&l, 3.0).unwrap();
+        let p = exact_pieces(&close, &l).unwrap();
+        assert_eq!(p.len(), 1, "{p:?}");
+        let corner = 9.0 * (1.0 - m::PI / 4.0);
+        assert!((p[0].1 - corner).abs() < 1e-6, "{} vs {corner}", p[0].1);
+        assert!((p[0].0 - v(10.0, 10.0)).length() < 3.0);
     }
 }
