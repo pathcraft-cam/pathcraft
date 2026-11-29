@@ -756,16 +756,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 **3D strategies**
 
-- The D53 job on the hemisphere R25 (`corpus/17-hemisphere-r25`; test
-  `the_d53_job_on_the_hemisphere_r25_leaves_the_analytic_scallop_and_covers_99_percent`,
-  about 50 s): ball R3, raster at stepover 1.0 mm up to 45°, waterline at step-down 0.8 mm
-  from 45°. The scallop near the top lies in the oracle.md §3 band (0.0343 mm normal to the
-  sphere, band [0.0310, 0.0375]) and the coverage within scallop_max + tol is 99.877 %. The
-  part's corpus job is Z-level roughing; making the D53 job its corpus job is open.
-  Constant-scallop
-  waterline levels are a
-  generator option D54 left open: at step-down 1.0 mm the waterline leaves normal cusps above
-  scallop_max + tol between 45° and about 51°.
+- Constant-scallop waterline levels are a generator option D54 left open: at step-down 1.0 mm
+  the waterline leaves normal cusps above scallop_max + tol between 45° and about 51° (the
+  corpus job of `17-hemisphere-r25`, the D53 job, steps down 0.8 mm).
 - The oracle's target beside a wall (oracle path): the allowance is dilated from part cell
   centres, so on a wall along a cell boundary the outermost 0.05 mm strip of the allowance a
   roughing leaves reads as leftover up to the wall's height (`18-stepped-bosses`,
@@ -779,10 +772,22 @@ Items that belong to no work package yet. Remove an item when a package takes it
   length with a shank wider than the cutter; dropping the shank and holder onto the part per
   loop, as drop-cutter finishing does (`dropcutter::body`), would accept the jobs where they
   stay clear and report the loops they lift.
-- Waterline: free space narrower than the CL-net's spacing can get no loop and no diagnostic (the
-  oracle sees the leftover); a check against `zlevel::material` or a finer net would find it.
+- Waterline: of the free space between the CL-net's nodes (`waterline::narrow` finds, traces
+  or reports it), two kinds get neither a loop nor a diagnostic: open space that holds no node
+  (only a rounded cutter's tip enters it, by at most spacing² / (8 · radius)), and the end of a
+  taper (two walls closing to the tool's width) narrower than the finer net that traces it. The
+  space out of reach is found on the net's nodes, so a blind slot shorter than about 1.4 tool
+  radii plus the spacing is not named, and an inside corner never is.
   Every loop ends with a feed up to the stock top; the in-process material
   (`strategy::material`), which a `rest` raster reads, would let it and a plain raster stop lower.
+- Waterline loops cut a sharp corner of the free space short: the net's contour joins the
+  crossings of a cell's edges, and a loop is refined only where a move would touch the part,
+  never outwards. In a square pocket with vertical walls the loop passes the corner of the
+  tool-centre square at 0.646 mm for a 6 mm flat end mill (spacing 0.75 mm; loop area 204.06 of
+  204.38 mm²) and at 0.296 mm for a 3 mm one (spacing 0.375 mm), so the walls keep material
+  beside every inside corner, without a diagnostic. On the finer net of `waterline::narrow` a
+  0.396 mm square came out 4 % small. A vertex where two boundary pieces of a cell meet would
+  close it.
 - Oracle run time for rounded cutters (oracle path): one waterline loop of about 200 moves takes
   about 90 s with a bull-nose in the test build; the waterline tests are the suite's slowest.
 
@@ -872,10 +877,15 @@ Items that belong to no work package yet. Remove an item when a package takes it
   2.2 s at 0.05 mm (release build; the stepped test part so planned, most of the time in the
   arrangements of the union's leaves), and an operation that reads it pays that on every
   level.
-- Adaptive passes on Z-levels take a flat end mill only and not `rest`; a level cuts what a
-  level above left uncut at more than one step's depth; the area named for a part of a
-  level's region too narrow for a pass is `rest::pieces`' estimate (36 mm² for a channel of
-  67 mm² in the tests).
+- Adaptive passes on Z-levels take a flat end mill only and not `rest`; the area named for a
+  part of a level's region too narrow for a pass is `rest::pieces`' estimate (36 mm² for a
+  channel of 67 mm² in the tests). Material a level above left that a lower level would cut is
+  cut a step at a time from the top with the lower level's region; where those steps cut part
+  of what a level above reported as unreachable, that warning still names its whole area, and
+  what the steps cannot cut is kept off and reported, with no plan to cut it later. The check
+  reads only a level's own material: material an earlier setup left hanging over a void (a
+  flipped setup) drops out of what the next level is checked against, and a pass through the
+  void under it is not measured, so a lower level can still cut it deeper than a step.
 
 **Desktop UI, engine and front ends**
 

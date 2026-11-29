@@ -3,21 +3,22 @@
     "linuxcnc": {
       "floors": {
         "max_gouge_mm": 0.0,
-        "max_leftover_mm": 7.699999999999999,
-        "max_warnings": 382.0,
-        "min_coverage_pct": 30.308984910836763
+        "max_leftover_mm": 0.08471855944694795,
+        "max_warnings": 8.0,
+        "min_coverage_pct": 99.87714334705075
       }
     }
   },
   "floors": {
     "max_gouge_mm": 0.0,
-    "max_leftover_mm": 7.699999999999999,
-    "max_warnings": 382.0,
-    "min_coverage_pct": 30.308984910836763
+    "max_leftover_mm": 0.08471855944694795,
+    "max_warnings": 8.0,
+    "min_coverage_pct": 99.87714334705075
   },
   "job": "job.json",
   "operations": [
-    "zlevel"
+    "dropcutter",
+    "waterline"
   ],
   "schema": "pathcraft.corpus-expect/1"
 }

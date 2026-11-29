@@ -44,6 +44,9 @@ fn profile_ref(s: &CutterShape, rho: f64) -> f64 {
                 corner - (corner * corner - u * u).sqrt()
             }
         }
+        CutterShape::Cone {
+            radius, tip, tan, ..
+        } => ((rho - tip).max(0.0) / tan).min((radius - tip) / tan),
     }
 }
 
@@ -380,7 +383,7 @@ fn point_depth(s: &CutterShape, c: Vec3, y: Vec3) -> f64 {
         if zr < 0.0 || zr > l || rho > r {
             return false;
         }
-        let corner = (s.corner() - d).max(0.0);
+        let corner = (s.corner().unwrap_or(0.0) - d).max(0.0);
         let flat = r - corner;
         let floor = if rho <= flat {
             0.0

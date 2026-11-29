@@ -74,6 +74,21 @@ fn cutters() -> Vec<CutterShape> {
             flute_length: 5.0,
             shank_radius: 2.0,
         },
+        // Cone cutters (M5.2): a sharp 60° V-bit and a 90° chamfer mill with a tip flat.
+        CutterShape::Cone {
+            radius: 3.0,
+            tip: 0.0,
+            tan: pathcraft_geom::m::tan(pathcraft_geom::m::deg_to_rad(30.0)),
+            flute_length: 8.0,
+            shank_radius: 3.0,
+        },
+        CutterShape::Cone {
+            radius: 3.0,
+            tip: 0.5,
+            tan: 1.0,
+            flute_length: 4.0,
+            shank_radius: 2.0,
+        },
     ]
 }
 
@@ -187,7 +202,10 @@ fn the_exact_check_is_its_reference_on_every_move() {
     for (n, cutter) in cutters().iter().enumerate() {
         let mut rng = Rng(0xD1B5_4A32_D192_ED03 ^ n as u64);
         let (mut found, mut clear) = (0, 0);
-        for k in 0..300 {
+        // A cone's reference costs about 0.8 s a move in the dev profile (every triangle in
+        // the box, each by bisection with GJK), so the cones take fewer moves.
+        let moves = if cutter.cone().is_some() { 40 } else { 300 };
+        for k in 0..moves {
             // Near the surface: from 2.5 mm above it (clear of the bumps around) to 0.3 mm inside, a share of them within a
             // few hundredths of touching, where the answer turns on `tol`.
             let gap = |r: &mut Rng| {
@@ -218,7 +236,7 @@ fn the_exact_check_is_its_reference_on_every_move() {
         }
         // Both answers occur often: neither path is tested on one side only.
         assert!(
-            found > 30 && clear > 30,
+            found > moves / 10 && clear > moves / 10,
             "cutter {n}: {found} gouges, {clear} clear"
         );
     }

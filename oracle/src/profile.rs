@@ -6,10 +6,13 @@
 //! surface above the tip as a function of the radial distance from the tool axis (elementary
 //! geometry). A flat end mill is a cylinder: 0 for `r ≤ R`. A bull-nose cutter of radius `R` and
 //! corner radius `ρ` is flat out to `R − ρ` and a quarter torus beyond: `ρ − √(ρ² − (r − (R −
-//! ρ))²)`. A ball end mill is the bull-nose with `ρ = R`: `R − √(R² − r²)`. Every profile is
-//! convex and nondecreasing in `r` on `[0, R]`, which the sweep's convex minimisation relies on
-//! (oracle.md §2 step 3).
+//! ρ))²)`. A ball end mill is the bull-nose with `ρ = R`: `R − √(R² − r²)`. A cone cutter (V-bit,
+//! chamfer mill, engraver; M5.2) of tip radius `a`, half angle `θ` and body radius `R` is flat out
+//! to `a`, then its flank: `(r − a) / tan θ`, reaching `H = (R − a) / tan θ` at the body. Every
+//! profile is convex and nondecreasing in `r` on `[0, R]`, which the sweep's convex minimisation
+//! relies on (oracle.md §2 step 3).
 
+use pathcraft_geom::m;
 use pathcraft_tool::Cutter;
 use pathcraft_tool::Tool;
 
@@ -39,6 +42,17 @@ pub enum CutterShape {
         flute_length: f64,
         shank_radius: f64,
     },
+    /// Cone cutter (V-bit, chamfer mill, engraver): a flat tip of radius `tip`, a straight flank
+    /// at the half angle whose tangent is `tan` out to `radius`, reached at the height
+    /// `(radius − tip) / tan` above the tip, then a cylinder of `radius` up to `flute_length`;
+    /// above it the shank. `0 ≤ tip < radius`, `tan` finite and above 0.
+    Cone {
+        radius: f64,
+        tip: f64,
+        tan: f64,
+        flute_length: f64,
+        shank_radius: f64,
+    },
 }
 
 impl CutterShape {
@@ -46,17 +60,51 @@ impl CutterShape {
         match *self {
             CutterShape::Flat { radius, .. }
             | CutterShape::Ball { radius, .. }
-            | CutterShape::Bull { radius, .. } => radius,
+            | CutterShape::Bull { radius, .. }
+            | CutterShape::Cone { radius, .. } => radius,
         }
     }
 
-    /// The radius of the round part of the profile: 0 (flat), the corner radius (bull-nose) or
-    /// the radius (ball).
-    pub fn corner(&self) -> f64 {
+    /// The radius of the round part of an end mill's profile: 0 (flat), the corner radius
+    /// (bull-nose) or the radius (ball); `None` for a cone cutter, whose flank is no rounding.
+    pub fn corner(&self) -> Option<f64> {
         match *self {
-            CutterShape::Flat { .. } => 0.0,
-            CutterShape::Ball { radius, .. } => radius,
-            CutterShape::Bull { corner, .. } => corner,
+            CutterShape::Flat { .. } => Some(0.0),
+            CutterShape::Ball { radius, .. } => Some(radius),
+            CutterShape::Bull { corner, .. } => Some(corner),
+            CutterShape::Cone { .. } => None,
+        }
+    }
+
+    /// The height above the tip of the lowest point of the cutter's cylindrical flank: the
+    /// corner radius of an end mill (0 for a flat one), the cone height `H` of a cone cutter
+    /// (no more than the flute length).
+    pub fn flank_base(&self) -> f64 {
+        match *self {
+            CutterShape::Cone {
+                radius,
+                tip,
+                tan,
+                flute_length,
+                ..
+            } => ((radius - tip) / tan).min(flute_length),
+            _ => self.corner().unwrap_or(0.0),
+        }
+    }
+
+    /// A cone cutter's tip radius, tangent of its half angle and cone height `H`; `None` for an
+    /// end mill.
+    pub fn cone(&self) -> Option<Cone> {
+        match *self {
+            CutterShape::Cone {
+                radius, tip, tan, ..
+            } => Some(Cone {
+                tip,
+                tan,
+                radius,
+                height: (radius - tip) / tan,
+            }),
+            _ => None,
         }
     }
 
@@ -96,6 +144,27 @@ impl CutterShape {
                 flute_length: flute_length + 2.0 * e,
                 shank_radius: shank_radius + e,
             },
+            // A cone grown by a ball is the cone with rounded edges; the cone of the same angle
+            // whose flank, tip and side lie `e` outside the original ones (the section's mitred
+            // offset) holds it, because the section is convex. From the tip lowered by `e`, its
+            // flank meets the bottom at `tip + e (1 − sin θ) / cos θ`.
+            CutterShape::Cone {
+                radius,
+                tip,
+                tan,
+                flute_length,
+                shank_radius,
+            } => {
+                let cos = 1.0 / (1.0 + tan * tan).sqrt();
+                let sin = tan * cos;
+                CutterShape::Cone {
+                    radius: radius + e,
+                    tip: tip + e * (1.0 - sin) / cos,
+                    tan,
+                    flute_length: flute_length + 2.0 * e,
+                    shank_radius: shank_radius + e,
+                }
+            }
         }
     }
 
@@ -103,7 +172,8 @@ impl CutterShape {
         match *self {
             CutterShape::Flat { flute_length, .. }
             | CutterShape::Ball { flute_length, .. }
-            | CutterShape::Bull { flute_length, .. } => flute_length,
+            | CutterShape::Bull { flute_length, .. }
+            | CutterShape::Cone { flute_length, .. } => flute_length,
         }
     }
 
@@ -111,9 +181,20 @@ impl CutterShape {
         match *self {
             CutterShape::Flat { shank_radius, .. }
             | CutterShape::Ball { shank_radius, .. }
-            | CutterShape::Bull { shank_radius, .. } => shank_radius,
+            | CutterShape::Bull { shank_radius, .. }
+            | CutterShape::Cone { shank_radius, .. } => shank_radius,
         }
     }
+}
+
+/// A cone cutter's shape (module docs): tip radius, tangent of the half angle, body radius and
+/// the height `H` above the tip where the flank meets the body.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cone {
+    pub tip: f64,
+    pub tan: f64,
+    pub radius: f64,
+    pub height: f64,
 }
 
 /// Height of the cutter's lower envelope above the tip at radial distance `r`; `None` outside
@@ -123,7 +204,15 @@ pub fn height(c: &CutterShape, r: f64) -> Option<f64> {
     if !(0.0..=radius).contains(&r) {
         return None;
     }
-    let corner = c.corner();
+    if let Some(k) = c.cone() {
+        // Flat out to the tip radius, then the flank; at the rim exactly H, never past it.
+        return Some(if r <= k.tip {
+            0.0
+        } else {
+            ((r - k.tip) / k.tan).min(k.height)
+        });
+    }
+    let corner = c.corner().unwrap_or(0.0);
     let flat = radius - corner;
     if r <= flat {
         return Some(0.0);
@@ -152,25 +241,13 @@ fn positive(name: &str, x: f64) -> Result<f64, String> {
     }
 }
 
-/// The error for a cutter kind the oracle does not simulate.
-fn unsupported_kind(c: &Cutter) -> String {
-    format!("cutter kind {c:?} is not supported by the verifier yet")
-}
-
 impl ToolModel {
     /// Reads tool data with the oracle's own checks: the measured diameter replaces the nominal
     /// one, and the ramp limit defaults to 90° for centre-cutting tools and 0° otherwise
-    /// (oracle.md §2).
+    /// (oracle.md §2). A cone cutter is read from its included angle, tip and body diameter;
+    /// a measured diameter on one is refused, because its cut width comes from its angle and
+    /// tip, and the verifier would not know which of them the measurement changed.
     pub fn from_tool(t: &Tool) -> Result<ToolModel, String> {
-        // A cutter kind the oracle cannot simulate yet is an error, so a program for it is never
-        // passed (the caller turns it into a blocking finding). Unreachable while every kind is
-        // simulated; kept for the kinds M5 adds (V-bit, chamfer, engraver).
-        #[allow(unreachable_patterns)]
-        let nominal = match t.cutter {
-            Cutter::Flat { d } | Cutter::Ball { d } | Cutter::Bull { d, .. } => d,
-            _ => return Err(unsupported_kind(&t.cutter)),
-        };
-        let d = positive("cutter diameter", t.measured_d.unwrap_or(nominal))?;
         let flute_length = positive("flute_length", t.flute_length)?;
         let shank_d = positive("shank_d", t.shank_d)?;
         let ramp = match t.max_ramp_angle {
@@ -179,7 +256,29 @@ impl ToolModel {
             None if t.center_cutting => 90.0,
             None => 0.0,
         };
-        #[allow(unreachable_patterns)]
+        let cone = match t.cutter {
+            Cutter::Vbit { d, angle, tip_d } | Cutter::Chamfer { d, angle, tip_d } => {
+                Some((d, angle, tip_d, "tip_d"))
+            }
+            Cutter::Engraver { d, angle, tip_flat } => Some((d, angle, tip_flat, "tip_flat")),
+            Cutter::Flat { .. } | Cutter::Ball { .. } | Cutter::Bull { .. } => None,
+        };
+        if let Some((d, angle, tip, tip_name)) = cone {
+            if let Some(m) = t.measured_d {
+                return Err(format!(
+                    "a measured diameter ({m} mm) on a {} is not supported: its cut width comes from its angle and tip",
+                    t.cutter.kind_name()
+                ));
+            }
+            let shape = cone_shape(d, angle, tip, tip_name, flute_length, shank_d / 2.0)?;
+            return Ok(ToolModel {
+                number: t.number,
+                shape,
+                max_ramp_deg: ramp,
+            });
+        }
+        let nominal = t.cutter.diameter();
+        let d = positive("cutter diameter", t.measured_d.unwrap_or(nominal))?;
         let shape = match t.cutter {
             Cutter::Flat { .. } => CutterShape::Flat {
                 radius: d / 2.0,
@@ -210,7 +309,9 @@ impl ToolModel {
                     shank_radius: shank_d / 2.0,
                 }
             }
-            _ => return Err(unsupported_kind(&t.cutter)),
+            Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. } => {
+                return Err(format!("{} read as an end mill", t.cutter.kind_name()));
+            }
         };
         Ok(ToolModel {
             number: t.number,
@@ -218,4 +319,48 @@ impl ToolModel {
             max_ramp_deg: ramp,
         })
     }
+}
+
+/// The oracle's own reading of a cone cutter: body diameter `d`, included `angle` (degrees),
+/// tip flat diameter `tip` (named `tip_name` in messages). The angle must be above 0 and below
+/// 180 degrees, the tip at least 0 and below `d`, and the cone height finite. A 90° cone takes
+/// tan 45° as exactly 1, so its depth is exactly half its width.
+pub fn cone_shape(
+    d: f64,
+    angle: f64,
+    tip: f64,
+    tip_name: &str,
+    flute_length: f64,
+    shank_radius: f64,
+) -> Result<CutterShape, String> {
+    let d = positive("cutter diameter", d)?;
+    if !(angle.is_finite() && angle > 0.0 && angle < 180.0) {
+        return Err(format!(
+            "the included angle must be above 0 and below 180 degrees, is {angle}"
+        ));
+    }
+    if !(tip.is_finite() && tip >= 0.0 && tip < d) {
+        return Err(format!(
+            "{tip_name} must be at least 0 and below the diameter {d} mm, is {tip}"
+        ));
+    }
+    let tan = if angle == 90.0 {
+        1.0
+    } else {
+        m::tan(m::deg_to_rad(angle / 2.0))
+    };
+    let (radius, tip) = (d / 2.0, tip / 2.0);
+    let height = (radius - tip) / tan;
+    if !(tan.is_finite() && tan > 0.0 && height.is_finite() && height < 1e6) {
+        return Err(format!(
+            "a cone of {angle} degrees and diameter {d} mm has no finite height"
+        ));
+    }
+    Ok(CutterShape::Cone {
+        radius,
+        tip,
+        tan,
+        flute_length,
+        shank_radius,
+    })
 }

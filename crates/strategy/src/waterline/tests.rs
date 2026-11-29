@@ -633,6 +633,115 @@ fn open_degenerate_and_bad_input_are_errors() {
     );
 }
 
+/// A plate `[-20, 20]² × [0, 2]` with a square pocket of `side` in a block up to z = 10.
+fn square_pocket(side: f64) -> Mesh {
+    let s = side / 2.0;
+    let mut b = Builder::default();
+    cuboid(&mut b, v3(-20.0, -20.0, 0.0), v3(20.0, 20.0, 2.0));
+    for (x0, x1, y0, y1) in [
+        (-18.0, -s, -18.0, 18.0),
+        (s, 18.0, -18.0, 18.0),
+        (-s, s, -18.0, -s),
+        (-s, s, s, 18.0),
+    ] {
+        cuboid(&mut b, v3(x0, y0, 2.0), v3(x1, y1, 10.0));
+    }
+    b.mesh()
+}
+
+/// The loop of `plan` at height `z` that lies inside the square pocket of `side`.
+fn pocket_loop(plan: &Plan, z: f64, side: f64) -> Vec<Vec2> {
+    let levels = rings_by_level(plan);
+    let (_, rings) = levels.iter().find(|l| (l.0 - z).abs() < 1e-9).unwrap();
+    let inner: Vec<&Vec<Vec2>> = rings
+        .iter()
+        .filter(|r| {
+            r.iter()
+                .all(|p| p.x.abs() < side / 2.0 && p.y.abs() < side / 2.0)
+        })
+        .collect();
+    assert_eq!(inner.len(), 1, "side {side} z = {z}");
+    inner[0].clone()
+}
+
+#[test]
+fn a_wall_the_vertex_cutters_width_from_a_line_of_the_net_is_followed() {
+    // A 20 mm pocket under a 6 mm flat end mill in a 40 mm stock: the net's line y = 6.998 is
+    // free for the tool, whose centre may go up to 7, but lies on the boundary of the vertex
+    // cutter (radius 3.002) against the wall at y = 10. A vertex for the crossing of that line
+    // with the wall at x = -10 was searched along the line only, where no step leaves that
+    // boundary, and the plan was refused as "finer than the margin".
+    let part = square_pocket(20.0);
+    let heights = Heights {
+        top: Some(10.0),
+        bottom: Some(2.0),
+        step_down: Some(4.0),
+        ..Heights::default()
+    };
+    let c = ctx(stock(20.0, 10.0), Cutter::Flat { d: 6.0 }, heights);
+    let plan = super::plan(&Waterline::default(), &c, &part).unwrap();
+    for z in [6.0, 2.0 + Z_MARGIN] {
+        // Each wall is followed at the radius and the margins.
+        let ring = pocket_loop(&plan, z, 20.0);
+        for wall in [
+            Vec2::new(1.0, 0.0),
+            Vec2::new(-1.0, 0.0),
+            Vec2::new(0.0, 1.0),
+            Vec2::new(0.0, -1.0),
+        ] {
+            let far = ring.iter().map(|p| p.dot(wall)).fold(f64::MIN, f64::max);
+            assert!((far - 6.9975).abs() < 0.001, "z = {z} {wall}: {far}");
+        }
+    }
+    assert_safe_and_tight(&part, &Cutter::Flat { d: 6.0 }, &plan, 0.0);
+}
+
+#[test]
+fn pockets_with_walls_on_and_beside_the_nets_lines_all_get_their_loop() {
+    // Pocket sizes in steps of 0.5 µm across the 4 µm in which a line of the net lies between
+    // the tool's boundary and the vertex cutter's (sides from 19.9965 to 20 mm were refused),
+    // and one spacing further, where the next line does; three cutters. Every plan has the
+    // pocket's loop on both levels, of the area of the tool centres' square less what the
+    // net cuts the corners short by.
+    let heights = Heights {
+        top: Some(10.0),
+        bottom: Some(2.0),
+        step_down: Some(4.0),
+        ..Heights::default()
+    };
+    let mut plans = 0;
+    for base in [20.0, 21.5] {
+        for k in -10..=3 {
+            let side = base + k as f64 * 0.0005;
+            let part = square_pocket(side);
+            for cutter in [
+                Cutter::Flat { d: 6.0 },
+                Cutter::Ball { d: 6.0 },
+                Cutter::Bull { d: 6.0, r: 1.0 },
+            ] {
+                let c = ctx(stock(20.0, 10.0), cutter, heights);
+                let plan = match super::plan(&Waterline::default(), &c, &part) {
+                    Ok(plan) => plan,
+                    Err(e) => panic!("side {side} {cutter:?}: {e:?}"),
+                };
+                let full = (side - 6.004) * (side - 6.004);
+                for z in [6.0, 2.0 + Z_MARGIN] {
+                    let a = area(&pocket_loop(&plan, z, side)).abs();
+                    assert!(
+                        a <= full + 1e-6 && a > full - 1.5,
+                        "side {side} {cutter:?}: {a}"
+                    );
+                }
+                if k % 5 == 0 {
+                    assert_safe_and_tight(&part, &cutter, &plan, 0.0);
+                }
+                plans += 1;
+            }
+        }
+    }
+    assert_eq!(plans, 84);
+}
+
 #[test]
 fn the_plan_is_deterministic() {
     let part = height_field(15.0, 30, |x, y| {
@@ -812,6 +921,13 @@ fn the_loops_are_the_same_on_any_number_of_threads() {
         ..Waterline::default()
     };
     crate::par::testing::same_on_any_threads(|| super::plan(&w, &c, &island)).unwrap();
+    // Room between the net's nodes (a turned slot the tool just fits), and space out of reach.
+    for width in [6.4, 5.0] {
+        let slot = slotted(width, 30.0);
+        let c = ctx(stock(20.0, 10.0), Cutter::Ball { d: 6.0 }, slot_heights());
+        let p = crate::par::testing::same_on_any_threads(|| super::plan(&w, &c, &slot)).unwrap();
+        assert_eq!(warnings(&p).len(), usize::from(width < 6.0));
+    }
 }
 
 #[test]
@@ -840,4 +956,260 @@ fn a_cancel_inside_a_levels_contours_stops_the_waterline() {
     // The row checkpoint and the crossing checkpoint.
     assert_eq!(lines.len(), 2, "{lines:?}");
     assert!(inside.len() > 100, "{}", inside.len());
+}
+
+/// A prism over the convex polygon `poly` (counter-clockwise) from `z0` to `z1`, faces outwards.
+fn prism(b: &mut Builder, poly: &[Vec2], z0: f64, z1: f64) {
+    let n = poly.len();
+    let low: Vec<u32> = poly.iter().map(|p| b.v(v3(p.x, p.y, z0))).collect();
+    let top: Vec<u32> = poly.iter().map(|p| b.v(v3(p.x, p.y, z1))).collect();
+    for k in 1..n - 1 {
+        b.tri(top[0], top[k], top[k + 1]);
+        b.tri(low[0], low[k + 1], low[k]);
+    }
+    for k in 0..n {
+        let j = (k + 1) % n;
+        b.quad(low[k], low[j], top[j], top[k]);
+    }
+}
+
+/// The rectangle `[x0, x1] × [y0, y1]` turned by `deg` degrees about the origin.
+fn turned(x0: f64, x1: f64, y0: f64, y1: f64, deg: f64) -> Vec<Vec2> {
+    let (s, c) = (m::sin(deg.to_radians()), m::cos(deg.to_radians()));
+    [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+        .iter()
+        .map(|&(x, y)| Vec2::new(c * x - s * y, s * x + c * y))
+        .collect()
+}
+
+/// A plate `[-20, 20]² × [0, 2]` with two blocks up to z = 10 that leave a slot `width` wide
+/// along the y axis between them, 20 mm long and open at both ends, all turned by `deg`.
+fn slotted(width: f64, deg: f64) -> Mesh {
+    let mut b = Builder::default();
+    cuboid(&mut b, v3(-20.0, -20.0, 0.0), v3(20.0, 20.0, 2.0));
+    prism(
+        &mut b,
+        &turned(-12.0, -width / 2.0, -10.0, 10.0, deg),
+        2.0,
+        10.0,
+    );
+    prism(
+        &mut b,
+        &turned(width / 2.0, 12.0, -10.0, 10.0, deg),
+        2.0,
+        10.0,
+    );
+    b.mesh()
+}
+
+fn slot_heights() -> Heights {
+    Heights {
+        top: Some(10.0),
+        bottom: Some(2.0),
+        step_down: Some(4.0),
+        ..Heights::default()
+    }
+}
+
+/// The chain points of `plan` at height `z` whose position in the slot's frame (turned back by
+/// `deg`) lies within `half` of the slot's axis and `along` of its middle.
+fn in_slot(plan: &Plan, z: f64, deg: f64, half: f64, along: f64) -> Vec<Vec2> {
+    let (s, c) = (m::sin(deg.to_radians()), m::cos(deg.to_radians()));
+    plan.toolpath
+        .chains
+        .iter()
+        .flat_map(|ch| ch.points.iter())
+        .filter(|p| (p.z - z).abs() < 1e-9)
+        .map(|p| Vec2::new(c * p.x + s * p.y, -s * p.x + c * p.y))
+        .filter(|q| q.x.abs() <= half && q.y.abs() <= along)
+        .collect()
+}
+
+#[test]
+fn a_slot_narrower_than_the_net_spacing_gets_its_loops() {
+    // The tool (6 mm) fits the 6.4 mm slot with 0.4 mm to spare, about half the net's spacing
+    // (0.75 mm): along the axes no node of the net lies in that room, turned some do.
+    for cutter in [
+        Cutter::Flat { d: 6.0 },
+        Cutter::Ball { d: 6.0 },
+        Cutter::Bull { d: 6.0, r: 1.0 },
+    ] {
+        for deg in [0.0, 90.0, 30.0] {
+            let part = slotted(6.4, deg);
+            let c = ctx(stock(20.0, 10.0), cutter, slot_heights());
+            let plan = super::plan(&Waterline::default(), &c, &part).unwrap();
+            assert!(
+                !plan
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.severity == Severity::Warning),
+                "{cutter:?} {deg}: {:?}",
+                plan.diagnostics
+            );
+            for z in [6.0, 2.0 + Z_MARGIN] {
+                // Both walls are followed along the whole slot: at every millimetre along it a
+                // point of a loop lies within 1 mm, on either side of the axis.
+                let pts = in_slot(&plan, z, deg, 0.2, 10.5);
+                assert!(!pts.is_empty(), "{cutter:?} {deg} z = {z}");
+                for side in [-1.0, 1.0] {
+                    for k in -9..=9 {
+                        let y = k as f64;
+                        assert!(
+                            pts.iter()
+                                .any(|q| (q.y - y).abs() <= 1.0
+                                    && (q.x * side - 0.197).abs() < 0.002),
+                            "{cutter:?} {deg} z = {z}: no loop at {y} on side {side}"
+                        );
+                    }
+                }
+            }
+            assert_safe_and_tight(&part, &cutter, &plan, 0.0);
+        }
+    }
+}
+
+fn warnings(plan: &Plan) -> Vec<&Diagnostic> {
+    plan.diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Warning)
+        .collect()
+}
+
+#[test]
+fn a_slot_the_tool_does_not_fit_is_a_warning_with_its_place_and_levels() {
+    // 4 mm, the tool's exact 6 mm, and 6.003 mm, which the tool fits but not its margins: no
+    // loop enters the slot, and one warning names it over both levels.
+    for width in [4.0, 6.0, 6.003] {
+        let part = slotted(width, 0.0);
+        let c = ctx(stock(20.0, 10.0), Cutter::Flat { d: 6.0 }, slot_heights());
+        let plan = super::plan(&Waterline::default(), &c, &part).unwrap();
+        for z in [6.0, 2.0 + Z_MARGIN] {
+            assert!(in_slot(&plan, z, 0.0, 1.0, 6.5).is_empty(), "{width}");
+        }
+        let w = warnings(&plan);
+        assert_eq!(w.len(), 1, "{width}: {:?}", plan.diagnostics);
+        assert_eq!(w[0].code, code::UNREACHABLE);
+        assert_eq!(w[0].pointer, "/setups/0/operations/0/geometry");
+        assert!(
+            w[0].message.contains("narrower than the tool")
+                && w[0].message.contains("on the levels from z = 6 to 2"),
+            "{width}: {}",
+            w[0].message
+        );
+        // The place lies in the slot.
+        let at: Vec<f64> = w[0]
+            .message
+            .split(['(', ')'])
+            .nth(1)
+            .unwrap()
+            .split(", ")
+            .map(|v| v.parse().unwrap())
+            .collect();
+        assert!(at[0].abs() <= width / 2.0 && at[1].abs() <= 10.0, "{at:?}");
+        assert_safe_and_tight(&part, &Cutter::Flat { d: 6.0 }, &plan, 0.0);
+    }
+}
+
+#[test]
+fn a_pocket_the_tool_just_fits_gets_a_closed_loop() {
+    // A square pocket of 6.4 mm for the 6 mm tool: its free space, 0.4 mm a side, holds no
+    // node of the net.
+    let mut b = Builder::default();
+    cuboid(&mut b, v3(-20.0, -20.0, 0.0), v3(20.0, 20.0, 2.0));
+    for (x0, x1, y0, y1) in [
+        (-12.0, -3.2, -12.0, 12.0),
+        (3.2, 12.0, -12.0, 12.0),
+        (-3.2, 3.2, -12.0, -3.2),
+        (-3.2, 3.2, 3.2, 12.0),
+    ] {
+        prism(&mut b, &turned(x0, x1, y0, y1, 0.0), 2.0, 10.0);
+    }
+    let part = b.mesh();
+    for cutter in [Cutter::Flat { d: 6.0 }, Cutter::Ball { d: 6.0 }] {
+        let c = ctx(stock(20.0, 10.0), cutter, slot_heights());
+        let plan = super::plan(&Waterline::default(), &c, &part).unwrap();
+        assert!(warnings(&plan).is_empty(), "{:?}", plan.diagnostics);
+        // (The level z = 2 lies below what the tool reaches on the floor at 2.)
+        let levels = rings_by_level(&plan);
+        for z in [6.0, 2.0 + Z_MARGIN] {
+            let (_, rings) = levels.iter().find(|l| (l.0 - z).abs() < 1e-9).unwrap();
+            let inner: Vec<&Vec<Vec2>> = rings
+                .iter()
+                .filter(|r| r.iter().all(|p| p.x.abs() < 1.0 && p.y.abs() < 1.0))
+                .collect();
+            assert_eq!(inner.len(), 1, "{cutter:?} z = {z}");
+            // The square of the tool's centres, 0.4 mm less the margins a side.
+            // (The finer net cuts each corner short by less than its spacing.)
+            let a = area(inner[0]).abs();
+            assert!(
+                a > 0.12 && a < 0.396 * 0.396 + 1e-6,
+                "{cutter:?} z = {z}: {a}"
+            );
+        }
+        assert_safe_and_tight(&part, &cutter, &plan, 0.0);
+    }
+}
+
+#[test]
+fn a_search_that_runs_out_of_drops_says_where() {
+    // A slot 6.0045 mm wide leaves the vertex cutter 0.0005 mm, less than the search resolves:
+    // every cell along it is split down to the smallest squares, more than a level's budget.
+    let part = slotted(6.0045, 0.0);
+    let c = ctx(stock(20.0, 10.0), Cutter::Flat { d: 6.0 }, slot_heights());
+    let plan = super::plan(&Waterline::default(), &c, &part).unwrap();
+    let w = warnings(&plan);
+    assert!(
+        w.iter().any(|d| d.code == code::UNREACHABLE
+            && d.message.contains("stopped near")
+            && d.message
+                .contains(&format!("{} drops", narrow::MAX_SEARCH_DROPS))),
+        "{:?}",
+        plan.diagnostics
+    );
+    assert_safe_and_tight(&part, &Cutter::Flat { d: 6.0 }, &plan, 0.0);
+}
+
+#[test]
+fn parts_the_net_sees_whole_get_no_warning() {
+    // Pockets with square corners, a boss, a dome and a freeform bump: nothing lies between
+    // the net's nodes or out of the tool's reach, and nothing is said.
+    let dome = hemisphere(10.0, 64, 24);
+    let bump = height_field(15.0, 30, |x, y| {
+        2.0 + 6.0 / (1.0 + (x * x + y * y) / 30.0) + 0.5 * m::cos(0.6 * x + 0.3 * y)
+    });
+    let island = pocket_with_island();
+    for (part, st, heights) in [
+        (&island, stock(25.0, 10.0), step(2.0)),
+        (&dome, stock(14.0, 10.0), step(1.0)),
+        (&bump, stock(16.0, 9.0), step(1.0)),
+    ] {
+        for cutter in [
+            Cutter::Flat { d: 4.0 },
+            Cutter::Ball { d: 4.0 },
+            Cutter::Bull { d: 4.0, r: 1.0 },
+        ] {
+            let c = ctx(st, cutter, heights);
+            let plan = super::plan(&Waterline::default(), &c, part).unwrap();
+            assert!(
+                warnings(&plan).is_empty(),
+                "{cutter:?}: {:?}",
+                plan.diagnostics
+            );
+        }
+    }
+    // The pocket's floor between the island and the walls is 5 mm wide: a 6 mm tool does not
+    // reach it, and each side of it is named on the floor's level.
+    let c = ctx(
+        stock(25.0, 10.0),
+        Cutter::Bull { d: 6.0, r: 1.0 },
+        step(2.0),
+    );
+    let plan = super::plan(&Waterline::default(), &c, &island).unwrap();
+    let w = warnings(&plan);
+    assert_eq!(w.len(), 4, "{:?}", plan.diagnostics);
+    assert!(w.iter().all(|d| {
+        d.code == code::UNREACHABLE
+            && d.message
+                .contains("on the level z = 4 is narrower than the tool")
+    }));
 }

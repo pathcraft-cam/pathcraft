@@ -139,10 +139,20 @@ impl Cutters<'_> {
         if height(&self.vertex, x)? <= limit {
             return Ok(x);
         }
-        match self.search(x, n, limit) {
+        let mut found = match self.search(x, n, limit) {
             Err(PlaceError::Unresolved { .. }) if n != fallback => self.search(b, fallback, limit),
             r => r,
+        };
+        // Another part of the boundary may run along the search's line within the gap (a wall
+        // parallel to a line of the net, the vertex cutter's width from it): no step along the
+        // line leaves it, a step across does.
+        let across = Vec2::new(-n.y, n.x);
+        for side in [across, -across] {
+            if matches!(found, Err(PlaceError::Unresolved { .. })) {
+                found = self.search(x, side, limit);
+            }
         }
+        found
     }
 
     /// `p` if the vertex cutter is free there, else the nearest free point from it along the
@@ -207,14 +217,15 @@ pub(crate) struct Net {
 }
 
 impl Net {
-    /// The net from `origin` with spacing `h` (`nx` by `ny` cells), heights by `base`.
+    /// The net from `origin` with spacing `h` (`nx` by `ny` cells), heights by `base`, and
+    /// `base`'s drops on its nodes, row by row.
     pub fn new(
         base: &DropCutter,
         origin: Vec2,
         h: f64,
         nx: usize,
         ny: usize,
-    ) -> Result<Net, DropError> {
+    ) -> Result<(Net, Vec<Option<Contact>>), DropError> {
         // Row by row on several cores (`crate::par`), each row's drops in order; the first
         // error in row order is the one a single pass over all nodes meets first.
         let rows: Vec<usize> = (0..=ny).collect();
@@ -255,13 +266,58 @@ impl Net {
                 }
             }
         }
-        Ok(Net {
+        Ok((
+            Net {
+                origin,
+                h,
+                nx,
+                ny,
+                values,
+            },
+            drops,
+        ))
+    }
+
+    /// A net like [`Net::new`]'s with heights only on the nodes `masked` accepts (not on the
+    /// border); every other node counts as blocked. `None`, with nothing dropped, when those
+    /// are more nodes than `drops` has left, which they are taken from.
+    pub fn masked(
+        base: &DropCutter,
+        origin: Vec2,
+        h: f64,
+        nx: usize,
+        ny: usize,
+        masked: &dyn Fn(Vec2) -> bool,
+        drops: &mut usize,
+    ) -> Result<Option<Net>, DropError> {
+        let node = |i: usize, j: usize| origin + Vec2::new(i as f64 * h, j as f64 * h);
+        let mut wanted: Vec<(usize, Vec3)> = Vec::new();
+        for j in 1..ny {
+            for i in 1..nx {
+                let p = node(i, j);
+                if masked(p) {
+                    if wanted.len() >= *drops {
+                        return Ok(None);
+                    }
+                    wanted.push((j * (nx + 1) + i, Vec3::new(p.x, p.y, 0.0)));
+                }
+            }
+        }
+        *drops -= wanted.len();
+        let points: Vec<Vec3> = wanted.iter().map(|w| w.1).collect();
+        let mut values = vec![f64::INFINITY; (nx + 1) * (ny + 1)];
+        for ((k, _), c) in wanted.iter().zip(base.drop_many(&points)?) {
+            if let Some(v) = values.get_mut(*k) {
+                *v = c.map_or(f64::NEG_INFINITY, |c| c.tip.z);
+            }
+        }
+        Ok(Some(Net {
             origin,
             h,
             nx,
             ny,
             values,
-        })
+        }))
     }
 
     pub fn node(&self, i: usize, j: usize) -> Vec2 {
@@ -419,7 +475,7 @@ impl Net {
 
     /// The vertex for the crossing on edge `id`: beside the boundary between its nodes, or,
     /// where the blocked node is on the border (no part there to find), at the free node (moved
-    /// inwards until the vertex cutter is free there).
+    /// inwards, or failing that across, until the vertex cutter is free there).
     fn crossing(&self, cut: &Cutters, id: usize, limit: f64) -> Result<Vec2, PlaceError> {
         let ((ai, aj), (bi, bj)) = self.edge_nodes(id);
         let (pa, pb) = (self.node(ai, aj), self.node(bi, bj));
@@ -430,8 +486,16 @@ impl Net {
             (pa, pb, vb)
         };
         if vblocked == f64::INFINITY {
+            // Inwards first; across, either way, where the room is a strip along that line.
             let inwards = unit(free - blocked).unwrap_or(Vec2::new(1.0, 0.0));
-            return cut.search(free, inwards, limit);
+            let across = Vec2::new(-inwards.y, inwards.x);
+            let mut found = cut.search(free, inwards, limit);
+            for n in [across, -across] {
+                if matches!(found, Err(PlaceError::Unresolved { .. })) {
+                    found = cut.search(free, n, limit);
+                }
+            }
+            return found;
         }
         cut.place(free, blocked, limit)
     }
