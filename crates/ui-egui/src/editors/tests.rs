@@ -472,7 +472,7 @@ fn each_operation_shows_the_shared_fields_its_strategy_reads() {
                 "/linking/retract",
             ],
         ),
-        // A chamfer runs along walls as a profile does: the same shared fields.
+        // A chamfer runs along walls as a profile does, but leaves the cut straight up: no lead-out.
         (
             "chamfer",
             &[
@@ -490,7 +490,6 @@ fn each_operation_shows_the_shared_fields_its_strategy_reads() {
                 "/feeds/ramp",
                 "/feeds/lead",
                 "/linking/lead_in",
-                "/linking/lead_out",
                 "/linking/retract",
             ],
         ),

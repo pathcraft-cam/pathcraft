@@ -35,8 +35,15 @@
 //! The path keeps `WALL_MARGIN` off the walls and the tip the same margin above its height, so
 //! that no rounded coordinate cuts into the bevel (a tip 0.001 mm high narrows the flank by
 //! 0.001·tan θ everywhere). With `heights.step_down` the bevel is cut in passes of growing
-//! depth on the same path; a higher pass is the same cone further from the part. Loops, arcs,
-//! leads and levels are `profile`'s (`track`).
+//! depth on the same path; a higher pass is the same cone further from the part. Loops, arcs
+//! and lead-ins are `profile`'s (`track`).
+//!
+//! **The way out.** A rapid is judged as the cylinder of the cutter's body radius from its tip
+//! (oracle.md §2, "Rapids"), and a cone in its own cut has stock within that radius: it cannot
+//! leave by a rapid. So every pass ends with a straight move up along the axis to the highest
+//! material (the stock's top, or the edge's where that is higher), which linking feeds like a
+//! plunge; the retract starts there. A lead-out has no place before that move, so the job's
+//! validation refuses one.
 
 #[cfg(test)]
 mod tests;
@@ -535,7 +542,9 @@ impl Strategy for Chamfer {
             let (lead_room, line_room) = track_rooms(&whole, waste, &edges, &allowed);
             let start = whole.first();
             for &z in &tips {
-                let (points, bends) = whole.lift(z);
+                let (mut points, mut bends) = whole.lift(z);
+                // The way out (module docs): straight up to the material's top.
+                crate::feed_out(&mut points, &mut bends, material_top);
                 chains.push(Chain {
                     points,
                     bends,

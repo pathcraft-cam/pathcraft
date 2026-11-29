@@ -796,6 +796,14 @@ impl Job {
                 let ca = ptr(&kind, "chamfer");
                 e.positive(ptr(&ca, "width"), c.width);
                 e.non_negative(ptr(&ca, "tip_offset"), c.tip_offset);
+                if op.linking.lead_out.is_some() {
+                    e.push(
+                        code::UNSUPPORTED,
+                        ptr(&ptr(at, "linking"), "lead_out"),
+                        "a chamfer leaves its cut straight up along the tool axis, at feed (a \
+                         cone cannot leave it by a rapid); remove `lead_out`",
+                    );
+                }
                 true
             }
             OpKind::Drill(d) => {

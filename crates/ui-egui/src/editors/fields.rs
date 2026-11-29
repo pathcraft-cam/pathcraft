@@ -856,7 +856,8 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     // two), its tool's note says why.
     let own_entries = kind == "adaptive";
     let levels = !matches!(kind, "drill" | "dropcutter");
-    let (lead_in, lead_out) = (walls || kind == "waterline", walls);
+    // A chamfer leaves its cut straight up at feed: a lead-in only, as a waterline.
+    let (lead_in, lead_out) = (walls || kind == "waterline", walls && !bevel);
     // The entry is essential where the tool goes down into material along the cut, a pocket's,
     // a profile's or a roughing level's: a tool that cannot plunge needs a ramp or a helix.
     let entry_first = walls || kind == "zlevel";

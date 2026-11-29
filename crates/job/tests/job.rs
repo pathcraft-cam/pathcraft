@@ -1173,6 +1173,15 @@ fn chamfer_parses_with_its_defaults_and_is_validated() {
             one("unsupported", &format!("{op}/tool"))
         );
     }
+    // It leaves the cut straight up: a lead-in is fine, a lead-out refused.
+    let mut leads = with_tool(json!({ "chamfer": { "width": 1 } }), mill.clone());
+    leads["setups"][0]["operations"][0]["linking"] = json!({ "lead_in": { "arc": { "r": 2 } } });
+    assert!(parse(&leads).is_ok());
+    leads["setups"][0]["operations"][0]["linking"] = json!({ "lead_out": { "arc": { "r": 2 } } });
+    assert_eq!(
+        located(&leads),
+        one("unsupported", &format!("{op}/linking/lead_out"))
+    );
     // It reads a drawing's curves and regions.
     let mut solid = with_tool(json!({ "chamfer": { "width": 1 } }), mill.clone());
     solid["parts"][0]["source"]["format"] = json!("stl");

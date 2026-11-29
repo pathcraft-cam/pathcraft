@@ -839,3 +839,63 @@ fn cli_and_mcp_run_adaptive_clearing_alike() {
     );
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+/// M5.5: the CLI and MCP accept the `chamfer` kind like any other: the corpus job of the
+/// chamfered block validates, `run` and `job_run` write the same verified program, and a bevel
+/// the tool's flank cannot cut is the strategy's error at its field through both.
+#[test]
+fn cli_and_mcp_run_a_chamfer_alike() {
+    let d = tempdir("chamfer");
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/22-chamfered-block");
+    for f in ["job.json", "part.dxf", "part.stl"] {
+        std::fs::copy(corpus.join(f), d.join(f)).unwrap();
+    }
+    let (code, v) = run(&d, &["validate", "job.json"]);
+    assert_eq!(code, 0, "{v}");
+    let (code, cli) = run(&d, &["run", "job.json", "-o", "cli.nc"]);
+    assert_eq!(code, 0, "{cli}");
+    assert_eq!(cli["value"]["report"]["pass"], json!(true), "{cli}");
+    assert_eq!(
+        cli["value"]["report"]["metrics"]["max_gouge_mm"],
+        json!(0.0),
+        "{cli}"
+    );
+    let mut wide: Value =
+        serde_json::from_slice(&std::fs::read(d.join("job.json")).unwrap()).unwrap();
+    wide["setups"][0]["operations"][0]["kind"]["chamfer"]["width"] = json!(4.8);
+    std::fs::write(
+        d.join("wide.json"),
+        serde_json::to_vec_pretty(&wide).unwrap(),
+    )
+    .unwrap();
+    let pointer = "/setups/0/operations/0/kind/chamfer/width";
+    let (code, v) = run(&d, &["run", "wide.json", "-o", "wide.nc"]);
+    assert_ne!(code, 0, "{v}");
+    assert_eq!(v["error"]["code"], json!("invalid_value"), "{v}");
+    assert_eq!(v["error"]["location"]["pointer"], json!(pointer), "{v}");
+    assert!(!d.join("wide.nc").exists());
+    let (code, r) = mcp(
+        &["--root", d.to_str().unwrap()],
+        &[
+            call_tool(
+                1,
+                "job_run",
+                json!({ "path": "job.json", "output": "mcp.nc" }),
+            ),
+            call_tool(2, "job_run", json!({ "path": "wide.json" })),
+        ],
+    );
+    assert_eq!(code, 0);
+    let (err, v) = tool_result(&r[0]);
+    assert!(!err, "{v}");
+    assert_eq!(v["value"]["report"], cli["value"]["report"]);
+    assert_eq!(
+        std::fs::read(d.join("cli.nc")).unwrap(),
+        std::fs::read(d.join("mcp.nc")).unwrap()
+    );
+    let (err, v) = tool_result(&r[1]);
+    assert!(err, "{v}");
+    assert_eq!(v["code"], json!("invalid_value"), "{v}");
+    assert_eq!(v["location"]["pointer"], json!(pointer), "{v}");
+    std::fs::remove_dir_all(&d).unwrap();
+}

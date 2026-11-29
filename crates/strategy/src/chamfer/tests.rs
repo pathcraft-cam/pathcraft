@@ -198,11 +198,18 @@ fn the_flank_cuts_the_bevel_with_the_tip_below_it_and_the_centre_off_the_wall() 
     let chain = &p.toolpath.chains[0];
     // The tip: 2 mm of bevel (90°: as deep as wide) and 0.5 mm of offset below the edge at 0,
     // the margin above that.
-    assert!(chain.points.iter().all(|q| q.z == -2.5 + WALL_MARGIN));
+    let (exit, cut) = chain.points.split_last().unwrap();
+    assert!(cut.iter().all(|q| q.z == -2.5 + WALL_MARGIN));
+    // The way out: straight up to the stock's top from where the loop closes, at feed, so that
+    // no rapid starts with the cone in its cut.
+    let end = cut.last().unwrap();
+    assert_eq!((exit.x, exit.y, exit.z), (end.x, end.y, 0.0));
+    assert_eq!(chain.bends.len() + 1, chain.points.len());
+    assert_eq!(chain.bends.last(), Some(&Bend::Straight));
+    assert_eq!(cut.first().map(|q| q.xy()), Some(end.xy()));
     // The centre: the cone is 1 + 0.5 = 1.5 mm wide there, plus the margin, everywhere.
     let off = 1.5 + WALL_MARGIN;
     let pts = dense(chain);
-    assert_eq!(pts.first(), pts.last());
     for q in &pts {
         let dx = (0.0 - q.x).max(q.x - 40.0).max(0.0);
         let dy = (0.0 - q.y).max(q.y - 20.0).max(0.0);

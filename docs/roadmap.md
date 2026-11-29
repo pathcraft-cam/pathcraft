@@ -885,6 +885,24 @@ Items that belong to no work package yet. Remove an item when a package takes it
   flipped setup) drops out of what the next level is checked against, and a pass through the
   void under it is not measured, so a lower level can still cut it deeper than a step.
 
+**Cone cutters (`strategy::chamfer`)**
+
+- Linking has no way out of a cut for a cone cutter: a rapid is judged as the cylinder of the
+  cutter's body radius from its tip (oracle.md §2, "Rapids"), so a retract from the depth of a
+  cone's own cut is `rapid_contact`. Each cone operation ends its chains with a feed move up to
+  the material's top instead (`strategy::feed_out`) and refuses lead-outs. A shared feed-out to
+  the material top in linking, for cone cutters, would replace the per-strategy exits and allow
+  lead-outs.
+- The part derived from a drawing (D36, `reference::derive`, an owner path) has no bevel, so a
+  setup with a `chamfer` needs `verify_part` (`unsupported` at `verify_part` without it). An arm
+  for `chamfer` in the reference is the owner's to assign.
+- `chamfer` knows the regions it bevels and nothing that stands higher beside them: a wall
+  above the edge's height within the cone's reach (a bevel on a pocket's floor step, a boss
+  beside a taller boss) is found by the oracle against `verify_part`, not by the plan.
+  Reading the in-process material or a 3D part for the cone above the edge would report it as
+  `unreachable` when planning.
+- `op.region` shows no cut area for `chamfer` (`unsupported`).
+
 **Desktop UI, engine and front ends**
 
 - *Save as…* of a built-in example (M5.28) keeps its relative part paths and warns

@@ -156,7 +156,11 @@ struct Entry {
 
 /// A DXF (R12-style ENTITIES only, `$INSUNITS` `units`: 1 inch, 4 mm) of closed LWPOLYLINEs
 /// (`(x, y, bulge)` vertices) and CIRCLEs (`(x, y, r)`).
-fn dxf(units: u8, polys: &[Vec<(f64, f64, f64)>], circles: &[(f64, f64, f64)]) -> String {
+pub(crate) fn dxf(
+    units: u8,
+    polys: &[Vec<(f64, f64, f64)>],
+    circles: &[(f64, f64, f64)],
+) -> String {
     let mut t = format!(
         "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n{units}\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n"
     );
@@ -682,7 +686,7 @@ const ENTRIES_CONE: &[Entry] = &[Entry {
 /// A block `w` × `d` × `h` from the origin whose four top edges are bevelled `width` wide and
 /// `depth` deep, the corners mitred: a closed mesh of the bottom, the four walls up to
 /// `h − depth`, the four bevel faces and the top, which is `width` smaller on every side.
-fn chamfered_block(w: f64, d: f64, h: f64, width: f64, depth: f64) -> Mesh {
+pub(crate) fn chamfered_block(w: f64, d: f64, h: f64, width: f64, depth: f64) -> Mesh {
     let ring = |inset: f64, z: f64| {
         [
             Vec3::new(inset, inset, z),

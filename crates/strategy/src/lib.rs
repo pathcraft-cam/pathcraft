@@ -228,6 +228,29 @@ impl Chain {
     }
 }
 
+/// Ends a cone cutter's chain with its way out of the cut: a straight move from the last of
+/// `points` up along the axis (+Z) to `material_top`, the highest material around the cut,
+/// with its entry in `bends` when the chain has bends; nothing when the chain ends at or above
+/// that height. Linking feeds such a move like a plunge.
+///
+/// A rapid is judged as the cylinder of the cutter's body radius from its tip (oracle.md §2,
+/// "Rapids"), and a V-bit, chamfer mill or engraver in its own cut has stock within that
+/// radius, so linking's retract from the cut's depth would be a `rapid_contact`. Every
+/// operation that cuts with a cone ends its chains with this move (`chamfer`); a lead-out has
+/// no place before it, so such an operation refuses one in the job's validation.
+pub(crate) fn feed_out(points: &mut Vec<Vec3>, bends: &mut Vec<Bend>, material_top: f64) {
+    let Some(&last) = points.last() else {
+        return;
+    };
+    if last.z.is_nan() || material_top.is_nan() || last.z >= material_top {
+        return;
+    }
+    if bends.len() + 1 == points.len() {
+        bends.push(Bend::Straight);
+    }
+    points.push(Vec3::new(last.x, last.y, material_top));
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
     Warning,

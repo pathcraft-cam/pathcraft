@@ -225,7 +225,7 @@
       ]
     },
     "Chamfer": {
-      "description": "Bevels the top edges of the selected regions of a 2D part with the flank of a chamfer mill\nor V-bit, in one pass or, with `heights.step_down`, in passes of growing depth along the same\npath. The edges lie at `heights.top` (default: the stock top). The bevel is `width` wide\nacross the tool axis and `width` / tan(half the tool's included angle) deep, so a 90° tool\ncuts it as deep as wide. `heights.bottom`, when set, is the floor beside the edges: a tip\nthat would run below it is an error.",
+      "description": "Bevels the top edges of the selected regions of a 2D part with the flank of a chamfer mill\nor V-bit, in one pass or, with `heights.step_down`, in passes of growing depth along the same\npath. The edges lie at `heights.top` (default: the stock top). The bevel is `width` wide\nacross the tool axis and `width` / tan(half the tool's included angle) deep, so a 90° tool\ncuts it as deep as wide. `heights.bottom`, when set, is the floor beside the edges: a tip\nthat would run below it is an error. Each pass leaves the cut straight up at feed, so a\n`linking.lead_out` is `unsupported`.",
       "type": "object",
       "properties": {
         "direction": {

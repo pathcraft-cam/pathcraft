@@ -671,7 +671,8 @@ pub struct Tabs {
 /// path. The edges lie at `heights.top` (default: the stock top). The bevel is `width` wide
 /// across the tool axis and `width` / tan(half the tool's included angle) deep, so a 90° tool
 /// cuts it as deep as wide. `heights.bottom`, when set, is the floor beside the edges: a tip
-/// that would run below it is an error.
+/// that would run below it is an error. Each pass leaves the cut straight up at feed, so a
+/// `linking.lead_out` is `unsupported`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Chamfer {
