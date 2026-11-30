@@ -343,11 +343,9 @@ pub fn adaptive_params(a: &pathcraft_job::Adaptive, ctx: &Context) -> adaptive::
 /// cached plan of the others needs no key of the earlier operations (architecture §9 "Reuse").
 pub fn reads_material(kind: &OpKind) -> bool {
     match kind {
-        OpKind::Facing(_)
-        | OpKind::Profile(_)
-        | OpKind::Drill(_)
-        | OpKind::Waterline(_)
-        | OpKind::Vcarve(_) => false,
+        OpKind::Facing(_) | OpKind::Profile(_) | OpKind::Drill(_) | OpKind::Waterline(_) => false,
+        // A flat-bottom carving reports what the earlier operations left on its floor.
+        OpKind::Vcarve(v) => v.flat_bottom,
         OpKind::Pocket(p) => p.rest || p.feed_modulation,
         // The shank and the holder clear what the earlier operations left (`dropcutter::body`).
         OpKind::Dropcutter(_) => true,

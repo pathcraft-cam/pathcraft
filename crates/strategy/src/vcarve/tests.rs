@@ -132,7 +132,7 @@ fn ctx(curves: Vec<Polyline>, tool: Tool) -> Context {
 }
 
 fn carve(c: &Context) -> Result<Plan, StrategyError> {
-    plan(&OpKind::Vcarve(Vcarve {}), c)
+    plan(&OpKind::Vcarve(Vcarve::default()), c)
 }
 
 /// The boundary of the context's regions as straight edges (arcs within 1e-7 mm).
@@ -759,7 +759,7 @@ fn only_a_v_bit_carves() {
                 cutter.kind()
             )
         );
-        let e = Vcarve {}.plan(&c).unwrap_err();
+        let e = Vcarve::default().plan(&c).unwrap_err();
         assert_eq!(e.code, code::UNSUPPORTED, "{name}");
         assert_eq!(e.pointer, format!("{OP}/tool"));
         assert!(
@@ -810,7 +810,7 @@ fn only_a_v_bit_carves() {
             "{cutter:?}"
         );
     }
-    assert!(!crate::reads_material(&OpKind::Vcarve(Vcarve {})));
+    assert!(!crate::reads_material(&OpKind::Vcarve(Vcarve::default())));
 }
 
 /// Rule 7: every tool-axis policy is matched, and only fixed +Z is carved.
@@ -1218,3 +1218,5 @@ fn a_disc_narrower_than_the_tip_flat_names_its_plunge() {
             .all(|d| !d.message.contains("0.000 mm"))
     );
 }
+
+mod flat;

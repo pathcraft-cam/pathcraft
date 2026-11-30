@@ -840,8 +840,14 @@ impl Job {
                 }
                 true
             }
-            OpKind::Vcarve(_) => {
+            OpKind::Vcarve(v) => {
                 self.vcarve_fields(e, at, op);
+                if v.flat_bottom && op.heights.bottom.is_none() {
+                    e.invalid(
+                        ptr(&ptr(at, "heights"), "bottom"),
+                        "required with `flat_bottom`: the height of the carving's flat floor",
+                    );
+                }
                 true
             }
             OpKind::Drill(d) => {
