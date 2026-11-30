@@ -691,6 +691,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Move the parts at least a tool diameter apart, or hold this part another way.",
     ),
     e(
+        "tab_not_bridged",
+        "Tabs do not reach across the cut",
+        "A tab's width is the span of the path left uncut. The tool cuts its radius into that \
+         span from either end, so a tab no wider than the tool keeps a piece of the wall but \
+         nothing that joins the part to the stock, and the part may come free.",
+        "Make the tabs wider than the tool diameter, or use a smaller tool for the profile.",
+    ),
+    e(
         "off_part",
         "Passes beyond the part",
         "Stretches of the passes have no part beneath the cutter; there the cutter runs at the \

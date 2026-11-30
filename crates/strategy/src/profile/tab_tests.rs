@@ -10,6 +10,7 @@ use super::*;
 use crate::plan;
 use pathcraft_geom::Vec3;
 use pathcraft_geom::Vertex;
+use pathcraft_geom::m;
 use pathcraft_job::OpKind;
 
 /// The tool radius of `ctx`.
@@ -175,16 +176,22 @@ fn tabs_on_the_corners_of_one_square_move_onto_its_walls() {
     }
 }
 
-/// A tab that fits on no wall is an error that names the region and the width: a 3 mm square
-/// has no wall for a 4 mm tab, and a 1.2 mm tab keeps next to nothing between the end discs of
-/// a 6 mm tool.
+/// A tab that keeps next to nothing of the wall is an error that names the region and the
+/// width: a 0.5 mm square has no wall for a 4 mm tab, and a 1.2 mm tab keeps next to nothing
+/// between the end discs of a 6 mm tool.
 #[test]
 fn tabs_that_cannot_hold_are_refused() {
-    let e = plan(&with_tabs(1, 4.0), &ctx(vec![rect(0.0, 0.0, 3.0, 3.0)])).unwrap_err();
+    let e = plan(&with_tabs(1, 4.0), &ctx(vec![rect(0.0, 0.0, 0.5, 0.5)])).unwrap_err();
     assert_eq!(e.code, code::INVALID_VALUE);
     assert!(e.pointer.ends_with("/kind/profile/tabs/width"), "{e:?}");
     assert!(e.message.contains("region 0"), "{}", e.message);
-    assert!(e.message.contains("3.000 mm"), "{}", e.message);
+    assert!(e.message.contains("keep only 0."), "{}", e.message);
+    // A 3 mm square has no seat for a 4 mm tab either, but the tab at the rule's place keeps
+    // the whole 3 mm wall under it.
+    let small = rect(0.0, 0.0, 3.0, 3.0);
+    let p = plan(&with_tabs(1, 4.0), &ctx(vec![small.clone()])).unwrap();
+    let pieces = held_pieces(&p, &small, OUT);
+    assert!(pieces.len() == 1 && pieces[0] > 2.5, "{pieces:?}");
     let e = plan(&with_tabs(2, 1.2), &ctx(vec![rect(0.0, 0.0, 40.0, 20.0)])).unwrap_err();
     assert_eq!(e.code, code::INVALID_VALUE);
     assert!(e.pointer.ends_with("/kind/profile/tabs/width"), "{e:?}");
@@ -417,7 +424,7 @@ fn the_held_width_is_what_the_material_shows() {
         let hold = tabs::Hold {
             path: &path,
             span: (s0, s0 + 4.0),
-            side: Side::Right,
+            offset: -(R - OUT),
             radius: R,
             cuts: &cuts,
             wall: None,
@@ -505,14 +512,18 @@ fn inside_and_on_tabs_are_measured_too() {
         .count();
     assert_eq!(low, 2);
     // Four tabs on a square: the rule's places are its corners, where the tool on either side
-    // of a 4 mm tab cuts the whole inner wall.
+    // of a 4 mm tab would cut the whole inner wall. The tabs move off the corners by what
+    // the tool takes beside them, and keep their wall on both sides.
     let square = rect(0.0, 0.0, 20.0, 20.0);
-    let e = plan(&tabbed(ProfileSide::On, 4, 4.0), &ctx(vec![square.clone()])).unwrap_err();
-    assert_eq!(e.code, code::INVALID_VALUE);
-    assert!(e.pointer.ends_with("/kind/profile/tabs/width"), "{e:?}");
-    assert!(e.message.contains("curve 0"), "{}", e.message);
-    // Wide enough to reach past the corner on both sides, they hold.
-    assert!(plan(&tabbed(ProfileSide::On, 4, 12.0), &ctx(vec![square])).is_ok());
+    let p = plan(&tabbed(ProfileSide::On, 4, 4.0), &ctx(vec![square.clone()])).unwrap();
+    for out in [R - OUT, -(R - OUT)] {
+        let pieces = held_pieces(&p, &square, out);
+        assert_eq!(pieces.len(), 4, "{out}: {pieces:?}");
+        assert!(
+            pieces.iter().all(|l| (l - straight(4.0)).abs() < 0.03),
+            "{out}: {pieces:?}"
+        );
+    }
 }
 
 /// A width that is no length is an error, not a panic or a plan without tabs.
@@ -551,4 +562,345 @@ fn a_sheet_of_tabbed_parts_is_measured_within_the_caps() {
         .filter(|c| c.points[0].z == -6.0)
         .count();
     assert_eq!(low, 144 * 4);
+}
+
+/// Whether a tab of the plan was reported as not reaching across the cut.
+fn unbridged(p: &Plan) -> bool {
+    p.diagnostics
+        .iter()
+        .any(|d| d.code == code::TAB_NOT_BRIDGED && d.severity == Severity::Warning)
+}
+
+/// The material of the lowest level as a raster (cells of 0.15 mm): what no tool position
+/// reaches, flooded from the stock around the cut. `joined(p)`: whether the uncut material at
+/// `p` is connected to that stock.
+struct Flood {
+    min: Vec2,
+    nx: usize,
+    ny: usize,
+    /// Per cell: reached from the stock through uncut material.
+    reached: Vec<bool>,
+}
+
+const CELL: f64 = 0.15;
+
+impl Flood {
+    fn new(p: &Plan) -> Flood {
+        let cuts = low_cuts(p);
+        let (mut lo, mut hi) = (
+            v(f64::INFINITY, f64::INFINITY),
+            v(f64::NEG_INFINITY, f64::NEG_INFINITY),
+        );
+        for &(a, b) in &cuts {
+            for q in [a, b] {
+                lo = v(lo.x.min(q.x), lo.y.min(q.y));
+                hi = v(hi.x.max(q.x), hi.y.max(q.y));
+            }
+        }
+        // A band of stock around everything the tool reaches.
+        let pad = R + 2.0;
+        let min = v(lo.x - pad, lo.y - pad);
+        let nx = ((hi.x + pad - min.x) / CELL).ceil() as usize;
+        let ny = ((hi.y + pad - min.y) / CELL).ceil() as usize;
+        let mut cut = vec![false; nx * ny];
+        // Discs along the path, 0.1 mm apart.
+        let reach = (R / CELL).ceil() as isize + 1;
+        let mut stamp = |q: Vec2| {
+            let (cx, cy) = (
+                ((q.x - min.x) / CELL) as isize,
+                ((q.y - min.y) / CELL) as isize,
+            );
+            for iy in (cy - reach).max(0)..=(cy + reach).min(ny as isize - 1) {
+                for ix in (cx - reach).max(0)..=(cx + reach).min(nx as isize - 1) {
+                    let c = v(
+                        min.x + (ix as f64 + 0.5) * CELL,
+                        min.y + (iy as f64 + 0.5) * CELL,
+                    );
+                    if (c - q).length() <= R {
+                        cut[iy as usize * nx + ix as usize] = true;
+                    }
+                }
+            }
+        };
+        for &(a, b) in &cuts {
+            let len = (b - a).length();
+            let m = (len / 0.1).ceil().max(1.0) as usize;
+            for j in 0..=m {
+                stamp(a + (b - a) * (j as f64 / m as f64));
+            }
+        }
+        // From the corner of the band, through uncut cells.
+        let mut reached = vec![false; nx * ny];
+        let mut stack = vec![0usize];
+        reached[0] = true;
+        while let Some(k) = stack.pop() {
+            let (ix, iy) = (k % nx, k / nx);
+            let mut go = |jx: usize, jy: usize| {
+                let j = jy * nx + jx;
+                if !cut[j] && !reached[j] {
+                    reached[j] = true;
+                    stack.push(j);
+                }
+            };
+            if ix > 0 {
+                go(ix - 1, iy);
+            }
+            if ix + 1 < nx {
+                go(ix + 1, iy);
+            }
+            if iy > 0 {
+                go(ix, iy - 1);
+            }
+            if iy + 1 < ny {
+                go(ix, iy + 1);
+            }
+        }
+        Flood {
+            min,
+            nx,
+            ny,
+            reached,
+        }
+    }
+
+    fn joined(&self, q: Vec2) -> bool {
+        let (ix, iy) = (
+            ((q.x - self.min.x) / CELL) as usize,
+            ((q.y - self.min.y) / CELL) as usize,
+        );
+        assert!(ix < self.nx && iy < self.ny);
+        self.reached[iy * self.nx + ix]
+    }
+}
+
+/// A tab narrower than the tool keeps a piece of the wall but no bridge: the end discs meet
+/// across it and the part is free. The plan says so in a warning (the meaning of `width` is
+/// D76); a tab wide enough to bridge has none, and its part is joined to the stock.
+#[test]
+fn a_tab_that_does_not_bridge_the_cut_is_warned_about() {
+    let part = rect(0.0, 0.0, 40.0, 20.0);
+    for (width, bridges) in [(4.0, false), (5.9, false), (6.2, true), (7.0, true)] {
+        let p = plan(&with_tabs(2, width), &ctx(vec![part.clone()])).unwrap();
+        assert_eq!(Flood::new(&p).joined(v(20.0, 10.0)), bridges, "{width}");
+        // Under half a millimetre of bridge is warned about as well.
+        assert_eq!(unbridged(&p), width < 6.5, "{width}");
+    }
+    let p = plan(&with_tabs(2, 4.0), &ctx(vec![part])).unwrap();
+    let d: Vec<_> = p
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == code::TAB_NOT_BRIDGED)
+        .collect();
+    assert_eq!(d.len(), 1, "one warning for both tabs");
+    assert!(d[0].pointer.ends_with("/kind/profile/tabs/width"));
+    for text in ["2 tab(s)", "region 0", "6.5 mm", "D76"] {
+        assert!(d[0].message.contains(text), "{}", d[0].message);
+    }
+    // The reviewer's case: diagonal squares, one 4 mm tab each, both free of the stock.
+    let p = plan(&with_tabs(1, 4.0), &ctx(squares(2))).unwrap();
+    assert!(unbridged(&p));
+    let f = Flood::new(&p);
+    assert!(!f.joined(v(5.0, 5.0)) && !f.joined(v(19.2, 19.2)));
+    let p = plan(&with_tabs(1, 7.0), &ctx(squares(2))).unwrap();
+    assert!(!unbridged(&p));
+    let f = Flood::new(&p);
+    assert!(f.joined(v(5.0, 5.0)) && f.joined(v(19.2, 19.2)));
+}
+
+/// A sharp corner of the loop on the stock's side frees a tab as a corner of the part does:
+/// the tool on either side of the corner cuts the stock's wall away. Tabs keep off such
+/// corners by what the tool takes beside them.
+#[test]
+fn tabs_keep_off_the_corners_of_the_loop_on_the_stock_side() {
+    // An L (29.3 x 16.0, arms 7.0 wide): its one tab would sit in the inside corner.
+    let l = Polyline::new(
+        [
+            (0.0, 0.0),
+            (29.3, 0.0),
+            (29.3, 7.0),
+            (7.0, 7.0),
+            (7.0, 16.0),
+            (0.0, 16.0),
+        ]
+        .iter()
+        .map(|&(x, y)| Vertex::line(v(x, y)))
+        .collect(),
+        true,
+    )
+    .unwrap();
+    for count in [1, 2, 3] {
+        let p = plan(&with_tabs(count, 6.844), &ctx(vec![l.clone()])).unwrap();
+        assert!(!unbridged(&p), "{count}");
+        assert!(Flood::new(&p).joined(v(3.5, 3.5)), "{count}");
+    }
+    // Inside profiles: the slug is what comes free, and the loop's corners are on its side.
+    for (w, h, count, width) in [
+        (30.0, 30.0, 4, 7.0),
+        (40.0, 20.0, 4, 7.5),
+        (40.0, 20.0, 2, 8.0),
+    ] {
+        let p = plan(
+            &tabbed(ProfileSide::Inside, count, width),
+            &ctx(vec![rect(0.0, 0.0, w, h)]),
+        )
+        .unwrap();
+        assert!(!unbridged(&p), "{w} x {h}, {count} x {width}");
+        assert!(Flood::new(&p).joined(v(w / 2.0, h / 2.0)), "{w} x {h}");
+    }
+    // Narrower than the tool, the slug is free and the plan says so.
+    let p = plan(
+        &tabbed(ProfileSide::Inside, 4, 5.5),
+        &ctx(vec![rect(0.0, 0.0, 40.0, 20.0)]),
+    )
+    .unwrap();
+    assert!(unbridged(&p));
+    assert!(!Flood::new(&p).joined(v(20.0, 10.0)));
+}
+
+/// A closed polygon of `n` corners on the ellipse with half axes `a` and `b`.
+fn polygon(n: usize, a: f64, b: f64) -> Polyline {
+    Polyline::new(
+        (0..n)
+            .map(|k| {
+                let t = 2.0 * m::PI * k as f64 / n as f64;
+                Vertex::line(v(a * m::cos(t), b * m::sin(t)))
+            })
+            .collect(),
+        true,
+    )
+    .unwrap()
+}
+
+/// A curve drawn as a polygon (DXF and SVG curves are) takes tabs like the curve: its slight
+/// corners are no barriers.
+#[test]
+fn polygons_that_stand_for_curves_take_tabs() {
+    for n in [24, 48, 96, 360] {
+        for (count, width) in [(2, 7.0), (4, 4.0), (3, 2.5)] {
+            let part = polygon(n, 20.0, 12.0);
+            let p = plan(&with_tabs(count, width), &ctx(vec![part.clone()]));
+            let p = p.unwrap_or_else(|e| panic!("{n} corners, {count} x {width}: {}", e.message));
+            let pieces = held_pieces(&p, &part, OUT);
+            assert_eq!(pieces.len(), count as usize, "{n}: {pieces:?}");
+            assert_eq!(unbridged(&p), width < 6.5);
+            assert_eq!(
+                Flood::new(&p).joined(v(0.0, 0.0)),
+                width > 6.5,
+                "{n}, {width}"
+            );
+        }
+    }
+    // A 720-gon of radius 10 is a disc.
+    let p = plan(&with_tabs(3, 7.0), &ctx(vec![polygon(720, 10.0, 10.0)])).unwrap();
+    assert!(!unbridged(&p));
+    assert!(Flood::new(&p).joined(v(0.0, 0.0)));
+}
+
+/// Many narrow tabs: where a tab finds no place ahead of the one before it, it takes the
+/// place behind and the tabs before it move back. Every tab keeps its piece of the wall.
+#[test]
+fn crowded_tabs_make_room_for_one_another() {
+    let part = rect(0.0, 0.0, 40.0, 20.0);
+    for count in [20, 26, 31, 33, 40] {
+        let p = plan(&with_tabs(count, 2.0), &ctx(vec![part.clone()]));
+        let p = p.unwrap_or_else(|e| panic!("{count} tabs: {}", e.message));
+        // Tabs pushed against one another stand as one piece, as wide as they are together.
+        let pieces = held_pieces(&p, &part, OUT);
+        let mut tabs = 0;
+        for l in &pieces {
+            let k = ((l - straight(2.0)) / 2.0).round();
+            assert!(
+                (l - straight(2.0) - 2.0 * k).abs() < 0.03,
+                "{count}: {pieces:?}"
+            );
+            tabs += 1 + k as u32;
+        }
+        assert_eq!(tabs, count, "{count}: {pieces:?}");
+    }
+    // More than the walls take is still an error.
+    let e = plan(&with_tabs(64, 2.0), &ctx(vec![part])).unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE);
+    assert!(e.pointer.ends_with("/kind/profile/tabs/width"), "{e:?}");
+}
+
+/// Random layouts, outside and inside, judged by connection: a plan without the warning joins
+/// every part (inside: the slug) to the stock; tabs narrower than the tool are always warned
+/// about.
+#[test]
+fn random_layouts_without_a_warning_join_every_part_to_the_stock() {
+    let mut rng = Rng(0xb21d_6e00);
+    let (mut joined, mut warned, mut refused) = (0, 0, 0);
+    for round in 0..60 {
+        let n = 1 + (rng.next() * 3.0) as usize;
+        let count = 1 + (rng.next() * 3.0) as u32;
+        let width = rng.range(4.5, 10.0);
+        let inside = rng.next() < 0.3;
+        let mut parts: Vec<(f64, f64, f64, f64)> = Vec::new();
+        for _ in 0..if inside { 1 } else { n } {
+            let (w, h) = (rng.range(14.0, 30.0), rng.range(14.0, 30.0));
+            let gap = rng.range(1.0, 9.0);
+            let (x, y) = match parts.last() {
+                None => (0.0, 0.0),
+                Some(&(_, y0, x1, y1)) => {
+                    if rng.next() < 0.5 {
+                        (x1 + gap, y0 + rng.range(-4.0, 4.0))
+                    } else {
+                        (x1 + gap * 0.7, y1 + gap * 0.7)
+                    }
+                }
+            };
+            parts.push((x, y, x + w, y + h));
+        }
+        let outlines: Vec<Polyline> = parts
+            .iter()
+            .map(|&(x0, y0, x1, y1)| rect(x0, y0, x1, y1))
+            .collect();
+        let mut c = ctx(outlines);
+        c.stock.min = Vec3::new(-20.0, -20.0, -21.0);
+        c.stock.max = Vec3::new(200.0, 200.0, 0.0);
+        let side = if inside {
+            ProfileSide::Inside
+        } else {
+            ProfileSide::Outside
+        };
+        let what = format!("round {round}: {parts:?}, {count} x {width}, inside {inside}");
+        let p = match plan(&tabbed(side, count, width), &c) {
+            Ok(p) => p,
+            Err(e) => {
+                assert_eq!(e.code, code::INVALID_VALUE, "{what}: {e:?}");
+                refused += 1;
+                continue;
+            }
+        };
+        if unbridged(&p) {
+            warned += 1;
+            continue;
+        }
+        assert!(
+            width >= 6.5,
+            "{what}: no warning for a tab narrower than the tool"
+        );
+        let f = Flood::new(&p);
+        for &(x0, y0, x1, y1) in &parts {
+            assert!(f.joined(v(0.5 * (x0 + x1), 0.5 * (y0 + y1))), "{what}");
+        }
+        joined += 1;
+    }
+    assert!(joined >= 20 && warned >= 10, "{joined} {warned} {refused}");
+}
+
+/// The measure scales with the tool: a 0.1 mm cutter's tabs are judged as a 6 mm cutter's
+/// sixty times as wide, not refused for the 0.05 mm the measure stands off the wall.
+#[test]
+fn tabs_of_a_tiny_tool_are_measured_in_proportion() {
+    let mut c = ctx(vec![rect(0.0, 0.0, 4.0, 2.0)]);
+    c.tool = super::tests::tool(0.1);
+    // 4 mm with a 6 mm tool is 0.0667 mm here: wall enough, no bridge.
+    let p = plan(&with_tabs(2, 4.0 / 60.0), &c).unwrap();
+    assert!(unbridged(&p));
+    let p = plan(&with_tabs(2, 0.2), &c).unwrap();
+    assert!(!unbridged(&p));
+    // 1.2 mm with a 6 mm tool keeps next to nothing, and so does 0.02 mm here.
+    let e = plan(&with_tabs(2, 0.02), &c).unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE);
 }

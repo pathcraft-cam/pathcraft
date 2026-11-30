@@ -388,6 +388,12 @@ impl Traced {
         }
     }
 
+    /// The piece of the curve that edge `edge` stands for, as a number: the edges of one arc
+    /// share theirs, every straight edge has its own.
+    pub fn piece_at(&self, edge: usize) -> Option<usize> {
+        self.tag.get(edge).copied()
+    }
+
     fn edge_count(&self) -> usize {
         self.tag.len()
     }

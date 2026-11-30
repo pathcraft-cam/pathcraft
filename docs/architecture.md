@@ -465,37 +465,54 @@ regions offset by the tool radius plus `allowance_xy` plus the wall margin, or t
 (the first on ties) and running in the cut direction, with loop length L and n tabs, tab k is
 centred at (k + ½)·L/n and spans `width` along the loop.
 
-* **A tab holds only along a wall.** What a tab leaves is the slot over its span less the discs
-  the tool cuts at the ends of the stretches beside it. Where the tool turns about a corner of
-  the part (a *pivot*: an arc of the loop, bending towards the material that remains, whose
-  radius is the offset) every tool position touches that one corner, and a tab there keeps none
-  of the wall: the part would be cut free. So a tab lies within one *seat*, a stretch of the
-  loop between two pivots. A tab whose span at the rule's place touches a pivot moves along
-  the loop to the nearest place where it lies in a seat (backwards on ties), not before the end
-  of the tab placed before it; a tab that the rule already puts in a seat stays there. When no
-  seat is left for a tab, the operation is refused (`invalid_value` at `tabs/width`).
+* **A tab holds only where the cut has a wall on both sides.** What a tab leaves is the slot
+  over its span less the discs the tool cuts at the ends of the stretches beside it. Where the
+  loop turns more tightly than the tool is round, the wall on the inside of the turn shrinks
+  to a point (the tool turning about a corner of the part: every tool position touches that
+  one corner) or is cut away from both sides (a sharp corner of the loop, on the stock's side
+  of an outside profile and on the slug's side of an inside one), and a tab there keeps
+  nothing of it. A *turn* is an arc of the loop or a corner between two of its pieces (corners
+  within 0.1 mm of loop are one). A turn of angle θ and radius R (0 for a corner) below twice
+  the tool radius r takes wall on its inside: R·θ − max(R − r, 0)·θ along itself and, when R
+  is below r, the stretch on either side where the tool beyond the turn cuts the wall
+  (max(r − R, 0)·tan(θ/2) between straight legs). When that is more than a quarter of the tab
+  width, the turn with those stretches is a *barrier*; slighter turns, such as the corners of
+  a polygon that stands for a curve, are not.
+* **Seats.** A tab lies within one *seat*, a stretch of the loop between two barriers. A tab
+  whose span at the rule's place touches a barrier moves along the loop to the nearest place
+  where it lies in a seat (backwards on ties), not before the end of the tab placed before
+  it; when that leaves it no place, it takes the nearest place behind and the tabs before it
+  move back to make room. A tab that the rule already puts in a seat stays there. When the
+  tabs do not fit in the seats, the operation is refused (`invalid_value` at `tabs/width`); a
+  loop of one region without any seat as long as a tab keeps its tabs at the rule's places,
+  for the measure to judge.
 * **Several regions on one loop.** A loop of an outside profile that goes around several
   regions (they are closer together than the tool, "Unreachable material" below) gives every
   region its `count` tabs, so none is cut free without one. A point of the loop belongs to the
   region whose outline is nearest; a region's *runs* are its points in loop order, of length Lᵢ
   together, and its tab k is centred at (k + ½)·Lᵢ/n along them. Its seats are its runs less
-  the pivots and less the places where the tool does not touch its outline (the loop across
+  the barriers and less the places where the tool does not touch its outline (the loop across
   the mouth of a gap), so a tab is never divided between two runs. A region with none of the
   loops around its group gets no tab and a `no_tab` warning; the uncut material between the
   regions holds it.
-* **Every tab is measured.** The held width of a tab is the length of the cut's wall, on the
-  side of the material that remains (for `on`, the lesser of both sides), 0.05 mm inside the
-  slot, that no tool position below the tab top reaches. On a straight wall it is the width
-  less 2·√(2·r·0.05) (4 mm with a 6 mm tool: 2.9 mm). A tab that keeps less than a quarter of
-  its width is refused (`invalid_value` at `tabs/width`, naming the region), rather than
-  warned about: the user asked for the part to be held, and a program that cuts it free
-  throws it at the tool. The measure is of the wall on the part's side only; whether the tab
-  also reaches the stock across the slot (it does once `width` exceeds the tool diameter) is
-  not judged.
+* **Every tab is measured.** The width a tab keeps at a distance to the side of the loop is
+  the length of the curve at that distance that no tool position below the tab top reaches.
+  - *The wall*, on the side of the material that remains (for `on`, the lesser of both
+    sides), 0.05 mm inside the slot (r/60 for tools under 6 mm). On a straight wall it is the
+    width less 2·√(2·r·0.05) (4 mm with a 6 mm tool: 2.9 mm). A tab that keeps less than a
+    quarter of its width is refused (`invalid_value` at `tabs/width`, naming the region),
+    rather than warned about: the user asked for the part to be held, and a program that cuts
+    it free throws it at the tool.
+  - *The bridge*: the least width across the slot, at both walls, half-way to each and on the
+    loop. `width` is the span of the path left uncut, so the tool cuts its radius into the tab
+    from either end, and a tab no wider than the tool keeps its wall but nothing that joins
+    the part to the stock. Under min(0.5 mm, d/12) of bridge the plan carries a
+    `tab_not_bridged` warning with the count, the first place and the width that bridges on a
+    straight wall; it is a warning, so that jobs with such tabs still run.
 
 Placement and measure are `strategy::profile::tabs`. The reference places every tab at the
-rule's place, per region, without the move off a pivot and without shared loops, so it excuses
-neither a moved tab nor the tabs of a shared loop: their material is reported as
+rule's place, per region, without the move off a barrier and without shared loops, so it
+excuses neither a moved tab nor the tabs of a shared loop: their material is reported as
 `unexpected_leftover` (a warning).
 
 **Unreachable material.** A round tool of radius r inside a region reaches its opening,

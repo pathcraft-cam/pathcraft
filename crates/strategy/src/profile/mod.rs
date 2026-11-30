@@ -659,7 +659,7 @@ impl Strategy for Profile {
                 Some((ri, _)) => format!("region {ri}"),
                 None => names.get(gi).cloned().unwrap_or_default(),
             };
-            let placed = match tabs::place(path, t, off, wall_side, &outlines, &ctx.cancel) {
+            let placed = match tabs::place(path, t, d / 2.0, off, &outlines, &ctx.cancel) {
                 Ok(p) => p,
                 Err(tabs::TabError::Cancelled) => return Err(crate::cancelled(op)),
                 Err(tabs::TabError::TooLarge) => {
@@ -700,8 +700,9 @@ impl Strategy for Profile {
                         "/kind/profile/tabs/width",
                         format!(
                             "{} tabs {} mm wide do not fit along the wall of {}: a tab holds \
-                             only where the tool runs along the wall, not where it turns about \
-                             a corner, and the longest such stretch left is {longest:.3} mm",
+                             only where the cut has a wall on both sides, not where the tool \
+                             turns about a corner, and the longest such stretch left is \
+                             {longest:.3} mm",
                             t.count,
                             t.width,
                             who(owner)
@@ -775,66 +776,115 @@ impl Strategy for Profile {
                     "the paths are too long to measure what their tabs hold".to_owned(),
                 );
             };
+            let radius = d / 2.0;
             let need = tabs::MIN_HELD * t.width;
+            let bridge = tabs::min_bridge(d);
+            let reach = radius - tabs::probe(radius);
             let reach_out = h.allowance_xy.unwrap_or(0.0)
                 + crate::WALL_MARGIN
-                + tabs::PROBE
+                + tabs::probe(radius)
                 + 2.0 * LINEARIZE_TOL;
-            let mut work = tabs::MAX_WORK;
+            // The tabs that keep less than the least bridge: how many, and the first.
+            let mut unbridged: Option<(usize, String)> = None;
             for (gi, (path, spans)) in paths.iter().zip(&all_spans).enumerate() {
                 let owners = all_owners.get(gi).map_or(&[][..], Vec::as_slice);
                 for s in spans {
                     ctx.cancel.check().map_err(|_| crate::cancelled(op))?;
+                    let who = match owners.get(s.owner) {
+                        Some((ri, _)) => format!("region {ri}"),
+                        None => names.get(gi).cloned().unwrap_or_default(),
+                    };
+                    let at = path.locate(0.5 * (s.s0 + s.s1)).p;
                     // The joined tabs of one region count as many times the least.
                     let enough = need * ((s.s1 - s.s0) / t.width).round().max(1.0);
-                    let mut least = f64::INFINITY;
-                    // `on` has material on both sides of the cut: the lesser side counts.
-                    let sides = match wall_side {
-                        Some(side) => vec![side],
-                        None => vec![Side::Left, Side::Right],
-                    };
-                    for side in sides {
+                    let measure = |offset: f64, by_wall: bool, enough: f64| {
+                        // Every measure has the whole budget: a tab's cost does not depend
+                        // on how many there are.
+                        let mut work = tabs::MAX_WORK;
                         let hold = tabs::Hold {
                             path,
                             span: (s.s0, s.s1),
-                            side,
-                            radius: d / 2.0,
+                            offset,
+                            radius,
                             cuts: &cuts,
-                            wall: owners.get(s.owner).map(|o| (o.1.as_slice(), reach_out)),
+                            wall: owners
+                                .get(s.owner)
+                                .filter(|_| by_wall)
+                                .map(|o| (o.1.as_slice(), reach_out)),
                             enough,
                         };
                         match tabs::held(&hold, &mut work) {
-                            Ok(x) => least = least.min(x),
-                            Err(tabs::TabError::Cancelled) => return Err(crate::cancelled(op)),
-                            Err(_) => {
-                                return err(
-                                    code::TOO_LARGE,
-                                    "/kind/profile/tabs",
-                                    "the paths are too long to measure what their tabs hold"
-                                        .to_owned(),
-                                );
-                            }
+                            Ok(x) => Ok(x),
+                            Err(tabs::TabError::Cancelled) => Err(crate::cancelled(op)),
+                            Err(_) => Err(StrategyError::new(
+                                code::TOO_LARGE,
+                                format!("{op}/kind/profile/tabs"),
+                                "the paths are too long to measure what their tabs hold".to_owned(),
+                            )),
                         }
+                    };
+                    // The wall the tab holds: on the side of the material that remains; `on`
+                    // has material on both sides of the cut, and the lesser side counts.
+                    let walls = match wall_side {
+                        Some(Side::Left) => vec![reach],
+                        Some(Side::Right) => vec![-reach],
+                        None => vec![reach, -reach],
+                    };
+                    let mut least = f64::INFINITY;
+                    for &offset in &walls {
+                        least = least.min(measure(offset, true, enough.max(bridge))?);
                     }
                     if least < enough {
-                        let who = match owners.get(s.owner) {
-                            Some((ri, _)) => format!("region {ri}"),
-                            None => names.get(gi).cloned().unwrap_or_default(),
-                        };
-                        let at = path.locate(0.5 * (s.s0 + s.s1)).p;
                         return err(
                             code::INVALID_VALUE,
                             "/kind/profile/tabs/width",
                             format!(
-                                "a tab {} mm wide at ({:.3}, {:.3}) would keep only {least:.2} mm of the \
-                                 wall of {who} (at least {enough:.2} mm, a quarter of its \
+                                "a tab {} mm wide at ({:.3}, {:.3}) would keep only {least:.2} mm \
+                                 of the wall of {who} (at least {enough:.2} mm, a quarter of its \
                                  width): the {d} mm tool cuts the rest away at the tab's ends, \
                                  and the part could come free; use wider tabs",
                                 t.width, at.x, at.y
                             ),
                         );
                     }
+                    // The bridge from the part to the stock: the least the tab keeps across
+                    // the slot, from one wall of the cut over the loop to the other.
+                    let mut across = least;
+                    for offset in [-reach, -0.5 * radius, 0.0, 0.5 * radius, reach] {
+                        if across < bridge {
+                            break;
+                        }
+                        if !walls.contains(&offset) {
+                            across = across.min(measure(offset, false, bridge)?);
+                        }
+                    }
+                    if across < bridge {
+                        match &mut unbridged {
+                            Some((count, _)) => *count += 1,
+                            None => {
+                                unbridged =
+                                    Some((1, format!("at ({:.3}, {:.3}), {who}", at.x, at.y)));
+                            }
+                        }
+                    }
                 }
+            }
+            if let Some((count, first)) = unbridged {
+                diagnostics.push(Diagnostic {
+                    severity: Severity::Warning,
+                    code: code::TAB_NOT_BRIDGED,
+                    pointer: format!("{op}/kind/profile/tabs/width"),
+                    message: format!(
+                        "{count} tab(s) {} mm wide do not reach across the cut (the first \
+                         {first}): less than {bridge} mm joins the part to the stock there, and \
+                         it may come free. `width` is the span of the path left uncut, and the \
+                         {d} mm tool cuts its radius into the tab from either end: a width of at \
+                         least {} mm bridges on a straight wall (D76). A tab also fails to \
+                         bridge where another path cuts the stock behind it away",
+                        t.width,
+                        d + bridge
+                    ),
+                });
             }
         }
 

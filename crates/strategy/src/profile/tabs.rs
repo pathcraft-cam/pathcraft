@@ -1,38 +1,53 @@
-//! Profile tabs: where they sit on a tool-centre loop, and how much wall each one keeps.
+//! Profile tabs: where they sit on a tool-centre loop, and what each one keeps.
 //!
 //! Source: no published algorithm; elementary geometry of the disc and the placement rule of
 //! architecture §3 ("Tabs and tab placement", D47). A tab is a span of the loop that stays
 //! uncut below the tab top. What it leaves is the slot over the span less the discs the tool
-//! cuts at the ends of the stretches beside it, so it holds the part only where the loop runs
-//! along the part's wall: where the tool turns about a corner of the part (a *pivot*: an arc of
-//! the loop, bending towards the material that remains, whose radius is the offset) every tool
-//! position touches that one corner, and a tab there keeps no wall at all.
+//! cuts at the ends of the stretches beside it. It holds a part only where the slot has a wall
+//! on both sides: where the loop turns more tightly than the tool is round, the wall on the
+//! inside of the turn shrinks to a point (the tool turning about a corner of the part) or is
+//! cut away from both sides (a sharp corner of the loop), and a tab there keeps nothing of it.
+//!
+//! Barriers ([`barriers`]). A *turn* is an arc of the loop, or a corner between two of its
+//! pieces (corners closer together than [`CLUSTER`] count as one). A turn of angle θ and radius
+//! R (0 for a corner) below twice the tool radius r takes wall on its inside: the arc's own
+//! length less the wall's, R·θ − max(R − r, 0)·θ, and, when R is below r, the stretch on
+//! either side of it where the tool on the far side of the turn cuts the wall away
+//! (max(r − R, 0)·tan(θ/2) between straight legs; found on the loop as it is). When that is
+//! more than [`MIN_HELD`] of the tab width the turn is a barrier, together with those
+//! stretches beside it. Slighter turns (the corners of a
+//! polygon that stands for a curve) are no barriers; the measure judges what a tab over them
+//! keeps.
 //!
 //! Placement ([`place`]). The loop is divided into *seats*: the stretches that run along one
-//! region's wall without a pivot. On a loop around one region these are the loop less its
-//! pivots; on a loop that goes around several regions (they are closer together than the tool)
-//! a point of the loop belongs to the region whose outline is nearest, a region's *runs* are its
-//! points in loop order, and its seats are its runs less the pivots and less the places where
-//! the tool does not touch its outline (the loop crossing the mouth of a gap). Tab k of a
-//! region is centred at (k + ½)·Lᵢ/n along its runs (Lᵢ their length; on a loop of its own, the
-//! loop). A tab whose span does not lie within one seat moves along the runs to the nearest
-//! place where it does (backwards on ties), not before the end of the tab placed before it. A
-//! tab is never divided between two runs.
+//! region's wall without a barrier. On a loop around one region these are the loop less its
+//! barriers; on a loop that goes around several regions (they are closer together than the
+//! tool) a point of the loop belongs to the region whose outline is nearest, a region's *runs*
+//! are its points in loop order, and its seats are its runs less the barriers and less the
+//! places where the tool does not touch its outline (the loop crossing the mouth of a gap). Tab
+//! k of a region is centred at (k + ½)·Lᵢ/n along its runs (Lᵢ their length; on a loop of its
+//! own, the loop). A tab whose span does not lie within one seat moves along the runs to the
+//! nearest place where it does (backwards on ties), not before the end of the tab placed before
+//! it; when that leaves it no place, it takes the nearest place behind and the tabs before it
+//! move back to make room. A tab is never divided between two runs. A loop of one region
+//! without any seat wide enough keeps its tabs at the rule's places, for the measure to judge.
 //!
-//! Measure ([`held`]). The held width of a tab is the length of the wall of the cut, on the side
-//! of the material that remains, that no tool position of the levels below the tab top
-//! reaches. It is measured [`PROBE`] mm inside the slot (on the wall itself the end discs only
-//! touch), from the loop's own geometry: beside a line the wall is the line moved sideways,
-//! beside an arc the concentric arc, whose length is the span's scaled by the radii.
+//! Measure ([`held`]). The width a tab keeps at a distance to the side of the loop is the
+//! length of the curve at that distance (beside a line the line moved sideways, beside an arc
+//! the concentric arc) that no tool position of the levels below the tab top reaches. Near the
+//! wall of the cut, [`probe`] inside the slot (on the wall itself the end discs only touch),
+//! it is the wall the tab holds; the least of it across the slot is the bridge from the part to
+//! the stock.
 
 use crate::track::LINEARIZE_TOL;
 use crate::track::Traced;
 use pathcraft_geom::Cancel;
-use pathcraft_geom::Side;
 use pathcraft_geom::Vec2;
+use pathcraft_geom::m;
 use pathcraft_job::Tabs;
 
-/// How far (mm) inside the slot, from the wall of the cut, the held width is measured.
+/// How far (mm) inside the slot, from the wall of the cut, the held width is measured, for
+/// tools of 6 mm and more; for smaller ones [`probe`] scales it.
 pub(super) const PROBE: f64 = 0.05;
 /// A tab holds when it keeps at least this share of its width as wall. On a straight wall a tab
 /// keeps its width less 2·√(2·r·[`PROBE`]) at its ends (4 mm with a 6 mm tool: 2.9 mm); under a
@@ -40,13 +55,17 @@ pub(super) const PROBE: f64 = 0.05;
 pub(super) const MIN_HELD: f64 = 0.25;
 /// Most tabs on one loop.
 pub(super) const MAX_TABS: u32 = 10_000;
-/// Most distance tests when a loop is divided between regions, and when the tabs are measured.
+/// Most distance tests when a loop is divided between regions, and when one tab is measured at
+/// one distance from the loop.
 pub(super) const MAX_WORK: usize = 200_000_000;
 
 /// Lengths closer than this (mm) are equal.
 const EPS: f64 = 1e-9;
-/// An arc whose radius is within this (mm) of the offset is a pivot.
-const PIVOT_TOL: f64 = 1e-6;
+/// Corners of the loop within this length (mm) of it are one turn: an arc too small to be cut
+/// as one (`track::ARC_MIN_RADIUS`) is a row of them.
+const CLUSTER: f64 = 0.1;
+/// A turn counts up to this angle (rad): beyond it the wall it takes beside it has no end.
+const MAX_TURN: f64 = 2.9;
 /// The tool touches an outline when its centre is within the offset plus this (mm): the loop's
 /// and the outline's linearisations.
 const TOUCH_TOL: f64 = 2.0 * LINEARIZE_TOL + 1e-6;
@@ -58,6 +77,19 @@ const BISECTIONS: usize = 40;
 const HOLD_SAMPLES: f64 = 1024.0;
 /// Finest sampling step (mm) along a tab.
 const HOLD_STEP: f64 = 0.002;
+
+/// How far (mm) inside the slot the wall a tab holds is measured with a tool of radius
+/// `radius`: [`PROBE`] for 3 mm and more, in proportion below, so that the end discs take the
+/// same share of the tool radius from every tab.
+pub(super) fn probe(radius: f64) -> f64 {
+    PROBE.min(radius / 60.0)
+}
+
+/// The least bridge (mm) from the part to the stock a tab should keep with a tool of diameter
+/// `d`.
+pub(super) fn min_bridge(d: f64) -> f64 {
+    (d / 12.0).min(0.5)
+}
 
 /// Why a loop's tabs could not be placed or measured.
 #[derive(Debug)]
@@ -115,6 +147,238 @@ fn distance(p: Vec2, edges: &[(Vec2, Vec2)]) -> f64 {
         .fold(f64::INFINITY, f64::min)
 }
 
+/// A turn of the loop: from `a` to `b` along it (`b` may lie beyond the loop's length), by
+/// `theta` rad to the left or to the right, with radius `radius` (0: a corner).
+#[derive(Debug, Clone, Copy)]
+struct Turn {
+    a: f64,
+    b: f64,
+    theta: f64,
+    radius: f64,
+    left: bool,
+}
+
+/// The direction of travel on edge `edge` at the point `p` of it (an arc's tangent there).
+fn tangent(path: &Traced, edge: usize, p: Vec2) -> Option<Vec2> {
+    match path.arc_at(edge) {
+        Some((centre, _, ccw)) => {
+            let r = p - centre;
+            Some(if ccw { r.perp() } else { -r.perp() })
+        }
+        None => Some(*path.lin.get(edge + 1)? - *path.lin.get(edge)?),
+    }
+}
+
+/// The turns of the closed loop `path`, in loop order.
+fn turns(path: &Traced) -> Vec<Turn> {
+    let total = path.length();
+    let edges = path.lin.len().saturating_sub(1);
+    let mut arcs: Vec<(usize, Turn)> = Vec::new();
+    let mut corners: Vec<Turn> = Vec::new();
+    for i in 0..edges {
+        let (Some(&s0), Some(&s1), Some(&p)) =
+            (path.cum.get(i), path.cum.get(i + 1), path.lin.get(i))
+        else {
+            continue;
+        };
+        let piece = path.piece_at(i);
+        let before = (i + edges - 1) % edges;
+        if path.piece_at(before) != piece
+            && let (Some(u), Some(v)) = (tangent(path, before, p), tangent(path, i, p))
+        {
+            let angle = m::atan2(u.cross(v), u.dot(v));
+            if angle.abs() > 1e-9 {
+                corners.push(Turn {
+                    a: s0,
+                    b: s0,
+                    theta: angle.abs(),
+                    radius: 0.0,
+                    left: angle > 0.0,
+                });
+            }
+        }
+        if let (Some((_, radius, ccw)), Some(piece)) = (path.arc_at(i), piece) {
+            match arcs.last_mut() {
+                Some((last, t)) if *last == piece && s0 - t.b <= EPS => t.b = s1,
+                _ => arcs.push((
+                    piece,
+                    Turn {
+                        a: s0,
+                        b: s1,
+                        theta: 0.0,
+                        radius,
+                        left: ccw,
+                    },
+                )),
+            }
+        }
+    }
+    // An arc across the loop's start is one arc.
+    if arcs.len() > 1
+        && let Some(&(first, head)) = arcs.first()
+        && let Some((last, t)) = arcs.last_mut()
+        && first == *last
+        && head.a <= EPS
+        && total - t.b <= EPS
+    {
+        t.b = total + head.b;
+        arcs.remove(0);
+    }
+    let mut out: Vec<Turn> = Vec::with_capacity(arcs.len() + corners.len());
+    for (_, mut t) in arcs {
+        if t.radius > 0.0 {
+            t.theta = (t.b - t.a) / t.radius;
+            out.push(t);
+        }
+    }
+    // Corners close together are one turn.
+    let mut joined: Vec<Turn> = Vec::with_capacity(corners.len());
+    for c in corners {
+        match joined.last_mut() {
+            Some(last) if last.left == c.left && c.a - last.a < CLUSTER => {
+                last.b = c.b;
+                last.theta += c.theta;
+            }
+            _ => joined.push(c),
+        }
+    }
+    out.extend(joined);
+    out
+}
+
+/// The point `offset` mm to the left of the loop (to the right when negative) beside the point
+/// `p` of edge `edge`, and the length of the curve at that distance per length of the loop:
+/// beside a line the line moved sideways, beside an arc the concentric arc. `None` where an arc
+/// is tighter than the distance.
+fn beside(path: &Traced, edge: usize, p: Vec2, offset: f64) -> Option<(Vec2, f64)> {
+    match path.arc_at(edge) {
+        Some((centre, radius, ccw)) => {
+            // The centre is on the left of a counter-clockwise arc.
+            let rho = if ccw {
+                radius - offset
+            } else {
+                radius + offset
+            };
+            let out = p - centre;
+            let l = out.length();
+            (rho > 0.0 && l > 0.0 && radius > 0.0).then(|| (centre + out * (rho / l), rho / radius))
+        }
+        None => {
+            let d = *path.lin.get(edge + 1)? - *path.lin.get(edge)?;
+            let l = d.length();
+            (l > 0.0).then(|| (p + d.perp() * (offset / l), 1.0))
+        }
+    }
+}
+
+/// The point `offset` mm to the left of the loop beside its point at length `s` (any length:
+/// it wraps).
+fn beside_at(path: &Traced, s: f64, offset: f64) -> Option<Vec2> {
+    let at = path.locate(s);
+    beside(path, at.edge, at.p, offset).map(|q| q.0)
+}
+
+/// How far (mm, at most `limit`) from a turn of the loop the wall on the inside of the turn is
+/// cut away from the turn's other side: the least distance along the loop from `at` (forwards
+/// or backwards) at which the point `offset` beside the loop is no nearer than that to the
+/// loop from the turn's other end on (`other`). Found by bisection.
+fn cut_beside(
+    path: &Traced,
+    at: f64,
+    forward: bool,
+    offset: f64,
+    other: &[(Vec2, Vec2)],
+    limit: f64,
+) -> f64 {
+    let stands = |k: f64| {
+        let s = if forward { at + k } else { at - k };
+        beside_at(path, s, offset).is_some_and(|q| distance(q, other) >= offset.abs() - TOUCH_TOL)
+    };
+    if !stands(limit) {
+        return limit;
+    }
+    let (mut lo, mut hi) = (0.0, limit);
+    for _ in 0..30 {
+        let mid = 0.5 * (lo + hi);
+        if stands(mid) {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    hi
+}
+
+/// The barriers of the closed loop `path` for tabs `width` wide and a tool of radius `r`
+/// (module docs): stretches within the loop's length, in loop order, apart. `None` when the
+/// loop has too many turns to look at.
+fn barriers(path: &Traced, width: f64, r: f64) -> Option<Vec<(f64, f64)>> {
+    let total = path.length();
+    let reach = r - probe(r);
+    let limit = (8.0 * r).min(0.5 * total);
+    let mut work = MAX_WORK;
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for t in turns(path) {
+        let tight = t.radius < 2.0 * r;
+        if !tight {
+            continue;
+        }
+        // What the turn itself takes of the wall on its inside, and, between straight legs,
+        // what the tool takes beside it.
+        let own = t.radius * t.theta - (t.radius - r).max(0.0) * t.theta;
+        let straight = (r - t.radius).max(0.0) * m::tan(0.5 * t.theta.min(MAX_TURN));
+        let may = own + 2.0 * straight > MIN_HELD * width;
+        if !may {
+            continue;
+        }
+        // Beside it on the loop as it is: the legs may curve apart or together.
+        let (mut before, mut after) = (0.0, 0.0);
+        if straight > 0.0 {
+            let offset = if t.left { reach } else { -reach };
+            let from = t.a.rem_euclid(total);
+            let span = t.b - t.a;
+            let edges = |pts: Vec<Vec2>| -> Vec<(Vec2, Vec2)> {
+                pts.windows(2)
+                    .filter_map(|w| Some((*w.first()?, *w.get(1)?)))
+                    .collect()
+            };
+            let ahead = edges(lin_between(path, from, from + span + limit));
+            let back = (from - limit).rem_euclid(total);
+            let behind = edges(lin_between(path, back, back + limit + span));
+            work = work.checked_sub(62usize.saturating_mul(ahead.len() + behind.len()))?;
+            before = cut_beside(path, t.a, false, offset, &ahead, limit);
+            after = cut_beside(path, t.b, true, offset, &behind, limit);
+        }
+        let lost = own + before + after;
+        let barrier = lost > MIN_HELD * width;
+        if !barrier {
+            continue;
+        }
+        let length = (t.b - t.a) + before + after;
+        if length >= total {
+            return Some(vec![(0.0, total)]);
+        }
+        // Within the loop's length; a barrier across the loop's start in two parts.
+        let a = (t.a - before).rem_euclid(total);
+        let b = a + length;
+        if b > total {
+            out.push((a, total));
+            out.push((0.0, b - total));
+        } else {
+            out.push((a, b));
+        }
+    }
+    out.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let mut merged: Vec<(f64, f64)> = Vec::with_capacity(out.len());
+    for s in out {
+        match merged.last_mut() {
+            Some(last) if s.0 <= last.1 => last.1 = last.1.max(s.1),
+            _ => merged.push(s),
+        }
+    }
+    Some(merged)
+}
+
 /// A piece of the loop with one owner, along the wall (`wall`) or not.
 #[derive(Debug, Clone, Copy)]
 struct Seg {
@@ -137,46 +401,25 @@ fn push_seg(out: &mut Vec<Seg>, s: Seg) {
     }
 }
 
-/// Whether edge `edge` of the loop is part of a pivot: an arc of radius `off` bending towards
-/// the side `keep` of the material that remains.
-fn pivot(path: &Traced, edge: usize, off: f64, keep: Option<Side>) -> bool {
-    let Some(keep) = keep else {
-        return false;
-    };
-    path.arc_at(edge).is_some_and(|(_, radius, ccw)| {
-        (radius - off).abs() <= PIVOT_TOL && ccw == (keep == Side::Left)
-    })
-}
-
-/// The loop divided into pieces by owner and by whether the tool runs along the owner's wall.
-/// With fewer than two `owners` (their outlines' edges) the whole loop is owner 0's.
-fn segments(
+/// The loop divided into pieces by owner and by whether the tool touches the owner's outline.
+/// With fewer than two `owners` (their outlines' edges) the whole loop is owner 0's wall.
+fn shares(
     path: &Traced,
     off: f64,
-    keep: Option<Side>,
     owners: &[Vec<(Vec2, Vec2)>],
     cancel: &Cancel,
 ) -> Result<Vec<Seg>, TabError> {
+    let total = path.length();
     let mut out: Vec<Seg> = Vec::new();
     if owners.len() < 2 {
-        for i in 0..path.lin.len().saturating_sub(1) {
-            let (Some(&a), Some(&b)) = (path.cum.get(i), path.cum.get(i + 1)) else {
-                continue;
-            };
-            let wall = !pivot(path, i, off, keep);
-            push_seg(
-                &mut out,
-                Seg {
-                    a,
-                    b,
-                    owner: 0,
-                    wall,
-                },
-            );
-        }
+        out.push(Seg {
+            a: 0.0,
+            b: total,
+            owner: 0,
+            wall: true,
+        });
         return Ok(out);
     }
-    let total = path.length();
     let outline_edges: usize = owners.iter().map(Vec::len).sum::<usize>().max(1);
     let mut work = MAX_WORK;
     // The owner of a point (the nearest outline, the first on ties) and whether the tool
@@ -204,7 +447,6 @@ fn segments(
         if len.is_nan() || len <= 0.0 {
             continue;
         }
-        let on_wall = !pivot(path, i, off, keep);
         // `len / step` is at most `SHARE_SAMPLES`.
         let m = ((len / step).ceil() as usize).clamp(1, SHARE_SAMPLES as usize);
         let at = |t: f64| a + (b - a) * t;
@@ -233,7 +475,7 @@ fn segments(
                     a: s0 + len * from,
                     b: s0 + len * hi,
                     owner: st.0,
-                    wall: st.1 && on_wall,
+                    wall: st.1,
                 },
             );
             from = hi;
@@ -245,11 +487,61 @@ fn segments(
                 a: s0 + len * from,
                 b: s1,
                 owner: st.0,
-                wall: st.1 && on_wall,
+                wall: st.1,
             },
         );
     }
     Ok(out)
+}
+
+/// `segs` with the `barriers` (in loop order, apart) taken off the walls.
+fn without_barriers(segs: &[Seg], barriers: &[(f64, f64)]) -> Vec<Seg> {
+    let mut out: Vec<Seg> = Vec::with_capacity(segs.len() + 2 * barriers.len());
+    let mut k = 0;
+    for s in segs {
+        let mut from = s.a;
+        // The barriers that end after this piece starts, while they start before it ends.
+        while let Some(&(a, b)) = barriers.get(k) {
+            if b <= from {
+                k += 1;
+                continue;
+            }
+            if a >= s.b {
+                break;
+            }
+            push_seg(
+                &mut out,
+                Seg {
+                    a: from,
+                    b: a.max(from),
+                    ..*s
+                },
+            );
+            push_seg(
+                &mut out,
+                Seg {
+                    a: a.max(from),
+                    b: b.min(s.b),
+                    owner: s.owner,
+                    wall: false,
+                },
+            );
+            from = b.min(s.b);
+            if b > s.b {
+                break; // the barrier goes on into the next piece
+            }
+            k += 1;
+        }
+        push_seg(
+            &mut out,
+            Seg {
+                a: from,
+                b: s.b,
+                ..*s
+            },
+        );
+    }
+    out
 }
 
 /// A seat in the coordinate along its owner's runs (`x0..x1`); the loop position of `x` is
@@ -280,15 +572,46 @@ fn nearest(rooms: &[Seat], c: f64, floor: f64) -> Option<(f64, Seat)> {
     }
 }
 
+/// The last place at or before `x` among the `rooms`, and its room.
+fn at_or_before(rooms: &[Seat], x: f64) -> Option<(f64, Seat)> {
+    let j = rooms.partition_point(|r| r.x0 <= x);
+    let r = j.checked_sub(1).and_then(|i| rooms.get(i))?;
+    Some((r.x1.min(x), *r))
+}
+
+/// The places of tabs `w` wide with the nominal `centres` (ascending) among the `rooms`: each
+/// at the nearest place not before the end of the one before it, or, when none is left, at the
+/// nearest place behind, the tabs before it moved back in turn. `None` when they do not fit.
+fn seat(rooms: &[Seat], centres: &[f64], w: f64) -> Option<Vec<(f64, Seat)>> {
+    let mut out: Vec<(f64, Seat)> = Vec::with_capacity(centres.len());
+    for &c in centres {
+        let floor = out.last().map_or(f64::NEG_INFINITY, |l| l.0 + w);
+        if let Some(place) = nearest(rooms, c, floor) {
+            out.push(place);
+            continue;
+        }
+        // No place ahead: behind, and the tabs before make room.
+        out.push(at_or_before(rooms, c)?);
+        for j in (0..out.len().saturating_sub(1)).rev() {
+            let limit = out.get(j + 1)?.0 - w;
+            if out.get(j)?.0 <= limit {
+                break;
+            }
+            *out.get_mut(j)? = at_or_before(rooms, limit)?;
+        }
+    }
+    Some(out)
+}
+
 /// The tabs on the closed loop `path`: every region the loop goes around keeps its
-/// `tabs.count` tabs, each within one seat (module docs). `off`: the offset of the loop from
-/// the outlines; `keep`: the side of the material that remains; `owners`: the linearised
-/// outlines of the regions that share the loop (none or one: the loop is one region's).
+/// `tabs.count` tabs, each within one seat (module docs). `radius`: the radius the tool cuts;
+/// `off`: the offset of the loop from the outlines; `owners`: the linearised outlines of the
+/// regions that share the loop (none or one: the loop is one region's).
 pub(super) fn place(
     path: &Traced,
     tabs: &Tabs,
+    radius: f64,
     off: f64,
-    keep: Option<Side>,
     owners: &[Vec<(Vec2, Vec2)>],
     cancel: &Cancel,
 ) -> Result<Placed, TabError> {
@@ -306,7 +629,9 @@ pub(super) fn place(
             length: total,
         });
     }
-    let segs = segments(path, off, keep, owners, cancel)?;
+    let shared = shares(path, off, owners, cancel)?;
+    let barred = barriers(path, w, radius).ok_or(TabError::TooLarge)?;
+    let segs = without_barriers(&shared, &barred);
     // The loop twice over, so that a piece across the loop's start is one piece.
     let mut twice: Vec<Seg> = Vec::with_capacity(segs.len().saturating_mul(2));
     for turn in [0.0, total] {
@@ -358,8 +683,10 @@ pub(super) fn place(
             .map(|k| (f64::from(k) + 0.5) * length / n)
             .collect();
         let whole = runs.len() == 1;
+        let free = whole && segs.iter().all(|s| s.wall);
         let mut seats: Vec<Seat> = Vec::new();
-        if whole && segs.iter().all(|s| s.wall) {
+        let mut origin = 0.0;
+        if free {
             // The whole loop is one seat without an end: every tab stays where it is.
             seats.push(Seat {
                 x0: f64::NEG_INFINITY,
@@ -368,7 +695,7 @@ pub(super) fn place(
             });
         } else if whole {
             // The loop from the end of its first stretch that is no wall, once round.
-            let origin = segs.iter().find(|s| !s.wall).map_or(0.0, |s| s.b);
+            origin = segs.iter().find(|s| !s.wall).map_or(0.0, |s| s.b);
             for s in &twice {
                 if s.wall && s.a >= origin - EPS && s.b <= origin + total + EPS {
                     seats.push(Seat {
@@ -378,10 +705,6 @@ pub(super) fn place(
                     });
                 }
             }
-            for c in &mut centres {
-                *c = (*c - origin).rem_euclid(total);
-            }
-            centres.sort_by(f64::total_cmp);
         } else {
             let mut before = 0.0;
             for &(a, b) in &own {
@@ -408,13 +731,24 @@ pub(super) fn place(
                 shift: s.shift,
             })
             .collect();
-        let mut floor = f64::NEG_INFINITY;
-        for &c in &centres {
-            let Some((x, room)) = nearest(&rooms, c, floor) else {
-                return Err(TabError::NoSeat { owner: o, longest });
-            };
-            floor = x + w;
-            let s0 = (x - w / 2.0 + room.shift).rem_euclid(total);
+        let places: Vec<f64> = if rooms.is_empty() && whole {
+            // No seat takes a tab: the rule's places, for the measure to judge.
+            centres
+        } else {
+            if whole && !free {
+                for c in &mut centres {
+                    *c = (*c - origin).rem_euclid(total);
+                }
+                centres.sort_by(f64::total_cmp);
+            }
+            seat(&rooms, &centres, w)
+                .ok_or(TabError::NoSeat { owner: o, longest })?
+                .iter()
+                .map(|(x, room)| x + room.shift)
+                .collect()
+        };
+        for x in places {
+            let s0 = (x - w / 2.0).rem_euclid(total);
             placed.spans.push(Span {
                 s0,
                 s1: s0 + w,
@@ -574,8 +908,9 @@ pub(super) struct Hold<'a> {
     pub path: &'a Traced,
     /// The tab's span along the loop.
     pub span: (f64, f64),
-    /// The side of the travel the wall is measured on.
-    pub side: Side,
+    /// How far to the left of the travel (mm; to the right when negative) the width is
+    /// measured: at most the radius the tool cuts.
+    pub offset: f64,
     /// The radius the tool cuts.
     pub radius: f64,
     /// Every tool-centre edge that is cut below the tab top, on every loop.
@@ -587,19 +922,18 @@ pub(super) struct Hold<'a> {
     pub enough: f64,
 }
 
-/// The held width (mm) of a tab: the length of the wall of the cut beside its span, on
-/// `h.side`, [`PROBE`] mm inside the slot, that no cut reaches (module docs). Stops at
-/// `h.enough`. `work`: distance tests left, taken off.
+/// The width (mm) a tab keeps `h.offset` to the side of the loop: the length of the curve at
+/// that distance beside its span that no cut reaches (module docs). Stops at `h.enough`.
+/// `work`: distance tests left, taken off.
 pub(super) fn held(h: &Hold, work: &mut usize) -> Result<f64, TabError> {
     let (s0, s1) = h.span;
     let total = h.path.length();
-    let probe = PROBE.min(h.radius / 2.0);
-    let reach = h.radius - probe;
+    let reach = h.offset.abs();
     let span: Vec<(Vec2, Vec2)> = lin_between(h.path, s0, s1)
         .windows(2)
         .filter_map(|w| Some((*w.first()?, *w.get(1)?)))
         .collect();
-    // The cuts that can reach the wall beside the span.
+    // The cuts that can reach the slot over the span.
     let (mut lo, mut hi) = (
         Vec2::new(f64::INFINITY, f64::INFINITY),
         Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
@@ -634,7 +968,6 @@ pub(super) fn held(h: &Hold, work: &mut usize) -> Result<f64, TabError> {
         .saturating_add(wall.as_ref().map_or(0, |w| w.0.len()))
         .max(1);
     let step = ((s1 - s0) / HOLD_SAMPLES).max(HOLD_STEP);
-    let left = h.side == Side::Left;
     let mut sum = 0.0;
     // The span's part on each edge of the loop; a span across the loop's start in two parts.
     let parts = if s1 > total {
@@ -661,34 +994,19 @@ pub(super) fn held(h: &Hold, work: &mut usize) -> Result<f64, TabError> {
             if !(x1 > x0 && len > 0.0) {
                 continue;
             }
-            let dir = (b - a) * (1.0 / len);
-            let normal = if left { dir.perp() } else { -dir.perp() };
-            let arc = h.path.arc_at(i);
             // `(x1 - x0) / step` is at most `HOLD_SAMPLES`.
             let m = (((x1 - x0) / step).ceil() as usize).clamp(1, HOLD_SAMPLES as usize);
             let ds = (x1 - x0) / m as f64;
             for j in 0..m {
                 let s = x0 + (j as f64 + 0.5) * ds;
                 let p = a + (b - a) * ((s - c0) / len);
-                // The wall point beside `p` and the wall's length per length of the loop.
-                let (q, scale) = match arc {
-                    Some((centre, radius, ccw)) => {
-                        let rho = if ccw == left {
-                            radius - reach
-                        } else {
-                            radius + reach
-                        };
-                        let out = p - centre;
-                        let l = out.length();
-                        if !(rho > 0.0 && l > 0.0 && radius > 0.0) {
-                            continue;
-                        }
-                        (centre + out * (rho / l), rho / radius)
-                    }
-                    None => (p + normal * reach, 1.0),
+                // The point beside `p` and the curve's length there per length of the loop.
+                let Some((q, scale)) = beside(h.path, i, p, h.offset) else {
+                    continue;
                 };
                 *work = work.checked_sub(per_sample).ok_or(TabError::TooLarge)?;
-                // On the wall of the slot over this span, uncut, and the region's own wall.
+                // In the slot over this span at that distance, uncut, and by the region's
+                // own wall.
                 let stands = distance(q, &span) >= reach - TOUCH_TOL
                     && distance(q, &near) > h.radius + LINEARIZE_TOL
                     && wall
