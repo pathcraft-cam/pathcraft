@@ -35,6 +35,7 @@ pub mod rest;
 pub mod rest3d;
 pub mod slope;
 mod track;
+pub mod vcarve;
 pub mod waterline;
 pub mod zlevel;
 
@@ -88,6 +89,17 @@ pub mod code {
     /// How wide the line of an engraving is at the top, from the cutter's shape and the depth
     /// (an info).
     pub const CUT_WIDTH: &str = "cut_width";
+    /// A region of an outside profile with tabs gets none: regions closer than the tool surround
+    /// it, so no path runs along it (a warning, with the region).
+    pub const NO_TAB: &str = "no_tab";
+    /// At the tab top, parts of a profile with tabs are not joined to the stock around the
+    /// cut: their tabs are narrower than the tool, face one another, or have their stock cut
+    /// away by another path (a warning that names them).
+    pub const TAB_NOT_BRIDGED: &str = "tab_not_bridged";
+    /// V-carving follows a centre line at its depth limit (the bit's cutting depth or the
+    /// operation's maximum depth) where the walls would ask for more (an info, with the
+    /// deepest place; the walls it leaves uncut there are an `unreachable` warning).
+    pub const DEPTH_LIMITED: &str = "depth_limited";
 }
 
 /// Cutting chains along a fixed tool axis.
@@ -308,6 +320,7 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
         OpKind::Zlevel(z) => zlevel::plan(&zlevel::ZLevel::of(z), ctx, solid(ctx)?),
         OpKind::Adaptive(a) => adaptive::plan(&adaptive_params(a, ctx), ctx),
         OpKind::Engrave(e) => e.plan(ctx),
+        OpKind::Vcarve(v) => v.plan(ctx),
     }
 }
 
@@ -339,7 +352,8 @@ pub fn reads_material(kind: &OpKind) -> bool {
         | OpKind::Profile(_)
         | OpKind::Drill(_)
         | OpKind::Waterline(_)
-        | OpKind::Engrave(_) => false,
+        | OpKind::Engrave(_)
+        | OpKind::Vcarve(_) => false,
         OpKind::Pocket(p) => p.rest || p.feed_modulation,
         // The shank and the holder clear what the earlier operations left (`dropcutter::body`).
         OpKind::Dropcutter(_) => true,

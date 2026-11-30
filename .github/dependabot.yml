@@ -4,11 +4,17 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # skrifa and read-fonts move only together with egui's own version, by hand:
+      # crates/ui-egui/src/fonts.rs::check must parse fonts with the skrifa egui uses, or a font
+      # it accepts can still make egui panic (rule 3, #339). The test
+      # `the_font_check_parses_with_the_skrifa_egui_uses` holds them to one version.
+      - dependency-name: "skrifa"
+      - dependency-name: "read-fonts"
     groups:
       # The egui family moves only together: one crate bumped alone leaves two egui (epaint,
-      # emath) versions in the graph and the UI does not compile (#135, #139). skrifa follows
-      # egui's own version (ui-egui reads fonts with the skrifa egui renders with), and wgpu
-      # follows egui-wgpu.
+      # emath) versions in the graph and the UI does not compile (#135, #139). wgpu follows
+      # egui-wgpu.
       egui:
         patterns:
           - "egui"
@@ -19,7 +25,6 @@ updates:
           - "epaint_*"
           - "emath"
           - "ecolor"
-          - "skrifa"
           - "wgpu"
           - "wgpu-*"
   - package-ecosystem: github-actions

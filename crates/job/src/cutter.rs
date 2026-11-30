@@ -7,10 +7,10 @@
 //! [`Job::validate`] runs the check for every operation, the strategies' `Context::from_job`
 //! and `strategy::plan` again, and [`cutter_problem`] is the one wording of it.
 //!
-//! `engrave` cuts with the end mills, V-bits and engravers. Every other kind refuses the cone
-//! kinds (V-bit, chamfer mill, engraver), and no kind cuts with a chamfer mill yet. Facing,
-//! profile, pocket and drill narrow the check further when they are planned: they cut with a
-//! flat end mill only (`strategy::flat_end_mill`).
+//! `engrave` cuts with the end mills, V-bits and engravers, V-carving with V-bits only. Every
+//! other kind refuses the cone kinds (V-bit, chamfer mill, engraver), and no kind cuts with a
+//! chamfer mill yet. Facing, profile, pocket and drill narrow the check further when they are
+//! planned: they cut with a flat end mill only (`strategy::flat_end_mill`).
 
 use crate::job::Job;
 use crate::job::OpKind;
@@ -45,6 +45,9 @@ impl OpKind {
                 | Cutter::Engraver { .. } => true,
                 Cutter::Chamfer { .. } => false,
             },
+            // The walls come from the bit's angle: an end mill has none, and a chamfer mill or
+            // an engraver is ground for other work (`pathcraft_tool::Cutter`).
+            OpKind::Vcarve(_) => matches!(c, Cutter::Vbit { .. }),
         }
     }
 
@@ -63,13 +66,14 @@ impl OpKind {
                 "flat, ball and bull-nose end mills"
             }
             OpKind::Engrave(_) => "end mills, V-bits and engravers",
+            OpKind::Vcarve(_) => "V-bits",
         }
     }
 }
 
-/// Whether some operation kind cuts with a cutter of `c`'s shape: the end mills, and the V-bit
-/// and engraver (`engrave`); not the chamfer mill, until the operation that takes it comes
-/// (roadmap M5.5). A program PathCraft writes
+/// Whether some operation kind cuts with a cutter of `c`'s shape: the end mills, the V-bit
+/// (`engrave`, `vcarve`) and the engraver (`engrave`); not the chamfer mill, until the
+/// operation that takes it comes (roadmap M5.5). A program PathCraft writes
 /// calls no other tool. Every shape is listed, and a shape some [`OpKind::takes_cutter`] takes
 /// must be true here (the tests check both ways).
 pub fn some_operation_takes(c: &Cutter) -> bool {

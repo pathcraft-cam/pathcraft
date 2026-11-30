@@ -1,10 +1,9 @@
-(PathCraft job: 22-engrave-plate)
+(PathCraft job: 23-engrave-plate)
 (Tool T2: 1 mm flat end mill)
 (Load this tool, then set Z zero for it before running)
 G21
 G17 G90 G91.1 G94
 G40 G80 G49
-G61
 G54
 G0 Z5
 M3 S18000

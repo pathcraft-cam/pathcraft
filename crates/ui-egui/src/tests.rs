@@ -188,6 +188,23 @@ fn bad_font_files_are_reported_not_loaded() {
 }
 
 #[test]
+fn the_font_check_parses_with_the_skrifa_egui_uses() {
+    // `fonts::check` keeps fonts egui would panic on out (rule 3) only if it runs egui's own
+    // parser: one skrifa and one read-fonts in the lock file means ui-egui and egui share them.
+    let lock = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock");
+    let lock = std::fs::read_to_string(&lock).unwrap_or_default();
+    assert!(lock.contains("name = \"epaint\""), "Cargo.lock not read");
+    for name in ["skrifa", "read-fonts"] {
+        let entry = format!("name = \"{name}\"\n");
+        assert_eq!(
+            lock.matches(&entry).count(),
+            1,
+            "{name}: ui-egui must depend on the version egui resolves (see .github/dependabot.yml)"
+        );
+    }
+}
+
+#[test]
 fn supplied_fonts_come_before_the_bundled_ones() {
     // A supplied font leads its family; egui's bundled fonts (D45) follow, so text never goes
     // missing. The supplied bytes only need to parse; egui's own Hack font serves as one.

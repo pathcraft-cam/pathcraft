@@ -2,7 +2,7 @@
   "$schema": "../../schemas/pathcraft.job-1.json",
   "schema": "pathcraft.job/1",
   "meta": {
-    "name": "22-engrave-plate",
+    "name": "23-engrave-plate",
     "notes": "A drawing of open and closed curves engraved on a 60 x 40 x 6 mm plate: a zigzag, an arc and a circle 0.2 mm deep with a sharp 90 degree V-bit (lines 0.4 mm wide), and a frame 0.5 mm deep in two passes with a 1 mm flat end mill. Verified against a 3D model of the engraved plate generated in code (verify_part)."
   },
   "machine": {
