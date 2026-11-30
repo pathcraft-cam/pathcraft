@@ -1,0 +1,362 @@
+//! The `vcarve` kind (M5.7) through the engine: `job.run` plans it on the drawing's regions,
+//! links, posts and verifies it against the setup's `verify_part`, a model of the carved shape
+//! built here from the closed form of a V-groove's roof, never from the strategy; a wrong bit
+//! angle is a gouge there; a depth limit comes with its located diagnostics; a setup without
+//! `verify_part` names what it needs, and nothing is written unverified.
+
+use crate::tests::ctx_with;
+use crate::*;
+use pathcraft_geom::Vec3;
+use pathcraft_mesh::Mesh;
+use serde_json::json;
+
+/// The carved rectangle in the drawing (mm): 20 × 8 from (0, 0).
+const W: f64 = 20.0;
+const H: f64 = 8.0;
+/// Where the job places it on the 100 × 60 × 21 mm block.
+const AT: (f64, f64) = (30.0, 15.0);
+
+/// A DXF in mm with the rectangle, sharp corners.
+fn rect_dxf() -> Vec<u8> {
+    let mut t = String::from(
+        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
+    );
+    t += "0\nLWPOLYLINE\n8\n0\n90\n4\n70\n1\n";
+    for (x, y) in [(0.0, 0.0), (W, 0.0), (W, H), (0.0, H)] {
+        t += &format!("10\n{x}\n20\n{y}\n");
+    }
+    t += "0\nENDSEC\n0\nEOF\n";
+    t.into_bytes()
+}
+
+/// The block from the origin to `hi` with the rectangle V-carved into its top by a sharp bit
+/// of included angle `angle` (degrees), as binary STL. The carved surface over a rectangle
+/// w × h (h the shorter side) is a hipped roof upside down: its depth at a point is the
+/// distance to the nearest side over tan(angle / 2), so the ridge runs h / 2 from the short
+/// sides, h / 2 / tan(angle / 2) deep, and four planes fall to it from the four sides.
+fn carved_block_stl(hi: Vec3, angle: f64) -> Vec<u8> {
+    let corner = |i: usize| {
+        Vec3::new(
+            if i & 1 == 0 { 0.0 } else { hi.x },
+            if i & 2 == 0 { 0.0 } else { hi.y },
+            if i & 4 == 0 { 0.0 } else { hi.z },
+        )
+    };
+    let mut vertices: Vec<Vec3> = (0..8).map(corner).collect();
+    // The rim (8..12), counter-clockwise seen from +Z, and the ridge's ends (12, 13).
+    let (x0, y0) = AT;
+    let rim = [(x0, y0), (x0 + W, y0), (x0 + W, y0 + H), (x0, y0 + H)];
+    vertices.extend(rim.iter().map(|&(x, y)| Vec3::new(x, y, hi.z)));
+    let half = H / 2.0;
+    let ridge = hi.z - half / pathcraft_geom::m::tan(pathcraft_geom::m::deg_to_rad(angle / 2.0));
+    vertices.push(Vec3::new(x0 + half, y0 + half, ridge));
+    vertices.push(Vec3::new(x0 + W - half, y0 + half, ridge));
+    let mut triangles = vec![
+        // Bottom and the four outer sides (as `tests::box_stl`).
+        [0, 2, 3],
+        [0, 3, 1],
+        [0, 1, 5],
+        [0, 5, 4],
+        [2, 6, 7],
+        [2, 7, 3],
+        [0, 4, 6],
+        [0, 6, 2],
+        [1, 3, 7],
+        [1, 7, 5],
+        // The roof: the long sides' planes and the short sides' triangles, facing up.
+        [8, 9, 13],
+        [8, 13, 12],
+        [9, 10, 13],
+        [10, 11, 12],
+        [10, 12, 13],
+        [11, 8, 12],
+    ];
+    // The top: the ring between the outer edge (4, 5, 7, 6) and the rim.
+    let outer: [u32; 4] = [4, 5, 7, 6];
+    for k in 0..4u32 {
+        let (a, b) = (outer[k as usize], outer[((k + 1) % 4) as usize]);
+        let (pa, pb) = (8 + k, 8 + (k + 1) % 4);
+        triangles.push([a, b, pb]);
+        triangles.push([a, pb, pa]);
+    }
+    pathcraft_mesh::stl::write_binary(&Mesh::new(vertices, triangles).unwrap())
+}
+
+/// The block job with a V-bit of included angle `bit` (12.7 mm, sharp) carving the rectangle,
+/// verified against the block carved at `model` degrees when that is given; `edit` changes the
+/// operation.
+fn job(bit: f64, model: Option<f64>, edit: impl Fn(&mut Value)) -> (Value, Vec<u8>) {
+    let dxf = rect_dxf();
+    let stl = carved_block_stl(Vec3::new(100.0, 60.0, 21.0), model.unwrap_or(bit));
+    let (dh, sh) = (sha256::hex(&dxf), sha256::hex(&stl));
+    let j = commands::job::example_job_with(|v| {
+        v["tools"].as_array_mut().unwrap().push(json!({
+            "id": "vbit",
+            "tool": {
+                "number": 2, "name": "V-bit", "cutter": { "kind": "vbit", "d": 12.7, "angle": bit, "tip_d": 0 },
+                "flute_length": 12, "shank_d": 6.35, "stickout": 30, "gauge_length": 70,
+                "flutes": 2, "center_cutting": true
+            }
+        }));
+        v["parts"] = json!([
+            { "id": "sign", "source": { "path": "sign.dxf", "sha256": dh, "format": "dxf" },
+              "transform": [[1,0,0,AT.0],[0,1,0,AT.1],[0,0,1,21]] },
+            { "id": "carved", "source": { "path": "carved.stl", "sha256": sh, "format": "stl" } }
+        ]);
+        let mut op = json!({ "id": "carve", "tool": "vbit", "kind": { "vcarve": {} },
+            "geometry": { "part": "sign" },
+            "feeds": { "rpm": 18000, "cut": 600, "plunge": 300 } });
+        edit(&mut op);
+        v["setups"][0]["operations"] = json!([op]);
+        if model.is_some() {
+            v["setups"][0]["verify_part"] = json!("carved");
+        }
+    });
+    (j, stl)
+}
+
+fn files(job: &Value, stl: &[u8]) -> Vec<(&'static str, Vec<u8>)> {
+    vec![
+        ("j/sign.dxf", rect_dxf()),
+        ("j/carved.stl", stl.to_vec()),
+        ("j/job.json", serde_json::to_vec_pretty(job).unwrap()),
+    ]
+}
+
+fn run(job: &(Value, Vec<u8>)) -> Result<Value, CommandError> {
+    let mut ctx = ctx_with(&files(&job.0, &job.1));
+    Registry::new().invoke(&mut ctx, "job.run", json!({ "path": "j/job.json" }))
+}
+
+/// The Z words of a program's feed and rapid moves.
+fn z_words(text: &str) -> Vec<f64> {
+    text.split_whitespace()
+        .filter_map(|w| w.strip_prefix('Z'))
+        .filter_map(|z| z.parse().ok())
+        .collect()
+}
+
+/// Every program must pass the verifier: the carved rectangle verifies against the analytic
+/// V-groove (the hipped roof) with no gouge and nothing left, for a 90° and a 60° bit; the tip
+/// runs along the ridge at half the width over tan(angle / 2), less the wall margin.
+#[test]
+fn a_carved_rectangle_verifies_against_the_analytic_v_groove() {
+    for (bit, ridge) in [(90.0, 4.0), (60.0, 4.0 * 3f64.sqrt())] {
+        let v = run(&job(bit, Some(bit), |_| {}))
+            .unwrap_or_else(|e| panic!("{bit}°: {e}\n{:#?}", e.diagnostics));
+        let r = &v["value"]["report"];
+        assert_eq!(r["pass"], json!(true), "{r:#}");
+        assert_eq!(r["metrics"]["max_gouge_mm"], json!(0.0), "{r:#}");
+        assert_eq!(r["metrics"]["coverage_pct"], json!(100.0), "{r:#}");
+        let diags = v["diagnostics"].as_array().unwrap();
+        assert!(
+            diags
+                .iter()
+                .all(|d| d["severity"] != json!("warning") && d["severity"] != json!("error")),
+            "{diags:#?}"
+        );
+        assert!(
+            diags.iter().any(|d| d["code"] == json!("verify_part")
+                && d["message"].as_str().unwrap().contains("`carved`")),
+            "{diags:#?}"
+        );
+        // The deepest Z word is the ridge: the WCS is on the stock top.
+        let text = v["value"]["files"][0]["text"].as_str().unwrap();
+        let deepest = z_words(text).into_iter().fold(0.0, f64::min);
+        let t = pathcraft_geom::m::tan(pathcraft_geom::m::deg_to_rad(bit / 2.0));
+        let margin = pathcraft_strategy::vcarve::margin(t);
+        assert!(
+            (deepest + ridge - margin / t).abs() <= 0.0006,
+            "{bit}°: the deepest Z word is {deepest}, the ridge {}",
+            -(ridge - margin / t)
+        );
+        // The V-bit is called, and the program is the same every time.
+        assert!(text.contains("T2"), "{text}");
+        let again = run(&job(bit, Some(bit), |_| {})).unwrap();
+        assert_eq!(again["value"]["files"], v["value"]["files"]);
+    }
+}
+
+/// The oracle judges the walls: the rectangle carved with a 60° bit is nearly twice as deep as
+/// the model of a 90° carving, a gouge that blocks the run, and no file is written.
+#[test]
+fn a_wrong_bit_angle_is_a_gouge() {
+    let e = run(&job(60.0, Some(90.0), |_| {})).unwrap_err();
+    assert_eq!(e.code, "verification_failed", "{e}");
+    assert!(
+        e.diagnostics.iter().any(|d| d.code == "gouge"),
+        "{:#?}",
+        e.diagnostics
+    );
+    // The other way round the 90° bit stays above the 60° model's walls: nothing is gouged, so
+    // the run passes (what a blunter bit cannot reach of a model is not leftover to the oracle:
+    // its achievable surface, oracle.md §2).
+    let v = run(&job(90.0, Some(60.0), |_| {})).unwrap();
+    let r = &v["value"]["report"];
+    assert_eq!(r["pass"], json!(true));
+    assert_eq!(r["metrics"]["max_gouge_mm"], json!(0.0), "{r:#}");
+}
+
+/// A depth limit is never silent: with `heights.bottom` above the ridge the tool follows the
+/// centre line at the bottom, the plan says which limit held (`depth_limited`) and where the
+/// walls stay uncut (`unreachable`), both located at the operation's geometry, and the oracle
+/// reports the material left against the model of the full carving.
+#[test]
+fn a_depth_limit_comes_with_located_diagnostics() {
+    let limited = job(90.0, Some(90.0), |op| {
+        op["heights"] = json!({ "bottom": -2.5 })
+    });
+    let v = run(&limited).unwrap_or_else(|e| panic!("{e}\n{:#?}", e.diagnostics));
+    assert_eq!(v["value"]["report"]["pass"], json!(true));
+    let text = v["value"]["files"][0]["text"].as_str().unwrap();
+    assert_eq!(z_words(text).into_iter().fold(0.0, f64::min), -2.5);
+    let diags = v["diagnostics"].as_array().unwrap();
+    let found = |code: &str, severity: &str| -> &Value {
+        diags
+            .iter()
+            .find(|d| d["code"] == json!(code) && d["severity"] == json!(severity))
+            .unwrap_or_else(|| panic!("no {severity} {code} in {diags:#?}"))
+    };
+    let info = found("depth_limited", "info");
+    assert!(
+        info["message"]
+            .as_str()
+            .unwrap()
+            .contains("limited to 2.500 mm by the operation's maximum depth (`heights.bottom`)"),
+        "{info}"
+    );
+    let warning = found("unreachable", "warning");
+    assert!(
+        warning["message"]
+            .as_str()
+            .unwrap()
+            .contains("a strip up to 1.498 mm wide is left uncut along them"),
+        "{warning}"
+    );
+    for d in [info, warning] {
+        assert_eq!(
+            d["location"]["pointer"],
+            json!("/setups/0/operations/0/geometry"),
+            "{d}"
+        );
+    }
+    found("unexpected_leftover", "warning");
+    assert!(explain::explain("depth_limited").is_some());
+
+    // In passes: the same walls, the Z words on the levels on the way down.
+    let passes = job(90.0, Some(90.0), |op| {
+        op["heights"] = json!({ "step_down": 1.5 })
+    });
+    let v = run(&passes).unwrap_or_else(|e| panic!("{e}\n{:#?}", e.diagnostics));
+    let r = &v["value"]["report"];
+    assert_eq!(r["pass"], json!(true), "{r:#}");
+    assert_eq!(r["metrics"]["max_gouge_mm"], json!(0.0), "{r:#}");
+    assert_eq!(r["metrics"]["coverage_pct"], json!(100.0), "{r:#}");
+    let zs = z_words(v["value"]["files"][0]["text"].as_str().unwrap());
+    // Three levels down to 3.998: 1.333, 2.665 and the ridge.
+    for level in [-1.333, -2.665, -3.998] {
+        assert!(zs.iter().any(|z| (z - level).abs() < 0.0006), "{level}");
+    }
+}
+
+/// A bit with a tip flat through the oracle: it stays above the sharp model's ridge by the
+/// flat's depth (no gouge), every corner it cannot enter is reported by the plan, and a
+/// `heights.top` below the stock top is refused before anything is planned.
+#[test]
+fn a_tip_flat_and_a_lowered_top_through_the_engine() {
+    let (mut j, stl) = job(90.0, Some(90.0), |_| {});
+    j["tools"][1]["tool"]["cutter"]["tip_d"] = json!(0.4);
+    let v = run(&(j, stl)).unwrap_or_else(|e| panic!("{e}\n{:#?}", e.diagnostics));
+    let r = &v["value"]["report"];
+    assert_eq!(r["pass"], json!(true), "{r:#}");
+    assert_eq!(r["metrics"]["max_gouge_mm"], json!(0.0), "{r:#}");
+    let text = v["value"]["files"][0]["text"].as_str().unwrap();
+    // (4 − 0.2 − 0.002) / tan 45°.
+    assert_eq!(z_words(text).into_iter().fold(0.0, f64::min), -3.798);
+    assert!(
+        v["diagnostics"].as_array().unwrap().iter().any(|d| {
+            d["code"] == json!("unreachable")
+                && d["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("narrower than the bit's tip flat (0.4 mm)")
+        }),
+        "{v:#}"
+    );
+
+    let e = run(&job(90.0, Some(90.0), |op| {
+        op["heights"] = json!({ "top": -5 })
+    }))
+    .unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED, "{e}");
+    assert_eq!(
+        e.location,
+        Some(Location::File {
+            path: "j/job.json".into(),
+            pointer: Some("/setups/0/operations/0/heights/top".into()),
+            line: None,
+            column: None,
+        })
+    );
+}
+
+/// A drawing has no finished shape of its own, and the part derived from the job
+/// (`pathcraft-reference`) knows no V-carving: without `verify_part` the run names what it
+/// needs and writes nothing, never an unverified program.
+#[test]
+fn without_verify_part_the_run_names_what_it_needs() {
+    let e = run(&job(90.0, None, |_| {})).unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED, "{e}");
+    assert!(
+        e.message.contains("set the setup's `verify_part`"),
+        "{}",
+        e.message
+    );
+    assert_eq!(
+        e.location,
+        Some(Location::File {
+            path: "j/job.json".into(),
+            pointer: Some("/setups/0/verify_part".into()),
+            line: None,
+            column: None,
+        })
+    );
+    // Planning needs no finished shape: the toolpath is there to look at.
+    let (j, stl) = job(90.0, None, |_| {});
+    let mut ctx = ctx_with(&files(&j, &stl));
+    let v = Registry::new()
+        .invoke(
+            &mut ctx,
+            "toolpath.generate",
+            json!({ "path": "j/job.json" }),
+        )
+        .unwrap();
+    assert!(v["value"]["operations"][0]["feed_length"].as_f64().unwrap() > 30.0);
+}
+
+/// An end mill, a chamfer mill or an engraver given to `vcarve` is refused by the job's
+/// validation at the operation's tool.
+#[test]
+fn vcarve_with_another_cutter_is_unsupported_at_its_tool() {
+    let e = run(&job(90.0, Some(90.0), |op| op["tool"] = json!("flat6"))).unwrap_err();
+    assert_eq!(e.code, "invalid_job", "{e}");
+    let d = e
+        .diagnostics
+        .iter()
+        .find(|d| d.code == "unsupported")
+        .unwrap_or_else(|| panic!("{:?}", e.diagnostics));
+    assert_eq!(
+        d.message,
+        "operation `carve` (vcarve) does not cut with flat end mills, and tool `flat6` is one \
+         (cutter kind `flat`); vcarve cuts with V-bits"
+    );
+    assert_eq!(
+        d.location,
+        Some(Location::File {
+            path: "j/job.json".into(),
+            pointer: Some("/setups/0/operations/0/tool".into()),
+            line: None,
+            column: None,
+        })
+    );
+}

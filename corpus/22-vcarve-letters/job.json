@@ -1,0 +1,45 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": {
+    "name": "22-vcarve-letters",
+    "notes": "The block letters PC and a star V-carved into a 44 x 22 x 6 mm plate with a 60 degree V-bit, verified against the model of the carved shape."
+  },
+  "machine": { "ref": { "id": "generic-grbl-300x300" } },
+  "tools": [
+    {
+      "id": "v60",
+      "tool": {
+        "number": 1, "name": "60 degree V-bit", "cutter": { "kind": "vbit", "d": 6.35, "angle": 60, "tip_d": 0 },
+        "flute_length": 6, "shank_d": 6.35, "stickout": 25, "gauge_length": 65,
+        "flutes": 2, "center_cutting": true
+      }
+    }
+  ],
+  "parts": [
+    {
+      "id": "drawing",
+      "source": { "path": "part.dxf", "sha256": "a6ed8b3c758f40dba36fc671fbeffdd256fc37408898b1a6593d32cda9431fc8", "format": "dxf" },
+      "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 6]]
+    },
+    {
+      "id": "carved",
+      "source": { "path": "part.stl", "sha256": "1eb87b68817a28dd590144ae221f8cfb0764b21464c1878780ed729164d50416", "format": "stl" }
+    }
+  ],
+  "setups": [
+    {
+      "id": "top",
+      "stock": { "shape": { "box": { "min": [0, 0, 0], "max": [44, 22, 6] } }, "material": { "wood": { "kind": "maple" } } },
+      "wcs": { "register": "G54", "origin": { "stock_corner": { "x": "min", "y": "min", "z": "top" } } },
+      "verify_part": "carved",
+      "operations": [
+        {
+          "id": "carve", "tool": "v60", "kind": { "vcarve": {} },
+          "geometry": { "part": "drawing" },
+          "feeds": { "rpm": 18000, "cut": 600, "plunge": 200 }
+        }
+      ]
+    }
+  ]
+}
