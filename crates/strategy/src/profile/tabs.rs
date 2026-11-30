@@ -55,7 +55,7 @@ const SHARE_SAMPLES: f64 = 4096.0;
 /// Bisection steps to the place where a shared loop passes from one region to the next.
 const BISECTIONS: usize = 40;
 /// Samples along a tab when it is measured.
-const HOLD_SAMPLES: f64 = 4096.0;
+const HOLD_SAMPLES: f64 = 1024.0;
 /// Finest sampling step (mm) along a tab.
 const HOLD_STEP: f64 = 0.002;
 
@@ -467,6 +467,108 @@ pub(super) fn lin_between(path: &Traced, s0: f64, s1: f64) -> Vec<Vec2> {
     out
 }
 
+/// Cells along each side of the grid of [`Cuts`].
+const GRID: usize = 256;
+
+/// The tool-centre edges that are cut below the tab top, on every loop, in a grid of square
+/// cells, so that a tab is measured against the edges near it only.
+pub(super) struct Cuts {
+    edges: Vec<(Vec2, Vec2)>,
+    min: Vec2,
+    cell: f64,
+    nx: usize,
+    ny: usize,
+    /// Per cell (row by row), the edges with a point in it.
+    cells: Vec<Vec<u32>>,
+}
+
+impl Cuts {
+    /// The grid over `edges`; its cells are at least `reach` mm wide. `None` for more edges
+    /// than it can number.
+    pub fn new(edges: Vec<(Vec2, Vec2)>, reach: f64) -> Option<Cuts> {
+        let (mut lo, mut hi) = (
+            Vec2::new(f64::INFINITY, f64::INFINITY),
+            Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
+        );
+        for &(a, b) in &edges {
+            for p in [a, b] {
+                lo = Vec2::new(lo.x.min(p.x), lo.y.min(p.y));
+                hi = Vec2::new(hi.x.max(p.x), hi.y.max(p.y));
+            }
+        }
+        if edges.is_empty() {
+            (lo, hi) = (Vec2::ZERO, Vec2::ZERO);
+        }
+        let side = (hi.x - lo.x).max(hi.y - lo.y);
+        let cell = (side / GRID as f64).max(reach).max(1e-3);
+        if !cell.is_finite() {
+            return None;
+        }
+        let count = |extent: f64| ((extent / cell).floor() as usize).min(GRID) + 1;
+        let mut cuts = Cuts {
+            edges: Vec::new(),
+            min: lo,
+            cell,
+            nx: count(hi.x - lo.x),
+            ny: count(hi.y - lo.y),
+            cells: Vec::new(),
+        };
+        cuts.cells = vec![Vec::new(); cuts.nx.saturating_mul(cuts.ny)];
+        for (i, &(a, b)) in edges.iter().enumerate() {
+            let id = u32::try_from(i).ok()?;
+            // Points at most half a cell apart along the edge: at most 2·√2·GRID steps.
+            let steps = (((b - a).length() / (0.5 * cell)).ceil() as usize).clamp(1, 4 * GRID);
+            let mut last = usize::MAX;
+            for j in 0..=steps {
+                let k = cuts.index(a + (b - a) * (j as f64 / steps as f64));
+                if k != last {
+                    if let Some(c) = cuts.cells.get_mut(k) {
+                        c.push(id);
+                    }
+                    last = k;
+                }
+            }
+        }
+        cuts.edges = edges;
+        Some(cuts)
+    }
+
+    /// The column and the row of the cell of `p` (the nearest cell for a point outside).
+    fn cell_of(&self, p: Vec2) -> (usize, usize) {
+        let at =
+            |x: f64, n: usize| ((x / self.cell).floor().max(0.0) as usize).min(n.saturating_sub(1));
+        (at(p.x - self.min.x, self.nx), at(p.y - self.min.y, self.ny))
+    }
+
+    fn index(&self, p: Vec2) -> usize {
+        let (ix, iy) = self.cell_of(p);
+        iy * self.nx + ix
+    }
+
+    /// The edges that may pass through the box `lo..hi` (every edge that does, and others
+    /// near it).
+    fn near(&self, lo: Vec2, hi: Vec2) -> Vec<(Vec2, Vec2)> {
+        // An edge through the box has one of its points, half a cell apart, within a quarter
+        // of a cell of it.
+        let margin = Vec2::new(0.5 * self.cell, 0.5 * self.cell);
+        let (x0, y0) = self.cell_of(lo - margin);
+        let (x1, y1) = self.cell_of(hi + margin);
+        let mut ids: Vec<u32> = Vec::new();
+        for iy in y0..=y1 {
+            for ix in x0..=x1 {
+                if let Some(c) = self.cells.get(iy * self.nx + ix) {
+                    ids.extend(c);
+                }
+            }
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        ids.iter()
+            .filter_map(|&i| self.edges.get(i as usize).copied())
+            .collect()
+    }
+}
+
 /// What [`held`] measures a tab against.
 pub(super) struct Hold<'a> {
     pub path: &'a Traced,
@@ -477,7 +579,7 @@ pub(super) struct Hold<'a> {
     /// The radius the tool cuts.
     pub radius: f64,
     /// Every tool-centre edge that is cut below the tab top, on every loop.
-    pub cuts: &'a [(Vec2, Vec2)],
+    pub cuts: &'a Cuts,
     /// The outline of the region the tab holds and how far from it the measured wall lies at
     /// most, where the loop goes around several regions.
     pub wall: Option<(&'a [(Vec2, Vec2)], f64)>,
@@ -509,22 +611,27 @@ pub(super) fn held(h: &Hold, work: &mut usize) -> Result<f64, TabError> {
         }
     }
     let pad = 2.0 * h.radius + 1.0;
-    *work = work.checked_sub(h.cuts.len()).ok_or(TabError::TooLarge)?;
-    let near: Vec<(Vec2, Vec2)> = h
-        .cuts
-        .iter()
-        .filter(|(a, b)| {
-            a.x.max(b.x) >= lo.x - pad
-                && a.x.min(b.x) <= hi.x + pad
-                && a.y.max(b.y) >= lo.y - pad
-                && a.y.min(b.y) <= hi.y + pad
-        })
-        .copied()
-        .collect();
+    let (lo, hi) = (
+        Vec2::new(lo.x - pad, lo.y - pad),
+        Vec2::new(hi.x + pad, hi.y + pad),
+    );
+    let within = |a: Vec2, b: Vec2| {
+        a.x.max(b.x) >= lo.x && a.x.min(b.x) <= hi.x && a.y.max(b.y) >= lo.y && a.y.min(b.y) <= hi.y
+    };
+    let near = h.cuts.near(lo, hi);
+    // The outline's edges near the span (none: no wall of the region's is near).
+    let wall: Option<(Vec<(Vec2, Vec2)>, f64)> = match h.wall {
+        Some((edges, d)) => {
+            *work = work.checked_sub(edges.len()).ok_or(TabError::TooLarge)?;
+            let own = edges.iter().filter(|e| within(e.0, e.1)).copied().collect();
+            Some((own, d))
+        }
+        None => None,
+    };
     let per_sample = near
         .len()
         .saturating_add(span.len())
-        .saturating_add(h.wall.map_or(0, |w| w.0.len()))
+        .saturating_add(wall.as_ref().map_or(0, |w| w.0.len()))
         .max(1);
     let step = ((s1 - s0) / HOLD_SAMPLES).max(HOLD_STEP);
     let left = h.side == Side::Left;
@@ -584,7 +691,9 @@ pub(super) fn held(h: &Hold, work: &mut usize) -> Result<f64, TabError> {
                 // On the wall of the slot over this span, uncut, and the region's own wall.
                 let stands = distance(q, &span) >= reach - TOUCH_TOL
                     && distance(q, &near) > h.radius + LINEARIZE_TOL
-                    && h.wall.is_none_or(|(edges, d)| distance(q, edges) <= d);
+                    && wall
+                        .as_ref()
+                        .is_none_or(|(edges, d)| distance(q, edges) <= *d);
                 if stands {
                     sum += ds * scale;
                     if sum >= h.enough {

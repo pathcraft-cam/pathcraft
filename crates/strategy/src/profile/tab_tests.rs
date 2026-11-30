@@ -413,6 +413,7 @@ fn the_held_width_is_what_the_material_shows() {
             .windows(2)
             .map(|w| (w[0], w[1]))
             .collect();
+        let cuts = tabs::Cuts::new(cuts, 2.0 * R).unwrap();
         let hold = tabs::Hold {
             path: &path,
             span: (s0, s0 + 4.0),
@@ -522,4 +523,32 @@ fn a_tab_width_that_is_no_length_is_refused() {
         assert_eq!(e.code, code::INVALID_VALUE, "{width}");
         assert!(e.pointer.ends_with("/kind/profile/tabs/width"), "{width}");
     }
+}
+
+/// A sheet of parts, each with tabs, is measured without running into the cap on the work: the
+/// cuts near a tab are found in a grid, not among every edge of the sheet.
+#[test]
+fn a_sheet_of_tabbed_parts_is_measured_within_the_caps() {
+    let parts: Vec<Polyline> = (0..144)
+        .map(|k| {
+            let (x, y) = (20.0 * (k % 12) as f64, 20.0 * (k / 12) as f64);
+            if k % 2 == 0 {
+                rect(x, y, x + 10.0, y + 10.0)
+            } else {
+                circle(x + 5.0, y + 5.0, 5.0)
+            }
+        })
+        .collect();
+    let mut c = ctx(parts);
+    c.stock.min = Vec3::new(-20.0, -20.0, -21.0);
+    c.stock.max = Vec3::new(260.0, 260.0, 0.0);
+    let p = plan(&with_tabs(4, 3.0), &c).unwrap();
+    // Four stretches per part at the lowest level.
+    let low = p
+        .toolpath
+        .chains
+        .iter()
+        .filter(|c| c.points[0].z == -6.0)
+        .count();
+    assert_eq!(low, 144 * 4);
 }

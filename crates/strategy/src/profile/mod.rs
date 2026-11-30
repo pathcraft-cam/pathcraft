@@ -768,6 +768,13 @@ impl Strategy for Profile {
                     );
                 }
             }
+            let Some(cuts) = tabs::Cuts::new(cuts, d) else {
+                return err(
+                    code::TOO_LARGE,
+                    "/kind/profile/tabs",
+                    "the paths are too long to measure what their tabs hold".to_owned(),
+                );
+            };
             let need = tabs::MIN_HELD * t.width;
             let reach_out = h.allowance_xy.unwrap_or(0.0)
                 + crate::WALL_MARGIN
