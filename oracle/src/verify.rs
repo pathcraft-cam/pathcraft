@@ -1710,6 +1710,29 @@ impl<'a> Run<'a> {
         let noise = self.tol.height_noise_mm;
         let focus = lz.input.head.focus_distance;
         let (a, b) = (from.xyz, to.xyz);
+        // Fixtures: the head's column, from `focus_distance` above the focus up, touches no
+        // keep-out box (exactly, as a cutter's column does; §2 step 3).
+        let r = lz.input.head.spot_d / 2.0;
+        let head = ToolColumn {
+            radius: r,
+            flute_length: 0.0,
+            shank_radius: r,
+        };
+        let up = Vec3::new(0.0, 0.0, focus);
+        for o in &self.obstacles {
+            let hit = if feed {
+                o.feed_contact(&head, a + up, b + up)
+            } else {
+                o.rapid_contact(&head, a + up, b + up)
+            };
+            if let Some(h) = hit {
+                col.push(at(fixture_finding(
+                    o,
+                    &h,
+                    if feed { "feed" } else { "rapid" },
+                )));
+            }
+        }
         if !feed {
             if burning {
                 col.push(

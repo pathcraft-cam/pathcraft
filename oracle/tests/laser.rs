@@ -335,3 +335,25 @@ fn bad_laser_data_is_invalid_input() {
         assert!(r.count(code::INVALID_INPUT) > 0, "{:?}", blocks(&r));
     }
 }
+
+#[test]
+fn the_head_must_not_touch_a_fixture() {
+    // A clamp 3 mm high over x 20..24, y 8..12: the head, 5 mm above the focus at the top,
+    // clears it; with the clamp 6 mm high the line's head passes through it.
+    for (top, hit) in [(3.0, false), (6.0, true)] {
+        let mut inp = sheet();
+        inp.fixtures = vec![pathcraft_oracle::KeepOut {
+            name: "clamp".to_owned(),
+            min: v(20.0, 8.0, 0.0),
+            max: v(24.0, 12.0, top),
+            frame: pathcraft_oracle::FixtureFrame::Workpiece,
+        }];
+        let files = [pathcraft_oracle::ProgramFile {
+            name: "laser".to_owned(),
+            text: text(&body()),
+            tool: None,
+        }];
+        let r = verify_laser(&files, &inp, &laser());
+        assert_eq!(r.count(code::FIXTURE_CONTACT) > 0, hit, "{:?}", blocks(&r));
+    }
+}
