@@ -67,7 +67,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L1 | `pathcraft-job` | Pure serde job model: parts, stock, setups, WCS, machine definition, tool library, operations (§3, §5) | L0 |
 | L1 | `pathcraft-ir` | Machine-neutral toolpath IR (§4) | L0 |
 | L1 | `pathcraft-import` | DXF, SVG, 3MF and STEP (§3) to geom/mesh; tessellation. Takes `&[u8]`, never touches the file system | L0 |
-| L2 | `pathcraft-strategy` | One module per operation kind (`facing`, `profile`, `pocket`, `adaptive`, `drill`, `dropcutter`, `waterline`, `zlevel`) behind a common `Strategy` trait, plus the shared selection, track, slope and unreachable-material code, the area an operation cuts (`area`), a setup's in-process material (`material`), engagement geometry (`engagement`), feed modulation (`feed`), 3D rest machining (`rest3d`), a part's outline for nesting (`outline`) and the order-preserving parallel map (`par`, §10) | L0, L1 |
+| L2 | `pathcraft-strategy` | One module per operation kind (`facing`, `profile`, `pocket`, `adaptive`, `drill`, `vcarve`, `dropcutter`, `waterline`, `zlevel`) behind a common `Strategy` trait, plus the shared selection, track, slope and unreachable-material code, the area an operation cuts (`area`), a setup's in-process material (`material`), engagement geometry (`engagement`), feed modulation (`feed`), 3D rest machining (`rest3d`), a part's outline for nesting (`outline`) and the order-preserving parallel map (`par`, §10) | L0, L1 |
 | L2 | `pathcraft-nest` | Nesting: an outline as the packer's polygon (`shape`, several regions joined by `bridge`), the packing onto a sheet with holes with sparrow on jagua-rs (`pack`, behind the `nest` feature, ATTRIBUTION.md "Nesting"), the layout check in `f64` (`check`) | L0, L1 |
 | L3 | `pathcraft-linking` | Entries (plunge, ramp, helix), leads, retract policy, ordering, keep-down links, feeds within the machine's limits (`crates/linking/src/`) | L0–L2 |
 | L4 | `pathcraft-post` | Post processors: IR to joint values (inverse kinematics) to text, driven by dialect data (§6) | L0–L3 |
@@ -257,8 +257,8 @@ Job { schema: "pathcraft.job/1", $schema }
           ├─ id (stable, user-visible, e.g. "op-3"), name, enabled, tool (a tools[].id)
           ├─ tool_axis: fixed [x, y, z] | indexed { joints } | wrapped { joint }
           │             | simultaneous { policy }   # default fixed +Z; §12
-          ├─ kind: facing | profile | pocket | adaptive | drill | dropcutter | waterline
-          │        | zlevel
+          ├─ kind: facing | profile | pocket | adaptive | drill | vcarve | dropcutter
+          │        | waterline | zlevel
           ├─ geometry: { part, select: all | faces | edges | curves | regions }
           ├─ feeds: { rpm, cut, plunge, ramp, lead }   # mm/min
           ├─ heights: { top, bottom, step_down, allowance_xy, allowance_z }
@@ -340,7 +340,7 @@ reading a job and an error when generating or running it.
 **`Operation.kind` is a closed, tagged enum.** A new strategy adds a variant and a module, and
 touches nothing else; the variant extends `pathcraft.job/1` (D27).
 
-**Geometry selection.** The 2D operations (profile, pocket, adaptive, drill) read the curves of a drawing
+**Geometry selection.** The 2D operations (profile, pocket, adaptive, drill, vcarve) read the curves of a drawing
 (DXF or SVG), so their part must be one; the 3D operations (zlevel, waterline, dropcutter)
 machine a 3D part (STL, STEP or 3MF), the whole of it (`select` `all`; a drawing is
 `unsupported` at `geometry/part`). With several parts in the job, `geometry.part` names the
@@ -423,18 +423,20 @@ source, in the strategy module's `//!` docs:
 | `pocket` | a drawing | `strategy::pocket` | Clears the regions, islands left standing; with `rest`, only the material the setup's earlier enabled operations left in them (the in-process material below), an error when none comes before it; `feed_modulation` (off by default, not with `rest`) scales each move's feed by its engagement (below) |
 | `adaptive` | a drawing | `strategy::adaptive` | Clears the regions like a pocket, keeping every level move's radial engagement within `target_engagement_deg` (Stage A: offset passes with rounded corners and loops, D21); always plans on the in-process material, so it clears only what the earlier operations left; enters with its own vertical plunge pairs or where the tool is free of material (D71), so `linking.entry` other than `plunge` and the leads are `unsupported`; `feed_modulation` on by default |
 | `drill` | a drawing | `strategy::drill` | Full circles; G81/G82/G83 semantics as plain moves, each peck its own chain retracting to `safe_z` |
+| `vcarve` | a drawing | `strategy::vcarve` | A V-bit follows the regions' medial axes (`geom::medial_axis`) at the depth where it is as wide as the region, `(r − tip_d/2) / tan(angle/2)` for the clearance r, so its flanks cut the outline at the stock top and sloped walls below it; a `heights.top` other than the stock top is `unsupported` (the depth limits and the width cut at the surface count from the material that stands). The depth is limited by the bit's cutting depth (its cone's height, at most the flute length) and by `heights.bottom` when given: where the walls ask for more the tool follows the axis at the limit (`depth_limited`, an info) and the strips it leaves along the walls are an `unreachable` warning, as is every place narrower than a tip flat. `heights.step_down` cuts in passes (default: one). Allowances, a `linking.entry` other than `plunge` and leads are `unsupported`. Every chain ends with a feed move up to the stock top: the oracle sweeps a rapid as the bit's body cylinder, which does not fit the groove. A setup with a `vcarve` needs `verify_part` (below) |
 | `zlevel` | a 3D part | `strategy::zlevel` | Roughing level by level, never under an overhang; `rest` clears only what the earlier operations left (below); with `adaptive` (the `adaptive` kind's parameters) each level is cleared with adaptive passes on the in-process material of its layer, within `adaptive.target_engagement_deg` and entered as `adaptive` enters (D71), with a flat end mill; the offset passes' `stepover`, `pattern`, `angle` and `direction` changed from their defaults, `rest`, and a `linking.entry` other than `plunge` are then `unsupported` |
 | `waterline` | a 3D part | `strategy::waterline` | Closed loops of the cutter-location surface per level |
 | `dropcutter` | a 3D part | `strategy::dropcutter` | Raster on the cutter-location surface; `heights.top` and `step_down` are errors; `rest` as for `zlevel` |
 
-The 2D operations need `heights.bottom` (a drawing has no depth of its own). Unset heights are
+The 2D operations need `heights.bottom` (a drawing has no depth of its own), except `vcarve`,
+whose depth comes from the bit and the region and whose `bottom` is only a limit. Unset heights are
 derived from stock and part: `top` is the stock top (waterline: the part's top), `bottom` the
 part top plus `allowance_z` for facing, the part's lowest point for zlevel and waterline (never
 below the stock bottom) and the stock bottom for dropcutter, and `step_down` a quarter of the
 effective diameter, at most the flute length. Levels are spread evenly between top and bottom.
 Not every shared field applies to every kind: a
 drill reads only its top and bottom and retracts fully; facing has no wall allowance and no
-leads; adaptive makes its own entries and has no leads; the 3D operations leave both allowances on the part and lead only into a waterline's
+leads; adaptive makes its own entries and has no leads; vcarve plunges, has no leads and no allowances; the 3D operations leave both allowances on the part and lead only into a waterline's
 loops. The CLI and MCP reach every kind the same way: an operation in the job and `job.run`.
 
 **Stepover units.** A stepover is a fraction of the effective diameter where it sets how much
@@ -465,13 +467,93 @@ regions offset by the tool radius plus `allowance_xy` plus the wall margin, or t
 (the first on ties) and running in the cut direction, with loop length L and n tabs, tab k is
 centred at (k + ½)·L/n and spans `width` along the loop.
 
+* **A tab holds only where the cut has a wall on both sides.** What a tab leaves is the slot
+  over its span less the discs the tool cuts at the ends of the stretches beside it. Where the
+  loop turns more tightly than the tool is round, the wall on the inside of the turn shrinks
+  to a point (the tool turning about a corner of the part: every tool position touches that
+  one corner) or is cut away from both sides (a sharp corner of the loop, on the stock's side
+  of an outside profile and on the slug's side of an inside one), and a tab there keeps
+  nothing of it. A *turn* is an arc of the loop or a corner between two of its pieces (corners
+  within 0.1 mm of loop are one). A turn of angle θ and radius R (0 for a corner) below twice
+  the tool radius r takes wall on its inside: R·θ − max(R − r, 0)·θ along itself and, when R
+  is below r, the stretch on either side where the tool beyond the turn cuts the wall
+  (max(r − R, 0)·tan(θ/2) between straight legs). When that is more than a quarter of the tab
+  width, the turn with those stretches is a *barrier*; slighter turns, such as the corners of
+  a polygon that stands for a curve, are not.
+* **Seats.** A tab lies within one *seat*, a stretch of the loop between two barriers. A tab
+  whose span at the rule's place touches a barrier moves along the loop to the nearest place
+  where it lies in a seat (backwards on ties), not before the end of the tab placed before
+  it and not so far on that the tabs after it lose their room. A tab that the rule already puts in a seat stays there. When the
+  tabs do not fit in the seats, the operation is refused (`invalid_value` at `tabs/width`); a
+  loop of one region without any seat as long as a tab keeps its tabs at the rule's places,
+  for the measure to judge.
+* **Several regions on one loop.** A loop of an outside profile that goes around several
+  regions (they are closer together than the tool, "Unreachable material" below) gives every
+  region its `count` tabs, so none is cut free without one. A point of the loop belongs to the
+  region whose outline is nearest; a region's *runs* are its points in loop order, of length Lᵢ
+  together, and its tab k is centred at (k + ½)·Lᵢ/n along them. Its seats are its runs less
+  the barriers and less the places where the tool does not touch its outline (the loop across
+  the mouth of a gap), so a tab is never divided between two runs. A region with none of the
+  loops around its group gets no tab and a `no_tab` warning; the uncut material between the
+  regions holds it.
+* **Every tab's wall is measured.** The wall a tab keeps is the length of the cut's wall, on
+  the side of the material that remains (for `on`, the lesser of both sides), 0.05 mm inside
+  the slot (r/60 for tools under 6 mm), that no tool position below the tab top reaches. On a
+  straight wall it is the width less 2·√(2·r·0.05) (4 mm with a 6 mm tool: 2.9 mm). A tab that
+  keeps less than a quarter of its width is refused (`invalid_value` at `tabs/width`, naming
+  the region), rather than warned about: the user asked for the part to be held, and a
+  program that cuts it free throws it at the tool.
+* **What is joined to the stock is judged on the material as a whole.** A tab that keeps its
+  wall may still join the part to nothing: `width` is the span of the path left uncut, so the
+  tool cuts its radius into the tab from either end, and a tab no wider than the tool has no
+  bridge across the cut; two parts whose tabs face each other hold only one another; another
+  path may cut the stock behind a tab; what a tab reaches may be loose scrap. So the material
+  at the tab top (the stock box less everything within the tool radius of a stretch cut below
+  it) is judged as a whole, on a raster (`strategy::profile::land`):
+  - *Land* is material at least min(0.5 mm, d/12) wide (the cuts are grown and the stock box
+    shrunk by half of that).
+  - *The frame* is the land outside the box around the cut, inside the stock box: the box,
+    with sides along the axes, around every slot (the paths as if they had no tabs, swept by
+    the tool), every piece's outline and the allowance left on the parts. Every piece of it
+    counts. Nothing within the box is frame of itself: not a notch too narrow for the tool or
+    the tongue left in a wider one, the fillet in an inside corner, the web between two
+    parts, or what a tab leaves in a slot. Stock within the box (between the parts of a
+    sheet) holds when land joins it to the frame.
+  - Every selected region of an outside profile must be joined to the frame by land (its own
+    material: what is inside its holes is not the region's). Of every
+    piece a cut would drop (an inside profile's, the inside of a hole or of a closed curve),
+    every bit beyond the cut's own width must be, and a bit narrower than land is not held.
+  - Those that are not are named in one `tab_not_bridged` warning, which says so plainly when
+    the cut leaves no frame at all (stock hardly larger than the part). It is a warning, so
+    that jobs with such tabs still run.
+  - The raster's cells are a quarter of the least land, larger above 8 million cells (a cut
+    of about 335 mm square with a 6 mm tool) and never larger than the least land (beyond
+    that the warning says that the cut is too large to check): material narrower than land
+    never joins, material up to about two cells wider may be reported too.
+* **Tabs need stock and a closed curve.** Tabs whose top is not above the stock's underside
+  are refused (`invalid_value` at `tabs/height`); tabs the stock makes thinner than their
+  height (the profile's bottom is below the stock) are reported in a `tab_not_bridged`
+  warning. Tabs on an open curve of an `on` profile are refused (`unsupported` at `tabs`).
+* **No leads with tabs.** Below the tab top every stretch begins and ends at a tab, where a
+  line lead would run along the path over the tab and an arc lead beside it into the tab. A
+  profile with tabs and a lead in or out is refused (`unsupported` at `linking`, naming the
+  tabs), and a stretch between two tabs reports no room for a lead (`lead_room` and
+  `line_room` 0).
+
+Placement and the wall measure are `strategy::profile::tabs`. The reference places every tab at the
+rule's place, per region, without the move off a barrier and without shared loops, so it
+excuses neither a moved tab nor the tabs of a shared loop: their material is reported as
+`unexpected_leftover` (a warning).
+
 **Unreachable material.** A round tool of radius r inside a region reaches its opening,
 (T ⊖ r) ⊕ r, and working around it leaves its closing, (T ⊕ r) ⊖ r (T: the region with the
-allowance applied). Pocket, inside profile and Z-level report every piece of T minus the
-opening, outside profile every piece of the closing minus T, larger than 0.1 mm², as an
-`unreachable` warning with its area and a point in it (`strategy::rest`). A drilled hole more
-than 0.05 mm larger than the tool is `hole_larger_than_tool` (a warning with its centre, D48):
-a drill cuts its own diameter.
+allowance applied; working around several regions, all of them together, so the gap between two
+regions the tool cannot pass and a hole it cannot enter are part of the closing, and no path of
+an outside profile runs between regions closer together than the tool). Pocket, inside profile
+and Z-level report every piece of T minus the opening, outside profile every piece of the
+closing minus T, larger than 0.1 mm², as an `unreachable` warning with its area and a point in
+or beside it (`strategy::rest`). A drilled hole more than 0.05 mm larger than the tool is
+`hole_larger_than_tool` (a warning with its centre, D48): a drill cuts its own diameter.
 
 **What a 2D job is verified against** (D30, D36). The oracle judges every program against a
 closed part mesh (oracle.md §1), and a drawing is not a solid. A setup's `verify_part` names a
@@ -481,7 +563,9 @@ modelled independently of the strategies, it catches their mistakes, including a
 either, the part is derived from the drawing and the operations: the stock minus what each
 operation removes down to its bottom (pocket, adaptive and profile `inside`: their regions; profile
 `outside`: everything outside them; profile `on`: a band of the tool diameter along the curves;
-drill: the drawn circles; facing: everything above its bottom). Operations
+drill: the drawn circles; facing: everything above its bottom). Every removal goes straight
+down to a flat bottom, so a V-carving's sloped walls have no derived part: a setup with an
+enabled `vcarve` is `unsupported` without `verify_part`, at `verify_part`. Operations
 on several parts, or on 3D parts and drawings together, need `verify_part`. The run says which part it judged
 against (a `verify_part` info).
 
@@ -616,11 +700,12 @@ operation's kind does not take (`crates/job/src/cutter.rs`), so no strategy mode
 end mill. Facing, profile, pocket, adaptive and drill narrow it further when planned: they take flat end
 mills only, since they plan a flat floor at the tip and a vertical wall at the radius, which a
 rounded tip would not cut. The 3D operations take flat, ball and bull-nose end mills (`zlevel`
-with `adaptive` passes flat ones only: the engagement angle is a cylinder's). No
-operation takes a cone kind yet (engraving, chamfering and V-carving, M5). The oracle simulates
-the three end mills (§8) and is given the job's tools a program can call
-(`pathcraft_job::some_operation_takes`), so a job that only lists a cone tool is verified as
-without it, and a program that calls one is blocked as `unknown_tool`.
+with `adaptive` passes flat ones only: the engagement angle is a cylinder's). `vcarve` takes
+V-bits only: its walls are the bit's flanks. No operation takes a chamfer mill or an engraver
+yet (engraving and chamfering, M5). The oracle is given the job's tools a program can call
+(`pathcraft_job::some_operation_takes`: the end mills and the V-bit), so a job that only lists
+a chamfer mill or an engraver is verified as without it, and a program that calls one is
+blocked as `unknown_tool`.
 
 **Lasers.** A laser head is a kind of tool of its own, `pathcraft_tool::Laser`
 (`crates/tool/src/laser.rs`), not a cutter kind: it has no flutes, shank, T number or ramp
@@ -726,7 +811,8 @@ full tool-axis policy and return `unsupported_axis_mode` for the rest (golden ru
 before its operation (`strategy::material::InProcess`): the stock box and the cutting chains of
 the enabled operations before it in the same setup, in order, each with its tool. The engine's
 pipeline fills it for the operations that read it (`strategy::reads_material`: rest machining,
-a pocket's feed modulation and adaptive clearing, as its own kind or as `zlevel`'s passes) and leaves it out for the others, so no other plan can depend on
+a pocket's feed modulation, adaptive clearing, as its own kind or as `zlevel`'s passes, and
+drop-cutter finishing, whose shank and holder clear the material) and leaves it out for the others, so no other plan can depend on
 what came before it (§9 "Reuse"); nothing is computed until a strategy asks for a view: the
 section at a height (planar regions) or a heightfield on a capped grid. The model is conservative: every
 approximation removes less than the tool did, and only the strategies' chains count (entries,

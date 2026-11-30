@@ -1,7 +1,8 @@
 //! The cone cutter kinds through the engine (M5.1): a job that lists a V-bit, chamfer mill and
-//! engraver posts the G-code it posted without them, and every operation kind given one is
-//! `unsupported` at its `tool`, from the job's validation, from `Context::from_job` and from
-//! `strategy::plan`, never planned as an end mill.
+//! engraver posts the G-code it posted without them, and every operation kind given a cutter it
+//! does not cut with is `unsupported` at its `tool`, from the job's validation, from
+//! `Context::from_job` and from `strategy::plan`, never planned as another shape. `vcarve`
+//! (M5.7) is the one kind that takes a cone, the V-bit.
 
 use super::*;
 use crate::tests::block_files;
@@ -73,6 +74,7 @@ fn every_kind() -> Vec<Value> {
         json!({ "dropcutter": { "stepover": 1 } }),
         json!({ "waterline": {} }),
         json!({ "zlevel": {} }),
+        json!({ "vcarve": {} }),
     ];
     let mut seen = Vec::new();
     for k in &kinds {
@@ -86,9 +88,10 @@ fn every_kind() -> Vec<Value> {
             OpKind::Dropcutter(_) => 5,
             OpKind::Waterline(_) => 6,
             OpKind::Zlevel(_) => 7,
+            OpKind::Vcarve(_) => 8,
         });
     }
-    assert_eq!(seen, (0..8).collect::<Vec<_>>());
+    assert_eq!(seen, (0..9).collect::<Vec<_>>());
     kinds
 }
 
@@ -109,7 +112,18 @@ fn a_job_that_lists_cone_tools_posts_the_same_program() {
     assert_eq!(plain["value"]["report"]["pass"], json!(true));
     let text = |v: &Value| v["value"]["files"][0]["text"].as_str().unwrap().to_owned();
     assert_eq!(text(&with), text(&plain));
-    assert_eq!(with["value"]["report"], plain["value"]["report"]);
+    // The oracle is given the V-bit too (`vcarve` cuts with it): the report is the same but
+    // for its grid, whose margin around the stock is the widest listed tool's.
+    let report = |v: &Value| {
+        let mut r = v["value"]["report"].clone();
+        r["metrics"]
+            .as_object_mut()
+            .unwrap()
+            .remove("grid_cells")
+            .unwrap();
+        r
+    };
+    assert_eq!(report(&with), report(&plain));
 }
 
 #[test]
@@ -150,10 +164,11 @@ fn an_operation_given_a_cone_tool_is_unsupported_at_its_tool() {
 }
 
 /// The strategies' own checks, for a job that did not pass validation: `Context::from_job`
-/// gives no context for an operation whose tool is a cone, and `strategy::plan` refuses a
-/// context whose tool became one, for every operation kind.
+/// gives no context for an operation whose tool is a cutter its kind does not cut with, and
+/// `strategy::plan` refuses a context whose tool became one, for every operation kind: the
+/// cones for the end-mill kinds; the chamfer mill, the engraver and the end mill for `vcarve`.
 #[test]
-fn no_strategy_plans_with_a_cone_tool() {
+fn no_strategy_plans_with_a_cutter_its_kind_does_not_take() {
     let bbox = pathcraft_geom::Aabb3 {
         min: pathcraft_geom::Vec3::new(0.0, 0.0, 0.0),
         max: pathcraft_geom::Vec3::new(100.0, 60.0, 20.0),
@@ -163,10 +178,19 @@ fn no_strategy_plans_with_a_cone_tool() {
     for kind in every_kind() {
         v["setups"][0]["operations"][0]["kind"] = kind.clone();
         let mut job: pathcraft_job::Job = serde_json::from_value(v.clone()).unwrap();
-        let ctx = pathcraft_strategy::Context::from_job(&job, 0, 0, &|_| Some(bbox)).unwrap();
         let op_kind = job.setups[0].operations[0].kind.clone();
+        let carve = matches!(op_kind, OpKind::Vcarve(_));
+        // The tool the kind cuts with, and the ones it refuses.
+        let (own, refused) = if carve {
+            ("vbit", ["flat6", "chamfer", "engraver"])
+        } else {
+            ("flat6", ["vbit", "chamfer", "engraver"])
+        };
+        job.setups[0].operations[0].tool = own.to_owned();
+        let ctx = pathcraft_strategy::Context::from_job(&job, 0, 0, &|_| Some(bbox)).unwrap();
         let taken = op_kind.cutters_taken();
-        for tool in ["vbit", "chamfer", "engraver"] {
+        for tool in refused {
+            let kind_tag = job.tool(tool).unwrap().tool.cutter.kind();
             job.setups[0].operations[0].tool = tool.to_owned();
             let e = pathcraft_strategy::Context::from_job(&job, 0, 0, &|_| Some(bbox)).unwrap_err();
             assert_eq!(
@@ -177,7 +201,7 @@ fn no_strategy_plans_with_a_cone_tool() {
             assert_eq!(e.pointer, "/setups/0/operations/0/tool");
             assert!(
                 e.message.ends_with(&format!(
-                    "is one (cutter kind `{tool}`); {} cuts with {taken}",
+                    "is one (cutter kind `{kind_tag}`); {} cuts with {taken}",
                     op_kind.name()
                 )),
                 "{e}"
@@ -195,21 +219,21 @@ fn no_strategy_plans_with_a_cone_tool() {
             assert_eq!(
                 e.message,
                 format!(
-                    "{k} does not cut with {}s, and tool T{} ({tool} (cone)) is one (cutter kind \
-                     `{tool}`); {k} cuts with {taken}",
+                    "{k} does not cut with {}s, and tool T{} ({}) is one (cutter kind \
+                     `{kind_tag}`); {k} cuts with {taken}",
                     c.tool.cutter.kind_name(),
                     c.tool.number,
+                    c.tool.name,
                     k = op_kind.name()
                 )
             );
         }
-        job.setups[0].operations[0].tool = "flat6".to_owned();
     }
 }
 
-/// The oracle is given the tools a program can call: the cone tools of the job are left out
-/// (no operation cuts with them), and a G-code file that calls one is blocked as a call of a
-/// tool without definition.
+/// The oracle is given the tools a program can call: the end mill and the V-bit. The chamfer
+/// mill and the engraver of the job are left out (no operation cuts with them), and a G-code
+/// file that calls one is blocked as a call of a tool without definition.
 #[test]
 fn the_oracle_is_not_given_tools_no_operation_cuts_with() {
     let files = files_with(|_| {});
@@ -233,13 +257,13 @@ fn the_oracle_is_not_given_tools_no_operation_cuts_with() {
         pathcraft_geom::UnitVec3::Z,
     );
     let (input, _) = crate::pipeline::verify_input(&loaded, &m, 0, &c, &parts, start).unwrap();
-    assert_eq!(input.tools.keys().copied().collect::<Vec<_>>(), [1]);
+    assert_eq!(input.tools.keys().copied().collect::<Vec<_>>(), [1, 2]);
     let posted = invoke(&files, "job.run").unwrap()["value"]["files"][0]["text"]
         .as_str()
         .unwrap()
         .to_owned();
     let judged = crate::verified::judge(
-        vec![(2, posted)],
+        vec![(3, posted)],
         &input,
         &[],
         &pathcraft_geom::Cancel::never(),

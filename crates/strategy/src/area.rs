@@ -6,7 +6,7 @@
 //! sweeps C ⊕ r. The centre sets are the strategies' own: a pocket's zone (`pocket::zone`), whose
 //! dilation is what its passes clear (adaptive clearing keeps its passes in the same zone; the
 //! small corners its corner radius leaves are reported by its plan, not cut out here); an outside or inside profile's centre area
-//! (`profile::centre_area`), whose boundary the tool follows, so it sweeps the band
+//! (`profile::outside_area`, `profile::centre_area`), whose boundary the tool follows, so it sweeps the band
 //! (G ⊕ r) \ (G ⊖ r), the points within r of that boundary; a profile *on* the curves follows
 //! the curves themselves and sweeps the points within r of them. Dilations are offsets
 //! (`geom::offset_loops`, which keeps the raw offset pieces no closer than r to the curves);
@@ -116,13 +116,19 @@ pub fn cut_area(kind: &OpKind, ctx: &Context) -> Result<CutArea, StrategyError> 
             }
         }
         OpKind::Profile(p) => match p.side {
-            ProfileSide::Outside | ProfileSide::Inside => {
-                let outside = p.side == ProfileSide::Outside;
+            ProfileSide::Outside => {
+                let parts = crate::profile::distinct(planar::selected_regions(ctx, &ctx.select)?);
+                for g in &crate::profile::outside_area(ctx, &parts, d)? {
+                    out.regions
+                        .extend(band(&g.area, r).map_err(|e| geo("regions".to_owned(), e))?);
+                }
+            }
+            ProfileSide::Inside => {
                 for (ri, region) in planar::selected_regions(ctx, &ctx.select)?
                     .iter()
                     .enumerate()
                 {
-                    let centre = crate::profile::centre_area(ctx, region, ri, outside, d)?;
+                    let centre = crate::profile::centre_area(ctx, region, ri, false, d)?;
                     if centre.is_empty() {
                         let b = region.bbox();
                         out.diagnostics.push(Diagnostic {

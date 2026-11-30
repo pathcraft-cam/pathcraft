@@ -1099,3 +1099,5 @@ fn on_one_thread_a_cancel_stops_the_raster_at_its_checkpoint() {
     let n = crate::par::testing::cancels_where_counted(&ctx(stock, BALL), |c| plan(&r, c, &part));
     assert!(n > 10, "{n}");
 }
+
+mod body;

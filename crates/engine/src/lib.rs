@@ -475,6 +475,9 @@ mod dropcutter_oracle_tests;
 mod dropcutter_tests;
 
 #[cfg(test)]
+mod dropcutter_body_tests;
+
+#[cfg(test)]
 mod edit_tests;
 
 #[cfg(test)]
@@ -524,3 +527,5 @@ mod laser_tests;
 mod machine_library_tests;
 #[cfg(test)]
 mod reuse_tests;
+#[cfg(test)]
+mod vcarve_tests;

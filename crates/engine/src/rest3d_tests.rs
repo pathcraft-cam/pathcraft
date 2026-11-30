@@ -76,7 +76,7 @@ fn generate(job: Value) -> pipeline::Generated {
 }
 
 /// The program's cutting feed moves of operation `op` as (from, to).
-fn cuts(program: &pathcraft_ir::Program, op: &str) -> Vec<(Vec3, Vec3)> {
+pub(crate) fn cuts(program: &pathcraft_ir::Program, op: &str) -> Vec<(Vec3, Vec3)> {
     let mut out = Vec::new();
     let mut at: Option<Vec3> = None;
     for b in &program.blocks {
