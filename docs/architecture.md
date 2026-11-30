@@ -67,7 +67,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L1 | `pathcraft-job` | Pure serde job model: parts, stock, setups, WCS, machine definition, tool library, operations (§3, §5) | L0 |
 | L1 | `pathcraft-ir` | Machine-neutral toolpath IR (§4) | L0 |
 | L1 | `pathcraft-import` | DXF, SVG, 3MF and STEP (§3) to geom/mesh; tessellation. Takes `&[u8]`, never touches the file system | L0 |
-| L2 | `pathcraft-strategy` | One module per operation kind (`facing`, `profile`, `pocket`, `adaptive`, `drill`, `dropcutter`, `waterline`, `zlevel`) behind a common `Strategy` trait, plus the shared selection, track, slope and unreachable-material code, the area an operation cuts (`area`), a setup's in-process material (`material`), engagement geometry (`engagement`), feed modulation (`feed`), 3D rest machining (`rest3d`), a part's outline for nesting (`outline`) and the order-preserving parallel map (`par`, §10) | L0, L1 |
+| L2 | `pathcraft-strategy` | One module per operation kind (`facing`, `profile`, `pocket`, `adaptive`, `drill`, `vcarve`, `dropcutter`, `waterline`, `zlevel`) behind a common `Strategy` trait, plus the shared selection, track, slope and unreachable-material code, the area an operation cuts (`area`), a setup's in-process material (`material`), engagement geometry (`engagement`), feed modulation (`feed`), 3D rest machining (`rest3d`), a part's outline for nesting (`outline`) and the order-preserving parallel map (`par`, §10) | L0, L1 |
 | L2 | `pathcraft-nest` | Nesting: an outline as the packer's polygon (`shape`, several regions joined by `bridge`), the packing onto a sheet with holes with sparrow on jagua-rs (`pack`, behind the `nest` feature, ATTRIBUTION.md "Nesting"), the layout check in `f64` (`check`) | L0, L1 |
 | L3 | `pathcraft-linking` | Entries (plunge, ramp, helix), leads, retract policy, ordering, keep-down links, feeds within the machine's limits (`crates/linking/src/`) | L0–L2 |
 | L4 | `pathcraft-post` | Post processors: IR to joint values (inverse kinematics) to text, driven by dialect data (§6) | L0–L3 |
@@ -257,8 +257,8 @@ Job { schema: "pathcraft.job/1", $schema }
           ├─ id (stable, user-visible, e.g. "op-3"), name, enabled, tool (a tools[].id)
           ├─ tool_axis: fixed [x, y, z] | indexed { joints } | wrapped { joint }
           │             | simultaneous { policy }   # default fixed +Z; §12
-          ├─ kind: facing | profile | pocket | adaptive | drill | dropcutter | waterline
-          │        | zlevel
+          ├─ kind: facing | profile | pocket | adaptive | drill | vcarve | dropcutter
+          │        | waterline | zlevel
           ├─ geometry: { part, select: all | faces | edges | curves | regions }
           ├─ feeds: { rpm, cut, plunge, ramp, lead }   # mm/min
           ├─ heights: { top, bottom, step_down, allowance_xy, allowance_z }
@@ -340,7 +340,7 @@ reading a job and an error when generating or running it.
 **`Operation.kind` is a closed, tagged enum.** A new strategy adds a variant and a module, and
 touches nothing else; the variant extends `pathcraft.job/1` (D27).
 
-**Geometry selection.** The 2D operations (profile, pocket, adaptive, drill) read the curves of a drawing
+**Geometry selection.** The 2D operations (profile, pocket, adaptive, drill, vcarve) read the curves of a drawing
 (DXF or SVG), so their part must be one; the 3D operations (zlevel, waterline, dropcutter)
 machine a 3D part (STL, STEP or 3MF), the whole of it (`select` `all`; a drawing is
 `unsupported` at `geometry/part`). With several parts in the job, `geometry.part` names the
@@ -423,18 +423,20 @@ source, in the strategy module's `//!` docs:
 | `pocket` | a drawing | `strategy::pocket` | Clears the regions, islands left standing; with `rest`, only the material the setup's earlier enabled operations left in them (the in-process material below), an error when none comes before it; `feed_modulation` (off by default, not with `rest`) scales each move's feed by its engagement (below) |
 | `adaptive` | a drawing | `strategy::adaptive` | Clears the regions like a pocket, keeping every level move's radial engagement within `target_engagement_deg` (Stage A: offset passes with rounded corners and loops, D21); always plans on the in-process material, so it clears only what the earlier operations left; enters with its own vertical plunge pairs or where the tool is free of material (D71), so `linking.entry` other than `plunge` and the leads are `unsupported`; `feed_modulation` on by default |
 | `drill` | a drawing | `strategy::drill` | Full circles; G81/G82/G83 semantics as plain moves, each peck its own chain retracting to `safe_z` |
+| `vcarve` | a drawing | `strategy::vcarve` | A V-bit follows the regions' medial axes (`geom::medial_axis`) at the depth where it is as wide as the region, `(r − tip_d/2) / tan(angle/2)` for the clearance r, so its flanks cut the outline at the stock top and sloped walls below it; a `heights.top` other than the stock top is `unsupported` (the depth limits and the width cut at the surface count from the material that stands). The depth is limited by the bit's cutting depth (its cone's height, at most the flute length) and by `heights.bottom` when given: where the walls ask for more the tool follows the axis at the limit (`depth_limited`, an info) and the strips it leaves along the walls are an `unreachable` warning, as is every place narrower than a tip flat. `heights.step_down` cuts in passes (default: one). Allowances, a `linking.entry` other than `plunge` and leads are `unsupported`. Every chain ends with a feed move up to the stock top: the oracle sweeps a rapid as the bit's body cylinder, which does not fit the groove. A setup with a `vcarve` needs `verify_part` (below) |
 | `zlevel` | a 3D part | `strategy::zlevel` | Roughing level by level, never under an overhang; `rest` clears only what the earlier operations left (below); with `adaptive` (the `adaptive` kind's parameters) each level is cleared with adaptive passes on the in-process material of its layer, within `adaptive.target_engagement_deg` and entered as `adaptive` enters (D71), with a flat end mill; the offset passes' `stepover`, `pattern`, `angle` and `direction` changed from their defaults, `rest`, and a `linking.entry` other than `plunge` are then `unsupported` |
 | `waterline` | a 3D part | `strategy::waterline` | Closed loops of the cutter-location surface per level |
 | `dropcutter` | a 3D part | `strategy::dropcutter` | Raster on the cutter-location surface; `heights.top` and `step_down` are errors; `rest` as for `zlevel` |
 
-The 2D operations need `heights.bottom` (a drawing has no depth of its own). Unset heights are
+The 2D operations need `heights.bottom` (a drawing has no depth of its own), except `vcarve`,
+whose depth comes from the bit and the region and whose `bottom` is only a limit. Unset heights are
 derived from stock and part: `top` is the stock top (waterline: the part's top), `bottom` the
 part top plus `allowance_z` for facing, the part's lowest point for zlevel and waterline (never
 below the stock bottom) and the stock bottom for dropcutter, and `step_down` a quarter of the
 effective diameter, at most the flute length. Levels are spread evenly between top and bottom.
 Not every shared field applies to every kind: a
 drill reads only its top and bottom and retracts fully; facing has no wall allowance and no
-leads; adaptive makes its own entries and has no leads; the 3D operations leave both allowances on the part and lead only into a waterline's
+leads; adaptive makes its own entries and has no leads; vcarve plunges, has no leads and no allowances; the 3D operations leave both allowances on the part and lead only into a waterline's
 loops. The CLI and MCP reach every kind the same way: an operation in the job and `job.run`.
 
 **Stepover units.** A stepover is a fraction of the effective diameter where it sets how much
@@ -554,7 +556,9 @@ modelled independently of the strategies, it catches their mistakes, including a
 either, the part is derived from the drawing and the operations: the stock minus what each
 operation removes down to its bottom (pocket, adaptive and profile `inside`: their regions; profile
 `outside`: everything outside them; profile `on`: a band of the tool diameter along the curves;
-drill: the drawn circles; facing: everything above its bottom). Operations
+drill: the drawn circles; facing: everything above its bottom). Every removal goes straight
+down to a flat bottom, so a V-carving's sloped walls have no derived part: a setup with an
+enabled `vcarve` is `unsupported` without `verify_part`, at `verify_part`. Operations
 on several parts, or on 3D parts and drawings together, need `verify_part`. The run says which part it judged
 against (a `verify_part` info).
 
@@ -689,11 +693,12 @@ operation's kind does not take (`crates/job/src/cutter.rs`), so no strategy mode
 end mill. Facing, profile, pocket, adaptive and drill narrow it further when planned: they take flat end
 mills only, since they plan a flat floor at the tip and a vertical wall at the radius, which a
 rounded tip would not cut. The 3D operations take flat, ball and bull-nose end mills (`zlevel`
-with `adaptive` passes flat ones only: the engagement angle is a cylinder's). No
-operation takes a cone kind yet (engraving, chamfering and V-carving, M5). The oracle simulates
-the three end mills (§8) and is given the job's tools a program can call
-(`pathcraft_job::some_operation_takes`), so a job that only lists a cone tool is verified as
-without it, and a program that calls one is blocked as `unknown_tool`.
+with `adaptive` passes flat ones only: the engagement angle is a cylinder's). `vcarve` takes
+V-bits only: its walls are the bit's flanks. No operation takes a chamfer mill or an engraver
+yet (engraving and chamfering, M5). The oracle is given the job's tools a program can call
+(`pathcraft_job::some_operation_takes`: the end mills and the V-bit), so a job that only lists
+a chamfer mill or an engraver is verified as without it, and a program that calls one is
+blocked as `unknown_tool`.
 
 **Lasers.** A laser head is a kind of tool of its own, `pathcraft_tool::Laser`
 (`crates/tool/src/laser.rs`), not a cutter kind: it has no flutes, shank, T number or ramp

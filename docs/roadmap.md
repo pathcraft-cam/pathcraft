@@ -654,6 +654,17 @@ Items that belong to no work package yet. Remove an item when a package takes it
   fewer `--jobs`), every finding fixed with its regression test or, in the oracle's paths, filed
   as an `oracle` issue (docs/workflow.md, "Fuzzing"). The targets have run for 15 to 20 minutes
   each.
+- A V-carving has no derived part: `pathcraft-reference` (D36, an owner path) takes every
+  removal straight down to a flat bottom, so a setup with a `vcarve` runs only with a
+  `verify_part`, a 3D model of the carved shape, which a user who starts from a drawing does
+  not have (the corpus builds its own, `carved_plate`). Deriving the carved shape there (the
+  regions' walls at the bit's angle, limited by the depth limits) is oracle-path work the
+  owner assigns; until then `job.run` refuses such a setup at `verify_part`.
+- A V-bit leaves its groove by a feed move: the oracle sweeps every rapid as the cylinder of
+  the cutter's body from its tip (oracle.md §2), which a cone's own groove does not hold, so
+  `vcarve` ends each chain with a move up to the stock top at the plunge feed. Whether a
+  straight rapid up along the axis may be swept as the cone is the owner's (the oracle's
+  paths).
 - Publishing the docs site (M5.33): CI builds it from every commit and keeps it as the
   `docs-site` artifact only. Where it goes (GitHub Pages needs a public repository or a paid
   plan for a private one; another host), under which address, and from which branch or tag is
@@ -886,6 +897,34 @@ Items that belong to no work package yet. Remove an item when a package takes it
   reads only a level's own material: material an earlier setup left hanging over a void (a
   flipped setup) drops out of what the next level is checked against, and a pass through the
   void under it is not measured, so a lower level can still cut it deeper than a step.
+
+**V-carving (`strategy::vcarve`)**
+
+- The carving starts at the stock top only: a `heights.top` below it (a sign carved into a
+  faced or pocketed surface) is `unsupported`. It needs the in-process material over the
+  regions, grown by the bit's body, to know that what stood above the surface is gone.
+- The oracle has judged V-carved straight-edged regions only, without a depth limit
+  (`22-vcarve-letters`, the engine's rectangle). Arcs, a depth-limited section and a tip flat
+  are checked by the strategy's own tests against the distance to the outline; a model of
+  such a carving for the oracle (a cone's facets on the right side of the surface, a groove
+  of the limited depth) is not built.
+  
+**Medial axis (`geom::medial`)**
+
+- A valid region is not resolved where the axis turns around the centre of a convex arc that
+  ends in a shallow convex corner: the bisector of the arc and the corner's other side is a
+  parabola with the centre as its focus, and the check that the points of neighbouring triangles
+  follow each other along the axis fails at every spacing. The error is
+  `UnresolvedCause::Resolution` at the arc's centre (never a guessed axis). 4 of 2063 valid
+  random outlines of 3 to 8 vertices with bulges up to ±1.2
+  (`arbitrary_boundaries_give_an_axis_or_an_error` run for 12 000 rounds: 4336, 5437, 6154 and
+  7634); the first is pinned in `bad_input_is_an_error_with_a_place`. Halving the spans around
+  such a failure, besides adding the points' feet, resolves two of the four and breaks another.
+- Two more kinds of valid region end the same way, as `UnresolvedCause::Resolution`: a keyhole
+  whose slot is narrower than 0.003 of the disc's radius (9 of 200 random ones; none of 400
+  from 0.003 to 0.02), and a star with a small polygon hole near its middle (3 of 2000 random
+  ones, rounds 102, 766 and 1003 of `holed_star` from the seed of
+  `stars_with_small_polygon_holes_have_the_axis_properties`).
 
 **Desktop UI, engine and front ends**
 

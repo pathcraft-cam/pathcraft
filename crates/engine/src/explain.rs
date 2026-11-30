@@ -702,6 +702,15 @@ pub const EXPLANATIONS: &[Explanation] = &[
          apart.",
     ),
     e(
+        "depth_limited",
+        "Carving depth limited",
+        "The region is wider here than the V-bit can carve to its walls: the depth stops at the \
+         bit's cutting depth, or at the operation's bottom height when that is higher. The tool \
+         follows the centre line at that depth, and the walls beside it are reported as not \
+         reached.",
+        "Use a wider or blunter V-bit, or make the region narrower.",
+    ),
+    e(
         "off_part",
         "Passes beyond the part",
         "Stretches of the passes have no part beneath the cutter; there the cutter runs at the \

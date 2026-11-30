@@ -57,6 +57,7 @@ pub use medial::MedialNode;
 pub use medial::MedialNodeKind;
 pub use medial::MedialOptions;
 pub use medial::MedialPoint;
+pub use medial::UnresolvedCause;
 pub use medial::medial_axis;
 pub use medial::medial_axis_cancellable;
 pub use offset::OffsetLimits;

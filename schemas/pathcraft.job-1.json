@@ -1621,6 +1621,18 @@
           "required": [
             "adaptive"
           ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "vcarve": {
+              "$ref": "#/$defs/Vcarve"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "vcarve"
+          ]
         }
       ]
     },
@@ -2597,6 +2609,11 @@
         "mm",
         "inch"
       ]
+    },
+    "Vcarve": {
+      "description": "V-carving of the selected regions of a 2D part with a V-bit: the tool follows each region's\nmedial axis (its centre lines) at the depth where the bit is as wide as the region, so its\nflanks cut the drawn outline at the stock top and sloped walls below it, and sharp corners\nstay sharp. The depth at a place where the region is `w` wide is `(w − tip_d) / 2 /\ntan(angle / 2)` below the stock top. The carving starts at the stock top: a `heights.top`\nother than it is `unsupported`.\n\nThe depth is limited by the bit's cutting depth (the height of its cone, at most its flute\nlength) and by `heights.bottom` when given (the operation's maximum depth; default: none).\nWhere the region is wider than the bit cuts at the limit, the tool follows the centre line at\nthe limit and the walls beside it are not cut: each such place is a warning\n(`depth_limited`, `unreachable`). `heights.step_down` cuts in passes that far apart\n(default: one pass at full depth). The allowances do not apply, and the tool enters by\nplunging: a ramp or helix entry and leads are `unsupported`.",
+      "type": "object",
+      "additionalProperties": false
     },
     "Waterline": {
       "description": "Waterline finishing of a 3D part (architecture §3): closed loops of constant height from one\nstep below `heights.top` (default the part's top) down to `heights.bottom` (default the\npart's lowest point), at most `heights.step_down` apart (default a quarter of the diameter).",
