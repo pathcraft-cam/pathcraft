@@ -398,6 +398,8 @@ impl Strategy for Profile {
                 ),
             );
         }
+        // Tabs thinner than asked for, because the stock ends above the profile's bottom.
+        let mut thin_tabs: Option<String> = None;
         let tab_top = match self.tabs {
             Some(Tabs { height, .. }) => {
                 let z = bottom + height;
@@ -407,6 +409,27 @@ impl Strategy for Profile {
                         "/kind/profile/tabs/height",
                         format!("tabs {height} mm high leave nothing to cut above them"),
                     );
+                }
+                // No stock, no tab: the stock's underside is the tabs' as well.
+                let under = ctx.stock.min.z;
+                if z <= under + EPS {
+                    return err(
+                        code::INVALID_VALUE,
+                        "/kind/profile/tabs/height",
+                        format!(
+                            "the tabs' top ({z}) is not above the stock's underside ({under}): \
+                             the profile cuts {} mm below the stock, and tabs {height} mm high \
+                             have no material; the parts would come free",
+                            under - bottom
+                        ),
+                    );
+                }
+                if bottom < under - EPS {
+                    thin_tabs = Some(format!(
+                        "the tabs are {} mm thick, not {height} mm: the stock's underside \
+                         ({under}) is above the profile's bottom ({bottom})",
+                        z - under
+                    ));
                 }
                 Some(z)
             }
@@ -422,6 +445,14 @@ impl Strategy for Profile {
 
         // The paths of the tool centre, oriented for the cut direction.
         let mut diagnostics = Vec::new();
+        if let Some(message) = thin_tabs {
+            diagnostics.push(Diagnostic {
+                severity: Severity::Warning,
+                code: code::TAB_NOT_BRIDGED,
+                pointer: format!("{op}/kind/profile/tabs/height"),
+                message,
+            });
+        }
         let mut budget = MAX_POINTS;
         let too_many = |m: String| StrategyError::new(code::TOO_LARGE, format!("{op}/geometry"), m);
         let mut paths: Vec<Traced> = Vec::new();
@@ -592,6 +623,16 @@ impl Strategy for Profile {
             }
             ProfileSide::On => {
                 for (ci, c) in planar::selected_curves(ctx, &ctx.select)? {
+                    if self.tabs.is_some() && !c.is_closed() {
+                        return err(
+                            code::UNSUPPORTED,
+                            "/kind/profile/tabs",
+                            format!(
+                                "tabs need a closed curve to hold what it encloses: curve {ci} \
+                                 is open; profile the open curves in an operation without tabs"
+                            ),
+                        );
+                    }
                     // Closed curves are cut as if the part were inside them (clockwise for
                     // climb); open ones in their drawn direction for climb.
                     let reverse = if c.is_closed() {
@@ -775,19 +816,6 @@ impl Strategy for Profile {
             all_tabs.push(placed.tabs);
             all_owners.push(owners);
         }
-        // Leads do not go with tabs: below the tab top every stretch begins and ends at a tab,
-        // where a line lead would run along the path over the tab and an arc lead beside it
-        // into the tab. Said here, by its cause, rather than by linking as a lead without room.
-        if ctx.wants_leads && all_spans.iter().any(|s| !s.is_empty()) {
-            return err(
-                code::UNSUPPORTED,
-                "/linking",
-                "leads in or out do not fit on a profile with tabs: below the tab top every \
-                 stretch of the cut begins and ends at a tab, and a lead there would cut into \
-                 the tab; remove the leads or the tabs"
-                    .to_owned(),
-            );
-        }
         // A region that has none of the loops around its group gets no tab (rule 2: said).
         if self.tabs.is_some() {
             let mut seen: BTreeSet<(usize, usize)> = Default::default();
@@ -923,8 +951,15 @@ impl Strategy for Profile {
             let mut skins: Vec<Vec<Vec2>> = Vec::new();
             let skin = h.allowance_xy.unwrap_or(0.0) + crate::WALL_MARGIN;
             for piece in &pieces {
+                let mut holes = Vec::new();
+                if piece.part {
+                    for hole in piece.outline.holes() {
+                        holes.push(polygon(&piece.name, hole)?);
+                    }
+                }
                 shapes.push(land::Shape {
                     outline: polygon(&piece.name, piece.outline.outer())?,
+                    holes,
                     part: piece.part,
                 });
                 if piece.part && outside {
@@ -1024,6 +1059,19 @@ impl Strategy for Profile {
             }
         }
 
+        // Leads do not go with tabs: below the tab top every stretch begins and ends at a tab,
+        // where a line lead would run along the path over the tab and an arc lead beside it
+        // into the tab. Said here, by its cause, rather than by linking as a lead without room.
+        if ctx.wants_leads && all_spans.iter().any(|s| !s.is_empty()) {
+            return err(
+                code::UNSUPPORTED,
+                "/linking",
+                "leads in or out do not fit on a profile with tabs: below the tab top every \
+                 stretch of the cut begins and ends at a tab, and a lead there would cut into \
+                 the tab; remove the leads or the tabs"
+                    .to_owned(),
+            );
+        }
         let mut chains = Vec::new();
         for (gi, path) in paths.iter().enumerate() {
             let total = path.length();

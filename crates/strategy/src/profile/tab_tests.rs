@@ -1639,3 +1639,122 @@ fn parts_at_the_stock_edge_are_held_by_the_stock_that_is_there_or_named() {
         "{held_count} {named_count}"
     );
 }
+
+/// What is left inside a part's hole is judged: the slug of the hole, and scrap between the
+/// hole's cut and the cut around a part in it (review of #336 at 693c3a6, case 1).
+#[test]
+fn what_is_left_in_a_hole_is_judged() {
+    // A crescent 0.6 mm wide between the cut inside the hole and the cut around the disc:
+    // too thin to be held, and free.
+    let plate = rect(-30.0, -30.0, 30.0, 30.0);
+    for width in [7.0, 10.0] {
+        let c = on_stock(
+            vec![plate.clone(), circle(0.0, 0.0, 18.5), circle(1.0, 0.5, 7.0)],
+            v(-50.0, -50.0),
+            v(50.0, 50.0),
+        );
+        let p = plan(&with_tabs(1, width), &c).unwrap();
+        let said = free(&p);
+        assert!(
+            said.contains("the piece inside a hole of region 0"),
+            "{width}: {said}"
+        );
+    }
+    // A hole, round or square, with tabs narrower than the tool: its slug is free, and named
+    // beside the plate.
+    for size in [9.0, 12.0, 15.0] {
+        for round in [true, false] {
+            for width in [4.0, 5.8] {
+                let hole = if round {
+                    circle(0.0, 0.0, size)
+                } else {
+                    rect(-size, -size, size, size)
+                };
+                let c = on_stock(vec![plate.clone(), hole], v(-50.0, -50.0), v(50.0, 50.0));
+                let Ok(p) = plan(&with_tabs(2, width), &c) else {
+                    continue;
+                };
+                let said = free(&p);
+                let what = format!("{size}, round {round}, {width}: {said}");
+                assert!(
+                    said.contains("the piece inside a hole of region 0"),
+                    "{what}"
+                );
+                assert!(said.contains("free: region 0"), "{what}");
+            }
+        }
+    }
+    // With tabs that bridge, plate and slug are held.
+    let c = on_stock(
+        vec![plate, rect(-15.0, -15.0, 15.0, 15.0)],
+        v(-50.0, -50.0),
+        v(50.0, 50.0),
+    );
+    let p = plan(&with_tabs(2, 9.0), &c).unwrap();
+    assert!(!unbridged(&p), "{}", free(&p));
+}
+
+/// A tab needs stock: tabs whose top is not above the stock's underside are refused, and tabs
+/// the stock makes thinner than asked for are reported (case 2).
+#[test]
+fn tabs_below_the_stock_are_refused_and_thin_ones_reported() {
+    let mut c = ctx(vec![rect(0.0, 0.0, 40.0, 20.0)]);
+    c.stock.min.z = -6.0;
+    // Bottom -8, tabs 2 mm high: their top is the stock's underside.
+    c.heights.bottom = Some(-8.0);
+    let e = plan(&with_tabs(2, 9.0), &c).unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE);
+    assert!(e.pointer.ends_with("/kind/profile/tabs/height"), "{e:?}");
+    assert!(e.message.contains("underside"), "{}", e.message);
+    // Bottom -7: the tabs are 1 mm thick.
+    c.heights.bottom = Some(-7.0);
+    let p = plan(&with_tabs(2, 9.0), &c).unwrap();
+    let d: Vec<_> = p
+        .diagnostics
+        .iter()
+        .filter(|d| d.pointer.ends_with("/kind/profile/tabs/height"))
+        .collect();
+    assert_eq!(d.len(), 1, "{:?}", p.diagnostics);
+    assert_eq!(d[0].severity, Severity::Warning);
+    assert!(
+        d[0].message.contains("1 mm thick, not 2 mm"),
+        "{}",
+        d[0].message
+    );
+    // Bottom on the stock's underside: whole tabs, nothing to say.
+    c.heights.bottom = Some(-6.0);
+    let p = plan(&with_tabs(2, 9.0), &c).unwrap();
+    assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+}
+
+/// Tabs on an open curve are refused, not dropped: there is nothing for them to hold (case
+/// 3). A tab too narrow is reported before leads that cannot go with tabs.
+#[test]
+fn tabs_on_an_open_curve_are_refused() {
+    let open = Polyline::new(
+        vec![Vertex::line(v(0.0, 0.0)), Vertex::line(v(40.0, 0.0))],
+        false,
+    )
+    .unwrap();
+    for leads in [false, true] {
+        let mut c = ctx(vec![open.clone()]);
+        c.wants_leads = leads;
+        let e = plan(&tabbed(ProfileSide::On, 2, 9.0), &c).unwrap_err();
+        assert_eq!(e.code, code::UNSUPPORTED, "{e:?}");
+        assert!(e.pointer.ends_with("/kind/profile/tabs"), "{e:?}");
+        assert!(e.message.contains("curve 0 is open"), "{}", e.message);
+    }
+    // Without tabs the open curve is cut.
+    let c = ctx(vec![open]);
+    assert!(
+        plan(
+            &super::tests::profile(ProfileSide::On, CutDirection::Climb),
+            &c
+        )
+        .is_ok()
+    );
+    let mut c = ctx(vec![rect(0.0, 0.0, 40.0, 20.0)]);
+    c.wants_leads = true;
+    let e = plan(&with_tabs(2, 1.2), &c).unwrap_err();
+    assert!(e.pointer.ends_with("/kind/profile/tabs/width"), "{e:?}");
+}

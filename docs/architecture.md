@@ -519,7 +519,8 @@ centred at (k + ½)·L/n and spans `width` along the loop.
     the tongue left in a wider one, the fillet in an inside corner, the web between two
     parts, or what a tab leaves in a slot. Stock within the box (between the parts of a
     sheet) holds when land joins it to the frame.
-  - Every selected region of an outside profile must be joined to the frame by land. Of every
+  - Every selected region of an outside profile must be joined to the frame by land (its own
+    material: what is inside its holes is not the region's). Of every
     piece a cut would drop (an inside profile's, the inside of a hole or of a closed curve),
     every bit beyond the cut's own width must be, and a bit narrower than land is not held.
   - Those that are not are named in one `tab_not_bridged` warning, which says so plainly when
@@ -529,6 +530,10 @@ centred at (k + ½)·L/n and spans `width` along the loop.
     of about 335 mm square with a 6 mm tool) and never larger than the least land (beyond
     that the warning says that the cut is too large to check): material narrower than land
     never joins, material up to about two cells wider may be reported too.
+* **Tabs need stock and a closed curve.** Tabs whose top is not above the stock's underside
+  are refused (`invalid_value` at `tabs/height`); tabs the stock makes thinner than their
+  height (the profile's bottom is below the stock) are reported in a `tab_not_bridged`
+  warning. Tabs on an open curve of an `on` profile are refused (`unsupported` at `tabs`).
 * **No leads with tabs.** Below the tab top every stretch begins and ends at a tab, where a
   line lead would run along the path over the tab and an arc lead beside it into the tab. A
   profile with tabs and a lead in or out is refused (`unsupported` at `linking`, naming the

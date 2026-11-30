@@ -61,6 +61,8 @@ pub(super) enum LandError {
 pub(super) struct Shape {
     /// Its outline, a closed polygon.
     pub outline: Vec<Vec2>,
+    /// The holes of a part, closed polygons: what is inside them is not the part.
+    pub holes: Vec<Vec<Vec2>>,
     /// A selected region itself; else what a cut would drop.
     pub part: bool,
 }
@@ -274,15 +276,36 @@ pub(super) fn judge(c: &Cut, cancel: &Cancel) -> Result<Land, LandError> {
     // Every piece, by its cells. The cells of the parts themselves are no bit of what a cut
     // would drop (a part in another part's hole is judged as a part).
     let mut solid = vec![false; cells];
+    let mut inside = vec![false; cells];
     for piece in c.pieces.iter().filter(|p| p.part) {
+        // The part's own cells: inside its outline and in none of its holes.
+        let mut own: Vec<usize> = Vec::new();
         rows(g, &piece.outline, &mut work, &mut |from, to| {
-            if let Some(run) = solid.get_mut(from..=to) {
+            own.extend(from..=to);
+            if let Some(run) = inside.get_mut(from..=to) {
                 run.fill(true);
             }
         })
         .ok_or(LandError::TooLarge)?;
+        for hole in &piece.holes {
+            rows(g, hole, &mut work, &mut |from, to| {
+                if let Some(run) = inside.get_mut(from..=to) {
+                    run.fill(false);
+                }
+            })
+            .ok_or(LandError::TooLarge)?;
+        }
+        for k in own {
+            if let Some(i) = inside.get_mut(k)
+                && *i
+            {
+                *i = false;
+                if let Some(s) = solid.get_mut(k) {
+                    *s = true;
+                }
+            }
+        }
     }
-    let mut inside = vec![false; cells];
     let mut seen = vec![false; cells];
     for (piece, held) in c.pieces.iter().zip(&mut land.held) {
         cancel.check().map_err(|_| LandError::Cancelled)?;
@@ -296,9 +319,11 @@ pub(super) fn judge(c: &Cut, cancel: &Cancel) -> Result<Land, LandError> {
         .ok_or(LandError::TooLarge)?;
         if piece.part {
             // A part is one solid: joined where any of its land is.
-            let on = own
-                .iter()
-                .any(|&k| gone.get(k) == Some(&false) && joined.get(k) == Some(&true));
+            let on = own.iter().any(|&k| {
+                solid.get(k) == Some(&true)
+                    && gone.get(k) == Some(&false)
+                    && joined.get(k) == Some(&true)
+            });
             *held = if on { Held::Joined } else { Held::Free };
         } else {
             // What a cut would drop: the material inside the outline beyond the cut's own
