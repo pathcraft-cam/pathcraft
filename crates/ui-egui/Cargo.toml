@@ -35,7 +35,7 @@ pathcraft-mesh = { path = "../mesh" }
 serde_json.workspace = true
 # The font parser egui uses; the shell checks a font file with it before egui sees it, because
 # egui panics on a font it cannot parse. Keep the version egui's epaint resolves.
-skrifa = { version = "0.44.0", default-features = false, features = ["std"] }
+skrifa = { version = "0.50.0", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 egui_kittest = "0.37.0"
