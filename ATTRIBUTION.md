@@ -445,7 +445,7 @@ Notes:
 | `pkg-config` | 0.3.34 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; Linux | build time only |
 | `plain` | 0.2.3 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
 | `polling` | 3.11.0 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; Linux | UI only (L6/L7); does not reach G-code or any command output |
-| `pollster` | 1.0.1 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe; rfd (waits for the portal's answer); pathcraft (feature `snapshot`: the offscreen snapshot example); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `pollster` | 1.0.3 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe; rfd (waits for the portal's answer); pathcraft (feature `snapshot`: the offscreen snapshot example); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `polycool` | 0.4.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `portable-atomic` | 1.15.0 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
 | `portable-atomic-util` | 0.2.8 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
