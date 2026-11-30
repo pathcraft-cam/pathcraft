@@ -658,36 +658,65 @@ fn sharp_and_degenerate_shapes() {
 
 #[test]
 fn bad_input_is_an_error_with_a_place() {
-    let unresolved = |r: &Region| match medial_axis(r, &MedialOptions::default()) {
-        Err(MedialAxisError::Unresolved { at }) => at,
-        other => panic!("{other:?}"),
+    let unresolved = |r: &Region, why: UnresolvedCause| {
+        let e = medial_axis(r, &MedialOptions::default());
+        match e {
+            Err(MedialAxisError::Unresolved { at, cause }) if cause == why => at,
+            other => panic!("{other:?}"),
+        }
     };
+    use UnresolvedCause::*;
     // A hole touching the outer boundary.
-    let at = unresolved(&region(
-        rect(0.0, 0.0, 20.0, 20.0),
-        vec![circle(v(16.0, 10.0), 4.0)],
-    ));
-    assert!((at - v(20.0, 10.0)).length() < 1.0, "{at}");
+    let at = unresolved(
+        &region(rect(0.0, 0.0, 20.0, 20.0), vec![circle(v(16.0, 10.0), 4.0)]),
+        SelfContact,
+    );
+    assert!(near(at, v(20.0, 10.0)), "{at}");
     // Two holes touching each other at a vertex.
-    unresolved(&region(
-        rect(0.0, 0.0, 40.0, 20.0),
-        vec![rect(5.0, 5.0, 10.0, 10.0), rect(10.0, 10.0, 15.0, 15.0)],
-    ));
+    let at = unresolved(
+        &region(
+            rect(0.0, 0.0, 40.0, 20.0),
+            vec![rect(5.0, 5.0, 10.0, 10.0), rect(10.0, 10.0, 15.0, 15.0)],
+        ),
+        SelfContact,
+    );
+    assert!(near(at, v(10.0, 10.0)), "{at}");
     // A hole outside the outer boundary, one inside another, and two crossing.
-    unresolved(&region(
-        rect(0.0, 0.0, 20.0, 20.0),
-        vec![rect(30.0, 5.0, 35.0, 10.0)],
-    ));
-    unresolved(&region(
-        rect(0.0, 0.0, 20.0, 20.0),
-        vec![rect(5.0, 5.0, 15.0, 15.0), rect(8.0, 8.0, 12.0, 12.0)],
-    ));
-    unresolved(&region(
-        rect(0.0, 0.0, 40.0, 20.0),
-        vec![rect(5.0, 5.0, 15.0, 15.0), rect(10.0, 8.0, 25.0, 12.0)],
-    ));
+    let at = unresolved(
+        &region(
+            rect(0.0, 0.0, 20.0, 20.0),
+            vec![rect(30.0, 5.0, 35.0, 10.0)],
+        ),
+        MisplacedHole,
+    );
+    assert!(
+        [30.0, 35.0].contains(&at.x) && [5.0, 10.0].contains(&at.y),
+        "{at}"
+    );
+    let at = unresolved(
+        &region(
+            rect(0.0, 0.0, 20.0, 20.0),
+            vec![rect(5.0, 5.0, 15.0, 15.0), rect(8.0, 8.0, 12.0, 12.0)],
+        ),
+        MisplacedHole,
+    );
+    assert!(
+        [8.0, 12.0].contains(&at.x) && [8.0, 12.0].contains(&at.y),
+        "{at}"
+    );
+    let at = unresolved(
+        &region(
+            rect(0.0, 0.0, 40.0, 20.0),
+            vec![rect(5.0, 5.0, 15.0, 15.0), rect(10.0, 8.0, 25.0, 12.0)],
+        ),
+        SelfContact,
+    );
+    assert!(
+        (at.x - 15.0).abs() < 1e-9 || (at.x - 10.0).abs() < 1e-9,
+        "{at}"
+    );
     // A boundary crossing itself.
-    unresolved(&region(
+    let crossing = region(
         poly(&[
             (0.0, 0.0),
             (20.0, 0.0),
@@ -696,7 +725,55 @@ fn bad_input_is_an_error_with_a_place() {
             (0.0, 10.0),
         ]),
         vec![],
-    ));
+    );
+    let at = unresolved(&crossing, SelfContact);
+    assert!(at.y.abs() < 1e-9, "{at}");
+    let text = medial_axis(&crossing, &MedialOptions::default())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        text.ends_with("the boundary touches or crosses itself there"),
+        "{text}"
+    );
+    // Two holes 2e-8 mm apart touch nowhere: the message must not say that they do.
+    let tight = region(
+        rect(0.0, 0.0, 40.0, 20.0),
+        vec![
+            rect(5.0, 5.0, 10.0, 15.0),
+            rect(10.0 + 2e-8, 5.0, 15.0, 15.0),
+        ],
+    );
+    let at = unresolved(&tight, Resolution);
+    assert!(
+        (at.x - 10.0).abs() < 1e-3 && (3.0..=17.0).contains(&at.y),
+        "{at}"
+    );
+    let text = medial_axis(&tight, &MedialOptions::default())
+        .unwrap_err()
+        .to_string();
+    assert!(text.contains("does not touch or cross itself"), "{text}");
+    // A valid region that is not resolved (open: the axis turns around the centre of the first
+    // arc, which ends in a corner of 3.7°) is reported as a limit of the sampling too.
+    let shallow = region(
+        Polyline::new(
+            vec![
+                Vertex::arc(v(1.812723625816691, 10.132610325813843), 0.642603327520165),
+                Vertex::line(v(-7.630547567321795, 10.102268454853327)),
+                Vertex::line(v(-18.411752944876984, -18.41195783684133)),
+                Vertex::line(v(-7.590001803743821, -9.613183979920352)),
+                Vertex::arc(
+                    v(-10.621651169213106, -7.595007041004877),
+                    -0.34133223381831035,
+                ),
+                Vertex::line(v(4.104250607315684, -14.755539897454009)),
+            ],
+            true,
+        )
+        .unwrap(),
+        vec![],
+    );
+    assert!(simple(&shallow));
+    unresolved(&shallow, Resolution);
     // Options and ranges.
     let sq = region(rect(0.0, 0.0, 20.0, 20.0), vec![]);
     for (tolerance, min_corner_turn) in [
@@ -871,10 +948,9 @@ fn simple(r: &Region) -> bool {
     for (i, (li, s)) in segs.iter().enumerate() {
         for (lj, t) in segs.iter().skip(i + 1) {
             for (p, _, _) in crate::isect::intersections(s, t) {
-                let shared = li == lj
-                    && [s.a, s.b].contains(&p)
-                    && [t.a, t.b].contains(&p)
-                    && (s.b == t.a || t.b == s.a);
+                // The meeting point of an arc and its neighbour is computed, not copied.
+                let at = |q: Vec2| (p - q).length() <= 1e-9;
+                let shared = li == lj && ((s.b == t.a && at(s.b)) || (t.b == s.a && at(t.b)));
                 if !shared {
                     return false;
                 }
@@ -896,7 +972,7 @@ fn arbitrary_boundaries_give_an_axis_or_an_error() {
     // Random vertices and bulges: most outlines cross themselves, and the holes land anywhere.
     let mut rng = Rng(0x0bad_cafe_f00d_u64);
     let (mut good, mut bad) = (0, 0);
-    for round in 0..400 {
+    for round in 0..1200 {
         let ring = |rng: &mut Rng, c: Vec2, size: f64| {
             let n = 3 + (rng.unit() * 6.0) as usize;
             let vs = (0..n)
@@ -928,12 +1004,20 @@ fn arbitrary_boundaries_give_an_axis_or_an_error() {
                 good += 1;
                 check(&r, &a, 1e-3, round);
             }
-            Err(MedialAxisError::Unresolved { at }) => {
+            Err(MedialAxisError::Unresolved { at, cause }) => {
                 bad += 1;
                 assert!(at.is_finite());
                 assert!(
                     !simple(&r),
                     "round {round}: a valid region is unresolved at {at}"
+                );
+                // The message names what is wrong with the boundary.
+                assert!(
+                    matches!(
+                        cause,
+                        UnresolvedCause::SelfContact | UnresolvedCause::MisplacedHole
+                    ),
+                    "round {round}: {cause:?} at {at}"
                 );
             }
             Err(e) => panic!("round {round}: {e}"),
@@ -941,4 +1025,209 @@ fn arbitrary_boundaries_give_an_axis_or_an_error() {
     }
     println!("arbitrary boundaries: {good} axes, {bad} errors");
     assert!(good >= 20 && bad >= 20, "{good} {bad}");
+}
+
+/// The union of two discs of radius `r` whose centres are `d` apart (`d < 2r`): two arcs of
+/// more than a semicircle that meet in two reflex vertices.
+fn two_discs(r: f64, d: f64) -> Region {
+    let h = (r * r - 0.25 * d * d).sqrt();
+    let sweep = 2.0 * m::PI - 2.0 * m::atan2(h, 0.5 * d);
+    let b = m::tan(0.25 * sweep);
+    region(
+        Polyline::new(
+            vec![
+                Vertex::arc(v(0.5 * d, -h), b),
+                Vertex::arc(v(0.5 * d, h), b),
+            ],
+            true,
+        )
+        .unwrap(),
+        vec![],
+    )
+}
+
+/// A disc of radius `r` around the origin with a slot of half width `w` leaving it at angle
+/// `ang`, to `len` from the centre, with a square end.
+fn keyhole(r: f64, w: f64, len: f64, ang: f64) -> Region {
+    let x0 = (r * r - w * w).sqrt();
+    let sweep = 2.0 * m::PI - 2.0 * m::atan2(w, x0);
+    let (s, c) = (m::sin(ang), m::cos(ang));
+    let t = |x: f64, y: f64| v(x * c - y * s, x * s + y * c);
+    region(
+        Polyline::new(
+            vec![
+                Vertex::line(t(x0, -w)),
+                Vertex::line(t(len, -w)),
+                Vertex::line(t(len, w)),
+                Vertex::arc(t(x0, w), m::tan(0.25 * sweep)),
+            ],
+            true,
+        )
+        .unwrap(),
+        vec![],
+    )
+}
+
+/// Two discs of radius `r` around (0, 0) and (d, 0) joined by a bar of half width `w`.
+fn dumbbell(r: f64, w: f64, d: f64) -> Region {
+    let x0 = (r * r - w * w).sqrt();
+    let sweep = 2.0 * m::PI - 2.0 * m::atan2(w, x0);
+    let b = m::tan(0.25 * sweep);
+    region(
+        Polyline::new(
+            vec![
+                Vertex::line(v(x0, -w)),
+                Vertex::arc(v(d - x0, -w), b),
+                Vertex::line(v(d - x0, w)),
+                Vertex::arc(v(x0, w), b),
+            ],
+            true,
+        )
+        .unwrap(),
+        vec![],
+    )
+}
+
+/// A `w`×`h` rectangle whose top side carries a bump of bulge `b` from `x1` back to `x0`.
+fn bump(w: f64, h: f64, x0: f64, x1: f64, b: f64) -> Region {
+    region(
+        Polyline::new(
+            vec![
+                Vertex::line(v(0.0, 0.0)),
+                Vertex::line(v(w, 0.0)),
+                Vertex::line(v(w, h)),
+                Vertex::arc(v(x1, h), b),
+                Vertex::line(v(x0, h)),
+                Vertex::line(v(0.0, h)),
+            ],
+            true,
+        )
+        .unwrap(),
+        vec![],
+    )
+}
+
+fn checked(name: &str, r: &Region, seed: u64) -> MedialAxis {
+    let a = medial_axis(r, &MedialOptions::default()).unwrap_or_else(|e| panic!("{name}: {e}"));
+    check(r, &a, 1e-3, seed);
+    a
+}
+
+/// Arcs of a semicircle or more between reflex vertices: the arc's far end is as near to the
+/// points between its centre and its chord as the vertex is. All of these were reported as
+/// unresolved ("the boundary touches or crosses itself").
+#[test]
+fn arcs_of_a_semicircle_or_more_between_reflex_vertices() {
+    // A 20×6 rectangle with a semicircular bump: a branch from the bump's centre down to the
+    // spine, between the bump's two vertices.
+    let r = bump(20.0, 6.0, 8.0, 12.0, 1.0);
+    let a = checked("semicircular bump", &r, 21);
+    assert_eq!((kinds(&a), a.edges.len()), ((4, 1, 3), 7));
+    let centre = a
+        .nodes
+        .iter()
+        .find(|n| n.kind == MedialNodeKind::ArcCentre)
+        .unwrap();
+    assert!(near(centre.p, v(10.0, 6.0)) && (centre.r - 2.0).abs() < 1e-9);
+    // The stem runs from the centre to where the bottom side is as near as the two vertices:
+    // 4 + (6 − y)² = y², y = 10/3.
+    assert!(a.nodes.iter().any(|n| near(n.p, v(10.0, 10.0 / 3.0))));
+    // More than a semicircle, and the bump's own smaller neighbours.
+    for (i, b) in [0.3, 0.9, 0.99, 1.01, 1.3, 2.0].into_iter().enumerate() {
+        checked("bump", &bump(20.0, 6.0, 8.0, 12.0, b), 30 + i as u64);
+    }
+    // Two overlapping discs: the axis is the segment between their centres, between the two
+    // vertices.
+    let r = two_discs(5.0, 6.0);
+    let a = checked("two discs", &r, 22);
+    assert_eq!((kinds(&a), a.edges.len()), ((0, 2, 0), 1));
+    assert!(a.edges[0].points.iter().all(|q| q.p.y.abs() < 1e-9));
+    let waist = a.edges[0]
+        .points
+        .iter()
+        .map(|q| q.r)
+        .fold(f64::INFINITY, f64::min);
+    assert!((waist - 4.0).abs() < 1e-3, "{waist}");
+    // The same from two vertices with bulge 1.2, and with the discs nearly apart and nearly
+    // one.
+    let arcs = region(
+        Polyline::new(
+            vec![
+                Vertex::arc(v(0.0, 0.0), 1.2),
+                Vertex::arc(v(10.0, 0.0), 1.2),
+            ],
+            true,
+        )
+        .unwrap(),
+        vec![],
+    );
+    let a = checked("two arcs of bulge 1.2", &arcs, 23);
+    assert_eq!((kinds(&a), a.edges.len()), ((0, 2, 0), 1));
+    checked("two discs nearly apart", &two_discs(5.0, 9.9), 24);
+    checked("two discs nearly one", &two_discs(5.0, 0.5), 25);
+    // A keyhole: from the disc's centre through the throat into the slot.
+    for (i, ang) in [0.0, 0.7, 2.0, -1.3].into_iter().enumerate() {
+        let r = keyhole(5.0, 1.0, 12.0, ang);
+        let a = checked("keyhole", &r, 40 + i as u64);
+        assert_eq!((kinds(&a), a.edges.len()), ((2, 1, 1), 3), "angle {ang}");
+        let centre = a
+            .nodes
+            .iter()
+            .find(|n| n.kind == MedialNodeKind::ArcCentre)
+            .unwrap();
+        assert!(near(centre.p, Vec2::ZERO) && (centre.r - 5.0).abs() < 1e-9);
+    }
+    // A dumbbell: one edge from centre to centre through the bar.
+    let r = dumbbell(5.0, 1.0, 20.0);
+    let a = checked("dumbbell", &r, 26);
+    assert_eq!((kinds(&a), a.edges.len()), ((0, 2, 0), 1));
+    let bar = a.edges[0]
+        .points
+        .iter()
+        .filter(|q| (q.r - 1.0).abs() < 1e-9)
+        .count();
+    assert!(bar >= 2);
+}
+
+#[test]
+fn generated_discs_slots_and_bumps_have_the_axis_properties() {
+    let mut rng = Rng(0x00d1_5c5a_11d5_1075_u64);
+    let (mut nodes, mut edges, mut points) = (0, 0, 0);
+    for round in 0..120 {
+        let (name, r) = match round % 4 {
+            0 => {
+                // A disc with a slot leaving it at any angle, from a hair's width to nearly
+                // the disc's own.
+                let rad = rng.range(2.0, 20.0);
+                let w = rng.range(0.02, 0.95) * rad;
+                let len = rad * rng.range(1.2, 4.0);
+                let ang = rng.range(-m::PI, m::PI);
+                ("keyhole", keyhole(rad, w, len, ang))
+            }
+            1 => {
+                // Two overlapping discs, from nearly one to nearly apart.
+                let rad = rng.range(1.0, 30.0);
+                ("two discs", two_discs(rad, rng.range(0.02, 1.98) * rad))
+            }
+            2 => {
+                // A rectangle with a bump of bulge 0.3 to 1.0 (to a semicircle).
+                let (w, h) = (rng.range(20.0, 60.0), rng.range(4.0, 30.0));
+                let x0 = rng.range(0.05, 0.6) * w;
+                let x1 = x0 + rng.range(0.05, 0.35) * w;
+                ("bump", bump(w, h, x0, x1, rng.range(0.3, 1.0)))
+            }
+            _ => {
+                let rad = rng.range(2.0, 10.0);
+                let w = rng.range(0.05, 0.9) * rad;
+                ("dumbbell", dumbbell(rad, w, rad * rng.range(2.2, 6.0)))
+            }
+        };
+        let a = medial_axis(&r, &MedialOptions::default())
+            .unwrap_or_else(|e| panic!("round {round}, {name} {:?}: {e}", r.outer().vertices()));
+        check(&r, &a, 1e-3, round as u64 + 500);
+        nodes += a.nodes.len();
+        edges += a.edges.len();
+        points += a.edges.iter().map(|e| e.points.len()).sum::<usize>();
+    }
+    println!("120 regions: {nodes} nodes, {edges} edges, {points} points");
 }
