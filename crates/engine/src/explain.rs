@@ -811,6 +811,47 @@ pub const EXPLANATIONS: &[Explanation] = &[
          that height, before any descent or cut.",
     ),
     e(
+        "beam_on_rapid",
+        "Laser on during a rapid",
+        "A rapid move runs while the laser beam is on (M3 or M4 with S above 0), so it would burn \
+         a line where nothing is drawn.",
+        "Turn the beam off with S0 or M5 before every rapid.",
+    ),
+    e(
+        "beam_on_at_end",
+        "Laser on at the end",
+        "The program, or one of its files, ends with the laser beam still on.",
+        "End with M5 (or S0) before M2/M30 and before the end of each file.",
+    ),
+    e(
+        "power_limit",
+        "Laser power out of range",
+        "A commanded laser power (S divided by the machine's S value of full power) lies outside \
+         the range of the machine or of the laser head.",
+        "Choose a power within both ranges, or correct the machine's `laser.s_full` or the \
+         laser's power range.",
+    ),
+    e(
+        "head_contact",
+        "Laser head hits the part",
+        "The laser head, its focus distance above the focus, would reach into the part on this \
+         move.",
+        "Raise the focus height or the rapid height, or check the laser's focus distance.",
+    ),
+    e(
+        "burn_outside",
+        "Laser burns off the drawing",
+        "A move with the beam on runs farther from the drawing than the track tolerance.",
+        "Check the drawing, its placement and the operation; the burn must follow the drawn \
+         lines or stay inside the filled regions.",
+    ),
+    e(
+        "unburnt",
+        "Parts of the drawing not burnt",
+        "Some drawn lines or filled areas are never reached by the burning beam.",
+        "Check the operation's selection and its fill spacing against the spot size.",
+    ),
+    e(
         "engagement_over_target",
         "Tool engagement above the operation's target",
         "The tool cuts with more of its edge in the material than the operation's engagement \
@@ -1102,6 +1143,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "G61.1 or G64 (or G61 where it is not exact path) lets the controller round corners, \
          which depends on its configuration.",
         "Remove the code if the exact path matters.",
+    ),
+    e(
+        "W-LASERM3",
+        "Laser with constant power (M3)",
+        "In laser mode M3 keeps the beam at full commanded power while the machine stands still \
+         or slows down, which burns holes and dark corners.",
+        "Use M4 (dynamic power), which scales the power with the actual speed.",
     ),
     e(
         "W-UVW",
