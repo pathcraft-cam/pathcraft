@@ -30,6 +30,11 @@ fn gap(bb: &Aabb2, x: Vec2) -> f64 {
     Vec2::new(dx, dy).length()
 }
 
+/// Whether two boxes share a point.
+pub(super) fn meet(a: &Aabb2, b: &Aabb2) -> bool {
+    a.min.x <= b.max.x && b.min.x <= a.max.x && a.min.y <= b.max.y && b.min.y <= a.max.y
+}
+
 impl Tree {
     pub fn new(boxes: &[Aabb2]) -> Tree {
         let mut tree = Tree {
@@ -144,6 +149,33 @@ impl Tree {
         }
         best
     }
+
+    /// Calls `visit` with the items of every leaf whose box meets `bb` (so with every item
+    /// whose own box meets it, and some others), until it returns false.
+    pub fn meeting(&self, bb: &Aabb2, mut visit: impl FnMut(u32) -> bool) {
+        let mut stack: Vec<u32> = vec![0];
+        while let Some(n) = stack.pop() {
+            let Some(node) = self.nodes.get(n as usize) else {
+                continue;
+            };
+            if !meet(&node.bbox, bb) {
+                continue;
+            }
+            if node.leaf {
+                for &i in self
+                    .items
+                    .get(node.lo as usize..node.hi as usize)
+                    .unwrap_or(&[])
+                {
+                    if !visit(i) {
+                        return;
+                    }
+                }
+            } else {
+                stack.extend([node.hi, node.lo]);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -180,5 +212,28 @@ mod tests {
             }
         }
         assert!(Tree::new(&[]).nearest(Vec2::ZERO, 1.0, |_| 0.0).is_none());
+        // Every item whose box meets the query's is visited, until the visitor stops.
+        for _ in 0..100 {
+            let min = Vec2::new(unit() * 100.0, unit() * 40.0);
+            let bb = Aabb2 {
+                min,
+                max: min + Vec2::new(unit() * 30.0, unit() * 30.0),
+            };
+            let mut seen = vec![false; pts.len()];
+            tree.meeting(&bb, |i| {
+                seen[i as usize] = true;
+                true
+            });
+            for (i, b) in boxes.iter().enumerate() {
+                assert!(seen[i] || !meet(b, &bb));
+            }
+            let mut calls = 0;
+            tree.meeting(&bb, |_| {
+                calls += 1;
+                false
+            });
+            assert!(calls <= 1);
+        }
+        Tree::new(&[]).meeting(&boxes[0], |_| panic!("no items"));
     }
 }
