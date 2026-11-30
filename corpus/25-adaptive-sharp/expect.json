@@ -1,0 +1,23 @@
+{
+  "dialects": {
+    "linuxcnc": {
+      "floors": {
+        "max_gouge_mm": 0.0,
+        "max_leftover_mm": 3.0,
+        "max_warnings": 15.0,
+        "min_coverage_pct": 99.86670569867292
+      }
+    }
+  },
+  "floors": {
+    "max_gouge_mm": 0.0,
+    "max_leftover_mm": 3.0,
+    "max_warnings": 15.0,
+    "min_coverage_pct": 99.86670569867292
+  },
+  "job": "job.json",
+  "operations": [
+    "adaptive"
+  ],
+  "schema": "pathcraft.corpus-expect/1"
+}

@@ -14,6 +14,8 @@
 //! - The 3D corpus (M3.11): meshes generated here (columns, a height field, the hemisphere), and
 //!   faults injected into their programs caught at their line; M3's exit criteria on them are
 //!   in `corpus_3d_tests`.
+//! - The M4 corpus (M4.12): pockets for adaptive clearing and a rest part; M4's exit criteria on
+//!   them are in `corpus_m4_tests`.
 //!
 //! Corpus floors are compared by `cargo xtask verify-corpus`, which runs the CLI.
 
@@ -886,7 +888,80 @@ const ENTRIES_CARVED: &[Entry] = &[Entry {
     ]),
 }];
 
-/// Every corpus entry, 3D then 2D, then the nested sheet and the carved drawing.
+/// The M4 corpus (M4.12): pockets cleared by `adaptive` within its engagement target (open
+/// beside the stock, a slot, sharp corners, around an island) and a pocket for rest machining
+/// (a 6 mm rough, a 2 mm rest pass). M4's exit criteria on them are in `corpus_m4_tests`.
+const ENTRIES_M4: &[Entry] = &[
+    Entry {
+        // The job places the drawing at x = 0 of the stock: the pocket runs 8 mm past the
+        // stock's edge, so it is open there. The two corners at its closed end are rounded.
+        name: "23-adaptive-open",
+        part: Source::Dxf(|| {
+            let q = quarter();
+            dxf(
+                4,
+                &[vec![
+                    (-8.0, 0.0, 0.0),
+                    (34.0, 0.0, q),
+                    (38.0, 4.0, 0.0),
+                    (38.0, 20.0, q),
+                    (34.0, 24.0, 0.0),
+                    (-8.0, 24.0, 0.0),
+                ]],
+                &[],
+            )
+        }),
+    },
+    Entry {
+        // 5 mm of room for the 6 mm tool's centre across the slot.
+        name: "24-adaptive-slot",
+        part: Source::Dxf(|| dxf(4, &[slot(0.0, 0.0, 30.0, 11.0)], &[])),
+    },
+    Entry {
+        // Corners of about 32°, 39° and 109°.
+        name: "25-adaptive-sharp",
+        part: Source::Dxf(|| {
+            dxf(
+                4,
+                &[vec![(0.0, 0.0, 0.0), (45.0, 0.0, 0.0), (10.0, 28.0, 0.0)]],
+                &[],
+            )
+        }),
+    },
+    Entry {
+        name: "26-adaptive-island",
+        part: Source::Dxf(|| {
+            dxf(
+                4,
+                &[rounded_rect(0.0, 0.0, 50.0, 40.0, 5.0)],
+                &[(25.0, 20.0, 7.0)],
+            )
+        }),
+    },
+    Entry {
+        // A 36 x 24 mm pocket with sharp corners and a notch 4 mm wide and 8 mm long in its
+        // far side, which the 6 mm tool cannot enter.
+        name: "27-rest-notch",
+        part: Source::Dxf(|| {
+            dxf(
+                4,
+                &[vec![
+                    (0.0, 0.0, 0.0),
+                    (36.0, 0.0, 0.0),
+                    (36.0, 24.0, 0.0),
+                    (20.0, 24.0, 0.0),
+                    (20.0, 32.0, 0.0),
+                    (16.0, 32.0, 0.0),
+                    (16.0, 24.0, 0.0),
+                    (0.0, 24.0, 0.0),
+                ]],
+                &[],
+            )
+        }),
+    },
+];
+
+/// Every corpus entry, 3D then 2D, then the nested sheet, the carved drawing and M4's pockets.
 fn all_entries() -> impl Iterator<Item = &'static Entry> {
     ENTRIES
         .iter()
@@ -894,6 +969,7 @@ fn all_entries() -> impl Iterator<Item = &'static Entry> {
         .chain(ENTRIES_3D)
         .chain(ENTRIES_NEST)
         .chain(ENTRIES_CARVED)
+        .chain(ENTRIES_M4)
 }
 
 /// The model of `22-vcarve-letters` is the analytic V: at points all over the plate its top
@@ -2069,6 +2145,30 @@ per_entry_2d! {
     c14_star_pocket: 8,
     c15_plate_two_tools: 9,
     c16_linuxcnc_plate: 10,
+}
+
+/// One test per M4 corpus entry (M4.12): the same faults as the 2D corpus, in programs of
+/// adaptive clearing and of a rest pass.
+macro_rules! per_entry_m4 {
+    ($($test:ident: $index:expr),* $(,)?) => {
+        mod per_entry_m4 {
+            use super::*;
+            $(
+                #[test]
+                fn $test() {
+                    injected_faults_2d(&ENTRIES_M4[$index]);
+                }
+            )*
+        }
+    };
+}
+
+per_entry_m4! {
+    c23_adaptive_open: 0,
+    c24_adaptive_slot: 1,
+    c25_adaptive_sharp: 2,
+    c26_adaptive_island: 3,
+    c27_rest_notch: 4,
 }
 
 /// M3.11: faults injected into the 3D corpus programs are `block` findings at their line,
