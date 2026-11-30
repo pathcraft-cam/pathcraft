@@ -898,6 +898,11 @@ Items that belong to no work package yet. Remove an item when a package takes it
   (`arbitrary_boundaries_give_an_axis_or_an_error` run for 12 000 rounds: 4336, 5437, 6154 and
   7634); the first is pinned in `bad_input_is_an_error_with_a_place`. Halving the spans around
   such a failure, besides adding the points' feet, resolves two of the four and breaks another.
+- Two more kinds of valid region end the same way, as `UnresolvedCause::Resolution`: a keyhole
+  whose slot is narrower than 0.003 of the disc's radius (9 of 200 random ones; none of 400
+  from 0.003 to 0.02), and a star with a small polygon hole near its middle (3 of 2000 random
+  ones, rounds 102, 766 and 1003 of `holed_star` from the seed of
+  `stars_with_small_polygon_holes_have_the_axis_properties`).
 
 **Desktop UI, engine and front ends**
 

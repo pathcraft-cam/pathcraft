@@ -735,23 +735,51 @@ fn bad_input_is_an_error_with_a_place() {
         text.ends_with("the boundary touches or crosses itself there"),
         "{text}"
     );
-    // Two holes 2e-8 mm apart touch nowhere: the message must not say that they do.
-    let tight = region(
+    // Two holes 2e-8 mm apart, less than the spacing: their sides' ends meet the other hole
+    // within `isect`'s tolerance, whichever way the region is turned, and the tangent joins
+    // of a rounded rectangle or a slot around them are no contact (the meeting points
+    // computed for such joins are not always the vertices).
+    for (k, outer) in [
         rect(0.0, 0.0, 40.0, 20.0),
-        vec![
-            rect(5.0, 5.0, 10.0, 15.0),
-            rect(10.0 + 2e-8, 5.0, 15.0, 15.0),
-        ],
-    );
-    let at = unresolved(&tight, Resolution);
-    assert!(
-        (at.x - 10.0).abs() < 1e-3 && (3.0..=17.0).contains(&at.y),
-        "{at}"
-    );
-    let text = medial_axis(&tight, &MedialOptions::default())
-        .unwrap_err()
-        .to_string();
-    assert!(text.contains("does not touch or cross itself"), "{text}");
+        rounded(0.0, 0.0, 40.0, 20.0, 3.0),
+        slot(10.0, 30.0, 10.0, 10.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for ang in [0.0, 0.4, 1.9] {
+            let (sn, cs) = (m::sin(ang), m::cos(ang));
+            let turned = |pl: &Polyline| {
+                Polyline::new(
+                    pl.vertices()
+                        .iter()
+                        .map(|q| {
+                            Vertex::arc(
+                                v(q.p.x * cs - q.p.y * sn, q.p.x * sn + q.p.y * cs),
+                                q.bulge,
+                            )
+                        })
+                        .collect(),
+                    true,
+                )
+                .unwrap()
+            };
+            let holes = [
+                rect(15.0, 5.0, 20.0, 15.0),
+                rect(20.0 + 2e-8, 5.0, 25.0, 15.0),
+            ];
+            let r = region(turned(&outer), holes.iter().map(turned).collect());
+            assert!(!simple(&r));
+            let at = unresolved(&r, SelfContact);
+            // Back in the unturned frame: an end of the gap.
+            let back = v(at.x * cs + at.y * sn, -at.x * sn + at.y * cs);
+            assert!(
+                (back.x - 20.0).abs() < 1e-6
+                    && [5.0, 15.0].iter().any(|y| (back.y - y).abs() < 1e-6),
+                "outer {k}, angle {ang}: {back}"
+            );
+        }
+    }
     // A valid region that is not resolved (open: the axis turns around the centre of the first
     // arc, which ends in a corner of 3.7°) is reported as a limit of the sampling too.
     let shallow = region(
@@ -774,6 +802,10 @@ fn bad_input_is_an_error_with_a_place() {
     );
     assert!(simple(&shallow));
     unresolved(&shallow, Resolution);
+    let text = medial_axis(&shallow, &MedialOptions::default())
+        .unwrap_err()
+        .to_string();
+    assert!(text.contains("does not touch or cross itself"), "{text}");
     // Options and ranges.
     let sq = region(rect(0.0, 0.0, 20.0, 20.0), vec![]);
     for (tolerance, min_corner_turn) in [
@@ -948,8 +980,9 @@ fn simple(r: &Region) -> bool {
     for (i, (li, s)) in segs.iter().enumerate() {
         for (lj, t) in segs.iter().skip(i + 1) {
             for (p, _, _) in crate::isect::intersections(s, t) {
-                // The meeting point of an arc and its neighbour is computed, not copied.
-                let at = |q: Vec2| (p - q).length() <= 1e-9;
+                // The meeting point of an arc and its neighbour is computed, not copied; for a
+                // tangent join it is tenths of a micrometre from the vertex.
+                let at = |q: Vec2| (p - q).length() <= 1e-6 * r.bbox().size().length().max(1.0);
                 let shared = li == lj && ((s.b == t.a && at(s.b)) || (t.b == s.a && at(t.b)));
                 if !shared {
                     return false;
@@ -1230,4 +1263,48 @@ fn generated_discs_slots_and_bumps_have_the_axis_properties() {
         points += a.edges.iter().map(|e| e.points.len()).sum::<usize>();
     }
     println!("120 regions: {nodes} nodes, {edges} edges, {points} points");
+}
+
+/// A star around the origin with a small polygon hole somewhere near its middle: the hole's
+/// sides are shorter than the first spacing, so they have no samples but their vertices.
+fn holed_star(rng: &mut Rng) -> Region {
+    let n = 5 + (rng.unit() * 4.0) as usize;
+    let ro = rng.range(10.0, 40.0);
+    let ri = rng.range(0.4, 0.7) * ro;
+    let turn = rng.range(0.0, m::PI);
+    let pts: Vec<(f64, f64)> = (0..2 * n)
+        .map(|k| {
+            let a = k as f64 * m::PI / n as f64 + turn;
+            let r = if k % 2 == 0 { ro } else { ri };
+            (r * m::cos(a), r * m::sin(a))
+        })
+        .collect();
+    let sides = 3 + (rng.unit() * 5.0) as usize;
+    let c = v(rng.range(-0.15, 0.15) * ri, rng.range(-0.15, 0.15) * ri);
+    let rh = rng.range(0.01, 0.2) * ri;
+    let start = rng.range(0.0, m::PI);
+    let hole: Vec<(f64, f64)> = (0..sides)
+        .map(|k| {
+            let a = start + (k as f64 + rng.range(-0.3, 0.3)) * 2.0 * m::PI / sides as f64;
+            let r = rh * rng.range(0.6, 1.0);
+            (c.x + r * m::cos(a), c.y + r * m::sin(a))
+        })
+        .collect();
+    region(poly(&pts), vec![poly(&hole)])
+}
+
+#[test]
+fn stars_with_small_polygon_holes_have_the_axis_properties() {
+    let mut rng = Rng(0x0057_a50b_01e5_u64);
+    let (mut nodes, mut edges, mut points) = (0, 0, 0);
+    for round in 0..60 {
+        let r = holed_star(&mut rng);
+        let a = medial_axis(&r, &MedialOptions::default())
+            .unwrap_or_else(|e| panic!("round {round}: {e}"));
+        check(&r, &a, 1e-3, round as u64 + 900);
+        nodes += a.nodes.len();
+        edges += a.edges.len();
+        points += a.edges.iter().map(|e| e.points.len()).sum::<usize>();
+    }
+    println!("60 holed stars: {nodes} nodes, {edges} edges, {points} points");
 }

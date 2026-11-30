@@ -201,7 +201,8 @@ pub enum MedialAxisError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnresolvedCause {
     /// Two boundary elements meet at the place, other than neighbours at their vertex: the
-    /// boundary touches or crosses itself.
+    /// boundary touches or crosses itself. Elements meet as `isect` finds it, so also where
+    /// an end of one is within [`MIN_SPACING`] of the other.
     SelfContact,
     /// The hole with a vertex at the place lies outside the outer boundary or inside another
     /// hole.
@@ -451,6 +452,10 @@ struct Work {
     ver: f64,
     /// Nodes this close are one.
     merge: f64,
+    /// Neighbouring elements found to meet this close to their vertex meet in it: the
+    /// meeting point of a tangent line and arc is computed with the square root of the
+    /// rounding, tenths of a micrometre for a part of some millimetres.
+    join: f64,
 }
 
 fn unit(v: Vec2) -> Vec2 {
@@ -540,6 +545,7 @@ impl Work {
             eq: 1e-12 * scale,
             ver: 1e-9 * scale,
             merge: 1e-9 * scale,
+            join: crate::isect::END_SNAP * scale,
         })
     }
 
@@ -557,8 +563,14 @@ impl Work {
         for (i, a) in self.els.iter().enumerate() {
             let i = i as u32;
             let mut spent = false;
-            self.tree.meeting(&a.bbox, |j| {
-                let Some(b) = self.el(j).filter(|b| j > i && tree::meet(&b.bbox, &a.bbox)) else {
+            // `isect` lets elements meet that are up to `POINT_EPS` apart.
+            let grow = Vec2::new(POINT_EPS, POINT_EPS);
+            let near = Aabb2 {
+                min: a.bbox.min - grow,
+                max: a.bbox.max + grow,
+            };
+            self.tree.meeting(&near, |j| {
+                let Some(b) = self.el(j).filter(|b| j > i && tree::meet(&b.bbox, &near)) else {
                     return true;
                 };
                 if budget == 0 {
@@ -568,8 +580,8 @@ impl Work {
                 budget -= 1;
                 for (p, _, _) in crate::isect::intersections(&a.seg, &b.seg) {
                     // Neighbours share their vertex (both, in a loop of two elements).
-                    let shared = (a.next == j && (p - b.seg.a).length() <= self.ver)
-                        || (b.next == i && (p - a.seg.a).length() <= self.ver);
+                    let shared = (a.next == j && (p - b.seg.a).length() <= self.join)
+                        || (b.next == i && (p - a.seg.a).length() <= self.join);
                     let d = (p - at).length();
                     if !shared && p.is_finite() && found.is_none_or(|(best, _)| d < best) {
                         found = Some((d, p));
@@ -1174,8 +1186,27 @@ impl Work {
         MedialPoint {
             p,
             r,
-            left: self.eval(left, p).foot,
-            right: self.eval(right, p).foot,
+            left: self.foot_at(left, p, r),
+            right: self.foot_at(right, p, r),
+        }
+    }
+
+    /// The point of `site` at the distance `r` of the axis point `p`. A triangle's point is
+    /// found with the whole element of each of its boundary spans, so its nearest point of
+    /// an element can lie just past the element's middle, outside the half that the vertex
+    /// site of a piece ending in it holds; the half's nearest point is then its end, farther
+    /// than `r`, and the nearest point of the site's whole elements is the one meant.
+    fn foot_at(&self, site: Site, p: Vec2, r: f64) -> Vec2 {
+        let half = self.eval(site, p);
+        if half.d <= r + self.ver {
+            return half.foot;
+        }
+        let [a, b] = self.els_of(site);
+        let (fa, fb) = (self.foot(a, p), self.foot(b, p));
+        if (p - fb).length() < (p - fa).length() {
+            fb
+        } else {
+            fa
         }
     }
 
