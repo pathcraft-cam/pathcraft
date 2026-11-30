@@ -773,19 +773,14 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Waterline: of the free space between the CL-net's nodes (`waterline::narrow` finds, traces
   or reports it), two kinds get neither a loop nor a diagnostic: open space that holds no node
   (only a rounded cutter's tip enters it, by at most spacing² / (8 · radius)), and the end of a
-  taper (two walls closing to the tool's width) narrower than the finer net that traces it. The
+  taper (two walls closing to the tool's width) narrower than the finer net that traces it (in a
+  slot tapering from 7 to 5.5 mm under a 6 mm cutter the loops stopped at y = 2.91 where the
+  tool fits to about y = 3.28, and the warning named only 0.563 mm² a level; from a review of
+  #326, not measured again). The
   space out of reach is found on the net's nodes, so a blind slot shorter than about 1.4 tool
   radii plus the spacing is not named, and an inside corner never is.
   Every loop ends with a feed up to the stock top; the in-process material
   (`strategy::material`), which a `rest` raster reads, would let it and a plain raster stop lower.
-- Waterline loops cut a sharp corner of the free space short: the net's contour joins the
-  crossings of a cell's edges, and a loop is refined only where a move would touch the part,
-  never outwards. In a square pocket with vertical walls the loop passes the corner of the
-  tool-centre square at 0.646 mm for a 6 mm flat end mill (spacing 0.75 mm; loop area 204.06 of
-  204.38 mm²) and at 0.296 mm for a 3 mm one (spacing 0.375 mm), so the walls keep material
-  beside every inside corner, without a diagnostic. On the finer net of `waterline::narrow` a
-  0.396 mm square came out 4 % small. A vertex where two boundary pieces of a cell meet would
-  close it.
 - Oracle run time for rounded cutters (oracle path): one waterline loop of about 200 moves takes
   about 90 s with a bull-nose in the test build; the waterline tests are the suite's slowest.
 
