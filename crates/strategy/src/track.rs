@@ -373,6 +373,21 @@ impl Traced {
             .filter_map(|w| Some((*w.first()?, *w.get(1)?)))
     }
 
+    /// The arc that edge `edge` of the linearisation stands for: its centre, its radius and
+    /// whether it runs counter-clockwise (its centre is then on the left of the travel).
+    /// `None` on a line, and on an arc too small or too large to be cut as one.
+    pub fn arc_at(&self, edge: usize) -> Option<(Vec2, f64, bool)> {
+        match self.tag.get(edge).and_then(|&t| self.pieces.get(t)) {
+            Some(&Piece::Arc {
+                center,
+                radius,
+                ccw,
+                ..
+            }) => Some((center, radius, ccw)),
+            _ => None,
+        }
+    }
+
     fn edge_count(&self) -> usize {
         self.tag.len()
     }

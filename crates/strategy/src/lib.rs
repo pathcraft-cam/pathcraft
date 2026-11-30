@@ -84,6 +84,9 @@ pub mod code {
     /// Material adaptive clearing leaves although its tool reaches it, because cutting it would
     /// pass the engagement target (a warning, with the location).
     pub const ENGAGEMENT_LIMITED: &str = "engagement_limited";
+    /// A region of an outside profile with tabs gets none: regions closer than the tool surround
+    /// it, so no path runs along it (a warning, with the region).
+    pub const NO_TAB: &str = "no_tab";
 }
 
 /// Cutting chains along a fixed tool axis.

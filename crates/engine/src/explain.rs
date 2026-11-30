@@ -683,6 +683,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
          target leaves less.",
     ),
     e(
+        "no_tab",
+        "A part without a tab",
+        "An outside profile with tabs goes around several regions that are closer together \
+         than the tool. This region has other regions on every side, so no path runs along it \
+         and it gets no tab; only the uncut material between the regions holds it.",
+        "Move the parts at least a tool diameter apart, or hold this part another way.",
+    ),
+    e(
         "off_part",
         "Passes beyond the part",
         "Stretches of the passes have no part beneath the cutter; there the cutter runs at the \

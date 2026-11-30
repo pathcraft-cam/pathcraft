@@ -6,7 +6,8 @@
 //! with a clockwise spindle keeps the material that remains on the right of the travel
 //! (machining handbooks, e.g. Oberg et al., "Machinery's Handbook", milling: climb versus
 //! conventional). Levels are spread evenly from the top to the bottom, as in facing; tabs are
-//! uncut spans of the lowest levels, spaced evenly along each loop.
+//! uncut spans of the lowest levels, spaced evenly along each loop and kept on the stretches
+//! where the loop runs along a wall (`tabs`).
 //!
 //! The loops keep their arcs (`track`): tab positions, a loop's start and the rooms for leads
 //! are measured on the loop linearised within `LINEARIZE_TOL` (chords where the remaining
@@ -17,6 +18,9 @@
 //! level at the loop's start (plunge, or a ramp along the loop; a helix has no room on the
 //! wall).
 
+#[cfg(test)]
+mod tab_tests;
+mod tabs;
 #[cfg(test)]
 mod tests;
 
@@ -47,6 +51,7 @@ use pathcraft_job::Profile;
 use pathcraft_job::ProfileSide;
 use pathcraft_job::Tabs;
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 pub use crate::track::LINEARIZE_TOL;
 /// Caps on input-sized work (AGENTS.md rule 3).
@@ -332,129 +337,8 @@ pub(crate) fn outside_area(
     Ok(out)
 }
 
-/// Shortest distance from `p` to the segment `a b`.
-fn segment_distance(p: Vec2, a: Vec2, b: Vec2) -> f64 {
-    let d = b - a;
-    let dd = d.dot(d);
-    let t = if dd > 0.0 {
-        ((p - a).dot(d) / dd).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    (p - (a + d * t)).length()
-}
-
-/// Why the tabs of a shared loop have no spans.
-enum TabError {
-    Cancelled,
-    TooLarge,
-    /// Region `.0` has only `.1` mm of the loop.
-    NoRoom(usize, f64),
-}
-
-/// Most distance tests (loop edges times outline edges) when a shared loop is divided.
-const MAX_SHARE_WORK: usize = 200_000_000;
-
-/// The tab spans (start and end, as lengths along the linearised loop from its start; an end
-/// may lie beyond the loop's length) on a loop that goes around several regions: every region
-/// keeps its `count` tabs. An edge of the loop belongs to the region whose outline it is
-/// nearest to (the first on ties); a region's stretch is its edges in loop order, of length Lᵢ,
-/// and its tab k is centred at (k + ½)·Lᵢ/n along that stretch, `width` long. A tab that runs
-/// over a break in its region's stretch continues after the break. Spans come in loop order;
-/// spans that meet are one. `owners`: each region's selection index and outline edges.
-fn shared_tab_spans(
-    path: &Traced,
-    tabs: &Tabs,
-    owners: &[(usize, Vec<(Vec2, Vec2)>)],
-    cancel: &pathcraft_geom::Cancel,
-) -> Result<Vec<(f64, f64)>, TabError> {
-    let total = path.length();
-    let outline_edges: usize = owners.iter().map(|o| o.1.len()).sum();
-    if path.lin.len().saturating_mul(outline_edges) > MAX_SHARE_WORK {
-        return Err(TabError::TooLarge);
-    }
-    // Runs of consecutive edges with one owner: (owner, start, end).
-    let mut runs: Vec<(usize, f64, f64)> = Vec::new();
-    for (i, (a, b)) in path.edges().enumerate() {
-        if i % 64 == 0 {
-            cancel.check().map_err(|_| TabError::Cancelled)?;
-        }
-        let (Some(&s0), Some(&s1)) = (path.cum.get(i), path.cum.get(i + 1)) else {
-            continue;
-        };
-        let mid = (a + b) * 0.5;
-        let mut best = (0usize, f64::INFINITY);
-        for (o, (_, edges)) in owners.iter().enumerate() {
-            let dist = edges
-                .iter()
-                .map(|&(p, q)| segment_distance(mid, p, q))
-                .fold(f64::INFINITY, f64::min);
-            if dist < best.1 {
-                best = (o, dist);
-            }
-        }
-        match runs.last_mut() {
-            Some(last) if last.0 == best.0 => last.2 = s1,
-            _ => runs.push((best.0, s0, s1)),
-        }
-    }
-    // The loop is closed: a run cut by the loop's start is one run.
-    if runs.len() > 1
-        && let Some(&first) = runs.first()
-        && let Some(last) = runs.last_mut()
-        && first.0 == last.0
-    {
-        last.2 = total + first.2;
-        runs.remove(0);
-    }
-    let n = tabs.count.max(1) as f64;
-    let mut spans: Vec<(f64, f64)> = Vec::new();
-    for (o, (ri, _)) in owners.iter().enumerate() {
-        let own: Vec<(f64, f64)> = runs
-            .iter()
-            .filter(|r| r.0 == o)
-            .map(|r| (r.1, r.2))
-            .collect();
-        let length: f64 = own.iter().map(|r| r.1 - r.0).sum();
-        if own.is_empty() {
-            continue; // none of this loop is the region's
-        }
-        if tabs.width >= length / n {
-            return Err(TabError::NoRoom(*ri, length));
-        }
-        for k in 0..tabs.count {
-            let c = (k as f64 + 0.5) * length / n;
-            let (lo, hi) = (c - tabs.width / 2.0, c + tabs.width / 2.0);
-            let mut before = 0.0;
-            for &(a, b) in &own {
-                let len = b - a;
-                let (from, to) = ((lo - before).max(0.0), (hi - before).min(len));
-                if to - from > EPS {
-                    let turn = if a + from >= total { total } else { 0.0 };
-                    spans.push((a + from - turn, a + to - turn));
-                }
-                before += len;
-            }
-        }
-    }
-    spans.sort_by(|x, y| x.0.total_cmp(&y.0));
-    let mut out: Vec<(f64, f64)> = Vec::with_capacity(spans.len());
-    for s in spans {
-        match out.last_mut() {
-            Some(last) if s.0 - last.1 <= EPS => last.1 = last.1.max(s.1),
-            _ => out.push(s),
-        }
-    }
-    if out.len() > 1
-        && let Some(&first) = out.first()
-        && let Some(last) = out.last_mut()
-        && first.0 + total - last.1 <= EPS
-    {
-        last.1 = first.1 + total;
-        out.remove(0);
-    }
-    Ok(out)
-}
+/// The regions that share a loop: each one's selection index and its outline's edges.
+type Owners = Vec<(usize, Vec<(Vec2, Vec2)>)>;
 
 impl Strategy for Profile {
     fn plan(&self, ctx: &Context) -> Result<Plan, StrategyError> {
@@ -537,6 +421,9 @@ impl Strategy for Profile {
         // among them) whose shared loop it is; empty for a loop around one region.
         let mut outside_parts: Vec<(usize, Region)> = Vec::new();
         let mut shared: Vec<Vec<usize>> = Vec::new();
+        // For every path, the area it bounds (outside) and what its tabs hold, for messages.
+        let mut area_of: Vec<usize> = Vec::new();
+        let mut names: Vec<String> = Vec::new();
         let climb = self.direction == CutDirection::Climb;
         // Climb keeps the remaining material on the right of the travel, conventional on the left.
         let keep = Some(if climb { Side::Right } else { Side::Left });
@@ -590,7 +477,8 @@ impl Strategy for Profile {
                 }
                 // Boundaries have the area on their left. Climb keeps the remaining material
                 // (the regions) on the right: reverse.
-                for g in &areas {
+                for (ai, g) in areas.iter().enumerate() {
+                    let alone = g.parts.first().and_then(|&k| outside_parts.get(k));
                     for b in std::iter::once(g.area.outer()).chain(g.area.holes()) {
                         paths.push(traced(b, climb, keep, &mut budget).map_err(too_many)?);
                         shared.push(if g.parts.len() > 1 {
@@ -598,6 +486,9 @@ impl Strategy for Profile {
                         } else {
                             Vec::new()
                         });
+                        area_of.push(ai);
+                        names
+                            .push(alone.map_or_else(String::new, |(ri, _)| format!("region {ri}")));
                     }
                 }
                 sets = areas.into_iter().map(|g| g.area).collect();
@@ -654,12 +545,13 @@ impl Strategy for Profile {
                     for g in &grown {
                         for b in std::iter::once(g.outer()).chain(g.holes()) {
                             paths.push(traced(b, !climb, keep, &mut budget).map_err(too_many)?);
+                            names.push(format!("region {ri}"));
                         }
                     }
                 }
             }
             ProfileSide::On => {
-                for (_, c) in planar::selected_curves(ctx, &ctx.select)? {
+                for (ci, c) in planar::selected_curves(ctx, &ctx.select)? {
                     // Closed curves are cut as if the part were inside them (clockwise for
                     // climb); open ones in their drawn direction for climb.
                     let reverse = if c.is_closed() {
@@ -670,6 +562,7 @@ impl Strategy for Profile {
                     };
                     // On the curve itself both sides are cut; chords are as good as tangents.
                     paths.push(traced(c, reverse, None, &mut budget).map_err(too_many)?);
+                    names.push(format!("curve {ci}"));
                 }
             }
         }
@@ -719,80 +612,232 @@ impl Strategy for Profile {
             )
         };
 
-        let mut chains = Vec::new();
+        // The tabs of every closed path (`tabs`: placement and measure).
+        let off = match self.side {
+            ProfileSide::On => 0.0,
+            _ => d / 2.0 + h.allowance_xy.unwrap_or(0.0) + crate::WALL_MARGIN,
+        };
+        // The side of the wall a tab holds: the material that remains; `on` has it on both.
+        let wall_side = match self.side {
+            ProfileSide::On => None,
+            _ => keep,
+        };
+        let mut all_spans: Vec<Vec<tabs::Span>> = Vec::with_capacity(paths.len());
+        // Per path, the outlines of the regions that share it and their selection indices.
+        let mut all_owners: Vec<Owners> = Vec::with_capacity(paths.len());
+        // Outside: the regions (area, position) that have a tab or a loop of their own.
+        let mut tabbed: BTreeSet<(usize, usize)> = Default::default();
         for (gi, path) in paths.iter().enumerate() {
+            let (Some(t), true) = (&self.tabs, path.closed) else {
+                all_spans.push(Vec::new());
+                all_owners.push(Vec::new());
+                continue;
+            };
             let total = path.length();
-            // Tab spans along the linearised loop (the reference's, D47): centred at
-            // (k + ½)·L/n, `width` long.
             let sharing = shared.get(gi).map_or(&[][..], Vec::as_slice);
-            let spans: Vec<(f64, f64)> = match (&self.tabs, path.closed) {
-                // A loop around several regions: every region keeps its tabs, on its own
-                // stretch of the loop, so none is cut free without one.
-                (Some(t), true) if sharing.len() > 1 => {
-                    let mut owners = Vec::with_capacity(sharing.len());
-                    for &k in sharing {
-                        let Some((ri, r)) = outside_parts.get(k) else {
-                            continue;
-                        };
-                        let mut edges = Vec::new();
-                        for b in std::iter::once(r.outer()).chain(r.holes()) {
-                            let pts = b
-                                .linearize(LINEARIZE_TOL, MAX_POINTS)
-                                .map_err(|e| too_many(format!("region {ri}: {e}")))?;
-                            let n = pts.len();
-                            edges.extend(
-                                (0..n).filter_map(|i| Some((*pts.get(i)?, *pts.get((i + 1) % n)?))),
-                            );
-                        }
-                        owners.push((*ri, edges));
-                    }
-                    match shared_tab_spans(path, t, &owners, &ctx.cancel) {
-                        Ok(spans) => spans,
-                        Err(TabError::Cancelled) => return Err(crate::cancelled(op)),
-                        Err(TabError::TooLarge) => {
-                            return err(
-                                code::TOO_LARGE,
-                                "/kind/profile/tabs",
-                                "the loop shared by regions closer together than the tool is \
-                                 too long to place their tabs"
-                                    .to_owned(),
-                            );
-                        }
-                        Err(TabError::NoRoom(ri, length)) => {
-                            return err(
-                                code::INVALID_VALUE,
-                                "/kind/profile/tabs/width",
-                                format!(
-                                    "{} tabs {} mm wide do not fit on the {length:.3} mm of the \
-                                     loop along region {ri}, which shares the loop with regions \
-                                     closer than the tool",
-                                    t.count, t.width
-                                ),
-                            );
-                        }
+            // A loop around several regions: every region keeps its tabs, on its own
+            // stretch of the loop, so none is cut free without one.
+            let mut owners = Vec::with_capacity(sharing.len());
+            for &k in sharing {
+                let Some((ri, r)) = outside_parts.get(k) else {
+                    continue;
+                };
+                let mut edges = Vec::new();
+                for b in std::iter::once(r.outer()).chain(r.holes()) {
+                    let pts = b
+                        .linearize(LINEARIZE_TOL, MAX_POINTS)
+                        .map_err(|e| too_many(format!("region {ri}: {e}")))?;
+                    let n = pts.len();
+                    edges.extend(
+                        (0..n).filter_map(|i| Some((*pts.get(i)?, *pts.get((i + 1) % n)?))),
+                    );
+                }
+                owners.push((*ri, edges));
+            }
+            let outlines: Vec<Vec<(Vec2, Vec2)>> = owners.iter().map(|o| o.1.clone()).collect();
+            let who = |o: usize| match owners.get(o) {
+                Some((ri, _)) => format!("region {ri}"),
+                None => names.get(gi).cloned().unwrap_or_default(),
+            };
+            let placed = match tabs::place(path, t, off, wall_side, &outlines, &ctx.cancel) {
+                Ok(p) => p,
+                Err(tabs::TabError::Cancelled) => return Err(crate::cancelled(op)),
+                Err(tabs::TabError::TooLarge) => {
+                    return err(
+                        code::TOO_LARGE,
+                        "/kind/profile/tabs",
+                        "the loop shared by regions closer together than the tool is too long \
+                         to place their tabs"
+                            .to_owned(),
+                    );
+                }
+                Err(tabs::TabError::TooMany) => {
+                    return err(
+                        code::TOO_LARGE,
+                        "/kind/profile/tabs/count",
+                        format!("more than {} tabs on a loop", tabs::MAX_TABS),
+                    );
+                }
+                Err(tabs::TabError::NoRoom { owner, length }) => {
+                    let along = if owners.is_empty() {
+                        format!("a loop {total:.3} mm long ({})", who(owner))
+                    } else {
+                        format!(
+                            "the {length:.3} mm of the loop along {}, which shares the loop \
+                             with regions closer than the tool",
+                            who(owner)
+                        )
+                    };
+                    return err(
+                        code::INVALID_VALUE,
+                        "/kind/profile/tabs/width",
+                        format!("{} tabs {} mm wide do not fit on {along}", t.count, t.width),
+                    );
+                }
+                Err(tabs::TabError::NoSeat { owner, longest }) => {
+                    return err(
+                        code::INVALID_VALUE,
+                        "/kind/profile/tabs/width",
+                        format!(
+                            "{} tabs {} mm wide do not fit along the wall of {}: a tab holds \
+                             only where the tool runs along the wall, not where it turns about \
+                             a corner, and the longest such stretch left is {longest:.3} mm",
+                            t.count,
+                            t.width,
+                            who(owner)
+                        ),
+                    );
+                }
+            };
+            if let Some(&ai) = area_of.get(gi) {
+                for (o, &k) in sharing.iter().enumerate() {
+                    if !placed.absent.contains(&o) {
+                        tabbed.insert((ai, k));
                     }
                 }
-                (Some(t), true) => {
-                    let n = t.count.max(1) as f64;
-                    if t.width >= total / n {
+            }
+            all_spans.push(placed.spans);
+            all_owners.push(owners);
+        }
+        // A region that has none of the loops around its group gets no tab (rule 2: said).
+        if self.tabs.is_some() {
+            let mut seen: BTreeSet<(usize, usize)> = Default::default();
+            for (gi, sharing) in shared.iter().enumerate() {
+                let Some(&ai) = area_of.get(gi) else { continue };
+                for &k in sharing {
+                    if tabbed.contains(&(ai, k)) || !seen.insert((ai, k)) {
+                        continue;
+                    }
+                    let Some((ri, r)) = outside_parts.get(k) else {
+                        continue;
+                    };
+                    let b = r.bbox();
+                    diagnostics.push(Diagnostic {
+                        severity: Severity::Warning,
+                        code: code::NO_TAB,
+                        pointer: format!("{op}/kind/profile/tabs"),
+                        message: format!(
+                            "region {ri} ({} to {}) gets no tab: the regions around it are \
+                             closer than the tool ({d} mm) on every side, so no path runs along \
+                             it; only the uncut material between the regions holds it",
+                            b.min, b.max
+                        ),
+                    });
+                }
+            }
+        }
+        // What each tab keeps of the wall, against every stretch cut below the tab top.
+        if let Some(t) = &self.tabs {
+            let mut cuts: Vec<(Vec2, Vec2)> = Vec::new();
+            for (path, spans) in paths.iter().zip(&all_spans) {
+                let total = path.length();
+                if spans.is_empty() {
+                    cuts.extend(path.edges());
+                }
+                for (k, s) in spans.iter().enumerate() {
+                    let Some(next) = spans.get((k + 1) % spans.len()) else {
+                        continue;
+                    };
+                    // From this tab's end round to the next one's start (its own, alone).
+                    let from = s.s1.rem_euclid(total);
+                    let gap = (next.s0 - s.s1).rem_euclid(total);
+                    let pts = tabs::lin_between(path, from, from + gap);
+                    cuts.extend(
+                        pts.windows(2)
+                            .filter_map(|w| Some((*w.first()?, *w.get(1)?))),
+                    );
+                }
+            }
+            let need = tabs::MIN_HELD * t.width;
+            let reach_out = h.allowance_xy.unwrap_or(0.0)
+                + crate::WALL_MARGIN
+                + tabs::PROBE
+                + 2.0 * LINEARIZE_TOL;
+            let mut work = tabs::MAX_WORK;
+            for (gi, (path, spans)) in paths.iter().zip(&all_spans).enumerate() {
+                let owners = all_owners.get(gi).map_or(&[][..], Vec::as_slice);
+                for s in spans {
+                    ctx.cancel.check().map_err(|_| crate::cancelled(op))?;
+                    // The joined tabs of one region count as many times the least.
+                    let enough = need * ((s.s1 - s.s0) / t.width).round().max(1.0);
+                    let mut least = f64::INFINITY;
+                    // `on` has material on both sides of the cut: the lesser side counts.
+                    let sides = match wall_side {
+                        Some(side) => vec![side],
+                        None => vec![Side::Left, Side::Right],
+                    };
+                    for side in sides {
+                        let hold = tabs::Hold {
+                            path,
+                            span: (s.s0, s.s1),
+                            side,
+                            radius: d / 2.0,
+                            cuts: &cuts,
+                            wall: owners.get(s.owner).map(|o| (o.1.as_slice(), reach_out)),
+                            enough,
+                        };
+                        match tabs::held(&hold, &mut work) {
+                            Ok(x) => least = least.min(x),
+                            Err(tabs::TabError::Cancelled) => return Err(crate::cancelled(op)),
+                            Err(_) => {
+                                return err(
+                                    code::TOO_LARGE,
+                                    "/kind/profile/tabs",
+                                    "the paths are too long to measure what their tabs hold"
+                                        .to_owned(),
+                                );
+                            }
+                        }
+                    }
+                    if least < enough {
+                        let who = match owners.get(s.owner) {
+                            Some((ri, _)) => format!("region {ri}"),
+                            None => names.get(gi).cloned().unwrap_or_default(),
+                        };
+                        let at = path.locate(0.5 * (s.s0 + s.s1)).p;
                         return err(
                             code::INVALID_VALUE,
                             "/kind/profile/tabs/width",
                             format!(
-                                "{} tabs {} mm wide do not fit on a loop {total:.3} mm long",
-                                t.count, t.width
+                                "a tab {} mm wide at ({:.3}, {:.3}) would keep only {least:.2} mm of the \
+                                 wall of {who} (at least {enough:.2} mm, a quarter of its \
+                                 width): the {d} mm tool cuts the rest away at the tab's ends, \
+                                 and the part could come free; use wider tabs",
+                                t.width, at.x, at.y
                             ),
                         );
                     }
-                    (0..t.count)
-                        .map(|k| {
-                            let c = (k as f64 + 0.5) * total / n;
-                            (c - t.width / 2.0, c + t.width / 2.0)
-                        })
-                        .collect()
                 }
-                _ => vec![],
-            };
+            }
+        }
+
+        let mut chains = Vec::new();
+        for (gi, path) in paths.iter().enumerate() {
+            let total = path.length();
+            let spans: Vec<(f64, f64)> = all_spans
+                .get(gi)
+                .map(|v| v.iter().map(|s| (s.s0, s.s1)).collect())
+                .unwrap_or_default();
             let whole = path.whole();
             let whole_rooms = rooms(&whole);
             // The stretches between the tabs, each from one tab's end to the next one's start.
