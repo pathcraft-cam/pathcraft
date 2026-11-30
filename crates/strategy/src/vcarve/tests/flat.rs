@@ -394,7 +394,8 @@ fn floor_material_no_tool_reached_is_a_warning_with_its_location() {
     // piece that is reported.
     let cleanup = pocket_cut(&curves, 1.0, F, inset, std::slice::from_ref(&clear));
     assert!(!cleanup.toolpath.chains.is_empty());
-    assert!(0.5 * 0.5 * (1.0 - m::PI / 4.0) < crate::rest::MIN_AREA);
+    let crumb = 0.5 * 0.5 * (1.0 - m::PI / 4.0);
+    assert!(crumb < std::hint::black_box(crate::rest::MIN_AREA));
     assert_eq!(unreachable(vec![clear, cleanup]), vec![]);
 }
 

@@ -427,7 +427,10 @@ fn corners_of(warnings: &[(f64, (f64, f64))]) -> Vec<usize> {
     let mut out: Vec<usize> = warnings
         .iter()
         .map(|&(_, (x, y))| {
-            let d = |k: usize| (SHARP_CORNERS[k].0 - x).hypot(SHARP_CORNERS[k].1 - y);
+            let d = |k: usize| {
+                let (dx, dy) = (SHARP_CORNERS[k].0 - x, SHARP_CORNERS[k].1 - y);
+                (dx * dx + dy * dy).sqrt()
+            };
             let k = (0..SHARP_CORNERS.len())
                 .min_by(|&a, &b| d(a).total_cmp(&d(b)))
                 .unwrap();
