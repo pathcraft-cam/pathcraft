@@ -66,7 +66,10 @@ fn square() -> Polyline {
 fn quarter_arc() -> Polyline {
     Polyline::new(
         vec![
-            Vertex::arc(v(30.0, 0.0), (std::f64::consts::FRAC_PI_8).tan()),
+            Vertex::arc(
+                v(30.0, 0.0),
+                pathcraft_geom::m::tan(std::f64::consts::FRAC_PI_8),
+            ),
             Vertex::line(v(40.0, 10.0)),
         ],
         false,
@@ -234,7 +237,7 @@ fn the_cut_width_at_depth_comes_from_the_tools_profile() {
     };
     c.heights.bottom = Some(-0.3);
     let w = cut_width(&c.tool, 0.3).unwrap();
-    assert!((w - (0.2 + 0.6 * (30f64).to_radians().tan())).abs() < 1e-12);
+    assert!((w - (0.2 + 0.6 * pathcraft_geom::m::tan(30f64.to_radians()))).abs() < 1e-12);
     assert!(
         width_info(&plan(&engrave(), &c).unwrap())
             .message
@@ -247,7 +250,7 @@ fn the_cut_width_at_depth_comes_from_the_tools_profile() {
         tip_flat: 0.1,
     };
     let w = cut_width(&c.tool, 0.3).unwrap();
-    assert!((w - (0.1 + 0.6 * (15f64).to_radians().tan())).abs() < 1e-12);
+    assert!((w - (0.1 + 0.6 * pathcraft_geom::m::tan(15f64.to_radians()))).abs() < 1e-12);
     let p = plan(&engrave(), &c).unwrap();
     let m = &width_info(&p).message;
     assert!(m.contains("(engraving, an engraver) cuts"), "{m}");
