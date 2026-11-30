@@ -1166,9 +1166,8 @@ fn no_cut_below_the_tab_top_enters_a_tab() {
         last = Some(to);
     }
     assert!(deep > 4, "{deep} moves below the tab top");
-    // With leads, the stretches beside the tabs have no room for them.
-    ctx.wants_leads = true;
-    let plan = pathcraft_strategy::plan(&op.kind, &ctx).unwrap();
+    // Leads beside the tabs have no room, and linking refuses them; asked of the strategy,
+    // the plan is refused with the tabs as the reason.
     for lead in [
         pathcraft_job::Lead::Line { length: 2.0 },
         pathcraft_job::Lead::Arc { r: 2.0 },
@@ -1180,4 +1179,8 @@ fn no_cut_below_the_tab_top_enters_a_tab() {
         assert!(e.pointer.contains("/linking/lead_in/"), "{e:?}");
         assert!(e.message.contains("room for 0.000 mm"), "{}", e.message);
     }
+    ctx.wants_leads = true;
+    let e = pathcraft_strategy::plan(&op.kind, &ctx).unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED);
+    assert!(e.message.contains("tab"), "{}", e.message);
 }

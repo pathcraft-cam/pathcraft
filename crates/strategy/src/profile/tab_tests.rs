@@ -1451,23 +1451,191 @@ fn a_cut_too_large_to_judge_is_said_to_be() {
     assert!(said.contains("too large to check"), "{said}");
 }
 
-/// A stretch between two tabs has no room for a lead: a line lead runs back along the path
-/// over the tab, an arc lead beside it into the tab's stock side. The whole loops above the
-/// tab top keep their rooms.
+/// Leads do not go with tabs: a lead at a tab's end would cut into the tab. The plan is
+/// refused with the tabs as the reason; without leads asked for, the stretches beside tabs
+/// still report no room for one.
 #[test]
-fn stretches_beside_tabs_have_no_room_for_leads() {
+fn leads_on_a_profile_with_tabs_are_refused_for_the_tabs() {
     let mut c = ctx(vec![rect(0.0, 0.0, 40.0, 20.0)]);
-    c.wants_leads = true;
     let p = plan(&with_tabs(2, 9.0), &c).unwrap();
-    let (mut whole, mut beside) = (0, 0);
     for ch in &p.toolpath.chains {
         if ch.points[0].z < -4.0 - 1e-9 {
             assert_eq!((ch.lead_room, ch.line_room), ([0.0; 2], [0.0; 2]));
-            beside += 1;
-        } else {
-            assert!(ch.lead_room[0] > 1.0 && ch.line_room[0] > 1.0);
-            whole += 1;
         }
     }
-    assert_eq!((whole, beside), (3, 4));
+    c.wants_leads = true;
+    let e = plan(&with_tabs(2, 9.0), &c).unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED);
+    assert!(e.pointer.ends_with("/linking"), "{e:?}");
+    assert!(e.message.contains("tab"), "{}", e.message);
+    // Without tabs the leads have their rooms.
+    let p = plan(
+        &super::tests::profile(ProfileSide::Outside, CutDirection::Climb),
+        &c,
+    )
+    .unwrap();
+    assert!(p.toolpath.chains.iter().all(|ch| ch.lead_room[0] > 1.0));
+}
+
+/// A 40 x 30 U whose notch, `notch` wide and 20 deep, opens upwards.
+fn u_part(notch: f64) -> Polyline {
+    let (a, b) = (20.0 - notch / 2.0, 20.0 + notch / 2.0);
+    polyline(&[
+        (0.0, 0.0),
+        (40.0, 0.0),
+        (40.0, 30.0),
+        (b, 30.0),
+        (b, 10.0),
+        (a, 10.0),
+        (a, 30.0),
+        (0.0, 30.0),
+    ])
+}
+
+/// On tight stock nothing the cut encloses is stock: not the fill of a notch narrower than the
+/// tool, not the fillets the tool leaves in a notch's corners, not the web between two parts
+/// on one loop, not what the tabs leave in the slot (final review of #336, at bda0d97).
+#[test]
+fn what_the_cut_encloses_is_no_stock_to_hold_by() {
+    let mut judged = 0;
+    // A U with a notch of 5 mm (the 6 mm tool does not enter it) and of 8 mm (it enters and
+    // leaves two fillets), the stock 0 to 4 mm larger all round: the cut takes all of it.
+    for notch in [5.0, 8.0] {
+        for margin in [0.0, 2.0, 4.0] {
+            for count in 1..=4 {
+                let c = on_stock(
+                    vec![u_part(notch)],
+                    v(-margin, -margin),
+                    v(40.0 + margin, 30.0 + margin),
+                );
+                let Ok(p) = plan(&with_tabs(count, 9.0), &c) else {
+                    continue;
+                };
+                let said = free(&p);
+                assert!(
+                    said.contains("no stock around region 0"),
+                    "notch {notch}, margin {margin}, {count} tabs: {said}"
+                );
+                judged += 1;
+            }
+        }
+    }
+    // Two squares on one loop (1, 3 and 5.5 mm apart), the stock 4 mm larger all round, or
+    // exactly as high with 3 mm at the sides: the web between them is all that is left.
+    for gap in [1.0, 3.0, 5.5] {
+        for (side, above) in [(4.0, 4.0), (3.0, 0.0)] {
+            let parts = vec![
+                rect(0.0, 0.0, 20.0, 20.0),
+                rect(20.0 + gap, 0.0, 40.0 + gap, 20.0),
+            ];
+            let c = on_stock(parts, v(-side, -above), v(40.0 + gap + side, 20.0 + above));
+            let Ok(p) = plan(&with_tabs(2, 9.0), &c) else {
+                continue;
+            };
+            let said = free(&p);
+            assert!(
+                said.contains("no stock around region 0, region 1"),
+                "gap {gap}, {side} / {above}: {said}"
+            );
+            judged += 1;
+        }
+    }
+    assert!(judged >= 20, "{judged}");
+}
+
+/// With stock on some sides only, a part is held when land joins it to that stock, and named
+/// when all it reaches is a strip or a stub the cut has separated: a star with a tip on the
+/// stock's edge, an L in the stock's corner with a narrow strip beyond its cut, a U whose
+/// notch opens onto the stock's edge.
+#[test]
+fn parts_at_the_stock_edge_are_held_by_the_stock_that_is_there_or_named() {
+    let star = Polyline::new(
+        (0..10)
+            .map(|k| {
+                let t = m::PI / 2.0 + 2.0 * m::PI * k as f64 / 10.0;
+                let r = if k % 2 == 0 { 30.0 } else { 14.0 };
+                Vertex::line(v(r * m::cos(t), r * m::sin(t)))
+            })
+            .collect(),
+        true,
+    )
+    .unwrap();
+    let l = polyline(&[
+        (0.0, 0.0),
+        (40.0, 0.0),
+        (40.0, 10.0),
+        (10.0, 10.0),
+        (10.0, 40.0),
+        (0.0, 40.0),
+    ]);
+    // Each: the part, the stock box, a point of the part and a point of the stock far from it.
+    let cases: Vec<(&str, Polyline, Vec2, Vec2, Vec2, Vec2)> = vec![
+        (
+            "star",
+            star,
+            v(-60.0, -60.0),
+            v(60.0, 30.0),
+            v(0.0, 0.0),
+            v(-55.0, -55.0),
+        ),
+        (
+            "l",
+            l,
+            v(-30.0, -30.0),
+            v(47.4, 47.4),
+            v(5.0, 5.0),
+            v(-25.0, -25.0),
+        ),
+        (
+            "u5",
+            u_part(5.0),
+            v(-30.0, -30.0),
+            v(70.0, 30.0),
+            v(5.0, 5.0),
+            v(-25.0, -25.0),
+        ),
+        (
+            "u8",
+            u_part(8.0),
+            v(-30.0, -30.0),
+            v(70.0, 30.0),
+            v(5.0, 5.0),
+            v(-25.0, -25.0),
+        ),
+        (
+            "u20",
+            u_part(20.0),
+            v(-30.0, -30.0),
+            v(70.0, 33.0),
+            v(5.0, 5.0),
+            v(-25.0, -25.0),
+        ),
+    ];
+    let (mut held_count, mut named_count) = (0, 0);
+    for (name, part, lo, hi, inside, frame) in &cases {
+        for count in 1..=4 {
+            for width in [7.5, 9.0, 11.8] {
+                let c = on_stock(vec![part.clone()], *lo, *hi);
+                let Ok(p) = plan(&with_tabs(count, width), &c) else {
+                    continue;
+                };
+                let said = free(&p);
+                let held = connected(&p, *lo, *hi, *inside, *frame);
+                assert!(
+                    held || said.contains("region 0"),
+                    "{name}, {count} x {width}: free and not named: {said}"
+                );
+                if held {
+                    held_count += 1;
+                }
+                if said.contains("region 0") {
+                    named_count += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        held_count >= 20 && named_count >= 3,
+        "{held_count} {named_count}"
+    );
 }

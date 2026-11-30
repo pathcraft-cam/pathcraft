@@ -1,28 +1,28 @@
 //! The material a profile with tabs leaves at the tab top, and which pieces of it are joined
 //! to the frame: the stock the cut leaves around them.
 //!
-//! Source: no published algorithm beyond the flood fill, the scan-line polygon fill (e.g.
+//! Source: no published algorithm beyond the flood fill and the scan-line polygon fill (e.g.
 //! Foley et al., "Computer Graphics: Principles and Practice", 2nd ed., §19.5 seed fill and
-//! §3.6 scan conversion of polygons) and union-find (Tarjan, "Efficiency of a good but not
-//! linear set union algorithm", JACM 22, 1975). Below the tab top the tool cuts every stretch
-//! between the tabs; what it reaches is everything within its radius of those stretches. The
-//! material is the stock box less that. Whether a tab holds its part cannot be told from the
-//! tab alone: it may face another tab, so that two parts hold only one another; another path
-//! may cut the stock behind it; what it reaches may be loose scrap, a web between two parts
-//! or a strip at the stock's edge.
+//! §3.6 scan conversion of polygons). Below the tab top the tool cuts every stretch between
+//! the tabs; what it reaches is everything within its radius of those stretches. The material
+//! is the stock box less that. Whether a tab holds its part cannot be told from the tab alone:
+//! it may face another tab, so that two parts hold only one another; another path may cut the
+//! stock behind it; what it reaches may be loose scrap, a web between two parts or what is
+//! left in a part's notch.
 //!
 //! *Land* is material at least the least bridge wide: the test runs on the material less half
 //! the least bridge at every edge (the cuts grown by that much, the stock box shrunk by it),
 //! where anything narrower has vanished.
 //!
-//! The *frame* is the largest connected piece of land, by area, that holds none of a part (no
-//! cell inside a piece's outline or inside the allowance left on a part) and reaches beyond
-//! the slots (the paths as if they had no tabs: what a tab leaves in a slot is no stock).
-//! Stock beyond the raster (which covers the cuts and a band around them) counts with the
-//! land that reaches it. Other such pieces at least [`FRAME_SHARE`] of its size are frame as
-//! well: a cut right across the stock leaves two pieces of it, and either holds. Smaller ones
-//! are scrap: the web between two parts, a strip the cut has separated at the stock's edge,
-//! what is left in a part's notch. A cut that leaves no such piece leaves no frame.
+//! The *frame* is the land outside the box around the cut, inside the stock box: the box (with
+//! sides along the axes) around every slot (the paths as if they had no tabs, swept by the
+//! tool), every piece's outline and the allowance left on the parts. Every piece of it
+//! counts. Nothing within the box is frame of itself: not a notch too narrow for the tool,
+//! the fillet the tool leaves in an inside corner, the web between two parts or what a tab
+//! leaves in a slot, and not the tongue left in an open notch or the web between two parts
+//! cut on loops of their own, which a rule that takes only what the cut encloses would let
+//! through. Stock within the box (between the parts of a sheet) holds when land joins it to
+//! the frame. A cut whose box covers the stock leaves no frame.
 //!
 //! A part is *joined* when land connects it to the frame. A piece a cut would drop (the inside
 //! of an inside profile, of a hole, of a closed curve) is judged by what of it lies beyond the
@@ -30,11 +30,13 @@
 //! without land (narrower than the least bridge) is too thin to be held, unless it lies
 //! against the material around the outline (what the tool leaves in a corner is not dropped).
 //!
-//! The raster's cells are a quarter of the least bridge, larger when the cut needs more than
-//! [`MAX_CELLS`] of them, and never larger than the least bridge: beyond that the cut is too
-//! large to judge. A cell is cut when its centre is within the grown radius of a cut stretch,
-//! so material narrower than the bridge never connects; material wider by less than about two
-//! cells may not either.
+//! The raster covers the slots and a band around them. Its cells are a quarter of the least
+//! bridge, larger when the cut needs more than [`MAX_CELLS`] of them (above about 335 mm
+//! square with a 6 mm tool), and never larger than the least bridge: beyond that the cut is
+//! too large to judge. A cell is cut when its centre is within the grown radius of a cut
+//! stretch, so material narrower than the bridge never connects; material wider by less than
+//! about two cells may not either, and with larger cells that doubt grows with them. At the
+//! cap the masks and the flood take a few hundred megabytes.
 
 use pathcraft_geom::Cancel;
 use pathcraft_geom::Vec2;
@@ -43,8 +45,6 @@ use pathcraft_geom::Vec2;
 pub(super) const MAX_CELLS: usize = 8_000_000;
 /// Most cell rows and cells written or read when the cuts and the pieces are drawn.
 const MAX_WORK: u64 = 4_000_000_000;
-/// A piece of stock at least this share of the largest is frame as well.
-const FRAME_SHARE: f64 = 0.5;
 /// Cuts drawn between two checks of the cancellation token.
 const CHECK_EDGES: usize = 256;
 
@@ -113,33 +113,6 @@ struct Grid {
     ny: usize,
 }
 
-/// The root of `k` in the union-find forest `parent`, halving the path to it.
-fn root(parent: &mut [u32], mut k: u32) -> u32 {
-    for _ in 0..parent.len() {
-        let Some(&p) = parent.get(k as usize) else {
-            break;
-        };
-        if p == k {
-            break;
-        }
-        let up = parent.get(p as usize).copied().unwrap_or(p);
-        if let Some(slot) = parent.get_mut(k as usize) {
-            *slot = up;
-        }
-        k = up;
-    }
-    k
-}
-
-fn union(parent: &mut [u32], a: u32, b: u32) {
-    let (ra, rb) = (root(parent, a), root(parent, b));
-    if ra != rb
-        && let Some(slot) = parent.get_mut(ra.max(rb) as usize)
-    {
-        *slot = ra.min(rb);
-    }
-}
-
 /// Which of the pieces of `c` the cut leaves joined to the frame (module docs).
 pub(super) fn judge(c: &Cut, cancel: &Cancel) -> Result<Land, LandError> {
     let (lo0, hi0) = c.stock;
@@ -170,47 +143,52 @@ pub(super) fn judge(c: &Cut, cancel: &Cancel) -> Result<Land, LandError> {
     // The cells: a quarter of the least bridge, or as large as the cap needs, and no larger
     // than the bridge.
     let (w, h) = (hi.x - lo.x + 2.0 * reach, hi.y - lo.y + 2.0 * reach);
+    let (w, h) = (w.max(c.bridge), h.max(c.bridge));
     let cell = (0.25 * c.bridge).max((w * h / (MAX_CELLS as f64 * 0.9)).sqrt());
     if cell > c.bridge {
         return Err(LandError::TooLarge);
     }
-    // The raster reaches three cells beyond the grown slots, and no further than the land
-    // of the stock box.
-    let pad = reach + 3.0 * cell;
-    let (lo0, hi0) = (
-        Vec2::new(lo0.x + edge, lo0.y + edge),
-        Vec2::new(hi0.x - edge, hi0.y - edge),
+    // The box around the cut: around every slot as land sees it, every piece and every
+    // skin. The raster reaches three cells beyond it, whatever the stock.
+    let (mut elo, mut ehi) = (
+        Vec2::new(lo.x - reach, lo.y - reach),
+        Vec2::new(hi.x + reach, hi.y + reach),
     );
-    let min = Vec2::new((lo.x - pad).max(lo0.x), (lo.y - pad).max(lo0.y));
-    let max = Vec2::new((hi.x + pad).min(hi0.x), (hi.y + pad).min(hi0.y));
-    let count = |extent: f64| (extent / cell).floor().max(0.0) as usize;
-    let (nx, ny) = (count(max.x - min.x), count(max.y - min.y));
+    for p in c
+        .skins
+        .iter()
+        .chain(c.pieces.iter().map(|p| &p.outline))
+        .flatten()
+    {
+        if p.x.is_finite() && p.y.is_finite() {
+            elo = Vec2::new(elo.x.min(p.x), elo.y.min(p.y));
+            ehi = Vec2::new(ehi.x.max(p.x), ehi.y.max(p.y));
+        }
+    }
+    let pad = 3.0 * cell;
+    let min = Vec2::new(elo.x - pad, elo.y - pad);
+    let count = |extent: f64| ((extent + 2.0 * pad) / cell).ceil().max(1.0) as usize;
+    let (nx, ny) = (count(ehi.x - elo.x), count(ehi.y - elo.y));
     let mut land = Land {
         cell,
         framed: false,
         held: vec![Held::Free; c.pieces.len()],
     };
     let cells = nx.saturating_mul(ny);
-    if cells > 2 * MAX_CELLS || u32::try_from(cells.saturating_add(8)).is_err() {
+    if cells > 2 * MAX_CELLS {
         return Err(LandError::TooLarge);
-    }
-    if nx == 0 || ny == 0 {
-        return Ok(land); // the cut lies outside the stock: nothing is held
     }
     let g = Grid { min, cell, nx, ny };
     let mut work = MAX_WORK;
-    // Cut as land sees it, cut as it is, within a slot (the paths as if they had no tabs) as
-    // it is and as land sees it, and within a part or its skin.
+    // Cut as land sees it, cut as it is, and within a slot (the paths as if they had no
+    // tabs).
     let mut gone = vec![false; cells];
     let mut cut = vec![false; cells];
     let mut slot = vec![false; cells];
-    let mut wide = vec![false; cells];
-    let mut skin = vec![false; cells];
     for (mask, edges, r) in [
         (&mut gone, c.cuts, reach),
         (&mut cut, c.cuts, c.radius),
         (&mut slot, c.slots, c.radius),
-        (&mut wide, c.slots, reach),
     ] {
         for (i, &(a, b)) in edges.iter().enumerate() {
             if i % CHECK_EDGES == 0 {
@@ -219,143 +197,50 @@ pub(super) fn judge(c: &Cut, cancel: &Cancel) -> Result<Land, LandError> {
             draw(mask, g, a, b, r, &mut work).ok_or(LandError::TooLarge)?;
         }
     }
-    for outline in c.skins.iter().chain(c.pieces.iter().map(|p| &p.outline)) {
-        cancel.check().map_err(|_| LandError::Cancelled)?;
-        rows(g, outline, &mut work, &mut |from, to| {
-            if let Some(run) = skin.get_mut(from..=to) {
-                run.fill(true);
-            }
-        })
-        .ok_or(LandError::TooLarge)?;
-    }
-    // The connected pieces of land that hold none of a part: a label per cell (0: none).
-    let scrap = |k: usize| gone.get(k) == Some(&false) && skin.get(k) == Some(&false);
-    let mut label = vec![0u32; cells];
-    let mut sizes: Vec<f64> = vec![0.0]; // per label, in cells
-    // Per label: whether it reaches beyond the slots (what a tab leaves in a slot does not).
-    let mut clear: Vec<bool> = vec![false];
-    let mut stack: Vec<usize> = Vec::new();
-    for start in 0..cells {
-        if start % (1 << 16) == 0 {
-            cancel.check().map_err(|_| LandError::Cancelled)?;
-        }
-        if !scrap(start) || label.get(start) != Some(&0) {
-            continue;
-        }
-        let id = u32::try_from(sizes.len()).map_err(|_| LandError::TooLarge)?;
-        let mut size = 0.0;
-        let mut beyond_slot = false;
-        stack.push(start);
-        if let Some(l) = label.get_mut(start) {
-            *l = id;
-        }
-        while let Some(k) = stack.pop() {
-            size += 1.0;
-            beyond_slot |= wide.get(k) == Some(&false);
-            let (ix, iy) = (k % nx, k / nx);
-            let mut enter = |j: usize| {
-                if scrap(j)
-                    && let Some(l) = label.get_mut(j)
-                    && *l == 0
-                {
-                    *l = id;
-                    stack.push(j);
-                }
-            };
-            if ix > 0 {
-                enter(k - 1);
-            }
-            if ix + 1 < nx {
-                enter(k + 1);
-            }
-            if iy > 0 {
-                enter(k - nx);
-            }
-            if iy + 1 < ny {
-                enter(k + nx);
-            }
-        }
-        sizes.push(size);
-        clear.push(beyond_slot);
-    }
-    // The stock beyond the raster, as four more pieces (left, top, right, bottom) of the
-    // sides where the raster ends before the stock does; neighbours meet at their corner.
-    let n = sizes.len();
-    let (right, top) = (min.x + nx as f64 * cell, min.y + ny as f64 * cell);
-    // How far the stock's land goes on beyond each side, and the area there.
-    let depth = [min.x - lo0.x, hi0.y - top, hi0.x - right, min.y - lo0.y];
-    let across = [hi0.y - lo0.y, right - min.x, hi0.y - lo0.y, right - min.x];
-    let beyond: Vec<f64> = depth.iter().zip(&across).map(|(d, a)| d * a).collect();
-    // Less than a cell beyond is the raster's own remainder at the stock's edge.
-    let open = |s: usize| depth.get(s).is_some_and(|d| *d > cell);
-    let mut areas: Vec<f64> = sizes.iter().map(|s| s * cell * cell).collect();
-    areas.extend(beyond.iter().map(|a| a.max(0.0)));
-    let mut parent: Vec<u32> = (0..(n + 4) as u32).collect();
-    let side = |s: usize| (n + s) as u32;
-    for s in 0..4 {
-        if open(s) && open((s + 1) % 4) {
-            union(&mut parent, side(s), side((s + 1) % 4));
-        }
-    }
-    let touch = |parent: &mut Vec<u32>, k: usize, s: usize| {
-        if open(s)
-            && let Some(&l) = label.get(k)
-            && l != 0
-        {
-            union(parent, l, side(s));
-        }
-    };
-    for ix in 0..nx {
-        touch(&mut parent, ix, 3);
-        touch(&mut parent, (ny - 1) * nx + ix, 1);
-    }
+    // There is no material outside the stock box, and no land within half the least bridge
+    // of its edge.
+    let (lo0, hi0) = (
+        Vec2::new(lo0.x + edge, lo0.y + edge),
+        Vec2::new(hi0.x - edge, hi0.y - edge),
+    );
     for iy in 0..ny {
-        touch(&mut parent, iy * nx, 0);
-        touch(&mut parent, iy * nx + nx - 1, 2);
-    }
-    // The frame: the largest of them that reaches beyond the slots, and with it every other
-    // that does and is at least half as large (stock in two pieces holds from either).
-    let mut total = vec![0.0; n + 4];
-    let mut real = vec![false; n + 4];
-    for k in 1..n + 4 {
-        let r = root(&mut parent, k as u32) as usize;
-        let own = areas.get(k).copied().unwrap_or(0.0);
-        let beyond_slot = if k < n {
-            clear.get(k).copied().unwrap_or(false)
-        } else {
-            open(k - n)
-        };
-        if let Some(t) = total.get_mut(r) {
-            *t += own;
-        }
-        if beyond_slot && let Some(f) = real.get_mut(r) {
-            *f = true;
+        let y = min.y + (iy as f64 + 0.5) * cell;
+        let row_in = y >= lo0.y && y <= hi0.y;
+        for ix in 0..nx {
+            let x = min.x + (ix as f64 + 0.5) * cell;
+            if !(row_in && x >= lo0.x && x <= hi0.x) {
+                let k = iy * nx + ix;
+                if let Some(m) = gone.get_mut(k) {
+                    *m = true;
+                }
+                if let Some(m) = cut.get_mut(k) {
+                    *m = true;
+                }
+            }
         }
     }
-    let largest = total
-        .iter()
-        .zip(&real)
-        .filter(|(_, r)| **r)
-        .map(|(a, _)| *a)
-        .fold(0.0, f64::max);
-    land.framed = largest > 0.0;
+    // The frame: the land outside the box around the cut. What is joined: from it through
+    // land.
+    let mut stack: Vec<usize> = Vec::new();
+    let mut joined = vec![false; cells];
+    for iy in 0..ny {
+        let y = min.y + (iy as f64 + 0.5) * cell;
+        let row_out = y < elo.y || y > ehi.y;
+        for ix in 0..nx {
+            let x = min.x + (ix as f64 + 0.5) * cell;
+            let k = iy * nx + ix;
+            if (row_out || x < elo.x || x > ehi.x)
+                && gone.get(k) == Some(&false)
+                && let Some(j) = joined.get_mut(k)
+            {
+                *j = true;
+                stack.push(k);
+            }
+        }
+    }
+    land.framed = !stack.is_empty();
     if !land.framed {
         return Ok(land);
-    }
-    let frame = |r: usize| {
-        real.get(r) == Some(&true) && total.get(r).is_some_and(|a| *a >= FRAME_SHARE * largest)
-    };
-    // What is joined: from the frame through land.
-    let mut joined = vec![false; cells];
-    for k in 0..cells {
-        let l = label.get(k).copied().unwrap_or(0);
-        if l != 0
-            && frame(root(&mut parent, l) as usize)
-            && let Some(j) = joined.get_mut(k)
-        {
-            *j = true;
-            stack.push(k);
-        }
     }
     let mut steps = 0usize;
     while let Some(k) = stack.pop() {

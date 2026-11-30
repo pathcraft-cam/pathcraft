@@ -512,26 +512,28 @@ centred at (k + ½)·L/n and spans `width` along the loop.
   it) is judged as a whole, on a raster (`strategy::profile::land`):
   - *Land* is material at least min(0.5 mm, d/12) wide (the cuts are grown and the stock box
     shrunk by half of that).
-  - *The frame* is the largest connected piece of land, by area, that holds none of a part
-    (nothing inside a piece's outline or inside the allowance left on a part) and reaches
-    beyond the slots (the paths as if they had no tabs: what a tab leaves in a slot is no
-    stock). Stock beyond the raster counts with the land that reaches it. Other such pieces at
-    least half its size are frame too: a cut right across the stock leaves two pieces of it,
-    and either holds. Smaller ones are scrap: the web between two parts, a strip the cut has
-    separated at the stock's edge, what is left in a part's notch.
+  - *The frame* is the land outside the box around the cut, inside the stock box: the box,
+    with sides along the axes, around every slot (the paths as if they had no tabs, swept by
+    the tool), every piece's outline and the allowance left on the parts. Every piece of it
+    counts. Nothing within the box is frame of itself: not a notch too narrow for the tool or
+    the tongue left in a wider one, the fillet in an inside corner, the web between two
+    parts, or what a tab leaves in a slot. Stock within the box (between the parts of a
+    sheet) holds when land joins it to the frame.
   - Every selected region of an outside profile must be joined to the frame by land. Of every
     piece a cut would drop (an inside profile's, the inside of a hole or of a closed curve),
     every bit beyond the cut's own width must be, and a bit narrower than land is not held.
   - Those that are not are named in one `tab_not_bridged` warning, which says so plainly when
     the cut leaves no frame at all (stock hardly larger than the part). It is a warning, so
     that jobs with such tabs still run.
-  - The raster's cells are a quarter of the least land, larger above 8 million cells and
-    never larger than the least land (beyond that the warning says that the cut is too large
-    to check): material narrower than land never joins, material up to about two cells wider
-    may be reported too.
-* **No leads beside a tab.** A stretch between two tabs has no room for a lead in or out
-  (`lead_room` and `line_room` are 0): a line lead would run back along the path over the tab,
-  an arc lead beside it into the tab. Linking refuses a lead there with the room it has.
+  - The raster's cells are a quarter of the least land, larger above 8 million cells (a cut
+    of about 335 mm square with a 6 mm tool) and never larger than the least land (beyond
+    that the warning says that the cut is too large to check): material narrower than land
+    never joins, material up to about two cells wider may be reported too.
+* **No leads with tabs.** Below the tab top every stretch begins and ends at a tab, where a
+  line lead would run along the path over the tab and an arc lead beside it into the tab. A
+  profile with tabs and a lead in or out is refused (`unsupported` at `linking`, naming the
+  tabs), and a stretch between two tabs reports no room for a lead (`lead_room` and
+  `line_room` 0).
 
 Placement and the wall measure are `strategy::profile::tabs`. The reference places every tab at the
 rule's place, per region, without the move off a barrier and without shared loops, so it

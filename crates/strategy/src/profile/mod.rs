@@ -775,6 +775,19 @@ impl Strategy for Profile {
             all_tabs.push(placed.tabs);
             all_owners.push(owners);
         }
+        // Leads do not go with tabs: below the tab top every stretch begins and ends at a tab,
+        // where a line lead would run along the path over the tab and an arc lead beside it
+        // into the tab. Said here, by its cause, rather than by linking as a lead without room.
+        if ctx.wants_leads && all_spans.iter().any(|s| !s.is_empty()) {
+            return err(
+                code::UNSUPPORTED,
+                "/linking",
+                "leads in or out do not fit on a profile with tabs: below the tab top every \
+                 stretch of the cut begins and ends at a tab, and a lead there would cut into \
+                 the tab; remove the leads or the tabs"
+                    .to_owned(),
+            );
+        }
         // A region that has none of the loops around its group gets no tab (rule 2: said).
         if self.tabs.is_some() {
             let mut seen: BTreeSet<(usize, usize)> = Default::default();
