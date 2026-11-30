@@ -24,6 +24,8 @@ use crate::input::ProgramFile;
 use crate::input::RapidPolicy;
 use crate::input::StockShape;
 use crate::input::VerifyInput;
+use crate::laser::BurnPiece;
+use crate::laser::LaserInput;
 use crate::profile::CutterShape;
 use crate::profile::ToolModel;
 use crate::report::BLIND_SPOT;
@@ -70,6 +72,8 @@ const BLOCKING_WARNINGS: &[&str] = &[
     gcode::code::W_NOARCMODE,
     gcode::code::W_PATHCTL,
     gcode::code::W_LIMIT,
+    // Laser mode only: M3's constant power burns while the machine stands still (§2b).
+    gcode::code::W_LASERM3,
 ];
 
 /// Verifies one program.
@@ -226,6 +230,111 @@ fn verify_run(
     let mut report = finish(col, file_reports, metrics);
     report.engagement = engagement;
     Ok((report, run.hm))
+}
+
+/// Verifies a laser program (oracle.md §2b): the files in order, read in laser mode, with the
+/// static checks of every program and the laser's checks in place of a cutter's simulation;
+/// then the burnt track against the drawing. `input`'s tools, spindle range and the stock's
+/// material are not used; its part is what the head must not enter.
+pub fn verify_laser(files: &[ProgramFile], input: &VerifyInput, laser: &LaserInput) -> Report {
+    match verify_laser_cancellable(files, input, laser, &Cancel::never()) {
+        Ok(r) => r,
+        Err(Cancelled) => {
+            let mut col = Collector::default();
+            col.push(Finding::new(
+                code::CANCELLED,
+                Severity::Block,
+                "the verification stopped before its end",
+            ));
+            finish(col, Vec::new(), empty_metrics(0.0))
+        }
+    }
+}
+
+/// [`verify_laser`] that checks `cancel` between moves and within the track judgement; once
+/// the token is set it returns `Err(Cancelled)` and never a report.
+pub fn verify_laser_cancellable(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    laser: &LaserInput,
+    cancel: &Cancel,
+) -> Result<Report, Cancelled> {
+    cancel.check()?;
+    let mut col = Collector::default();
+    let tol = match Tolerances::owner() {
+        Ok(t) => t,
+        Err(e) => {
+            col.push(Finding::new(code::INVALID_INPUT, Severity::Block, e));
+            return Ok(finish(col, Vec::new(), empty_metrics(0.0)));
+        }
+    };
+    let mut run = Run::new_with(
+        InputRef::Borrowed(input),
+        &tol,
+        &mut col,
+        true,
+        cancel,
+        Some(laser.clone()),
+    );
+    run.go()?;
+    let mut file_reports = Vec::new();
+    for (fi, file) in files.iter().enumerate() {
+        let (removed, moves) = run.file(fi, file, &mut col);
+        run.go()?;
+        file_reports.push((file.name.clone(), removed, moves));
+    }
+    run.envelope_spans(&mut col);
+    let mut metrics = run.compare(&mut col, 0)?;
+    let eps = tol.arc_chord_cell_fraction * input.resolution.cell;
+    if let Some(lz) = &run.laser
+        && run.inputs_ok
+    {
+        match crate::laser::judge_track(&lz.pieces, &lz.input, tol.laser_track_mm, cancel) {
+            Ok(t) => {
+                // Between samples a stray passes unseen by at most half the spacing, on an arc
+                // plus the chord error.
+                metrics.sweep_error_mm = t.sampling_mm + if run.had_arcs { eps } else { 0.0 };
+                metrics.laser_coverage_pct = Some(t.coverage_pct);
+                metrics.laser_off_track_mm = Some(t.off_track);
+                for (&(fi, line), &(d, p, column, exact)) in &t.outside {
+                    let how = if exact {
+                        format!("{d} mm")
+                    } else {
+                        format!("more than {d} mm")
+                    };
+                    col.push(
+                        Finding::new(
+                            code::BURN_OUTSIDE,
+                            Severity::Block,
+                            format!("the beam burns {how} from the drawing"),
+                        )
+                        .at_line(fi, line, column)
+                        .point(p.x, p.y, p.z)
+                        .value(d)
+                        .limit(tol.laser_track_mm),
+                    );
+                }
+                if t.unburnt_length > 0.0 || t.unburnt_area > 0.0 {
+                    let q = t.unburnt_at.unwrap_or_default();
+                    col.push(
+                        Finding::new(
+                            code::UNBURNT,
+                            Severity::Warn,
+                            format!(
+                                "the beam leaves {} mm of drawn lines and {} mm² of filled regions unburnt",
+                                t.unburnt_length, t.unburnt_area
+                            ),
+                        )
+                        .point(q.x, q.y, 0.0)
+                        .value(100.0 - t.coverage_pct),
+                    );
+                }
+            }
+            Err(Ok(m)) => col.push(Finding::new(code::UNSUPPORTED, Severity::Block, m)),
+            Err(Err(Cancelled)) => return Err(Cancelled),
+        }
+    }
+    Ok(finish(col, file_reports, metrics))
 }
 
 /// A point of a sequence: after the first `line` lines of file `file` (0: before its first
@@ -456,6 +565,8 @@ fn empty_metrics(cell: f64) -> Metrics {
         achievable_surface: false,
         achievable_skipped_cells: 0,
         scallop_mm: None,
+        laser_coverage_pct: None,
+        laser_off_track_mm: None,
         part_closed: false,
         runtime_ms: None,
     }
@@ -520,6 +631,15 @@ pub(crate) struct Run<'a> {
     stopped: bool,
     /// The engagement measurement, when the caller asked for it.
     meter: Option<Meter>,
+    /// A laser program's input and its burning pieces (oracle.md §2b).
+    laser: Option<LaserRun>,
+}
+
+/// A laser program's state in a run.
+#[derive(Clone)]
+pub(crate) struct LaserRun {
+    input: LaserInput,
+    pieces: Vec<BurnPiece>,
 }
 
 impl<'a> Run<'a> {
@@ -532,6 +652,20 @@ impl<'a> Run<'a> {
         col: &mut Collector,
         checks: bool,
         cancel: &Cancel,
+    ) -> Run<'a> {
+        Run::new_with(input, tol, col, checks, cancel, None)
+    }
+
+    /// [`Run::new`] for a laser program (oracle.md §2b) when `laser` is given: no stock model
+    /// (a laser removes nothing the oracle models), the reader in laser mode, and the laser's
+    /// checks in place of the cutter's.
+    pub(crate) fn new_with(
+        input: InputRef<'a>,
+        tol: &Tolerances,
+        col: &mut Collector,
+        checks: bool,
+        cancel: &Cancel,
+        laser: Option<LaserInput>,
     ) -> Run<'a> {
         let bad = |col: &mut Collector, m: String| {
             col.push(Finding::new(code::INVALID_INPUT, Severity::Block, m));
@@ -726,16 +860,37 @@ impl<'a> Run<'a> {
             .map(|t| t.shape.radius().max(t.shape.shank_radius()))
             .fold(0.0f64, f64::max);
         let res = input.resolution;
-        let hm = match Heightmap::from_stock(
-            &input.stock,
-            &res,
-            margin,
-            tol.cell_cap,
-            &tol.cell_coarsening_mm,
-        ) {
-            Ok(h) => {
-                if h.coarsened {
-                    col.push(
+        let laser = match laser {
+            Some(l) => match l.check() {
+                Ok(()) => Some(LaserRun {
+                    input: l,
+                    pieces: Vec::new(),
+                }),
+                Err(m) => {
+                    bad(col, format!("laser: {m}"));
+                    ok = false;
+                    // The run still reads as a laser program, so no cutter is simulated.
+                    Some(LaserRun {
+                        input: l,
+                        pieces: Vec::new(),
+                    })
+                }
+            },
+            None => None,
+        };
+        let hm = if laser.is_some() {
+            None
+        } else {
+            match Heightmap::from_stock(
+                &input.stock,
+                &res,
+                margin,
+                tol.cell_cap,
+                &tol.cell_coarsening_mm,
+            ) {
+                Ok(h) => {
+                    if h.coarsened {
+                        col.push(
                         Finding::new(
                             code::GRID_COARSENED,
                             Severity::Warn,
@@ -747,12 +902,13 @@ impl<'a> Run<'a> {
                         .value(h.grid.cell)
                         .limit(res.cell),
                     );
+                    }
+                    Some(h)
                 }
-                Some(h)
-            }
-            Err(u) => {
-                col.push(Finding::new(u.code, Severity::Block, u.message));
-                None
+                Err(u) => {
+                    col.push(Finding::new(u.code, Severity::Block, u.message));
+                    None
+                }
             }
         };
         let pb = input.part.bbox();
@@ -787,6 +943,7 @@ impl<'a> Run<'a> {
             cancel: cancel.clone(),
             stopped: false,
             meter: None,
+            laser,
         }
     }
 
@@ -836,6 +993,7 @@ impl<'a> Run<'a> {
     pub(crate) fn reading(&self) -> (gcode::Profile, gcode::Limits) {
         let profile = gcode::Profile {
             strict: true,
+            laser: self.laser.is_some(),
             ..self.input.dialect.clone()
         };
         let limits = gcode::Limits {
@@ -888,6 +1046,21 @@ impl<'a> Run<'a> {
             }
             self.event(&mut st, ev, col);
         }
+        // A laser program that ends without M2/M30 must still leave the beam off (§2b).
+        if self.laser.is_some() && !st.ended && st.spindle_on && st.rpm > 0.0 {
+            let (line, column) = program.events.last().map_or((0, 0), |e| (e.line, e.column));
+            col.push(
+                Finding::new(
+                    code::BEAM_ON_AT_END,
+                    Severity::Block,
+                    format!(
+                        "the file ends with the beam on (S{}): turn it off with M5 or S0",
+                        st.rpm
+                    ),
+                )
+                .at_line(fi, line, column),
+            );
+        }
         (st.removed, st.moves)
     }
 
@@ -912,6 +1085,7 @@ impl<'a> Run<'a> {
             tool_warned: false,
             index: 0,
             axis_set: [None; 3],
+            ended: false,
         };
         match file.tool {
             Some(t) => match self.tools.get(&t) {
@@ -952,6 +1126,31 @@ impl<'a> Run<'a> {
             EventKind::Spindle { rpm, dir } => {
                 st.spindle_on = *dir != SpindleDir::Off;
                 st.rpm = *rpm;
+                if let Some(lz) = &self.laser {
+                    // S is the beam's power on the controller's scale (§2b).
+                    let p = *rpm / lz.input.s_full;
+                    if st.spindle_on && *rpm > 0.0 && !lz.input.power_ok(p) {
+                        let i = &lz.input;
+                        let (lo, hi) = (
+                            i.power_min.max(i.head.power_min),
+                            i.power_max.min(i.head.power_max),
+                        );
+                        col.push(
+                            at(Finding::new(
+                                code::POWER_LIMIT,
+                                Severity::Block,
+                                format!(
+                                    "S{rpm} commands {p} of full power (S{} = full power), outside the range {lo} to {hi} of the machine and the laser head",
+                                    i.s_full
+                                ),
+                            ))
+                            .value(p)
+                            .limit(if p < lo { lo } else { hi }),
+                        );
+                    }
+                    st.index = st.index.saturating_add(1);
+                    return;
+                }
                 let l = &self.input.limits;
                 if st.spindle_on && !(l.rpm_min <= *rpm && *rpm <= l.rpm_max) {
                     col.push(
@@ -1021,8 +1220,20 @@ impl<'a> Run<'a> {
             | EventKind::Dwell { .. }
             | EventKind::Coolant { .. }
             | EventKind::Stop(_)
-            | EventKind::End(_)
             | EventKind::Message(_) => {}
+            EventKind::End(_) => {
+                if self.laser.is_some() && st.spindle_on && st.rpm > 0.0 {
+                    col.push(at(Finding::new(
+                        code::BEAM_ON_AT_END,
+                        Severity::Block,
+                        format!(
+                            "the program ends with the beam on (S{}): turn it off with M5 or S0 first",
+                            st.rpm
+                        ),
+                    )));
+                }
+                st.ended = true;
+            }
         }
         st.index = st.index.saturating_add(1);
     }
@@ -1334,6 +1545,10 @@ impl<'a> Run<'a> {
             )));
             return;
         }
+        if self.laser.is_some() {
+            self.laser_motion(st, ev, from, to, feed.is_some(), arc, col);
+            return;
+        }
         let Some(tool) = st.tool else {
             if !st.tool_warned {
                 st.tool_warned = true;
@@ -1468,6 +1683,133 @@ impl<'a> Run<'a> {
         }
         for f in found {
             col.push(at(f));
+        }
+    }
+
+    /// A laser program's move (oracle.md §2b): no cutter is simulated. A rapid with the beam
+    /// on is `beam_on_rapid`; the head must stay out of the part (`head_contact`), a feed move
+    /// along its path (exact), a rapid over its dog-leg box at the lower height; a feed move
+    /// with the beam on is logged, as its chords for an arc, for the track judgement.
+    #[allow(clippy::too_many_arguments)]
+    fn laser_motion(
+        &mut self,
+        st: &mut FileState,
+        ev: &gcode::Event,
+        from: &Joints,
+        to: &Joints,
+        feed: bool,
+        arc: Option<&ArcPath>,
+        col: &mut Collector,
+    ) {
+        let (fi, line, column) = (st.fi, ev.line, ev.column);
+        let at = |f: Finding| f.at_line(fi, line, column);
+        let Some(lz) = &self.laser else {
+            return;
+        };
+        let burning = st.spindle_on && st.rpm > 0.0;
+        let noise = self.tol.height_noise_mm;
+        let focus = lz.input.head.focus_distance;
+        let (a, b) = (from.xyz, to.xyz);
+        if !feed {
+            if burning {
+                col.push(
+                    at(Finding::new(
+                        code::BEAM_ON_RAPID,
+                        Severity::Block,
+                        format!(
+                            "a rapid with the beam on (S{}): turn it off with S0 or M5 before every rapid",
+                            st.rpm
+                        ),
+                    ))
+                    .point(b.x, b.y, b.z),
+                );
+            }
+            if let Some(ex) = &self.exact {
+                let r = lz.input.head.spot_d / 2.0;
+                let low = a.z.min(b.z) + focus;
+                if let Some(top) = crate::laser::part_top_in_box(
+                    ex,
+                    a.x.min(b.x) - r,
+                    a.x.max(b.x) + r,
+                    a.y.min(b.y) - r,
+                    a.y.max(b.y) + r,
+                ) && top > low + noise
+                {
+                    col.push(
+                        at(Finding::new(
+                            code::HEAD_CONTACT,
+                            Severity::Block,
+                            format!(
+                                "the laser head, {focus} mm above the focus, passes {} mm below the part's top under this rapid",
+                                top - low
+                            ),
+                        ))
+                        .point(b.x, b.y, b.z)
+                        .value(top - low)
+                        .limit(0.0),
+                    );
+                }
+            }
+            return;
+        }
+        // The pieces: the move, or the chords of an arc (every point of the arc within the
+        // chord error of its chord, stated in the report).
+        let mut pieces: Vec<(Vec3, Vec3)> = Vec::new();
+        match arc {
+            None => pieces.push((a, b)),
+            Some(arc) => {
+                let eps = self.tol.arc_chord_cell_fraction * self.input.resolution.cell;
+                match arc.chord_count(eps) {
+                    Ok(k) => {
+                        self.had_arcs = true;
+                        let angles = arc.chord_angles(k);
+                        for w in angles.windows(2) {
+                            if let (Some(&ta), Some(&tb)) = (w.first(), w.get(1)) {
+                                pieces.push((arc.point(ta), arc.point(tb)));
+                            }
+                        }
+                    }
+                    Err(m) => {
+                        col.push(at(Finding::new(code::UNSUPPORTED, Severity::Block, m)));
+                        return;
+                    }
+                }
+            }
+        }
+        let mut worst: Option<(f64, Vec3)> = None;
+        if let Some(ex) = &self.exact {
+            for &(pa, pb) in &pieces {
+                if let Some((d, p)) = crate::laser::head_depth(ex, &lz.input, pa, pb, noise)
+                    && worst.is_none_or(|w| d > w.0)
+                {
+                    worst = Some((d, p));
+                }
+            }
+        }
+        if let Some((d, p)) = worst {
+            col.push(
+                at(Finding::new(
+                    code::HEAD_CONTACT,
+                    Severity::Block,
+                    format!(
+                        "the laser head, {focus} mm above the focus, reaches {d} mm into the part"
+                    ),
+                ))
+                .point(p.x, p.y, p.z)
+                .value(d)
+                .limit(0.0),
+            );
+        }
+        if burning && let Some(lz) = &mut self.laser {
+            for (pa, pb) in pieces {
+                lz.pieces.push(BurnPiece {
+                    a: pa,
+                    b: pb,
+                    file: fi,
+                    line,
+                    column,
+                });
+            }
         }
     }
 
@@ -2230,4 +2572,6 @@ pub(crate) struct FileState {
     index: usize,
     /// The reader's `Program::axis_set` (all `None` for a run without checks).
     axis_set: [Option<usize>; 3],
+    /// An M2/M30 was read.
+    ended: bool,
 }
