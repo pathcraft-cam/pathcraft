@@ -53,6 +53,8 @@ pub enum Icon {
     // Adaptive clearing (M4.11): a pocket's wall and a looping pass inside it.
     Adaptive,
     Drill,
+    // V-carving (M5.8): a V-bit over the V-groove it cuts in the stock's top.
+    Vcarve,
     // The 3D operations (M3.10): Z-level roughing, raster finishing, waterline.
     ZLevel,
     Raster,
@@ -126,7 +128,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 75] = [
+    pub const ALL: [Icon; 76] = [
         Icon::NewJob,
         Icon::Open,
         Icon::Save,
@@ -150,6 +152,7 @@ impl Icon {
         Icon::Pocket,
         Icon::Adaptive,
         Icon::Drill,
+        Icon::Vcarve,
         Icon::ZLevel,
         Icon::Raster,
         Icon::Waterline,
@@ -400,6 +403,17 @@ impl Icon {
                 g.circle(8.0, 11.0, 3.5);
                 g.line((3.0, 11.0), (13.0, 11.0));
                 g.arrow_down(8.0, 1.0, 9.5);
+            }
+            Icon::Vcarve => {
+                // The stock's top with a V-groove in it, and the V-bit above the groove.
+                g.poly(&[
+                    (1.5, 8.0),
+                    (5.0, 8.0),
+                    (8.0, 14.0),
+                    (11.0, 8.0),
+                    (14.5, 8.0),
+                ]);
+                g.closed(&[(6.5, 1.0), (9.5, 1.0), (9.5, 3.5), (8.0, 6.5), (6.5, 3.5)]);
             }
             Icon::ZLevel => {
                 // Roughing level by level: the stock left as terraces.

@@ -917,6 +917,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
   the oracle against `verify_part`, not by the plan. The pockets keep the full allowance on
   every level, so the bit cuts the whole wedge along the walls; pockets that step in with
   the wall's slope are not built. Every offset curve is entered by a plunge to its level.
+- V-carving in the app: while its contours are chosen in the 3D view, no cut region is shown
+  (`op.region` covers profile, pocket, adaptive clearing and drilling; the banner says so). The
+  carving's editor opens the floor's two pockets with the job's largest and smallest flat end
+  mills; it does not ask which end mill reaches which corner.
   
 **Medial axis (`geom::medial`)**
 

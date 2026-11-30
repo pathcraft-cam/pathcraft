@@ -361,6 +361,10 @@ pub(crate) struct Workspace {
     /// Enter on a row of the tree: the inspector's first field or button takes the focus when
     /// next drawn.
     pub focus_inspector: bool,
+    /// The new operation's editor opened by a preset (M5.8: a flat-bottom carving's floor
+    /// pockets): its starting value and the operation it goes before. Any other selection drops
+    /// it.
+    pub new_op_preset: Option<crate::editors::floor_clearing::NewOpPreset>,
 }
 
 pub(crate) fn location_text(l: &Location) -> String {
@@ -578,6 +582,7 @@ impl Shell {
     /// a setup, an item of it, its program or an operation of it makes that setup the active
     /// one (D56: the tree is the setup selector).
     pub(crate) fn select(&mut self, sel: Selection) {
+        self.ws.new_op_preset = None;
         if let Some(s) = sel.setup(self.ws.job.as_ref()) {
             self.setup = Some(s.to_owned());
         }
