@@ -481,8 +481,7 @@ centred at (k + ½)·L/n and spans `width` along the loop.
 * **Seats.** A tab lies within one *seat*, a stretch of the loop between two barriers. A tab
   whose span at the rule's place touches a barrier moves along the loop to the nearest place
   where it lies in a seat (backwards on ties), not before the end of the tab placed before
-  it; when that leaves it no place, it takes the nearest place behind and the tabs before it
-  move back to make room. A tab that the rule already puts in a seat stays there. When the
+  it and not so far on that the tabs after it lose their room. A tab that the rule already puts in a seat stays there. When the
   tabs do not fit in the seats, the operation is refused (`invalid_value` at `tabs/width`); a
   loop of one region without any seat as long as a tab keeps its tabs at the rule's places,
   for the measure to judge.
@@ -495,22 +494,29 @@ centred at (k + ½)·L/n and spans `width` along the loop.
   the mouth of a gap), so a tab is never divided between two runs. A region with none of the
   loops around its group gets no tab and a `no_tab` warning; the uncut material between the
   regions holds it.
-* **Every tab is measured.** The width a tab keeps at a distance to the side of the loop is
-  the length of the curve at that distance that no tool position below the tab top reaches.
-  - *The wall*, on the side of the material that remains (for `on`, the lesser of both
-    sides), 0.05 mm inside the slot (r/60 for tools under 6 mm). On a straight wall it is the
-    width less 2·√(2·r·0.05) (4 mm with a 6 mm tool: 2.9 mm). A tab that keeps less than a
-    quarter of its width is refused (`invalid_value` at `tabs/width`, naming the region),
-    rather than warned about: the user asked for the part to be held, and a program that cuts
-    it free throws it at the tool.
-  - *The bridge*: the least width across the slot, at both walls, half-way to each and on the
-    loop. `width` is the span of the path left uncut, so the tool cuts its radius into the tab
-    from either end, and a tab no wider than the tool keeps its wall but nothing that joins
-    the part to the stock. Under min(0.5 mm, d/12) of bridge the plan carries a
-    `tab_not_bridged` warning with the count, the first place and the width that bridges on a
-    straight wall; it is a warning, so that jobs with such tabs still run.
+* **Every tab's wall is measured.** The wall a tab keeps is the length of the cut's wall, on
+  the side of the material that remains (for `on`, the lesser of both sides), 0.05 mm inside
+  the slot (r/60 for tools under 6 mm), that no tool position below the tab top reaches. On a
+  straight wall it is the width less 2·√(2·r·0.05) (4 mm with a 6 mm tool: 2.9 mm). A tab that
+  keeps less than a quarter of its width is refused (`invalid_value` at `tabs/width`, naming
+  the region), rather than warned about: the user asked for the part to be held, and a
+  program that cuts it free throws it at the tool.
+* **What is joined to the stock is judged on the material as a whole.** A tab that keeps its
+  wall may still join the part to nothing: `width` is the span of the path left uncut, so the
+  tool cuts its radius into the tab from either end, and a tab no wider than the tool has no
+  bridge across the cut; two parts whose tabs face each other hold only one another; another
+  path may cut the stock behind a tab. So the material at the tab top (everything farther
+  than the tool radius from every stretch cut below it) is flooded from the stock around the
+  cut on a raster, through land at least min(0.5 mm, d/12) wide (`strategy::profile::land`).
+  Every selected region of an outside profile, and every piece a cut would drop (an inside
+  profile's, the inside of a hole or of a closed curve), must be reached; those that are not
+  are named in one `tab_not_bridged` warning with the width that bridges on a straight wall.
+  It is a warning, so that jobs with such tabs still run. The stock is taken to go on around
+  the cut. The raster's cells are a quarter of that least land (larger above 8 million
+  cells): land narrower than the least never joins, land up to about two cells wider may be
+  reported too.
 
-Placement and measure are `strategy::profile::tabs`. The reference places every tab at the
+Placement and the wall measure are `strategy::profile::tabs`. The reference places every tab at the
 rule's place, per region, without the move off a barrier and without shared loops, so it
 excuses neither a moved tab nor the tabs of a shared loop: their material is reported as
 `unexpected_leftover` (a warning).

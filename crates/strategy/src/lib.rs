@@ -87,9 +87,9 @@ pub mod code {
     /// A region of an outside profile with tabs gets none: regions closer than the tool surround
     /// it, so no path runs along it (a warning, with the region).
     pub const NO_TAB: &str = "no_tab";
-    /// Tabs of a profile keep their wall but no bridge across the cut: narrower than the tool
-    /// (or cut into from a turn of the loop), they do not join the part to the stock (a warning,
-    /// with the count and the first place).
+    /// At the tab top, parts of a profile with tabs are not joined to the stock around the
+    /// cut: their tabs are narrower than the tool, face one another, or have their stock cut
+    /// away by another path (a warning that names them).
     pub const TAB_NOT_BRIDGED: &str = "tab_not_bridged";
 }
 

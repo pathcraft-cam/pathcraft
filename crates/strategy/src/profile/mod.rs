@@ -18,6 +18,7 @@
 //! level at the loop's start (plunge, or a ramp along the loop; a helix has no room on the
 //! wall).
 
+mod land;
 #[cfg(test)]
 mod tab_tests;
 mod tabs;
@@ -337,6 +338,17 @@ pub(crate) fn outside_area(
     Ok(out)
 }
 
+/// A piece of material that a profile with tabs must leave joined to the stock.
+struct Piece {
+    name: String,
+    outline: Region,
+    /// How far (mm) inside the outline the cut's far edge lies (0: the cut is outside it).
+    inset: f64,
+    /// A selected region itself; else a piece the cut would drop (an inside profile's, a
+    /// hole's, a closed curve's inside).
+    part: bool,
+}
+
 /// The regions that share a loop: each one's selection index and its outline's edges.
 type Owners = Vec<(usize, Vec<(Vec2, Vec2)>)>;
 
@@ -424,6 +436,10 @@ impl Strategy for Profile {
         // For every path, the area it bounds (outside) and what its tabs hold, for messages.
         let mut area_of: Vec<usize> = Vec::new();
         let mut names: Vec<String> = Vec::new();
+        // What must stay joined to the stock when there are tabs: each piece's name, its
+        // outline, how far inside the outline its material begins beyond the cut's edge, and
+        // whether it is a part (the rest are pieces the cut would drop).
+        let mut pieces: Vec<Piece> = Vec::new();
         let climb = self.direction == CutDirection::Climb;
         // Climb keeps the remaining material on the right of the travel, conventional on the left.
         let keep = Some(if climb { Side::Right } else { Side::Left });
@@ -477,6 +493,28 @@ impl Strategy for Profile {
                 }
                 // Boundaries have the area on their left. Climb keeps the remaining material
                 // (the regions) on the right: reverse.
+                if self.tabs.is_some() {
+                    let across = d + h.allowance_xy.unwrap_or(0.0) + crate::WALL_MARGIN;
+                    for (ri, r) in &outside_parts {
+                        pieces.push(Piece {
+                            name: format!("region {ri}"),
+                            outline: r.clone(),
+                            inset: 0.0,
+                            part: true,
+                        });
+                        // What the cut inside a hole of the part would drop.
+                        for hole in r.holes() {
+                            if let Ok(slug) = Region::new(hole.reversed(), vec![]) {
+                                pieces.push(Piece {
+                                    name: format!("the piece inside a hole of region {ri}"),
+                                    outline: slug,
+                                    inset: across,
+                                    part: false,
+                                });
+                            }
+                        }
+                    }
+                }
                 for (ai, g) in areas.iter().enumerate() {
                     let alone = g.parts.first().and_then(|&k| outside_parts.get(k));
                     for b in std::iter::once(g.area.outer()).chain(g.area.holes()) {
@@ -539,6 +577,14 @@ impl Strategy for Profile {
                             "of material at region {ri} the tool cannot reach, left on the part"
                         ),
                     ));
+                    if self.tabs.is_some() {
+                        pieces.push(Piece {
+                            name: format!("the piece cut out of region {ri}"),
+                            outline: r.clone(),
+                            inset: d + a + crate::WALL_MARGIN,
+                            part: false,
+                        });
+                    }
                     // Boundaries have the region on their left. Climb keeps the remaining
                     // material (around the region) on the right: keep the direction.
                     sets.extend(grown.iter().cloned());
@@ -563,6 +609,18 @@ impl Strategy for Profile {
                     // On the curve itself both sides are cut; chords are as good as tangents.
                     paths.push(traced(c, reverse, None, &mut budget).map_err(too_many)?);
                     names.push(format!("curve {ci}"));
+                    if self.tabs.is_some() && c.is_closed() {
+                        let ccw = c.signed_area().unwrap_or(0.0) > 0.0;
+                        let outer = if ccw { c.clone() } else { c.reversed() };
+                        if let Ok(inside) = Region::new(outer, vec![]) {
+                            pieces.push(Piece {
+                                name: format!("the piece inside curve {ci}"),
+                                outline: inside,
+                                inset: d / 2.0,
+                                part: false,
+                            });
+                        }
+                    }
                 }
             }
         }
@@ -623,6 +681,8 @@ impl Strategy for Profile {
             _ => keep,
         };
         let mut all_spans: Vec<Vec<tabs::Span>> = Vec::with_capacity(paths.len());
+        // Every tab on its own (tabs that meet share a span).
+        let mut all_tabs: Vec<Vec<tabs::Span>> = Vec::with_capacity(paths.len());
         // Per path, the outlines of the regions that share it and their selection indices.
         let mut all_owners: Vec<Owners> = Vec::with_capacity(paths.len());
         // Outside: the regions (area, position) that have a tab or a loop of their own.
@@ -630,6 +690,7 @@ impl Strategy for Profile {
         for (gi, path) in paths.iter().enumerate() {
             let (Some(t), true) = (&self.tabs, path.closed) else {
                 all_spans.push(Vec::new());
+                all_tabs.push(Vec::new());
                 all_owners.push(Vec::new());
                 continue;
             };
@@ -718,6 +779,7 @@ impl Strategy for Profile {
                 }
             }
             all_spans.push(placed.spans);
+            all_tabs.push(placed.tabs);
             all_owners.push(owners);
         }
         // A region that has none of the loops around its group gets no tab (rule 2: said).
@@ -784,20 +846,19 @@ impl Strategy for Profile {
                 + crate::WALL_MARGIN
                 + tabs::probe(radius)
                 + 2.0 * LINEARIZE_TOL;
-            // The tabs that keep less than the least bridge: how many, and the first.
-            let mut unbridged: Option<(usize, String)> = None;
-            for (gi, (path, spans)) in paths.iter().zip(&all_spans).enumerate() {
+            // The wall each tab holds: on the side of the material that remains; `on` has
+            // material on both sides of the cut, and the lesser side counts.
+            let walls = match wall_side {
+                Some(Side::Left) => vec![reach],
+                Some(Side::Right) => vec![-reach],
+                None => vec![reach, -reach],
+            };
+            for (gi, (path, spans)) in paths.iter().zip(&all_tabs).enumerate() {
                 let owners = all_owners.get(gi).map_or(&[][..], Vec::as_slice);
                 for s in spans {
                     ctx.cancel.check().map_err(|_| crate::cancelled(op))?;
-                    let who = match owners.get(s.owner) {
-                        Some((ri, _)) => format!("region {ri}"),
-                        None => names.get(gi).cloned().unwrap_or_default(),
-                    };
-                    let at = path.locate(0.5 * (s.s0 + s.s1)).p;
-                    // The joined tabs of one region count as many times the least.
-                    let enough = need * ((s.s1 - s.s0) / t.width).round().max(1.0);
-                    let measure = |offset: f64, by_wall: bool, enough: f64| {
+                    let mut least = f64::INFINITY;
+                    for &offset in &walls {
                         // Every measure has the whole budget: a tab's cost does not depend
                         // on how many there are.
                         let mut work = tabs::MAX_WORK;
@@ -807,84 +868,129 @@ impl Strategy for Profile {
                             offset,
                             radius,
                             cuts: &cuts,
-                            wall: owners
-                                .get(s.owner)
-                                .filter(|_| by_wall)
-                                .map(|o| (o.1.as_slice(), reach_out)),
-                            enough,
+                            wall: owners.get(s.owner).map(|o| (o.1.as_slice(), reach_out)),
+                            enough: need,
                         };
                         match tabs::held(&hold, &mut work) {
-                            Ok(x) => Ok(x),
-                            Err(tabs::TabError::Cancelled) => Err(crate::cancelled(op)),
-                            Err(_) => Err(StrategyError::new(
-                                code::TOO_LARGE,
-                                format!("{op}/kind/profile/tabs"),
-                                "the paths are too long to measure what their tabs hold".to_owned(),
-                            )),
+                            Ok(x) => least = least.min(x),
+                            Err(tabs::TabError::Cancelled) => return Err(crate::cancelled(op)),
+                            Err(_) => {
+                                return err(
+                                    code::TOO_LARGE,
+                                    "/kind/profile/tabs",
+                                    "the paths are too long to measure what their tabs hold"
+                                        .to_owned(),
+                                );
+                            }
                         }
-                    };
-                    // The wall the tab holds: on the side of the material that remains; `on`
-                    // has material on both sides of the cut, and the lesser side counts.
-                    let walls = match wall_side {
-                        Some(Side::Left) => vec![reach],
-                        Some(Side::Right) => vec![-reach],
-                        None => vec![reach, -reach],
-                    };
-                    let mut least = f64::INFINITY;
-                    for &offset in &walls {
-                        least = least.min(measure(offset, true, enough.max(bridge))?);
                     }
-                    if least < enough {
+                    if least < need {
+                        let who = match owners.get(s.owner) {
+                            Some((ri, _)) => format!("region {ri}"),
+                            None => names.get(gi).cloned().unwrap_or_default(),
+                        };
+                        let at = path.locate(0.5 * (s.s0 + s.s1)).p;
                         return err(
                             code::INVALID_VALUE,
                             "/kind/profile/tabs/width",
                             format!(
                                 "a tab {} mm wide at ({:.3}, {:.3}) would keep only {least:.2} mm \
-                                 of the wall of {who} (at least {enough:.2} mm, a quarter of its \
+                                 of the wall of {who} (at least {need:.2} mm, a quarter of its \
                                  width): the {d} mm tool cuts the rest away at the tab's ends, \
                                  and the part could come free; use wider tabs",
                                 t.width, at.x, at.y
                             ),
                         );
                     }
-                    // The bridge from the part to the stock: the least the tab keeps across
-                    // the slot, from one wall of the cut over the loop to the other.
-                    let mut across = least;
-                    for offset in [-reach, -0.5 * radius, 0.0, 0.5 * radius, reach] {
-                        if across < bridge {
-                            break;
-                        }
-                        if !walls.contains(&offset) {
-                            across = across.min(measure(offset, false, bridge)?);
-                        }
-                    }
-                    if across < bridge {
-                        match &mut unbridged {
-                            Some((count, _)) => *count += 1,
-                            None => {
-                                unbridged =
-                                    Some((1, format!("at ({:.3}, {:.3}), {who}", at.x, at.y)));
-                            }
-                        }
-                    }
                 }
             }
-            if let Some((count, first)) = unbridged {
-                diagnostics.push(Diagnostic {
+            // What is joined to the stock: the material at the tab top as a whole (`land`). A
+            // tab that keeps its wall may still join the part to nothing: narrower than the
+            // tool, facing another tab, or with another path cutting the stock behind it.
+            let grown = radius + bridge / 2.0;
+            match land::Land::new(cuts.edges(), grown, bridge / 4.0, &ctx.cancel) {
+                Err(land::LandError::Cancelled) => return Err(crate::cancelled(op)),
+                // The paths stand without it; never silently (rule 2).
+                Err(land::LandError::TooLarge) => diagnostics.push(Diagnostic {
                     severity: Severity::Warning,
                     code: code::TAB_NOT_BRIDGED,
-                    pointer: format!("{op}/kind/profile/tabs/width"),
-                    message: format!(
-                        "{count} tab(s) {} mm wide do not reach across the cut (the first \
-                         {first}): less than {bridge} mm joins the part to the stock there, and \
-                         it may come free. `width` is the span of the path left uncut, and the \
-                         {d} mm tool cuts its radius into the tab from either end: a width of at \
-                         least {} mm bridges on a straight wall (D76). A tab also fails to \
-                         bridge where another path cuts the stock behind it away",
-                        t.width,
-                        d + bridge
-                    ),
-                });
+                    pointer: format!("{op}/kind/profile/tabs"),
+                    message: "the cut is too large to check that its tabs join every part to \
+                              the stock; tabs narrower than the tool do not"
+                        .to_owned(),
+                }),
+                Ok(land) => {
+                    let geo = |name: &str, e: pathcraft_geom::GeomError| {
+                        StrategyError::new(
+                            code::INVALID_VALUE,
+                            format!("{op}/geometry"),
+                            format!("{name}: {e}"),
+                        )
+                    };
+                    // A point of each piece well inside its material: on its outline moved
+                    // inwards past the cut's far edge, half the bridge and two cells.
+                    let clear = bridge / 2.0 + 2.0 * land.cell;
+                    let mut free: Vec<String> = Vec::new();
+                    for piece in &pieces {
+                        ctx.cancel.check().map_err(|_| crate::cancelled(op))?;
+                        let mut inner = piece
+                            .outline
+                            .offset(-(piece.inset + clear), OffsetLimits::default())
+                            .map_err(|e| geo(&piece.name, e))?;
+                        if inner.is_empty() && piece.part {
+                            // A part hardly wider than that: nearer its outline.
+                            inner = piece
+                                .outline
+                                .offset(-(bridge / 2.0 + 0.5 * land.cell), OffsetLimits::default())
+                                .map_err(|e| geo(&piece.name, e))?;
+                        }
+                        let mut held = inner.iter().map(|g| {
+                            g.outer()
+                                .vertices()
+                                .first()
+                                .is_some_and(|v| land.joined(v.p))
+                        });
+                        // A part is one solid: joined where any of it is. What a cut would
+                        // drop may be several pieces, and every one has to be held. Nothing
+                        // left inside the cut: nothing to hold (a part that thin is not
+                        // judged joined).
+                        let joined = if piece.part {
+                            held.any(|j| j)
+                        } else {
+                            held.all(|j| j)
+                        };
+                        if !joined {
+                            free.push(piece.name.clone());
+                        }
+                    }
+                    if !free.is_empty() {
+                        let count = free.len();
+                        let shown: Vec<&str> = free.iter().take(5).map(String::as_str).collect();
+                        let more = if count > shown.len() {
+                            format!(" and {} more", count - shown.len())
+                        } else {
+                            String::new()
+                        };
+                        diagnostics.push(Diagnostic {
+                            severity: Severity::Warning,
+                            code: code::TAB_NOT_BRIDGED,
+                            pointer: format!("{op}/kind/profile/tabs/width"),
+                            message: format!(
+                                "not joined to the stock at the tab top by at least {bridge} mm \
+                                 of material, and may come free: {}{more}. `width` ({} mm) is \
+                                 the span of the path left uncut, and the {d} mm tool cuts its \
+                                 radius into the tab from either end: a width of at least {} mm \
+                                 bridges on a straight wall (D76). A tab also joins nothing \
+                                 where it faces another part's tab or where another path cuts \
+                                 the stock behind it (checked on a {:.3} mm raster)",
+                                shown.join(", "),
+                                t.width,
+                                d + 2.0 * bridge,
+                                land.cell
+                            ),
+                        });
+                    }
+                }
             }
         }
 

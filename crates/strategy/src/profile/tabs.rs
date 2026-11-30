@@ -28,16 +28,16 @@
 //! k of a region is centred at (k + ½)·Lᵢ/n along its runs (Lᵢ their length; on a loop of its
 //! own, the loop). A tab whose span does not lie within one seat moves along the runs to the
 //! nearest place where it does (backwards on ties), not before the end of the tab placed before
-//! it; when that leaves it no place, it takes the nearest place behind and the tabs before it
-//! move back to make room. A tab is never divided between two runs. A loop of one region
+//! it and not so far on that the tabs after it lose their room. A tab is never divided between
+//! two runs. A loop of one region
 //! without any seat wide enough keeps its tabs at the rule's places, for the measure to judge.
 //!
 //! Measure ([`held`]). The width a tab keeps at a distance to the side of the loop is the
 //! length of the curve at that distance (beside a line the line moved sideways, beside an arc
 //! the concentric arc) that no tool position of the levels below the tab top reaches. Near the
 //! wall of the cut, [`probe`] inside the slot (on the wall itself the end discs only touch),
-//! it is the wall the tab holds; the least of it across the slot is the bridge from the part to
-//! the stock.
+//! it is the wall the tab holds. Whether the tab also joins the part to the stock is not a
+//! matter of the tab alone: `land` looks at the material as a whole.
 
 use crate::track::LINEARIZE_TOL;
 use crate::track::Traced;
@@ -120,10 +120,12 @@ pub(super) struct Span {
     pub owner: usize,
 }
 
-/// The tabs of one loop, in loop order, and the owners that have none of the loop.
+/// The tabs of one loop: the spans left uncut in loop order (tabs that meet are one span),
+/// every tab on its own, and the owners that have none of the loop.
 #[derive(Debug, Default)]
 pub(super) struct Placed {
     pub spans: Vec<Span>,
+    pub tabs: Vec<Span>,
     pub absent: Vec<usize>,
 }
 
@@ -580,25 +582,25 @@ fn at_or_before(rooms: &[Seat], x: f64) -> Option<(f64, Seat)> {
 }
 
 /// The places of tabs `w` wide with the nominal `centres` (ascending) among the `rooms`: each
-/// at the nearest place not before the end of the one before it, or, when none is left, at the
-/// nearest place behind, the tabs before it moved back in turn. `None` when they do not fit.
+/// at the nearest place that is not before the end of the one before it and leaves the tabs
+/// after it their room (no later than its place when all are packed as late as they go).
+/// `None` exactly when the tabs do not fit in this order.
 fn seat(rooms: &[Seat], centres: &[f64], w: f64) -> Option<Vec<(f64, Seat)>> {
+    // The latest place of each tab: packed from the back.
+    let mut latest: Vec<f64> = vec![f64::INFINITY; centres.len()];
+    let mut limit = f64::INFINITY;
+    for l in latest.iter_mut().rev() {
+        *l = at_or_before(rooms, limit)?.0;
+        limit = *l - w;
+    }
     let mut out: Vec<(f64, Seat)> = Vec::with_capacity(centres.len());
-    for &c in centres {
+    for (&c, &ceiling) in centres.iter().zip(&latest) {
         let floor = out.last().map_or(f64::NEG_INFINITY, |l| l.0 + w);
-        if let Some(place) = nearest(rooms, c, floor) {
-            out.push(place);
-            continue;
-        }
-        // No place ahead: behind, and the tabs before make room.
-        out.push(at_or_before(rooms, c)?);
-        for j in (0..out.len().saturating_sub(1)).rev() {
-            let limit = out.get(j + 1)?.0 - w;
-            if out.get(j)?.0 <= limit {
-                break;
-            }
-            *out.get_mut(j)? = at_or_before(rooms, limit)?;
-        }
+        let place = match nearest(rooms, c.min(ceiling), floor) {
+            Some(p) if p.0 <= ceiling => p,
+            _ => at_or_before(rooms, ceiling)?,
+        };
+        out.push(place);
     }
     Some(out)
 }
@@ -758,6 +760,7 @@ pub(super) fn place(
     }
     // In loop order; spans that meet are one.
     placed.spans.sort_by(|x, y| x.s0.total_cmp(&y.s0));
+    placed.tabs = placed.spans.clone();
     let mut out: Vec<Span> = Vec::with_capacity(placed.spans.len());
     for s in placed.spans.drain(..) {
         match out.last_mut() {
@@ -865,6 +868,11 @@ impl Cuts {
         }
         cuts.edges = edges;
         Some(cuts)
+    }
+
+    /// Every edge.
+    pub fn edges(&self) -> &[(Vec2, Vec2)] {
+        &self.edges
     }
 
     /// The column and the row of the cell of `p` (the nearest cell for a point outside).
@@ -1022,4 +1030,78 @@ pub(super) fn held(h: &Hold, work: &mut usize) -> Result<f64, TabError> {
         }
     }
     Ok(sum)
+}
+
+#[cfg(test)]
+mod seat_tests {
+    use super::*;
+
+    /// Knuth's MMIX linear congruential generator.
+    fn next(state: &mut u64) -> f64 {
+        *state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (*state >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    /// Random rooms and centres: the tabs are seated exactly when they fit in their order
+    /// (packed as early as they go, they fit), each in a room, none on another.
+    #[test]
+    fn tabs_are_seated_exactly_when_they_fit() {
+        let mut state = 0x5ea7_5ea7_u64;
+        let (mut seated, mut refused) = (0, 0);
+        for round in 0..20_000 {
+            let w = 0.5 + 4.0 * next(&mut state);
+            let mut rooms: Vec<Seat> = Vec::new();
+            let mut x = 10.0 * next(&mut state);
+            for _ in 0..1 + (next(&mut state) * 6.0) as usize {
+                let len = 12.0 * next(&mut state) * next(&mut state);
+                rooms.push(Seat {
+                    x0: x,
+                    x1: x + len,
+                    shift: 0.0,
+                });
+                x += len + 0.5 + 8.0 * next(&mut state);
+            }
+            let n = 1 + (next(&mut state) * 9.0) as usize;
+            let mut centres: Vec<f64> = (0..n).map(|_| x * next(&mut state)).collect();
+            centres.sort_by(f64::total_cmp);
+            // Packed as early as they go.
+            let mut fits = true;
+            let mut floor = f64::NEG_INFINITY;
+            for _ in 0..n {
+                let j = rooms.partition_point(|r| r.x1 < floor);
+                match rooms.get(j) {
+                    Some(r) => floor = r.x0.max(floor) + w,
+                    None => fits = false,
+                }
+            }
+            let got = seat(&rooms, &centres, w);
+            assert_eq!(got.is_some(), fits, "round {round}");
+            let Some(got) = got else {
+                refused += 1;
+                continue;
+            };
+            seated += 1;
+            assert_eq!(got.len(), n);
+            for (k, (p, _)) in got.iter().enumerate() {
+                assert!(
+                    rooms.iter().any(|r| r.x0 <= *p && *p <= r.x1),
+                    "round {round}"
+                );
+                if k > 0 {
+                    assert!(*p >= got[k - 1].0 + w - 1e-12, "round {round}");
+                }
+            }
+            // Alone, a tab goes to the nearest place.
+            if n == 1 {
+                let best = rooms
+                    .iter()
+                    .map(|r| (centres[0].clamp(r.x0, r.x1) - centres[0]).abs())
+                    .fold(f64::INFINITY, f64::min);
+                assert!(((got[0].0 - centres[0]).abs() - best).abs() < 1e-12);
+            }
+        }
+        assert!(seated > 5_000 && refused > 2_000, "{seated} {refused}");
+    }
 }

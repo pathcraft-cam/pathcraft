@@ -692,11 +692,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
     ),
     e(
         "tab_not_bridged",
-        "Tabs do not reach across the cut",
-        "A tab's width is the span of the path left uncut. The tool cuts its radius into that \
-         span from either end, so a tab no wider than the tool keeps a piece of the wall but \
-         nothing that joins the part to the stock, and the part may come free.",
-        "Make the tabs wider than the tool diameter, or use a smaller tool for the profile.",
+        "Parts not joined to the stock",
+        "At the top of the tabs, the named parts are not connected to the stock around the cut. \
+         A tab's width is the span of the path left uncut, and the tool cuts its radius into \
+         it from either end, so a tab no wider than the tool keeps a piece of the wall but no \
+         bridge. A tab also joins nothing where it faces another part's tab or where another \
+         path cuts the stock behind it.",
+        "Make the tabs wider than the tool diameter, use more tabs, or move the parts further \
+         apart.",
     ),
     e(
         "off_part",

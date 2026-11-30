@@ -684,6 +684,7 @@ fn a_tab_that_does_not_bridge_the_cut_is_warned_about() {
         assert_eq!(Flood::new(&p).joined(v(20.0, 10.0)), bridges, "{width}");
         // Under half a millimetre of bridge is warned about as well.
         assert_eq!(unbridged(&p), width < 6.5, "{width}");
+        assert_eq!(p.diagnostics.len(), usize::from(width < 6.5), "{width}");
     }
     let p = plan(&with_tabs(2, 4.0), &ctx(vec![part])).unwrap();
     let d: Vec<_> = p
@@ -691,9 +692,9 @@ fn a_tab_that_does_not_bridge_the_cut_is_warned_about() {
         .iter()
         .filter(|d| d.code == code::TAB_NOT_BRIDGED)
         .collect();
-    assert_eq!(d.len(), 1, "one warning for both tabs");
+    assert_eq!(d.len(), 1, "one warning for the part");
     assert!(d[0].pointer.ends_with("/kind/profile/tabs/width"));
-    for text in ["2 tab(s)", "region 0", "6.5 mm", "D76"] {
+    for text in ["region 0", "at least 0.5 mm", "7 mm", "D76"] {
         assert!(d[0].message.contains(text), "{}", d[0].message);
     }
     // The reviewer's case: diagonal squares, one 4 mm tab each, both free of the stock.
@@ -876,10 +877,6 @@ fn random_layouts_without_a_warning_join_every_part_to_the_stock() {
             warned += 1;
             continue;
         }
-        assert!(
-            width >= 6.5,
-            "{what}: no warning for a tab narrower than the tool"
-        );
         let f = Flood::new(&p);
         for &(x0, y0, x1, y1) in &parts {
             assert!(f.joined(v(0.5 * (x0 + x1), 0.5 * (y0 + y1))), "{what}");
@@ -903,4 +900,216 @@ fn tabs_of_a_tiny_tool_are_measured_in_proportion() {
     // 1.2 mm with a 6 mm tool keeps next to nothing, and so does 0.02 mm here.
     let e = plan(&with_tabs(2, 0.02), &c).unwrap_err();
     assert_eq!(e.code, code::INVALID_VALUE);
+}
+
+/// A rectangle whose outline starts at its upper right corner.
+fn rect_from_upper_right(x0: f64, y0: f64, x1: f64, y1: f64) -> Polyline {
+    Polyline::new(
+        vec![
+            Vertex::line(v(x1, y1)),
+            Vertex::line(v(x0, y1)),
+            Vertex::line(v(x0, y0)),
+            Vertex::line(v(x1, y0)),
+        ],
+        true,
+    )
+    .unwrap()
+}
+
+/// The pieces named in the plan's warning that something is not joined to the stock.
+fn free(p: &Plan) -> String {
+    p.diagnostics
+        .iter()
+        .filter(|d| d.code == code::TAB_NOT_BRIDGED)
+        .map(|d| d.message.clone())
+        .collect()
+}
+
+fn wide(mut c: Context) -> Context {
+    c.stock.min = Vec3::new(-40.0, -60.0, -21.0);
+    c.stock.max = Vec3::new(200.0, 200.0, 0.0);
+    c
+}
+
+/// Two parts whose one tab each face one another across the stock between their cuts hold
+/// only each other: each tab bridges its own slot, and the pair is an island. The plan names
+/// both parts (review of #336 at 5834f0c, case 1).
+#[test]
+fn tabs_that_face_each_other_join_nothing() {
+    for gap in [6.5, 8.0, 10.0, 11.5] {
+        for width in [7.0, 9.0] {
+            let parts = vec![
+                rect(0.0, -30.0, 30.0, 50.0),
+                rect_from_upper_right(30.0 + gap, -30.0, 60.0 + gap, 50.0),
+            ];
+            let p = plan(&with_tabs(1, width), &wide(ctx(parts))).unwrap();
+            let f = Flood::new(&p);
+            let what = format!("gap {gap}, width {width}");
+            assert!(
+                !f.joined(v(15.0, 10.0)) && !f.joined(v(45.0 + gap, 10.0)),
+                "{what}"
+            );
+            let said = free(&p);
+            assert!(said.contains("region 0, region 1"), "{what}: {said}");
+        }
+    }
+    // With two tabs each, the outer ones hold both parts.
+    let parts = vec![
+        rect(0.0, -30.0, 30.0, 50.0),
+        rect_from_upper_right(38.0, -30.0, 68.0, 50.0),
+    ];
+    let p = plan(&with_tabs(2, 7.0), &wide(ctx(parts))).unwrap();
+    assert!(!unbridged(&p), "{}", free(&p));
+    let f = Flood::new(&p);
+    assert!(f.joined(v(15.0, 10.0)) && f.joined(v(53.0, 10.0)));
+}
+
+/// A neighbour's cut that takes the stock just behind a tab, or leaves a land thinner than the
+/// least bridge there, frees the part although the tab bridges its own slot (review of #336 at
+/// 5834f0c, case 2).
+#[test]
+fn a_tab_whose_stock_a_neighbouring_cut_takes_joins_nothing() {
+    for gap in [11.9, 11.98, 12.0, 12.01, 12.1, 12.3] {
+        let parts = vec![
+            rect(0.0, 0.0, 30.0, 20.0),
+            rect_from_upper_right(30.0 + gap, -30.0, 60.0 + gap, 50.0),
+        ];
+        let p = plan(&with_tabs(1, 8.0), &wide(ctx(parts))).unwrap();
+        let said = free(&p);
+        assert!(said.contains("region 1"), "gap {gap}: {said}");
+    }
+    // Far enough apart for a land wider than the least bridge and the raster's doubt, the
+    // second part is held by its tab.
+    let parts = vec![
+        rect(0.0, 0.0, 30.0, 20.0),
+        rect_from_upper_right(43.5, -30.0, 73.5, 50.0),
+    ];
+    let p = plan(&with_tabs(1, 8.0), &wide(ctx(parts))).unwrap();
+    assert!(!free(&p).contains("region 1"), "{}", free(&p));
+    assert!(Flood::new(&p).joined(v(58.5, 10.0)));
+    // A disc in another part's hole, with a ring of land 0.116 mm wide between their cuts:
+    // the disc's tabs reach the ring, which holds nothing.
+    let m = crate::WALL_MARGIN;
+    let parts = vec![
+        rect(0.0, 0.0, 80.0, 80.0),
+        circle(40.0, 40.0, 20.116 + 2.0 * m),
+        circle(40.0, 40.0, 8.0),
+    ];
+    let p = plan(&with_tabs(2, 8.0), &wide(ctx(parts.clone()))).unwrap();
+    let said = free(&p);
+    assert!(said.contains("region 1"), "{said}");
+    // The ring itself is named as what the hole's cut would drop; the plate is not.
+    assert!(
+        said.contains("the piece inside a hole of region 0"),
+        "{said}"
+    );
+    assert!(!said.contains("free: region 0"), "{said}");
+    // With room for a real land between the cuts, the disc is held through the plate when
+    // the tabs of the hole's loop and the disc's line up, and named when they do not.
+    let p = plan(
+        &with_tabs(2, 8.0),
+        &wide(ctx(vec![
+            rect(0.0, 0.0, 80.0, 80.0),
+            circle(40.0, 40.0, 24.0),
+            circle(40.0, 40.0, 8.0),
+        ])),
+    )
+    .unwrap();
+    let f = Flood::new(&p);
+    assert_eq!(
+        f.joined(v(40.0, 40.0)),
+        !free(&p).contains("region 1"),
+        "{}",
+        free(&p)
+    );
+}
+
+/// Polygons that stand for curves, three on one shared loop and a neighbour beside them: no
+/// part is cut free without the plan saying so (the review's fuzz hit this on ellipses).
+#[test]
+fn shared_loops_of_polygons_beside_a_neighbour_are_judged_as_a_whole() {
+    let moved = |p: Polyline, dx: f64, dy: f64| {
+        Polyline::new(
+            p.vertices()
+                .iter()
+                .map(|q| Vertex::line(v(q.p.x + dx, q.p.y + dy)))
+                .collect(),
+            true,
+        )
+        .unwrap()
+    };
+    for (width, count, gap) in [(7.0, 1, 6.8), (9.0, 1, 8.0), (7.0, 2, 7.5), (8.0, 3, 10.0)] {
+        let centres = [(0.0, 0.0), (33.0, 2.0), (66.0, -1.0), (0.0, 24.0 + gap)];
+        let parts: Vec<Polyline> = centres
+            .iter()
+            .map(|&(x, y)| moved(polygon(48, 15.0, 12.0), x, y))
+            .collect();
+        let p = plan(&with_tabs(count, width), &wide(ctx(parts))).unwrap();
+        let f = Flood::new(&p);
+        let said = free(&p);
+        for (k, &(x, y)) in centres.iter().enumerate() {
+            let named = said.contains(&format!("region {k}"));
+            assert!(
+                f.joined(v(x, y)) || named,
+                "{width} x {count}, gap {gap}: part {k} is free and not named: {said}"
+            );
+        }
+    }
+}
+
+/// Random rows of parts one or two tool diameters apart, their cuts meeting and their tabs
+/// often facing: a part that is free of the stock (by the flood fill) is always named.
+#[test]
+fn random_layouts_never_lose_a_part_without_a_word() {
+    let mut rng = Rng(0x10ad_f00d);
+    let (mut clean, mut named) = (0, 0);
+    for round in 0..80 {
+        let n = 2 + (rng.next() * 3.0) as usize;
+        let count = 1 + (rng.next() * 3.0) as u32;
+        let width = rng.range(6.6, 10.0);
+        let mut parts: Vec<(f64, f64, f64, f64)> = Vec::new();
+        for _ in 0..n {
+            let (w, h) = (rng.range(14.0, 40.0), rng.range(14.0, 60.0));
+            // Around a tool diameter or two apart: separate loops whose cuts meet.
+            let gap = rng.range(5.0, 13.0);
+            let (x, y) = match parts.last() {
+                None => (0.0, 0.0),
+                Some(&(_, y0, x1, _)) => (x1 + gap, y0 + rng.range(-20.0, 5.0)),
+            };
+            parts.push((x, y, x + w, y + h));
+        }
+        let outlines: Vec<Polyline> = parts
+            .iter()
+            .enumerate()
+            .map(|(k, &(x0, y0, x1, y1))| {
+                if k % 2 == 0 {
+                    rect(x0, y0, x1, y1)
+                } else {
+                    rect_from_upper_right(x0, y0, x1, y1)
+                }
+            })
+            .collect();
+        let mut c = ctx(outlines);
+        c.stock.min = Vec3::new(-40.0, -80.0, -21.0);
+        c.stock.max = Vec3::new(300.0, 200.0, 0.0);
+        let what = format!("round {round}: {parts:?}, {count} x {width}");
+        let Ok(p) = plan(&with_tabs(count, width), &c) else {
+            continue;
+        };
+        let f = Flood::new(&p);
+        let said = free(&p);
+        for (k, &(x0, y0, x1, y1)) in parts.iter().enumerate() {
+            let named = said.contains(&format!("region {k}"));
+            assert!(
+                f.joined(v(0.5 * (x0 + x1), 0.5 * (y0 + y1))) || named,
+                "{what}: part {k} is free and not named: {said}"
+            );
+        }
+        if said.is_empty() {
+            clean += 1;
+        } else {
+            named += 1;
+        }
+    }
+    assert!(clean >= 10 && named >= 10, "{clean} {named}");
 }
