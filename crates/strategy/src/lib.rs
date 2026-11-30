@@ -248,7 +248,7 @@ impl Chain {
 /// A rapid is judged as the cylinder of the cutter's body radius from its tip (oracle.md §2,
 /// "Rapids"), and a V-bit, chamfer mill or engraver in its own cut has stock within that
 /// radius, so linking's retract from the cut's depth would be a `rapid_contact`. Every
-/// operation that cuts with a cone ends its chains with this move (`chamfer`); a lead-out has
+/// operation that cuts with a cone ends its chains with this move (`chamfer`, `vcarve`); a lead-out has
 /// no place before it, so such an operation refuses one in the job's validation.
 pub(crate) fn feed_out(points: &mut Vec<Vec3>, bends: &mut Vec<Bend>, material_top: f64) {
     let Some(&last) = points.last() else {
