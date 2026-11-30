@@ -342,8 +342,6 @@ pub(crate) fn outside_area(
 struct Piece {
     name: String,
     outline: Region,
-    /// How far (mm) inside the outline the cut's far edge lies (0: the cut is outside it).
-    inset: f64,
     /// A selected region itself; else a piece the cut would drop (an inside profile's, a
     /// hole's, a closed curve's inside).
     part: bool,
@@ -494,12 +492,10 @@ impl Strategy for Profile {
                 // Boundaries have the area on their left. Climb keeps the remaining material
                 // (the regions) on the right: reverse.
                 if self.tabs.is_some() {
-                    let across = d + h.allowance_xy.unwrap_or(0.0) + crate::WALL_MARGIN;
                     for (ri, r) in &outside_parts {
                         pieces.push(Piece {
                             name: format!("region {ri}"),
                             outline: r.clone(),
-                            inset: 0.0,
                             part: true,
                         });
                         // What the cut inside a hole of the part would drop.
@@ -508,7 +504,6 @@ impl Strategy for Profile {
                                 pieces.push(Piece {
                                     name: format!("the piece inside a hole of region {ri}"),
                                     outline: slug,
-                                    inset: across,
                                     part: false,
                                 });
                             }
@@ -581,7 +576,6 @@ impl Strategy for Profile {
                         pieces.push(Piece {
                             name: format!("the piece cut out of region {ri}"),
                             outline: r.clone(),
-                            inset: d + a + crate::WALL_MARGIN,
                             part: false,
                         });
                     }
@@ -616,7 +610,6 @@ impl Strategy for Profile {
                             pieces.push(Piece {
                                 name: format!("the piece inside curve {ci}"),
                                 outline: inside,
-                                inset: d / 2.0,
                                 part: false,
                             });
                         }
@@ -907,83 +900,70 @@ impl Strategy for Profile {
             // What is joined to the stock: the material at the tab top as a whole (`land`). A
             // tab that keeps its wall may still join the part to nothing: narrower than the
             // tool, facing another tab, or with another path cutting the stock behind it.
-            let grown = radius + bridge / 2.0;
             let slots: Vec<(Vec2, Vec2)> = paths.iter().flat_map(Traced::edges).collect();
-            let mut outlines: Vec<Vec<Vec2>> = Vec::with_capacity(pieces.len());
+            let polygon = |name: &str, b: &Polyline| {
+                b.linearize(LINEARIZE_TOL, MAX_POINTS)
+                    .map_err(|e| too_many(format!("{name}: {e}")))
+            };
+            let mut shapes: Vec<land::Shape> = Vec::with_capacity(pieces.len());
+            // The allowance left on a part is the part's, not the stock's.
+            let mut skins: Vec<Vec<Vec2>> = Vec::new();
+            let skin = h.allowance_xy.unwrap_or(0.0) + crate::WALL_MARGIN;
             for piece in &pieces {
-                outlines.push(
-                    piece
+                shapes.push(land::Shape {
+                    outline: polygon(&piece.name, piece.outline.outer())?,
+                    part: piece.part,
+                });
+                if piece.part && outside {
+                    let grown = piece
                         .outline
-                        .outer()
-                        .linearize(LINEARIZE_TOL, MAX_POINTS)
-                        .map_err(|e| too_many(format!("{}: {e}", piece.name)))?,
-                );
+                        .offset(skin, OffsetLimits::default())
+                        .map_err(|e| {
+                            StrategyError::new(
+                                code::INVALID_VALUE,
+                                format!("{op}/geometry"),
+                                format!("{}: {e}", piece.name),
+                            )
+                        })?;
+                    for g in &grown {
+                        skins.push(polygon(&piece.name, g.outer())?);
+                    }
+                }
             }
             let stock = (ctx.stock.min.xy(), ctx.stock.max.xy());
             let cut = land::Cut {
                 cuts: cuts.edges(),
                 slots: &slots,
-                pieces: &outlines,
+                pieces: &shapes,
+                skins: &skins,
                 stock,
-                reach: grown,
-                edge: bridge / 2.0,
-                cell: bridge / 4.0,
+                radius,
+                bridge,
             };
-            match land::Land::new(&cut, &ctx.cancel) {
+            match land::judge(&cut, &ctx.cancel) {
                 Err(land::LandError::Cancelled) => return Err(crate::cancelled(op)),
                 // The paths stand without it; never silently (rule 2).
                 Err(land::LandError::TooLarge) => diagnostics.push(Diagnostic {
                     severity: Severity::Warning,
                     code: code::TAB_NOT_BRIDGED,
                     pointer: format!("{op}/kind/profile/tabs"),
-                    message: "the cut is too large to check that its tabs join every part to \
-                              the stock; tabs narrower than the tool do not"
-                        .to_owned(),
+                    message: format!(
+                        "the cut is too large to check on a raster of {bridge} mm that its \
+                         tabs join every part to the stock; tabs narrower than the tool do not"
+                    ),
                 }),
                 Ok(land) => {
-                    let geo = |name: &str, e: pathcraft_geom::GeomError| {
-                        StrategyError::new(
-                            code::INVALID_VALUE,
-                            format!("{op}/geometry"),
-                            format!("{name}: {e}"),
-                        )
-                    };
-                    // A point of each piece well inside its material: on its outline moved
-                    // inwards past the cut's far edge, half the bridge and two cells.
-                    let clear = bridge / 2.0 + 2.0 * land.cell;
-                    let mut free: Vec<String> = Vec::new();
-                    for piece in &pieces {
-                        ctx.cancel.check().map_err(|_| crate::cancelled(op))?;
-                        let mut inner = piece
-                            .outline
-                            .offset(-(piece.inset + clear), OffsetLimits::default())
-                            .map_err(|e| geo(&piece.name, e))?;
-                        if inner.is_empty() && piece.part {
-                            // A part hardly wider than that: nearer its outline.
-                            inner = piece
-                                .outline
-                                .offset(-(bridge / 2.0 + 0.5 * land.cell), OffsetLimits::default())
-                                .map_err(|e| geo(&piece.name, e))?;
-                        }
-                        let mut held = inner.iter().map(|g| {
-                            g.outer()
-                                .vertices()
-                                .first()
-                                .is_some_and(|v| land.joined(v.p))
-                        });
-                        // A part is one solid: joined where any of it is. What a cut would
-                        // drop may be several pieces, and every one has to be held. Nothing
-                        // left inside the cut: nothing to hold (a part that thin is not
-                        // judged joined).
-                        let joined = if piece.part {
-                            held.any(|j| j)
-                        } else {
-                            held.all(|j| j)
-                        };
-                        if !joined {
-                            free.push(piece.name.clone());
-                        }
-                    }
+                    let free: Vec<String> = pieces
+                        .iter()
+                        .zip(&land.held)
+                        .filter_map(|(piece, held)| match held {
+                            land::Held::Joined => None,
+                            land::Held::Free => Some(piece.name.clone()),
+                            land::Held::Thin => {
+                                Some(format!("{} (narrower than {bridge} mm)", piece.name))
+                            }
+                        })
+                        .collect();
                     if !free.is_empty() {
                         let count = free.len();
                         let shown: Vec<&str> = free.iter().take(5).map(String::as_str).collect();
@@ -994,13 +974,16 @@ impl Strategy for Profile {
                         };
                         let message = if land.framed {
                             format!(
-                                "not joined to the stock at the tab top by at least {bridge} mm \
-                                 of material, and may come free: {}{more}. `width` ({} mm) is \
-                                 the span of the path left uncut, and the {d} mm tool cuts its \
-                                 radius into the tab from either end: a width of at least {} mm \
-                                 bridges on a straight wall (D76). A tab also joins nothing \
-                                 where it faces another part's tab or where another path cuts \
-                                 the stock behind it (checked on a {:.3} mm raster)",
+                                "not joined to the stock around the cut at the tab top by at \
+                                 least {bridge} mm of material, and may come free: {}{more}. \
+                                 `width` ({} mm) is the span of the path left uncut, and the \
+                                 {d} mm tool cuts its radius into the tab from either end: a \
+                                 width of at least {} mm bridges on a straight wall (D76). A \
+                                 tab also joins nothing where it faces another part's tab, \
+                                 where another path cuts the stock behind it, or where what it \
+                                 reaches is loose scrap (a web between parts, a strip at the \
+                                 stock's edge) that is not attached to the stock around the \
+                                 cut (checked on a {:.3} mm raster)",
                                 shown.join(", "),
                                 t.width,
                                 d + 2.0 * bridge,
@@ -1009,8 +992,9 @@ impl Strategy for Profile {
                         } else {
                             format!(
                                 "the cut leaves no stock around {}{more}: within the stock \
-                                 ({} to {}) everything outside the cut's far edge is cut away, \
-                                 so the tabs join them to nothing and they may come free",
+                                 ({} to {}) nothing stays outside the cut but what the tabs \
+                                 leave, so the tabs join them to nothing and they may come \
+                                 free",
                                 shown.join(", "),
                                 stock.0,
                                 stock.1
@@ -1047,8 +1031,9 @@ impl Strategy for Profile {
                         next
                     };
                     let t = path.stretch(path.locate(s0), path.locate(s1));
-                    let r = rooms(&t);
-                    Some((t, r))
+                    // No room for a lead: a stretch begins and ends at a tab, and a lead
+                    // back along the path or beside it would cut into the tab.
+                    Some((t, ([0.0, 0.0], [0.0, 0.0])))
                 })
                 .collect();
             let mut prev = ctx.stock.max.z.max(top);

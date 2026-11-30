@@ -1004,11 +1004,7 @@ fn a_tab_whose_stock_a_neighbouring_cut_takes_joins_nothing() {
     let p = plan(&with_tabs(2, 8.0), &wide(ctx(parts.clone()))).unwrap();
     let said = free(&p);
     assert!(said.contains("region 1"), "{said}");
-    // The ring itself is named as what the hole's cut would drop; the plate is not.
-    assert!(
-        said.contains("the piece inside a hole of region 0"),
-        "{said}"
-    );
+    // The plate is not named (the ring, thinner than a cell, may or may not be).
     assert!(!said.contains("free: region 0"), "{said}");
     // With room for a real land between the cuts, the disc is held through the plate when
     // the tabs of the hole's loop and the disc's line up, and named when they do not.
@@ -1164,4 +1160,314 @@ fn a_cut_that_leaves_no_stock_around_a_part_is_reported() {
         said.contains("no stock around region 0, region 1"),
         "{said}"
     );
+}
+
+/// Whether the uncut material of the lowest level at `from` is connected to the material at
+/// `to` within the stock box `lo..hi`, on a raster of 0.1 mm: the tests' own flood fill, with
+/// the stock as it is.
+fn connected(p: &Plan, lo: Vec2, hi: Vec2, from: Vec2, to: Vec2) -> bool {
+    let cell = 0.1;
+    let cuts = low_cuts(p);
+    let nx = ((hi.x - lo.x) / cell).floor() as usize;
+    let ny = ((hi.y - lo.y) / cell).floor() as usize;
+    let mut cut = vec![false; nx * ny];
+    let reach = (R / cell).ceil() as isize + 1;
+    for &(a, b) in &cuts {
+        let m = ((b - a).length() / 0.05).ceil().max(1.0) as usize;
+        for j in 0..=m {
+            let q = a + (b - a) * (j as f64 / m as f64);
+            let (cx, cy) = (
+                ((q.x - lo.x) / cell).floor() as isize,
+                ((q.y - lo.y) / cell).floor() as isize,
+            );
+            for iy in (cy - reach).max(0)..=(cy + reach).min(ny as isize - 1) {
+                for ix in (cx - reach).max(0)..=(cx + reach).min(nx as isize - 1) {
+                    let c = v(
+                        lo.x + (ix as f64 + 0.5) * cell,
+                        lo.y + (iy as f64 + 0.5) * cell,
+                    );
+                    if (c - q).length() <= R {
+                        cut[iy as usize * nx + ix as usize] = true;
+                    }
+                }
+            }
+        }
+    }
+    let at = |q: Vec2| {
+        let (ix, iy) = (
+            ((q.x - lo.x) / cell).floor() as usize,
+            ((q.y - lo.y) / cell).floor() as usize,
+        );
+        assert!(ix < nx && iy < ny, "{q:?} is outside the stock");
+        iy * nx + ix
+    };
+    let (start, goal) = (at(from), at(to));
+    assert!(!cut[start] && !cut[goal]);
+    let mut seen = vec![false; nx * ny];
+    let mut stack = vec![start];
+    seen[start] = true;
+    while let Some(k) = stack.pop() {
+        if k == goal {
+            return true;
+        }
+        let (ix, iy) = (k % nx, k / nx);
+        let mut go = |j: usize| {
+            if !cut[j] && !seen[j] {
+                seen[j] = true;
+                stack.push(j);
+            }
+        };
+        if ix > 0 {
+            go(k - 1);
+        }
+        if ix + 1 < nx {
+            go(k + 1);
+        }
+        if iy > 0 {
+            go(k - nx);
+        }
+        if iy + 1 < ny {
+            go(k + nx);
+        }
+    }
+    false
+}
+
+fn on_stock(curves: Vec<Polyline>, lo: Vec2, hi: Vec2) -> Context {
+    let mut c = ctx(curves);
+    c.stock.min = Vec3::new(lo.x, lo.y, -21.0);
+    c.stock.max = Vec3::new(hi.x, hi.y, 0.0);
+    c
+}
+
+fn polyline(points: &[(f64, f64)]) -> Polyline {
+    Polyline::new(
+        points.iter().map(|&(x, y)| Vertex::line(v(x, y))).collect(),
+        true,
+    )
+    .unwrap()
+}
+
+/// Loose scrap is no frame, even where it touches the stock's edge: a part that hangs only on
+/// the web between two parts, or on a strip the cut has separated from the stock, is named
+/// (third review of #336, at a329dad, case 1).
+#[test]
+fn a_part_that_hangs_on_loose_scrap_is_named() {
+    // Two parts with a 1 mm web between their cuts; the stock ends 3 mm (or 0) above and
+    // below them, so the web reaches the stock's edge but not the stock on either side.
+    for gap in [12.6, 13.0, 14.0, 15.0] {
+        for margin in [0.0, 3.0] {
+            for count in [1, 3] {
+                let parts = vec![
+                    rect(0.0, 0.0, 20.0, 20.0),
+                    rect(20.0 + gap, 0.0, 40.0 + gap, 20.0),
+                ];
+                let (lo, hi) = (v(-20.0, -margin), v(60.0 + gap, 20.0 + margin));
+                let p = plan(&with_tabs(count, 9.0), &on_stock(parts, lo, hi)).unwrap();
+                let said = free(&p);
+                let what = format!("gap {gap}, margin {margin}, {count} tabs: {said}");
+                // The stock on the left, beyond the first part's cut, is the frame's.
+                let frame = v(-15.0, 10.0);
+                for (k, centre) in [v(10.0, 10.0), v(30.0 + gap, 10.0)].iter().enumerate() {
+                    let held = connected(&p, lo, hi, *centre, frame)
+                        || connected(&p, lo, hi, *centre, v(55.0 + gap, 10.0));
+                    assert!(
+                        held || said.contains(&format!("region {k}")),
+                        "part {k}: {what}"
+                    );
+                }
+            }
+        }
+    }
+    // The reviewer's case: region 0 hangs only on the web.
+    let parts = vec![rect(0.0, 0.0, 20.0, 20.0), rect(33.0, 0.0, 53.0, 20.0)];
+    let (lo, hi) = (v(-20.0, -3.0), v(73.0, 23.0));
+    let p = plan(&with_tabs(1, 9.0), &on_stock(parts, lo, hi)).unwrap();
+    let said = free(&p);
+    let held = |c: Vec2| {
+        connected(&p, lo, hi, c, v(-15.0, 10.0)) || connected(&p, lo, hi, c, v(68.0, 10.0))
+    };
+    assert!(
+        !held(v(10.0, 10.0)) || !held(v(43.0, 10.0)),
+        "one of them hangs on the web"
+    );
+    for (k, c) in [v(10.0, 10.0), v(43.0, 10.0)].iter().enumerate() {
+        assert_eq!(
+            !held(*c),
+            said.contains(&format!("region {k}")),
+            "{k}: {said}"
+        );
+    }
+    // A shared loop on stock exactly as high as the parts: the tabs above and below lie
+    // outside the stock, and the web between the parts is all that is left.
+    let parts = vec![rect(0.0, 0.0, 20.0, 20.0), rect(21.0, 0.0, 41.0, 20.0)];
+    let p = plan(
+        &with_tabs(2, 9.0),
+        &on_stock(parts, v(-20.0, 0.0), v(61.0, 20.0)),
+    )
+    .unwrap();
+    let said = free(&p);
+    for k in 0..2 {
+        let centre = v(10.0 + 21.0 * k as f64, 10.0);
+        let held = connected(&p, v(-20.0, 0.0), v(61.0, 20.0), centre, v(-15.0, 10.0))
+            || connected(&p, v(-20.0, 0.0), v(61.0, 20.0), centre, v(56.0, 10.0));
+        assert!(
+            held || said.contains(&format!("region {k}")),
+            "part {k}: {said}"
+        );
+    }
+}
+
+/// Parts with a notch towards the stock's edge, or in the stock's corner: what stays in the
+/// notch is cut off from the stock, and a tab that reaches only that holds nothing.
+#[test]
+fn a_part_that_hangs_on_what_is_left_in_its_notch_is_named() {
+    // A U whose notch opens towards the stock's upper edge.
+    let u = polyline(&[
+        (0.0, 0.0),
+        (40.0, 0.0),
+        (40.0, 30.0),
+        (30.0, 30.0),
+        (30.0, 10.0),
+        (10.0, 10.0),
+        (10.0, 30.0),
+        (0.0, 30.0),
+    ]);
+    // An L in the stock's upper right corner.
+    let l = polyline(&[
+        (0.0, 0.0),
+        (40.0, 0.0),
+        (40.0, 10.0),
+        (10.0, 10.0),
+        (10.0, 40.0),
+        (0.0, 40.0),
+    ]);
+    let mut judged = 0;
+    for (part, centre, top, right) in [(&u, v(5.0, 5.0), 30.0, 40.0), (&l, v(5.0, 5.0), 40.0, 40.0)]
+    {
+        for margin in [0.0, 2.0, 4.0, 6.0] {
+            for count in [1, 2, 3] {
+                for width in [7.5, 9.0] {
+                    let (lo, hi) = (v(-25.0, -25.0), v(right + 25.0, top + margin));
+                    let hi = if std::ptr::eq(part, &l) {
+                        v(right + margin, top + margin)
+                    } else {
+                        hi
+                    };
+                    let c = on_stock(vec![part.clone()], lo, hi);
+                    let Ok(p) = plan(&with_tabs(count, width), &c) else {
+                        continue;
+                    };
+                    let said = free(&p);
+                    let held = connected(&p, lo, hi, centre, v(-20.0, -20.0));
+                    assert!(
+                        held || said.contains("region 0"),
+                        "margin {margin}, {count} x {width}: free and not named: {said}"
+                    );
+                    judged += 1;
+                }
+            }
+        }
+    }
+    assert!(judged >= 40, "{judged}");
+}
+
+/// The allowance left on a part is the part's: where it reaches the stock's edge it is no
+/// stock to hold the part by (third review of #336, case 2).
+#[test]
+fn the_allowance_on_a_part_is_not_stock() {
+    for (allowance, margin) in [(1.0, 0.5), (0.5, 0.4), (0.3, 0.32)] {
+        let mut c = on_stock(
+            vec![rect(0.0, 0.0, 40.0, 20.0)],
+            v(-margin, -30.0),
+            v(70.0, 50.0),
+        );
+        c.heights.allowance_xy = Some(allowance);
+        // Tabs narrower than the tool: nothing bridges, whatever the edge.
+        let p = plan(&with_tabs(2, 5.0), &c).unwrap();
+        assert!(
+            free(&p).contains("region 0"),
+            "{allowance}, {margin}: {}",
+            free(&p)
+        );
+        // Wide tabs away from that edge hold the part by the stock on the other sides.
+        let p = plan(&with_tabs(1, 9.0), &c).unwrap();
+        let held = connected(
+            &p,
+            v(-margin, -30.0),
+            v(70.0, 50.0),
+            v(20.0, 10.0),
+            v(65.0, 45.0),
+        );
+        assert_eq!(
+            held,
+            !free(&p).contains("region 0"),
+            "{allowance}: {}",
+            free(&p)
+        );
+    }
+}
+
+/// What a cut would drop is judged even when it is thin: a strip narrower than the least land
+/// is named, and a ring the cut takes entirely is not.
+#[test]
+fn thin_pieces_are_named_and_pieces_cut_away_are_not() {
+    // An inside profile of a 12.6 mm wide slot: the 6 mm tool leaves a strip 0.6 mm wide less
+    // the margins, wider than nothing and narrower than land.
+    let p = plan(
+        &tabbed(ProfileSide::Inside, 1, 9.0),
+        &ctx(vec![rect(0.0, 0.0, 60.0, 12.3)]),
+    )
+    .unwrap();
+    assert!(
+        free(&p).contains("region 0"),
+        "said: {} {:?}",
+        free(&p),
+        p.diagnostics
+    );
+    // A plate with a hole only 12 mm larger than the disc in it: the two cuts take the whole
+    // ring between them, and no piece of it is named.
+    let m = crate::WALL_MARGIN;
+    let p = plan(
+        &with_tabs(2, 9.0),
+        &ctx(vec![
+            rect(0.0, 0.0, 80.0, 80.0),
+            circle(40.0, 40.0, 20.0 + 2.0 * m),
+            circle(40.0, 40.0, 8.0),
+        ]),
+    )
+    .unwrap();
+    assert!(!free(&p).contains("hole"), "{}", free(&p));
+}
+
+/// A cut too large for cells no larger than the least land is not judged on a coarser raster:
+/// the plan says that it could not be checked.
+#[test]
+fn a_cut_too_large_to_judge_is_said_to_be() {
+    let mut c = ctx(vec![rect(0.0, 0.0, 250.0, 150.0)]);
+    c.tool = super::tests::tool(0.1);
+    let p = plan(&with_tabs(2, 1.0), &c).unwrap();
+    let said = free(&p);
+    assert!(said.contains("too large to check"), "{said}");
+}
+
+/// A stretch between two tabs has no room for a lead: a line lead runs back along the path
+/// over the tab, an arc lead beside it into the tab's stock side. The whole loops above the
+/// tab top keep their rooms.
+#[test]
+fn stretches_beside_tabs_have_no_room_for_leads() {
+    let mut c = ctx(vec![rect(0.0, 0.0, 40.0, 20.0)]);
+    c.wants_leads = true;
+    let p = plan(&with_tabs(2, 9.0), &c).unwrap();
+    let (mut whole, mut beside) = (0, 0);
+    for ch in &p.toolpath.chains {
+        if ch.points[0].z < -4.0 - 1e-9 {
+            assert_eq!((ch.lead_room, ch.line_room), ([0.0; 2], [0.0; 2]));
+            beside += 1;
+        } else {
+            assert!(ch.lead_room[0] > 1.0 && ch.line_room[0] > 1.0);
+            whole += 1;
+        }
+    }
+    assert_eq!((whole, beside), (3, 4));
 }
