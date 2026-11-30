@@ -505,16 +505,19 @@ centred at (k + ½)·L/n and spans `width` along the loop.
   wall may still join the part to nothing: `width` is the span of the path left uncut, so the
   tool cuts its radius into the tab from either end, and a tab no wider than the tool has no
   bridge across the cut; two parts whose tabs face each other hold only one another; another
-  path may cut the stock behind a tab. So the material at the tab top (everything farther
-  than the tool radius from every stretch cut below it) is flooded from the stock around the
-  cut on a raster, through land at least min(0.5 mm, d/12) wide (`strategy::profile::land`).
-  Every selected region of an outside profile, and every piece a cut would drop (an inside
-  profile's, the inside of a hole or of a closed curve), must be reached; those that are not
-  are named in one `tab_not_bridged` warning with the width that bridges on a straight wall.
-  It is a warning, so that jobs with such tabs still run. The stock is taken to go on around
-  the cut. The raster's cells are a quarter of that least land (larger above 8 million
-  cells): land narrower than the least never joins, land up to about two cells wider may be
-  reported too.
+  path may cut the stock behind a tab. So the material at the tab top (the stock box less
+  everything within the tool radius of a stretch cut below it) is flooded on a raster from
+  the *frame*, through land at least min(0.5 mm, d/12) wide (`strategy::profile::land`). The
+  frame is the stock the cut leaves around the pieces: inside the stock box, outside every
+  piece's outline and outside every slot (the paths as if they had no tabs), and connected
+  that way to the stock's edge or to stock that goes on beyond the cut. What a tab leaves in
+  a slot is no frame, nor is the web between two parts. Every selected region of an outside
+  profile, and every piece a cut would drop (an inside profile's, the inside of a hole or of
+  a closed curve), must be reached; those that are not are named in one `tab_not_bridged`
+  warning, which says so plainly when the cut leaves no frame at all (stock hardly larger
+  than the part). It is a warning, so that jobs with such tabs still run. The raster's cells
+  are a quarter of that least land (larger above 8 million cells): land narrower than the
+  least never joins, land up to about two cells wider may be reported too.
 
 Placement and the wall measure are `strategy::profile::tabs`. The reference places every tab at the
 rule's place, per region, without the move off a barrier and without shared loops, so it

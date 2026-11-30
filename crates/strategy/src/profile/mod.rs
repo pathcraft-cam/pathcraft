@@ -908,7 +908,28 @@ impl Strategy for Profile {
             // tab that keeps its wall may still join the part to nothing: narrower than the
             // tool, facing another tab, or with another path cutting the stock behind it.
             let grown = radius + bridge / 2.0;
-            match land::Land::new(cuts.edges(), grown, bridge / 4.0, &ctx.cancel) {
+            let slots: Vec<(Vec2, Vec2)> = paths.iter().flat_map(Traced::edges).collect();
+            let mut outlines: Vec<Vec<Vec2>> = Vec::with_capacity(pieces.len());
+            for piece in &pieces {
+                outlines.push(
+                    piece
+                        .outline
+                        .outer()
+                        .linearize(LINEARIZE_TOL, MAX_POINTS)
+                        .map_err(|e| too_many(format!("{}: {e}", piece.name)))?,
+                );
+            }
+            let stock = (ctx.stock.min.xy(), ctx.stock.max.xy());
+            let cut = land::Cut {
+                cuts: cuts.edges(),
+                slots: &slots,
+                pieces: &outlines,
+                stock,
+                reach: grown,
+                edge: bridge / 2.0,
+                cell: bridge / 4.0,
+            };
+            match land::Land::new(&cut, &ctx.cancel) {
                 Err(land::LandError::Cancelled) => return Err(crate::cancelled(op)),
                 // The paths stand without it; never silently (rule 2).
                 Err(land::LandError::TooLarge) => diagnostics.push(Diagnostic {
@@ -971,11 +992,8 @@ impl Strategy for Profile {
                         } else {
                             String::new()
                         };
-                        diagnostics.push(Diagnostic {
-                            severity: Severity::Warning,
-                            code: code::TAB_NOT_BRIDGED,
-                            pointer: format!("{op}/kind/profile/tabs/width"),
-                            message: format!(
+                        let message = if land.framed {
+                            format!(
                                 "not joined to the stock at the tab top by at least {bridge} mm \
                                  of material, and may come free: {}{more}. `width` ({} mm) is \
                                  the span of the path left uncut, and the {d} mm tool cuts its \
@@ -987,7 +1005,22 @@ impl Strategy for Profile {
                                 t.width,
                                 d + 2.0 * bridge,
                                 land.cell
-                            ),
+                            )
+                        } else {
+                            format!(
+                                "the cut leaves no stock around {}{more}: within the stock \
+                                 ({} to {}) everything outside the cut's far edge is cut away, \
+                                 so the tabs join them to nothing and they may come free",
+                                shown.join(", "),
+                                stock.0,
+                                stock.1
+                            )
+                        };
+                        diagnostics.push(Diagnostic {
+                            severity: Severity::Warning,
+                            code: code::TAB_NOT_BRIDGED,
+                            pointer: format!("{op}/kind/profile/tabs/width"),
+                            message,
                         });
                     }
                 }

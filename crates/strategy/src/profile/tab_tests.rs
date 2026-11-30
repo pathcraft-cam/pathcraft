@@ -2,7 +2,6 @@
 //! part that no tool position of the lowest level reaches, measured 0.05 mm outside the part.
 
 use super::tests::circle;
-use super::tests::ctx;
 use super::tests::rect;
 use super::tests::v;
 use super::tests::with_tabs;
@@ -12,6 +11,15 @@ use pathcraft_geom::Vec3;
 use pathcraft_geom::Vertex;
 use pathcraft_geom::m;
 use pathcraft_job::OpKind;
+
+/// The context of `tests::ctx` on a sheet of stock that reaches well beyond every part of
+/// these tests (-40, -80 to 300, 200), so that the cuts leave a frame around them.
+fn ctx(curves: Vec<Polyline>) -> Context {
+    let mut c = super::tests::ctx(curves);
+    c.stock.min = Vec3::new(-40.0, -80.0, -21.0);
+    c.stock.max = Vec3::new(300.0, 200.0, 0.0);
+    c
+}
 
 /// The tool radius of `ctx`.
 const R: f64 = 3.0;
@@ -925,9 +933,7 @@ fn free(p: &Plan) -> String {
         .collect()
 }
 
-fn wide(mut c: Context) -> Context {
-    c.stock.min = Vec3::new(-40.0, -60.0, -21.0);
-    c.stock.max = Vec3::new(200.0, 200.0, 0.0);
+fn wide(c: Context) -> Context {
     c
 }
 
@@ -1112,4 +1118,50 @@ fn random_layouts_never_lose_a_part_without_a_word() {
         }
     }
     assert!(clean >= 10 && named >= 10, "{clean} {named}");
+}
+
+/// The stock is what there is: a cut that takes all of it around a part leaves the part's
+/// tabs nothing to join it to, however wide they are, and the plan says so. With stock left
+/// around the cut, the same tabs hold.
+#[test]
+fn a_cut_that_leaves_no_stock_around_a_part_is_reported() {
+    let part = rect(0.0, 0.0, 40.0, 20.0);
+    // 1.5 mm of stock around the plate, a 6 mm tool: the cut takes the whole rim.
+    let mut c = ctx(vec![part.clone()]);
+    c.stock.min = Vec3::new(-1.5, -1.5, -21.0);
+    c.stock.max = Vec3::new(41.5, 21.5, 0.0);
+    let p = plan(&with_tabs(2, 9.0), &c).unwrap();
+    let said = free(&p);
+    assert!(
+        said.contains("the cut leaves no stock around region 0"),
+        "{said}"
+    );
+    // 6.4 mm around it: a rim 0.4 mm wide, less than the least land.
+    c.stock.min = Vec3::new(-6.4, -6.4, -21.0);
+    c.stock.max = Vec3::new(46.4, 26.4, 0.0);
+    let p = plan(&with_tabs(2, 9.0), &c).unwrap();
+    assert!(free(&p).contains("region 0"), "{}", free(&p));
+    // 8 mm around it: a rim of 2 mm, and the tabs join the plate to it.
+    c.stock.min = Vec3::new(-8.0, -8.0, -21.0);
+    c.stock.max = Vec3::new(48.0, 28.0, 0.0);
+    let p = plan(&with_tabs(2, 9.0), &c).unwrap();
+    assert!(!unbridged(&p), "{}", free(&p));
+    // A part at the stock's edge on one side only is held by the stock on the others when
+    // its tabs are there, and named when its only tab faces the edge.
+    c.stock.min = Vec3::new(-20.0, -1.0, -21.0);
+    c.stock.max = Vec3::new(60.0, 40.0, 0.0);
+    let p = plan(&with_tabs(2, 9.0), &c).unwrap();
+    assert!(!unbridged(&p), "{}", free(&p));
+    // What a tab leaves in the slot is no frame: two parts side by side with the stock
+    // ending at their far walls hold only each other.
+    let pair = vec![rect(0.0, 0.0, 20.0, 20.0), rect(28.0, 0.0, 48.0, 20.0)];
+    let mut c = ctx(pair);
+    c.stock.min = Vec3::new(-1.0, -1.0, -21.0);
+    c.stock.max = Vec3::new(49.0, 21.0, 0.0);
+    let p = plan(&with_tabs(4, 8.0), &c).unwrap();
+    let said = free(&p);
+    assert!(
+        said.contains("no stock around region 0, region 1"),
+        "{said}"
+    );
 }
