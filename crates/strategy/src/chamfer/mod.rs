@@ -67,12 +67,10 @@ use crate::profile::track_rooms;
 use crate::track::Traced;
 use crate::track::Track;
 use pathcraft_geom::OffsetLimits;
-use pathcraft_geom::Polyline;
 use pathcraft_geom::Region;
 use pathcraft_geom::Side;
 use pathcraft_geom::Vec2;
-use pathcraft_geom::offset_loops;
-use pathcraft_geom::regions_from_loops;
+use pathcraft_geom::offset_regions;
 use pathcraft_job::Chamfer;
 use pathcraft_job::ChamferSide;
 use pathcraft_job::CutDirection;
@@ -445,14 +443,7 @@ impl Strategy for Chamfer {
         if outside {
             // Grown together: where two regions stand closer than the cone is wide, their
             // grown areas merge, and the centre stays out of the gap between them.
-            let bounds: Vec<Polyline> = regions
-                .iter()
-                .flat_map(|r| std::iter::once(r.outer()).chain(r.holes()).cloned())
-                .collect();
-            // Every boundary has its region on the left: growing moves them to the right.
-            let loops = offset_loops(&bounds, -off, OffsetLimits::default()).map_err(all)?;
-            ctx.checkpoint()?;
-            sets = regions_from_loops(&loops).map_err(all)?;
+            sets = offset_regions(&regions, off, OffsetLimits::default()).map_err(all)?;
         } else {
             for (ri, r) in regions.iter().enumerate() {
                 ctx.checkpoint()?;
