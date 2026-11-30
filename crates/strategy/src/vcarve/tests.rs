@@ -1183,3 +1183,38 @@ fn a_depth_limited_disc_names_a_wall_point() {
     let r = (xy[0] * xy[0] + xy[1] * xy[1]).sqrt();
     assert!((r - 20.0).abs() < 1e-3, "{w}");
 }
+
+/// A disc narrower than the bit's tip flat, beside a region that is carved: its warning names
+/// the plunge in its centre, not "0.000 mm" of centre line.
+#[test]
+fn a_disc_narrower_than_the_tip_flat_names_its_plunge() {
+    let c = ctx(
+        vec![rect(0.0, 0.0, 20.0, 8.0), circle(30.0, 4.0, 0.125)],
+        vbit(90.0, 0.5),
+    );
+    let p = carve(&c).unwrap();
+    assert!(p.toolpath.chains.iter().all(|ch| ch.group == 0));
+    let of_disc: Vec<&str> = p
+        .diagnostics
+        .iter()
+        .filter(|d| d.message.starts_with("region 1"))
+        .map(|d| {
+            assert_eq!((d.severity, d.code), (Severity::Warning, code::UNREACHABLE));
+            d.message.as_str()
+        })
+        .collect();
+    assert_eq!(
+        of_disc,
+        [
+            "region 1: narrower than the bit's tip flat (0.5 mm) at the plunge in its centre, \
+             (30, 4); it is not carved there",
+            "region 1 ((29.875, 3.875) to (30.125, 4.125)) is not carved at all: the bit fits \
+             nowhere in it"
+        ]
+    );
+    assert!(
+        p.diagnostics
+            .iter()
+            .all(|d| !d.message.contains("0.000 mm"))
+    );
+}

@@ -864,13 +864,22 @@ fn report(
             severity: Severity::Warning,
             code: code::UNREACHABLE,
             pointer,
-            message: format!(
-                "region {ri}: narrower than the bit's tip flat ({} mm) along {:.3} mm of its \
-                 centre lines, first near {p}; it is not carved there (a tip flat leaves every \
-                 sharp corner so)",
-                2.0 * bit.a,
-                left.flat
-            ),
+            message: if left.flat > EPS {
+                format!(
+                    "region {ri}: narrower than the bit's tip flat ({} mm) along {:.3} mm of \
+                     its centre lines, first near {p}; it is not carved there (a tip flat \
+                     leaves every sharp corner so)",
+                    2.0 * bit.a,
+                    left.flat
+                )
+            } else {
+                // A single plunge (a disc, or a polygon that stands for one) has no length.
+                format!(
+                    "region {ri}: narrower than the bit's tip flat ({} mm) at the plunge in \
+                     its centre, {p}; it is not carved there",
+                    2.0 * bit.a
+                )
+            },
         });
     }
 }
