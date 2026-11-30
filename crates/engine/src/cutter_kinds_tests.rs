@@ -195,7 +195,11 @@ fn no_strategy_plans_with_a_cutter_its_kind_does_not_take() {
         // The refusals are the kind's own: every other listed tool is taken.
         for t in ["flat6", "vbit", "chamfer", "engraver"] {
             let cutter = &job.tool(t).unwrap().tool.cutter;
-            assert_eq!(op_kind.takes_cutter(cutter), !refused.contains(&t), "{kind} {t}");
+            assert_eq!(
+                op_kind.takes_cutter(cutter),
+                !refused.contains(&t),
+                "{kind} {t}"
+            );
         }
         job.setups[0].operations[0].tool = own.to_owned();
         let ctx = pathcraft_strategy::Context::from_job(&job, 0, 0, &|_| Some(bbox)).unwrap();
