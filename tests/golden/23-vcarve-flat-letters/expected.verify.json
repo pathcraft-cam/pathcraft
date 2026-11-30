@@ -1,0 +1,116 @@
+{
+  "blind_spot": "Heightmap blind spot: a defect that contains no cell centre is missed by the grid. Gouges are also checked without the grid (exact part check); for leftover and coverage the blind spot remains (up to half a cell wide on walls parallel to the grid), and the achievable surface counts a strip up to half a cell diagonal wide along walls as out of the tool's reach.",
+  "counts": {},
+  "engagement": {
+    "edge_offset_mm": 0.03535533905932738,
+    "operations": [
+      {
+        "cutting_moves": 50,
+        "max": {
+          "at": [
+            7.656,
+            7.656,
+            -2.0
+          ],
+          "axial_depth_mm": 2.0,
+          "column": 1,
+          "deg": 180.0,
+          "file": 0,
+          "line": 37,
+          "mean_axial_depth_mm": 1.0621761658031088
+        },
+        "name": "clear"
+      },
+      {
+        "cutting_moves": 88,
+        "max": {
+          "at": [
+            39.344,
+            6.656,
+            -2.0
+          ],
+          "axial_depth_mm": 2.0,
+          "column": 1,
+          "deg": 137.33333333333334,
+          "file": 1,
+          "line": 318,
+          "mean_axial_depth_mm": 1.6941747572815533
+        },
+        "name": "corners"
+      },
+      {
+        "cutting_moves": 39,
+        "descending_max": {
+          "at": [
+            10.998,
+            5.002,
+            0.0
+          ],
+          "axial_depth_mm": 0.0,
+          "column": 1,
+          "deg": 0.0,
+          "file": 2,
+          "line": 14,
+          "mean_axial_depth_mm": 0.0
+        },
+        "max": {
+          "at": [
+            6.156,
+            6.156,
+            -2.0
+          ],
+          "axial_depth_mm": 0.0,
+          "column": 1,
+          "deg": 0.0,
+          "file": 2,
+          "line": 20,
+          "mean_axial_depth_mm": 0.0
+        },
+        "name": "carve"
+      }
+    ]
+  },
+  "files": [
+    {
+      "counts": {},
+      "moves": 75,
+      "name": "T2",
+      "pass": true,
+      "removed_volume_mm3": 656.8300000000525
+    },
+    {
+      "counts": {},
+      "moves": 706,
+      "name": "T3",
+      "pass": true,
+      "removed_volume_mm3": 9.57
+    },
+    {
+      "counts": {},
+      "moves": 107,
+      "name": "T1",
+      "pass": true,
+      "removed_volume_mm3": 215.65400834596971
+    }
+  ],
+  "findings": [],
+  "metrics": {
+    "achievable_surface": true,
+    "cell_coarsened": false,
+    "cell_mm": 0.05,
+    "coverage_pct": 100.0,
+    "fine_cell_mm": 0.01,
+    "fine_cells": 13434880,
+    "fk_subdivision_mm": 0.0,
+    "grid_cells": 846784,
+    "ignored_leftover_area_mm2": 0.0,
+    "max_gouge_mm": 0.0,
+    "max_leftover_mm": 0.0,
+    "part_closed": true,
+    "removed_volume_mm3": 882.0540083459673,
+    "sweep_error_mm": 0.0025000000000000005,
+    "tol_gouge_mm": 0.01,
+    "tol_leftover_mm": 0.02
+  },
+  "pass": true
+}

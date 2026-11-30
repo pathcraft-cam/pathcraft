@@ -360,3 +360,173 @@ fn vcarve_with_another_cutter_is_unsupported_at_its_tool() {
         })
     );
 }
+
+/// Runs the corpus job `25-vcarve-flat-drawing` (M5.8: a star and an arrow carved with a flat
+/// bottom: a clearing pocket, a `rest` pocket for the corners, the V-bit) after `edit`, its
+/// files in memory.
+fn run_flat_drawing(edit: impl Fn(&mut Value)) -> Result<Value, CommandError> {
+    let dir = crate::corpus_tests::root().join("corpus/25-vcarve-flat-drawing");
+    let read = |f: &str| std::fs::read(dir.join(f)).unwrap();
+    let mut job: Value = serde_json::from_slice(&read("job.json")).unwrap();
+    edit(&mut job);
+    let mut ctx = ctx_with(&[
+        ("j/part.dxf", read("part.dxf")),
+        ("j/part.stl", read("part.stl")),
+        ("j/job.json", serde_json::to_vec_pretty(&job).unwrap()),
+    ]);
+    Registry::new().invoke(&mut ctx, "job.run", json!({ "path": "j/job.json" }))
+}
+
+/// The warnings of the flat-bottom carving (operation 2) for floor material no tool reached:
+/// each piece's area (mm²) and place.
+fn floor_warnings(v: &Value) -> Vec<(f64, (f64, f64))> {
+    v["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["location"]["pointer"] == json!("/setups/0/operations/2/geometry"))
+        .map(|d| {
+            assert_eq!(d["severity"], json!("warning"), "{d:#}");
+            assert_eq!(d["code"], json!("unreachable"), "{d:#}");
+            let m = d["message"].as_str().unwrap();
+            assert!(m.contains("flat floor"), "{m}");
+            let area: f64 = m
+                .strip_prefix("about ")
+                .and_then(|s| s.split(' ').next())
+                .and_then(|s| s.parse().ok())
+                .unwrap();
+            let xy: Vec<f64> = m
+                .rsplit("near ")
+                .next()
+                .unwrap()
+                .trim_matches(|c| c == '(' || c == ')')
+                .split(", ")
+                .map(|s| s.parse().unwrap())
+                .collect();
+            (area, (xy[0], xy[1]))
+        })
+        .collect()
+}
+
+/// The drawing's sharp corners (mm, in the workpiece frame): the star's four points, the
+/// arrow's tip and barbs, and the two corners at the end of its shaft.
+const SHARP_CORNERS: [(f64, f64); 9] = [
+    (16.0, 31.0),
+    (3.0, 18.0),
+    (16.0, 5.0),
+    (29.0, 18.0),
+    (66.0, 18.0),
+    (50.0, 8.0),
+    (50.0, 28.0),
+    (32.0, 14.0),
+    (32.0, 22.0),
+];
+
+/// Which of [`SHARP_CORNERS`] each warning lies in front of: the nearest one.
+fn corners_of(warnings: &[(f64, (f64, f64))]) -> Vec<usize> {
+    let mut out: Vec<usize> = warnings
+        .iter()
+        .map(|&(_, (x, y))| {
+            let d = |k: usize| (SHARP_CORNERS[k].0 - x).hypot(SHARP_CORNERS[k].1 - y);
+            let k = (0..SHARP_CORNERS.len())
+                .min_by(|&a, &b| d(a).total_cmp(&d(b)))
+                .unwrap();
+            assert!(d(k) < 9.0, "({x}, {y}) is {} from the nearest corner", d(k));
+            k
+        })
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+/// M5.8's exit criterion on the sharp-cornered drawing with a flat bottom: the three
+/// operations verify against the analytic model (no gouge, nothing left beyond what the tools
+/// can reach, the walls and the floor within the oracle's tolerances), and every place of the
+/// floor that neither end mill reached is a warning of the carving with its location: the
+/// acute corners (the star's points, the arrow's tip and barbs), not the square ones the 1 mm
+/// tool cleans to less than is reported.
+#[test]
+fn a_flat_carving_verifies_and_warns_where_no_tool_reached() {
+    let v = run_flat_drawing(|_| {}).unwrap_or_else(|e| panic!("{e}\n{:#?}", e.diagnostics));
+    let r = &v["value"]["report"];
+    assert_eq!(r["pass"], json!(true), "{r:#}");
+    assert_eq!(r["metrics"]["max_gouge_mm"], json!(0.0), "{r:#}");
+    assert_eq!(r["metrics"]["max_leftover_mm"], json!(0.0), "{r:#}");
+    assert_eq!(r["metrics"]["coverage_pct"], json!(100.0), "{r:#}");
+    let w = floor_warnings(&v);
+    assert_eq!(corners_of(&w), vec![0, 1, 2, 3, 4, 5, 6], "{w:?}");
+    assert!(w.iter().all(|&(a, _)| a > 0.1 && a < 0.5), "{w:?}");
+}
+
+/// The exit criterion's test: without the corner cleanup the warnings appear. The clearing
+/// end mill alone leaves every corner of the floor, the square ones too, and more in each:
+/// the carving names all nine places, and the program still verifies (the walls do not depend
+/// on the floor).
+#[test]
+fn a_flat_carving_without_its_corner_cleanup_warns_where() {
+    let with = floor_warnings(&run_flat_drawing(|_| {}).unwrap());
+    let v = run_flat_drawing(|j| j["setups"][0]["operations"][1]["enabled"] = json!(false))
+        .unwrap_or_else(|e| panic!("{e}\n{:#?}", e.diagnostics));
+    assert_eq!(v["value"]["report"]["pass"], json!(true));
+    assert_eq!(v["value"]["report"]["metrics"]["max_gouge_mm"], json!(0.0));
+    let without = floor_warnings(&v);
+    assert_eq!(
+        corners_of(&without),
+        vec![0, 1, 2, 3, 4, 5, 6, 7, 8],
+        "{without:?}"
+    );
+    // The square corners: r²·(1 − π/4) of the 3 mm tool; the acute ones several times what
+    // the 1 mm tool leaves.
+    let area = |ws: &[(f64, (f64, f64))], k: usize| -> f64 {
+        ws.iter()
+            .filter(|w| corners_of(std::slice::from_ref(w)) == vec![k])
+            .map(|w| w.0)
+            .sum()
+    };
+    for k in [7, 8] {
+        assert!((area(&without, k) - 0.48).abs() < 0.03, "{without:?}");
+    }
+    for k in 0..7 {
+        assert!(
+            area(&without, k) > 4.0 * area(&with, k),
+            "{k}: {without:?} {with:?}"
+        );
+    }
+}
+
+/// A flat-bottom carving alone clears no floor: the whole floor of each region is a warning
+/// that says which operation is missing, and the floor's height is required.
+#[test]
+fn a_flat_carving_without_its_pockets_says_what_is_missing() {
+    let v = run_flat_drawing(|j| {
+        for k in [0, 1] {
+            j["setups"][0]["operations"][k]["enabled"] = json!(false);
+        }
+    })
+    .unwrap_or_else(|e| panic!("{e}\n{:#?}", e.diagnostics));
+    let w = floor_warnings(&v);
+    assert_eq!(w.len(), 2, "{w:?}");
+    assert!(w.iter().all(|&(a, _)| a > 30.0), "{w:?}");
+    let diags = v["diagnostics"].as_array().unwrap();
+    assert!(
+        diags
+            .iter()
+            .filter(|d| d["code"] == json!("unreachable"))
+            .all(|d| d["message"].as_str().unwrap().contains("add the pocket")),
+        "{diags:#?}"
+    );
+    let e = run_flat_drawing(|j| {
+        j["setups"][0]["operations"][2]["heights"]
+            .as_object_mut()
+            .unwrap()
+            .remove("bottom");
+    })
+    .unwrap_err();
+    assert!(
+        e.diagnostics
+            .iter()
+            .any(|d| format!("{d:?}").contains("heights/bottom")),
+        "{e}\n{:#?}",
+        e.diagnostics
+    );
+}
