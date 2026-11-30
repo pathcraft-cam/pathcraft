@@ -703,6 +703,167 @@ fn verify_reports_the_engagement_per_operation_when_the_lines_map() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+/// M5.7: a job that V-carves a 20 × 8 mm rectangle with a 90° V-bit, verified against a model
+/// of the carved shape: the block with the hipped roof of the rectangle sunk into its top (four
+/// planes falling at 45° from the four sides to a ridge 4 mm deep).
+fn vcarve_job(dir: &Path) {
+    let mut dxf = String::from(
+        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
+    );
+    dxf += "0\nLWPOLYLINE\n8\n0\n90\n4\n70\n1\n";
+    for (x, y) in [(0, 0), (20, 0), (20, 8), (0, 8)] {
+        dxf += &format!("10\n{x}\n20\n{y}\n");
+    }
+    dxf += "0\nENDSEC\n0\nEOF\n";
+    let hi = Vec3::new(100.0, 60.0, 21.0);
+    let mut v: Vec<Vec3> = (0..8)
+        .map(|i| {
+            Vec3::new(
+                if i & 1 == 0 { 0.0 } else { hi.x },
+                if i & 2 == 0 { 0.0 } else { hi.y },
+                if i & 4 == 0 { 0.0 } else { hi.z },
+            )
+        })
+        .collect();
+    // The rim from (30, 15) to (50, 23), then the ridge's two ends, 4 mm deep.
+    let rim = [(30.0, 15.0), (50.0, 15.0), (50.0, 23.0), (30.0, 23.0)];
+    v.extend(rim.iter().map(|&(x, y)| Vec3::new(x, y, hi.z)));
+    v.extend([Vec3::new(34.0, 19.0, 17.0), Vec3::new(46.0, 19.0, 17.0)]);
+    let mut t: Vec<[u32; 3]> = vec![
+        [0, 2, 3],
+        [0, 3, 1],
+        [0, 1, 5],
+        [0, 5, 4],
+        [2, 6, 7],
+        [2, 7, 3],
+        [0, 4, 6],
+        [0, 6, 2],
+        [1, 3, 7],
+        [1, 7, 5],
+        [8, 9, 13],
+        [8, 13, 12],
+        [9, 10, 13],
+        [10, 11, 12],
+        [10, 12, 13],
+        [11, 8, 12],
+    ];
+    let outer = [4u32, 5, 7, 6];
+    for k in 0..4u32 {
+        let (pa, pb) = (8 + k, 8 + (k + 1) % 4);
+        let (a, b) = (outer[k as usize], outer[((k + 1) % 4) as usize]);
+        t.extend([[a, b, pb], [a, pb, pa]]);
+    }
+    let stl = pathcraft_mesh::stl::write_binary(&Mesh::new(v, t).unwrap());
+    let job = example_job_with(|j| {
+        j["tools"].as_array_mut().unwrap().push(json!({
+            "id": "v90",
+            "tool": {
+                "number": 2, "name": "90 degree V-bit",
+                "cutter": { "kind": "vbit", "d": 12.7, "angle": 90, "tip_d": 0 },
+                "flute_length": 12, "shank_d": 6.35, "stickout": 30, "gauge_length": 70,
+                "flutes": 2, "center_cutting": true
+            }
+        }));
+        j["parts"] = json!([
+            { "id": "sign", "source": { "path": "sign.dxf", "sha256": sha256::hex(dxf.as_bytes()), "format": "dxf" },
+              "transform": [[1,0,0,30],[0,1,0,15],[0,0,1,21]] },
+            { "id": "carved", "source": { "path": "carved.stl", "sha256": sha256::hex(&stl), "format": "stl" } }
+        ]);
+        j["setups"][0]["verify_part"] = json!("carved");
+        j["setups"][0]["operations"] = json!([{
+            "id": "carve", "tool": "v90", "geometry": { "part": "sign" },
+            "kind": { "vcarve": {} },
+            "feeds": { "rpm": 18000, "cut": 600, "plunge": 300 }
+        }]);
+    });
+    std::fs::write(dir.join("sign.dxf"), dxf).unwrap();
+    std::fs::write(dir.join("carved.stl"), &stl).unwrap();
+    std::fs::write(
+        dir.join("job.json"),
+        serde_json::to_vec_pretty(&job).unwrap(),
+    )
+    .unwrap();
+}
+
+/// M5.7: the CLI and MCP accept the `vcarve` kind like any other: the job validates, and `run`
+/// and `job_run` write the same verified program, carved to the analytic depth; a depth limit
+/// comes with its diagnostics, and a tool that is no V-bit is the validator's error at the
+/// operation's tool through both.
+#[test]
+fn cli_and_mcp_run_vcarve_alike() {
+    let d = tempdir("vcarve");
+    vcarve_job(&d);
+    let (code, v) = run(&d, &["validate", "job.json"]);
+    assert_eq!(code, 0, "{v}");
+    let (code, cli) = run(&d, &["run", "job.json", "-o", "cli.nc"]);
+    assert_eq!(code, 0, "{cli}");
+    let report = &cli["value"]["report"];
+    assert_eq!(report["pass"], json!(true), "{cli}");
+    assert_eq!(report["metrics"]["max_gouge_mm"], json!(0.0), "{cli}");
+    assert_eq!(report["metrics"]["coverage_pct"], json!(100.0), "{cli}");
+    // The ridge: half the width deep, less the wall margin of 0.002 mm.
+    let text = std::fs::read_to_string(d.join("cli.nc")).unwrap();
+    assert!(text.contains("Z-3.998"), "{text}");
+
+    let job: Value = serde_json::from_slice(&std::fs::read(d.join("job.json")).unwrap()).unwrap();
+    let mut limited = job.clone();
+    limited["setups"][0]["operations"][0]["heights"] = json!({ "bottom": -2.5 });
+    let mut bad = job.clone();
+    bad["setups"][0]["operations"][0]["tool"] = json!("flat6");
+    let (code, r) = mcp(
+        &["--root", d.to_str().unwrap()],
+        &[
+            call_tool(
+                1,
+                "job_run",
+                json!({ "path": "job.json", "output": "mcp.nc" }),
+            ),
+            call_tool(2, "job_validate", json!({ "job": bad.clone() })),
+        ],
+    );
+    assert_eq!(code, 0);
+    let (err, v) = tool_result(&r[0]);
+    assert!(!err, "{v}");
+    assert_eq!(v["value"]["report"], cli["value"]["report"]);
+    assert_eq!(
+        std::fs::read(d.join("cli.nc")).unwrap(),
+        std::fs::read(d.join("mcp.nc")).unwrap()
+    );
+    let pointer = "/setups/0/operations/0/tool";
+    let (err, v) = tool_result(&r[1]);
+    assert!(err, "{v}");
+    assert_eq!(v["code"], json!("invalid_job"), "{v}");
+    assert_eq!(v["diagnostics"][0]["code"], json!("unsupported"), "{v}");
+    assert_eq!(
+        v["diagnostics"][0]["location"]["pointer"],
+        json!(format!("/job{pointer}")),
+        "{v}"
+    );
+    std::fs::write(d.join("bad.json"), bad.to_string()).unwrap();
+    let (code, v) = run(&d, &["validate", "bad.json"]);
+    assert_eq!(code, 1, "{v}");
+    assert_eq!(
+        v["error"]["diagnostics"][0]["location"]["pointer"],
+        json!(pointer),
+        "{v}"
+    );
+    // The depth limit's diagnostics reach the CLI's output.
+    std::fs::write(d.join("limited.json"), limited.to_string()).unwrap();
+    let (code, v) = run(&d, &["run", "limited.json", "-o", "limited.nc"]);
+    assert_eq!(code, 0, "{v}");
+    let codes: Vec<&str> = v["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|d| d["code"].as_str())
+        .collect();
+    assert!(
+        codes.contains(&"depth_limited") && codes.contains(&"unreachable"),
+        "{codes:?}"
+    );
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 /// M4.11: a job with adaptive clearing of a drawing, verified against a model of the finished
 /// shape: the 40 × 30 mm square on the block, pocketed 3 mm deep.
 fn adaptive_job(dir: &Path) {
@@ -846,7 +1007,7 @@ fn cli_and_mcp_run_adaptive_clearing_alike() {
 #[test]
 fn cli_and_mcp_run_a_chamfer_alike() {
     let d = tempdir("chamfer");
-    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/22-chamfered-block");
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/23-chamfered-block");
     for f in ["job.json", "part.dxf", "part.stl"] {
         std::fs::copy(corpus.join(f), d.join(f)).unwrap();
     }

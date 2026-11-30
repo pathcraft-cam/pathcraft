@@ -99,6 +99,7 @@ fn every_kind() -> Vec<(&'static str, Value)> {
         ("dropcutter", json!({ "dropcutter": { "stepover": 1 } })),
         ("waterline", json!({ "waterline": {} })),
         ("zlevel", json!({ "zlevel": {} })),
+        ("vcarve", json!({ "vcarve": {} })),
         ("chamfer", json!({ "chamfer": { "width": 1 } })),
     ];
     for (name, kind) in &kinds {
@@ -112,6 +113,7 @@ fn every_kind() -> Vec<(&'static str, Value)> {
             OpKind::Dropcutter(_) => "dropcutter",
             OpKind::Waterline(_) => "waterline",
             OpKind::Zlevel(_) => "zlevel",
+            OpKind::Vcarve(_) => "vcarve",
             OpKind::Chamfer(_) => "chamfer",
         };
         assert_eq!(listed, *name);
@@ -214,6 +216,7 @@ fn every_operation_kind_refuses_the_cutters_it_does_not_cut_with_at_its_tool() {
                 "flat, ball and bull-nose end mills",
                 &["flat6", "ball6", "bull6"],
             ),
+            "vcarve" => ("V-bits", &["vbit"]),
             "chamfer" => ("chamfer mills and V-bits", &["chamfer", "vbit"]),
             _ => ("flat end mills", &["flat6", "ball6", "bull6"]),
         };
@@ -328,14 +331,20 @@ fn tool_entry_flat() -> ToolEntry {
 }
 
 /// D27: the change is additive. A job and a library written before the cone kinds read and
-/// write as they did: the corpus jobs (checked by `laser.rs` for the whole file) hold only end
-/// mills, and the demo library's end mills are unchanged.
+/// write as they did: the corpus jobs of that time (checked by `laser.rs` for the whole file)
+/// hold only end mills, and the demo library's end mills are unchanged. The corpus jobs written
+/// since for the operations that cut with a cone are named here.
 #[test]
 fn files_from_before_the_cone_kinds_read_unchanged() {
+    const SINCE: [&str; 1] = ["22-vcarve-letters"];
     let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
     let mut read = 0;
     for dir in std::fs::read_dir(&corpus).unwrap() {
-        let Ok(text) = std::fs::read_to_string(dir.unwrap().path().join("job.json")) else {
+        let dir = dir.unwrap();
+        if SINCE.contains(&dir.file_name().to_string_lossy().as_ref()) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(dir.path().join("job.json")) else {
             continue;
         };
         let v: Value = serde_json::from_str(&text).unwrap();

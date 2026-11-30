@@ -1,4 +1,4 @@
-# 22-chamfered-block
+# 23-chamfered-block
 
 A 60 × 40 × 12 mm block whose four top edges are bevelled 2 mm wide at 45°. Both files are
 generated in code (`ENTRIES_CONE` in `crates/engine/src/corpus_tests.rs`): `part.dxf` is the

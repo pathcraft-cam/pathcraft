@@ -47,6 +47,7 @@ pub(crate) const OP_KIND: Table = Table {
         ("adaptive", "Adaptive clearing"),
         ("chamfer", "Chamfer"),
         ("drill", "Drill"),
+        ("vcarve", "V-carving"),
         ("zlevel", "Z-level roughing"),
         ("dropcutter", "Raster finishing"),
         ("waterline", "Waterline"),

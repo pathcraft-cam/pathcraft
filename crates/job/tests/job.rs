@@ -585,6 +585,108 @@ fn adaptive_parses_with_its_defaults_and_round_trips() {
     assert_eq!(e[0].0, "parse");
 }
 
+/// M5.7: the `vcarve` kind parses and round-trips; it reads a drawing with a V-bit, needs no
+/// bottom (its depth comes from the bit and the region), and refuses the shared fields it
+/// would drop: a ramp or helix entry, leads and allowances.
+#[test]
+fn vcarve_parses_and_is_validated_at_its_fields() {
+    let op = "/setups/0/operations/0";
+    let carve = |edit: &dyn Fn(&mut Value)| {
+        let mut v = planar(json!({ "vcarve": {} }));
+        v["tools"][0]["tool"]["cutter"] =
+            json!({ "kind": "vbit", "d": 6.35, "angle": 60, "tip_d": 0 });
+        v["setups"][0]["operations"][0]["heights"] = json!({});
+        edit(&mut v);
+        v
+    };
+    let codes = |v: &Value| -> Vec<(&'static str, String)> {
+        match parse(v) {
+            Ok(_) => vec![],
+            Err(es) => es
+                .into_iter()
+                .map(|e| (e.code, e.location.to_string()))
+                .collect(),
+        }
+    };
+    let job = parse(&carve(&|_| {})).unwrap();
+    let o = &job.setups[0].operations[0];
+    assert_eq!(o.kind, OpKind::Vcarve(Vcarve {}));
+    assert_eq!(o.kind.name(), "vcarve");
+    assert!(!o.kind.needs_solid());
+    assert_eq!(o.kind.head(), Head::Spindle);
+    assert_eq!(o.heights.bottom, None);
+    let written: Value = serde_json::from_str(&job.to_json()).unwrap();
+    assert_eq!(
+        written["setups"][0]["operations"][0]["kind"],
+        json!({ "vcarve": {} })
+    );
+    assert_eq!(parse(&written).unwrap(), job);
+    // A bottom (the maximum depth) and a step-down (passes) are its own to give.
+    assert_eq!(
+        codes(&carve(&|v| v["setups"][0]["operations"][0]["heights"] =
+            json!({ "top": 20, "bottom": 18, "step_down": 0.5 }))),
+        vec![]
+    );
+    // A misspelt or foreign parameter is a parse error, never dropped.
+    let e = codes(&carve(&|v| {
+        v["setups"][0]["operations"][0]["kind"] = json!({ "vcarve": { "max_depth": 2 } })
+    }));
+    assert_eq!(e.len(), 1);
+    assert_eq!(e[0].0, "parse");
+    // Only a V-bit carves.
+    assert_eq!(
+        codes(&carve(
+            &|v| v["tools"][0]["tool"]["cutter"] = json!({ "kind": "flat", "d": 6 })
+        )),
+        one("unsupported", &format!("{op}/tool"))
+    );
+    // A drawing, as the other 2D kinds.
+    assert_eq!(
+        codes(&carve(&|v| v["parts"][0]["source"]["format"] = json!("stl"))),
+        one("unsupported", &format!("{op}/geometry/part"))
+    );
+    assert_eq!(
+        codes(&carve(&|v| v["setups"][0]["operations"][0]["geometry"] =
+            json!({ "select": { "faces": [0] } }))),
+        one("unsupported", &format!("{op}/geometry/select"))
+    );
+    for (linking, field) in [
+        (json!({ "entry": { "ramp": { "angle": 3 } } }), "entry"),
+        (
+            json!({ "entry": { "helix": { "r": 2, "angle": 3 } } }),
+            "entry",
+        ),
+        (json!({ "lead_in": { "arc": { "r": 2 } } }), "lead_in"),
+        (
+            json!({ "lead_out": { "line": { "length": 2 } } }),
+            "lead_out",
+        ),
+    ] {
+        assert_eq!(
+            codes(&carve(
+                &|v| v["setups"][0]["operations"][0]["linking"] = linking.clone()
+            )),
+            one("unsupported", &format!("{op}/linking/{field}")),
+            "{linking}"
+        );
+    }
+    for name in ["allowance_xy", "allowance_z"] {
+        assert_eq!(
+            codes(&carve(
+                &|v| v["setups"][0]["operations"][0]["heights"][name] = json!(0.1)
+            )),
+            one("unsupported", &format!("{op}/heights/{name}"))
+        );
+        // Zero leaves nothing and is fine.
+        assert_eq!(
+            codes(&carve(
+                &|v| v["setups"][0]["operations"][0]["heights"][name] = json!(0)
+            )),
+            vec![]
+        );
+    }
+}
+
 /// M4.11: adaptive's parameters are checked at their pointers, its radii against the tool's;
 /// it needs a drawing and a bottom like the other 2D kinds; an entry or a lead it would not
 /// use is `unsupported` (golden rule 2).

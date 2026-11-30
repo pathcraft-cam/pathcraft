@@ -35,6 +35,7 @@ pub mod rest;
 pub mod rest3d;
 pub mod slope;
 mod track;
+pub mod vcarve;
 pub mod waterline;
 pub mod zlevel;
 
@@ -85,6 +86,17 @@ pub mod code {
     /// Material adaptive clearing leaves although its tool reaches it, because cutting it would
     /// pass the engagement target (a warning, with the location).
     pub const ENGAGEMENT_LIMITED: &str = "engagement_limited";
+    /// A region of an outside profile with tabs gets none: regions closer than the tool surround
+    /// it, so no path runs along it (a warning, with the region).
+    pub const NO_TAB: &str = "no_tab";
+    /// At the tab top, parts of a profile with tabs are not joined to the stock around the
+    /// cut: their tabs are narrower than the tool, face one another, or have their stock cut
+    /// away by another path (a warning that names them).
+    pub const TAB_NOT_BRIDGED: &str = "tab_not_bridged";
+    /// V-carving follows a centre line at its depth limit (the bit's cutting depth or the
+    /// operation's maximum depth) where the walls would ask for more (an info, with the
+    /// deepest place; the walls it leaves uncut there are an `unreachable` warning).
+    pub const DEPTH_LIMITED: &str = "depth_limited";
 }
 
 /// Cutting chains along a fixed tool axis.
@@ -327,6 +339,7 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
         OpKind::Waterline(w) => waterline::plan(&waterline::Waterline::of(w), ctx, solid(ctx)?),
         OpKind::Zlevel(z) => zlevel::plan(&zlevel::ZLevel::of(z), ctx, solid(ctx)?),
         OpKind::Adaptive(a) => adaptive::plan(&adaptive_params(a, ctx), ctx),
+        OpKind::Vcarve(v) => v.plan(ctx),
         OpKind::Chamfer(c) => c.plan(ctx),
     }
 }
@@ -355,8 +368,12 @@ pub fn adaptive_params(a: &pathcraft_job::Adaptive, ctx: &Context) -> adaptive::
 /// cached plan of the others needs no key of the earlier operations (architecture §9 "Reuse").
 pub fn reads_material(kind: &OpKind) -> bool {
     match kind {
-        OpKind::Facing(_) | OpKind::Profile(_) | OpKind::Drill(_) | OpKind::Waterline(_) => false,
-        OpKind::Chamfer(_) => false,
+        OpKind::Facing(_)
+        | OpKind::Profile(_)
+        | OpKind::Drill(_)
+        | OpKind::Waterline(_)
+        | OpKind::Vcarve(_)
+        | OpKind::Chamfer(_) => false,
         OpKind::Pocket(p) => p.rest || p.feed_modulation,
         // The shank and the holder clear what the earlier operations left (`dropcutter::body`).
         OpKind::Dropcutter(_) => true,

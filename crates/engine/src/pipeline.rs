@@ -724,8 +724,24 @@ fn verification_part(
             Some((*one).to_owned()),
         )),
         list if !list.is_empty() && list.iter().all(drawing) => {
-            // A part derived from a drawing has vertical walls and flat floors
-            // (`pathcraft-reference`): it has no bevel to judge a chamfer against.
+            // The derived part takes every removal down to a flat bottom at the walls
+            // (`pathcraft-reference`); a V-carving's walls slope, so it has no derived part.
+            if let Some(j) = s
+                .operations
+                .iter()
+                .position(|o| o.enabled && matches!(o.kind, pathcraft_job::OpKind::Vcarve(_)))
+            {
+                return Err(CommandError::new(
+                    code::UNSUPPORTED,
+                    format!(
+                        "operation {j} is a V-carving, whose sloped walls the part derived from \
+                         a drawing cannot describe: set the setup's `verify_part` to an STL, \
+                         STEP or 3MF model of the carved shape"
+                    ),
+                )
+                .at(at("/verify_part")));
+            }
+            // Nor has it a bevel to judge a chamfer against.
             if let Some(o) = s
                 .operations
                 .iter()
@@ -1083,6 +1099,7 @@ pub(crate) fn engagement_target(kind: &pathcraft_job::OpKind) -> Option<f64> {
         | OpKind::Drill(_)
         | OpKind::Dropcutter(_)
         | OpKind::Waterline(_)
+        | OpKind::Vcarve(_)
         | OpKind::Chamfer(_) => None,
         OpKind::Zlevel(z) => z.adaptive.as_ref().map(|a| a.target_engagement_deg),
     }

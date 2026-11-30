@@ -9,13 +9,13 @@ use crate::*;
 use pathcraft_mesh::Mesh;
 use serde_json::json;
 
-const JOB: &str = include_str!("../../../corpus/22-chamfered-block/job.json");
+const JOB: &str = include_str!("../../../corpus/23-chamfered-block/job.json");
 
 fn stl(mesh: &Mesh) -> Vec<u8> {
     pathcraft_mesh::stl::write_binary(mesh)
 }
 
-/// The corpus job `22-chamfered-block` with `edit` applied, beside a drawing of `outline`
+/// The corpus job `23-chamfered-block` with `edit` applied, beside a drawing of `outline`
 /// (closed polylines of `(x, y, bulge)`) and the mesh `finished`.
 fn files(
     outline: &[Vec<(f64, f64, f64)>],
