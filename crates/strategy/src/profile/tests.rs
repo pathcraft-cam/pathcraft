@@ -12,7 +12,7 @@ use pathcraft_job::ToolAxis;
 use pathcraft_tool::Cutter;
 use pathcraft_tool::Tool;
 
-fn tool(d: f64) -> Tool {
+pub(super) fn tool(d: f64) -> Tool {
     Tool {
         number: 1,
         name: "flat".into(),
@@ -29,11 +29,11 @@ fn tool(d: f64) -> Tool {
     }
 }
 
-fn v(x: f64, y: f64) -> Vec2 {
+pub(super) fn v(x: f64, y: f64) -> Vec2 {
     Vec2::new(x, y)
 }
 
-fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Polyline {
+pub(super) fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Polyline {
     Polyline::new(
         vec![
             Vertex::line(v(x0, y0)),
@@ -46,7 +46,7 @@ fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Polyline {
     .unwrap()
 }
 
-fn circle(cx: f64, cy: f64, r: f64) -> Polyline {
+pub(super) fn circle(cx: f64, cy: f64, r: f64) -> Polyline {
     Polyline::new(
         vec![
             Vertex::arc(v(cx + r, cy), 1.0),
@@ -59,7 +59,7 @@ fn circle(cx: f64, cy: f64, r: f64) -> Polyline {
 
 /// A 40 x 20 plate with a 10 mm hole at (20, 10), on stock 60 x 40 with its top at 0; a 6 mm
 /// tool, bottom at -6 (default step 1.5 mm: four levels).
-fn ctx(curves: Vec<Polyline>) -> Context {
+pub(super) fn ctx(curves: Vec<Polyline>) -> Context {
     Context {
         op_pointer: "/setups/0/operations/0".into(),
         setup_pointer: "/setups/0".into(),
@@ -91,7 +91,7 @@ fn plate() -> Context {
     ctx(vec![rect(0.0, 0.0, 40.0, 20.0), circle(20.0, 10.0, 5.0)])
 }
 
-fn profile(side: ProfileSide, direction: CutDirection) -> OpKind {
+pub(super) fn profile(side: ProfileSide, direction: CutDirection) -> OpKind {
     OpKind::Profile(Profile {
         side,
         direction,
@@ -720,25 +720,7 @@ fn cut_area_of_an_outside_profile_follows_the_shared_loop() {
     assert!(!cut(v(12.0, 10.0)) && !cut(v(5.0, 10.0)) && !cut(v(19.0, 10.0)));
 }
 
-/// The tabs of the lowest level's chains of one loop: for each gap between two stretches (from
-/// one's end to the next one's start, around the loop) its middle and its length.
-fn tab_gaps(p: &Plan, group: usize) -> Vec<(Vec2, f64)> {
-    let low: Vec<&Chain> = p
-        .toolpath
-        .chains
-        .iter()
-        .filter(|c| c.group == group && (c.points[0].z + 6.0).abs() < 1e-9)
-        .collect();
-    (0..low.len())
-        .map(|k| {
-            let a = low[k].points.last().unwrap().xy();
-            let b = low[(k + 1) % low.len()].points[0].xy();
-            ((a + b) * 0.5, (b - a).length())
-        })
-        .collect()
-}
-
-fn with_tabs(count: u32, width: f64) -> OpKind {
+pub(super) fn with_tabs(count: u32, width: f64) -> OpKind {
     OpKind::Profile(Profile {
         side: ProfileSide::Outside,
         direction: CutDirection::Climb,
@@ -750,42 +732,32 @@ fn with_tabs(count: u32, width: f64) -> OpKind {
     })
 }
 
-/// Two parts sharing one loop each keep their tabs, on their own stretch of it: neither is
-/// cut free without one.
+/// Two parts sharing one loop each keep their tabs, on their own stretch of it, where the loop
+/// runs along their wall: neither is cut free. Judged by the material each keeps
+/// (`tab_tests::held_pieces`), not by the gaps in the path.
 #[test]
 fn every_region_of_a_shared_loop_keeps_its_tabs() {
-    // Squares corner to corner, 5.94 mm apart: one tab each, in the middle of its square's
-    // stretch of the loop, which is the far corner's arc (a 4 mm span, 3.71 mm as the crow
-    // flies).
-    let c = ctx(vec![
-        rect(0.0, 0.0, 10.0, 10.0),
-        rect(14.2, 14.2, 24.2, 24.2),
-    ]);
-    let p = plan(&with_tabs(1, 4.0), &c).unwrap();
-    let gaps = tab_gaps(&p, 0);
-    assert_eq!(gaps.len(), 2, "{gaps:?}");
-    for (at, len) in &gaps {
-        assert!((len - 3.71).abs() < 0.01, "{gaps:?}");
-        let corner = if at.x < 12.0 {
-            v(0.0, 0.0)
-        } else {
-            v(24.2, 24.2)
-        };
-        assert!((*at - corner).length() < 3.0, "{gaps:?}");
+    use super::tab_tests::held_pieces;
+    use super::tab_tests::straight;
+    // Squares corner to corner, 5.94 mm apart: one tab each. The middle of a square's stretch
+    // of the loop is its far corner's arc, where a tab would keep nothing; the tab sits on the
+    // wall before that corner and keeps what a 4 mm tab keeps on a straight wall.
+    let parts = [rect(0.0, 0.0, 10.0, 10.0), rect(14.2, 14.2, 24.2, 24.2)];
+    let p = plan(&with_tabs(1, 4.0), &ctx(parts.to_vec())).unwrap();
+    for part in &parts {
+        let pieces = held_pieces(&p, part, 0.05);
+        assert_eq!(pieces.len(), 1, "{pieces:?}");
+        assert!((pieces[0] - straight(4.0)).abs() < 0.03, "{pieces:?}");
     }
-    assert!(gaps[0].0.x < 12.0 && gaps[1].0.x > 12.0, "{gaps:?}");
-    // Circles 6 mm apart, two tabs each: four tabs, two within the radius and the margin of
-    // either circle.
-    let c = ctx(vec![circle(0.0, 0.0, 5.0), circle(16.0, 0.0, 5.0)]);
+    // Circles 6 mm apart, two tabs each: each disc keeps two pieces of its wall, the share of
+    // the 3 mm span its radius gives (5.05 / 8.0) less the end discs' chords.
+    let parts = [circle(0.0, 0.0, 5.0), circle(16.0, 0.0, 5.0)];
+    let c = ctx(parts.to_vec());
     let p = plan(&with_tabs(2, 3.0), &c).unwrap();
-    let gaps = tab_gaps(&p, 0);
-    assert_eq!(gaps.len(), 4, "{gaps:?}");
-    for cx in [0.0, 16.0] {
-        let own = gaps
-            .iter()
-            .filter(|g| ((g.0 - v(cx, 0.0)).length() - 8.0).abs() < 0.2)
-            .count();
-        assert_eq!(own, 2, "{gaps:?}");
+    for part in &parts {
+        let pieces = held_pieces(&p, part, 0.05);
+        assert_eq!(pieces.len(), 2, "{pieces:?}");
+        assert!(pieces.iter().all(|l| (l - 1.03).abs() < 0.05), "{pieces:?}");
     }
     // A region with too little of the loop for its tabs is named.
     let e = plan(&with_tabs(1, 60.0), &c).unwrap_err();
@@ -793,9 +765,11 @@ fn every_region_of_a_shared_loop_keeps_its_tabs() {
     assert!(e.pointer.ends_with("/kind/profile/tabs/width"));
     assert!(e.message.contains("region 0"), "{}", e.message);
     // Far apart, each loop has its own tabs as before.
-    let c = ctx(vec![circle(0.0, 0.0, 5.0), circle(20.0, 0.0, 5.0)]);
-    let p = plan(&with_tabs(2, 3.0), &c).unwrap();
-    assert_eq!((tab_gaps(&p, 0).len(), tab_gaps(&p, 1).len()), (2, 2));
+    let parts = [circle(0.0, 0.0, 5.0), circle(20.0, 0.0, 5.0)];
+    let p = plan(&with_tabs(2, 3.0), &ctx(parts.to_vec())).unwrap();
+    for part in &parts {
+        assert_eq!(held_pieces(&p, part, 0.05).len(), 2);
+    }
 }
 
 /// Grown outlines that just touch (regions the tool diameter and both wall margins apart, or

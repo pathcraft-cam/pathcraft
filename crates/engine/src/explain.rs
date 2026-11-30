@@ -683,6 +683,25 @@ pub const EXPLANATIONS: &[Explanation] = &[
          target leaves less.",
     ),
     e(
+        "no_tab",
+        "A part without a tab",
+        "An outside profile with tabs goes around several regions that are closer together \
+         than the tool. This region has other regions on every side, so no path runs along it \
+         and it gets no tab; only the uncut material between the regions holds it.",
+        "Move the parts at least a tool diameter apart, or hold this part another way.",
+    ),
+    e(
+        "tab_not_bridged",
+        "Parts not joined to the stock",
+        "At the top of the tabs, the named parts are not connected to the stock around the cut. \
+         A tab's width is the span of the path left uncut, and the tool cuts its radius into \
+         it from either end, so a tab no wider than the tool keeps a piece of the wall but no \
+         bridge. A tab also joins nothing where it faces another part's tab or where another \
+         path cuts the stock behind it.",
+        "Make the tabs wider than the tool diameter, use more tabs, or move the parts further \
+         apart.",
+    ),
+    e(
         "depth_limited",
         "Carving depth limited",
         "The region is wider here than the V-bit can carve to its walls: the depth stops at the \

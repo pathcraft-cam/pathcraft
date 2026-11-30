@@ -1087,3 +1087,100 @@ fn a_malformed_beam_power_is_an_error_not_a_guess() {
         assert!(e.message.contains("beam powers"), "{}", e.message);
     }
 }
+
+/// A profile with tabs, from the job to the linked moves: below the tab top no feed move
+/// enters a tab's span, and a lead beside a tab (which would run back over the tab, or into
+/// its stock side) is refused with the room it has: none.
+#[test]
+fn no_cut_below_the_tab_top_enters_a_tab() {
+    use pathcraft_geom::Polyline;
+    use pathcraft_geom::Vertex;
+    let m = Machine::from_json(MACHINE).unwrap();
+    let json = job_json(serde_json::json!({
+        "kind": { "profile": { "tabs": { "count": 2, "width": 9, "height": 2 } } },
+        "heights": { "bottom": -6 }
+    }))
+    .replace("part.stl", "part.dxf")
+    .replace("\"format\":\"stl\"", "\"format\":\"dxf\"");
+    let job = Job::from_json(&json, &BTreeMap::from([(m.id.clone(), m)])).unwrap();
+    let part = Aabb3 {
+        min: Vec3::new(0.0, 0.0, 0.0),
+        max: Vec3::new(100.0, 60.0, 20.0),
+    };
+    let mut ctx = Context::from_job(&job, 0, 0, &|id| (id == "block").then_some(part)).unwrap();
+    // A 40 x 20 plate in the middle of the 100 x 60 stock.
+    let plate = Polyline::new(
+        [(30.0, 20.0), (70.0, 20.0), (70.0, 40.0), (30.0, 40.0)]
+            .iter()
+            .map(|&(x, y)| Vertex::line(Vec2::new(x, y)))
+            .collect(),
+        true,
+    )
+    .unwrap();
+    ctx.planar = Some(vec![plate]);
+    let op = &job.setups[0].operations[0];
+    let start = Pose::new(Vec3::new(0.0, 0.0, ctx.safe_z), UnitVec3::Z);
+    let mut params = LinkParams {
+        op_pointer: ctx.op_pointer.clone(),
+        setup_pointer: ctx.setup_pointer.clone(),
+        safe_z: ctx.safe_z,
+        feeds: op.feeds,
+        linking: op.linking.clone(),
+        ramp_limit: ctx.tool.ramp_limit(),
+        tool_radius: ctx.tool.effective_diameter() / 2.0,
+    };
+    let plan = pathcraft_strategy::plan(&op.kind, &ctx).unwrap();
+    assert!(plan.diagnostics.is_empty(), "{:?}", plan.diagnostics);
+    let linked = link(&plan.toolpath, &params, start).unwrap();
+    // The tabs: in the middle of the short sides, on the tool-centre lines 3.001 mm outside
+    // them, 9 mm long; their top 2 mm above the bottom.
+    let bottom = plan
+        .toolpath
+        .chains
+        .iter()
+        .flat_map(|c| &c.points)
+        .map(|p| p.z)
+        .fold(f64::INFINITY, f64::min);
+    let in_a_tab = |p: Vec3| {
+        ((p.x - 26.999).abs() < 1e-6 || (p.x - 73.001).abs() < 1e-6)
+            && p.y > 25.5 + 1e-6
+            && p.y < 34.5 - 1e-6
+    };
+    let mut last: Option<Vec3> = None;
+    let mut deep = 0;
+    for i in &linked.items {
+        let Item::Move(mv) = i else { continue };
+        let to = mv.to.p;
+        if let (Some(from), MoveKind::Feed { .. }) = (last, &mv.kind)
+            && from.z < bottom + 2.0 - 1e-9
+            && to.z < bottom + 2.0 - 1e-9
+        {
+            deep += 1;
+            // Every point of the move, in steps of a tenth of a millimetre.
+            let n = ((to - from).length() / 0.1).ceil().max(1.0) as usize;
+            for k in 0..=n {
+                let q = from + (to - from) * (k as f64 / n as f64);
+                assert!(!in_a_tab(q), "a cut at depth passes {q:?}");
+            }
+        }
+        last = Some(to);
+    }
+    assert!(deep > 4, "{deep} moves below the tab top");
+    // Leads beside the tabs have no room, and linking refuses them; asked of the strategy,
+    // the plan is refused with the tabs as the reason.
+    for lead in [
+        pathcraft_job::Lead::Line { length: 2.0 },
+        pathcraft_job::Lead::Arc { r: 2.0 },
+    ] {
+        params.linking.lead_in = Some(lead);
+        params.linking.lead_out = None;
+        let e = link(&plan.toolpath, &params, start).unwrap_err();
+        assert_eq!(e.code, code::INVALID_VALUE);
+        assert!(e.pointer.contains("/linking/lead_in/"), "{e:?}");
+        assert!(e.message.contains("room for 0.000 mm"), "{}", e.message);
+    }
+    ctx.wants_leads = true;
+    let e = pathcraft_strategy::plan(&op.kind, &ctx).unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED);
+    assert!(e.message.contains("tab"), "{}", e.message);
+}

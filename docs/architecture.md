@@ -465,12 +465,85 @@ placement rule, which the reference rebuilds from the job: on each closed tool-c
 regions offset by the tool radius plus `allowance_xy` plus the wall margin, or the curve for
 `on`), linearised within 0.002 mm as above, starting in the middle of its longest straight edge
 (the first on ties) and running in the cut direction, with loop length L and n tabs, tab k is
-centred at (k + ½)·L/n and spans `width` along the loop. A loop of an outside profile that
-goes around several regions (they are closer together than the tool, "Unreachable material"
-below) gives every region its `count` tabs, so none is cut free without one: an edge of the
-loop belongs to the region whose outline is nearest, a region's stretch is its edges in loop
-order, of length Lᵢ, and its tab k is centred at (k + ½)·Lᵢ/n along that stretch
-(`strategy::profile`; the reference rebuilds tabs per region and does not excuse these).
+centred at (k + ½)·L/n and spans `width` along the loop.
+
+* **A tab holds only where the cut has a wall on both sides.** What a tab leaves is the slot
+  over its span less the discs the tool cuts at the ends of the stretches beside it. Where the
+  loop turns more tightly than the tool is round, the wall on the inside of the turn shrinks
+  to a point (the tool turning about a corner of the part: every tool position touches that
+  one corner) or is cut away from both sides (a sharp corner of the loop, on the stock's side
+  of an outside profile and on the slug's side of an inside one), and a tab there keeps
+  nothing of it. A *turn* is an arc of the loop or a corner between two of its pieces (corners
+  within 0.1 mm of loop are one). A turn of angle θ and radius R (0 for a corner) below twice
+  the tool radius r takes wall on its inside: R·θ − max(R − r, 0)·θ along itself and, when R
+  is below r, the stretch on either side where the tool beyond the turn cuts the wall
+  (max(r − R, 0)·tan(θ/2) between straight legs). When that is more than a quarter of the tab
+  width, the turn with those stretches is a *barrier*; slighter turns, such as the corners of
+  a polygon that stands for a curve, are not.
+* **Seats.** A tab lies within one *seat*, a stretch of the loop between two barriers. A tab
+  whose span at the rule's place touches a barrier moves along the loop to the nearest place
+  where it lies in a seat (backwards on ties), not before the end of the tab placed before
+  it and not so far on that the tabs after it lose their room. A tab that the rule already puts in a seat stays there. When the
+  tabs do not fit in the seats, the operation is refused (`invalid_value` at `tabs/width`); a
+  loop of one region without any seat as long as a tab keeps its tabs at the rule's places,
+  for the measure to judge.
+* **Several regions on one loop.** A loop of an outside profile that goes around several
+  regions (they are closer together than the tool, "Unreachable material" below) gives every
+  region its `count` tabs, so none is cut free without one. A point of the loop belongs to the
+  region whose outline is nearest; a region's *runs* are its points in loop order, of length Lᵢ
+  together, and its tab k is centred at (k + ½)·Lᵢ/n along them. Its seats are its runs less
+  the barriers and less the places where the tool does not touch its outline (the loop across
+  the mouth of a gap), so a tab is never divided between two runs. A region with none of the
+  loops around its group gets no tab and a `no_tab` warning; the uncut material between the
+  regions holds it.
+* **Every tab's wall is measured.** The wall a tab keeps is the length of the cut's wall, on
+  the side of the material that remains (for `on`, the lesser of both sides), 0.05 mm inside
+  the slot (r/60 for tools under 6 mm), that no tool position below the tab top reaches. On a
+  straight wall it is the width less 2·√(2·r·0.05) (4 mm with a 6 mm tool: 2.9 mm). A tab that
+  keeps less than a quarter of its width is refused (`invalid_value` at `tabs/width`, naming
+  the region), rather than warned about: the user asked for the part to be held, and a
+  program that cuts it free throws it at the tool.
+* **What is joined to the stock is judged on the material as a whole.** A tab that keeps its
+  wall may still join the part to nothing: `width` is the span of the path left uncut, so the
+  tool cuts its radius into the tab from either end, and a tab no wider than the tool has no
+  bridge across the cut; two parts whose tabs face each other hold only one another; another
+  path may cut the stock behind a tab; what a tab reaches may be loose scrap. So the material
+  at the tab top (the stock box less everything within the tool radius of a stretch cut below
+  it) is judged as a whole, on a raster (`strategy::profile::land`):
+  - *Land* is material at least min(0.5 mm, d/12) wide (the cuts are grown and the stock box
+    shrunk by half of that).
+  - *The frame* is the land outside the box around the cut, inside the stock box: the box,
+    with sides along the axes, around every slot (the paths as if they had no tabs, swept by
+    the tool), every piece's outline and the allowance left on the parts. Every piece of it
+    counts. Nothing within the box is frame of itself: not a notch too narrow for the tool or
+    the tongue left in a wider one, the fillet in an inside corner, the web between two
+    parts, or what a tab leaves in a slot. Stock within the box (between the parts of a
+    sheet) holds when land joins it to the frame.
+  - Every selected region of an outside profile must be joined to the frame by land (its own
+    material: what is inside its holes is not the region's). Of every
+    piece a cut would drop (an inside profile's, the inside of a hole or of a closed curve),
+    every bit beyond the cut's own width must be, and a bit narrower than land is not held.
+  - Those that are not are named in one `tab_not_bridged` warning, which says so plainly when
+    the cut leaves no frame at all (stock hardly larger than the part). It is a warning, so
+    that jobs with such tabs still run.
+  - The raster's cells are a quarter of the least land, larger above 8 million cells (a cut
+    of about 335 mm square with a 6 mm tool) and never larger than the least land (beyond
+    that the warning says that the cut is too large to check): material narrower than land
+    never joins, material up to about two cells wider may be reported too.
+* **Tabs need stock and a closed curve.** Tabs whose top is not above the stock's underside
+  are refused (`invalid_value` at `tabs/height`); tabs the stock makes thinner than their
+  height (the profile's bottom is below the stock) are reported in a `tab_not_bridged`
+  warning. Tabs on an open curve of an `on` profile are refused (`unsupported` at `tabs`).
+* **No leads with tabs.** Below the tab top every stretch begins and ends at a tab, where a
+  line lead would run along the path over the tab and an arc lead beside it into the tab. A
+  profile with tabs and a lead in or out is refused (`unsupported` at `linking`, naming the
+  tabs), and a stretch between two tabs reports no room for a lead (`lead_room` and
+  `line_room` 0).
+
+Placement and the wall measure are `strategy::profile::tabs`. The reference places every tab at the
+rule's place, per region, without the move off a barrier and without shared loops, so it
+excuses neither a moved tab nor the tabs of a shared loop: their material is reported as
+`unexpected_leftover` (a warning).
 
 **Unreachable material.** A round tool of radius r inside a region reaches its opening,
 (T ⊖ r) ⊕ r, and working around it leaves its closing, (T ⊕ r) ⊖ r (T: the region with the

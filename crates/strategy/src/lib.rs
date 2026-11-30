@@ -85,6 +85,13 @@ pub mod code {
     /// Material adaptive clearing leaves although its tool reaches it, because cutting it would
     /// pass the engagement target (a warning, with the location).
     pub const ENGAGEMENT_LIMITED: &str = "engagement_limited";
+    /// A region of an outside profile with tabs gets none: regions closer than the tool surround
+    /// it, so no path runs along it (a warning, with the region).
+    pub const NO_TAB: &str = "no_tab";
+    /// At the tab top, parts of a profile with tabs are not joined to the stock around the
+    /// cut: their tabs are narrower than the tool, face one another, or have their stock cut
+    /// away by another path (a warning that names them).
+    pub const TAB_NOT_BRIDGED: &str = "tab_not_bridged";
     /// V-carving follows a centre line at its depth limit (the bit's cutting depth or the
     /// operation's maximum depth) where the walls would ask for more (an info, with the
     /// deepest place; the walls it leaves uncut there are an `unreachable` warning).
