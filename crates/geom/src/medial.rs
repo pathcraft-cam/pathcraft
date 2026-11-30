@@ -33,8 +33,11 @@
 //!    the elements its three samples lie on, found by Newton's iteration from the
 //!    circumcentre on the distances to the elements themselves (closed lines and arcs, so the
 //!    parabolas around reflex vertices need no case of their own). A sample at a vertex stands
-//!    for both elements that meet there, with the smaller of their distances. A triangle
-//!    whose samples all lie on one convex arc stands for the arc's centre.
+//!    for the vertex and the halves of the two elements that meet there, with the smaller of
+//!    their distances: the halves, not the elements, because the far end of an arc of a
+//!    semicircle or more is as near to the points between its centre and its chord as the
+//!    vertex is, and the two vertices of a boundary of two arcs would stand for the same
+//!    points. A triangle whose samples all lie on one convex arc stands for the arc's centre.
 //! 3. Two inside triangles sharing an edge are joined by a piece of the bisector of the
 //!    elements of that edge's two samples. The piece is sampled: a point of the chord is
 //!    moved along the chord's normal onto the bisector, and the piece is split there until
@@ -47,10 +50,13 @@
 //!    neighbouring triangles must also follow each other along the axis the way the triangles
 //!    do, so that no edge runs back over itself. A point that fails means the samples were
 //!    too coarse there; its nearest boundary points become samples (or the spans around its
-//!    triangle are halved) and the round repeats. Sampling never goes below [`MIN_SPACING`]; a place that
-//!    still fails then (a boundary that touches or crosses itself, a hole outside the outer
-//!    boundary, a feature finer than the spacing) is [`MedialAxisError::Unresolved`] with its
-//!    location, never a guessed axis.
+//!    triangle are halved) and the round repeats. Sampling never goes below [`MIN_SPACING`]; a
+//!    place that still fails then is [`MedialAxisError::Unresolved`] with its location, never
+//!    a guessed axis. Its [`UnresolvedCause`] says what the boundary does there: the elements
+//!    are compared pair by pair for a place where it touches or crosses itself and the holes
+//!    for one outside the outer boundary or inside another; when neither is found the limit
+//!    was the sampling (a feature finer than the spacing, or an axis that turns too tightly
+//!    for it), and the message says so instead of blaming the boundary.
 //! 5. Nodes closer than `1e-9 · scale` mm are merged (the four triangles at a square's
 //!    centre are one node), chains of nodes become edges, and each edge's points are thinned
 //!    with the other half of the tolerance.
@@ -85,7 +91,8 @@
 //!
 //! Samples are capped by [`MedialLimits::max_samples`] and output points by
 //! [`MedialLimits::max_points`] ([`GeomError::TooComplex`]); refinement by `MAX_ROUNDS`
-//! rounds, subdivision by `MAX_DEPTH` levels, Newton by `NEWTON_ITERS` steps.
+//! rounds, subdivision by `MAX_DEPTH` levels, Newton by `NEWTON_ITERS` steps, the search
+//! for the cause of an unresolved place by `CONTACT_TESTS` comparisons.
 //! [`medial_axis_cancellable`] checks a command's cancellation token every `PER_CHECK`
 //! samples, triangles and edges; a check only reads the token, so the axis is the same with
 //! or without it. There is no randomness and no hash-map iteration, and transcendentals go
@@ -131,6 +138,9 @@ const MAX_DEPTH: u32 = 24;
 const DIR_EPS: f64 = 1e-7;
 /// Items between two checks of the cancellation token.
 const PER_CHECK: usize = 64;
+/// Pairs of boundary elements (and holes against loops' elements) compared to say why a place
+/// is unresolved.
+const CONTACT_TESTS: usize = 1_000_000;
 
 /// Work limits of [`medial_axis`]; exceeding one is [`GeomError::TooComplex`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,10 +192,30 @@ pub enum MedialAxisError {
     Cancelled,
     /// A coordinate is beyond ±1e9 mm.
     OutOfRange,
-    /// The axis could not be established near this point: the boundary touches or crosses
-    /// itself there, a hole lies outside the outer boundary or inside another hole, or a
-    /// feature is finer than [`MIN_SPACING`].
-    Unresolved { at: Vec2 },
+    /// The axis could not be established near this point, for the reason `cause` gives.
+    Unresolved { at: Vec2, cause: UnresolvedCause },
+}
+
+/// Why the axis could not be established at a place: what the boundary was found to do there
+/// once the refinement had given up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnresolvedCause {
+    /// Two boundary elements meet at the place, other than neighbours at their vertex: the
+    /// boundary touches or crosses itself. Elements meet as `isect` finds it, so also where
+    /// an end of one is within [`MIN_SPACING`] of the other.
+    SelfContact,
+    /// The hole with a vertex at the place lies outside the outer boundary or inside another
+    /// hole.
+    MisplacedHole,
+    /// No elements were found to meet and every hole is in its place, so the boundary may be
+    /// a valid one: sampling down to [`MIN_SPACING`] did not separate the axis there. A
+    /// feature is that fine, parts of the boundary are that close together, or the axis
+    /// turns too tightly for the samples (it does around the centre of an arc that ends in a
+    /// shallow convex corner, where the bisector of the arc and the corner's other side is a
+    /// parabola with the centre as its focus).
+    Resolution,
+    /// More than `CONTACT_TESTS` pairs of elements would have had to be compared to tell.
+    Unchecked,
 }
 
 impl fmt::Display for MedialAxisError {
@@ -194,11 +224,31 @@ impl fmt::Display for MedialAxisError {
             MedialAxisError::Geom(e) => e.fmt(f),
             MedialAxisError::Cancelled => write!(f, "cancelled"),
             MedialAxisError::OutOfRange => write!(f, "a coordinate is beyond 1e9 mm"),
-            MedialAxisError::Unresolved { at } => write!(
-                f,
-                "the medial axis is not resolved near {at}: the boundary touches or crosses \
-                 itself, or a feature is finer than {MIN_SPACING} mm"
-            ),
+            MedialAxisError::Unresolved { at, cause } => {
+                write!(f, "the medial axis is not resolved near {at}: ")?;
+                match cause {
+                    UnresolvedCause::SelfContact => {
+                        write!(f, "the boundary touches or crosses itself there")
+                    }
+                    UnresolvedCause::MisplacedHole => write!(
+                        f,
+                        "the hole there lies outside the outer boundary or inside another hole"
+                    ),
+                    UnresolvedCause::Resolution => write!(
+                        f,
+                        "the boundary does not touch or cross itself there, but sampling it \
+                         down to {MIN_SPACING} mm did not separate the axis (a feature that \
+                         fine, parts of the boundary that close together, or an arc that ends \
+                         in a shallow corner)"
+                    ),
+                    UnresolvedCause::Unchecked => write!(
+                        f,
+                        "the boundary touches or crosses itself, or a feature is finer than \
+                         {MIN_SPACING} mm (the boundary has too many overlapping elements to \
+                         tell which)"
+                    ),
+                }
+            }
         }
     }
 }
@@ -282,14 +332,46 @@ pub fn medial_axis_cancellable(
     cancel: &Cancel,
 ) -> Result<MedialAxis, MedialAxisError> {
     let mut w = Work::new(region, opts)?;
-    w.sample(cancel)?;
-    let raw = w.refine(cancel)?;
-    w.assemble(raw, cancel)
+    match w.run(cancel) {
+        Err(MedialAxisError::Unresolved { at, .. }) => {
+            let (at, cause) = w.diagnose(region, at);
+            Err(MedialAxisError::Unresolved { at, cause })
+        }
+        other => other,
+    }
 }
 
-/// One or two boundary elements taken as one set of points: an element, or the two that meet
-/// at a vertex (then the first differs from the second).
-type Site = [u32; 2];
+/// An unresolved place whose cause [`Work::diagnose`] has still to find.
+fn unresolved(at: Vec2) -> MedialAxisError {
+    MedialAxisError::Unresolved {
+        at,
+        cause: UnresolvedCause::Unchecked,
+    }
+}
+
+/// The set of boundary points a sample stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Site {
+    /// A whole element.
+    El(u32),
+    /// The vertex at the start of this element, with the halves of the two elements that meet
+    /// there: the second half of the one that ends in it and the first half of the one that
+    /// starts. Halves, because a whole element reaches the vertex at its other end: for an arc
+    /// of a semicircle or more that end is as near as the vertex itself (the points between an
+    /// arc's centre and its chord are nearer to its ends than to the rest of it), and two
+    /// vertices joined by two elements would be one site.
+    Vertex(u32),
+}
+
+/// The part of an element a site holds.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Whole,
+    /// From the start to the middle.
+    First,
+    /// From the middle to the end.
+    Second,
+}
 
 /// A boundary element: a line or an arc of the region, the region on its left.
 struct El {
@@ -297,6 +379,8 @@ struct El {
     bbox: Aabb2,
     /// Unit tangents at the start and the end.
     tan: (Vec2, Vec2),
+    /// The point at half its parameter.
+    mid: Vec2,
     prev: u32,
     next: u32,
     /// The sample at its start vertex.
@@ -368,6 +452,10 @@ struct Work {
     ver: f64,
     /// Nodes this close are one.
     merge: f64,
+    /// Neighbouring elements found to meet this close to their vertex meet in it: the
+    /// meeting point of a tangent line and arc is computed with the square root of the
+    /// rounding, tenths of a micrometre for a part of some millimetres.
+    join: f64,
 }
 
 fn unit(v: Vec2) -> Vec2 {
@@ -414,6 +502,7 @@ impl Work {
                     seg,
                     bbox: seg.bbox(),
                     tan: seg.tangents(),
+                    mid: seg.at(0.5),
                     prev: (base + (i + count - 1) % count) as u32,
                     next: (base + (i + 1) % count) as u32,
                     first: NONE,
@@ -456,7 +545,78 @@ impl Work {
             eq: 1e-12 * scale,
             ver: 1e-9 * scale,
             merge: 1e-9 * scale,
+            join: crate::isect::END_SNAP * scale,
         })
+    }
+
+    fn run(&mut self, cancel: &Cancel) -> Result<MedialAxis, MedialAxisError> {
+        self.sample(cancel)?;
+        let raw = self.refine(cancel)?;
+        self.assemble(raw, cancel)
+    }
+
+    /// Why the refinement gave up near `at`: where the boundary meets itself (the place
+    /// nearest to `at`) or a hole is misplaced, if either is the case.
+    fn diagnose(&self, region: &Region, at: Vec2) -> (Vec2, UnresolvedCause) {
+        let mut budget = CONTACT_TESTS;
+        let mut found: Option<(f64, Vec2)> = None;
+        for (i, a) in self.els.iter().enumerate() {
+            let i = i as u32;
+            let mut spent = false;
+            // `isect` lets elements meet that are up to `POINT_EPS` apart.
+            let grow = Vec2::new(POINT_EPS, POINT_EPS);
+            let near = Aabb2 {
+                min: a.bbox.min - grow,
+                max: a.bbox.max + grow,
+            };
+            self.tree.meeting(&near, |j| {
+                let Some(b) = self.el(j).filter(|b| j > i && tree::meet(&b.bbox, &near)) else {
+                    return true;
+                };
+                if budget == 0 {
+                    spent = true;
+                    return false;
+                }
+                budget -= 1;
+                for (p, _, _) in crate::isect::intersections(&a.seg, &b.seg) {
+                    // Neighbours share their vertex (both, in a loop of two elements).
+                    let shared = (a.next == j && (p - b.seg.a).length() <= self.join)
+                        || (b.next == i && (p - a.seg.a).length() <= self.join);
+                    let d = (p - at).length();
+                    if !shared && p.is_finite() && found.is_none_or(|(best, _)| d < best) {
+                        found = Some((d, p));
+                    }
+                }
+                true
+            });
+            if spent {
+                return (at, UnresolvedCause::Unchecked);
+            }
+        }
+        if let Some((_, p)) = found {
+            return (p, UnresolvedCause::SelfContact);
+        }
+        // Loops that do not meet lie wholly inside or outside each other: one vertex tells.
+        let holes = region.holes();
+        for (k, h) in holes.iter().enumerate() {
+            let Some(p) = h.vertices().first().map(|v| v.p) else {
+                continue;
+            };
+            let others = holes.iter().enumerate().filter(|&(o, _)| o != k);
+            let cost = others
+                .clone()
+                .fold(region.outer().vertices().len(), |n, (_, o)| {
+                    n.saturating_add(o.vertices().len())
+                });
+            if cost > budget {
+                return (at, UnresolvedCause::Unchecked);
+            }
+            budget -= cost;
+            if !region.outer().contains(p) || others.clone().any(|(_, o)| o.contains(p)) {
+                return (p, UnresolvedCause::MisplacedHole);
+            }
+        }
+        (at, UnresolvedCause::Resolution)
     }
 
     fn el(&self, e: u32) -> Option<&El> {
@@ -484,10 +644,18 @@ impl Work {
         self.smp(s).map_or(NONE, |s| s.el)
     }
 
-    /// The elements a sample lies on: one, or the two meeting at a vertex.
+    /// What a sample stands for: its element, or the vertex it is.
     fn site(&self, s: u32) -> Site {
         let (a, b) = (self.el_of(self.prev(s)), self.el_of(s));
-        [a.min(b), a.max(b)]
+        if a == b { Site::El(b) } else { Site::Vertex(b) }
+    }
+
+    /// The elements a site has points of: the same twice, or the two that meet at a vertex.
+    fn els_of(&self, site: Site) -> [u32; 2] {
+        match site {
+            Site::El(e) => [e, e],
+            Site::Vertex(e) => [self.el(e).map_or(e, |el| el.prev), e],
+        }
     }
 
     fn too_many(&self) -> MedialAxisError {
@@ -523,9 +691,7 @@ impl Work {
     fn triangulate(&mut self, p: Vec2) -> Result<(), MedialAxisError> {
         match self.dt.insert(p) {
             Ok(_) => Ok(()),
-            Err(InsertError::Duplicate | InsertError::Failed) => {
-                Err(MedialAxisError::Unresolved { at: p })
-            }
+            Err(InsertError::Duplicate | InsertError::Failed) => Err(unresolved(p)),
         }
     }
 
@@ -680,10 +846,20 @@ impl Work {
 
     /// The nearest point of element `e` to `x`; an end point is returned as it is stored.
     fn foot(&self, e: u32, x: Vec2) -> Vec2 {
+        self.foot_of(e, Part::Whole, x)
+    }
+
+    /// The nearest point of a part of element `e` to `x`; an end of the part is returned as
+    /// it is stored.
+    fn foot_of(&self, e: u32, part: Part, x: Vec2) -> Vec2 {
         let Some(el) = self.el(e) else {
             return x;
         };
-        let (a, b) = (el.seg.a, el.seg.b);
+        let (a, b) = match part {
+            Part::Whole => (el.seg.a, el.seg.b),
+            Part::First => (el.seg.a, el.mid),
+            Part::Second => (el.mid, el.seg.b),
+        };
         match el.seg.arc {
             None => {
                 let d = b - a;
@@ -717,8 +893,8 @@ impl Work {
     }
 
     fn eval(&self, site: Site, x: Vec2) -> Eval {
-        let one = |e: u32| {
-            let foot = self.foot(e, x);
+        let one = |e: u32, part: Part| {
+            let foot = self.foot_of(e, part, x);
             let d = (x - foot).length();
             Eval {
                 d,
@@ -727,13 +903,14 @@ impl Work {
                 el: e,
             }
         };
-        let [a, b] = site;
-        let ea = one(a);
-        if a == b {
-            return ea;
+        match site {
+            Site::El(e) => one(e, Part::Whole),
+            Site::Vertex(e) => {
+                let [before, _] = self.els_of(site);
+                let (ea, eb) = (one(before, Part::Second), one(e, Part::First));
+                if eb.d < ea.d { eb } else { ea }
+            }
         }
-        let eb = one(b);
-        if eb.d < ea.d { eb } else { ea }
     }
 
     /// The nearest boundary point within `bound` of `x`: its distance, element and position.
@@ -903,11 +1080,11 @@ impl Work {
             let inn = self.next(pv) == s;
             if out {
                 let e = self.el_of(s);
-                add([e, e]);
+                add(Site::El(e));
             }
             if inn {
                 let e = self.el_of(pv);
-                add([e, e]);
+                add(Site::El(e));
             }
             if out && inn {
                 ear = Some(s);
@@ -936,7 +1113,7 @@ impl Work {
         };
         // The centre of a convex arc among the sites, when it is equally far from all.
         let centre = |x: Vec2, within: f64| {
-            sites.iter().flatten().find_map(|&e| {
+            sites.iter().flat_map(|&s| self.els_of(s)).find_map(|e| {
                 let (c, r, _, sweep) = self.el(e)?.seg.arc?;
                 let near = sweep > 0.0 && (x - c).length() <= within * r.max(1.0);
                 let equal = sites
@@ -945,10 +1122,10 @@ impl Work {
                 (near && equal).then_some((c, r))
             })
         };
-        let common = sites.first().and_then(|f| {
-            f.iter()
-                .copied()
-                .find(|e| sites.iter().all(|s| s.contains(e)))
+        let common = sites.first().and_then(|&f| {
+            self.els_of(f)
+                .into_iter()
+                .find(|e| sites.iter().all(|&s| self.els_of(s).contains(e)))
         });
         // From the circumcentre, and when that fails from the centroid: the circumcentre of a
         // thin triangle (a sharp corner's) can lie far outside the region, where the nearest
@@ -1009,8 +1186,27 @@ impl Work {
         MedialPoint {
             p,
             r,
-            left: self.eval(left, p).foot,
-            right: self.eval(right, p).foot,
+            left: self.foot_at(left, p, r),
+            right: self.foot_at(right, p, r),
+        }
+    }
+
+    /// The point of `site` at the distance `r` of the axis point `p`. A triangle's point is
+    /// found with the whole element of each of its boundary spans, so its nearest point of
+    /// an element can lie just past the element's middle, outside the half that the vertex
+    /// site of a piece ending in it holds; the half's nearest point is then its end, farther
+    /// than `r`, and the nearest point of the site's whole elements is the one meant.
+    fn foot_at(&self, site: Site, p: Vec2, r: f64) -> Vec2 {
+        let half = self.eval(site, p);
+        if half.d <= r + self.ver {
+            return half.foot;
+        }
+        let [a, b] = self.els_of(site);
+        let (fa, fb) = (self.foot(a, p), self.foot(b, p));
+        if (p - fb).length() < (p - fa).length() {
+            fb
+        } else {
+            fa
         }
     }
 
@@ -1145,7 +1341,7 @@ impl Work {
                             }
                         }
                         if splits.is_empty() {
-                            return Err(MedialAxisError::Unresolved { at });
+                            return Err(unresolved(at));
                         }
                     }
                     Ok(inside) => {
@@ -1202,10 +1398,10 @@ impl Work {
                 added += usize::from(any);
             }
             if added == 0 {
-                return Err(MedialAxisError::Unresolved { at });
+                return Err(unresolved(at));
             }
         }
-        Err(MedialAxisError::Unresolved { at })
+        Err(unresolved(at))
     }
 
     /// The nodes and bisector pieces of the inside triangles, or the checks that failed.
@@ -1338,7 +1534,7 @@ impl Work {
                             kind: MedialNodeKind::Corner { turn },
                             stub: false,
                         });
-                        let (l, r) = ([e_out, e_out], [e_in, e_in]);
+                        let (l, r) = (Site::El(e_out), Site::El(e_in));
                         piece(a, b, l, r, false, &nodes, &tv, &mut edges, &mut fails)?;
                     }
                 }

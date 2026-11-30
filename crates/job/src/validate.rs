@@ -489,6 +489,54 @@ impl Job {
         }
     }
 
+    /// The shared fields V-carving at the operation `at` does not read: each would be dropped,
+    /// so it is an error (rule 2). The path follows the medial axis at a depth that changes
+    /// along it: a ramp or a helix has no level to end on, there is no waste side for a lead,
+    /// and the walls are the bit's flanks, which an allowance cannot move apart.
+    fn vcarve_fields(&self, e: &mut Errors, at: &str, op: &Operation) {
+        let la = ptr(at, "linking");
+        match op.linking.entry {
+            Entry::Plunge => {}
+            Entry::Ramp { .. } | Entry::Helix { .. } => e.push(
+                code::UNSUPPORTED,
+                ptr(&la, "entry"),
+                "V-carving enters by plunging onto the centre line, at the depth the bit fits \
+                 there (none at a sharp corner); `entry` does not apply to it: remove it",
+            ),
+        }
+        for (name, lead) in [
+            ("lead_in", &op.linking.lead_in),
+            ("lead_out", &op.linking.lead_out),
+        ] {
+            if lead.is_some() {
+                e.push(
+                    code::UNSUPPORTED,
+                    ptr(&la, name),
+                    format!(
+                        "V-carving has no leads: the bit cuts both walls at once, with no waste \
+                         side to lead from; remove `{name}`"
+                    ),
+                );
+            }
+        }
+        let ha = ptr(at, "heights");
+        for (name, v) in [
+            ("allowance_xy", op.heights.allowance_xy),
+            ("allowance_z", op.heights.allowance_z),
+        ] {
+            if v.is_some_and(|v| v != 0.0) {
+                e.push(
+                    code::UNSUPPORTED,
+                    ptr(&ha, name),
+                    format!(
+                        "V-carving cuts the drawn outline with the bit's flanks; leaving an \
+                         allowance is not implemented: remove `{name}`"
+                    ),
+                );
+            }
+        }
+    }
+
     /// Adaptive passes enter on their own (two vertical plunges, or a place free of
     /// material): a ramp or a helix at the operation `at` would be dropped, so it is an error
     /// (rule 2).
@@ -792,6 +840,10 @@ impl Job {
                 }
                 true
             }
+            OpKind::Vcarve(_) => {
+                self.vcarve_fields(e, at, op);
+                true
+            }
             OpKind::Drill(d) => {
                 let da = ptr(&kind, "drill");
                 match d.cycle {
@@ -844,7 +896,7 @@ impl Job {
             },
         };
         if planar {
-            // Profile, pocket, drill and adaptive read the curves of a 2D drawing.
+            // Profile, pocket, drill, adaptive and vcarve read the curves of a 2D drawing.
             if let Some(p) = part
                 && !matches!(p.source.format, PartFormat::Dxf | PartFormat::Svg)
             {
@@ -852,7 +904,7 @@ impl Job {
                     code::UNSUPPORTED,
                     ptr(&geo, "part"),
                     format!(
-                        "part `{}` is not a 2D drawing; profile, pocket, drill and adaptive read DXF or SVG curves",
+                        "part `{}` is not a 2D drawing; profile, pocket, drill, adaptive and vcarve read DXF or SVG curves",
                         p.id
                     ),
                 );
@@ -867,7 +919,8 @@ impl Job {
                     "faces and edges select 3D parts; a 2D drawing has curves and regions",
                 );
             }
-            if op.heights.bottom.is_none() {
+            // V-carving's depth comes from the bit and the region's width; its bottom is a limit.
+            if op.heights.bottom.is_none() && !matches!(op.kind, OpKind::Vcarve(_)) {
                 e.invalid(
                     ptr(&ptr(at, "heights"), "bottom"),
                     "required: a 2D drawing has no depth of its own",
