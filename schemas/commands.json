@@ -7910,6 +7910,201 @@
               },
               "parts": [
                 {
+                  "id": "plate",
+                  "source": {
+                    "format": "dxf",
+                    "path": "plate.dxf",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "heights": {
+                        "bottom": -0.3
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "engrave": {}
+                      },
+                      "tool": "flat6"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            }
+          },
+          "title": "Engraving a drawing's curves 0.3 mm deep; the 6 mm end mill's line is 6 mm wide"
+        },
+        {
+          "expect": {
+            "error": "invalid_job"
+          },
+          "params": {
+            "job": {
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
+                  "id": "plate",
+                  "source": {
+                    "format": "dxf",
+                    "path": "plate.dxf",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "heights": {
+                        "allowance_xy": 0.1,
+                        "bottom": -0.3
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "engrave": {}
+                      },
+                      "tool": "flat6"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            }
+          },
+          "title": "An engraving runs on its curves: an allowance is refused"
+        },
+        {
+          "expect": {
+            "ok": null
+          },
+          "params": {
+            "job": {
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
                   "id": "block",
                   "source": {
                     "format": "stl",
