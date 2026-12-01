@@ -9,15 +9,21 @@
 //! radius. Levels are spread evenly from the top to the bottom as in `profile`, one level by
 //! default; a curve's levels form one group (depth first), so linking orders the curves.
 //!
-//! A cutter that is narrower at the depth than its body (a cone, a ball below its radius)
-//! stands in its line with material beside and above its flank. Rapids must not touch any (the
-//! oracle sweeps a rapid with the cylinder of the cutter's radius), so each of its chains ends
-//! with a feed straight up to the material top, as a waterline loop's does; linking feeds it
-//! like a plunge. A flat end mill's cylinder is its own slot, and its chain ends at the depth.
+//! A cutter that is narrower at its tip than its body (a cone, a ball, a bull nose) leaves a
+//! line narrower near its bottom than the body, at every depth: material stands beside and
+//! above its tip. Rapids must not touch any (the oracle sweeps a rapid with the cylinder of the
+//! cutter's radius from its tip), so every pass of such a cutter ends with a feed straight up
+//! to the material top, as a waterline loop's does, and the next pass's rapid descent stops
+//! above the material top, not in the line an earlier pass cut; linking feeds both like a
+//! plunge. A flat end mill's cylinder is its own slot: its passes end at their depth, and a
+//! deeper pass comes down at rapid to the one before.
 //!
-//! The depth stays within the cutter's cutting length (`flute_length`): above it the shank
-//! would rub the line. Deeper than a cone's flank is high, its cylindrical body cuts, and the
-//! line is as wide as the body; the diagnostic says so.
+//! The engraving is cut into the stock top, which `heights.top` may only repeat: what an
+//! earlier operation removed is not known here, so the depth, the width and the lift-out
+//! could not be measured from a lower surface (as in `vcarve`). The depth stays within the
+//! cutter's cutting length (`flute_length`): above it the shank would rub the line. Deeper than
+//! a cone's flank is high, its cylindrical body cuts, and the line is as wide as the body; the
+//! diagnostic says so. The points of all passes together stay within `profile::MAX_POINTS`.
 
 #[cfg(test)]
 mod tests;
@@ -75,7 +81,28 @@ impl Strategy for Engrave {
                 );
             }
         }
-        let top = h.top.unwrap_or(ctx.stock.max.z);
+        // The line is cut into the stock top: the depth, the width and the lift-out all count
+        // from the surface that stands (module docs).
+        let stock_top = ctx.stock.max.z;
+        let top = h.top.unwrap_or(stock_top);
+        if !(top.is_finite() && stock_top.is_finite()) {
+            return err(
+                code::INVALID_VALUE,
+                "/heights/top",
+                "must be finite".to_owned(),
+            );
+        }
+        if (top - stock_top).abs() > EPS {
+            return err(
+                code::UNSUPPORTED,
+                "/heights/top",
+                format!(
+                    "an engraving is cut into the stock top ({stock_top}): a top of {top} is \
+                     not implemented (engraving a surface an earlier operation lowered needs \
+                     the material it left); remove `heights.top`"
+                ),
+            );
+        }
         let Some(bottom) = h.bottom else {
             return err(
                 code::INVALID_VALUE,
@@ -136,9 +163,14 @@ impl Strategy for Engrave {
             message: width_message(tool, depth, width),
         }];
 
-        // Narrower at the top of the cut than the body: the body's cylinder holds material.
-        let lift_out = width < tool.effective_diameter() - EPS;
+        // Narrower at its tip than its body: the body's cylinder, which the oracle sweeps a
+        // rapid with, does not fit the line this cutter leaves at any depth.
+        let lift_out = tool
+            .cutting_radius(0.0)
+            .is_none_or(|r| 2.0 * r < tool.effective_diameter() - EPS);
         let mut budget = profile::MAX_POINTS;
+        // The points every pass copies, across all curves and passes.
+        let mut output = profile::MAX_POINTS;
         let mut chains = Vec::new();
         let mut group = 0;
         for (ci, c) in planar::selected_curves(ctx, &ctx.select)? {
@@ -157,18 +189,30 @@ impl Strategy for Engrave {
                 });
                 continue;
             }
-            let material = ctx.stock.max.z.max(top);
-            let mut prev = material;
+            let mut prev = top;
             for &z in &levels {
+                output = output
+                    .checked_sub(whole.pts.len().saturating_add(1))
+                    .ok_or_else(|| {
+                        StrategyError::new(
+                            code::TOO_LARGE,
+                            format!("{op}/heights/step_down"),
+                            format!(
+                                "the engraving's passes hold more than {} points; select \
+                                 fewer curves or cut in fewer passes (a larger step_down)",
+                                profile::MAX_POINTS
+                            ),
+                        )
+                    })?;
                 let (mut points, mut bends) = whole.lift(z);
                 if lift_out
-                    && material > z
+                    && top > z
                     && let Some(&last) = points.last()
                 {
                     if !bends.is_empty() {
                         bends.push(Bend::Straight);
                     }
-                    points.push(Vec3::new(last.x, last.y, material));
+                    points.push(Vec3::new(last.x, last.y, top));
                 }
                 chains.push(Chain {
                     points,
@@ -184,7 +228,11 @@ impl Strategy for Engrave {
                     feed_scale: Vec::new(),
                     power: Vec::new(),
                 });
-                prev = z;
+                // A flat end mill's slot takes its body: the next pass may come down in it.
+                // Every other cutter left its line, and the stock beside it is at the top.
+                if !lift_out {
+                    prev = z;
+                }
             }
             group += 1;
         }

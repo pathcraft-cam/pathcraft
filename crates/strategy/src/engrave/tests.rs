@@ -192,27 +192,36 @@ fn arcs_stay_arcs() {
     assert!((center.xy() - v(30.0, 10.0)).length() < 1e-9);
 }
 
-/// Each curve is a group of its own, cut level by level before the next curve.
+/// Each curve is a group of its own, cut level by level before the next curve. A V-bit left
+/// every line it cut, so each pass comes down above the stock top (whose material stands
+/// beside the line); a flat end mill's slot holds its body, and a deeper pass comes down to
+/// the pass before.
 #[test]
 fn step_downs_cut_each_curve_depth_first() {
     let mut c = ctx(vec![open(&[(0.0, 0.0), (10.0, 0.0)]), square()]);
     c.heights.bottom = Some(-0.9);
     c.heights.step_down = Some(0.4);
-    let p = plan(&engrave(), &c).unwrap();
-    let got: Vec<(usize, f64, f64)> = p
-        .toolpath
-        .chains
-        .iter()
-        .map(|c| (c.group, c.points[0].z, c.material_top))
-        .collect();
     let z = [-0.3, -0.6, -0.9];
-    let tops = [0.0, -0.3, -0.6];
-    assert_eq!(got.len(), 6);
-    for (k, &(group, level, top)) in got.iter().enumerate() {
-        assert_eq!(group, k / 3);
-        assert!((level - z[k % 3]).abs() < 1e-12, "{got:?}");
-        assert!((top - tops[k % 3]).abs() < 1e-12, "{got:?}");
+    for (cutter, tops) in [
+        (vbit(90.0), [0.0, 0.0, 0.0]),
+        (Cutter::Flat { d: 1.0 }, [0.0, -0.3, -0.6]),
+    ] {
+        c.tool.cutter = cutter;
+        let p = plan(&engrave(), &c).unwrap();
+        let got: Vec<(usize, f64, f64)> = p
+            .toolpath
+            .chains
+            .iter()
+            .map(|c| (c.group, c.points[0].z, c.material_top))
+            .collect();
+        assert_eq!(got.len(), 6);
+        for (k, &(group, level, top)) in got.iter().enumerate() {
+            assert_eq!(group, k / 3);
+            assert!((level - z[k % 3]).abs() < 1e-12, "{got:?}");
+            assert!((top - tops[k % 3]).abs() < 1e-12, "{cutter:?} {got:?}");
+        }
     }
+    c.tool.cutter = vbit(90.0);
     // Without a step-down the line is cut in one pass.
     c.heights.step_down = None;
     assert_eq!(plan(&engrave(), &c).unwrap().toolpath.chains.len(), 2);
@@ -274,62 +283,59 @@ fn the_cut_width_at_depth_comes_from_the_tools_profile() {
     );
 }
 
-/// A cutter narrower at the top of its cut than its body leaves its line at feed, straight up
-/// to the material top, on every level: a rapid's tool is the body's cylinder, which holds the
-/// material beside the line. A flat end mill, and a cone cutting with its body, end at depth.
+/// A cutter narrower at its tip than its body leaves its line at feed, straight up to the
+/// stock top, on every pass, also where its body cuts the full width at the surface: a
+/// rapid's tool is the body's cylinder from the tip, which holds the material the tip left
+/// beside the line (regression: a shallow pass of a cutter whose last pass cut with its full
+/// body ended in its line). A flat end mill ends at depth.
 #[test]
-fn a_cutter_narrower_than_its_body_feeds_up_out_of_its_line() {
+fn a_cutter_narrower_at_its_tip_than_its_body_feeds_up_out_of_its_line() {
     let line = |cutter: Cutter, bottom: f64| {
         let mut c = ctx(vec![open(&[(0.0, 0.0), (10.0, 0.0)]), quarter_arc()]);
         c.tool.cutter = cutter;
         c.heights.bottom = Some(bottom);
         c.heights.step_down = Some(-bottom / 2.0);
-        c.stock.max.z = 1.0; // material above the operation's top
-        c.heights.top = Some(0.0);
         plan(&engrave(), &c).unwrap()
     };
-    for cutter in [
-        vbit(60.0),
-        Cutter::Engraver {
-            d: 3.175,
-            angle: 30.0,
-            tip_flat: 0.2,
-        },
-        Cutter::Ball { d: 3.0 },
-        Cutter::Bull { d: 3.0, r: 1.0 },
+    let engraver = Cutter::Engraver {
+        d: 1.0,
+        angle: 90.0,
+        tip_flat: 0.2,
+    };
+    for (cutter, bottom) in [
+        (vbit(60.0), -0.4),
+        (
+            Cutter::Engraver {
+                d: 3.175,
+                angle: 30.0,
+                tip_flat: 0.2,
+            },
+            -0.4,
+        ),
+        (Cutter::Ball { d: 3.0 }, -0.4),
+        (Cutter::Bull { d: 3.0, r: 1.0 }, -0.4),
+        // 2 mm deep, a ball of 3 mm cuts with its full diameter, as does this cone's body
+        // 1 mm deep; the first pass of the engraver, 0.5 mm deep, does too, its second the
+        // same, and yet both leave the narrower line of the tip below.
+        (Cutter::Ball { d: 3.0 }, -2.0),
+        (engraver, -1.0),
+        (engraver, -0.6),
     ] {
-        let p = line(cutter, -0.4);
+        let p = line(cutter, bottom);
         assert_eq!(p.toolpath.chains.len(), 4);
         for c in &p.toolpath.chains {
             let n = c.points.len();
             let (end, lift) = (c.points[n - 2], c.points[n - 1]);
-            assert_eq!((lift.x, lift.y, lift.z), (end.x, end.y, 1.0), "{cutter:?}");
+            assert_eq!((lift.x, lift.y, lift.z), (end.x, end.y, 0.0), "{cutter:?}");
             assert!(end.z < 0.0 && c.bends_fit(), "{cutter:?}");
             assert_eq!(c.bend(n - 2), Bend::Straight);
+            assert_eq!(c.material_top, 0.0, "{cutter:?}");
         }
     }
-    for (cutter, bottom) in [
-        (Cutter::Flat { d: 1.0 }, -0.4),
-        // 2 mm deep, a ball of 3 mm cuts with its full diameter, as does this cone's body.
-        (Cutter::Ball { d: 3.0 }, -2.0),
-        (
-            Cutter::Engraver {
-                d: 1.0,
-                angle: 90.0,
-                tip_flat: 0.2,
-            },
-            -1.0,
-        ),
-    ] {
-        let p = line(cutter, bottom);
-        for c in &p.toolpath.chains {
-            let z = c.points[0].z;
-            assert!(
-                c.points.iter().all(|p| p.z == z),
-                "{cutter:?}: {:?}",
-                c.points
-            );
-        }
+    let p = line(Cutter::Flat { d: 1.0 }, -0.4);
+    for c in &p.toolpath.chains {
+        let z = c.points[0].z;
+        assert!(c.points.iter().all(|p| p.z == z), "{:?}", c.points);
     }
 }
 
@@ -374,15 +380,56 @@ fn the_depth_stays_within_the_cutting_length() {
         "the engraving is 3.01 mm deep, more than the cutting length (flute_length) 3 mm of \
          tool T3 (engraving)"
     );
-    // The depth is measured from the operation's top.
-    c.heights.top = Some(-1.0);
-    c.heights.bottom = Some(-3.5);
-    let p = plan(&engrave(), &c).unwrap();
-    assert!(width_info(&p).message.contains("2.5 mm deep"));
+}
+
+/// The line is cut into the stock top: a `heights.top` may repeat it, and any other is
+/// refused, never measured from (regression: a top 1 mm below the stock top let the tool
+/// 3.5 mm into the stock with 3 mm flutes, and reported the line narrower than it is).
+#[test]
+fn a_top_other_than_the_stock_top_is_unsupported() {
+    let mut c = ctx(vec![open(&[(0.0, 0.0), (10.0, 0.0)])]);
+    c.heights.top = Some(0.0);
+    assert!(plan(&engrave(), &c).is_ok());
+    for top in [-1.0, 0.5] {
+        c.heights.top = Some(top);
+        c.heights.bottom = Some(top - 0.5);
+        let e = plan(&engrave(), &c).unwrap_err();
+        assert_eq!(e.code, code::UNSUPPORTED, "{top}");
+        assert_eq!(e.pointer, "/setups/0/operations/0/heights/top");
+        assert_eq!(
+            e.message,
+            format!(
+                "an engraving is cut into the stock top (0): a top of {top} is not \
+                 implemented (engraving a surface an earlier operation lowered needs the \
+                 material it left); remove `heights.top`"
+            )
+        );
+    }
+    c.heights.top = Some(f64::NAN);
+    let e = plan(&engrave(), &c).unwrap_err();
     assert_eq!(
-        p.toolpath.chains[0].material_top, 0.0,
-        "the stock top is above"
+        (e.code, e.pointer.as_str()),
+        (code::INVALID_VALUE, "/setups/0/operations/0/heights/top")
     );
+}
+
+/// The passes of all curves together hold at most `profile::MAX_POINTS` points: a curve of
+/// 300 vertices in 10 000 passes is `too_large`, not 3 million points.
+#[test]
+fn the_points_of_all_passes_are_bounded() {
+    let pts: Vec<(f64, f64)> = (0..300)
+        .map(|k| (f64::from(k) * 0.1, f64::from(k % 2)))
+        .collect();
+    let mut c = ctx(vec![open(&pts)]);
+    c.heights.bottom = Some(-3.0);
+    c.heights.step_down = Some(0.0003);
+    let e = plan(&engrave(), &c).unwrap_err();
+    assert_eq!(e.code, code::TOO_LARGE);
+    assert_eq!(e.pointer, "/setups/0/operations/0/heights/step_down");
+    assert!(e.message.contains("2000000 points"), "{e}");
+    // A tenth of the passes fit.
+    c.heights.step_down = Some(0.003);
+    assert_eq!(plan(&engrave(), &c).unwrap().toolpath.chains.len(), 1000);
 }
 
 #[test]

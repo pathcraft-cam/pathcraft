@@ -670,8 +670,8 @@ pub struct Tabs {
 
 /// Engraves the selected curves of a 2D part: the tool's tip follows each curve on centre at
 /// `heights.bottom`, open curves as they are drawn and closed ones as loops, with an end mill, a
-/// V-bit or an engraver. The line is as wide as the cutter is at the depth below `heights.top`,
-/// which the run reports. `heights.step_down` cuts deep lines in several passes (default: one
+/// V-bit or an engraver, into the stock top (a `heights.top` other than it is unsupported). The
+/// line is as wide as the cutter is at that depth, which the run reports. `heights.step_down` cuts deep lines in several passes (default: one
 /// pass); the allowances do not apply.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

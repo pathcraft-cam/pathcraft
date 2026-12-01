@@ -749,7 +749,8 @@ fn profile_drill_and_rotary_values_go_through_the_engine() {
 
 /// The Toolpaths tab adds an engraving (M5.3): its editor shows what an engraving has (a
 /// bottom, a step down that defaults to one pass, a plunge or ramp entry) and not what the
-/// validator refuses for it (allowances, leads), and the operation it adds is an `engrave`.
+/// strategy refuses for it (a top, allowances, leads), and the operation it adds is an
+/// `engrave`.
 #[test]
 fn an_engraving_is_added_from_the_ribbon() {
     let mut h = ui(shell_with(files()));
@@ -770,8 +771,9 @@ fn an_engraving_is_added_from_the_ribbon() {
         click(&mut h, "Advanced operation fields");
     }
     assert!(h.query_by_label("Step down (mm)").is_some());
-    assert!(h.query_by_label("Top (mm)").is_some());
     for absent in [
+        // Cut into the stock top: another top is unsupported.
+        "Top (mm)",
         "Allowance XY (mm)",
         "Allowance Z (mm)",
         "Lead-in",

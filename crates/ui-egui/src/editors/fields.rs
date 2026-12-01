@@ -871,6 +871,8 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     match kind {
         // A raster has no top: it follows the part in one pass.
         "dropcutter" => {}
+        // An engraving is cut into the stock top; another top is unsupported.
+        "engrave" => {}
         // A waterline's first level is one step below the part's top.
         "waterline" => heights.push(
             Field::num("Top (mm)", "/heights/top")
