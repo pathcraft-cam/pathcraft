@@ -1086,57 +1086,335 @@ fn a_descent_that_is_written_as_pure_z_is_checked_against_max_plunge() {
     assert!(text.contains("G1 X0.001 Z-1 F900\nG1 Z0\n"), "{text}");
 }
 
-/// Every dialect there is refuses laser work, at the item, and writes nothing: neither the
-/// laser item nor a move's beam power is dropped to post the rest (AGENTS.md rule 2).
-#[test]
-fn laser_work_is_unsupported_by_every_dialect_never_posted_without_its_power() {
-    use pathcraft_ir::LaserMode;
-    let laser = |mode| Item::Laser {
+fn laser(mode: pathcraft_ir::LaserMode) -> Item {
+    Item::Laser {
         tool: "diode".into(),
         mode,
-    };
-    let beam = |power: f64, x: f64| mv(MoveKind::Beam { f: 1500.0, power }, at(x, 0.0, 5.0));
-    let mut with_machine_laser = machine();
-    with_machine_laser.laser = Some(pathcraft_job::MachineLaser {
-        s_full: 1000.0,
-        power_min: 0.0,
-        power_max: 1.0,
+    }
+}
+
+fn beam(power: f64, x: f64, y: f64) -> Item {
+    mv(MoveKind::Beam { f: 1500.0, power }, at(x, y, 0.0))
+}
+
+/// The test machine with a laser of `s_full` and a power range.
+fn laser_machine(s_full: f64, power_min: f64, power_max: f64) -> Machine {
+    let mut m = machine();
+    m.laser = Some(pathcraft_job::MachineLaser {
+        s_full,
+        power_min,
+        power_max,
     });
-    for d in dialects::all() {
-        let id = d.id;
-        for m in [machine(), with_machine_laser.clone()] {
-            // A laser program: armed, a burning move, the beam off, disarmed.
-            let p = program(vec![
-                laser(LaserMode::Dynamic),
-                rapid(10.0, 0.0, 5.0),
-                beam(0.6, 20.0),
-                beam(0.0, 25.0),
-                laser(LaserMode::Off),
-            ]);
-            let e = run(&p, &m, &d).unwrap_err();
-            assert_eq!(e.code, code::UNSUPPORTED, "{id}: {e}");
-            assert_eq!(
-                (e.op_id.as_deref(), e.block, e.item),
-                (Some("op-1"), Some(0), Some(0)),
-                "{id}"
+    m
+}
+
+/// A laser program: armed, down to focus, two burning moves and a rapid straight after them,
+/// a third burning move with overscan at the beam off before the rapid, disarmed.
+fn laser_program() -> Program {
+    use pathcraft_ir::LaserMode;
+    program(vec![
+        laser(LaserMode::Dynamic),
+        rapid(10.0, 0.0, 5.0),
+        rapid(10.0, 0.0, 0.0),
+        beam(0.6, 20.0, 0.0),
+        beam(0.6, 20.0, 5.0),
+        rapid(20.0, 5.0, 5.0),
+        rapid(30.0, 5.0, 5.0),
+        rapid(30.0, 5.0, 0.0),
+        beam(0.25, 35.0, 5.0),
+        beam(0.0, 37.0, 5.0),
+        rapid(37.0, 5.0, 5.0),
+        laser(LaserMode::Off),
+    ])
+}
+
+/// A dialect without a laser mode refuses laser work, at the item, and writes nothing: neither
+/// the laser item nor a move's beam power is dropped to post the rest (AGENTS.md rule 2).
+#[test]
+fn laser_work_is_unsupported_by_a_dialect_without_laser_mode_never_posted_without_its_power() {
+    use pathcraft_ir::LaserMode;
+    let d = dialects::linuxcnc();
+    assert!(d.laser.is_none());
+    for m in [machine(), laser_machine(1000.0, 0.0, 1.0)] {
+        let e = run(&laser_program(), &m, &d).unwrap_err();
+        assert_eq!(e.code, code::UNSUPPORTED, "{e}");
+        assert_eq!(
+            (e.op_id.as_deref(), e.block, e.item),
+            (Some("op-1"), Some(0), Some(0))
+        );
+        assert!(
+            e.message.contains("linuxcnc") && e.message.contains("laser"),
+            "{e}"
+        );
+        // A laser after spindle work in one program: refused at the laser item.
+        let mut items = head(1);
+        items.extend([rapid(10.0, 0.0, 5.0), feed(600.0, 20.0, 0.0, 5.0)]);
+        items.push(Item::Spindle {
+            rpm: 0.0,
+            dir: SpindleDir::Off,
+        });
+        let first_laser = items.len();
+        items.extend([
+            laser(LaserMode::Dynamic),
+            beam(1.0, 30.0, 0.0),
+            laser(LaserMode::Off),
+        ]);
+        let e = run(&program(items), &m, &d).unwrap_err();
+        assert_eq!(e.code, code::UNSUPPORTED, "{e}");
+        assert_eq!(e.item, Some(first_laser));
+    }
+}
+
+/// GRBL in laser mode, byte for byte: the header names `$32=1` and `$30`, M4 arms with the beam
+/// dark, S is power × s_full on the burning lines, S0 before the rapid, M5 at the end, no
+/// spindle start, coolant or tool-change words.
+#[test]
+fn grbl_writes_a_laser_program_in_laser_mode() {
+    let files = run(&laser_program(), &laser_machine(1000.0, 0.0, 1.0), &grbl()).unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(
+        (files[0].tool, files[0].laser.as_deref()),
+        (0, Some("diode"))
+    );
+    assert_eq!(
+        files[0].text,
+        "(PathCraft job: block)\n\
+         (Laser: diode)\n\
+         (Laser mode: set $32=1 and $30=1000 before running)\n\
+         (Fit the laser, then set Z zero at its focus before running)\n\
+         G21\n\
+         G17 G90 G91.1 G94\n\
+         G40 G80 G49\n\
+         G54\n\
+         G0 Z5\n\
+         M4 S0\n\
+         G0 X10 Y0\n\
+         G0 Z0\n\
+         G1 X20 F1500 S600\n\
+         G1 Y5\n\
+         S0\n\
+         G0 Z5\n\
+         G0 X30\n\
+         G0 Z0\n\
+         G1 X35 S250\n\
+         G1 X37 S0\n\
+         G0 Z5\n\
+         M5\n\
+         M5\n\
+         G0 Z5\n\
+         M30\n"
+    );
+}
+
+/// Constant power (M3) is refused: it keeps the beam burning while the machine stands still, and
+/// the oracle blocks it (W-LASERM3). Nothing is written.
+#[test]
+fn grbl_refuses_constant_laser_power() {
+    use pathcraft_ir::LaserMode;
+    let p = program(vec![
+        laser(LaserMode::Constant),
+        rapid(10.0, 0.0, 5.0),
+        rapid(10.0, 0.0, 0.0),
+        beam(0.5, 20.0, 0.0),
+        laser(LaserMode::Off),
+    ]);
+    let e = run(&p, &laser_machine(1000.0, 0.0, 1.0), &grbl()).unwrap_err();
+    assert_eq!((e.code, e.item), (code::UNSUPPORTED, Some(0)), "{e}");
+    assert!(e.message.contains("M4") && e.message.contains("M3"), "{e}");
+}
+
+/// A machine without a laser cannot be told a power: `machine`, at the laser item.
+#[test]
+fn a_laser_program_needs_a_machine_with_a_laser() {
+    let e = run(&laser_program(), &machine(), &grbl()).unwrap_err();
+    assert_eq!((e.code, e.item), (code::MACHINE, Some(0)), "{e}");
+    for s_full in [0.0, -1.0, 1000.5, f64::NAN] {
+        let e = run(&laser_program(), &laser_machine(s_full, 0.0, 1.0), &grbl()).unwrap_err();
+        assert_eq!((e.code, e.item), (code::MACHINE, Some(0)), "{s_full}: {e}");
+    }
+}
+
+fn first_burn(text: &str) -> &str {
+    text.lines()
+        .find(|l| l.starts_with("G1") && l.contains(" S") && !l.ends_with(" S0"))
+        .unwrap()
+}
+
+/// S is power × s_full; a burning power outside the machine's range is `power_limit` at its
+/// move; rounding never leaves the range (the S on the grid next to the nearest, inside it), and
+/// a burning power whose nearest S is S0 is an error, never a dark move.
+#[test]
+fn beam_power_is_written_within_the_machine_range_or_refused() {
+    use pathcraft_ir::LaserMode;
+    let one = |power: f64| {
+        program(vec![
+            laser(LaserMode::Dynamic),
+            rapid(10.0, 0.0, 5.0),
+            rapid(10.0, 0.0, 0.0),
+            beam(power, 20.0, 0.0),
+            laser(LaserMode::Off),
+        ])
+    };
+    let post_one = |power: f64, m: &Machine| run(&one(power), m, &grbl());
+    // Plain scaling.
+    let m = laser_machine(12000.0, 0.0, 1.0);
+    let text = &post_one(0.6, &m).unwrap()[0].text;
+    assert_eq!(first_burn(text), "G1 X20 F1500 S7200");
+    assert!(text.contains("(Laser mode: set $32=1 and $30=12000 before running)"));
+    // Full power.
+    let text = &post_one(1.0, &m).unwrap()[0].text;
+    assert_eq!(first_burn(text), "G1 X20 F1500 S12000");
+    // Outside the machine's range: refused at the move.
+    let m = laser_machine(1000.0, 0.2, 0.8);
+    for power in [0.1, 0.81] {
+        let e = post_one(power, &m).unwrap_err();
+        assert_eq!(
+            (e.code, e.item),
+            (code::POWER_LIMIT, Some(3)),
+            "{power}: {e}"
+        );
+    }
+    // Rounding to the nearest S would leave the range: 0.5 × 255 = 127.5 rounds to 128, which
+    // is above 0.5; 127 is written. At the low end 0.1 × 255 = 25.5 rounds to 26 (inside).
+    let m = laser_machine(255.0, 0.1, 0.5);
+    assert_eq!(
+        first_burn(&post_one(0.5, &m).unwrap()[0].text),
+        "G1 X20 F1500 S127"
+    );
+    assert_eq!(
+        first_burn(&post_one(0.1, &m).unwrap()[0].text),
+        "G1 X20 F1500 S26"
+    );
+    let m = laser_machine(255.0, 0.102, 1.0);
+    // 0.102 × 255 = 26.01 rounds to 26 (0.10196, below the range): 27 is written.
+    assert_eq!(
+        first_burn(&post_one(0.102, &m).unwrap()[0].text),
+        "G1 X20 F1500 S27"
+    );
+    // A range narrower than one S step: no S fits.
+    let m = laser_machine(10.0, 0.52, 0.58);
+    let e = post_one(0.55, &m).unwrap_err();
+    assert_eq!(e.code, code::POWER_LIMIT, "{e}");
+    // A burning power that would be written as S0.
+    let m = laser_machine(1000.0, 0.0, 1.0);
+    let e = post_one(0.0004, &m).unwrap_err();
+    assert_eq!((e.code, e.item), (code::UNSUPPORTED, Some(3)), "{e}");
+    assert!(e.message.contains("S0"), "{e}");
+    // 0 is always allowed: the beam off.
+    let m = laser_machine(1000.0, 0.2, 0.8);
+    let text = &post_one(0.0, &m).unwrap()[0].text;
+    assert!(text.contains("G1 X20 F1500\n"), "{text}");
+}
+
+/// A laser file writes no coolant words: a coolant item there is refused, not dropped.
+#[test]
+fn a_laser_file_refuses_coolant() {
+    use pathcraft_ir::LaserMode;
+    let p = program(vec![
+        laser(LaserMode::Dynamic),
+        Item::Coolant {
+            flood: false,
+            mist: true,
+        },
+        laser(LaserMode::Off),
+    ]);
+    let e = run(&p, &laser_machine(1000.0, 0.0, 1.0), &grbl()).unwrap_err();
+    assert_eq!((e.code, e.item), (code::UNSUPPORTED, Some(1)), "{e}");
+}
+
+/// Milling then laser work: the laser gets a file of its own (the controller switches to laser
+/// mode between them), the milling file is unchanged, and the laser file has no spindle start,
+/// coolant or tool-change words. The lines map to the laser file.
+#[test]
+fn milling_and_laser_work_go_to_separate_files() {
+    use pathcraft_ir::LaserMode;
+    let mut items = small().blocks.remove(0).items;
+    let first_laser = items.len();
+    items.extend(laser_program().blocks.remove(0).items);
+    let p = program(items);
+    let input_names = BTreeMap::from([(1, "6 mm flat (2F)".to_owned())]);
+    let m = laser_machine(1000.0, 0.0, 1.0);
+    let d = grbl();
+    let posted = post_mapped(&PostInput {
+        program: &p,
+        start: at(0.0, 0.0, 5.0),
+        safe_z: 5.0,
+        machine: &m,
+        dialect: &d,
+        wcs: WcsRegister::G54,
+        job_name: "block",
+        tool_names: &input_names,
+    })
+    .unwrap();
+    let files = &posted.files;
+    assert_eq!(files.len(), 2);
+    assert_eq!(
+        files[0].text,
+        run(&small(), &machine(), &grbl()).unwrap()[0].text
+    );
+    assert_eq!((files[0].tool, files[0].laser.as_deref()), (1, None));
+    assert_eq!(
+        (files[1].tool, files[1].laser.as_deref()),
+        (0, Some("diode"))
+    );
+    let alone = run(&laser_program(), &m, &d).unwrap();
+    assert_eq!(files[1].text, alone[0].text);
+    for line in files[1].text.lines().filter(|l| !l.starts_with('(')) {
+        for word in line.split(' ') {
+            assert!(
+                !["M3", "M7", "M8", "M9", "M6"].contains(&word) && !word.starts_with('T'),
+                "{line}"
             );
-            assert!(e.message.contains(id) && e.message.contains("laser"), "{e}");
-            // A laser after spindle work in one program: refused at the laser item.
-            let mut items = head(1);
-            items.extend([rapid(10.0, 0.0, 5.0), feed(600.0, 20.0, 0.0, 5.0)]);
-            items.push(Item::Spindle {
-                rpm: 0.0,
-                dir: SpindleDir::Off,
-            });
-            let first_laser = items.len();
-            items.extend([
-                laser(LaserMode::Constant),
-                beam(1.0, 30.0),
-                laser(LaserMode::Off),
-            ]);
-            let e = run(&program(items), &m, &d).unwrap_err();
-            assert_eq!(e.code, code::UNSUPPORTED, "{id}: {e}");
-            assert_eq!(e.item, Some(first_laser), "{id}");
         }
     }
+    // The laser item's line (M4 S0) maps to file 1.
+    let arm = posted.lines.iter().find(|l| l.item == first_laser).unwrap();
+    assert_eq!(arm.file, 1);
+    let line = files[1]
+        .text
+        .lines()
+        .nth(arm.first + arm.count - 2)
+        .unwrap();
+    assert_eq!(line, "M4 S0");
+    // Back to milling after the laser: a new milling file.
+    let mut items = laser_program().blocks.remove(0).items;
+    items.extend(small().blocks.remove(0).items);
+    let files = run(&program(items), &m, &d).unwrap();
+    assert_eq!(
+        files.iter().map(|f| f.laser.is_some()).collect::<Vec<_>>(),
+        [true, false]
+    );
+    let _ = LaserMode::Off;
+}
+
+/// A burning arc is written as G2/G3 with its S word; every rapid after burning is preceded by S0.
+#[test]
+fn a_burning_arc_carries_its_power() {
+    use pathcraft_ir::LaserMode;
+    let p = program(vec![
+        laser(LaserMode::Dynamic),
+        rapid(10.0, 0.0, 5.0),
+        rapid(10.0, 0.0, 0.0),
+        Item::Move(Move {
+            kind: MoveKind::Beam {
+                f: 1200.0,
+                power: 0.5,
+            },
+            shape: Shape::Arc {
+                center: Vec3::new(0.0, 0.0, 0.0),
+                normal: UnitVec3::Z,
+                ccw: true,
+                turns: 0,
+            },
+            to: at(0.0, 10.0, 0.0),
+            hint: vec![],
+        }),
+        rapid(0.0, 10.0, 5.0),
+        laser(LaserMode::Off),
+    ]);
+    let text = &run(&p, &laser_machine(1000.0, 0.0, 1.0), &grbl()).unwrap()[0].text;
+    assert!(
+        text.contains("G0 Z0\nG3 X0 Y10 I-10 J0 F1200 S500\nS0\nG0 Z5\n"),
+        "{text}"
+    );
 }
