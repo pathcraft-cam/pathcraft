@@ -571,9 +571,10 @@ fn the_bounds_drop_the_least_recently_used_plan() {
     assert_eq!(session.len(), MAX_PLANS);
 }
 
-/// Rest machining and a pocket's feed modulation read the material; nothing else does.
+/// Rest machining, a pocket's feed modulation and drop-cutter finishing read the material;
+/// nothing else does.
 #[test]
-fn only_rest_machining_and_feed_modulation_read_the_material() {
+fn only_rest_machining_feed_modulation_and_dropcutter_read_the_material() {
     let reads = |v: Value| {
         let kind: OpKind = serde_json::from_value(v.clone()).unwrap();
         (v, pathcraft_strategy::reads_material(&kind))
@@ -586,7 +587,8 @@ fn only_rest_machining_and_feed_modulation_read_the_material() {
         (json!({ "pocket": {} }), false),
         (json!({ "pocket": { "rest": true } }), true),
         (json!({ "pocket": { "feed_modulation": true } }), true),
-        (json!({ "dropcutter": { "stepover": 1 } }), false),
+        // The shank and the holder clear the material (`dropcutter::body`).
+        (json!({ "dropcutter": { "stepover": 1 } }), true),
         (
             json!({ "dropcutter": { "stepover": 1, "rest": true } }),
             true,
@@ -599,7 +601,7 @@ fn only_rest_machining_and_feed_modulation_read_the_material() {
 }
 
 /// Times a Calculate and, after an edit of the last operation, a Calculate again on
-/// `17-hemisphere-r25` and `18-stepped-bosses`: as they are (one Z-level rough; its feed
+/// `18-stepped-bosses` and `20-freeform`: as they are (one Z-level rough; its feed
 /// edited) and with a waterline finish added (its step-down edited). Then splits a run of the
 /// edited job into its stages, planning every operation (without the cache) and with the kept
 /// plans. Ignored; run it in a release build:
@@ -614,7 +616,7 @@ fn edit_timings() {
         "feeds": { "rpm": 18000, "cut": 1000, "plunge": 300 },
         "heights": { "step_down": 1 }
     });
-    for case in ["17-hemisphere-r25", "18-stepped-bosses"] {
+    for case in ["18-stepped-bosses", "20-freeform"] {
         for (added, last, changes) in [
             (None, "rough", json!({ "feeds": { "cut": 900 } })),
             (

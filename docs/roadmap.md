@@ -654,6 +654,17 @@ Items that belong to no work package yet. Remove an item when a package takes it
   fewer `--jobs`), every finding fixed with its regression test or, in the oracle's paths, filed
   as an `oracle` issue (docs/workflow.md, "Fuzzing"). The targets have run for 15 to 20 minutes
   each.
+- A V-carving has no derived part: `pathcraft-reference` (D36, an owner path) takes every
+  removal straight down to a flat bottom, so a setup with a `vcarve` runs only with a
+  `verify_part`, a 3D model of the carved shape, which a user who starts from a drawing does
+  not have (the corpus builds its own, `carved_plate`). Deriving the carved shape there (the
+  regions' walls at the bit's angle, limited by the depth limits) is oracle-path work the
+  owner assigns; until then `job.run` refuses such a setup at `verify_part`.
+- A V-bit leaves its groove by a feed move: the oracle sweeps every rapid as the cylinder of
+  the cutter's body from its tip (oracle.md §2), which a cone's own groove does not hold, so
+  `vcarve` ends each chain with a move up to the stock top at the plunge feed. Whether a
+  straight rapid up along the axis may be swept as the cone is the owner's (the oracle's
+  paths).
 - Publishing the docs site (M5.33): CI builds it from every commit and keeps it as the
   `docs-site` artifact only. Where it goes (GitHub Pages needs a public repository or a paid
   plan for a private one; another host), under which address, and from which branch or tag is
@@ -756,16 +767,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 **3D strategies**
 
-- The D53 job on the hemisphere R25 (`corpus/17-hemisphere-r25`; test
-  `the_d53_job_on_the_hemisphere_r25_leaves_the_analytic_scallop_and_covers_99_percent`,
-  about 50 s): ball R3, raster at stepover 1.0 mm up to 45°, waterline at step-down 0.8 mm
-  from 45°. The scallop near the top lies in the oracle.md §3 band (0.0343 mm normal to the
-  sphere, band [0.0310, 0.0375]) and the coverage within scallop_max + tol is 99.877 %. The
-  part's corpus job is Z-level roughing; making the D53 job its corpus job is open.
-  Constant-scallop
-  waterline levels are a
-  generator option D54 left open: at step-down 1.0 mm the waterline leaves normal cusps above
-  scallop_max + tol between 45° and about 51°.
+- Constant-scallop waterline levels are a generator option D54 left open: at step-down 1.0 mm
+  the waterline leaves normal cusps above scallop_max + tol between 45° and about 51° (the
+  corpus job of `17-hemisphere-r25`, the D53 job, steps down 0.8 mm).
 - The oracle's target beside a wall (oracle path): the allowance is dilated from part cell
   centres, so on a wall along a cell boundary the outermost 0.05 mm strip of the allowance a
   roughing leaves reads as leftover up to the wall's height (`18-stepped-bosses`,
@@ -775,12 +779,26 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Drop-cutter finishing certifies moves exactly where the widened cutter's bound holds, else by
   mid and quarter points; extending `DropCutter::above_along` (exact for level moves) to sloped
   moves would certify every move of a pass.
-- Drop-cutter finishing checks neither shank nor holder against the part; only verification
-  finds a wide shank or a short stickout in a deep pocket.
-- Waterline: free space narrower than the CL-net's spacing can get no loop and no diagnostic (the
-  oracle sees the leftover); a check against `zlevel::material` or a finer net would find it.
+- Waterline refuses a whole operation whose stock depth exceeds the stickout, or the flute
+  length with a shank wider than the cutter; dropping the shank and holder onto the part per
+  loop, as drop-cutter finishing does (`dropcutter::body`), would accept the jobs where they
+  stay clear and report the loops they lift.
+- Waterline: of the free space between the CL-net's nodes (`waterline::narrow` finds, traces
+  or reports it), two kinds get neither a loop nor a diagnostic: open space that holds no node
+  (only a rounded cutter's tip enters it, by at most spacing² / (8 · radius)), and the end of a
+  taper (two walls closing to the tool's width) narrower than the finer net that traces it. The
+  space out of reach is found on the net's nodes, so a blind slot shorter than about 1.4 tool
+  radii plus the spacing is not named, and an inside corner never is.
   Every loop ends with a feed up to the stock top; the in-process material
   (`strategy::material`), which a `rest` raster reads, would let it and a plain raster stop lower.
+- Waterline loops cut a sharp corner of the free space short: the net's contour joins the
+  crossings of a cell's edges, and a loop is refined only where a move would touch the part,
+  never outwards. In a square pocket with vertical walls the loop passes the corner of the
+  tool-centre square at 0.646 mm for a 6 mm flat end mill (spacing 0.75 mm; loop area 204.06 of
+  204.38 mm²) and at 0.296 mm for a 3 mm one (spacing 0.375 mm), so the walls keep material
+  beside every inside corner, without a diagnostic. On the finer net of `waterline::narrow` a
+  0.396 mm square came out 4 % small. A vertex where two boundary pieces of a cell meet would
+  close it.
 - Oracle run time for rounded cutters (oracle path): one waterline loop of about 200 moves takes
   about 90 s with a bull-nose in the test build; the waterline tests are the suite's slowest.
 
@@ -870,10 +888,43 @@ Items that belong to no work package yet. Remove an item when a package takes it
   2.2 s at 0.05 mm (release build; the stepped test part so planned, most of the time in the
   arrangements of the union's leaves), and an operation that reads it pays that on every
   level.
-- Adaptive passes on Z-levels take a flat end mill only and not `rest`; a level cuts what a
-  level above left uncut at more than one step's depth; the area named for a part of a
-  level's region too narrow for a pass is `rest::pieces`' estimate (36 mm² for a channel of
-  67 mm² in the tests).
+- Adaptive passes on Z-levels take a flat end mill only and not `rest`; the area named for a
+  part of a level's region too narrow for a pass is `rest::pieces`' estimate (36 mm² for a
+  channel of 67 mm² in the tests). Material a level above left that a lower level would cut is
+  cut a step at a time from the top with the lower level's region; where those steps cut part
+  of what a level above reported as unreachable, that warning still names its whole area, and
+  what the steps cannot cut is kept off and reported, with no plan to cut it later. The check
+  reads only a level's own material: material an earlier setup left hanging over a void (a
+  flipped setup) drops out of what the next level is checked against, and a pass through the
+  void under it is not measured, so a lower level can still cut it deeper than a step.
+
+**V-carving (`strategy::vcarve`)**
+
+- The carving starts at the stock top only: a `heights.top` below it (a sign carved into a
+  faced or pocketed surface) is `unsupported`. It needs the in-process material over the
+  regions, grown by the bit's body, to know that what stood above the surface is gone.
+- The oracle has judged V-carved straight-edged regions only, without a depth limit
+  (`22-vcarve-letters`, the engine's rectangle). Arcs, a depth-limited section and a tip flat
+  are checked by the strategy's own tests against the distance to the outline; a model of
+  such a carving for the oracle (a cone's facets on the right side of the surface, a groove
+  of the limited depth) is not built.
+  
+**Medial axis (`geom::medial`)**
+
+- A valid region is not resolved where the axis turns around the centre of a convex arc that
+  ends in a shallow convex corner: the bisector of the arc and the corner's other side is a
+  parabola with the centre as its focus, and the check that the points of neighbouring triangles
+  follow each other along the axis fails at every spacing. The error is
+  `UnresolvedCause::Resolution` at the arc's centre (never a guessed axis). 4 of 2063 valid
+  random outlines of 3 to 8 vertices with bulges up to ±1.2
+  (`arbitrary_boundaries_give_an_axis_or_an_error` run for 12 000 rounds: 4336, 5437, 6154 and
+  7634); the first is pinned in `bad_input_is_an_error_with_a_place`. Halving the spans around
+  such a failure, besides adding the points' feet, resolves two of the four and breaks another.
+- Two more kinds of valid region end the same way, as `UnresolvedCause::Resolution`: a keyhole
+  whose slot is narrower than 0.003 of the disc's radius (9 of 200 random ones; none of 400
+  from 0.003 to 0.02), and a star with a small polygon hole near its middle (3 of 2000 random
+  ones, rounds 102, 766 and 1003 of `holed_star` from the seed of
+  `stars_with_small_polygon_holes_have_the_axis_properties`).
 
 **Desktop UI, engine and front ends**
 

@@ -1,13 +1,13 @@
 {
   "$schema": "../../schemas/pathcraft.job-1.json",
   "schema": "pathcraft.job/1",
-  "meta": { "name": "17-hemisphere-r25", "notes": "A hemisphere R25 on a 54 x 54 x 10 mm block, roughed level by level from 36 mm stock with a 6 mm end mill, leaving 0.3 mm. Its steep-and-shallow finishing job (D53) is built by the tests in crates/engine/src/corpus_3d_tests.rs." },
+  "meta": { "name": "17-hemisphere-r25", "notes": "A hemisphere R25 on a 54 x 54 x 10 mm block, finished from 36 mm stock with a 6 mm ball (the steep-and-shallow job of D53): raster finishing at stepover 1.0 mm where the part is shallower than 45 degrees, waterline at step-down 0.8 mm where it is steeper, down to the block top." },
   "machine": { "ref": { "id": "generic-grbl-300x300" } },
   "tools": [
     {
-      "id": "flat6",
+      "id": "ball6",
       "tool": {
-        "number": 1, "name": "6 mm flat", "cutter": { "kind": "flat", "d": 6 },
+        "number": 1, "name": "6 mm ball", "cutter": { "kind": "ball", "d": 6 },
         "flute_length": 30, "shank_d": 6, "stickout": 45, "gauge_length": 85,
         "flutes": 2, "center_cutting": true
       }
@@ -23,9 +23,15 @@
       "wcs": { "register": "G54", "origin": { "stock_corner": { "x": "min", "y": "min", "z": "top" } } },
       "operations": [
         {
-          "id": "rough", "tool": "flat6", "kind": { "zlevel": {} },
-          "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 },
-          "heights": { "step_down": 2, "allowance_xy": 0.3, "allowance_z": 0.3 }
+          "id": "shallow", "tool": "ball6",
+          "kind": { "dropcutter": { "stepover": 1.0, "slope": { "max_deg": 45 } } },
+          "feeds": { "rpm": 18000, "cut": 2000, "plunge": 300 }
+        },
+        {
+          "id": "steep", "tool": "ball6",
+          "kind": { "waterline": { "slope": { "min_deg": 45 } } },
+          "feeds": { "rpm": 18000, "cut": 2000, "plunge": 300 },
+          "heights": { "step_down": 0.8, "bottom": -26 }
         }
       ]
     }

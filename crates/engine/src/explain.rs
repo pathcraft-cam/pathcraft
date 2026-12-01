@@ -683,11 +683,55 @@ pub const EXPLANATIONS: &[Explanation] = &[
          target leaves less.",
     ),
     e(
+        "no_tab",
+        "A part without a tab",
+        "An outside profile with tabs goes around several regions that are closer together \
+         than the tool. This region has other regions on every side, so no path runs along it \
+         and it gets no tab; only the uncut material between the regions holds it.",
+        "Move the parts at least a tool diameter apart, or hold this part another way.",
+    ),
+    e(
+        "tab_not_bridged",
+        "Parts not joined to the stock",
+        "At the top of the tabs, the named parts are not connected to the stock around the cut. \
+         A tab's width is the span of the path left uncut, and the tool cuts its radius into \
+         it from either end, so a tab no wider than the tool keeps a piece of the wall but no \
+         bridge. A tab also joins nothing where it faces another part's tab or where another \
+         path cuts the stock behind it.",
+        "Make the tabs wider than the tool diameter, use more tabs, or move the parts further \
+         apart.",
+    ),
+    e(
+        "depth_limited",
+        "Carving depth limited",
+        "The region is wider here than the V-bit can carve to its walls: the depth stops at the \
+         bit's cutting depth, or at the operation's bottom height when that is higher. The tool \
+         follows the centre line at that depth, and the walls beside it are reported as not \
+         reached.",
+        "Use a wider or blunter V-bit, or make the region narrower.",
+    ),
+    e(
         "off_part",
         "Passes beyond the part",
         "Stretches of the passes have no part beneath the cutter; there the cutter runs at the \
          bottom height.",
         "Limit the region to the part, or check the bottom height.",
+    ),
+    e(
+        "shank_lift",
+        "Shank keeps the cutter off the part",
+        "Where the part is deeper than the flute length, or the space beside the cutter is \
+         narrower than the shank, the finishing pass lifts the tool so that the shank does not \
+         touch the part; the flutes leave the surface there uncut. The first place is marked.",
+        "Use a tool with longer flutes or a slimmer shank (a reduced-neck cutter) for that area.",
+    ),
+    e(
+        "holder_lift",
+        "Holder keeps the cutter off the part",
+        "Where the part rises above the tip by more than the stickout, the finishing pass lifts \
+         the tool so that the holder does not touch the part; the flutes leave the surface there \
+         uncut. The first place is marked.",
+        "Clamp the tool with a longer stickout or use a slimmer holder for that area.",
     ),
     e(
         "held_at_bottom",

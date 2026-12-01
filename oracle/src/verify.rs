@@ -8,6 +8,7 @@ use crate::engagement::Meter;
 use crate::engagement::OpSpan;
 use crate::engagement::PieceError;
 use crate::exact::ExactPart;
+use crate::fine::FineLog;
 use crate::fixture::FixtureFrame;
 use crate::fixture::Obstacle;
 use crate::fixture::ToolColumn;
@@ -565,6 +566,8 @@ fn empty_metrics(cell: f64) -> Metrics {
         achievable_surface: false,
         achievable_skipped_cells: 0,
         scallop_mm: None,
+        fine_cell_mm: None,
+        fine_cells: 0,
         laser_coverage_pct: None,
         laser_off_track_mm: None,
         part_closed: false,
@@ -631,6 +634,9 @@ pub(crate) struct Run<'a> {
     stopped: bool,
     /// The engagement measurement, when the caller asked for it.
     meter: Option<Meter>,
+    /// The feed-move log for the engraving region's fine cells, when a tool is a cone cutter
+    /// (oracle.md §3; [`crate::fine`]).
+    fine: Option<FineLog>,
     /// A laser program's input and its burning pieces (oracle.md §2b).
     laser: Option<LaserRun>,
 }
@@ -911,6 +917,8 @@ impl<'a> Run<'a> {
                 }
             }
         };
+        let fine = (checks && hm.is_some() && tools.values().any(|t| t.shape.cone().is_some()))
+            .then(|| FineLog::new(tol.cell_vbit_engraver_mm, tol.cell_cap));
         let pb = input.part.bbox();
         let work = match input.stock {
             StockShape::Box { min, max } => (
@@ -943,6 +951,7 @@ impl<'a> Run<'a> {
             cancel: cancel.clone(),
             stopped: false,
             meter: None,
+            fine,
             laser,
         }
     }
@@ -2021,6 +2030,9 @@ impl<'a> Run<'a> {
         };
         st.removed += c.contact.removed_volume;
         self.changed = union_rect(self.changed, c.changed);
+        if let Some(fine) = &mut self.fine {
+            fine.record(&tool.shape, s.from.p, s.to.p, tag);
+        }
         if c.contact.cells > 0
             && let (Some(meter), Some(e)) = (&mut self.meter, &engaged)
         {
@@ -2433,7 +2445,7 @@ impl<'a> Run<'a> {
         met.removed_volume_mm3 = removed * area;
         if shapes
             .iter()
-            .any(|s| !matches!(s, CutterShape::Flat { .. }))
+            .any(|s| matches!(s, CutterShape::Ball { .. } | CutterShape::Bull { .. }))
         {
             met.scallop_mm = Some(scallop);
         }
@@ -2442,7 +2454,46 @@ impl<'a> Run<'a> {
         } else {
             100.0
         };
-        for (tag, (depth, p)) in gouges {
+        // The engraving region on its fine cells (oracle.md §3): gouges the main grid's cells
+        // are too coarse to hold.
+        let mut fine_gouges = BTreeMap::new();
+        if let (Some(fine), Some(ex)) = (&self.fine, &self.exact)
+            && fine.active()
+        {
+            let r = fine.judge(&self.input.stock, ex, self.tol.gouge_mm, cancel)?;
+            match &r.skipped {
+                Some(why) => col.push(
+                    Finding::new(
+                        code::GRID_COARSENED,
+                        Severity::Warn,
+                        format!(
+                            "{why}; the engraving region is judged on the {} mm grid alone",
+                            g.cell
+                        ),
+                    )
+                    .value(g.cell)
+                    .limit(r.cell),
+                ),
+                None => {
+                    met.fine_cell_mm = Some(r.cell);
+                    met.fine_cells = r.cells;
+                }
+            }
+            for (depth, _) in r.gouges.values() {
+                met.max_gouge_mm = met.max_gouge_mm.max(*depth);
+            }
+            fine_gouges = r.gouges;
+        }
+        let fine_cell = self.tol.cell_vbit_engraver_mm;
+        for (tag, (depth, p), detail) in gouges
+            .into_iter()
+            .map(|(t, v)| (t, v, "heightmap".to_owned()))
+            .chain(
+                fine_gouges
+                    .into_iter()
+                    .map(|(t, v)| (t, v, format!("heightmap {fine_cell} mm"))),
+            )
+        {
             let (fi, line, column) = self
                 .moves
                 .get(tag as usize - 1)
@@ -2458,7 +2509,7 @@ impl<'a> Run<'a> {
                 .point(p[0], p[1], p[2])
                 .value(depth)
                 .limit(self.tol.gouge_mm)
-                .detail("heightmap"),
+                .detail(detail),
             );
         }
         // Leftover regions: 4-connected components of the mask (iterative flood fill).

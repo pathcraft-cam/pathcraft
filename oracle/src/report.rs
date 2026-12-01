@@ -199,6 +199,13 @@ pub struct Metrics {
     /// ball or bull-nose cutter.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scallop_mm: Option<f64>,
+    /// Cell size of the tiles over the engraving region (mm), when a cone cutter cut and the
+    /// region was judged on them (oracle.md §3).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fine_cell_mm: Option<f64>,
+    /// Cells of those tiles; omitted when 0.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub fine_cells: u64,
     /// Laser programs (oracle.md §2b): the share of the drawing the beam burns, in % (drawn
     /// lines by length, filled regions by area), and the farthest a burning move strays from
     /// the drawing (mm).
