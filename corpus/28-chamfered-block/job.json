@@ -2,7 +2,7 @@
   "$schema": "../../schemas/pathcraft.job-1.json",
   "schema": "pathcraft.job/1",
   "meta": {
-    "name": "23-chamfered-block",
+    "name": "28-chamfered-block",
     "notes": "A 60 x 40 x 12 mm block whose top edges are bevelled 2 mm at 45 degrees with a 90 degree chamfer mill, in two passes, the tip 0.5 mm below the bevel; verified against the mesh of the chamfered block."
   },
   "machine": {

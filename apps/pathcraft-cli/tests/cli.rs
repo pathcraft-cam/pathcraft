@@ -1007,7 +1007,7 @@ fn cli_and_mcp_run_adaptive_clearing_alike() {
 #[test]
 fn cli_and_mcp_run_a_chamfer_alike() {
     let d = tempdir("chamfer");
-    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/23-chamfered-block");
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/28-chamfered-block");
     for f in ["job.json", "part.dxf", "part.stl"] {
         std::fs::copy(corpus.join(f), d.join(f)).unwrap();
     }

@@ -893,7 +893,7 @@ const ENTRIES_CARVED: &[Entry] = &[Entry {
 /// The cone-cutter corpus (M5.5): operations that cut with a chamfer mill or a V-bit, each
 /// verified against a mesh of its finished shape (a part derived from a drawing has no bevel).
 const ENTRIES_CONE: &[Entry] = &[Entry {
-    name: "23-chamfered-block",
+    name: "28-chamfered-block",
     part: Source::Sheet(&[
         // The block's outline, 60 × 40 mm, sharp corners.
         Source::Dxf(|| {

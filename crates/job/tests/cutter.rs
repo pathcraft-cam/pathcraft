@@ -336,7 +336,7 @@ fn tool_entry_flat() -> ToolEntry {
 /// since for the operations that cut with a cone are named here.
 #[test]
 fn files_from_before_the_cone_kinds_read_unchanged() {
-    const SINCE: [&str; 2] = ["22-vcarve-letters", "23-chamfered-block"];
+    const SINCE: [&str; 2] = ["22-vcarve-letters", "28-chamfered-block"];
     let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
     let mut read = 0;
     for dir in std::fs::read_dir(&corpus).unwrap() {

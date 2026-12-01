@@ -1,4 +1,4 @@
-(PathCraft job: 23-chamfered-block)
+(PathCraft job: 28-chamfered-block)
 (Tool T1: 12 mm 90 degree chamfer mill)
 (Load this tool, then set Z zero for it before running)
 G21
