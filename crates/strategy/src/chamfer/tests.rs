@@ -275,7 +275,7 @@ fn the_depth_follows_the_angle_and_a_sharp_v_bit_runs_on_the_edge() {
         let d = (dx * dx + dy * dy).sqrt();
         // (Arcs of 0.001 mm are too small to post: the corners are mitred, further out.)
         assert!(
-            d >= WALL_MARGIN - 1e-9 && d < 1.5 * WALL_MARGIN,
+            (WALL_MARGIN - 1e-9..1.5 * WALL_MARGIN).contains(&d),
             "{q:?}: {d}"
         );
     }
