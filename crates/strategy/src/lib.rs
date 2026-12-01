@@ -97,6 +97,10 @@ pub mod code {
     /// operation's maximum depth) where the walls would ask for more (an info, with the
     /// deepest place; the walls it leaves uncut there are an `unreachable` warning).
     pub const DEPTH_LIMITED: &str = "depth_limited";
+    /// The bevels of two edges facing each other across a wall narrower than twice the bevel
+    /// width meet, so the wall's top is cut away (a warning, with the location, the wall's
+    /// width and how far the edge drops).
+    pub const BEVELS_MEET: &str = "bevels_meet";
 }
 
 /// Cutting chains along a fixed tool axis.

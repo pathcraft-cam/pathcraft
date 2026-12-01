@@ -7,7 +7,10 @@
 //! `geom::offset` (Liu et al. 2007) as `profile` uses it.
 //!
 //! The part is the set T of its regions, standing with vertical walls up to the edge height
-//! `top`. A bevel of width W is D = W / tan θ deep. The tip runs e (`tip_offset`) below the
+//! `top`, the stock top: a `heights.top` other than it is `unsupported`, since above a lower
+//! edge the cone widens into whatever stands higher beside it (a counterbore's wall around the
+//! hole at its floor), which needs the in-process material. A tip below the stock's bottom is
+//! an error at `width`. A bevel of width W is D = W / tan θ deep. The tip runs e (`tip_offset`) below the
 //! bevel's lower end, at `top` − D − e, so the flank and not the tip cuts the edge; the cone is
 //! then c = ρ(e) = a + e·tan θ wide at the bevel's lower end, and the tool centre runs on the
 //! boundary of T grown by c (`outside`: every selected region grown together, so that
@@ -31,6 +34,15 @@
 //! further than c from all paths lies on one. Each stretch longer than `MIN_STRETCH` is an
 //! `unreachable` warning with its location and length; its edge keeps material. An inside
 //! corner is rounded by the cone in any case.
+//!
+//! **Where bevels meet.** A wall narrower than the bevels cut into it loses its top: a rib
+//! between two outside edges, a wall between two pockets (`inside`), a corner sharper than 30°.
+//! Along each edge the material is measured along the edge's normal up to the first edge that
+//! faces it (normals at least 150° apart); a wall w wide with both edges bevelled keeps its top
+//! D · (1 − w / 2W) below the edge, with one edge bevelled (the tool does not reach the
+//! other) D · (1 − w / W). Each such stretch longer than `MIN_STRETCH` is a `bevels_meet`
+//! warning with its location, the wall's width and the drop. Only the selected regions bound
+//! the material; unselected geometry beside them is not seen (as in `profile`).
 //!
 //! The path keeps `WALL_MARGIN` off the walls and the tip the same margin above its height, so
 //! that no rounded coordinate cuts into the bevel (a tip 0.001 mm high narrows the flank by
@@ -97,6 +109,14 @@ const MIN_STRETCH: f64 = 0.25;
 
 /// Heights closer than this are equal.
 const EPS: f64 = 1e-9;
+
+/// A wall is narrower than its two bevels when it is narrower than twice the width by more
+/// than this (mm).
+const MEET_TOL: f64 = 0.01;
+/// Two edges face each other across a wall when their normals are at least 150° apart (the
+/// cosine of 150°): the sides of a rib or of a wall between pockets, and corners sharper
+/// than 30°. A convex corner of a larger angle is a mitre, not a wall.
+const OPPOSITE: f64 = -0.866_025_403_784_438_6;
 
 /// The cone of the operation's tool: tip radius `a`, tan of the half angle `t`, body radius
 /// `big_r` and the height `h` where the flank meets the body.
@@ -193,13 +213,11 @@ enum Unchecked {
 /// every path, where the flank that cuts the bevel's full width never comes. Edges are sampled
 /// every [`EDGE_STEP`] (further apart on long edges, to stay within [`MAX_CHECKS`]); stretches
 /// up to [`MIN_STRETCH`] are left out.
-fn unbevelled(
-    regions: &[Region],
-    paths: &[Traced],
-    off: f64,
-    cancel: &pathcraft_geom::Cancel,
-) -> Result<Vec<(Vec2, f64)>, Unchecked> {
-    let edges: Vec<(Vec2, Vec2)> = paths.iter().flat_map(Traced::edges).collect();
+/// The regions' boundaries, linearised and closed (the first point repeated at the end), each
+/// with its length, and their whole length. A boundary has its region on the left.
+type Loops = (Vec<(Vec<Vec2>, f64)>, f64);
+
+fn edge_loops(regions: &[Region]) -> Result<Loops, Unchecked> {
     let too_large = |e: pathcraft_geom::GeomError| Unchecked::TooLarge(e.to_string());
     let mut loops: Vec<(Vec<Vec2>, f64)> = Vec::new();
     let mut budget = MAX_POINTS;
@@ -218,54 +236,71 @@ fn unbevelled(
             }
         }
     }
-    // One distance per sample and path edge.
-    let step = EDGE_STEP.max(perimeter * edges.len() as f64 / MAX_CHECKS as f64);
+    Ok((loops, perimeter))
+}
+
+/// The sampling step along `perimeter` mm of edges when each sample is measured against
+/// `against` segments: [`EDGE_STEP`], or further apart to stay within [`MAX_CHECKS`];
+/// `too_large` beyond [`MAX_EDGE_STEP`].
+fn sample_step(perimeter: f64, against: usize, what: &str) -> Result<f64, Unchecked> {
+    let step = EDGE_STEP.max(perimeter * against as f64 / MAX_CHECKS as f64);
     if step.is_nan() || step > MAX_EDGE_STEP {
         return Err(Unchecked::TooLarge(format!(
-            "{perimeter:.0} mm of edges against {} path segments are too many to check where \
-             the tool fits",
-            edges.len()
+            "{perimeter:.0} mm of edges against {against} segments are too many to check {what}"
         )));
     }
-    let reach = off + REACH_TOL;
-    let reached = |p: Vec2| {
-        edges.iter().any(|&(a, b)| {
-            let d = b - a;
-            let dd = d.dot(d);
-            let t = if dd > 0.0 {
-                ((p - a).dot(d) / dd).clamp(0.0, 1.0)
+    Ok(step)
+}
+
+/// The points `each` apart along a closed loop (the k-th (k + ½)·`each` from its start), with
+/// the unit direction of the segment each lies on.
+fn samples(pts: &[Vec2], length: f64, step: f64) -> (Vec<(Vec2, Vec2)>, f64) {
+    let n = (length / step).ceil().max(1.0) as usize;
+    let each = length / n as f64;
+    let mut out = Vec::with_capacity(n);
+    let mut walked = 0.0;
+    let mut k = 0;
+    for w in pts.windows(2) {
+        let (Some(&a), Some(&b)) = (w.first(), w.get(1)) else {
+            continue;
+        };
+        let len = (b - a).length();
+        let dir = if len > 0.0 {
+            (b - a) * (1.0 / len)
+        } else {
+            Vec2::ZERO
+        };
+        while k < n && (k as f64 + 0.5) * each <= walked + len {
+            let t = if len > 0.0 {
+                (((k as f64 + 0.5) * each - walked) / len).clamp(0.0, 1.0)
             } else {
                 0.0
             };
-            (p - (a + d * t)).length() <= reach
-        })
-    };
+            out.push((a + (b - a) * t, dir));
+            k += 1;
+        }
+        walked += len;
+    }
+    (out, each)
+}
+
+fn unbevelled(
+    regions: &[Region],
+    paths: &[Traced],
+    off: f64,
+    cancel: &pathcraft_geom::Cancel,
+) -> Result<Vec<(Vec2, f64)>, Unchecked> {
+    let edges: Vec<(Vec2, Vec2)> = paths.iter().flat_map(Traced::edges).collect();
+    let (loops, perimeter) = edge_loops(regions)?;
+    // One distance per sample and path edge.
+    let step = sample_step(perimeter, edges.len(), "where the tool fits")?;
+    let reach = off + REACH_TOL;
+    let reached = |p: Vec2| near(&edges, p, reach);
     let mut out = Vec::new();
     for (pts, length) in &loops {
         cancel.check().map_err(|_| Unchecked::Cancelled)?;
-        let n = (length / step).ceil().max(1.0) as usize;
-        let each = length / n as f64;
-        // Sample k lies (k + ½)·each along the loop.
-        let mut samples: Vec<(Vec2, bool)> = Vec::with_capacity(n);
-        let mut walked = 0.0;
-        let mut k = 0;
-        for w in pts.windows(2) {
-            let (Some(&a), Some(&b)) = (w.first(), w.get(1)) else {
-                continue;
-            };
-            let len = (b - a).length();
-            while k < n && (k as f64 + 0.5) * each <= walked + len {
-                let t = if len > 0.0 {
-                    (((k as f64 + 0.5) * each - walked) / len).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                let p = a + (b - a) * t;
-                samples.push((p, reached(p)));
-                k += 1;
-            }
-            walked += len;
-        }
+        let (along, each) = samples(pts, *length, step);
+        let samples: Vec<(Vec2, bool)> = along.iter().map(|&(p, _)| (p, reached(p))).collect();
         let n = samples.len();
         let Some(start) = samples.iter().position(|s| s.1) else {
             // The whole loop: a hole or a pocket the tool does not fit in.
@@ -291,6 +326,142 @@ fn unbevelled(
                 out.push((mid, long));
             }
             run.clear();
+        }
+    }
+    Ok(out)
+}
+
+/// Whether `p` lies within `reach` of one of the path segments `edges`.
+fn near(edges: &[(Vec2, Vec2)], p: Vec2, reach: f64) -> bool {
+    edges.iter().any(|&(a, b)| {
+        let d = b - a;
+        let dd = d.dot(d);
+        let t = if dd > 0.0 {
+            ((p - a).dot(d) / dd).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (p - (a + d * t)).length() <= reach
+    })
+}
+
+/// A stretch of edge whose wall loses its top: its middle, its length (mm), the wall's width
+/// where the edge drops most, that drop (mm) and the stretch's sample points.
+struct Met {
+    at: Vec2,
+    length: f64,
+    width: f64,
+    drop: f64,
+    points: Vec<Vec2>,
+}
+
+/// Where the bevels cut a wall's top away: the stretches of the regions' edges whose material,
+/// measured along the edge's normal into it up to the first edge facing it ([`OPPOSITE`]), is
+/// narrower than the bevels cut into it by more than [`MEET_TOL`]: the bevel's `width` for each
+/// of its two edges the tool reaches (an edge further than `off` from every path in `edges`
+/// keeps its material). The bevels fall `depth` over `width`, so a wall w wide with both edges
+/// bevelled keeps its top `depth` · (1 − w / (2 · `width`)) below the edge, with one
+/// `depth` · (1 − w / `width`). The material is the regions (`outside`) or
+/// what is around them (`inside`), as far as the selected regions bound it. Stretches up to
+/// [`MIN_STRETCH`] are left out; a wall is seen from both its sides.
+#[allow(clippy::too_many_arguments)]
+fn meeting(
+    regions: &[Region],
+    outside: bool,
+    width: f64,
+    depth: f64,
+    edges: &[(Vec2, Vec2)],
+    off: f64,
+    cancel: &pathcraft_geom::Cancel,
+) -> Result<Vec<Met>, Unchecked> {
+    let (loops, perimeter) = edge_loops(regions)?;
+    // Each segment with the unit normal pointing into the material: boundaries have their
+    // region on the left.
+    let into = |d: Vec2| if outside { d.perp() } else { -d.perp() };
+    let segs: Vec<(Vec2, Vec2, Vec2)> = loops
+        .iter()
+        .flat_map(|(pts, _)| pts.windows(2))
+        .filter_map(|w| {
+            let (&a, &b) = (w.first()?, w.get(1)?);
+            let len = (b - a).length();
+            (len > 0.0).then(|| (a, b, into((b - a) * (1.0 / len))))
+        })
+        .collect();
+    let against = segs.len().saturating_add(edges.len());
+    let step = sample_step(perimeter, against, "where the bevels meet")?;
+    let reach = off + REACH_TOL;
+    // The wall's width from `p` along `n` and how far its top drops, when it drops.
+    let narrow = |p: Vec2, n: Vec2| -> Option<(f64, f64)> {
+        let mut first: Option<(f64, Vec2)> = None;
+        for &(a, b, n2) in &segs {
+            let e = b - a;
+            let den = n.cross(e);
+            if den.abs() < 1e-12 {
+                continue;
+            }
+            let t = (a - p).cross(e) / den;
+            let s = (a - p).cross(n) / den;
+            if t > 1e-6 && (-1e-9..=1.0 + 1e-9).contains(&s) && first.is_none_or(|f| t < f.0) {
+                first = Some((t, n2));
+            }
+        }
+        let (t, n2) = first?;
+        if t >= 2.0 * width - MEET_TOL || n.dot(n2) > OPPOSITE {
+            return None;
+        }
+        // The bevels on the wall's two sides, where the tool reaches them.
+        let sides = [p, p + n * t]
+            .iter()
+            .filter(|&&q| near(edges, q, reach))
+            .count();
+        let cut = sides as f64 * width;
+        (t < cut - MEET_TOL).then(|| (t, depth * (1.0 - t / cut)))
+    };
+    let mut out = Vec::new();
+    let mut flush = |run: &mut Vec<(Vec2, f64, f64)>, long: f64| {
+        if let Some(&(at, _, _)) = run.get(run.len() / 2)
+            && long > MIN_STRETCH
+        {
+            let (width, drop) = run.iter().fold((0.0, f64::NEG_INFINITY), |m, r| {
+                if r.2 > m.1 { (r.1, r.2) } else { m }
+            });
+            out.push(Met {
+                at,
+                length: long,
+                width,
+                drop,
+                points: run.iter().map(|r| r.0).collect(),
+            });
+        }
+        run.clear();
+    };
+    for (pts, length) in &loops {
+        cancel.check().map_err(|_| Unchecked::Cancelled)?;
+        let (along, each) = samples(pts, *length, step);
+        let walls: Vec<(Vec2, Option<(f64, f64)>)> = along
+            .iter()
+            .map(|&(p, d)| (p, (d != Vec2::ZERO).then(|| narrow(p, into(d))).flatten()))
+            .collect();
+        let n = walls.len();
+        let mut run: Vec<(Vec2, f64, f64)> = Vec::new();
+        let Some(start) = walls.iter().position(|s| s.1.is_none()) else {
+            // The whole loop: a ring narrower than its bevels.
+            run.extend(walls.iter().filter_map(|&(p, w)| w.map(|(w, d)| (p, w, d))));
+            flush(&mut run, *length);
+            continue;
+        };
+        // From a sample on a wide enough stretch once around: every run of narrow ones.
+        for i in 1..=n {
+            let Some(&(p, w)) = walls.get((start + i) % n) else {
+                continue;
+            };
+            match w {
+                Some((w, d)) => run.push((p, w, d)),
+                None => {
+                    let long = run.len() as f64 * each;
+                    flush(&mut run, long);
+                }
+            }
         }
     }
     Ok(out)
@@ -370,12 +541,28 @@ impl Strategy for Chamfer {
                 )
             };
         }
-        let top = h.top.unwrap_or(ctx.stock.max.z);
-        if !top.is_finite() {
+        let top = ctx.stock.max.z;
+        if let Some(t) = h.top
+            && !t.is_finite()
+        {
             return err(
                 code::INVALID_VALUE,
                 "/heights/top",
-                format!("must be finite, is {top}"),
+                format!("must be finite, is {t}"),
+            );
+        }
+        if let Some(t) = h.top
+            && (t - top).abs() > EPS
+        {
+            return err(
+                code::UNSUPPORTED,
+                "/heights/top",
+                format!(
+                    "chamfer bevels the edges at the stock top ({top}): edges at {t} are not \
+                     implemented (above a lower edge the cone widens into whatever material \
+                     stands higher beside it, which needs the material an earlier operation \
+                     left); remove `heights.top`"
+                ),
             );
         }
         if let Some(s) = h.step_down
@@ -407,6 +594,18 @@ impl Strategy for Chamfer {
                     "the tip runs at {lowest:.3} ({depth:.3} mm of bevel and {under} mm of tip \
                      offset below the edge at {top}), below the floor {floor}; use a narrower \
                      bevel or a smaller tip offset"
+                ),
+            );
+        }
+        let stock_bottom = ctx.stock.min.z;
+        if lowest.is_nan() || lowest < stock_bottom - EPS {
+            return err(
+                code::INVALID_VALUE,
+                "/kind/chamfer/width",
+                format!(
+                    "the tip runs at {lowest:.3} ({depth:.3} mm of bevel and {under} mm of tip \
+                     offset below the edge at {top}), below the stock's bottom {stock_bottom}; \
+                     use a narrower bevel, a smaller tip offset or a tool of a wider angle"
                 ),
             );
         }
@@ -503,6 +702,57 @@ impl Strategy for Chamfer {
             });
         }
 
+        // Where the bevels cut a wall's top away (module docs).
+        ctx.checkpoint()?;
+        let path_edges: Vec<(Vec2, Vec2)> = paths.iter().flat_map(Traced::edges).collect();
+        let met = meeting(
+            &regions,
+            outside,
+            width,
+            depth,
+            &path_edges,
+            off,
+            &ctx.cancel,
+        )
+        .map_err(|e| match e {
+            Unchecked::Cancelled => crate::cancelled(op),
+            Unchecked::TooLarge(m) => too_many(m),
+        })?;
+        // A wall is met from both its sides: a stretch beside one already reported is the
+        // same wall.
+        let mut shown: Vec<&Met> = Vec::new();
+        let mut more = 0usize;
+        for m in &met {
+            let same = |e: &&Met| e.points.iter().any(|&q| (q - m.at).length() <= 2.0 * width);
+            if shown.iter().any(same) {
+                continue;
+            }
+            if shown.len() == MAX_REPORTED {
+                more += 1;
+                continue;
+            }
+            shown.push(m);
+            diagnostics.push(Diagnostic {
+                severity: Severity::Warning,
+                code: code::BEVELS_MEET,
+                pointer: format!("{op}/geometry"),
+                message: format!(
+                    "the bevels cut away the top of the material along {:.1} mm of edge near \
+                     {}: it is {:.3} mm wide there, narrower than the bevels {width} mm wide cut \
+                     into it from its edges, so the edge drops by up to {:.3} mm",
+                    m.length, m.at, m.width, m.drop
+                ),
+            });
+        }
+        if more > 0 {
+            diagnostics.push(Diagnostic {
+                severity: Severity::Warning,
+                code: code::BEVELS_MEET,
+                pointer: format!("{op}/geometry"),
+                message: format!("{more} more places where the bevels cut a wall's top away"),
+            });
+        }
+
         // Room for leads, measured only when the operation asks for them.
         let waste = Some(if climb { Side::Left } else { Side::Right });
         let edges: Vec<(Vec2, Vec2)> = if ctx.wants_leads {
@@ -526,7 +776,7 @@ impl Strategy for Chamfer {
             let dy = (stock.min.y - p.y).max(p.y - stock.max.y).max(0.0);
             Vec2::new(dx, dy).length() < rho
         };
-        let material_top = stock.max.z.max(top);
+        let material_top = top;
         let mut chains = Vec::new();
         for (gi, path) in paths.iter().enumerate() {
             let whole: Track = path.whole();

@@ -290,7 +290,9 @@ fn the_depth_follows_the_angle_and_a_sharp_v_bit_runs_on_the_edge() {
 #[test]
 fn the_edge_height_passes_allowances_and_the_floor() {
     let mut c = ctx(vec![rect(0.0, 0.0, 40.0, 20.0)]);
-    // The edge at -3 (a step below the stock top), three passes of at most 1 mm of bevel.
+    // The edge at the stock top -3, three passes of at most 1 mm of bevel; `heights.top`
+    // may name the stock top.
+    c.stock.max.z = -3.0;
     c.heights = Heights {
         top: Some(-3.0),
         step_down: Some(0.8),
@@ -302,11 +304,12 @@ fn the_edge_height_passes_allowances_and_the_floor() {
     for (got, want) in z.iter().zip([-3.0 - 2.0 / 3.0, -3.0 - 4.0 / 3.0, -5.0]) {
         assert!((got - (want - 0.5 + WALL_MARGIN)).abs() < 1e-12, "{z:?}");
     }
-    // One loop, one group, the same path on every pass; the stock top is above the edge.
+    // One loop, one group, the same path on every pass, out to the stock top.
     assert!(p.toolpath.chains.iter().all(|c| c.group == 0));
-    assert!(p.toolpath.chains.iter().all(|c| c.material_top == 0.0));
+    assert!(p.toolpath.chains.iter().all(|c| c.material_top == -3.0));
     let xy = |c: &Chain| c.points.iter().map(|q| q.xy()).collect::<Vec<_>>();
     assert_eq!(xy(&p.toolpath.chains[0]), xy(&p.toolpath.chains[2]));
+    c.stock.max.z = 0.0;
     // Allowances leave stock on the bevel: the centre further out, the tip higher.
     c.heights = Heights {
         allowance_xy: Some(0.2),
@@ -803,12 +806,166 @@ fn the_entry_is_into_material_only_where_the_cone_meets_the_stock() {
     };
     let p = plan(&kind(chamfer(2.0, 0.5)), &c).unwrap();
     assert!(!p.toolpath.chains[0].enters_material);
-    // An edge at or above the stock's top: nothing to enter.
+}
+
+#[test]
+fn edges_below_or_above_the_stock_top_are_unsupported() {
+    // Above a lower edge the cone widens into whatever stands higher beside it (a
+    // counterbore's wall around a hole at its floor): the edges are at the stock top.
+    let op = "/setups/0/operations/0";
+    for t in [-3.0, 3.0] {
+        let mut c = ctx(vec![rect(0.0, 0.0, 40.0, 20.0)]);
+        c.heights.top = Some(t);
+        let e = plan(&kind(chamfer(2.0, 0.5)), &c).unwrap_err();
+        assert_eq!(e.code, code::UNSUPPORTED, "{e}");
+        assert_eq!(e.pointer, format!("{op}/heights/top"));
+        assert!(e.message.contains("stock top (0)"), "{e}");
+    }
+}
+
+#[test]
+fn a_tip_below_the_stock_bottom_is_an_error_at_the_width() {
+    // Stock 3 mm thick, a 60° V-bit, a bevel 2 mm wide: 3.46 mm deep and the tip 0.5 below.
     let mut c = ctx(vec![rect(0.0, 0.0, 40.0, 20.0)]);
-    c.heights.top = Some(3.0);
+    c.stock.min.z = -3.0;
+    c.tool = tool(Cutter::Vbit {
+        d: 8.0,
+        angle: 60.0,
+        tip_d: 0.0,
+    });
+    let e = plan(&kind(chamfer(2.0, 0.5)), &c).unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE, "{e}");
+    assert_eq!(e.pointer, "/setups/0/operations/0/kind/chamfer/width");
+    assert!(e.message.contains("-3.963"), "{e}");
+    assert!(e.message.contains("stock's bottom -3"), "{e}");
+    // A bevel that keeps the tip in the stock is planned.
+    assert!(plan(&kind(chamfer(1.0, 0.5)), &c).is_ok());
+}
+
+/// The wall's width and the drop a `bevels_meet` warning names.
+fn wall(message: &str) -> (f64, f64) {
+    let num = |after: &str| -> f64 {
+        let rest = message.split_once(after).unwrap().1;
+        rest.split_once(" mm").unwrap().0.parse().unwrap()
+    };
+    (num("it is "), num("drops by up to "))
+}
+
+fn meets(p: &Plan) -> Vec<&Diagnostic> {
+    p.diagnostics
+        .iter()
+        .filter(|d| d.code == code::BEVELS_MEET)
+        .collect()
+}
+
+#[test]
+fn bevels_that_meet_across_a_thin_wall_are_warnings_with_the_drop() {
+    // A plate with a rib 1 mm wide and 12 mm long, bevelled 2 mm wide with the 90° mill
+    // (2 mm deep): the bevels meet over the rib, whose top drops by 2 · (1 − 1 / 4) = 1.5 mm.
+    let rib = poly(&[
+        (0.0, 0.0),
+        (30.0, 0.0),
+        (30.0, 10.0),
+        (15.5, 10.0),
+        (15.5, 22.0),
+        (14.5, 22.0),
+        (14.5, 10.0),
+        (0.0, 10.0),
+    ]);
+    let c = ctx(vec![rib]);
     let p = plan(&kind(chamfer(2.0, 0.5)), &c).unwrap();
-    assert!(!p.toolpath.chains[0].enters_material);
-    assert_eq!(p.toolpath.chains[0].material_top, 3.0);
+    let met = meets(&p);
+    assert_eq!(met.len(), 1, "{:?}", p.diagnostics);
+    let d = met[0];
+    assert_eq!(d.severity, Severity::Warning);
+    assert_eq!(d.pointer, "/setups/0/operations/0/geometry");
+    assert_eq!(wall(&d.message), (1.0, 1.5), "{}", d.message);
+    let at = place(&d.message);
+    assert!(
+        (14.0..=16.0).contains(&at.x) && (10.0..=22.0).contains(&at.y),
+        "{at:?}"
+    );
+    // A rib as wide as both bevels keeps its top: no warning, nor on plain corners.
+    let wide = poly(&[
+        (0.0, 0.0),
+        (30.0, 0.0),
+        (30.0, 10.0),
+        (17.0, 10.0),
+        (17.0, 22.0),
+        (13.0, 22.0),
+        (13.0, 10.0),
+        (0.0, 10.0),
+    ]);
+    let p = plan(&kind(chamfer(2.0, 0.5)), &ctx(vec![wide])).unwrap();
+    assert!(meets(&p).is_empty(), "{:?}", p.diagnostics);
+    let p = plan(
+        &kind(chamfer(2.0, 0.5)),
+        &ctx(vec![rect(0.0, 0.0, 40.0, 20.0)]),
+    )
+    .unwrap();
+    assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+    // A slot 1 mm wide, too narrow for the tool, ends 1 mm from the outer edge: only the
+    // outer edge is bevelled, and its 2 mm bevel takes the wall's top, 2 · (1 − 1 / 2) = 1 mm
+    // down. 2 mm from the edge the one bevel just reaches the slot: no warning.
+    for (gap, want) in [(1.0, Some((1.0, 1.0))), (2.0, None)] {
+        let slotted = poly(&[
+            (0.0, 0.0),
+            (30.0, 0.0),
+            (30.0, 20.0),
+            (15.5, 20.0),
+            (15.5, gap),
+            (14.5, gap),
+            (14.5, 20.0),
+            (0.0, 20.0),
+        ]);
+        let p = plan(&kind(chamfer(2.0, 0.5)), &ctx(vec![slotted])).unwrap();
+        let met = meets(&p);
+        match want {
+            Some(w) => {
+                assert_eq!(met.len(), 1, "{:?}", p.diagnostics);
+                assert_eq!(wall(&met[0].message), w, "{}", met[0].message);
+            }
+            None => assert!(met.is_empty(), "{:?}", p.diagnostics),
+        }
+    }
+    // A thin ring (a tube's wall 1.5 mm thick) meets all around.
+    let c = ctx(vec![circle(20.0, 10.0, 8.0), circle(20.0, 10.0, 6.5)]);
+    let p = plan(&kind(chamfer(1.0, 0.5)), &c).unwrap();
+    let met = meets(&p);
+    assert_eq!(met.len(), 1, "{:?}", p.diagnostics);
+    // Measured on the circles' linearisation.
+    let (w, drop) = wall(&met[0].message);
+    assert!(
+        (w - 1.5).abs() < 0.01 && (drop - 0.25).abs() < 0.01,
+        "{}",
+        met[0].message
+    );
+}
+
+#[test]
+fn inside_bevels_meet_on_a_thin_wall_between_two_pockets() {
+    // Two pockets 1.2 mm apart, bevelled 1 mm wide from inside: the wall between them loses
+    // its top by 1 · (1 − 1.2 / 2) = 0.4 mm; their other edges stand in open material.
+    let mut c = ctx(vec![
+        rect(0.0, 0.0, 14.4, 20.0),
+        rect(15.6, 0.0, 30.0, 20.0),
+    ]);
+    c.tool = tool(mill());
+    let mut ch = chamfer(1.0, 0.5);
+    ch.side = ChamferSide::Inside;
+    let p = plan(&kind(ch.clone()), &c).unwrap();
+    let met = meets(&p);
+    assert_eq!(met.len(), 1, "{:?}", p.diagnostics);
+    assert_eq!(wall(&met[0].message), (1.2, 0.4), "{}", met[0].message);
+    let at = place(&met[0].message);
+    assert!((14.0..=16.0).contains(&at.x), "{at:?}");
+    // 3 mm apart: the wall keeps its top.
+    let c = ctx(vec![
+        rect(0.0, 0.0, 13.5, 20.0),
+        rect(16.5, 0.0, 30.0, 20.0),
+    ]);
+    let p = plan(&kind(ch), &c).unwrap();
+    assert!(meets(&p).is_empty(), "{:?}", p.diagnostics);
 }
 
 #[test]

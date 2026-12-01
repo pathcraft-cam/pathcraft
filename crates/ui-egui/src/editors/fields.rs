@@ -924,9 +924,10 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                     "Height the first level starts from"
                 })
                 .tooltip(if bevel {
-                    "Default: the stock top. In the workpiece frame along the tool axis: the \
-                     height of the surface whose edges are bevelled, for example a step's or \
-                     a boss's top below the stock top."
+                    "The stock top, the only height supported: chamfer bevels the edges at \
+                     the stock top. A step's or a boss's top below it is not supported yet (the \
+                     cone widens above a lower edge into the material that stands higher \
+                     beside it); Calculate reports another height as an error."
                 } else {
                     "Default: the stock top. In the workpiece frame along the tool axis; must \
                      not be below the bottom."

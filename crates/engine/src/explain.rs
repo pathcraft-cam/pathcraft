@@ -711,6 +711,15 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Use a wider or blunter V-bit, or make the region narrower.",
     ),
     e(
+        "bevels_meet",
+        "Bevels cut a wall's top away",
+        "A wall between bevelled edges (a rib, a thin wall between two pockets, a sharp corner) \
+         is narrower than the bevels cut into it, so they meet and the wall ends lower than the \
+         edge; the place, the wall's width and the drop are given.",
+        "Use a narrower bevel, leave the thin wall out of the selection, or accept the lower \
+         top.",
+    ),
+    e(
         "off_part",
         "Passes beyond the part",
         "Stretches of the passes have no part beneath the cutter; there the cutter runs at the \

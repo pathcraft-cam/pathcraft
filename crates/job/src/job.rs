@@ -670,11 +670,13 @@ pub struct Tabs {
 
 /// Bevels the top edges of the selected regions of a 2D part with the flank of a chamfer mill
 /// or V-bit, in one pass or, with `heights.step_down`, in passes of growing depth along the same
-/// path. The edges lie at `heights.top` (default: the stock top). The bevel is `width` wide
-/// across the tool axis and `width` / tan(half the tool's included angle) deep, so a 90° tool
-/// cuts it as deep as wide. `heights.bottom`, when set, is the floor beside the edges: a tip
-/// that would run below it is an error. Each pass leaves the cut straight up at feed, so a
-/// `linking.lead_out` is `unsupported`.
+/// path. The edges lie at the stock top: a `heights.top` other than it is `unsupported`. The
+/// bevel is `width` wide across the tool axis and `width` / tan(half the tool's included
+/// angle) deep, so a 90° tool cuts it as deep as wide. `heights.bottom`, when set, is the floor
+/// beside the edges: a tip that would run below it, or below the stock's bottom, is an error.
+/// Where a wall is narrower than the bevels cut into it, its top is cut away: a warning
+/// (`bevels_meet`) with the place and how far the edge drops. Each pass leaves the cut straight
+/// up at feed, so a `linking.lead_out` is `unsupported`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Chamfer {
