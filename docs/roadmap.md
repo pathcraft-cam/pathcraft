@@ -787,11 +787,11 @@ Items that belong to no work package yet. Remove an item when a package takes it
   or reports it), two kinds get neither a loop nor a diagnostic: open space that holds no node
   (only a rounded cutter's tip enters it, by at most spacing² / (8 · radius)), and the end of a
   taper (two walls closing to the tool's width) narrower than the finer net that traces it (in a
-  slot tapering from 7 to 5.5 mm under a 6 mm cutter the loops stopped at y = 2.91 where the
-  tool fits to about y = 3.28, and the warning named only 0.563 mm² a level; from a review of
-  #326, not measured again). The
-  space out of reach is found on the net's nodes, so a blind slot shorter than about 1.4 tool
-  radii plus the spacing is not named, and an inside corner never is.
+  slot tapering from 7 to 5.5 mm under a 6 mm cutter the loops stop at y = 2.91 where the tool
+  fits to about y = 3.28, and the warning names only 0.563 mm² a level). The space out of
+  reach is found on the net's nodes, so a blind slot shorter than about 1.4 tool radii plus the
+  spacing is not named, and an inside corner is named only where a loop stays slack beside it
+  (`waterline::tighten`).
   Every loop ends with a feed up to the stock top; the in-process material
   (`strategy::material`), which a `rest` raster reads, would let it and a plain raster stop lower.
 - Oracle run time for rounded cutters (oracle path): one waterline loop of about 200 moves takes

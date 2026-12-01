@@ -73,6 +73,7 @@ use pathcraft_mesh::Mesh;
 use pathcraft_tool::Cutter;
 use refine::Probe;
 use std::collections::BTreeSet;
+use tighten::Around;
 use tighten::Slack;
 
 /// How far (mm) the check cutter's tip lies below the base cutter's: the posts' rounding of a
@@ -490,7 +491,7 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
             }
             let tight = probe
                 .refine(&ring, limit)
-                .and_then(|r| probe.tighten(&r, limit));
+                .and_then(|r| probe.tighten(&r, limit, Around::default()));
             let (mut ring, slack) = match tight {
                 Ok(r) => r,
                 Err(e) => {
@@ -829,11 +830,28 @@ impl Fine<'_> {
         };
         let (mut rings, mut slacks) = (Vec::new(), Vec::new());
         let mut cut_cells: BTreeSet<(usize, usize)> = BTreeSet::new();
+        // The finer net is real inside its mask and off its own border; beyond, its loops
+        // follow no wall.
+        let fine = &patch.net;
+        let (lo, hi) = (
+            fine.node(1, 1),
+            fine.node(fine.nx.saturating_sub(1), fine.ny.saturating_sub(1)),
+        );
+        let live = |p: Vec2| {
+            p.x > lo.x
+                && p.y > lo.y
+                && p.x < hi.x
+                && p.y < hi.y
+                && net.cell_of(p).is_some_and(|c| patch.mask.contains(&c))
+        };
+        let around = Around {
+            border: Some((&live, fine.h)),
+        };
         for ring in found {
             let tight = self
                 .probe
                 .refine(&ring, self.limit)
-                .and_then(|r| self.probe.tighten(&r, self.limit));
+                .and_then(|r| self.probe.tighten(&r, self.limit, around));
             let (mut ring, slack) = match tight {
                 Ok(r) => r,
                 Err(PlaceError::Unresolved { .. }) => continue,
@@ -1096,7 +1114,7 @@ fn report(missed: &[Missed], radius: f64, spacing: f64, pointer: &str) -> Vec<Di
 }
 
 /// The warnings for the moves that stay inside the level's boundary (`tighten`), their sizes
-/// the distance to it.
+/// the distance to it at least.
 fn slack_warnings(spots: &[Spot], radius: f64, pointer: &str) -> Vec<Diagnostic> {
     noted(
         spots,
@@ -1104,9 +1122,9 @@ fn slack_warnings(spots: &[Spot], radius: f64, pointer: &str) -> Vec<Diagnostic>
         pointer,
         &|at, levels, by| {
             format!(
-                "the loop near ({}, {}) {levels} stays up to {} mm inside the space the tool \
-                 could reach: no move closer to the part there could be kept off it, so \
-                 material is left beside the loop",
+                "the loop near ({}, {}) {levels} stays at least {} mm inside the space the \
+                 tool could reach: no move closer to the part there could be kept off it or \
+                 clear of another stretch of a loop, so material is left beside the loop",
                 num(at.x),
                 num(at.y),
                 num(by)

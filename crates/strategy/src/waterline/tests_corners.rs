@@ -4,6 +4,7 @@ use super::net::Cutters;
 use super::refine;
 use super::refine::Probe;
 use super::tests::*;
+use super::tighten::Around;
 use super::tighten::TIGHT;
 use super::*;
 use pathcraft_geom::UnitVec3;
@@ -187,6 +188,10 @@ fn pockets_of_any_size_and_orientation_get_their_corners() {
             "n = {n} rho = {rho} deg = {deg} {cutter:?}: {miss}"
         );
         assert!(slack(&plan).is_empty(), "{:?}", plan.diagnostics);
+        assert_simple(
+            &plan,
+            &format!("n = {n} rho = {rho} deg = {deg} {cutter:?}"),
+        );
         if k % 4 == 0 {
             assert_safe_and_tight(&part, &cutter, &plan, 0.0);
         }
@@ -244,7 +249,7 @@ fn a_chord_across_a_corner_gets_the_corner_as_a_vertex() {
     let cancel = Default::default();
     let probe = probe(&bvh, 6.0, &cancel);
     let ring = chamfered();
-    let (tight, slack) = probe.tighten(&ring, 6.0).unwrap();
+    let (tight, slack) = probe.tighten(&ring, 6.0, Around::default()).unwrap();
     assert!(slack.is_empty(), "{slack:?}");
     // One vertex per corner, and the loop's own vertices in their order.
     assert_eq!(tight.len(), 12, "{tight:?}");
@@ -266,7 +271,10 @@ fn a_chord_across_a_corner_gets_the_corner_as_a_vertex() {
         assert!(probe.check.above_along(p, q, 6.0).unwrap().is_none());
     }
     // Tightening a tight loop changes nothing.
-    assert_eq!(probe.tighten(&tight, 6.0).unwrap(), (tight, vec![]));
+    assert_eq!(
+        probe.tighten(&tight, 6.0, Around::default()).unwrap(),
+        (tight, vec![])
+    );
 }
 
 #[test]
@@ -278,7 +286,9 @@ fn a_move_left_slack_is_returned_with_its_place_and_size() {
     let cancel = Default::default();
     let probe = probe(&bvh, 6.0, &cancel);
     let ring = chamfered();
-    let (same, slack) = probe.tighten_within(&ring, 6.0, 0).unwrap();
+    let (same, slack) = probe
+        .tighten_within(&ring, 6.0, 0, Around::default())
+        .unwrap();
     assert_eq!(same, ring);
     assert_eq!(slack.len(), 4);
     for (k, s) in slack.iter().enumerate() {
@@ -310,7 +320,7 @@ fn a_move_left_slack_is_returned_with_its_place_and_size() {
     );
     assert!(
         w.message.starts_with(
-            "the loop near (6.648, 6.648) on the levels from z = 6 to 4 stays up to 0.707 mm \
+            "the loop near (6.648, 6.648) on the levels from z = 6 to 4 stays at least 0.707 mm \
              inside the space the tool could reach"
         ),
         "{}",
@@ -352,5 +362,211 @@ fn moves_the_tool_does_not_meet_the_stock_on_are_left_alone() {
     let mut probe = probe(&bvh, 6.0, &cancel);
     probe.stock = (Vec2::new(30.0, 30.0), Vec2::new(40.0, 40.0));
     let ring = chamfered();
-    assert_eq!(probe.tighten(&ring, 6.0).unwrap(), (ring, vec![]));
+    assert_eq!(
+        probe.tighten(&ring, 6.0, Around::default()).unwrap(),
+        (ring, vec![])
+    );
+}
+
+/// Whether the moves `p → q` and `r → s` cross or touch.
+fn meet_moves(p: Vec2, q: Vec2, r: Vec2, s: Vec2) -> bool {
+    let side = |a: Vec2, b: Vec2, c: Vec2| (b - a).x * (c - a).y - (b - a).y * (c - a).x;
+    let (d1, d2) = (side(r, s, p), side(r, s, q));
+    let (d3, d4) = (side(p, q, r), side(p, q, s));
+    d1 * d2 <= 0.0 && d3 * d4 <= 0.0 && (d1 != 0.0 || d2 != 0.0 || d3 != 0.0 || d4 != 0.0)
+}
+
+/// How many pairs of moves of the closed loop `ring` that do not follow each other cross.
+fn self_crossings(ring: &[Vec2]) -> usize {
+    let n = ring.len();
+    let mv = |k: usize| (ring[k], ring[(k + 1) % n]);
+    let mut count = 0;
+    for k in 0..n {
+        for l in k + 2..n {
+            if k == 0 && l == n - 1 {
+                continue;
+            }
+            let ((p, q), (r, s)) = (mv(k), mv(l));
+            if meet_moves(p, q, r, s) {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+/// How many vertices of the closed loop `ring` lie within `TIGHT` of one of its moves more than
+/// 1 mm away along the loop: a stretch of wall the loop follows twice.
+fn doubled(ring: &[Vec2]) -> usize {
+    let n = ring.len();
+    let mut s = vec![0.0];
+    for k in 0..n {
+        s.push(s[k] + (ring[(k + 1) % n] - ring[k]).length());
+    }
+    let total = s[n];
+    let apart = |a: f64, b: f64| (a - b).abs().min(total - (a - b).abs());
+    (0..n)
+        .filter(|&k| {
+            (0..n).any(|l| {
+                apart(s[k], s[l]).min(apart(s[k], s[l + 1])) > 1.0
+                    && dist_to(&[ring[l], ring[(l + 1) % n]], ring[k]) < TIGHT
+            })
+        })
+        .count()
+}
+
+/// Asserts that every loop of `plan` is simple and follows no wall twice.
+fn assert_simple(plan: &Plan, what: &str) {
+    for (z, rings) in rings_by_level(plan) {
+        for r in &rings {
+            assert_eq!(self_crossings(r), 0, "{what} z = {z}");
+            assert_eq!(doubled(r), 0, "{what} z = {z}");
+        }
+    }
+}
+
+/// The pocket over the convex polygon `poly` (as [`pocket`], out to `grow` times it) with a
+/// round island (32 sides, inradius `r`) about `at`.
+fn pocket_with_island_at(poly: &[Vec2], centre: Vec2, at: Vec2, r: f64, grow: f64) -> Mesh {
+    let mut b = Builder::default();
+    cuboid(&mut b, v3(-20.0, -20.0, 0.0), v3(20.0, 20.0, 2.0));
+    let out = |p: Vec2| centre + (p - centre) * grow;
+    for (k, &p) in poly.iter().enumerate() {
+        let q = poly[(k + 1) % poly.len()];
+        prism(&mut b, &[p, out(p), out(q), q], 2.0, 10.0);
+    }
+    prism(&mut b, &polygon(32, r, at, 0.0), 2.0, 10.0);
+    b.mesh()
+}
+
+#[test]
+fn an_island_beside_a_wall_leaves_the_loops_simple() {
+    // An island of 0.71 mm beside a wall of the square pocket of 20.3 mm, leaving the tool
+    // centres a channel `w` wide, narrower than the net. Before the loops were kept clear of
+    // themselves, tightening at each of the channel's mouths drove the loop down the whole
+    // channel, so it ran each side twice, 0.005 mm apart, crossing itself (66 times with the
+    // 3 mm ball at w = 0.06 mm, 46 times with the 6 mm flat end mill). The second mouth's move
+    // stays slack and is named instead.
+    let poly = polygon(4, 10.15, Vec2::ZERO, 45.0);
+    for (cutter, d) in [
+        (Cutter::Ball { d: 3.0 }, 3.0),
+        (Cutter::Flat { d: 6.0 }, 6.0),
+    ] {
+        for w in [0.02, 0.06, 0.12, 0.3] {
+            let r = 0.71;
+            let at = Vec2::new(0.37, 10.15 - d - w - r);
+            let part = pocket_with_island_at(&poly, Vec2::ZERO, at, r, 1.6);
+            let c = ctx(stock(20.0, 10.0), cutter, heights());
+            let plan = super::plan(&Waterline::default(), &c, &part).unwrap();
+            assert_simple(&plan, &format!("{cutter:?} w = {w}"));
+            if w == 0.06 {
+                assert!(
+                    !slack(&plan).is_empty(),
+                    "{cutter:?}: {:?}",
+                    plan.diagnostics
+                );
+            }
+            assert_safe_and_tight(&part, &cutter, &plan, 0.0);
+        }
+    }
+}
+
+#[test]
+fn islands_near_a_corner_leave_the_loops_simple() {
+    // A deterministic sweep (as above) of pockets with a round island on a corner's bisector,
+    // leaving the tool centres channels up to 0.4 mm wide to both walls.
+    let mut state = 0x2545_F491_4F6C_DD1Du64;
+    let mut unit = || {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (state >> 11) as f64 / (1u64 << 53) as f64
+    };
+    for k in 0..40 {
+        let n = [3, 4, 6][k % 3];
+        let (d, cutter) = match (k / 3) % 4 {
+            0 => (6.0, Cutter::Flat { d: 6.0 }),
+            1 => (3.0, Cutter::Ball { d: 3.0 }),
+            2 => (3.0, Cutter::Flat { d: 3.0 }),
+            _ => (4.0, Cutter::Bull { d: 4.0, r: 0.5 }),
+        };
+        // A triangle's corner holds the island only for a small tool.
+        let (d, cutter) = if n == 3 && d > 4.0 {
+            (3.0, Cutter::Ball { d: 3.0 })
+        } else {
+            (d, cutter)
+        };
+        let deg = 360.0 * unit();
+        let centre = Vec2::new(unit() - 0.5, unit() - 0.5);
+        let (r, w) = (0.5 + 0.5 * unit(), 0.4 * unit());
+        // The island's centre lies `t` from the corner, within 0.7 of the way to the centre.
+        let half = (m::PI - 2.0 * m::PI / n as f64) / 2.0;
+        let t = (d + w + r) / m::sin(half);
+        let cos = m::cos(m::PI / n as f64);
+        let rho = (5.5 + 1.5 * unit()).max(t / 0.7 * cos);
+        // The block's walls stay on the plate.
+        let grow = (18.5 / (rho / cos)).min(1.3);
+        assert!(grow > 1.1, "n = {n} {cutter:?}: rho = {rho}");
+        let poly = polygon(n, rho, centre, deg);
+        let corner = poly[k % n];
+        let at = corner + (centre - corner) * (t / (centre - corner).length());
+        let part = pocket_with_island_at(&poly, centre, at, r, grow);
+        let c = ctx(stock(20.0, 10.0), cutter, heights());
+        let what = format!("n = {n} rho = {rho} deg = {deg} r = {r} w = {w} {cutter:?}");
+        let plan = match super::plan(&Waterline::default(), &c, &part) {
+            Ok(plan) => plan,
+            Err(e) => panic!("{what}: {e:?}"),
+        };
+        assert_simple(&plan, &what);
+        if k % 4 == 0 {
+            assert_safe_and_tight(&part, &cutter, &plan, 0.0);
+        }
+    }
+}
+
+#[test]
+fn moves_along_the_border_of_a_finer_nets_mask_are_left_alone() {
+    // The chords of `chamfered`, with the net real only on their right (a finer net of
+    // `narrow` is blocked outside its mask): no vertex is added and nothing is named.
+    let part = square_pocket(20.3);
+    let bvh = Bvh::new(&part).unwrap();
+    let cancel = Default::default();
+    let probe = probe(&bvh, 6.0, &cancel);
+    let ring = chamfered();
+    let live = |p: Vec2| p.x.abs().max(p.y.abs()) < 6.0;
+    let around = Around {
+        border: Some((&live, 0.1)),
+    };
+    assert_eq!(probe.tighten(&ring, 6.0, around).unwrap(), (ring, vec![]));
+}
+
+#[test]
+fn a_loop_that_folds_back_along_a_wall_is_unfolded_before_it_is_tightened() {
+    // Down the right wall of the square pocket to 1 mm before the corner, back up 1.5 mm along
+    // it (a net's contour does so where one of its lines lies on the boundary), then a chord to
+    // the bottom wall: the fold goes and the corner is reached, with no move near another.
+    let part = square_pocket(20.3);
+    let bvh = Bvh::new(&part).unwrap();
+    let cancel = Default::default();
+    let probe = probe(&bvh, 6.0, &cancel);
+    let s = 10.15 - 3.002 - 1e-6;
+    let mut ring = chamfered();
+    // After (s, -t) on the right wall, back up 1.5 mm.
+    ring.insert(4, Vec2::new(s, 2.5 - s));
+    let (tight, slack) = probe.tighten(&ring, 6.0, Around::default()).unwrap();
+    assert!(slack.is_empty(), "{slack:?}");
+    assert_eq!(self_crossings(&tight), 0);
+    // Along the right wall the loop only goes down.
+    let right: Vec<f64> = tight
+        .iter()
+        .filter(|p| (p.x - s).abs() < 1e-3)
+        .map(|p| p.y)
+        .collect();
+    assert!(right.windows(2).all(|w| w[1] < w[0]), "{tight:?}");
+    let corner = Vec2::new(s, -s);
+    let miss = tight
+        .iter()
+        .map(|&p| (p - corner).length())
+        .fold(f64::INFINITY, f64::min);
+    assert!(miss < 1e-3, "{miss}");
 }
