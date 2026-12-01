@@ -461,6 +461,29 @@ fn a_flat_carving_verifies_and_warns_where_no_tool_reached() {
     assert!(w.iter().all(|&(a, _)| a > 0.1 && a < 0.5), "{w:?}");
 }
 
+/// Passes (the engrave review of #334): every operation of the flat carving in several levels,
+/// through `job.run`, verifies as the single-level one does. The oracle sweeps each rapid as the
+/// tool's body: a later pass's descent and lift beside the groove, and the end mills' levels,
+/// must clear the material that stands.
+#[test]
+fn a_flat_carving_in_several_passes_verifies() {
+    for (pockets, bit) in [(0.5, 0.5), (0.4, 0.7), (1.0, 0.3)] {
+        let v = run_flat_drawing(|job| {
+            for (o, step) in [(0, pockets), (1, pockets), (2, bit)] {
+                job["setups"][0]["operations"][o]["heights"]["step_down"] = json!(step);
+            }
+        })
+        .unwrap_or_else(|e| panic!("{pockets} {bit}: {e}\n{:#?}", e.diagnostics));
+        let r = &v["value"]["report"];
+        assert_eq!(r["pass"], json!(true), "{pockets} {bit}: {r:#}");
+        assert_eq!(r["metrics"]["max_gouge_mm"], json!(0.0), "{r:#}");
+        assert_eq!(r["metrics"]["max_leftover_mm"], json!(0.0), "{r:#}");
+        assert_eq!(r["metrics"]["coverage_pct"], json!(100.0), "{r:#}");
+        let w = floor_warnings(&v);
+        assert_eq!(corners_of(&w), vec![0, 1, 2, 3, 4, 5, 6], "{w:?}");
+    }
+}
+
 /// The exit criterion's test: without the corner cleanup the warnings appear. The clearing
 /// end mill alone leaves every corner of the floor, the square ones too, and more in each:
 /// the carving names all nine places, and the program still verifies (the walls do not depend
