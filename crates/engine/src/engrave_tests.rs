@@ -13,7 +13,7 @@ const MACHINE: &str = include_str!("../../../machines/generic-grbl-300x300.json"
 
 /// The corpus plate's files in memory, its job after `edit`.
 fn host_with(edit: impl Fn(&mut Value)) -> MemHost {
-    let dir = root().join("corpus/23-engrave-plate");
+    let dir = root().join("corpus/29-engrave-plate");
     let host = MemHost::default();
     for f in ["part.dxf", "part.stl"] {
         host.0

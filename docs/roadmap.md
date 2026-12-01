@@ -1023,7 +1023,7 @@ Items that belong to no work package yet. Remove an item when a package takes it
   (`pathcraft-reference`, an owner path, D36) derives no part for `engrave`, so a setup with an
   engraving and no 3D model of the engraved shape is `unsupported` and writes no G-code. What
   it is verified against without one is the owner's to decide (issue #328). The corpus part
-  `23-engrave-plate` carries a model generated in code, its V-grooves as stairs of 0.01 mm.
+  `29-engrave-plate` carries a model generated in code, its V-grooves as stairs of 0.01 mm.
 - The area an operation cuts (`op.region`, the 3D view's shading) is not shown for `engrave`:
   `strategy::area` returns `unsupported` for it, as for facing and the 3D operations.
 - The oracle's exact check of a cone that gouges takes seconds a move (about a minute for the

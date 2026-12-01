@@ -660,7 +660,7 @@ const ENTRIES_NEST: &[Entry] = &[Entry {
 /// with an end mill, and a 3D model of the engraved plate, which the job names as its
 /// `verify_part` (the reference derives no part for an engraving).
 const ENTRIES_ENGRAVE: &[Entry] = &[Entry {
-    name: "23-engrave-plate",
+    name: "29-engrave-plate",
     part: Source::Sheet(&[
         Source::Dxf(|| dxf_curves(4, &engrave_curves())),
         Source::Stl(engraved_plate),
@@ -670,7 +670,7 @@ const ENTRIES_ENGRAVE: &[Entry] = &[Entry {
 /// A curve of a drawing: whether it is closed, and its `(x, y, bulge)` vertices.
 type Curve = (bool, Vec<(f64, f64, f64)>);
 
-/// The drawing of `23-engrave-plate` on its 60 × 40 mm plate (mm): an open zigzag, an open
+/// The drawing of `29-engrave-plate` on its 60 × 40 mm plate (mm): an open zigzag, an open
 /// quarter arc of radius 12 running on into a line, a circle of 8 mm and a closed frame of
 /// 30 × 9 mm with 2 mm corners.
 fn engrave_curves() -> Vec<Curve> {
@@ -715,7 +715,7 @@ fn dxf_curves(units: u8, curves: &[Curve]) -> String {
     t
 }
 
-/// The depth of the V-bit's lines of `23-engrave-plate`, and of its end mill's frame (mm).
+/// The depth of the V-bit's lines of `29-engrave-plate`, and of its end mill's frame (mm).
 const ENGRAVE_V_DEPTH: f64 = 0.2;
 const ENGRAVE_FRAME_DEPTH: f64 = 0.5;
 /// The model's V-grooves are stairs of this many steps (0.01 mm each).
@@ -724,7 +724,7 @@ const ENGRAVE_V_STEPS: u32 = 20;
 /// ends, always away from the material that stays.
 const ENGRAVE_MODEL_TOL: f64 = 0.004;
 
-/// The engraved plate of `23-engrave-plate`, modelled without the strategy and without
+/// The engraved plate of `29-engrave-plate`, modelled without the strategy and without
 /// `pathcraft-tool`: the 60 × 40 × 6 mm plate minus what the cutters sweep on the drawing.
 ///
 /// - The frame (curve 3), cut by a 1 mm flat end mill 0.5 mm deep, is a slot of that width.
