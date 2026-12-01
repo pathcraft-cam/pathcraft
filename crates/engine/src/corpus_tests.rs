@@ -1779,8 +1779,10 @@ fn injected_faults(e: &Entry) {
 }
 
 /// The last feed move that reaches the lowest level of a program (a plunge counts), and that
-/// level.
-fn last_lowest_g1(text: &str, pos: &[(Vec3, Vec3)]) -> (usize, f64) {
+/// level. A move with an end over the part (within its box) is preferred: a pocket open at the
+/// stock's edge leaves the part beyond the edge, where a move into the floor cuts air. A
+/// profile runs outside the part's box altogether and keeps its last move.
+fn last_lowest_g1(text: &str, pos: &[(Vec3, Vec3)], part: &pathcraft_geom::Aabb3) -> (usize, f64) {
     let feeds: Vec<usize> = text
         .lines()
         .enumerate()
@@ -1791,7 +1793,14 @@ fn last_lowest_g1(text: &str, pos: &[(Vec3, Vec3)]) -> (usize, f64) {
         .iter()
         .map(|&i| pos[i].1.z)
         .fold(f64::INFINITY, f64::min);
-    (*feeds.iter().rfind(|&&i| pos[i].1.z == z).unwrap(), z)
+    let over =
+        |p: Vec3| p.x > part.min.x && p.x < part.max.x && p.y > part.min.y && p.y < part.max.y;
+    let lowest = || feeds.iter().filter(|&&i| pos[i].1.z == z);
+    let i = lowest()
+        .rfind(|&&i| over(pos[i].0) || over(pos[i].1))
+        .or_else(|| lowest().next_back())
+        .unwrap();
+    (*i, z)
 }
 
 /// M1.14: faults injected into the 2D corpus programs are `block` findings at their line,
@@ -1821,7 +1830,7 @@ fn injected_faults_2d(e: &Entry) {
             );
             checked += 1;
         };
-        let (i, level) = last_lowest_g1(&good, &pos);
+        let (i, level) = last_lowest_g1(&good, &pos, &c.part);
         let lowered = set_word(lines[i], 'Z', level - 0.5);
         expect(
             "a feed 0.5 mm into the floor",
