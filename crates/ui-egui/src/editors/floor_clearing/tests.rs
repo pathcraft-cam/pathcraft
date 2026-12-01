@@ -12,9 +12,9 @@ use crate::harness::harness_sized;
 use crate::harness::shell_with;
 use crate::workspace::Selection;
 
-const JOB: &str = include_str!("../../../../../corpus/25-vcarve-flat-drawing/job.json");
-const DXF: &[u8] = include_bytes!("../../../../../corpus/25-vcarve-flat-drawing/part.dxf");
-const STL: &[u8] = include_bytes!("../../../../../corpus/25-vcarve-flat-drawing/part.stl");
+const JOB: &str = include_str!("../../../../../corpus/32-vcarve-flat-drawing/job.json");
+const DXF: &[u8] = include_bytes!("../../../../../corpus/32-vcarve-flat-drawing/part.dxf");
+const STL: &[u8] = include_bytes!("../../../../../corpus/32-vcarve-flat-drawing/part.stl");
 
 fn corpus() -> Value {
     serde_json::from_str(JOB).unwrap()
@@ -94,7 +94,7 @@ fn the_pockets_take_the_largest_and_the_smallest_flat_end_mill() {
     );
 }
 
-/// Corpus 25 without its two pockets, open, the carving's editor shown.
+/// Corpus 32 without its two pockets, open, the carving's editor shown.
 fn carving_alone() -> Harness<'static, Shell> {
     let mut job = corpus();
     let ops = job["setups"][0]["operations"].as_array_mut().unwrap();

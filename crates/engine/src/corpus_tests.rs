@@ -689,7 +689,7 @@ fn carved_letters() -> Vec<Vec<(f64, f64, f64)>> {
 const CARVED_PLATE: Vec3 = Vec3::new(44.0, 22.0, 6.0);
 const CARVED_ANGLE: f64 = 60.0;
 
-/// The drawing of `23-vcarve-flat-letters` (mm): the block letters P (with its counter) and C,
+/// The drawing of `30-vcarve-flat-letters` (mm): the block letters P (with its counter) and C,
 /// 24 mm high with 6 mm strokes, wide enough for a flat floor between their sloped walls.
 /// Original shapes, drawn here.
 fn flat_letters() -> Vec<Vec<(f64, f64, f64)>> {
@@ -717,12 +717,12 @@ fn flat_letters() -> Vec<Vec<(f64, f64, f64)>> {
     ]
 }
 
-/// The plate of `23-vcarve-flat-letters`, the bit's included angle and the floor's depth.
+/// The plate of `30-vcarve-flat-letters`, the bit's included angle and the floor's depth.
 const FLAT_LETTERS_PLATE: Vec3 = Vec3::new(46.0, 34.0, 8.0);
 const FLAT_LETTERS_ANGLE: f64 = 60.0;
 const FLAT_LETTERS_DEPTH: f64 = 2.0;
 
-/// The drawing of `24-vcarve-sharp-drawing` and `25-vcarve-flat-drawing` (mm): a four-pointed
+/// The drawing of `31-vcarve-sharp-drawing` and `32-vcarve-flat-drawing` (mm): a four-pointed
 /// star with points of 41° and an arrow with a head of 64° at its tip and 58° at its barbs,
 /// whose shaft meets the head in two reflex corners. Original shapes, drawn here.
 fn sharp_drawing() -> Vec<Vec<(f64, f64, f64)>> {
@@ -742,7 +742,7 @@ fn sharp_drawing() -> Vec<Vec<(f64, f64, f64)>> {
 }
 
 /// The plate of the sharp-cornered drawing, the bit's included angle and, for
-/// `25-vcarve-flat-drawing`, the floor's depth.
+/// `32-vcarve-flat-drawing`, the floor's depth.
 const SHARP_PLATE: Vec3 = Vec3::new(70.0, 36.0, 10.0);
 const SHARP_ANGLE: f64 = 90.0;
 const SHARP_FLAT_DEPTH: f64 = 2.0;
@@ -1058,7 +1058,7 @@ const ENTRIES_CARVED: &[Entry] = &[
         ]),
     },
     Entry {
-        name: "23-vcarve-flat-letters",
+        name: "30-vcarve-flat-letters",
         part: Source::Sheet(&[
             Source::Dxf(|| dxf(4, &flat_letters(), &[])),
             Source::Stl(|| {
@@ -1072,14 +1072,14 @@ const ENTRIES_CARVED: &[Entry] = &[
         ]),
     },
     Entry {
-        name: "24-vcarve-sharp-drawing",
+        name: "31-vcarve-sharp-drawing",
         part: Source::Sheet(&[
             Source::Dxf(|| dxf(4, &sharp_drawing(), &[])),
             Source::Stl(|| carved_plate(SHARP_PLATE, &sharp_drawing(), SHARP_ANGLE, None)),
         ]),
     },
     Entry {
-        name: "25-vcarve-flat-drawing",
+        name: "32-vcarve-flat-drawing",
         part: Source::Sheet(&[
             Source::Dxf(|| dxf(4, &sharp_drawing(), &[])),
             Source::Stl(|| {

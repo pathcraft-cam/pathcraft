@@ -2,8 +2,8 @@
   "$schema": "../../schemas/pathcraft.job-1.json",
   "schema": "pathcraft.job/1",
   "meta": {
-    "name": "24-vcarve-sharp-drawing",
-    "notes": "A four-pointed star and an arrow V-carved into a 70 x 36 x 10 mm plate with a 90 degree V-bit: sharp corners of 41 to 64 degrees and two reflex corners, verified against the model of the carved shape."
+    "name": "32-vcarve-flat-drawing",
+    "notes": "The star and the arrow of 31-vcarve-sharp-drawing V-carved with a flat bottom 2 mm deep: a 3 mm end mill clears the floor, a 1 mm end mill its corners (rest machining), a 90 degree V-bit cuts the walls in two passes. The floor's acute corners, which neither end mill reaches, are warnings."
   },
   "machine": {
     "ref": {
@@ -24,6 +24,40 @@
         },
         "flute_length": 7,
         "shank_d": 6.35,
+        "stickout": 25,
+        "gauge_length": 65,
+        "flutes": 2,
+        "center_cutting": true
+      }
+    },
+    {
+      "id": "flat3",
+      "tool": {
+        "number": 2,
+        "name": "3 mm flat",
+        "cutter": {
+          "kind": "flat",
+          "d": 3
+        },
+        "flute_length": 10,
+        "shank_d": 3,
+        "stickout": 25,
+        "gauge_length": 65,
+        "flutes": 2,
+        "center_cutting": true
+      }
+    },
+    {
+      "id": "flat1",
+      "tool": {
+        "number": 3,
+        "name": "1 mm flat",
+        "cutter": {
+          "kind": "flat",
+          "d": 1
+        },
+        "flute_length": 4,
+        "shank_d": 3,
         "stickout": 25,
         "gauge_length": 65,
         "flutes": 2,
@@ -64,7 +98,7 @@
       "id": "carved",
       "source": {
         "path": "part.stl",
-        "sha256": "21e5b1b665a0fe149dff2607642e9ee9626d04a42464bc51db418bcc22005d90",
+        "sha256": "2500a8ecbe4002fcc1a8c24d15a319a02c53bac117eadd8f848c3bf723745927",
         "format": "stl"
       }
     }
@@ -106,10 +140,54 @@
       "verify_part": "carved",
       "operations": [
         {
+          "id": "clear",
+          "tool": "flat3",
+          "kind": {
+            "pocket": {}
+          },
+          "geometry": {
+            "part": "drawing"
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 500,
+            "plunge": 150
+          },
+          "heights": {
+            "bottom": -2,
+            "allowance_xy": 2,
+            "step_down": 1
+          }
+        },
+        {
+          "id": "corners",
+          "tool": "flat1",
+          "kind": {
+            "pocket": {
+              "rest": true
+            }
+          },
+          "geometry": {
+            "part": "drawing"
+          },
+          "feeds": {
+            "rpm": 24000,
+            "cut": 200,
+            "plunge": 80
+          },
+          "heights": {
+            "bottom": -2,
+            "allowance_xy": 2,
+            "step_down": 0.5
+          }
+        },
+        {
           "id": "carve",
           "tool": "v90",
           "kind": {
-            "vcarve": {}
+            "vcarve": {
+              "flat_bottom": true
+            }
           },
           "geometry": {
             "part": "drawing"
@@ -120,7 +198,8 @@
             "plunge": 200
           },
           "heights": {
-            "step_down": 2
+            "bottom": -2,
+            "step_down": 1
           }
         }
       ]

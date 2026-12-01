@@ -904,7 +904,7 @@ Items that belong to no work package yet. Remove an item when a package takes it
   faced or pocketed surface) is `unsupported`. It needs the in-process material over the
   regions, grown by the bit's body, to know that what stood above the surface is gone.
 - The oracle has judged V-carved straight-edged regions only, without a depth limit
-  (`22-vcarve-letters` to `25-vcarve-flat-drawing`, the engine's rectangle). Arcs, a
+  (`22-vcarve-letters` to `32-vcarve-flat-drawing`, the engine's rectangle). Arcs, a
   depth-limited section and a tip flat are checked by the strategy's own tests against the
   distance to the outline; a model of such a carving for the oracle (a cone's facets on the
   right side of the surface, a groove of the limited depth) is not built.

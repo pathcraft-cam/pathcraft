@@ -351,9 +351,9 @@ fn tool_entry_flat() -> ToolEntry {
 fn files_from_before_the_cone_kinds_read_unchanged() {
     const SINCE: [&str; 4] = [
         "22-vcarve-letters",
-        "23-vcarve-flat-letters",
-        "24-vcarve-sharp-drawing",
-        "25-vcarve-flat-drawing",
+        "30-vcarve-flat-letters",
+        "31-vcarve-sharp-drawing",
+        "32-vcarve-flat-drawing",
     ];
     let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
     let mut read = 0;

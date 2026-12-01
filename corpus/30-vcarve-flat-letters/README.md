@@ -1,4 +1,4 @@
-# 23-vcarve-flat-letters
+# 30-vcarve-flat-letters
 
 V-carving with a flat bottom (M5.8): the block letters P and C, 24 mm high with 6 mm strokes
 (the P's counter is an island), carved 2 mm deep into a 46 × 34 × 8 mm plate. Three

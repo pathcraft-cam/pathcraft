@@ -361,11 +361,11 @@ fn vcarve_with_another_cutter_is_unsupported_at_its_tool() {
     );
 }
 
-/// Runs the corpus job `25-vcarve-flat-drawing` (M5.8: a star and an arrow carved with a flat
+/// Runs the corpus job `32-vcarve-flat-drawing` (M5.8: a star and an arrow carved with a flat
 /// bottom: a clearing pocket, a `rest` pocket for the corners, the V-bit) after `edit`, its
 /// files in memory.
 fn run_flat_drawing(edit: impl Fn(&mut Value)) -> Result<Value, CommandError> {
-    let dir = crate::corpus_tests::root().join("corpus/25-vcarve-flat-drawing");
+    let dir = crate::corpus_tests::root().join("corpus/32-vcarve-flat-drawing");
     let read = |f: &str| std::fs::read(dir.join(f)).unwrap();
     let mut job: Value = serde_json::from_slice(&read("job.json")).unwrap();
     edit(&mut job);

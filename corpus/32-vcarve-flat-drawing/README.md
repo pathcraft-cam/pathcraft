@@ -1,6 +1,6 @@
-# 25-vcarve-flat-drawing
+# 32-vcarve-flat-drawing
 
-The sharp-cornered drawing of `24-vcarve-sharp-drawing` V-carved with a flat bottom 2 mm deep
+The sharp-cornered drawing of `31-vcarve-sharp-drawing` V-carved with a flat bottom 2 mm deep
 (M5.8), on the same 70 × 36 × 10 mm plate:
 
 - `clear`: a pocket with a 3 mm end mill down to the floor, `allowance_xy` 2 mm
@@ -11,7 +11,7 @@ The sharp-cornered drawing of `24-vcarve-sharp-drawing` V-carved with a flat bot
 
 - `part.dxf`, `part.stl`: the drawing and the model of the carved shape (the setup's
   `verify_part`), min(2, d) below the top where the outline is d away, built by `carved_plate`
-  as for `23-vcarve-flat-letters`.
+  as for `30-vcarve-flat-letters`.
 
 What it checks: the corner cleanup and its limits. The floor has the drawing's acute corners,
 which no round tool enters: what the 1 mm end mill leaves in the star's four points and the

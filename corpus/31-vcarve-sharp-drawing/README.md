@@ -1,4 +1,4 @@
-# 24-vcarve-sharp-drawing
+# 31-vcarve-sharp-drawing
 
 A drawing with sharp corners V-carved with a 90° V-bit (M5.8): a four-pointed star (points
 of 41°) and an arrow (64° at its tip, 58° at its barbs, two reflex corners where the shaft
@@ -14,4 +14,4 @@ in the arrow's head, in passes 2 mm apart.
 
 What it checks: acute corners stay sharp (no gouge beside them, nothing left in them), the
 curved centre lines around the reflex corners, and the passes of `heights.step_down`.
-`25-vcarve-flat-drawing` carves the same drawing with a flat bottom.
+`32-vcarve-flat-drawing` carves the same drawing with a flat bottom.

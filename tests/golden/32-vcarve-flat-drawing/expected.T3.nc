@@ -1,10 +1,9 @@
-(PathCraft job: 25-vcarve-flat-drawing)
+(PathCraft job: 32-vcarve-flat-drawing)
 (Tool T3: 1 mm flat)
 (Load this tool, then set Z zero for it before running)
 G21
 G17 G90 G91.1 G94
 G40 G80 G49
-G61
 G54
 G0 Z5
 M3 S24000

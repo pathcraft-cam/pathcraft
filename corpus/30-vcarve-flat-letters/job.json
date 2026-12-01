@@ -2,7 +2,7 @@
   "$schema": "../../schemas/pathcraft.job-1.json",
   "schema": "pathcraft.job/1",
   "meta": {
-    "name": "23-vcarve-flat-letters",
+    "name": "30-vcarve-flat-letters",
     "notes": "The block letters PC V-carved with a flat bottom 2 mm deep into a 46 x 34 x 8 mm plate: a 3 mm end mill clears the floor, a 1 mm end mill its corners (rest machining), a 60 degree V-bit cuts the sloped walls down to the floor. Verified against the model of the carved shape."
   },
   "machine": {
