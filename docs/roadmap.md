@@ -847,9 +847,15 @@ Items that belong to no work package yet. Remove an item when a package takes it
   (`adaptive::walk`); at 0.01 mm the seven test shapes read nothing above it. The
   oracle reads more (a ring 0.035 mm outside the edge on a 0.05 mm grid): on a 24 × 16 mm
   pocket 3 mm deep in two levels, 6 mm tool, target 90°, 91.3° where the plan says 88.4°, within
-  the D71 limit by 3.7° (`engine::engagement_tests`). The corpus pockets are compared in M4.12.
+  the D71 limit by 3.7° (`engine::engagement_tests`). On the corpus pockets (`corpus/23-*` to
+  `26-*`, `engine::corpus_m4_tests`) it reads 91.8° to 93.7°.
 - `op.region` shades an adaptive operation with its pocket's area; the slivers its corner
   radius leaves in the walls' corners (reported as `engagement_limited`) are not cut out of it.
+- Corner cleanup: the slivers the wall pass's corner radius leaves inside the tool's reach are
+  reported but not cut. On `corpus/25-adaptive-sharp` (a triangle with corners of 32°, 39° and
+  109°, 6 mm tool, 3 mm deep) the oracle finds 15 `unexpected_leftover`, up to 3 mm high, the
+  largest 2.3 mm², and 99.87 % coverage; the part's floors hold them. A pass into each corner
+  within the target would cut them.
 - Adaptive planning time is not bounded by a test and grows with the loops a level needs: a
   pocket up to 50 × 40 mm around a round island, 4–8 mm tools, target 40°–90°, stepover 0.05–0.25
   plans in up to 3.4 s (1000 random layouts, 0.4 s on average;
