@@ -351,6 +351,11 @@ pub(crate) struct Workspace {
     /// The job tree's nodes the user folded or unfolded from how they start (M2b.17: the tool
     /// library starts folded, the rest unfolded), by their row labels.
     pub fold_toggled: std::collections::BTreeSet<String>,
+    /// The operations and the parts hidden in the 3D view with the eye on their rows (M2g.2),
+    /// by id: view state, not the job's. No undo step and no status change; a new job or a job
+    /// opened starts with everything shown.
+    pub hidden_ops: std::collections::BTreeSet<String>,
+    pub hidden_parts: std::collections::BTreeSet<String>,
     /// The selection the job tree showed last frame: a new one is scrolled into view.
     pub tree_shown: Selection,
     /// The job tree's row that takes the keyboard focus (its one Tab stop), as last drawn

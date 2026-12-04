@@ -187,7 +187,7 @@ fn calculate_marks_operations_and_edits_make_them_out_of_date() {
     click(&mut h, crate::editors::APPLY_PROPERTIES);
     assert_eq!(h.state().op_status("pocket"), Some(OpStatus::OutOfDate));
 
-    // A switched-off operation is not calculated (M2d.4: its eye in the job tree).
+    // A switched-off operation is not calculated (M2d.4, M2g.2: its In program switch).
     click(&mut h, "Switch off operation pocket");
     assert_eq!(h.state().op_status("pocket"), Some(OpStatus::Disabled));
     assert!(

@@ -141,6 +141,11 @@ impl Shell {
                 format!("That is part {other}; click a face of the part being laid flat")
             }
             FacePick::Nothing => "Nothing there: click a face of the part".to_owned(),
+            FacePick::Hidden if self.view.parts_hidden().contains(&m_part(&self.lay_flat)) => {
+                "The part is hidden: show it with the eye on its row in the job tree to click a \
+                 face"
+                    .to_owned()
+            }
             FacePick::Hidden => {
                 "The parts are hidden: tick Part above the 3D view to click a face".to_owned()
             }
@@ -248,4 +253,9 @@ impl Shell {
             self.end_lay_flat();
         }
     }
+}
+
+/// The part being laid flat, or none.
+fn m_part(m: &Option<LayFlatMode>) -> String {
+    m.as_ref().map(|m| m.part.clone()).unwrap_or_default()
 }

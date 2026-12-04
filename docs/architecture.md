@@ -1602,11 +1602,13 @@ operation, and the Delete key on the selected or focused one (`op.remove` for an
 placeholder have no bin: a job has one machine, a program is a result, and a quiet setup is the
 job's stock and origin. A removal the validator rejects changes nothing and its error is in the
 Messages tab. *The run order*: an operation's row dragged within its setup, or Alt+Up and Alt+Down
-(`op.move`, `job_tree/order_tests.rs`). *Switching an operation on and off*: the eye on its row or
-the H key (`op.update` of `enabled`, no calculation). A switched-off operation's toolpath is hidden
-in the view at once by a mask, and its setup is out of date, so an export recalculates first (D61)
-and never drops an operation from a verified program without the oracle verifying the result
-(`job_tree/switch_tests.rs`). **The Job** is the tree's first row, its name as the row's value, and
+(`op.move`, `job_tree/order_tests.rs`). *Switching an operation on and off*: the *In program*
+switch on its row, also in its inspector, or the P key (`op.update` of `enabled`, no calculation).
+A switched-off operation's toolpath is hidden in the view at once by a mask, and its setup is out
+of date, so an export recalculates first (D61) and never drops an operation from a verified program
+without the oracle verifying the result (`job_tree/switch_tests.rs`). The eye on an operation's or
+a part's row, or the H key, only hides it in the 3D view: view state, no command, no undo step, no
+status change (D77). **The Job** is the tree's first row, its name as the row's value, and
 is selected while no other node is: a click on it, into the tree's or the 3D view's empty space, or
 Escape in the tree selects it, and its inspector is the job's own editor (its name); the machine,
 parts, setups and programs are on their own rows (`editors/overview.rs`). Any node of a setup makes

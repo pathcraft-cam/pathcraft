@@ -303,6 +303,8 @@ struct HoverKey {
     choosing: Option<String>,
     /// The kinds the selection filter lets through (M2c.12).
     kinds: PickKinds,
+    /// The parts hidden (M2g.2).
+    hidden_parts: Vec<String>,
 }
 
 /// What the view shows.
@@ -374,8 +376,12 @@ pub struct View3d {
     /// The canvas's response of the last frame, which the shell's context menu opens on
     /// (M2f.5).
     canvas: Option<egui::Response>,
-    /// The operations switched off in the job tree (M2d.4), by id: their toolpath is hidden.
+    /// The operations whose toolpath is hidden, by id: those hidden with the eye on their row
+    /// in the job tree (M2g.2) and those not in the program (M2d.4).
     off: Vec<String>,
+    /// The parts hidden with the eye on their row in the job tree (M2g.2), by id: left out of
+    /// the draw calls and of picking.
+    hidden_parts: Vec<String>,
     /// The operations' names as the job names them (`rough · pocket · flat6`), by id.
     op_labels: Vec<(String, String)>,
     /// Fit the camera to the next scene loaded (the first calculation of a setup, M2b.21).
@@ -432,6 +438,7 @@ impl View3d {
             focus: None,
             canvas: None,
             off: Vec::new(),
+            hidden_parts: Vec::new(),
             op_labels: Vec::new(),
             fit_next: false,
             choosing: None,
@@ -740,6 +747,7 @@ impl View3d {
             hidden: &self.hidden,
             only_op: only,
             off_ops: &self.off,
+            hidden_parts: &self.hidden_parts,
             playback: self
                 .playback
                 .as_deref()
@@ -842,21 +850,34 @@ impl View3d {
             .map_or_else(|| op.to_owned(), |(_, l)| l.clone())
     }
 
-    /// The operations switched off in the job (M2d.4), by id: the shell's, from the job, after
-    /// every edit. Their toolpath is hidden at once, a mask like the focus: nothing is rebuilt,
-    /// and nothing is calculated (the setup is out of date until it is).
-    pub fn set_ops_off(&mut self, off: Vec<String>) {
+    /// The operations whose toolpath is hidden, by id (the shell's, after every edit and every
+    /// click on an eye): those hidden with the eye on their row in the job tree (M2g.2) and
+    /// those not in the program (M2d.4). A mask like the focus: nothing is rebuilt, and nothing
+    /// is calculated.
+    pub fn set_ops_hidden(&mut self, off: Vec<String>) {
         self.off = off;
     }
 
-    /// The operations switched off, by id.
-    pub fn ops_off(&self) -> &[String] {
+    /// The operations whose toolpath is hidden, by id.
+    pub fn ops_hidden(&self) -> &[String] {
         &self.off
     }
 
-    /// The operations switched off whose toolpath the mask cannot hide (after the first
+    /// The parts hidden with the eye on their row in the job tree (M2g.2), by id: the shell's.
+    /// Their solids and drawings are left out of the draw calls and of picking; nothing is
+    /// rebuilt.
+    pub fn set_parts_hidden(&mut self, parts: Vec<String>) {
+        self.hidden_parts = parts;
+    }
+
+    /// The parts hidden, by id.
+    pub fn parts_hidden(&self) -> &[String] {
+        &self.hidden_parts
+    }
+
+    /// The operations hidden whose toolpath the mask cannot hide (after the first
     /// [`buffers::OFF_SLOTS`] of the toolpath): the view says so above the canvas.
-    pub fn ops_off_drawn(&self) -> Vec<String> {
+    pub fn ops_hidden_drawn(&self) -> Vec<String> {
         self.operations()
             .iter()
             .skip(buffers::OFF_SLOTS)
@@ -866,7 +887,7 @@ impl View3d {
     }
 
     /// The focus as the shader takes it, while the preview is drawn: the slot of the operation
-    /// in focus, if it has one, and the slots of those switched off; otherwise none (a
+    /// in focus, if it has one, and the slots of those hidden; otherwise none (a
     /// playback and a failing program are drawn whole, as the oracle read them).
     pub fn op_focus(&self) -> OpFocus {
         if self.playback.is_some() || self.failed.is_some() {
@@ -1075,11 +1096,11 @@ impl View3d {
         for n in &self.notes {
             ui.weak(n);
         }
-        // Never silently: a switched-off operation the mask cannot hide (M2d.4).
-        for op in self.ops_off_drawn() {
+        // Never silently: a hidden operation the mask cannot hide (M2d.4, M2g.2).
+        for op in self.ops_hidden_drawn() {
             ui.weak(format!(
-                "Operation {op} is switched off, but its toolpath is drawn until the program is \
-                 calculated again: the view hides at most {} operations",
+                "Operation {op} is hidden or not in the program, but its toolpath is drawn: the \
+                 view hides at most {} operations",
                 buffers::OFF_SLOTS
             ));
         }
@@ -1195,6 +1216,10 @@ impl View3d {
         #[cfg(feature = "wgpu")]
         {
             let (_, _, d) = self.camera.basis();
+            let lod = l.buffers.pick_lod(
+                2.0 * self.camera.half_height
+                    / f64::from(rect.height() * ui.ctx().pixels_per_point()).max(1.0),
+            );
             let uniforms = gpu::Uniforms {
                 view_proj: self.camera.view_proj(self.aspect, l.buffers.origin),
                 eye: d.map(|x| x as f32),
@@ -1206,10 +1231,11 @@ impl View3d {
                 focus: self.op_focus(),
                 dashed: buffers::dashed_mask(),
                 dash_px: buffers::DASH_PERIOD * ui.ctx().pixels_per_point(),
-                lod: l.buffers.pick_lod(
-                    2.0 * self.camera.half_height
-                        / f64::from(rect.height() * ui.ctx().pixels_per_point()).max(1.0),
-                ),
+                lod,
+                draw: (!self.hidden_parts.is_empty()).then(|| {
+                    l.buffers
+                        .draw_ranges(lod.map_or(0, |n| n + 1), &self.hidden_parts)
+                }),
             };
             ui.painter().set(
                 scene,
@@ -1280,6 +1306,7 @@ impl View3d {
                     focus: self.op_focus(),
                     choosing: self.choosing.as_ref().map(|c| c.part.clone()),
                     kinds: self.filter.kinds(),
+                    hidden_parts: self.hidden_parts.clone(),
                 };
                 if self.hover_key.as_ref() != Some(&key) {
                     let tol = self.pick_tolerance(rect.height());

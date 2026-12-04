@@ -343,13 +343,16 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Apply operation");
     s.choose("Tool", FLAT3);
     s.click("Apply operation");
-    // Its eye (M2d.4): switched off, and on again with H on the selected operation.
+    // Its In program switch (M2d.4, M2g.2): switched off, and on again with P on the selected
+    // operation; its eye hides it in the 3D view and shows it again with H, running nothing.
     s.click("Switch off operation op-1");
     s.key(
         crate::job_tree::SWITCH_ON_OP,
         egui::Modifiers::NONE,
-        egui::Key::H,
+        egui::Key::P,
     );
+    s.click("Hide operation op-1");
+    s.key(crate::job_tree::SHOW_OP, egui::Modifiers::NONE, egui::Key::H);
     // The bin on its row; undone, then the Delete key on its selected row.
     s.click("Remove operation op-1");
     s.click("Job");

@@ -14,8 +14,9 @@
 //! turned to face the eye: a closed solid is seen from outside, so the side the viewer sees is
 //! the outward one, whatever order the file gives a triangle's corners in. The face that lights
 //! up is every triangle of the part in that plane with the same normal: what lies on the table
-//! once the face is turned down (two coplanar faces both do). While *Part* is unticked nothing
-//! is drawn to click, so nothing is picked ([`FacePick::Hidden`]).
+//! once the face is turned down (two coplanar faces both do). While *Part* is unticked, or the
+//! part is hidden with the eye on its row (M2g.2), nothing of it is drawn to click, so nothing
+//! is picked ([`FacePick::Hidden`]).
 //!
 //! **Precision.** The scene's points are `f32` and in the workpiece frame of the setup shown, so
 //! a normal is good to about 1e-7. A component below [`SNAP`] is set to zero: a face along the
@@ -221,14 +222,15 @@ impl View3d {
     }
 
     fn face_pick(&mut self, part: &str, ndc: [f64; 2]) -> FacePick {
-        if !self.show_part {
+        if !self.show_part || self.hidden_parts.iter().any(|p| p == part) {
             return FacePick::Hidden;
         }
         let (camera, aspect) = (self.camera, self.aspect);
+        let hidden = &self.hidden_parts;
         let Some(hit) = self
             .pick
             .as_mut()
-            .and_then(|s| s.solid_at(&camera, aspect, ndc))
+            .and_then(|s| s.solid_at(&camera, aspect, ndc, hidden))
         else {
             return FacePick::Nothing;
         };

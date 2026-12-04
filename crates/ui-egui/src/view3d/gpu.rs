@@ -32,7 +32,7 @@ const UNIFORM_BYTES: usize =
     64 + 16 + 16 + PALETTE_LEN * 16 + 16 + 16 + 16 + 16 + 16 + super::buffers::OFF_WORDS * 4;
 
 /// What one frame of the view draws with.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Uniforms {
     pub view_proj: [[f32; 4]; 4],
     /// Unit vector towards the eye.
@@ -52,6 +52,10 @@ pub struct Uniforms {
     pub dash_px: f32,
     /// The level of detail to draw (`SceneBuffers::pick_lod`); not part of the uniform block.
     pub lod: Option<usize>,
+    /// The runs of the mesh and of the level's line indices to draw, without the parts hidden
+    /// in the job tree (M2g.2, `SceneBuffers::draw_ranges`); `None` draws them whole. Not part
+    /// of the uniform block.
+    pub draw: Option<super::buffers::DrawRanges>,
 }
 
 impl Uniforms {
@@ -743,14 +747,28 @@ impl ViewRenderer {
         if let Some((vb, n)) = &scene.mesh {
             pass.set_pipeline(&self.mesh);
             pass.set_vertex_buffer(0, vb.slice(..));
-            pass.draw(0..*n, 0..1);
+            match &u.draw {
+                None => pass.draw(0..*n, 0..1),
+                Some(d) => {
+                    for r in d.mesh.iter().filter(|r| r.end <= *n) {
+                        pass.draw(r.clone(), 0..1);
+                    }
+                }
+            }
         }
         let list = u.lod.map_or(0, |l| l + 1);
         if let Some((vb, Some((ib, n)))) = scene.lines.as_ref().map(|(vb, l)| (vb, l.get(list))) {
             pass.set_pipeline(&self.line);
             pass.set_vertex_buffer(0, vb.slice(..));
             pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..*n, 0, 0..1);
+            match &u.draw {
+                None => pass.draw_indexed(0..*n, 0, 0..1),
+                Some(d) => {
+                    for r in d.lines.iter().filter(|r| r.end <= *n) {
+                        pass.draw_indexed(r.clone(), 0, 0..1);
+                    }
+                }
+            }
         }
         let (Some(frame), Some(up)) = (playback, &self.playback) else {
             return;
@@ -991,6 +1009,7 @@ mod tests {
             dashed: 1,
             dash_px: 18.0,
             lod: None,
+            draw: None,
         };
         // mat4 + 2 × vec4 + 16 × vec4 + vec4<u32> + vec4 (the simulated stock) + vec4<u32>
         // (the focus and the dashed classes) + vec4 (the target and the dashes) + vec4 (the
@@ -1050,6 +1069,7 @@ mod tests {
             dashed: 0,
             dash_px: 0.0,
             lod: None,
+            draw: None,
         };
         let bytes = u.bytes([8, 6]);
         let words: Vec<u32> = bytes[super::UNIFORM_BYTES - OFF_WORDS * 4..]

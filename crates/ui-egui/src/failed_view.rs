@@ -44,6 +44,7 @@ impl Shell {
 
     /// Hands the view what it shows of the selected setup's last calculation besides the scene.
     pub(crate) fn sync_view(&mut self) {
+        self.sync_hidden();
         let Some(setup) = self.setup.clone() else {
             self.view.show_failed(None);
             self.view.set_marks(Vec::new());
@@ -89,8 +90,12 @@ impl Shell {
             })
             .unwrap_or_default();
         self.view.set_op_labels(labels);
-        // The operations switched off in the job tree (M2d.4): hidden at once, by a mask.
-        let off = self
+    }
+
+    /// Hands the view what it hides (M2g.2), by a mask: the operations hidden with the eye on
+    /// their row and those not in the program (M2d.4), and the parts hidden with theirs.
+    pub(crate) fn sync_hidden(&mut self) {
+        let mut off: Vec<String> = self
             .ws
             .job
             .as_ref()
@@ -102,7 +107,14 @@ impl Shell {
                     .collect()
             })
             .unwrap_or_default();
-        self.view.set_ops_off(off);
+        let eye: Vec<String> = (self.ws.hidden_ops.iter())
+            .filter(|o| !off.contains(o))
+            .cloned()
+            .collect();
+        off.extend(eye);
+        self.view.set_ops_hidden(off);
+        self.view
+            .set_parts_hidden(self.ws.hidden_parts.iter().cloned().collect());
     }
 
     /// *Locate* into playback: opens the selected setup's program paused at the step of oracle
