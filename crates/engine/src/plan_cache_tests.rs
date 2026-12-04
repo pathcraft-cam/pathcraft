@@ -738,7 +738,7 @@ fn plans_names_what_the_next_run_plans() {
     );
     let mut ctx = plate(std::slice::from_ref(&modulated));
     tests_hook::take();
-    let mut step = |ctx: &mut Ctx, edit: Option<(&str, Value)>| -> (Vec<String>, Vec<String>) {
+    let step = |ctx: &mut Ctx, edit: Option<(&str, Value)>| -> (Vec<String>, Vec<String>) {
         if let Some((id, changes)) = edit {
             ok(ctx, "op.update", json!({ "id": id, "changes": changes }));
         }
