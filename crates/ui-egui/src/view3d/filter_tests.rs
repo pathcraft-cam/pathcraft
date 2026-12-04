@@ -51,7 +51,7 @@ fn kinds_are_a_set_of_variants_named_for_the_popover() {
 #[test]
 fn what_each_operation_kind_can_use() {
     let contours = PickKinds::of(&[CONTOUR]);
-    for kind in ["profile", "pocket", "drill"] {
+    for kind in ["profile", "pocket", "adaptive", "chamfer", "drill"] {
         assert_eq!(usable_by(kind), contours, "{kind}");
     }
     let part = PickKinds::of(&[PART]);

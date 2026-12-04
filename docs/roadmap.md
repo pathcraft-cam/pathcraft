@@ -926,6 +926,25 @@ Items that belong to no work package yet. Remove an item when a package takes it
   ones, rounds 102, 766 and 1003 of `holed_star` from the seed of
   `stars_with_small_polygon_holes_have_the_axis_properties`).
 
+**Cone cutters (`strategy::chamfer`)**
+
+- Linking has no way out of a cut for a cone cutter: a rapid is judged as the cylinder of the
+  cutter's body radius from its tip (oracle.md §2, "Rapids"), so a retract from the depth of a
+  cone's own cut is `rapid_contact`. Each cone operation ends its chains with a feed move up to
+  the material's top instead (`strategy::feed_out`) and refuses lead-outs. A shared feed-out to
+  the material top in linking, for cone cutters, would replace the per-strategy exits and allow
+  lead-outs.
+- The part derived from a drawing (D36, `reference::derive`, an owner path) has no bevel, so a
+  setup with a `chamfer` needs `verify_part` (`unsupported` at `verify_part` without it). An arm
+  for `chamfer` in the reference is the owner's to assign.
+- `chamfer` bevels edges at the stock top only (a `heights.top` other than it is
+  `unsupported`): above a lower edge the cone widens into whatever stands higher beside it (a
+  counterbore's wall around the hole at its floor, a boss beside a taller boss). Reading the
+  in-process material for the cone above the edge would allow edges below the stock top and
+  report such walls when planning. It sees only the selected regions: an unselected island
+  beside an edge is not avoided (as in `profile`).
+- `op.region` shows no cut area for `chamfer` (`unsupported`).
+
 **Desktop UI, engine and front ends**
 
 - *Save as…* of a built-in example (M5.28) keeps its relative part paths and warns
