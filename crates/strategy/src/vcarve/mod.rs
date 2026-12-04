@@ -793,7 +793,7 @@ impl Strategy for Vcarve {
                     // With a floor, a level cuts only where the bit fits at that level or
                     // above; the rest of the level is its offset curves (`flat`).
                     let parts = match floor {
-                        Some(_) => flat::shallow(trail, lo, flat::FIT / bit.t),
+                        Some(_) => flat::shallow(trail, lo, flat::slack(bit.t)),
                         None => vec![trail.clone()],
                     };
                     for piece in parts.iter().flat_map(|part| pass(part, hi, lo)) {
@@ -827,17 +827,20 @@ impl Strategy for Vcarve {
                     // What the centre line and the offset curves leave between them, at the
                     // floor, is said with its place (never expected: [`flat::FIT`]).
                     if levels.last() == Some(&lo) {
-                        let missed = flat::uncut(of_region, lo, flat::FIT / bit.t, &inner);
+                        let missed = flat::uncut(of_region, lo, flat::slack(bit.t), &inner);
                         if let Some(p) = missed.first() {
                             diagnostics.push(Diagnostic {
                                 severity: Severity::Warning,
                                 code: code::UNREACHABLE,
                                 pointer: format!("{op}/geometry"),
                                 message: format!(
-                                    "region {ri}: {} points of its centre line, the first \
-                                     near ({:.3}, {:.3}), are carved neither along it nor \
-                                     along an offset curve of the floor: left uncut",
-                                    missed.len(),
+                                    "region {ri}: {} of its centre line near ({:.3}, {:.3}) \
+                                     carved neither along it nor along an offset curve of \
+                                     the floor: left uncut",
+                                    match missed.len() {
+                                        1 => "a point".to_owned(),
+                                        n => format!("{n} points, the first"),
+                                    },
                                     p.x,
                                     p.y
                                 ),

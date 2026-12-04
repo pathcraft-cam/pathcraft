@@ -126,6 +126,8 @@ fn every_editor() -> Vec<(String, Vec<Field>)> {
         // A flat-bottom carving's floor pockets (M5.8).
         floor_clearing: Some(super::floor_clearing::row(
             &serde_json::Value::Null,
+            0,
+            0,
             &Err("Turn on Flat bottom and apply it first".to_owned()),
             crate::units::Units::Mm,
         )),

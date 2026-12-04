@@ -905,7 +905,7 @@ impl Shell {
         let floor = (kind == "vcarve").then(|| floor_clearing::floor_of(&job, &op, ctx.stock_top));
         ctx.floor_clearing = floor
             .as_ref()
-            .map(|f| floor_clearing::row(&job, f, self.units()));
+            .map(|f| floor_clearing::row(&job, s, o, f, self.units()));
         let fields = op_fields(&kind, &ctx);
         let place = Place::At(format!("/setups/{s}/operations/{o}"));
         let built = self.form_ui(ui, &key, &op, &fields, &place, "Apply operation");
@@ -965,9 +965,11 @@ impl Shell {
 
     /// The floor pocket of the flat-bottom carving `op` (operation `o` of setup `s` of `job`)
     /// whose button was pressed (`rest`: the corners'), with its tool and its place
-    /// (`floor_clearing`). The clearing pocket takes the largest flat end mill whose pocket
-    /// `op.region` finds no place of the floor too narrow for; `None` with a message when none
-    /// fits, or the tools or the carving are gone.
+    /// (`floor_clearing`). The clearing pocket takes the largest flat end mill for which
+    /// `op.region` reports no region of the drawing narrower than the tool plus the allowance
+    /// (a narrow neck inside a region is not checked here: the carving warns about the floor it
+    /// leaves when it is calculated). `None` when nothing opens, each time with a message
+    /// saying why (rule 2); an engine error is shown as itself.
     fn floor_pocket(
         &mut self,
         job: &Value,
@@ -977,17 +979,39 @@ impl Shell {
         floor: &floor_clearing::Floor,
         rest: bool,
     ) -> Option<floor_clearing::NewOpPreset> {
-        let ops = job["setups"][s]["operations"].as_array()?.clone();
-        let before = floor_clearing::place_before(&ops, o, rest)?;
-        if rest {
-            let tool = floor_clearing::corner_tool(job).ok()?;
-            return Some(floor_clearing::pocket_preset(
-                op, floor, &tool, true, before,
+        let id = op["id"].as_str().unwrap_or_default().to_owned();
+        let ops = job["setups"][s]["operations"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let setup = job["setups"][s]["id"].as_str().map(str::to_owned);
+        let (Some(before), Some(setup)) = (floor_clearing::place_before(&ops, o, rest), setup)
+        else {
+            self.floor_pocket_refused(&format!(
+                "the carving {id} is no longer where its editor found it in the job"
             ));
+            return None;
+        };
+        if rest {
+            return match floor_clearing::corner_tool(job, &ops, o) {
+                Ok(tool) => Some(floor_clearing::pocket_preset(
+                    op, floor, &tool, true, before,
+                )),
+                Err(why) => {
+                    self.floor_pocket_refused(&why);
+                    None
+                }
+            };
         }
-        let setup = job["setups"][s]["id"].as_str()?.to_owned();
+        let tools = match floor_clearing::clearing_tools(job) {
+            Ok(t) => t,
+            Err(why) => {
+                self.floor_pocket_refused(&why);
+                return None;
+            }
+        };
         let mut narrow = String::new();
-        for tool in floor_clearing::clearing_tools(job).ok()? {
+        for tool in tools {
             let preset = floor_clearing::pocket_preset(op, floor, &tool, false, before.clone());
             // The carving's feeds stand in for the pocket's: the area does not depend on them.
             let mut probe = preset.template.clone();
@@ -995,32 +1019,42 @@ impl Shell {
             let params = json!({ "session": true, "setup": setup, "op": probe });
             match self.call(crate::actions::CUT_REGION, params) {
                 Ok(v) => {
-                    let warning = v["diagnostics"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .find(|d| d["severity"] == "warning")
-                        .and_then(|d| d["message"].as_str());
-                    match warning {
+                    // Only a region the pocket leaves uncut counts; a warning of the part's
+                    // import, or any other, says nothing about this tool.
+                    match floor_clearing::uncut_region(&v) {
                         None => return Some(preset),
                         Some(w) => narrow = format!("{tool}: {w}"),
                     }
                 }
-                Err(e) => narrow = format!("{tool}: {}", e.message),
+                Err(e) => {
+                    self.msgs.error(&e, crate::actions::CUT_REGION);
+                    return None;
+                }
             }
         }
         self.msgs.push(
             Severity::Error,
             code::NO_FLOOR_TOOL,
             format!(
-                "No flat end mill of the job clears the floor of {}: the smallest leaves a \
-                 place uncut ({narrow}); nothing was opened",
-                op["id"].as_str().unwrap_or_default()
+                "No flat end mill of the job clears the floor of {id}: with the smallest, a \
+                 region of the drawing is narrower than the tool plus the allowance ({narrow}); \
+                 nothing was opened"
             ),
             None,
             None,
         );
         None
+    }
+
+    /// Why a floor pocket button opened nothing, in the Messages tab.
+    fn floor_pocket_refused(&mut self, why: &str) {
+        self.msgs.push(
+            Severity::Error,
+            code::NO_FLOOR_TOOL,
+            format!("No floor pocket opened: {why}"),
+            None,
+            None,
+        );
     }
 
     /// A new operation: its form starts from the kind's defaults, the job's first tool and that

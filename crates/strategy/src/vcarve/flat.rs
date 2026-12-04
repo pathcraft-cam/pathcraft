@@ -68,11 +68,30 @@ use pathcraft_geom::difference;
 const BAND: f64 = 0.01;
 
 /// How much wider (mm) than the bit cuts at a level a region may be and still be carved along
-/// its centre line at that level ([`shallow`]): the offset curves ([`contours`]) of a strip
-/// narrower than twice this may be lost (`Region::offset` drops pieces within its tolerance of
-/// 1e-6 mm), so the centre line takes it. Cut at the level, such a place keeps at most this much
-/// of its walls, far below the post's rounding.
-pub(super) const FIT: f64 = 1e-5;
+/// its centre line at that level ([`shallow`]): the offset curves ([`contours`]) of a place
+/// only a little wider may be lost, so the centre line takes it. `Region::offset` drops a piece
+/// within its tolerance of 1e-6 mm and a curve of at most 1e-9 mm² (`geom::offset`): a region
+/// whose widest place is a single point (a square, a disc) offsets to a curve of about
+/// π·(r − c)² there, gone below r − c ≈ 1.8e-5 mm. At 1e-4 mm such a curve has 3e-8 mm², 30
+/// times the cutoff. Cut at the level, such a place keeps at most this much of its walls, far
+/// below the post's rounding of 0.001 mm.
+pub(super) const FIT: f64 = 1e-4;
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: the centre line takes nothing wider than the bit cuts ([`slack`] 0), so that
+    /// what the offset loses is left to the guard ([`uncut`]).
+    pub(super) static NO_SLACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// [`FIT`] as a depth on a bit of flank slope `t` (tan θ).
+pub(super) fn slack(t: f64) -> f64 {
+    #[cfg(test)]
+    if NO_SLACK.with(std::cell::Cell::get) {
+        return 0.0;
+    }
+    FIT / t
+}
 
 /// The pieces of `trail` where the bit fits at `cap` or less (wanted depth ≤ `cap`, or the
 /// region at most [`FIT`] wider than the bit cuts at `cap`: `slack` = FIT / tan θ), cut at the

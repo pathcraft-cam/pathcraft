@@ -617,7 +617,7 @@ fn a_region_just_wider_than_the_bit_cuts_is_carved_whole() {
         let uncut: Vec<_> = p
             .diagnostics
             .iter()
-            .filter(|d| d.message.contains("left uncut"))
+            .filter(|d| d.message.contains("centre line"))
             .collect();
         assert!(uncut.is_empty(), "ε {eps}: {uncut:#?}");
         let tips = positions_on_arcs(&p, 0.02);
@@ -641,4 +641,72 @@ fn a_region_just_wider_than_the_bit_cuts_is_carved_whole() {
             }
         }
     }
+}
+
+/// The second review of #340: regions whose widest place is a single point, a square and a disc
+/// a hair wider than the bit cuts at the floor, offset to a curve smaller than `Region::offset`
+/// keeps. The centre line carves them: no error, no warning, the centre at the floor less what
+/// an offset curve that small leaves.
+#[test]
+fn a_square_or_disc_just_wider_than_the_bit_cuts_is_carved() {
+    const F: f64 = 2.0;
+    let probe = flat_ctx(vec![rect(0.0, 0.0, 20.0, 5.0)], vbit(90.0, 0.0), F, vec![]);
+    let (t, a) = cone(&probe);
+    let c = a + F * t + margin(t);
+    for d in [
+        0.0, 1e-6, 1.05e-5, 1.2e-5, 1.4e-5, 1.6e-5, 2e-5, 5e-5, 1e-4, 2e-4, 1e-3,
+    ] {
+        let r = c + d;
+        for (name, shape) in [
+            ("square", rect(-r, -r, r, r)),
+            ("disc", circle(0.0, 0.0, r)),
+        ] {
+            let ctx = flat_ctx(vec![shape], vbit(90.0, 0.0), F, vec![]);
+            let p = carve_flat(&ctx).unwrap_or_else(|e| panic!("{name} d {d}: {e:?}"));
+            let warned: Vec<_> = p
+                .diagnostics
+                .iter()
+                .filter(|x| x.message.contains("centre line"))
+                .collect();
+            assert!(warned.is_empty(), "{name} d {d}: {warned:#?}");
+            let centre = carved(&positions_on_arcs(&p, 0.01), t, a, v(0.0, 0.0));
+            assert!(
+                centre <= F + 1e-9 && centre >= F - d / t - 2e-3,
+                "{name} d {d}: the centre is {centre} deep"
+            );
+        }
+    }
+}
+
+/// The guard at plan level: with the centre line taking nothing wider than the bit cuts, a
+/// disc a hair wider loses its offset curve, and the plan says so with the place (rule 2).
+#[test]
+fn what_both_passes_miss_is_a_warning_with_its_place() {
+    const F: f64 = 2.0;
+    let probe = flat_ctx(vec![rect(0.0, 0.0, 20.0, 5.0)], vbit(90.0, 0.0), F, vec![]);
+    let (t, a) = cone(&probe);
+    let r = a + F * t + margin(t) + 1.2e-5;
+    // Beside a region the bit carves, so that the plan has chains to cut.
+    let ctx = flat_ctx(
+        vec![circle(5.0, 3.0, r), rect(20.0, 0.0, 40.0, 10.0)],
+        vbit(90.0, 0.0),
+        F,
+        vec![],
+    );
+    super::super::flat::NO_SLACK.with(|s| s.set(true));
+    let p = carve_flat(&ctx);
+    super::super::flat::NO_SLACK.with(|s| s.set(false));
+    let p = p.unwrap();
+    let warned: Vec<_> = p
+        .diagnostics
+        .iter()
+        .filter(|x| x.message.contains("centre line"))
+        .collect();
+    assert_eq!(warned.len(), 1, "{:#?}", p.diagnostics);
+    assert_eq!(warned[0].code, code::UNREACHABLE);
+    assert!(
+        warned[0].message.contains("near (5.000, 3.000)"),
+        "{}",
+        warned[0].message
+    );
 }

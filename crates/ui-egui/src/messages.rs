@@ -116,7 +116,8 @@ pub mod code {
     /// Copies of the parts were placed on the stock (M5.20): how many, how far apart, the seed.
     pub const NESTED: &str = "nested";
     /// No flat end mill of the job clears a flat-bottom carving's floor (M5.8,
-    /// `editors::floor_clearing`): none fits its narrowest place.
+    /// `editors::floor_clearing`): none leaves every region of the drawing cut, or none is
+    /// smaller than the clearing pocket's for the corners.
     pub const NO_FLOOR_TOOL: &str = "no_floor_tool";
 
     pub const ALL: [&str; 32] = [
@@ -401,10 +402,11 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
     ),
     ui(
         code::NO_FLOOR_TOOL,
-        "No end mill fits the floor",
-        "Add clearing pocket tried the job's flat end mills from the largest down, and the \
-         pocket of each would leave a place of the carving's floor uncut (narrower than the \
-         tool), so no pocket editor was opened.",
+        "No end mill for the floor",
+        "A floor pocket button of a flat-bottom V-carving opened nothing: Add clearing pocket \
+         tried the job's flat end mills from the largest down and each leaves a region of the \
+         drawing uncut (narrower than the tool plus the allowance), or the job has no flat end \
+         mill (for Add corner pocket, none smaller than the clearing pocket's).",
         "Add a smaller flat end mill to the job (Add tool, or from your tool library), or add \
          the pocket yourself with Add pocket.",
     ),

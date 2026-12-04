@@ -8,12 +8,21 @@
 //! The carving's editor works that allowance out from its bit and its floor, as saved, and
 //! shows it in the *Floor clearing* row, whose two buttons open the editor of the new pocket
 //! filled in: *Add clearing pocket* with the carving's part, curves, Bottom and that Allowance
-//! XY; *Add corner pocket* the same with Rest machining on. The new pocket's tool is the job's
-//! largest flat end mill for the clearing and its smallest for the corners (the first tool when
-//! the job has none), so its feeds come from that tool's preset as for any new operation
-//! ([`super::follow_tool`]); no feed or depth is made up. Nothing is added until its *Add the
-//! operation*, which puts the pocket before the carving (the carving reads what the pockets
-//! before it leave) in one `job.edit`, one undo step.
+//! XY; *Add corner pocket* the same with Rest machining on. The clearing pocket's tool is the
+//! job's largest flat end mill for which `op.region` reports no region of the drawing narrower
+//! than the tool plus the allowance (it does not see a narrow neck inside a region: what such a
+//! neck leaves on the floor is the carving's `unreachable` warning when it is calculated). The
+//! corner pocket's is the job's smallest, smaller than the clearing pocket's tool. Their feeds
+//! come from that tool's preset as for any new operation ([`super::follow_tool`]); no feed or
+//! depth is made up. Nothing is added until its *Add the operation*, which puts the clearing
+//! pocket before the carving and the rest pockets right before it, the corner pocket right
+//! before the carving (the carving reads what the pockets before it leave), in one `job.edit`,
+//! one undo step.
+//!
+//! A button opens nothing when the job has no flat end mill (none smaller than the clearing
+//! pocket's, for the corners), none leaves every region cut, or the carving moved: it is
+//! disabled with that reason where it can be told beforehand, and the Messages tab says why
+//! otherwise (`no_floor_tool`); an error of `op.region` is shown as itself.
 //!
 //! The allowance is rounded up to 0.001 mm, as the form shows a length: rounded down, the end
 //! mill would cut into the wall by the difference (rule 1). The ring of at most 0.001 mm it
@@ -135,9 +144,9 @@ pub(crate) fn flat_tools(job: &Value) -> Vec<(String, f64)> {
     tools
 }
 
-/// The end mills the clearing pocket may take, largest first (the editor takes the first whose
-/// pocket fits the floor's narrowest place, `Shell::floor_pocket`); `Err` says why there are
-/// none.
+/// The end mills the clearing pocket may take, largest first (the editor takes the first for
+/// which `op.region` reports no region of the drawing narrower than the tool plus the
+/// allowance, `Shell::floor_pocket`); `Err` says why there are none.
 pub(crate) fn clearing_tools(job: &Value) -> Result<Vec<String>, String> {
     let flats = flat_tools(job);
     if flats.is_empty() {
@@ -146,18 +155,57 @@ pub(crate) fn clearing_tools(job: &Value) -> Result<Vec<String>, String> {
     Ok(flats.into_iter().map(|(id, _)| id).collect())
 }
 
-/// The corner pocket's end mill: the job's smallest flat one, smaller than its largest (the
-/// clearing pocket's at most); `Err` says why there is none.
-pub(crate) fn corner_tool(job: &Value) -> Result<String, String> {
+/// The diameter of the clearing pocket's tool for the carving at index `carve` of `ops`: the
+/// `pocket` without `rest` right before the rest pockets that directly precede the carving,
+/// with a flat end mill of the job. `None` when there is none yet.
+fn clearing_d(job: &Value, ops: &[Value], carve: usize) -> Option<f64> {
+    let mut at = carve;
+    while let Some(prev) = at.checked_sub(1).and_then(|i| ops.get(i)) {
+        if prev["kind"]["pocket"]["rest"] == json!(true) {
+            at -= 1;
+        } else {
+            break;
+        }
+    }
+    let clear = ops.get(at.checked_sub(1)?)?;
+    clear["kind"].get("pocket")?;
+    let tool = clear["tool"].as_str()?;
+    flat_tools(job)
+        .into_iter()
+        .find(|(id, _)| id == tool)
+        .map(|(_, d)| d)
+}
+
+/// The warning of an `op.region` result `v` that a region of the drawing is left uncut (the
+/// pocket's `unreachable`: narrower than the tool plus the allowance); other warnings, such as
+/// the part's own import notes, say nothing about the tool.
+pub(crate) fn uncut_region(v: &Value) -> Option<&str> {
+    v["diagnostics"]
+        .as_array()?
+        .iter()
+        .find(|d| d["severity"] == "warning" && d["code"] == "unreachable")
+        .and_then(|d| d["message"].as_str())
+}
+
+/// The corner pocket's end mill for the carving at index `carve` of `ops`: the job's smallest
+/// flat one, smaller than the clearing pocket's tool when there is a clearing pocket, else than
+/// the job's largest (the one the clearing pocket would take at most); `Err` says why there is
+/// none.
+pub(crate) fn corner_tool(job: &Value, ops: &[Value], carve: usize) -> Result<String, String> {
     let flats = flat_tools(job);
-    match (flats.first(), flats.last()) {
-        (Some((_, big)), Some((id, small))) if small < big => Ok(id.clone()),
-        (Some(_), _) => Err(
-            "The job has no flat end mill smaller than the clearing pocket's: the rest pocket \
-             for the corners needs one"
-                .to_owned(),
-        ),
-        _ => Err("The job has no flat end mill to clear the floor: add one first".to_owned()),
+    let Some((_, largest)) = flats.first() else {
+        return Err("The job has no flat end mill to clear the floor: add one first".to_owned());
+    };
+    let (than, whose) = match clearing_d(job, ops, carve) {
+        Some(d) => (d, "the clearing pocket's"),
+        None => (*largest, "the job's largest"),
+    };
+    match flats.last() {
+        Some((id, small)) if *small < than => Ok(id.clone()),
+        _ => Err(format!(
+            "The job has no flat end mill smaller than {whose} ({than} mm): the rest pocket for \
+             the corners needs one"
+        )),
     }
 }
 
@@ -217,7 +265,17 @@ pub(crate) fn pocket_preset(
 
 /// The row of the carving's editor: what the floor's pockets are, and the two buttons, disabled
 /// with the reason while `floor` cannot be worked out or `job` has no end mill for them.
-pub(crate) fn row(job: &Value, floor: &Result<Floor, String>, units: Units) -> Field {
+pub(crate) fn row(
+    job: &Value,
+    setup: usize,
+    carve: usize,
+    floor: &Result<Floor, String>,
+    units: Units,
+) -> Field {
+    let ops = job["setups"][setup]["operations"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     let why = |tool: Result<(), String>| floor.as_ref().err().cloned().or(tool.err());
     let note = match floor {
         Ok(f) => format!(
@@ -241,7 +299,8 @@ pub(crate) fn row(job: &Value, floor: &Result<Floor, String>, units: Units) -> F
             CLEARING,
             "Opens the editor of a new pocket filled in to clear this carving's floor: its \
              curves, its Bottom and the wall allowance above, with the job's largest flat end \
-             mill that fits the floor's narrowest place. Its Add puts it before this carving \
+             mill that leaves no region of the drawing uncut (a narrow neck inside a region is \
+             the carving's warning when it is calculated). Its Add puts it before this carving \
              and its corner pockets.",
             why(clearing_tools(job).map(|_| ())),
         ),
@@ -250,7 +309,7 @@ pub(crate) fn row(job: &Value, floor: &Result<Floor, String>, units: Units) -> F
             "Opens the editor of a new rest pocket for the floor's corners: as the clearing \
              pocket, with Rest machining and the job's smallest flat end mill. Its Add puts it \
              right before this carving.",
-            why(corner_tool(job).map(|_| ())),
+            why(corner_tool(job, &ops, carve).map(|_| ())),
         ),
     ];
     Field::new(ROW, "", Kind::Buttons(buttons))

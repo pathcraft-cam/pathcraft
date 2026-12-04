@@ -72,8 +72,15 @@ fn the_floor_is_worked_out_from_the_saved_carving_or_says_why_not() {
     assert_eq!(floor_of(&job, &top, None).map(|f| f.allowance), Ok(3.0));
 }
 
+/// The corner pocket's end mill for the carving (operation 2) of `job`.
+fn corner(job: &Value) -> Result<String, String> {
+    let ops = job["setups"][0]["operations"].as_array().unwrap().clone();
+    corner_tool(job, &ops, 2)
+}
+
 /// The job's flat end mills: all of them, largest first, for the clearing pocket; the smallest
-/// for the corners, only when it is smaller than the largest; never another kind of tool.
+/// for the corners, only when it is smaller than the clearing pocket's (the largest without
+/// one); never another kind of tool.
 #[test]
 fn the_pockets_take_flat_end_mills_or_say_why_not() {
     let job = corpus();
@@ -81,7 +88,7 @@ fn the_pockets_take_flat_end_mills_or_say_why_not() {
         clearing_tools(&job),
         Ok(vec!["flat3".into(), "flat1".into()])
     );
-    assert_eq!(corner_tool(&job), Ok("flat1".into()));
+    assert_eq!(corner(&job), Ok("flat1".into()));
     // Only the V-bit: neither pocket, not the V-bit (review of #340, 4a).
     let mut vbit_only = job.clone();
     vbit_only["tools"].as_array_mut().unwrap().truncate(1);
@@ -90,21 +97,17 @@ fn the_pockets_take_flat_end_mills_or_say_why_not() {
             .unwrap_err()
             .contains("no flat end mill")
     );
-    assert!(
-        corner_tool(&vbit_only)
-            .unwrap_err()
-            .contains("no flat end mill")
-    );
+    assert!(corner(&vbit_only).unwrap_err().contains("no flat end mill"));
     // One end mill (or two alike): the clearing pocket, no corner pocket (4c).
     let mut one = job.clone();
     one["tools"].as_array_mut().unwrap().truncate(2);
     assert_eq!(clearing_tools(&one), Ok(vec!["flat3".into()]));
-    assert!(corner_tool(&one).unwrap_err().contains("smaller"));
+    assert!(corner(&one).unwrap_err().contains("smaller"));
     let mut alike = job.clone();
     alike["tools"][2]["tool"]["cutter"]["d"] = json!(3.0);
-    assert!(corner_tool(&alike).is_err());
+    assert!(corner(&alike).is_err());
     let row_of = |job: &Value| {
-        let field = row(job, &floor_of(job, &carve(job), Some(0.0)), Units::Mm);
+        let field = row(job, 0, 2, &floor_of(job, &carve(job), Some(0.0)), Units::Mm);
         let Kind::Buttons(b) = field.kind else {
             panic!()
         };
@@ -112,6 +115,26 @@ fn the_pockets_take_flat_end_mills_or_say_why_not() {
             .map(|b| b.why_not.is_some())
             .collect::<Vec<_>>()
     };
+    // The second review of #340, 4: compared with the tool the clearing pocket took, not the
+    // job's largest. With a 6 mm end mill in the job and the clearing pocket on the 1 mm one,
+    // no smaller one is left for the corners.
+    let mut six = job.clone();
+    let mut t = six["tools"][1].clone();
+    t["id"] = json!("flat6");
+    t["tool"]["number"] = json!(9);
+    t["tool"]["cutter"]["d"] = json!(6.0);
+    six["tools"].as_array_mut().unwrap().push(t);
+    assert_eq!(corner(&six), Ok("flat1".into()));
+    six["setups"][0]["operations"][0]["tool"] = json!("flat1");
+    assert!(corner(&six).unwrap_err().contains("clearing pocket's"));
+    // Without a clearing pocket yet: smaller than the job's largest.
+    let mut bare = six.clone();
+    bare["setups"][0]["operations"]
+        .as_array_mut()
+        .unwrap()
+        .drain(0..2);
+    let ops = bare["setups"][0]["operations"].as_array().unwrap().clone();
+    assert_eq!(corner_tool(&bare, &ops, 0), Ok("flat1".into()));
     assert_eq!(row_of(&job), vec![false, false]);
     assert_eq!(row_of(&one), vec![false, true]);
     assert_eq!(row_of(&vbit_only), vec![true, true]);
@@ -296,7 +319,7 @@ fn the_carvings_editor_shows_only_what_a_carving_reads() {
     let job = corpus();
     let floor = floor_of(&job, &carve(&job), Some(0.0));
     let with_row = labels(&OpContext {
-        floor_clearing: Some(row(&job, &floor, Units::Mm)),
+        floor_clearing: Some(row(&job, 0, 2, &floor, Units::Mm)),
         ..OpContext::default()
     });
     assert!(with_row.iter().any(|l| l == ROW));
@@ -306,6 +329,8 @@ fn the_carvings_editor_shows_only_what_a_carving_reads() {
 fn the_buttons_say_why_they_cannot_be_used() {
     let field = row(
         &corpus(),
+        0,
+        2,
         &Err("Turn on Flat bottom and apply it first".into()),
         Units::Mm,
     );
@@ -368,5 +393,81 @@ fn the_clearing_pocket_takes_the_largest_end_mill_that_fits() {
             .current()
             .iter()
             .any(|m| m.code == crate::messages::code::NO_FLOOR_TOOL),
+    );
+}
+
+/// The second review of #340, 2: only the pocket's own "region left uncut" rejects a tool, not
+/// a note of the part's import or any other warning.
+#[test]
+fn only_an_uncut_region_rejects_a_tool() {
+    let import = json!({ "severity": "warning", "code": "dxf_entity_skipped", "message": "x" });
+    let info = json!({ "severity": "info", "code": "unreachable", "message": "y" });
+    let narrow = json!({
+        "severity": "warning", "code": "unreachable", "message": "region 1 is narrower"
+    });
+    assert_eq!(
+        uncut_region(&json!({ "diagnostics": [import, info] })),
+        None
+    );
+    assert_eq!(uncut_region(&json!({})), None);
+    assert_eq!(
+        uncut_region(&json!({ "diagnostics": [import, narrow] })),
+        Some("region 1 is narrower")
+    );
+}
+
+/// The second review of #340, 3: a button that opens nothing says why in the Messages tab,
+/// whatever the reason (rule 2).
+#[test]
+fn a_floor_pocket_that_opens_nothing_says_why() {
+    let mut h = carving_alone();
+    let job = h.state().job().cloned().unwrap();
+    let op = job["setups"][0]["operations"][0].clone();
+    let floor = floor_of(&job, &op, Some(0.0)).unwrap();
+    let errors = |h: &Harness<'_, Shell>| {
+        h.state()
+            .messages()
+            .current()
+            .iter()
+            .filter(|m| m.code == crate::messages::code::NO_FLOOR_TOOL)
+            .map(|m| m.text.clone())
+            .collect::<Vec<_>>()
+    };
+    // The carving gone from where its editor found it.
+    assert!(
+        h.state_mut()
+            .floor_pocket(&job, 0, 7, &op, &floor, false)
+            .is_none()
+    );
+    assert!(
+        errors(&h).iter().any(|t| t.contains("no longer")),
+        "{:?}",
+        errors(&h)
+    );
+    // No end mill smaller than the job's largest for the corners.
+    let mut one = job.clone();
+    one["tools"].as_array_mut().unwrap().truncate(2);
+    assert!(
+        h.state_mut()
+            .floor_pocket(&one, 0, 0, &op, &floor, true)
+            .is_none()
+    );
+    assert!(
+        errors(&h).iter().any(|t| t.contains("smaller")),
+        "{:?}",
+        errors(&h)
+    );
+    // No flat end mill at all for the clearing.
+    let mut none = job.clone();
+    none["tools"].as_array_mut().unwrap().truncate(1);
+    assert!(
+        h.state_mut()
+            .floor_pocket(&none, 0, 0, &op, &floor, false)
+            .is_none()
+    );
+    assert!(
+        errors(&h).iter().any(|t| t.contains("no flat end mill")),
+        "{:?}",
+        errors(&h)
     );
 }
