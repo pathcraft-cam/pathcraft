@@ -176,15 +176,16 @@ fn the_pointer_shows_where_a_drop_is_allowed() {
     assert_eq!(ran(&h, from), []);
 }
 
-/// The bin is on the selected operation's row and on the hovered one's; it runs one
-/// `op.remove`, with no question, and one undo brings the operation back.
+/// The bin is on every operation's row (M2g.4: dimmed but on the selected and the hovered
+/// one's, [`bin_look`]); it runs one `op.remove`, with no question, and one undo brings the
+/// operation back.
 #[test]
 fn the_bin_removes_an_operation_undoably() {
     let mut h = four_ops();
     Script::new(&mut h).click("Operation b");
     h.get_by_label("Remove operation b");
-    assert!(h.query_by_label("Remove operation c").is_none());
-    // Hovered, c's row has one too; b's stays while it is selected.
+    h.get_by_label("Remove operation c");
+    // Hovered, c's row has its bin at full strength; b's stays so while it is selected.
     h.get_by_label("Operation c").hover();
     h.run();
     h.get_by_label("Remove operation c");
@@ -291,4 +292,26 @@ fn drop_gaps_and_move_indices() {
     assert_eq!(move_index(1, 2), None);
     assert_eq!(move_index(1, 3), Some(2));
     assert_eq!(move_index(1, 4), Some(3));
+}
+
+/// M2g.4 (the owner's review 4): every removable row shows its bin, dimmed until the row is
+/// hovered or selected, none while something is dragged; the bin keeps room from the eye
+/// before it.
+#[test]
+fn bins_are_always_shown_dimmed_until_hovered_or_selected() {
+    assert_eq!(bin_look(false, false), Some(BinLook::Dimmed));
+    assert_eq!(bin_look(false, true), Some(BinLook::Full));
+    assert_eq!(bin_look(true, true), None);
+    assert_eq!(bin_look(true, false), None);
+    let mut h = four_ops();
+    // Nothing hovered or selected: every operation's, the tool's and the part's bin.
+    for op in ["pocket", "a", "b", "c"] {
+        h.get_by_label(&format!("{REMOVE_OP}{op}"));
+    }
+    h.get_by_label_contains(REMOVE_TOOL);
+    h.get_by_label_contains(REMOVE_PART);
+    // Room between the eye and the bin.
+    let eye = h.get_by_label("Switch off operation c").rect();
+    let bin = h.get_by_label("Remove operation c").rect();
+    assert!(bin.left() - eye.right() >= BIN_GAP - 0.5, "{eye:?} {bin:?}");
 }
