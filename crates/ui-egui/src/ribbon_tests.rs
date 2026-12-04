@@ -347,11 +347,12 @@ fn calculated_at(size: [f32; 2]) -> Harness<'static, Shell> {
 fn the_ribbon_keeps_its_height_and_shows_icons_alone_below_1100_px() {
     // The window, and the tabs whose buttons show their texts in it.
     // Whether the buttons show their texts: none below 1100 px, every tab's from 1250 px. The
-    // Job tab, with its Preferences group (M2c.4), may need either in between (it fits without
-    // a job, not with a calculated one): `None`, either way.
+    // Job tab, with its Preferences group (M2c.4), and the Toolpaths tab, with its ten Add
+    // buttons (chamfer and V-carving, M5.5 and M5.8), may need either in between (the row with
+    // texts too wide for the window shows icons alone): `None`, either way.
     let texts_at = |size: [f32; 2], tab: RibbonTab| match size[0] {
         w if w < theme::size::RIBBON_COMPACT => Some(false),
-        w if w < 1250.0 && tab == RibbonTab::Job => None,
+        w if w < 1250.0 && matches!(tab, RibbonTab::Job | RibbonTab::Toolpaths) => None,
         _ => Some(true),
     };
     for size in [
