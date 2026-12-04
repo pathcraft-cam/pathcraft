@@ -10,6 +10,10 @@
 //! with its bar at the bottom of the canvas and the [`timeline`] split by operation (M2b.22).
 //! [`pick`] (M2b.6) finds the part, contour or toolpath segment under the pointer; hovering
 //! highlights it and clicking selects it ([`ViewSelection`], pure view state the shell shows).
+//! The selected part's body is tinted with the accent and outlined by its silhouette
+//! ([`outline`]), the hovered part's tinted lighter, and the operation selected in the shell
+//! has its toolpath tinted (M2g.6); the shell's selection is the view's
+//! ([`View3d::follow_selection`]).
 //! [`failed`] (M2b.13) draws a program the oracle failed dimmed, with its findings marked, and
 //! a toolpath an edit made stale dimmed. M2b.21 makes the preview readable: the view buttons
 //! carry their names, one operation can be shown alone, the others hidden
@@ -28,6 +32,7 @@ pub mod filter;
 #[cfg(feature = "wgpu")]
 pub mod gpu;
 pub mod handles;
+pub mod outline;
 pub mod pick;
 pub mod playback;
 pub mod region;
@@ -161,7 +166,8 @@ pub struct Loaded {
 /// apart from it, in the selection mode ([`Choosing`], M2d.1).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ViewSelection {
-    /// A picked part (a solid).
+    /// The selected part: a part picked here, or selected in the job tree. It is the shell's
+    /// selection (M2g.6, [`View3d::follow_selection`]), one state for both.
     pub part: Option<String>,
     /// Picked contours of one drawing: its id and the curve indices, ascending.
     pub contours: Option<(String, Vec<usize>)>,
@@ -390,6 +396,22 @@ pub struct View3d {
     laying: Option<face::Laying>,
     /// A part being moved and turned (M2e.7, [`handles`]): the pointer drags its handles.
     moving: Option<handles::Moving>,
+    /// The operation selected in the shell (M2g.6): its toolpath is tinted.
+    selected_op: Option<String>,
+    /// The part and the operation the shell selected when it last said
+    /// ([`View3d::follow_selection`]).
+    followed: (Option<String>, Option<String>),
+    /// The selected part's outline and what it was computed for (M2g.6, [`outline`]).
+    outline: Option<(OutlineKey, Vec<[[f64; 3]; 2]>)>,
+}
+
+/// What the selected part's outline was computed for: the scene, the part and the direction
+/// it is seen from.
+#[derive(Debug, Clone, PartialEq)]
+struct OutlineKey {
+    generation: u64,
+    part: String,
+    eye: [u64; 3],
 }
 
 impl Default for View3d {
@@ -439,6 +461,9 @@ impl View3d {
             filter: SelectionFilter::default(),
             laying: None,
             moving: None,
+            selected_op: None,
+            followed: (None, None),
+            outline: None,
         }
     }
 
@@ -637,8 +662,114 @@ impl View3d {
         &self.selection
     }
 
+    /// Empties the view's picks (*Clear picks*): the picked contours, segment and instance. The
+    /// selected part stays, since it is the shell's selection.
     pub fn clear_selection(&mut self) {
-        self.selection = ViewSelection::default();
+        self.selection = ViewSelection {
+            part: self.selection.part.take(),
+            ..ViewSelection::default()
+        };
+    }
+
+    /// The shell's selection, set every frame (M2g.6): one selection state for the job tree,
+    /// the inspector and the view. The selected part's body is tinted and outlined, the
+    /// selected operation's toolpath tinted. When the shell's selection changes, the picks
+    /// that belong to something else go: a segment of another operation, an instance of
+    /// another part, contours of another part unless an operation is selected (its contours
+    /// can be used for it). A part whose placed instance is picked is not tinted itself: the
+    /// instance's box shows it.
+    pub fn follow_selection(&mut self, part: Option<&str>, op: Option<&str>) {
+        let s = &mut self.selection;
+        if self.followed.0.as_deref() != part || self.followed.1.as_deref() != op {
+            if s.segment
+                .as_ref()
+                .is_some_and(|g| op.is_none() || g.op.as_deref() != op)
+            {
+                s.segment = None;
+            }
+            if s.instance
+                .as_ref()
+                .is_some_and(|(p, _)| Some(p.as_str()) != part)
+            {
+                s.instance = None;
+            }
+            if op.is_none()
+                && s.contours
+                    .as_ref()
+                    .is_some_and(|(p, _)| Some(p.as_str()) != part)
+            {
+                s.contours = None;
+            }
+            self.followed = (part.map(str::to_owned), op.map(str::to_owned));
+        }
+        let instanced = s
+            .instance
+            .as_ref()
+            .is_some_and(|(p, _)| Some(p.as_str()) == part);
+        let part = part.filter(|_| !instanced);
+        if s.part.as_deref() != part {
+            s.part = part.map(str::to_owned);
+        }
+        if self.selected_op.as_deref() != op {
+            self.selected_op = op.map(str::to_owned);
+        }
+    }
+
+    /// The operation selected in the shell (M2g.6), whose toolpath is tinted.
+    pub fn selected_op(&self) -> Option<&str> {
+        self.selected_op.as_deref()
+    }
+
+    /// What the shader highlights (M2g.6): the selected part's and the hovered part's mesh
+    /// vertices and the selected operation's slot. Nothing while a playback or a failing
+    /// program is drawn in place of the scene's toolpath, whose operations have no slots.
+    pub fn highlight_ranges(&self) -> ([u32; 2], [u32; 2], u32) {
+        let ViewState::Ready(l) = &self.state else {
+            return ([0, 0], [0, 0], 0);
+        };
+        let selected = l.buffers.solid_range(self.selection.part.as_deref());
+        let hovered = match &self.hover {
+            Some(Picked::Part { id }) if self.selection.part.as_deref() != Some(id) => {
+                l.buffers.solid_range(Some(id))
+            }
+            _ => [0, 0],
+        };
+        let op = if self.playback.is_some() || self.failed.is_some() {
+            0
+        } else {
+            self.selected_op
+                .as_deref()
+                .and_then(|op| l.buffers.ops.iter().position(|o| o.op == op))
+                .and_then(|i| u32::try_from(i + 1).ok())
+                .unwrap_or(0)
+        };
+        (selected, hovered, op)
+    }
+
+    /// The selected part's outline, computed again when the part, the scene or the direction
+    /// it is seen from changed.
+    fn update_outline(&mut self) {
+        let (Some(part), Some(scene)) = (self.selection.part.clone(), self.pick.as_mut()) else {
+            self.outline = None;
+            return;
+        };
+        let eye = self.camera.eye_dir();
+        let key = OutlineKey {
+            generation: self.generation,
+            part,
+            eye: eye.map(f64::to_bits),
+        };
+        if self.outline.as_ref().is_some_and(|(k, _)| *k == key) {
+            return;
+        }
+        let edges = scene.silhouette(&key.part, eye);
+        self.outline = Some((key, edges));
+    }
+
+    /// The selected part's outline as last drawn (M2g.6): its silhouette edges, workpiece
+    /// frame.
+    pub fn outline(&self) -> &[[[f64; 3]; 2]] {
+        self.outline.as_ref().map_or(&[], |(_, e)| e.as_slice())
     }
 
     /// What the pointer was over last frame.
@@ -1177,6 +1308,7 @@ impl View3d {
         let held = self.moving_input(ui, &response, rect);
         self.handle_input(ui, &response, rect, held);
         self.handle_picks(ui, &response, rect);
+        self.update_outline();
         self.canvas = Some(response.clone());
         // The scene's place in the paint order, under everything drawn over it.
         let scene = ui.painter().add(egui::Shape::Noop);
@@ -1206,6 +1338,16 @@ impl View3d {
                 focus: self.op_focus(),
                 dashed: buffers::dashed_mask(),
                 dash_px: buffers::DASH_PERIOD * ui.ctx().pixels_per_point(),
+                highlight: {
+                    let (selected, hovered, op) = self.highlight_ranges();
+                    let a = crate::theme::color::ACCENT_HIGHLIGHT;
+                    gpu::Highlight {
+                        accent: [a.r(), a.g(), a.b()].map(|c| f32::from(c) / 255.0),
+                        selected,
+                        hovered,
+                        op,
+                    }
+                },
                 lod: l.buffers.pick_lod(
                     2.0 * self.camera.half_height
                         / f64::from(rect.height() * ui.ctx().pixels_per_point()).max(1.0),
@@ -1353,10 +1495,27 @@ impl View3d {
         };
         let sel = egui::Stroke::new(3.0, crate::theme::color::ACCENT_HIGHLIGHT);
         for p in &selected {
-            draw(p, sel);
+            match p {
+                // The selected part's body is tinted on the GPU and outlined here by its
+                // silhouette (M2g.6), not its box.
+                Picked::Part { .. } => {
+                    let edge = egui::Stroke::new(2.0, crate::theme::color::ACCENT_HIGHLIGHT);
+                    for &[a, b] in self.outline() {
+                        if let (Some(a), Some(b)) =
+                            (self.to_canvas(rect, a), self.to_canvas(rect, b))
+                        {
+                            painter.line_segment([a, b], edge);
+                        }
+                    }
+                }
+                _ => draw(p, sel),
+            }
         }
         let Some(h) = &self.hover else { return };
-        draw(h, egui::Stroke::new(2.0, crate::theme::color::WARNING));
+        // A hovered part is drawn lighter on the GPU (M2g.6); the rest have their outline.
+        if !matches!(h, Picked::Part { .. }) {
+            draw(h, egui::Stroke::new(2.0, crate::theme::color::WARNING));
+        }
         if let Some(at) = ui.input(|i| i.pointer.hover_pos()) {
             let text = h.describe();
             let font = egui::FontId::proportional(crate::theme::size::SMALL + 1.0);
