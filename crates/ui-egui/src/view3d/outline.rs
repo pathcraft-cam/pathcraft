@@ -11,7 +11,7 @@
 //! Source: T. Akenine-Möller, E. Haines, N. Hoffman et al., *Real-Time Rendering*, 4th ed.,
 //! §15.2 "Silhouette edge rendering" (edges shared by a front- and a back-facing polygon).
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 type V3 = [f64; 3];
 
@@ -56,7 +56,7 @@ impl Edges {
     /// a triangle without area is left out.
     pub fn new(vertices: &[V3], triangles: &[[u32; 3]]) -> Edges {
         // Weld: the same position is the same vertex (-0.0 and 0.0 alike).
-        let mut welded: HashMap<[u64; 3], u32> = HashMap::new();
+        let mut welded: BTreeMap<[u64; 3], u32> = BTreeMap::new();
         let mut id = Vec::with_capacity(vertices.len());
         for v in vertices {
             let key = v.map(|x| (x + 0.0).to_bits());
@@ -64,7 +64,7 @@ impl Edges {
             id.push(*welded.entry(key).or_insert(next));
         }
         let mut out = Edges::default();
-        let mut by_ends: HashMap<[u32; 2], usize> = HashMap::new();
+        let mut by_ends: BTreeMap<[u32; 2], usize> = BTreeMap::new();
         for t in triangles {
             let (Some(p), Some(w)) = (
                 t.iter()
