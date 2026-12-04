@@ -1303,7 +1303,10 @@ fn corpus_directories_match_the_entries() {
         .map(|d| d.file_name().to_string_lossy().into_owned())
         .collect();
     dirs.sort();
-    let names: Vec<&str> = all_entries().map(|e| e.name).collect();
+    // The entry lists are by kind, and the numbers are given out ahead so that packages land
+    // in any order: compared as sets.
+    let mut names: Vec<&str> = all_entries().map(|e| e.name).collect();
+    names.sort_unstable();
     assert_eq!(dirs, names);
     for e in all_entries() {
         let parts = e.part.files().into_iter().map(Source::file);
