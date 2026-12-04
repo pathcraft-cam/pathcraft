@@ -458,7 +458,7 @@ fn facet_hit(r: &Rests, origin: V3, dir: V3) -> Option<(usize, f64, V3)> {
         let f = &f.facet;
         let n = [f.normal.x, f.normal.y, f.normal.z];
         let denom = dot(n, dir);
-        if !(denom < 0.0) {
+        if denom.is_nan() || denom >= 0.0 {
             continue;
         }
         let t = (f.offset - dot(n, origin)) / denom;
