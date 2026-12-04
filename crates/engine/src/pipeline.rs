@@ -741,6 +741,24 @@ fn verification_part(
                 )
                 .at(at("/verify_part")));
             }
+            // Nor has it a bevel to judge a chamfer against.
+            if let Some(o) = s
+                .operations
+                .iter()
+                .find(|o| o.enabled && matches!(o.kind, pathcraft_job::OpKind::Chamfer(_)))
+            {
+                return Err(CommandError::new(
+                    code::UNSUPPORTED,
+                    format!(
+                        "operation `{}` (chamfer) bevels edges, and the part derived from a \
+                         drawing has none (vertical walls and flat floors only); set the setup's \
+                         `verify_part` to an STL, STEP or 3MF model of the finished, chamfered \
+                         shape",
+                        o.id
+                    ),
+                )
+                .at(at("/verify_part")));
+            }
             // The reference derives no part for an engraving (owner question D75): its own
             // error would speak of 3D operations, so the engine says what is missing.
             if let Some((j, op)) = s
@@ -949,8 +967,9 @@ pub(crate) fn verify_input(
         },
         dialect: profile,
         // The tools a program of this build can call: a tool of a kind no operation cuts with
-        // (the chamfer mill) is left out, so a job that merely lists one is verified as
-        // before, and a file that calls it is the oracle's `unknown_tool`, which blocks.
+        // (none since `engrave` and `chamfer` came; every kind is listed so a new cutter kind
+        // decides) is left out, so a job that merely lists one is verified as before, and a
+        // file that calls it is the oracle's `unknown_tool`, which blocks.
         tools: job
             .tools
             .iter()
@@ -1101,7 +1120,8 @@ pub(crate) fn engagement_target(kind: &pathcraft_job::OpKind) -> Option<f64> {
         | OpKind::Dropcutter(_)
         | OpKind::Waterline(_)
         | OpKind::Engrave(_)
-        | OpKind::Vcarve(_) => None,
+        | OpKind::Vcarve(_)
+        | OpKind::Chamfer(_) => None,
         OpKind::Zlevel(z) => z.adaptive.as_ref().map(|a| a.target_engagement_deg),
     }
 }

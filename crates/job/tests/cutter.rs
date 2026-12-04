@@ -1,7 +1,7 @@
 //! The cone cutter kinds in the job and tool-library formats (M5.1): round trips, validation
-//! pointers, every operation kind refusing at its `tool` the ones it does not cut with (all of
-//! them, but for `vcarve` with a V-bit and `engrave` with a V-bit or an engraver), and files
-//! written before them reading as they did (D27).
+//! pointers, every operation kind refusing the cutters it does not cut with at its `tool` (the
+//! end-mill kinds the cones; `chamfer` everything but a chamfer mill and a V-bit; `engrave`
+//! the chamfer mill), and files written before them reading as they did (D27).
 
 use pathcraft_job::*;
 use pathcraft_tool::Cutter;
@@ -101,6 +101,7 @@ fn every_kind() -> Vec<(&'static str, Value)> {
         ("zlevel", json!({ "zlevel": {} })),
         ("engrave", json!({ "engrave": {} })),
         ("vcarve", json!({ "vcarve": {} })),
+        ("chamfer", json!({ "chamfer": { "width": 1 } })),
     ];
     for (name, kind) in &kinds {
         let k: OpKind = serde_json::from_value(kind.clone()).unwrap();
@@ -115,6 +116,7 @@ fn every_kind() -> Vec<(&'static str, Value)> {
             OpKind::Zlevel(_) => "zlevel",
             OpKind::Engrave(_) => "engrave",
             OpKind::Vcarve(_) => "vcarve",
+            OpKind::Chamfer(_) => "chamfer",
         };
         assert_eq!(listed, *name);
     }
@@ -205,79 +207,59 @@ fn a_cone_tool_is_validated_at_its_field() {
 
 #[test]
 fn every_operation_kind_refuses_the_cutters_it_does_not_cut_with_at_its_tool() {
-    let refusals = |name: &str, kind: &Value, tool_id: &str| -> Vec<DataError> {
-        job_errors(|v| {
-            let op = &mut v["setups"][0]["operations"][0];
-            op["tool"] = json!(tool_id);
-            op["kind"] = kind.clone();
-        })
-        .into_iter()
-        .filter(|e| e.location.to_string() == "/setups/0/operations/0/tool")
-        .inspect(|e| assert_eq!(e.code, code::UNSUPPORTED, "{name} with {tool_id}"))
-        .collect()
-    };
+    let end_mills = [
+        ("flat6", json!({ "kind": "flat", "d": 6 })),
+        ("ball6", json!({ "kind": "ball", "d": 6 })),
+        ("bull6", json!({ "kind": "bull", "d": 6, "r": 1 })),
+    ];
     for (name, kind) in every_kind() {
-        let taken = match name {
-            "dropcutter" | "waterline" | "zlevel" => "flat, ball and bull-nose end mills",
-            "vcarve" => "V-bits",
-            "engrave" => "end mills, V-bits and engravers",
-            _ => "flat end mills",
+        let (taken, takes): (&str, &[&str]) = match name {
+            "dropcutter" | "waterline" | "zlevel" => (
+                "flat, ball and bull-nose end mills",
+                &["flat6", "ball6", "bull6"],
+            ),
+            "vcarve" => ("V-bits", &["vbit"]),
+            "chamfer" => ("chamfer mills and V-bits", &["chamfer", "vbit"]),
+            "engrave" => (
+                "end mills, V-bits and engravers",
+                &["flat6", "ball6", "bull6", "vbit", "engraver"],
+            ),
+            _ => ("flat end mills", &["flat6", "ball6", "bull6"]),
         };
-        for (tool_id, cutter) in cones() {
-            let found = refusals(name, &kind, tool_id);
-            // V-carving cuts with the V-bit, and with no other cone.
-            if name == "vcarve" && tool_id == "vbit" {
-                assert!(found.is_empty(), "{found:?}");
-                continue;
-            }
-            // `engrave` cuts with V-bits and engravers, and with no chamfer mill.
-            if name == "engrave" && tool_id != "chamfer" {
-                assert!(found.is_empty(), "{tool_id}: {found:?}");
-                let k: OpKind = serde_json::from_value(kind.clone()).unwrap();
-                assert!(k.takes_cutter(&serde_json::from_value(cutter).unwrap()));
-                continue;
-            }
-            assert_eq!(found.len(), 1, "{name} with {tool_id}: {found:?}");
+        for (tool_id, cutter) in end_mills.iter().cloned().chain(cones()) {
+            let errs = job_errors(|v| {
+                let tools = v["tools"].as_array_mut().unwrap();
+                tools.push(tool("ball6", 8, end_mills[1].1.clone()));
+                tools.push(tool("bull6", 9, end_mills[2].1.clone()));
+                let op = &mut v["setups"][0]["operations"][0];
+                op["tool"] = json!(tool_id);
+                op["kind"] = kind.clone();
+            });
+            let refusals: Vec<&DataError> = errs
+                .iter()
+                .filter(|e| e.location.to_string() == "/setups/0/operations/0/tool")
+                .collect();
             let c: Cutter = serde_json::from_value(cutter.clone()).unwrap();
+            let k: OpKind = serde_json::from_value(kind.clone()).unwrap();
+            if takes.contains(&tool_id) {
+                // The check passes (the strategy may narrow it further when planned).
+                assert!(refusals.is_empty(), "{name} with {tool_id}: {errs:?}");
+                assert!(k.takes_cutter(&c), "{name} {c:?}");
+                continue;
+            }
+            assert!(!k.takes_cutter(&c), "{name} {c:?}");
+            assert_eq!(refusals.len(), 1, "{name} with {tool_id}: {errs:?}");
+            let e = refusals[0];
+            assert_eq!(e.code, code::UNSUPPORTED, "{name} with {tool_id}");
             assert_eq!(
-                found[0].message,
+                e.message,
                 format!(
                     "operation `op-1` ({name}) does not cut with {}s, and tool `{tool_id}` is \
-                     one (cutter kind `{tool_id}`); {name} cuts with {taken}",
-                    c.kind_name()
+                     one (cutter kind `{}`); {name} cuts with {taken}",
+                    c.kind_name(),
+                    c.kind()
                 )
             );
-        }
-        let j: Job = serde_json::from_value({
-            let mut v = job();
-            v["setups"][0]["operations"][0]["kind"] = kind.clone();
-            v
-        })
-        .unwrap();
-        let op = &j.setups[0].operations[0];
-        let end_mills = [
-            Cutter::Flat { d: 6.0 },
-            Cutter::Ball { d: 6.0 },
-            Cutter::Bull { d: 6.0, r: 1.0 },
-        ];
-        if name == "vcarve" {
-            // An end mill has no flank angle to carve a wall with.
-            let found = refusals(name, &kind, "flat6");
-            assert_eq!(found.len(), 1, "{found:?}");
-            assert_eq!(
-                found[0].message,
-                "operation `op-1` (vcarve) does not cut with flat end mills, and tool `flat6` \
-                 is one (cutter kind `flat`); vcarve cuts with V-bits"
-            );
-            for c in end_mills {
-                assert!(!op.kind.takes_cutter(&c), "{c:?}");
-            }
-            continue;
-        }
-        // Its end mill passes the check (the strategy narrows it further when planned).
-        assert_eq!(j.operation_cutter_problem(op), None, "{name}");
-        for c in end_mills {
-            assert!(op.kind.takes_cutter(&c), "{name} {c:?}");
         }
     }
     // `some_operation_takes` agrees with the kinds both ways.
@@ -360,7 +342,11 @@ fn tool_entry_flat() -> ToolEntry {
 /// since for the operations that cut with a cone are named here.
 #[test]
 fn files_from_before_the_cone_kinds_read_unchanged() {
-    const SINCE: [&str; 2] = ["22-vcarve-letters", "29-engrave-plate"];
+    const SINCE: [&str; 3] = [
+        "22-vcarve-letters",
+        "28-chamfered-block",
+        "29-engrave-plate",
+    ];
     let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
     let mut read = 0;
     for dir in std::fs::read_dir(&corpus).unwrap() {

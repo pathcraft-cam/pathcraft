@@ -52,6 +52,8 @@ pub enum Icon {
     Pocket,
     // Adaptive clearing (M4.11): a pocket's wall and a looping pass inside it.
     Adaptive,
+    // Chamfer (M5.5): an edge's bevel and the cone whose flank cuts it.
+    Chamfer,
     Drill,
     // Engraving (M5.3): a pointed cutter on the line it cuts.
     Engrave,
@@ -128,7 +130,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 76] = [
+    pub const ALL: [Icon; 77] = [
         Icon::NewJob,
         Icon::Open,
         Icon::Save,
@@ -151,6 +153,7 @@ impl Icon {
         Icon::Profile,
         Icon::Pocket,
         Icon::Adaptive,
+        Icon::Chamfer,
         Icon::Drill,
         Icon::Engrave,
         Icon::ZLevel,
@@ -397,6 +400,18 @@ impl Icon {
                     })
                     .collect();
                 g.poly(&pts);
+            }
+            Icon::Chamfer => {
+                // A part's edge in section, bevelled, and the cone whose flank lies on the
+                // bevel with its tip below it.
+                g.poly(&[(1.0, 8.0), (6.0, 8.0), (9.0, 11.0), (9.0, 15.0)]);
+                g.poly(&[
+                    (5.0, 2.0),
+                    (5.0, 7.0),
+                    (10.0, 12.0),
+                    (15.0, 7.0),
+                    (15.0, 2.0),
+                ]);
             }
             Icon::Drill => {
                 // A hole's centre mark and the drill coming down into it.

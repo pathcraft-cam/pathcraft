@@ -513,6 +513,8 @@ mod feed_tests;
 #[cfg(test)]
 mod adaptive_tests;
 #[cfg(test)]
+mod chamfer_tests;
+#[cfg(test)]
 mod rest_tests;
 
 #[cfg(test)]

@@ -34,6 +34,10 @@ pub(crate) struct Probe<'a> {
     pub w: f64,
     /// The operation's cancellation token, checked while a loop is refined.
     pub cancel: &'a pathcraft_geom::Cancel,
+    /// The stock's rectangle in the plane and the tool's radius: a move is tightened
+    /// (`tighten`) where the tool meets the stock.
+    pub stock: (Vec2, Vec2),
+    pub radius: f64,
 }
 
 /// Arcs are checked as chords within this (mm), with the check cutter grown by it.
@@ -67,7 +71,7 @@ impl Probe<'_> {
     }
 
     /// Pushes the vertices strictly between `a` and `b` (pushed already: `a`).
-    fn split(
+    pub(super) fn split(
         &self,
         a: Vec2,
         b: Vec2,

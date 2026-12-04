@@ -53,6 +53,9 @@ pub(crate) struct OpContext {
 
 /// The format's default step down: a quarter of the effective diameter (architecture §3).
 pub(crate) const STEP_DOWN_OF_D: f64 = 0.25;
+/// The format's default distance of a chamfer's tip below the bevel, mm
+/// (`pathcraft_job::CHAMFER_TIP_OFFSET`; the tests compare them).
+pub(crate) const CHAMFER_TIP_OFFSET: f64 = 0.5;
 /// The format's default facing overrun beyond the tool radius, mm (architecture §3).
 pub(crate) const OVERRUN_PAST_RADIUS: f64 = 1.0;
 
@@ -177,8 +180,9 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
              the job's tool (under Tools in the job tree). A tool from your tool library is \
              copied into the job when the operation is applied, in the same undo step. Facing, \
              profile, pocket, adaptive clearing and drill take flat end mills; Z-level \
-             roughing, raster finishing and waterline also ball and bull-nose end mills; \
-             engraving takes end mills, V-bits and engravers.",
+             roughing, raster finishing and waterline also ball and bull-nose end mills; a \
+             chamfer takes a chamfer mill or a V-bit; engraving takes end mills, V-bits and \
+             engravers.",
         );
     if kind == "adaptive" {
         tool = tool.note(ADAPTIVE_ENTRY_NOTE);
@@ -276,8 +280,8 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     .default_text("default (the only part)")
     .hint("The part whose geometry is cut")
     .tooltip(
-        "Needed when the job has more than one part. Profile, pocket and drill read the \
-             curves of a 2D drawing (DXF or SVG); Z-level roughing, raster finishing and \
+        "Needed when the job has more than one part. Profile, pocket, chamfer and drill read \
+             the curves of a 2D drawing (DXF or SVG); Z-level roughing, raster finishing and \
              waterline machine a 3D part (STL, STEP or 3MF).",
     );
 
@@ -477,6 +481,42 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                     "Tick to leave tabs standing on the last levels of every closed curve, \
                      so the part does not come loose while it is cut free.",
                 ),
+            ],
+            vec![dir()],
+        ),
+        // Chamfer (M5.5): the bevel's width first; its depth follows from the tool's angle.
+        "chamfer" => (
+            vec![
+                Field::req("Bevel width (mm)", &format!("{k}/width"))
+                    .hint("Width of the bevel, from the edge into the part")
+                    .tooltip(
+                        "Above 0, measured across the tool axis (as seen from above). The \
+                         depth follows from the tool: the width divided by the tangent of half \
+                         its angle, so a 90° tool cuts the bevel as deep as wide. A bevel the \
+                         tool's flank cannot reach at the tip offset is an error.",
+                    ),
+                choices(
+                    "Side",
+                    &format!("{k}/side"),
+                    &labels::CHAMFER_SIDE,
+                    "outside",
+                )
+                .hint("Where the tool runs: outside or inside the regions")
+                .tooltip(
+                    "Outside: the regions are the part that remains; their edges are bevelled \
+                     (outer boundaries from outside, holes from inside). Inside: the regions \
+                     are pockets or holes; the edges of the material around them are bevelled.",
+                ),
+                Field::num("Tip offset (mm)", &format!("{k}/tip_offset"))
+                    .default_text(&c.units.num(CHAMFER_TIP_OFFSET))
+                    .hint("How far the tip runs below the bevel")
+                    .tooltip(
+                        "At least 0. A cone hardly cuts at its tip, so the tip runs this far \
+                         below the bevel's lower end and the flank cuts the edge; the tool \
+                         centre then runs as far from the wall as the cone is wide at that \
+                         height. Where the cone does not fit there (inside corners, narrow \
+                         gaps and holes), Calculate reports the edge as not bevelled.",
+                    ),
             ],
             vec![dir()],
         ),
@@ -694,6 +734,16 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                 c.units.len(0.3),
                 c.units.num(-0.3)
             )),
+        // A chamfer's depth comes from its width: the bottom is only the floor it must clear.
+        "chamfer" => Field::num("Floor (mm)", "/heights/bottom")
+            .default_text("none")
+            .hint("A floor beside the edges that the tip must stay above")
+            .tooltip(
+                "Empty (the default): nothing is checked. Set, in the workpiece frame along \
+                 the tool axis: a bevel whose tip (its depth plus the tip offset below the \
+                 edge) would run below this height is an error, as for the edge of a pocket's \
+                 or a step's floor.",
+            ),
         _ if planar => Field::req("Bottom (mm)", "/heights/bottom")
             .hint("Depth of the cut, in the workpiece coordinates")
             .tooltip(&format!(
@@ -727,14 +777,21 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     };
     let step_down = Field::num("Step down (mm)", "/heights/step_down")
         .default_text(&match c.tool_d {
-            _ if kind == "engrave" => "one pass".to_owned(),
+            _ if kind == "engrave" || kind == "chamfer" => "one pass".to_owned(),
             Some(d) => format!("¼ × tool Ø = {}", c.units.num(d * STEP_DOWN_OF_D)),
             None => "¼ × tool Ø".to_owned(),
         })
-        .hint("Depth of each level")
+        .hint(if kind == "chamfer" {
+            "Most bevel depth added by each pass"
+        } else {
+            "Depth of each level"
+        })
         .tooltip(if kind == "engrave" {
             "Default: the lines are cut to the bottom in one pass. With a step down each line \
              is cut in levels spread evenly from the top to the bottom, at most this far apart."
+        } else if kind == "chamfer" {
+            "Empty (the default): the bevel is cut in one pass. Set: in passes of equal depth, \
+             at most this deep each, along the same path, the last at the full bevel."
         } else if kind == "waterline" {
             "The levels are spread evenly from the top to the bottom, at most this far apart, \
              and at most the tool's flute length. On a steep wall it sets the scallop a ball \
@@ -820,13 +877,17 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     // into except a waterline's lead-in; a raster follows the part in one pass, so it has no
     // top and no step down (the validator refuses them).
     let solid = matches!(kind, "zlevel" | "waterline" | "dropcutter");
-    let walls = matches!(kind, "profile" | "pocket");
+    // A chamfer runs along walls like a profile: an allowance across the axis, an entry and
+    // leads on the waste side.
+    let bevel = kind == "chamfer";
+    let walls = matches!(kind, "profile" | "pocket") || bevel;
     // Adaptive clearing makes its own entries (two plunges, or a place free of material) and has
     // no waste side to lead from: no entry, leads or ramp feed (the validator refuses the first
     // two), its tool's note says why.
     let own_entries = kind == "adaptive";
     let levels = !matches!(kind, "drill" | "dropcutter");
-    let (lead_in, lead_out) = (walls || kind == "waterline", walls);
+    // A chamfer leaves its cut straight up at feed: a lead-in only, as a waterline.
+    let (lead_in, lead_out) = (walls || kind == "waterline", walls && !bevel);
     // The entry is essential where the tool goes down into material along the cut, a pocket's,
     // a profile's or a roughing level's: a tool that cannot plunge needs a ramp or a helix.
     let entry_first = walls || kind == "zlevel";
@@ -889,21 +950,37 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                     Some(z) => format!("stock top = {}", c.units.num(z)),
                     None => "stock top".to_owned(),
                 })
-                .hint("Height the first level starts from")
-                .tooltip(
+                .hint(if bevel {
+                    "Height of the edges that are bevelled"
+                } else {
+                    "Height the first level starts from"
+                })
+                .tooltip(if bevel {
+                    "The stock top, the only height supported: chamfer bevels the edges at \
+                     the stock top. A step's or a boss's top below it is not supported yet (the \
+                     cone widens above a lower edge into the material that stands higher \
+                     beside it); Calculate reports another height as an error."
+                } else {
                     "Default: the stock top. In the workpiece frame along the tool axis; must \
-                     not be below the bottom.",
-                ),
+                     not be below the bottom."
+                }),
         ),
     }
     if walls || own_entries {
         heights.push(
             Field::num("Allowance XY (mm)", "/heights/allowance_xy")
                 .default_text("0")
-                .hint("Material left on the walls")
-                .tooltip(
-                    "Not negative. Leave some for a finishing pass; 0 cuts to the drawn size.",
-                ),
+                .hint(if bevel {
+                    "Material left on the bevel, across the tool axis"
+                } else {
+                    "Material left on the walls"
+                })
+                .tooltip(if bevel {
+                    "Not negative. The tool runs this much further from the edge, so the bevel \
+                     comes out that much narrower; 0 cuts the full width."
+                } else {
+                    "Not negative. Leave some for a finishing pass; 0 cuts to the drawn size."
+                }),
         );
     } else if solid {
         heights.push(
@@ -933,8 +1010,16 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         heights.push(
             Field::num("Allowance Z (mm)", "/heights/allowance_z")
                 .default_text("0")
-                .hint("Material left on the floor")
-                .tooltip("Not negative. The bottom is raised by it; 0 cuts to the bottom height."),
+                .hint(if bevel {
+                    "Material left on the bevel, along the tool axis"
+                } else {
+                    "Material left on the floor"
+                })
+                .tooltip(if bevel {
+                    "Not negative. The tool runs this much higher; 0 cuts the full depth."
+                } else {
+                    "Not negative. The bottom is raised by it; 0 cuts to the bottom height."
+                }),
         );
     }
     advanced.push(Field::section("Heights", heights));

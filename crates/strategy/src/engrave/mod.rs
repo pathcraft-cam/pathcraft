@@ -28,7 +28,6 @@
 #[cfg(test)]
 mod tests;
 
-use crate::Bend;
 use crate::Chain;
 use crate::Context;
 use crate::Diagnostic;
@@ -42,7 +41,6 @@ use crate::fixed_axis;
 use crate::planar;
 use crate::profile;
 use crate::track::Traced;
-use pathcraft_geom::Vec3;
 use pathcraft_job::Engrave;
 
 /// Heights closer than this are equal.
@@ -205,14 +203,8 @@ impl Strategy for Engrave {
                         )
                     })?;
                 let (mut points, mut bends) = whole.lift(z);
-                if lift_out
-                    && top > z
-                    && let Some(&last) = points.last()
-                {
-                    if !bends.is_empty() {
-                        bends.push(Bend::Straight);
-                    }
-                    points.push(Vec3::new(last.x, last.y, top));
+                if lift_out {
+                    crate::feed_out(&mut points, &mut bends, top);
                 }
                 chains.push(Chain {
                     points,

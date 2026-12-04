@@ -709,14 +709,11 @@ impl Strategy for Vcarve {
                             .collect();
                         check_descent(ctx, &points, ramp_limit)?;
                         // Out of the groove by a feed move (module docs).
-                        if let Some(&end) = points.last()
-                            && end.z < material_top
-                        {
-                            points.push(Vec3::new(end.x, end.y, material_top));
-                        }
+                        let mut bends = Vec::new();
+                        crate::feed_out(&mut points, &mut bends, material_top);
                         chains.push(Chain {
                             points,
-                            bends: Vec::new(),
+                            bends,
                             material_top,
                             enters_material: true,
                             dwell: None,

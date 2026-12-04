@@ -45,6 +45,7 @@ pub(crate) const OP_KIND: Table = Table {
         ("profile", "Profile"),
         ("pocket", "Pocket"),
         ("adaptive", "Adaptive clearing"),
+        ("chamfer", "Chamfer"),
         ("drill", "Drill"),
         ("engrave", "Engraving"),
         ("vcarve", "V-carving"),
@@ -122,6 +123,12 @@ pub(crate) const PROFILE_SIDE: Table = Table {
         ("inside", "Inside"),
         ("on", "On the line"),
     ],
+};
+
+/// The side a chamfer's tool runs on.
+pub(crate) const CHAMFER_SIDE: Table = Table {
+    def: "ChamferSide",
+    rows: &[("outside", "Outside"), ("inside", "Inside")],
 };
 
 /// The drill cycles, with the G-code cycle each one's moves follow.
@@ -261,6 +268,7 @@ pub(crate) const ALL: &[&Table] = &[
     &AREA_PATTERN,
     &DIRECTION,
     &PROFILE_SIDE,
+    &CHAMFER_SIDE,
     &CYCLE,
     &ENTRY,
     &LEAD,

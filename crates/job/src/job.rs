@@ -554,6 +554,7 @@ pub enum OpKind {
     Adaptive(Adaptive),
     Engrave(Engrave),
     Vcarve(Vcarve),
+    Chamfer(Chamfer),
 }
 
 impl OpKind {
@@ -570,6 +571,7 @@ impl OpKind {
             OpKind::Adaptive(_) => "adaptive",
             OpKind::Engrave(_) => "engrave",
             OpKind::Vcarve(_) => "vcarve",
+            OpKind::Chamfer(_) => "chamfer",
         }
     }
 
@@ -671,11 +673,56 @@ pub struct Tabs {
 /// Engraves the selected curves of a 2D part: the tool's tip follows each curve on centre at
 /// `heights.bottom`, open curves as they are drawn and closed ones as loops, with an end mill, a
 /// V-bit or an engraver, into the stock top (a `heights.top` other than it is unsupported). The
-/// line is as wide as the cutter is at that depth, which the run reports. `heights.step_down` cuts deep lines in several passes (default: one
-/// pass); the allowances do not apply.
+/// line is as wide as the cutter is at that depth, which the run reports. `heights.step_down`
+/// cuts deep lines in several passes (default: one pass); the allowances do not apply.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Engrave {}
+
+/// Bevels the top edges of the selected regions of a 2D part with the flank of a chamfer mill
+/// or V-bit, in one pass or, with `heights.step_down`, in passes of growing depth along the same
+/// path. The edges lie at the stock top: a `heights.top` other than it is `unsupported`. The
+/// bevel is `width` wide across the tool axis and `width` / tan(half the tool's included
+/// angle) deep, so a 90° tool cuts it as deep as wide. `heights.bottom`, when set, is the floor
+/// beside the edges: a tip that would run below it, or below the stock's bottom, is an error.
+/// Where a wall is narrower than the bevels cut into it, its top is cut away: a warning
+/// (`bevels_meet`) with the place and how far the edge drops. Each pass leaves the cut straight
+/// up at feed, so a `linking.lead_out` is `unsupported`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Chamfer {
+    /// Width of the bevel (mm), measured from the edge across the tool axis; above 0.
+    pub width: f64,
+    /// How far (mm) the tip runs below the bevel's lower end, so that the flank cuts the edge
+    /// and not the tip, where a cone hardly cuts; at least 0. The tool centre then runs the
+    /// cone's radius at that height away from the wall. Default: 0.5.
+    #[serde(default = "chamfer_tip_offset")]
+    pub tip_offset: f64,
+    /// Default: `outside`.
+    #[serde(default)]
+    pub side: ChamferSide,
+    /// Default: `climb`.
+    #[serde(default)]
+    pub direction: CutDirection,
+}
+
+pub const CHAMFER_TIP_OFFSET: f64 = 0.5;
+
+fn chamfer_tip_offset() -> f64 {
+    CHAMFER_TIP_OFFSET
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ChamferSide {
+    /// The regions are the part that remains: the tool runs outside their outer boundaries and
+    /// inside their holes, and bevels the regions' edges.
+    #[default]
+    Outside,
+    /// The regions are cut out (pockets, holes): the tool runs inside them and bevels the
+    /// edges of the material around them.
+    Inside,
+}
 
 /// Clears the inside of the selected regions of a 2D part down to `heights.bottom`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

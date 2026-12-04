@@ -844,6 +844,20 @@ impl Job {
                 self.vcarve_fields(e, at, op);
                 true
             }
+            OpKind::Chamfer(c) => {
+                let ca = ptr(&kind, "chamfer");
+                e.positive(ptr(&ca, "width"), c.width);
+                e.non_negative(ptr(&ca, "tip_offset"), c.tip_offset);
+                if op.linking.lead_out.is_some() {
+                    e.push(
+                        code::UNSUPPORTED,
+                        ptr(&ptr(at, "linking"), "lead_out"),
+                        "a chamfer leaves its cut straight up along the tool axis, at feed (a \
+                         cone cannot leave it by a rapid); remove `lead_out`",
+                    );
+                }
+                true
+            }
             OpKind::Drill(d) => {
                 let da = ptr(&kind, "drill");
                 match d.cycle {
@@ -942,8 +956,8 @@ impl Job {
             },
         };
         if planar {
-            // Profile, pocket, drill, adaptive, engrave and vcarve read the curves of a 2D
-            // drawing.
+            // Profile, pocket, drill, adaptive, engrave, vcarve and chamfer read the curves of a
+            // 2D drawing.
             if let Some(p) = part
                 && !matches!(p.source.format, PartFormat::Dxf | PartFormat::Svg)
             {
@@ -967,8 +981,11 @@ impl Job {
                     "faces and edges select 3D parts; a 2D drawing has curves and regions",
                 );
             }
-            // V-carving's depth comes from the bit and the region's width; its bottom is a limit.
-            if op.heights.bottom.is_none() && !matches!(op.kind, OpKind::Vcarve(_)) {
+            // V-carving's depth comes from the bit and the region's width, a chamfer's from its
+            // width and the tool's angle; their bottom is a limit.
+            if op.heights.bottom.is_none()
+                && !matches!(op.kind, OpKind::Vcarve(_) | OpKind::Chamfer(_))
+            {
                 e.invalid(
                     ptr(&ptr(at, "heights"), "bottom"),
                     "required: a 2D drawing has no depth of its own",

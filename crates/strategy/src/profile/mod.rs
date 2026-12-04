@@ -137,7 +137,7 @@ pub(crate) fn lead_room(
 
 /// The room for an arc lead and for a line lead at both ends of a chain (`Chain::lead_room`,
 /// `Chain::line_room`).
-type Rooms = ([f64; 2], [f64; 2]);
+pub(crate) type Rooms = ([f64; 2], [f64; 2]);
 
 /// Lead rooms are not measured beyond this (mm).
 const LEAD_ROOM_MAX: f64 = 50.0;
@@ -198,10 +198,40 @@ pub(crate) fn line_room(
     good
 }
 
+/// Room for an arc and for a line lead at both ends of track `t`, measured along the direction
+/// of travel there (an arc's tangent), on the `waste` side; `edges` are the operation's
+/// linearised tool paths (none: the operation asks for no leads) and `allowed` says where the
+/// tool centre may be.
+pub(crate) fn track_rooms(
+    t: &Track,
+    waste: Option<Side>,
+    edges: &[(Vec2, Vec2)],
+    allowed: &dyn Fn(Vec2) -> bool,
+) -> Rooms {
+    let (Some(side), Some(a), Some(z)) = (waste, t.first(), t.last()) else {
+        return ([0.0, 0.0], [0.0, 0.0]);
+    };
+    if edges.is_empty() || t.pts.len() < 2 {
+        return ([0.0, 0.0], [0.0, 0.0]);
+    }
+    let (din, dout) = (t.start_direction(), t.end_direction());
+    (
+        // The lead-out leaves along the last move: measured looking back.
+        [
+            lead_room(a, din, side, edges, allowed),
+            lead_room(z, dout, side, edges, allowed),
+        ],
+        [
+            line_room(a, -din, edges, allowed),
+            line_room(z, dout, edges, allowed),
+        ],
+    )
+}
+
 /// The tool-centre curve `p` in the direction of travel (reversed when asked), starting in the
 /// middle of its longest linearised edge when closed. `avoid`: the side of travel where the
 /// material that remains lies; arcs bending towards it are linearised outwards.
-fn traced(
+pub(crate) fn traced(
     p: &Polyline,
     reverse: bool,
     avoid: Option<Side>,
@@ -681,28 +711,7 @@ impl Strategy for Profile {
             let inside = sets.iter().any(|r| r.contains(c));
             if outside { !inside } else { inside }
         };
-        // Room for an arc and for a line lead at both ends of a track, measured along the
-        // direction of travel there (an arc's tangent).
-        let rooms = |t: &Track| -> Rooms {
-            let (Some(side), Some(a), Some(z)) = (waste, t.first(), t.last()) else {
-                return ([0.0, 0.0], [0.0, 0.0]);
-            };
-            if edges.is_empty() || t.pts.len() < 2 {
-                return ([0.0, 0.0], [0.0, 0.0]);
-            }
-            let (din, dout) = (t.start_direction(), t.end_direction());
-            (
-                // The lead-out leaves along the last move: measured looking back.
-                [
-                    lead_room(a, din, side, &edges, &allowed),
-                    lead_room(z, dout, side, &edges, &allowed),
-                ],
-                [
-                    line_room(a, -din, &edges, &allowed),
-                    line_room(z, dout, &edges, &allowed),
-                ],
-            )
-        };
+        let rooms = |t: &Track| track_rooms(t, waste, &edges, &allowed);
 
         // The tabs of every closed path (`tabs`: placement and measure).
         let off = match self.side {
