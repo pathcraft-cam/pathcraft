@@ -588,6 +588,10 @@ impl Shell {
     /// Whether the engine said operation `op` of `setup` keeps its plan for the job as it is
     /// (M2g.3); `None` when it was not asked for this job or could not say.
     fn plan_held(&self, setup: &str, op: &str) -> Option<bool> {
+        // A program calculated since the answer is current: every plan is its own.
+        if self.calc_current(setup) {
+            return None;
+        }
         let j = self.ws.job.as_ref()?;
         let p = self.ws.plans.get(setup).filter(|p| p.job == j.job)?;
         Some(!p.to_plan.as_ref()?.contains(op))
@@ -910,6 +914,7 @@ impl Shell {
             self.setup_words(&id),
             calc.verdict().words()
         ));
+        self.ws.plans.remove(&id);
         if self.ws.calcs.insert(id.clone(), calc).is_none() {
             self.ws.fit_pending.insert(id);
         }
