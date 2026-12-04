@@ -351,8 +351,14 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         egui::Modifiers::NONE,
         egui::Key::P,
     );
+    s.click(crate::job_tree::IN_PROGRAM);
+    s.click(crate::job_tree::IN_PROGRAM);
     s.click("Hide operation op-1");
-    s.key(crate::job_tree::SHOW_OP, egui::Modifiers::NONE, egui::Key::H);
+    s.key(
+        crate::job_tree::SHOW_OP,
+        egui::Modifiers::NONE,
+        egui::Key::H,
+    );
     // The bin on its row; undone, then the Delete key on its selected row.
     s.click("Remove operation op-1");
     s.click("Job");

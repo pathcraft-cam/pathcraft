@@ -1526,7 +1526,7 @@ fn in_program_switch(ui: &mut Ui, on: bool) -> bool {
         galley.size().y.max(track.y),
     );
     let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
-    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, label));
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, label));
     if ui.is_rect_visible(rect) {
         let t = egui::Rect::from_min_size(
             egui::pos2(rect.left(), rect.center().y - track.y / 2.0),
