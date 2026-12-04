@@ -310,7 +310,10 @@ only along the tool axis (a retract, or a descent that stops 1.0 mm above the si
 or only across it at `safe_z`, never both: some controllers move each axis independently during
 G0 ("dog-leg", [oracle.md](oracle.md) §2), and a single-axis or constant-height rapid cannot
 dog-leg into anything. `retract: keep_down` links are feed moves (G1, up to the machine's
-`max_cut` feed) inside the already-cleared region, which the oracle checks like any cut. Rapids
+`max_cut` feed) along the surface the operation cuts (drop-cutter and waterline: the drop-cutter
+surface of the part plus its allowance), never a chord across it, which the oracle checks like
+any cut. A link spans at most a budget set by the tool's diameter and descends no steeper than
+the tool may ramp, since it may run through material the operation has not cut yet (D77). Rapids
 are the one move a machine makes at full speed without thought, so their rule must be the
 simplest to verify. Clearance-based rapids (closer than `safe_z` over cleared stock) are a later
 opt-in mode that needs its own owner decision.

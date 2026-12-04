@@ -220,7 +220,7 @@ fn unsupported_linking_is_an_error() {
         "/setups/0/operations/0/linking/entry/helix/r"
     );
     params.linking = Linking {
-        retract: Retract::KeepDown,
+        retract: Retract::Minimum,
         ..Linking::default()
     };
     assert_eq!(
@@ -1192,4 +1192,200 @@ fn no_cut_below_the_tab_top_enters_a_tab() {
     let e = pathcraft_strategy::plan(&op.kind, &ctx).unwrap_err();
     assert_eq!(e.code, code::UNSUPPORTED);
     assert!(e.message.contains("tab"), "{}", e.message);
+}
+
+// ---- Keep-down links (M2g.1) ----
+
+/// A chain on a surface: from `a` to `b`, then its exit straight up to z = 10.
+fn surface_chain(a: Vec3, b: Vec3, group: usize) -> Chain {
+    Chain {
+        points: vec![a, b, Vec3::new(b.x, b.y, 10.0)],
+        bends: vec![],
+        material_top: 10.0,
+        enters_material: true,
+        dwell: None,
+        group,
+        entry_room: 0.0,
+        waste: None,
+        lead_room: [0.0, 0.0],
+        line_room: [0.0, 0.0],
+        feed_scale: Vec::new(),
+        power: Vec::new(),
+    }
+}
+
+/// Two chains 4 mm apart with a link offered between them over a ridge (up 1 mm and down).
+fn linked_pair(descent: f64) -> Toolpath {
+    let a = surface_chain(Vec3::new(0.0, 0.0, 2.0), Vec3::new(10.0, 0.0, 2.0), 0);
+    let b = surface_chain(
+        Vec3::new(14.0, 0.0, 2.0 - descent),
+        Vec3::new(24.0, 0.0, 2.0),
+        1,
+    );
+    Toolpath {
+        axis: UnitVec3::Z,
+        chains: vec![a, b],
+        reorder: false,
+        links: vec![pathcraft_strategy::Link {
+            after: 0,
+            exit: 1,
+            points: vec![
+                Vec3::new(12.0, 0.0, 3.0),
+                Vec3::new(14.0, 0.0, 2.0 - descent),
+            ],
+        }],
+    }
+}
+
+fn keep_down_params() -> LinkParams {
+    LinkParams {
+        op_pointer: "/setups/0/operations/0".into(),
+        setup_pointer: "/setups/0".into(),
+        safe_z: 15.0,
+        feeds: Feeds {
+            rpm: 10000.0,
+            cut: 1500.0,
+            plunge: 300.0,
+            ramp: None,
+            lead: None,
+        },
+        linking: Linking {
+            retract: Retract::KeepDown,
+            ..Linking::default()
+        },
+        ramp_limit: 90.0,
+        tool_radius: 3.0,
+    }
+}
+
+/// Rapids up along the axis (the linked moves start at `start_pose`, above them all).
+fn retracts(items: &[Item]) -> usize {
+    let mut z = f64::INFINITY;
+    let mut n = 0;
+    for it in items {
+        if let Item::Move(m) = it {
+            if m.kind == MoveKind::Rapid && m.to.p.z > z {
+                n += 1;
+            }
+            z = m.to.p.z;
+        }
+    }
+    n
+}
+
+fn start_pose() -> Pose {
+    Pose::new(Vec3::new(0.0, 0.0, 15.0), UnitVec3::Z)
+}
+
+#[test]
+fn keep_down_takes_the_offered_link_in_place_of_the_exit_retract_and_entry() {
+    let tp = linked_pair(0.5);
+    let p = keep_down_params();
+    let out = link(&tp, &p, start_pose()).unwrap();
+    let moves: Vec<&Move> = out
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Move(m) => Some(m),
+            _ => None,
+        })
+        .collect();
+    let to: Vec<Vec3> = moves.iter().map(|m| m.to.p).collect();
+    // Down to the first chain, along it, the link, along the second, its exit and the retract.
+    assert_eq!(
+        to,
+        vec![
+            Vec3::new(0.0, 0.0, 11.0),
+            Vec3::new(0.0, 0.0, 2.0),
+            Vec3::new(10.0, 0.0, 2.0),
+            Vec3::new(12.0, 0.0, 3.0),
+            Vec3::new(14.0, 0.0, 1.5),
+            Vec3::new(24.0, 0.0, 2.0),
+            Vec3::new(24.0, 0.0, 10.0),
+            Vec3::new(24.0, 0.0, 15.0),
+        ]
+    );
+    let link_class = MoveKind::Feed {
+        f: 1500.0,
+        class: FeedClass::Link,
+    };
+    assert_eq!(moves[3].kind, link_class);
+    assert_eq!(moves[4].kind, link_class);
+    assert_eq!(retracts(&out.items), 1);
+    // Without keep-down the same toolpath retracts between the chains.
+    let mut full = keep_down_params();
+    full.linking.retract = Retract::Full;
+    assert_eq!(retracts(&link(&tp, &full, start_pose()).unwrap().items), 2);
+}
+
+#[test]
+fn a_link_beyond_the_budget_or_steeper_than_the_ramp_limit_retracts() {
+    let p = keep_down_params();
+    assert_eq!(keep_down_budget(3.0), 18.0);
+    // Ends 4 mm apart: within a 6 mm tool's budget, beyond a 0.5 mm tool's (3 mm).
+    let mut small = keep_down_params();
+    small.tool_radius = 0.25;
+    assert_eq!(
+        retracts(&link(&linked_pair(0.5), &small, start_pose()).unwrap().items),
+        2
+    );
+    // The link's last move descends 3.5 mm over 2 mm (about 60°): a tool that ramps at 45°
+    // at most retracts, one that ramps at 70° stays down.
+    // (The chains start above the material here, so such a tool may feed down onto them.)
+    let above = |descent: f64| {
+        let mut tp = linked_pair(descent);
+        for c in &mut tp.chains {
+            c.enters_material = false;
+        }
+        tp
+    };
+    let mut ramping = keep_down_params();
+    ramping.ramp_limit = 45.0;
+    assert_eq!(
+        retracts(&link(&above(0.5), &ramping, start_pose()).unwrap().items),
+        1
+    );
+    let steep = above(3.0);
+    assert_eq!(
+        retracts(&link(&steep, &ramping, start_pose()).unwrap().items),
+        2
+    );
+    ramping.ramp_limit = 70.0;
+    assert_eq!(
+        retracts(&link(&steep, &ramping, start_pose()).unwrap().items),
+        1
+    );
+    // A link that does not end on the next chain's start, or with a non-finite point, is not
+    // taken.
+    let mut off = linked_pair(0.5);
+    off.links[0].points[1].z = 1.6;
+    assert_eq!(retracts(&link(&off, &p, start_pose()).unwrap().items), 2);
+    let mut nan = linked_pair(0.5);
+    nan.links[0].points[0].z = f64::NAN;
+    assert_eq!(retracts(&link(&nan, &p, start_pose()).unwrap().items), 2);
+    // An exit longer than the chain, or a link after the last chain, is ignored.
+    let mut long = linked_pair(0.5);
+    long.links[0].exit = 3;
+    assert_eq!(retracts(&link(&long, &p, start_pose()).unwrap().items), 2);
+    let mut last = linked_pair(0.5);
+    last.links[0].after = 1;
+    assert_eq!(retracts(&link(&last, &p, start_pose()).unwrap().items), 2);
+}
+
+#[test]
+fn keep_down_retracts_where_chains_are_reordered_or_have_leads_or_a_dwell() {
+    let p = keep_down_params();
+    let mut reordered = linked_pair(0.5);
+    reordered.reorder = true;
+    assert_eq!(
+        retracts(&link(&reordered, &p, start_pose()).unwrap().items),
+        2
+    );
+    let mut dwell = linked_pair(0.5);
+    dwell.chains[0].dwell = Some(1.0);
+    assert_eq!(retracts(&link(&dwell, &p, start_pose()).unwrap().items), 2);
+    // A lead needs room the surface chains do not give: refused as before.
+    let mut leads = keep_down_params();
+    leads.linking.lead_in = Some(Lead::Line { length: 1.0 });
+    assert!(link(&linked_pair(0.5), &leads, start_pose()).is_err());
 }

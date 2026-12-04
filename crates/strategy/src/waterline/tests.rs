@@ -1214,3 +1214,46 @@ fn parts_the_net_sees_whole_get_no_warning() {
                 .contains("on the level z = 4 is narrower than the tool")
     }));
 }
+
+#[test]
+fn keep_down_links_each_level_to_the_next_along_the_drop_cutter_surface() {
+    // The hemisphere R25 and a ball R3 in 10 levels: each level starts at its vertex nearest to
+    // where the level above ended, and a link along the drop-cutter surface joins them.
+    let big_r = 25.0;
+    let part = hemisphere(big_r, 256, 64);
+    let mut c = ctx(stock(35.0, 26.0), Cutter::Ball { d: 6.0 }, step(2.5));
+    let plain = super::plan(&Waterline::default(), &c, &part).unwrap();
+    assert!(plain.toolpath.links.is_empty());
+    c.keep_down = true;
+    let plan = super::plan(&Waterline::default(), &c, &part).unwrap();
+    assert_eq!(plan.toolpath.chains, plain.toolpath.chains);
+    let chains = &plan.toolpath.chains;
+    assert_eq!(chains.len(), 10);
+    let after: Vec<usize> = plan.toolpath.links.iter().map(|l| l.after).collect();
+    assert_eq!(after, (0..9).collect::<Vec<_>>());
+    let bvh = Bvh::new(&part).unwrap();
+    let ball = Cutter::Ball { d: 6.0 };
+    let drop = DropCutter::new(&bvh, &ball, UnitVec3::Z).unwrap();
+    let surface = |x: f64, y: f64| drop.drop_at(v3(x, y, 0.0)).unwrap().map(|c| c.tip.z);
+    for l in &plan.toolpath.links {
+        let chain = &chains[l.after];
+        // The loop's exit up to the stock top is what the link replaces.
+        assert_eq!(l.exit, 1);
+        let from = chain.points[chain.points.len() - 2];
+        let to = chains[l.after + 1].points[0];
+        assert_eq!(l.points.last(), Some(&to));
+        // The next level starts near: within the step down's run along the 37°–90° slopes and
+        // a vertex spacing.
+        assert!((to.xy() - from.xy()).length() < 5.0, "{from} to {to}");
+        let mut a = from;
+        for &b in &l.points {
+            for i in 0..=16 {
+                let q = a + (b - a) * (i as f64 / 16.0);
+                if let Some(z) = surface(q.x, q.y) {
+                    assert!(z - q.z <= 0.002, "{q}: surface at {z}");
+                }
+            }
+            a = b;
+        }
+    }
+}

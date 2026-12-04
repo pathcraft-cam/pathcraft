@@ -469,6 +469,9 @@ mod corpus_3d_tests;
 mod corpus_nest_tests;
 
 #[cfg(test)]
+mod corpus_hemisphere_tests;
+
+#[cfg(test)]
 mod dropcutter_oracle_tests;
 
 #[cfg(test)]

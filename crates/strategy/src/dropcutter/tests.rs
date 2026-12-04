@@ -1102,3 +1102,91 @@ fn on_one_thread_a_cancel_stops_the_raster_at_its_checkpoint() {
 }
 
 mod body;
+
+// ---- Keep-down links (M2g.1) ----
+
+/// A dome R25 rising out of the plane z = 20 (up to r = 15, where it is 37° steep), over a
+/// stock of ±18 mm: limited to slopes up to 10°, each pass crossing the dome is cut on the
+/// plane, on the dome's top and on the plane again, with the steep ring between them left out.
+fn ringed_dome() -> (Mesh, Context, Raster) {
+    let part = cap(25.0, 22.0, 20.0, 176);
+    let stock = Aabb3 {
+        min: v3(-18.0, -18.0, 0.0),
+        max: v3(18.0, 18.0, 26.0),
+    };
+    let mut c = ctx(stock, BALL);
+    c.keep_down = true;
+    let mut r = raster(2.0);
+    r.slope = Some(Slope {
+        min_deg: None,
+        max_deg: Some(10.0),
+    });
+    (part, c, r)
+}
+
+#[test]
+fn keep_down_links_cross_the_left_out_ring_on_the_surface_not_on_a_chord() {
+    let (part, c, r) = ringed_dome();
+    let p = plan(&r, &c, &part).unwrap();
+    let chains = &p.toolpath.chains;
+    let surface = cl(&part, BALL, 0.0);
+    let budget = crate::keep_down_budget(6.0);
+    assert_eq!(budget, 18.0);
+    // A link after every chain whose end lies within the budget of the next chain's start
+    // (the cutter has the part beneath it everywhere here).
+    let near: Vec<usize> = chains
+        .windows(2)
+        .enumerate()
+        .filter(|(_, w)| {
+            let n = w[0].points.len();
+            (w[1].points[0].xy() - w[0].points[n - 2].xy()).length() <= budget
+        })
+        .map(|(i, _)| i)
+        .collect();
+    let after: Vec<usize> = p.toolpath.links.iter().map(|l| l.after).collect();
+    assert_eq!(after, near);
+    let mut over_the_ring = 0;
+    for l in &p.toolpath.links {
+        let chain = &chains[l.after];
+        assert_eq!(l.exit, 1, "the chain's feed up off the surface");
+        let from = chain.points[chain.points.len() - 1 - l.exit];
+        assert_eq!(l.points.last(), chains[l.after + 1].points.first());
+        // Every move of the link stays on the surface within the chord tolerance, at 16
+        // points per move: a straight chord across the ring would cut deep into the dome.
+        let mut worst: f64 = f64::NEG_INFINITY;
+        let mut a = from;
+        for &b in &l.points {
+            for i in 0..=16 {
+                let q = a + (b - a) * (i as f64 / 16.0);
+                let z = surface(q.xy()).unwrap();
+                worst = worst.max(z - q.z);
+            }
+            a = b;
+        }
+        assert!(worst <= CHORD_TOL, "link after {}: {worst}", l.after);
+        // Where the straight chord between the link's ends would cut into the dome (more
+        // than the gouge tolerance below the surface), the link follows the surface instead.
+        let to = chains[l.after + 1].points[0];
+        let chord_gouge = (0..=64)
+            .map(|i| {
+                let q = from + (to - from) * (i as f64 / 64.0);
+                surface(q.xy()).unwrap() - q.z
+            })
+            .fold(f64::NEG_INFINITY, f64::max);
+        if chord_gouge > 0.01 {
+            over_the_ring += 1;
+        }
+    }
+    eprintln!(
+        "{} links, {over_the_ring} where a chord would gouge",
+        p.toolpath.links.len()
+    );
+    assert_eq!(over_the_ring, p.toolpath.links.len());
+    assert!(over_the_ring >= 8, "{over_the_ring}");
+    // Without keep-down, or for rest finishing, no links.
+    let mut off = c.clone();
+    off.keep_down = false;
+    assert!(plan(&r, &off, &part).unwrap().toolpath.links.is_empty());
+    // The passes themselves are the same with and without.
+    assert_eq!(plan(&r, &off, &part).unwrap().toolpath.chains, *chains);
+}

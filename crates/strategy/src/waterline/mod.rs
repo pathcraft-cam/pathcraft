@@ -29,6 +29,11 @@
 //! A loop therefore lies between 0.001 and 0.002 mm (in the plane) outside the base cutter's
 //! exact contour, plus what lowering the tip by 0.0005 mm moves it on a slope.
 //!
+//! **Keep-down links** (`retract: keep_down`): each loop is entered at its vertex nearest to
+//! where the loop before it ended, so a level starts near the previous level's end, and between
+//! two loops within the keep-down budget the strategy offers a link along the drop-cutter surface
+//! of the part plus the allowance (`dropcutter::links`), which replaces the loop's exit.
+//!
 //! `refine` adds vertices where a move would touch the part; `tighten` adds them where a move
 //! passes inside the boundary (the chord across an inside corner of the free space), until
 //! every move's middle lies within `tighten::TIGHT` of it, and names the moves that stay slack.
@@ -765,12 +770,18 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
             format!("no level has a loop where the tool meets the stock{finer}"),
         );
     }
+    let links = if ctx.keep_down {
+        ctx.checkpoint()?;
+        crate::dropcutter::links::offer_for(ctx, &bvh, part, a_xy, a_z, bottom, &chains)?
+    } else {
+        Vec::new()
+    };
     Ok(Plan {
         toolpath: Toolpath {
             axis,
             chains,
             reorder: false,
-            links: Vec::new(),
+            links,
         },
         diagnostics,
     })

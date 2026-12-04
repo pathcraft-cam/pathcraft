@@ -82,6 +82,13 @@ pub(crate) fn new_kind(kind: &str) -> Value {
     }
 }
 
+/// The linking a new operation of `kind` starts from where it differs from the format's
+/// default: drop-cutter and waterline finishing stay down between nearby cuts (`keep_down`,
+/// D77), while the format's default stays `full`.
+pub(crate) fn new_linking(kind: &str) -> Option<Value> {
+    matches!(kind, "dropcutter" | "waterline").then(|| json!({ "retract": "keep_down" }))
+}
+
 /// The icon of an operation kind.
 pub(crate) fn kind_icon(kind: &str) -> Icon {
     match kind {
@@ -958,12 +965,15 @@ impl Shell {
         // A tool comes from the job or from the user's library (M2b.18).
         let no_tools = j.ids("tools").is_empty() && self.library.tools.is_empty();
         let tool = job["tools"].get(0).map_or(Value::Null, |t| t["id"].clone());
-        let template = json!({
+        let mut template = json!({
             "enabled": true,
             "tool": tool,
             "kind": { kind: new_kind(kind) },
             "feeds": {},
         });
+        if let Some(linking) = new_linking(kind) {
+            template["linking"] = linking;
+        }
         // The setup it goes into only once there are two (M2c.10).
         let heading = if self.quiet_setup() {
             format!("New operation · {}", crate::labels::op_kind(kind))
