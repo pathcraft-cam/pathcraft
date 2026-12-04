@@ -39,7 +39,7 @@
         "name": "corners"
       },
       {
-        "cutting_moves": 128,
+        "cutting_moves": 133,
         "descending_max": {
           "at": [
             3.006,
@@ -87,10 +87,10 @@
     },
     {
       "counts": {},
-      "moves": 346,
+      "moves": 351,
       "name": "T1",
       "pass": true,
-      "removed_volume_mm3": 274.7735062214068
+      "removed_volume_mm3": 274.77350622140676
     }
   ],
   "findings": [],
