@@ -72,8 +72,16 @@ fn choices(label: &str, ptr: &str, table: &'static Table, default: &str) -> Fiel
 
 /// The operation kinds whose geometry is a 2D drawing, whose depth `heights.bottom` must give.
 pub(crate) fn is_planar(kind: &str) -> bool {
-    matches!(kind, "profile" | "pocket" | "adaptive" | "drill")
+    matches!(
+        kind,
+        "profile" | "pocket" | "adaptive" | "drill" | "engrave"
+    )
 }
+
+/// What sets the width of an engraved line (M5.3), under the Tool: with a V-bit or an engraver
+/// the depth does, which a user choosing a bottom has to know.
+pub(crate) const ENGRAVE_WIDTH_NOTE: &str = "The line is as wide as the cutter is at the depth \
+     of the cut: with a V-bit or an engraver, deeper is wider. Calculate reports the width";
 
 /// What adaptive clearing asks of its tool (M4.4): it makes its own entries, so a user learns
 /// here, under the Tool, why a ramp or helix is not offered and when a tool cannot do.
@@ -176,10 +184,14 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
              copied into the job when the operation is applied, in the same undo step. Facing, \
              profile, pocket, adaptive clearing and drill take flat end mills; Z-level \
              roughing, raster finishing and waterline also ball and bull-nose end mills; a \
-             chamfer takes a chamfer mill or a V-bit, V-carving a V-bit.",
+             chamfer takes a chamfer mill or a V-bit; engraving takes end mills, V-bits and \
+             engravers; V-carving a V-bit.",
         );
     if kind == "adaptive" {
         tool = tool.note(ADAPTIVE_ENTRY_NOTE);
+    }
+    if kind == "engrave" {
+        tool = tool.note(ENGRAVE_WIDTH_NOTE);
     }
     let operation = Field::section("Operation", vec![op_name_field(false), tool]);
 
@@ -735,6 +747,16 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
 
     let planar = is_planar(kind);
     let bottom = match kind {
+        "engrave" => Field::req("Bottom (mm)", "/heights/bottom")
+            .hint("Height of the tool tip along the lines, in the workpiece coordinates")
+            .tooltip(&format!(
+                "Required: a drawing has no depth of its own. The depth of the engraving is the \
+                 top minus this, at most the tool's flute length; with the origin on the stock \
+                 top, lines {} deep are {}. A V-bit's or an engraver's line gets wider with \
+                 the depth.",
+                c.units.len(0.3),
+                c.units.num(-0.3)
+            )),
         // A chamfer's depth comes from its width: the bottom is only the floor it must clear.
         "chamfer" => Field::num("Floor (mm)", "/heights/bottom")
             .default_text("none")
@@ -789,7 +811,9 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     };
     let step_down = Field::num("Step down (mm)", "/heights/step_down")
         .default_text(&match c.tool_d {
-            _ if kind == "chamfer" || kind == "vcarve" => "one pass".to_owned(),
+            _ if kind == "engrave" || kind == "chamfer" || kind == "vcarve" => {
+                "one pass".to_owned()
+            }
             Some(d) => format!("¼ × tool Ø = {}", c.units.num(d * STEP_DOWN_OF_D)),
             None => "¼ × tool Ø".to_owned(),
         })
@@ -798,7 +822,10 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         } else {
             "Depth of each level"
         })
-        .tooltip(if kind == "chamfer" {
+        .tooltip(if kind == "engrave" {
+            "Default: the lines are cut to the bottom in one pass. With a step down each line \
+             is cut in levels spread evenly from the top to the bottom, at most this far apart."
+        } else if kind == "chamfer" {
             "Empty (the default): the bevel is cut in one pass. Set: in passes of equal depth, \
              at most this deep each, along the same path, the last at the full bevel."
         } else if kind == "vcarve" {
@@ -814,39 +841,44 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
              and at most the tool's flute length. A feed preset of the tool fills it in for its \
              material."
         });
+    let mut entry_variants = vec![
+        Variant::unit("plunge"),
+        Variant::with(
+            "ramp",
+            vec![
+                Field::req("Ramp angle (deg)", "/angle")
+                    .hint("Slope of the ramp down to each level")
+                    .tooltip(
+                        "Above 0, at most 90 and at most the tool's max ramp angle. The \
+                             ramp runs along the path itself.",
+                    ),
+            ],
+        ),
+        Variant::with(
+            "helix",
+            vec![
+                Field::req("Helix radius (mm)", "/r")
+                    .hint("Radius of the spiral down to each level")
+                    .tooltip(
+                        "Above 0 and below the tool radius, so the helix leaves no core \
+                                 standing in its middle.",
+                    ),
+                Field::req("Helix angle (deg)", "/angle")
+                    .hint("Slope of the spiral")
+                    .tooltip("Above 0, at most 90 and at most the tool's max ramp angle."),
+            ],
+        ),
+    ];
+    if kind == "engrave" {
+        // An engraved line has no room for a helix beside it (the validator refuses one).
+        entry_variants.retain(|v| v.name != "helix");
+    }
     let entry = Field::new(
         "Entry",
         "/linking/entry",
         Kind::Variant {
             absent: Absent::First,
-            variants: vec![
-                Variant::unit("plunge"),
-                Variant::with(
-                    "ramp",
-                    vec![
-                        Field::req("Ramp angle (deg)", "/angle")
-                            .hint("Slope of the ramp down to each level")
-                            .tooltip(
-                                "Above 0, at most 90 and at most the tool's max ramp angle. The \
-                             ramp runs along the path itself.",
-                            ),
-                    ],
-                ),
-                Variant::with(
-                    "helix",
-                    vec![
-                        Field::req("Helix radius (mm)", "/r")
-                            .hint("Radius of the spiral down to each level")
-                            .tooltip(
-                                "Above 0 and below the tool radius, so the helix leaves no core \
-                                 standing in its middle.",
-                            ),
-                        Field::req("Helix angle (deg)", "/angle")
-                            .hint("Slope of the spiral")
-                            .tooltip("Above 0, at most 90 and at most the tool's max ramp angle."),
-                    ],
-                ),
-            ],
+            variants: entry_variants,
         },
     )
     .labels(&labels::ENTRY)
@@ -944,6 +976,8 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         // A raster has no top: it follows the part in one pass; a V-carving starts at the
         // stock top.
         "dropcutter" | "vcarve" => {}
+        // An engraving is cut into the stock top; another top is unsupported.
+        "engrave" => {}
         // A waterline's first level is one step below the part's top.
         "waterline" => heights.push(
             Field::num("Top (mm)", "/heights/top")
@@ -1014,7 +1048,9 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                      much above a flat floor); 0 cuts to the part.",
                 ),
         );
-    } else if levels && !carving {
+    } else if levels && !carving && kind != "engrave" {
+        // An engraving's tip runs on its lines at the bottom: no allowance (the validator
+        // refuses both).
         heights.push(
             Field::num("Allowance Z (mm)", "/heights/allowance_z")
                 .default_text("0")
@@ -1618,8 +1654,9 @@ pub(crate) fn tool_fields_in(units: Units) -> Vec<Field> {
             "Flat end mill: facing, profile, pocket and drill take these. Ball end mill: a \
              hemisphere at the tip. Bull-nose end mill: a flat end with rounded corners. Ball \
              and bull-nose cut the 3D operations. V-bit, chamfer mill and engraver: a cone from \
-             a tip flat to the body, for engraving, chamfering and V-carving, which no operation \
-             of this version does yet: every operation refuses them.",
+             a tip flat to the body. Engraving takes V-bits and engravers (and end mills); \
+             chamfering and V-carving are not in this version, and no operation takes a \
+             chamfer mill yet.",
         ),
     ];
     let lengths = vec![

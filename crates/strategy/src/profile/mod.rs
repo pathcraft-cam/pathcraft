@@ -64,7 +64,7 @@ const EPS: f64 = 1e-9;
 
 /// Levels from just below `top` down to `bottom`, at most `step` apart, the last on `bottom`,
 /// plus `extra` (a tab top) when it lies strictly between.
-fn levels(top: f64, bottom: f64, step: f64, extra: Option<f64>) -> Option<Vec<f64>> {
+pub(crate) fn levels(top: f64, bottom: f64, step: f64, extra: Option<f64>) -> Option<Vec<f64>> {
     let n = ((top - bottom) / step - EPS).ceil().max(1.0);
     if !(n.is_finite() && n <= MAX_LEVELS as f64) {
         return None;

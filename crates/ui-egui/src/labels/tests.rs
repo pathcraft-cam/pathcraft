@@ -160,7 +160,7 @@ fn operation_kinds_match_the_ribbons_names() {
     assert_eq!(op_kind("zlevel"), "Z-level roughing");
     assert_eq!(op_name("finish", "dropcutter"), "finish · Raster finishing");
     // A kind from a newer file is shown as it is.
-    assert_eq!(op_kind("engrave"), "engrave");
+    assert_eq!(op_kind("broach"), "broach");
 }
 
 #[test]

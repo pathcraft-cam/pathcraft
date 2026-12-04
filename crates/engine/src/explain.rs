@@ -702,6 +702,15 @@ pub const EXPLANATIONS: &[Explanation] = &[
          apart.",
     ),
     e(
+        "cut_width",
+        "Width of the engraved line",
+        "An engraving's line is as wide as its cutter is at the engraving depth: an end mill's \
+         diameter, and for a V-bit or an engraver the width of its cone at that depth, which \
+         grows with the depth. The message gives the width at the top of the material.",
+        "Nothing to correct. For a narrower line engrave less deep or use a sharper or finer \
+         cutter; for a wider one go deeper or use a larger cutter.",
+    ),
+    e(
         "depth_limited",
         "Carving depth limited",
         "The region is wider here than the V-bit can carve to its walls: the depth stops at the \

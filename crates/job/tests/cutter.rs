@@ -1,7 +1,7 @@
 //! The cone cutter kinds in the job and tool-library formats (M5.1): round trips, validation
 //! pointers, every operation kind refusing the cutters it does not cut with at its `tool` (the
-//! end-mill kinds the cones; `chamfer` everything but a chamfer mill and a V-bit), and files
-//! written before them reading as they did (D27).
+//! end-mill kinds the cones; `chamfer` everything but a chamfer mill and a V-bit; `engrave`
+//! the chamfer mill), and files written before them reading as they did (D27).
 
 use pathcraft_job::*;
 use pathcraft_tool::Cutter;
@@ -99,6 +99,7 @@ fn every_kind() -> Vec<(&'static str, Value)> {
         ("dropcutter", json!({ "dropcutter": { "stepover": 1 } })),
         ("waterline", json!({ "waterline": {} })),
         ("zlevel", json!({ "zlevel": {} })),
+        ("engrave", json!({ "engrave": {} })),
         ("vcarve", json!({ "vcarve": {} })),
         ("chamfer", json!({ "chamfer": { "width": 1 } })),
     ];
@@ -113,6 +114,7 @@ fn every_kind() -> Vec<(&'static str, Value)> {
             OpKind::Dropcutter(_) => "dropcutter",
             OpKind::Waterline(_) => "waterline",
             OpKind::Zlevel(_) => "zlevel",
+            OpKind::Engrave(_) => "engrave",
             OpKind::Vcarve(_) => "vcarve",
             OpKind::Chamfer(_) => "chamfer",
         };
@@ -218,6 +220,10 @@ fn every_operation_kind_refuses_the_cutters_it_does_not_cut_with_at_its_tool() {
             ),
             "vcarve" => ("V-bits", &["vbit"]),
             "chamfer" => ("chamfer mills and V-bits", &["chamfer", "vbit"]),
+            "engrave" => (
+                "end mills, V-bits and engravers",
+                &["flat6", "ball6", "bull6", "vbit", "engraver"],
+            ),
             _ => ("flat end mills", &["flat6", "ball6", "bull6"]),
         };
         for (tool_id, cutter) in end_mills.iter().cloned().chain(cones()) {
@@ -336,9 +342,10 @@ fn tool_entry_flat() -> ToolEntry {
 /// since for the operations that cut with a cone are named here.
 #[test]
 fn files_from_before_the_cone_kinds_read_unchanged() {
-    const SINCE: [&str; 5] = [
+    const SINCE: [&str; 6] = [
         "22-vcarve-letters",
         "28-chamfered-block",
+        "29-engrave-plate",
         "30-vcarve-flat-letters",
         "31-vcarve-sharp-drawing",
         "32-vcarve-flat-drawing",
