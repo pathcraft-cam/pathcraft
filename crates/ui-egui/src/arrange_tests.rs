@@ -497,3 +497,48 @@ fn lay_flat_offers_the_hull_facets_an_l_rests_on() {
     );
     assert!(h.state().lay_flat_mode().is_none());
 }
+
+/// M2g.7: an open box (a 40 × 30 × 20 tray without its lid) has no volume centroid: the banner
+/// says the centre is estimated from the surface and why, and the facets are still offered (its
+/// bottom and four sides; the open top is the hull's but the centre lies below it, nearer the
+/// bottom, so it is offered too).
+#[test]
+fn lay_flat_says_when_the_centre_is_estimated() {
+    use pathcraft_geom::Vec3;
+    let corner = |k: u32| {
+        let b = |i: u32, s: f64| if k & (1 << i) != 0 { s } else { 0.0 };
+        Vec3::new(b(0, 40.0), b(1, 30.0), b(2, 20.0))
+    };
+    let vs: Vec<Vec3> = (0..8).map(corner).collect();
+    // Outward: bottom, front, back, left, right; no top.
+    let ts = vec![
+        [0, 2, 3],
+        [0, 3, 1],
+        [0, 1, 5],
+        [0, 5, 4],
+        [2, 6, 7],
+        [2, 7, 3],
+        [0, 4, 6],
+        [0, 6, 2],
+        [1, 3, 7],
+        [1, 7, 5],
+    ];
+    let stl = pathcraft_mesh::stl::write_binary(&pathcraft_mesh::Mesh::new(vs, ts).unwrap());
+    let mut host = MemHost::default();
+    host.files.insert("/w/tray.stl".to_owned(), stl);
+    let mut h = harness_sized(shell_with(host), TALL);
+    let mut s = Script::new(&mut h);
+    crate::harness::build_part_setup(&mut s, "/w/tray.stl").unwrap();
+    s.click("Part tray");
+    s.click("Geometry");
+    Script::new(&mut h).click(LAY_FLAT);
+    let words = "Centre of mass estimated from the surface: the mesh is not closed; check the part \
+                 rests as shown";
+    assert_eq!(
+        h.state_mut().view_mut().laying_estimate().as_deref(),
+        Some(words)
+    );
+    h.get_by_label(words);
+    assert_eq!(h.state_mut().view_mut().laying_problem(), None);
+    assert_eq!(h.state_mut().view_mut().offered_facets(), 6);
+}

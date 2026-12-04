@@ -14,8 +14,10 @@
 //! **The facets offered.** Worked out once per part and scene ([`View3d::laying_rests`]): the
 //! hull's triangles merged within [`RestOptions::default`]'s angle, and of those the facets
 //! where the part's centre of mass (the volume centroid of a closed mesh, the area centroid of
-//! an open one) projects inside with the margin, largest first. A flat part, or one whose hull
-//! cannot be built, offers none and says why ([`View3d::laying_problem`]). Each offered facet
+//! an open one) projects inside with the margin, largest first. A flat part, one whose hull
+//! cannot be built or has more than [`HULL_BUDGET`] corners, or one the scene has no mesh of
+//! yet offers none and says why ([`View3d::laying_problem`]); when the centre is the area
+//! centroid, an estimate, the banner says so and why ([`View3d::laying_estimate`]). Each offered facet
 //! facing the eye is filled lightly in the accent; the one under the pointer strongly, with a
 //! label at the pointer. A facet bridging a hollow (the hull across an L's notch) is drawn where
 //! the hull is, beside the part's own faces.
@@ -38,6 +40,7 @@ use super::View3d;
 use super::camera::Camera;
 use crate::theme;
 use egui::Ui;
+use pathcraft_mesh::hull::MassCentre;
 use pathcraft_mesh::hull::RestOptions;
 use pathcraft_mesh::hull::Rests;
 use pathcraft_mesh::hull::rest_facets;
@@ -46,6 +49,9 @@ type V3 = [f64; 3];
 
 /// A normal's component smaller than this is zero (see the module docs).
 pub const SNAP: f64 = 1e-6;
+/// Most corners of a part's convex hull worked out (on the UI thread, once per scene): about
+/// a second for the hull and its facets on a desktop; a larger hull offers no facet and says so.
+pub const HULL_BUDGET: usize = 100_000;
 
 /// A facet of the part being laid flat.
 #[derive(Debug, Clone, PartialEq)]
@@ -223,7 +229,11 @@ impl View3d {
             .is_some_and(|o| o.generation == generation);
         if !fresh {
             let mesh = self.pick.as_ref()?.solid_mesh(&part)?;
-            let rests = rest_facets(mesh, &RestOptions::default()).map_err(|e| e.to_string());
+            let opts = RestOptions {
+                max_hull_vertices: HULL_BUDGET,
+                ..RestOptions::default()
+            };
+            let rests = rest_facets(mesh, &opts).map_err(|e| e.to_string());
             if let Some(l) = self.laying.as_mut() {
                 l.offer = Some(Offer { generation, rests });
             }
@@ -234,15 +244,33 @@ impl View3d {
             .map(|o| &o.rests)
     }
 
-    /// Why the part being laid flat offers no facet (its hull or centre cannot be found, or
-    /// none holds its centre), for the shell's banner.
+    /// Why the part being laid flat offers no facet: the 3D view has no mesh of it, its hull or
+    /// centre cannot be found, or none holds its centre. For the shell's banner.
     pub fn laying_problem(&mut self) -> Option<String> {
-        match self.laying_rests()? {
-            Err(why) => Some(format!("No facet to lay down: {why}")),
-            Ok(r) if r.offered.is_empty() => {
+        let part = self.laying.as_ref()?.part.clone();
+        match self.laying_rests() {
+            None => Some(format!(
+                "No facet to lay down: the 3D view has no mesh of {part} (yet)"
+            )),
+            Some(Err(why)) => Some(format!("No facet to lay down: {why}")),
+            Some(Ok(r)) if r.offered.is_empty() => {
                 Some("No facet of the part's hull holds its centre of mass".to_owned())
             }
-            Ok(_) => None,
+            Some(Ok(_)) => None,
+        }
+    }
+
+    /// When the facets offered rest on an estimate of the centre of mass (the surface's area
+    /// centroid) and why, for the shell's banner.
+    pub fn laying_estimate(&mut self) -> Option<String> {
+        match self.laying_rests()? {
+            Ok(Rests {
+                centre: MassCentre::Area(_, why),
+                ..
+            }) => Some(format!(
+                "Centre of mass estimated from the surface: {why}; check the part rests as shown"
+            )),
+            _ => None,
         }
     }
 
@@ -488,6 +516,20 @@ fn facet_hit(r: &Rests, origin: V3, dir: V3) -> Option<(usize, f64, V3)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Without a scene there is no mesh to find facets on, and the banner says so.
+    #[test]
+    fn no_mesh_is_said() {
+        let mut v = View3d::new();
+        assert_eq!(v.laying_problem(), None);
+        v.set_laying(Some("bracket".to_owned()));
+        assert_eq!(
+            v.laying_problem().as_deref(),
+            Some("No facet to lay down: the 3D view has no mesh of bracket (yet)")
+        );
+        assert_eq!(v.laying_estimate(), None);
+        assert_eq!(v.offered_facets(), 0);
+    }
 
     #[test]
     fn normals_snap_to_an_axis() {

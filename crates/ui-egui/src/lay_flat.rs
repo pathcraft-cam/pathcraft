@@ -12,7 +12,8 @@
 //! tip off is not offered.
 //!
 //! While it is on, a banner over the 3D view's canvas names the part and what a click does,
-//! with *Cancel*, and says when the part offers no facet and why (a flat part has no hull). The
+//! with *Cancel*, and says when the part offers no facet and why (a flat part has no hull), and
+//! when its centre of mass is only estimated from its surface (an open mesh). The
 //! offered facets facing the eye are lit lightly, the one under the pointer strongly, with a
 //! label at the pointer; the pointer is a crosshair over the canvas and a hand over an offered
 //! facet. A click on another part, beside the parts, on a side of the part that is not offered
@@ -202,6 +203,7 @@ impl Shell {
         let headline = m.headline();
         let note = m.note.clone();
         let problem = self.view.laying_problem();
+        let estimate = self.view.laying_estimate();
         // Along the top, between the corner triad and the selection filter's button, as the
         // geometry selection's banner (M2d.1).
         let inner = canvas.shrink(theme::space::M);
@@ -245,6 +247,10 @@ impl Shell {
                         )
                         .on_hover_text(KEYS);
                         theme::hint(ui, "Escape or Cancel changes nothing");
+                        if let Some(e) = &estimate {
+                            theme::status(ui, theme::Severity::Info, e.as_str())
+                                .on_hover_text(e.as_str());
+                        }
                         if let Some(p) = &problem {
                             theme::status(ui, theme::Severity::Warning, p.as_str())
                                 .on_hover_text(p.as_str());

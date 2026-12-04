@@ -1,38 +1,56 @@
 //! The convex hull of a mesh and the hull facets a part can rest on (M2g.7, *Lay flat*).
 //!
 //! Source: the hull is quickhull, C. B. Barber, D. P. Dobkin and H. Huhdanpaa, "The Quickhull
-//! Algorithm for Convex Hulls", ACM Transactions on Mathematical Software 22(4), 1996, §3–4:
-//! an initial simplex, the outside set of each facet, the furthest point of a set as the next
-//! apex, the facets it sees and their horizon, and new facets from the horizon to the apex.
-//! Near-coplanar facets are merged afterwards, §4's "merging facets" by an angle test (here a
-//! flood fill over the hull's edges, which stays convex because the hull is). The volume
-//! centroid of a closed mesh is the signed-tetrahedron sum (the divergence theorem for the
-//! first moments, as in B. Mirtich, "Fast and Accurate Computation of Polyhedral Mass
-//! Properties", Journal of Graphics Tools 1(2), 1996, reduced to the zeroth and first moments),
-//! the area centroid of an open one the area-weighted mean of its triangles' centroids. A
-//! facet's outline is the 2D convex hull of its corners by Andrew's monotone chain
-//! (A. M. Andrew, "Another efficient algorithm for convex hulls in two dimensions", Information
-//! Processing Letters 9(5), 1979). The resting test is the textbook statics one: a rigid body on
-//! a plane is stable when its centre of mass projects inside the support polygon.
+//! Algorithm for Convex Hulls", ACM Transactions on Mathematical Software 22(4), 1996, §3: an
+//! initial simplex, the outside set of each facet, the furthest point of a set as the next apex,
+//! the facets it sees and their horizon, and new facets from the horizon to the apex. Where the
+//! paper keeps the hull convex under rounding by merging facets while it builds (§4), this
+//! module decides every above/below test exactly instead: the points are put on an integer grid
+//! of 2⁻⁴⁰ of their extent, and the orientation determinant of four grid points is evaluated in
+//! `i128` without rounding (the exact-predicate approach of J. R. Shewchuk, "Adaptive Precision
+//! Floating-Point Arithmetic and Fast Robust Geometric Predicates", Discrete & Computational
+//! Geometry 18, 1997, §1, here with integers small enough to need no expansions). The hull is
+//! therefore exactly convex for the grid points, which lie within 2⁻⁴¹ of the extent of the
+//! input points; after building, every edge is checked to be convex, exactly.
 //!
-//! **What is offered** ([`rest_facets`]): every merged facet of the hull whose outline holds the
-//! part's centre of mass, projected along the facet's normal, at least [`RestOptions::margin`]
-//! times the hull's bounding-box diagonal inside each edge, ranked by area, largest first. The
-//! centre is the volume centroid when the mesh is closed (every edge, its corners welded by
-//! exact coordinates, used once in each direction) and encloses a volume, else the area
-//! centroid of its surface; [`MassCentre`] says which.
+//! The facets offered are found afterwards, not by the paper: hull triangles whose normals are
+//! within an angle of the largest one's are grouped by a flood fill over the hull's edges; the
+//! group's area-weighted normal gives a supporting plane through the hull vertex furthest along
+//! it (found by climbing the hull's vertex graph, which reaches the maximum of a linear function
+//! on a convex polytope, the simplex method's argument), and the hull vertices within the
+//! contact tolerance of that plane are what the part stands on. The support polygon is their 2D
+//! convex hull by Andrew's monotone chain (A. M. Andrew, "Another efficient algorithm for convex
+//! hulls in two dimensions", Information Processing Letters 9(5), 1979). The resting test is the
+//! textbook statics one: a rigid body on a plane is stable when its centre of mass lies above
+//! the plane and projects inside the support polygon. The volume centroid of a closed mesh is
+//! the signed-tetrahedron sum (the divergence theorem for the first moments, as in B. Mirtich,
+//! "Fast and Accurate Computation of Polyhedral Mass Properties", Journal of Graphics Tools 1(2),
+//! 1996, reduced to the zeroth and first moments), the area centroid of an open one the
+//! area-weighted mean of its triangles' centroids.
 //!
-//! **Tolerance.** A point is outside a facet when it lies more than `eps` above its plane, with
-//! `eps` a few `f32` ulps of the coordinates' magnitudes ([`EPS_REL`]): scene meshes come in
-//! `f32`, so coplanar points of a face of the part scatter by that much, and treating them as
-//! on the plane keeps the hull from growing slivers. A facet is therefore exact to `eps`.
+//! **What is offered** ([`rest_facets`]): every support polygon whose plane has the part's
+//! centre of mass below it and that holds the centre, projected along the normal, at least
+//! [`RestOptions::margin`] times the bounding-box diagonal inside each edge, ranked by area,
+//! largest first. Groups that stand on the same contact vertices are offered once. A group whose
+//! triangles tilt against each other (a shallow ridge) stands on the ridge alone and is not
+//! offered: the part would rock. The centre is the volume centroid when the mesh is closed
+//! (every edge, its corners welded by exact coordinates, used once in each direction), encloses
+//! a volume and its shells are wound alike (a shell wound against the others must lie inside
+//! one of them, a cavity); else the area centroid of its surface, an approximation, and
+//! [`MassCentre::Area`] says why.
 //!
-//! **Hostile input** (AGENTS.md rule 3). Points that do not span a volume (all on a plane, a
-//! line or one point) are [`HullError::Flat`]; a non-finite coordinate is
-//! [`HullError::NotFinite`] (a [`Mesh`] already rejects them, the check guards the plain-point
-//! entry [`convex_hull`]); more than [`MAX_POINTS`] distinct points or more than
-//! [`MAX_FACETS_PER_POINT`] facets created per point are [`HullError::TooLarge`]; a hull whose
-//! edges do not pair up, which rounding could cause in principle, is
+//! **Tolerances.** The hull is exact for its grid points. [`EPS_REL`] (a few `f32` ulps of the
+//! coordinates' magnitudes) is the contact tolerance: the scene's meshes come in `f32`, so the
+//! points of one flat face of the part scatter by about that much, and all of them stand on the
+//! table together. It also decides flatness: points within it of one plane are [`HullError::Flat`].
+//!
+//! **Hostile input** (AGENTS.md rule 3). Points that do not span a volume (on a plane, a line
+//! or one point) are [`HullError::Flat`]; a non-finite coordinate is [`HullError::NotFinite`]
+//! (a [`crate::Mesh`] already rejects them, the check guards the plain-point entry
+//! [`convex_hull`]); more than [`MAX_POINTS`] distinct points, more than
+//! [`MAX_FACETS_PER_POINT`] facets created per point, or a hull of more vertices than the
+//! caller's budget ([`RestOptions::max_hull_vertices`]) are [`HullError::TooLarge`]; a hull
+//! that fails the final convexity check (which exact tests should make impossible) is
 //! [`HullError::Inconsistent`]. Nothing here panics or indexes unchecked.
 //!
 //! Rule 7: nothing here knows a table or a tool axis; a facet's normal is a direction in the
@@ -49,9 +67,12 @@ pub const MAX_POINTS: usize = 4_000_000;
 /// Most facets created over the whole build, per point (quickhull creates and deletes facets
 /// as it goes; a well-behaved input needs a handful per point).
 pub const MAX_FACETS_PER_POINT: usize = 64;
-/// The plane tolerance, relative to the sum of the coordinates' largest magnitudes: about three
-/// `f32` ulps (see the module docs).
+/// The contact and flatness tolerance, relative to the sum of the coordinates' largest
+/// magnitudes: about three `f32` ulps (see the module docs).
 pub const EPS_REL: f64 = 4e-7;
+/// The grid: coordinates relative to the points' middle become integers of at most this
+/// magnitude, so an orientation determinant fits `i128` (3 · 2¹²⁴ < 2¹²⁷).
+const GRID: f64 = 1_099_511_627_776.0; // 2^40
 
 /// Why there is no hull or no centre.
 #[derive(Debug, Clone, PartialEq)]
@@ -62,9 +83,10 @@ pub enum HullError {
     NotFinite { index: usize },
     /// The points span no volume: they lie on one plane, line or point (within the tolerance).
     Flat,
-    /// The input is larger than the hull is built for.
-    TooLarge,
-    /// The hull's edges do not pair up (numerical trouble); no facet is offered.
+    /// The input is larger than the hull is built for, or its hull has more vertices than
+    /// `limit`.
+    TooLarge { limit: usize },
+    /// The hull failed its convexity check; no facet is offered.
     Inconsistent,
 }
 
@@ -76,9 +98,12 @@ impl fmt::Display for HullError {
                 write!(f, "point {index} has a NaN or infinite coordinate")
             }
             HullError::Flat => write!(f, "the part is flat: it spans no volume"),
-            HullError::TooLarge => write!(f, "the part has too many points for its hull"),
+            HullError::TooLarge { limit } => write!(
+                f,
+                "the part's convex hull has more than {limit} corners, too many to work out here"
+            ),
             HullError::Inconsistent => {
-                write!(f, "the part's convex hull could not be built consistently")
+                write!(f, "the part's convex hull failed its convexity check")
             }
         }
     }
@@ -101,18 +126,19 @@ pub struct Hull {
     /// The distinct input points, sorted (the triangles index into these).
     pub points: Vec<Vec3>,
     pub triangles: Vec<HullTriangle>,
-    /// The plane tolerance used, mm.
+    /// The contact tolerance, mm ([`EPS_REL`]).
     pub eps: f64,
 }
 
-/// A facet of the hull after merging: a convex polygon.
+/// A facet of the hull after merging: the convex polygon the part stands on.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HullFacet {
-    /// Unit outward normal (the area-weighted mean of its triangles').
+    /// Unit outward normal (the area-weighted mean of its group's triangles').
     pub normal: Vec3,
     /// The supporting plane: `normal · p = offset` touches the hull, which lies below it.
     pub offset: f64,
-    /// Its outline on that plane, counter-clockwise seen from outside.
+    /// The support polygon on that plane (the hull vertices within the contact tolerance of
+    /// it), counter-clockwise seen from outside.
     pub outline: Vec<Vec3>,
     /// The outline's area, mm².
     pub area: f64,
@@ -120,19 +146,40 @@ pub struct HullFacet {
     pub centroid: Vec3,
 }
 
+/// Why the centre of mass is the surface's area centroid, an approximation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AreaWhy {
+    /// The mesh is not closed (an edge is not used once in each direction).
+    Open,
+    /// The mesh is closed but encloses no volume.
+    NoVolume,
+    /// Separate shells of the mesh are wound against each other, and one is not a cavity.
+    MixedWinding,
+}
+
+impl fmt::Display for AreaWhy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            AreaWhy::Open => "the mesh is not closed",
+            AreaWhy::NoVolume => "the mesh encloses no volume",
+            AreaWhy::MixedWinding => "shells of the mesh are wound against each other",
+        })
+    }
+}
+
 /// The part's centre of mass, and which one it is.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum MassCentre {
     /// The volume centroid of a closed mesh (uniform density).
     Volume(Vec3),
-    /// The area centroid of the surface, for a mesh that is not closed.
-    Area(Vec3),
+    /// The area centroid of the surface, and why the volume centroid could not be used.
+    Area(Vec3, AreaWhy),
 }
 
 impl MassCentre {
     pub fn point(self) -> Vec3 {
         match self {
-            MassCentre::Volume(p) | MassCentre::Area(p) => p,
+            MassCentre::Volume(p) | MassCentre::Area(p, _) => p,
         }
     }
 }
@@ -140,21 +187,24 @@ impl MassCentre {
 /// How facets are merged and offered.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RestOptions {
-    /// Adjacent hull triangles whose normals are within this angle of the facet's first (its
-    /// largest) triangle join that facet, degrees.
+    /// Adjacent hull triangles whose normals are within this angle of the group's first (its
+    /// largest) triangle join that group, degrees.
     pub merge_angle_deg: f64,
     /// The centre must project at least this far inside every edge of a facet's outline, as a
     /// fraction of the hull's bounding-box diagonal.
     pub margin: f64,
+    /// Most hull vertices worked out; a larger hull is [`HullError::TooLarge`].
+    pub max_hull_vertices: usize,
 }
 
 impl Default for RestOptions {
     /// 2° and 2 %: a faceted cylinder's flats (64 segments, 5.6° apart) stay apart and are too
-    /// narrow to rest on, its end faces are offered.
+    /// narrow to rest on, its end faces are offered. No limit but [`MAX_POINTS`].
     fn default() -> Self {
         RestOptions {
             merge_angle_deg: 2.0,
             margin: 0.02,
+            max_hull_vertices: MAX_POINTS,
         }
     }
 }
@@ -173,7 +223,7 @@ pub struct Rests {
     pub centre: MassCentre,
     /// The margin applied, mm.
     pub margin: f64,
-    /// How many facets the hull has after merging.
+    /// How many distinct support polygons the hull has after merging.
     pub hull_facets: usize,
     /// The facets offered, largest first.
     pub offered: Vec<RestFacet>,
@@ -190,92 +240,143 @@ fn cmp_vec(a: &Vec3, b: &Vec3) -> std::cmp::Ordering {
         .then(a.z.total_cmp(&b.z))
 }
 
-/// The distinct points, sorted; an error for none, a non-finite one or too many.
-fn distinct(points: impl Iterator<Item = Vec3>) -> Result<Vec<Vec3>, HullError> {
-    let mut p = Vec::new();
-    for (index, v) in points.enumerate() {
-        if !v.is_finite() {
-            return Err(HullError::NotFinite { index });
-        }
-        if p.len() >= MAX_POINTS.saturating_mul(8) {
-            return Err(HullError::TooLarge);
-        }
-        p.push(v);
-    }
-    p.sort_by(cmp_vec);
-    p.dedup();
-    if p.is_empty() {
-        return Err(HullError::Empty);
-    }
-    if p.len() > MAX_POINTS {
-        return Err(HullError::TooLarge);
-    }
-    Ok(p)
+type G = [i64; 3];
+
+fn gsub(a: G, b: G) -> [i128; 3] {
+    let d = |x: i64, y: i64| i128::from(x) - i128::from(y);
+    [d(a[0], b[0]), d(a[1], b[1]), d(a[2], b[2])]
+}
+
+fn gcross(a: [i128; 3], b: [i128; 3]) -> [i128; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn gdot(a: [i128; 3], b: [i128; 3]) -> i128 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// The exact orientation of grid point `p` against the plane of `a`, `b`, `c` (counter-clockwise
+/// seen from the positive side): positive above, zero on it, negative below.
+fn orient(a: G, b: G, c: G, p: G) -> i128 {
+    gdot(gcross(gsub(b, a), gsub(c, a)), gsub(p, a))
 }
 
 struct Face {
     v: [usize; 3],
+    /// The face across edge `k` (from corner `k` to corner `k + 1`).
+    adj: [usize; 3],
+    /// Unit normal (of the grid triangle), for distances only.
     n: Vec3,
-    d: f64,
     outside: Vec<usize>,
     alive: bool,
 }
 
-impl Face {
-    fn dist(&self, p: Vec3) -> f64 {
-        self.n.dot(p) - self.d
-    }
-}
-
 struct Builder<'a> {
     pts: &'a [Vec3],
-    eps: f64,
+    grid: &'a [G],
     faces: Vec<Face>,
-    /// Directed edge → the live face that has it.
-    edges: BTreeMap<(usize, usize), usize>,
+    /// Dead faces' slots, used again.
+    free: Vec<usize>,
+    created: usize,
     cap: usize,
+    vertices: usize,
+    budget: usize,
 }
 
-impl Builder<'_> {
-    fn pt(&self, i: usize) -> Result<Vec3, HullError> {
-        self.pts.get(i).copied().ok_or(HullError::Inconsistent)
-    }
+const NONE: usize = usize::MAX;
 
-    fn add_face(&mut self, v: [usize; 3]) -> Result<usize, HullError> {
-        if self.faces.len() >= self.cap {
-            return Err(HullError::TooLarge);
-        }
-        let [a, b, c] = [self.pt(v[0])?, self.pt(v[1])?, self.pt(v[2])?];
-        let n = unit((b - a).cross(c - a)).ok_or(HullError::Inconsistent)?;
-        let id = self.faces.len();
-        for e in [(v[0], v[1]), (v[1], v[2]), (v[2], v[0])] {
-            if self.edges.insert(e, id).is_some() {
-                return Err(HullError::Inconsistent);
-            }
-        }
-        self.faces.push(Face {
-            v,
-            n,
-            d: n.dot(a),
-            outside: Vec::new(),
-            alive: true,
-        });
-        Ok(id)
+impl Builder<'_> {
+    fn g(&self, i: usize) -> Result<G, HullError> {
+        self.grid.get(i).copied().ok_or(HullError::Inconsistent)
     }
 
     fn face(&self, i: usize) -> Result<&Face, HullError> {
         self.faces.get(i).ok_or(HullError::Inconsistent)
     }
 
-    /// Puts each point in the outside set of the first of `faces` it lies above; the rest are
-    /// inside the hull so far and dropped.
+    fn face_mut(&mut self, i: usize) -> Result<&mut Face, HullError> {
+        self.faces.get_mut(i).ok_or(HullError::Inconsistent)
+    }
+
+    fn above(&self, f: usize, p: usize) -> Result<i128, HullError> {
+        let v = self.face(f)?.v;
+        Ok(orient(
+            self.g(v[0])?,
+            self.g(v[1])?,
+            self.g(v[2])?,
+            self.g(p)?,
+        ))
+    }
+
+    fn dist(&self, f: usize, p: usize) -> Result<f64, HullError> {
+        let face = self.face(f)?;
+        let a = self.pts.get(face.v[0]).ok_or(HullError::Inconsistent)?;
+        let q = self.pts.get(p).ok_or(HullError::Inconsistent)?;
+        Ok(face.n.dot(*q - *a))
+    }
+
+    fn add_face(&mut self, v: [usize; 3]) -> Result<usize, HullError> {
+        self.created += 1;
+        if self.created > self.cap {
+            return Err(HullError::TooLarge { limit: self.budget });
+        }
+        let [a, b, c] = [self.g(v[0])?, self.g(v[1])?, self.g(v[2])?];
+        let cr = gcross(gsub(b, a), gsub(c, a));
+        // Exact and non-zero for a face of non-zero area; as `f64` it keeps its direction.
+        let n = unit(Vec3::new(cr[0] as f64, cr[1] as f64, cr[2] as f64))
+            .ok_or(HullError::Inconsistent)?;
+        let face = Face {
+            v,
+            adj: [NONE; 3],
+            n,
+            outside: Vec::new(),
+            alive: true,
+        };
+        if let Some(id) = self.free.pop() {
+            *self.face_mut(id)? = face;
+            Ok(id)
+        } else {
+            self.faces.push(face);
+            Ok(self.faces.len() - 1)
+        }
+    }
+
+    /// Joins `f`'s edge from `a` to `b` with `g`'s edge from `b` to `a`.
+    fn join(&mut self, f: usize, g: usize) -> Result<(), HullError> {
+        let edges = |v: [usize; 3]| [(v[0], v[1]), (v[1], v[2]), (v[2], v[0])];
+        let (ef, eg) = (edges(self.face(f)?.v), edges(self.face(g)?.v));
+        let mut done = false;
+        for (k, &(a, b)) in ef.iter().enumerate() {
+            for (j, &(c, d)) in eg.iter().enumerate() {
+                if c == b && d == a {
+                    if let Some(x) = self.face_mut(f)?.adj.get_mut(k) {
+                        *x = g;
+                    }
+                    if let Some(x) = self.face_mut(g)?.adj.get_mut(j) {
+                        *x = f;
+                    }
+                    done = true;
+                }
+            }
+        }
+        if done {
+            Ok(())
+        } else {
+            Err(HullError::Inconsistent)
+        }
+    }
+
+    /// Puts each point in the outside set of the first of `faces` it lies strictly above; the
+    /// rest are inside the hull so far and dropped.
     fn assign(&mut self, points: &[usize], faces: &[usize]) -> Result<(), HullError> {
         for &p in points {
-            let q = self.pt(p)?;
             for &f in faces {
-                let face = self.faces.get_mut(f).ok_or(HullError::Inconsistent)?;
-                if face.dist(q) > self.eps {
-                    face.outside.push(p);
+                if self.above(f, p)? > 0 {
+                    self.face_mut(f)?.outside.push(p);
                     break;
                 }
             }
@@ -289,149 +390,196 @@ impl Builder<'_> {
         if !face.alive || face.outside.is_empty() {
             return Ok(Vec::new());
         }
-        let mut eye = None;
+        let mut eye = NONE;
         let mut far = f64::NEG_INFINITY;
         for &p in &face.outside {
-            let d = face.dist(self.pt(p)?);
+            let d = self.dist(f, p)?;
             if d > far {
                 far = d;
-                eye = Some(p);
+                eye = p;
             }
         }
-        let eye = eye.ok_or(HullError::Inconsistent)?;
-        let e = self.pt(eye)?;
-        // The faces the eye sees, connected to `f`.
+        self.vertices += 1;
+        if self.vertices > self.budget {
+            return Err(HullError::TooLarge { limit: self.budget });
+        }
+        // The faces the eye sees (exactly), connected to `f`, and the horizon: the edges from
+        // a visible face to one that is not, with that face.
         let mut visible = BTreeSet::from([f]);
         let mut todo = vec![f];
-        let mut horizon = Vec::new();
         while let Some(g) = todo.pop() {
-            let v = self.face(g)?.v;
-            for (a, b) in [(v[0], v[1]), (v[1], v[2]), (v[2], v[0])] {
-                let &h = self.edges.get(&(b, a)).ok_or(HullError::Inconsistent)?;
-                if visible.contains(&h) {
-                    continue;
-                }
-                if self.face(h)?.dist(e) > self.eps {
+            for h in self.face(g)?.adj {
+                if !visible.contains(&h) && self.above(h, eye)? > 0 {
                     visible.insert(h);
                     todo.push(h);
-                } else {
-                    horizon.push((a, b));
                 }
             }
         }
-        // A horizon edge found before its face turned out visible is not one.
-        let mut keep = Vec::with_capacity(horizon.len());
-        for (a, b) in horizon {
-            let &h = self.edges.get(&(b, a)).ok_or(HullError::Inconsistent)?;
-            if !visible.contains(&h) {
-                keep.push((a, b));
+        let mut horizon = Vec::new();
+        for &g in &visible {
+            let face = self.face(g)?;
+            for k in 0..3 {
+                let h = *face.adj.get(k).ok_or(HullError::Inconsistent)?;
+                if !visible.contains(&h) {
+                    let a = *face.v.get(k).ok_or(HullError::Inconsistent)?;
+                    let b = *face.v.get((k + 1) % 3).ok_or(HullError::Inconsistent)?;
+                    horizon.push((a, b, h));
+                }
             }
         }
         let mut orphans = Vec::new();
         for &g in &visible {
-            let face = self.faces.get_mut(g).ok_or(HullError::Inconsistent)?;
+            let face = self.face_mut(g)?;
             face.alive = false;
-            let v = face.v;
             orphans.append(&mut face.outside);
-            for k in [(v[0], v[1]), (v[1], v[2]), (v[2], v[0])] {
-                self.edges.remove(&k);
-            }
+            self.free.push(g);
         }
         orphans.retain(|&p| p != eye);
-        let mut new = Vec::with_capacity(keep.len());
-        for (a, b) in keep {
-            new.push(self.add_face([a, b, eye])?);
+        let mut new = Vec::with_capacity(horizon.len());
+        let mut starts = BTreeMap::new();
+        for &(a, b, h) in &horizon {
+            let id = self.add_face([a, b, eye])?;
+            self.join(id, h)?;
+            if starts.insert(a, id).is_some() {
+                return Err(HullError::Inconsistent);
+            }
+            new.push(id);
+        }
+        // Face (a, b, eye)'s edge from b to the eye meets the face that starts at b.
+        for &id in &new {
+            let b = *self.face(id)?.v.get(1).ok_or(HullError::Inconsistent)?;
+            let &g = starts.get(&b).ok_or(HullError::Inconsistent)?;
+            self.join(id, g)?;
         }
         self.assign(&orphans, &new)?;
         Ok(new)
     }
 }
 
-/// The convex hull of `points` (quickhull, see the module docs).
+/// The convex hull of `points` (quickhull with exact tests, see the module docs).
 pub fn convex_hull(points: impl IntoIterator<Item = Vec3>) -> Result<Hull, HullError> {
-    let pts = distinct(points.into_iter())?;
-    let mag = |f: fn(&Vec3) -> f64| pts.iter().map(|p| f(p).abs()).fold(0.0, f64::max);
-    let scale = mag(|p| p.x) + mag(|p| p.y) + mag(|p| p.z);
-    let eps = EPS_REL * scale + f64::MIN_POSITIVE;
-    let get = |i: usize| pts.get(i).copied().ok_or(HullError::Empty);
-    // The initial simplex: the two extreme points furthest apart, the point furthest from
-    // their line, the point furthest from their plane.
-    let coord = |p: &Vec3, k: usize| match k {
-        0 => p.x,
-        1 => p.y,
-        _ => p.z,
-    };
-    let mut ext = [0usize; 6];
-    for k in 0..3 {
-        let (mut lo, mut hi) = (0usize, 0usize);
-        let (mut lv, mut hv) = (f64::INFINITY, f64::NEG_INFINITY);
-        for (i, p) in pts.iter().enumerate() {
-            let c = coord(p, k);
-            if c < lv {
-                (lo, lv) = (i, c);
-            }
-            if c > hv {
-                (hi, hv) = (i, c);
-            }
+    convex_hull_within(points, MAX_POINTS)
+}
+
+/// [`convex_hull`], with at most `budget` hull vertices ([`HullError::TooLarge`] beyond).
+pub fn convex_hull_within(
+    points: impl IntoIterator<Item = Vec3>,
+    budget: usize,
+) -> Result<Hull, HullError> {
+    let mut pts = Vec::new();
+    for (index, v) in points.into_iter().enumerate() {
+        if !v.is_finite() {
+            return Err(HullError::NotFinite { index });
         }
-        if let Some(x) = ext.get_mut(2 * k) {
-            *x = lo;
+        if pts.len() >= MAX_POINTS.saturating_mul(4) {
+            return Err(HullError::TooLarge { limit: MAX_POINTS });
         }
-        if let Some(x) = ext.get_mut(2 * k + 1) {
-            *x = hi;
-        }
+        pts.push(v);
     }
-    let mut best = (0.0, 0, 0);
+    pts.sort_by(cmp_vec);
+    pts.dedup();
+    if pts.is_empty() {
+        return Err(HullError::Empty);
+    }
+    if pts.len() > MAX_POINTS {
+        return Err(HullError::TooLarge { limit: MAX_POINTS });
+    }
+    let first = pts.first().copied().unwrap_or(Vec3::ZERO);
+    let (mut lo, mut hi) = (first, first);
+    for p in &pts {
+        lo = lo.min(*p);
+        hi = hi.max(*p);
+    }
+    let mag = |f: fn(&Vec3) -> f64| pts.iter().map(|p| f(p).abs()).fold(0.0, f64::max);
+    let eps = EPS_REL * (mag(|p| p.x) + mag(|p| p.y) + mag(|p| p.z)) + f64::MIN_POSITIVE;
+    let mid = (lo + hi) * 0.5;
+    let half = hi - mid;
+    let reach = half.x.max(half.y).max(half.z);
+    if reach.is_nan() || reach <= 0.0 {
+        return Err(HullError::Flat);
+    }
+    let q = reach / GRID;
+    // Rounded to the grid; |x| ≤ 2^40 (+1 for rounding).
+    let grid: Vec<G> = pts
+        .iter()
+        .map(|p| {
+            let r = (*p - mid) * (1.0 / q);
+            [r.x, r.y, r.z].map(|c| c.round().clamp(-GRID, GRID) as i64)
+        })
+        .collect();
+    let gp = |i: usize| grid.get(i).copied().ok_or(HullError::Empty);
+    let pt = |i: usize| pts.get(i).copied().ok_or(HullError::Empty);
+    // The initial simplex: the two extreme points furthest apart, the point furthest from
+    // their line, the point furthest from their plane (chosen in `f64`, decided exactly).
+    let mut ext = Vec::with_capacity(6);
+    for k in 0..3 {
+        let key = |i: &usize| grid.get(*i).and_then(|g| g.get(k)).copied().unwrap_or(0);
+        ext.extend((0..grid.len()).min_by_key(key));
+        ext.extend((0..grid.len()).max_by_key(key));
+    }
+    let mut best = (0i128, 0, 0);
     for &a in &ext {
         for &b in &ext {
-            let d = (get(b)? - get(a)?).length();
-            if d > best.0 {
-                best = (d, a, b);
+            let d = gsub(gp(b)?, gp(a)?);
+            let d2 = gdot(d, d);
+            if d2 > best.0 {
+                best = (d2, a, b);
             }
         }
     }
     let (span, i0, i1) = best;
-    if span <= eps {
+    if span == 0 {
         return Err(HullError::Flat);
     }
-    let (p0, p1) = (get(i0)?, get(i1)?);
-    let dir = (p1 - p0) * (1.0 / span);
-    let mut best = (0.0, 0);
-    for (i, &p) in pts.iter().enumerate() {
-        let d = (p - p0).cross(dir).length();
+    let (g0, g1) = (gp(i0)?, gp(i1)?);
+    let line = gsub(g1, g0);
+    let mut best = (0.0, NONE);
+    for (i, &g) in grid.iter().enumerate() {
+        let c = gcross(line, gsub(g, g0));
+        let [x, y, z] = c.map(|e| e as f64);
+        let d = x * x + y * y + z * z;
         if d > best.0 {
             best = (d, i);
         }
     }
-    if best.0 <= eps {
+    let i2 = best.1;
+    if i2 == NONE {
         return Err(HullError::Flat);
     }
-    let i2 = best.1;
-    let n = unit((p1 - p0).cross(get(i2)? - p0)).ok_or(HullError::Flat)?;
-    let mut best = (0.0, 0);
-    for (i, &p) in pts.iter().enumerate() {
-        let d = n.dot(p - p0);
-        if d.abs() > best.0 {
-            best = (d.abs(), i);
+    let g2 = gp(i2)?;
+    let mut best = (0i128, NONE);
+    for (i, &g) in grid.iter().enumerate() {
+        let o = orient(g0, g1, g2, g).abs();
+        if o > best.0 {
+            best = (o, i);
         }
     }
-    if best.0 <= eps {
+    let i3 = best.1;
+    if i3 == NONE {
         return Err(HullError::Flat);
     }
-    let i3 = best.1;
+    // Within the tolerance of one plane is flat as well.
+    let (p0, p1, p2) = (pt(i0)?, pt(i1)?, pt(i2)?);
+    if let Some(n) = unit((p1 - p0).cross(p2 - p0))
+        && n.dot(pt(i3)? - p0).abs() <= eps
+    {
+        return Err(HullError::Flat);
+    }
     let mut b = Builder {
         pts: &pts,
-        eps,
+        grid: &grid,
         faces: Vec::new(),
-        edges: BTreeMap::new(),
+        free: Vec::new(),
+        created: 0,
         cap: pts
             .len()
             .saturating_mul(MAX_FACETS_PER_POINT)
             .saturating_add(64),
+        vertices: 0,
+        budget: budget.max(4),
     };
-    // Wound so that each face's normal points away from the fourth corner.
-    let above = n.dot(get(i3)? - p0) > 0.0;
-    let tet = if above {
+    let up = orient(g0, g1, g2, gp(i3)?) > 0;
+    let tet = if up {
         [[i0, i2, i1], [i0, i1, i3], [i1, i2, i3], [i2, i0, i3]]
     } else {
         [[i0, i1, i2], [i0, i3, i1], [i1, i3, i2], [i2, i3, i0]]
@@ -440,24 +588,35 @@ pub fn convex_hull(points: impl IntoIterator<Item = Vec3>) -> Result<Hull, HullE
     for v in tet {
         first.push(b.add_face(v)?);
     }
+    for (k, &f) in first.iter().enumerate() {
+        for &g in first.iter().skip(k + 1) {
+            b.join(f, g)?;
+        }
+    }
     let rest: Vec<usize> = (0..pts.len())
         .filter(|i| ![i0, i1, i2, i3].contains(i))
         .collect();
     b.assign(&rest, &first)?;
     let mut todo = first;
-    let mut steps = 0usize;
     while let Some(f) = todo.pop() {
-        steps += 1;
-        if steps > b.cap {
-            return Err(HullError::TooLarge);
-        }
         let new = b.step(f)?;
         todo.extend(new);
     }
-    // Every live edge has its twin: a closed, consistent surface.
-    for &(a, c) in b.edges.keys() {
-        if !b.edges.contains_key(&(c, a)) {
-            return Err(HullError::Inconsistent);
+    // Every live face is joined to live faces that join it back, and each edge is convex:
+    // the far corner of the face across it is not above this face, exactly.
+    for (i, f) in b.faces.iter().enumerate().filter(|(_, f)| f.alive) {
+        for (k, &h) in f.adj.iter().enumerate() {
+            let g = b.faces.get(h).filter(|g| g.alive && g.adj.contains(&i));
+            let Some(g) = g else {
+                return Err(HullError::Inconsistent);
+            };
+            let far = g.v.iter().find(|&&c| !f.v.contains(&c));
+            let Some(&far) = far else {
+                return Err(HullError::Inconsistent);
+            };
+            if b.above(i, far)? > 0 || f.v.get(k).is_none() {
+                return Err(HullError::Inconsistent);
+            }
         }
     }
     let triangles = b
@@ -530,10 +689,17 @@ fn plane_basis(n: Vec3) -> (Vec3, Vec3) {
     (u, w)
 }
 
-/// The hull's triangles merged into facets: adjacent triangles whose normals are within
-/// `merge_angle_deg` of the facet's largest triangle's, which seeds it (the largest first).
+/// The hull's triangles merged into facets (see the module docs): adjacent triangles whose
+/// normals are within `merge_angle_deg` of the group's largest triangle's form a group, whose
+/// facet is the support polygon of the plane along the group's normal. Groups that stand on the
+/// same hull vertices give one facet.
 pub fn merge_facets(hull: &Hull, merge_angle_deg: f64) -> Vec<HullFacet> {
-    let cos_tol = m::cos(m::deg_to_rad(merge_angle_deg.clamp(0.0, 90.0)));
+    let angle = if merge_angle_deg.is_finite() {
+        merge_angle_deg.clamp(0.0, 90.0)
+    } else {
+        0.0
+    };
+    let cos_tol = m::cos(m::deg_to_rad(angle));
     let tris = &hull.triangles;
     let corner = |t: &HullTriangle, k: usize| {
         t.corners
@@ -549,66 +715,162 @@ pub fn merge_facets(hull: &Hull, merge_angle_deg: f64) -> Vec<HullFacet> {
             / 2.0
     };
     let mut edge = BTreeMap::new();
+    // The hull's vertex graph.
+    let mut nbrs: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (i, t) in tris.iter().enumerate() {
         let [a, b, c] = t.corners;
-        for e in [(a, b), (b, c), (c, a)] {
-            edge.insert(e, i);
+        for (p, q) in [(a, b), (b, c), (c, a)] {
+            edge.insert((p, q), i);
+            nbrs.entry(p).or_default().push(q);
         }
     }
+    let mut vtris: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (i, t) in tris.iter().enumerate() {
+        for c in t.corners {
+            vtris.entry(c).or_default().push(i);
+        }
+    }
+    let height = |n: Vec3, i: usize| hull.points.get(i).map_or(f64::NEG_INFINITY, |p| n.dot(*p));
+    let tol = 2.0 * hull.eps;
+    // The plane along n through the furthest hull vertex (climbing the vertex graph, which
+    // reaches it on a convex hull) and the vertices within the tolerance of it.
+    let support = |n: Vec3, start: usize| {
+        let mut top = start;
+        let mut h = height(n, top);
+        loop {
+            let up = nbrs
+                .get(&top)
+                .into_iter()
+                .flatten()
+                .copied()
+                .map(|j| (height(n, j), j))
+                .filter(|&(hj, _)| hj > h)
+                .max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)));
+            match up {
+                Some((hj, j)) => (top, h) = (j, hj),
+                None => break,
+            }
+        }
+        let mut contact = BTreeSet::from([top]);
+        let mut todo = vec![top];
+        while let Some(i) = todo.pop() {
+            for &j in nbrs.get(&i).into_iter().flatten() {
+                if height(n, j) >= h - tol && contact.insert(j) {
+                    todo.push(j);
+                }
+            }
+        }
+        (h, contact)
+    };
     let mut order: Vec<(f64, usize)> = tris.iter().enumerate().map(|(i, t)| (area(t), i)).collect();
     order.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-    let mut group = vec![usize::MAX; tris.len()];
+    let mut grouped = vec![false; tris.len()];
+    let mut kept: Vec<Vec3> = Vec::new();
+    let mut by_vertex: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     let mut facets = Vec::new();
     for &(_, seed) in &order {
-        if group.get(seed).is_none_or(|&g| g != usize::MAX) {
+        if grouped.get(seed).is_none_or(|&g| g) {
             continue;
         }
         let Some(s) = tris.get(seed) else { continue };
-        let id = facets.len();
-        if let Some(g) = group.get_mut(seed) {
-            *g = id;
+        if let Some(g) = grouped.get_mut(seed) {
+            *g = true;
         }
-        let mut members = vec![seed];
+        let mut sum = Vec3::ZERO;
         let mut todo = vec![seed];
         while let Some(i) = todo.pop() {
             let Some(t) = tris.get(i) else { continue };
+            sum = sum + t.normal * area(t);
             let [a, b, c] = t.corners;
             for (p, q) in [(a, b), (b, c), (c, a)] {
                 let Some(&j) = edge.get(&(q, p)) else {
                     continue;
                 };
-                let free = group.get(j).is_some_and(|&g| g == usize::MAX);
+                let free = grouped.get(j).is_some_and(|&g| !g);
                 let near = tris
                     .get(j)
                     .is_some_and(|u| u.normal.dot(s.normal) >= cos_tol);
                 if free && near {
-                    if let Some(g) = group.get_mut(j) {
-                        *g = id;
+                    if let Some(g) = grouped.get_mut(j) {
+                        *g = true;
                     }
-                    members.push(j);
                     todo.push(j);
                 }
             }
         }
-        let mut sum = Vec3::ZERO;
-        let mut corners = BTreeSet::new();
-        for &i in &members {
-            if let Some(t) = tris.get(i) {
-                sum = sum + t.normal * area(t);
-                corners.extend(t.corners);
+        // A seed whose corners all stand on a facet kept already lies on that face (a sliver
+        // of a noisy face, its normal tilted): nothing new.
+        let on_kept = by_vertex.get(&s.corners[0]).is_some_and(|ks| {
+            ks.iter().any(|k| {
+                s.corners
+                    .iter()
+                    .skip(1)
+                    .all(|c| by_vertex.get(c).is_some_and(|kc| kc.contains(k)))
+            })
+        });
+        if on_kept {
+            continue;
+        }
+        // The seed's own plane first (the largest triangle's normal is the most accurate);
+        // the group's mean only when it has none.
+        let Some(mut n) = unit(s.normal).or_else(|| unit(sum)) else {
+            continue;
+        };
+        // The support plane along n and the hull vertices on it; then n again from the hull
+        // triangles among those vertices (the face as it is, whichever group found it), until
+        // the vertices stay the same.
+        // Refined from the hull triangles on those vertices that lie along n within the merge
+        // angle (not the slivers between them), while that keeps at least as many vertices.
+        let mut contact = support(n, s.corners[0]).1;
+        for _ in 0..8 {
+            let mut sum = Vec3::ZERO;
+            for &i in &contact {
+                for &t in vtris.get(&i).into_iter().flatten() {
+                    let Some(tri) = tris.get(t) else { continue };
+                    // Each triangle once: from its smallest corner.
+                    let first = tri.corners.iter().min().copied();
+                    if first == Some(i)
+                        && tri.normal.dot(n) >= cos_tol
+                        && tri.corners.iter().all(|k| contact.contains(k))
+                    {
+                        sum = sum + tri.normal * area(tri);
+                    }
+                }
+            }
+            let Some(m) = unit(sum) else { break };
+            let (_, c) = support(m, s.corners[0]);
+            if c.len() < contact.len() || c == contact {
+                break;
+            }
+            (n, contact) = (m, c);
+        }
+        let (offset, contact) = support(n, s.corners[0]);
+        // The same face found again (a noisy face falls into several groups): a facet already
+        // kept along nearly the same normal on more than half of these vertices.
+        let mut shared: BTreeMap<usize, usize> = BTreeMap::new();
+        for i in &contact {
+            for &k in by_vertex.get(i).into_iter().flatten() {
+                *shared.entry(k).or_default() += 1;
             }
         }
-        let Some(n) = unit(sum) else { continue };
-        let pts: Vec<Vec3> = corners
-            .iter()
-            .filter_map(|&i| hull.points.get(i).copied())
-            .collect();
-        let offset = pts
-            .iter()
-            .map(|p| n.dot(*p))
-            .fold(f64::NEG_INFINITY, f64::max);
+        let again = shared.iter().any(|(&k, &count)| {
+            2 * count > contact.len() && kept.get(k).is_some_and(|m: &Vec3| m.dot(n) >= cos_tol)
+        });
+        if again {
+            continue;
+        }
+        for &i in &contact {
+            by_vertex.entry(i).or_default().push(kept.len());
+        }
+        kept.push(n);
         let (u, w) = plane_basis(n);
-        let outline2 = hull2(pts.iter().map(|p| [u.dot(*p), w.dot(*p)]).collect());
+        let outline2 = hull2(
+            contact
+                .iter()
+                .filter_map(|&i| hull.points.get(i))
+                .map(|p| [u.dot(*p), w.dot(*p)])
+                .collect(),
+        );
         if outline2.len() < 3 {
             continue;
         }
@@ -639,39 +901,50 @@ pub fn merge_facets(hull: &Hull, merge_angle_deg: f64) -> Vec<HullFacet> {
     facets
 }
 
-/// The part's centre of mass: the volume centroid when the mesh is closed and encloses a
-/// volume, else its surface's area centroid. [`HullError::Flat`] for a surface of no area.
+/// Finds the representative of `i` (union–find with path halving).
+fn find(parent: &mut [usize], mut i: usize) -> usize {
+    for _ in 0..parent.len() {
+        let Some(&p) = parent.get(i) else { return i };
+        if p == i {
+            return i;
+        }
+        let gp = parent.get(p).copied().unwrap_or(p);
+        if let Some(x) = parent.get_mut(i) {
+            *x = gp;
+        }
+        i = gp;
+    }
+    i
+}
+
+/// The part's centre of mass: the volume centroid when the mesh is closed, encloses a volume
+/// and its shells are wound alike (see the module docs), else its surface's area centroid and
+/// why. [`HullError::Flat`] for a surface of no area.
 pub fn centre_of_mass(mesh: &crate::Mesh) -> Result<MassCentre, HullError> {
     let b = mesh.bbox();
     let o = (b.min + b.max) * 0.5;
     let diag = (b.max - b.min).length();
     // Corners welded by exact coordinates.
-    let mut sorted: Vec<(Vec3, u32)> = mesh
-        .vertices()
-        .iter()
-        .enumerate()
-        .filter_map(|(i, v)| Some((*v, u32::try_from(i).ok()?)))
-        .collect();
+    let mut sorted: Vec<(Vec3, usize)> = mesh.vertices().iter().copied().zip(0..).collect();
     sorted.sort_by(|a, b| cmp_vec(&a.0, &b.0).then(a.1.cmp(&b.1)));
-    let mut weld = vec![0u32; mesh.vertices().len()];
-    let mut canon = 0u32;
-    for k in 0..sorted.len() {
-        let (Some(cur), prev) = (sorted.get(k), k.checked_sub(1).and_then(|j| sorted.get(j)))
-        else {
-            continue;
-        };
-        if prev.is_none_or(|p| p.0 != cur.0) {
-            canon = cur.1;
+    let mut weld: Vec<usize> = (0..mesh.vertices().len()).collect();
+    let mut canon = 0usize;
+    let mut prev: Option<Vec3> = None;
+    for &(p, i) in &sorted {
+        if prev != Some(p) {
+            canon = i;
+            prev = Some(p);
         }
-        if let Some(w) = weld.get_mut(cur.1 as usize) {
+        if let Some(w) = weld.get_mut(i) {
             *w = canon;
         }
     }
+    let mut parent: Vec<usize> = (0..mesh.vertices().len()).collect();
     let mut edges = Vec::with_capacity(mesh.triangle_count().saturating_mul(3));
-    let (mut vol6, mut first) = (0.0, Vec3::ZERO);
     let (mut area2, mut moment) = (0.0, Vec3::ZERO);
+    let mut tets = Vec::with_capacity(mesh.triangle_count());
     for (t, corners) in mesh.triangles().iter().zip(mesh.iter_triangles()) {
-        let w = t.map(|i| weld.get(i as usize).copied().unwrap_or(i));
+        let w = t.map(|i| weld.get(i as usize).copied().unwrap_or(i as usize));
         let [a, b, c] = corners.map(|p| p - o);
         let s = (b - a).cross(c - a).length();
         area2 += s;
@@ -680,43 +953,110 @@ pub fn centre_of_mass(mesh: &crate::Mesh) -> Result<MassCentre, HullError> {
             continue;
         }
         edges.extend([(w[0], w[1]), (w[1], w[2]), (w[2], w[0])]);
+        for wk in [w[1], w[2]] {
+            let (x, y) = (find(&mut parent, w[0]), find(&mut parent, wk));
+            if let Some(p) = parent.get_mut(x) {
+                *p = y;
+            }
+        }
         let v = a.dot(b.cross(c));
-        vol6 += v;
-        first = first + (a + b + c) * (v / 4.0);
+        tets.push((w[0], v, (a + b + c) * (v / 4.0), [a, b, c]));
     }
+    let area = |why| {
+        if area2 > 0.0 && area2.is_finite() {
+            Ok(MassCentre::Area(o + moment * (1.0 / area2), why))
+        } else {
+            Err(HullError::Flat)
+        }
+    };
     edges.sort_unstable();
     let unique = edges.windows(2).all(|p| p.first() != p.get(1));
     let paired = edges
         .iter()
         .all(|&(a, b)| edges.binary_search(&(b, a)).is_ok());
-    let closed = !edges.is_empty() && unique && paired;
-    if closed && vol6.abs() > 1e-12 * diag * diag * diag && vol6.is_finite() {
-        return Ok(MassCentre::Volume(o + first * (1.0 / vol6)));
+    if edges.is_empty() || !unique || !paired {
+        return area(AreaWhy::Open);
     }
-    if area2 > 0.0 && area2.is_finite() {
-        return Ok(MassCentre::Area(o + moment * (1.0 / area2)));
+    // The shells: their volumes, first moments and boxes.
+    let mut shells: BTreeMap<usize, (f64, Vec3, Vec3, Vec3)> = BTreeMap::new();
+    for (corner, v, first, ps) in tets {
+        let root = find(&mut parent, corner);
+        let e = shells
+            .entry(root)
+            .or_insert((0.0, Vec3::ZERO, ps[0], ps[0]));
+        e.0 += v;
+        e.1 = e.1 + first;
+        for p in ps {
+            e.2 = e.2.min(p);
+            e.3 = e.3.max(p);
+        }
     }
-    Err(HullError::Flat)
+    // A shell wound against the largest one must be a cavity: inside the box of a shell wound
+    // with it.
+    let lead = shells
+        .values()
+        .map(|s| s.0)
+        .max_by(|a, b| a.abs().total_cmp(&b.abs()))
+        .unwrap_or(0.0);
+    let along = |s: &(f64, Vec3, Vec3, Vec3)| s.0 * lead > 0.0;
+    let inside = |s: &(f64, Vec3, Vec3, Vec3), t: &(f64, Vec3, Vec3, Vec3)| {
+        let (lo, hi, tlo, thi) = (s.2, s.3, t.2, t.3);
+        lo.x >= tlo.x
+            && lo.y >= tlo.y
+            && lo.z >= tlo.z
+            && hi.x <= thi.x
+            && hi.y <= thi.y
+            && hi.z <= thi.z
+    };
+    let mixed = shells
+        .values()
+        .any(|s| s.0 * lead < 0.0 && !shells.values().any(|t| along(t) && inside(s, t)));
+    if mixed {
+        return area(AreaWhy::MixedWinding);
+    }
+    let (vol6, first) = shells
+        .values()
+        .fold((0.0, Vec3::ZERO), |(v, f), s| (v + s.0, f + s.1));
+    if !(vol6.is_finite() && vol6.abs() > 1e-12 * diag * diag * diag) {
+        return area(AreaWhy::NoVolume);
+    }
+    Ok(MassCentre::Volume(o + first * (1.0 / vol6)))
 }
 
 /// The facets of `mesh`'s convex hull it rests on stably (see the module docs), largest first.
 pub fn rest_facets(mesh: &crate::Mesh, opts: &RestOptions) -> Result<Rests, HullError> {
-    let used = mesh
-        .triangles()
+    // The distinct vertices the triangles use, once each.
+    let mut used = vec![false; mesh.vertices().len()];
+    for &i in mesh.triangles().iter().flatten() {
+        if let Some(u) = used.get_mut(i as usize) {
+            *u = true;
+        }
+    }
+    let points = mesh
+        .vertices()
         .iter()
-        .flatten()
-        .filter_map(|&i| mesh.vertices().get(i as usize).copied());
-    let hull = convex_hull(used)?;
+        .zip(&used)
+        .filter(|(_, u)| **u)
+        .map(|(p, _)| *p);
+    let hull = convex_hull_within(points, opts.max_hull_vertices)?;
     let centre = centre_of_mass(mesh)?;
     let c = centre.point();
     let b = mesh.bbox();
-    let margin = opts.margin.max(0.0) * (b.max - b.min).length();
+    let margin = if opts.margin.is_finite() {
+        opts.margin.max(0.0)
+    } else {
+        0.0
+    } * (b.max - b.min).length();
     let facets = merge_facets(&hull, opts.merge_angle_deg);
     let hull_facets = facets.len();
     let mut offered: Vec<RestFacet> = facets
         .into_iter()
         .filter_map(|facet| {
             let n = facet.normal;
+            // The centre below the plane, by more than the contact tolerance.
+            if n.dot(c) >= facet.offset - 2.0 * hull.eps {
+                return None;
+            }
             let len = facet.outline.len();
             let mut clearance = f64::INFINITY;
             for k in 0..len {
@@ -1035,6 +1375,7 @@ mod tests {
         let odd = RestOptions {
             merge_angle_deg: f64::NAN,
             margin: f64::NAN,
+            max_hull_vertices: 0,
         };
         assert!(rest_facets(&cube(1.0), &odd).is_ok());
     }
@@ -1054,7 +1395,7 @@ mod tests {
         // Five 100 mm² faces: four at z = 5, one at z = 0.
         assert_eq!(
             centre_of_mass(&open),
-            Ok(MassCentre::Area(v(5.0, 5.0, 4.0)))
+            Ok(MassCentre::Area(v(5.0, 5.0, 4.0), AreaWhy::Open))
         );
         // Unwelded corners (every triangle its own three) are welded by their coordinates.
         let mut vs = Vec::new();
@@ -1069,5 +1410,216 @@ mod tests {
             centre_of_mass(&soup),
             Ok(MassCentre::Volume(v(5.0, 5.0, 5.0)))
         );
+    }
+
+    /// Every offered facet supports the part (no vertex above its plane beyond a hair), the
+    /// centre lies below it and projects inside its outline with the margin.
+    fn check_rests(mesh: &Mesh, r: &Rests) {
+        let b = mesh.bbox();
+        let tol = 1e-6 * (b.max - b.min).length() + 1e-9;
+        let c = r.centre.point();
+        for f in &r.offered {
+            let n = f.facet.normal;
+            for p in mesh.vertices() {
+                let above = n.dot(*p) - f.facet.offset;
+                assert!(above <= tol, "a vertex {above} mm above {:?}", f.facet);
+            }
+            assert!(n.dot(c) < f.facet.offset, "the centre above {:?}", f.facet);
+            assert!(f.clearance >= r.margin, "{f:?}");
+        }
+    }
+
+    /// Turns about Z by `az`, then about X by `ax`, moves by `off`, rounds to `f32`.
+    fn place(mesh: &Mesh, az: f64, ax: f64, off: Vec3) -> Mesh {
+        let (sz, cz, sx, cx) = (m::sin(az), m::cos(az), m::sin(ax), m::cos(ax));
+        let vs = mesh
+            .vertices()
+            .iter()
+            .map(|p| {
+                let q = v(cz * p.x - sz * p.y, sz * p.x + cz * p.y, p.z);
+                let q = v(q.x, cx * q.y - sx * q.z, sx * q.y + cx * q.z) + off;
+                v(q.x as f32 as f64, q.y as f32 as f64, q.z as f32 as f64)
+            })
+            .collect();
+        Mesh::new(vs, mesh.triangles().to_vec()).unwrap()
+    }
+
+    /// A 60 × 40 rectangle with corners of radius 5, `seg` segments per corner.
+    fn rounded_rect(seg: usize) -> Vec<[f64; 2]> {
+        let mut poly = Vec::new();
+        for (k, (cx, cy)) in [(55.0, 35.0), (5.0, 35.0), (5.0, 5.0), (55.0, 5.0)]
+            .into_iter()
+            .enumerate()
+        {
+            for j in 0..=seg {
+                let a = m::PI / 2.0 * (k as f64 + j as f64 / seg as f64);
+                poly.push([cx + 5.0 * m::cos(a), cy + 5.0 * m::sin(a)]);
+            }
+        }
+        poly
+    }
+
+    /// The review's construction (a rounded prism turned twice and rounded to `f32`, which
+    /// offered an inward facet and two with hull points above them): its six sides, each a
+    /// support.
+    #[test]
+    fn a_turned_rounded_prism_offers_its_six_sides() {
+        let mesh = place(
+            &prism(&rounded_rect(254), 27.675, 0),
+            1.7286407639029313,
+            1.5009729383639718,
+            v(-210.5309, -69.0875, -24.4560),
+        );
+        let r = rest_facets(&mesh, &RestOptions::default()).unwrap();
+        check_rests(&mesh, &r);
+        assert_eq!(r.offered.len(), 6, "{:?}", r.offered);
+    }
+
+    /// Rounded prisms and fine cylinders, turned and rounded to `f32`: every facet offered
+    /// supports the part, and exactly the flat sides are offered. Before the exact tests, cases
+    /// 29, 56 and 58 offered a facet with hull points above it or an inward one.
+    #[test]
+    fn turned_f32_prisms_and_cylinders_offer_supporting_facets() {
+        let mut seed = 99u64;
+        let mut rnd = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        for k in 0..60 {
+            let base = if k % 2 == 0 {
+                prism(
+                    &rounded_rect(20 + (rnd() * 240.0) as usize),
+                    10.0 + rnd() * 30.0,
+                    0,
+                )
+            } else {
+                cylinder(
+                    5.0 + rnd() * 20.0,
+                    5.0 + rnd() * 40.0,
+                    200 + (rnd() * 4800.0) as usize,
+                )
+            };
+            let off = v(
+                rnd() * 600.0 - 300.0,
+                rnd() * 600.0 - 300.0,
+                rnd() * 100.0 - 50.0,
+            );
+            let mesh = place(&base, rnd() * 6.3, rnd() * 6.3, off);
+            let r = rest_facets(&mesh, &RestOptions::default()).unwrap();
+            check_rests(&mesh, &r);
+            let want = if k % 2 == 0 { 6 } else { 2 };
+            assert_eq!(r.offered.len(), want, "case {k}");
+        }
+    }
+
+    /// Random points on a cube's faces, turned and rounded to `f32`: the hull is convex and
+    /// holds every point, and its six faces come out as six facets.
+    #[test]
+    fn f32_points_on_a_turned_cube_give_a_convex_hull() {
+        let mut seed = 7u64;
+        let mut rnd = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        for case in 0..40 {
+            let (az, ax) = (rnd() * 6.3, rnd() * 6.3);
+            let off = v(rnd() * 400.0 - 200.0, rnd() * 400.0 - 200.0, rnd() * 100.0);
+            let (sz, cz, sx, cx) = (m::sin(az), m::cos(az), m::sin(ax), m::cos(ax));
+            let turn = |p: Vec3| {
+                let q = v(cz * p.x - sz * p.y, sz * p.x + cz * p.y, p.z);
+                let q = v(q.x, cx * q.y - sx * q.z, sx * q.y + cx * q.z) + off;
+                v(q.x as f32 as f64, q.y as f32 as f64, q.z as f32 as f64)
+            };
+            let mut pts = Vec::new();
+            for face in 0..6 {
+                for _ in 0..300 {
+                    let (a, b) = (rnd() * 20.0, rnd() * 20.0);
+                    let side = if face % 2 == 0 { 0.0 } else { 20.0 };
+                    let p = match face / 2 {
+                        0 => v(side, a, b),
+                        1 => v(a, side, b),
+                        _ => v(a, b, side),
+                    };
+                    pts.push(turn(p));
+                }
+            }
+            let h = convex_hull(pts.clone()).unwrap_or_else(|e| panic!("case {case}: {e}"));
+            check_hull(&h);
+            let facets = merge_facets(&h, 2.0);
+            let big: Vec<&HullFacet> = facets.iter().filter(|f| f.area > 300.0).collect();
+            assert_eq!(big.len(), 6, "case {case}: {facets:?}");
+            for f in &facets {
+                for p in &pts {
+                    assert!(f.normal.dot(*p) - f.offset <= 1e-6, "case {case}: {f:?}");
+                }
+            }
+        }
+    }
+
+    /// Shells: a cavity wound inward is subtracted; a separate body wound inward is an error of
+    /// the mesh, and the centre falls back to the area centroid and says why; so does a closed
+    /// mesh of no volume.
+    #[test]
+    fn shells_wound_against_each_other() {
+        let shift = |m: &Mesh, d: Vec3, flip: bool| -> (Vec<Vec3>, Vec<[u32; 3]>) {
+            let vs = m.vertices().iter().map(|p| *p + d).collect();
+            let ts = m
+                .triangles()
+                .iter()
+                .map(|t| if flip { [t[0], t[2], t[1]] } else { *t })
+                .collect();
+            (vs, ts)
+        };
+        let join = |a: (Vec<Vec3>, Vec<[u32; 3]>), b: (Vec<Vec3>, Vec<[u32; 3]>)| {
+            let k = a.0.len() as u32;
+            let mut vs = a.0;
+            vs.extend(b.0);
+            let mut ts = a.1;
+            ts.extend(b.1.iter().map(|t| t.map(|i| i + k)));
+            Mesh::new(vs, ts).unwrap()
+        };
+        let outer = shift(&cube(10.0), Vec3::ZERO, false);
+        // A 3 mm cavity at (1, 1, 1), wound inward: 1000 − 27 mm³.
+        let hollow = join(outer.clone(), shift(&cube(3.0), v(1.0, 1.0, 1.0), true));
+        let c = (1000.0 * 5.0 - 27.0 * 2.5) / 973.0;
+        match centre_of_mass(&hollow).unwrap() {
+            MassCentre::Volume(p) => assert!(close_v(p, v(c, c, c)), "{p:?}"),
+            other => panic!("{other:?}"),
+        }
+        // A second body beside it, wound inward: its volume would cancel the first's.
+        let pair = join(outer, shift(&cube(10.0), v(20.0, 0.0, 0.0), true));
+        assert_eq!(
+            centre_of_mass(&pair),
+            Ok(MassCentre::Area(v(15.0, 5.0, 5.0), AreaWhy::MixedWinding))
+        );
+        // Both sides of one triangle: closed, no volume.
+        let leaf = Mesh::new(
+            vec![v(0.0, 0.0, 0.0), v(3.0, 0.0, 0.0), v(0.0, 3.0, 0.0)],
+            vec![[0, 1, 2], [0, 2, 1]],
+        )
+        .unwrap();
+        assert_eq!(
+            centre_of_mass(&leaf),
+            Ok(MassCentre::Area(v(1.0, 1.0, 0.0), AreaWhy::NoVolume))
+        );
+    }
+
+    /// A hull larger than the budget is an error naming the limit, not a long wait.
+    #[test]
+    fn a_hull_over_budget_is_an_error() {
+        let mesh = cylinder(10.0, 10.0, 400);
+        let opts = RestOptions {
+            max_hull_vertices: 100,
+            ..RestOptions::default()
+        };
+        assert_eq!(
+            rest_facets(&mesh, &opts),
+            Err(HullError::TooLarge { limit: 100 })
+        );
+        assert!(rest_facets(&mesh, &RestOptions::default()).is_ok());
     }
 }
