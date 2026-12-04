@@ -887,6 +887,14 @@ impl Shell {
             "The direction the tool points along, from the operation's tool_axis: {}",
             serde_json::to_string(&op["tool_axis"]).unwrap_or_default()
         ));
+        // The slope range it finishes (M2g.8), as its row in the job tree says it; the
+        // switch and the two ends are the Slope limit fields below.
+        if let Some(range) = crate::labels::slope_range(&op) {
+            theme::hint(ui, format!("{SLOPES}: {range}")).on_hover_text(
+                "Finishes only where the part's slope lies in this range (the Slope limit \
+                 fields); 0° is a floor, 90° a wall",
+            );
+        }
         ui.add_space(theme::space::XS);
         let mut ctx = self.op_context(s, op["tool"].as_str().unwrap_or_default());
         self.choice_context(&mut ctx, &key, &op);
@@ -1502,6 +1510,10 @@ pub(crate) fn cancel_label(apply: &str) -> String {
 /// line (M2d.3) and as its accessibility description.
 pub(crate) const OP_DISABLED: &str = "Not calculated and not in the program; its stock is left \
      to the next operation uncut. The eye on its row in the job tree switches it on.";
+
+/// How an operation's inspector starts the line of the slope range it finishes (M2g.8):
+/// "Slopes: steeper than 45°".
+pub(crate) const SLOPES: &str = "Slopes";
 
 /// The status line of a changed editor's footer.
 pub(crate) const UNSAVED: &str = "Unsaved changes";

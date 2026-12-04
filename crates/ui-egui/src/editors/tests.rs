@@ -22,6 +22,7 @@ mod changed;
 mod ergonomics;
 mod footer;
 mod names;
+mod slopes;
 mod stock;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
