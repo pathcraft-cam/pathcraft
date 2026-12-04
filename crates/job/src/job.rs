@@ -675,9 +675,31 @@ pub struct Tabs {
 /// V-bit or an engraver, into the stock top (a `heights.top` other than it is unsupported). The
 /// line is as wide as the cutter is at that depth, which the run reports. `heights.step_down`
 /// cuts deep lines in several passes (default: one pass); the allowances do not apply.
+///
+/// With `onto`, the curves are engraved into the surface of a 3D part instead of the stock top
+/// (projected along the tool axis, +Z): the tool rides on the part's drop-cutter surface along
+/// each curve, lowered by `onto.depth`, so no point of it cuts deeper than that below the
+/// surface along the axis, whatever the slope. `heights.bottom` is then the lowest the tip goes
+/// (default: the stock bottom), and `heights.top` does not apply.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct Engrave {}
+pub struct Engrave {
+    /// The 3D part whose surface the curves are engraved into. Default: none, the stock top.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub onto: Option<Onto>,
+}
+
+/// The surface an engraving is projected onto (M5.14).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Onto {
+    /// A `parts[].id` of a 3D part (STL, STEP or 3MF); the operation's `geometry.part` stays the
+    /// drawing whose curves are engraved.
+    pub part: String,
+    /// How deep (mm) the tool cuts below the surface, along the tool axis; above 0 and at most
+    /// the tool's cutting length (`flute_length`).
+    pub depth: f64,
+}
 
 /// Bevels the top edges of the selected regions of a 2D part with the flank of a chamfer mill
 /// or V-bit, in one pass or, with `heights.step_down`, in passes of growing depth along the same
