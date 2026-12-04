@@ -16,6 +16,7 @@
 
 pub mod adaptive;
 pub mod area;
+pub mod chamfer;
 mod context;
 pub mod drill;
 pub mod dropcutter;
@@ -96,6 +97,10 @@ pub mod code {
     /// operation's maximum depth) where the walls would ask for more (an info, with the
     /// deepest place; the walls it leaves uncut there are an `unreachable` warning).
     pub const DEPTH_LIMITED: &str = "depth_limited";
+    /// The bevels of two edges facing each other across a wall narrower than twice the bevel
+    /// width meet, so the wall's top is cut away (a warning, with the location, the wall's
+    /// width and how far the edge drops).
+    pub const BEVELS_MEET: &str = "bevels_meet";
 }
 
 /// Cutting chains along a fixed tool axis.
@@ -239,6 +244,29 @@ impl Chain {
     }
 }
 
+/// Ends a cone cutter's chain with its way out of the cut: a straight move from the last of
+/// `points` up along the axis (+Z) to `material_top`, the highest material around the cut,
+/// with its entry in `bends` when the chain has bends; nothing when the chain ends at or above
+/// that height. Linking feeds such a move like a plunge.
+///
+/// A rapid is judged as the cylinder of the cutter's body radius from its tip (oracle.md §2,
+/// "Rapids"), and a V-bit, chamfer mill or engraver in its own cut has stock within that
+/// radius, so linking's retract from the cut's depth would be a `rapid_contact`. Every
+/// operation that cuts with a cone ends its chains with this move (`chamfer`, `vcarve`); a lead-out has
+/// no place before it, so such an operation refuses one in the job's validation.
+pub(crate) fn feed_out(points: &mut Vec<Vec3>, bends: &mut Vec<Bend>, material_top: f64) {
+    let Some(&last) = points.last() else {
+        return;
+    };
+    if last.z.is_nan() || material_top.is_nan() || last.z >= material_top {
+        return;
+    }
+    if bends.len() + 1 == points.len() {
+        bends.push(Bend::Straight);
+    }
+    points.push(Vec3::new(last.x, last.y, material_top));
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
     Warning,
@@ -316,6 +344,7 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
         OpKind::Zlevel(z) => zlevel::plan(&zlevel::ZLevel::of(z), ctx, solid(ctx)?),
         OpKind::Adaptive(a) => adaptive::plan(&adaptive_params(a, ctx), ctx),
         OpKind::Vcarve(v) => v.plan(ctx),
+        OpKind::Chamfer(c) => c.plan(ctx),
     }
 }
 
@@ -343,7 +372,11 @@ pub fn adaptive_params(a: &pathcraft_job::Adaptive, ctx: &Context) -> adaptive::
 /// cached plan of the others needs no key of the earlier operations (architecture §9 "Reuse").
 pub fn reads_material(kind: &OpKind) -> bool {
     match kind {
-        OpKind::Facing(_) | OpKind::Profile(_) | OpKind::Drill(_) | OpKind::Waterline(_) => false,
+        OpKind::Facing(_)
+        | OpKind::Profile(_)
+        | OpKind::Drill(_)
+        | OpKind::Waterline(_)
+        | OpKind::Chamfer(_) => false,
         // A flat-bottom carving reports what the earlier operations left on its floor.
         OpKind::Vcarve(v) => v.flat_bottom,
         OpKind::Pocket(p) => p.rest || p.feed_modulation,

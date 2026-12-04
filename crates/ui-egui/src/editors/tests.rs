@@ -26,11 +26,12 @@ mod stock;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
 const PART_PATH: &str = "/w/plate.dxf";
-const KINDS: [&str; 9] = [
+const KINDS: [&str; 10] = [
     "facing",
     "profile",
     "pocket",
     "adaptive",
+    "chamfer",
     "drill",
     "vcarve",
     "zlevel",
@@ -413,7 +414,7 @@ fn each_operation_shows_the_shared_fields_its_strategy_reads() {
         "/feeds/rpm",
     ];
     // (kind, essential, advanced), each in the order of SHARED.
-    let table: [(&str, &[&str], &[&str]); 8] = [
+    let table: [(&str, &[&str], &[&str]); 9] = [
         (
             "facing",
             &["/heights/bottom", "/heights/step_down", "/feeds/rpm"],
@@ -484,6 +485,27 @@ fn each_operation_shows_the_shared_fields_its_strategy_reads() {
                 "/heights/top",
                 "/heights/allowance_xy",
                 "/heights/allowance_z",
+                "/linking/retract",
+            ],
+        ),
+        // A chamfer runs along walls as a profile does, but leaves the cut straight up: no lead-out.
+        (
+            "chamfer",
+            &[
+                "/geometry/part",
+                "/geometry/select",
+                "/heights/bottom",
+                "/heights/step_down",
+                "/linking/entry",
+                "/feeds/rpm",
+            ],
+            &[
+                "/heights/top",
+                "/heights/allowance_xy",
+                "/heights/allowance_z",
+                "/feeds/ramp",
+                "/feeds/lead",
+                "/linking/lead_in",
                 "/linking/retract",
             ],
         ),

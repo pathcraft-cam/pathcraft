@@ -281,6 +281,7 @@ pub const OPENERS: &[(&str, &str)] = &[
     ("Add profile", "Add the operation"),
     ("Add pocket", "Add the operation"),
     ("Add adaptive clearing", "Add the operation"),
+    ("Add chamfer", "Add the operation"),
     ("Add drill", "Add the operation"),
     ("Add V-carving", "Add the operation"),
     ("Add Z-level roughing", "Add the operation"),

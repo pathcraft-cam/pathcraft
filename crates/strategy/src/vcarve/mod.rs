@@ -768,14 +768,7 @@ impl Strategy for Vcarve {
         };
         // A cutting path as a chain, left by a feed move out of the groove (module docs).
         let chain = |mut points: Vec<Vec3>, mut bends: Vec<crate::Bend>, ri: usize| {
-            if let Some(&end) = points.last()
-                && end.z < material_top
-            {
-                points.push(Vec3::new(end.x, end.y, material_top));
-                if !bends.is_empty() {
-                    bends.push(crate::Bend::Straight);
-                }
-            }
+            crate::feed_out(&mut points, &mut bends, material_top);
             Chain {
                 points,
                 bends,
