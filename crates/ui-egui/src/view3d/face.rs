@@ -15,7 +15,8 @@
 //! hull's triangles merged within [`RestOptions::default`]'s angle, and of those the facets
 //! where the part's centre of mass (the volume centroid of a closed mesh, the area centroid of
 //! an open one) projects inside with the margin, largest first. A flat part, one whose hull
-//! cannot be built or has more than [`HULL_BUDGET`] corners, or one the scene has no mesh of
+//! cannot be built, has more than [`POINT_BUDGET`] points or its hull more than [`HULL_BUDGET`]
+//! corners, or one the scene has no mesh of
 //! yet offers none and says why ([`View3d::laying_problem`]); when the centre is the area
 //! centroid, an estimate, the banner says so and why ([`View3d::laying_estimate`]). Each offered facet
 //! facing the eye is filled lightly in the accent; the one under the pointer strongly, with a
@@ -52,6 +53,9 @@ pub const SNAP: f64 = 1e-6;
 /// Most corners of a part's convex hull worked out (on the UI thread, once per scene): about
 /// a second for the hull and its facets on a desktop; a larger hull offers no facet and says so.
 pub const HULL_BUDGET: usize = 100_000;
+/// Most points of a part the hull is built from (on the UI thread): a million take about 0.7 s
+/// in a release build; more offers no facet and says so.
+pub const POINT_BUDGET: usize = 1_000_000;
 
 /// A facet of the part being laid flat.
 #[derive(Debug, Clone, PartialEq)]
@@ -231,6 +235,7 @@ impl View3d {
             let mesh = self.pick.as_ref()?.solid_mesh(&part)?;
             let opts = RestOptions {
                 max_hull_vertices: HULL_BUDGET,
+                max_points: POINT_BUDGET,
                 ..RestOptions::default()
             };
             let rests = rest_facets(mesh, &opts).map_err(|e| e.to_string());

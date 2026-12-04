@@ -26,7 +26,9 @@
 //! the signed-tetrahedron sum (the divergence theorem for the first moments, as in B. Mirtich,
 //! "Fast and Accurate Computation of Polyhedral Mass Properties", Journal of Graphics Tools 1(2),
 //! 1996, reduced to the zeroth and first moments), the area centroid of an open one the
-//! area-weighted mean of its triangles' centroids.
+//! area-weighted mean of its triangles' centroids. Whether a shell lies inside another is the
+//! parity of a ray's crossings with it, each by the Möller–Trumbore ray–triangle test (Journal of
+//! Graphics Tools 2(1), 1997).
 //!
 //! **What is offered** ([`rest_facets`]): every support polygon whose plane has the part's
 //! centre of mass below it and that holds the centre, projected along the normal, at least
@@ -35,9 +37,11 @@
 //! triangles tilt against each other (a shallow ridge) stands on the ridge alone and is not
 //! offered: the part would rock. The centre is the volume centroid when the mesh is closed
 //! (every edge, its corners welded by exact coordinates, used once in each direction), encloses
-//! a volume and its shells are wound alike (a shell wound against the others must lie inside
-//! one of them, a cavity); else the area centroid of its surface, an approximation, and
-//! [`MassCentre::Area`] says why.
+//! a volume and its shells are wound alike (a shell wound against the largest must lie inside
+//! the material of one wound with it, a cavity: a ray from a point of it crosses that shell an
+//! odd number of times); else the area centroid of its surface, an approximation, and
+//! [`MassCentre::Area`] says why. A volume centroid outside the hull (which only a mesh wound
+//! wrongly can give) is replaced by the area centroid the same way.
 //!
 //! **Tolerances.** The hull is exact for its grid points. [`EPS_REL`] (a few `f32` ulps of the
 //! coordinates' magnitudes) is the contact tolerance: the scene's meshes come in `f32`, so the
@@ -49,7 +53,8 @@
 //! (a [`crate::Mesh`] already rejects them, the check guards the plain-point entry
 //! [`convex_hull`]); more than [`MAX_POINTS`] distinct points, more than
 //! [`MAX_FACETS_PER_POINT`] facets created per point, or a hull of more vertices than the
-//! caller's budget ([`RestOptions::max_hull_vertices`]) are [`HullError::TooLarge`]; a hull
+//! caller's budget ([`RestOptions::max_hull_vertices`]) are [`HullError::TooLarge`]; more
+//! points than [`RestOptions::max_points`] are [`HullError::TooManyPoints`]; a hull
 //! that fails the final convexity check (which exact tests should make impossible) is
 //! [`HullError::Inconsistent`]. Nothing here panics or indexes unchecked.
 //!
@@ -88,6 +93,8 @@ pub enum HullError {
     TooLarge { limit: usize },
     /// The hull failed its convexity check; no facet is offered.
     Inconsistent,
+    /// The part has more distinct points than `limit`.
+    TooManyPoints { limit: usize },
 }
 
 impl fmt::Display for HullError {
@@ -101,6 +108,10 @@ impl fmt::Display for HullError {
             HullError::TooLarge { limit } => write!(
                 f,
                 "the part's convex hull has more than {limit} corners, too many to work out here"
+            ),
+            HullError::TooManyPoints { limit } => write!(
+                f,
+                "the part has more than {limit} points, too many to work out here"
             ),
             HullError::Inconsistent => {
                 write!(f, "the part's convex hull failed its convexity check")
@@ -155,6 +166,8 @@ pub enum AreaWhy {
     NoVolume,
     /// Separate shells of the mesh are wound against each other, and one is not a cavity.
     MixedWinding,
+    /// The volume centroid falls outside the convex hull (volumes that nearly cancel).
+    OutsideHull,
 }
 
 impl fmt::Display for AreaWhy {
@@ -163,6 +176,7 @@ impl fmt::Display for AreaWhy {
             AreaWhy::Open => "the mesh is not closed",
             AreaWhy::NoVolume => "the mesh encloses no volume",
             AreaWhy::MixedWinding => "shells of the mesh are wound against each other",
+            AreaWhy::OutsideHull => "its volume centroid falls outside the part",
         })
     }
 }
@@ -195,6 +209,8 @@ pub struct RestOptions {
     pub margin: f64,
     /// Most hull vertices worked out; a larger hull is [`HullError::TooLarge`].
     pub max_hull_vertices: usize,
+    /// Most distinct points the hull is built from; more is [`HullError::TooManyPoints`].
+    pub max_points: usize,
 }
 
 impl Default for RestOptions {
@@ -205,6 +221,7 @@ impl Default for RestOptions {
             merge_angle_deg: 2.0,
             margin: 0.02,
             max_hull_vertices: MAX_POINTS,
+            max_points: MAX_POINTS,
         }
     }
 }
@@ -491,14 +508,21 @@ pub fn convex_hull_within(
         hi = hi.max(*p);
     }
     let mag = |f: fn(&Vec3) -> f64| pts.iter().map(|p| f(p).abs()).fold(0.0, f64::max);
-    let eps = EPS_REL * (mag(|p| p.x) + mag(|p| p.y) + mag(|p| p.z)) + f64::MIN_POSITIVE;
-    let mid = (lo + hi) * 0.5;
+    // Scaled before the sum, which would overflow near the end of `f64`.
+    let eps = EPS_REL * mag(|p| p.x)
+        + EPS_REL * mag(|p| p.y)
+        + EPS_REL * mag(|p| p.z)
+        + f64::MIN_POSITIVE;
+    let mid = lo * 0.5 + hi * 0.5;
     let half = hi - mid;
     let reach = half.x.max(half.y).max(half.z);
     if reach.is_nan() || reach <= 0.0 {
         return Err(HullError::Flat);
     }
     let q = reach / GRID;
+    if !q.is_normal() {
+        return Err(HullError::Flat);
+    }
     // Rounded to the grid; |x| ≤ 2^40 (+1 for rounding).
     let grid: Vec<G> = pts
         .iter()
@@ -508,7 +532,6 @@ pub fn convex_hull_within(
         })
         .collect();
     let gp = |i: usize| grid.get(i).copied().ok_or(HullError::Empty);
-    let pt = |i: usize| pts.get(i).copied().ok_or(HullError::Empty);
     // The initial simplex: the two extreme points furthest apart, the point furthest from
     // their line, the point furthest from their plane (chosen in `f64`, decided exactly).
     let mut ext = Vec::with_capacity(6);
@@ -559,10 +582,12 @@ pub fn convex_hull_within(
         return Err(HullError::Flat);
     }
     // Within the tolerance of one plane is flat as well.
-    let (p0, p1, p2) = (pt(i0)?, pt(i1)?, pt(i2)?);
-    if let Some(n) = unit((p1 - p0).cross(p2 - p0))
-        && n.dot(pt(i3)? - p0).abs() <= eps
-    {
+    // Measured on the grid, which cannot overflow: the fourth point's height over the plane
+    // of the first three, in grid steps, times the step.
+    let cr = gcross(gsub(g1, g0), gsub(g2, g0)).map(|c| c as f64);
+    let len = (cr[0] * cr[0] + cr[1] * cr[1] + cr[2] * cr[2]).sqrt();
+    let height = orient(g0, g1, g2, gp(i3)?).abs() as f64 / len * q;
+    if !(len > 0.0 && height > eps) {
         return Err(HullError::Flat);
     }
     let mut b = Builder {
@@ -901,6 +926,61 @@ pub fn merge_facets(hull: &Hull, merge_angle_deg: f64) -> Vec<HullFacet> {
     facets
 }
 
+/// A shell of a closed mesh: its signed volume (times 6), first moment and triangles, relative
+/// to the mesh's middle.
+#[derive(Default)]
+struct Shell {
+    vol6: f64,
+    first: Vec3,
+    tris: Vec<[Vec3; 3]>,
+}
+
+/// The ray's direction for the parity test: no axis or diagonal, so it rarely runs along an
+/// edge or a face of a machined part.
+const RAY: Vec3 = Vec3::new(0.430_165_448_6, 0.562_098_191_3, 0.706_398_257_6);
+
+impl Shell {
+    /// A point of the shell: the centroid of its largest triangle.
+    fn sample(&self) -> Option<Vec3> {
+        let area = |t: &[Vec3; 3]| (t[1] - t[0]).cross(t[2] - t[0]).length();
+        let t = self
+            .tris
+            .iter()
+            .max_by(|a, b| area(a).total_cmp(&area(b)))?;
+        Some((t[0] + t[1] + t[2]) * (1.0 / 3.0))
+    }
+
+    /// Whether `p` lies inside the shell: the ray from it crosses the shell's triangles an odd
+    /// number of times (Möller and Trumbore, "Fast, Minimum Storage Ray/Triangle
+    /// Intersection", Journal of Graphics Tools 2(1), 1997).
+    fn holds(&self, p: Vec3) -> bool {
+        let mut crossings = 0usize;
+        for t in &self.tris {
+            let (e1, e2) = (t[1] - t[0], t[2] - t[0]);
+            let h = RAY.cross(e2);
+            let det = e1.dot(h);
+            if det.abs() < 1e-300 {
+                continue;
+            }
+            let inv = 1.0 / det;
+            let s = p - t[0];
+            let u = s.dot(h) * inv;
+            if !(0.0..=1.0).contains(&u) {
+                continue;
+            }
+            let q = s.cross(e1);
+            let v = RAY.dot(q) * inv;
+            if v < 0.0 || u + v > 1.0 {
+                continue;
+            }
+            if e2.dot(q) * inv > 0.0 {
+                crossings += 1;
+            }
+        }
+        crossings % 2 == 1
+    }
+}
+
 /// Finds the representative of `i` (union–find with path halving).
 fn find(parent: &mut [usize], mut i: usize) -> usize {
     for _ in 0..parent.len() {
@@ -977,50 +1057,52 @@ pub fn centre_of_mass(mesh: &crate::Mesh) -> Result<MassCentre, HullError> {
     if edges.is_empty() || !unique || !paired {
         return area(AreaWhy::Open);
     }
-    // The shells: their volumes, first moments and boxes.
-    let mut shells: BTreeMap<usize, (f64, Vec3, Vec3, Vec3)> = BTreeMap::new();
+    // The shells: their volumes, first moments and triangles.
+    let mut shells: BTreeMap<usize, Shell> = BTreeMap::new();
     for (corner, v, first, ps) in tets {
         let root = find(&mut parent, corner);
-        let e = shells
-            .entry(root)
-            .or_insert((0.0, Vec3::ZERO, ps[0], ps[0]));
-        e.0 += v;
-        e.1 = e.1 + first;
-        for p in ps {
-            e.2 = e.2.min(p);
-            e.3 = e.3.max(p);
-        }
+        let e = shells.entry(root).or_default();
+        e.vol6 += v;
+        e.first = e.first + first;
+        e.tris.push(ps);
     }
-    // A shell wound against the largest one must be a cavity: inside the box of a shell wound
-    // with it.
+    // A shell wound against the largest one must be a cavity: inside the material of a shell
+    // wound with it (a ray from a point of it crosses that shell an odd number of times).
     let lead = shells
         .values()
-        .map(|s| s.0)
+        .map(|s| s.vol6)
         .max_by(|a, b| a.abs().total_cmp(&b.abs()))
         .unwrap_or(0.0);
-    let along = |s: &(f64, Vec3, Vec3, Vec3)| s.0 * lead > 0.0;
-    let inside = |s: &(f64, Vec3, Vec3, Vec3), t: &(f64, Vec3, Vec3, Vec3)| {
-        let (lo, hi, tlo, thi) = (s.2, s.3, t.2, t.3);
-        lo.x >= tlo.x
-            && lo.y >= tlo.y
-            && lo.z >= tlo.z
-            && hi.x <= thi.x
-            && hi.y <= thi.y
-            && hi.z <= thi.z
-    };
-    let mixed = shells
-        .values()
-        .any(|s| s.0 * lead < 0.0 && !shells.values().any(|t| along(t) && inside(s, t)));
+    let mixed = shells.values().any(|s| {
+        s.vol6 * lead < 0.0
+            && !shells
+                .values()
+                .any(|t| t.vol6 * lead > 0.0 && s.sample().is_some_and(|p| t.holds(p)))
+    });
     if mixed {
         return area(AreaWhy::MixedWinding);
     }
     let (vol6, first) = shells
         .values()
-        .fold((0.0, Vec3::ZERO), |(v, f), s| (v + s.0, f + s.1));
+        .fold((0.0, Vec3::ZERO), |(v, f), s| (v + s.vol6, f + s.first));
     if !(vol6.is_finite() && vol6.abs() > 1e-12 * diag * diag * diag) {
         return area(AreaWhy::NoVolume);
     }
     Ok(MassCentre::Volume(o + first * (1.0 / vol6)))
+}
+
+/// The area centroid of the mesh's surface; `None` for a surface of no area.
+fn area_centroid(mesh: &crate::Mesh) -> Option<Vec3> {
+    let b = mesh.bbox();
+    let o = b.min * 0.5 + b.max * 0.5;
+    let (mut area2, mut moment) = (0.0, Vec3::ZERO);
+    for t in mesh.iter_triangles() {
+        let [a, b, c] = t.map(|p| p - o);
+        let s = (b - a).cross(c - a).length();
+        area2 += s;
+        moment = moment + (a + b + c) * (s / 3.0);
+    }
+    (area2 > 0.0 && area2.is_finite()).then(|| o + moment * (1.0 / area2))
 }
 
 /// The facets of `mesh`'s convex hull it rests on stably (see the module docs), largest first.
@@ -1032,6 +1114,12 @@ pub fn rest_facets(mesh: &crate::Mesh, opts: &RestOptions) -> Result<Rests, Hull
             *u = true;
         }
     }
+    let count = used.iter().filter(|u| **u).count();
+    if count > opts.max_points {
+        return Err(HullError::TooManyPoints {
+            limit: opts.max_points,
+        });
+    }
     let points = mesh
         .vertices()
         .iter()
@@ -1039,7 +1127,19 @@ pub fn rest_facets(mesh: &crate::Mesh, opts: &RestOptions) -> Result<Rests, Hull
         .filter(|(_, u)| **u)
         .map(|(p, _)| *p);
     let hull = convex_hull_within(points, opts.max_hull_vertices)?;
-    let centre = centre_of_mass(mesh)?;
+    let mut centre = centre_of_mass(mesh)?;
+    // A centre outside the hull (volumes that nearly cancel) cannot be what the part rests on:
+    // the surface's area centroid, which is inside, instead.
+    let outside = hull.triangles.iter().any(|t| {
+        let p0 = t.corners.first().and_then(|&i| hull.points.get(i)).copied();
+        p0.is_none_or(|p0| t.normal.dot(centre.point() - p0) >= 0.0)
+    });
+    if outside && matches!(centre, MassCentre::Volume(_)) {
+        centre = match area_centroid(mesh) {
+            Some(p) => MassCentre::Area(p, AreaWhy::OutsideHull),
+            None => return Err(HullError::Flat),
+        };
+    }
     let c = centre.point();
     let b = mesh.bbox();
     let margin = if opts.margin.is_finite() {
@@ -1376,8 +1476,34 @@ mod tests {
             merge_angle_deg: f64::NAN,
             margin: f64::NAN,
             max_hull_vertices: 0,
+            max_points: 0,
+        };
+        assert_eq!(
+            rest_facets(&cube(1.0), &odd),
+            Err(HullError::TooManyPoints { limit: 0 })
+        );
+        let odd = RestOptions {
+            max_hull_vertices: 0,
+            ..odd
+        };
+        let odd = RestOptions {
+            max_points: 8,
+            ..odd
         };
         assert!(rest_facets(&cube(1.0), &odd).is_ok());
+        // Near the end of f64: the middle of the extremes does not overflow.
+        let far = [v(1e308, 1e308, 1e308), v(1.5e308, 1e308, 1e308)];
+        let mut big: Vec<Vec3> = cube(1.0).vertices().iter().map(|p| *p * 1e307).collect();
+        big.extend(far);
+        let h = convex_hull(big).unwrap();
+        assert!(h.triangles.len() >= 4);
+        // Subnormal extents are flat.
+        let tiny = cube(1.0)
+            .vertices()
+            .iter()
+            .map(|p| *p * 1e-310)
+            .collect::<Vec<_>>();
+        assert_eq!(convex_hull(tiny), Err(HullError::Flat));
     }
 
     /// A box without its lid is not closed: its centre is the area centroid, and it says so.
@@ -1621,5 +1747,107 @@ mod tests {
             Err(HullError::TooLarge { limit: 100 })
         );
         assert!(rest_facets(&mesh, &RestOptions::default()).is_ok());
+    }
+
+    /// A U (two legs on a base) with a box wound inward standing in its gap, outside the U's
+    /// material but inside its bounding box: not a cavity, so the centre is the area centroid
+    /// and says why.
+    #[test]
+    fn an_inverted_box_in_the_gap_of_a_u_is_not_a_cavity() {
+        let poly = [
+            [0.0, 0.0],
+            [30.0, 0.0],
+            [30.0, 30.0],
+            [20.0, 30.0],
+            [20.0, 10.0],
+            [10.0, 10.0],
+            [10.0, 30.0],
+            [0.0, 30.0],
+        ];
+        let n = poly.len() as u32;
+        let mut vs: Vec<Vec3> = poly.iter().map(|p| v(p[0], p[1], 0.0)).collect();
+        vs.extend(poly.iter().map(|p| v(p[0], p[1], 10.0)));
+        let mut ts = Vec::new();
+        for i in 0..n {
+            let j = (i + 1) % n;
+            ts.push([i, j, n + j]);
+            ts.push([i, n + j, n + i]);
+        }
+        // The cap as triangles of the base (0 1 4 5), the right leg (1 2 3 4) and the left leg
+        // (0 5 6 7), counter-clockwise from above.
+        let cap: [[u32; 3]; 6] = [
+            [0, 1, 4],
+            [0, 4, 5],
+            [1, 2, 3],
+            [1, 3, 4],
+            [0, 5, 6],
+            [0, 6, 7],
+        ];
+        for t in cap {
+            ts.push([t[0], t[2], t[1]]);
+            ts.push([n + t[0], n + t[1], n + t[2]]);
+        }
+        // The box in the gap, 12..18 × 15..25 × 2..8, wound inward.
+        let k = vs.len() as u32;
+        let bx = cube(1.0);
+        vs.extend(
+            bx.vertices()
+                .iter()
+                .map(|p| v(12.0 + 6.0 * p.x, 15.0 + 10.0 * p.y, 2.0 + 6.0 * p.z)),
+        );
+        ts.extend(
+            bx.triangles()
+                .iter()
+                .map(|t| [t[0] + k, t[2] + k, t[1] + k]),
+        );
+        let mesh = Mesh::new(vs, ts).unwrap();
+        match centre_of_mass(&mesh) {
+            Ok(MassCentre::Area(_, AreaWhy::MixedWinding)) => {}
+            other => panic!("{other:?}"),
+        }
+        let r = rest_facets(&mesh, &RestOptions::default()).unwrap();
+        check_rests(&mesh, &r);
+    }
+
+    /// A box whose bottom is a shallow pyramid (four triangles 1° off level, its apex down):
+    /// the part would rock on the apex, so no bottom facet is offered; its top and four sides
+    /// are.
+    #[test]
+    fn a_shallow_ridge_is_not_offered() {
+        let drop = 10.0 * m::tan(m::deg_to_rad(1.0));
+        let mut vs: Vec<Vec3> = (0..8)
+            .map(|k| {
+                let b = |i: u32, s: f64| if k & (1 << i) != 0 { s } else { 0.0 };
+                v(b(0, 20.0), b(1, 20.0), b(2, 10.0))
+            })
+            .collect();
+        vs.push(v(10.0, 10.0, -drop));
+        let ts = vec![
+            // The bottom: four triangles to the apex 8, outward (down).
+            [0, 8, 1],
+            [1, 8, 3],
+            [3, 8, 2],
+            [2, 8, 0],
+            [4, 5, 7],
+            [4, 7, 6],
+            [0, 1, 5],
+            [0, 5, 4],
+            [2, 6, 7],
+            [2, 7, 3],
+            [0, 4, 6],
+            [0, 6, 2],
+            [1, 3, 7],
+            [1, 7, 5],
+        ];
+        let mesh = Mesh::new(vs, ts).unwrap();
+        let r = rest_facets(&mesh, &RestOptions::default()).unwrap();
+        check_rests(&mesh, &r);
+        assert!(matches!(r.centre, MassCentre::Volume(_)), "{:?}", r.centre);
+        assert_eq!(r.offered.len(), 5, "{:?}", r.offered);
+        assert!(
+            r.offered.iter().all(|f| f.facet.normal.z > -0.5),
+            "{:?}",
+            r.offered
+        );
     }
 }
