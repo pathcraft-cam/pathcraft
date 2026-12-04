@@ -867,6 +867,8 @@ mod reuse_tests;
 #[cfg(test)]
 mod ribbon_tests;
 #[cfg(test)]
+mod selection_body_tests;
+#[cfg(test)]
 mod selection_filter_tests;
 #[cfg(test)]
 mod selection_tests;
