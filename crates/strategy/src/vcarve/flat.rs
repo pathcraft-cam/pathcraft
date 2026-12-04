@@ -25,7 +25,11 @@
 //! at F ([`contours`]). A cone on the offset curve is never closer to the outline than c, and
 //! its tip is on the floor: it cuts no wall and no floor deeper than drawn. With passes
 //! (`heights.step_down`), level L is cut as a carving with the floor at L: the offset curves by
-//! a + L·tan θ at L, and the axis where the bit fits between the level before and L.
+//! a + L·tan θ at L, and the axis where the bit fits between the level before and L. The curve
+//! of a level s deeper lies s·tan θ further from the outline, where the cone of the level before
+//! left the material s higher than at its own tip (the end mills cleared only the floor beyond
+//! F·tan θ): the tip cuts 2s there. So the levels are half a step apart, and no pass cuts deeper
+//! than `step_down` into the material that stands.
 //!
 //! # The floor
 //!
@@ -54,6 +58,7 @@ use pathcraft_geom::OffsetLimits;
 use pathcraft_geom::Region;
 use pathcraft_geom::Side;
 use pathcraft_geom::UnitVec3;
+use pathcraft_geom::Vec2;
 use pathcraft_geom::Vec3;
 use pathcraft_geom::difference;
 
@@ -62,10 +67,19 @@ use pathcraft_geom::difference;
 /// is no floor material to report.
 const BAND: f64 = 0.01;
 
-/// The pieces of `trail` where the bit fits at `cap` or less (wanted depth ≤ `cap`), cut at the
+/// How much wider (mm) than the bit cuts at a level a region may be and still be carved along
+/// its centre line at that level ([`shallow`]): the offset curves ([`contours`]) of a strip
+/// narrower than twice this may be lost (`Region::offset` drops pieces within its tolerance of
+/// 1e-6 mm), so the centre line takes it. Cut at the level, such a place keeps at most this much
+/// of its walls, far below the post's rounding.
+pub(super) const FIT: f64 = 1e-5;
+
+/// The pieces of `trail` where the bit fits at `cap` or less (wanted depth ≤ `cap`, or the
+/// region at most [`FIT`] wider than the bit cuts at `cap`: `slack` = FIT / tan θ), cut at the
 /// crossings; each has at least two points. A trail of one point (a plunge) is kept when it
 /// fits.
-pub(super) fn shallow(trail: &[Want], cap: f64) -> Vec<Vec<Want>> {
+pub(super) fn shallow(trail: &[Want], cap: f64, slack: f64) -> Vec<Vec<Want>> {
+    let cap = cap + slack.max(0.0);
     let mut out: Vec<Vec<Want>> = Vec::new();
     if let [only] = trail {
         if only.h <= cap + EPS {
@@ -138,13 +152,14 @@ pub(super) struct Loop {
 /// of the region shrunk by a + depth·tan θ and the wall margin, each a closed path at
 /// `top − depth` with its arcs, linearised away from the walls where an arc cannot be written.
 /// None where the region is no wider than the bit cuts at that depth. `budget` counts points.
+/// Also the shrunk region, inside which the curves are.
 pub(super) fn contours(
     region: &Region,
     bit: &Bit,
     depth: f64,
     top: f64,
     budget: &mut usize,
-) -> Result<Vec<Loop>, String> {
+) -> Result<(Vec<Loop>, Vec<Region>), String> {
     let c = bit.a + depth * bit.t + margin(bit.t);
     let inner = region
         .offset(-c, OffsetLimits::default())
@@ -160,7 +175,20 @@ pub(super) fn contours(
             }
         }
     }
-    Ok(out)
+    Ok((out, inner))
+}
+
+/// The points of `trails` the carving at the floor `floor` leaves uncut (rule 2): neither on a
+/// piece [`shallow`] keeps (wanted depth above `floor + slack`) nor inside `inner`, the region
+/// the offset curves bound. Empty unless the offset lost a piece the centre line needs.
+pub(super) fn uncut(trails: &[Vec<Want>], floor: f64, slack: f64, inner: &[Region]) -> Vec<Vec2> {
+    trails
+        .iter()
+        .flatten()
+        .filter(|w| w.h > floor + slack.max(0.0) + EPS)
+        .filter(|w| !inner.iter().any(|r| r.contains(w.p)))
+        .map(|w| w.p)
+        .collect()
 }
 
 /// The floor material of region `ri` that no tool reached (module docs), as warnings with

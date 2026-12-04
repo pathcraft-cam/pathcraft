@@ -902,7 +902,9 @@ impl Shell {
             .map(|j| j.job.clone())
             .unwrap_or_default();
         let floor = (kind == "vcarve").then(|| floor_clearing::floor_of(&job, &op, ctx.stock_top));
-        ctx.floor_clearing = floor.as_ref().map(|f| floor_clearing::row(f, self.units()));
+        ctx.floor_clearing = floor
+            .as_ref()
+            .map(|f| floor_clearing::row(&job, f, self.units()));
         let fields = op_fields(&kind, &ctx);
         let place = Place::At(format!("/setups/{s}/operations/{o}"));
         let built = self.form_ui(ui, &key, &op, &fields, &place, "Apply operation");
@@ -910,10 +912,11 @@ impl Shell {
         match (pressed.as_deref(), &floor) {
             (Some(p @ (floor_clearing::CLEARING | floor_clearing::CORNERS)), Some(Ok(f))) => {
                 let rest = p == floor_clearing::CORNERS;
-                let preset = floor_clearing::pocket_preset(&job, &op, f, rest);
-                self.ws.forms.remove("new-op");
-                self.select(Selection::NewOp(preset.kind.clone()));
-                self.ws.new_op_preset = Some(preset);
+                if let Some(preset) = self.floor_pocket(&job, s, o, &op, f, rest) {
+                    self.ws.forms.remove("new-op");
+                    self.select(Selection::NewOp(preset.kind.clone()));
+                    self.ws.new_op_preset = Some(preset);
+                }
                 return;
             }
             (Some(p), _) => self.library_feeds_pressed(&key, p, feeds.as_ref()),
@@ -957,6 +960,66 @@ impl Shell {
             }
             None => self.nothing_changed(&key, &fields, &op),
         }
+    }
+
+    /// The floor pocket of the flat-bottom carving `op` (operation `o` of setup `s` of `job`)
+    /// whose button was pressed (`rest`: the corners'), with its tool and its place
+    /// (`floor_clearing`). The clearing pocket takes the largest flat end mill whose pocket
+    /// `op.region` finds no place of the floor too narrow for; `None` with a message when none
+    /// fits, or the tools or the carving are gone.
+    fn floor_pocket(
+        &mut self,
+        job: &Value,
+        s: usize,
+        o: usize,
+        op: &Value,
+        floor: &floor_clearing::Floor,
+        rest: bool,
+    ) -> Option<floor_clearing::NewOpPreset> {
+        let ops = job["setups"][s]["operations"].as_array()?.clone();
+        let before = floor_clearing::place_before(&ops, o, rest)?;
+        if rest {
+            let tool = floor_clearing::corner_tool(job).ok()?;
+            return Some(floor_clearing::pocket_preset(
+                op, floor, &tool, true, before,
+            ));
+        }
+        let setup = job["setups"][s]["id"].as_str()?.to_owned();
+        let mut narrow = String::new();
+        for tool in floor_clearing::clearing_tools(job).ok()? {
+            let preset = floor_clearing::pocket_preset(op, floor, &tool, false, before.clone());
+            // The carving's feeds stand in for the pocket's: the area does not depend on them.
+            let mut probe = preset.template.clone();
+            probe["feeds"] = op["feeds"].clone();
+            let params = json!({ "session": true, "setup": setup, "op": probe });
+            match self.call(crate::actions::CUT_REGION, params) {
+                Ok(v) => {
+                    let warning = v["diagnostics"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .find(|d| d["severity"] == "warning")
+                        .and_then(|d| d["message"].as_str());
+                    match warning {
+                        None => return Some(preset),
+                        Some(w) => narrow = format!("{tool}: {w}"),
+                    }
+                }
+                Err(e) => narrow = format!("{tool}: {}", e.message),
+            }
+        }
+        self.msgs.push(
+            Severity::Error,
+            code::NO_FLOOR_TOOL,
+            format!(
+                "No flat end mill of the job clears the floor of {}: the smallest leaves a \
+                 place uncut ({narrow}); nothing was opened",
+                op["id"].as_str().unwrap_or_default()
+            ),
+            None,
+            None,
+        );
+        None
     }
 
     /// A new operation: its form starts from the kind's defaults, the job's first tool and that

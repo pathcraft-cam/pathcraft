@@ -122,6 +122,12 @@ fn every_editor() -> Vec<(String, Vec<Field>)> {
         stock_top: Some(0.0),
         // A job file's regions: their field is shown too.
         regions: true,
+        // A flat-bottom carving's floor pockets (M5.8).
+        floor_clearing: Some(super::floor_clearing::row(
+            &serde_json::Value::Null,
+            &Err("Turn on Flat bottom and apply it first".to_owned()),
+            crate::units::Units::Mm,
+        )),
         ..OpContext::default()
     };
     let parts = ["plate".to_owned()];
@@ -170,6 +176,15 @@ fn every_field_has_its_unit_a_hint_and_a_tooltip() {
             }
             if f.tooltip.as_deref().is_none_or(str::is_empty) {
                 problems.push(format!("{name}: no tooltip"));
+            }
+            // A literal whose line continuations were lost shows runs of spaces.
+            for text in [&f.hint, &f.tooltip, &f.note, &f.placeholder]
+                .into_iter()
+                .flatten()
+            {
+                if text.contains("  ") {
+                    problems.push(format!("{name}: a run of spaces in {text:?}"));
+                }
             }
             let unit = crate::theme::split_unit(&f.label).1;
             match &f.kind {

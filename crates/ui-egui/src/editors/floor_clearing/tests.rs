@@ -72,12 +72,76 @@ fn the_floor_is_worked_out_from_the_saved_carving_or_says_why_not() {
     assert_eq!(floor_of(&job, &top, None).map(|f| f.allowance), Ok(3.0));
 }
 
+/// The job's flat end mills: all of them, largest first, for the clearing pocket; the smallest
+/// for the corners, only when it is smaller than the largest; never another kind of tool.
 #[test]
-fn the_pockets_take_the_largest_and_the_smallest_flat_end_mill() {
+fn the_pockets_take_flat_end_mills_or_say_why_not() {
+    let job = corpus();
+    assert_eq!(
+        clearing_tools(&job),
+        Ok(vec!["flat3".into(), "flat1".into()])
+    );
+    assert_eq!(corner_tool(&job), Ok("flat1".into()));
+    // Only the V-bit: neither pocket, not the V-bit (review of #340, 4a).
+    let mut vbit_only = job.clone();
+    vbit_only["tools"].as_array_mut().unwrap().truncate(1);
+    assert!(
+        clearing_tools(&vbit_only)
+            .unwrap_err()
+            .contains("no flat end mill")
+    );
+    assert!(
+        corner_tool(&vbit_only)
+            .unwrap_err()
+            .contains("no flat end mill")
+    );
+    // One end mill (or two alike): the clearing pocket, no corner pocket (4c).
+    let mut one = job.clone();
+    one["tools"].as_array_mut().unwrap().truncate(2);
+    assert_eq!(clearing_tools(&one), Ok(vec!["flat3".into()]));
+    assert!(corner_tool(&one).unwrap_err().contains("smaller"));
+    let mut alike = job.clone();
+    alike["tools"][2]["tool"]["cutter"]["d"] = json!(3.0);
+    assert!(corner_tool(&alike).is_err());
+    let row_of = |job: &Value| {
+        let field = row(job, &floor_of(job, &carve(job), Some(0.0)), Units::Mm);
+        let Kind::Buttons(b) = field.kind else {
+            panic!()
+        };
+        b.into_iter()
+            .map(|b| b.why_not.is_some())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(row_of(&job), vec![false, false]);
+    assert_eq!(row_of(&one), vec![false, true]);
+    assert_eq!(row_of(&vbit_only), vec![true, true]);
+}
+
+/// A clearing pocket goes before the rest pockets right before the carving, a corner pocket
+/// right before the carving (4d), whatever order they are added in.
+#[test]
+fn the_clearing_pocket_goes_before_the_corner_pockets() {
+    let op = |id: &str, kind: Value| json!({ "id": id, "kind": kind });
+    let rest = || json!({ "pocket": { "rest": true } });
+    let ops = vec![
+        op("face", json!({ "facing": {} })),
+        op("c1", rest()),
+        op("c2", rest()),
+        op("carve", json!({ "vcarve": { "flat_bottom": true } })),
+    ];
+    assert_eq!(place_before(&ops, 3, false).as_deref(), Some("c1"));
+    assert_eq!(place_before(&ops, 3, true).as_deref(), Some("carve"));
+    let alone = vec![op("carve", json!({ "vcarve": {} }))];
+    assert_eq!(place_before(&alone, 0, false).as_deref(), Some("carve"));
+    assert_eq!(place_before(&alone, 3, false), None);
+}
+
+#[test]
+fn the_pocket_is_the_carvings_floor_with_the_tool_given() {
     let job = corpus();
     let op = carve(&job);
     let floor = floor_of(&job, &op, Some(0.0)).unwrap();
-    let clear = pocket_preset(&job, &op, &floor, false);
+    let clear = pocket_preset(&op, &floor, "flat3", false, "carve".into());
     assert_eq!(clear.before, "carve");
     assert_eq!(clear.template["tool"], "flat3");
     assert_eq!(clear.template["kind"], json!({ "pocket": {} }));
@@ -86,7 +150,7 @@ fn the_pockets_take_the_largest_and_the_smallest_flat_end_mill() {
         json!({ "bottom": -2.0, "allowance_xy": 2.0 })
     );
     assert_eq!(clear.template["geometry"], op["geometry"]);
-    let corners = pocket_preset(&job, &op, &floor, true);
+    let corners = pocket_preset(&op, &floor, "flat1", true, "carve".into());
     assert_eq!(corners.template["tool"], "flat1");
     assert_eq!(
         corners.template["kind"],
@@ -96,7 +160,13 @@ fn the_pockets_take_the_largest_and_the_smallest_flat_end_mill() {
 
 /// Corpus 32 without its two pockets, open, the carving's editor shown.
 fn carving_alone() -> Harness<'static, Shell> {
+    carving_alone_with(|_| {})
+}
+
+/// [`carving_alone`] with the job changed by `edit` first.
+fn carving_alone_with(edit: impl Fn(&mut Value)) -> Harness<'static, Shell> {
     let mut job = corpus();
+    edit(&mut job);
     let ops = job["setups"][0]["operations"].as_array_mut().unwrap();
     ops.drain(0..2);
     let mut host = MemHost::default();
@@ -226,7 +296,7 @@ fn the_carvings_editor_shows_only_what_a_carving_reads() {
     let job = corpus();
     let floor = floor_of(&job, &carve(&job), Some(0.0));
     let with_row = labels(&OpContext {
-        floor_clearing: Some(row(&floor, Units::Mm)),
+        floor_clearing: Some(row(&job, &floor, Units::Mm)),
         ..OpContext::default()
     });
     assert!(with_row.iter().any(|l| l == ROW));
@@ -235,6 +305,7 @@ fn the_carvings_editor_shows_only_what_a_carving_reads() {
 #[test]
 fn the_buttons_say_why_they_cannot_be_used() {
     let field = row(
+        &corpus(),
         &Err("Turn on Flat bottom and apply it first".into()),
         Units::Mm,
     );
@@ -248,4 +319,54 @@ fn the_buttons_say_why_they_cannot_be_used() {
             Some("Turn on Flat bottom and apply it first")
         );
     }
+}
+
+/// 4d: the corner pocket added first, the clearing pocket still goes before it.
+#[test]
+fn pockets_added_corners_first_end_in_order() {
+    let mut h = carving_alone();
+    add_pocket(&mut h, CORNERS);
+    Script::new(&mut h).click("Operation carve");
+    add_pocket(&mut h, CLEARING);
+    let after = ops(&h);
+    let tools: Vec<&str> = after.iter().map(|o| o["tool"].as_str().unwrap()).collect();
+    assert_eq!(tools, ["flat3", "flat1", "v90"]);
+    assert_eq!(after[1]["kind"]["pocket"]["rest"], true);
+}
+
+/// 4b: an end mill too wide for the floor's narrowest place is passed over for the next
+/// smaller one; with none that fits, a message says so and nothing opens.
+#[test]
+fn the_clearing_pocket_takes_the_largest_end_mill_that_fits() {
+    let wide = |d: f64, id: &str| {
+        let mut t = corpus()["tools"][1].clone();
+        t["id"] = json!(id);
+        t["tool"]["number"] = json!(9);
+        t["tool"]["cutter"]["d"] = json!(d);
+        t["tool"]["shank_d"] = json!(d);
+        t
+    };
+    let mut h = carving_alone_with(|job| {
+        job["tools"]
+            .as_array_mut()
+            .unwrap()
+            .push(wide(20.0, "flat20"));
+    });
+    add_pocket(&mut h, CLEARING);
+    assert_eq!(ops(&h)[0]["tool"], "flat3");
+
+    let mut h = carving_alone_with(|job| {
+        let tools = job["tools"].as_array_mut().unwrap();
+        tools.truncate(1);
+        tools.push(wide(20.0, "flat20"));
+    });
+    Script::new(&mut h).click(CLEARING);
+    assert_eq!(h.state().ws.selection, Selection::Op("carve".into()));
+    assert!(
+        h.state()
+            .messages()
+            .current()
+            .iter()
+            .any(|m| m.code == crate::messages::code::NO_FLOOR_TOOL),
+    );
 }

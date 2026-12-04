@@ -726,10 +726,15 @@ impl Strategy for Vcarve {
         }
 
         // The levels of the passes: one at the limit, or evenly spread down to the deepest cut.
+        // With a floor, at most half a step apart: each level's offset curve lies its depth
+        // step · tan θ further in than the one before, where the cone before left the material
+        // that much higher again, so the tip cuts twice the levels' spacing (`flat` module
+        // docs) and a pass stays within `step_down`.
+        let spacing = |step: f64| if floor.is_some() { step / 2.0 } else { step };
         let levels: Vec<f64> = match h.step_down {
             None => vec![limit],
             Some(step) => {
-                let n = (depth / step - EPS).ceil().max(1.0);
+                let n = (depth / spacing(step) - EPS).ceil().max(1.0);
                 if !(n.is_finite() && n <= MAX_LEVELS as f64) {
                     return err(
                         code::TOO_LARGE,
@@ -795,7 +800,7 @@ impl Strategy for Vcarve {
                     // With a floor, a level cuts only where the bit fits at that level or
                     // above; the rest of the level is its offset curves (`flat`).
                     let parts = match floor {
-                        Some(_) => flat::shallow(trail, lo),
+                        Some(_) => flat::shallow(trail, lo, flat::FIT / bit.t),
                         None => vec![trail.clone()],
                     };
                     for piece in parts.iter().flat_map(|part| pass(part, hi, lo)) {
@@ -811,8 +816,8 @@ impl Strategy for Vcarve {
                     }
                 }
                 if let (Some(_), Some(region)) = (floor, regions.get(ri)) {
-                    let loops =
-                        flat::contours(region, &bit, lo, top, &mut budget).map_err(|e| {
+                    let (loops, inner) = flat::contours(region, &bit, lo, top, &mut budget)
+                        .map_err(|e| {
                             if budget == 0 {
                                 too_many("offset curves")
                             } else {
@@ -825,6 +830,26 @@ impl Strategy for Vcarve {
                         })?;
                     for l in loops {
                         chains.push(chain(l.points, l.bends, ri));
+                    }
+                    // What the centre line and the offset curves leave between them, at the
+                    // floor, is said with its place (never expected: [`flat::FIT`]).
+                    if levels.last() == Some(&lo) {
+                        let missed = flat::uncut(of_region, lo, flat::FIT / bit.t, &inner);
+                        if let Some(p) = missed.first() {
+                            diagnostics.push(Diagnostic {
+                                severity: Severity::Warning,
+                                code: code::UNREACHABLE,
+                                pointer: format!("{op}/geometry"),
+                                message: format!(
+                                    "region {ri}: {} points of its centre line, the first \
+                                     near ({:.3}, {:.3}), are carved neither along it nor \
+                                     along an offset curve of the floor: left uncut",
+                                    missed.len(),
+                                    p.x,
+                                    p.y
+                                ),
+                            });
+                        }
                     }
                 }
                 hi = lo;

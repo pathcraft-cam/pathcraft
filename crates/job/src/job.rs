@@ -839,7 +839,10 @@ pub struct Vcarve {
     ///
     /// This operation comes last and reads the material the earlier ones left: every place of
     /// the floor that still stands is an `unreachable` warning with its location. The floor
-    /// may not lie below the bit's cutting depth. Default: false.
+    /// may not lie below the bit's cutting depth. With `heights.step_down` the levels are at
+    /// most half a step apart: a level's outline pass lies further in than the one before,
+    /// where the material stands higher, and its tip cuts twice the levels' spacing, so no pass
+    /// cuts deeper than the step. Default: false.
     #[serde(default, skip_serializing_if = "is_false")]
     pub flat_bottom: bool,
 }

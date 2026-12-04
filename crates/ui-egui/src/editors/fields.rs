@@ -678,7 +678,14 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                     .omit_false()
                     .hint("Walls down to a flat floor at Bottom, cleared by end mills first")
                     .tooltip(
-                        "Off (the default): the bit follows the centre lines, as deep as each                          place is wide, so the carving is all sloped walls; Bottom only limits                          the depth. On: Bottom is the carving's flat floor (then required).                          Where a region is wider than the bit cuts at that depth, the bit                          follows the outline with its tip on the floor and cuts the walls down                          to it; the floor itself is cleared by a pocket and a rest pocket with                          end mills before this operation, which the buttons below add. What                          still stands on the floor when the bit comes is a warning with its                          place.",
+                        "Off (the default): the bit follows the centre lines, as deep as each place \
+                        is wide, so the carving is all sloped walls; Bottom only limits the depth. \
+                        On: Bottom is the carving's flat floor (then required). Where a region is \
+                        wider than the bit cuts at that depth, the bit follows the outline with \
+                        its tip on the floor and cuts the walls down to it; the floor itself is \
+                        cleared by a pocket and a rest pocket with end mills before this \
+                        operation, which the buttons below add. What still stands on the floor \
+                        when the bit comes is a warning with its place.",
                     ),
             ];
             own.extend(c.floor_clearing.clone());

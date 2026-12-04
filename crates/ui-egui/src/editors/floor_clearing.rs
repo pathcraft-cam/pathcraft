@@ -117,7 +117,7 @@ pub(crate) fn floor_of(job: &Value, op: &Value, stock_top: Option<f64>) -> Resul
 
 /// The job's flat end mills, by id, from the largest diameter to the smallest (ids in order
 /// where diameters are equal).
-fn flat_tools(job: &Value) -> Vec<(String, f64)> {
+pub(crate) fn flat_tools(job: &Value) -> Vec<(String, f64)> {
     let mut tools: Vec<(String, f64)> = job["tools"]
         .as_array()
         .into_iter()
@@ -135,13 +135,60 @@ fn flat_tools(job: &Value) -> Vec<(String, f64)> {
     tools
 }
 
-/// The new pocket that clears the floor of carving `op` (`rest`: its corners), before it.
-pub(crate) fn pocket_preset(job: &Value, op: &Value, floor: &Floor, rest: bool) -> NewOpPreset {
+/// The end mills the clearing pocket may take, largest first (the editor takes the first whose
+/// pocket fits the floor's narrowest place, `Shell::floor_pocket`); `Err` says why there are
+/// none.
+pub(crate) fn clearing_tools(job: &Value) -> Result<Vec<String>, String> {
     let flats = flat_tools(job);
-    let tool = match if rest { flats.last() } else { flats.first() } {
-        Some((id, _)) => json!(id),
-        None => job["tools"].get(0).map_or(Value::Null, |t| t["id"].clone()),
-    };
+    if flats.is_empty() {
+        return Err("The job has no flat end mill to clear the floor: add one first".to_owned());
+    }
+    Ok(flats.into_iter().map(|(id, _)| id).collect())
+}
+
+/// The corner pocket's end mill: the job's smallest flat one, smaller than its largest (the
+/// clearing pocket's at most); `Err` says why there is none.
+pub(crate) fn corner_tool(job: &Value) -> Result<String, String> {
+    let flats = flat_tools(job);
+    match (flats.first(), flats.last()) {
+        (Some((_, big)), Some((id, small))) if small < big => Ok(id.clone()),
+        (Some(_), _) => Err(
+            "The job has no flat end mill smaller than the clearing pocket's: the rest pocket \
+             for the corners needs one"
+                .to_owned(),
+        ),
+        _ => Err("The job has no flat end mill to clear the floor: add one first".to_owned()),
+    }
+}
+
+/// The operation of setup `ops` a floor pocket goes before, for the carving at index `carve`:
+/// a corner pocket right before the carving, a clearing pocket before the `rest` pockets that
+/// directly precede it, so that it always comes before the corner pocket whatever order they
+/// are added in. `None` when the carving is not there.
+pub(crate) fn place_before(ops: &[Value], carve: usize, rest: bool) -> Option<String> {
+    let mut at = carve;
+    if !rest {
+        while let Some(prev) = at.checked_sub(1).and_then(|i| ops.get(i)) {
+            if prev["kind"]["pocket"]["rest"] == json!(true) {
+                at -= 1;
+            } else {
+                break;
+            }
+        }
+    }
+    ops.get(at)?["id"].as_str().map(str::to_owned)
+}
+
+/// The new pocket that clears the floor of carving `op` (`rest`: its corners) with tool `tool`,
+/// before the operation `before`.
+pub(crate) fn pocket_preset(
+    op: &Value,
+    floor: &Floor,
+    tool: &str,
+    rest: bool,
+    before: String,
+) -> NewOpPreset {
+    let tool = json!(tool);
     let body = if rest {
         json!({ "rest": true })
     } else {
@@ -164,14 +211,14 @@ pub(crate) fn pocket_preset(job: &Value, op: &Value, floor: &Floor, rest: bool) 
     NewOpPreset {
         kind: "pocket".to_owned(),
         template,
-        before: op["id"].as_str().unwrap_or_default().to_owned(),
+        before,
     }
 }
 
 /// The row of the carving's editor: what the floor's pockets are, and the two buttons, disabled
-/// with the reason while `floor` cannot be worked out.
-pub(crate) fn row(floor: &Result<Floor, String>, units: Units) -> Field {
-    let why_not = floor.as_ref().err().cloned();
+/// with the reason while `floor` cannot be worked out or `job` has no end mill for them.
+pub(crate) fn row(job: &Value, floor: &Result<Floor, String>, units: Units) -> Field {
+    let why = |tool: Result<(), String>| floor.as_ref().err().cloned().or(tool.err());
     let note = match floor {
         Ok(f) => format!(
             "Before this carving: a pocket on the same curves down to {} with Allowance XY \
@@ -182,28 +229,32 @@ pub(crate) fn row(floor: &Result<Floor, String>, units: Units) -> Field {
         ),
         Err(why) => format!("The floor's pockets: {why}"),
     };
-    let button = |text: &str, tooltip: &str| FormButton {
+    let button = |text: &str, tooltip: &str, why_not: Option<String>| FormButton {
         text: text.to_owned(),
         name: text.to_owned(),
         icon: Icon::Pocket,
         tooltip: tooltip.to_owned(),
-        why_not: why_not.clone(),
+        why_not,
     };
     let buttons = vec![
         button(
             CLEARING,
             "Opens the editor of a new pocket filled in to clear this carving's floor: its \
              curves, its Bottom and the wall allowance above, with the job's largest flat end \
-             mill. Its Add puts it before this carving.",
+             mill that fits the floor's narrowest place. Its Add puts it before this carving \
+             and its corner pockets.",
+            why(clearing_tools(job).map(|_| ())),
         ),
         button(
             CORNERS,
             "Opens the editor of a new rest pocket for the floor's corners: as the clearing \
-             pocket, with Rest machining and the job's smallest flat end mill. Add it after the \
-             clearing pocket; its Add puts it before this carving.",
+             pocket, with Rest machining and the job's smallest flat end mill. Its Add puts it \
+             right before this carving.",
+            why(corner_tool(job).map(|_| ())),
         ),
     ];
     Field::new(ROW, "", Kind::Buttons(buttons))
+        .hint("The end mills' pockets that clear the floor before the carving")
         .note(&note)
         .tooltip(
             "The end mills clear the floor before the V-bit cuts the walls; the carving warns \

@@ -225,8 +225,10 @@ fn a_rectangle_is_four_corner_branches_and_the_floors_edge() {
             if low.x < 10.0 { inset } else { 20.0 - inset },
             if low.y < 4.0 { inset } else { 8.0 - inset },
         );
+        // At most `FIT` further on, on the floor (where the region is that little wider than
+        // the bit cuts, the centre line carves it).
         assert!(
-            (low.xy() - corner).length() < 1e-6,
+            (low.xy() - corner).length() < 2.0 * super::super::flat::FIT,
             "{low} {corner} {pts:?}"
         );
     }
@@ -289,16 +291,17 @@ fn a_step_down_cuts_the_walls_level_by_level() {
     let stepped = carve_flat(&c).unwrap();
     let (t, a) = cone(&c);
     let walls = walls(&c);
-    // The loops, in order: at 1, 2 and 3 mm, each at its own distance from the outline.
+    // The loops, in order: every half step (0.5 mm) down to 3 mm, each at its own distance
+    // from the outline.
     let loops: Vec<&Chain> = stepped
         .toolpath
         .chains
         .iter()
         .filter(|ch| cut(ch).first() == cut(ch).last() && cut(ch).len() > 2)
         .collect();
-    assert_eq!(loops.len(), 3);
+    assert_eq!(loops.len(), 6);
     for (k, ch) in loops.iter().enumerate() {
-        let level = (k + 1) as f64;
+        let level = (k + 1) as f64 * 0.5;
         for q in cut(ch) {
             assert!((q.z + level).abs() < 1e-9, "{q}");
             let r = clearance(&walls, q.xy());
@@ -320,10 +323,7 @@ fn a_step_down_cuts_the_walls_level_by_level() {
     for (sx, sy) in scatter(300) {
         let q = v(20.0 * sx, 10.0 * sy);
         let (x, y) = (carved(&tips_one, t, a, q), carved(&tips_stepped, t, a, q));
-        assert!(
-            (x - y).abs() < 2e-3,
-            "at {q}: {x} in one pass, {y} in three"
-        );
+        assert!((x - y).abs() < 2e-3, "at {q}: {x} in one pass, {y} in six");
     }
 }
 
@@ -476,14 +476,14 @@ fn shallow_keeps_the_trail_where_the_bit_fits() {
         w(10.0, 2.0),
         w(11.0, 3.0),
     ];
-    let got = super::super::flat::shallow(&trail, 2.0);
+    let got = super::super::flat::shallow(&trail, 2.0, 0.0);
     let xs: Vec<Vec<(f64, f64)>> = got
         .iter()
         .map(|piece| piece.iter().map(|q| (q.p.x, q.h)).collect())
         .collect();
     // Up to the crossing at x = 2; the single point at x = 10 is no piece.
     assert_eq!(xs, vec![vec![(0.0, 0.0), (2.0, 2.0)]]);
-    let got = super::super::flat::shallow(&trail, 3.0);
+    let got = super::super::flat::shallow(&trail, 3.0, 0.0);
     let xs: Vec<Vec<(f64, f64)>> = got
         .iter()
         .map(|piece| piece.iter().map(|q| (q.p.x, q.h)).collect())
@@ -496,6 +496,149 @@ fn shallow_keeps_the_trail_where_the_bit_fits() {
         ]
     );
     // A plunge is kept when it fits.
-    assert_eq!(super::super::flat::shallow(&[w(0.0, 1.0)], 2.0).len(), 1);
-    assert!(super::super::flat::shallow(&[w(0.0, 3.0)], 2.0).is_empty());
+    assert_eq!(
+        super::super::flat::shallow(&[w(0.0, 1.0)], 2.0, 0.0).len(),
+        1
+    );
+    assert!(super::super::flat::shallow(&[w(0.0, 3.0)], 2.0, 0.0).is_empty());
+    // The slack widens what counts as fitting, the crossing moving with it.
+    let got: Vec<Vec<(f64, f64)>> = super::super::flat::shallow(&trail, 2.0, 0.5)
+        .iter()
+        .map(|piece| piece.iter().map(|q| (q.p.x, q.h)).collect())
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            vec![(0.0, 0.0), (2.5, 2.5)],
+            vec![(9.5, 2.5), (10.0, 2.0), (10.5, 2.5)]
+        ]
+    );
+}
+
+/// The guard behind [`super::super::flat::FIT`]: a point of the centre line deeper than the
+/// floor (plus the slack) and outside every piece the offset kept is reported; one inside a
+/// piece, or shallow enough, is not.
+#[test]
+fn uncut_finds_the_centre_line_neither_pass_carves() {
+    let w = |x: f64, h: f64| Want {
+        p: v(x, 1.0),
+        h,
+        r: h,
+        wall: v(x, 0.0),
+    };
+    let trails = vec![vec![w(1.0, 1.0), w(5.0, 3.0), w(15.0, 3.0)]];
+    let inner = Region::new(rect(10.0, 0.0, 20.0, 2.0), vec![]).unwrap();
+    let uncut =
+        |inner: &[Region], slack: f64| super::super::flat::uncut(&trails, 2.0, slack, inner);
+    assert_eq!(uncut(&[], 0.0), vec![v(5.0, 1.0), v(15.0, 1.0)]);
+    assert_eq!(uncut(std::slice::from_ref(&inner), 0.0), vec![v(5.0, 1.0)]);
+    assert!(uncut(&[inner], 1.0).is_empty());
+}
+
+/// The review of #340: each pass cuts at most `step_down` into the material that stands where
+/// its tip goes. A level's offset curve lies further in than the one before, where the cone
+/// before left the material higher than at its own tip; at levels a full step apart the tip cut
+/// twice the step. Measured along every chain against the cones of the chains cut before it
+/// (the end mills cleared only the floor beyond the walls, so ignoring them can only count
+/// more).
+#[test]
+fn no_pass_cuts_deeper_than_the_step_down() {
+    for (angle, tip_d, depth, step) in [
+        (60.0, 0.0, 3.0, 1.0),
+        (60.0, 0.0, 3.0, 0.5),
+        (90.0, 0.0, 2.0, 0.7),
+        (60.0, 0.4, 2.0, 0.6),
+    ] {
+        let mut c = flat_ctx(
+            vec![rect(0.0, 0.0, 20.0, 12.0)],
+            vbit(angle, tip_d),
+            depth,
+            vec![],
+        );
+        c.heights.step_down = Some(step);
+        let (t, a) = cone(&c);
+        let p = carve_flat(&c).unwrap();
+        // The tips cut before, by 1 mm cell: a cone reaches at most depth · tan θ + a around.
+        let mut before: std::collections::BTreeMap<(i64, i64), Vec<Vec3>> = Default::default();
+        let cell = |q: Vec2| ((q.x).floor() as i64, (q.y).floor() as i64);
+        let reach = (depth * t + a).ceil() as i64 + 1;
+        let mut most: f64 = 0.0;
+        for ch in &p.toolpath.chains {
+            let mut one = Chain {
+                points: cut(ch).to_vec(),
+                ..ch.clone()
+            };
+            one.bends.truncate(one.points.len().saturating_sub(1));
+            let alone = Plan {
+                toolpath: Toolpath {
+                    chains: vec![one],
+                    ..p.toolpath.clone()
+                },
+                diagnostics: vec![],
+            };
+            for q in &positions_on_arcs(&alone, 0.05) {
+                let (cx, cy) = cell(q.xy());
+                let mut standing: f64 = 0.0;
+                for dx in -reach..=reach {
+                    for dy in -reach..=reach {
+                        if let Some(near) = before.get(&(cx + dx, cy + dy)) {
+                            standing = standing.max(carved(near, t, a, q.xy()));
+                        }
+                    }
+                }
+                most = most.max(-q.z - standing);
+            }
+            for q in positions_on_arcs(&alone, 0.005) {
+                before.entry(cell(q.xy())).or_default().push(q);
+            }
+        }
+        assert!(
+            most <= step + 5e-3,
+            "{angle}° tip {tip_d}, {depth} deep in steps of {step}: a pass cut {most}"
+        );
+    }
+}
+
+/// The review of #340: a region a hair wider than the bit cuts at the floor (2c + ε) is carved
+/// along its centre line or its offset curve, never neither: its centre is cut to the floor and
+/// its walls to the analytic V, whatever ε, and nothing is left without a warning.
+#[test]
+fn a_region_just_wider_than_the_bit_cuts_is_carved_whole() {
+    const F: f64 = 2.0;
+    for eps in [
+        0.0, 1e-9, 1e-8, 5e-8, 1e-7, 5e-7, 1e-6, 5e-6, 1e-5, 2e-5, 5e-5, 1e-4, 1e-3, 1e-2,
+    ] {
+        let probe = flat_ctx(vec![rect(0.0, 0.0, 20.0, 5.0)], vbit(90.0, 0.0), F, vec![]);
+        let (t, a) = cone(&probe);
+        let c = a + F * t + margin(t);
+        let w = 2.0 * c + eps;
+        let ctx = flat_ctx(vec![rect(0.0, 0.0, 20.0, w)], vbit(90.0, 0.0), F, vec![]);
+        let p = carve_flat(&ctx).unwrap_or_else(|e| panic!("ε {eps}: {e:?}"));
+        let uncut: Vec<_> = p
+            .diagnostics
+            .iter()
+            .filter(|d| d.message.contains("left uncut"))
+            .collect();
+        assert!(uncut.is_empty(), "ε {eps}: {uncut:#?}");
+        let tips = positions_on_arcs(&p, 0.02);
+        let walls = walls(&ctx);
+        for x in [3.0, 7.5, 10.0, 12.5, 17.0] {
+            // On the floor, less what an offset strip ε wide leaves between its two sides
+            // (the end mills' floor).
+            let centre = carved(&tips, t, a, v(x, w / 2.0));
+            assert!(
+                centre <= F + 1e-9 && centre >= F - eps / (2.0 * t) - 2e-3,
+                "ε {eps}: {centre} at x {x}"
+            );
+            for d in [0.5, 1.0, 1.5] {
+                let q = v(x, d);
+                let want = ((clearance(&walls, q) - margin(t) - a) / t).min(F);
+                let got = carved(&tips, t, a, q);
+                assert!(
+                    got <= want + 0.01 && got >= want - 0.01,
+                    "ε {eps}: {got} at {q}, the V is {want}"
+                );
+            }
+        }
+    }
 }
