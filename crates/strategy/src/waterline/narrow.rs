@@ -726,11 +726,12 @@ pub(crate) fn groups(rooms: &[Room]) -> Vec<Vec<Room>> {
     out
 }
 
-/// A finer net over a group of rooms: the net, and the cells of the coarse net its loops are
-/// kept in.
+/// A finer net over a group of rooms: the net, the cells of the coarse net its loops are kept
+/// in, and those it has heights in (outside them it counts as blocked).
 pub(crate) struct Patch {
     pub net: Net,
     pub keep: BTreeSet<(usize, usize)>,
+    pub mask: BTreeSet<(usize, usize)>,
 }
 
 /// The finer net with the spacing `hf` for `group` on the coarse net `net`: over the group's
@@ -783,7 +784,7 @@ pub(crate) fn patch(
     *drops = left;
     let masked = |p: Vec2| net.cell_of(p).is_some_and(|c| mask.contains(&c));
     let fine = Net::masked(base, origin, hf, nx, ny, &masked, drops)?;
-    Ok(fine.map(|net| Patch { net, keep }))
+    Ok(fine.map(|net| Patch { net, keep, mask }))
 }
 
 #[cfg(test)]

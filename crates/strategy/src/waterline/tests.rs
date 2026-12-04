@@ -7,11 +7,11 @@ use pathcraft_job::Heights;
 use pathcraft_job::ToolAxis;
 use pathcraft_tool::Tool;
 
-fn v3(x: f64, y: f64, z: f64) -> Vec3 {
+pub(super) fn v3(x: f64, y: f64, z: f64) -> Vec3 {
     Vec3::new(x, y, z)
 }
 
-fn tool(cutter: Cutter) -> Tool {
+pub(super) fn tool(cutter: Cutter) -> Tool {
     let d = cutter.diameter();
     Tool {
         number: 1,
@@ -29,7 +29,7 @@ fn tool(cutter: Cutter) -> Tool {
     }
 }
 
-fn ctx(stock: Aabb3, cutter: Cutter, heights: Heights) -> Context {
+pub(super) fn ctx(stock: Aabb3, cutter: Cutter, heights: Heights) -> Context {
     Context {
         op_pointer: "/setups/0/operations/0".into(),
         setup_pointer: "/setups/0".into(),
@@ -51,7 +51,7 @@ fn ctx(stock: Aabb3, cutter: Cutter, heights: Heights) -> Context {
     }
 }
 
-fn stock(half: f64, top: f64) -> Aabb3 {
+pub(super) fn stock(half: f64, top: f64) -> Aabb3 {
     Aabb3 {
         min: v3(-half, -half, 0.0),
         max: v3(half, half, top),
@@ -67,24 +67,24 @@ fn step(s: f64) -> Heights {
 
 /// Builds a mesh from quads and triangles given counter-clockwise seen from outside.
 #[derive(Default)]
-struct Builder {
+pub(super) struct Builder {
     vertices: Vec<Vec3>,
     triangles: Vec<[u32; 3]>,
 }
 
 impl Builder {
-    fn v(&mut self, p: Vec3) -> u32 {
+    pub(super) fn v(&mut self, p: Vec3) -> u32 {
         self.vertices.push(p);
         (self.vertices.len() - 1) as u32
     }
-    fn tri(&mut self, a: u32, b: u32, c: u32) {
+    pub(super) fn tri(&mut self, a: u32, b: u32, c: u32) {
         self.triangles.push([a, b, c]);
     }
-    fn quad(&mut self, a: u32, b: u32, c: u32, d: u32) {
+    pub(super) fn quad(&mut self, a: u32, b: u32, c: u32, d: u32) {
         self.tri(a, b, c);
         self.tri(a, c, d);
     }
-    fn mesh(self) -> Mesh {
+    pub(super) fn mesh(self) -> Mesh {
         Mesh::new(self.vertices, self.triangles).unwrap()
     }
 }
@@ -117,7 +117,7 @@ fn hemisphere(r: f64, n: usize, rings: usize) -> Mesh {
 }
 
 /// A box with outward faces.
-fn cuboid(b: &mut Builder, min: Vec3, max: Vec3) {
+pub(super) fn cuboid(b: &mut Builder, min: Vec3, max: Vec3) {
     let c: Vec<u32> = (0..8)
         .map(|i| {
             b.v(v3(
@@ -167,7 +167,7 @@ fn height_field(half: f64, n: usize, f: impl Fn(f64, f64) -> f64) -> Mesh {
 
 /// The chains of the plan grouped by their height (top-down), as XY rings without the closing
 /// point.
-fn rings_by_level(plan: &Plan) -> Vec<(f64, Vec<Vec<Vec2>>)> {
+pub(super) fn rings_by_level(plan: &Plan) -> Vec<(f64, Vec<Vec<Vec2>>)> {
     let mut out: Vec<(f64, Vec<Vec<Vec2>>)> = Vec::new();
     for c in &plan.toolpath.chains {
         let z = c.points[0].z;
@@ -186,14 +186,14 @@ fn rings_by_level(plan: &Plan) -> Vec<(f64, Vec<Vec<Vec2>>)> {
     out
 }
 
-fn area(ring: &[Vec2]) -> f64 {
+pub(super) fn area(ring: &[Vec2]) -> f64 {
     slice::ring_area(ring)
 }
 
 /// Checks every chain of `plan` against the tool `cutter` with `dense` samples: at every
 /// sample (and around it within the posts' rounding) the cutter stays out of the part, and every
 /// vertex lies within `3·WALL_MARGIN` (plus the allowance) of a position where it would not.
-fn assert_safe_and_tight(part: &Mesh, cutter: &Cutter, plan: &Plan, slack: f64) {
+pub(super) fn assert_safe_and_tight(part: &Mesh, cutter: &Cutter, plan: &Plan, slack: f64) {
     let bvh = Bvh::new(part).unwrap();
     let dc = DropCutter::new(&bvh, cutter, UnitVec3::Z).unwrap();
     let h = |p: Vec2| net::height(&dc, p).unwrap();
@@ -634,7 +634,7 @@ fn open_degenerate_and_bad_input_are_errors() {
 }
 
 /// A plate `[-20, 20]² × [0, 2]` with a square pocket of `side` in a block up to z = 10.
-fn square_pocket(side: f64) -> Mesh {
+pub(super) fn square_pocket(side: f64) -> Mesh {
     let s = side / 2.0;
     let mut b = Builder::default();
     cuboid(&mut b, v3(-20.0, -20.0, 0.0), v3(20.0, 20.0, 2.0));
@@ -650,7 +650,7 @@ fn square_pocket(side: f64) -> Mesh {
 }
 
 /// The loop of `plan` at height `z` that lies inside the square pocket of `side`.
-fn pocket_loop(plan: &Plan, z: f64, side: f64) -> Vec<Vec2> {
+pub(super) fn pocket_loop(plan: &Plan, z: f64, side: f64) -> Vec<Vec2> {
     let levels = rings_by_level(plan);
     let (_, rings) = levels.iter().find(|l| (l.0 - z).abs() < 1e-9).unwrap();
     let inner: Vec<&Vec<Vec2>> = rings
@@ -701,8 +701,8 @@ fn pockets_with_walls_on_and_beside_the_nets_lines_all_get_their_loop() {
     // Pocket sizes in steps of 0.5 µm across the 4 µm in which a line of the net lies between
     // the tool's boundary and the vertex cutter's (sides from 19.9965 to 20 mm were refused),
     // and one spacing further, where the next line does; three cutters. Every plan has the
-    // pocket's loop on both levels, of the area of the tool centres' square less what the
-    // net cuts the corners short by.
+    // pocket's loop on both levels, of the area of the vertex cutter's square (the loop
+    // reaches its corners, `tests_corners`).
     let heights = Heights {
         top: Some(10.0),
         bottom: Some(2.0),
@@ -728,7 +728,7 @@ fn pockets_with_walls_on_and_beside_the_nets_lines_all_get_their_loop() {
                 for z in [6.0, 2.0 + Z_MARGIN] {
                     let a = area(&pocket_loop(&plan, z, side)).abs();
                     assert!(
-                        a <= full + 1e-6 && a > full - 1.5,
+                        a <= full + 1e-6 && a > full - 0.01,
                         "side {side} {cutter:?}: {a}"
                     );
                 }
@@ -959,7 +959,7 @@ fn a_cancel_inside_a_levels_contours_stops_the_waterline() {
 }
 
 /// A prism over the convex polygon `poly` (counter-clockwise) from `z0` to `z1`, faces outwards.
-fn prism(b: &mut Builder, poly: &[Vec2], z0: f64, z1: f64) {
+pub(super) fn prism(b: &mut Builder, poly: &[Vec2], z0: f64, z1: f64) {
     let n = poly.len();
     let low: Vec<u32> = poly.iter().map(|p| b.v(v3(p.x, p.y, z0))).collect();
     let top: Vec<u32> = poly.iter().map(|p| b.v(v3(p.x, p.y, z1))).collect();
@@ -984,7 +984,7 @@ fn turned(x0: f64, x1: f64, y0: f64, y1: f64, deg: f64) -> Vec<Vec2> {
 
 /// A plate `[-20, 20]² × [0, 2]` with two blocks up to z = 10 that leave a slot `width` wide
 /// along the y axis between them, 20 mm long and open at both ends, all turned by `deg`.
-fn slotted(width: f64, deg: f64) -> Mesh {
+pub(super) fn slotted(width: f64, deg: f64) -> Mesh {
     let mut b = Builder::default();
     cuboid(&mut b, v3(-20.0, -20.0, 0.0), v3(20.0, 20.0, 2.0));
     prism(
@@ -1002,7 +1002,7 @@ fn slotted(width: f64, deg: f64) -> Mesh {
     b.mesh()
 }
 
-fn slot_heights() -> Heights {
+pub(super) fn slot_heights() -> Heights {
     Heights {
         top: Some(10.0),
         bottom: Some(2.0),
@@ -1068,7 +1068,7 @@ fn a_slot_narrower_than_the_net_spacing_gets_its_loops() {
     }
 }
 
-fn warnings(plan: &Plan) -> Vec<&Diagnostic> {
+pub(super) fn warnings(plan: &Plan) -> Vec<&Diagnostic> {
     plan.diagnostics
         .iter()
         .filter(|d| d.severity == Severity::Warning)
@@ -1138,11 +1138,11 @@ fn a_pocket_the_tool_just_fits_gets_a_closed_loop() {
                 .filter(|r| r.iter().all(|p| p.x.abs() < 1.0 && p.y.abs() < 1.0))
                 .collect();
             assert_eq!(inner.len(), 1, "{cutter:?} z = {z}");
-            // The square of the tool's centres, 0.4 mm less the margins a side.
-            // (The finer net cuts each corner short by less than its spacing.)
+            // The square of the tool's centres, 0.4 mm less the margins a side, corners
+            // included (the finer net alone left it 4 % small).
             let a = area(inner[0]).abs();
             assert!(
-                a > 0.12 && a < 0.396 * 0.396 + 1e-6,
+                a > 0.396 * 0.396 - 1e-4 && a < 0.396 * 0.396 + 1e-6,
                 "{cutter:?} z = {z}: {a}"
             );
         }
