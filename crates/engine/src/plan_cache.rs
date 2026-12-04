@@ -217,6 +217,14 @@ impl Plans {
         }
     }
 
+    /// Whether a plan for `key` is kept (M2g.3, `pipeline::plan_states`): no planning counted,
+    /// and the order of use unchanged. A poisoned lock holds nothing.
+    pub(crate) fn holds(&self, key: &Key) -> bool {
+        self.inner
+            .lock()
+            .is_ok_and(|inner| inner.entries.iter().any(|e| e.key == *key))
+    }
+
     /// Keeps a finished plan, dropping the least recently used beyond the bounds.
     pub(crate) fn insert(&self, key: Key, plan: &Arc<Plan>) {
         self.insert_within(key, plan, MAX_PLANS, MAX_BYTES);

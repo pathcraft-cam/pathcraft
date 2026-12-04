@@ -452,6 +452,11 @@ impl Shell {
                 "The job changed since the program was calculated: calculate it again, or \
                  export and let Export recalculate it first."
             }
+            ProgramState::ToVerify => {
+                "Every operation's toolpath is as calculated, but the program changed since \
+                 (feeds, the machine, the run order): calculate it again to post and verify \
+                 it, which plans nothing anew, or export and let Export recalculate it first."
+            }
             ProgramState::Judged(v) if v.passed() => {
                 "Generated, posted and verified by the oracle: the Verify tab lists its findings."
             }

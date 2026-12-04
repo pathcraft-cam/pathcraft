@@ -489,7 +489,7 @@ impl Shell {
             return Some("Import part…");
         }
         let (stale, _) = self.out_of_date();
-        if stale > self.failed_ops() {
+        if stale > self.failed_ops() || self.programs_to_verify() > 0 {
             return Some("Calculate all");
         }
         if stale == 0 && self.export_lock().is_none() {

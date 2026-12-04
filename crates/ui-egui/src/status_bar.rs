@@ -410,6 +410,8 @@ impl Shell {
             return (Icon::Calculate, color::LABEL);
         }
         let (stale, all) = self.out_of_date();
+        // A program to verify (M2g.3) is out of date too.
+        let stale = stale.saturating_add(self.programs_to_verify());
         match (&self.ws.job, stale) {
             (None, _) => (Icon::Info, color::HINT),
             (Some(_), 0) if all > 0 => {

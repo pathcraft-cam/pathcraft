@@ -453,9 +453,14 @@ pub const LOCAL_PREFIXES: &[&str] = &[
     crate::tool_library::TOOL_ROW,
 ];
 
-/// What the shell reads back after an action changed what it shows: the job (`job.get`) and
-/// the 3D view (`view.scene`). They change nothing.
-pub const READS: [&str; 2] = ["job.get", "view.scene"];
+/// What the shell reads back after an action changed what it shows: the job (`job.get`), the
+/// 3D view (`view.scene`) and, for a setup whose program is no longer current, which of its
+/// operations the next calculation plans again ([`PLANS`], M2g.3). They change nothing.
+pub const READS: [&str; 3] = ["job.get", "view.scene", PLANS];
+
+/// Which operations of a setup the next calculation plans again (M2g.3): what marks them out
+/// of date ([`crate::Shell::ask_plans`]).
+pub const PLANS: &str = "toolpath.plans";
 
 /// What the geometry selection mode reads while an operation's contours are chosen (M2d.2,
 /// `crate::geometry_mode`): the area the operation would cut, when the mode starts and once
