@@ -1031,11 +1031,25 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - The job tree lists no instances, and the nesting editor (`crate::nest`) has no row of its own:
   instances are shown and picked in the 3D view, and nested from the Geometry tab.
 
+**Engraving** (`strategy::engrave`, M5.3)
+
+- An engraving on a drawing is verified against the setup's `verify_part` only: the reference
+  (`pathcraft-reference`, an owner path, D36) derives no part for `engrave`, so a setup with an
+  engraving and no 3D model of the engraved shape is `unsupported` and writes no G-code. What
+  it is verified against without one is the owner's to decide (issue #328). The corpus part
+  `29-engrave-plate` carries a model generated in code, its V-grooves as stairs of 0.01 mm.
+- The area an operation cuts (`op.region`, the 3D view's shading) is not shown for `engrave`:
+  `strategy::area` returns `unsupported` for it, as for facing and the 3D operations.
+- The oracle's exact check of a cone that gouges takes seconds a move (about a minute for the
+  corpus plate's V-bit program cut 0.05 mm too deep, 2.3 s when it is right): a V-bit job with
+  an error is slow to be told so.
+
 **User guide** (M5.34; [docs/guide/](guide/README.md), architecture §9 "The user guide")
 
-- Four workflow pages of M5.34 wait for their operations and are written with them: engraving
-  and text (M5.3, M5.4, with chamfering M5.5), V-carving (M5.7, M5.8), PCB (M5.9) and laser
-  (M5.13). The guide's index says these are missing; each page drops its sentence there.
+- Four workflow pages of M5.34 wait for their operations and are written with them: engraved
+  text (M5.4, with chamfering M5.5; engraving a drawing's curves, M5.3, is a section of the 2D
+  page), V-carving (M5.7, M5.8), PCB (M5.9) and laser (M5.13). The guide's index says these are
+  missing; each page drops its sentence there.
 - The installing page describes the portable zip of `cargo xtask dist`, the only package there
   is. The installers (M5.29) and the releases with their checksums (M5.30) add their sections
   to it: the setup, AppImage, `.deb` and `.dmg`, the download address, updating over an old

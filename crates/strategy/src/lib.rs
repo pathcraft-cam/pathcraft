@@ -21,6 +21,7 @@ mod context;
 pub mod drill;
 pub mod dropcutter;
 pub mod engagement;
+pub mod engrave;
 pub mod facing;
 pub mod feed;
 #[cfg(test)]
@@ -86,6 +87,9 @@ pub mod code {
     /// Material adaptive clearing leaves although its tool reaches it, because cutting it would
     /// pass the engagement target (a warning, with the location).
     pub const ENGAGEMENT_LIMITED: &str = "engagement_limited";
+    /// How wide the line of an engraving is at the top, from the cutter's shape and the depth
+    /// (an info).
+    pub const CUT_WIDTH: &str = "cut_width";
     /// A region of an outside profile with tabs gets none: regions closer than the tool surround
     /// it, so no path runs along it (a warning, with the region).
     pub const NO_TAB: &str = "no_tab";
@@ -252,8 +256,9 @@ impl Chain {
 /// A rapid is judged as the cylinder of the cutter's body radius from its tip (oracle.md §2,
 /// "Rapids"), and a V-bit, chamfer mill or engraver in its own cut has stock within that
 /// radius, so linking's retract from the cut's depth would be a `rapid_contact`. Every
-/// operation that cuts with a cone ends its chains with this move (`chamfer`, `vcarve`); a lead-out has
-/// no place before it, so such an operation refuses one in the job's validation.
+/// operation that cuts with a cone ends its chains with this move (`chamfer`, `vcarve`, `engrave`,
+/// which also ends a ball's or bull nose's); a lead-out has no place before it, so such an
+/// operation refuses one in the job's validation.
 pub(crate) fn feed_out(points: &mut Vec<Vec3>, bends: &mut Vec<Bend>, material_top: f64) {
     let Some(&last) = points.last() else {
         return;
@@ -343,6 +348,7 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
         OpKind::Waterline(w) => waterline::plan(&waterline::Waterline::of(w), ctx, solid(ctx)?),
         OpKind::Zlevel(z) => zlevel::plan(&zlevel::ZLevel::of(z), ctx, solid(ctx)?),
         OpKind::Adaptive(a) => adaptive::plan(&adaptive_params(a, ctx), ctx),
+        OpKind::Engrave(e) => e.plan(ctx),
         OpKind::Vcarve(v) => v.plan(ctx),
         OpKind::Chamfer(c) => c.plan(ctx),
     }
@@ -376,6 +382,7 @@ pub fn reads_material(kind: &OpKind) -> bool {
         | OpKind::Profile(_)
         | OpKind::Drill(_)
         | OpKind::Waterline(_)
+        | OpKind::Engrave(_)
         | OpKind::Vcarve(_)
         | OpKind::Chamfer(_) => false,
         OpKind::Pocket(p) => p.rest || p.feed_modulation,

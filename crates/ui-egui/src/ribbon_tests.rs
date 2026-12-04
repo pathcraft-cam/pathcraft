@@ -348,16 +348,18 @@ fn the_ribbon_keeps_its_height_and_shows_icons_alone_below_1100_px() {
     // The window, and the tabs whose buttons show their texts in it.
     // Whether the buttons show their texts: none below 1100 px, every tab's from 1250 px. The
     // Job tab, with its Preferences group (M2c.4), may need either in between (it fits without
-    // a job, not with a calculated one): `None`, either way.
+    // a job, not with a calculated one), and so may the Toolpaths tab with its ten operation
+    // kinds: `None`, either way.
     let texts_at = |size: [f32; 2], tab: RibbonTab| match size[0] {
         w if w < theme::size::RIBBON_COMPACT => Some(false),
-        w if w < 1250.0 && tab == RibbonTab::Job => None,
+        w if w < 1250.0 && matches!(tab, RibbonTab::Job | RibbonTab::Toolpaths) => None,
         _ => Some(true),
     };
     for size in [
         [800.0, 600.0],
         [1099.0, 700.0],
         [1100.0, 700.0],
+        [1250.0, 700.0],
         [1920.0, 1080.0],
     ] {
         for mut h in [harness_sized(shell(), size), calculated_at(size)] {

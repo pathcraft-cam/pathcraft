@@ -24,6 +24,8 @@ mod fields;
 
 #[cfg(test)]
 pub(crate) use fields::ADAPTIVE_ENTRY_NOTE;
+#[cfg(test)]
+pub(crate) use fields::ENGRAVE_WIDTH_NOTE;
 pub(crate) use fields::OpContext;
 #[cfg(test)]
 pub(crate) use fields::is_planar;
@@ -89,6 +91,7 @@ pub(crate) fn kind_icon(kind: &str) -> Icon {
         "adaptive" => Icon::Adaptive,
         "chamfer" => Icon::Chamfer,
         "drill" => Icon::Drill,
+        "engrave" => Icon::Engrave,
         "zlevel" => Icon::ZLevel,
         "dropcutter" => Icon::Raster,
         "waterline" => Icon::Waterline,
