@@ -35,7 +35,7 @@ fn retracts(program: &str) -> Vec<Option<f64>> {
         if feed {
             fed = true;
             if let Some((ax, ay)) = open.take() {
-                out.push(Some((x - ax).hypot(y - ay)));
+                out.push(Some(((x - ax) * (x - ax) + (y - ay) * (y - ay)).sqrt()));
             }
         }
         x = nx.unwrap_or(x);
