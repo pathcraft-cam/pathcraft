@@ -389,11 +389,12 @@ fn the_key_covers_every_input_of_a_strategy() {
         select: _,
         wants_leads: _,
         helix_r: _,
+        keep_down: _,
         material: _,
         cancel: _,
         fixtures: _,
     } = &c;
-    let resolved: [(&str, &Edit); 13] = [
+    let resolved: [(&str, &Edit); 14] = [
         ("op_pointer", &|c| c.op_pointer.push('1')),
         ("setup_pointer", &|c| c.setup_pointer.push('1')),
         ("tool", &|c| c.tool.flutes += 1),
@@ -410,6 +411,7 @@ fn the_key_covers_every_input_of_a_strategy() {
         }),
         ("wants_leads", &|c| c.wants_leads = !c.wants_leads),
         ("helix_r", &|c| c.helix_r = Some(2.0)),
+        ("keep_down", &|c| c.keep_down = !c.keep_down),
         ("fixtures", &|c| {
             c.fixtures.push(pathcraft_geom::Aabb3 {
                 min: Vec3::ZERO,
@@ -528,6 +530,7 @@ fn plan(n: usize) -> Arc<Plan> {
             axis: pathcraft_geom::UnitVec3::Z,
             chains: vec![chain; n],
             reorder: false,
+            links: Vec::new(),
         },
         diagnostics: Vec::new(),
     })

@@ -758,6 +758,7 @@ impl Strategy for Vcarve {
                 axis,
                 chains,
                 reorder: true,
+                links: Vec::new(),
             },
             diagnostics,
         })

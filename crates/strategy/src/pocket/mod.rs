@@ -417,6 +417,7 @@ impl Strategy for Pocket {
                 axis,
                 chains,
                 reorder: true,
+                links: Vec::new(),
             },
             diagnostics,
         })
