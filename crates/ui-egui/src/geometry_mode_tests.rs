@@ -245,7 +245,7 @@ fn all_of_the_part_starts_with_every_contour_and_the_same_choice_changes_nothing
     // One removed: the other as Contours.
     crate::harness::choose_contours(&mut s, "plate", &[1]).unwrap();
     s.h.get_by_label("1 contour: 2");
-    s.click("Cancel operation");
+    s.click("Reset all: operation");
     // Done waits for at least one contour.
     s.click(SELECT_GEOMETRY);
     click_contour(&mut s, 0);
@@ -285,7 +285,7 @@ fn leaving_the_operation_ends_the_mode_as_cancel() {
     // The editor's Cancel.
     s.click(SELECT_GEOMETRY);
     assert_eq!(chosen(s.h), Some(vec![1]));
-    s.click("Cancel operation");
+    s.click("Reset all: operation");
     assert!(s.shell().geometry_mode().is_none());
     // An edit of the operation (its values loaded again) ends it too.
     s.click(SELECT_GEOMETRY);

@@ -19,6 +19,7 @@ use crate::harness::shell_with;
 use pathcraft_job::Job;
 
 mod changed;
+mod close;
 mod ergonomics;
 mod footer;
 mod names;
@@ -713,7 +714,7 @@ fn a_new_operation_takes_its_feeds_from_the_tool_preset() {
     let value = |h: &Harness<'_, Shell>, label: &str| h.get_by_label(label).value();
     assert_eq!(value(&h, "Spindle (rpm)").as_deref(), Some(""));
     assert_eq!(value(&h, "Step down (mm)").as_deref(), Some(""));
-    click(&mut h, "Cancel new operation");
+    click(&mut h, "Close new operation");
 
     // A preset for aluminium, added to the job's tool (its node in the job tree).
     click(&mut h, "Job");
@@ -976,7 +977,7 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
         let mut all: Vec<&str> = base.to_vec();
         all.extend(essential);
         check(&h, button, op, &all, &hidden);
-        click(&mut h, "Cancel new operation");
+        click(&mut h, "Close new operation");
     }
     // A drill and the 3D operations show no field their strategies do not read, Advanced
     // opened.
@@ -1015,7 +1016,7 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
             assert!(!shown(&h, l), "{button}: {l}");
         }
         click(&mut h, op);
-        click(&mut h, "Cancel new operation");
+        click(&mut h, "Close new operation");
     }
 
     // The setup: the job's one, quiet (M2c.10), without its name.
