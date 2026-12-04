@@ -303,7 +303,7 @@ fn bins_are_always_shown_dimmed_until_hovered_or_selected() {
     assert_eq!(bin_look(false, true), Some(BinLook::Full));
     assert_eq!(bin_look(true, true), None);
     assert_eq!(bin_look(true, false), None);
-    let mut h = four_ops();
+    let h = four_ops();
     // Nothing hovered or selected: every operation's, the tool's and the part's bin.
     for op in ["pocket", "a", "b", "c"] {
         h.get_by_label(&format!("{REMOVE_OP}{op}"));

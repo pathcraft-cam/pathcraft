@@ -4,6 +4,7 @@
 //! An item is deleted by the bin on its row in the job tree, never in its editor (D62, M2f.2).
 
 use super::*;
+use crate::harness::NodeT;
 use egui::Key;
 use egui::Modifiers;
 use egui::Shape;
@@ -231,10 +232,22 @@ fn the_bin_removes_each_kind_with_its_command_and_undo_restores_it() {
         "Properties of top",
     ] {
         click(&mut h, node);
-        assert!(
-            h.query_by_label_contains("Remove ").is_none(),
-            "{node} has a bin"
-        );
+        // The bins shown (every removable row's, M2g.4) are those of tools, parts, setups and
+        // operations only.
+        for bin in h.query_all_by_label_contains("Remove ") {
+            let label = bin.accesskit_node().label().unwrap_or_default();
+            assert!(
+                [
+                    crate::job_tree::REMOVE_OP,
+                    crate::job_tree::REMOVE_TOOL,
+                    crate::job_tree::REMOVE_PART,
+                    crate::job_tree::REMOVE_SETUP,
+                ]
+                .iter()
+                .any(|p| label.starts_with(p)),
+                "{node}: {label}"
+            );
+        }
         assert!(
             crate::job_tree::bin_of(h.state().selection()).is_none(),
             "{node}"
