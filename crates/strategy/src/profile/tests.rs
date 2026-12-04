@@ -93,6 +93,7 @@ fn plate() -> Context {
 
 pub(super) fn profile(side: ProfileSide, direction: CutDirection) -> OpKind {
     OpKind::Profile(Profile {
+        isolation: None,
         side,
         direction,
         tabs: None,
@@ -278,6 +279,7 @@ fn on_follows_curves_open_and_closed() {
 #[test]
 fn tabs_leave_spans_uncut_on_the_lowest_levels() {
     let k = OpKind::Profile(Profile {
+        isolation: None,
         side: ProfileSide::Outside,
         direction: CutDirection::Climb,
         tabs: Some(Tabs {
@@ -320,6 +322,7 @@ fn tabs_leave_spans_uncut_on_the_lowest_levels() {
         },
     ] {
         let k = OpKind::Profile(Profile {
+            isolation: None,
             side: ProfileSide::Outside,
             direction: CutDirection::Climb,
             tabs: Some(bad),
@@ -477,6 +480,7 @@ fn tabs_on_arcs_end_where_the_rule_puts_them() {
         height: 2.0,
     };
     let k = OpKind::Profile(Profile {
+        isolation: None,
         side: ProfileSide::Outside,
         direction: CutDirection::Climb,
         tabs: Some(tabs),
@@ -722,6 +726,7 @@ fn cut_area_of_an_outside_profile_follows_the_shared_loop() {
 
 pub(super) fn with_tabs(count: u32, width: f64) -> OpKind {
     OpKind::Profile(Profile {
+        isolation: None,
         side: ProfileSide::Outside,
         direction: CutDirection::Climb,
         tabs: Some(Tabs {

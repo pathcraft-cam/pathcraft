@@ -248,7 +248,7 @@ impl Strategy for Engrave {
 
 /// The `cut_width` diagnostic: the line's width at the surface for the tool and depth, its
 /// width at the bottom where the tool has a tip, and whether a cone's body cuts.
-fn width_message(tool: &pathcraft_tool::Tool, depth: f64, width: f64) -> String {
+pub(crate) fn width_message(tool: &pathcraft_tool::Tool, depth: f64, width: f64) -> String {
     let cutter = tool.effective_cutter();
     let mut m = format!(
         "tool T{} ({}, {} {}) cuts a line {} mm wide at the top, {} mm deep",
@@ -283,7 +283,7 @@ fn width_message(tool: &pathcraft_tool::Tool, depth: f64, width: f64) -> String 
 }
 
 /// A length to 0.001 mm, without trailing zeros.
-fn mm(x: f64) -> String {
+pub(crate) fn mm(x: f64) -> String {
     let s = format!("{x:.3}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s == "-0" {

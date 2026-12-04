@@ -18,6 +18,9 @@
 //! level at the loop's start (plunge, or a ramp along the loop; a helix has no room on the
 //! wall).
 
+mod isolation;
+#[cfg(test)]
+mod isolation_tests;
 mod land;
 #[cfg(test)]
 mod tab_tests;
@@ -384,7 +387,6 @@ impl Strategy for Profile {
     fn plan(&self, ctx: &Context) -> Result<Plan, StrategyError> {
         let op = ctx.op_pointer.as_str();
         let axis = fixed_axis(&ctx.tool_axis, op)?;
-        let d = flat_end_mill(ctx, "profile")?;
         let err = |code, field: &str, msg: String| {
             Err(StrategyError::new(code, format!("{op}{field}"), msg))
         };
@@ -405,7 +407,22 @@ impl Strategy for Profile {
                 format!("{bottom} (with allowance_z) is not below the top {top}"),
             );
         }
-        let step = h.step_down.unwrap_or(DEFAULT_STEP_DOWN * d);
+        // The cut's width: a flat end mill's diameter, or with isolation passes (M5.9) the
+        // tool's width at the depth, which is also a V-bit's or an engraver's.
+        let isolation = isolation::Passes::of(self, ctx, top - bottom)?;
+        let d = match &isolation {
+            Some(p) => p.width,
+            None => flat_end_mill(ctx, "profile")?,
+        };
+        // A cone in its own cut has stock within its body's radius: each chain leaves it
+        // straight up at feed (`feed_out`), and the next level starts from the top.
+        let lift_out = isolation.as_ref().is_some_and(|p| p.lift_out);
+        // Isolation cuts through the copper in one level unless `step_down` says otherwise, as
+        // an engraving does: a fraction of a V-bit's width would be many levels for nothing.
+        let step = h.step_down.unwrap_or(match &isolation {
+            Some(_) => top - bottom,
+            None => DEFAULT_STEP_DOWN * d,
+        });
         if step > ctx.tool.flute_length + EPS {
             return err(
                 code::INVALID_VALUE,
@@ -475,6 +492,9 @@ impl Strategy for Profile {
 
         // The paths of the tool centre, oriented for the cut direction.
         let mut diagnostics = Vec::new();
+        if let Some(p) = &isolation {
+            diagnostics.push(p.diagnostic(ctx, top - bottom));
+        }
         if let Some(message) = thin_tabs {
             diagnostics.push(Diagnostic {
                 severity: Severity::Warning,
@@ -586,6 +606,23 @@ impl Strategy for Profile {
                     }
                 }
                 sets = areas.into_iter().map(|g| g.area).collect();
+                // Isolation's further passes (M5.9): each loop `step` further out than the one
+                // inside it, around the regions grown together by that much more.
+                if let Some(p) = &isolation {
+                    for k in 1..p.passes {
+                        crate::checkpoint(&ctx.cancel, op)?;
+                        let wider = d + 2.0 * f64::from(k) * p.step;
+                        for g in outside_area(ctx, &outside_parts, wider)? {
+                            for b in std::iter::once(g.area.outer()).chain(g.area.holes()) {
+                                paths.push(traced(b, climb, keep, &mut budget).map_err(too_many)?);
+                                shared.push(Vec::new());
+                                area_of.push(sets.len());
+                                names.push(format!("isolation pass {}", k + 1));
+                            }
+                            sets.push(g.area);
+                        }
+                    }
+                }
             }
             ProfileSide::Inside => {
                 let regions = planar::selected_regions(ctx, &ctx.select)?;
@@ -1118,7 +1155,10 @@ impl Strategy for Profile {
                     (&one[..], prev)
                 };
                 for (track, (lead_room, line_room)) in tracks {
-                    let (points, bends) = track.lift(z);
+                    let (mut points, mut bends) = track.lift(z);
+                    if lift_out {
+                        crate::feed_out(&mut points, &mut bends, top);
+                    }
                     chains.push(Chain {
                         points,
                         bends,
@@ -1134,7 +1174,10 @@ impl Strategy for Profile {
                         power: Vec::new(),
                     });
                 }
-                prev = z;
+                // A cone left its line, and the stock beside it is at the top.
+                if !lift_out {
+                    prev = z;
+                }
             }
         }
         Ok(Plan {

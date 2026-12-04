@@ -102,6 +102,7 @@ fn pocket() -> OpKind {
 
 fn profile(side: ProfileSide) -> OpKind {
     OpKind::Profile(Profile {
+        isolation: None,
         side,
         direction: CutDirection::Climb,
         tabs: None,

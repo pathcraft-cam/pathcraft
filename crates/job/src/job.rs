@@ -634,6 +634,30 @@ pub struct Profile {
     /// Bridges left standing on the last levels so the part stays attached. Default: none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tabs: Option<Tabs>,
+    /// Isolation passes (PCB isolation milling, roadmap M5.9): with `side: outside` only, the
+    /// tool runs `passes` loops around the regions (the copper), each `overlap` of the cut's
+    /// width further out, the first touching the regions. The cut's width is the tool's at the
+    /// depth (`heights.top` − `heights.bottom`): a flat end mill's diameter, or a V-bit's or an
+    /// engraver's width there, which isolation also cuts with. Gaps between regions narrower
+    /// than that width are not cut (an `unreachable` warning with their places). It cuts in
+    /// one level unless `heights.step_down` is set. Without it, one loop. A setup with isolation is verified against its `verify_part`. Default: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isolation: Option<Isolation>,
+}
+
+/// The most isolation passes (roadmap M5.9).
+pub const MAX_ISOLATION_PASSES: u32 = 16;
+
+/// Isolation passes of a profile ([`Profile::isolation`]).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Isolation {
+    /// Loops around the regions, from 1 to [`MAX_ISOLATION_PASSES`].
+    pub passes: u32,
+    /// How much of the cut's width each loop overlaps the one inside it: at least 0, below 1.
+    /// Default: 0.
+    #[serde(default)]
+    pub overlap: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]

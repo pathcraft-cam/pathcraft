@@ -489,6 +489,63 @@ impl Job {
         }
     }
 
+    /// A profile's isolation passes (roadmap M5.9) at `ia`: 1 to [`MAX_ISOLATION_PASSES`]
+    /// passes, an overlap in [0, 1), on the outside only (an inside or on profile has no
+    /// copper around which to isolate), without tabs (the copper stays on the board, so a tab
+    /// would hold nothing) and, with a cone cutter, without a lead-out (a cone leaves its cut
+    /// straight up at feed: it cannot leave it by a rapid).
+    fn isolation_fields(
+        &self,
+        e: &mut Errors,
+        at: &str,
+        ia: &str,
+        p: &Profile,
+        iso: &Isolation,
+        op: &Operation,
+    ) {
+        if iso.passes == 0 || iso.passes > MAX_ISOLATION_PASSES {
+            e.invalid(
+                ptr(ia, "passes"),
+                format!("from 1 to {MAX_ISOLATION_PASSES}, is {}", iso.passes),
+            );
+        }
+        if !(iso.overlap.is_finite() && (0.0..1.0).contains(&iso.overlap)) {
+            e.invalid(
+                ptr(ia, "overlap"),
+                format!("at least 0 and below 1, is {}", iso.overlap),
+            );
+        }
+        if p.side != ProfileSide::Outside {
+            e.invalid(
+                ia.to_owned(),
+                "isolation runs around the regions: it needs `side: outside`",
+            );
+        }
+        if p.tabs.is_some() {
+            e.invalid(
+                ptr(&ptr(&ptr(at, "kind"), "profile"), "tabs"),
+                "isolation leaves the copper on the board, so a tab holds nothing: remove \
+                 `tabs`",
+            );
+        }
+        let cone = self.tool(&op.tool).is_some_and(|t| {
+            matches!(
+                t.tool.cutter,
+                pathcraft_tool::Cutter::Vbit { .. }
+                    | pathcraft_tool::Cutter::Chamfer { .. }
+                    | pathcraft_tool::Cutter::Engraver { .. }
+            )
+        });
+        if cone && op.linking.lead_out.is_some() {
+            e.push(
+                code::UNSUPPORTED,
+                ptr(&ptr(at, "linking"), "lead_out"),
+                "isolation with a V-bit or an engraver leaves its cut straight up along the tool \
+                 axis, at feed (a cone cannot leave it by a rapid); remove `lead_out`",
+            );
+        }
+    }
+
     /// The shared fields V-carving at the operation `at` does not read: each would be dropped,
     /// so it is an error (rule 2). The path follows the medial axis at a depth that changes
     /// along it: a ramp or a helix has no level to end on, there is no waste side for a lead,
@@ -801,6 +858,16 @@ impl Job {
                 false
             }
             OpKind::Profile(p) => {
+                if let Some(iso) = &p.isolation {
+                    self.isolation_fields(
+                        e,
+                        at,
+                        &ptr(&ptr(&kind, "profile"), "isolation"),
+                        p,
+                        iso,
+                        op,
+                    );
+                }
                 if let Some(t) = &p.tabs {
                     let ta = ptr(&ptr(&kind, "profile"), "tabs");
                     if t.count == 0 {
