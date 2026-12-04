@@ -384,8 +384,177 @@ fn crumbs_below_the_minimum_area_are_left_and_reported() {
     assert!(p.diagnostics.iter().any(|d| d.code == code::NOTHING_TO_CUT));
 }
 
+/// The rest pocket after a Ø6 rough that left 0.3 mm on the walls (`allowance_xy`), with feed
+/// modulation, and its context.
+fn modulated_rest() -> (Plan, Context) {
+    let curves = vec![square()];
+    let mut rc = ctx(curves.clone(), 6.0, "/setups/0/operations/0");
+    rc.heights.allowance_xy = Some(0.3);
+    let rough = plan(&pocket(false, PocketPattern::Offset), &rc).unwrap();
+    let mut c = ctx(curves, 2.0, OP);
+    c.material = Some(Arc::new(InProcess::new(
+        OP,
+        stock(),
+        vec![cut(0, 6.0, &rough.toolpath)],
+    )));
+    let kind = OpKind::Pocket(Pocket {
+        stepover: 0.4,
+        pattern: PocketPattern::Offset,
+        angle: 0.0,
+        direction: CutDirection::Climb,
+        rest: true,
+        feed_modulation: true,
+    });
+    (plan(&kind, &c).unwrap(), c)
+}
+
+/// The distance from `p` to the nearest corner of the square.
+fn to_corner(p: Vec2) -> f64 {
+    [(10.0, 10.0), (50.0, 10.0), (50.0, 40.0), (10.0, 40.0)]
+        .iter()
+        .map(|&(x, y)| (p - Vec2::new(x, y)).length())
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// A rest pass with feed modulation reads the material the rough left, not the stock: along the
+/// walls it meets the 0.3 mm the rough left, in the corners the rough's fillets as well, so the
+/// engagement is higher there. Replayed level by level on the same material, the samples within
+/// 3 mm of a corner engage more than those along the walls, and every move's scale is what the
+/// engagement gives: the moves that reach a corner run slower than the cut feed, none of them at
+/// the stock's full-slot engagement.
 #[test]
-fn rest_with_feed_modulation_is_unsupported() {
+fn a_modulated_rest_pass_slows_down_in_the_corners_the_rough_left() {
+    let (p, c) = modulated_rest();
+    assert!(!p.toolpath.chains.is_empty());
+    let region = &regions_from_loops(&[square()]).unwrap()[0];
+    let sampling = crate::engagement::Sampling {
+        spacing: FEED_SAMPLE_SPACING,
+        max_samples: MAX_FEED_SAMPLES,
+    };
+    let (mut corner, mut wall) = (0.0f64, 0.0f64);
+    let mut level = f64::NAN;
+    let mut material = Vec::new();
+    for ch in &p.toolpath.chains {
+        assert_eq!(ch.feed_scale.len() + 1, ch.points.len());
+        let z = ch.points[0].z;
+        if z != level {
+            level = z;
+            material = material_at(&c, UnitVec3::Z, region, z, OP).unwrap();
+            assert!(!material.is_empty());
+        }
+        let moves = crate::engagement::chain_moves(ch, UnitVec3::Z).unwrap();
+        let (profile, after) =
+            crate::engagement::along_removing(&material, &moves, 1.0, sampling).unwrap();
+        for s in &profile.samples {
+            let a = s.engagement.angle;
+            if to_corner(s.centre) < 3.0 {
+                corner = corner.max(a);
+            } else if to_corner(s.centre) > 6.0 {
+                wall = wall.max(a);
+            }
+        }
+        material = after;
+    }
+    assert!(wall > 0.0, "the walls' 0.3 mm is engaged");
+    assert!(corner > 1.2 * wall, "corner {corner} vs wall {wall}");
+    // Not the full slot of the stock: the rough's material is what is read.
+    assert!(corner < 0.95 * m::PI, "{corner}");
+    let scales: Vec<f64> = p
+        .toolpath
+        .chains
+        .iter()
+        .flat_map(|c| c.feed_scale.iter().copied())
+        .collect();
+    assert!(
+        scales
+            .iter()
+            .all(|s| (feed::MIN_SCALE..=feed::MAX_SCALE).contains(s))
+    );
+    assert!(scales.iter().any(|&s| s < 1.0), "{scales:?}");
+    // The same rest pocket without modulation has the same paths.
+    let mut plain = c.clone();
+    plain.op_pointer = OP.into();
+    let unmodulated = plan(&pocket(true, PocketPattern::Offset), &plain).unwrap();
+    assert_eq!(unmodulated.toolpath.chains.len(), p.toolpath.chains.len());
+    for (a, b) in unmodulated.toolpath.chains.iter().zip(&p.toolpath.chains) {
+        assert_eq!(a.points, b.points);
+        assert!(a.feed_scale.is_empty());
+    }
+}
+
+/// A rest pass that runs where nothing is left (the level's material empty): every move at the
+/// most feed modulation allows, and the info that says so.
+#[test]
+fn a_rest_pass_in_air_runs_at_the_highest_scale() {
+    let (p, c) = modulated_rest();
+    let region = &regions_from_loops(&[square()]).unwrap()[0];
+    let mut chains = p.toolpath.chains.clone();
+    let per_level = vec![chains.len()];
+    // A level above the stock: its material is empty.
+    let mut tally = Tally::default();
+    let m = Modulation {
+        radius: 1.0,
+        stepover: 0.4,
+        max_samples: MAX_FEED_SAMPLES,
+    };
+    modulate_region(
+        &c,
+        UnitVec3::Z,
+        region,
+        &[5.0],
+        &per_level,
+        &mut chains,
+        &m,
+        &mut tally,
+    )
+    .unwrap();
+    for ch in &chains {
+        assert_eq!(ch.feed_scale.len() + 1, ch.points.len());
+        assert!(
+            ch.feed_scale.iter().all(|&s| s == feed::MAX_SCALE),
+            "{:?}",
+            ch.feed_scale
+        );
+    }
+    let notes = tally.diagnostics(OP);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(notes[0].severity, Severity::Info);
+    assert_eq!(notes[0].code, code::FEED_SCALE_BOUND);
+}
+
+/// More engagement samples in a chain than the cap is `too_large` at the operation's
+/// `feed_modulation`, never a rest pocket at the plain feed.
+#[test]
+fn a_rest_pass_over_the_sample_cap_is_too_large() {
+    let (p, c) = modulated_rest();
+    let region = &regions_from_loops(&[square()]).unwrap()[0];
+    let mut chains = p.toolpath.chains.clone();
+    let z = chains[0].points[0].z;
+    let per_level = vec![chains.len()];
+    let m = Modulation {
+        radius: 1.0,
+        stepover: 0.4,
+        max_samples: 10,
+    };
+    let e = modulate_region(
+        &c,
+        UnitVec3::Z,
+        region,
+        &[z],
+        &per_level,
+        &mut chains,
+        &m,
+        &mut Tally::default(),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, code::TOO_LARGE);
+    assert_eq!(e.pointer, format!("{OP}/kind/pocket/feed_modulation"));
+}
+
+/// Rest and feed modulation together plan (they were `unsupported` before): every move of
+/// every chain has its scale.
+#[test]
+fn rest_with_feed_modulation_plans() {
     let (_, c) = after_rough(vec![square()], 6.0, 2.0);
     let kind = OpKind::Pocket(Pocket {
         stepover: 0.4,
@@ -395,7 +564,9 @@ fn rest_with_feed_modulation_is_unsupported() {
         rest: true,
         feed_modulation: true,
     });
-    let e = plan(&kind, &c).unwrap_err();
-    assert_eq!(e.code, code::UNSUPPORTED);
-    assert_eq!(e.pointer, format!("{OP}/kind/pocket/feed_modulation"));
+    let p = plan(&kind, &c).unwrap();
+    assert!(!p.toolpath.chains.is_empty());
+    for ch in &p.toolpath.chains {
+        assert_eq!(ch.feed_scale.len() + 1, ch.points.len());
+    }
 }
