@@ -28,11 +28,12 @@ fn tool(cutter: Cutter) -> Tool {
         name: "engraver".into(),
         cutter,
         measured_d: None,
-        // Long enough that the shank stays out of the stock box (no material is given).
-        flute_length: 40.0,
+        // Long enough that the shank stays out of the stock box (no material is given) over
+        // the steepest test plane.
+        flute_length: 80.0,
         shank_d: 3.0,
-        stickout: 50.0,
-        gauge_length: 90.0,
+        stickout: 90.0,
+        gauge_length: 130.0,
         flutes: 2,
         center_cutting: true,
         max_ramp_angle: None,
@@ -117,69 +118,196 @@ fn cut(c: &Chain, top: f64) -> &[Vec3] {
     cut
 }
 
-/// How deep (along Z) a ball of radius `r` with its tip at `tip` cuts below the surface `f`,
-/// at most, sampled over its footprint.
-fn ball_cut(tip: Vec3, r: f64, f: &dyn Fn(f64, f64) -> f64) -> f64 {
-    let mut most = f64::NEG_INFINITY;
-    let n = 40;
-    for i in 0..=n {
-        for j in 0..=n {
-            let dx = r * (2.0 * i as f64 / n as f64 - 1.0);
-            let dy = r * (2.0 * j as f64 / n as f64 - 1.0);
-            let q = r * r - dx * dx - dy * dy;
-            if q < 0.0 {
-                continue;
+/// How deep (along Z) `cutter` with its tip at `tip` cuts below the surface `f`, at most,
+/// sampled over its footprint on a polar grid (its lower envelope written out here: a ball's
+/// sphere, a cone's tip flat and flank).
+fn cut_below(cutter: &Cutter, tip: Vec3, f: &dyn Fn(f64, f64) -> f64) -> f64 {
+    let big_r = cutter.diameter() / 2.0;
+    let envelope = |rho: f64| -> f64 {
+        match *cutter {
+            Cutter::Ball { .. } => big_r - (big_r * big_r - rho * rho).max(0.0).sqrt(),
+            Cutter::Vbit { angle, tip_d, .. } => {
+                (rho - tip_d / 2.0).max(0.0)
+                    / pathcraft_geom::m::tan(pathcraft_geom::m::deg_to_rad(angle / 2.0))
             }
-            let bottom = tip.z + r - q.sqrt();
-            most = most.max(f(tip.x + dx, tip.y + dy) - bottom);
+            Cutter::Engraver {
+                angle, tip_flat, ..
+            } => {
+                (rho - tip_flat / 2.0).max(0.0)
+                    / pathcraft_geom::m::tan(pathcraft_geom::m::deg_to_rad(angle / 2.0))
+            }
+            _ => 0.0,
+        }
+    };
+    let mut most = f64::NEG_INFINITY;
+    for i in 0..=60 {
+        let rho = big_r * i as f64 / 60.0;
+        for k in 0..72 {
+            let phi = 2.0 * std::f64::consts::PI * k as f64 / 72.0;
+            let (sn, cs) = (pathcraft_geom::m::sin(phi), pathcraft_geom::m::cos(phi));
+            let (x, y) = (tip.x + rho * cs, tip.y + rho * sn);
+            most = most.max(f(x, y) - (tip.z + envelope(rho)));
         }
     }
     most
 }
 
+/// A sharp 60° V-bit and a 30° engraver with a 0.2 mm tip flat.
+const VBIT: Cutter = Cutter::Vbit {
+    d: 3.175,
+    angle: 60.0,
+    tip_d: 0.0,
+};
+const ENGRAVER: Cutter = Cutter::Engraver {
+    d: 3.0,
+    angle: 30.0,
+    tip_flat: 0.2,
+};
+
 /// On a slope, the tool rides on the drop-cutter surface lowered by the depth: no point of it
-/// cuts deeper than the depth below the surface along Z, uphill as downhill, and it cuts that
-/// deep (the rim touches the surface uphill). A tip moved down from the projected point instead
-/// would cut deeper uphill.
+/// cuts deeper than the depth below the surface along Z (the d + 0.002 mm bound of the chord
+/// tolerance), uphill as downhill, with a ball, a V-bit and an engraver; and it cuts that deep
+/// where it reaches. A tip moved down from the projected point instead would cut deeper uphill.
+/// The oracle has no check of the depth along the axis; this bound is its guard.
 #[test]
 fn on_a_slope_the_cut_is_never_deeper_than_the_depth() {
-    for slope in [0.0, 20.0, 40.0] {
-        let (mesh, f) = plane(slope);
-        let curves = vec![
-            line((5.0, 20.0), (35.0, 20.0)),
-            line((20.0, 5.0), (20.0, 35.0)),
-        ];
-        let top = 10.0 + 40.0 * pathcraft_geom::m::tan(pathcraft_geom::m::deg_to_rad(slope)) + 1.0;
-        let c = ctx(mesh, curves, BALL, top);
-        let p = plan(&onto(0.3), &c).unwrap();
-        assert_eq!(p.toolpath.chains.len(), 2, "{slope}°");
-        for ch in &p.toolpath.chains {
-            for &tip in cut(ch, top) {
-                let deepest = ball_cut(tip, 1.0, &f);
-                assert!(deepest <= 0.3 + 0.003, "{slope}°: {deepest} at {tip}");
-                assert!(deepest >= 0.3 - 0.01, "{slope}°: only {deepest} at {tip}");
-                // The naive tip: the surface under the point less the depth.
-                let naive = v3(tip.x, tip.y, f(tip.x, tip.y) - 0.3);
-                if slope > 0.0 {
-                    assert!(ball_cut(naive, 1.0, &f) > 0.3 + 0.01, "{slope}°");
+    let d = 0.3;
+    for cutter in [BALL, VBIT, ENGRAVER] {
+        for slope in [0.0, 20.0, 40.0, 55.0] {
+            let (mesh, f) = plane(slope);
+            let curves = vec![
+                line((5.0, 20.0), (35.0, 20.0)),
+                line((20.0, 5.0), (20.0, 35.0)),
+            ];
+            let top =
+                10.0 + 40.0 * pathcraft_geom::m::tan(pathcraft_geom::m::deg_to_rad(slope)) + 1.0;
+            let c = ctx(mesh, curves, cutter, top);
+            let p = plan(&onto(d), &c).unwrap();
+            assert_eq!(p.toolpath.chains.len(), 2, "{cutter:?} {slope}°");
+            let warned = p.diagnostics.iter().any(|x| x.code == code::UNREACHABLE);
+            for ch in &p.toolpath.chains {
+                for &tip in cut(ch, top) {
+                    let deepest = cut_below(&cutter, tip, &f);
+                    assert!(
+                        deepest <= d + 0.002,
+                        "{cutter:?} {slope}°: {deepest} at {tip}"
+                    );
+                    assert!(
+                        deepest >= d - 0.01,
+                        "{cutter:?} {slope}°: only {deepest} at {tip}"
+                    );
+                    // The naive tip: the surface under the point less the depth.
+                    let naive = v3(tip.x, tip.y, f(tip.x, tip.y) - d);
+                    if warned {
+                        assert!(cut_below(&cutter, naive, &f) > d + 0.01, "{slope}°");
+                    }
                 }
             }
+            let info = p
+                .diagnostics
+                .iter()
+                .find(|x| x.code == code::CUT_WIDTH)
+                .unwrap();
+            assert!(
+                info.message.contains("below the part's surface"),
+                "{}",
+                info.message
+            );
+            // A ball of radius r on a slope θ holds its tip r (1 / cos θ − 1) above the
+            // surface under its centre: from 40° on that is more than the 0.3 mm depth. A cone
+            // touches at its tip flat's edge on a slope no steeper than its flank (60° for the
+            // V-bit, 75° for the engraver), its tip `m a` above the surface: never more than
+            // the depth here.
+            let want = matches!(cutter, Cutter::Ball { .. }) && slope >= 40.0;
+            assert_eq!(warned, want, "{cutter:?} {slope}°: {:?}", p.diagnostics);
         }
+    }
+}
+
+/// With a cone the depth sets the line's width, `tip + 2 d tan θ`: the `cut_width` info says
+/// it, and on a level surface the tip runs the depth below it, so the cone is that wide where
+/// it meets the surface.
+#[test]
+fn a_cones_depth_sets_its_line_width() {
+    let (mesh, f) = plane(0.0);
+    for (cutter, d, width) in [
+        (VBIT, 0.2, "0.231"),
+        (VBIT, 0.4, "0.462"),
+        (ENGRAVER, 0.2, "0.307"),
+    ] {
+        let c = ctx(
+            mesh.clone(),
+            vec![line((5.0, 20.0), (35.0, 20.0))],
+            cutter,
+            11.0,
+        );
+        let p = plan(&onto(d), &c).unwrap();
         let info = p
             .diagnostics
             .iter()
-            .find(|d| d.code == code::CUT_WIDTH)
+            .find(|x| x.code == code::CUT_WIDTH)
             .unwrap();
         assert!(
-            info.message.contains("below the part's surface"),
+            info.message.contains(&format!(
+                "cuts a line {width} mm wide at the top, {d} mm deep"
+            )),
             "{}",
             info.message
         );
-        // A ball of radius r on a slope θ holds its tip r (1 / cos θ − 1) above the surface
-        // under its centre: at 40° that is 0.305 mm, more than the 0.3 mm depth, so the line
-        // is cut beside the curve, not on it, which is a warning.
-        let warned = p.diagnostics.iter().any(|d| d.code == code::UNREACHABLE);
-        assert_eq!(warned, slope >= 40.0, "{slope}°: {:?}", p.diagnostics);
+        // The tip runs the depth below the level surface, so the cone is that wide there.
+        let tip = cut(&p.toolpath.chains[0], 11.0)[0];
+        let w: f64 = width.parse().unwrap();
+        let a = match cutter {
+            Cutter::Engraver { tip_flat, .. } => tip_flat / 2.0,
+            _ => 0.0,
+        };
+        let half = pathcraft_geom::m::tan(pathcraft_geom::m::deg_to_rad(
+            cutter.included_angle().unwrap() / 2.0,
+        ));
+        assert!((a + d * half - w / 2.0).abs() < 0.001, "{cutter:?} {d}");
+        assert!((tip.z - (f(tip.x, tip.y) - d)).abs() < 1e-9, "{tip}");
+    }
+}
+
+/// A plane just steeper than a V-bit's flank (61° against 60°) holds the bit up by its rim,
+/// `R (tan 61° − tan 60°)` = 0.216 mm for a 6 mm bit, more than the 0.2 mm depth: the curve is
+/// not engraved, an `unreachable` warning at its first place. Just less steep (59°) the bit
+/// touches at its tip and cuts the depth on the curve, with no warning.
+#[test]
+fn a_wall_just_steeper_than_the_flank_holds_a_cone_up() {
+    let wide = Cutter::Vbit {
+        d: 6.0,
+        angle: 60.0,
+        tip_d: 0.0,
+    };
+    for (slope, warned) in [(59.0, false), (61.0, true)] {
+        let (mesh, f) = plane(slope);
+        let top = 10.0 + 40.0 * pathcraft_geom::m::tan(pathcraft_geom::m::deg_to_rad(slope)) + 1.0;
+        let c = ctx(mesh, vec![line((20.0, 5.0), (20.0, 35.0))], wide, top);
+        let p = plan(&onto(0.2), &c).unwrap();
+        let w: Vec<_> = p
+            .diagnostics
+            .iter()
+            .filter(|x| x.code == code::UNREACHABLE)
+            .collect();
+        assert_eq!(!w.is_empty(), warned, "{slope}°: {:?}", p.diagnostics);
+        if warned {
+            assert!(
+                w[0].message.contains("the first at (20, 5)"),
+                "{}",
+                w[0].message
+            );
+            // About 0.016 mm by the formula; the needle reads the surface a little high.
+            assert!(
+                w[0].message.contains("staying up to 0.01"),
+                "{}",
+                w[0].message
+            );
+        } else {
+            for &tip in cut(&p.toolpath.chains[0], top) {
+                assert!((tip.z - (f(tip.x, tip.y) - 0.2)).abs() < 1e-6, "{tip}");
+            }
+        }
     }
 }
 
@@ -270,23 +398,13 @@ fn a_curve_that_leaves_the_part_is_a_warning_with_its_place() {
 }
 
 /// What the projection does not take is an error at its field, never planned as a flat
-/// engraving (rule 2).
+/// engraving (rule 2). Every cutter `engrave` takes is projected, the cones too.
 #[test]
 fn what_a_projection_cannot_take_is_refused_at_its_field() {
     let (mesh, _) = plane(0.0);
     let base = ctx(mesh, vec![line((5.0, 20.0), (35.0, 20.0))], BALL, 11.0);
-    let vbit = Cutter::Vbit {
-        d: 3.0,
-        angle: 60.0,
-        tip_d: 0.1,
-    };
     type Edit = Box<dyn Fn(&mut Context, &mut Onto)>;
     let cases: Vec<(Edit, &str, String)> = vec![
-        (
-            Box::new(move |c, _| c.tool = tool(vbit)),
-            code::UNSUPPORTED,
-            format!("{OP}/tool"),
-        ),
         (
             Box::new(|c, _| c.solid = None),
             code::INVALID_VALUE,
@@ -298,7 +416,7 @@ fn what_a_projection_cannot_take_is_refused_at_its_field() {
             format!("{OP}/heights/top"),
         ),
         (
-            Box::new(|_, o| o.depth = 41.0),
+            Box::new(|_, o| o.depth = 81.0),
             code::INVALID_VALUE,
             format!("{OP}/kind/engrave/onto/depth"),
         ),

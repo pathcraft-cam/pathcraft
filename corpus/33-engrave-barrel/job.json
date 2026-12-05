@@ -3,7 +3,7 @@
   "schema": "pathcraft.job/1",
   "meta": {
     "name": "33-engrave-barrel",
-    "notes": "A 40 x 30 mm block with a cylindrical top (radius 30 mm, 30 degrees steep at its long edges), finished with a 6 mm ball raster, and two lines of a drawing engraved into the curved top 0.2 mm deep with a 1 mm ball, projected along Z (engrave onto): one along the barrel on its slope, one across it from slope to slope. Verified against a 3D model of the engraved barrel generated in code (verify_part)."
+    "notes": "A 40 x 30 mm block with a cylindrical top (radius 30 mm, 30 degrees steep at its long edges), finished with a 6 mm ball raster, and a closed rectangle of a drawing engraved into the curved top 0.2 mm deep with a sharp 60 degree V-bit, projected along Z (engrave onto): its long sides along the barrel on its 24 degree slopes, its short sides across it from slope to slope over the crown. Verified against a 3D model of the engraved barrel generated in code (verify_part)."
   },
   "machine": {
     "ref": {
@@ -29,13 +29,15 @@
       }
     },
     {
-      "id": "ball1",
+      "id": "vbit60",
       "tool": {
         "number": 2,
-        "name": "1 mm ball end mill",
+        "name": "60 degree V-bit, 3.175 mm",
         "cutter": {
-          "kind": "ball",
-          "d": 1
+          "kind": "vbit",
+          "d": 3.175,
+          "angle": 60,
+          "tip_d": 0
         },
         "flute_length": 3,
         "shank_d": 3.175,
@@ -87,7 +89,7 @@
       "id": "engraved",
       "source": {
         "path": "part.stl",
-        "sha256": "9f1730357bbe3064f6c48ca91adb9a2277ddb0d92d8e44a42efa543d7e6b55c2",
+        "sha256": "8aa87a14bd7d8267af4ec22309981f6e789a71134b6a661f56b5786c92bc0ead",
         "format": "stl"
       }
     }
@@ -143,7 +145,7 @@
         },
         {
           "id": "lines",
-          "tool": "ball1",
+          "tool": "vbit60",
           "kind": {
             "engrave": {
               "onto": {

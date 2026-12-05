@@ -30,8 +30,13 @@
 //! bottom does), the curve is not engraved there: `unreachable`, with the first place, the
 //! count of samples and the most the tip stays above the surface.
 //!
-//! **Cutters.** The drop-cutter models flat, ball and bull-nose end mills; a V-bit or an
-//! engraver is `unsupported` here (a cone's drop-cutter is not implemented).
+//! **Cutters.** Every cutter `engrave` takes: flat, ball and bull-nose end mills, V-bits and
+//! engravers (the drop-cutter models the cones too). With a cone the depth sets the line's
+//! width, as on a flat engraving: `tip + 2 d tan(θ)` across the tool axis where the surface is
+//! level ([`super::cut_width`], the `cut_width` info). On a slope no steeper than the flank
+//! (90° − θ) a sharp cone touches the surface at its tip, so its tip runs exactly `d` below
+//! the surface under the curve; on a steeper one its rim touches uphill and holds the tip up,
+//! which is the `unreachable` warning once the tip stays above the surface there.
 //!
 //! **Exits.** Every run ends with a feed straight up to the stock top (`crate::feed_out`): a
 //! rapid from inside the line would sweep the cutter's body through the material beside it.
@@ -129,24 +134,8 @@ pub fn plan(onto: &Onto, ctx: &Context) -> Result<Plan, StrategyError> {
             ),
         );
     }
+    // Every cutter `engrave` takes (end mills, V-bits, engravers) drops (`pathcraft_mesh`).
     let cutter = tool.effective_cutter();
-    if !matches!(
-        cutter,
-        Cutter::Flat { .. } | Cutter::Ball { .. } | Cutter::Bull { .. }
-    ) {
-        return err(
-            code::UNSUPPORTED,
-            "/tool",
-            format!(
-                "an engraving projected onto a part rides on the drop-cutter surface, which \
-                 models flat, ball and bull-nose end mills; tool T{} ({}) is a {} (projecting \
-                 with a cone is not implemented yet)",
-                tool.number,
-                tool.name,
-                cutter.kind_name()
-            ),
-        );
-    }
     let stock = ctx.stock;
     let bottom = h.bottom.unwrap_or(stock.min.z);
     if !(bottom.is_finite() && bottom >= stock.min.z && bottom < stock.max.z) {

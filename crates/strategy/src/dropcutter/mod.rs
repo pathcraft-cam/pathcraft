@@ -651,8 +651,8 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
 pub(crate) fn sample_spacing(cutter: pathcraft_tool::Cutter, smallest_r: f64) -> f64 {
     let e = surface::CHORD_TOL;
     let big_r = (cutter.diameter() / 2.0).min(smallest_r);
-    // The surface's cutter is an end mill (`Surface::new` refuses the others); a cone kind's
-    // straight flank needs no finer spacing than its radius's.
+    // A cone kind's straight flank needs no finer spacing than its radius's (a raster's cutter
+    // is an end mill; a projected engraving's may be a cone).
     let r = cutter.corner_radius().unwrap_or(0.0);
     let mut s = 2.0 * (2.0 * big_r * e - e * e).max(0.0).sqrt();
     if r > 0.0 {

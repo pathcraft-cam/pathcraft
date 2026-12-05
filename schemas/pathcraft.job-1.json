@@ -1591,7 +1591,7 @@
       "type": "object",
       "properties": {
         "depth": {
-          "description": "How deep (mm) the tool cuts below the surface, along the tool axis; above 0 and at most\nthe tool's cutting length (`flute_length`).",
+          "description": "How deep (mm) the tool cuts below the surface, along the tool axis; above 0 and at most\nthe tool's cutting length (`flute_length`). With a V-bit or an engraver it also sets the\nline's width, `tip + 2 depth tan(angle / 2)` where the surface is level, which the run\nreports.",
           "type": "number",
           "format": "double"
         },

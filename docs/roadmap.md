@@ -1038,11 +1038,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
   engraving and no 3D model of the engraved shape is `unsupported` and writes no G-code. What
   it is verified against without one is the owner's to decide (issue #328). The corpus part
   `29-engrave-plate` carries a model generated in code, its V-grooves as stairs of 0.01 mm.
-- An engraving projected onto a 3D part (`kind.engrave.onto`, M5.14) rides on the mesh's
-  drop-cutter, which models flat, ball and bull-nose end mills: a V-bit or an engraver is
-  `unsupported` there until the drop-cutter models cones (about 4 h). The UI's engrave editor
-  has no fields for `onto` (applying keeps it, but the editor still asks for a bottom, which
-  is then only the lowest the tip goes).
+- The UI's engrave editor has no fields for an engraving projected onto a 3D part
+  (`kind.engrave.onto`, M5.14): applying keeps it, but the editor still asks for a bottom,
+  which is then only the lowest the tip goes.
 - The area an operation cuts (`op.region`, the 3D view's shading) is not shown for `engrave`:
   `strategy::area` returns `unsupported` for it, as for facing and the 3D operations.
 - The oracle's exact check of a cone that gouges takes seconds a move (about a minute for the
