@@ -1,5 +1,6 @@
 //! The drop-cutter: the lowest cutter location (tool-tip height) along the tool axis at which a
-//! flat, ball or bull-nose end mill touches a triangle mesh without penetrating it.
+//! flat, ball or bull-nose end mill, or a cone cutter (V-bit, chamfer mill, engraver), touches a
+//! triangle mesh without penetrating it.
 //!
 //! Source: the inverse-tool-offset formulation of cutter-location computation, B. K. Choi and
 //! R. B. Jerard, "Sculptured Surface Machining: Theory and Applications" (Kluwer, 1998): with
@@ -11,7 +12,9 @@
 //! 1953), with an error bound from the chord inequalities of a concave function (S. Boyd and
 //! L. Vandenberghe, "Convex Optimization" (2004), §3.1).
 //!
-//! Every supported cutter is a convex solid, so its profile is a convex function of the offset
+//! Every supported cutter is a convex solid (a cone cutter's lower envelope is its tip flat of
+//! radius a, then its flank rising 1 / tan θ per unit of radius up to its body's radius R), so
+//! its profile is a convex function of the offset
 //! in the plane and `g(p) = p.z − profile(ρ)` is concave on each triangle (the height is linear
 //! there). The maximum of a concave function over the convex set triangle ∩ disc is either the
 //! maximiser over the whole disc on the triangle's plane, when it lies inside the triangle
@@ -29,7 +32,13 @@
 //! * edge, ball: the sphere touches the edge's line where its normal is perpendicular to it, at
 //!   t* = t_f + √(R² − d²)·e.z / (|e|·|e.xy|) from the foot t_f of the horizontal distance d;
 //! * edge, bull-nose: the torus–line contact has no closed form short of a quartic, so g is
-//!   maximised along the edge by golden-section search ([`EDGE_SOLVE_TOL`]).
+//!   maximised along the edge by golden-section search ([`EDGE_SOLVE_TOL`]);
+//! * facet, cone (M5.14): along the uphill direction the plane rises m = s / n.z per unit of
+//!   radius and the profile 0 up to a, then 1 / tan θ: `m ρ − profile(ρ)` is largest at the
+//!   tip flat's edge ρ = a when m ≤ 1 / tan θ (a facet no steeper than 90° − θ, the flank's
+//!   own slope), else at the rim ρ = R;
+//! * edge, cone: g along the edge is concave (linear minus a convex function of the distance,
+//!   with a kink where the distance passes a), maximised by the same golden-section search.
 //!
 //! Search: a branch-and-bound walk of the [`Bvh`]. A triangle cannot hold the tip higher than
 //! its top corner (every contact height is capped there, which also caps the rounding of the
@@ -93,10 +102,12 @@ pub enum DropError {
     /// The cutter drops along this axis; v1 implements +Z only.
     UnsupportedAxis { axis: Vec3 },
     /// The cutter has no valid shape (a diameter not finite and above 0, a bull-nose corner
-    /// radius outside 0 < r < d/2, a size beyond the index's coordinate range).
+    /// radius outside 0 < r < d/2, a cone's angle outside 0 to 180° or its tip not narrower than
+    /// its body, a size beyond the index's coordinate range).
     InvalidCutter { message: String },
-    /// A cutter kind the drop-cutter does not model: it solves for flat, ball and bull-nose end
-    /// mills (`kind` is the cutter's [`Cutter::kind_name`]).
+    /// A cutter kind the drop-cutter does not model (`kind` is the cutter's
+    /// [`Cutter::kind_name`]). It models every kind of this build; the variant stays for the
+    /// kinds to come and for its callers' messages.
     UnsupportedCutter { kind: &'static str },
     /// Query point `index` (0 for a single query) is NaN, infinite or beyond ±[`MAX_COORD`].
     BadPoint { index: usize },
@@ -124,11 +135,9 @@ impl fmt::Display for DropError {
                 "the drop-cutter works along the tool axis +Z only in this build, not {axis}"
             ),
             DropError::InvalidCutter { message } => write!(f, "drop-cutter: {message}"),
-            DropError::UnsupportedCutter { kind } => write!(
-                f,
-                "the drop-cutter models flat, ball and bull-nose end mills, not a cutter of kind \
-                 {kind}"
-            ),
+            DropError::UnsupportedCutter { kind } => {
+                write!(f, "the drop-cutter does not model a cutter of kind {kind}")
+            }
             DropError::BadPoint { index } => write!(
                 f,
                 "drop-cutter query point {index} is not finite or lies beyond ±{MAX_COORD} mm"
@@ -150,8 +159,10 @@ pub struct DropCutter<'a> {
     cutter: Cutter,
     /// R: the cutting radius.
     big_r: f64,
-    /// r: the corner radius (0 flat, R ball).
+    /// r: the corner radius (0 flat, R ball; 0 for a cone, whose facet contact is its own).
     corner: f64,
+    /// A cone cutter's tip-flat radius a and its flank's rise per unit of radius, 1 / tan θ.
+    cone: Option<(f64, f64)>,
 }
 
 /// One triangle's best contact.
@@ -187,17 +198,34 @@ impl<'a> DropCutter<'a> {
                 }
                 r
             }
-            Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. } => {
-                return Err(DropError::UnsupportedCutter {
-                    kind: cutter.kind_name(),
-                });
+            Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. } => 0.0,
+        };
+        let cone = match (cutter.included_angle(), cutter.tip_diameter()) {
+            (Some(angle), Some(tip)) => {
+                let half = pathcraft_geom::m::deg_to_rad(angle / 2.0);
+                let rise = 1.0 / pathcraft_geom::m::tan(half);
+                let a = tip / 2.0;
+                // The tool crate's own checks: an angle above 0 and below 180°, a tip flat
+                // narrower than the body (its profile is `None` otherwise).
+                if !(angle > 0.0 && angle < 180.0 && rise.is_finite() && rise > 0.0)
+                    || !(a.is_finite() && a >= 0.0 && a < big_r)
+                    || cutter.profile(big_r).is_none()
+                {
+                    return bad(format!(
+                        "a cone cutter needs an included angle above 0 and below 180° and a tip \
+                         narrower than its body (d = {d}), has {angle}° and tip {tip}"
+                    ));
+                }
+                Some((a, rise))
             }
+            _ => None,
         };
         Ok(DropCutter {
             bvh,
             cutter: *cutter,
             big_r,
             corner,
+            cone,
         })
     }
 
@@ -366,10 +394,21 @@ impl<'a> DropCutter<'a> {
         let n = if n.z < 0.0 { -n } else { n } * (1.0 / len);
         let s = Vec2::new(n.x, n.y).length();
         let r = self.corner;
+        // How far uphill from the axis the cutter touches the plane.
+        let along = match self.cone {
+            // The tip flat's edge, or the rim on a facet steeper than the flank.
+            Some((a, rise)) => {
+                if s > rise * n.z {
+                    self.big_r
+                } else {
+                    a
+                }
+            }
+            None => (self.big_r - r) + r * s,
+        };
         let q = if s == 0.0 {
             c
         } else {
-            let along = (self.big_r - r) + r * s;
             c + Vec2::new(-n.x, -n.y) * (along / s)
         };
         // Barycentric coordinates in the plane; the height interpolates the corners, so it
@@ -391,8 +430,13 @@ impl<'a> DropCutter<'a> {
         }
         let z = (l0 * t0.z + l1 * t1.z + l2 * t2.z) / (l0 + l1 + l2);
         let z = z.clamp(t0.z.min(t1.z).min(t2.z), t0.z.max(t1.z).max(t2.z));
+        let below = match self.cone {
+            // The profile at the contact's radius (0 on a level facet, where q is the axis).
+            Some(_) => self.profile((q - c).length())?,
+            None => r * (1.0 - n.z),
+        };
         Ok(Some(Cand {
-            z: z - r * (1.0 - n.z),
+            z: z - below,
             point: Vec3::new(q.x, q.y, z),
             kind: ContactKind::Facet,
         }))
@@ -470,17 +514,17 @@ impl<'a> DropCutter<'a> {
                     kind,
                 })
             }
-            Cutter::Bull { .. } => {
+            // g is concave along the edge, without a closed form worth its cases for these.
+            Cutter::Bull { .. }
+            | Cutter::Vbit { .. }
+            | Cutter::Chamfer { .. }
+            | Cutter::Engraver { .. } => {
                 let (t, upper) = max_concave(lo, hi, g)?;
                 Some(Cand {
                     z: upper,
                     point: at(t),
                     kind,
                 })
-            }
-            // `new` refuses them.
-            Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. } => {
-                return Err(Bad);
             }
         };
         Ok(cand.map(|c| Cand {

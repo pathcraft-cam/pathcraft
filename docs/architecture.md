@@ -749,8 +749,8 @@ build is a pure function of the mesh, and every query (`for_each_in_xy`, `triang
 `ray_hit` for picking in the 3D view) answers in a fixed order, ties to the lowest triangle
 index, so a result equals a linear scan's.
 
-`DropCutter` gives the lowest tip on a drop line at which a flat, ball or bull-nose cutter
-touches the mesh without penetrating it, with its contact (vertex, edge or facet), by the
+`DropCutter` gives the lowest tip on a drop line at which a flat, ball or bull-nose cutter, or
+a cone cutter (V-bit, chamfer mill, engraver; M5.14), touches the mesh without penetrating it, with its contact (vertex, edge or facet), by the
 inverse tool offset (Choi and Jerard, "Sculptured Surface Machining", 1998), on one thread
 (L0 builds for wasm, §11). The cutter drops along its axis; v1 implements +Z, and every other
 axis is `unsupported_axis_mode`. Queries and results are 3D points, so an indexed axis needs no
