@@ -233,9 +233,10 @@ fn a_rest_pass_shrinks_the_corner_fillets_to_its_own_radius() {
 }
 
 /// Every chain enters from above the material: its `material_top` is at least the highest
-/// material under the tool at its start, after the rough and the rest pass's own earlier levels
-/// (sampled on a 0.05 mm heightfield, as the oracle samples), and below the stock top where the
-/// level above cleared the corner (rapids stop 1 mm above the remaining material).
+/// material under the tool at its start, after the rough and the chains of the rest pass's own
+/// earlier levels cut before it in its order (sampled on a 0.05 mm heightfield, as the oracle
+/// samples), and below the stock top where the level above cleared the corner (rapids stop 1 mm
+/// above the remaining material).
 #[test]
 fn rest_entries_stop_above_the_remaining_material() {
     let (rough, c) = after_rough(vec![square()], 6.0, 2.0);
@@ -244,60 +245,64 @@ fn rest_entries_stop_above_the_remaining_material() {
     let c = Context { heights, ..c };
     let rest = plan(&pocket(true, PocketPattern::Offset), &c).unwrap();
     let chains = &rest.toolpath.chains;
-    let levels: Vec<f64> = {
-        let mut z: Vec<f64> = chains.iter().map(|c| c.points[0].z).collect();
-        z.dedup();
-        z
-    };
+    let mut levels: Vec<f64> = chains.iter().map(|c| c.points[0].z).collect();
+    levels.sort_by(|a, b| b.total_cmp(a));
+    levels.dedup();
     assert_eq!(levels, [-1.0, -2.0, -3.0]);
     let mut tight = 0;
-    for (k, &z) in levels.iter().enumerate() {
-        let earlier: Vec<Chain> = chains
-            .iter()
-            .filter(|c| c.points[0].z > z)
-            .cloned()
-            .collect();
-        let before = InProcess::new(
-            OP,
-            stock(),
-            vec![
-                cut(0, 6.0, &rough.toolpath),
-                cut(
-                    1,
-                    2.0,
-                    &Toolpath {
-                        axis: UnitVec3::Z,
-                        chains: earlier,
-                        reorder: true,
-                        links: Vec::new(),
-                    },
-                ),
-            ],
-        );
-        let hf = before.heightfield(UnitVec3::Z, 0.05, 1e-3).unwrap();
-        for ch in chains.iter().filter(|c| c.points[0].z == z) {
-            assert!(ch.enters_material);
-            let s = ch.points[0].xy();
-            let (nx, ny) = hf.dims();
-            let mut top = f64::NEG_INFINITY;
-            for i in 0..nx {
-                for j in 0..ny {
-                    let q = hf.centre(i, j).unwrap();
-                    if (q - s).length() <= 1.0 {
-                        top = top.max(hf.top(i, j).unwrap());
-                    }
+    // The heightfields after the rough and each set of earlier chains, by their indices.
+    let mut fields: Vec<(Vec<usize>, crate::material::Heightfield)> = Vec::new();
+    for (i, ch) in chains.iter().enumerate() {
+        let z = ch.points[0].z;
+        let earlier: Vec<usize> = (0..i).filter(|&j| chains[j].points[0].z > z).collect();
+        let k = match fields.iter().position(|(e, _)| *e == earlier) {
+            Some(k) => k,
+            None => {
+                let before = InProcess::new(
+                    OP,
+                    stock(),
+                    vec![
+                        cut(0, 6.0, &rough.toolpath),
+                        cut(
+                            1,
+                            2.0,
+                            &Toolpath {
+                                axis: UnitVec3::Z,
+                                chains: earlier.iter().map(|&j| chains[j].clone()).collect(),
+                                reorder: false,
+                                links: Vec::new(),
+                            },
+                        ),
+                    ],
+                );
+                let hf = before.heightfield(UnitVec3::Z, 0.05, 1e-3).unwrap();
+                fields.push((earlier, hf));
+                fields.len() - 1
+            }
+        };
+        let hf = &fields[k].1;
+        assert!(ch.enters_material);
+        let s = ch.points[0].xy();
+        let (nx, ny) = hf.dims();
+        let mut top = f64::NEG_INFINITY;
+        for i in 0..nx {
+            for j in 0..ny {
+                let q = hf.centre(i, j).unwrap();
+                if (q - s).length() <= 1.0 {
+                    top = top.max(hf.top(i, j).unwrap());
                 }
             }
-            assert!(
-                ch.material_top >= top - 1e-9,
-                "level {z}: {} < {top}",
-                ch.material_top
-            );
-            if k == 0 {
-                assert_eq!(ch.material_top, 0.0);
-            } else if ch.material_top == levels[k - 1] {
-                tight += 1;
-            }
+        }
+        assert!(
+            ch.material_top >= top - 1e-9,
+            "level {z}: {} < {top}",
+            ch.material_top
+        );
+        let lk = levels.iter().position(|&l| l == z).unwrap();
+        if lk == 0 {
+            assert_eq!(ch.material_top, 0.0);
+        } else if ch.material_top == levels[lk - 1] {
+            tight += 1;
         }
     }
     assert!(tight > 0, "no entry used the level above");
@@ -434,19 +439,25 @@ fn a_modulated_rest_pass_slows_down_in_the_corners_the_rough_left() {
         max_samples: MAX_FEED_SAMPLES,
     };
     let (mut corner, mut wall) = (0.0f64, 0.0f64);
-    let mut level = f64::NAN;
-    let mut material = Vec::new();
+    // Each level's material, updated by its chains in their order (the pieces come depth-first,
+    // so the levels interleave).
+    let mut materials: Vec<(f64, Vec<Region>)> = Vec::new();
     for ch in &p.toolpath.chains {
         assert_eq!(ch.feed_scale.len() + 1, ch.points.len());
         let z = ch.points[0].z;
-        if z != level {
-            level = z;
-            material = material_at(&c, UnitVec3::Z, region, z, OP).unwrap();
-            assert!(!material.is_empty());
-        }
+        let k = match materials.iter().position(|(l, _)| *l == z) {
+            Some(k) => k,
+            None => {
+                let mat = material_at(&c, UnitVec3::Z, region, z, OP).unwrap();
+                assert!(!mat.is_empty());
+                materials.push((z, mat));
+                materials.len() - 1
+            }
+        };
+        let material = &mut materials[k].1;
         let moves = crate::engagement::chain_moves(ch, UnitVec3::Z).unwrap();
         let (profile, after) =
-            crate::engagement::along_removing(&material, &moves, 1.0, sampling).unwrap();
+            crate::engagement::along_removing(material, &moves, 1.0, sampling).unwrap();
         for s in &profile.samples {
             let a = s.engagement.angle;
             if to_corner(s.centre) < 3.0 {
@@ -455,7 +466,7 @@ fn a_modulated_rest_pass_slows_down_in_the_corners_the_rough_left() {
                 wall = wall.max(a);
             }
         }
-        material = after;
+        *material = after;
     }
     assert!(wall > 0.0, "the walls' 0.3 mm is engaged");
     assert!(corner > 1.2 * wall, "corner {corner} vs wall {wall}");
@@ -491,7 +502,7 @@ fn a_rest_pass_in_air_runs_at_the_highest_scale() {
     let (p, c) = modulated_rest();
     let region = &regions_from_loops(&[square()]).unwrap()[0];
     let mut chains = p.toolpath.chains.clone();
-    let per_level = vec![chains.len()];
+    let level_of = vec![0; chains.len()];
     // A level above the stock: its material is empty.
     let mut tally = Tally::default();
     let m = Modulation {
@@ -504,7 +515,7 @@ fn a_rest_pass_in_air_runs_at_the_highest_scale() {
         UnitVec3::Z,
         region,
         &[5.0],
-        &per_level,
+        &level_of,
         &mut chains,
         &m,
         &mut tally,
@@ -532,7 +543,7 @@ fn a_rest_pass_over_the_sample_cap_is_too_large() {
     let region = &regions_from_loops(&[square()]).unwrap()[0];
     let mut chains = p.toolpath.chains.clone();
     let z = chains[0].points[0].z;
-    let per_level = vec![chains.len()];
+    let level_of = vec![0; chains.len()];
     let m = Modulation {
         radius: 1.0,
         stepover: 0.4,
@@ -543,7 +554,7 @@ fn a_rest_pass_over_the_sample_cap_is_too_large() {
         UnitVec3::Z,
         region,
         &[z],
-        &per_level,
+        &level_of,
         &mut chains,
         &m,
         &mut Tally::default(),
@@ -614,8 +625,11 @@ fn a_rest_scale_is_never_above_the_true_scale_in_its_layer() {
             spacing: FEED_SAMPLE_SPACING,
             max_samples: MAX_FEED_SAMPLES,
         };
+        // The distinct levels from the top down (the chains interleave them, piece by piece).
         let mut levels: Vec<f64> = p.toolpath.chains.iter().map(|ch| ch.points[0].z).collect();
+        levels.sort_by(|a, b| b.total_cmp(a));
         levels.dedup();
+        assert!(levels.len() > 1);
         let mut prev = stock().max.z;
         let mut checked = 0;
         for &z in &levels {
@@ -642,7 +656,7 @@ fn a_rest_scale_is_never_above_the_true_scale_in_its_layer() {
     }
 }
 
-/// Counts that do not cover the chains level for level are an internal error, not chains left
+/// Chain levels that do not cover the chains, or name a level there is not, are an internal error, not chains left
 /// at the plain feed.
 #[test]
 fn chain_counts_that_do_not_cover_the_chains_are_an_error() {
@@ -655,11 +669,13 @@ fn chain_counts_that_do_not_cover_the_chains_are_an_error() {
         stepover: 0.4,
         max_samples: MAX_FEED_SAMPLES,
     };
-    for (levels, per_level) in [
-        (vec![z], vec![n - 1]),
-        (vec![z], vec![n + 1]),
-        (vec![z, z - 1.0], vec![n]),
-        (vec![z], vec![usize::MAX, 2]),
+    let mut past = vec![0; n];
+    past[n / 2] = 2;
+    for (levels, level_of) in [
+        (vec![z], vec![0; n - 1]),
+        (vec![z], vec![0; n + 1]),
+        (vec![z], vec![1; n]),
+        (vec![z, z - 1.0], past),
     ] {
         let mut chains = p.toolpath.chains.clone();
         for ch in &mut chains {
@@ -670,14 +686,218 @@ fn chain_counts_that_do_not_cover_the_chains_are_an_error() {
             UnitVec3::Z,
             region,
             &levels,
-            &per_level,
+            &level_of,
             &mut chains,
             &m,
             &mut Tally::default(),
         )
         .unwrap_err();
-        assert_eq!(e.code, code::INVALID_VALUE, "{per_level:?}");
+        assert_eq!(e.code, code::INVALID_VALUE, "{level_of:?}");
         assert!(e.message.starts_with("internal error:"), "{}", e.message);
         assert!(chains.iter().all(|ch| ch.feed_scale.is_empty()));
     }
+}
+
+/// The 40 × 30 mm pocket from (10, 10) whose right end is a half circle: two sharp corners, on
+/// the left.
+fn two_corners() -> Polyline {
+    Polyline::new(
+        vec![
+            Vertex::line(Vec2::new(10.0, 10.0)),
+            Vertex::arc(Vec2::new(50.0, 10.0), 1.0),
+            Vertex::line(Vec2::new(50.0, 40.0)),
+            Vertex::line(Vec2::new(10.0, 40.0)),
+        ],
+        true,
+    )
+    .unwrap()
+}
+
+/// The chain's path sampled at most `step` (mm) apart, in the plane.
+fn samples(ch: &Chain, step: f64) -> Vec<Vec2> {
+    let d = crate::dense(ch);
+    let mut out: Vec<Vec2> = d.first().map(|p| p.xy()).into_iter().collect();
+    for w in d.windows(2) {
+        let (a, b) = (w[0].xy(), w[1].xy());
+        let n = ((b - a).length() / step).ceil().max(1.0) as usize;
+        out.extend((1..=n).map(|k| a + (b - a) * (k as f64 / n as f64)));
+    }
+    out
+}
+
+/// The safety property of the order, measured on the paths alone: no chain is cut before a
+/// chain of a higher level whose sweep (the path's discs of radius `r`) meets its own, so
+/// every chain meets what level order would have left it. Returns how many pairs at different
+/// levels have meeting sweeps, all in level order.
+fn assert_higher_sweeps_first(chains: &[Chain], r: f64) -> usize {
+    let step = 0.05;
+    let pts: Vec<Vec<Vec2>> = chains.iter().map(|c| samples(c, step)).collect();
+    let mut meeting = 0;
+    for i in 0..chains.len() {
+        for j in i + 1..chains.len() {
+            let (zi, zj) = (chains[i].points[0].z, chains[j].points[0].z);
+            if zi == zj {
+                continue;
+            }
+            let near = pts[i]
+                .iter()
+                .any(|a| pts[j].iter().any(|b| (*a - *b).length() < 2.0 * r - step));
+            if near {
+                meeting += 1;
+                assert!(
+                    zj < zi,
+                    "chain {j} at {zj} is cut after chain {i} at {zi}, whose sweep it meets"
+                );
+            }
+        }
+    }
+    meeting
+}
+
+/// The same chains in level order: sorted by level from the top, stably.
+fn level_order(chains: &[Chain]) -> Vec<Chain> {
+    let mut out = chains.to_vec();
+    out.sort_by(|a, b| b.points[0].z.total_cmp(&a.points[0].z));
+    out
+}
+
+/// The XY travel between consecutive chains (end to next start), which linking makes as
+/// rapids at the safe height.
+fn travel(chains: &[Chain]) -> f64 {
+    chains
+        .windows(2)
+        .map(|w| {
+            let a = w[0].points.last().unwrap().xy();
+            let b = w[1].points[0].xy();
+            (b - a).length()
+        })
+        .sum()
+}
+
+/// Two corners, three levels: each corner is cut down through its levels before the tool moves
+/// to the other, so the tool crosses between the corners once (level order: five times), with
+/// far less travel at the safe height. Linking retracts after every chain either way.
+#[test]
+fn two_corners_are_each_cut_to_depth_before_the_other() {
+    let (_, mut c) = after_rough(vec![two_corners()], 6.0, 2.0);
+    c.heights.step_down = Some(1.0);
+    for pattern in [PocketPattern::Offset, PocketPattern::Zigzag] {
+        let p = plan(&pocket(true, pattern), &c).unwrap();
+        let chains = &p.toolpath.chains;
+        let corner = |ch: &Chain| usize::from(ch.points[0].y > 25.0);
+        let switches = |chains: &[Chain]| {
+            chains
+                .windows(2)
+                .filter(|w| corner(&w[0]) != corner(&w[1]))
+                .count()
+        };
+        // Both corners are cut at all three levels, and nothing near the round end.
+        for k in 0..2 {
+            let mut z: Vec<f64> = chains
+                .iter()
+                .filter(|ch| corner(ch) == k)
+                .map(|ch| ch.points[0].z)
+                .collect();
+            z.dedup();
+            assert_eq!(z, [-1.0, -2.0, -3.0], "{pattern:?} corner {k}");
+        }
+        assert!(chains.iter().all(|ch| ch.points[0].x < 20.0));
+        let levels = level_order(chains);
+        assert_eq!(switches(chains), 1, "{pattern:?}");
+        assert_eq!(switches(&levels), 5, "{pattern:?}");
+        let (t, tl) = (travel(chains), travel(&levels));
+        assert!(t < 0.5 * tl, "{pattern:?}: {t} vs {tl} in level order");
+        assert_higher_sweeps_first(chains, 1.0);
+    }
+}
+
+/// The order changes nothing cut: the chains are those of level order, permuted, and the
+/// material after them is the same at every level and between levels.
+#[test]
+fn depth_first_removes_what_level_order_removes() {
+    let region = &regions_from_loops(&[square()]).unwrap()[0];
+    let (rough, mut c) = after_rough(vec![square()], 6.0, 2.0);
+    c.heights.step_down = Some(1.0);
+    for pattern in [PocketPattern::Offset, PocketPattern::Zigzag] {
+        let p = plan(&pocket(true, pattern), &c).unwrap();
+        let chains = &p.toolpath.chains;
+        let levels = level_order(chains);
+        assert_ne!(&levels, chains, "{pattern:?}: already in level order");
+        // The same chains: each one of level order is in the plan exactly as often.
+        for ch in &levels {
+            let n = |cs: &[Chain]| cs.iter().filter(|c| *c == ch).count();
+            assert_eq!(n(chains), n(&levels));
+        }
+        let path = |chains: Vec<Chain>| Toolpath {
+            axis: UnitVec3::Z,
+            chains,
+            reorder: false,
+            links: Vec::new(),
+        };
+        for z in [-3.0, -2.5, -2.0, -1.5, -1.0, -0.5] {
+            let a = left_in(
+                region,
+                vec![
+                    cut(0, 6.0, &rough.toolpath),
+                    cut(1, 2.0, &path(chains.clone())),
+                ],
+                z,
+            );
+            let b = left_in(
+                region,
+                vec![
+                    cut(0, 6.0, &rough.toolpath),
+                    cut(1, 2.0, &path(levels.clone())),
+                ],
+                z,
+            );
+            assert!((a - b).abs() < 1e-9, "{pattern:?} z = {z}: {a} vs {b}");
+        }
+        assert!(assert_higher_sweeps_first(chains, 1.0) > 0);
+    }
+}
+
+/// After a ball rough (0.5 mm levels) the leftover's pieces split and merge between levels: one
+/// piece over the upper levels splits in two, and the two merge again at the bottom. The halves
+/// are each cut to depth under their parent; the merged bottom piece needs both, so there the
+/// order falls back to level order: it comes after every other chain. No chain is ever cut
+/// before a higher one whose sweep meets its own.
+#[test]
+fn merging_pieces_keep_every_higher_sweep_first() {
+    let curves = vec![square()];
+    let rc = ctx(curves.clone(), 6.0, "/setups/0/operations/0");
+    let rough = plan(&pocket(false, PocketPattern::Offset), &rc).unwrap();
+    let mut c = ctx(curves, 2.0, OP);
+    c.heights.step_down = Some(0.5);
+    let mut t = tool(6.0);
+    t.cutter = Cutter::Ball { d: 6.0 };
+    c.material = Some(Arc::new(InProcess::new(
+        OP,
+        stock(),
+        vec![Arc::new(Cut {
+            op_pointer: "/setups/0/operations/0".into(),
+            tool: t,
+            toolpath: rough.toolpath.clone(),
+        })],
+    )));
+    let p = plan(&pocket(true, PocketPattern::Offset), &c).unwrap();
+    let chains = &p.toolpath.chains;
+    let mut z: Vec<f64> = chains.iter().map(|ch| ch.points[0].z).collect();
+    z.sort_by(|a, b| b.total_cmp(a));
+    z.dedup();
+    assert!(z.len() >= 4, "{z:?}");
+    assert!(assert_higher_sweeps_first(chains, 1.0) > 0);
+    // Depth-first somewhere (the split halves): not in level order.
+    assert_ne!(&level_order(chains), chains);
+    // The merged bottom level comes last.
+    let bottom = *z.last().unwrap();
+    let first_bottom = chains
+        .iter()
+        .position(|ch| ch.points[0].z == bottom)
+        .unwrap();
+    assert!(
+        chains[first_bottom..]
+            .iter()
+            .all(|ch| ch.points[0].z == bottom)
+    );
 }
