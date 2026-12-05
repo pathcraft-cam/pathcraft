@@ -379,6 +379,31 @@ pub struct Wcs {
 
 pub const ROT_IDENTITY: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
+impl Setup {
+    /// The stock top in the setup's workpiece frame (mm), worked out from the job alone: a box
+    /// stock's top less the WCS origin's height, when the workpiece frame is the job frame moved
+    /// (identity `orientation`). `None` where the stock or the origin needs a part's geometry
+    /// (`from_part`, `from_mesh`), a cylinder, or a turned frame: only the engine
+    /// knows it then.
+    pub fn stock_top_in_workpiece(&self) -> Option<f64> {
+        if self.wcs.orientation != ROT_IDENTITY {
+            return None;
+        }
+        let StockShape::Box { min, max } = &self.stock.shape else {
+            return None;
+        };
+        let origin_z = match &self.wcs.origin {
+            WcsOrigin::StockCorner { z: Face::Top, .. } | WcsOrigin::StockTopCenter => max[2],
+            WcsOrigin::StockCorner {
+                z: Face::Bottom, ..
+            } => min[2],
+            WcsOrigin::PartPoint { point, .. } | WcsOrigin::Explicit(point) => point[2],
+        };
+        let top = max[2] - origin_z;
+        top.is_finite().then_some(top)
+    }
+}
+
 fn rot_identity() -> [[f64; 3]; 3] {
     ROT_IDENTITY
 }
@@ -638,8 +663,10 @@ pub struct Profile {
     /// tool runs `passes` loops around the regions (the copper), the first touching them, each
     /// further one the cut's width less `overlap` of it further out. The cut is as wide as the
     /// tool at the depth: a flat end mill's diameter, or a V-bit's or an engraver's width at
-    /// `heights.bottom` below the stock top, which they cut into (no `heights.top`). Gaps
-    /// narrower than that width are not cut (an `unreachable` warning with their places). It
+    /// `heights.bottom` below the stock top, which they cut into: a `heights.top` other than
+    /// the stock top is `unsupported`, as is any `heights.top` where the stock top is not known
+    /// from the setup alone (a stock from a part or a mesh, or a cylinder). Gaps narrower
+    /// than that width are not cut (an `unreachable` warning with their places). It
     /// cuts in one level unless `heights.step_down` is set. Without it, one loop. A setup with
     /// isolation is verified against its `verify_part`. Default: none.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -9,6 +9,7 @@ use crate::harness::Queryable;
 use crate::harness::Script;
 use crate::pcb::*;
 use crate::view3d::playback_tests::shell_with;
+use serde_json::Value;
 use serde_json::json;
 
 fn click(h: &mut Harness<'_, Shell>, label: &str) {
@@ -159,4 +160,83 @@ fn the_seeded_bottom_follows_the_origin() {
         .unwrap_or_default();
     assert_eq!(bottom, "1.515", "{:?}", form.values);
     h.get_by_label_contains("PCB board: isolation passes, 0.085 mm deep");
+}
+
+/// The seed reads the stock top from the job, not the 3D view's scene, so it cannot be older
+/// than the setup (the lead's review): *Apply* puts the origin on the bottom of the new 1.6 mm
+/// board, and the next click adds the profile with the new top's bottom. (The harness rebuilds
+/// the scene within the frame, so this pins the result; that the seed does not read the scene
+/// is in `new_op_editor`.)
+#[test]
+fn the_seeded_bottom_follows_a_stock_just_applied() {
+    let stl = crate::tests::box_stl();
+    let mut h = shell_with(crate::tests::facing_job(&stl));
+    click(&mut h, "Properties of top");
+    click(&mut h, PCB_BOARD);
+    Script::new(&mut h).type_into(BOARD_LENGTH, "50");
+    Script::new(&mut h).type_into(BOARD_WIDTH, "30");
+    click(&mut h, USE_PCB_BOARD);
+    let form = h
+        .state_mut()
+        .ws
+        .forms
+        .values_mut()
+        .find(|f| f.values.contains_key("/stock/material#"))
+        .expect("the properties form");
+    form.values
+        .insert("/wcs/origin/stock_corner/z".to_owned(), "bottom".to_owned());
+    click(&mut h, crate::editors::APPLY_PROPERTIES);
+    let job = h.state().job().unwrap().clone();
+    assert_eq!(
+        job["setups"][0]["wcs"]["origin"]["stock_corner"]["z"], "bottom",
+        "{}",
+        job["setups"][0]
+    );
+    click(&mut h, "Toolpaths");
+    click(&mut h, "Add profile");
+    let form = h.state().ws.forms.get("new-op").cloned().unwrap();
+    assert_eq!(
+        form.values.get("/heights/bottom").map(String::as_str),
+        Some("1.515"),
+        "{:?}",
+        form.values
+    );
+}
+
+/// The shell's reading of the stock top is the format's, which validation compares an
+/// isolation's top with.
+#[test]
+fn the_stock_top_is_the_formats() {
+    let job: Value = crate::tests::facing_job(&crate::tests::box_stl());
+    let origins = [
+        json!({ "stock_corner": { "x": "min", "y": "max", "z": "top" } }),
+        json!({ "stock_corner": { "x": "max", "y": "min", "z": "bottom" } }),
+        json!("stock_top_center"),
+        json!({ "explicit": [1, 2, 0.4] }),
+        json!({ "part_point": { "part": "p", "point": [0, 0, -2.5] } }),
+    ];
+    let stocks = [
+        json!({ "box": { "min": [0, 0, -3], "max": [10, 10, 1.6] } }),
+        json!({ "from_part": { "part": "p", "offset": 1 } }),
+        json!({ "cylinder": { "axis": [1, 0, 0], "center": [0, 0, 0], "radius": 5, "length": 20 } }),
+    ];
+    let turned = json!([[0, -1, 0], [1, 0, 0], [0, 0, 1]]);
+    for origin in &origins {
+        for stock in &stocks {
+            for orientation in [None, Some(&turned)] {
+                let mut setup = job["setups"][0].clone();
+                setup["wcs"]["origin"] = origin.clone();
+                setup["stock"]["shape"] = stock.clone();
+                if let Some(o) = orientation {
+                    setup["wcs"]["orientation"] = o.clone();
+                }
+                let format: pathcraft_job::Setup = serde_json::from_value(setup.clone()).unwrap();
+                assert_eq!(
+                    stock_top_in_workpiece(&setup),
+                    format.stock_top_in_workpiece(),
+                    "{setup}"
+                );
+            }
+        }
+    }
 }

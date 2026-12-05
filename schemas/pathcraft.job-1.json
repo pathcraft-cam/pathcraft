@@ -1972,7 +1972,7 @@
           "default": "climb"
         },
         "isolation": {
-          "description": "Isolation passes (PCB isolation milling, roadmap M5.9): with `side: outside` only, the\ntool runs `passes` loops around the regions (the copper), the first touching them, each\nfurther one the cut's width less `overlap` of it further out. The cut is as wide as the\ntool at the depth: a flat end mill's diameter, or a V-bit's or an engraver's width at\n`heights.bottom` below the stock top, which they cut into (no `heights.top`). Gaps\nnarrower than that width are not cut (an `unreachable` warning with their places). It\ncuts in one level unless `heights.step_down` is set. Without it, one loop. A setup with\nisolation is verified against its `verify_part`. Default: none.",
+          "description": "Isolation passes (PCB isolation milling, roadmap M5.9): with `side: outside` only, the\ntool runs `passes` loops around the regions (the copper), the first touching them, each\nfurther one the cut's width less `overlap` of it further out. The cut is as wide as the\ntool at the depth: a flat end mill's diameter, or a V-bit's or an engraver's width at\n`heights.bottom` below the stock top, which they cut into: a `heights.top` other than\nthe stock top is `unsupported`, as is any `heights.top` where the stock top is not known\nfrom the setup alone (a stock from a part or a mesh, or a cylinder). Gaps narrower\nthan that width are not cut (an `unreachable` warning with their places). It\ncuts in one level unless `heights.step_down` is set. Without it, one loop. A setup with\nisolation is verified against its `verify_part`. Default: none.",
           "anyOf": [
             {
               "$ref": "#/$defs/Isolation"

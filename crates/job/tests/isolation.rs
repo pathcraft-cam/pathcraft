@@ -32,6 +32,7 @@ fn job() -> Value {
         "tools": [
             tool("vbit", 1, json!({ "kind": "vbit", "d": 3.175, "angle": 30, "tip_d": 0.1 })),
             tool("ball", 2, json!({ "kind": "ball", "d": 1 })),
+            tool("flat", 3, json!({ "kind": "flat", "d": 0.8 })),
         ],
         "parts": [
             { "id": "copper", "source": { "path": "copper.svg", "sha256": "0".repeat(64), "format": "svg" } },
@@ -137,6 +138,58 @@ fn wrong_isolation_fields_are_refused_at_them() {
         errors(|op| op["linking"] = json!({ "lead_out": { "line": { "length": 1 } } })),
         [("unsupported", format!("{AT}/linking/lead_out"))]
     );
+}
+
+/// The job with setup edit `setup` and operation edit `op` applied.
+fn setup_errors(
+    setup: impl Fn(&mut Value),
+    op: impl Fn(&mut Value),
+) -> Vec<(&'static str, String)> {
+    let mut v = job();
+    setup(&mut v["setups"][0]);
+    op(&mut v["setups"][0]["operations"][0]);
+    Job::from_json(&v.to_string(), &machines())
+        .err()
+        .unwrap_or_default()
+        .iter()
+        .map(|e| (e.code, e.location.to_string()))
+        .collect()
+}
+
+#[test]
+fn a_cone_isolation_takes_a_top_only_where_it_is_the_stock_top() {
+    let top = |t: f64| move |op: &mut Value| op["heights"]["top"] = json!(t);
+    let keep = |_: &mut Value| {};
+    // Origin on the stock top: the stock top is 0, as the strategy takes it.
+    assert_eq!(setup_errors(keep, top(0.0)), []);
+    // Origin on the stock bottom: the stock top is the board's thickness.
+    let bottom = |s: &mut Value| s["wcs"]["origin"]["stock_corner"]["z"] = json!("bottom");
+    assert_eq!(setup_errors(bottom, top(1.6)), []);
+    assert_eq!(
+        setup_errors(bottom, top(0.0)),
+        [("unsupported", format!("{AT}/heights/top"))]
+    );
+    // An explicit origin 0.5 above the stock bottom.
+    let explicit = |s: &mut Value| s["wcs"]["origin"] = json!({ "explicit": [0, 0, 0.5] });
+    assert_eq!(
+        setup_errors(explicit, |op| op["heights"]["top"] = json!(1.1)),
+        []
+    );
+    // A stock from a part: its top is not known from the job alone, so any top is refused.
+    let from_part = |s: &mut Value| {
+        s["stock"]["shape"] = json!({ "from_part": { "part": "model", "offset": 0 } });
+    };
+    assert_eq!(setup_errors(from_part, keep), []);
+    assert_eq!(
+        setup_errors(from_part, top(0.0)),
+        [("unsupported", format!("{AT}/heights/top"))]
+    );
+    // A flat end mill takes any top: its width does not change with depth.
+    let flat = |op: &mut Value| {
+        op["tool"] = json!("flat");
+        op["heights"]["top"] = json!(-0.05);
+    };
+    assert_eq!(setup_errors(keep, flat), []);
 }
 
 #[test]

@@ -1167,10 +1167,11 @@ impl Shell {
             Some(p) => p.template["tool"].clone(),
             None => job["tools"].get(0).map_or(Value::Null, |t| t["id"].clone()),
         };
-        // The stock top in the setup's workpiece frame (for a new isolation's depth, M5.9).
-        let stock_top = self
-            .op_context(s, tool.as_str().unwrap_or_default())
-            .stock_top;
+        // The stock top in the setup's workpiece frame (for a new isolation's depth, M5.9),
+        // from the job, not the 3D view's scene, which may still show an earlier stock.
+        let stock_top = job["setups"]
+            .get(s)
+            .and_then(crate::pcb::stock_top_in_workpiece);
         let mut template = match &preset {
             Some(p) => p.template.clone(),
             None => json!({

@@ -95,10 +95,50 @@ pub fn isolation_bottom(stock_top: f64, copper: f64) -> f64 {
     ((stock_top - isolation_depth(copper)) * 1e6).round() / 1e6
 }
 
+/// The stock top of setup `setup` (the job's JSON) in its workpiece frame, read from the job
+/// itself so it is never older than the setup: a box stock's top less the WCS origin's height
+/// with an identity orientation, `None` otherwise. It mirrors the format's
+/// `Setup::stock_top_in_workpiece`, which validation compares an isolation's top with; a test
+/// keeps the two the same.
+pub(crate) fn stock_top_in_workpiece(setup: &Value) -> Option<f64> {
+    let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    if let Some(o) = setup["wcs"].get("orientation") {
+        let rows = o.as_array()?;
+        let same = rows.len() == 3
+            && rows.iter().zip(identity).all(|(r, i)| {
+                r.as_array().is_some_and(|r| {
+                    r.len() == 3 && r.iter().zip(i).all(|(v, i)| v.as_f64() == Some(i))
+                })
+            });
+        if !same {
+            return None;
+        }
+    }
+    let z = |v: &Value| v.get(2).and_then(Value::as_f64);
+    let stock = &setup["stock"]["shape"]["box"];
+    let (min, max) = (z(&stock["min"])?, z(&stock["max"])?);
+    let origin = &setup["wcs"]["origin"];
+    let origin_z = if origin == "stock_top_center" {
+        max
+    } else if let Some(c) = origin.get("stock_corner") {
+        match c["z"].as_str()? {
+            "top" => max,
+            "bottom" => min,
+            _ => return None,
+        }
+    } else if let Some(p) = origin.get("part_point") {
+        z(&p["point"])?
+    } else {
+        z(origin.get("explicit")?)?
+    };
+    let top = max - origin_z;
+    top.is_finite().then_some(top)
+}
+
 /// The template of a new profile on a stock of material `material`, with copper `copper` mm
 /// thick known: on a PCB stock, its isolation passes, and its heights with a bottom through
-/// the copper below the stock top `stock_top` (workpiece frame) when that is known (the 3D
-/// view's scene of the setup); `None` otherwise (the plain profile).
+/// the copper below the stock top `stock_top` (workpiece frame) when that is known
+/// ([`stock_top_in_workpiece`]); `None` otherwise (the plain profile).
 pub(crate) fn profile_template(
     material: &Value,
     copper: Option<f64>,
