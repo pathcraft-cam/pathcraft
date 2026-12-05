@@ -1,10 +1,20 @@
 {
   "dialects": {
     "linuxcnc": {
-      "floors": {}
+      "floors": {
+        "max_gouge_mm": 0.0,
+        "max_leftover_mm": 0.10000000149011612,
+        "max_warnings": 1.0,
+        "min_coverage_pct": 99.89166666666667
+      }
     }
   },
-  "floors": {},
+  "floors": {
+    "max_gouge_mm": 0.0,
+    "max_leftover_mm": 0.10000000149011612,
+    "max_warnings": 1.0,
+    "min_coverage_pct": 99.89166666666667
+  },
   "job": "job.json",
   "operations": [
     "isolate",
