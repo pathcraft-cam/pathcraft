@@ -1064,6 +1064,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
   spindle, such as the library's trim router, still gets an S word, which only names the speed to
   set), a spindle with discrete speeds (a trim router's dial) has no field, and a machine whose
   controller handles M6 (LinuxCNC) still gets one file per tool until a post writes M6.
+- Feeds lowered to a limit print 0.1 below it (`linking/feed.rs` `limit_feeds`, `FEED_ROUND`):
+  F999.9 for a 1000 mm/min axis, F799.9 for an 800 mm/min `max_plunge`. Exact-limit printing
+  needs the dialect's feed grid in linking (an exact 800 mm/min posts as F31.5 in inch, above
+  the limit).
 
 **Nesting** (the job format of M5.17; architecture §3 "Nesting")
 
