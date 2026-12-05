@@ -53,12 +53,12 @@ fn board(curves: Vec<Polyline>, tool: Tool) -> Context {
 fn outside(p: Vec3, [x0, y0, x1, y1]: [f64; 4]) -> f64 {
     let dx = (x0 - p.x).max(p.x - x1).max(0.0);
     let dy = (y0 - p.y).max(p.y - y1).max(0.0);
-    dx.hypot(dy)
+    (dx * dx + dy * dy).sqrt()
 }
 
 /// The width a 30° V-bit with a 0.1 mm tip cuts 0.1 mm deep.
 fn width() -> f64 {
-    0.1 + 2.0 * 0.1 * 15f64.to_radians().tan()
+    0.1 + 2.0 * 0.1 * pathcraft_geom::m::tan(pathcraft_geom::m::deg_to_rad(15.0))
 }
 
 /// Two passes with 40 % overlap around one pad: the first loop's centre half the width from
