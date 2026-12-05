@@ -182,9 +182,10 @@ fn without_f(text: &str) -> String {
 }
 
 /// A rest pocket with feed modulation, after a rough that left the corners (and, the second
-/// time, 0.3 mm on the walls): the oracle verifies the program against the in-process stock,
-/// with its engagement limit at the feeds given; the moves are the plain rest pocket's, the 2 mm
-/// tool's feeds vary within 0.2 to 3 times its cut feed (600) and the machine's `max_cut`.
+/// time, 0.3 mm on the walls): the program verifies with no finding and no gouge, its moves are
+/// the plain rest pocket's and it removes the same volume; only the 2 mm tool's feeds differ,
+/// slower than its cut feed (600) in the leftover and three times it in the air. (A pocket
+/// declares no engagement target, so the oracle does not judge the engagement itself.)
 #[test]
 fn a_modulated_rest_pass_verifies() {
     for allowance in [0.0, 0.3] {

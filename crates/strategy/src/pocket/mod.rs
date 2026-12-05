@@ -535,6 +535,22 @@ fn modulate_region(
         spacing: m.radius * FEED_SAMPLE_SPACING,
         max_samples: m.max_samples,
     };
+    // The counts must cover the chains exactly, level for level (rule 2: a mismatch is a bug
+    // here, never a chain left at the plain feed).
+    let total = per_level.iter().try_fold(0usize, |a, &n| a.checked_add(n));
+    if per_level.len() != levels.len() || total != Some(chains.len()) {
+        return Err(StrategyError::new(
+            code::INVALID_VALUE,
+            at,
+            format!(
+                "internal error: {} chains counted over {} levels for {} chains on {} levels",
+                total.map_or_else(|| "too many".to_owned(), |t| t.to_string()),
+                per_level.len(),
+                chains.len(),
+                levels.len()
+            ),
+        ));
+    }
     let mut rest = chains;
     for (&n, &z) in per_level.iter().zip(levels) {
         let (level, tail) = rest.split_at_mut(n.min(rest.len()));

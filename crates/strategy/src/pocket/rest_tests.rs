@@ -570,3 +570,112 @@ fn rest_with_feed_modulation_plans() {
         assert_eq!(ch.feed_scale.len() + 1, ch.points.len());
     }
 }
+
+/// The safety property itself, measured independently: after a flat or a ball Ø6 rough, at 1 %,
+/// 50 % and 99 % of the way up each layer of a rest pass (0.75 mm levels), the true scale of
+/// every move on the material there is never below the scale the plan gave it, so no move cuts
+/// a larger chip than the nominal one anywhere in its layer.
+#[test]
+fn a_rest_scale_is_never_above_the_true_scale_in_its_layer() {
+    for ball in [false, true] {
+        let curves = vec![square()];
+        let rc = ctx(curves.clone(), 6.0, "/setups/0/operations/0");
+        let rough = plan(&pocket(false, PocketPattern::Offset), &rc).unwrap();
+        let mut c = ctx(curves, 2.0, OP);
+        c.heights.step_down = Some(0.75);
+        let mut t = tool(6.0);
+        if ball {
+            t.cutter = Cutter::Ball { d: 6.0 };
+        }
+        let ip = Arc::new(InProcess::new(
+            OP,
+            stock(),
+            vec![Arc::new(Cut {
+                op_pointer: "/setups/0/operations/0".into(),
+                tool: t,
+                toolpath: rough.toolpath.clone(),
+            })],
+        ));
+        c.material = Some(ip.clone());
+        let kind = OpKind::Pocket(Pocket {
+            stepover: 0.4,
+            pattern: PocketPattern::Offset,
+            angle: 0.0,
+            direction: CutDirection::Climb,
+            rest: true,
+            feed_modulation: true,
+        });
+        let p = plan(&kind, &c).unwrap();
+        let region = &regions_from_loops(&[square()]).unwrap()[0];
+        let nominal = feed::nominal_engagement(0.4).unwrap();
+        let sampling = crate::engagement::Sampling {
+            spacing: FEED_SAMPLE_SPACING,
+            max_samples: MAX_FEED_SAMPLES,
+        };
+        let mut levels: Vec<f64> = p.toolpath.chains.iter().map(|ch| ch.points[0].z).collect();
+        levels.dedup();
+        let mut prev = stock().max.z;
+        let mut checked = 0;
+        for &z in &levels {
+            for frac in [0.01, 0.5, 0.99] {
+                let h = z + (prev - z) * frac;
+                let sec = ip.regions_at(UnitVec3::Z, h, 0.001).unwrap();
+                let mut mat = intersect(&sec, std::slice::from_ref(region)).unwrap();
+                for ch in p.toolpath.chains.iter().filter(|ch| ch.points[0].z == z) {
+                    let (s, after) =
+                        feed::modulate(ch, UnitVec3::Z, &mat, 1.0, nominal, sampling).unwrap();
+                    for (k, (&model, &truth)) in ch.feed_scale.iter().zip(&s.scales).enumerate() {
+                        checked += 1;
+                        assert!(
+                            model <= truth + 1e-6,
+                            "ball {ball} z {z} h {h} move {k}: model {model} truth {truth}"
+                        );
+                    }
+                    mat = after;
+                }
+            }
+            prev = z;
+        }
+        assert!(checked > 0);
+    }
+}
+
+/// Counts that do not cover the chains level for level are an internal error, not chains left
+/// at the plain feed.
+#[test]
+fn chain_counts_that_do_not_cover_the_chains_are_an_error() {
+    let (p, c) = modulated_rest();
+    let region = &regions_from_loops(&[square()]).unwrap()[0];
+    let z = p.toolpath.chains[0].points[0].z;
+    let n = p.toolpath.chains.len();
+    let m = Modulation {
+        radius: 1.0,
+        stepover: 0.4,
+        max_samples: MAX_FEED_SAMPLES,
+    };
+    for (levels, per_level) in [
+        (vec![z], vec![n - 1]),
+        (vec![z], vec![n + 1]),
+        (vec![z, z - 1.0], vec![n]),
+        (vec![z], vec![usize::MAX, 2]),
+    ] {
+        let mut chains = p.toolpath.chains.clone();
+        for ch in &mut chains {
+            ch.feed_scale.clear();
+        }
+        let e = modulate_region(
+            &c,
+            UnitVec3::Z,
+            region,
+            &levels,
+            &per_level,
+            &mut chains,
+            &m,
+            &mut Tally::default(),
+        )
+        .unwrap_err();
+        assert_eq!(e.code, code::INVALID_VALUE, "{per_level:?}");
+        assert!(e.message.starts_with("internal error:"), "{}", e.message);
+        assert!(chains.iter().all(|ch| ch.feed_scale.is_empty()));
+    }
+}
