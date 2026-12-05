@@ -12,6 +12,14 @@
 //! change no operation: an operation's contours are chosen in the selection mode its editor's
 //! *Select geometry* starts (M2d.1, `crate::geometry_mode`), during which a click goes to the
 //! mode alone.
+//!
+//! One selection state (M2g.6): the shell's [`Selection`] is the view's. A part or an operation
+//! selected in the job tree, the inspector or the view is the view's selection every frame
+//! ([`crate::view3d::View3d::follow_selection`]): the selected part's body is tinted with the
+//! accent and outlined by its silhouette, the hovered part's tinted lighter, and the selected
+//! operation's toolpath tinted. The inspector's *Picked in the 3D view* lists the picks that
+//! are the view's own (contours, a segment, an instance); *Clear picks* empties those and leaves
+//! the selected part.
 
 use crate::BottomTab;
 use crate::Selection;
@@ -32,6 +40,16 @@ pub fn curve_list(curves: &[usize]) -> String {
 }
 
 impl Shell {
+    /// The shell's selection is the view's (M2g.6): set before the view is drawn.
+    pub(crate) fn sync_view_selection(&mut self) {
+        let (part, op) = match &self.ws.selection {
+            Selection::Part(id) => (Some(id.as_str()), None),
+            Selection::Op(id) => (None, Some(id.as_str())),
+            _ => (None, None),
+        };
+        self.view.follow_selection(part, op);
+    }
+
     /// Shows the view's last click in the inspector, the job tree and the G-code tab.
     pub(crate) fn view_clicks(&mut self) {
         let Some(click) = self.view.take_click() else {
@@ -94,7 +112,8 @@ impl Shell {
     /// where an operation's contours are chosen, and Clear picks.
     pub(crate) fn picks_ui(&mut self, ui: &mut Ui) {
         let sel = self.view.selection().clone();
-        if sel.is_empty() {
+        // The selected part is the inspector's own subject; the group lists the view's picks.
+        if sel.contours.is_none() && sel.segment.is_none() && sel.instance.is_none() {
             return;
         }
         let op = matches!(self.ws.selection, Selection::Op(_));
@@ -116,9 +135,6 @@ impl Shell {
             "Picked in the 3D view",
             Some(&about),
             |ui| {
-                if let Some(id) = &sel.part {
-                    theme::label(ui, format!("Part {id}"));
-                }
                 if let Some((part, curves)) = &sel.contours {
                     theme::label(ui, format!("{} of {part}", crate::labels::contours(curves)));
                 }
