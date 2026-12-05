@@ -1,6 +1,7 @@
-//! M2d.6, short editor buttons (UI review 3): the footer shows *Apply* and *Cancel* (a new
-//! item's *Add* and *Cancel*) while their accessibility names stay specific ("Apply
-//! operation", "Cancel setup"), so that editors drawn together and the tests keep them apart.
+//! M2d.6, short editor buttons (UI review 3): the footer shows *Apply*, *Reset all* and
+//! *Close* (M2g.5; a new item's *Add* in place of *Apply*) while their accessibility names stay
+//! specific ("Apply operation", "Reset all: setup", "Close setup"), so that editors drawn
+//! together and the tests keep them apart.
 //! An item is deleted by the bin on its row in the job tree, never in its editor (D62, M2f.2).
 
 use super::*;
@@ -44,9 +45,10 @@ fn ran(h: &Harness<'_, Shell>, from: usize) -> Vec<(String, Value)> {
         .collect()
 }
 
-/// Every editor's footer shows one word per button and names each button specifically: an
-/// existing item's *Apply* and *Cancel*, a new item's *Add* and *Cancel*, the job's own editor
-/// *Apply* and *Cancel*; none has *Delete* (D62, M2f.2: the job tree deletes).
+/// Every editor's footer shows one word per button ("Reset all" two) and names each button
+/// specifically: an existing item's *Apply*, *Reset all* and *Close*, a new item's *Add*,
+/// *Reset all* and *Close*, the job's own editor *Apply* and *Reset all* (nothing to close to);
+/// none has *Delete* (D62, M2f.2: the job tree deletes).
 #[test]
 fn the_footer_shows_short_texts_under_specific_names() {
     let mut h = pocket_job();
@@ -55,60 +57,64 @@ fn the_footer_shows_short_texts_under_specific_names() {
         (
             &["Operation pocket"],
             "Apply operation",
-            "Cancel operation",
+            "Close operation",
             false,
         ),
         // The job's one setup is quiet (M2c.10): its properties.
         (
             &["Properties of top"],
             crate::editors::APPLY_PROPERTIES,
-            "Cancel properties",
+            "Close properties",
             false,
         ),
-        (&["Part plate"], "Apply part", "Cancel part", false),
-        (&["Tool flat6"], "Apply tool", "Cancel tool", false),
+        (&["Part plate"], "Apply part", "Close part", false),
+        (&["Tool flat6"], "Apply tool", "Close tool", false),
         (
             &["Toolpaths", "Add pocket"],
             "Add the operation",
-            "Cancel new operation",
+            "Close new operation",
             true,
         ),
         (
             &["Job", "Add setup"],
             "Add the setup",
-            "Cancel new setup",
+            "Close new setup",
             true,
         ),
         (
             &["Job", "Add tool"],
             "Add the tool",
-            crate::editors::CANCEL_NEW_TOOL,
+            crate::editors::CLOSE_NEW_TOOL,
             true,
         ),
     ];
-    for (open, apply, cancel, new) in cases {
+    for (open, apply, close, new) in cases {
         for label in open {
             click(&mut h, label);
         }
         let first = |name: &str| short_text(name).to_owned();
         assert_eq!(shown_text(&h, apply), [first(apply)], "{apply}");
-        assert_eq!(shown_text(&h, cancel), [first(cancel)], "{cancel}");
+        assert_eq!(shown_text(&h, close), ["Close"], "{close}");
+        let reset = reset_label(close);
+        assert_eq!(shown_text(&h, &reset), [RESET_ALL], "{reset}");
         assert!(
             h.query_by_label_contains("Delete").is_none(),
             "an editor has no Delete ({apply})"
         );
-        // A new item's editor closes with its Cancel.
+        // A new item's editor closes with its Close.
         if new {
-            click(&mut h, cancel);
+            click(&mut h, close);
         }
     }
     assert_eq!(short_text("Apply operation"), "Apply");
     assert_eq!(short_text("Add the operation"), "Add");
-    assert_eq!(short_text("Cancel new tool"), "Cancel");
-    // The job's own editor (nothing selected, M2c.9).
+    assert_eq!(short_text("Close new tool"), "Close");
+    // The job's own editor (nothing selected, M2c.9): no Close.
     let mut s = Script::new(&mut h);
     crate::harness::click_tree_space(&mut s);
     assert_eq!(shown_text(&h, crate::editors::APPLY_JOB), ["Apply"]);
+    assert_eq!(shown_text(&h, "Reset all: job"), [RESET_ALL]);
+    assert!(h.query_by_label("Close job").is_none());
     assert!(h.query_by_label_contains("Delete").is_none());
 }
 
@@ -261,8 +267,8 @@ fn the_bin_removes_each_kind_with_its_command_and_undo_restores_it() {
     h.get_by_label_contains("Undo brings it back\nShortcut: Delete\nRuns job.edit");
 }
 
-/// Two editors drawn side by side keep their buttons apart: each shows "Apply" and "Cancel",
-/// and each button's accessibility name is its own editor's.
+/// Two editors drawn side by side keep their buttons apart: each shows "Apply", "Reset all"
+/// and "Close", and each button's accessibility name is its own editor's.
 #[test]
 fn two_editors_side_by_side_keep_distinct_names() {
     let state = FooterState {
@@ -270,19 +276,24 @@ fn two_editors_side_by_side_keep_distinct_names() {
         elsewhere: 0,
         locating: false,
         choosing: false,
+        prompting: false,
     };
     let footers = [
         FooterButtons {
             apply: "Apply operation",
-            close: None,
+            close: "Close operation",
+            closable: true,
+            new: false,
         },
         FooterButtons {
             apply: "Apply setup",
-            close: None,
+            close: "Close setup",
+            closable: true,
+            new: false,
         },
     ];
     let mut h = crate::harness::egui_kittest::Harness::builder()
-        .with_size(egui::vec2(900.0, 200.0))
+        .with_size(egui::vec2(1200.0, 200.0))
         .build_ui(move |ui| {
             crate::theme::apply(ui.ctx());
             ui.columns(2, |c| {
@@ -295,19 +306,20 @@ fn two_editors_side_by_side_keep_distinct_names() {
             });
         });
     h.run();
-    let names = [
-        "Apply operation",
-        "Cancel operation",
-        "Apply setup",
-        "Cancel setup",
-    ];
-    for name in names {
+    for (name, text) in [
+        ("Apply operation", "Apply"),
+        ("Reset all: operation", RESET_ALL),
+        ("Close operation", "Close"),
+        ("Apply setup", "Apply"),
+        ("Reset all: setup", RESET_ALL),
+        ("Close setup", "Close"),
+    ] {
         // Found once: `get_by_label` fails on two widgets of one name.
         let node = h.get_by_label(name);
         let shown = texts_in(h.output(), node.rect());
-        assert_eq!(shown, [short_text(name)], "{name}");
+        assert_eq!(shown, [text], "{name}");
     }
-    let left = h.get_by_label("Cancel operation").rect();
+    let left = h.get_by_label("Close operation").rect();
     let right = h.get_by_label("Apply setup").rect();
     assert!(left.right() < right.left(), "{left:?} {right:?}");
 }

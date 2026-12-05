@@ -338,6 +338,12 @@ pub(crate) struct Workspace {
     pub last_result: Option<String>,
     pub selection: Selection,
     pub forms: BTreeMap<String, Form>,
+    /// The editor (its form's key) whose *Close* asks what to do with its changes not applied
+    /// yet (M2g.5): *Apply*, *Discard* or keep editing.
+    pub close_prompt: Option<String>,
+    /// The editor whose prompt's *Apply* was clicked, and the pass it was clicked in: it
+    /// closes once the apply went through (M2g.5, `crate::editors`).
+    pub close_after: Option<(String, u64)>,
     pub focus: Option<Focus>,
     /// The places in the command log of the checks run on leaving an editor's field (M2b.20),
     /// so that tests tell them from an apply's own check.
