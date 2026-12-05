@@ -65,8 +65,9 @@ use pathcraft_geom::Vec3;
 use pathcraft_tool::Cutter;
 use std::fmt;
 
-/// The bull-nose edge solve's tolerance (mm): the height it returns lies at or above the exact
-/// edge contact (the cutter never penetrates the edge) and at most this much above it.
+/// The edge solve's tolerance (mm), for the bull-nose and the cone kinds: the height it returns
+/// lies at or above the exact edge contact (the cutter never penetrates the edge) and at most
+/// this much above it.
 pub const EDGE_SOLVE_TOL: f64 = 1e-7;
 
 /// Golden-section steps before the bull-nose edge solve stops; the bracket is down to rounding
@@ -90,7 +91,8 @@ pub struct Contact {
     /// The tool tip, on the drop line.
     pub tip: Vec3,
     /// The point of the mesh the cutter touches. Its height is `tip.z + profile(ρ)` (within
-    /// rounding, and within [`EDGE_SOLVE_TOL`] below that for a bull-nose edge contact).
+    /// rounding, and within [`EDGE_SOLVE_TOL`] below that for an edge contact of a bull-nose or
+    /// a cone).
     pub point: Vec3,
     /// The touched triangle's index in the mesh.
     pub triangle: usize,
