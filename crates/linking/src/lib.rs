@@ -595,7 +595,7 @@ fn taken_links<'a>(
     if retracting + refused.other > 0 {
         let mut parts = Vec::new();
         for (n, what) in [
-            (refused.unoffered, "the operation offers no link (it does not cut along a surface there, or the cutter leaves the part between them)".to_owned()),
+            (refused.unoffered, "the operation offers no link (an operation that cuts along a surface says why in its `keep_down_withheld` note; others offer none)".to_owned()),
             (refused.budget, format!("the cuts lie more than the keep-down budget of {} mm apart", budget)),
             (refused.below, "the link would dip below both of its ends".to_owned()),
             (refused.steep, format!("the link descends more steeply than the entry allows ({steepest}°)")),

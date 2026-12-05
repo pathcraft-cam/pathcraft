@@ -310,18 +310,22 @@ only along the tool axis (a retract, or a descent that stops 1.0 mm above the si
 or only across it at `safe_z`, never both: some controllers move each axis independently during
 G0 ("dog-leg", [oracle.md](oracle.md) §2), and a single-axis or constant-height rapid cannot
 dog-leg into anything. `retract: keep_down` links (D77) are feed moves (G1, within the machine's
-feed limits) between two consecutive cuts of one operation, which the oracle checks like any
-cut. A link follows the surface the operation cuts (drop-cutter and waterline: the drop-cutter
-surface of the part plus its allowance), never a chord across it; its ends lie at most a budget
-of three tool diameters apart, measured in the plane; no point of it lies more than 0.01 mm
-below the lower of its ends, so a waterline link descends at most from one level to the next
-(along the surface, or beside a near-vertical wall across at the upper level, checked like a
-loop's move, and straight down) and never reaches down to a floor beside a wall; and, since it
-may run through material the operation has not cut yet, its descending moves run at the entry's
-feed (plunge or ramp) and no steeper than the entry may (the tool's ramp limit for a plunge
-entry, the ramp's or helix's angle otherwise). A link that does not meet all of these is not
-taken: the tool retracts fully, and an info counts those retracts. Rapids are the one move a
-machine makes at full speed without thought, so their rule must be the simplest to verify.
+feed limits) between two consecutive cuts of one drop-cutter or waterline operation, which the
+oracle checks like any cut. A link follows the drop-cutter surface of the part plus its
+allowance, never a chord across it; beside a near-vertical wall a waterline link instead runs
+across at the upper level, checked clear of the part like a loop's move, and straight down
+onto the next level. Its ends lie at most three tool diameters apart, measured in the plane,
+and its straight way in the plane stays inside the operation's boundary. No point of it lies
+more than 0.01 mm below the lower of its two ends, both of which the operation's own cuts
+reach, so no link move, level and rising ones included, cuts deeper below the stock top than
+the deeper of those two cuts; the material it crosses may be uncut stock (across a band a
+slope limit leaves out, or outside a waterline loop), and the oracle judges it as cut. A
+waterline link joins two loops of one level or of consecutive levels only. Descending moves
+run at the entry's feed (plunge or ramp) and no steeper than the entry may (the tool's ramp
+limit for a plunge entry, the ramp's or helix's angle otherwise); level and rising moves run
+at the cut feed. A link that does not meet all of these is not taken: the tool retracts fully,
+and infos count those retracts by reason. Rapids are the one move a machine makes at full speed
+without thought, so their rule must be the simplest to verify.
 Clearance-based rapids (closer than `safe_z` over cleared stock) are a later opt-in mode that
 needs its own owner decision.
 

@@ -1201,3 +1201,141 @@ fn keep_down_links_cross_the_left_out_ring_on_the_surface_not_on_a_chord() {
     // The passes themselves are the same with and without.
     assert_eq!(plan(&r, &off, &part).unwrap().toolpath.chains, *chains);
 }
+
+#[test]
+fn keep_down_links_stay_inside_a_region_boundary_and_out_of_its_holes() {
+    // The square boundary with a square hole of `a_region_boundary_with_a_hole_keeps_the_centre_inside`:
+    // across the 8 x 8 mm hole the passes split, and their pieces lie within the keep-down budget
+    // of each other, but a straight link across the hole would leave the boundary. No link is
+    // offered there, and the info says why.
+    let part = cuboid(v3(-20.0, -20.0, -5.0), v3(20.0, 20.0, 0.0));
+    let stock = Aabb3 {
+        min: v3(-20.0, -20.0, -5.0),
+        max: v3(20.0, 20.0, 1.0),
+    };
+    let sq = |h: f64| {
+        Polyline::new(
+            vec![
+                Vertex::line(v2(-h, -h)),
+                Vertex::line(v2(h, -h)),
+                Vertex::line(v2(h, h)),
+                Vertex::line(v2(-h, h)),
+            ],
+            true,
+        )
+        .unwrap()
+    };
+    let mut r = raster(1.0);
+    r.boundary = Boundary::Regions(vec![Region::new(sq(10.0), vec![sq(4.0)]).unwrap()]);
+    let mut c = ctx(stock, FLAT);
+    c.keep_down = true;
+    let plan = plan(&r, &c, &part).unwrap();
+    assert!(plan.toolpath.chains.len() >= 3);
+    let chains = &plan.toolpath.chains;
+    for l in &plan.toolpath.links {
+        let ch = &chains[l.after];
+        let mut a = ch.points[ch.points.len() - 1 - l.exit];
+        for &b in &l.points {
+            for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let p = (a + (b - a) * t).xy();
+                assert!(p.x.abs() >= 4.0 - 1e-9 || p.y.abs() >= 4.0 - 1e-9, "{p:?}");
+            }
+            a = b;
+        }
+    }
+    let withheld: Vec<&Diagnostic> = plan
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == links::KEEP_DOWN_WITHHELD)
+        .collect();
+    assert_eq!(withheld.len(), 1, "{:?}", plan.diagnostics);
+    assert!(
+        withheld[0]
+            .message
+            .contains("where the way between them leaves the boundary"),
+        "{}",
+        withheld[0].message
+    );
+}
+
+/// A mushroom: a 12 x 12 mm cap 2 mm thick on a 2 x 2 mm stem, 8 mm above a plate.
+fn mushroom() -> Mesh {
+    let mut b = Builder::default();
+    b.cuboid(v3(-15.0, -15.0, -2.0), v3(15.0, 15.0, 0.0));
+    b.cuboid(v3(-1.0, -1.0, 0.0), v3(1.0, 1.0, 8.0));
+    b.cuboid(v3(-6.0, -6.0, 8.0), v3(6.0, 6.0, 10.0));
+    b.mesh()
+}
+
+#[test]
+fn keep_down_links_over_an_overhang_ride_on_its_shadow() {
+    // Drop-cutter sees the part from above: the cap's overhang shadows the stem and the plate
+    // beneath it, so a link that crosses the cap rides on its top and on its edges' shadow and
+    // never reaches under it. One-way passes over a band 8 mm wide: each pass is a chain, and
+    // a link runs back diagonally from its end to the next pass's start, over the plate, onto
+    // the cap's edge and across its top.
+    let part = mushroom();
+    let stock = Aabb3 {
+        min: v3(-12.0, -12.0, -2.0),
+        max: v3(12.0, 12.0, 11.0),
+    };
+    let mut c = ctx(stock, BALL);
+    c.keep_down = true;
+    let mut r = raster(2.0);
+    r.pattern = FacingPattern::OneWay;
+    r.boundary = rect(v2(-4.0, -10.0), v2(4.0, 10.0));
+    let p = plan(&r, &c, &part).unwrap();
+    assert!(p.toolpath.chains.len() >= 8);
+    assert_eq!(p.toolpath.links.len(), p.toolpath.chains.len() - 1);
+    let surface = cl(&part, BALL, -2.0);
+    let chains = &p.toolpath.chains;
+    for l in &p.toolpath.links {
+        let ch = &chains[l.after];
+        let mut a = ch.points[ch.points.len() - 1 - l.exit];
+        let to = chains[l.after + 1].points[0];
+        let low = a.z.min(to.z);
+        for &b in &l.points {
+            for i in 0..=16 {
+                let q = a + (b - a) * (i as f64 / 16.0);
+                let z = surface(q.xy()).unwrap();
+                // On or above the surface (the cap's top where the cap is above), never under
+                // the cap: within the cap's footprint grown by the radius the tip rides at or
+                // above its top.
+                assert!(z - q.z <= CHORD_TOL, "{q}: surface at {z}");
+                if q.x.abs() < 6.0 && q.y.abs() < 6.0 {
+                    assert!(q.z >= 10.0 - CHORD_TOL, "{q} under the cap");
+                }
+                assert!(q.z >= low - crate::KEEP_DOWN_BELOW, "{q} below both ends");
+            }
+            a = b;
+        }
+    }
+}
+
+#[test]
+fn a_link_cuts_no_deeper_below_the_stock_top_than_the_deeper_cut_it_joins() {
+    // The ringed dome from the full stock box (nothing cut before): a link over the left-out
+    // ring runs through uncut stock, from the stock top down to the surface. Its axial depth
+    // below the stock top is bounded by the deeper of the two pass points it joins, since no
+    // point of it lies below the lower end (within KEEP_DOWN_BELOW).
+    let (part, c, r) = ringed_dome();
+    let p = plan(&r, &c, &part).unwrap();
+    let top = c.stock.max.z;
+    let chains = &p.toolpath.chains;
+    let mut deepest: f64 = 0.0;
+    for l in &p.toolpath.links {
+        let ch = &chains[l.after];
+        let from = ch.points[ch.points.len() - 1 - l.exit];
+        let to = chains[l.after + 1].points[0];
+        let ends = top - from.z.min(to.z);
+        let depth = l
+            .points
+            .iter()
+            .map(|q| top - q.z)
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert!(depth <= ends + crate::KEEP_DOWN_BELOW, "{depth} vs {ends}");
+        deepest = deepest.max(depth);
+    }
+    // Through more than 3.5 mm of uncut stock over the ring.
+    assert!(deepest > 3.5, "{deepest}");
+}

@@ -1333,3 +1333,60 @@ fn hemisphere_links_stay_between_their_levels() {
     assert_eq!(across.points[0].z, plan.toolpath.chains[7].points[0].z);
     assert_eq!(across.points[1], plan.toolpath.chains[8].points[0]);
 }
+
+#[test]
+fn keep_down_links_only_consecutive_levels_when_a_slope_limit_leaves_levels_out() {
+    // A plateau with a steep rim (z 12 to 9 at r 4 to 5), a gentle slope (9 down to 4 at r 12)
+    // and a steep foot (4 down to 1 at r 13). Steeper than 60° only, step 1: the loops on the
+    // rim and on the foot are kept, the levels between have none, so the last rim loop and the
+    // first foot loop are not consecutive levels and get no link, and the info says why.
+    let part = height_field(16.0, 128, |x, y| {
+        let r = (x * x + y * y).sqrt();
+        if r < 4.0 {
+            12.0
+        } else if r < 5.0 {
+            12.0 - 3.0 * (r - 4.0)
+        } else if r < 12.0 {
+            9.0 - 5.0 * (r - 5.0) / 7.0
+        } else if r < 13.0 {
+            4.0 - 3.0 * (r - 12.0)
+        } else {
+            1.0
+        }
+    });
+    let mut c = ctx(stock(16.0, 12.0), Cutter::Ball { d: 2.0 }, step(1.0));
+    c.keep_down = true;
+    let w = Waterline {
+        slope: Some(Slope {
+            min_deg: Some(60.0),
+            max_deg: None,
+        }),
+        flat_levels: false,
+        ..Waterline::default()
+    };
+    let plan = super::plan(&w, &c, &part).unwrap();
+    links_bounded(&plan);
+    let chains = &plan.toolpath.chains;
+    for l in &plan.toolpath.links {
+        let a = chains[l.after].points[0].z;
+        let b = chains[l.after + 1].points[0].z;
+        assert!(a - b <= 1.0 + 1e-9, "a link from level {a} to {b}");
+    }
+    let zs: Vec<f64> = chains.iter().map(|c| c.points[0].z).collect();
+    let gap = zs.windows(2).any(|w| w[0] - w[1] > 1.0 + 1e-9);
+    assert!(
+        gap,
+        "the levels between the rim and the foot are kept: {zs:?}"
+    );
+    let note = plan
+        .diagnostics
+        .iter()
+        .find(|d| d.code == crate::dropcutter::links::KEEP_DOWN_WITHHELD)
+        .unwrap_or_else(|| panic!("{:?}", plan.diagnostics));
+    assert!(
+        note.message
+            .contains("the link would descend by more than one level"),
+        "{}",
+        note.message
+    );
+}

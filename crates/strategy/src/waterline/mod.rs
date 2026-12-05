@@ -34,8 +34,10 @@
 //! two loops within the keep-down budget the strategy offers a link along the drop-cutter surface
 //! of the part plus the allowance (`dropcutter::links`), which replaces the loop's exit. Where
 //! that surface would take the link below the lower loop (beside a near-vertical wall) and the
-//! next loop lies one step down at most, the link runs across at the upper level, certified
-//! clear like a loop's move, and straight down onto the next loop (`level_links`).
+//! next loop lies on the next level, the link runs across at the upper level, certified clear
+//! like a loop's move, and straight down onto the next loop (`level_links`). A link joins two
+//! loops of one level or of consecutive levels only: where a slope limit leaves levels out
+//! between them, they retract.
 //!
 //! `refine` adds vertices where a move would touch the part; `tighten` adds them where a move
 //! passes inside the boundary (the chord across an inside corner of the free space), until
@@ -607,8 +609,8 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
     }
 
     let mut chains: Vec<Chain> = Vec::new();
-    // Each chain's level and the check cutter's limit there.
-    let mut chain_levels: Vec<(f64, f64)> = Vec::new();
+    // Each chain's level: its index in `levels`, its height and the check cutter's limit there.
+    let mut chain_levels: Vec<(usize, f64, f64)> = Vec::new();
     let mut missed: Vec<Missed> = Vec::new();
     let (mut untraced, mut stopped, mut unreached) = (Vec::new(), Vec::new(), Vec::new());
     let mut slack: Vec<Spot> = Vec::new();
@@ -694,7 +696,7 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
                 )
                 .map_err(drop_err)?,
             );
-            chain_levels.push((z, limit));
+            chain_levels.push((li, z, limit));
         }
     }
 
@@ -778,13 +780,31 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
     }
     let links = if ctx.keep_down {
         ctx.checkpoint()?;
-        let (mut links, notes) =
+        use crate::dropcutter::links::Withheld;
+        let (offered, notes) =
             crate::dropcutter::links::offer_for(ctx, &bvh, part, a_xy, a_z, bottom, &chains)?;
         diagnostics.extend(notes);
-        links.extend(
-            level_links(&chains, &chain_levels, &links, &probe, step, d).map_err(drop_err)?,
-        );
+        let mut withheld = offered.withheld;
+        // A link joins one level to the same or the next one only: where a slope limit leaves
+        // levels out between two loops, a surface link would descend by several steps.
+        let mut links = Vec::new();
+        for l in offered.links {
+            if adjacent(&chain_levels, l.after) {
+                links.push(l);
+            } else {
+                withheld.push((l.after, Withheld::Levels));
+            }
+        }
+        for after in 0..chains.len().saturating_sub(1) {
+            if !adjacent(&chain_levels, after) && !withheld.iter().any(|w| w.0 == after) {
+                withheld.push((after, Withheld::Levels));
+            }
+        }
+        links.extend(level_links(&chains, &chain_levels, &links, &probe, d).map_err(drop_err)?);
         links.sort_by_key(|l| l.after);
+        diagnostics.extend(crate::dropcutter::links::withheld_note(
+            op, &withheld, &links,
+        ));
         links
     } else {
         Vec::new()
@@ -956,20 +976,28 @@ fn pieces(ring: &[Vec2], inside: &[bool]) -> Vec<(Vec<Vec2>, bool)> {
     out
 }
 
+/// Whether the chain `after` and the one after it lie on the same level or on consecutive
+/// levels (`levels` holds each chain's level index, height and limit).
+fn adjacent(levels: &[(usize, f64, f64)], after: usize) -> bool {
+    match (levels.get(after), levels.get(after + 1)) {
+        (Some(&(a, ..)), Some(&(b, ..))) => b == a || b == a + 1,
+        _ => false,
+    }
+}
+
 /// The links from one level down to the next where the drop-cutter surface gives none (beside
 /// a near-vertical wall the surface just outside the lower loop lies below it, and a link along
 /// it would reach below the level, `dropcutter::links`): across at the upper level to above the
 /// next loop's start, the move certified clear of the part with the check cutter at the upper
-/// level's limit as every loop move is (`refine`), then straight down onto it, one step down at
-/// most. The next loop's start is a free cutter location, and one stays free when raised, so
-/// the move down touches no part. `chains` with their levels and limits, the links already
-/// offered, the step down and the tool's diameter (for the budget).
+/// level's limit as every loop move is (`refine`), then straight down onto it, one level down.
+/// The next loop's start is a free cutter location, and one stays free when raised, so the move
+/// down touches no part. `chains` with their levels (index, height, limit), the links already
+/// offered and the tool's diameter (for the budget).
 fn level_links(
     chains: &[Chain],
-    levels: &[(f64, f64)],
+    levels: &[(usize, f64, f64)],
     offered: &[crate::Link],
     probe: &Probe,
-    step: f64,
     d: f64,
 ) -> Result<Vec<crate::Link>, DropError> {
     let budget = crate::keep_down_budget(d);
@@ -977,11 +1005,12 @@ fn level_links(
     let mut out = Vec::new();
     for (after, pair) in chains.windows(2).enumerate() {
         let [chain, next] = pair else { continue };
-        let (Some(&(z, limit)), Some(&(below, _))) = (levels.get(after), levels.get(after + 1))
+        let (Some(&(level, z, limit)), Some(&(next_level, below, _))) =
+            (levels.get(after), levels.get(after + 1))
         else {
             continue;
         };
-        if have.contains(&after) || !(below < z && z - below <= step + SAME_LEVEL) {
+        if have.contains(&after) || next_level != level + 1 || below >= z {
             continue;
         }
         let exit = crate::dropcutter::links::exit_len(&chain.points);

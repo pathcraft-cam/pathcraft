@@ -108,7 +108,8 @@
 //! **Keep-down links** (`retract: keep_down`): between two chains whose ends lie within the
 //! keep-down budget the strategy offers a link along this surface, without the slope mask
 //! ([`links`]): a pass that crosses a band of the other slope range stays down across it.
-//! Rest finishing offers none.
+//! The straight way between the two cuts in the plane stays inside the boundary, as a zigzag
+//! join's does. Rest finishing offers none.
 //!
 //! **Rest finishing** (`rest`): only the cutter locations where the earlier operations of the
 //! setup left material above the cutter are kept, each run its own chain, entered and left
@@ -642,11 +643,19 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
         .collect();
     let links = if ctx.keep_down {
         ctx.checkpoint()?;
-        let offered = links::offer(&chains, &mut surf, spacing, crate::keep_down_budget(d))
-            .map_err(drop_err)?;
+        // The straight way between two cuts stays inside the boundary, as a zigzag join does.
+        let offered = links::offer(
+            &chains,
+            &mut surf,
+            spacing,
+            crate::keep_down_budget(d),
+            &|a, b| inside(&rings, a, b),
+        )
+        .map_err(drop_err)?;
         if offered.exhausted {
             diagnostics.push(links::exhausted_note(op));
         }
+        diagnostics.extend(links::withheld_note(op, &offered.withheld, &offered.links));
         offered.links
     } else {
         Vec::new()
