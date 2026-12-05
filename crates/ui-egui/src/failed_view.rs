@@ -84,7 +84,7 @@ impl Shell {
                 self.view
                     .operations()
                     .iter()
-                    .map(|o| (o.op.clone(), crate::simulation::op_label(&j.job, &o.op)))
+                    .map(|o| (o.op.clone(), legend_label(&j.job, &o.op)))
                     .collect()
             })
             .unwrap_or_default();
@@ -150,5 +150,22 @@ impl Shell {
         self.sync_stock(false);
         self.view.playback_settle();
         true
+    }
+}
+
+/// Operation `id` as the 3D view's legend names it: as the timeline does (`finish · Raster
+/// finishing`), and with the slope range it is limited to (M2g.8, `finish · Raster finishing
+/// · flatter than 45°`).
+pub(crate) fn legend_label(job: &Value, id: &str) -> String {
+    let label = crate::simulation::op_label(job, id);
+    let op = job["setups"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|s| s["operations"].as_array().into_iter().flatten())
+        .find(|o| o["id"] == id);
+    match op.and_then(crate::labels::slope_range) {
+        Some(range) => format!("{label} · {range}"),
+        None => label,
     }
 }

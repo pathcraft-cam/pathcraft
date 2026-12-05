@@ -705,12 +705,17 @@ fn clearance_text(setup: &Value, u: Units) -> String {
 }
 
 /// An operation's one key value: its bottom and its tool's T number ("to -4 mm · T1"); its
-/// kind in words first when its id does not say it.
+/// kind in words first when its id does not say it, and the slope range a raster or waterline
+/// is limited to after it ("Waterline · steeper than 45° · T1", M2g.8).
 fn op_value(job: &Value, op: &Value, id: &str, kind: &str, u: Units) -> String {
     let mut parts = Vec::new();
     let words = labels::op_kind(kind);
     if !id.eq_ignore_ascii_case(kind) && !id.eq_ignore_ascii_case(&words) {
         parts.push(words);
+    }
+    // The slope range a raster or waterline is limited to (M2g.8): "steeper than 45°".
+    if let Some(range) = labels::slope_range(op) {
+        parts.push(range);
     }
     if let Some(b) = op["heights"]["bottom"].as_f64() {
         parts.push(format!("to {}", u.len(b)));
