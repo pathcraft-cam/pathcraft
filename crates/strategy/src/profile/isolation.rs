@@ -37,16 +37,26 @@ pub(crate) struct Passes {
     pub lift_out: bool,
 }
 
+/// What [`Passes::of`] needs of the operation's heights: its top (`heights.top`, or the stock
+/// top) and its depth below that.
+pub(crate) struct Depth {
+    pub top: f64,
+    pub depth: f64,
+}
+
 impl Passes {
-    /// The passes of `profile` with `ctx`'s tool, cutting `depth` mm deep; `None` without
-    /// `isolation`. An inside or on profile, a pass count or overlap out of range and a cutter
-    /// isolation does not cut with are errors at their fields (the job's validation says the
-    /// same; rule 2).
+    /// The passes of `profile` with `ctx`'s tool, cutting from `d.top` `d.depth` mm deep;
+    /// `None` without `isolation`. An inside or on profile, a pass count or overlap out of
+    /// range and a cutter isolation does not cut with are errors at their fields (the job's
+    /// validation says the same; rule 2). A V-bit or an engraver meets the copper at the stock
+    /// top, where it is widest: a `heights.top` below it would take the width too narrow and
+    /// cut into the copper, so a top other than the stock top is `unsupported` for them.
     pub(crate) fn of(
         profile: &Profile,
         ctx: &Context,
-        depth: f64,
+        d: &Depth,
     ) -> Result<Option<Passes>, StrategyError> {
+        let depth = d.depth;
         let Some(iso) = &profile.isolation else {
             return Ok(None);
         };
@@ -94,8 +104,23 @@ impl Passes {
                 ));
             }
         };
+        let stock_top = ctx.stock.max.z;
+        if cone && (d.top - stock_top).abs() > EPS {
+            return Err(StrategyError::new(
+                code::UNSUPPORTED,
+                format!("{}/heights/top", ctx.op_pointer),
+                format!(
+                    "isolation with a {} cuts into the stock top ({stock_top}), where the \
+                     cutter meets the copper at its widest: a top of {} is not supported; \
+                     remove `heights.top`",
+                    tool.cutter.kind_name(),
+                    d.top
+                ),
+            ));
+        }
+        // The profile's depth is within the flute length (checked before).
         let width = if cone {
-            crate::engrave::cut_width(tool, depth.min(tool.flute_length))
+            crate::engrave::cut_width(tool, depth)
         } else {
             Some(tool.effective_diameter())
         };

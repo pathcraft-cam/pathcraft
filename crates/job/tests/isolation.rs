@@ -128,6 +128,11 @@ fn wrong_isolation_fields_are_refused_at_them() {
         }),
         [("invalid_value", format!("{AT}/kind/profile/tabs"))]
     );
+    // A cone cuts into the stock top (the lead's review, B2).
+    assert_eq!(
+        errors(|op| op["heights"]["top"] = json!(-0.05)),
+        [("unsupported", format!("{AT}/heights/top"))]
+    );
     assert_eq!(
         errors(|op| op["linking"] = json!({ "lead_out": { "line": { "length": 1 } } })),
         [("unsupported", format!("{AT}/linking/lead_out"))]

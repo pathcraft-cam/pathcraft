@@ -714,22 +714,30 @@ const PCB_OVERLAP: f64 = 0.4;
 const PCB_TOL: f64 = 0.004;
 
 /// The isolated board of `34-pcb-isolation`, modelled without the strategy and without
-/// `pathcraft-tool`: the 50 × 30 × 1.6 mm board minus what the cutters sweep.
+/// `pathcraft-tool`: the 50 × 30 × 1.6 mm board minus what the cutters sweep, never its copper.
 ///
 /// - Isolation: a V-bit with a 0.1 mm tip and a 30° included angle, 0.1 mm deep, is
 ///   `w = 0.1 + 2 · 0.1 · tan 15°` wide at the surface. Pass `k` runs with its centre
-///   `o_k = w/2 + k · 0.6 w` from the copper, so at the height `h` above its tip, where the bit's
-///   radius is `r(h) = 0.05 + h · tan 15°`, it sweeps the points whose distance `d` from the
-///   copper lies within `o_k ± r(h)`. That holds for the distance to each shape on its own (the
-///   nearest one gives `d`), so each shape's annulus is one cut: where two shapes lie closer
-///   than the cut is wide, the model removes the gap the tool cannot pass, which is the
-///   leftover the strategy reports. The grooves are stairs of [`PCB_STEPS`] steps of 0.01 mm,
-///   each as wide as the bit at the step's top, grown by [`PCB_TOL`] each way and never into
-///   the copper: the stair holds every groove.
+///   `o_k = w/2 + k · 0.6 w` from the copper (all of it together: where two shapes lie closer
+///   than that, the loop goes round both), so at the height `h` above its tip, where the bit's
+///   radius is `r(h) = 0.05 + h · tan 15°`, it sweeps only points whose distance `d` from the
+///   copper lies within `o_k ± r(h)`. The model removes exactly those, grown by [`PCB_TOL`] each
+///   way: for each shape, the band within `o_k + r` of it, less the points within `o_k − r` of
+///   any shape (each shape's own copper among them), by `geom::difference` of the shapes'
+///   offsets drawn by hand (a rectangle's sides moved out with arcs at its corners, a circle's
+///   radius grown). So no copper is ever removed, and the gap the tool cannot pass, nearer
+///   than `o_k − r` to no shape, is removed only where it is that far from both: the leftover
+///   the strategy reports there. The grooves are stairs of [`PCB_STEPS`] steps of 0.01 mm,
+///   each as wide as the bit at the step's top: the stair holds every groove.
 /// - The outline: a 2 mm flat end mill around the 48 × 28 mm rectangle, through the board,
 ///   clears everything outside it (the rectangle lies 1 mm inside the stock's edges).
 fn isolated_board() -> Mesh {
+    use pathcraft_geom::OffsetLimits;
+    use pathcraft_geom::Polyline;
+    use pathcraft_geom::Region;
+    use pathcraft_geom::Side;
     use pathcraft_geom::Vec2;
+    use pathcraft_geom::Vertex;
     use pathcraft_geom::m;
     use pathcraft_reference::derive::Cut;
     use pathcraft_reference::derive::Removal;
@@ -739,48 +747,52 @@ fn isolated_board() -> Mesh {
     };
     let tan = m::tan(m::deg_to_rad(PCB_HALF_ANGLE));
     let w = PCB_TIP + 2.0 * PCB_DEPTH * tan;
-    // The ring at distance `o` outside a convex shape: a rectangle's sides moved out with arcs
-    // about its corners, or a circle's radius grown; points every 2° on the arcs. An `outer`
-    // ring's chords lie inside its arcs (by less than 0.001 mm here, within PCB_TOL); an inner
-    // one's circle is drawn round its arcs, so it never reaches into the copper.
-    let ring = |shape: &Curve, o: f64, outer: bool| -> Vec<Vec2> {
-        let mut out = Vec::new();
+    // The points within `t` of a shape, as a region with arcs.
+    let offset = |shape: &Curve, t: f64| -> Region {
         let (_, v) = shape;
-        let grow = if outer {
-            1.0
-        } else {
-            1.0 / m::cos(m::deg_to_rad(1.0))
-        };
-        if v.len() == 2 {
-            let (c, rc) = (
-                Vec2::new((v[0].0 + v[1].0) / 2.0, v[0].1),
+        let pts: Vec<(f64, f64, f64)> = if v.len() == 2 {
+            let (cx, cy, rc) = (
+                (v[0].0 + v[1].0) / 2.0,
+                v[0].1,
                 (v[0].0 - v[1].0).abs() / 2.0,
             );
-            for k in 0..180 {
-                let a = m::deg_to_rad(2.0 * f64::from(k));
-                out.push(c + Vec2::new(m::cos(a), m::sin(a)) * ((rc + o) * grow));
-            }
-            return out;
-        }
-        let n = v.len();
-        for i in 0..n {
-            let p = Vec2::new(v[i].0, v[i].1);
-            if o <= 0.0 {
-                out.push(p);
-                continue;
-            }
-            // A counter-clockwise rectangle: the corner's outward normals are those of the edges
-            // into it and out of it, a quarter turn apart.
-            let prev = Vec2::new(v[(i + n - 1) % n].0, v[(i + n - 1) % n].1);
-            let d = p - prev;
-            let n0 = Vec2::new(d.y, -d.x) * (1.0 / d.length());
-            let a0 = m::atan2(n0.y, n0.x);
-            for k in 0..=45 {
-                let a = a0 + m::deg_to_rad(2.0 * f64::from(k));
-                out.push(p + Vec2::new(m::cos(a), m::sin(a)) * (o * grow));
-            }
-        }
-        out
+            vec![(cx + rc + t, cy, 1.0), (cx - rc - t, cy, 1.0)]
+        } else {
+            let xs = v.iter().map(|p| p.0);
+            let ys = v.iter().map(|p| p.1);
+            let (x0, x1) = (
+                xs.clone().fold(f64::MAX, f64::min),
+                xs.fold(f64::MIN, f64::max),
+            );
+            let (y0, y1) = (
+                ys.clone().fold(f64::MAX, f64::min),
+                ys.fold(f64::MIN, f64::max),
+            );
+            rounded_rect(x0 - t, y0 - t, x1 - x0 + 2.0 * t, y1 - y0 + 2.0 * t, t)
+        };
+        let outer = Polyline::new(
+            pts.iter()
+                .map(|&(x, y, b)| Vertex {
+                    p: Vec2::new(x, y),
+                    bulge: b,
+                })
+                .collect(),
+            true,
+        )
+        .unwrap();
+        Region::new(outer, vec![]).unwrap()
+    };
+    // A region's rings for an even-odd fill, every arc's polygon kept off the region's outside
+    // (its right): within 0.0005 mm, so the outer boundaries give up less than PCB_TOL and the
+    // holes never shrink into what they keep.
+    let rings = |r: &Region| -> Vec<Vec<Vec2>> {
+        std::iter::once(r.outer())
+            .chain(r.holes())
+            .map(|b| {
+                b.linearize_avoiding(0.0005, 1_000_000, Some(Side::Right))
+                    .unwrap()
+            })
+            .collect()
     };
     let curves = pcb_curves();
     let (copper, outline) = curves.split_at(5);
@@ -791,15 +803,23 @@ fn isolated_board() -> Mesh {
         let bottom = PCB_TOP - PCB_DEPTH + step * f64::from(j - 1);
         for k in 0..PCB_PASSES {
             let o = w / 2.0 + f64::from(k) * w * (1.0 - PCB_OVERLAP);
+            let inner = (o - r - PCB_TOL).max(0.0);
             for shape in copper {
-                let inner = (o - r - PCB_TOL).max(0.0);
-                cuts.push(Cut {
-                    removal: Removal::Inside(vec![
-                        ring(shape, o + r + PCB_TOL, true),
-                        ring(shape, inner, false),
-                    ]),
-                    bottom,
-                });
+                let mut band = vec![offset(shape, o + r + PCB_TOL)];
+                for near in copper {
+                    band = pathcraft_geom::difference(
+                        &band,
+                        &[offset(near, inner)],
+                        OffsetLimits::default(),
+                    )
+                    .unwrap();
+                }
+                for piece in &band {
+                    cuts.push(Cut {
+                        removal: Removal::Inside(rings(piece)),
+                        bottom,
+                    });
+                }
             }
         }
     }
@@ -2987,6 +3007,66 @@ fn the_reference_and_the_strategies_read_every_corpus_selection_alike() {
 /// of 0.4 mm), and the end mill's frame 0.05 mm too deep. The V-bit faults are one short move
 /// along the zigzag's first edge each, since the oracle's exact check of a gouging cone takes
 /// seconds a move; the same move on its curve at its depth passes.
+/// The model of `34-pcb-isolation` keeps every copper shape whole (the lead's review of M5.9):
+/// its top is the board's at points all over each shape, up to 0.005 mm from its edges; and it
+/// is cut where the isolation runs, beside each shape.
+#[test]
+fn c34_pcb_model_keeps_the_copper() {
+    let mesh = isolated_board();
+    let bvh = pathcraft_mesh::Bvh::new(&mesh).unwrap();
+    let top = |x: f64, y: f64| {
+        bvh.ray_hit(Vec3::new(x, y, 10.0), Vec3::new(0.0, 0.0, -1.0))
+            .map(|h| h.point.z)
+    };
+    let e = 0.005;
+    let curves = pcb_curves();
+    for (i, (_, v)) in curves.iter().take(5).enumerate() {
+        let points: Vec<(f64, f64)> = if v.len() == 2 {
+            let (cx, cy, rc) = (
+                (v[0].0 + v[1].0) / 2.0,
+                v[0].1,
+                (v[0].0 - v[1].0).abs() / 2.0,
+            );
+            (0..12)
+                .map(|k| {
+                    let a = f64::from(k) * std::f64::consts::PI / 6.0;
+                    let (sa, ca) = (pathcraft_geom::m::sin(a), pathcraft_geom::m::cos(a));
+                    (cx + (rc - e) * ca, cy + (rc - e) * sa)
+                })
+                .chain([(cx, cy)])
+                .collect()
+        } else {
+            let xs: Vec<f64> = v.iter().map(|p| p.0).collect();
+            let ys: Vec<f64> = v.iter().map(|p| p.1).collect();
+            let (x0, x1) = (xs[0].min(xs[2]) + e, xs[0].max(xs[2]) - e);
+            let (y0, y1) = (ys[0].min(ys[2]) + e, ys[0].max(ys[2]) - e);
+            let (xm, ym) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+            vec![
+                (x0, y0),
+                (x1, y0),
+                (x1, y1),
+                (x0, y1),
+                (xm, y0),
+                (xm, y1),
+                (x0, ym),
+                (x1, ym),
+                (xm, ym),
+            ]
+        };
+        for (x, y) in points {
+            let z = top(x, y).unwrap();
+            assert!(
+                (z - PCB_TOP).abs() < 1e-6,
+                "shape {i} at ({x}, {y}): top {z}"
+            );
+        }
+    }
+    // Beside pad 1 (no neighbour near), where the first pass runs: cut to the depth.
+    let w = PCB_TIP + 2.0 * PCB_DEPTH * pathcraft_geom::m::tan(pathcraft_geom::m::deg_to_rad(15.0));
+    let z = top(40.0 + w / 2.0, 10.0).unwrap();
+    assert!((z - (PCB_TOP - PCB_DEPTH)).abs() < 1e-6, "{z}");
+}
+
 #[test]
 fn c22_engrave_plate_faults_are_gouges() {
     let c = case(&ENTRIES_ENGRAVE[0]);

@@ -492,8 +492,9 @@ impl Job {
     /// A profile's isolation passes (roadmap M5.9) at `ia`: 1 to [`MAX_ISOLATION_PASSES`]
     /// passes, an overlap in [0, 1), on the outside only (an inside or on profile has no
     /// copper around which to isolate), without tabs (the copper stays on the board, so a tab
-    /// would hold nothing) and, with a cone cutter, without a lead-out (a cone leaves its cut
-    /// straight up at feed: it cannot leave it by a rapid).
+    /// would hold nothing) and, with a cone cutter, without a `heights.top` (it cuts into the
+    /// stock top) or a lead-out (a cone leaves its cut straight up at feed: it cannot leave it
+    /// by a rapid).
     fn isolation_fields(
         &self,
         e: &mut Errors,
@@ -536,6 +537,16 @@ impl Job {
                     | pathcraft_tool::Cutter::Engraver { .. }
             )
         });
+        // A cone meets the copper at the stock top, where it is widest: the width is taken
+        // there, so another top would take it too narrow (the strategy says the same).
+        if cone && op.heights.top.is_some() {
+            e.push(
+                code::UNSUPPORTED,
+                ptr(&ptr(at, "heights"), "top"),
+                "isolation with a V-bit or an engraver cuts into the stock top, where it meets \
+                 the copper at its widest; remove `heights.top`",
+            );
+        }
         if cone && op.linking.lead_out.is_some() {
             e.push(
                 code::UNSUPPORTED,

@@ -635,12 +635,13 @@ pub struct Profile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tabs: Option<Tabs>,
     /// Isolation passes (PCB isolation milling, roadmap M5.9): with `side: outside` only, the
-    /// tool runs `passes` loops around the regions (the copper), each `overlap` of the cut's
-    /// width further out, the first touching the regions. The cut's width is the tool's at the
-    /// depth (`heights.top` − `heights.bottom`): a flat end mill's diameter, or a V-bit's or an
-    /// engraver's width there, which isolation also cuts with. Gaps between regions narrower
-    /// than that width are not cut (an `unreachable` warning with their places). It cuts in
-    /// one level unless `heights.step_down` is set. Without it, one loop. A setup with isolation is verified against its `verify_part`. Default: none.
+    /// tool runs `passes` loops around the regions (the copper), the first touching them, each
+    /// further one the cut's width less `overlap` of it further out. The cut is as wide as the
+    /// tool at the depth: a flat end mill's diameter, or a V-bit's or an engraver's width at
+    /// `heights.bottom` below the stock top, which they cut into (no `heights.top`). Gaps
+    /// narrower than that width are not cut (an `unreachable` warning with their places). It
+    /// cuts in one level unless `heights.step_down` is set. Without it, one loop. A setup with
+    /// isolation is verified against its `verify_part`. Default: none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub isolation: Option<Isolation>,
 }

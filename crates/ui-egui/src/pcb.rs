@@ -5,7 +5,9 @@
 //! editor's *Apply* does that. The job format has no copper thickness (agreed with the lead:
 //! no format change), so it stays with the shell ([`Shell::pcb_copper`]) and only seeds a new
 //! profile on a PCB stock: isolation passes (2, overlapping by 40 %) and a bottom
-//! [`ISOLATION_BELOW_COPPER`] below the copper, shown in its fields and editable like any value.
+//! [`ISOLATION_BELOW_COPPER`] below the copper, measured from the stock top in the setup's
+//! workpiece frame (whichever the origin's z), shown in its fields and editable like any
+//! value.
 //! Tests: `pcb_tests.rs`.
 
 use crate::Shell;
@@ -81,20 +83,31 @@ pub(crate) fn read(p: &Preset) -> Result<([f64; 3], f64), String> {
     Ok((size, copper))
 }
 
-/// The bottom (workpiece frame, the origin on the stock top) of a new isolation through copper
-/// `copper` mm thick, rounded to 1e-6 mm.
-pub fn isolation_bottom(copper: f64) -> f64 {
-    (-(copper + ISOLATION_BELOW_COPPER) * 1e6).round() / 1e6
+/// How deep (mm) a new isolation through copper `copper` mm thick cuts.
+pub fn isolation_depth(copper: f64) -> f64 {
+    ((copper + ISOLATION_BELOW_COPPER) * 1e6).round() / 1e6
+}
+
+/// The bottom of a new isolation through copper `copper` mm thick, in the setup's workpiece
+/// frame, where the stock top is at `stock_top` (0 with the origin on the top, the board's
+/// thickness with it on the bottom), rounded to 1e-6 mm.
+pub fn isolation_bottom(stock_top: f64, copper: f64) -> f64 {
+    ((stock_top - isolation_depth(copper)) * 1e6).round() / 1e6
 }
 
 /// The template of a new profile on a stock of material `material`, with copper `copper` mm
-/// thick known: on a PCB stock, isolation passes and a bottom through the copper; `None`
-/// otherwise (the plain profile).
-pub(crate) fn profile_template(material: &Value, copper: Option<f64>) -> Option<(Value, Value)> {
+/// thick known: on a PCB stock, its isolation passes, and its heights with a bottom through
+/// the copper below the stock top `stock_top` (workpiece frame) when that is known (the 3D
+/// view's scene of the setup); `None` otherwise (the plain profile).
+pub(crate) fn profile_template(
+    material: &Value,
+    copper: Option<f64>,
+    stock_top: Option<f64>,
+) -> Option<(Value, Option<Value>)> {
     let copper = copper.filter(|_| material == "pcb")?;
     Some((
         json!({ "isolation": { "passes": ISOLATION_PASSES, "overlap": ISOLATION_OVERLAP } }),
-        json!({ "bottom": isolation_bottom(copper) }),
+        stock_top.map(|t| json!({ "bottom": isolation_bottom(t, copper) })),
     ))
 }
 

@@ -407,9 +407,28 @@ impl Strategy for Profile {
                 format!("{bottom} (with allowance_z) is not below the top {top}"),
             );
         }
+        if top - bottom > ctx.tool.flute_length {
+            // Deeper than the flutes, the shank would rub the wall it just cut.
+            return err(
+                code::INVALID_VALUE,
+                "/heights/bottom",
+                format!(
+                    "the profile is {} mm deep, more than the flute length {} mm",
+                    top - bottom,
+                    ctx.tool.flute_length
+                ),
+            );
+        }
         // The cut's width: a flat end mill's diameter, or with isolation passes (M5.9) the
         // tool's width at the depth, which is also a V-bit's or an engraver's.
-        let isolation = isolation::Passes::of(self, ctx, top - bottom)?;
+        let isolation = isolation::Passes::of(
+            self,
+            ctx,
+            &isolation::Depth {
+                top,
+                depth: top - bottom,
+            },
+        )?;
         let d = match &isolation {
             Some(p) => p.width,
             None => flat_end_mill(ctx, "profile")?,
@@ -429,18 +448,6 @@ impl Strategy for Profile {
                 "/heights/step_down",
                 format!(
                     "{step} is more than the flute length {}",
-                    ctx.tool.flute_length
-                ),
-            );
-        }
-        if top - bottom > ctx.tool.flute_length {
-            // Deeper than the flutes, the shank would rub the wall it just cut.
-            return err(
-                code::INVALID_VALUE,
-                "/heights/bottom",
-                format!(
-                    "the profile is {} mm deep, more than the flute length {} mm",
-                    top - bottom,
                     ctx.tool.flute_length
                 ),
             );

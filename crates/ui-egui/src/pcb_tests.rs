@@ -46,15 +46,31 @@ fn the_preset_reads_its_fields_and_works_out_the_depth() {
     ] {
         assert!(read(&bad).is_err(), "{bad:?}");
     }
-    assert_eq!(isolation_bottom(0.035), -0.085);
-    assert_eq!(profile_template(&json!("aluminium"), Some(0.035)), None);
-    assert_eq!(profile_template(&json!("pcb"), None), None);
+    // The bottom is measured from the stock top in the workpiece frame, whichever the
+    // origin's z (the lead's review): on the top, in the middle, on the bottom of a 1.6 mm
+    // board.
+    assert_eq!(isolation_depth(0.035), 0.085);
+    for (stock_top, bottom) in [(0.0, -0.085), (0.8, 0.715), (1.6, 1.515)] {
+        assert_eq!(isolation_bottom(stock_top, 0.035), bottom);
+    }
     assert_eq!(
-        profile_template(&json!("pcb"), Some(0.07)),
-        Some((
-            json!({ "isolation": { "passes": 2, "overlap": 0.4 } }),
-            json!({ "bottom": -0.12 })
-        ))
+        profile_template(&json!("aluminium"), Some(0.035), Some(0.0)),
+        None
+    );
+    assert_eq!(profile_template(&json!("pcb"), None, Some(0.0)), None);
+    let iso = json!({ "isolation": { "passes": 2, "overlap": 0.4 } });
+    assert_eq!(
+        profile_template(&json!("pcb"), Some(0.07), Some(0.0)),
+        Some((iso.clone(), Some(json!({ "bottom": -0.12 }))))
+    );
+    assert_eq!(
+        profile_template(&json!("pcb"), Some(0.07), Some(1.6)),
+        Some((iso.clone(), Some(json!({ "bottom": 1.48 }))))
+    );
+    // The stock top not known: isolation, and no bottom to guess.
+    assert_eq!(
+        profile_template(&json!("pcb"), Some(0.07), None),
+        Some((iso, None))
     );
 }
 
@@ -119,4 +135,28 @@ fn the_preset_fills_the_stock_and_seeds_an_isolation() {
             .accesskit_node()
             .is_disabled()
     );
+}
+
+/// With the origin on the stock's bottom, a new isolation's bottom is the board's top less the
+/// depth: 1.515 on a 1.6 mm board, not −0.085 (which would cut through it).
+#[test]
+fn the_seeded_bottom_follows_the_origin() {
+    let stl = crate::tests::box_stl();
+    let mut job = crate::tests::facing_job(&stl);
+    job["setups"][0]["stock"]["material"] = json!("pcb");
+    job["setups"][0]["stock"]["shape"] =
+        json!({ "box": { "min": [-10, -10, 0], "max": [60, 60, 1.6] } });
+    job["setups"][0]["wcs"]["origin"]["stock_corner"]["z"] = json!("bottom");
+    let mut h = shell_with(job);
+    h.state_mut().ws.pcb_copper = Some(0.035);
+    click(&mut h, "Toolpaths");
+    click(&mut h, "Add profile");
+    let form = h.state().ws.forms.get("new-op").cloned().unwrap();
+    let bottom = form
+        .values
+        .get("/heights/bottom")
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(bottom, "1.515", "{:?}", form.values);
+    h.get_by_label_contains("PCB board: isolation passes, 0.085 mm deep");
 }

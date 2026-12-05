@@ -182,3 +182,23 @@ fn wrong_isolation_fields_are_errors_at_them() {
     let e = plan(&isolation(1, 0.0), &ball).unwrap_err();
     assert_eq!(e.code, code::UNSUPPORTED);
 }
+
+/// The lead's review of M5.9 (B2): with `heights.top` below the stock top, a cone's width was
+/// taken there, narrower than where it meets the copper at the stock top, and it cut 0.0124 mm
+/// into the pad. Such a top is `unsupported` for a V-bit (and an engraver); the stock top
+/// itself, given, is fine, and a flat end mill, as wide at any height, may have another top.
+#[test]
+fn a_cone_isolates_only_from_the_stock_top() {
+    let mut c = board(vec![rect(10.0, 5.0, 14.0, 9.0)], vbit());
+    c.heights.top = Some(-0.05);
+    c.heights.bottom = Some(-0.15);
+    let e = plan(&isolation(1, 0.0), &c).unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED);
+    assert_eq!(e.pointer, "/setups/0/operations/0/heights/top");
+    c.heights.top = Some(0.0);
+    plan(&isolation(1, 0.0), &c).unwrap();
+    let mut flat = board(vec![rect(10.0, 5.0, 14.0, 9.0)], super::tests::tool(0.8));
+    flat.heights.top = Some(-0.05);
+    flat.heights.bottom = Some(-0.15);
+    plan(&isolation(1, 0.0), &flat).unwrap();
+}
