@@ -160,7 +160,7 @@ impl PickKinds {
 /// choice in the 3D view today (`crate::geometry_mode`).
 pub fn usable_by(op_kind: &str) -> PickKinds {
     match op_kind {
-        "profile" | "pocket" | "adaptive" | "chamfer" | "drill" | "engrave" => {
+        "profile" | "pocket" | "adaptive" | "chamfer" | "drill" | "engrave" | "vcarve" => {
             PickKinds::of(&[PickKind::Contour])
         }
         _ => PickKinds::of(&[PickKind::Part]),

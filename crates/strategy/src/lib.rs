@@ -404,8 +404,9 @@ pub fn reads_material(kind: &OpKind) -> bool {
         | OpKind::Drill(_)
         | OpKind::Waterline(_)
         | OpKind::Engrave(_)
-        | OpKind::Vcarve(_)
         | OpKind::Chamfer(_) => false,
+        // A flat-bottom carving reports what the earlier operations left on its floor.
+        OpKind::Vcarve(v) => v.flat_bottom,
         OpKind::Pocket(p) => p.rest || p.feed_modulation,
         // The shank and the holder clear what the earlier operations left (`dropcutter::body`).
         OpKind::Dropcutter(_) => true,

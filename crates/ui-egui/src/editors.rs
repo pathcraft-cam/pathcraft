@@ -1,5 +1,5 @@
-//! The editors (architecture §9.1): operations (facing, profile, pocket, drill, zlevel,
-//! dropcutter, waterline), setup, part and tool library. Each is a [`Form`] over a value of the
+//! The editors (architecture §9.1): operations (facing, profile, pocket, adaptive, drill,
+//! vcarve, zlevel, dropcutter, waterline), setup, part and tool library. Each is a [`Form`] over a value of the
 //! open job; applying it sends one command (`op.update`, `op.add` or `job.edit`), so each apply
 //! is one undo step. An operation applied with a tool of the user's library sends one
 //! `job.edit` that copies the tool into the job and adds or changes the operation
@@ -21,6 +21,7 @@
 //! the new Name (`Shell::edit_renaming`).
 
 mod fields;
+pub(crate) mod floor_clearing;
 
 #[cfg(test)]
 pub(crate) use fields::ADAPTIVE_ENTRY_NOTE;
@@ -95,6 +96,7 @@ pub(crate) fn kind_icon(kind: &str) -> Icon {
         "zlevel" => Icon::ZLevel,
         "dropcutter" => Icon::Raster,
         "waterline" => Icon::Waterline,
+        "vcarve" => Icon::Vcarve,
         _ => Icon::Operation,
     }
 }
@@ -978,12 +980,33 @@ impl Shell {
         ctx.library_feeds = feeds
             .as_ref()
             .map(|f| library_feeds::feeds_row(f, self.library_kept(), self.units()));
+        // A flat-bottom carving's floor pockets (M5.8), from the carving as saved.
+        let job = self
+            .ws
+            .job
+            .as_ref()
+            .map(|j| j.job.clone())
+            .unwrap_or_default();
+        let floor = (kind == "vcarve").then(|| floor_clearing::floor_of(&job, &op, ctx.stock_top));
+        ctx.floor_clearing = floor
+            .as_ref()
+            .map(|f| floor_clearing::row(&job, s, o, f, self.units()));
         let fields = op_fields(&kind, &ctx);
         let place = Place::At(format!("/setups/{s}/operations/{o}"));
         let built = self.form_ui(ui, &key, &op, &fields, &place, "Apply operation");
         let pressed = self.ws.forms.get_mut(&key).and_then(|f| f.pressed.take());
-        if let Some(p) = pressed {
-            self.library_feeds_pressed(&key, &p, feeds.as_ref());
+        match (pressed.as_deref(), &floor) {
+            (Some(p @ (floor_clearing::CLEARING | floor_clearing::CORNERS)), Some(Ok(f))) => {
+                let rest = p == floor_clearing::CORNERS;
+                if let Some(preset) = self.floor_pocket(&job, s, o, &op, f, rest) {
+                    self.ws.forms.remove("new-op");
+                    self.select(Selection::NewOp(preset.kind.clone()));
+                    self.ws.new_op_preset = Some(preset);
+                }
+                return;
+            }
+            (Some(p), _) => self.library_feeds_pressed(&key, p, feeds.as_ref()),
+            (None, _) => {}
         }
         let Some(new) = built else {
             return;
@@ -1025,6 +1048,100 @@ impl Shell {
         }
     }
 
+    /// The floor pocket of the flat-bottom carving `op` (operation `o` of setup `s` of `job`)
+    /// whose button was pressed (`rest`: the corners'), with its tool and its place
+    /// (`floor_clearing`). The clearing pocket takes the largest flat end mill for which
+    /// `op.region` reports no region of the drawing narrower than the tool plus the allowance
+    /// (a narrow neck inside a region is not checked here: the carving warns about the floor it
+    /// leaves when it is calculated). `None` when nothing opens, each time with a message
+    /// saying why (rule 2); an engine error is shown as itself.
+    fn floor_pocket(
+        &mut self,
+        job: &Value,
+        s: usize,
+        o: usize,
+        op: &Value,
+        floor: &floor_clearing::Floor,
+        rest: bool,
+    ) -> Option<floor_clearing::NewOpPreset> {
+        let id = op["id"].as_str().unwrap_or_default().to_owned();
+        let ops = job["setups"][s]["operations"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let setup = job["setups"][s]["id"].as_str().map(str::to_owned);
+        let (Some(before), Some(setup)) = (floor_clearing::place_before(&ops, o, rest), setup)
+        else {
+            self.floor_pocket_refused(&format!(
+                "the carving {id} is no longer where its editor found it in the job"
+            ));
+            return None;
+        };
+        if rest {
+            return match floor_clearing::corner_tool(job, &ops, o) {
+                Ok(tool) => Some(floor_clearing::pocket_preset(
+                    op, floor, &tool, true, before,
+                )),
+                Err(why) => {
+                    self.floor_pocket_refused(&why);
+                    None
+                }
+            };
+        }
+        let tools = match floor_clearing::clearing_tools(job) {
+            Ok(t) => t,
+            Err(why) => {
+                self.floor_pocket_refused(&why);
+                return None;
+            }
+        };
+        let mut narrow = String::new();
+        for tool in tools {
+            let preset = floor_clearing::pocket_preset(op, floor, &tool, false, before.clone());
+            // The carving's feeds stand in for the pocket's: the area does not depend on them.
+            let mut probe = preset.template.clone();
+            probe["feeds"] = op["feeds"].clone();
+            let params = json!({ "session": true, "setup": setup, "op": probe });
+            match self.call(crate::actions::CUT_REGION, params) {
+                Ok(v) => {
+                    // Only a region the pocket leaves uncut counts; a warning of the part's
+                    // import, or any other, says nothing about this tool.
+                    match floor_clearing::uncut_region(&v) {
+                        None => return Some(preset),
+                        Some(w) => narrow = format!("{tool}: {w}"),
+                    }
+                }
+                Err(e) => {
+                    self.msgs.error(&e, crate::actions::CUT_REGION);
+                    return None;
+                }
+            }
+        }
+        self.msgs.push(
+            Severity::Error,
+            code::NO_FLOOR_TOOL,
+            format!(
+                "No flat end mill of the job clears the floor of {id}: with the smallest, a \
+                 region of the drawing is narrower than the tool plus the allowance ({narrow}); \
+                 nothing was opened"
+            ),
+            None,
+            None,
+        );
+        None
+    }
+
+    /// Why a floor pocket button opened nothing, in the Messages tab.
+    fn floor_pocket_refused(&mut self, why: &str) {
+        self.msgs.push(
+            Severity::Error,
+            code::NO_FLOOR_TOOL,
+            format!("No floor pocket opened: {why}"),
+            None,
+            None,
+        );
+    }
+
     /// A new operation: its form starts from the kind's defaults, the job's first tool and that
     /// tool's preset for the stock's material, if it has one ([`follow_tool`]); feeds are
     /// never made up. A job without tools starts with none chosen: a tool of the user's library
@@ -1039,13 +1156,26 @@ impl Shell {
         let job = j.job.clone();
         // A tool comes from the job or from the user's library (M2b.18).
         let no_tools = j.ids("tools").is_empty() && self.library.tools.is_empty();
-        let tool = job["tools"].get(0).map_or(Value::Null, |t| t["id"].clone());
-        let template = json!({
-            "enabled": true,
-            "tool": tool,
-            "kind": { kind: new_kind(kind) },
-            "feeds": {},
-        });
+        // A preset's operation (M5.8, `floor_clearing`) starts from its own value and goes
+        // before the operation it was made for.
+        let preset = self
+            .ws
+            .new_op_preset
+            .clone()
+            .filter(|p| p.kind == kind && j.find_op(&p.before).is_some());
+        let tool = match &preset {
+            Some(p) => p.template["tool"].clone(),
+            None => job["tools"].get(0).map_or(Value::Null, |t| t["id"].clone()),
+        };
+        let template = match &preset {
+            Some(p) => p.template.clone(),
+            None => json!({
+                "enabled": true,
+                "tool": tool,
+                "kind": { kind: new_kind(kind) },
+                "feeds": {},
+            }),
+        };
         // The setup it goes into only once there are two (M2c.10).
         let heading = if self.quiet_setup() {
             format!("New operation · {}", crate::labels::op_kind(kind))
@@ -1056,6 +1186,16 @@ impl Shell {
             )
         };
         editor_heading(ui, kind_icon(kind), &heading);
+        if let Some(p) = &preset {
+            theme::status(
+                ui,
+                theme::Severity::Info,
+                format!(
+                    "Clears the floor of {}: Add puts it before {}, which reads what it leaves",
+                    p.before, p.before
+                ),
+            );
+        }
         if no_tools {
             theme::status(
                 ui,
@@ -1097,12 +1237,19 @@ impl Shell {
         if cancel {
             self.ws.selection = Selection::None;
             self.ws.forms.remove("new-op");
+            self.ws.new_op_preset = None;
             return;
         }
         let Some(op) = built else { return };
         if !self.validated("new-op", &fields, &Place::NewOp(s), &op) {
             return;
         }
+        // Where it goes: at the end of the setup, or before the operation of its preset.
+        let at = preset
+            .as_ref()
+            .and_then(|p| self.ws.job.as_ref()?.find_op(&p.before))
+            .filter(|(ps, _)| *ps == s)
+            .map(|(_, o)| o);
         // A tool of the library: copied into the job with the operation, in one edit (M2b.18).
         if tool_choice::library_id(op["tool"].as_str().unwrap_or_default()).is_some() {
             let Some((mut op, entry, copied)) = self.library_tool_of(&op) else {
@@ -1114,9 +1261,10 @@ impl Shell {
                 None => free_op_id(&job),
             };
             op["id"] = json!(id);
+            let place = at.map_or("-".to_owned(), |o| o.to_string());
             let patch = json!([
                 { "op": "add", "path": "/tools/-", "value": entry },
-                { "op": "add", "path": format!("/setups/{s}/operations/-"), "value": op },
+                { "op": "add", "path": format!("/setups/{s}/operations/{place}"), "value": op },
             ]);
             let summary = format!("add {id}, with {copied}");
             if self
@@ -1124,12 +1272,36 @@ impl Shell {
                 .is_some()
             {
                 self.ws.forms.remove("new-op");
+                self.ws.new_op_preset = None;
+                self.ws.selection = Selection::Op(id);
+            }
+            return;
+        }
+        // Before another operation (a preset's): one `job.edit`, one undo step.
+        if let (Some(o), Some(p)) = (at, &preset) {
+            let mut op = op;
+            let id = match op["id"].as_str() {
+                Some(id) => id.to_owned(),
+                None => free_op_id(&job),
+            };
+            op["id"] = json!(id);
+            let patch = json!([
+                { "op": "add", "path": format!("/setups/{s}/operations/{o}"), "value": op },
+            ]);
+            let summary = format!("add {id} before {}", p.before);
+            if self
+                .edit("job.edit", json!({ "patch": patch, "summary": summary }))
+                .is_some()
+            {
+                self.ws.forms.remove("new-op");
+                self.ws.new_op_preset = None;
                 self.ws.selection = Selection::Op(id);
             }
             return;
         }
         if let Some(v) = self.edit("op.add", json!({ "setup": setup_id, "op": op })) {
             self.ws.forms.remove("new-op");
+            self.ws.new_op_preset = None;
             self.ws.selection = match v["value"]["op_id"].as_str() {
                 Some(id) => Selection::Op(id.to_owned()),
                 None => Selection::None,

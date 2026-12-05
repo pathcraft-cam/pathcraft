@@ -47,6 +47,9 @@ pub(crate) struct OpContext {
     /// The row under the Feeds and speeds fields that compares them with the tool's library
     /// preset for the stock material (M2d.9, `library_feeds`); `None`: no row.
     pub library_feeds: Option<Field>,
+    /// The flat-bottom V-carving's preset (M5.8, `floor_clearing`): the row whose buttons open
+    /// the editors of the pockets that clear its floor; `None`: no row.
+    pub floor_clearing: Option<Field>,
     /// The display units the defaults and examples are written in (M2c.5).
     pub units: Units,
 }
@@ -182,7 +185,7 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
              profile, pocket, adaptive clearing and drill take flat end mills; Z-level \
              roughing, raster finishing and waterline also ball and bull-nose end mills; a \
              chamfer takes a chamfer mill or a V-bit; engraving takes end mills, V-bits and \
-             engravers.",
+             engravers; V-carving a V-bit.",
         );
     if kind == "adaptive" {
         tool = tool.note(ADAPTIVE_ENTRY_NOTE);
@@ -720,6 +723,26 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                     ),
             ],
         ),
+        // V-carving (M5.7, M5.8): its flat-bottom switch and the floor's clearing pockets.
+        "vcarve" => {
+            let mut own = vec![
+                Field::new("Flat bottom", &format!("{k}/flat_bottom"), Kind::Bool)
+                    .omit_false()
+                    .hint("Walls down to a flat floor at Bottom, cleared by end mills first")
+                    .tooltip(
+                        "Off (the default): the bit follows the centre lines, as deep as each place \
+                        is wide, so the carving is all sloped walls; Bottom only limits the depth. \
+                        On: Bottom is the carving's flat floor (then required). Where a region is \
+                        wider than the bit cuts at that depth, the bit follows the outline with \
+                        its tip on the floor and cuts the walls down to it; the floor itself is \
+                        cleared by a pocket and a rest pocket with end mills before this \
+                        operation, which the buttons below add. What still stands on the floor \
+                        when the bit comes is a warning with its place.",
+                    ),
+            ];
+            own.extend(c.floor_clearing.clone());
+            (own, Vec::new())
+        }
         _ => (Vec::new(), Vec::new()),
     };
 
@@ -760,6 +783,17 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                 "Default: the part's lowest point, never below the stock bottom. Below the \
                  stock bottom, or not below the top, is an error.",
             ),
+        "vcarve" => Field::num("Bottom (mm)", "/heights/bottom")
+            .default_text("none: as deep as the bit cuts")
+            .hint("The deepest the bit goes; with Flat bottom, the floor")
+            .tooltip(&format!(
+                "Without Flat bottom: the carving's maximum depth (empty: the bit's cutting \
+                 depth); wider places are cut at it and reported. With Flat bottom: the height \
+                 of the flat floor, required. In the workpiece frame along the tool axis; with \
+                 the origin on the stock top, a floor {} deep is {}.",
+                c.units.len(2.0),
+                c.units.num(-2.0)
+            )),
         "dropcutter" => Field::num("Bottom (mm)", "/heights/bottom")
             .default_text("stock bottom")
             .hint("The lowest the tool tip goes")
@@ -778,7 +812,9 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     };
     let step_down = Field::num("Step down (mm)", "/heights/step_down")
         .default_text(&match c.tool_d {
-            _ if kind == "engrave" || kind == "chamfer" => "one pass".to_owned(),
+            _ if kind == "engrave" || kind == "chamfer" || kind == "vcarve" => {
+                "one pass".to_owned()
+            }
             Some(d) => format!("¼ × tool Ø = {}", c.units.num(d * STEP_DOWN_OF_D)),
             None => "¼ × tool Ø".to_owned(),
         })
@@ -793,6 +829,10 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         } else if kind == "chamfer" {
             "Empty (the default): the bevel is cut in one pass. Set: in passes of equal depth, \
              at most this deep each, along the same path, the last at the full bevel."
+        } else if kind == "vcarve" {
+            "Empty (the default): one pass at the full depth. Otherwise the carving is cut in \
+             levels at most this far apart, each a carving whose depth is limited to its level; \
+             with Flat bottom half as far apart, so that no pass cuts deeper than this."
         } else if kind == "waterline" {
             "The levels are spread evenly from the top to the bottom, at most this far apart, \
              and at most the tool's flute length. On a steep wall it sets the scallop a ball \
@@ -886,6 +926,9 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     // no waste side to lead from: no entry, leads or ramp feed (the validator refuses the first
     // two), its tool's note says why.
     let own_entries = kind == "adaptive";
+    // V-carving plunges onto its centre lines, from the stock top, with the bit's flanks as the
+    // walls (M5.7): no entry, leads, top, allowances or ramp feed (the validator refuses them).
+    let carving = kind == "vcarve";
     let levels = !matches!(kind, "drill" | "dropcutter");
     // A chamfer leaves its cut straight up at feed: a lead-in only, as a waterline.
     let (lead_in, lead_out) = (walls || kind == "waterline", walls && !bevel);
@@ -931,8 +974,9 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     }
     let mut heights = Vec::new();
     match kind {
-        // A raster has no top: it follows the part in one pass.
-        "dropcutter" => {}
+        // A raster has no top: it follows the part in one pass; a V-carving starts at the
+        // stock top.
+        "dropcutter" | "vcarve" => {}
         // An engraving is cut into the stock top; another top is unsupported.
         "engrave" => {}
         // A waterline's first level is one step below the part's top.
@@ -1005,7 +1049,7 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                      much above a flat floor); 0 cuts to the part.",
                 ),
         );
-    } else if levels && kind != "engrave" {
+    } else if levels && !carving && kind != "engrave" {
         // An engraving's tip runs on its lines at the bottom: no allowance (the validator
         // refuses both).
         heights.push(
@@ -1023,7 +1067,9 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                 }),
         );
     }
-    advanced.push(Field::section("Heights", heights));
+    if !heights.is_empty() {
+        advanced.push(Field::section("Heights", heights));
+    }
     let ramp = Field::num("Ramp feed (mm/min)", "/feeds/ramp")
         .default_text("the plunge feed")
         .hint("Feed along a ramp or helix entry")
@@ -1033,7 +1079,7 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         .hint("Feed along lead-ins and lead-outs")
         .tooltip("Above 0 and at most the machine's max_cut feed.");
     match kind {
-        _ if kind == "drill" || own_entries => {}
+        _ if kind == "drill" || own_entries || carving => {}
         _ if lead_in || lead_out => advanced.push(Field::section("Feeds", vec![ramp, lead_feed])),
         _ => advanced.push(Field::section("Feeds", vec![ramp])),
     }
@@ -1072,7 +1118,7 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         )
     };
     let mut linking = Vec::new();
-    if !entry_first && kind != "drill" && !own_entries {
+    if !entry_first && kind != "drill" && !own_entries && !carving {
         linking.push(entry);
     }
     if lead_in {

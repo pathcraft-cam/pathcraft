@@ -950,10 +950,23 @@ Items that belong to no work package yet. Remove an item when a package takes it
   faced or pocketed surface) is `unsupported`. It needs the in-process material over the
   regions, grown by the bit's body, to know that what stood above the surface is gone.
 - The oracle has judged V-carved straight-edged regions only, without a depth limit
-  (`22-vcarve-letters`, the engine's rectangle). Arcs, a depth-limited section and a tip flat
-  are checked by the strategy's own tests against the distance to the outline; a model of
-  such a carving for the oracle (a cone's facets on the right side of the surface, a groove
-  of the limited depth) is not built.
+  (`22-vcarve-letters` to `32-vcarve-flat-drawing`, the engine's rectangle). Arcs, a
+  depth-limited section and a tip flat are checked by the strategy's own tests against the
+  distance to the outline; a model of such a carving for the oracle (a cone's facets on the
+  right side of the surface, a groove of the limited depth) is not built.
+- Flat-bottom mode (`vcarve.flat_bottom`): the bit clears no floor. What the end mills leave
+  in the floor's corners stays, under the slope the bit's offset pass cuts over it, and is
+  reported; passes of the bit that would lower it (along the floor corners' bisectors, or
+  offset passes of a tip flat) are not built. The clearing pockets take their wall allowance
+  `F·tan(angle/2)` as a number in `heights.allowance_xy` (the editor's preset works it out):
+  nothing derives it from the bit, and a pocket cut with too small an allowance is found by
+  the oracle against `verify_part`, not by the plan. The pockets keep the full allowance on
+  every level, so the bit cuts the whole wedge along the walls; pockets that step in with
+  the wall's slope are not built. Every offset curve is entered by a plunge to its level.
+- V-carving in the app: while its contours are chosen in the 3D view, no cut region is shown
+  (`op.region` covers profile, pocket, adaptive clearing and drilling; the banner says so). The
+  carving's editor opens the floor's two pockets with the job's largest and smallest flat end
+  mills; it does not ask which end mill reaches which corner.
   
 **Medial axis (`geom::medial`)**
 
