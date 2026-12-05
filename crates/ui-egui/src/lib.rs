@@ -701,6 +701,8 @@ impl Shell {
                 self.sync_lay_flat();
                 // A part being moved and turned (M2e.7): the view draws its handles.
                 self.sync_move_turn();
+                // One selection state (M2g.6): the job tree's selection is the view's.
+                self.sync_view_selection();
                 let action = self.view.ui(ui);
                 // The selected node's menu on a right click in the view (M2f.5), which first
                 // selected what it was on; none while an operation's contours are chosen.
@@ -864,6 +866,8 @@ mod layout_tests;
 mod reuse_tests;
 #[cfg(test)]
 mod ribbon_tests;
+#[cfg(test)]
+mod selection_body_tests;
 #[cfg(test)]
 mod selection_filter_tests;
 #[cfg(test)]

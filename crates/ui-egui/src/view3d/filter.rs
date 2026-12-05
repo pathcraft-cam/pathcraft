@@ -16,7 +16,7 @@
 //! to what that operation can use ([`usable_by`]): the other kinds are off, their checkboxes
 //! greyed out with a tooltip saying why, and they cannot be switched on; among the usable ones
 //! the user chooses freely. The filter from before the choosing is kept and comes back when the
-//! choosing ends, however it ends (*Done*, *Cancel*, Escape, the editor's *Delete* or *Cancel*,
+//! choosing ends, however it ends (*Done*, *Cancel*, Escape, the editor's *Reset all* or *Close*,
 //! another item selected): the view restores it when the shell stops telling it what is chosen
 //! ([`super::View3d::set_choosing`]). When the filter from before has none of the usable kinds
 //! on, they are all switched on, so a click always does something.
@@ -154,13 +154,13 @@ impl PickKinds {
 }
 
 /// What an operation's geometry choice can use, by its kind (`profile`, `facing`): a profile's,
-/// pocket's, adaptive clearing's, chamfer's and drill's are contours of a drawing (a drill drills the full
-/// circles among them; the scene does not mark circles apart, so they are contours here);
+/// pocket's, adaptive clearing's, chamfer's, engraving's and drill's are contours of a drawing
+/// (a drill drills the full circles among them; the scene does not mark circles apart, so they are contours here);
 /// facing and the 3D operations work on a whole part. Only these 2D kinds have a geometry
 /// choice in the 3D view today (`crate::geometry_mode`).
 pub fn usable_by(op_kind: &str) -> PickKinds {
     match op_kind {
-        "profile" | "pocket" | "adaptive" | "chamfer" | "drill" => {
+        "profile" | "pocket" | "adaptive" | "chamfer" | "drill" | "engrave" | "vcarve" => {
             PickKinds::of(&[PickKind::Contour])
         }
         _ => PickKinds::of(&[PickKind::Part]),

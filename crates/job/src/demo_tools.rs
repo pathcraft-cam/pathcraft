@@ -48,9 +48,10 @@
 //! example of the tool, not a product's data: measure your own.
 //!
 //! A 90° V-bit, a 90° chamfer mill and a 30° engraver show the cone kinds, without presets
-//! (the manuals give no chip loads for them). No operation kind cuts with them yet (engraving,
-//! chamfering and V-carving come in roadmap M5), so every operation refuses them, and their
-//! notes say so. Their angles and tips are common sizes, not a product's data.
+//! (the manuals give no chip loads for them). `engrave` cuts with the V-bit and the engraver;
+//! no operation kind cuts with the chamfer mill yet (chamfering comes in roadmap M5), so every
+//! operation refuses it. Their notes say so. Their angles and tips are common sizes, not a
+//! product's data.
 
 use crate::FeedPreset;
 use crate::LibraryTool;
@@ -105,10 +106,14 @@ fn acrylic() -> FeedPreset {
     }
 }
 
-/// The notes of a demo tool of a cone kind (module note).
-const CONE_NOTES: &str = "Demo tool (D58) without feed presets, for the engraving, chamfering \
-     and V-carving operations of roadmap M5: until they come, every operation refuses it. \
-     Measure the tool's angle, tip and lengths.";
+/// The notes of the demo V-bit and engraver (module note).
+const ENGRAVING_NOTES: &str = "Demo tool (D58) without feed presets, for engraving: the line \
+     it cuts is as wide as the cone is at the depth of the cut. Measure the tool's angle, tip \
+     and lengths.";
+/// The notes of the demo chamfer mill (module note).
+const CHAMFER_NOTES: &str = "Demo tool (D58) without feed presets, for the chamfering \
+     operation of roadmap M5: until it comes, every operation refuses it. Measure the tool's \
+     angle, tip and lengths.";
 
 fn tool(number: u32, name: &str, cutter: Cutter, shank: f64, lengths: [f64; 3]) -> Tool {
     let [flute_length, stickout, gauge_length] = lengths;
@@ -130,8 +135,8 @@ fn tool(number: u32, name: &str, cutter: Cutter, shank: f64, lengths: [f64; 3]) 
 
 /// The demo tool library of a fresh installation: a 3 mm flat end mill without presets; a
 /// flat, a ball and a bull-nose (corner radius 1 mm) end mill of 6.35 mm (1/4 in) with presets
-/// for aluminium and acrylic; and a V-bit, a chamfer mill and an engraver without presets,
-/// which no operation takes yet. Every tool and preset is marked demo data.
+/// for aluminium and acrylic; and a V-bit and an engraver (for engraving) and a chamfer mill
+/// (which no operation takes yet) without presets. Every tool and preset is marked demo data.
 pub fn demo_library() -> ToolLibrary {
     const D: f64 = 6.35;
     let quarter = [19.0, 30.0, 70.0];
@@ -144,10 +149,15 @@ pub fn demo_library() -> ToolLibrary {
     };
     let cone = |id: &str, t: Tool| LibraryTool {
         id: id.to_owned(),
-        tool: LibraryToolData::from_tool(t),
         presets: Vec::new(),
         demo: true,
-        notes: CONE_NOTES.to_owned(),
+        notes: if matches!(t.cutter, Cutter::Chamfer { .. }) {
+            CHAMFER_NOTES
+        } else {
+            ENGRAVING_NOTES
+        }
+        .to_owned(),
+        tool: LibraryToolData::from_tool(t),
     };
     ToolLibrary {
         json_schema: None,

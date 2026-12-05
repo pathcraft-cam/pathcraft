@@ -7929,6 +7929,103 @@
                         "plunge": 300,
                         "rpm": 18000
                       },
+                      "heights": {
+                        "bottom": -0.3
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "engrave": {}
+                      },
+                      "tool": "flat6"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            }
+          },
+          "title": "Engraving a drawing's curves 0.3 mm deep; the 6 mm end mill's line is 6 mm wide"
+        },
+        {
+          "expect": {
+            "ok": null
+          },
+          "params": {
+            "job": {
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
+                  "id": "plate",
+                  "source": {
+                    "format": "dxf",
+                    "path": "plate.dxf",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
                       "heights": {},
                       "id": "op-1",
                       "kind": {
@@ -7993,6 +8090,104 @@
             }
           },
           "title": "A 2 mm chamfer around a drawing's regions with a 90° chamfer mill, the tip 0.5 mm below the bevel"
+        },
+        {
+          "expect": {
+            "error": "invalid_job"
+          },
+          "params": {
+            "job": {
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
+                  "id": "plate",
+                  "source": {
+                    "format": "dxf",
+                    "path": "plate.dxf",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "heights": {
+                        "allowance_xy": 0.1,
+                        "bottom": -0.3
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "engrave": {}
+                      },
+                      "tool": "flat6"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            }
+          },
+          "title": "An engraving runs on its curves: an allowance is refused"
         },
         {
           "expect": {
@@ -15988,6 +16183,675 @@
         }
       },
       "title": "GenerateParams",
+      "type": "object"
+    }
+  },
+  {
+    "docs": {
+      "body": "For the job as it stands, says per operation of the setup whether the session holds its strategy plan (`held`), which the next `job.run` or `toolpath.generate` takes instead of planning, or plans it (`to_plan`: never planned, or something its strategy reads changed since: its parameters, its tool, the stock, the part, or for an operation that reads the material left by those before it, any of those). Switched-off operations are `disabled`. An operation's feeds, the machine, linking and the post are not part of its plan: a change of those leaves it `held`, though the program still needs posting and verifying again. Plans nothing and writes nothing; imports the parts as a calculation does. Call it after an edit to see which operations it made out of date.\n\nErrors: those of `toolpath.generate` before planning: `io`, `part_changed`, `invalid_job`, `unknown_reference` for a setup the job does not have.",
+      "examples": [
+        {
+          "expect": {
+            "ok": {
+              "operations": [
+                {
+                  "id": "op-1",
+                  "state": "to_plan"
+                }
+              ],
+              "setup": "top"
+            }
+          },
+          "params": {
+            "job": {
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "heights": {
+                        "bottom": -1
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "facing": {}
+                      },
+                      "tool": "flat6"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            }
+          },
+          "title": "Nothing calculated yet: every operation is to plan"
+        },
+        {
+          "before": [
+            {
+              "command": "toolpath.generate",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "heights": {
+                            "bottom": -1
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "ok": {
+              "operations": [
+                {
+                  "id": "op-1",
+                  "state": "held"
+                }
+              ],
+              "setup": "top"
+            }
+          },
+          "params": {
+            "job": {
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "heights": {
+                        "bottom": -1
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "facing": {}
+                      },
+                      "tool": "flat6"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            }
+          },
+          "title": "After a calculation, the same job's plans are held"
+        },
+        {
+          "expect": {
+            "error": "io"
+          },
+          "params": {
+            "job": {
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
+                  "id": "block",
+                  "source": {
+                    "format": "stl",
+                    "path": "part.stl",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "facing": {}
+                      },
+                      "tool": "flat6"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            }
+          },
+          "title": "A job whose part file is missing"
+        }
+      ],
+      "read_only": true,
+      "summary": "Which operations of one setup the next calculation plans again."
+    },
+    "id": "toolpath.plans",
+    "output_schema": {
+      "$defs": {
+        "Diagnostic": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Location"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            }
+          },
+          "required": [
+            "severity",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "Location": {
+          "description": "Where a diagnostic points.",
+          "oneOf": [
+            {
+              "description": "A JSON pointer into the command's params.",
+              "properties": {
+                "kind": {
+                  "const": "param",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A place in a file: a JSON pointer, or a line and column.",
+              "properties": {
+                "column": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "file",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An operation by id.",
+              "properties": {
+                "kind": {
+                  "const": "op",
+                  "type": "string"
+                },
+                "op_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "op_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A point in the workpiece frame (mm).",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "point",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A line of a G-code program (1-based).",
+              "properties": {
+                "kind": {
+                  "const": "gcode_line",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "line"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "OpPlan": {
+          "properties": {
+            "id": {
+              "description": "The operation's id.",
+              "type": "string"
+            },
+            "state": {
+              "$ref": "#/$defs/PlanState",
+              "description": "`held`: the session holds its plan, and the next calculation takes it; `to_plan`: the\nnext calculation plans it; `disabled`: switched off, not planned."
+            }
+          },
+          "required": [
+            "id",
+            "state"
+          ],
+          "type": "object"
+        },
+        "PlanState": {
+          "description": "Whether the session holds an operation's plan ([`plan_states`]).",
+          "oneOf": [
+            {
+              "const": "held",
+              "description": "The session holds its plan: the next calculation takes it.",
+              "type": "string"
+            },
+            {
+              "const": "to_plan",
+              "description": "The next calculation plans it: it never was, or something its strategy reads changed.",
+              "type": "string"
+            },
+            {
+              "const": "disabled",
+              "description": "Switched off (`enabled: false`): not planned.",
+              "type": "string"
+            }
+          ]
+        },
+        "PlansSummary": {
+          "properties": {
+            "operations": {
+              "description": "Every operation of the setup, in run order.",
+              "items": {
+                "$ref": "#/$defs/OpPlan"
+              },
+              "type": "array"
+            },
+            "setup": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "setup",
+            "operations"
+          ],
+          "type": "object"
+        },
+        "Severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A command's result: the value plus every warning (warnings never vanish).",
+      "properties": {
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "type": "array"
+        },
+        "value": {
+          "$ref": "#/$defs/PlansSummary"
+        }
+      },
+      "required": [
+        "value",
+        "diagnostics"
+      ],
+      "title": "Output",
+      "type": "object"
+    },
+    "params_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "job": {
+          "default": null,
+          "description": "The job itself."
+        },
+        "path": {
+          "default": null,
+          "description": "Path of the job file. Give this, `session` or `job`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session": {
+          "default": false,
+          "description": "True: the job open in the session, with its unsaved edits.",
+          "type": "boolean"
+        },
+        "setup": {
+          "default": null,
+          "description": "The setup id. Default: the job's only setup.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "PlansParams",
       "type": "object"
     }
   },

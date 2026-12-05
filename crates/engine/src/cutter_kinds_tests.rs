@@ -3,7 +3,7 @@
 //! does not cut with is `unsupported` at its `tool`, from the job's validation, from
 //! `Context::from_job` and from `strategy::plan`, never planned as another shape. The end-mill
 //! kinds refuse the cones; `vcarve` (M5.7) takes the V-bit only, `chamfer` (M5.5) a chamfer mill
-//! or a V-bit.
+//! or a V-bit, `engrave` (M5.3) the end mills, the V-bit and the engraver.
 
 use super::*;
 use crate::tests::block_files;
@@ -75,6 +75,7 @@ fn every_kind() -> Vec<Value> {
         json!({ "dropcutter": { "stepover": 1 } }),
         json!({ "waterline": {} }),
         json!({ "zlevel": {} }),
+        json!({ "engrave": {} }),
         json!({ "vcarve": {} }),
         json!({ "chamfer": { "width": 1 } }),
     ];
@@ -90,11 +91,12 @@ fn every_kind() -> Vec<Value> {
             OpKind::Dropcutter(_) => 5,
             OpKind::Waterline(_) => 6,
             OpKind::Zlevel(_) => 7,
-            OpKind::Vcarve(_) => 8,
-            OpKind::Chamfer(_) => 9,
+            OpKind::Engrave(_) => 8,
+            OpKind::Vcarve(_) => 9,
+            OpKind::Chamfer(_) => 10,
         });
     }
-    assert_eq!(seen, (0..10).collect::<Vec<_>>());
+    assert_eq!(seen, (0..11).collect::<Vec<_>>());
     kinds
 }
 
@@ -240,20 +242,23 @@ fn no_strategy_plans_with_a_cutter_its_kind_does_not_take() {
                 )
             );
         }
-        // The end-mill kinds refuse the three cones; `chamfer` the end mill and the engraver.
-        assert_eq!(
-            refused,
-            if op_kind.name() == "chamfer" { 2 } else { 3 },
-            "{kind}"
-        );
+        // The end-mill kinds refuse the three cones; `chamfer` the end mill and the engraver;
+        // `engrave` the chamfer mill.
+        let expected = match op_kind.name() {
+            "chamfer" => 2,
+            "engrave" => 1,
+            _ => 3,
+        };
+        assert_eq!(refused, expected, "{kind}");
     }
 }
 
-/// The oracle is given the tools a program can call: the job's engraver is left out (no
-/// operation cuts with one), and a G-code file that calls it is blocked as a call of a tool
-/// without definition. The V-bit and the chamfer mill, which `chamfer` cuts with, are given.
+/// The oracle is given the tools a program can call (`some_operation_takes`): every tool of
+/// the job, since some operation cuts with each cutter kind (the V-bit and the chamfer mill
+/// `chamfer`, the V-bit and the engraver `engrave`). A G-code file that calls a tool the job
+/// does not define is blocked as a call of a tool without definition.
 #[test]
-fn the_oracle_is_not_given_tools_no_operation_cuts_with() {
+fn the_oracle_is_given_the_tools_a_program_can_call() {
     let files = files_with(|_| {});
     let ctx = ctx_with(&files);
     let loaded = crate::load::load_job(
@@ -275,13 +280,16 @@ fn the_oracle_is_not_given_tools_no_operation_cuts_with() {
         pathcraft_geom::UnitVec3::Z,
     );
     let (input, _) = crate::pipeline::verify_input(&loaded, &m, 0, &c, &parts, start).unwrap();
-    assert_eq!(input.tools.keys().copied().collect::<Vec<_>>(), [1, 2, 3]);
+    assert_eq!(
+        input.tools.keys().copied().collect::<Vec<_>>(),
+        [1, 2, 3, 4]
+    );
     let posted = invoke(&files, "job.run").unwrap()["value"]["files"][0]["text"]
         .as_str()
         .unwrap()
         .to_owned();
     let judged = crate::verified::judge(
-        vec![(4, posted)],
+        vec![(5, posted)],
         &input,
         &[],
         &pathcraft_geom::Cancel::never(),

@@ -1,16 +1,25 @@
-//! *Lay flat* (M2e.6): the mode the Arrange group's button starts (`crate::arrange`), in which a
-//! click on a face of the selected part turns that face down, its outward normal to −Z of the
-//! selected setup's workpiece frame: one `part.transform` with the step `lay_flat` (the engine
-//! turns the part about its centre by the shortest way, exactly when the face is along an
-//! axis), one undo step. The mode then ends.
+//! *Lay flat* (M2e.6, M2g.7): the mode the Arrange group's button starts (`crate::arrange`), in
+//! which a click on a facet of the selected part's convex hull turns that facet down, its
+//! outward normal to −Z of the selected setup's workpiece frame: one `part.transform` with the
+//! step `lay_flat` (the engine turns the part about its centre by the shortest way, exactly when
+//! the facet is along an axis), one undo step. The mode then ends.
+//!
+//! The facets offered are those the part rests on stably: near-coplanar hull triangles merged,
+//! and of those the ones its centre of mass projects inside with a margin, largest first
+//! (`crate::view3d::face`, which works them out with `pathcraft_mesh::hull`, picks the one under
+//! the pointer and works out its normal in the scene's frame). A box offers its six faces, a
+//! cylinder its ends, an L also the hull's facet across its notch; a side the part would roll or
+//! tip off is not offered.
 //!
 //! While it is on, a banner over the 3D view's canvas names the part and what a click does,
-//! with *Cancel*; the pointer is a crosshair over the canvas and a hand over a face of the part,
-//! and that face is filled in the accent with a label at the pointer (`crate::view3d::face`,
-//! which picks the face and works out its normal in the scene's frame). A click on another
-//! part, beside the parts or while *Part* is unticked runs nothing and says why in the banner;
-//! so does a face that lies down already, and a click while the 3D view is being loaded again
-//! (its faces would be the part's old ones). A drag still orbits and pans.
+//! with *Cancel*, and says when the part offers no facet and why (a flat part has no hull), and
+//! when its centre of mass is only estimated from its surface (an open mesh). The
+//! offered facets facing the eye are lit lightly, the one under the pointer strongly, with a
+//! label at the pointer; the pointer is a crosshair over the canvas and a hand over an offered
+//! facet. A click on another part, beside the parts, on a side of the part that is not offered
+//! or while *Part* is unticked runs nothing and says why in the banner; so does a facet that
+//! lies down already, and a click while the 3D view is being loaded again (its facets would be
+//! the part's old ones). A drag still orbits and pans.
 //!
 //! Escape (while no text field has the focus, before any shortcut) and *Cancel* end the mode
 //! and change nothing. So does leaving the part: another node selected, the job closed, the
@@ -34,16 +43,17 @@ use crate::view3d::scene::Frame;
 use crate::workspace::Selection;
 use serde_json::json;
 
-/// The gesture: a click on a face of the part while the mode is on (`crate::actions`). The UI
-/// tests click by this name.
+/// The gesture: a click on an offered facet of the part while the mode is on
+/// (`crate::actions`). The UI tests click by this name.
 pub const CLICK_FACE: &str = "Click a face to lay it flat";
 /// The banner's button, as the accessibility tree names it; it shows "Cancel".
 pub const CANCEL: &str = "Cancel lay flat";
 
 /// The banner's tooltip: what the pointer and the keys do.
-pub const KEYS: &str = "Click a face of the part to turn it down onto the table; the face under \
-                        the pointer lights up. Drag to orbit, as always. Escape or Cancel ends \
-                        the mode and changes nothing.";
+pub const KEYS: &str = "Click a lit facet of the part to turn it down onto the table: the lit \
+                        facets are those the part rests on without tipping over, and the one \
+                        under the pointer lights up more. Drag to orbit, as always. Escape or \
+                        Cancel ends the mode and changes nothing.";
 
 /// A part being laid flat.
 #[derive(Debug, Clone, PartialEq)]
@@ -137,6 +147,9 @@ impl Shell {
                 Ok(()) => return,
                 Err(why) => why,
             },
+            FacePick::NotOffered => {
+                "The part would tip off that side: click a lit facet".to_owned()
+            }
             FacePick::OtherPart(other) => {
                 format!("That is part {other}; click a face of the part being laid flat")
             }
@@ -174,7 +187,7 @@ impl Shell {
             return Err("The 3D view is being updated: click the face again".to_owned());
         }
         if normal == [0.0, 0.0, -1.0] {
-            return Err("That face lies down already; no command was sent".to_owned());
+            return Err("That facet lies down already; no command was sent".to_owned());
         }
         self.transform_part(&t, json!({ "lay_flat": { "face": normal } }));
         self.end_lay_flat();
@@ -189,6 +202,8 @@ impl Shell {
         };
         let headline = m.headline();
         let note = m.note.clone();
+        let problem = self.view.laying_problem();
+        let estimate = self.view.laying_estimate();
         // Along the top, between the corner triad and the selection filter's button, as the
         // geometry selection's banner (M2d.1).
         let inner = canvas.shrink(theme::space::M);
@@ -232,6 +247,14 @@ impl Shell {
                         )
                         .on_hover_text(KEYS);
                         theme::hint(ui, "Escape or Cancel changes nothing");
+                        if let Some(e) = &estimate {
+                            theme::status(ui, theme::Severity::Info, e.as_str())
+                                .on_hover_text(e.as_str());
+                        }
+                        if let Some(p) = &problem {
+                            theme::status(ui, theme::Severity::Warning, p.as_str())
+                                .on_hover_text(p.as_str());
+                        }
                         if let Some(n) = &note {
                             theme::status(ui, theme::Severity::Warning, n.as_str())
                                 .on_hover_text(n.as_str());

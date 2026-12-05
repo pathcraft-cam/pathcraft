@@ -552,6 +552,7 @@ pub enum OpKind {
     Waterline(Waterline),
     Zlevel(Zlevel),
     Adaptive(Adaptive),
+    Engrave(Engrave),
     Vcarve(Vcarve),
     Chamfer(Chamfer),
 }
@@ -568,6 +569,7 @@ impl OpKind {
             OpKind::Waterline(_) => "waterline",
             OpKind::Zlevel(_) => "zlevel",
             OpKind::Adaptive(_) => "adaptive",
+            OpKind::Engrave(_) => "engrave",
             OpKind::Vcarve(_) => "vcarve",
             OpKind::Chamfer(_) => "chamfer",
         }
@@ -668,6 +670,15 @@ pub struct Tabs {
     pub height: f64,
 }
 
+/// Engraves the selected curves of a 2D part: the tool's tip follows each curve on centre at
+/// `heights.bottom`, open curves as they are drawn and closed ones as loops, with an end mill, a
+/// V-bit or an engraver, into the stock top (a `heights.top` other than it is unsupported). The
+/// line is as wide as the cutter is at that depth, which the run reports. `heights.step_down`
+/// cuts deep lines in several passes (default: one pass); the allowances do not apply.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Engrave {}
+
 /// Bevels the top edges of the selected regions of a 2D part with the flank of a chamfer mill
 /// or V-bit, in one pass or, with `heights.step_down`, in passes of growing depth along the same
 /// path. The edges lie at the stock top: a `heights.top` other than it is `unsupported`. The
@@ -734,7 +745,8 @@ pub struct Pocket {
     /// Feed modulation: each cutting move's feed is scaled so that the largest chip it cuts is
     /// the chip at the nominal engagement of `stepover` (slower where the tool engages more,
     /// as in corners, faster where it engages less), within 0.2 to 3 times `feeds.cut` and the
-    /// machine's limits. The paths stay the same. Not with `rest` (an `unsupported` error).
+    /// machine's limits. The paths stay the same. With `rest`, the engagement is read on the
+    /// material the setup's earlier operations left.
     /// Default: false (every move at `feeds.cut`).
     #[serde(default)]
     pub feed_modulation: bool,
@@ -869,7 +881,30 @@ impl Adaptive {
 /// plunging: a ramp or helix entry and leads are `unsupported`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct Vcarve {}
+pub struct Vcarve {
+    /// Flat-bottom mode: `heights.bottom` (then required) is the carving's flat floor instead
+    /// of a depth limit. Where a region is wider than the bit cuts at the floor's depth `F`
+    /// (the stock top less `heights.bottom`), the bit follows the outline at the distance
+    /// `tip_d / 2 + F · tan(angle / 2)` with its tip on the floor, so its flank cuts the wall
+    /// from the outline down to the floor; where the region is narrower (and into every sharp
+    /// corner) it follows the centre line at the depth it fits, as without the mode. The bit
+    /// does not clear the floor. That is the work of the setup's operations before this one,
+    /// with end mills on the same curves:
+    ///
+    /// - a `pocket` with the same `heights.bottom` and `heights.allowance_xy` of
+    ///   `F · tan(angle / 2)`, which keeps the end mill off the sloped walls;
+    /// - for the corners that end mill cannot enter, a `pocket` with `rest` and a smaller end
+    ///   mill, with the same bottom and allowance.
+    ///
+    /// This operation comes last and reads the material the earlier ones left: every place of
+    /// the floor that still stands is an `unreachable` warning with its location. The floor
+    /// may not lie below the bit's cutting depth. With `heights.step_down` the levels are at
+    /// most half a step apart: a level's outline pass lies further in than the one before,
+    /// where the material stands higher, and its tip cuts twice the levels' spacing, so no pass
+    /// cuts deeper than the step. Default: false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub flat_bottom: bool,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]

@@ -144,7 +144,8 @@ fn a_fresh_installation_shows_the_demo_tools() {
     f.click("Library tool flat3");
     f.h.get_by_label("None: the feeds are typed in each operation.");
     f.h.get_by_label_contains("cover end mills from 1/4 in");
-    // The cone kinds show their angle and tip, and say that no operation takes them yet (M5.1).
+    // The cone kinds show their angle and tip, and say what they are for: the V-bit and the
+    // engraver engrave (M5.3), no operation takes the chamfer mill yet.
     for (row, shape) in [
         (
             "vbit90",
@@ -161,7 +162,11 @@ fn a_fresh_installation_shows_the_demo_tools() {
     ] {
         f.click(&format!("Library tool {row}"));
         f.h.get_by_label(shape);
-        f.h.get_by_label_contains("every operation refuses it");
+        f.h.get_by_label_contains(if row == "chamfer90" {
+            "every operation refuses it"
+        } else {
+            "for engraving"
+        });
     }
 }
 

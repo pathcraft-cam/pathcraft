@@ -778,25 +778,25 @@ pub fn contour_pos(shell: &Shell, part: &str, curve: usize) -> Option<egui::Pos2
     v.screen_pos([0, 1, 2].map(|k| (f64::from(a[k]) + f64::from(b[k])) / 2.0))
 }
 
-/// Where a face of solid `part` whose outward normal is `normal` (the scene's frame) is on the
-/// 3D view's canvas, as drawn last frame, while that part is laid flat (M2e.6): the middle of
-/// the first of its triangles that a pick there finds, not hidden behind another. `None` when
-/// none is.
+/// Where the offered facet of solid `part` whose outward normal is `normal` (the scene's frame,
+/// snapped) is on the 3D view's canvas, as drawn last frame, while that part is laid flat
+/// (M2e.6, M2g.7): its centroid, when a pick there finds that facet. `None` when no offered
+/// facet has that normal or it is hidden.
 pub fn face_pos(shell: &mut Shell, part: &str, normal: [f64; 3]) -> Option<egui::Pos2> {
-    let mesh = shell.view().pick_scene()?.solid_mesh(part)?;
-    let middles: Vec<(usize, [f64; 3])> = (0..mesh.triangle_count())
-        .filter_map(|i| {
-            let t = mesh.triangle(i)?.map(|v| [v.x, v.y, v.z]);
-            Some((i, [0, 1, 2].map(|k| (t[0][k] + t[1][k] + t[2][k]) / 3.0)))
-        })
-        .collect();
-    for (i, middle) in middles {
-        let Some(pos) = shell.view().screen_pos(middle) else {
+    let view = shell.view_mut();
+    if view.laying() != Some(part) {
+        return None;
+    }
+    for i in 0..view.offered_facets() {
+        let Some((n, centroid)) = view.offered_facet(i) else {
             continue;
         };
-        if let crate::view3d::face::FacePick::Face(f) = shell.view_mut().face_at(pos)
-            && f.triangle == i
-            && f.normal == normal
+        if n != normal {
+            continue;
+        }
+        let pos = view.screen_pos(centroid)?;
+        if let crate::view3d::face::FacePick::Face(f) = view.face_at(pos)
+            && f.facet == i
         {
             return Some(pos);
         }

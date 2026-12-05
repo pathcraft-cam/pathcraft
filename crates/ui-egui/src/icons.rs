@@ -55,6 +55,10 @@ pub enum Icon {
     // Chamfer (M5.5): an edge's bevel and the cone whose flank cuts it.
     Chamfer,
     Drill,
+    // Engraving (M5.3): a pointed cutter on the line it cuts.
+    Engrave,
+    // V-carving (M5.8): a V-bit over the V-groove it cuts in the stock's top.
+    Vcarve,
     // The 3D operations (M3.10): Z-level roughing, raster finishing, waterline.
     ZLevel,
     Raster,
@@ -128,7 +132,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 76] = [
+    pub const ALL: [Icon; 78] = [
         Icon::NewJob,
         Icon::Open,
         Icon::Save,
@@ -153,6 +157,8 @@ impl Icon {
         Icon::Adaptive,
         Icon::Chamfer,
         Icon::Drill,
+        Icon::Engrave,
+        Icon::Vcarve,
         Icon::ZLevel,
         Icon::Raster,
         Icon::Waterline,
@@ -415,6 +421,34 @@ impl Icon {
                 g.circle(8.0, 11.0, 3.5);
                 g.line((3.0, 11.0), (13.0, 11.0));
                 g.arrow_down(8.0, 1.0, 9.5);
+            }
+            Icon::Engrave => {
+                // A pointed cutter standing on the curved line it engraves.
+                g.poly(&[
+                    (5.0, 1.5),
+                    (5.0, 4.5),
+                    (8.0, 10.5),
+                    (11.0, 4.5),
+                    (11.0, 1.5),
+                ]);
+                g.poly(&[
+                    (1.5, 12.0),
+                    (4.0, 10.8),
+                    (8.0, 10.5),
+                    (11.5, 11.6),
+                    (14.5, 14.0),
+                ]);
+            }
+            Icon::Vcarve => {
+                // The stock's top with a V-groove in it, and the V-bit above the groove.
+                g.poly(&[
+                    (1.5, 8.0),
+                    (5.0, 8.0),
+                    (8.0, 14.0),
+                    (11.0, 8.0),
+                    (14.5, 8.0),
+                ]);
+                g.closed(&[(6.5, 1.0), (9.5, 1.0), (9.5, 3.5), (8.0, 6.5), (6.5, 3.5)]);
             }
             Icon::ZLevel => {
                 // Roughing level by level: the stock left as terraces.

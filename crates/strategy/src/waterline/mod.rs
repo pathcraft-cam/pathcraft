@@ -770,6 +770,7 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
             axis,
             chains,
             reorder: false,
+            links: Vec::new(),
         },
         diagnostics,
     })

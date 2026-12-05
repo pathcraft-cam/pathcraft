@@ -62,6 +62,7 @@ fn cut(op: usize, tool: Tool, chains: Vec<Chain>) -> Arc<Cut> {
             axis: UnitVec3::Z,
             chains,
             reorder: false,
+            links: Vec::new(),
         },
     })
 }
@@ -862,6 +863,7 @@ fn a_planned_pocket_leaves_its_island_and_its_surroundings() {
         solid: None,
         select: Selection::All,
         wants_leads: false,
+        keep_down: false,
         helix_r: None,
         material: None,
         cancel: Default::default(),

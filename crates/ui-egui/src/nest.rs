@@ -55,8 +55,8 @@ use serde_json::json;
 pub const NEST: &str = "Nest parts…";
 /// The editor's apply: one `job.nest`.
 pub const APPLY: &str = "Nest the parts";
-/// The editor's close: it sends nothing.
-pub const CLOSE: &str = "Cancel nesting";
+/// The editor's *Close* (M2g.5): it sends nothing; with changes not applied it asks first.
+pub const CLOSE: &str = "Close nesting";
 /// What an empty Turns field stands for when the part has none: `job.nest`'s quarter turns.
 pub const QUARTER_TURNS: &str = "0, 90, 180, 270";
 /// The attempts `job.nest` makes when none are given.

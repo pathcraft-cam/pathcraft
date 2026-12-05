@@ -49,10 +49,11 @@
 //! other. A row only selects: it runs no command, and every edit stays an editor's command, but
 //! for the structure edits below: deleting, the run order and switching on and off (D62).
 //!
-//! **Deleting** (M2f.2, D62: the job tree deletes, nothing else does): the hovered or selected
-//! row of a tool, a part, a setup (shown with two or more) or an operation has a bin at its
-//! right end ([`bin_of`]: "Remove part plate"), hidden while something is dragged, its place
-//! kept so the status never moves; *Delete* on the selected or focused row does the same
+//! **Deleting** (M2f.2, D62: the job tree deletes, nothing else does): every row of a tool, a
+//! part, a setup (shown with two or more) or an operation has a bin at its right end
+//! ([`bin_of`]: "Remove part plate"), drawn dimmed until its row is hovered or selected
+//! (M2g.4, the owner's review 4, [`bin_look`]), hidden while something is dragged, its place
+//! kept so the status never moves, with room ([`BIN_GAP`]) between it and the eye before it; *Delete* on the selected or focused row does the same
 //! ([`Shell::remove_node`]). Each is one command (`op.remove`, else one `job.edit`; a setup
 //! goes with its operations), one undo step, no question; the item's editor's edits go with
 //! it. A removal the engine refuses changes nothing and says why in the Messages tab. The
@@ -97,6 +98,17 @@
 //! operations read "not verified", and the program carries the verdict. A failure that names
 //! no operation (findings of the whole program, an error with no operation) stays on all of
 //! them. A folded setup's row shows its program's status.
+//!
+//! **Out of date, precisely** (M2g.3, the owner's review 4, D77): after an edit, the shell asks
+//! the engine which operations of each setup whose program is no longer current the next
+//! calculation plans again (`toolpath.plans`, keyed by the session's plan cache, once per
+//! version of the job; [`Shell::ask_plans`]). Only those read *out of date*; the rest keep their
+//! status. An edit no strategy reads (an operation's feeds, the machine, the order of
+//! operations that do not read the material) leaves every plan held: the program then reads
+//! *to verify* ([`ProgramState::ToVerify`]), Calculate posts and verifies it again without
+//! planning, and export still recalculates first (D61). Switching an operation off leaves those
+//! before it and those that do not read the material as they were. When the engine cannot say
+//! (an error), the job's own comparison stands in. Tests: `job_tree/plan_tests.rs`.
 //!
 //! **Run order** (M2c.7, the owner's review 2): an operation's row is dragged up or down among
 //! its setup's operations, a line between the rows showing where it goes; dropped there, it
@@ -239,6 +251,29 @@ pub const MOVE_DOWN: &str = "Move operation down";
 pub const DRAG_OP: &str = "Drag an operation";
 /// The side of a row's bin, in points.
 const BIN: f32 = ROW_HEIGHT - 4.0;
+/// The room between a row's bin and the eye or switch before it (M2g.4), in points: a click
+/// meant for one does not land on the other.
+pub const BIN_GAP: f32 = 8.0;
+/// How strongly a dimmed bin is drawn (M2g.4), of the hint colour.
+const BIN_DIM: f32 = 0.6;
+
+/// How a row's bin is drawn (M2g.4, the owner's review 4): always, so a row shows it can be
+/// removed, dimmed until the row is hovered or selected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinLook {
+    Dimmed,
+    Full,
+}
+
+/// How the bin of a row is drawn: `None` while something is dragged (the bins hide then,
+/// M2c.7), [`BinLook::Full`] while its row is `hot` (hovered or selected), else dimmed.
+pub fn bin_look(dragging: bool, hot: bool) -> Option<BinLook> {
+    match (dragging, hot) {
+        (true, _) => None,
+        (false, true) => Some(BinLook::Full),
+        (false, false) => Some(BinLook::Dimmed),
+    }
+}
 
 /// Something the job still needs, shown as a placeholder row where it will be (M2b.18).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -251,7 +286,7 @@ pub enum Todo {
     Setup,
     /// The setup has no enabled operation.
     Operation(String),
-    /// The setup's program is not calculated, or out of date.
+    /// The setup's program is not calculated, out of date or to verify.
     Calculate(String),
 }
 
@@ -537,8 +572,12 @@ pub enum ProgramState {
     NoOperations,
     /// Never calculated.
     NotCalculated,
-    /// Calculated, and the job changed since.
+    /// Calculated, and an operation's plan changed since (M2g.3).
     OutOfDate,
+    /// Calculated, every operation's plan as it was, but the job changed since (an operation's
+    /// feeds, the machine, the run order of operations that do not read the material): the
+    /// program needs posting and verifying again (M2g.3).
+    ToVerify,
     /// Calculated, and judged: the verdict in the same words as the Verify tab and the status
     /// bar (M2b.12, D57: never a clean pass while warnings stand).
     Judged(crate::findings::Verdict),
@@ -555,6 +594,7 @@ impl ProgramState {
             ProgramState::OutOfDate => {
                 s(Icon::OutOfDate, theme::color::WARNING, "out of date".into())
             }
+            ProgramState::ToVerify => s(Icon::OutOfDate, theme::color::WARNING, "to verify".into()),
             ProgramState::Judged(v) => {
                 let (icon, color) = match v.severity() {
                     theme::Severity::Ok => (Icon::Verified, theme::color::OK),
@@ -665,12 +705,17 @@ fn clearance_text(setup: &Value, u: Units) -> String {
 }
 
 /// An operation's one key value: its bottom and its tool's T number ("to -4 mm · T1"); its
-/// kind in words first when its id does not say it.
+/// kind in words first when its id does not say it, and the slope range a raster or waterline
+/// is limited to after it ("Waterline · steeper than 45° · T1", M2g.8).
 fn op_value(job: &Value, op: &Value, id: &str, kind: &str, u: Units) -> String {
     let mut parts = Vec::new();
     let words = labels::op_kind(kind);
     if !id.eq_ignore_ascii_case(kind) && !id.eq_ignore_ascii_case(&words) {
         parts.push(words);
+    }
+    // The slope range a raster or waterline is limited to (M2g.8): "steeper than 45°".
+    if let Some(range) = labels::slope_range(op) {
+        parts.push(range);
     }
     if let Some(b) = op["heights"]["bottom"].as_f64() {
         parts.push(format!("to {}", u.len(b)));
@@ -717,8 +762,11 @@ impl Shell {
         let Some(calc) = self.ws.calcs.get(setup) else {
             return ProgramState::NotCalculated;
         };
-        if statuses.contains(&OpStatus::OutOfDate) || !self.calc_current(setup) {
+        if statuses.contains(&OpStatus::OutOfDate) {
             return ProgramState::OutOfDate;
+        }
+        if !self.calc_current(setup) {
+            return ProgramState::ToVerify;
         }
         let outcome = match &calc.outcome {
             Ok(_) => Ok(()),
@@ -816,6 +864,7 @@ impl Shell {
             let why = match self.program_state(&id) {
                 ProgramState::NotCalculated => "generate, post and verify",
                 ProgramState::OutOfDate => "the job changed since",
+                ProgramState::ToVerify => "post and verify it again",
                 ProgramState::NoOperations | ProgramState::Judged(_) => continue,
             };
             out.push(item(
@@ -1185,7 +1234,11 @@ impl Shell {
                 .sum();
             let state = self.program_state(&id);
             let value = match (&state, lines) {
-                (ProgramState::Judged(_) | ProgramState::OutOfDate, n) if n > 0 => count(n, "line"),
+                (ProgramState::Judged(_) | ProgramState::OutOfDate | ProgramState::ToVerify, n)
+                    if n > 0 =>
+                {
+                    count(n, "line")
+                }
                 _ => String::new(),
             };
             let mut r = group_row(
@@ -1662,8 +1715,8 @@ struct RowEvents {
 
 /// Draws one row: the fold chevron, the icon, the name and value cut to the room left, the
 /// status at the right end, and on an operation's row its eye (M2d.4, always) and its bin
-/// after it, the bin while the row is hovered or selected (its place is kept, so the eye never
-/// moves under the pointer). A switched-off operation's row is dimmed. Only the row that takes
+/// after it, the bin always but during a drag, dimmed until the row is hovered or selected
+/// (M2g.4; its place is kept, so the eye never moves under the pointer). A switched-off operation's row is dimmed. Only the row that takes
 /// the keyboard focus (`focusable`) is in the Tab order; its chevron, eye and bin never are
 /// (Left and Right fold, H switches, Delete removes). An operation's row senses a drag
 /// (M2c.7).
@@ -1717,18 +1770,20 @@ fn row_ui(ui: &mut Ui, row: &Row, look: &RowLook<'_>) -> RowEvents {
         };
         fold_icon = Some((icon, color));
     }
-    // A row's bin (M2c.7, M2f.2): while its row is hovered or selected, not during a drag.
+    // A row's bin (M2c.7, M2f.2, M2g.4): always there but during a drag, dimmed until its row
+    // is hovered or selected ([`bin_look`]).
     let removable = bin_of(&row.node);
-    let bin = removable.filter(|_| !look.dragging && (selected || ui.rect_contains_pointer(rect)));
+    let bin_shown = bin_look(look.dragging, selected || ui.rect_contains_pointer(rect));
+    let bin = removable.filter(|_| bin_shown.is_some());
     let bin_rect = egui::Rect::from_center_size(
         egui::pos2(rect.right() - theme::space::XS - BIN / 2.0, rect.center().y),
         egui::Vec2::splat(BIN),
     );
     let mut remove = false;
     let mut bin_hovered = false;
-    // An operation's eye (M2d.4), left of the bin's place: it shows the state, so it is always
-    // there.
-    let eye_rect = bin_rect.translate(egui::vec2(-(BIN + 2.0), 0.0));
+    // An operation's eye (M2d.4), left of the bin's place with room between them (M2g.4): it
+    // shows the state, so it is always there.
+    let eye_rect = bin_rect.translate(egui::vec2(-(BIN + BIN_GAP), 0.0));
     let mut switch = false;
     let mut eye_hovered = false;
     if let Some(id) = op {
@@ -1869,10 +1924,10 @@ fn row_ui(ui: &mut Ui, row: &Row, look: &RowLook<'_>) -> RowEvents {
                 theme::color::GROUP_STROKE,
             );
         }
-        let color = if bin_hovered {
-            theme::color::TEXT
-        } else {
-            theme::color::LABEL
+        let color = match (bin_hovered, bin_shown) {
+            (true, _) => theme::color::TEXT,
+            (false, Some(BinLook::Full)) => theme::color::LABEL,
+            _ => theme::color::HINT.gamma_multiply(BIN_DIM),
         };
         let icon = egui::Rect::from_center_size(
             bin_rect.center(),
@@ -2008,6 +2063,8 @@ fn picked_note(ui: &mut Ui, depth: u8, note: &str) {
 mod group_tests;
 #[cfg(test)]
 mod order_tests;
+#[cfg(test)]
+mod plan_tests;
 #[cfg(test)]
 mod quiet_tests;
 #[cfg(test)]
