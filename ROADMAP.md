@@ -39,6 +39,7 @@ has every package done.
 | M2d | UI review 3: geometry selection mode, quieter ribbon and inspector, operations switched on in the tree, tool library files | packages done; closes with the owner's walkthrough sign-off | — |
 | M2e | Simulation playback review: the stock advanced from where it is, machine-time speeds, a stable bar; part transforms: move, turn, mirror, scale and lay flat as commands, ribbon buttons and a 3D view mode; long commands off the UI thread with Cancel, and faster Calculate | packages done; closes with the owner's walkthrough sign-off | — |
 | M2f | One role per UI area (D62): a ribbon of tools without the job's state, deletion and a Job node in the job tree, an inspector of the selected element, context menus | packages done; closes with the owner's walkthrough sign-off | — |
+| M2g | UI review 4 (D77): the eye only hides, precise out-of-date, bins shown, inspector reset and close, selection on the body, lay flat on hull facets, keep-down links, one program bar | not started | — |
 | M3 | 3D finishing and roughing, STEP and 3MF import | packages done; the exit criteria wait for the full CI (D46) and a corpus credential for CI | — |
 | M4 | Adaptive clearing (Stage A) and rest machining | under way | — |
 | M5 | v1.0 release: v1 controllers, machine library, V-carving, nesting, laser engraving, unsigned installers | not started | — |

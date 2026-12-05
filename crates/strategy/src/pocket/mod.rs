@@ -30,8 +30,10 @@
 //! outline. Regions are disjoint and each tool sweep stays inside its
 //! region, so the order in which linking takes the regions changes nothing. Where a bound of
 //! the scale binds, a `feed_scale_bound` diagnostic gives the count and the first move.
-//! Feed modulation of a rest pocket's passes is not built: the two together are an
-//! `unsupported` error, never a rest pocket at the plain feed.
+//! A rest pocket's passes are measured the same way: the section above a level is the material
+//! the setup's earlier operations left there (this operation's own higher levels never cut at
+//! that height), so a pass over the corner a larger tool left slows down, and one that runs
+//! through what was cleared already runs at the most feed modulation allows.
 //!
 //! With `rest`, each level clears only what the setup's earlier operations left inside the
 //! regions, with the same passes over the tool-centre area that reaches it (`leftover`).
@@ -264,15 +266,6 @@ impl Strategy for Pocket {
         // on the left); conventional reverses them.
         let reverse = self.direction == CutDirection::Conventional;
 
-        if self.rest && self.feed_modulation {
-            return err(
-                code::UNSUPPORTED,
-                "/kind/pocket/feed_modulation",
-                "feed modulation of a rest pocket is not supported yet; switch off one of \
-                 `rest` and `feed_modulation`"
-                    .to_owned(),
-            );
-        }
         // Rest machining reads the material the earlier operations left, at every level.
         let sections = if self.rest {
             Some(rest_sections(ctx, axis, &levels)?)
@@ -324,8 +317,14 @@ impl Strategy for Pocket {
                 ClearError::TooLarge(e) => big(e),
                 ClearError::Cancelled => crate::cancelled(op),
             };
+            let modulation = Modulation {
+                radius: d / 2.0,
+                stepover: self.stepover,
+                max_samples: MAX_FEED_SAMPLES,
+            };
             if let Some(sections) = &sections {
-                rest_chains(
+                let first = chains.len();
+                let per_level = rest_chains(
                     &RestRegion {
                         ri,
                         target: &target,
@@ -346,6 +345,20 @@ impl Strategy for Pocket {
                     RestError::Geom(e) => geo(format!("region {ri}: rest machining: {e}")),
                     RestError::Clear(e) => clear_err(e),
                 })?;
+                if self.feed_modulation
+                    && let Some(region_chains) = chains.get_mut(first..)
+                {
+                    modulate_region(
+                        ctx,
+                        axis,
+                        region,
+                        &levels,
+                        &per_level,
+                        region_chains,
+                        &modulation,
+                        &mut tally,
+                    )?;
+                }
                 continue;
             }
             let paths =
@@ -381,12 +394,9 @@ impl Strategy for Pocket {
                     axis,
                     region,
                     &levels,
-                    paths.len(),
+                    &vec![paths.len(); levels.len()],
                     region_chains,
-                    &Modulation {
-                        radius: d / 2.0,
-                        stepover: self.stepover,
-                    },
+                    &modulation,
                     &mut tally,
                 )?;
             }
@@ -441,6 +451,8 @@ struct Modulation {
     radius: f64,
     /// The stepover as a fraction of the diameter (the nominal engagement).
     stepover: f64,
+    /// The most engagement samples of one chain ([`MAX_FEED_SAMPLES`]; `too_large` beyond).
+    max_samples: usize,
 }
 
 /// Where the bounds of the feed scale bound, over the whole operation.
@@ -504,15 +516,15 @@ impl Tally {
     }
 }
 
-/// Sets the feed scales of one region's chains, `per_level` chains for each of `levels` in
-/// order (see the module note).
+/// Sets the feed scales of one region's chains, `per_level[k]` chains for level `levels[k]`,
+/// in order (see the module note).
 #[allow(clippy::too_many_arguments)]
 fn modulate_region(
     ctx: &Context,
     axis: UnitVec3,
     region: &Region,
     levels: &[f64],
-    per_level: usize,
+    per_level: &[usize],
     chains: &mut [Chain],
     m: &Modulation,
     tally: &mut Tally,
@@ -520,14 +532,33 @@ fn modulate_region(
     let at = format!("{}/kind/pocket/feed_modulation", ctx.op_pointer);
     let fail = |e: feed::FeedError| StrategyError::new(e.code(), at.clone(), e.to_string());
     let nominal = feed::nominal_engagement(m.stepover).map_err(fail)?;
-    if per_level == 0 {
-        return Ok(());
-    }
     let sampling = crate::engagement::Sampling {
         spacing: m.radius * FEED_SAMPLE_SPACING,
-        max_samples: MAX_FEED_SAMPLES,
+        max_samples: m.max_samples,
     };
-    for (level, &z) in chains.chunks_mut(per_level).zip(levels) {
+    // The counts must cover the chains exactly, level for level (rule 2: a mismatch is a bug
+    // here, never a chain left at the plain feed).
+    let total = per_level.iter().try_fold(0usize, |a, &n| a.checked_add(n));
+    if per_level.len() != levels.len() || total != Some(chains.len()) {
+        return Err(StrategyError::new(
+            code::INVALID_VALUE,
+            at,
+            format!(
+                "internal error: {} chains counted over {} levels for {} chains on {} levels",
+                total.map_or_else(|| "too many".to_owned(), |t| t.to_string()),
+                per_level.len(),
+                chains.len(),
+                levels.len()
+            ),
+        ));
+    }
+    let mut rest = chains;
+    for (&n, &z) in per_level.iter().zip(levels) {
+        let (level, tail) = rest.split_at_mut(n.min(rest.len()));
+        rest = tail;
+        if level.is_empty() {
+            continue;
+        }
         let mut material = material_at(ctx, axis, region, z, &at)?;
         for chain in level {
             let (s, after) = feed::modulate(chain, axis, &material, m.radius, nominal, sampling)
@@ -596,6 +627,7 @@ enum RestError {
 
 /// The chains of a rest pocket in one region, level by level: at each level the pocket's passes
 /// over every piece of the tool-centre area that reaches the leftover (`leftover::level`).
+/// Returns how many chains each level got, in order.
 ///
 /// Each chain enters from above, into material. Its `material_top` is the lowest earlier level
 /// z_j whose leftover-left-behind (D of `leftover`) keeps clear of the tool at the chain's
@@ -612,7 +644,8 @@ fn rest_chains(
     budget: &mut usize,
     chains: &mut Vec<Chain>,
     crumbs: &mut Vec<(f64, Vec2, f64)>,
-) -> Result<(), RestError> {
+) -> Result<Vec<usize>, RestError> {
+    let mut per_level = Vec::with_capacity(levels.len());
     let mut done: Vec<(f64, leftover::Level)> = Vec::new();
     let clearing = Clearing {
         base: 0.0,
@@ -622,6 +655,7 @@ fn rest_chains(
         rr.cancel
             .check()
             .map_err(|_| RestError::Clear(ClearError::Cancelled))?;
+        let before = chains.len();
         let lv = leftover::level(rr.target, rr.zone, section, rr.r, rr.overlap)
             .map_err(RestError::Geom)?;
         crumbs.extend(lv.crumbs.iter().map(|&(p, a)| (z, p, a)));
@@ -661,8 +695,9 @@ fn rest_chains(
             }
         }
         done.push((z, lv));
+        per_level.push(chains.len() - before);
     }
-    Ok(())
+    Ok(per_level)
 }
 
 /// The material a level at `z` cuts inside `region`: the in-process material's section just

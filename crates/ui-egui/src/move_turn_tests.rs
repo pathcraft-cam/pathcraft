@@ -490,7 +490,7 @@ fn the_button_says_why_it_is_disabled_and_the_modes_exclude_each_other() {
         reason(&h).as_deref(),
         Some("Apply the part's changed fields first (Apply part)")
     );
-    Script::new(&mut h).click("Cancel part");
+    Script::new(&mut h).click("Reset all: part");
     Script::new(&mut h).click("Geometry");
     assert!(!disabled(&h, MOVE_TURN), "{:?}", reason(&h));
 

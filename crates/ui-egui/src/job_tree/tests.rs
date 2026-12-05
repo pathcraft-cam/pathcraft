@@ -349,7 +349,7 @@ fn selecting_a_setups_node_makes_it_active() {
     let at = rows.iter().position(|l| l == NEW_OPERATION).unwrap();
     assert_eq!(rows[at + 1], "Program of flip");
     h.get_by_label("Inspector: New operation · Facing · setup flip");
-    click(&mut h, "Cancel new operation");
+    click(&mut h, "Close new operation");
     assert!(!labels(&h).contains(&NEW_OPERATION.to_owned()));
 }
 
@@ -364,11 +364,11 @@ fn new_items_show_in_the_tree_while_their_editor_is_open() {
     let rows = labels(&h);
     let at = rows.iter().position(|l| l == NEW_TOOL).unwrap();
     assert_eq!(rows[at - 1], "Tool flat6");
-    click(&mut h, crate::editors::CANCEL_NEW_TOOL);
+    click(&mut h, crate::editors::CLOSE_NEW_TOOL);
     assert_eq!(h.state().selection(), &Selection::Tools);
     click(&mut h, "Add setup");
     assert_eq!(labels(&h).last().map(String::as_str), Some(NEW_SETUP));
-    click(&mut h, "Cancel new setup");
+    click(&mut h, "Close new setup");
     assert!(!labels(&h).contains(&NEW_SETUP.to_owned()));
 }
 

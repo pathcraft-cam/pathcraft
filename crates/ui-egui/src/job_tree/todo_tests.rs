@@ -252,7 +252,7 @@ fn exactly_one_row_is_the_next_step() {
     );
     assert_eq!(rows.last().map(String::as_str), Some(NEW_SETUP));
     assert_eq!(next(&h), [NEW_SETUP]);
-    click(&mut h, crate::editors::CANCEL_NEW_PROPERTIES);
+    click(&mut h, crate::editors::CLOSE_NEW_PROPERTIES);
     assert_eq!(next(&h), ["To do: choose the stock and origin"]);
     // A new tool's editor stands for nothing: a tool is no step.
     click(&mut h, "Add tool");

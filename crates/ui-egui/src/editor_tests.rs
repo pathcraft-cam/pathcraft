@@ -63,7 +63,7 @@ fn ids(shell: &Shell) -> Vec<&str> {
         .enumerate()
         .filter(|(i, _)| !on_leave.contains(i))
         .map(|(_, r)| r.id.as_str())
-        .filter(|id| !matches!(*id, "job.get" | "view.scene"))
+        .filter(|id| !crate::actions::READS.contains(id))
         .collect()
 }
 
@@ -166,7 +166,7 @@ fn calculate_marks_operations_and_edits_make_them_out_of_date() {
         .state()
         .log()
         .iter()
-        .rfind(|r| !matches!(r.id.as_str(), "job.get" | "view.scene"))
+        .rfind(|r| !crate::actions::READS.contains(&r.id.as_str()))
         .unwrap();
     assert_eq!(last.id, "op.update");
     assert_eq!(
@@ -560,7 +560,7 @@ fn the_machine_node_shows_and_changes_the_machine() {
         .state()
         .log()
         .iter()
-        .rfind(|r| !matches!(r.id.as_str(), "job.get" | "view.scene"))
+        .rfind(|r| !crate::actions::READS.contains(&r.id.as_str()))
         .unwrap();
     assert_eq!(last.id, "job.edit");
 }

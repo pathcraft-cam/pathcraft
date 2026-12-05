@@ -19,14 +19,16 @@ use crate::harness::shell_with;
 use pathcraft_job::Job;
 
 mod changed;
+mod close;
 mod ergonomics;
 mod footer;
 mod names;
+mod slopes;
 mod stock;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
 const PART_PATH: &str = "/w/plate.dxf";
-const KINDS: [&str; 10] = [
+const KINDS: [&str; 11] = [
     "facing",
     "profile",
     "pocket",
@@ -34,6 +36,7 @@ const KINDS: [&str; 10] = [
     "chamfer",
     "drill",
     "engrave",
+    "vcarve",
     "zlevel",
     "dropcutter",
     "waterline",
@@ -123,6 +126,14 @@ fn every_editor() -> Vec<(String, Vec<Field>)> {
         stock_top: Some(0.0),
         // A job file's regions: their field is shown too.
         regions: true,
+        // A flat-bottom carving's floor pockets (M5.8).
+        floor_clearing: Some(super::floor_clearing::row(
+            &serde_json::Value::Null,
+            0,
+            0,
+            &Err("Turn on Flat bottom and apply it first".to_owned()),
+            crate::units::Units::Mm,
+        )),
         ..OpContext::default()
     };
     let parts = ["plate".to_owned()];
@@ -171,6 +182,15 @@ fn every_field_has_its_unit_a_hint_and_a_tooltip() {
             }
             if f.tooltip.as_deref().is_none_or(str::is_empty) {
                 problems.push(format!("{name}: no tooltip"));
+            }
+            // A literal whose line continuations were lost shows runs of spaces.
+            for text in [&f.hint, &f.tooltip, &f.note, &f.placeholder]
+                .into_iter()
+                .flatten()
+            {
+                if text.contains("  ") {
+                    problems.push(format!("{name}: a run of spaces in {text:?}"));
+                }
             }
             let unit = crate::theme::split_unit(&f.label).1;
             match &f.kind {
@@ -713,7 +733,7 @@ fn a_new_operation_takes_its_feeds_from_the_tool_preset() {
     let value = |h: &Harness<'_, Shell>, label: &str| h.get_by_label(label).value();
     assert_eq!(value(&h, "Spindle (rpm)").as_deref(), Some(""));
     assert_eq!(value(&h, "Step down (mm)").as_deref(), Some(""));
-    click(&mut h, "Cancel new operation");
+    click(&mut h, "Close new operation");
 
     // A preset for aluminium, added to the job's tool (its node in the job tree).
     click(&mut h, "Job");
@@ -976,7 +996,7 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
         let mut all: Vec<&str> = base.to_vec();
         all.extend(essential);
         check(&h, button, op, &all, &hidden);
-        click(&mut h, "Cancel new operation");
+        click(&mut h, "Close new operation");
     }
     // A drill and the 3D operations show no field their strategies do not read, Advanced
     // opened.
@@ -1015,7 +1035,7 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
             assert!(!shown(&h, l), "{button}: {l}");
         }
         click(&mut h, op);
-        click(&mut h, "Cancel new operation");
+        click(&mut h, "Close new operation");
     }
     // Raster finishing and waterline start keeping down between nearby cuts (M2g.1, D77); the
     // others start from the format's default, a full retract.

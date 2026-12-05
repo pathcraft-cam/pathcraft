@@ -317,8 +317,9 @@ fn the_export_reason_is_said_where_its_state_lives() {
     click(&mut h, "Calculate all");
     assert_eq!(h.state().export_block(), None);
     h.get_by_label("Ready: verified");
+    // A feed changes no plan (M2g.3): the program is to verify.
     change_feed(&mut h, 1000);
-    let why = "1 of 1 operations are out of date";
+    let why = "the job changed since the program was calculated";
     assert_eq!(
         h.state().export_block(),
         Some(ExportBlock::OutOfDate(why.into()))
@@ -357,7 +358,7 @@ fn exporting_a_program_out_of_date_asks_to_recalculate() {
     click(&mut h, "Export G-code…");
     let ask = h.state().recalculate_prompt().cloned().unwrap();
     assert_eq!(ask.setup, "top");
-    assert_eq!(ask.why, "1 of 1 operations are out of date");
+    assert_eq!(ask.why, "the job changed since the program was calculated");
     assert_eq!(ask.via, crate::export::Via::Dialog);
     h.get_by_label(QUESTION);
     click(&mut h, CANCEL);

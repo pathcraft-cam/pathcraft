@@ -12,6 +12,7 @@
 
 pub mod bvh;
 pub mod dropcutter;
+pub mod hull;
 mod mesh;
 pub mod stl;
 
