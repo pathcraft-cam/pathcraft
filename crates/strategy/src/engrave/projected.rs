@@ -483,6 +483,8 @@ pub fn plan(onto: &Onto, ctx: &Context) -> Result<Plan, StrategyError> {
             axis,
             chains,
             reorder: true,
+            // A keep-down link would run on the surface between curves, not in their lines.
+            links: Vec::new(),
         },
         diagnostics,
     })

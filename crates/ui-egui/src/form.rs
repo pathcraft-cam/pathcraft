@@ -49,6 +49,15 @@
 //! (the dot, and "Changed fields inside: Step down, Entry" as its tooltip and description), so
 //! a change is never hidden; unfolded, the fields show their own marks. The editor's state as a
 //! whole is said in its footer only.
+//!
+//! Each changed field that has a saved value has a reset arrow (M2g.5, [`theme::reset_arrow`])
+//! at the end of its label column, just before the field (a list's and a matrix's after their
+//! names): a click puts that field's saved value back ([`Form::reset_field`]), the whole field
+//! (a point's parts, a choice with its variant's fields, a list with its items). Its
+//! accessibility name is "Reset <label>" and its tooltip names the value it goes back to. It is
+//! form-local and runs no command, and the field's problems go with its value. A field
+//! of an added list item has no saved value and no arrow. The footer's *Reset all* does the
+//! same for every field ([`crate::editors`]).
 
 use crate::corner_picker;
 use crate::corner_picker::Spot;
@@ -560,6 +569,18 @@ impl Form {
                 .values
                 .iter()
                 .any(|(k, v)| self.loaded.get(k).is_none_or(|l| l.trim() != v.trim()))
+    }
+
+    /// Every field back to its saved value (M2g.5, the editor's *Reset all*): the values as
+    /// loaded (and as a new item's preset filled them), with no problems left beside them.
+    pub fn reset_all(&mut self) {
+        self.values = self.loaded.clone();
+        self.checked = self.values.clone();
+        self.errors.clear();
+        self.problems.clear();
+        self.missing.clear();
+        self.elsewhere = 0;
+        self.focus = None;
     }
 
     /// Whether the user changed field `key`: its value differs from the one loaded, or it is a
@@ -1572,7 +1593,75 @@ impl Form {
         for field in fields {
             self.field_ui(ui, salt, field, "");
         }
+        theme::clear_reset(ui);
         self.focus = None;
+    }
+
+    /// Puts field `field` at `key` back to its saved value (M2g.5, its reset arrow): every
+    /// value it holds (a choice and the chosen variant's fields, a switch and its group, a
+    /// list and its items, a point's parts, a matrix's own columns) as it was loaded. It runs
+    /// no command; the field's problems go with its value.
+    pub(crate) fn reset_field(&mut self, field: &Field, key: &str) {
+        match &field.kind {
+            Kind::Section { .. } | Kind::Request { .. } | Kind::Buttons(_) => {}
+            Kind::Matrix { rows, cols, .. } => {
+                let keys: Vec<String> = (0..*rows)
+                    .flat_map(|r| cols.clone().map(move |c| format!("{key}/{r}/{c}")))
+                    .collect();
+                self.reset_keys(&keys);
+            }
+            Kind::SizedBox { .. } => {
+                let keys: Vec<String> = (0..3).map(|i| format!("{key}/size/{i}")).collect();
+                self.reset_keys(&keys);
+            }
+            _ => self.reset_under(key),
+        }
+    }
+
+    /// Values `keys` back to their saved ones ([`Form::reset_field`]).
+    pub(crate) fn reset_keys(&mut self, keys: &[String]) {
+        for k in keys {
+            match self
+                .saved_key(k)
+                .and_then(|then| self.loaded.get(&then).cloned())
+            {
+                Some(v) => {
+                    self.values.insert(k.clone(), v);
+                }
+                None => {
+                    self.values.remove(k);
+                }
+            }
+            self.forget_problems(|e| e == k);
+        }
+    }
+
+    /// Every value at `key` or under it back to the saved ones ([`Form::reset_field`]); a
+    /// list item's field from the item it was when loaded. A field that was not there has no
+    /// saved value to go back to and stays as it is.
+    fn reset_under(&mut self, key: &str) {
+        let Some(then) = self.saved_key(key) else {
+            return;
+        };
+        let back: Vec<(String, String)> = self
+            .loaded
+            .iter()
+            .filter_map(|(k, v)| {
+                let rest = k.strip_prefix(then.as_str()).filter(|r| under(r))?;
+                Some((format!("{key}{rest}"), v.clone()))
+            })
+            .collect();
+        let inside = |k: &str| k.strip_prefix(key).is_some_and(under);
+        self.values.retain(|k, _| !inside(k));
+        self.values.extend(back);
+        self.forget_problems(inside);
+    }
+
+    /// Drops the problems of the fields whose keys `which` names.
+    fn forget_problems(&mut self, which: impl Fn(&str) -> bool) {
+        self.errors.retain(|k, _| !which(k));
+        self.problems.retain(|(k, _)| !which(k));
+        self.missing.retain(|k, _| !which(k));
     }
 
     /// The error of `key` as shown under its field.
@@ -1721,7 +1810,17 @@ impl Form {
         row
     }
 
+    /// Draws `field` at `base`; a click on its reset arrow (M2g.5) puts its saved value back
+    /// once it is drawn.
     fn field_ui(&mut self, ui: &mut Ui, salt: &str, field: &Field, base: &str) {
+        self.field_ui_once(ui, salt, field, base);
+        let (name, _) = theme::split_unit(&field.label);
+        if !name.is_empty() && theme::take_reset(ui, name) {
+            self.reset_field(field, &format!("{base}{}", field.ptr));
+        }
+    }
+
+    fn field_ui_once(&mut self, ui: &mut Ui, salt: &str, field: &Field, base: &str) {
         let key = format!("{base}{}", field.ptr);
         let hint = self.hint_text(field, &key);
         let hint = hint.as_deref();
@@ -2190,8 +2289,11 @@ impl Form {
                 let r = describe(ui, r, note.as_deref(), field);
                 self.take_focus(&k, &r);
                 if chosen != current {
-                    self.values.insert(k, chosen);
+                    self.values.insert(k.clone(), chosen);
                     self.left = true;
+                }
+                if theme::take_reset(ui, label) {
+                    self.reset_keys(&[k]);
                 }
             }
         }
@@ -2312,6 +2414,12 @@ impl Form {
 
 /// How the note of a changed field starts (M2d.5): "Changed: was 2 mm".
 pub(crate) const CHANGED: &str = "Changed";
+
+/// Whether `rest`, what follows a field's key in another key, puts that key under the field:
+/// nothing, a choice or switch (`#`), or a pointer below it (`/`).
+fn under(rest: &str) -> bool {
+    rest.is_empty() || rest.starts_with('/') || rest.starts_with('#')
+}
 
 /// How the note of a folded section holding changed fields starts (M2d.5): "Changed fields
 /// inside: Step down, Entry".

@@ -389,11 +389,12 @@ fn the_key_covers_every_input_of_a_strategy() {
         select: _,
         wants_leads: _,
         helix_r: _,
+        keep_down: _,
         material: _,
         cancel: _,
         fixtures: _,
     } = &c;
-    let resolved: [(&str, &Edit); 13] = [
+    let resolved: [(&str, &Edit); 14] = [
         ("op_pointer", &|c| c.op_pointer.push('1')),
         ("setup_pointer", &|c| c.setup_pointer.push('1')),
         ("tool", &|c| c.tool.flutes += 1),
@@ -410,6 +411,7 @@ fn the_key_covers_every_input_of_a_strategy() {
         }),
         ("wants_leads", &|c| c.wants_leads = !c.wants_leads),
         ("helix_r", &|c| c.helix_r = Some(2.0)),
+        ("keep_down", &|c| c.keep_down = !c.keep_down),
         ("fixtures", &|c| {
             c.fixtures.push(pathcraft_geom::Aabb3 {
                 min: Vec3::ZERO,
@@ -531,6 +533,7 @@ fn plan(n: usize) -> Arc<Plan> {
             axis: pathcraft_geom::UnitVec3::Z,
             chains: vec![chain; n],
             reorder: false,
+            links: Vec::new(),
         },
         diagnostics: Vec::new(),
     })
@@ -714,4 +717,73 @@ fn edit_timings() {
             );
         }
     }
+}
+
+/// The operations `toolpath.plans` says the next calculation plans (M2g.3).
+fn to_plan(ctx: &mut Ctx) -> Vec<String> {
+    let v = ok(ctx, "toolpath.plans", json!({ "session": true }));
+    v["value"]["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|o| o["state"] == "to_plan")
+        .map(|o| o["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// M2g.3: after each edit `toolpath.plans` names exactly the operations the next run plans,
+/// plans nothing itself and leaves the cache as it was: all of them before the first run, none
+/// after it or after a feed change, the edited one and the later ones that read the material
+/// after an early edit; switching one off leaves those before it and those that do not read the
+/// material held, and reports it disabled.
+#[test]
+fn plans_names_what_the_next_run_plans() {
+    let modulated = (
+        "pocket",
+        json!({ "kind": { "pocket": { "feed_modulation": true } } }),
+    );
+    let mut ctx = plate(std::slice::from_ref(&modulated));
+    tests_hook::take();
+    let step = |ctx: &mut Ctx, edit: Option<(&str, Value)>| -> (Vec<String>, Vec<String>) {
+        if let Some((id, changes)) = edit {
+            ok(ctx, "op.update", json!({ "id": id, "changes": changes }));
+        }
+        let made = ctx.session.plans_made();
+        let said = to_plan(ctx);
+        assert_eq!(ctx.session.plans_made(), made, "toolpath.plans planned");
+        assert_eq!(planned(), Vec::<String>::new());
+        run(ctx).unwrap();
+        (said, planned())
+    };
+    let (said, done) = step(&mut ctx, None);
+    assert_eq!(said, ["face", "holes", "pocket", "outline"]);
+    assert_eq!(said, done);
+    assert_eq!(to_plan(&mut ctx), Vec::<String>::new());
+    for (edit, expect) in [
+        (("pocket", json!({ "feeds": { "cut": 800 } })), vec![]),
+        (
+            ("face", json!({ "kind": { "facing": { "angle": 90 } } })),
+            vec!["face", "pocket"],
+        ),
+        (
+            ("holes", json!({ "heights": { "bottom": -7 } })),
+            vec!["holes", "pocket"],
+        ),
+        (("outline", json!({ "enabled": false })), vec![]),
+        (("face", json!({ "enabled": false })), vec!["pocket"]),
+    ] {
+        let (said, done) = step(&mut ctx, Some(edit));
+        assert_eq!(said, expect);
+        assert_eq!(said, done);
+    }
+    let v = ok(&mut ctx, "toolpath.plans", json!({ "session": true }));
+    assert_eq!(
+        v["value"]["operations"],
+        json!([
+            { "id": "face", "state": "disabled" },
+            { "id": "holes", "state": "held" },
+            { "id": "pocket", "state": "held" },
+            { "id": "outline", "state": "disabled" }
+        ])
+    );
 }

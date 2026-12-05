@@ -96,6 +96,7 @@ fn ctx(part: Mesh, curves: Vec<Polyline>, cutter: Cutter, top: f64) -> Context {
         select: Selection::All,
         wants_leads: false,
         helix_r: None,
+        keep_down: false,
         material: None,
         cancel: Default::default(),
         fixtures: Vec::new(),

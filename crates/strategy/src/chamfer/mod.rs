@@ -807,6 +807,7 @@ impl Strategy for Chamfer {
                 axis,
                 chains,
                 reorder: true,
+                links: Vec::new(),
             },
             diagnostics,
         })

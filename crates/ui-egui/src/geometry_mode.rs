@@ -35,8 +35,9 @@
 //! chosen ones (it stays *All of the part* when the mode started from it and every contour is
 //! still chosen); a choice equal to the one the mode started with changes nothing. The editor's *Apply* sends it, one `op.update` (or
 //! the new operation's `op.add`), one undo step. *Cancel* and Escape keep the form as it was.
-//! Leaving the operation (another node selected, the editor's *Cancel*, its values loaded again
-//! after an apply or an undo, another geometry part chosen) ends the mode as *Cancel*.
+//! Leaving the operation (another node selected, the editor's *Reset all* or *Close*, its
+//! values loaded again after an apply or an undo, another geometry part chosen) ends the mode
+//! as *Cancel*.
 //!
 //! What the mode starts with: the contours of a *Contours* selection; every contour for *All of
 //! the part*; none for a job file's regions, which the editor does not map to contours (the
@@ -307,7 +308,7 @@ impl Shell {
         }
     }
 
-    /// Ends the mode as *Cancel* when it chooses for the form `key` (the editor's *Cancel*).
+    /// Ends the mode as *Cancel* when it chooses for the form `key` (the editor's *Reset all* or *Close*).
     pub(crate) fn cancel_geometry_mode_of(&mut self, key: &str) {
         if self.geometry_mode.as_ref().is_some_and(|m| m.form == key) {
             self.end_geometry_mode(false);

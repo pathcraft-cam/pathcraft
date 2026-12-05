@@ -43,6 +43,7 @@ pub fn register(r: &mut Registry) {
     r.add::<part::Import>();
     r.add::<part::Transform>();
     r.add::<toolpath::Generate>();
+    r.add::<toolpath::Plans>();
     r.add::<run::Run>();
     r.add::<run::Verify>();
     r.add::<render::RenderPng>();

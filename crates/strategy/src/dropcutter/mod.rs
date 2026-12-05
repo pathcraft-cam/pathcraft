@@ -599,6 +599,7 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
                 axis,
                 chains,
                 reorder: false,
+                links: Vec::new(),
             },
             diagnostics,
         });
@@ -638,6 +639,7 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
             axis,
             chains,
             reorder: false,
+            links: Vec::new(),
         },
         diagnostics,
     })

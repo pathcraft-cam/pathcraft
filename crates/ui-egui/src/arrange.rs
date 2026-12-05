@@ -1,6 +1,6 @@
 //! The Geometry tab's *Arrange* group (M2e.6): the selected part turned a quarter turn about
-//! X, Y or Z, mirrored in X or Y, *Lay flat*, the mode in which a click on a face of the part
-//! turns that face down (`crate::lay_flat`), and *Move / turn*, the mode in which handles in the
+//! X, Y or Z, mirrored in X or Y, *Lay flat*, the mode in which a click on a facet of the part's
+//! convex hull that it rests on turns that facet down (`crate::lay_flat`), and *Move / turn*, the mode in which handles in the
 //! 3D view move and turn it (`crate::move_turn`, M2e.7). Each change is one `part.transform`
 //! (`crate::actions`), one undo step. The transform belongs to the job, so the part moves in
 //! every setup.
