@@ -174,7 +174,7 @@ pathcraft-cli run job.json -o pocket.nc
   "diagnostics": ["…"],
   "value": {
     "dialect": "grbl-1.1",
-    "files": [{ "name": "T1", "path": "pocket.nc", "tool": 1, "lines": 169 }],
+    "files": [{ "name": "T1", "path": "pocket.nc", "tool": 1, "lines": 167 }],
     "ops": [{ "op": "pocket", "file": 0, "first": 9, "last": 165 }],
     "report": {
       "pass": true,
