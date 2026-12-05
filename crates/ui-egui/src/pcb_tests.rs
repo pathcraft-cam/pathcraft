@@ -114,5 +114,9 @@ fn the_preset_fills_the_stock_and_seeds_an_isolation() {
     h.get_by_label_contains("PCB board: isolation passes, 0.085 mm deep");
     // The Isolation group's fields are shown.
     h.get_by_label("Passes");
-    assert!(!h.get_by_label("Overlap").accesskit_node().is_disabled());
+    assert!(
+        !h.get_by_label("Overlap (× Ø)")
+            .accesskit_node()
+            .is_disabled()
+    );
 }

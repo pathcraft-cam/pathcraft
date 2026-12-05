@@ -495,10 +495,13 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                                      further one runs further out by the cut's width less the \
                                      overlap.",
                                 ),
-                            Field::num("Overlap", "/overlap")
+                            Field::num("Overlap (× Ø)", "/overlap")
                                 .default_text("0")
                                 .hint("Share of the cut's width each loop overlaps the last")
-                                .tooltip("At least 0 and below 1: 0.4 overlaps by 40 %."),
+                                .tooltip(
+                                    "A share of the cut's width (the tool's diameter at the \
+                                     depth): at least 0 and below 1; 0.4 overlaps by 40 %.",
+                                ),
                         ],
                     },
                 )
