@@ -296,7 +296,7 @@ pub(crate) fn feeds_row(
                 icon: Icon::Library,
                 tooltip: format!(
                     "Puts your library tool {tool}'s preset for {what} into these fields; Apply \
-                     sends them, Cancel drops them"
+                     sends them, Reset all drops them"
                 ),
                 why_not: None,
             });

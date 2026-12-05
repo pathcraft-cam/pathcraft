@@ -610,7 +610,7 @@ fn vcarve_parses_and_is_validated_at_its_fields() {
     };
     let job = parse(&carve(&|_| {})).unwrap();
     let o = &job.setups[0].operations[0];
-    assert_eq!(o.kind, OpKind::Vcarve(Vcarve {}));
+    assert_eq!(o.kind, OpKind::Vcarve(Vcarve::default()));
     assert_eq!(o.kind.name(), "vcarve");
     assert!(!o.kind.needs_solid());
     assert_eq!(o.kind.head(), Head::Spindle);
@@ -626,6 +626,27 @@ fn vcarve_parses_and_is_validated_at_its_fields() {
         codes(&carve(&|v| v["setups"][0]["operations"][0]["heights"] =
             json!({ "top": 20, "bottom": 18, "step_down": 0.5 }))),
         vec![]
+    );
+    // Flat-bottom mode (M5.8) is an option of the kind; its floor is `heights.bottom`, which
+    // it then needs. Written only when set.
+    let flat = carve(&|v| {
+        v["setups"][0]["operations"][0]["kind"] = json!({ "vcarve": { "flat_bottom": true } });
+        v["setups"][0]["operations"][0]["heights"] = json!({ "bottom": 18 });
+    });
+    let job_flat = parse(&flat).unwrap();
+    assert_eq!(
+        job_flat.setups[0].operations[0].kind,
+        OpKind::Vcarve(Vcarve { flat_bottom: true })
+    );
+    let written: Value = serde_json::from_str(&job_flat.to_json()).unwrap();
+    assert_eq!(
+        written["setups"][0]["operations"][0]["kind"],
+        json!({ "vcarve": { "flat_bottom": true } })
+    );
+    assert_eq!(
+        codes(&carve(&|v| v["setups"][0]["operations"][0]["kind"] =
+            json!({ "vcarve": { "flat_bottom": true } }))),
+        one("invalid_value", &format!("{op}/heights/bottom"))
     );
     // A misspelt or foreign parameter is a parse error, never dropped.
     let e = codes(&carve(&|v| {

@@ -76,6 +76,7 @@ fn ctx() -> Context {
         solid: None,
         select: Selection::All,
         wants_leads: false,
+        keep_down: false,
         helix_r: None,
         material: None,
         cancel: Default::default(),

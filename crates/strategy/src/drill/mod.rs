@@ -251,6 +251,7 @@ impl Strategy for Drill {
                 axis,
                 chains,
                 reorder: true,
+                links: Vec::new(),
             },
             diagnostics,
         })

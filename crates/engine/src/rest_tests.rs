@@ -23,6 +23,11 @@ const DEPTH: f64 = 3.0;
 /// The job: the square pocketed 3 mm deep with the 6 mm end mill, then, with `rest`, a 2 mm
 /// pocket with `rest: true`.
 fn job(rest: bool) -> Value {
+    job_with(rest, |_| {})
+}
+
+/// [`job`], its operations changed by `edit` (the rough first, the rest pocket second).
+fn job_with(rest: bool, edit: impl Fn(&mut Vec<Value>)) -> Value {
     let dxf = square_dxf();
     let hash = sha256::hex(&dxf);
     commands::job::example_job_with(|v| {
@@ -45,6 +50,7 @@ fn job(rest: bool) -> Value {
             ops.push(json!({ "id": "rest", "tool": "flat2", "kind": { "pocket": { "rest": true } },
                 "heights": { "bottom": -DEPTH }, "feeds": { "rpm": 24000, "cut": 600, "plunge": 200 } }));
         }
+        edit(&mut ops);
         v["setups"][0]["operations"] = json!(ops);
     })
 }
@@ -154,4 +160,73 @@ fn a_rest_pocket_first_in_its_setup_is_an_error() {
     let text = format!("{e} {:?}", e.diagnostics);
     assert!(text.contains("no enabled operation"), "{text}");
     assert!(text.contains("rest"), "{text}");
+}
+
+/// The F word of a line, if it has one.
+fn f_word(line: &str) -> Option<f64> {
+    line.split_whitespace()
+        .find_map(|w| w.strip_prefix('F').and_then(|v| v.parse().ok()))
+}
+
+/// The program without its F words.
+fn without_f(text: &str) -> String {
+    text.lines()
+        .map(|l| {
+            l.split_whitespace()
+                .filter(|w| !w.starts_with('F'))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A rest pocket with feed modulation, after a rough that left the corners (and, the second
+/// time, 0.3 mm on the walls): the program verifies with no finding and no gouge, its moves are
+/// the plain rest pocket's and it removes the same volume; only the 2 mm tool's feeds differ,
+/// slower than its cut feed (600) in the leftover and three times it in the air. (A pocket
+/// declares no engagement target, so the oracle does not judge the engagement itself.)
+#[test]
+fn a_modulated_rest_pass_verifies() {
+    for allowance in [0.0, 0.3] {
+        let edit = |modulate: bool| {
+            move |ops: &mut Vec<Value>| {
+                if allowance > 0.0 {
+                    ops[0]["heights"]["allowance_xy"] = json!(allowance);
+                }
+                ops[1]["kind"]["pocket"]["feed_modulation"] = json!(modulate);
+            }
+        };
+        let plain = run(&job_with(true, edit(false)));
+        let out = run(&job_with(true, edit(true)));
+        for v in [&plain, &out] {
+            assert_eq!(v["report"]["pass"], json!(true), "{:#}", v["report"]);
+            assert_eq!(v["report"]["findings"], json!([]), "{:#}", v["report"]);
+            assert_eq!(metric(v, "max_gouge_mm"), 0.0);
+        }
+        let text = |v: &Value| v["files"][1]["text"].as_str().unwrap().to_owned();
+        let (a, b) = (text(&plain), text(&out));
+        assert_eq!(without_f(&a), without_f(&b), "allowance {allowance}");
+        assert_ne!(a, b, "allowance {allowance}");
+        let mut feeds: Vec<f64> = b.lines().filter_map(f_word).collect();
+        feeds.sort_by(f64::total_cmp);
+        feeds.dedup();
+        // Slower than the cut feed where the leftover engages, three times it in the air.
+        assert!(
+            feeds.iter().any(|&f| f < 600.0 && f != 200.0),
+            "allowance {allowance}: {feeds:?}"
+        );
+        assert!(feeds.contains(&1800.0), "allowance {allowance}: {feeds:?}");
+        assert!(
+            feeds
+                .iter()
+                .all(|&f| (120.0..=1800.0).contains(&f) || f == 200.0),
+            "allowance {allowance}: {feeds:?}"
+        );
+        // The same material removed: the feeds change nothing the oracle measures.
+        assert_eq!(
+            metric(&plain, "removed_volume_mm3"),
+            metric(&out, "removed_volume_mm3")
+        );
+    }
 }

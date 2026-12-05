@@ -115,8 +115,12 @@ pub mod code {
     pub const COMMAND_RUNNING: &str = "command_running";
     /// Copies of the parts were placed on the stock (M5.20): how many, how far apart, the seed.
     pub const NESTED: &str = "nested";
+    /// No flat end mill of the job clears a flat-bottom carving's floor (M5.8,
+    /// `editors::floor_clearing`): none leaves every region of the drawing cut, or none is
+    /// smaller than the clearing pocket's for the corners.
+    pub const NO_FLOOR_TOOL: &str = "no_floor_tool";
 
-    pub const ALL: [&str; 31] = [
+    pub const ALL: [&str; 32] = [
         START_UP,
         INVALID_FIELD,
         NOTHING_CHANGED,
@@ -148,6 +152,7 @@ pub mod code {
         PREFS_NOT_SAVED,
         COMMAND_RUNNING,
         NESTED,
+        NO_FLOOR_TOOL,
     ];
 }
 
@@ -394,6 +399,16 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
          (the largest tool's diameter plus the gap), the closest they came and the seed.",
         "Calculate to machine every copy where it lies; Undo takes the nest back. Nest again \
          with another seed or more attempts for another layout.",
+    ),
+    ui(
+        code::NO_FLOOR_TOOL,
+        "No end mill for the floor",
+        "A floor pocket button of a flat-bottom V-carving opened nothing: Add clearing pocket \
+         tried the job's flat end mills from the largest down and each leaves a region of the \
+         drawing uncut (narrower than the tool plus the allowance), or the job has no flat end \
+         mill (for Add corner pocket, none smaller than the clearing pocket's).",
+        "Add a smaller flat end mill to the job (Add tool, or from your tool library), or add \
+         the pocket yourself with Add pocket.",
     ),
 ];
 

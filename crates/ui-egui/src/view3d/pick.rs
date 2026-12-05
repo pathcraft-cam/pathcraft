@@ -164,6 +164,8 @@ struct Solid {
     mesh: Option<Mesh>,
     /// Built on the first pick; `Err` when the mesh does not index (it is then not picked).
     bvh: Option<Result<Bvh, String>>,
+    /// Built when the part is first outlined (M2g.6).
+    edges: Option<super::outline::Edges>,
 }
 
 /// What can be picked in a loaded scene: its solids (with their BVHs, built when first
@@ -372,6 +374,7 @@ impl PickScene {
                     bounds,
                     mesh: Mesh::new(vertices, s.triangles).ok(),
                     bvh: None,
+                    edges: None,
                 }
             })
             .collect();
@@ -432,6 +435,24 @@ impl PickScene {
     /// Whether a solid or drawing with this id is in the scene.
     pub fn has_part(&self, id: &str) -> bool {
         self.solids.iter().any(|s| s.id == id) || self.drawings.iter().any(|d| d.id == id)
+    }
+
+    /// The silhouette of the solid `id` seen along `eye` (towards the eye), the outline of a
+    /// selected part (M2g.6, [`super::outline`]); empty for no such solid. Its edges are built
+    /// on the first call.
+    pub fn silhouette(&mut self, id: &str, eye: V3) -> Vec<[V3; 2]> {
+        let Some(s) = self.solids.iter_mut().find(|s| s.id == id) else {
+            return Vec::new();
+        };
+        let mesh = &s.mesh;
+        let edges = s.edges.get_or_insert_with(|| {
+            mesh.as_ref()
+                .map_or_else(super::outline::Edges::default, |m| {
+                    let v: Vec<V3> = m.vertices().iter().map(|p| [p.x, p.y, p.z]).collect();
+                    super::outline::Edges::new(&v, m.triangles())
+                })
+        });
+        edges.silhouette(eye)
     }
 
     /// The drawing with this id.

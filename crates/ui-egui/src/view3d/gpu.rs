@@ -29,7 +29,20 @@ use std::sync::Mutex;
 pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const UNIFORM_BYTES: usize =
-    64 + 16 + 16 + PALETTE_LEN * 16 + 16 + 16 + 16 + 16 + 16 + super::buffers::OFF_WORDS * 4;
+    64 + 16 + 16 + PALETTE_LEN * 16 + 16 + 16 + 16 + 16 + 16 + 64 + super::buffers::OFF_WORDS * 4;
+
+/// What the view shows selected and hovered (M2g.6): the selected part's body tinted with the
+/// accent, the hovered part's lighter, both by their runs of mesh vertices
+/// ([`SceneBuffers::solid_range`], `[0, 0]` for none); and the selected operation's toolpath
+/// tinted, by its slot (0: none).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Highlight {
+    /// The accent, sRGB-encoded like the part's colour.
+    pub accent: [f32; 3],
+    pub selected: [u32; 2],
+    pub hovered: [u32; 2],
+    pub op: u32,
+}
 
 /// What one frame of the view draws with.
 #[derive(Debug, Clone, PartialEq)]
@@ -50,6 +63,8 @@ pub struct Uniforms {
     /// The dash period in pixels (`buffers::DASH_PERIOD` points at the screen's scale); 0
     /// draws no dashes.
     pub dash_px: f32,
+    /// The selection and the hovered part (M2g.6).
+    pub highlight: Highlight,
     /// The level of detail to draw (`SceneBuffers::pick_lod`); not part of the uniform block.
     pub lod: Option<usize>,
     /// The runs of the mesh and of the level's line indices to draw, without the parts hidden
@@ -106,6 +121,32 @@ impl Uniforms {
         }
         let [r, g, b, _] = self.background;
         for v in [r, g, b, super::failed::DIM] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        let h = &self.highlight;
+        let [r, g, b] = h.accent;
+        for v in [
+            r,
+            g,
+            b,
+            0.0,
+            super::buffers::SELECTED_TINT,
+            super::buffers::HOVERED_TINT,
+            super::buffers::SELECTED_PATH_TINT,
+            0.0,
+        ] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for v in [
+            h.selected[0],
+            h.selected[1],
+            h.hovered[0],
+            h.hovered[1],
+            h.op,
+            0,
+            0,
+            0,
+        ] {
             out.extend_from_slice(&v.to_le_bytes());
         }
         for w in self.focus.off {
@@ -1008,15 +1049,22 @@ mod tests {
             },
             dashed: 1,
             dash_px: 18.0,
+            highlight: super::Highlight {
+                accent: [0.25, 0.5, 0.75],
+                selected: [3, 9],
+                hovered: [12, 15],
+                op: 2,
+            },
             lod: None,
             draw: None,
         };
         // mat4 + 2 × vec4 + 16 × vec4 + vec4<u32> + vec4 (the simulated stock) + vec4<u32>
         // (the focus and the dashed classes) + vec4 (the target and the dashes) + vec4 (the
-        // background and the dimming) + 8 × vec4<u32> (the operations switched off, M2d.4).
+        // background and the dimming) + 2 × vec4 and 2 × vec4<u32> (the highlight, M2g.6) +
+        // 8 × vec4<u32> (the operations switched off, M2d.4).
         assert_eq!(
             u.bytes([8, 6]).len(),
-            64 + 32 + 256 + 16 + 16 + 16 + 16 + 16 + 128
+            64 + 32 + 256 + 16 + 16 + 16 + 16 + 16 + 64 + 128
         );
         assert_eq!(u.bytes([8, 6]).len(), super::UNIFORM_BYTES);
         let with = u.bytes_with_stock(Some([1.0, -2.0]), [640, 480]);
@@ -1028,7 +1076,25 @@ mod tests {
                 .collect()
         };
         let off = super::UNIFORM_BYTES - super::super::buffers::OFF_WORDS * 4;
-        let stock = off - 64;
+        let highlight = off - 64;
+        let stock = highlight - 64;
+        // The accent and the tints' strengths, then the selected and the hovered part's
+        // vertices and the selected operation's slot.
+        assert_eq!(f32s(highlight)[..3], [0.25, 0.5, 0.75]);
+        assert_eq!(
+            f32s(highlight + 16),
+            [
+                super::super::buffers::SELECTED_TINT,
+                super::super::buffers::HOVERED_TINT,
+                super::super::buffers::SELECTED_PATH_TINT,
+                0.0
+            ]
+        );
+        let words: Vec<u32> = with[highlight + 32..highlight + 64]
+            .chunks(4)
+            .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        assert_eq!(words, [3, 9, 12, 15, 2, 0, 0, 0]);
         assert_eq!(f32s(stock), [1.0, -2.0, 1.0, 0.0]);
         let focus: Vec<u32> = with[stock + 16..stock + 32]
             .chunks(4)
@@ -1068,6 +1134,7 @@ mod tests {
             focus,
             dashed: 0,
             dash_px: 0.0,
+            highlight: super::Highlight::default(),
             lod: None,
             draw: None,
         };

@@ -1142,6 +1142,7 @@ impl Strategy for Profile {
                 axis,
                 chains,
                 reorder: true,
+                links: Vec::new(),
             },
             diagnostics,
         })

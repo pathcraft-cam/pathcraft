@@ -181,8 +181,10 @@ fn the_switch_takes_an_operation_out_of_the_program() {
     // Hidden at once: a mask, before any calculation.
     assert_eq!(drawn(&h), [[free, 0, 0], [n1, 0, 0], [0, 0, n2]]);
     assert_eq!(h.state().view().ops_hidden(), ["op-2"]);
-    // The setup is out of date, and so is what the view shows of it.
-    assert_eq!(h.state().program_state("top"), ProgramState::OutOfDate);
+    // The program is to verify (M2g.3: op-1 does not read the material, its plan stands), and
+    // what the view shows of it is out of date.
+    assert_eq!(h.state().program_state("top"), ProgramState::ToVerify);
+    assert_eq!(h.state().op_status("op-1"), Some(crate::OpStatus::Verified));
     assert!(h.state().view().out_of_date());
     assert!(matches!(
         h.state().export_block(),

@@ -57,7 +57,7 @@ fn sizes_and_a_placement_give_the_box_exactly() {
         assert!(!shown(&h, l), "{l}");
     }
     h.get_by_label_contains("Placed against the part's box, 60 × 40 × 0 mm");
-    click(&mut h, "Cancel new setup");
+    click(&mut h, "Close new setup");
     add_setup(&mut h, "centred", [100, 80, 20], None);
     assert_eq!(edits_sent(&h), sent + 1, "{:?}", h.state().problem_lines());
     assert_eq!(

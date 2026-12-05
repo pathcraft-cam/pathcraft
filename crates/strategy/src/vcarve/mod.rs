@@ -15,9 +15,10 @@
 //!
 //! and no deeper tip keeps both walls. The cone at an axis point lies inside the cones of the
 //! discs around it, so the tool moving along the axis at h(r) carves the surface whose depth at
-//! a point p of the region is (d(p) − a) / tan θ, d being the distance to the outline: walls at
-//! the bit's angle from the outline down, meeting along the axis. In a convex corner r falls
-//! to 0 and the tool rises to the top, which is what keeps the corner sharp.
+//! a point p of the region is d(p) / tan θ, d being the distance to the outline (and no more
+//! than h(r) within a of the axis, where the tip flat cuts): walls at the bit's angle from the
+//! outline down, meeting along the axis. In a convex corner r falls to 0 and the tool rises to
+//! the top, which is what keeps the corner sharp.
 //!
 //! # The path
 //!
@@ -57,6 +58,11 @@
 //! - **Passes.** With `heights.step_down` the carving is cut in levels spread evenly down to
 //!   its deepest point: pass k follows the axis at min(h, level k) wherever h is below level
 //!   k − 1, so no pass repeats what the one before finished.
+//! - **A flat bottom** (`flat_bottom`): `heights.bottom` is the carving's floor instead of a
+//!   limit. The bit follows the axis only where it fits above the floor, and the outline's
+//!   offset curves with its tip on the floor, which cuts the walls down to it; end mills clear
+//!   the floor in the operations before, and the floor material they left is reported
+//!   (`flat`).
 //! - **Descent.** A move that descends steeper than the tool's ramp limit is an error naming
 //!   it; the path is never flattened to fit.
 //!
@@ -68,6 +74,7 @@
 //! tool, and a chain that ends below the stock top ends with a move straight up to it, which
 //! linking feeds like a plunge: no rapid starts or ends inside a groove.
 
+mod flat;
 #[cfg(test)]
 mod tests;
 
@@ -560,6 +567,47 @@ impl Strategy for Vcarve {
             Some(b) => Some(top - b),
             None => None,
         };
+        // Flat-bottom mode (`flat`): the bottom is the floor, which the bit must reach.
+        let floor = match (self.flat_bottom, own) {
+            (false, _) => None,
+            (true, None) => {
+                return err(
+                    code::INVALID_VALUE,
+                    "/heights/bottom",
+                    "required with `flat_bottom`: the height of the carving's flat floor"
+                        .to_owned(),
+                );
+            }
+            (true, Some(f)) if f > bit.reach + EPS => {
+                return err(
+                    code::INVALID_VALUE,
+                    "/heights/bottom",
+                    format!(
+                        "the flat floor lies {f:.3} mm below the top, deeper than tool T{} ({}) \
+                         cuts ({:.3} mm, {}): its flank cannot cut the walls down to the floor; \
+                         raise `heights.bottom` or take a larger bit",
+                        ctx.tool.number,
+                        ctx.tool.name,
+                        bit.reach,
+                        if bit.by_flutes {
+                            "its flute length"
+                        } else {
+                            "the height of its cone"
+                        }
+                    ),
+                );
+            }
+            (true, Some(f)) => Some(f),
+        };
+        if floor.is_some() && ctx.material.is_none() {
+            return err(
+                code::UNSUPPORTED,
+                "/kind/vcarve/flat_bottom",
+                "a flat-bottom carving reads the setup's in-process material (what the earlier \
+                 operations left on its floor), which this planning does not have"
+                    .to_owned(),
+            );
+        }
         let by_bottom = own.is_some_and(|o| o < bit.reach);
         let limit = own.map_or(bit.reach, |o| o.min(bit.reach));
         if let Some(s) = h.step_down
@@ -631,12 +679,29 @@ impl Strategy for Vcarve {
                         format!("region {ri}: its centre line has a point that is not finite"),
                     );
                 }
-                left.add(&trail, limit, bit.a);
+                // A floor is no limit to report: the walls are cut down to it.
+                let stops = if floor.is_some() {
+                    f64::INFINITY
+                } else {
+                    limit
+                };
+                left.add(&trail, stops, bit.a);
                 deepest = trail.iter().fold(deepest, |d, q| d.max(q.h));
                 of_region.push(trail);
             }
             report(&mut diagnostics, ctx, ri, &left, &bit, limit, by_bottom);
             wanted.push(of_region);
+            if let Some(f) = floor {
+                diagnostics.extend(flat::floor_left(
+                    ctx,
+                    axis,
+                    region,
+                    ri,
+                    top - f,
+                    f * bit.t,
+                    &bit,
+                )?);
+            }
         }
         let depth = deepest.min(limit);
         if depth <= EPS {
@@ -661,10 +726,15 @@ impl Strategy for Vcarve {
         }
 
         // The levels of the passes: one at the limit, or evenly spread down to the deepest cut.
+        // With a floor, at most half a step apart: each level's offset curve lies its depth
+        // step · tan θ further in than the one before, where the cone before left the material
+        // that much higher again, so the tip cuts twice the levels' spacing (`flat` module
+        // docs) and a pass stays within `step_down`.
+        let spacing = |step: f64| if floor.is_some() { step / 2.0 } else { step };
         let levels: Vec<f64> = match h.step_down {
             None => vec![limit],
             Some(step) => {
-                let n = (depth / step - EPS).ceil().max(1.0);
+                let n = (depth / spacing(step) - EPS).ceil().max(1.0);
                 if !(n.is_finite() && n <= MAX_LEVELS as f64) {
                     return err(
                         code::TOO_LARGE,
@@ -689,42 +759,93 @@ impl Strategy for Vcarve {
         let ramp_limit = ctx.tool.ramp_limit();
         let mut chains = Vec::new();
         let mut budget = MAX_POINTS;
+        let too_many = |what: &str| {
+            StrategyError::new(
+                code::TOO_LARGE,
+                format!("{op}/heights/step_down"),
+                format!("the {what} have more than {MAX_POINTS} points"),
+            )
+        };
+        // A cutting path as a chain, left by a feed move out of the groove (module docs).
+        let chain = |mut points: Vec<Vec3>, mut bends: Vec<crate::Bend>, ri: usize| {
+            crate::feed_out(&mut points, &mut bends, material_top);
+            Chain {
+                points,
+                bends,
+                material_top,
+                enters_material: true,
+                dwell: None,
+                group: ri,
+                entry_room: 0.0,
+                waste: None,
+                lead_room: [0.0, 0.0],
+                line_room: [0.0, 0.0],
+                feed_scale: Vec::new(),
+                power: Vec::new(),
+            }
+        };
         for (ri, of_region) in wanted.iter().enumerate() {
             ctx.checkpoint()?;
             let before = chains.len();
             let mut hi = 0.0;
             for &lo in &levels {
                 for trail in of_region {
-                    for piece in pass(trail, hi, lo) {
-                        budget = budget.checked_sub(piece.len()).ok_or_else(|| {
-                            StrategyError::new(
-                                code::TOO_LARGE,
-                                format!("{op}/heights/step_down"),
-                                format!("the passes have more than {MAX_POINTS} points"),
-                            )
-                        })?;
-                        let mut points: Vec<Vec3> = piece
+                    // With a floor, a level cuts only where the bit fits at that level or
+                    // above; the rest of the level is its offset curves (`flat`).
+                    let parts = match floor {
+                        Some(_) => flat::shallow(trail, lo, flat::slack(bit.t)),
+                        None => vec![trail.clone()],
+                    };
+                    for piece in parts.iter().flat_map(|part| pass(part, hi, lo)) {
+                        budget = budget
+                            .checked_sub(piece.len())
+                            .ok_or_else(|| too_many("passes"))?;
+                        let points: Vec<Vec3> = piece
                             .iter()
                             .map(|&(p, d)| Vec3::new(p.x, p.y, top - d))
                             .collect();
                         check_descent(ctx, &points, ramp_limit)?;
-                        // Out of the groove by a feed move (module docs).
-                        let mut bends = Vec::new();
-                        crate::feed_out(&mut points, &mut bends, material_top);
-                        chains.push(Chain {
-                            points,
-                            bends,
-                            material_top,
-                            enters_material: true,
-                            dwell: None,
-                            group: ri,
-                            entry_room: 0.0,
-                            waste: None,
-                            lead_room: [0.0, 0.0],
-                            line_room: [0.0, 0.0],
-                            feed_scale: Vec::new(),
-                            power: Vec::new(),
-                        });
+                        chains.push(chain(points, Vec::new(), ri));
+                    }
+                }
+                if let (Some(_), Some(region)) = (floor, regions.get(ri)) {
+                    let (loops, inner) = flat::contours(region, &bit, lo, top, &mut budget)
+                        .map_err(|e| {
+                            if budget == 0 {
+                                too_many("offset curves")
+                            } else {
+                                StrategyError::new(
+                                    code::INVALID_VALUE,
+                                    format!("{op}/geometry"),
+                                    format!("region {ri}: the walls' offset curves: {e}"),
+                                )
+                            }
+                        })?;
+                    for l in loops {
+                        chains.push(chain(l.points, l.bends, ri));
+                    }
+                    // What the centre line and the offset curves leave between them, at the
+                    // floor, is said with its place (never expected: [`flat::FIT`]).
+                    if levels.last() == Some(&lo) {
+                        let missed = flat::uncut(of_region, lo, flat::slack(bit.t), &inner);
+                        if let Some(p) = missed.first() {
+                            diagnostics.push(Diagnostic {
+                                severity: Severity::Warning,
+                                code: code::UNREACHABLE,
+                                pointer: format!("{op}/geometry"),
+                                message: format!(
+                                    "region {ri}: {} of its centre line near ({:.3}, {:.3}) \
+                                     carved neither along it nor along an offset curve of \
+                                     the floor: left uncut",
+                                    match missed.len() {
+                                        1 => "a point".to_owned(),
+                                        n => format!("{n} points, the first"),
+                                    },
+                                    p.x,
+                                    p.y
+                                ),
+                            });
+                        }
                     }
                 }
                 hi = lo;
@@ -758,6 +879,7 @@ impl Strategy for Vcarve {
                 axis,
                 chains,
                 reorder: true,
+                links: Vec::new(),
             },
             diagnostics,
         })
