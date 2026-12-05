@@ -1021,7 +1021,7 @@ fn job_run_is_deterministic_and_returns_the_text_without_output() {
     let a = posted_text();
     assert_eq!(a, posted_text());
     assert!(a.starts_with("(PathCraft job: block)\n"));
-    assert!(a.ends_with("G0 Z5\nM30\n"));
+    assert!(a.ends_with("G0 Z5\nM5\nM9\nM30\n"), "{a}");
 }
 
 #[test]

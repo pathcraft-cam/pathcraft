@@ -48,7 +48,7 @@
           "column": 1,
           "deg": 16.041939711664483,
           "file": 0,
-          "line": 40037,
+          "line": 40035,
           "mean_axial_depth_mm": 0.12775398703182445
         },
         "name": "steep"
@@ -60,7 +60,7 @@
       "counts": {
         "unexpected_leftover": 8
       },
-      "moves": 40816,
+      "moves": 40815,
       "name": "T1",
       "pass": true,
       "removed_volume_mm3": 42801.841534201485
