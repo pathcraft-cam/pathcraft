@@ -145,6 +145,8 @@ struct Writer<'a> {
     /// The last value written per axis letter and for F, as formatted.
     last: BTreeMap<char, String>,
     feed: Option<String>,
+    /// Whether this file has started the spindle and not stopped it since.
+    spindle_on: bool,
 }
 
 impl Writer<'_> {
@@ -388,6 +390,7 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
         lines: vec![],
         last: BTreeMap::new(),
         feed: None,
+        spindle_on: false,
     }
     .scale();
     let mc = MoveCtx {
@@ -408,10 +411,17 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
     let mut w: Option<(u32, Writer)> = None;
     let finish =
         |(tool, mut w): (u32, Writer), files: &mut Vec<PostedFile>| -> Result<(), PostError> {
-            w.line("M5".to_owned())?;
+            // Each once: the program's own spindle stop and its last retract to the clearance
+            // height already count.
+            if w.spindle_on {
+                w.line("M5".to_owned())?;
+                w.spindle_on = false;
+            }
             w.line("M9".to_owned())?;
-            let z = w.axes(&[('Z', input.safe_z)], true)?;
-            w.line(format!("G0{z}"))?;
+            let z = w.axes(&[('Z', input.safe_z)], false)?;
+            if !z.is_empty() {
+                w.line(format!("G0{z}"))?;
+            }
             w.line("M30".to_owned())?;
             let mut text = w.lines.join("\n");
             text.push('\n');
@@ -443,6 +453,7 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
                         lines: vec![],
                         last: BTreeMap::new(),
                         feed: None,
+                        spindle_on: false,
                     };
                     let name = input
                         .tool_names
@@ -469,7 +480,10 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
                 match item {
                     Item::ToolChange { .. } => Ok(()),
                     Item::Spindle { rpm, dir } => match dir {
-                        SpindleDir::Off => out.line("M5".to_owned()),
+                        SpindleDir::Off => {
+                            out.spindle_on = false;
+                            out.line("M5".to_owned())
+                        }
                         SpindleDir::Cw | SpindleDir::Ccw => {
                             let want = if *dir == SpindleDir::Cw {
                                 MachineSpindleDir::Cw
@@ -494,6 +508,7 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
                                     ),
                                 ));
                             }
+                            out.spindle_on = true;
                             out.line(format!(
                                 "{} S{s}",
                                 if *dir == SpindleDir::Cw { "M3" } else { "M4" }

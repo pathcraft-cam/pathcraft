@@ -943,7 +943,7 @@ pub enum DrillKind {
     Simple,
     /// With a dwell at the bottom (G82 semantics).
     Dwell { seconds: f64 },
-    /// Pecks of `depth` mm, retracting to the R plane after each (G83 semantics).
+    /// Pecks of `depth` mm, retracting to `safe_z` after each (G83 semantics, as plain moves).
     Peck { depth: f64 },
 }
 

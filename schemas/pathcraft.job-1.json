@@ -603,7 +603,7 @@
           ]
         },
         {
-          "description": "Pecks of `depth` mm, retracting to the R plane after each (G83 semantics).",
+          "description": "Pecks of `depth` mm, retracting to `safe_z` after each (G83 semantics, as plain moves).",
           "type": "object",
           "properties": {
             "peck": {
