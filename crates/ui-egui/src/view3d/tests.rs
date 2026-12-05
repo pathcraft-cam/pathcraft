@@ -287,6 +287,39 @@ fn buffers_hold_every_vertex_and_index() {
     assert_eq!(n, [0.0, 0.0, -1.0]);
 }
 
+/// Each solid's run of mesh vertices (M2g.6), which the shader tints for the selected and the
+/// hovered part: the runs follow each other in scene order and cover the mesh.
+#[test]
+fn each_solid_has_its_run_of_mesh_vertices() {
+    let mut v = value();
+    let first = v["parts"][0].clone();
+    let mut second = first.clone();
+    second["id"] = json!("lid");
+    v["parts"] = json!([first, v["parts"][1].clone(), second]);
+    let b = buffers::build(&Scene::from_value(&v).unwrap()).unwrap();
+    assert_eq!(b.mesh_vertices, 72);
+    assert_eq!(
+        b.solids,
+        [
+            buffers::SolidRange {
+                id: "cube".into(),
+                start: 0,
+                end: 36
+            },
+            buffers::SolidRange {
+                id: "lid".into(),
+                start: 36,
+                end: 72
+            }
+        ]
+    );
+    assert_eq!(b.solid_range(Some("lid")), [36, 72]);
+    // A drawing, an unknown id and none have no run.
+    assert_eq!(b.solid_range(Some("outline")), [0, 0]);
+    assert_eq!(b.solid_range(Some("nope")), [0, 0]);
+    assert_eq!(b.solid_range(None), [0, 0]);
+}
+
 #[test]
 fn an_empty_scene_is_an_error_not_a_panic() {
     let s = Scene {

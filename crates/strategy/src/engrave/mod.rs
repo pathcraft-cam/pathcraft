@@ -240,6 +240,7 @@ impl Strategy for Engrave {
                 axis,
                 chains,
                 reorder: true,
+                links: Vec::new(),
             },
             diagnostics,
         })

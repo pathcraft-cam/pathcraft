@@ -1217,6 +1217,11 @@ pub struct FieldRow<'a> {
     /// With `changed`, the whole field is tinted ([`tint_changed`]); a caller that tints the
     /// changed parts of a field itself (a point's) leaves it off.
     pub tint: bool,
+    /// With a `changed` note that names the saved value ("Changed: was 2 mm", M2g.5), the
+    /// field has a reset arrow at the end of its label column, just before the field
+    /// ([`reset_arrow`]); [`FieldRow::changed`] sets it. A caller that cannot reset the field
+    /// leaves it off.
+    pub reset: bool,
 }
 
 impl<'a> FieldRow<'a> {
@@ -1271,8 +1276,73 @@ impl<'a> FieldRow<'a> {
     pub fn changed(mut self, note: Option<&'a str>) -> Self {
         self.changed = note;
         self.tint = note.is_some();
+        self.reset = note.is_some();
         self
     }
+}
+
+/// How the note of a changed field that has a saved value starts (M2d.5): "Changed: was 2 mm".
+/// Only such a field has a reset arrow (M2g.5); a field that was not there (an added list
+/// item's) has nothing to go back to.
+pub const CHANGED_WAS: &str = "Changed: was ";
+
+/// The room at the end of a field's label column for its reset arrow (M2g.5), kept on every
+/// label so that labels do not move when a value changes.
+pub const RESET_SLOT: f32 = 16.0;
+
+/// The accessibility name of the reset arrow of the field labelled `label`: "Reset Step down".
+pub fn reset_name(label: &str) -> String {
+    format!("Reset {label}")
+}
+
+/// Where the label of the reset arrow clicked this frame is kept until its form takes it.
+fn reset_id() -> egui::Id {
+    egui::Id::unique("pathcraft_field_reset")
+}
+
+/// The reset arrow of a changed field (M2g.5, like a slicer's settings panel: a circular arrow
+/// beside the changed value), in `rect`: the field labelled `label` goes back to `was`, the
+/// value last applied, which its tooltip names. It runs no command: a click is kept for the
+/// form ([`take_reset`]), which puts the saved value back into its fields.
+pub fn reset_arrow(ui: &mut Ui, rect: egui::Rect, label: &str, was: &str) -> Response {
+    let name = reset_name(label);
+    let id = ui.scope_id().with(("field-reset", label));
+    let r = ui.interact(rect, id, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let color = if r.hovered() {
+            color::TEXT
+        } else {
+            color::HINT
+        };
+        Icon::Undo.paint(ui.painter(), rect.shrink(1.0), color);
+    }
+    let info = name.clone();
+    r.widget_info(move || WidgetInfo::labeled(Role::Button, true, info.clone()));
+    let r = r.on_hover_text(format!(
+        "{name}: back to {was}, the value last applied (runs no command)"
+    ));
+    if r.clicked() {
+        let label = label.to_owned();
+        ui.data_mut(|d| d.insert_temp(reset_id(), label));
+    }
+    r
+}
+
+/// Whether the reset arrow of the field labelled `label` was clicked this frame; the click is
+/// taken, so that it resets one field once.
+pub fn take_reset(ui: &Ui, label: &str) -> bool {
+    ui.data_mut(|d| {
+        let hit = d.get_temp::<String>(reset_id()).is_some_and(|l| l == label);
+        if hit {
+            d.remove::<String>(reset_id());
+        }
+        hit
+    })
+}
+
+/// Drops a reset click no field took (a form drawn to its end).
+pub fn clear_reset(ui: &Ui) {
+    ui.data_mut(|d| d.remove::<String>(reset_id()));
 }
 
 /// The room before a field's label for the dot of a changed field (M2d.5), kept on every
@@ -1340,8 +1410,9 @@ pub fn describe_field(
 }
 
 /// The label of a field that is not a [`field_row`] (a list, a matrix): `name` in the label
-/// colour after the [`CHANGED_GUTTER`], with the changed dot while `changed` holds a note;
-/// its tooltip `tooltip` and then the note.
+/// colour after the [`CHANGED_GUTTER`], with the changed dot while `changed` holds a note and
+/// after the name the reset arrow while the note names the saved value ([`reset_arrow`],
+/// M2g.5); its tooltip `tooltip` and then the note.
 pub fn block_label(ui: &mut Ui, name: &str, tooltip: &str, changed: Option<&str>) -> Response {
     let row = ui.horizontal(|ui| {
         ui.add_space(CHANGED_GUTTER);
@@ -1350,6 +1421,16 @@ pub fn block_label(ui: &mut Ui, name: &str, tooltip: &str, changed: Option<&str>
     let r = row.inner;
     if changed.is_some() {
         changed_dot(ui, row.response.rect.left(), r.rect.center().y);
+    }
+    if let Some(was) = changed.and_then(|n| n.strip_prefix(CHANGED_WAS)) {
+        let side = RESET_SLOT - 2.0;
+        let centre = egui::pos2(r.rect.right() + 4.0 + side / 2.0, r.rect.center().y);
+        reset_arrow(
+            ui,
+            egui::Rect::from_center_size(centre, Vec2::splat(side)),
+            name,
+            was,
+        );
     }
     let r = r.on_hover_text(tooltip);
     mark_changed(ui, r, changed)
@@ -1462,7 +1543,7 @@ pub fn field_row<R>(ui: &mut Ui, row: FieldRow<'_>, add: impl FnOnce(&mut Ui, f3
             row.label.to_owned(),
             FontId::proportional(size::BODY),
             color::LABEL,
-            lw - 8.0 - CHANGED_GUTTER,
+            lw - 8.0 - CHANGED_GUTTER - RESET_SLOT,
         );
         let galley = ui.painter().layout_job(job);
         let height = galley.size().y.max(if stack { 0.0 } else { h });
@@ -1474,9 +1555,19 @@ pub fn field_row<R>(ui: &mut Ui, row: FieldRow<'_>, add: impl FnOnce(&mut Ui, f3
             );
             let last = galley.rows.last().map(|r| r.rect());
             let end = last.map_or(pos, |r| pos + vec2(r.right(), r.center().y));
+            let first = galley.rows.first().map_or(0.0, |r| r.rect().center().y);
             if row.changed.is_some() {
-                let first = galley.rows.first().map_or(0.0, |r| r.rect().center().y);
                 changed_dot(ui, rect.left(), pos.y + first);
+            }
+            if let Some(was) = row
+                .changed
+                .filter(|_| row.reset)
+                .and_then(|n| n.strip_prefix(CHANGED_WAS))
+            {
+                let side = RESET_SLOT - 2.0;
+                let centre = egui::pos2(rect.right() - 4.0 - side / 2.0, pos.y + first);
+                let arrow = egui::Rect::from_center_size(centre, Vec2::splat(side));
+                reset_arrow(ui, arrow, row.label, was);
             }
             ui.painter().galley(pos, galley, color::LABEL);
             if row.required {

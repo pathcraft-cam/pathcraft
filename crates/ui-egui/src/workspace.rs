@@ -164,6 +164,15 @@ fn calc_step(mut c: Calculation, at: Calculating, id: &str, params: Value) -> Ne
     })
 }
 
+/// What the engine said of a setup's plans (M2g.3, `toolpath.plans`): for the job it was asked
+/// for, the operations the next calculation plans again; `None` when it could not say (an
+/// error), and every operation of a changed setup is then out of date, as the job tells.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Plans {
+    pub job: Value,
+    pub to_plan: Option<std::collections::BTreeSet<String>>,
+}
+
 /// An operation's state in the list (§9.1: verified or out of date).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpStatus {
@@ -177,7 +186,8 @@ pub enum OpStatus {
     /// operations' lines and none listed in its own, and nothing changed since (M2b.18): it is
     /// not the failure, but nothing of the program is verified either.
     NotVerified(String),
-    /// Never calculated, or changed since.
+    /// Never calculated, or its plan changed since (M2g.3: the engine does not hold the plan
+    /// the next calculation needs for it).
     OutOfDate,
     /// Switched off (the eye on its row in the job tree, M2d.4); it is not calculated.
     Disabled,
@@ -338,6 +348,12 @@ pub(crate) struct Workspace {
     pub last_result: Option<String>,
     pub selection: Selection,
     pub forms: BTreeMap<String, Form>,
+    /// The editor (its form's key) whose *Close* asks what to do with its changes not applied
+    /// yet (M2g.5): *Apply*, *Discard* or keep editing.
+    pub close_prompt: Option<String>,
+    /// The editor whose prompt's *Apply* was clicked, and the pass it was clicked in: it
+    /// closes once the apply went through (M2g.5, `crate::editors`).
+    pub close_after: Option<(String, u64)>,
     pub focus: Option<Focus>,
     /// The places in the command log of the checks run on leaving an editor's field (M2b.20),
     /// so that tests tell them from an apply's own check.
@@ -355,6 +371,9 @@ pub(crate) struct Workspace {
     /// last board it filled in, which seeds a new isolation's depth.
     pub pcb: crate::pcb::Preset,
     pub pcb_copper: Option<f64>,
+    /// What `toolpath.plans` said of each setup whose program is not current (M2g.3), by setup
+    /// id ([`Shell::ask_plans`]).
+    pub plans: BTreeMap<String, Plans>,
     /// The selection the job tree showed last frame: a new one is scrolled into view.
     pub tree_shown: Selection,
     /// The job tree's row that takes the keyboard focus (its one Tab stop), as last drawn
@@ -365,6 +384,10 @@ pub(crate) struct Workspace {
     /// Enter on a row of the tree: the inspector's first field or button takes the focus when
     /// next drawn.
     pub focus_inspector: bool,
+    /// The new operation's editor opened by a preset (M5.8: a flat-bottom carving's floor
+    /// pockets): its starting value and the operation it goes before. Any other selection drops
+    /// it.
+    pub new_op_preset: Option<crate::editors::floor_clearing::NewOpPreset>,
 }
 
 pub(crate) fn location_text(l: &Location) -> String {
@@ -534,6 +557,58 @@ impl Shell {
             self.ws.selection = Selection::None;
         }
         self.settle_quiet();
+        self.ask_plans();
+    }
+
+    /// Asks the engine, for every setup calculated whose program is no longer current, which
+    /// operations the next calculation plans again (M2g.3, `toolpath.plans`, a read): once per
+    /// version of the job. A setup current or never calculated needs no answer.
+    pub(crate) fn ask_plans(&mut self) {
+        let Some(job) = self.ws.job.as_ref().map(|j| j.job.clone()) else {
+            self.ws.plans.clear();
+            return;
+        };
+        let stale: Vec<String> = (self.setups.iter())
+            .filter(|s| self.ws.calcs.contains_key(*s) && !self.calc_current(s))
+            .cloned()
+            .collect();
+        self.ws.plans.retain(|s, _| stale.contains(s));
+        for setup in stale {
+            if self.ws.plans.get(&setup).is_some_and(|p| p.job == job) {
+                continue;
+            }
+            let got = self.call(
+                crate::actions::PLANS,
+                json!({ "session": true, "setup": setup }),
+            );
+            let to_plan = got.ok().and_then(|v| {
+                (v["value"]["operations"].as_array()).map(|ops| {
+                    ops.iter()
+                        .filter(|o| o["state"] == "to_plan")
+                        .filter_map(|o| o["id"].as_str().map(str::to_owned))
+                        .collect()
+                })
+            });
+            self.ws.plans.insert(
+                setup,
+                Plans {
+                    job: job.clone(),
+                    to_plan,
+                },
+            );
+        }
+    }
+
+    /// Whether the engine said operation `op` of `setup` keeps its plan for the job as it is
+    /// (M2g.3); `None` when it was not asked for this job or could not say.
+    fn plan_held(&self, setup: &str, op: &str) -> Option<bool> {
+        // A program calculated since the answer is current: every plan is its own.
+        if self.calc_current(setup) {
+            return None;
+        }
+        let j = self.ws.job.as_ref()?;
+        let p = self.ws.plans.get(setup).filter(|p| p.job == j.job)?;
+        Some(!p.to_plan.as_ref()?.contains(op))
     }
 
     /// Whether the job shows its setup quietly (M2c.10, owner review 2, point 2): it has one
@@ -582,6 +657,7 @@ impl Shell {
     /// a setup, an item of it, its program or an operation of it makes that setup the active
     /// one (D56: the tree is the setup selector).
     pub(crate) fn select(&mut self, sel: Selection) {
+        self.ws.new_op_preset = None;
         if let Some(s) = sel.setup(self.ws.job.as_ref()) {
             self.setup = Some(s.to_owned());
         }
@@ -853,6 +929,7 @@ impl Shell {
             self.setup_words(&id),
             calc.verdict().words()
         ));
+        self.ws.plans.remove(&id);
         if self.ws.calcs.insert(id.clone(), calc).is_none() {
             self.ws.fit_pending.insert(id);
         }
@@ -901,7 +978,12 @@ impl Shell {
         let Some(calc) = self.ws.calcs.get(setup_id) else {
             return Some(OpStatus::OutOfDate);
         };
-        if !same_inputs(&calc.snapshot, &j.job, setup_id, id) {
+        // Out of date only when its plan changed (M2g.3): what the engine said, else the job's
+        // own comparison (the operation, those before it, its setup, parts, machine and tool).
+        let held = self
+            .plan_held(setup_id, id)
+            .unwrap_or_else(|| same_inputs(&calc.snapshot, &j.job, setup_id, id));
+        if !held {
             return Some(OpStatus::OutOfDate);
         }
         Some(match &calc.outcome {
@@ -972,6 +1054,14 @@ impl Shell {
         (stale, all)
     }
 
+    /// The setups whose program is to verify (M2g.3): every operation's plan as calculated,
+    /// the program not.
+    pub fn programs_to_verify(&self) -> usize {
+        (self.setups.iter())
+            .filter(|s| self.program_state(s) == crate::job_tree::ProgramState::ToVerify)
+            .count()
+    }
+
     /// Enabled operations whose last calculation failed, nothing changed since (M2b.13: the
     /// strip names them failed, not out of date).
     pub fn failed_ops(&self) -> usize {
@@ -1004,8 +1094,17 @@ impl Shell {
         let (stale, all) = self.out_of_date();
         let failed = self.failed_ops().min(stale);
         let unverified = self.not_verified_ops().min(stale - failed);
+        let verify = self.programs_to_verify();
         let mut s = if all == 0 {
             "Job status: no operations".to_owned()
+        } else if stale == 0 && verify > 0 {
+            // Every plan as calculated, a program not (M2g.3).
+            let programs = match (verify, self.quiet_setup()) {
+                (_, true) => "the program".to_owned(),
+                (1, false) => "1 program".to_owned(),
+                (n, false) => format!("{n} programs"),
+            };
+            format!("Job status: all {all} operations up to date, {programs} to verify")
         } else if stale == 0 {
             format!("Job status: all {all} operations up to date")
         } else {

@@ -9,6 +9,7 @@
     clippy::unimplemented
 )]
 
+mod acceptance;
 mod assets;
 mod attribution;
 mod corpus;
@@ -81,6 +82,10 @@ commands:
                    on every other dialect of the build (or its listed skip): no error, every
                    metric meets its floor, no floor lowered (oracle.md §5); writes
                    target/corpus/report.json
+  acceptance       the controller acceptance sets (docs/gcode.md §9): per dialect, its corpus
+                   parts posted and verified with pathcraft-cli, checked against their
+                   goldens, written to target/acceptance/<dialect>/ with a manifest for the
+                   owner's checklist
   floors [--check | --raise]
                    show each floor (per dialect) next to its measured value; --check only
                    checks that no floor is weaker than on main or HEAD; --raise writes the
@@ -125,6 +130,10 @@ fn main() -> ExitCode {
         Some("package") => workspace_root().and_then(|root| {
             let opts = package::parse_args(&args[1..], std::env::consts::OS)?;
             package::run(&root, &metadata(&root)?, &opts)
+        }),
+        Some("acceptance") => workspace_root().and_then(|root| {
+            let bin = build_cli(&root)?;
+            acceptance::run(&root, &bin, &|d| machines_on(&root, d))
         }),
         Some("verify-corpus") => workspace_root().and_then(|root| verify_corpus(&root)),
         Some("step-corpus") => workspace_root().and_then(|root| match step_corpus_gate(&root)? {

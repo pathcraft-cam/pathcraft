@@ -1,27 +1,38 @@
-//! Picking a face of a part for *Lay flat* (M2e.6, `crate::lay_flat`): while the shell's mode
-//! is on ([`View3d::set_laying`]), the pointer picks a face of the mode's part instead of what
-//! [`super::pick`] picks, the face under it is filled in the accent with a label that says what a
-//! click does, and a click is kept for the shell ([`View3d::take_face_click`]), which turns that
-//! face down with one `part.transform`. The view's own selection, the playback and the hover of
+//! Picking a facet of a part for *Lay flat* (M2e.6, M2g.7, `crate::lay_flat`): while the
+//! shell's mode is on ([`View3d::set_laying`]), the view offers the facets of the part's convex
+//! hull that it rests on stably, the pointer picks one of them instead of what [`super::pick`]
+//! picks, and a click is kept for the shell ([`View3d::take_face_click`]), which turns that
+//! facet down with one `part.transform`. The view's own selection, the playback and the hover of
 //! [`super::pick`] stay as they were; a drag still orbits and pans.
 //!
-//! Source: the ray through the pointer and its nearest hit on the parts' triangles are
-//! [`super::pick`]'s (`PickScene::solid_at`); a triangle's normal is the cross product of two of
-//! its edges (Shirley and Marschner, *Fundamentals of Computer Graphics*, 3rd ed., §2.7.1).
+//! Source: the facets and the resting test are `pathcraft_mesh::hull` (quickhull, its
+//! `//! Source:` note), on the part's mesh as the scene gives it; the pointer's ray meets a
+//! facet's plane where `n · (o + t d) = offset` (Shirley and Marschner, *Fundamentals of
+//! Computer Graphics*, 3rd ed., §4.4.2), and the point is on the facet when it lies inside each
+//! edge of its convex outline.
 //!
-//! **The face.** The triangle the ray meets first among all the parts drawn; when it belongs to
-//! another part, or nothing is hit, no face is picked ([`FacePick`] says which). Its normal is
-//! turned to face the eye: a closed solid is seen from outside, so the side the viewer sees is
-//! the outward one, whatever order the file gives a triangle's corners in. The face that lights
-//! up is every triangle of the part in that plane with the same normal: what lies on the table
-//! once the face is turned down (two coplanar faces both do). While *Part* is unticked nothing
-//! is drawn to click, so nothing is picked ([`FacePick::Hidden`]).
+//! **The facets offered.** Worked out once per part and scene ([`View3d::laying_rests`]): the
+//! hull's triangles merged within [`RestOptions::default`]'s angle, and of those the facets
+//! where the part's centre of mass (the volume centroid of a closed mesh, the area centroid of
+//! an open one) projects inside with the margin, largest first. A flat part, one whose hull
+//! cannot be built, has more than [`POINT_BUDGET`] points or its hull more than [`HULL_BUDGET`]
+//! corners, or one the scene has no mesh of
+//! yet offers none and says why ([`View3d::laying_problem`]); when the centre is the area
+//! centroid, an estimate, the banner says so and why ([`View3d::laying_estimate`]). Each offered facet
+//! facing the eye is filled lightly in the accent; the one under the pointer strongly, with a
+//! label at the pointer. A facet bridging a hollow (the hull across an L's notch) is drawn where
+//! the hull is, beside the part's own faces.
+//!
+//! **The pick.** The facet whose outline the ray enters the hull through; a convex hull has one,
+//! facing the eye. Another part nearer to the eye along the ray hides it ([`FacePick::OtherPart`]).
+//! A ray that meets the part but no offered facet is [`FacePick::NotOffered`] (it would not rest
+//! there). While *Part* is unticked nothing is drawn to click, so nothing is picked
+//! ([`FacePick::Hidden`]).
 //!
 //! **Precision.** The scene's points are `f32` and in the workpiece frame of the setup shown, so
-//! a normal is good to about 1e-7. A component below [`SNAP`] is set to zero: a face along the
+//! a normal is good to about 1e-7. A component below [`SNAP`] is set to zero: a facet along the
 //! frame's axes comes out exactly on an axis, and the engine's turn is then an exact quarter or
-//! half turn (`part.transform`'s `lay_flat`). [`PLANE_COS`] and the plane's distance only decide
-//! which triangles light up; they change no number sent.
+//! half turn (`part.transform`'s `lay_flat`).
 //!
 //! Rule 7: the normal is a direction in the frame of the scene, which the shell passes on as
 //! the frame of the step; nothing here assumes a tool axis.
@@ -30,50 +41,47 @@ use super::View3d;
 use super::camera::Camera;
 use crate::theme;
 use egui::Ui;
+use pathcraft_mesh::hull::MassCentre;
+use pathcraft_mesh::hull::RestOptions;
+use pathcraft_mesh::hull::Rests;
+use pathcraft_mesh::hull::rest_facets;
 
 type V3 = [f64; 3];
 
 /// A normal's component smaller than this is zero (see the module docs).
 pub const SNAP: f64 = 1e-6;
-/// Triangles whose normals have at least this cosine with the face's light up with it.
-pub const PLANE_COS: f64 = 1.0 - 1e-8;
-/// Most triangles of a face filled; a larger face is filled with every k-th one (it is a
-/// highlight, the face itself is unchanged).
-pub const MAX_FACE: usize = 20_000;
+/// Most corners of a part's convex hull worked out (on the UI thread, once per scene): about
+/// a second for the hull and its facets on a desktop; a larger hull offers no facet and says so.
+pub const HULL_BUDGET: usize = 100_000;
+/// Most points of a part the hull is built from (on the UI thread): a million take about 0.7 s
+/// in a release build; more offers no facet and says so.
+pub const POINT_BUDGET: usize = 1_000_000;
 
-/// A face of the part being laid flat.
+/// A facet of the part being laid flat.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FaceHit {
     pub part: String,
-    /// The triangle hit, by its index in the part's mesh as the scene gave it.
-    pub triangle: usize,
-    /// The face's outward normal, unit, in the scene's frame ([`SNAP`] applied).
+    /// The facet, by its rank among the offered ones (0: the largest).
+    pub facet: usize,
+    /// The facet's outward normal, unit, in the scene's frame ([`SNAP`] applied).
     pub normal: V3,
-    /// The point hit (scene frame, mm).
+    /// Where the ray meets it (scene frame, mm).
     pub point: V3,
 }
 
 /// What lies under the pointer while a part is laid flat.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FacePick {
-    /// A face of the part.
+    /// An offered facet of the part.
     Face(FaceHit),
+    /// The part, where no offered facet is: it would not rest on that side.
+    NotOffered,
     /// Another part, nearer to the eye there.
     OtherPart(String),
     /// No part.
     Nothing,
     /// The parts are not drawn (*Part* is unticked).
     Hidden,
-}
-
-/// The face under the pointer and the triangles that light up with it.
-#[derive(Debug, Clone, PartialEq)]
-struct Lit {
-    hit: FaceHit,
-    /// Every triangle in the face's plane, by index, ascending.
-    triangles: Vec<usize>,
-    /// The corners of those drawn (at most [`MAX_FACE`]).
-    drawn: Vec<[V3; 3]>,
 }
 
 /// What the hover was computed for: it is computed again only when one of these changes.
@@ -86,13 +94,20 @@ struct Key {
     show_part: bool,
 }
 
-/// The part whose faces are picked ([`View3d::set_laying`]), what the pointer is over and the
-/// click the shell has not taken yet.
+/// The facets offered for a part, for the scene of one generation.
+#[derive(Debug, Clone, PartialEq)]
+struct Offer {
+    generation: u64,
+    rests: Result<Rests, String>,
+}
+
+/// The part whose facets are picked ([`View3d::set_laying`]), the facets it offers, what the
+/// pointer is over and the click the shell has not taken yet.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Laying {
     pub part: String,
+    offer: Option<Offer>,
     hover: Option<FacePick>,
-    lit: Option<Lit>,
     key: Option<Key>,
     clicked: Option<FacePick>,
 }
@@ -101,8 +116,8 @@ impl Laying {
     fn new(part: String) -> Laying {
         Laying {
             part,
+            offer: None,
             hover: None,
-            lit: None,
             key: None,
             clicked: None,
         }
@@ -135,13 +150,9 @@ pub fn winding_normal(t: &[V3; 3]) -> Option<V3> {
     unit(cross(sub(t[1], t[0]), sub(t[2], t[0])))
 }
 
-/// The outward normal of the triangle `t` seen from the eye direction `eye` (towards the
-/// viewer): its normal turned to face the eye, components below [`SNAP`] set to zero.
-pub fn outward_normal(t: &[V3; 3], eye: V3) -> Option<V3> {
-    let n = winding_normal(t)?;
-    let n = if dot(n, eye) < 0.0 { n.map(|x| -x) } else { n };
-    let snapped = n.map(|x| if x.abs() < SNAP { 0.0 } else { x });
-    unit(snapped)
+/// `n` with its components below [`SNAP`] set to zero, unit again.
+pub fn snapped(n: V3) -> Option<V3> {
+    unit(n.map(|x| if x.abs() < SNAP { 0.0 } else { x }))
 }
 
 /// A direction in words for the face's label: `+X`, `−Z` along an axis, else its components.
@@ -166,20 +177,21 @@ pub fn direction_words(n: V3) -> String {
 pub fn hover_words(pick: &FacePick, part: &str) -> Option<String> {
     match pick {
         FacePick::Face(f) if f.normal == [0.0, 0.0, -1.0] => {
-            Some("This face lies down already".to_owned())
+            Some("This facet lies down already".to_owned())
         }
         FacePick::Face(f) => Some(format!(
-            "Click to lay this face down (it faces {})",
+            "Click to lay this facet down (it faces {})",
             direction_words(f.normal)
         )),
+        FacePick::NotOffered => Some(format!("{part} would not rest on this side")),
         FacePick::OtherPart(other) => Some(format!("Part {other}: click a face of {part}")),
         FacePick::Nothing | FacePick::Hidden => None,
     }
 }
 
 impl View3d {
-    /// The part whose faces a click lays flat (M2e.6), set by the shell every frame from its
-    /// mode; `None` ends it. While it is set the pointer picks faces of that part
+    /// The part whose facets a click lays flat (M2e.6), set by the shell every frame from its
+    /// mode; `None` ends it. While it is set the pointer picks facets of that part
     /// ([`FacePick`]) and a click goes to the shell alone ([`View3d::take_face_click`]).
     pub fn set_laying(&mut self, part: Option<String>) {
         match (&mut self.laying, part) {
@@ -208,6 +220,94 @@ impl View3d {
         self.laying.as_mut().and_then(|l| l.clicked.take())
     }
 
+    /// The facets the part being laid flat rests on, largest first, worked out on the first
+    /// call for the scene shown (see the module docs); why there are none when its hull or
+    /// centre cannot be found. `None` when no part is laid flat or the scene has no mesh for it.
+    pub fn laying_rests(&mut self) -> Option<&Result<Rests, String>> {
+        let generation = self.generation;
+        let part = self.laying.as_ref()?.part.clone();
+        let fresh = self
+            .laying
+            .as_ref()
+            .and_then(|l| l.offer.as_ref())
+            .is_some_and(|o| o.generation == generation);
+        if !fresh {
+            let mesh = self.pick.as_ref()?.solid_mesh(&part)?;
+            let opts = RestOptions {
+                max_hull_vertices: HULL_BUDGET,
+                max_points: POINT_BUDGET,
+                ..RestOptions::default()
+            };
+            let rests = rest_facets(mesh, &opts).map_err(|e| e.to_string());
+            if let Some(l) = self.laying.as_mut() {
+                l.offer = Some(Offer { generation, rests });
+            }
+        }
+        self.laying
+            .as_ref()
+            .and_then(|l| l.offer.as_ref())
+            .map(|o| &o.rests)
+    }
+
+    /// Why the part being laid flat offers no facet: the 3D view has no mesh of it, its hull or
+    /// centre cannot be found, or none holds its centre. For the shell's banner.
+    pub fn laying_problem(&mut self) -> Option<String> {
+        let part = self.laying.as_ref()?.part.clone();
+        match self.laying_rests() {
+            None => Some(format!(
+                "No facet to lay down: the 3D view has no mesh of {part} (yet)"
+            )),
+            Some(Err(why)) => Some(format!("No facet to lay down: {why}")),
+            Some(Ok(r)) if r.offered.is_empty() => {
+                Some("No facet of the part's hull holds its centre of mass".to_owned())
+            }
+            Some(Ok(_)) => None,
+        }
+    }
+
+    /// When the facets offered rest on an estimate of the centre of mass (the surface's area
+    /// centroid) and why, for the shell's banner.
+    pub fn laying_estimate(&mut self) -> Option<String> {
+        match self.laying_rests()? {
+            Ok(Rests {
+                centre: MassCentre::Area(_, why),
+                ..
+            }) => Some(format!(
+                "Centre of mass estimated from the surface: {why}; check the part rests as shown"
+            )),
+            _ => None,
+        }
+    }
+
+    /// How many facets the part being laid flat offers (the UI tests' view of the highlight).
+    pub fn offered_facets(&mut self) -> usize {
+        match self.laying_rests() {
+            Some(Ok(r)) => r.offered.len(),
+            _ => 0,
+        }
+    }
+
+    /// The offered facet under the pointer last frame, by rank.
+    pub fn lit_facet(&self) -> Option<usize> {
+        match self.face_hovered()? {
+            FacePick::Face(f) => Some(f.facet),
+            _ => None,
+        }
+    }
+
+    /// The offered facet of rank `facet`: its snapped normal and its centroid (scene frame).
+    pub fn offered_facet(&mut self, facet: usize) -> Option<(V3, V3)> {
+        let f = &self
+            .laying_rests()?
+            .as_ref()
+            .ok()?
+            .offered
+            .get(facet)?
+            .facet;
+        let n = snapped([f.normal.x, f.normal.y, f.normal.z])?;
+        Some((n, [f.centroid.x, f.centroid.y, f.centroid.z]))
+    }
+
     /// What lies under `pos` (points) on the canvas as drawn last frame, for the part being
     /// laid flat; [`FacePick::Nothing`] when no part is laid flat or there is no canvas.
     pub fn face_at(&mut self, pos: egui::Pos2) -> FacePick {
@@ -225,78 +325,57 @@ impl View3d {
             return FacePick::Hidden;
         }
         let (camera, aspect) = (self.camera, self.aspect);
-        let Some(hit) = self
+        let ray = camera.ray(ndc, aspect);
+        let solid = self
             .pick
             .as_mut()
-            .and_then(|s| s.solid_at(&camera, aspect, ndc))
-        else {
-            return FacePick::Nothing;
+            .and_then(|s| s.solid_at(&camera, aspect, ndc));
+        let solid_t = solid
+            .as_ref()
+            .map(|h| dot(sub(h.point, ray.origin), ray.dir));
+        let facet = match self.laying_rests() {
+            Some(Ok(r)) => facet_hit(r, ray.origin, ray.dir),
+            _ => None,
         };
-        if hit.part != part {
-            return FacePick::OtherPart(hit.part);
-        }
-        let (_, _, eye) = camera.basis();
-        match outward_normal(&hit.corners, eye) {
-            Some(normal) => FacePick::Face(FaceHit {
-                part: hit.part,
-                triangle: hit.triangle,
-                normal,
-                point: hit.point,
-            }),
-            None => FacePick::Nothing,
-        }
-    }
-
-    /// The triangles that light up with `hit` (see the module docs), from the face lit before
-    /// when the hit is one of its triangles.
-    fn light(&self, hit: &FaceHit, before: Option<Lit>) -> Option<Lit> {
-        if let Some(l) = before
-            && l.hit.part == hit.part
-            && l.triangles.binary_search(&hit.triangle).is_ok()
-        {
-            return Some(Lit {
-                hit: hit.clone(),
-                ..l
-            });
-        }
-        let mesh = self.pick.as_ref()?.solid_mesh(&hit.part)?;
-        let corners = |i: usize| mesh.triangle(i).map(|t| t.map(|v| [v.x, v.y, v.z]));
-        let own = winding_normal(&corners(hit.triangle)?)?;
-        let b = mesh.bbox();
-        let size = sub([b.max.x, b.max.y, b.max.z], [b.min.x, b.min.y, b.min.z]);
-        let tol = 1e-6 * dot(size, size).sqrt() + 1e-6;
-        let mut triangles = Vec::new();
-        for i in 0..mesh.triangle_count() {
-            let Some(t) = corners(i) else { continue };
-            let Some(n) = winding_normal(&t) else {
-                continue;
-            };
-            let level = |p: V3| dot(sub(p, hit.point), own).abs() <= tol;
-            if dot(n, own) >= PLANE_COS && t.iter().all(|p| level(*p)) {
-                triangles.push(i);
+        match (facet, solid) {
+            (Some((_, t, _)), Some(h)) if h.part != part && solid_t.is_some_and(|s| s < t) => {
+                FacePick::OtherPart(h.part)
             }
+            (Some((facet, _, point)), _) => {
+                let normal = self
+                    .laying_rests()
+                    .and_then(|r| r.as_ref().ok())
+                    .and_then(|r| r.offered.get(facet))
+                    .and_then(|f| {
+                        let n = f.facet.normal;
+                        snapped([n.x, n.y, n.z])
+                    });
+                match normal {
+                    Some(normal) => FacePick::Face(FaceHit {
+                        part: part.to_owned(),
+                        facet,
+                        normal,
+                        point,
+                    }),
+                    None => FacePick::Nothing,
+                }
+            }
+            (None, Some(h)) if h.part == part => FacePick::NotOffered,
+            (None, Some(h)) => FacePick::OtherPart(h.part),
+            (None, None) => FacePick::Nothing,
         }
-        let step = triangles.len().div_ceil(MAX_FACE).max(1);
-        let drawn = triangles
-            .iter()
-            .step_by(step)
-            .filter_map(|&i| corners(i))
-            .collect();
-        Some(Lit {
-            hit: hit.clone(),
-            triangles,
-            drawn,
-        })
     }
 
     /// Hover and click while a part is laid flat; a drag (orbit, pan) picks nothing. Over the
-    /// canvas the pointer is a crosshair, a hand over a face of the part.
+    /// canvas the pointer is a crosshair, a hand over an offered facet.
     pub(super) fn laying_picks(&mut self, ui: &Ui, response: &egui::Response, rect: egui::Rect) {
         let Some(part) = self.laying.as_ref().map(|l| l.part.clone()) else {
             return;
         };
         self.hover = None;
         self.hover_key = None;
+        // The facets, for the paint after.
+        self.laying_rests();
         let dragging = response.dragged() || ui.input(|i| i.pointer.any_down());
         let pos = response
             .hover_pos()
@@ -313,14 +392,8 @@ impl View3d {
             let pick = key
                 .as_ref()
                 .map(|k| self.face_pick(&part, Self::ndc_of(rect, k.pos)));
-            let before = self.laying.as_mut().and_then(|l| l.lit.take());
-            let lit = match &pick {
-                Some(FacePick::Face(hit)) => self.light(hit, before),
-                _ => None,
-            };
             if let Some(l) = self.laying.as_mut() {
                 l.hover = pick;
-                l.lit = lit;
                 l.key = key;
             }
         }
@@ -342,25 +415,61 @@ impl View3d {
         }
     }
 
-    /// The face under the pointer filled in the accent, and the words at the pointer.
+    /// The offered facets facing the eye filled lightly in the accent, the one under the
+    /// pointer strongly, and the words at the pointer.
     pub(super) fn paint_laying(&self, ui: &Ui, painter: &egui::Painter, rect: egui::Rect) {
-        let Some(l) = &self.laying else { return };
-        if let Some(lit) = &l.lit {
-            let fill = theme::color::ACCENT_HIGHLIGHT.gamma_multiply(0.45);
-            let mut mesh = egui::Mesh::default();
-            for t in &lit.drawn {
-                let p = t.map(|c| self.to_canvas(rect, c));
-                let [Some(a), Some(b), Some(c)] = p else {
-                    continue;
-                };
-                let i = mesh.vertices.len() as u32;
-                for v in [a, b, c] {
-                    mesh.colored_vertex(v, fill);
-                }
-                mesh.add_triangle(i, i + 1, i + 2);
+        let lit = self.lit_facet();
+        let (_, _, eye) = self.camera.basis();
+        // Worked out by the pick before ([`View3d::laying_picks`]), for this scene.
+        let offer = self
+            .laying
+            .as_ref()
+            .and_then(|l| l.offer.as_ref())
+            .filter(|o| o.generation == self.generation);
+        let outlines: Vec<(bool, Vec<V3>)> = match offer.map(|o| &o.rests) {
+            Some(Ok(r)) => r
+                .offered
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| {
+                    let n = f.facet.normal;
+                    dot([n.x, n.y, n.z], eye) > 0.0
+                })
+                .map(|(i, f)| {
+                    let o = f.facet.outline.iter().map(|p| [p.x, p.y, p.z]).collect();
+                    (lit == Some(i), o)
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let mut mesh = egui::Mesh::default();
+        let mut edges = Vec::new();
+        for (on, outline) in &outlines {
+            let fill = theme::color::ACCENT_HIGHLIGHT.gamma_multiply(if *on { 0.55 } else { 0.18 });
+            let pts: Vec<egui::Pos2> = outline
+                .iter()
+                .filter_map(|&p| self.to_canvas(rect, p))
+                .collect();
+            if pts.len() != outline.len() || pts.len() < 3 {
+                continue;
             }
-            painter.add(egui::Shape::mesh(mesh));
+            // A convex outline: a fan from its first corner.
+            let first = mesh.vertices.len() as u32;
+            for p in &pts {
+                mesh.colored_vertex(*p, fill);
+            }
+            for k in 1..pts.len() as u32 - 1 {
+                mesh.add_triangle(first, first + k, first + k + 1);
+            }
+            let width = if *on { 2.0 } else { 1.0 };
+            edges.push(egui::Shape::closed_line(
+                pts,
+                egui::Stroke::new(width, theme::color::ACCENT_STROKE),
+            ));
         }
+        painter.add(egui::Shape::mesh(mesh));
+        painter.extend(edges);
+        let Some(l) = &self.laying else { return };
         let words = l.hover.as_ref().and_then(|p| hover_words(p, &l.part));
         if let (Some(text), Some(at)) = (words, ui.input(|i| i.pointer.hover_pos())) {
             let font = egui::FontId::proportional(theme::size::SMALL + 1.0);
@@ -371,39 +480,110 @@ impl View3d {
             painter.galley(pos, galley, theme::color::HEADING);
         }
     }
+}
 
-    /// How many triangles light up with the face under the pointer (the UI tests' view of the
-    /// highlight).
-    pub fn lit_triangles(&self) -> usize {
-        self.laying
-            .as_ref()
-            .and_then(|l| l.lit.as_ref())
-            .map_or(0, |l| l.triangles.len())
+/// The offered facet the ray `origin + t · dir` enters the hull through: its rank, `t` and the
+/// point. Only a facet facing against the ray can be entered; a point within a hair of an
+/// edge counts as inside.
+fn facet_hit(r: &Rests, origin: V3, dir: V3) -> Option<(usize, f64, V3)> {
+    let mut best: Option<(usize, f64, V3)> = None;
+    for (i, f) in r.offered.iter().enumerate() {
+        let f = &f.facet;
+        let n = [f.normal.x, f.normal.y, f.normal.z];
+        let denom = dot(n, dir);
+        if denom.is_nan() || denom >= 0.0 {
+            continue;
+        }
+        let t = (f.offset - dot(n, origin)) / denom;
+        if !t.is_finite() || t < 0.0 {
+            continue;
+        }
+        let p = [0, 1, 2].map(|k| origin[k] + dir[k] * t);
+        let len = f.outline.len();
+        let size = f.area.max(0.0).sqrt();
+        let inside = (0..len).all(|k| {
+            let (Some(a), Some(b)) = (f.outline.get(k), f.outline.get((k + 1) % len)) else {
+                return false;
+            };
+            let (a, b) = ([a.x, a.y, a.z], [b.x, b.y, b.z]);
+            let Some(inward) = unit(cross(n, sub(b, a))) else {
+                return true;
+            };
+            dot(inward, sub(p, a)) >= -1e-9 * (1.0 + size)
+        });
+        if inside && best.is_none_or(|(_, bt, _)| t < bt) {
+            best = Some((i, t, p));
+        }
     }
+    best
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Without a scene there is no mesh to find facets on, and the banner says so.
     #[test]
-    fn the_outward_normal_faces_the_eye_and_snaps_to_an_axis() {
-        // A top face wound clockwise seen from above: its winding normal points down.
-        let t = [[0.0, 0.0, 5.0], [0.0, 1.0, 5.0], [1.0, 0.0, 5.0]];
-        assert_eq!(winding_normal(&t), Some([0.0, 0.0, -1.0]));
-        assert_eq!(outward_normal(&t, [0.3, 0.2, 0.9]), Some([0.0, 0.0, 1.0]));
-        // A face a hair off the axis (f32 noise) comes out on it, exactly.
-        let t = [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1e-9, 0.0, 1.0]];
-        assert_eq!(outward_normal(&t, [1.0, 0.0, 0.0]), Some([1.0, 0.0, 0.0]));
-        // A slanted face keeps its direction.
-        let t = [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 1.0]];
-        let n = outward_normal(&t, [1.0, 0.0, 0.0]).unwrap();
+    fn no_mesh_is_said() {
+        let mut v = View3d::new();
+        assert_eq!(v.laying_problem(), None);
+        v.set_laying(Some("bracket".to_owned()));
+        assert_eq!(
+            v.laying_problem().as_deref(),
+            Some("No facet to lay down: the 3D view has no mesh of bracket (yet)")
+        );
+        assert_eq!(v.laying_estimate(), None);
+        assert_eq!(v.offered_facets(), 0);
+    }
+
+    #[test]
+    fn normals_snap_to_an_axis() {
+        // A normal a hair off the axis (f32 noise) comes out on it, exactly.
+        assert_eq!(snapped([1e-9, 0.0, 1.0]), Some([0.0, 0.0, 1.0]));
+        // A slanted one keeps its direction.
         let r = std::f64::consts::FRAC_1_SQRT_2;
-        assert!((n[0] - r).abs() < 1e-15 && n[1] == 0.0 && (n[2] + r).abs() < 1e-15);
-        // No area, no normal.
-        let t = [[0.0, 0.0, 0.0], [1.0, 1.0, 1.0], [2.0, 2.0, 2.0]];
-        assert_eq!(outward_normal(&t, [0.0, 0.0, 1.0]), None);
-        assert_eq!(winding_normal(&[[f64::NAN; 3]; 3]), None);
+        assert_eq!(snapped([r, 0.0, -r]), Some([r, 0.0, -r]));
+        assert_eq!(snapped([0.0; 3]), None);
+        assert_eq!(snapped([f64::NAN; 3]), None);
+    }
+
+    /// The ray enters a cube's hull through the facet facing it, at the point it meets; a ray
+    /// beside the cube or along a facet's plane meets none.
+    #[test]
+    fn a_ray_enters_through_one_facet() {
+        let cube = pathcraft_mesh::Mesh::new(
+            (0..8)
+                .map(|k| {
+                    let b = |i: usize| if k & (1 << i) != 0 { 10.0 } else { 0.0 };
+                    pathcraft_geom::Vec3::new(b(0), b(1), b(2))
+                })
+                .collect(),
+            vec![
+                [0, 2, 3],
+                [0, 3, 1],
+                [4, 5, 7],
+                [4, 7, 6],
+                [0, 1, 5],
+                [0, 5, 4],
+                [2, 6, 7],
+                [2, 7, 3],
+                [0, 4, 6],
+                [0, 6, 2],
+                [1, 3, 7],
+                [1, 7, 5],
+            ],
+        )
+        .unwrap();
+        let r = rest_facets(&cube, &RestOptions::default()).unwrap();
+        assert_eq!(r.offered.len(), 6);
+        let (i, t, p) = facet_hit(&r, [3.0, 4.0, 50.0], [0.0, 0.0, -1.0]).unwrap();
+        assert_eq!(r.offered[i].facet.normal.z, 1.0);
+        assert_eq!((t, p), (40.0, [3.0, 4.0, 10.0]));
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let (i, _, _) = facet_hit(&r, [-20.0, 5.0, 25.0], [s, 0.0, -s]).unwrap();
+        assert_eq!(r.offered[i].facet.normal.x, -1.0);
+        assert_eq!(facet_hit(&r, [30.0, 4.0, 50.0], [0.0, 0.0, -1.0]), None);
+        assert_eq!(facet_hit(&r, [3.0, 4.0, 10.0], [1.0, 0.0, 0.0]), None);
     }
 
     #[test]
@@ -415,22 +595,26 @@ mod tests {
         let face = |normal| {
             FacePick::Face(FaceHit {
                 part: "block".into(),
-                triangle: 0,
+                facet: 0,
                 normal,
                 point: [0.0; 3],
             })
         };
         assert_eq!(
             hover_words(&face([0.0, 0.0, -1.0]), "block").as_deref(),
-            Some("This face lies down already")
+            Some("This facet lies down already")
         );
         assert_eq!(
             hover_words(&face([1.0, 0.0, 0.0]), "block").as_deref(),
-            Some("Click to lay this face down (it faces +X)")
+            Some("Click to lay this facet down (it faces +X)")
         );
         assert_eq!(
             hover_words(&FacePick::OtherPart("lid".into()), "block").as_deref(),
             Some("Part lid: click a face of block")
+        );
+        assert_eq!(
+            hover_words(&FacePick::NotOffered, "block").as_deref(),
+            Some("block would not rest on this side")
         );
         assert_eq!(hover_words(&FacePick::Nothing, "block"), None);
     }

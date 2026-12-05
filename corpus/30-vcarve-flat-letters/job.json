@@ -1,0 +1,207 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": {
+    "name": "30-vcarve-flat-letters",
+    "notes": "The block letters PC V-carved with a flat bottom 2 mm deep into a 46 x 34 x 8 mm plate: a 3 mm end mill clears the floor, a 1 mm end mill its corners (rest machining), a 60 degree V-bit cuts the sloped walls down to the floor. Verified against the model of the carved shape."
+  },
+  "machine": {
+    "ref": {
+      "id": "generic-grbl-300x300"
+    }
+  },
+  "tools": [
+    {
+      "id": "v60",
+      "tool": {
+        "number": 1,
+        "name": "60 degree V-bit",
+        "cutter": {
+          "kind": "vbit",
+          "d": 6.35,
+          "angle": 60,
+          "tip_d": 0
+        },
+        "flute_length": 6,
+        "shank_d": 6.35,
+        "stickout": 25,
+        "gauge_length": 65,
+        "flutes": 2,
+        "center_cutting": true
+      }
+    },
+    {
+      "id": "flat3",
+      "tool": {
+        "number": 2,
+        "name": "3 mm flat",
+        "cutter": {
+          "kind": "flat",
+          "d": 3
+        },
+        "flute_length": 10,
+        "shank_d": 3,
+        "stickout": 25,
+        "gauge_length": 65,
+        "flutes": 2,
+        "center_cutting": true
+      }
+    },
+    {
+      "id": "flat1",
+      "tool": {
+        "number": 3,
+        "name": "1 mm flat",
+        "cutter": {
+          "kind": "flat",
+          "d": 1
+        },
+        "flute_length": 4,
+        "shank_d": 3,
+        "stickout": 25,
+        "gauge_length": 65,
+        "flutes": 2,
+        "center_cutting": true
+      }
+    }
+  ],
+  "parts": [
+    {
+      "id": "drawing",
+      "source": {
+        "path": "part.dxf",
+        "sha256": "ffd6d36b9cf662f078024eedb320e1def32f0516aee79c7f947f07e0eaaf70f1",
+        "format": "dxf"
+      },
+      "transform": [
+        [
+          1,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1,
+          8
+        ]
+      ]
+    },
+    {
+      "id": "carved",
+      "source": {
+        "path": "part.stl",
+        "sha256": "cf6cabeaca0bc8ec62ffcd8df656f2e0998da37eb97831a78e4cd2dbc5d2c9e7",
+        "format": "stl"
+      }
+    }
+  ],
+  "setups": [
+    {
+      "id": "top",
+      "stock": {
+        "shape": {
+          "box": {
+            "min": [
+              0,
+              0,
+              0
+            ],
+            "max": [
+              46,
+              34,
+              8
+            ]
+          }
+        },
+        "material": {
+          "wood": {
+            "kind": "maple"
+          }
+        }
+      },
+      "wcs": {
+        "register": "G54",
+        "origin": {
+          "stock_corner": {
+            "x": "min",
+            "y": "min",
+            "z": "top"
+          }
+        }
+      },
+      "verify_part": "carved",
+      "operations": [
+        {
+          "id": "clear",
+          "tool": "flat3",
+          "kind": {
+            "pocket": {}
+          },
+          "geometry": {
+            "part": "drawing"
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 500,
+            "plunge": 150
+          },
+          "heights": {
+            "bottom": -2,
+            "allowance_xy": 1.1547005383792515,
+            "step_down": 1
+          }
+        },
+        {
+          "id": "corners",
+          "tool": "flat1",
+          "kind": {
+            "pocket": {
+              "rest": true
+            }
+          },
+          "geometry": {
+            "part": "drawing"
+          },
+          "feeds": {
+            "rpm": 24000,
+            "cut": 200,
+            "plunge": 80
+          },
+          "heights": {
+            "bottom": -2,
+            "allowance_xy": 1.1547005383792515,
+            "step_down": 0.5
+          }
+        },
+        {
+          "id": "carve",
+          "tool": "v60",
+          "kind": {
+            "vcarve": {
+              "flat_bottom": true
+            }
+          },
+          "geometry": {
+            "part": "drawing"
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 600,
+            "plunge": 200
+          },
+          "heights": {
+            "bottom": -2
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -32,11 +32,11 @@ pub const SHOW_REPORT: &str = "Open the Verify tab";
 pub const APPLY_JOB: &str = "Apply job";
 
 /// The buttons of a quiet setup's editors (M2c.10: the job's only setup, shown as the job's
-/// properties): the first setup's *Add* and *Cancel*, the setup's *Apply* (its *Cancel* is
-/// "Cancel properties"). A setup among several keeps "Add the setup", "Cancel new setup" and
+/// properties): the first setup's *Add* and *Close*, the setup's *Apply* (its *Close* is
+/// "Close properties"). A setup among several keeps "Add the setup", "Close new setup" and
 /// "Apply setup".
 pub const ADD_PROPERTIES: &str = "Add the properties";
-pub const CANCEL_NEW_PROPERTIES: &str = "Cancel new properties";
+pub const CLOSE_NEW_PROPERTIES: &str = "Close new properties";
 pub const APPLY_PROPERTIES: &str = "Apply properties";
 
 /// The heading of a quiet setup's editor and of its group in the job tree (M2c.10).
@@ -285,10 +285,10 @@ impl Shell {
         let (add, close) = if quiet {
             editor_heading_about(ui, Icon::Stock, PROPERTIES, Some(PROPERTIES_HINT));
             super::fields::without_setup_name(&mut fields);
-            (ADD_PROPERTIES, CANCEL_NEW_PROPERTIES)
+            (ADD_PROPERTIES, CLOSE_NEW_PROPERTIES)
         } else {
             editor_heading(ui, Icon::AddSetup, "New setup");
-            ("Add the setup", "Cancel new setup")
+            ("Add the setup", "Close new setup")
         };
         self.pcb_preset_ui(ui, "new-setup", &template, &fields);
         let place = Place::Append("/setups".to_owned());
@@ -454,6 +454,11 @@ impl Shell {
             ProgramState::OutOfDate => {
                 "The job changed since the program was calculated: calculate it again, or \
                  export and let Export recalculate it first."
+            }
+            ProgramState::ToVerify => {
+                "Every operation's toolpath is as calculated, but the program changed since \
+                 (feeds, the machine, the run order): calculate it again to post and verify \
+                 it, which plans nothing anew, or export and let Export recalculate it first."
             }
             ProgramState::Judged(v) if v.passed() => {
                 "Generated, posted and verified by the oracle: the Verify tab lists its findings."

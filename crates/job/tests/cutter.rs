@@ -342,10 +342,13 @@ fn tool_entry_flat() -> ToolEntry {
 /// since for the operations that cut with a cone are named here.
 #[test]
 fn files_from_before_the_cone_kinds_read_unchanged() {
-    const SINCE: [&str; 4] = [
+    const SINCE: [&str; 7] = [
         "22-vcarve-letters",
         "28-chamfered-block",
         "29-engrave-plate",
+        "30-vcarve-flat-letters",
+        "31-vcarve-sharp-drawing",
+        "32-vcarve-flat-drawing",
         "34-pcb-isolation",
     ];
     let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");

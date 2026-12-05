@@ -1070,6 +1070,64 @@ fn carved_letters() -> Vec<Vec<(f64, f64, f64)>> {
 const CARVED_PLATE: Vec3 = Vec3::new(44.0, 22.0, 6.0);
 const CARVED_ANGLE: f64 = 60.0;
 
+/// The drawing of `30-vcarve-flat-letters` (mm): the block letters P (with its counter) and C,
+/// 24 mm high with 6 mm strokes, wide enough for a flat floor between their sloped walls.
+/// Original shapes, drawn here.
+fn flat_letters() -> Vec<Vec<(f64, f64, f64)>> {
+    let poly = |pts: &[(f64, f64)]| pts.iter().map(|&(x, y)| (x, y, 0.0)).collect::<Vec<_>>();
+    vec![
+        poly(&[
+            (5.0, 5.0),
+            (11.0, 5.0),
+            (11.0, 13.0),
+            (23.0, 13.0),
+            (23.0, 29.0),
+            (5.0, 29.0),
+        ]),
+        poly(&[(11.0, 19.0), (17.0, 19.0), (17.0, 23.0), (11.0, 23.0)]),
+        poly(&[
+            (27.0, 5.0),
+            (41.0, 5.0),
+            (41.0, 11.0),
+            (33.0, 11.0),
+            (33.0, 23.0),
+            (41.0, 23.0),
+            (41.0, 29.0),
+            (27.0, 29.0),
+        ]),
+    ]
+}
+
+/// The plate of `30-vcarve-flat-letters`, the bit's included angle and the floor's depth.
+const FLAT_LETTERS_PLATE: Vec3 = Vec3::new(46.0, 34.0, 8.0);
+const FLAT_LETTERS_ANGLE: f64 = 60.0;
+const FLAT_LETTERS_DEPTH: f64 = 2.0;
+
+/// The drawing of `31-vcarve-sharp-drawing` and `32-vcarve-flat-drawing` (mm): a four-pointed
+/// star with points of 41° and an arrow with a head of 64° at its tip and 58° at its barbs,
+/// whose shaft meets the head in two reflex corners. Original shapes, drawn here.
+fn sharp_drawing() -> Vec<Vec<(f64, f64, f64)>> {
+    let poly = |pts: &[(f64, f64)]| pts.iter().map(|&(x, y)| (x, y, 0.0)).collect::<Vec<_>>();
+    vec![
+        star(16.0, 18.0, 4, 13.0, 5.0),
+        poly(&[
+            (32.0, 14.0),
+            (50.0, 14.0),
+            (50.0, 8.0),
+            (66.0, 18.0),
+            (50.0, 28.0),
+            (50.0, 22.0),
+            (32.0, 22.0),
+        ]),
+    ]
+}
+
+/// The plate of the sharp-cornered drawing, the bit's included angle and, for
+/// `32-vcarve-flat-drawing`, the floor's depth.
+const SHARP_PLATE: Vec3 = Vec3::new(70.0, 36.0, 10.0);
+const SHARP_ANGLE: f64 = 90.0;
+const SHARP_FLAT_DEPTH: f64 = 2.0;
+
 /// The plate `size` (from the origin) with the even-odd regions of the closed polygons `polys`
 /// V-carved into its top by a sharp bit of included angle `angle` (degrees): the finished
 /// shape a V-carving job is verified against.
@@ -1083,7 +1141,13 @@ const CARVED_ANGLE: f64 = 60.0;
 /// vertex, inside the true cone) around a reflex vertex. The top around the regions and on
 /// their islands is triangulated with every wall point as a vertex, so the mesh is closed;
 /// the generator checks that every edge has its opposite.
-fn carved_plate(size: Vec3, polys: &[Vec<(f64, f64, f64)>], angle: f64) -> Mesh {
+///
+/// With `flat` (a depth in mm, M5.8's flat-bottom mode) the carving has a flat floor there:
+/// the surface lies min(flat, d / tan(angle / 2)) below the top. Each wall facet then ends on
+/// the line from its wall point to its axis point where the clearance is flat · tan(angle / 2)
+/// (an axis segment that crosses that clearance is split there), and the floor is the polygon
+/// those ends bound, triangulated with them as its vertices.
+fn carved_plate(size: Vec3, polys: &[Vec<(f64, f64, f64)>], angle: f64, flat: Option<f64>) -> Mesh {
     use pathcraft_geom::Polyline;
     use pathcraft_geom::Vec2;
     use pathcraft_geom::Vertex;
@@ -1165,6 +1229,10 @@ fn carved_plate(size: Vec3, polys: &[Vec<(f64, f64, f64)>], angle: f64) -> Mesh 
     // The carved surfaces, and the curves around them with their wall points.
     let mut rims: Vec<Vec<Vec2>> = Vec::new();
     let mut islands: Vec<Vec<Vec2>> = Vec::new();
+    // The clearance where a wall meets the floor, and the floor's boundary as directed edges
+    // with the floor on their left.
+    let cut = flat.map(|f| f * t);
+    let mut floor_edges: Vec<(Vec2, Vec2)> = Vec::new();
     for region in &regions {
         let opts = pathcraft_geom::MedialOptions {
             tolerance: 1e-4,
@@ -1175,17 +1243,51 @@ fn carved_plate(size: Vec3, polys: &[Vec<(f64, f64, f64)>], angle: f64) -> Mesh 
         for edge in &axis.edges {
             for w in edge.points.windows(2) {
                 let (a, b) = (w[0], w[1]);
-                let (pa, pb) = (lift(a.p, top - a.r / t), lift(b.p, top - b.r / t));
-                // Counter-clockwise seen from above: the surface faces up.
-                face(
-                    &[pa, pb, lift(b.left, top), lift(a.left, top)],
-                    &mut triangles,
-                );
-                face(
-                    &[pb, pa, lift(a.right, top), lift(b.right, top)],
-                    &mut triangles,
-                );
                 feet.extend([a.left, a.right, b.left, b.right]);
+                // Split where the clearance crosses the floor's edge.
+                let parts = match cut {
+                    Some(c) if (a.r - c) * (b.r - c) < 0.0 && (a.r - b.r).abs() > 1e-9 => {
+                        let s = (c - a.r) / (b.r - a.r);
+                        let mix = |u: Vec2, v: Vec2| u + (v - u) * s;
+                        let x = pathcraft_geom::MedialPoint {
+                            p: mix(a.p, b.p),
+                            r: c,
+                            left: mix(a.left, b.left),
+                            right: mix(a.right, b.right),
+                        };
+                        feet.extend([x.left, x.right]);
+                        vec![(a, x), (x, b)]
+                    }
+                    _ => vec![(a, b)],
+                };
+                for (a, b) in parts {
+                    // The lowest point of the wall from `foot` towards the axis point `q`:
+                    // the axis point, or the floor's edge before it.
+                    let low = |q: pathcraft_geom::MedialPoint, foot: Vec2| -> Vec3 {
+                        match cut {
+                            Some(c) if q.r > c => {
+                                let d = q.p - foot;
+                                lift(foot + d * (c / d.length()), top - c / t)
+                            }
+                            _ => lift(q.p, top - q.r / t),
+                        }
+                    };
+                    let (al, bl) = (low(a, a.left), low(b, b.left));
+                    let (ar, br) = (low(a, a.right), low(b, b.right));
+                    // Counter-clockwise seen from above: the surface faces up.
+                    face(
+                        &[al, bl, lift(b.left, top), lift(a.left, top)],
+                        &mut triangles,
+                    );
+                    face(
+                        &[br, ar, lift(a.right, top), lift(b.right, top)],
+                        &mut triangles,
+                    );
+                    if cut.is_some_and(|c| a.r >= c && b.r >= c) {
+                        floor_edges.push((bl.xy(), al.xy()));
+                        floor_edges.push((ar.xy(), br.xy()));
+                    }
+                }
             }
         }
         // A region lies left of its curves: its outer curve is a hole of the top around it,
@@ -1219,6 +1321,74 @@ fn carved_plate(size: Vec3, polys: &[Vec<(f64, f64, f64)>], angle: f64) -> Mesh 
         let ring: Vec<u32> = (0..island.len() as u32).collect();
         for tri in pathcraft_geom::triangulate(island, &ring, &[]).unwrap() {
             face(&tri.map(|i| lift(island[i as usize], top)), &mut triangles);
+        }
+    }
+    // The floor: its boundary edges joined into loops (counter-clockwise around the floor,
+    // clockwise around what stands in it), each hole given to the loop around it.
+    if let Some(f) = flat {
+        let flat_key = |p: Vec2| [(p.x * 1e6).round() as i64, (p.y * 1e6).round() as i64];
+        let mut next: BTreeMap<[i64; 2], (Vec2, Vec2)> = BTreeMap::new();
+        for &(a, b) in &floor_edges {
+            if flat_key(a) != flat_key(b) {
+                assert!(
+                    next.insert(flat_key(a), (a, b)).is_none(),
+                    "two floor edges leave {a}"
+                );
+            }
+        }
+        let mut loops: Vec<Vec<Vec2>> = Vec::new();
+        while let Some((&start, _)) = next.iter().next() {
+            let mut ring = Vec::new();
+            let mut at = start;
+            while let Some((a, b)) = next.remove(&at) {
+                ring.push(a);
+                at = flat_key(b);
+            }
+            assert!(
+                at == start && ring.len() >= 3,
+                "an open floor edge at {:?}",
+                ring[0]
+            );
+            loops.push(ring);
+        }
+        let area = |ring: &[Vec2]| -> f64 {
+            (0..ring.len())
+                .map(|k| ring[k].cross(ring[(k + 1) % ring.len()]))
+                .sum::<f64>()
+                / 2.0
+        };
+        let inside = |ring: &[Vec2], q: Vec2| -> bool {
+            (0..ring.len())
+                .filter(|&k| {
+                    let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+                    (a.y > q.y) != (b.y > q.y)
+                        && q.x < a.x + (q.y - a.y) / (b.y - a.y) * (b.x - a.x)
+                })
+                .count()
+                % 2
+                == 1
+        };
+        let (outers, inners): (Vec<&Vec<Vec2>>, Vec<&Vec<Vec2>>) =
+            loops.iter().partition(|ring| area(ring) > 0.0);
+        for outer in &outers {
+            let mut pts: Vec<Vec2> = outer.to_vec();
+            let ring: Vec<u32> = (0..pts.len() as u32).collect();
+            let mut holes: Vec<Vec<u32>> = Vec::new();
+            for inner in &inners {
+                // The smallest floor loop around the hole is its own.
+                let owner = outers
+                    .iter()
+                    .filter(|o| inside(o, inner[0]))
+                    .min_by(|x, y| area(x).total_cmp(&area(y)))
+                    .expect("a hole of the floor lies in a floor loop");
+                if std::ptr::eq(*owner, *outer) {
+                    holes.push((pts.len() as u32..(pts.len() + inner.len()) as u32).collect());
+                    pts.extend(inner.iter());
+                }
+            }
+            for tri in pathcraft_geom::triangulate(&pts, &ring, &holes).unwrap() {
+                face(&tri.map(|i| lift(pts[i as usize], top - f)), &mut triangles);
+            }
         }
     }
     // The bottom and the four sides, facing out.
@@ -1257,15 +1427,53 @@ fn carved_plate(size: Vec3, polys: &[Vec<(f64, f64, f64)>], angle: f64) -> Mesh 
     Mesh::new(vertices, triangles).unwrap()
 }
 
-/// The V-carving corpus (M5.7): a drawing carved with a V-bit, verified against the model of
-/// its carved shape (`part.stl`, the setup's `verify_part`).
-const ENTRIES_CARVED: &[Entry] = &[Entry {
-    name: "22-vcarve-letters",
-    part: Source::Sheet(&[
-        Source::Dxf(|| dxf(4, &carved_letters(), &[])),
-        Source::Stl(|| carved_plate(CARVED_PLATE, &carved_letters(), CARVED_ANGLE)),
-    ]),
-}];
+/// The V-carving corpus (M5.7, M5.8): drawings carved with a V-bit, with and without a flat
+/// bottom, each verified against the model of its carved shape (`part.stl`, the setup's
+/// `verify_part`).
+const ENTRIES_CARVED: &[Entry] = &[
+    Entry {
+        name: "22-vcarve-letters",
+        part: Source::Sheet(&[
+            Source::Dxf(|| dxf(4, &carved_letters(), &[])),
+            Source::Stl(|| carved_plate(CARVED_PLATE, &carved_letters(), CARVED_ANGLE, None)),
+        ]),
+    },
+    Entry {
+        name: "30-vcarve-flat-letters",
+        part: Source::Sheet(&[
+            Source::Dxf(|| dxf(4, &flat_letters(), &[])),
+            Source::Stl(|| {
+                carved_plate(
+                    FLAT_LETTERS_PLATE,
+                    &flat_letters(),
+                    FLAT_LETTERS_ANGLE,
+                    Some(FLAT_LETTERS_DEPTH),
+                )
+            }),
+        ]),
+    },
+    Entry {
+        name: "31-vcarve-sharp-drawing",
+        part: Source::Sheet(&[
+            Source::Dxf(|| dxf(4, &sharp_drawing(), &[])),
+            Source::Stl(|| carved_plate(SHARP_PLATE, &sharp_drawing(), SHARP_ANGLE, None)),
+        ]),
+    },
+    Entry {
+        name: "32-vcarve-flat-drawing",
+        part: Source::Sheet(&[
+            Source::Dxf(|| dxf(4, &sharp_drawing(), &[])),
+            Source::Stl(|| {
+                carved_plate(
+                    SHARP_PLATE,
+                    &sharp_drawing(),
+                    SHARP_ANGLE,
+                    Some(SHARP_FLAT_DEPTH),
+                )
+            }),
+        ]),
+    },
+];
 
 /// The cone-cutter corpus (M5.5): operations that cut with a chamfer mill or a V-bit, each
 /// verified against a mesh of its finished shape (a part derived from a drawing has no bevel).
@@ -1334,17 +1542,22 @@ fn all_entries() -> impl Iterator<Item = &'static Entry> {
         .chain(ENTRIES_PCB)
 }
 
-/// The model of `22-vcarve-letters` is the analytic V: at points all over the plate its top
-/// is the distance to the nearest outline over tan(angle / 2) below the plate's top inside the
-/// drawing's regions, measured without the medial axis, and the plate's top elsewhere.
-#[test]
-fn the_carved_letters_model_is_the_analytic_v() {
+/// Checks a carved model against the analytic V: at points all over the plate its top is the
+/// distance to the nearest outline over tan(angle / 2) below the plate's top inside the
+/// drawing's regions, at most `flat` where the carving has a floor, measured without the medial
+/// axis, and the plate's top elsewhere. Returns how many points lay in the regions, how many
+/// of them on the floor, and the deepest.
+fn check_carved_model(
+    plate: Vec3,
+    polys: &[Vec<(f64, f64, f64)>],
+    angle: f64,
+    flat: Option<f64>,
+) -> (usize, usize, f64) {
     use pathcraft_geom::Polyline;
     use pathcraft_geom::Vec2;
     use pathcraft_geom::Vertex;
-    let polys = carved_letters();
-    let mesh = carved_plate(CARVED_PLATE, &polys, CARVED_ANGLE);
-    let t = pathcraft_geom::m::tan(pathcraft_geom::m::deg_to_rad(CARVED_ANGLE / 2.0));
+    let mesh = carved_plate(plate, polys, angle, flat);
+    let t = pathcraft_geom::m::tan(pathcraft_geom::m::deg_to_rad(angle / 2.0));
     let loops: Vec<Polyline> = polys
         .iter()
         .map(|p| {
@@ -1392,27 +1605,67 @@ fn the_carved_letters_model_is_the_analytic_v() {
             })
             .fold(f64::MIN, f64::max)
     };
-    let (mut inside, mut deepest) = (0, 0.0f64);
+    let (mut inside, mut on_floor, mut deepest) = (0, 0, 0.0f64);
     for k in 1..=1500 {
         let k = k as f64;
         let q = Vec2::new(
-            CARVED_PLATE.x * (k * 0.754_877_666_246_693).fract(),
-            CARVED_PLATE.y * (k * 0.569_840_290_998_053).fract(),
+            plate.x * (k * 0.754_877_666_246_693).fract(),
+            plate.y * (k * 0.569_840_290_998_053).fract(),
         );
         let want = if regions.iter().any(|r| r.contains(q)) {
             inside += 1;
-            clearance(q) / t
+            let v = clearance(q) / t;
+            match flat {
+                Some(f) if v >= f => {
+                    on_floor += 1;
+                    f
+                }
+                _ => v,
+            }
         } else {
             0.0
         };
-        let got = CARVED_PLATE.z - height(q);
+        let got = plate.z - height(q);
         // Within the axis tolerance of the model (1e-4 mm in clearance).
         assert!((got - want).abs() < 5e-4, "at {q}: {got}, the V is {want}");
         deepest = deepest.max(got);
     }
+    (inside, on_floor, deepest)
+}
+
+/// The model of `22-vcarve-letters` is the analytic V.
+#[test]
+fn the_carved_letters_model_is_the_analytic_v() {
+    let (inside, _, deepest) =
+        check_carved_model(CARVED_PLATE, &carved_letters(), CARVED_ANGLE, None);
+    let t = pathcraft_geom::m::tan(pathcraft_geom::m::deg_to_rad(CARVED_ANGLE / 2.0));
     assert!(inside > 200, "{inside}");
     // The star's centre is its deepest place: 2.4 mm from its inner corners.
     assert!(deepest > 3.0 && deepest <= 2.4 / t + 1e-9, "{deepest}");
+}
+
+/// The models of M5.8's parts are the analytic V with and without a floor: the sharp-cornered
+/// drawing carved whole (the arrow's head is its deepest place, under the 6.35 mm of the 90°
+/// bit's cone), and the letters and the drawing with a flat floor, min(F, d / tan θ) deep.
+#[test]
+fn the_flat_and_sharp_models_are_the_analytic_v() {
+    let (inside, on_floor, deepest) =
+        check_carved_model(SHARP_PLATE, &sharp_drawing(), SHARP_ANGLE, None);
+    assert!(inside > 200 && on_floor == 0, "{inside} {on_floor}");
+    assert!(deepest > 4.5 && deepest < 6.1, "{deepest}");
+    for (plate, polys, angle, depth) in [
+        (
+            FLAT_LETTERS_PLATE,
+            flat_letters(),
+            FLAT_LETTERS_ANGLE,
+            FLAT_LETTERS_DEPTH,
+        ),
+        (SHARP_PLATE, sharp_drawing(), SHARP_ANGLE, SHARP_FLAT_DEPTH),
+    ] {
+        let (inside, on_floor, deepest) = check_carved_model(plate, &polys, angle, Some(depth));
+        assert!(inside > 200 && on_floor > 50, "{inside} {on_floor}");
+        assert_eq!(deepest, depth);
+    }
 }
 
 fn job_path(e: &Entry) -> String {
@@ -1429,7 +1682,10 @@ fn corpus_directories_match_the_entries() {
         .map(|d| d.file_name().to_string_lossy().into_owned())
         .collect();
     dirs.sort();
-    let names: Vec<&str> = all_entries().map(|e| e.name).collect();
+    // The entry lists are by kind, and the numbers are given out ahead so that packages land
+    // in any order: compared as sets.
+    let mut names: Vec<&str> = all_entries().map(|e| e.name).collect();
+    names.sort_unstable();
     assert_eq!(dirs, names);
     for e in all_entries() {
         let parts = e.part.files().into_iter().map(Source::file);

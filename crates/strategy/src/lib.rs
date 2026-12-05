@@ -115,6 +115,27 @@ pub struct Toolpath {
     /// Whether linking may change the order of the groups (to shorten the rapids); the chains
     /// of one group always stay together and in order.
     pub reorder: bool,
+    /// Keep-down links the strategy offers between consecutive chains, at most one after each
+    /// chain and in chain order; empty when it offers none (it offers them only when the
+    /// operation asks, [`Context::keep_down`]).
+    pub links: Vec<Link>,
+}
+
+/// A keep-down link a strategy offers from one chain to the next (architecture §3,
+/// `retract: keep_down`): feed moves along the surface the strategy cuts, so that linking can
+/// stay down instead of retracting to `safe_z`. Linking takes it only under `keep_down`, only
+/// when the chains keep their order, and only within its budget and the tool's ramp limit;
+/// otherwise the chain keeps its exit and the tool retracts as usual.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Link {
+    /// The chain it leaves (an index into [`Toolpath::chains`]); it leads onto the next one.
+    pub after: usize,
+    /// How many of that chain's last points are its exit (the feed off the surface, up along
+    /// the axis), which the link replaces.
+    pub exit: usize,
+    /// The link's points after the chain's last kept point; the last one is the next chain's
+    /// first point.
+    pub points: Vec<Vec3>,
 }
 
 /// The shape of one move of a chain: straight, or an arc in the plane normal to the toolpath's
@@ -383,8 +404,9 @@ pub fn reads_material(kind: &OpKind) -> bool {
         | OpKind::Drill(_)
         | OpKind::Waterline(_)
         | OpKind::Engrave(_)
-        | OpKind::Vcarve(_)
         | OpKind::Chamfer(_) => false,
+        // A flat-bottom carving reports what the earlier operations left on its floor.
+        OpKind::Vcarve(v) => v.flat_bottom,
         OpKind::Pocket(p) => p.rest || p.feed_modulation,
         // The shank and the holder clear what the earlier operations left (`dropcutter::body`).
         OpKind::Dropcutter(_) => true,

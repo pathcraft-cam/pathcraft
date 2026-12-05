@@ -72,6 +72,7 @@ fn ctx(curves: Vec<Polyline>) -> Context {
         solid: None,
         select: Selection::All,
         wants_leads: false,
+        keep_down: false,
         helix_r: None,
         material: None,
         cancel: Default::default(),

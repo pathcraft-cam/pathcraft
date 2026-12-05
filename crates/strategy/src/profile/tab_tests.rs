@@ -462,6 +462,7 @@ fn the_held_width_is_what_the_material_shows() {
                     power: Vec::new(),
                 }],
                 reorder: true,
+                links: Vec::new(),
             },
             diagnostics: Vec::new(),
         };

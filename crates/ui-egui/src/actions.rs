@@ -284,6 +284,7 @@ pub const OPENERS: &[(&str, &str)] = &[
     ("Add chamfer", "Add the operation"),
     ("Add drill", "Add the operation"),
     ("Add engraving", "Add the operation"),
+    ("Add V-carving", "Add the operation"),
     ("Add Z-level roughing", "Add the operation"),
     ("Add raster finishing", "Add the operation"),
     ("Add waterline", "Add the operation"),
@@ -318,18 +319,21 @@ pub const OPENERS: &[(&str, &str)] = &[
 /// either. The job tree's placeholder rows (M2b.18) only navigate: they are in
 /// [`LOCAL_PREFIXES`].
 pub const LOCAL: &[&str] = &[
-    // A new item's Cancel closes its editor; an existing item's (M2c.2, *Revert* before it)
-    // loads the form again from the job. Nothing is sent.
-    "Cancel new operation",
-    "Cancel new setup",
-    crate::editors::CANCEL_NEW_PROPERTIES,
-    crate::editors::CANCEL_NEW_TOOL,
-    "Cancel operation",
-    "Cancel setup",
-    "Cancel properties",
-    "Cancel part",
-    "Cancel job",
-    "Cancel tool",
+    // An editor's *Close* (M2g.5): a new item's drops it, an existing item's selects
+    // nothing; with changes not applied yet it asks first, and the prompt's *Discard* and
+    // *Keep editing* send nothing (its *Apply* is the editor's own apply button, by name).
+    // *Reset all* and the reset arrows beside changed fields are in [`LOCAL_PREFIXES`].
+    "Close new operation",
+    "Close new setup",
+    crate::editors::CLOSE_NEW_PROPERTIES,
+    crate::editors::CLOSE_NEW_TOOL,
+    "Close operation",
+    "Close setup",
+    "Close properties",
+    "Close part",
+    "Close tool",
+    crate::editors::DISCARD,
+    crate::editors::KEEP_EDITING,
     // The PCB board preset in the stock editor (M5.9, `crate::pcb`): its folded section and
     // *Use PCB board*, which fills the stock's fields; the editor's Apply sends them.
     crate::pcb::PCB_BOARD,
@@ -410,7 +414,7 @@ pub const LOCAL: &[&str] = &[
     crate::lay_flat::CANCEL,
     // *Move / turn*'s banner (M2e.7): Cancel (or Escape) ends the mode and sends nothing.
     crate::move_turn::CANCEL,
-    // The nesting editor's close (M5.20): nothing is sent.
+    // The nesting editor's *Close* (M5.20): nothing is sent.
     crate::nest::CLOSE,
     // The unsaved edits prompt's Cancel (M2b.14): the job stays as it is; the same label in
     // the "Program out of date" prompt (D61, M2b.23) exports nothing.
@@ -453,13 +457,21 @@ pub const LOCAL: &[&str] = &[
 /// `Library tool flat6.35`), which shows that tool beside the list.
 pub const LOCAL_PREFIXES: &[&str] = &[
     "Remove preset ",
+    // An editor's *Reset all* ("Reset all: operation") and the reset arrow of a changed field
+    // ("Reset Step down", M2g.5): the form's fields back to their last applied values.
+    "Reset ",
     crate::job_tree::TODO,
     crate::tool_library::TOOL_ROW,
 ];
 
-/// What the shell reads back after an action changed what it shows: the job (`job.get`) and
-/// the 3D view (`view.scene`). They change nothing.
-pub const READS: [&str; 2] = ["job.get", "view.scene"];
+/// What the shell reads back after an action changed what it shows: the job (`job.get`), the
+/// 3D view (`view.scene`) and, for a setup whose program is no longer current, which of its
+/// operations the next calculation plans again ([`PLANS`], M2g.3). They change nothing.
+pub const READS: [&str; 3] = ["job.get", "view.scene", PLANS];
+
+/// Which operations of a setup the next calculation plans again (M2g.3): what marks them out
+/// of date ([`crate::Shell::ask_plans`]).
+pub const PLANS: &str = "toolpath.plans";
 
 /// What the geometry selection mode reads while an operation's contours are chosen (M2d.2,
 /// `crate::geometry_mode`): the area the operation would cut, when the mode starts and once

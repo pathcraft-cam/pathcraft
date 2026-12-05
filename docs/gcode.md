@@ -7,7 +7,7 @@ The detailed rules for the G-code PathCraft writes and reads. The post-processor
 design in [architecture §7](architecture.md#7-g-code-parser-pathcraft-gcode-l4-depends-on-geom-only);
 this file holds the safe output subset every dialect starts from (§1), the controller hazards
 behind it (§2), and the parser specification (§3–7), all built on the controller documentation.
-Tags and source keys are defined in §8. Section numbers (§n) refer to this file.
+Tags and source keys are defined in §8; §9 is the controller acceptance checklist. Section numbers (§n) refer to this file.
 
 ## 1. Safe common subset (the default output)
 
@@ -68,8 +68,8 @@ behind it.
   - Always a leading digit (`0.5`, not `.5`). No exponent notation (NIST number grammar has
     none [V] NIST §3.3.2.1).
   - `-0` is written as `0`.
-  - Lines ≤ 70 characters [J; GRBL's limit is undocumented, and the 128-character RX buffer is
-    [V] GR-IF].
+  - Lines ≤ 70 characters [J; GRBL's limit is undocumented (§9 measures it), and the
+    128-character RX buffer is [V] GR-IF].
   - Comments `( … )` only, with no nested `(` or `)` inside and ASCII only, and without `!`,
     `~` and `?`: GRBL intercepts its real-time characters on receipt, anywhere in the stream
     [V] GR-CMD, so also inside a comment.
@@ -358,6 +358,7 @@ Sources were last checked on 2026-10-22.
 | LC-M | LinuxCNC M-codes: https://linuxcnc.org/docs/html/gcode/m-code.html |
 | GR-CMD | GRBL v1.1 Commands (wiki): https://github.com/gnea/grbl/wiki/Grbl-v1.1-Commands |
 | GR-IF | GRBL v1.1 Interface (wiki): https://github.com/gnea/grbl/wiki/Grbl-v1.1-Interface |
+| GR-CFG | GRBL v1.1 Configuration (wiki): https://github.com/gnea/grbl/wiki/Grbl-v1.1-Configuration |
 | GR-WIKI | GRBL wiki home: https://github.com/gnea/grbl/wiki |
 | GR-FAQ | GRBL FAQ: https://github.com/gnea/grbl/wiki/Frequently-Asked-Questions |
 | GH-REF | grblHAL G-code & M-code reference: https://grblhal.org/docs/reference/gcode/ |
@@ -370,3 +371,87 @@ Sources were last checked on 2026-10-22.
 | MASSO | MASSO supported G-codes: https://docs.masso.com.au/supported-g-codes |
 | CEN | Centroid CNC12 v5.40+ Mill Operator Manual: https://www.centroidcnc.com/centroid_diy/downloads/operator_manuals/centroid-cnc12-mill-operator-manual.pdf (index: https://www.centroidcnc.com/centroid_diy/centroid_manuals.html) |
 | C3D | Carbide 3D, Supported G-codes (Carbide Motion): https://guides.carbide3d.com/faq/supported-gcodes/ |
+
+## 9. Controller acceptance
+
+Each v1 dialect's output is accepted only when the real controller or its official simulator
+runs it, in the owner's lab (roadmap M5 exit criterion). The parts of each dialect's set, and
+why they were chosen, are in `xtask/src/acceptance.rs` (`SETS`); its tests keep every dialect
+of the build with a set of at least three parts whose goldens hold every item below (a dialect
+added later, Smoothieware with M1.18, fails them until its set is chosen).
+
+**Getting the files.** `cargo xtask acceptance` posts each set with `pathcraft-cli`, verifies
+the written files again, checks that they equal their goldens byte for byte, and writes them
+to `target/acceptance/<dialect>/` with a `README.md` manifest: the running order, each file's
+tool, line count, longest line, arc lines and SHA-256, and the set's longest line with and
+without the comment lines. Each part's stock, work offset and tools are in its
+`corpus/<part>/README.md`. Only the files of that command are run; a file edited by hand is
+not a result.
+
+**Checklist**, per file of the set, in the manifest's order. Record the controller or
+simulator and its version, and on GRBL the `$$` settings, before the first file.
+
+1. **Preamble accepted.** The file loads (LinuxCNC: opens with no error in the preview) or
+   streams with `ok` for every line up to the first motion, with no error or alarm. On GRBL,
+   `$G` after the preamble shows `G21` (or `G20`), `G17`, `G90`, `G94` and `G54`.
+2. **Arcs.** Every `G2`/`G3` line runs with no error (GRBL: no error 33, 34 or 35; LinuxCNC:
+   no radius or arc error), and the cut follows the preview: helix entries, lead arcs and the
+   rounded corners and island walls of `08-pocket-island`.
+3. **Line length.** Every line is accepted (GRBL: no error 11); the manifest names the set's
+   longest line.
+4. **Tool change.** Both dialects split tool changes into files (§1, "Tool changes"): no file
+   holds `M6`; each ends with `M5` and `M30`, and the next one starts only after the operator
+   has loaded its tool and set its Z zero, as the file's header comment says.
+5. **Cut part.** The part matches its README's dimensions, with no gouge and no stock left on
+   the drawing's faces beyond the README's intended leftover (tabs).
+
+A failed item is a result too: it is recorded with the controller's message and the line, and
+the fix (post or dialect) comes with a golden that changes.
+
+**GRBL 1.1's line limit and arc radius tolerance.** GRBL's documentation states neither
+(checked 2026-12-01): error 11 of GR-IF says "Max characters per line exceeded" with no
+number, the 128-character serial receive buffer [V] GR-IF bounds a streamed line but is not
+said to be the line limit, error 33 says the arc's target is invalid with no tolerance, and
+`$12` [V] GR-CFG is the chord tolerance of arc segmentation, not a check of the radius. Both
+are therefore measured on the owner's GRBL 1.1 controller, in air (spindle off, the tool well
+above the work and fixtures), from a serial terminal after `G21 G17 G90 G91.1 G94`:
+
+- **Line limit.** Send `G4 P0.01` (a dwell of 0.01 s) padded with trailing zeros to a total
+  length of 60, 70, 80, 90, 100, 110, 120 and 127 characters. Record the longest line
+  answered `ok` and the error of the first refused one.
+- **Arc radius tolerance.** From `G0 X0 Y0`, the quarter arc `G2 X5 Y5 I5 J0 F500` has equal
+  start and end radii (5 mm). Send it with the end `Y` raised by e = 0.001, 0.002, 0.005,
+  0.01, 0.02, 0.05, 0.1, 0.2 and 0.5 mm (`G2 X5 Y5.001 I5 J0 F500`, ...), returning with
+  `G0 X0 Y0` before each. Record the largest e answered `ok` and the error of the first
+  refused one.
+
+The measured values decide whether the GRBL dialect's 70-character line limit and the posts'
+0.001 mm radius guarantee (§1) keep their margin; a change to the oracle's GRBL profile from
+them is an owner decision (AGENTS.md, "Owner questions").
+
+### Results: `grbl-1.1`
+
+Controller or simulator, version, `$$` settings: (not yet run)
+
+| Part | Date | Preamble | Arcs | Line length | Tool change | Cut part | Notes |
+|---|---|---|---|---|---|---|---|
+| `01-block` | | | | | | | |
+| `08-pocket-island` | | | | | | | |
+| `15-plate-two-tools` | | | | | | | |
+| `16-linuxcnc-plate` | | | | | | | |
+
+| Measured | Value | Controller, version | Date |
+|---|---|---|---|
+| Longest line accepted (characters) | | | |
+| Largest arc radius mismatch accepted (mm) | | | |
+
+### Results: `linuxcnc`
+
+Controller or simulator, version: (not yet run)
+
+| Part | Date | Preamble | Arcs | Line length | Tool change | Cut part | Notes |
+|---|---|---|---|---|---|---|---|
+| `01-block` | | | | | | | |
+| `08-pocket-island` | | | | | | | |
+| `15-plate-two-tools` | | | | | | | |
+| `16-linuxcnc-plate` | | | | | | | |

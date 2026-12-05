@@ -184,6 +184,7 @@ fn unsupported_linking_is_an_error() {
         axis: UnitVec3::Z,
         chains: vec![],
         reorder: false,
+        links: Vec::new(),
     };
     let mut params = LinkParams {
         op_pointer: "/setups/0/operations/0".into(),
@@ -231,6 +232,7 @@ fn unsupported_linking_is_an_error() {
         axis: UnitVec3::X,
         chains: vec![],
         reorder: false,
+        links: Vec::new(),
     };
     assert_eq!(
         link(&tilted, &params, start).unwrap_err().code,
@@ -257,6 +259,7 @@ fn safe_z_must_clear_the_material() {
             power: Vec::new(),
         }],
         reorder: false,
+        links: Vec::new(),
     };
     let params = LinkParams {
         op_pointer: "/setups/0/operations/0".into(),
@@ -301,6 +304,7 @@ fn a_start_above_or_below_safe_z_moves_along_the_axis_first() {
             power: Vec::new(),
         }],
         reorder: false,
+        links: Vec::new(),
     };
     let params = LinkParams {
         op_pointer: "/o".into(),
@@ -349,6 +353,7 @@ fn a_drill_chain_plunges_dwells_and_retracts() {
             power: Vec::new(),
         }],
         reorder: false,
+        links: Vec::new(),
     };
     let params = LinkParams {
         op_pointer: "/o".into(),
@@ -441,6 +446,7 @@ fn groups_are_reordered_and_stay_together() {
             axis: UnitVec3::Z,
             chains: chains.clone(),
             reorder,
+            links: Vec::new(),
         };
         link(&tp, &params, start)
             .unwrap()
@@ -518,6 +524,7 @@ fn cut(room: f64) -> Toolpath {
             power: Vec::new(),
         }],
         reorder: false,
+        links: Vec::new(),
     }
 }
 
@@ -653,6 +660,7 @@ fn square_chain(room: f64) -> Toolpath {
             power: Vec::new(),
         }],
         reorder: false,
+        links: Vec::new(),
     }
 }
 
@@ -788,6 +796,7 @@ fn half_circle() -> Toolpath {
             power: Vec::new(),
         }],
         reorder: false,
+        links: Vec::new(),
     }
 }
 

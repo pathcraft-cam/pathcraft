@@ -170,7 +170,7 @@ fn the_keyboard_walks_the_tree() {
     assert!(
         h.state().log()[from..]
             .iter()
-            .all(|r| r.id == "job.get" || r.id == "view.scene")
+            .all(|r| crate::actions::READS.contains(&r.id.as_str()))
     );
     // Enter on the operation: the focus goes to its editor's first field in the inspector.
     while focused_label(&h) != "Operation pocket" {
@@ -189,7 +189,7 @@ fn the_keyboard_walks_the_tree() {
     assert!(
         h.state().log()[from..]
             .iter()
-            .all(|r| r.id == "job.get" || r.id == "view.scene")
+            .all(|r| crate::actions::READS.contains(&r.id.as_str()))
     );
     // Shift+Tab goes back to the tree.
     h.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
@@ -315,7 +315,7 @@ fn the_tree_and_the_shortcuts_keep_to_their_keys() {
     let ran: Vec<&str> = h.state().log()[from..]
         .iter()
         .map(|r| r.id.as_str())
-        .filter(|id| *id != "job.get" && *id != "view.scene")
+        .filter(|id| !crate::actions::READS.contains(id))
         .collect();
     assert_eq!(ran, ["op.remove"]);
     assert!(!tree_labels(&h).contains(&"Operation pocket".to_owned()));
