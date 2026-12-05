@@ -79,7 +79,7 @@ impl DropCutter<'_> {
                 Vec2::new(n.bbox.min.x, n.bbox.max.y),
             ];
             let d = seg_poly_dist(a, b, &rect);
-            if d > self.big_r || n.bbox.max.z - self.prof(d) <= limit {
+            if d > self.reach_radius() || n.bbox.max.z - self.prof(d) <= limit {
                 continue;
             }
             if n.count == 0 {
@@ -104,6 +104,13 @@ impl DropCutter<'_> {
         self.cutter
             .profile(rho.clamp(0.0, self.big_r))
             .unwrap_or(0.0)
+    }
+
+    /// The radius within which a point counts as in reach: the cutter's, with a slack of
+    /// rounding (1e-12 of it), so that a corner `drop_at` touches at ρ = R is not lost to a
+    /// distance computed a rounding beyond it.
+    fn reach_radius(&self) -> f64 {
+        self.big_r * (1.0 + 1e-12)
     }
 
     /// The contact of triangle `t`'s point nearest to the axis at `c` in the plane, at the
@@ -144,8 +151,11 @@ impl DropCutter<'_> {
             return Ok(None);
         }
         let tri = [t[0].xy(), t[1].xy(), t[2].xy()];
+        // A point at the radius is within reach, as `drop_at` counts it (ρ ≤ R), with the
+        // slack of [`DropCutter::reach_radius`] (#365's re-review).
+        let reach_r = self.reach_radius();
         let dist = seg_poly_dist(a, b, &tri);
-        if dist > self.big_r || zmax - self.prof(dist) <= limit {
+        if dist > reach_r || zmax - self.prof(dist) <= limit {
             return Ok(None);
         }
         let numerical = |Bad| DropError::Numerical { triangle: id };
@@ -173,10 +183,14 @@ impl DropCutter<'_> {
             }))
         };
         if d.dot(d) == 0.0 {
-            let (h, _) = g(0.0)?;
-            return if h > limit { hit(0.0, h) } else { Ok(None) };
+            let (h, real) = g(0.0)?;
+            return if real && h > limit {
+                hit(0.0, h)
+            } else {
+                Ok(None)
+            };
         }
-        let Some((lo, hi)) = reach(a, d, &tri, self.big_r) else {
+        let Some((lo, hi)) = reach(a, d, &tri, reach_r) else {
             // Rounding put the segment just within the radius by one test and just beyond by
             // the other: the cutter can only graze the triangle's rim there.
             return Ok(None);
@@ -193,7 +207,11 @@ impl DropCutter<'_> {
             }
         }
         if x3 - x0 <= 0.0 {
-            return if f0 > limit { hit(x0, f0) } else { Ok(None) };
+            return if r0 && f0 > limit {
+                hit(x0, f0)
+            } else {
+                Ok(None)
+            };
         }
         let mut x1 = x3 - INV_PHI * (x3 - x0);
         let mut x2 = x0 + INV_PHI * (x3 - x0);
@@ -211,24 +229,23 @@ impl DropCutter<'_> {
             }
             let tiny = x3 - x0 <= 4.0 * f64::EPSILON * x0.abs().max(x3.abs()).max(1.0);
             if tiny || steps >= MAX_STEPS {
-                // The best contact; where the bracket holds none (the cutter only grazes the
-                // triangle there), the best grazing point, whose contact is at the rim.
+                // Undecided within its steps: the best contact found, as `Above` allows ("the
+                // highest value it found"); where the bracket holds no contact at all, the
+                // cutter only grazes the triangle at its rim, where the drop-cutter finds none.
                 let flags = [r0, r1, r2, r3];
-                let best = |real_only: bool| {
-                    pts.iter()
-                        .zip(flags)
-                        .filter(|(_, r)| *r || !real_only)
-                        .map(|(p, _)| *p)
-                        .fold(None, |acc: Option<(f64, f64)>, p| match acc {
-                            Some(b) if b.1 >= p.1 => Some(b),
-                            _ => Some(p),
-                        })
+                let best = pts
+                    .iter()
+                    .zip(flags)
+                    .filter(|(_, real)| *real)
+                    .map(|(p, _)| *p)
+                    .fold(None, |acc: Option<(f64, f64)>, p| match acc {
+                        Some(b) if b.1 >= p.1 => Some(b),
+                        _ => Some(p),
+                    });
+                return match best {
+                    Some((bx, bf)) => hit(bx, bf),
+                    None => Ok(None),
                 };
-                let (bx, bf) = best(true)
-                    .filter(|b| b.1 > limit)
-                    .or_else(|| best(false))
-                    .unwrap_or((x0, f0));
-                return hit(bx, bf);
             }
             steps += 1;
             if f1 >= f2 {
@@ -666,11 +683,11 @@ mod tests {
     /// Property test (#365's review): with the cone cutters, narrow ones too, fed along random
     /// segments past random triangles of every slope (slivers and steep ones included), a
     /// segment `above_along` certifies has no dense sample of `drop_at` above the limit, and a
-    /// hit names a point whose drop is above the limit.
+    /// hit names a point where `drop_at` finds a contact, above the limit.
     #[test]
     fn cones_along_random_segments_agree_with_dense_drops() {
         let mut rng = Rng(0xc0de_a10e_0365);
-        let (mut cleared, mut hits, mut grazing) = (0, 0, 0);
+        let (mut cleared, mut hits) = (0, 0);
         for case in 0..400 {
             let angle = [10.0, 15.766_634_816_587_537, 30.0, 60.0, 90.0, 150.0][case % 6];
             let cutter = if case % 2 == 0 {
@@ -714,29 +731,110 @@ mod tests {
                         hits += 1;
                         let p = a + (b - a) * hit.t;
                         assert!(hit.height > limit, "{cutter:?}: {hit:?} at {limit}");
-                        match dc.drop_at(Vec3::new(p.x, p.y, 0.0)).unwrap() {
-                            Some(there) => {
-                                assert!(there.tip.z >= hit.height - 1e-9, "{there:?} {hit:?}");
-                            }
-                            // Only where the cutter grazes the triangle at its rim, which
-                            // rounding puts just outside the disc.
-                            None => {
-                                grazing += 1;
-                                let tri = [
-                                    mesh.vertices()[0].xy(),
-                                    mesh.vertices()[1].xy(),
-                                    mesh.vertices()[2].xy(),
-                                ];
-                                let dist = seg_poly_dist(p, p, &tri);
-                                let r = cutter.diameter() / 2.0;
-                                assert!((dist - r).abs() < 1e-9, "{cutter:?}: {hit:?} {dist}");
-                            }
-                        }
+                        let there = dc
+                            .drop_at(Vec3::new(p.x, p.y, 0.0))
+                            .unwrap()
+                            .unwrap_or_else(|| panic!("{cutter:?}: a hit without contact {hit:?}"));
+                        assert!(there.tip.z >= hit.height - 1e-9, "{there:?} {hit:?}");
                     }
                 }
             }
         }
         assert!(cleared > 50 && hits > 300, "{cleared} {hits}");
-        assert!(grazing * 100 < hits, "{grazing} of {hits} hits only graze");
+    }
+
+    /// A cutter that only grazes a triangle (a point segment just beyond its radius from a
+    /// corner, within the rounding slack of the reach) has no contact there: `drop_at` finds
+    /// none, and `above_along` reports no hit, whatever the limit (#365's re-review: a hit from
+    /// a grazing value named a point without contact).
+    #[test]
+    fn a_point_that_only_grazes_reports_no_hit() {
+        let mesh = Mesh::new(
+            vec![
+                Vec3::new(0.0, 0.0, 2.0),
+                Vec3::new(5.0, 0.0, 2.0),
+                Vec3::new(0.0, 5.0, 2.0),
+            ],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        let bvh = Bvh::new(&mesh).unwrap();
+        for cutter in CUTTERS {
+            let dc = DropCutter::new(&bvh, &cutter, UnitVec3::Z).unwrap();
+            let r = cutter.diameter() / 2.0;
+            let p = Vec2::new(-r * (1.0 + 1e-13), 0.0);
+            assert!(
+                dc.drop_at(Vec3::new(p.x, p.y, 0.0)).unwrap().is_none(),
+                "{cutter:?}"
+            );
+            for limit in [-100.0, -1.0, 0.0, 1.9] {
+                assert_eq!(
+                    dc.above_along(p, p, limit).unwrap(),
+                    None,
+                    "{cutter:?} {limit}"
+                );
+            }
+        }
+    }
+
+    /// A corner that rounding puts at the radius (ρ computed ≤ R by `drop_at`) is within reach
+    /// for `above_along` too (#365's re-review: an engraver at 178° was certified 0.01 mm below
+    /// the drop at the segment's start, the corner rounded beyond R by the reach). Corners at
+    /// R in many directions from the start of a segment leading away: wherever `drop_at` at the
+    /// start touches the corner, a limit below that drop is a hit.
+    #[test]
+    fn a_corner_at_the_radius_is_within_reach() {
+        let cutters = [
+            Cutter::Engraver {
+                d: 3.0,
+                angle: 178.0,
+                tip_flat: 0.2,
+            },
+            Cutter::Vbit {
+                d: 2.0,
+                angle: 60.0,
+                tip_d: 0.0,
+            },
+            Cutter::Ball { d: 3.0 },
+            Cutter::Flat { d: 3.0 },
+        ];
+        let mut touched = 0;
+        for cutter in cutters {
+            let r = cutter.diameter() / 2.0;
+            for k in 0..720 {
+                let phi = m::PI * k as f64 / 360.0;
+                let (sn, cs) = (m::sin(phi), m::cos(phi));
+                let corner = Vec2::new(0.3 + r * cs, 0.7 + r * sn);
+                // The triangle reaches away from the start; the segment leads the other way.
+                let out = Vec2::new(cs, sn);
+                let side = Vec2::new(-sn, cs);
+                let p1 = corner + out * 4.0 + side * 2.0;
+                let p2 = corner + out * 4.0 - side * 2.0;
+                let mesh = Mesh::new(
+                    vec![
+                        Vec3::new(corner.x, corner.y, 3.0),
+                        Vec3::new(p1.x, p1.y, 1.0),
+                        Vec3::new(p2.x, p2.y, 1.0),
+                    ],
+                    vec![[0, 1, 2]],
+                )
+                .unwrap();
+                let bvh = Bvh::new(&mesh).unwrap();
+                let dc = DropCutter::new(&bvh, &cutter, UnitVec3::Z).unwrap();
+                let a = Vec2::new(0.3, 0.7);
+                let b = a - out * 2.0;
+                let Some(at) = dc.drop_at(Vec3::new(a.x, a.y, 0.0)).unwrap() else {
+                    continue;
+                };
+                touched += 1;
+                let limit = at.tip.z - 0.01;
+                assert!(
+                    dc.above_along(a, b, limit).unwrap().is_some(),
+                    "{cutter:?} at {phi}: certified below {limit}, the drop is {}",
+                    at.tip.z
+                );
+            }
+        }
+        assert!(touched > 1000, "{touched}");
     }
 }
