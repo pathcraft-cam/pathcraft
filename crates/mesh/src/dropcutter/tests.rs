@@ -10,6 +10,26 @@ const FLAT: Cutter = Cutter::Flat { d: 6.0 };
 const BALL: Cutter = Cutter::Ball { d: 6.0 };
 const BULL: Cutter = Cutter::Bull { d: 6.0, r: 1.0 };
 const CUTTERS: [Cutter; 3] = [FLAT, BALL, BULL];
+/// The cone cutters (M5.14): a sharp 60° V-bit, a 90° chamfer mill with a 1 mm tip flat and a
+/// 30° engraver with a 0.2 mm one.
+const VBIT: Cutter = Cutter::Vbit {
+    d: 6.0,
+    angle: 60.0,
+    tip_d: 0.0,
+};
+const CHAMFER: Cutter = Cutter::Chamfer {
+    d: 6.0,
+    angle: 90.0,
+    tip_d: 1.0,
+};
+const ENGRAVER: Cutter = Cutter::Engraver {
+    d: 3.0,
+    angle: 30.0,
+    tip_flat: 0.2,
+};
+const CONES: [Cutter; 3] = [VBIT, CHAMFER, ENGRAVER];
+/// Every cutter the drop-cutter models.
+const ALL: [Cutter; 6] = [FLAT, BALL, BULL, VBIT, CHAMFER, ENGRAVER];
 
 fn v(x: f64, y: f64, z: f64) -> Vec3 {
     Vec3::new(x, y, z)
@@ -45,9 +65,20 @@ fn prof(c: &Cutter, rho: f64) -> f64 {
                 r - (r * r - t * t).max(0.0).sqrt()
             }
         }
-        // The drop-cutter refuses them (`invalid_cutters_are_errors`).
-        Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. } => f64::NAN,
+        // The tip flat of radius a, then the flank at the half angle up to the body's radius.
+        Cutter::Vbit { angle, tip_d, .. } | Cutter::Chamfer { angle, tip_d, .. } => {
+            cone_prof(rho, tip_d / 2.0, angle)
+        }
+        Cutter::Engraver {
+            angle, tip_flat, ..
+        } => cone_prof(rho, tip_flat / 2.0, angle),
     }
+}
+
+/// A cone's lower envelope: 0 up to the tip flat's radius `a`, then rising by 1 / tan of half
+/// the included angle.
+fn cone_prof(rho: f64, a: f64, angle: f64) -> f64 {
+    (rho - a).max(0.0) / m::tan(m::deg_to_rad(angle / 2.0))
 }
 
 fn index(mesh: &Mesh) -> Bvh {
@@ -786,8 +817,8 @@ fn random_points_on(mi: usize) {
             )
         })
         .collect();
-    let mut worst = [0.0f64; 3];
-    for (ci, c) in CUTTERS.iter().enumerate() {
+    let mut worst = [0.0f64; 6];
+    for (ci, c) in ALL.iter().enumerate() {
         let dc = DropCutter::new(&bvh, c, UnitVec3::Z).unwrap();
         let got = dc.drop_many(&pts).unwrap();
         for (p, k) in pts.iter().zip(&got) {
@@ -797,7 +828,17 @@ fn random_points_on(mi: usize) {
                 (Some(k), Some(w)) => {
                     let what = format!("{name}, {c:?} at ({}, {})", p.x, p.y);
                     assert!(k.tip.z >= w - 1e-9, "{what}: {} below {w}", k.tip.z);
-                    assert!(k.tip.z - w <= 0.005, "{what}: {} vs {w}", k.tip.z);
+                    // The reference samples the mesh, so it lies at or below the exact answer
+                    // by its sampling error, which grows with the profile's slope: a cone's
+                    // flank (up to 3.7 per mm for the 30° engraver) needs the looser bound. The
+                    // certificate below shows the answer is a real contact, so it is never
+                    // above the exact one.
+                    let tol = if c.included_angle().is_some() {
+                        0.02
+                    } else {
+                        0.005
+                    };
+                    assert!(k.tip.z - w <= tol, "{what}: {} vs {w}", k.tip.z);
                     check_certificate(&mesh, c, k, &what);
                     worst[ci] = worst[ci].max(k.tip.z - w);
                 }
@@ -805,7 +846,9 @@ fn random_points_on(mi: usize) {
             }
         }
     }
-    eprintln!("{name}: largest CL - reference (flat, ball, bull): {worst:?}");
+    eprintln!(
+        "{name}: largest CL - reference (flat, ball, bull, V-bit, chamfer, engraver): {worst:?}"
+    );
 }
 
 #[test]
@@ -839,7 +882,7 @@ fn the_index_and_the_linear_scan_agree_exactly() {
         let bvh = index(mesh);
         let bb = mesh.bbox();
         let mut rng = Rng(0x0123_4567_89ab_cdef ^ (mi as u64 + 7));
-        for c in CUTTERS {
+        for c in ALL {
             let dc = DropCutter::new(&bvh, &c, UnitVec3::Z).unwrap();
             for _ in 0..1000 {
                 let p = v(
@@ -909,43 +952,41 @@ fn invalid_cutters_are_errors() {
         assert!(matches!(e, DropError::InvalidCutter { .. }), "{c:?}");
         assert_eq!(e.code(), "invalid_value");
     }
-    // The cone kinds are no end mill: refused, never dropped as a flat (M5.1).
-    for (c, name) in [
-        (
-            Cutter::Vbit {
-                d: 6.0,
-                angle: 90.0,
-                tip_d: 0.0,
-            },
-            "V-bit",
-        ),
-        (
-            Cutter::Chamfer {
-                d: 6.0,
-                angle: 90.0,
-                tip_d: 1.0,
-            },
-            "chamfer mill",
-        ),
-        (
-            Cutter::Engraver {
-                d: 3.0,
-                angle: 30.0,
-                tip_flat: 0.2,
-            },
-            "engraver",
-        ),
+    // A cone that is none: an angle of 0 or 180°, a tip flat as wide as the body.
+    for c in [
+        Cutter::Vbit {
+            d: 6.0,
+            angle: 0.0,
+            tip_d: 0.0,
+        },
+        Cutter::Vbit {
+            d: 6.0,
+            angle: 180.0,
+            tip_d: 0.0,
+        },
+        Cutter::Chamfer {
+            d: 6.0,
+            angle: 90.0,
+            tip_d: 6.0,
+        },
+        Cutter::Engraver {
+            d: 3.0,
+            angle: f64::NAN,
+            tip_flat: 0.2,
+        },
+        Cutter::Engraver {
+            d: 3.0,
+            angle: 30.0,
+            tip_flat: -0.2,
+        },
     ] {
         let e = DropCutter::new(&bvh, &c, UnitVec3::Z).unwrap_err();
-        assert_eq!(e, DropError::UnsupportedCutter { kind: name });
-        assert_eq!(e.code(), "unsupported");
-        assert_eq!(
-            e.to_string(),
-            format!(
-                "the drop-cutter models flat, ball and bull-nose end mills, not a cutter of kind \
-                 {name}"
-            )
-        );
+        assert!(matches!(e, DropError::InvalidCutter { .. }), "{c:?}: {e:?}");
+        assert_eq!(e.code(), "invalid_value");
+    }
+    // The cone kinds are modelled (M5.14), never dropped as a flat.
+    for c in CONES {
+        DropCutter::new(&bvh, &c, UnitVec3::Z).unwrap();
     }
 }
 
@@ -1083,4 +1124,215 @@ fn results_are_deterministic_and_independent_of_triangle_order() {
             assert_eq!(bits(x), bits(y), "{c:?}");
         }
     }
+}
+
+// ---- cone cutters (M5.14) -------------------------------------------------------------------
+
+/// On a plane rising `m` per mm, a cone touches at its tip flat's edge while the plane is no
+/// steeper than its flank (m ≤ 1 / tan θ), else at its rim: the tip lies `m a` below the plane
+/// under the axis, or `m R − (R − a) / tan θ`; the two are equal at m = 1 / tan θ, so the
+/// height is continuous as the slope passes the flank's.
+#[test]
+fn a_cone_on_a_plane_touches_at_its_tip_flat_or_its_rim() {
+    for c in CONES {
+        let (a, angle) = match c {
+            Cutter::Vbit { angle, tip_d, .. } | Cutter::Chamfer { angle, tip_d, .. } => {
+                (tip_d / 2.0, angle)
+            }
+            Cutter::Engraver {
+                angle, tip_flat, ..
+            } => (tip_flat / 2.0, angle),
+            _ => continue,
+        };
+        let big_r = c.diameter() / 2.0;
+        let rise = 1.0 / m::tan(m::deg_to_rad(angle / 2.0));
+        let mut last: Option<f64> = None;
+        // Slopes across the flank's, finely around it.
+        let slopes: Vec<f64> = (0..=400).map(|k| rise * (0.5 + k as f64 / 400.0)).collect();
+        for gx in slopes {
+            let z = |x: f64| 3.0 + gx * x;
+            let s = 100.0;
+            let mesh = quads(&[[
+                v(-s, -s, z(-s)),
+                v(s, -s, z(s)),
+                v(s, s, z(s)),
+                v(-s, s, z(-s)),
+            ]]);
+            let bvh = index(&mesh);
+            let k = drop(&bvh, &c, 10.0, 20.0).unwrap();
+            let want = if gx <= rise {
+                z(10.0) + gx * a
+            } else {
+                z(10.0) + gx * big_r - (big_r - a) * rise
+            };
+            assert!(
+                (k.tip.z - want).abs() <= 1e-9 * (1.0 + want.abs()),
+                "{c:?} slope {gx}: {} vs {want}",
+                k.tip.z
+            );
+            check_certificate(&mesh, &c, &k, "cone on a plane");
+            // Continuous in the slope: the tip's height above the plane under the axis moves
+            // by at most the slope step times the rim radius.
+            let above = k.tip.z - z(10.0);
+            if let Some(l) = last {
+                assert!(
+                    (above - l).abs() <= rise / 400.0 * big_r + 1e-9,
+                    "{c:?} {gx}"
+                );
+            }
+            last = Some(above);
+        }
+    }
+}
+
+/// Below a spike, a cone's tip lies at the spike's height while the spike is within the tip
+/// flat, then lower by the flank: continuous where the tip flat ends (ρ = a), and nowhere
+/// steeper than the flank.
+#[test]
+fn a_cone_below_a_spike_is_continuous_where_its_tip_flat_ends() {
+    let mesh = Mesh::new(
+        vec![v(0.0, 0.0, 5.0), v(-20.0, -20.0, 0.0), v(20.0, -20.0, 0.0)],
+        vec![[0, 1, 2]],
+    )
+    .unwrap();
+    let bvh = index(&mesh);
+    for c in CONES {
+        let big_r = c.diameter() / 2.0;
+        let mut last: Option<f64> = None;
+        for k in 0..=2000 {
+            // Along +Y, away from the triangle (it lies at y ≤ 0): the spike is the contact.
+            let y = big_r * 0.999 * k as f64 / 2000.0;
+            let got = drop(&bvh, &c, 0.0, y).unwrap();
+            let want = 5.0 - prof(&c, y);
+            // The spike's edges are solved by golden-section search, within its tolerance
+            // above the exact height.
+            assert!(
+                (got.tip.z - want).abs() <= EDGE_SOLVE_TOL + 1e-9,
+                "{c:?} at {y}: {} vs {want}",
+                got.tip.z
+            );
+            if let Some(l) = last {
+                let step = big_r * 0.999 / 2000.0;
+                let rise = prof(&c, big_r) / big_r;
+                assert!(l - got.tip.z <= step * rise * 2.0 + 1e-9, "{c:?} at {y}");
+            }
+            last = Some(got.tip.z);
+        }
+    }
+}
+
+/// The brute-force cone location over one triangle: the largest `g = p.z − profile(ρ)` over
+/// the triangle's points within the disc, found without contact cases. Along each ray from the
+/// axis the plane's height is linear and the profile piecewise linear (flat to the tip flat's
+/// radius a, then the flank), so on the triangle g is largest at the axis, on the circle ρ = a,
+/// on the rim ρ = R or on the triangle's edges: those are sampled densely (200 000 points on
+/// each circle, 200 000 on each edge, and the corners). Every sample is a point of the
+/// triangle, so the answer is never above the exact one.
+fn brute_cone(t: &[Vec3; 3], c: &Cutter, cx: f64, cy: f64) -> Option<f64> {
+    let a = c.tip_diameter().unwrap() / 2.0;
+    let big_r = c.diameter() / 2.0;
+    let (p0, p1, p2) = (
+        Vec2::new(t[0].x, t[0].y),
+        Vec2::new(t[1].x, t[1].y),
+        Vec2::new(t[2].x, t[2].y),
+    );
+    let area = (p1 - p0).cross(p2 - p0);
+    // The triangle's point above `q`, if `q` lies inside its projection.
+    let above = |q: Vec2| -> Option<Vec3> {
+        let l0 = (p1 - q).cross(p2 - q) / area;
+        let l1 = (p2 - q).cross(p0 - q) / area;
+        let l2 = (p0 - q).cross(p1 - q) / area;
+        (l0 >= 0.0 && l1 >= 0.0 && l2 >= 0.0).then(|| {
+            Vec3::new(
+                q.x,
+                q.y,
+                (l0 * t[0].z + l1 * t[1].z + l2 * t[2].z) / (l0 + l1 + l2),
+            )
+        })
+    };
+    let mut best: Option<f64> = None;
+    let mut take = |p: Option<Vec3>| {
+        if let Some(z) = p.and_then(|p| g_at(c, cx, cy, p)) {
+            best = Some(best.map_or(z, |b: f64| b.max(z)));
+        }
+    };
+    let centre = Vec2::new(cx, cy);
+    take(above(centre));
+    let n = 200_000;
+    for radius in [a, big_r] {
+        if radius <= 0.0 {
+            continue;
+        }
+        for k in 0..n {
+            let phi = 2.0 * m::PI * k as f64 / n as f64;
+            take(above(centre + Vec2::new(m::cos(phi), m::sin(phi)) * radius));
+        }
+    }
+    for k in 0..3 {
+        let (s, e) = (t[k], t[(k + 1) % 3]);
+        for i in 0..=n {
+            take(Some(s + (e - s) * (i as f64 / n as f64)));
+        }
+    }
+    best
+}
+
+/// Property test (M5.14): on random triangles, of every slope from level to nearly vertical,
+/// with the cone cutters at random places within reach, the drop-cutter's location equals the
+/// brute-force maximum within 1e-5 mm, never below it (no penetration), and its contact is a
+/// real point of the triangle at the profile's height ([`check_certificate`]).
+#[test]
+fn cones_on_random_triangles_match_a_brute_force_search() {
+    let mut rng = Rng(0x5eed_c0de_0000_0014);
+    let mut worst = 0.0_f64;
+    let mut cases = 0;
+    while cases < 300 {
+        let t = [
+            v(
+                rng.range(-4.0, 4.0),
+                rng.range(-4.0, 4.0),
+                rng.range(-3.0, 3.0),
+            ),
+            v(
+                rng.range(-4.0, 4.0),
+                rng.range(-4.0, 4.0),
+                rng.range(-3.0, 3.0),
+            ),
+            v(
+                rng.range(-4.0, 4.0),
+                rng.range(-4.0, 4.0),
+                rng.range(-3.0, 3.0),
+            ),
+        ];
+        let area = (t[1] - t[0]).cross(t[2] - t[0]);
+        if area.z.abs() < 0.5 {
+            continue;
+        }
+        let mesh = Mesh::new(t.to_vec(), vec![[0, 1, 2]]).unwrap();
+        let bvh = index(&mesh);
+        let c = CONES[cases % 3];
+
+        let (cx, cy) = (rng.range(-5.0, 5.0), rng.range(-5.0, 5.0));
+        let got = drop(&bvh, &c, cx, cy);
+        let want = brute_cone(&t, &c, cx, cy);
+        match (got, want) {
+            (None, None) => {}
+            (Some(k), Some(w)) => {
+                let what = format!("{c:?} at ({cx}, {cy}) over {t:?}");
+                assert!(k.tip.z >= w - 1e-9, "{what}: {} below {w}", k.tip.z);
+                assert!(k.tip.z - w <= 1e-5, "{what}: {} above {w}", k.tip.z);
+                check_certificate(&mesh, &c, &k, &what);
+                worst = worst.max(k.tip.z - w);
+            }
+            // The brute force misses a contact only where the triangle grazes the disc by
+            // less than its edge sampling.
+            (Some(k), None) => {
+                let rho = Vec2::new(k.point.x - cx, k.point.y - cy).length();
+                assert!(rho > c.diameter() / 2.0 - 1e-3, "{c:?}: {k:?}");
+            }
+            (None, Some(w)) => panic!("{c:?} at ({cx}, {cy}) over {t:?}: none vs {w}"),
+        }
+        cases += 1;
+    }
+    eprintln!("cones on random triangles: largest CL - brute force {worst}");
 }

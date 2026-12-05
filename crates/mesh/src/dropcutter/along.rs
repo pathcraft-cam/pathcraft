@@ -157,8 +157,11 @@ impl DropCutter<'_> {
         const INV_PHI: f64 = 0.618_033_988_749_894_8;
         let (mut x0, mut x3) = (lo, hi);
         let (mut f0, mut f3) = (g(x0)?, g(x3)?);
+        // A stand-in at an end (the disc just off the triangle by rounding) is no contact,
+        // never a hit there, though above the limit: the real values inside are higher still,
+        // and the search finds them.
         for (x, f) in [(x0, f0), (x3, f3)] {
-            if f > limit {
+            if f > limit && f != low {
                 return hit(x, f);
             }
         }
@@ -171,7 +174,7 @@ impl DropCutter<'_> {
         let mut steps = 0;
         loop {
             for (x, f) in [(x1, f1), (x2, f2)] {
-                if f > limit {
+                if f > limit && f != low {
                     return hit(x, f);
                 }
             }
@@ -354,10 +357,21 @@ mod tests {
     use pathcraft_geom::m;
     use pathcraft_tool::Cutter;
 
-    const CUTTERS: [Cutter; 3] = [
+    const CUTTERS: [Cutter; 5] = [
         Cutter::Flat { d: 6.0 },
         Cutter::Ball { d: 6.0 },
         Cutter::Bull { d: 6.0, r: 1.0 },
+        // The cone kinds (M5.14), convex as the end mills.
+        Cutter::Vbit {
+            d: 6.0,
+            angle: 60.0,
+            tip_d: 0.0,
+        },
+        Cutter::Engraver {
+            d: 3.0,
+            angle: 30.0,
+            tip_flat: 0.2,
+        },
     ];
 
     struct Rng(u64);
