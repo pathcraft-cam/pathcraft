@@ -746,7 +746,11 @@ fn isolated_board() -> Mesh {
     let ring = |shape: &Curve, o: f64, outer: bool| -> Vec<Vec2> {
         let mut out = Vec::new();
         let (_, v) = shape;
-        let grow = if outer { 1.0 } else { 1.0 / m::cos(m::deg_to_rad(1.0)) };
+        let grow = if outer {
+            1.0
+        } else {
+            1.0 / m::cos(m::deg_to_rad(1.0))
+        };
         if v.len() == 2 {
             let (c, rc) = (
                 Vec2::new((v[0].0 + v[1].0) / 2.0, v[0].1),
@@ -799,7 +803,11 @@ fn isolated_board() -> Mesh {
             }
         }
     }
-    let edge: Vec<Vec2> = outline[0].1.iter().map(|&(x, y, _)| Vec2::new(x, y)).collect();
+    let edge: Vec<Vec2> = outline[0]
+        .1
+        .iter()
+        .map(|&(x, y, _)| Vec2::new(x, y))
+        .collect();
     cuts.push(Cut {
         removal: Removal::Outside(vec![edge]),
         bottom: -0.1,

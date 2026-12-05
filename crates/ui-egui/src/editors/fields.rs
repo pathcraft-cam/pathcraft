@@ -481,6 +481,35 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                     "Tick to leave tabs standing on the last levels of every closed curve, \
                      so the part does not come loose while it is cut free.",
                 ),
+                // PCB isolation (M5.9): loops around the copper, with a V-bit or an engraver too.
+                Field::new(
+                    "Isolation",
+                    &format!("{k}/isolation"),
+                    Kind::Group {
+                        optional: true,
+                        fields: vec![
+                            Field::new("Passes", "/passes", Kind::Int { required: true })
+                                .hint("Loops around the regions, from 1 to 16")
+                                .tooltip(
+                                    "The first loop touches the regions (the copper); each \
+                                     further one runs further out by the cut's width less the \
+                                     overlap.",
+                                ),
+                            Field::num("Overlap", "/overlap")
+                                .default_text("0")
+                                .hint("Share of the cut's width each loop overlaps the last")
+                                .tooltip("At least 0 and below 1: 0.4 overlaps by 40 %."),
+                        ],
+                    },
+                )
+                .hint("Isolation passes around the copper of a PCB")
+                .tooltip(
+                    "Tick to isolate the regions: outside only, without tabs. The cut is as \
+                     wide as the tool at the depth: a flat end mill's diameter, or a V-bit's or \
+                     an engraver's width there, which Calculate reports. Gaps narrower than \
+                     that are not cut, and Calculate says where. A setup with isolation is \
+                     verified against its verify part.",
+                ),
             ],
             vec![dir()],
         ),

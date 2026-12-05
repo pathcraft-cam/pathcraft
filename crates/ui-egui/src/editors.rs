@@ -958,12 +958,24 @@ impl Shell {
         // A tool comes from the job or from the user's library (M2b.18).
         let no_tools = j.ids("tools").is_empty() && self.library.tools.is_empty();
         let tool = job["tools"].get(0).map_or(Value::Null, |t| t["id"].clone());
-        let template = json!({
+        let mut template = json!({
             "enabled": true,
             "tool": tool,
             "kind": { kind: new_kind(kind) },
             "feeds": {},
         });
+        // On a PCB stock whose copper the board preset gave (M5.9), a new profile isolates:
+        // its passes and a bottom through the copper, in its fields to change.
+        let pcb = (kind == "profile")
+            .then(|| {
+                let material = &job["setups"].get(s)?["stock"]["material"];
+                crate::pcb::profile_template(material, self.pcb_copper())
+            })
+            .flatten();
+        if let Some((profile, heights)) = &pcb {
+            template["kind"]["profile"] = profile.clone();
+            template["heights"] = heights.clone();
+        }
         // The setup it goes into only once there are two (M2c.10).
         let heading = if self.quiet_setup() {
             format!("New operation · {}", crate::labels::op_kind(kind))
@@ -974,6 +986,15 @@ impl Shell {
             )
         };
         editor_heading(ui, kind_icon(kind), &heading);
+        if let (Some(_), Some(copper)) = (&pcb, self.pcb_copper()) {
+            theme::hint(
+                ui,
+                format!(
+                    "PCB board: isolation passes, {} mm deep through the {copper} mm copper                      (untick Isolation for the board's outline)",
+                    -crate::pcb::isolation_bottom(copper)
+                ),
+            );
+        }
         if no_tools {
             theme::status(
                 ui,

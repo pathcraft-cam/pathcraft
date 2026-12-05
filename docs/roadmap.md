@@ -660,6 +660,11 @@ Items that belong to no work package yet. Remove an item when a package takes it
   not have (the corpus builds its own, `carved_plate`). Deriving the carved shape there (the
   regions' walls at the bit's angle, limited by the depth limits) is oracle-path work the
   owner assigns; until then `job.run` refuses such a setup at `verify_part`.
+- The reference judges profile isolation bands (oracle session): `pathcraft-reference` (D36, an
+  owner path) takes an outside profile to remove everything around its regions, and only for a
+  flat end mill, so a setup with a profile's `isolation` passes (M5.9) runs only with a
+  `verify_part`, which `job.run` asks for at the operation's `isolation`. Deriving the band the
+  passes clear (and a V-bit's grooves) is oracle-path work the owner assigns.
 - A V-bit leaves its groove by a feed move: the oracle sweeps every rapid as the cylinder of
   the cutter's body from its tip (oracle.md §2), which a cone's own groove does not hold, so
   `vcarve` ends each chain with a move up to the stock top at the plunge feed. Whether a
