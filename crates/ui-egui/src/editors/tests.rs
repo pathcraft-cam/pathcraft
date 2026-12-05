@@ -1055,7 +1055,7 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
             "{button}"
         );
         click(&mut h, op);
-        click(&mut h, "Cancel new operation");
+        click(&mut h, "Close new operation");
     }
 
     // The setup: the job's one, quiet (M2c.10), without its name.
