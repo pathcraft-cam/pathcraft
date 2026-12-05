@@ -648,7 +648,7 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
 /// samples lies at least `R − e` from the move between them (it enters the cutter's side by at
 /// most e); for a rounded cutter also at most `√(8·r·e)`, the chord of its corner circle with
 /// sag e; at most [`MAX_SPACING`].
-fn sample_spacing(cutter: pathcraft_tool::Cutter, smallest_r: f64) -> f64 {
+pub(crate) fn sample_spacing(cutter: pathcraft_tool::Cutter, smallest_r: f64) -> f64 {
     let e = surface::CHORD_TOL;
     let big_r = (cutter.diameter() / 2.0).min(smallest_r);
     // The surface's cutter is an end mill (`Surface::new` refuses the others); a cone kind's

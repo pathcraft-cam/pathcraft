@@ -114,6 +114,9 @@ fn lattice_box(min: Vec3, max: Vec3, n: [u32; 3]) -> Mesh {
 /// A corpus part as its generator writes it (file units, before the job's transform).
 enum Source {
     Stl(fn() -> Mesh),
+    /// An STL part under a name of its own, beside a sheet's `part.stl` (M5.14: the surface an
+    /// engraving is projected onto, beside the verify part).
+    StlNamed(&'static str, fn() -> Mesh),
     Dxf(fn() -> String),
     Svg(fn() -> String),
     /// Several parts of a job, one file of each format at most (M5.20's nested sheet of a DXF,
@@ -134,6 +137,7 @@ impl Source {
     fn file(&self) -> &'static str {
         match self {
             Source::Stl(_) => "part.stl",
+            Source::StlNamed(name, _) => name,
             Source::Dxf(_) => "part.dxf",
             Source::Svg(_) => "part.svg",
             Source::Sheet(_) => "",
@@ -142,7 +146,7 @@ impl Source {
 
     fn bytes(&self) -> Vec<u8> {
         match self {
-            Source::Stl(f) => pathcraft_mesh::stl::write_binary(&f()),
+            Source::Stl(f) | Source::StlNamed(_, f) => pathcraft_mesh::stl::write_binary(&f()),
             Source::Dxf(f) | Source::Svg(f) => f().into_bytes(),
             Source::Sheet(_) => Vec::new(),
         }
@@ -1157,7 +1161,7 @@ pub(crate) fn chamfered_block(w: f64, d: f64, h: f64, width: f64, depth: f64) ->
 }
 
 /// Every corpus entry, 3D then 2D, then the nested sheet, the carved drawing, the cone-cutter
-/// parts and the engraved plate.
+/// parts, the engraved plate and the engraved barrel.
 fn all_entries() -> impl Iterator<Item = &'static Entry> {
     ENTRIES
         .iter()
@@ -1167,6 +1171,201 @@ fn all_entries() -> impl Iterator<Item = &'static Entry> {
         .chain(ENTRIES_CARVED)
         .chain(ENTRIES_CONE)
         .chain(ENTRIES_ENGRAVE)
+        .chain(ENTRIES_PROJECTED)
+}
+
+/// The projected engraving corpus (M5.14): a block with a cylindrical top (`barrel.stl`),
+/// finished with a ball raster, and two lines of a drawing engraved into its curved top with a
+/// 1 mm ball; the setup's `verify_part` is the engraved barrel (`part.stl`), modelled in code
+/// from the analytic surface and grooves ([`engraved_barrel`]).
+const ENTRIES_PROJECTED: &[Entry] = &[Entry {
+    name: "33-engrave-barrel",
+    part: Source::Sheet(&[
+        Source::Dxf(|| dxf_curves(4, &barrel_lines())),
+        Source::StlNamed("barrel.stl", barrel),
+        Source::Stl(engraved_barrel),
+    ]),
+}];
+
+/// The barrel of `33-engrave-barrel` (mm): a block over `[0, BARREL_W] × [0, BARREL_D]` whose
+/// top is the cylinder of radius [`BARREL_R`] about the line y = `BARREL_D / 2`, z =
+/// `BARREL_TOP − BARREL_R` (its crown at `BARREL_TOP`, 30° steep at the long edges).
+const BARREL_W: f64 = 40.0;
+const BARREL_D: f64 = 30.0;
+const BARREL_R: f64 = 30.0;
+const BARREL_TOP: f64 = 12.0;
+/// The engraving: a ball of this radius (mm) lowered by this depth below the surface.
+const BARREL_BALL_R: f64 = 0.5;
+const BARREL_DEPTH: f64 = 0.2;
+/// The top's grid: this spacing (mm), and [`BARREL_FINE`] within [`BARREL_FINE_HALF`] of a
+/// line of the drawing, across it.
+const BARREL_COARSE: f64 = 0.5;
+const BARREL_FINE: f64 = 0.025;
+const BARREL_FINE_HALF: f64 = 0.55;
+
+/// `v` squared (`f64::powi` is not used for output, architecture §10).
+fn sq(v: f64) -> f64 {
+    v * v
+}
+
+/// The top of the barrel at `y`.
+fn barrel_z(y: f64) -> f64 {
+    let dy = y - BARREL_D / 2.0;
+    BARREL_TOP - BARREL_R + (BARREL_R * BARREL_R - dy * dy).sqrt()
+}
+
+/// The drawing of `33-engrave-barrel`: a closed rectangle from (8, 3) to (32, 27), its long
+/// sides along the barrel on its 24° slopes (y = 3 and 27), its short sides across it from
+/// slope to slope over the crown (x = 8 and 32). Closed, it has no line ends, so the model's
+/// fine grid is needed only across its sides.
+fn barrel_lines() -> Vec<Curve> {
+    vec![(
+        true,
+        vec![
+            (8.0, 3.0, 0.0),
+            (32.0, 3.0, 0.0),
+            (32.0, 27.0, 0.0),
+            (8.0, 27.0, 0.0),
+        ],
+    )]
+}
+
+/// The X of the rectangle's short sides and the Y of its long sides.
+const BARREL_XS: [f64; 2] = [8.0, 32.0];
+const BARREL_YS: [f64; 2] = [3.0, 27.0];
+
+/// The grid's coordinates on `[0, len]`: every [`BARREL_COARSE`], and every [`BARREL_FINE`]
+/// within [`BARREL_FINE_HALF`] of each of `lines`.
+fn barrel_grid(len: f64, lines: &[f64]) -> Vec<f64> {
+    let mut v: Vec<f64> = (0..=((len / BARREL_COARSE).round() as i64))
+        .map(|i| i as f64 * BARREL_COARSE)
+        .collect();
+    for &c in lines {
+        let n = (BARREL_FINE_HALF / BARREL_FINE).round() as i64;
+        v.extend((-n..=n).map(|i| c + i as f64 * BARREL_FINE));
+    }
+    v.retain(|x| (0.0..=len).contains(x));
+    v.sort_by(f64::total_cmp);
+    v.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    v
+}
+
+/// A closed mesh of the barrel's block: its top on the grid of `xs` × `ys` at the heights
+/// `top(x, y)`, walls down to z = 0 and a bottom fanned from its centre.
+fn barrel_mesh_with(xs: &[f64], ys: &[f64], top: &dyn Fn(f64, f64) -> f64) -> Mesh {
+    let (nx, ny) = (xs.len(), ys.len());
+    let mut vertices = Vec::with_capacity(nx * ny + 2 * (nx + ny) + 1);
+    for &x in xs {
+        for &y in ys {
+            vertices.push(Vec3::new(x, y, top(x, y)));
+        }
+    }
+    let at = |i: usize, j: usize| (i * ny + j) as u32;
+    let mut triangles = Vec::new();
+    for i in 0..nx - 1 {
+        for j in 0..ny - 1 {
+            triangles.push([at(i, j), at(i + 1, j), at(i + 1, j + 1)]);
+            triangles.push([at(i, j), at(i + 1, j + 1), at(i, j + 1)]);
+        }
+    }
+    // The border of the top counter-clockwise seen from +Z, and the same points at z = 0.
+    let mut ring: Vec<(usize, usize)> = Vec::new();
+    ring.extend((0..nx - 1).map(|i| (i, 0)));
+    ring.extend((0..ny - 1).map(|j| (nx - 1, j)));
+    ring.extend((1..nx).rev().map(|i| (i, ny - 1)));
+    ring.extend((1..ny).rev().map(|j| (0, j)));
+    let base = vertices.len() as u32;
+    for &(i, j) in &ring {
+        vertices.push(Vec3::new(xs[i], ys[j], 0.0));
+    }
+    let centre = vertices.len() as u32;
+    vertices.push(Vec3::new(BARREL_W / 2.0, BARREL_D / 2.0, 0.0));
+    let n = ring.len() as u32;
+    for k in 0..n {
+        let (a, b) = (ring[k as usize], ring[((k + 1) % n) as usize]);
+        let (ta, tb) = (at(a.0, a.1), at(b.0, b.1));
+        let (ba, bb) = (base + k, base + (k + 1) % n);
+        // The wall below the border edge, facing out; the bottom facing down.
+        triangles.push([ta, ba, bb]);
+        triangles.push([ta, bb, tb]);
+        triangles.push([centre, bb, ba]);
+    }
+    Mesh::new(vertices, triangles).unwrap()
+}
+
+/// The barrel of `33-engrave-barrel`, the part its raster finishes and its lines are engraved
+/// onto: its top on the coarse grid, every node on the cylinder.
+fn barrel() -> Mesh {
+    barrel_mesh_with(
+        &barrel_grid(BARREL_W, &[]),
+        &barrel_grid(BARREL_D, &[]),
+        &|_, y| barrel_z(y),
+    )
+}
+
+/// Where the ball engraving the barrel has its tip with its centre over `(x, y)`: touching the
+/// cylinder (its centre at `BARREL_R + r` from the cylinder's axis), lowered by the depth.
+fn barrel_tip(y: f64) -> f64 {
+    let r = BARREL_BALL_R;
+    let dy = y - BARREL_D / 2.0;
+    BARREL_TOP - BARREL_R + (sq(BARREL_R + r) - dy * dy).sqrt() - r - BARREL_DEPTH
+}
+
+/// The lowest the ball reaches over `(x, y)` along the drawing's rectangle, `None` out of its
+/// reach: the bottom of the ball `r − √(r² − ρ²)` above its tip, over every centre within `r`.
+/// Modelled without the strategy and without `pathcraft-tool`: along a long side the tip is the
+/// same everywhere; along a short side, across the barrel, it is the least over centres sampled
+/// every 0.0002 mm (between two samples the sphere's bottom moves by less than 1e-6 mm here).
+fn barrel_groove(x: f64, y: f64) -> Option<f64> {
+    let r = BARREL_BALL_R;
+    let bottom = |tip: f64, rho2: f64| tip + r - (r * r - rho2).sqrt();
+    let mut low: Option<f64> = None;
+    let mut take = |z: f64| low = Some(low.map_or(z, |l: f64| l.min(z)));
+    let [x0, x1] = BARREL_XS;
+    let [y0, y1] = BARREL_YS;
+    for side_y in BARREL_YS {
+        let cx = x.clamp(x0, x1);
+        let rho2 = sq(x - cx) + sq(y - side_y);
+        if rho2 < r * r {
+            take(bottom(barrel_tip(side_y), rho2));
+        }
+    }
+    for side_x in BARREL_XS {
+        let dx2 = sq(x - side_x);
+        if dx2 >= r * r {
+            continue;
+        }
+        let (lo, hi) = ((y - r).max(y0), (y + r).min(y1));
+        if lo > hi {
+            continue;
+        }
+        let n = ((hi - lo) / 0.0002).ceil().max(1.0) as usize;
+        for k in 0..=n {
+            let cy = lo + (hi - lo) * k as f64 / n as f64;
+            let rho2 = dx2 + sq(y - cy);
+            if rho2 < r * r {
+                take(bottom(barrel_tip(cy), rho2));
+            }
+        }
+    }
+    low
+}
+
+/// The engraved barrel of `33-engrave-barrel`, the setup's `verify_part`: the barrel's top
+/// lowered to the grooves the ball cuts along the drawing's lines ([`barrel_groove`]), on the
+/// coarse grid with fine columns and rows across the rectangle's sides. Between nodes the model
+/// is linear: over a groove's round bottom it stands at most `s² / 8r` (0.0002 mm) above the
+/// ball, along a short side the cylinder's curve at most 0.001 mm, and
+/// where a groove meets the top it lies below the true edge, which is never a gouge.
+fn engraved_barrel() -> Mesh {
+    barrel_mesh_with(
+        &barrel_grid(BARREL_W, &BARREL_XS),
+        &barrel_grid(BARREL_D, &BARREL_YS),
+        &|x, y| {
+            let z = barrel_z(y);
+            barrel_groove(x, y).map_or(z, |g| g.min(z))
+        },
+    )
 }
 
 /// The model of `22-vcarve-letters` is the analytic V: at points all over the plate its top
@@ -2891,5 +3090,92 @@ fn c22_engrave_plate_faults_are_gouges() {
     gouged(
         "a 120° V-bit in the 90° grooves",
         &verify_with(&wide, 0, &one_move(6.0, 8.0, -0.2)),
+    );
+}
+
+/// `33-engrave-barrel`'s model catches what a projected engraving can get wrong, each as a
+/// blocking gouge: the ball's program cut 0.05 mm deeper all along, and moved 0.05 mm across
+/// the barrel (its long sides lie on 24° slopes); the program as it is passes.
+#[test]
+fn c23_engrave_barrel_faults_are_gouges() {
+    let c = case(&ENTRIES_PROJECTED[0]);
+    let good = pathcraft_oracle::verify_sequence(&c.files, &c.input);
+    assert!(good.pass, "{:?}", blocks(&good));
+    assert_eq!(good.count(oc::GOUGE), 0);
+    let ball = String::from_utf8(c.files[1].text.clone()).unwrap();
+    assert!(ball.contains("(Tool T2: 1 mm ball end mill)"), "{ball}");
+    // Every word `w` of a feed move below the WCS zero changed by `by`.
+    let shifted = |w: char, by: f64| -> String {
+        ball.lines()
+            .map(|l| {
+                let deep = l.starts_with("G1") && l.contains("Z-");
+                if !deep && !(w != 'Z' && l.starts_with("G")) {
+                    return l.to_owned();
+                }
+                l.split(' ')
+                    .map(
+                        |t| match t.strip_prefix(w).and_then(|v| v.parse::<f64>().ok()) {
+                            Some(v) => format!("{w}{}", ((v + by) * 1000.0).round() / 1000.0),
+                            None => t.to_owned(),
+                        },
+                    )
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .map(|l| l + "\n")
+            .collect()
+    };
+    for (what, text) in [
+        ("a line 0.05 mm too deep", shifted('Z', -0.05)),
+        ("a line 0.05 mm across the barrel", shifted('Y', 0.05)),
+    ] {
+        assert_ne!(text, ball, "{what}");
+        let r = verify_with(&c, 1, &text);
+        assert!(!r.pass, "{what} passes");
+        assert!(r.count(oc::GOUGE) > 0, "{what}: {:?}", blocks(&r));
+    }
+}
+
+/// The model of `33-engrave-barrel` holds the analytic grooves: at points all over the
+/// rectangle's sides, between the grid's nodes, the model's top lies at most 0.005 mm above the
+/// lowest the ball reaches (0.003 mm measured; a gouge the oracle reports needs 0.01 mm) and
+/// at most 0.015 mm below it (leftover, 0.02 mm).
+#[test]
+fn the_engraved_barrel_model_holds_the_grooves() {
+    use pathcraft_geom::UnitVec3;
+    use pathcraft_mesh::Bvh;
+    use pathcraft_mesh::DropCutter;
+    let mesh = engraved_barrel();
+    let bvh = Bvh::new(&mesh).unwrap();
+    // A needle: the model's top over a point.
+    let needle =
+        DropCutter::new(&bvh, &pathcraft_tool::Cutter::Ball { d: 1e-4 }, UnitVec3::Z).unwrap();
+    let mut worst = (0.0_f64, 0.0_f64);
+    let mut n = 0;
+    for k in 0..4000 {
+        // Points spread over bands 1.2 mm wide along the four sides.
+        let t = (k as f64 * 0.618_034) % 1.0;
+        let u = ((k as f64 * 0.414_214) % 1.0 - 0.5) * 1.2;
+        let (x, y) = match k % 4 {
+            0 => (8.0 + 24.0 * t, 3.0 + u),
+            1 => (8.0 + 24.0 * t, 27.0 + u),
+            2 => (8.0 + u, 3.0 + 24.0 * t),
+            _ => (32.0 + u, 3.0 + 24.0 * t),
+        };
+        let want = barrel_groove(x, y).map_or(barrel_z(y), |g| g.min(barrel_z(y)));
+        let got = needle.drop_at(Vec3::new(x, y, 0.0)).unwrap().unwrap().tip.z;
+        worst = (worst.0.max(got - want), worst.1.max(want - got));
+        n += 1;
+    }
+    assert_eq!(n, 4000);
+    assert!(
+        worst.0 <= 0.005,
+        "the model stands {} mm above a groove",
+        worst.0
+    );
+    assert!(
+        worst.1 <= 0.015,
+        "the model lies {} mm below a groove",
+        worst.1
     );
 }

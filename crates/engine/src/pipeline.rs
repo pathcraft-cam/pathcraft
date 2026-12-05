@@ -220,19 +220,25 @@ pub(crate) fn generate(
         let source = part
             .and_then(|(id, _)| job.parts.iter().find(|p| p.id == id))
             .map(|p| (sibling(loaded.path.as_deref(), &p.source.path), p));
+        // The 3D part an engraving is projected onto (M5.14): its surface is the strategy's
+        // `solid`, and its file is in the plan's key as the drawing's is.
+        let onto = match &op.kind {
+            pathcraft_job::OpKind::Engrave(g) => g.onto.as_ref().map(|o| o.part.as_str()),
+            _ => None,
+        };
+        let onto_source = onto
+            .and_then(|id| job.parts.iter().find(|p| p.id == id))
+            .map(|p| (sibling(loaded.path.as_deref(), &p.source.path), p));
         let key = plan_cache::key(
             &op.kind,
             &c,
             source
                 .as_ref()
-                .map(|(path, part)| plan_cache::PartSource {
-                    path,
-                    part,
-                    placements: setup
-                        .instances_of(&part.id)
-                        .map(|(_, i)| i.placement)
-                        .collect(),
-                })
+                .map(|(path, part)| part_source(setup, path, part))
+                .as_ref(),
+            onto_source
+                .as_ref()
+                .map(|(path, part)| part_source(setup, path, part))
                 .as_ref(),
             reads.then_some(keys.as_slice()),
         );
@@ -264,6 +270,27 @@ pub(crate) fn generate(
                         };
                         c.solid = Some(solid);
                     }
+                }
+                if let Some(id) = onto {
+                    let at = || loaded.locate(&format!("{}/kind/engrave/onto/part", c.op_pointer));
+                    let Some(PartGeom::Solid(m)) = parts.get(id) else {
+                        return Err(CommandError::new(
+                            code::INVALID_JOB,
+                            format!("part `{id}` is not a 3D part to engrave onto"),
+                        )
+                        .at(at()));
+                    };
+                    let solid = match solids.get(id) {
+                        Some(s) => Arc::clone(s),
+                        None => {
+                            let s = Arc::new(
+                                solid_in_workpiece(m, c.wcs_origin).map_err(|e| e.at(at()))?,
+                            );
+                            solids.insert(id.to_owned(), Arc::clone(&s));
+                            s
+                        }
+                    };
+                    c.solid = Some(solid);
                 }
                 // Only an operation that reads the material gets it, so a plan of any other
                 // is the same whatever came before it (its key leaves the material out).
@@ -643,6 +670,22 @@ pub(crate) fn post_mapped(
 }
 
 /// The id of an operation's part: its own, or the job's only part (as `Context::from_job`).
+/// Part `part` at `path` as a plan's key names it, with its instances' placements in `setup`.
+fn part_source<'a>(
+    setup: &pathcraft_job::Setup,
+    path: &'a str,
+    part: &'a pathcraft_job::Part,
+) -> plan_cache::PartSource<'a> {
+    plan_cache::PartSource {
+        path,
+        part,
+        placements: setup
+            .instances_of(&part.id)
+            .map(|(_, i)| i.placement)
+            .collect(),
+    }
+}
+
 fn op_part<'a>(job: &'a pathcraft_job::Job, op: &'a pathcraft_job::Operation) -> Option<&'a str> {
     match (&op.geometry.part, job.parts.as_slice()) {
         (Some(id), _) => Some(id.as_str()),

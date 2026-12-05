@@ -580,18 +580,3 @@ fn a_cancelled_plan_stops() {
     let e = plan(&engrave(), &c).unwrap_err();
     assert_eq!(e.code, code::CANCELLED);
 }
-
-/// An engraving projected onto a 3D part (M5.14) is refused until it is planned, never
-/// engraved into the stock top instead (rule 2).
-#[test]
-fn a_projected_engraving_is_unsupported_until_planned() {
-    let kind = OpKind::Engrave(Engrave {
-        onto: Some(pathcraft_job::Onto {
-            part: "model".to_owned(),
-            depth: 0.2,
-        }),
-    });
-    let e = crate::plan(&kind, &ctx(vec![square()])).unwrap_err();
-    assert_eq!(e.code, code::UNSUPPORTED);
-    assert_eq!(e.pointer, "/setups/0/operations/0/kind/engrave/onto");
-}

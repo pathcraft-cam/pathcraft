@@ -76,12 +76,14 @@ fn field(out: &mut Vec<u8>, bytes: &[u8]) {
 
 /// The key of planning `kind` in `c`, the context `Context::from_job` resolved (before the
 /// pipeline sets `planar`, `solid` and `material`): `part` is the operation's part, if it has
-/// one; `earlier` the keys of the enabled operations before it in the setup when it reads the
-/// in-process material, `None` when it does not (it is then planned without one).
+/// one; `onto` the 3D part an engraving is projected onto (M5.14); `earlier` the keys of the
+/// enabled operations before it in the setup when it reads the in-process material, `None`
+/// when it does not (it is then planned without one).
 pub(crate) fn key(
     kind: &OpKind,
     c: &Context,
     part: Option<&PartSource<'_>>,
+    onto: Option<&PartSource<'_>>,
     earlier: Option<&[Key]>,
 ) -> Key {
     // Every field by name: a field added to `Context` does not compile until it is covered.
@@ -132,6 +134,12 @@ pub(crate) fn key(
             field(&mut s, format!("{:?}", p.placements).as_bytes());
         }
         None => field(&mut s, b"no part"),
+    }
+    if let Some(p) = onto {
+        field(&mut s, b"onto");
+        field(&mut s, p.path.as_bytes());
+        field(&mut s, format!("{:?}", p.part).as_bytes());
+        field(&mut s, format!("{:?}", p.placements).as_bytes());
     }
     match earlier {
         Some(keys) => {
