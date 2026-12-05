@@ -671,6 +671,142 @@ const ENTRIES_ENGRAVE: &[Entry] = &[Entry {
     ]),
 }];
 
+/// The PCB corpus (M5.9): the copper of a small board isolated with a V-bit in two passes, the
+/// board's outline cut out with an end mill, and a 3D model of the isolated board, which the job
+/// names as its `verify_part` (the reference does not model isolation bands).
+const ENTRIES_PCB: &[Entry] = &[Entry {
+    name: "34-pcb-isolation",
+    part: Source::Sheet(&[
+        Source::Dxf(|| dxf_curves(4, &pcb_curves())),
+        Source::Stl(isolated_board),
+    ]),
+}];
+
+/// The copper of `34-pcb-isolation` on its 50 × 30 mm board (mm), every shape convex and apart
+/// from the others: curves 0 and 1 square pads, 2 a trace between them 2 mm from each, 3 a trace
+/// [`PCB_GAP`] above pad 0 (narrower than the cut: the strategy's `unreachable` warning), 4 a
+/// round pad; curve 5 is the board's outline.
+fn pcb_curves() -> Vec<Curve> {
+    vec![
+        (true, rounded_rect(8.0, 8.0, 4.0, 4.0, 0.0)),
+        (true, rounded_rect(36.0, 8.0, 4.0, 4.0, 0.0)),
+        (true, rounded_rect(14.0, 9.5, 20.0, 1.0, 0.0)),
+        (true, rounded_rect(8.0, 12.0 + PCB_GAP, 12.0, 1.0, 0.0)),
+        (true, vec![(26.0, 22.0, 1.0), (22.0, 22.0, 1.0)]),
+        (true, rounded_rect(1.0, 1.0, 48.0, 28.0, 0.0)),
+    ]
+}
+
+/// The gap (mm) between pad 0 and trace 3 of `34-pcb-isolation`: narrower than the V-bit's cut.
+const PCB_GAP: f64 = 0.0937;
+/// The board's thickness, the isolation's depth (mm) and the stair steps of its V-grooves.
+const PCB_TOP: f64 = 1.6;
+const PCB_DEPTH: f64 = 0.1;
+const PCB_STEPS: u32 = 10;
+/// The isolation's V-bit: its tip's diameter and half its included angle (degrees).
+const PCB_TIP: f64 = 0.1;
+const PCB_HALF_ANGLE: f64 = 15.0;
+/// Its passes, how much each overlaps the one inside it, and how far (mm) the model reaches
+/// beyond what the cutter sweeps (and stops short of it on the copper's side): the strategy's
+/// wall margin and the polygons' chords.
+const PCB_PASSES: u32 = 2;
+const PCB_OVERLAP: f64 = 0.4;
+const PCB_TOL: f64 = 0.004;
+
+/// The isolated board of `34-pcb-isolation`, modelled without the strategy and without
+/// `pathcraft-tool`: the 50 × 30 × 1.6 mm board minus what the cutters sweep.
+///
+/// - Isolation: a V-bit with a 0.1 mm tip and a 30° included angle, 0.1 mm deep, is
+///   `w = 0.1 + 2 · 0.1 · tan 15°` wide at the surface. Pass `k` runs with its centre
+///   `o_k = w/2 + k · 0.6 w` from the copper, so at the height `h` above its tip, where the bit's
+///   radius is `r(h) = 0.05 + h · tan 15°`, it sweeps the points whose distance `d` from the
+///   copper lies within `o_k ± r(h)`. That holds for the distance to each shape on its own (the
+///   nearest one gives `d`), so each shape's annulus is one cut: where two shapes lie closer
+///   than the cut is wide, the model removes the gap the tool cannot pass, which is the
+///   leftover the strategy reports. The grooves are stairs of [`PCB_STEPS`] steps of 0.01 mm,
+///   each as wide as the bit at the step's top, grown by [`PCB_TOL`] each way and never into
+///   the copper: the stair holds every groove.
+/// - The outline: a 2 mm flat end mill around the 48 × 28 mm rectangle, through the board,
+///   clears everything outside it (the rectangle lies 1 mm inside the stock's edges).
+fn isolated_board() -> Mesh {
+    use pathcraft_geom::Vec2;
+    use pathcraft_geom::m;
+    use pathcraft_reference::derive::Cut;
+    use pathcraft_reference::derive::Removal;
+    let stock = pathcraft_geom::Aabb3 {
+        min: Vec3::ZERO,
+        max: Vec3::new(50.0, 30.0, PCB_TOP),
+    };
+    let tan = m::tan(m::deg_to_rad(PCB_HALF_ANGLE));
+    let w = PCB_TIP + 2.0 * PCB_DEPTH * tan;
+    // The ring at distance `o` outside a convex shape: a rectangle's sides moved out with arcs
+    // about its corners, or a circle's radius grown; points every 2° on the arcs. An `outer`
+    // ring's chords lie inside its arcs (by less than 0.001 mm here, within PCB_TOL); an inner
+    // one's circle is drawn round its arcs, so it never reaches into the copper.
+    let ring = |shape: &Curve, o: f64, outer: bool| -> Vec<Vec2> {
+        let mut out = Vec::new();
+        let (_, v) = shape;
+        let grow = if outer { 1.0 } else { 1.0 / m::cos(m::deg_to_rad(1.0)) };
+        if v.len() == 2 {
+            let (c, rc) = (
+                Vec2::new((v[0].0 + v[1].0) / 2.0, v[0].1),
+                (v[0].0 - v[1].0).abs() / 2.0,
+            );
+            for k in 0..180 {
+                let a = m::deg_to_rad(2.0 * f64::from(k));
+                out.push(c + Vec2::new(m::cos(a), m::sin(a)) * ((rc + o) * grow));
+            }
+            return out;
+        }
+        let n = v.len();
+        for i in 0..n {
+            let p = Vec2::new(v[i].0, v[i].1);
+            if o <= 0.0 {
+                out.push(p);
+                continue;
+            }
+            // A counter-clockwise rectangle: the corner's outward normals are those of the edges
+            // into it and out of it, a quarter turn apart.
+            let prev = Vec2::new(v[(i + n - 1) % n].0, v[(i + n - 1) % n].1);
+            let d = p - prev;
+            let n0 = Vec2::new(d.y, -d.x) * (1.0 / d.length());
+            let a0 = m::atan2(n0.y, n0.x);
+            for k in 0..=45 {
+                let a = a0 + m::deg_to_rad(2.0 * f64::from(k));
+                out.push(p + Vec2::new(m::cos(a), m::sin(a)) * (o * grow));
+            }
+        }
+        out
+    };
+    let curves = pcb_curves();
+    let (copper, outline) = curves.split_at(5);
+    let mut cuts = Vec::new();
+    let step = PCB_DEPTH / f64::from(PCB_STEPS);
+    for j in 1..=PCB_STEPS {
+        let r = PCB_TIP / 2.0 + step * f64::from(j) * tan;
+        let bottom = PCB_TOP - PCB_DEPTH + step * f64::from(j - 1);
+        for k in 0..PCB_PASSES {
+            let o = w / 2.0 + f64::from(k) * w * (1.0 - PCB_OVERLAP);
+            for shape in copper {
+                let inner = (o - r - PCB_TOL).max(0.0);
+                cuts.push(Cut {
+                    removal: Removal::Inside(vec![
+                        ring(shape, o + r + PCB_TOL, true),
+                        ring(shape, inner, false),
+                    ]),
+                    bottom,
+                });
+            }
+        }
+    }
+    let edge: Vec<Vec2> = outline[0].1.iter().map(|&(x, y, _)| Vec2::new(x, y)).collect();
+    cuts.push(Cut {
+        removal: Removal::Outside(vec![edge]),
+        bottom: -0.1,
+    });
+    pathcraft_reference::derive::derived_part(stock, &cuts).unwrap()
+}
+
 /// A curve of a drawing: whether it is closed, and its `(x, y, bulge)` vertices.
 type Curve = (bool, Vec<(f64, f64, f64)>);
 
@@ -1167,6 +1303,7 @@ fn all_entries() -> impl Iterator<Item = &'static Entry> {
         .chain(ENTRIES_CARVED)
         .chain(ENTRIES_CONE)
         .chain(ENTRIES_ENGRAVE)
+        .chain(ENTRIES_PCB)
 }
 
 /// The model of `22-vcarve-letters` is the analytic V: at points all over the plate its top

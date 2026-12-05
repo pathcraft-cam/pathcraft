@@ -1,0 +1,14 @@
+{
+  "dialects": {
+    "linuxcnc": {
+      "floors": {}
+    }
+  },
+  "floors": {},
+  "job": "job.json",
+  "operations": [
+    "isolate",
+    "outline"
+  ],
+  "schema": "pathcraft.corpus-expect/1"
+}
