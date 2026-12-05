@@ -914,6 +914,10 @@ fn the_loops_are_the_same_on_any_number_of_threads() {
             max_deg: None,
         });
         crate::par::testing::same_on_any_threads(|| super::plan(&w, &c, &part)).unwrap();
+        // With keep-down links (M2g.1).
+        c.keep_down = true;
+        let p = crate::par::testing::same_on_any_threads(|| super::plan(&w, &c, &part)).unwrap();
+        assert!(!p.toolpath.links.is_empty());
     }
     let island = pocket_with_island();
     let c = ctx(stock(25.0, 10.0), Cutter::Flat { d: 4.0 }, step(2.0));
@@ -1256,4 +1260,76 @@ fn keep_down_links_each_level_to_the_next_along_the_drop_cutter_surface() {
             a = b;
         }
     }
+}
+
+/// Every link of `plan` stays above the lower of its ends (less the tolerance) and ends on the
+/// next chain's start; the number of links.
+fn links_bounded(plan: &Plan) -> usize {
+    let chains = &plan.toolpath.chains;
+    for l in &plan.toolpath.links {
+        let c = &chains[l.after];
+        let from = c.points[c.points.len() - 1 - l.exit];
+        let to = chains[l.after + 1].points[0];
+        assert_eq!(l.points.last(), Some(&to));
+        let lowest = l.points.iter().map(|q| q.z).fold(f64::INFINITY, f64::min);
+        assert!(
+            lowest >= from.z.min(to.z) - crate::KEEP_DOWN_BELOW,
+            "link after {}: down to {lowest} between {from} and {to}",
+            l.after
+        );
+    }
+    plan.toolpath.links.len()
+}
+
+#[test]
+fn keep_down_never_links_a_wall_down_to_the_floor() {
+    // A 16 x 16 x 15 mm boss on a 2 mm plate, step-down 2: beside the vertical walls the
+    // drop-cutter surface is the plate, so a link along it from one level to the next would
+    // plunge to the plate through the material the levels below have not cut. No link goes
+    // below the lower of its ends: each level is linked to the next across at its own height
+    // and down one step.
+    let part = height_field(20.0, 40, |x, y| {
+        if x.abs() < 8.0 && y.abs() < 8.0 {
+            17.0
+        } else {
+            2.0
+        }
+    });
+    for cutter in [Cutter::Ball { d: 6.0 }, Cutter::Flat { d: 6.0 }] {
+        let mut c = ctx(stock(20.0, 17.0), cutter, step(2.0));
+        c.keep_down = true;
+        let plan = super::plan(&Waterline::default(), &c, &part).unwrap();
+        assert!(plan.toolpath.chains.len() >= 7, "{cutter:?}");
+        assert_eq!(
+            links_bounded(&plan),
+            plan.toolpath.chains.len() - 1,
+            "{cutter:?}"
+        );
+        // Each link descends at most one step down, from its upper end.
+        for l in &plan.toolpath.links {
+            let a = plan.toolpath.chains[l.after].points[0].z;
+            let b = plan.toolpath.chains[l.after + 1].points[0].z;
+            let lowest = l.points.iter().map(|q| q.z).fold(f64::INFINITY, f64::min);
+            assert!(
+                a.max(b) - lowest <= 2.0 + crate::KEEP_DOWN_BELOW,
+                "{cutter:?}: a link from level {a} to {b} down to {lowest}"
+            );
+        }
+    }
+}
+
+#[test]
+fn hemisphere_links_stay_between_their_levels() {
+    let part = hemisphere(25.0, 256, 64);
+    let mut c = ctx(stock(35.0, 26.0), Cutter::Ball { d: 6.0 }, step(2.5));
+    c.keep_down = true;
+    let plan = super::plan(&Waterline::default(), &c, &part).unwrap();
+    // Near the equator the sphere is near vertical: the drop-cutter surface just outside the
+    // loop at z = 2.5 lies more than the tolerance below it, so the link onto it runs across at
+    // z = 5 and straight down instead of along the surface.
+    assert_eq!(links_bounded(&plan), 9);
+    let across = &plan.toolpath.links[7];
+    assert_eq!(across.points.len(), 2);
+    assert_eq!(across.points[0].z, plan.toolpath.chains[7].points[0].z);
+    assert_eq!(across.points[1], plan.toolpath.chains[8].points[0]);
 }

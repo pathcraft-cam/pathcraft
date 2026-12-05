@@ -642,7 +642,12 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
         .collect();
     let links = if ctx.keep_down {
         ctx.checkpoint()?;
-        links::offer(&chains, &mut surf, spacing, crate::keep_down_budget(d)).map_err(drop_err)?
+        let offered = links::offer(&chains, &mut surf, spacing, crate::keep_down_budget(d))
+            .map_err(drop_err)?;
+        if offered.exhausted {
+            diagnostics.push(links::exhausted_note(op));
+        }
+        offered.links
     } else {
         Vec::new()
     };

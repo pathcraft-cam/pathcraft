@@ -32,7 +32,10 @@
 //! **Keep-down links** (`retract: keep_down`): each loop is entered at its vertex nearest to
 //! where the loop before it ended, so a level starts near the previous level's end, and between
 //! two loops within the keep-down budget the strategy offers a link along the drop-cutter surface
-//! of the part plus the allowance (`dropcutter::links`), which replaces the loop's exit.
+//! of the part plus the allowance (`dropcutter::links`), which replaces the loop's exit. Where
+//! that surface would take the link below the lower loop (beside a near-vertical wall) and the
+//! next loop lies one step down at most, the link runs across at the upper level, certified
+//! clear like a loop's move, and straight down onto the next loop (`level_links`).
 //!
 //! `refine` adds vertices where a move would touch the part; `tighten` adds them where a move
 //! passes inside the boundary (the chord across an inside corner of the free space), until
@@ -604,6 +607,8 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
     }
 
     let mut chains: Vec<Chain> = Vec::new();
+    // Each chain's level and the check cutter's limit there.
+    let mut chain_levels: Vec<(f64, f64)> = Vec::new();
     let mut missed: Vec<Missed> = Vec::new();
     let (mut untraced, mut stopped, mut unreached) = (Vec::new(), Vec::new(), Vec::new());
     let mut slack: Vec<Spot> = Vec::new();
@@ -689,6 +694,7 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
                 )
                 .map_err(drop_err)?,
             );
+            chain_levels.push((z, limit));
         }
     }
 
@@ -772,7 +778,14 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
     }
     let links = if ctx.keep_down {
         ctx.checkpoint()?;
-        crate::dropcutter::links::offer_for(ctx, &bvh, part, a_xy, a_z, bottom, &chains)?
+        let (mut links, notes) =
+            crate::dropcutter::links::offer_for(ctx, &bvh, part, a_xy, a_z, bottom, &chains)?;
+        diagnostics.extend(notes);
+        links.extend(
+            level_links(&chains, &chain_levels, &links, &probe, step, d).map_err(drop_err)?,
+        );
+        links.sort_by_key(|l| l.after);
+        links
     } else {
         Vec::new()
     };
@@ -941,6 +954,63 @@ fn pieces(ring: &[Vec2], inside: &[bool]) -> Vec<(Vec<Vec2>, bool)> {
         }
     }
     out
+}
+
+/// The links from one level down to the next where the drop-cutter surface gives none (beside
+/// a near-vertical wall the surface just outside the lower loop lies below it, and a link along
+/// it would reach below the level, `dropcutter::links`): across at the upper level to above the
+/// next loop's start, the move certified clear of the part with the check cutter at the upper
+/// level's limit as every loop move is (`refine`), then straight down onto it, one step down at
+/// most. The next loop's start is a free cutter location, and one stays free when raised, so
+/// the move down touches no part. `chains` with their levels and limits, the links already
+/// offered, the step down and the tool's diameter (for the budget).
+fn level_links(
+    chains: &[Chain],
+    levels: &[(f64, f64)],
+    offered: &[crate::Link],
+    probe: &Probe,
+    step: f64,
+    d: f64,
+) -> Result<Vec<crate::Link>, DropError> {
+    let budget = crate::keep_down_budget(d);
+    let have: BTreeSet<usize> = offered.iter().map(|l| l.after).collect();
+    let mut out = Vec::new();
+    for (after, pair) in chains.windows(2).enumerate() {
+        let [chain, next] = pair else { continue };
+        let (Some(&(z, limit)), Some(&(below, _))) = (levels.get(after), levels.get(after + 1))
+        else {
+            continue;
+        };
+        if have.contains(&after) || !(below < z && z - below <= step + SAME_LEVEL) {
+            continue;
+        }
+        let exit = crate::dropcutter::links::exit_len(&chain.points);
+        let from = chain
+            .points
+            .len()
+            .checked_sub(1 + exit)
+            .and_then(|k| chain.points.get(k));
+        let (Some(&a), Some(&b)) = (from, next.points.first()) else {
+            continue;
+        };
+        if a.z != z || b.z != below || (b.xy() - a.xy()).length() > budget {
+            continue;
+        }
+        if a.xy() != b.xy() && probe.check.above_along(a.xy(), b.xy(), limit)?.is_some() {
+            continue;
+        }
+        let mut points = Vec::with_capacity(2);
+        if a.xy() != b.xy() {
+            points.push(Vec3::new(b.x, b.y, z));
+        }
+        points.push(b);
+        out.push(crate::Link {
+            after,
+            exit,
+            points,
+        });
+    }
+    Ok(out)
 }
 
 /// The chain of one closed loop at height `z` (or of an open piece of one, `closed` false),

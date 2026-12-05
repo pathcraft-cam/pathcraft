@@ -31,16 +31,25 @@ pub(crate) fn exit_len(points: &[Vec3]) -> usize {
     }
 }
 
+/// The links a strategy offers, and whether the surface's query budget ran out before every
+/// pair of chains was tried (the rest then retract).
+#[derive(Debug, Default)]
+pub(crate) struct Offered {
+    pub links: Vec<Link>,
+    pub exhausted: bool,
+}
+
 /// The links between consecutive `chains` that `surf` can trace with samples at most `spacing`
-/// apart, for those whose ends lie at most `budget` apart in the plane. The surface's own query
-/// budget running out ends the links there (the chains retract after); its other errors are
-/// returned. The surface's mask is not consulted: a link crosses what the passes leave out.
+/// apart, for those whose ends lie at most `budget` apart in the plane and that stay above the
+/// lower of their ends ([`crate::KEEP_DOWN_BELOW`]). The surface's own query budget running out
+/// ends the links there (the chains retract after); its other errors are returned. The
+/// surface's mask is not consulted: a link crosses what the passes leave out.
 pub(crate) fn offer(
     chains: &[Chain],
     surf: &mut Surface,
     spacing: f64,
     budget: f64,
-) -> Result<Vec<Link>, SurfaceError> {
+) -> Result<Offered, SurfaceError> {
     let mask = surf.mask.take();
     let out = offer_unmasked(chains, surf, spacing, budget);
     surf.mask = mask;
@@ -52,8 +61,8 @@ fn offer_unmasked(
     surf: &mut Surface,
     spacing: f64,
     budget: f64,
-) -> Result<Vec<Link>, SurfaceError> {
-    let mut links = Vec::new();
+) -> Result<Offered, SurfaceError> {
+    let mut out = Offered::default();
     for (after, pair) in chains.windows(2).enumerate() {
         let [chain, next] = pair else { continue };
         let exit = exit_len(&chain.points);
@@ -69,21 +78,26 @@ fn offer_unmasked(
             continue;
         }
         match along(surf, a, b, spacing) {
-            Ok(Some(points)) => links.push(Link {
+            Ok(Some(points)) => out.links.push(Link {
                 after,
                 exit,
                 points,
             }),
             Ok(None) => {}
-            Err(SurfaceError::Budget { .. }) => break,
+            Err(SurfaceError::Budget { .. }) => {
+                out.exhausted = true;
+                break;
+            }
             Err(e) => return Err(e),
         }
     }
-    Ok(links)
+    Ok(out)
 }
 
 /// The link from `a` to `b` along the surface (the points after `a`, ending on `b`), `None`
-/// where the cutter loses contact on the way.
+/// where the cutter loses contact on the way or the surface lies more than
+/// [`crate::KEEP_DOWN_BELOW`] below the lower end (beside a wall the surface is the floor below
+/// it: such a link would plunge into the material the operation has not cut yet).
 fn along(
     surf: &mut Surface,
     a: Vec3,
@@ -114,13 +128,37 @@ fn along(
         points.push(Vec3::new(b.x, b.y, last.z));
     }
     points.push(b);
+    let lowest = a.z.min(b.z) - crate::KEEP_DOWN_BELOW;
+    if points.iter().any(|q| q.z < lowest) {
+        return Ok(None);
+    }
     Ok(Some(points))
+}
+
+/// Diagnostic: the keep-down links could not all be traced (a warning): the surface's query
+/// budget ran out, or the surface could not be built for the tool; those chains retract.
+pub const KEEP_DOWN_UNTRACED: &str = "keep_down_untraced";
+
+/// The info or warning for links the surface's query budget left untried.
+pub(crate) fn exhausted_note(op: &str) -> crate::Diagnostic {
+    crate::Diagnostic {
+        severity: crate::Severity::Warning,
+        code: KEEP_DOWN_UNTRACED,
+        pointer: format!("{op}/linking/retract"),
+        message: format!(
+            "the keep-down links need more than {} cutter locations: the cuts after the last \
+             link traced retract fully",
+            super::MAX_DROPS
+        ),
+    }
 }
 
 /// The links between consecutive `chains` of another strategy that cuts `part` (`bvh` is its
 /// tree) with the operation of `ctx`: along the drop-cutter surface that drop-cutter finishing
 /// with the same tool, allowances and `floor` would ride on, the tool above its flutes included
-/// (the module note of [`super`]).
+/// (the module note of [`super`]). Where that surface cannot be built or traced (a holder of too
+/// many sections, a cutter it does not model), there are no links and a warning says so: the
+/// chains retract as without keep-down. Only a cancel is an error.
 pub(crate) fn offer_for(
     ctx: &crate::Context,
     bvh: &pathcraft_mesh::Bvh,
@@ -129,7 +167,43 @@ pub(crate) fn offer_for(
     allowance_z: f64,
     floor: f64,
     chains: &[Chain],
-) -> Result<Vec<Link>, crate::StrategyError> {
+) -> Result<(Vec<Link>, Vec<crate::Diagnostic>), crate::StrategyError> {
+    let op = ctx.op_pointer.as_str();
+    match traced_for(ctx, bvh, part, allowance_xy, allowance_z, floor, chains) {
+        Ok(o) => {
+            let notes = if o.exhausted {
+                vec![exhausted_note(op)]
+            } else {
+                vec![]
+            };
+            Ok((o.links, notes))
+        }
+        Err(e) if e.code == crate::code::CANCELLED => Err(e),
+        Err(e) => Ok((
+            vec![],
+            vec![crate::Diagnostic {
+                severity: crate::Severity::Warning,
+                code: KEEP_DOWN_UNTRACED,
+                pointer: format!("{op}/linking/retract"),
+                message: format!(
+                    "keep_down: the drop-cutter surface for the links could not be built ({}): \
+                     the tool retracts fully between the cuts",
+                    e.message
+                ),
+            }],
+        )),
+    }
+}
+
+fn traced_for(
+    ctx: &crate::Context,
+    bvh: &pathcraft_mesh::Bvh,
+    part: &pathcraft_mesh::Mesh,
+    allowance_xy: f64,
+    allowance_z: f64,
+    floor: f64,
+    chains: &[Chain],
+) -> Result<Offered, crate::StrategyError> {
     use super::body;
     use crate::StrategyError;
     use crate::code;

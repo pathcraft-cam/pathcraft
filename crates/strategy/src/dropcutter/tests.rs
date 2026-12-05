@@ -1018,6 +1018,10 @@ fn the_raster_is_the_same_on_any_number_of_threads() {
             max_deg: None,
         });
         crate::par::testing::same_on_any_threads(|| plan(&r, &c, &part)).unwrap();
+        // With keep-down links (M2g.1).
+        c.keep_down = true;
+        let p = crate::par::testing::same_on_any_threads(|| plan(&r, &c, &part)).unwrap();
+        assert!(!p.toolpath.links.is_empty());
     }
     let (part, _, _, c) = valley_rest();
     let rest = Raster {
@@ -1164,6 +1168,13 @@ fn keep_down_links_cross_the_left_out_ring_on_the_surface_not_on_a_chord() {
             a = b;
         }
         assert!(worst <= CHORD_TOL, "link after {}: {worst}", l.after);
+        // Never below the lower of its ends.
+        let to = chains[l.after + 1].points[0];
+        let lowest = l.points.iter().map(|q| q.z).fold(f64::INFINITY, f64::min);
+        assert!(
+            lowest >= from.z.min(to.z) - crate::KEEP_DOWN_BELOW,
+            "{lowest}"
+        );
         // Where the straight chord between the link's ends would cut into the dome (more
         // than the gouge tolerance below the surface), the link follows the surface instead.
         let to = chains[l.after + 1].points[0];

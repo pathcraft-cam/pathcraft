@@ -1305,13 +1305,33 @@ fn keep_down_takes_the_offered_link_in_place_of_the_exit_retract_and_entry() {
             Vec3::new(24.0, 0.0, 15.0),
         ]
     );
-    let link_class = MoveKind::Feed {
-        f: 1500.0,
+    // Up the ridge at the cut feed, down it at the plunge feed of the plunge entry.
+    let link_at = |f| MoveKind::Feed {
+        f,
         class: FeedClass::Link,
     };
-    assert_eq!(moves[3].kind, link_class);
-    assert_eq!(moves[4].kind, link_class);
+    assert_eq!(moves[3].kind, link_at(1500.0));
+    assert_eq!(moves[4].kind, link_at(300.0));
     assert_eq!(retracts(&out.items), 1);
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    // With a ramp entry the descent runs at the ramp feed.
+    let mut ramped = keep_down_params();
+    ramped.linking.entry = Entry::Ramp { angle: 60.0 };
+    ramped.feeds.ramp = Some(500.0);
+    let mut above = tp.clone();
+    for c in &mut above.chains {
+        c.enters_material = false;
+    }
+    let out = link(&above, &ramped, start_pose()).unwrap();
+    let kinds: Vec<MoveKind> = out
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Move(m) => Some(m.kind),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(kinds[4], link_at(500.0));
     // Without keep-down the same toolpath retracts between the chains.
     let mut full = keep_down_params();
     full.linking.retract = Retract::Full;
@@ -1319,7 +1339,7 @@ fn keep_down_takes_the_offered_link_in_place_of_the_exit_retract_and_entry() {
 }
 
 #[test]
-fn a_link_beyond_the_budget_or_steeper_than_the_ramp_limit_retracts() {
+fn a_link_beyond_the_budget_below_its_ends_or_too_steep_retracts() {
     let p = keep_down_params();
     assert_eq!(keep_down_budget(3.0), 18.0);
     // Ends 4 mm apart: within a 6 mm tool's budget, beyond a 0.5 mm tool's (3 mm).
@@ -1346,14 +1366,51 @@ fn a_link_beyond_the_budget_or_steeper_than_the_ramp_limit_retracts() {
         1
     );
     let steep = above(3.0);
-    assert_eq!(
-        retracts(&link(&steep, &ramping, start_pose()).unwrap().items),
-        2
+    let refused = link(&steep, &ramping, start_pose()).unwrap();
+    assert_eq!(retracts(&refused.items), 2);
+    assert_eq!(refused.diagnostics.len(), 1);
+    assert_eq!(refused.diagnostics[0].code, KEEP_DOWN_RETRACTS);
+    assert!(
+        refused.diagnostics[0]
+            .message
+            .contains("1 where the link descends more steeply than the entry allows (45°)"),
+        "{}",
+        refused.diagnostics[0].message
     );
     ramping.ramp_limit = 70.0;
     assert_eq!(
         retracts(&link(&steep, &ramping, start_pose()).unwrap().items),
         1
+    );
+    // A ramp entry's angle bounds the descent within the tool's limit.
+    ramping.linking.entry = Entry::Ramp { angle: 30.0 };
+    assert_eq!(
+        retracts(&link(&steep, &ramping, start_pose()).unwrap().items),
+        2
+    );
+    // A link that dips below both its ends (down to a floor beside a wall) is refused; one
+    // within the tolerance below the lower end is taken.
+    let mut deep = linked_pair(0.5);
+    deep.links[0]
+        .points
+        .insert(1, Vec3::new(13.0, 0.0, 1.5 - 2.0 * KEEP_DOWN_BELOW));
+    let out = link(&deep, &p, start_pose()).unwrap();
+    assert_eq!(retracts(&out.items), 2);
+    assert!(
+        out.diagnostics[0]
+            .message
+            .contains("1 where the link would dip below both of its ends"),
+        "{}",
+        out.diagnostics[0].message
+    );
+    deep.links[0].points[1].z = 1.5 - 0.5 * KEEP_DOWN_BELOW;
+    assert_eq!(retracts(&link(&deep, &p, start_pose()).unwrap().items), 1);
+    // The moves a link replaces must go straight up.
+    let mut slanted = linked_pair(0.5);
+    slanted.chains[0].points[2].x = 10.5;
+    assert_eq!(
+        retracts(&link(&slanted, &p, start_pose()).unwrap().items),
+        2
     );
     // A link that does not end on the next chain's start, or with a non-finite point, is not
     // taken.
@@ -1388,4 +1445,53 @@ fn keep_down_retracts_where_chains_are_reordered_or_have_leads_or_a_dwell() {
     let mut leads = keep_down_params();
     leads.linking.lead_in = Some(Lead::Line { length: 1.0 });
     assert!(link(&linked_pair(0.5), &leads, start_pose()).is_err());
+}
+
+#[test]
+fn keep_down_without_links_retracts_and_says_so() {
+    // An operation that offers no links (a pocket, a profile, Z-level...) retracts fully, and an
+    // info counts the moves and names the reason (AGENTS.md rule 2).
+    let p = keep_down_params();
+    let mut none = linked_pair(0.5);
+    none.links.clear();
+    let out = link(&none, &p, start_pose()).unwrap();
+    assert_eq!(retracts(&out.items), 2);
+    assert_eq!(out.diagnostics.len(), 1);
+    let d = &out.diagnostics[0];
+    assert_eq!(
+        (d.code, d.severity, d.pointer.as_str()),
+        (
+            KEEP_DOWN_RETRACTS,
+            Severity::Info,
+            "/setups/0/operations/0/linking/retract"
+        )
+    );
+    assert!(
+        d.message.starts_with(
+            "keep_down: the tool retracts fully between 1 of 1 pairs of cuts: 1 where the \
+             operation offers no link"
+        ),
+        "{}",
+        d.message
+    );
+    let mut reordered = linked_pair(0.5);
+    reordered.reorder = true;
+    let out = link(&reordered, &p, start_pose()).unwrap();
+    assert!(
+        out.diagnostics[0]
+            .message
+            .contains("because its cuts are reordered")
+    );
+    // Without keep-down, or with one chain, nothing to say.
+    let mut full = keep_down_params();
+    full.linking.retract = Retract::Full;
+    assert!(
+        link(&none, &full, start_pose())
+            .unwrap()
+            .diagnostics
+            .is_empty()
+    );
+    let mut one = none.clone();
+    one.chains.truncate(1);
+    assert!(link(&one, &p, start_pose()).unwrap().diagnostics.is_empty());
 }

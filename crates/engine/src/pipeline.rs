@@ -307,6 +307,18 @@ pub(crate) fn generate(
         };
         let mut linked = pathcraft_linking::link(&plan.toolpath, &params, at).map_err(fail)?;
         ctx.checkpoint()?;
+        for d in &linked.diagnostics {
+            let severity = match d.severity {
+                pathcraft_strategy::Severity::Warning => Severity::Warning,
+                pathcraft_strategy::Severity::Info => Severity::Info,
+            };
+            diagnostics.push(Diagnostic::new(
+                severity,
+                d.code,
+                d.message.clone(),
+                Some(loaded.locate(&d.pointer)),
+            ));
+        }
         if let Some(limits) = &feed_limits {
             let lowered = pathcraft_linking::limit_feeds(&mut linked.items, at.p, limits);
             if let Some(d) = feed_limited_note(loaded, &c.op_pointer, &op.id, &lowered) {

@@ -67,6 +67,12 @@ pub fn keep_down_budget(diameter: f64) -> f64 {
     KEEP_DOWN_DIAMETERS * diameter
 }
 
+/// A keep-down link may dip this far (mm) below the lower of its two ends: the rounding between
+/// a chain's own surface and the drop-cutter surface the link follows (a waterline vertex lies a
+/// margin outside its contour, under a cutter grown otherwise by the allowances). A link that
+/// would go lower (beside a wall, down to the floor) is not offered, and linking refuses one.
+pub const KEEP_DOWN_BELOW: f64 = 0.01;
+
 /// Error and diagnostic codes, shared with the job validation codes where they overlap.
 pub mod code {
     pub use pathcraft_job::code::*;
