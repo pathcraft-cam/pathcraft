@@ -851,9 +851,11 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - `op.region` shades a rest pocket's whole regions, not what the rest pass cuts
   (`strategy::area` takes no `rest`). A crumb standing only within the 0.01 mm ring at a tool's
   edge is not seen by `material_top` (the oracle would block such a program, never pass it).
-- Feed modulation of a rest pocket is an `unsupported` error.
 - A modulated move runs at the scale of its highest engagement, so a long edge ending in a corner
   runs at the corner's feed along its whole length; splitting moves would change the paths.
+  Splitting at every engagement change would save at most 0.7–3.3 % of a job's cycle time on
+  the seven corpus pocket jobs (feed time only, before block and acceleration cost); what is
+  left to gain is an even chip load along a wall that ends in a corner.
 - `geom::difference` and `engagement::along_removing` cost a boolean per move over the touched
   material, so taking many moves out of one region is quadratic in the number of moves
   (`MAX_FEED_SAMPLES` caps feed modulation with `too_large`).

@@ -541,7 +541,8 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                 angle("Pattern angle (deg)"),
                 dir(),
                 feed_modulation(
-                    "Off (the default): every move at the cut feed. Not with rest machining.",
+                    "Off (the default): every move at the cut feed. With rest machining, the \
+                     engagement is measured on what the earlier operations left.",
                 ),
             ],
         ),

@@ -1904,7 +1904,7 @@
           "default": "climb"
         },
         "feed_modulation": {
-          "description": "Feed modulation: each cutting move's feed is scaled so that the largest chip it cuts is\nthe chip at the nominal engagement of `stepover` (slower where the tool engages more,\nas in corners, faster where it engages less), within 0.2 to 3 times `feeds.cut` and the\nmachine's limits. The paths stay the same. Not with `rest` (an `unsupported` error).\nDefault: false (every move at `feeds.cut`).",
+          "description": "Feed modulation: each cutting move's feed is scaled so that the largest chip it cuts is\nthe chip at the nominal engagement of `stepover` (slower where the tool engages more,\nas in corners, faster where it engages less), within 0.2 to 3 times `feeds.cut` and the\nmachine's limits. The paths stay the same. With `rest`, the engagement is read on the\nmaterial the setup's earlier operations left.\nDefault: false (every move at `feeds.cut`).",
           "type": "boolean",
           "default": false
         },

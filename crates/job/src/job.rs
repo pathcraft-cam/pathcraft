@@ -745,7 +745,8 @@ pub struct Pocket {
     /// Feed modulation: each cutting move's feed is scaled so that the largest chip it cuts is
     /// the chip at the nominal engagement of `stepover` (slower where the tool engages more,
     /// as in corners, faster where it engages less), within 0.2 to 3 times `feeds.cut` and the
-    /// machine's limits. The paths stay the same. Not with `rest` (an `unsupported` error).
+    /// machine's limits. The paths stay the same. With `rest`, the engagement is read on the
+    /// material the setup's earlier operations left.
     /// Default: false (every move at `feeds.cut`).
     #[serde(default)]
     pub feed_modulation: bool,
