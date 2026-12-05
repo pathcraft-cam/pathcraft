@@ -220,6 +220,21 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
     let tool = &ctx.tool;
     let cutter = tool.effective_cutter();
     let d = tool.effective_diameter();
+    // The drop-cutter models cones (M5.14), but no package has tested a raster with one: the
+    // job refuses them for this kind (`pathcraft_job::cutter_problem`), and so does this plan.
+    if cutter.included_angle().is_some() {
+        return err(
+            code::UNSUPPORTED,
+            "/tool",
+            format!(
+                "raster finishing takes flat, ball and bull-nose end mills; tool T{} ({}) is a \
+                 {}, which raster finishing does not take yet",
+                tool.number,
+                tool.name,
+                cutter.kind_name()
+            ),
+        );
+    }
 
     if !(r.stepover.is_finite() && r.stepover > 0.0 && r.stepover <= d) {
         return err(
@@ -651,8 +666,8 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
 fn sample_spacing(cutter: pathcraft_tool::Cutter, smallest_r: f64) -> f64 {
     let e = surface::CHORD_TOL;
     let big_r = (cutter.diameter() / 2.0).min(smallest_r);
-    // The surface's cutter is an end mill (`Surface::new` refuses the others); a cone kind's
-    // straight flank needs no finer spacing than its radius's.
+    // A cone kind's straight flank needs no finer spacing than its radius's (the raster takes
+    // end mills only; a projected engraving may drop a cone, M5.14).
     let r = cutter.corner_radius().unwrap_or(0.0);
     let mut s = 2.0 * (2.0 * big_r * e - e * e).max(0.0).sqrt();
     if r > 0.0 {

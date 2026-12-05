@@ -1042,7 +1042,7 @@ fn degenerate_and_vertical_triangles_are_handled() {
     assert!(mesh.degenerate_count() >= 4);
     let bvh = index(&mesh);
     let mut rng = Rng(77);
-    for c in CUTTERS {
+    for c in ALL {
         let dc = DropCutter::new(&bvh, &c, UnitVec3::Z).unwrap();
         for _ in 0..2000 {
             let p = v(rng.range(-4.0, 12.0), rng.range(-8.0, 9.0), 0.0);
@@ -1053,8 +1053,15 @@ fn degenerate_and_vertical_triangles_are_handled() {
                 (Some(k), Some(w)) => {
                     assert!(k.tip.z.is_finite());
                     assert!(k.kind != ContactKind::Facet, "{c:?} {p}");
+                    // The reference's edge samples undersample a cone's steep flank more
+                    // (`random_points_on`); the certificate bounds the answer from above.
+                    let tol = if c.included_angle().is_some() {
+                        0.02
+                    } else {
+                        0.005
+                    };
                     assert!(
-                        k.tip.z >= w - 1e-9 && k.tip.z - w <= 0.005,
+                        k.tip.z >= w - 1e-9 && k.tip.z - w <= tol,
                         "{c:?} {p}: {} vs {w}",
                         k.tip.z
                     );
@@ -1237,8 +1244,12 @@ fn brute_cone(t: &[Vec3; 3], c: &Cutter, cx: f64, cy: f64) -> Option<f64> {
         Vec2::new(t[2].x, t[2].y),
     );
     let area = (p1 - p0).cross(p2 - p0);
-    // The triangle's point above `q`, if `q` lies inside its projection.
+    // The triangle's point above `q`, if `q` lies inside its projection (none for a vertical
+    // triangle, whose edges hold every contact).
     let above = |q: Vec2| -> Option<Vec3> {
+        if area.abs() < 1e-12 {
+            return None;
+        }
         let l0 = (p1 - q).cross(p2 - q) / area;
         let l1 = (p2 - q).cross(p0 - q) / area;
         let l2 = (p0 - q).cross(p1 - q) / area;
@@ -1277,7 +1288,8 @@ fn brute_cone(t: &[Vec3; 3], c: &Cutter, cx: f64, cy: f64) -> Option<f64> {
     best
 }
 
-/// Property test (M5.14): on random triangles, of every slope from level to nearly vertical,
+/// Property test (M5.14): on random triangles, of every slope from level to vertical, slivers
+/// and vertical ones among them,
 /// with the cone cutters at random places within reach, the drop-cutter's location equals the
 /// brute-force maximum within 1e-5 mm, never below it (no penetration), and its contact is a
 /// real point of the triangle at the profile's height ([`check_certificate`]).
@@ -1286,31 +1298,35 @@ fn cones_on_random_triangles_match_a_brute_force_search() {
     let mut rng = Rng(0x5eed_c0de_0000_0014);
     let mut worst = 0.0_f64;
     let mut cases = 0;
-    while cases < 300 {
-        let t = [
-            v(
-                rng.range(-4.0, 4.0),
-                rng.range(-4.0, 4.0),
-                rng.range(-3.0, 3.0),
-            ),
-            v(
-                rng.range(-4.0, 4.0),
-                rng.range(-4.0, 4.0),
-                rng.range(-3.0, 3.0),
-            ),
-            v(
-                rng.range(-4.0, 4.0),
-                rng.range(-4.0, 4.0),
-                rng.range(-3.0, 3.0),
-            ),
-        ];
-        let area = (t[1] - t[0]).cross(t[2] - t[0]);
-        if area.z.abs() < 0.5 {
+    while cases < 450 {
+        let p0 = v(
+            rng.range(-4.0, 4.0),
+            rng.range(-4.0, 4.0),
+            rng.range(-3.0, 3.0),
+        );
+        let p1 = v(
+            rng.range(-4.0, 4.0),
+            rng.range(-4.0, 4.0),
+            rng.range(-3.0, 3.0),
+        );
+        let e = Vec2::new(p1.x - p0.x, p1.y - p0.y);
+        if e.length() < 0.5 {
             continue;
         }
+        // A general triangle, a sliver (its third corner within 1e-4 mm of the line through
+        // the first two in the plane) or a vertical one (all three over that line).
+        let along = rng.range(-0.5, 1.5);
+        let off = match cases % 3 {
+            0 => rng.range(-4.0, 4.0),
+            1 => rng.range(-1e-4, 1e-4),
+            _ => 0.0,
+        };
+        let n = Vec2::new(-e.y, e.x) * (1.0 / e.length());
+        let q = Vec2::new(p0.x, p0.y) + e * along + n * off;
+        let t = [p0, p1, v(q.x, q.y, rng.range(-3.0, 3.0))];
         let mesh = Mesh::new(t.to_vec(), vec![[0, 1, 2]]).unwrap();
         let bvh = index(&mesh);
-        let c = CONES[cases % 3];
+        let c = CONES[(cases / 3) % 3];
 
         let (cx, cy) = (rng.range(-5.0, 5.0), rng.range(-5.0, 5.0));
         let got = drop(&bvh, &c, cx, cy);
