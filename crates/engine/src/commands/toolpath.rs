@@ -104,3 +104,125 @@ impl Command for Generate {
         })
     }
 }
+
+/// `toolpath.plans` (M2g.3): which operations' plans the session holds.
+pub struct Plans;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlansParams {
+    /// Path of the job file. Give this, `session` or `job`.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// True: the job open in the session, with its unsaved edits.
+    #[serde(default)]
+    pub session: bool,
+    /// The job itself.
+    #[serde(default)]
+    pub job: Option<serde_json::Value>,
+    /// The setup id. Default: the job's only setup.
+    #[serde(default)]
+    pub setup: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct OpPlan {
+    /// The operation's id.
+    pub id: String,
+    /// `held`: the session holds its plan, and the next calculation takes it; `to_plan`: the
+    /// next calculation plans it; `disabled`: switched off, not planned.
+    pub state: pipeline::PlanState,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PlansSummary {
+    pub setup: String,
+    /// Every operation of the setup, in run order.
+    pub operations: Vec<OpPlan>,
+}
+
+impl Command for Plans {
+    const ID: &'static str = "toolpath.plans";
+    type Params = PlansParams;
+    type Output = PlansSummary;
+
+    fn docs() -> CommandDocs {
+        let job = || {
+            crate::commands::job::example_job_with(|v| {
+                // Faced 1 mm down without a part: nothing to load.
+                v["parts"] = serde_json::json!([]);
+                v["setups"][0]["operations"][0]["heights"] = serde_json::json!({ "bottom": -1 });
+            })
+        };
+        CommandDocs {
+            summary: "Which operations of one setup the next calculation plans again.".into(),
+            body: "For the job as it stands, says per operation of the setup whether the \
+                   session holds its strategy plan (`held`), which the next `job.run` or \
+                   `toolpath.generate` takes instead of planning, or plans it (`to_plan`: \
+                   never planned, or something its strategy reads changed since: its \
+                   parameters, its tool, the stock, the part, or for an operation that reads \
+                   the material left by those before it, any of those). Switched-off \
+                   operations are `disabled`. An operation's feeds, the machine, linking and \
+                   the post are not part of its plan: a change of those leaves it `held`, \
+                   though the program still needs posting and verifying again. Plans nothing \
+                   and writes nothing; imports the parts as a calculation does. Call it after \
+                   an edit to see which operations it made out of date.\n\n\
+                   Errors: those of `toolpath.generate` before planning: `io`, \
+                   `part_changed`, `invalid_job`, `unknown_reference` for a setup the job \
+                   does not have."
+                .into(),
+            read_only: true,
+            examples: vec![
+                Example {
+                    before: vec![],
+                    title: "Nothing calculated yet: every operation is to plan".into(),
+                    params: serde_json::json!({ "job": job() }),
+                    expect: Expect::Ok(Some(serde_json::json!({
+                        "setup": "top",
+                        "operations": [{ "id": "op-1", "state": "to_plan" }]
+                    }))),
+                },
+                Example {
+                    before: vec![crate::Call {
+                        command: "toolpath.generate".into(),
+                        params: serde_json::json!({ "job": job() }),
+                    }],
+                    title: "After a calculation, the same job's plans are held".into(),
+                    params: serde_json::json!({ "job": job() }),
+                    expect: Expect::Ok(Some(serde_json::json!({
+                        "setup": "top",
+                        "operations": [{ "id": "op-1", "state": "held" }]
+                    }))),
+                },
+                Example {
+                    before: vec![],
+                    title: "A job whose part file is missing".into(),
+                    params: serde_json::json!({ "job": crate::commands::job::example_job() }),
+                    expect: Expect::Error(code::IO.into()),
+                },
+            ],
+        }
+    }
+
+    fn run(ctx: &mut Ctx, p: PlansParams) -> Result<Output<PlansSummary>, CommandError> {
+        let loaded = load_job(
+            ctx,
+            &JobSource {
+                path: p.path,
+                job: p.job,
+                session: p.session,
+            },
+        )?;
+        let (setup, states) = pipeline::plan_states(ctx, &loaded, p.setup.as_deref())?;
+        Ok(Output {
+            value: PlansSummary {
+                setup,
+                operations: states
+                    .into_iter()
+                    .map(|(id, state)| OpPlan { id, state })
+                    .collect(),
+            },
+            diagnostics: Vec::new(),
+        })
+    }
+}

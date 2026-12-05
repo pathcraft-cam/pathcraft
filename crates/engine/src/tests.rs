@@ -287,6 +287,7 @@ fn command_list_and_describe() {
             "sim.render_png",
             "sim.stock",
             "toolpath.generate",
+            "toolpath.plans",
             "tools.check",
             "tools.load",
             "tools.save",

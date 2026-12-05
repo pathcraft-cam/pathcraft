@@ -99,6 +99,17 @@
 //! no operation (findings of the whole program, an error with no operation) stays on all of
 //! them. A folded setup's row shows its program's status.
 //!
+//! **Out of date, precisely** (M2g.3, the owner's review 4, D77): after an edit, the shell asks
+//! the engine which operations of each setup whose program is no longer current the next
+//! calculation plans again (`toolpath.plans`, keyed by the session's plan cache, once per
+//! version of the job; [`Shell::ask_plans`]). Only those read *out of date*; the rest keep their
+//! status. An edit no strategy reads (an operation's feeds, the machine, the order of
+//! operations that do not read the material) leaves every plan held: the program then reads
+//! *to verify* ([`ProgramState::ToVerify`]), Calculate posts and verifies it again without
+//! planning, and export still recalculates first (D61). Switching an operation off leaves those
+//! before it and those that do not read the material as they were. When the engine cannot say
+//! (an error), the job's own comparison stands in. Tests: `job_tree/plan_tests.rs`.
+//!
 //! **Run order** (M2c.7, the owner's review 2): an operation's row is dragged up or down among
 //! its setup's operations, a line between the rows showing where it goes; dropped there, it
 //! runs `op.move` with its new place ([`drop_gap`], [`move_index`]), exactly what the keys
@@ -275,7 +286,7 @@ pub enum Todo {
     Setup,
     /// The setup has no enabled operation.
     Operation(String),
-    /// The setup's program is not calculated, or out of date.
+    /// The setup's program is not calculated, out of date or to verify.
     Calculate(String),
 }
 
@@ -561,8 +572,12 @@ pub enum ProgramState {
     NoOperations,
     /// Never calculated.
     NotCalculated,
-    /// Calculated, and the job changed since.
+    /// Calculated, and an operation's plan changed since (M2g.3).
     OutOfDate,
+    /// Calculated, every operation's plan as it was, but the job changed since (an operation's
+    /// feeds, the machine, the run order of operations that do not read the material): the
+    /// program needs posting and verifying again (M2g.3).
+    ToVerify,
     /// Calculated, and judged: the verdict in the same words as the Verify tab and the status
     /// bar (M2b.12, D57: never a clean pass while warnings stand).
     Judged(crate::findings::Verdict),
@@ -579,6 +594,7 @@ impl ProgramState {
             ProgramState::OutOfDate => {
                 s(Icon::OutOfDate, theme::color::WARNING, "out of date".into())
             }
+            ProgramState::ToVerify => s(Icon::OutOfDate, theme::color::WARNING, "to verify".into()),
             ProgramState::Judged(v) => {
                 let (icon, color) = match v.severity() {
                     theme::Severity::Ok => (Icon::Verified, theme::color::OK),
@@ -741,8 +757,11 @@ impl Shell {
         let Some(calc) = self.ws.calcs.get(setup) else {
             return ProgramState::NotCalculated;
         };
-        if statuses.contains(&OpStatus::OutOfDate) || !self.calc_current(setup) {
+        if statuses.contains(&OpStatus::OutOfDate) {
             return ProgramState::OutOfDate;
+        }
+        if !self.calc_current(setup) {
+            return ProgramState::ToVerify;
         }
         let outcome = match &calc.outcome {
             Ok(_) => Ok(()),
@@ -840,6 +859,7 @@ impl Shell {
             let why = match self.program_state(&id) {
                 ProgramState::NotCalculated => "generate, post and verify",
                 ProgramState::OutOfDate => "the job changed since",
+                ProgramState::ToVerify => "post and verify it again",
                 ProgramState::NoOperations | ProgramState::Judged(_) => continue,
             };
             out.push(item(
@@ -1209,7 +1229,11 @@ impl Shell {
                 .sum();
             let state = self.program_state(&id);
             let value = match (&state, lines) {
-                (ProgramState::Judged(_) | ProgramState::OutOfDate, n) if n > 0 => count(n, "line"),
+                (ProgramState::Judged(_) | ProgramState::OutOfDate | ProgramState::ToVerify, n)
+                    if n > 0 =>
+                {
+                    count(n, "line")
+                }
                 _ => String::new(),
             };
             let mut r = group_row(
@@ -2034,6 +2058,8 @@ fn picked_note(ui: &mut Ui, depth: u8, note: &str) {
 mod group_tests;
 #[cfg(test)]
 mod order_tests;
+#[cfg(test)]
+mod plan_tests;
 #[cfg(test)]
 mod quiet_tests;
 #[cfg(test)]
