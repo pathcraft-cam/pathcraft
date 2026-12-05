@@ -1734,9 +1734,10 @@ puts the choice into the editor's form, which the editor's *Apply* sends as one 
 the mode itself changes nothing. While it is on, the area the operation would cut with the contours
 chosen is shaded under them, read with `op.region` once per change of the choice, never every frame
 (`geometry_mode.rs`). **A part is arranged only by `part.transform`** (`arrange.rs`): the
-*Arrange* buttons, *Lay flat* (a click on a face turns it down, `lay_flat.rs`, `view3d/face.rs`)
-and *Move / turn* (handles dragged in the view under a ghost of the result, sent on *Done*,
-`move_turn.rs`, `view3d/handles.rs`) each send steps in the frame the view shows, never a matrix,
+*Arrange* buttons, *Lay flat* (a click on a facet of the part's convex hull it rests on turns
+it down, `lay_flat.rs`, `view3d/face.rs`, `mesh/src/hull.rs`) and *Move / turn* (handles
+dragged in the view under a ghost of the result, sent on *Done*, `move_turn.rs`,
+`view3d/handles.rs`) each send steps in the frame the view shows, never a matrix,
 as one `part.transform`, one undo step. **Copies are placed only by `job.nest`** (`nest.rs`):
 the Geometry tab's *Nest parts…* opens the active setup's nesting editor in the inspector
 (copies and turns per part, the gap, attempts, seed), whose *Nest* is one `job.nest`, one undo
