@@ -17,6 +17,7 @@
   },
   "job": "job.json",
   "operations": [
+    "zlevel",
     "dropcutter",
     "waterline"
   ],
