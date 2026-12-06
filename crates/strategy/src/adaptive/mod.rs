@@ -2195,6 +2195,7 @@ pub fn plan_with_report(a: &Adaptive, ctx: &Context) -> Result<(Plan, Report), S
                 axis,
                 chains,
                 reorder: true,
+                links: Vec::new(),
             },
             diagnostics,
         },

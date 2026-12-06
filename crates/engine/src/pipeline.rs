@@ -217,25 +217,7 @@ pub(crate) fn generate(
         c.cancel = ctx.cancel.clone();
         let reads = pathcraft_strategy::reads_material(&op.kind);
         let part = op_part(job, op).and_then(|id| parts.get(id).map(|p| (id, p)));
-        let source = part
-            .and_then(|(id, _)| job.parts.iter().find(|p| p.id == id))
-            .map(|p| (sibling(loaded.path.as_deref(), &p.source.path), p));
-        let key = plan_cache::key(
-            &op.kind,
-            &c,
-            source
-                .as_ref()
-                .map(|(path, part)| plan_cache::PartSource {
-                    path,
-                    part,
-                    placements: setup
-                        .instances_of(&part.id)
-                        .map(|(_, i)| i.placement)
-                        .collect(),
-                })
-                .as_ref(),
-            reads.then_some(keys.as_slice()),
-        );
+        let key = op_key(loaded, setup, op, &c, &parts, &keys);
         let plan = match ctx.session.plan_cache.get(&key) {
             Some(plan) => plan,
             None => {
@@ -307,6 +289,18 @@ pub(crate) fn generate(
         };
         let mut linked = pathcraft_linking::link(&plan.toolpath, &params, at).map_err(fail)?;
         ctx.checkpoint()?;
+        for d in &linked.diagnostics {
+            let severity = match d.severity {
+                pathcraft_strategy::Severity::Warning => Severity::Warning,
+                pathcraft_strategy::Severity::Info => Severity::Info,
+            };
+            diagnostics.push(Diagnostic::new(
+                severity,
+                d.code,
+                d.message.clone(),
+                Some(loaded.locate(&d.pointer)),
+            ));
+        }
         if let Some(limits) = &feed_limits {
             let lowered = pathcraft_linking::limit_feeds(&mut linked.items, at.p, limits);
             if let Some(d) = feed_limited_note(loaded, &c.op_pointer, &op.id, &lowered) {
@@ -643,6 +637,96 @@ pub(crate) fn post_mapped(
 }
 
 /// The id of an operation's part: its own, or the job's only part (as `Context::from_job`).
+/// The plan key of operation `op` of `setup` in its context `c` (`plan_cache::key`): its part
+/// as the job states it, when it has one, and `earlier`, the keys of the enabled operations
+/// before it, when it reads the in-process material. [`generate`] and [`plan_states`] both key
+/// by it, so what one reports held is what the other takes.
+fn op_key(
+    loaded: &Loaded,
+    setup: &pathcraft_job::Setup,
+    op: &pathcraft_job::Operation,
+    c: &Context,
+    parts: &BTreeMap<String, PartGeom>,
+    earlier: &[plan_cache::Key],
+) -> plan_cache::Key {
+    let job = &loaded.job;
+    let reads = pathcraft_strategy::reads_material(&op.kind);
+    let source = op_part(job, op)
+        .filter(|id| parts.contains_key(*id))
+        .and_then(|id| job.parts.iter().find(|p| p.id == id))
+        .map(|p| (sibling(loaded.path.as_deref(), &p.source.path), p));
+    plan_cache::key(
+        &op.kind,
+        c,
+        source
+            .as_ref()
+            .map(|(path, part)| plan_cache::PartSource {
+                path,
+                part,
+                placements: setup
+                    .instances_of(&part.id)
+                    .map(|(_, i)| i.placement)
+                    .collect(),
+            })
+            .as_ref(),
+        reads.then_some(earlier),
+    )
+}
+
+/// Whether the session holds the plan of each operation of setup `setup` (M2g.3, the owner's
+/// review 4): the setup's id and, per operation in run order, its id and its state. Keyed as
+/// [`generate`] keys them, so an operation reported held is not planned again by the next
+/// calculation, and only the rest are. Imports the parts as `generate` does (from the session's
+/// part cache when they did not change); plans nothing.
+pub(crate) fn plan_states(
+    ctx: &Ctx,
+    loaded: &Loaded,
+    setup: Option<&str>,
+) -> Result<(String, Vec<(String, PlanState)>), CommandError> {
+    let job = &loaded.job;
+    let mut diagnostics = Vec::new();
+    let setup_index = setup_index(loaded, setup)?;
+    let setup = job
+        .setups
+        .get(setup_index)
+        .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no setup"))?;
+    let parts = setup_parts(ctx, loaded, setup_index, &mut diagnostics)?;
+    setup_context(loaded, setup_index, &parts)?;
+    let bbox = |id: &str| -> Option<Aabb3> { parts.get(id).map(PartGeom::bbox) };
+    let mut keys = Vec::new();
+    let mut out = Vec::with_capacity(setup.operations.len());
+    for (j, op) in setup.operations.iter().enumerate() {
+        if !op.enabled {
+            out.push((op.id.clone(), PlanState::Disabled));
+            continue;
+        }
+        ctx.checkpoint()?;
+        let c =
+            Context::from_job(job, setup_index, j, &bbox).map_err(|e| strategy_error(loaded, e))?;
+        let key = op_key(loaded, setup, op, &c, &parts, &keys);
+        let state = if ctx.session.plan_cache.holds(&key) {
+            PlanState::Held
+        } else {
+            PlanState::ToPlan
+        };
+        out.push((op.id.clone(), state));
+        keys.push(key);
+    }
+    Ok((setup.id.clone(), out))
+}
+
+/// Whether the session holds an operation's plan ([`plan_states`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanState {
+    /// The session holds its plan: the next calculation takes it.
+    Held,
+    /// The next calculation plans it: it never was, or something its strategy reads changed.
+    ToPlan,
+    /// Switched off (`enabled: false`): not planned.
+    Disabled,
+}
+
 fn op_part<'a>(job: &'a pathcraft_job::Job, op: &'a pathcraft_job::Operation) -> Option<&'a str> {
     match (&op.geometry.part, job.parts.as_slice()) {
         (Some(id), _) => Some(id.as_str()),

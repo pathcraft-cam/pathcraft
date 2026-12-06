@@ -44,6 +44,7 @@ impl Shell {
 
     /// Hands the view what it shows of the selected setup's last calculation besides the scene.
     pub(crate) fn sync_view(&mut self) {
+        self.sync_hidden();
         let Some(setup) = self.setup.clone() else {
             self.view.show_failed(None);
             self.view.set_marks(Vec::new());
@@ -84,13 +85,17 @@ impl Shell {
                 self.view
                     .operations()
                     .iter()
-                    .map(|o| (o.op.clone(), crate::simulation::op_label(&j.job, &o.op)))
+                    .map(|o| (o.op.clone(), legend_label(&j.job, &o.op)))
                     .collect()
             })
             .unwrap_or_default();
         self.view.set_op_labels(labels);
-        // The operations switched off in the job tree (M2d.4): hidden at once, by a mask.
-        let off = self
+    }
+
+    /// Hands the view what it hides (M2g.2), by a mask: the operations hidden with the eye on
+    /// their row and those not in the program (M2d.4), and the parts hidden with theirs.
+    pub(crate) fn sync_hidden(&mut self) {
+        let mut off: Vec<String> = self
             .ws
             .job
             .as_ref()
@@ -102,7 +107,14 @@ impl Shell {
                     .collect()
             })
             .unwrap_or_default();
-        self.view.set_ops_off(off);
+        let eye: Vec<String> = (self.ws.hidden_ops.iter())
+            .filter(|o| !off.contains(o))
+            .cloned()
+            .collect();
+        off.extend(eye);
+        self.view.set_ops_hidden(off);
+        self.view
+            .set_parts_hidden(self.ws.hidden_parts.iter().cloned().collect());
     }
 
     /// *Locate* into playback: opens the selected setup's program paused at the step of oracle
@@ -150,5 +162,22 @@ impl Shell {
         self.sync_stock(false);
         self.view.playback_settle();
         true
+    }
+}
+
+/// Operation `id` as the 3D view's legend names it: as the timeline does (`finish · Raster
+/// finishing`), and with the slope range it is limited to (M2g.8, `finish · Raster finishing
+/// · flatter than 45°`).
+pub(crate) fn legend_label(job: &Value, id: &str) -> String {
+    let label = crate::simulation::op_label(job, id);
+    let op = job["setups"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|s| s["operations"].as_array().into_iter().flatten())
+        .find(|o| o["id"] == id);
+    match op.and_then(crate::labels::slope_range) {
+        Some(range) => format!("{label} · {range}"),
+        None => label,
     }
 }

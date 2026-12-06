@@ -105,6 +105,7 @@ pub(crate) fn key(
         select,
         wants_leads,
         helix_r,
+        keep_down,
         fixtures,
     } = c;
     let mut s = Vec::new();
@@ -123,6 +124,7 @@ pub(crate) fn key(
     field(&mut s, format!("{select:?}").as_bytes());
     field(&mut s, format!("{wants_leads:?}").as_bytes());
     field(&mut s, format!("{helix_r:?}").as_bytes());
+    field(&mut s, format!("{keep_down:?}").as_bytes());
     field(&mut s, format!("{fixtures:?}").as_bytes());
     match part {
         Some(p) => {
@@ -215,6 +217,14 @@ impl Plans {
                 None
             }
         }
+    }
+
+    /// Whether a plan for `key` is kept (M2g.3, `pipeline::plan_states`): no planning counted,
+    /// and the order of use unchanged. A poisoned lock holds nothing.
+    pub(crate) fn holds(&self, key: &Key) -> bool {
+        self.inner
+            .lock()
+            .is_ok_and(|inner| inner.entries.iter().any(|e| e.key == *key))
     }
 
     /// Keeps a finished plan, dropping the least recently used beyond the bounds.

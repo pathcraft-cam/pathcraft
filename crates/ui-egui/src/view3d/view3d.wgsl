@@ -20,6 +20,15 @@ struct Uniforms {
     // The view's background (rgb) and, in w, how much of its colour a dimmed line keeps (not
     // read: the failing program is dimmed in its palette, view3d/failed.rs).
     background: vec4<f32>,
+    // The selection (M2g.6, gpu.rs `Highlight`): the accent (rgb), sRGB-encoded.
+    accent: vec4<f32>,
+    // How strongly the accent tints: x the selected part, y the hovered part, z the selected
+    // operation's toolpath.
+    tint: vec4<f32>,
+    // x..y: the selected part's mesh vertices [x, y); z..w: the hovered part's.
+    picked: vec4<u32>,
+    // x: the selected operation's slot (0: none).
+    chosen: vec4<u32>,
     // The operation slots switched off (M2d.4): bit n % 32 of word n / 32 for slot n + 1, four
     // words to a vector (buffers.rs, `OpFocus::off`).
     off: array<vec4<u32>, 8>,
@@ -68,6 +77,12 @@ fn fs_line(i: LineOut) -> @location(0) vec4<f32> {
     if u.focus.x != 0u && slot != 0u && slot != u.focus.x {
         discard;
     }
+    var colour = u.palette[c];
+    // The selected operation's toolpath (M2g.6) is tinted with the accent; the others stay as
+    // they are.
+    if u.chosen.x != 0u && slot == u.chosen.x {
+        colour = vec4<f32>(mix(colour.rgb, u.accent.rgb, u.tint.z), colour.a);
+    }
     if ((u.focus.z >> c) & 1u) == 1u && u.dash.z > 0.0 {
         let ndc = i.start.xy / i.start.w;
         let first = vec2<f32>((ndc.x * 0.5 + 0.5) * u.dash.x, (0.5 - ndc.y * 0.5) * u.dash.y);
@@ -75,17 +90,31 @@ fn fs_line(i: LineOut) -> @location(0) vec4<f32> {
             discard;
         }
     }
-    return u.palette[c];
+    return colour;
 }
 
 struct MeshOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) n: vec3<f32>,
+    // How strongly the accent tints the vertex's part (M2g.6): selected, hovered or not.
+    @location(1) @interpolate(flat) tint: f32,
 };
 
 @vertex
-fn vs_mesh(@location(0) p: vec3<f32>, @location(1) n: vec3<f32>) -> MeshOut {
+fn vs_mesh(
+    @builtin(vertex_index) vi: u32,
+    @location(0) p: vec3<f32>,
+    @location(1) n: vec3<f32>,
+) -> MeshOut {
     var o: MeshOut;
+    o.tint = 0.0;
+    if vi >= u.picked.z && vi < u.picked.w {
+        o.tint = u.tint.y;
+    }
+    // The selected part wins over the hovered one.
+    if vi >= u.picked.x && vi < u.picked.y {
+        o.tint = u.tint.x;
+    }
     o.pos = u.view_proj * vec4<f32>(p, 1.0);
     if u.flags.y == 0u {
         // Outside the clip volume: nothing is drawn.
@@ -99,7 +128,8 @@ fn vs_mesh(@location(0) p: vec3<f32>, @location(1) n: vec3<f32>) -> MeshOut {
 fn fs_mesh(i: MeshOut) -> @location(0) vec4<f32> {
     // Two-sided Lambert with the light at the eye, plus ambient.
     let shade = 0.30 + 0.70 * abs(dot(normalize(i.n), u.eye.xyz));
-    return vec4<f32>(u.part_color.rgb * shade, 1.0);
+    let base = mix(u.part_color.rgb, u.accent.rgb, i.tint);
+    return vec4<f32>(base * shade, 1.0);
 }
 
 // The oracle's stock as a height field (playback): uncut stock sand-coloured, cut stock blue

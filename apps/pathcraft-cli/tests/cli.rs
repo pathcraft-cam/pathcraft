@@ -861,6 +861,33 @@ fn cli_and_mcp_run_vcarve_alike() {
         codes.contains(&"depth_limited") && codes.contains(&"unreachable"),
         "{codes:?}"
     );
+    // Flat-bottom mode (M5.8) through both: without the floor's height it is refused at
+    // `heights.bottom`; with it and no pocket before, the run says the floor still stands.
+    let mut flat = job.clone();
+    flat["setups"][0]["operations"][0]["kind"] = json!({ "vcarve": { "flat_bottom": true } });
+    std::fs::write(d.join("flat.json"), flat.to_string()).unwrap();
+    let (code, v) = run(&d, &["validate", "flat.json"]);
+    assert_eq!(code, 1, "{v}");
+    assert_eq!(
+        v["error"]["diagnostics"][0]["location"]["pointer"],
+        json!("/setups/0/operations/0/heights/bottom"),
+        "{v}"
+    );
+    flat["setups"][0]["operations"][0]["heights"] = json!({ "bottom": -2.5 });
+    let (code, r) = mcp(
+        &["--root", d.to_str().unwrap()],
+        &[call_tool(1, "toolpath_generate", json!({ "job": flat }))],
+    );
+    assert_eq!(code, 0);
+    let (err, v) = tool_result(&r[0]);
+    assert!(!err, "{v}");
+    assert!(
+        v["diagnostics"].as_array().unwrap().iter().any(|d| {
+            d["code"] == json!("unreachable")
+                && d["message"].as_str().unwrap().contains("flat floor")
+        }),
+        "{v}"
+    );
     std::fs::remove_dir_all(&d).unwrap();
 }
 

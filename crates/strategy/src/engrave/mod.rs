@@ -60,6 +60,16 @@ impl Strategy for Engrave {
         let err = |code, field: &str, msg: String| {
             Err(StrategyError::new(code, format!("{op}{field}"), msg))
         };
+        if self.onto.is_some() {
+            // Projected onto a 3D part (M5.14): not planned yet, never planned as flat (rule 2).
+            return err(
+                code::UNSUPPORTED,
+                "/kind/engrave/onto",
+                "an engraving projected onto a 3D part is not implemented yet; remove `onto` to \
+                 engrave the stock top"
+                    .to_owned(),
+            );
+        }
         let h = ctx.heights;
         let tool = &ctx.tool;
         // The tip runs on the curves at the bottom: nothing an allowance could be left on
@@ -240,6 +250,7 @@ impl Strategy for Engrave {
                 axis,
                 chains,
                 reorder: true,
+                links: Vec::new(),
             },
             diagnostics,
         })

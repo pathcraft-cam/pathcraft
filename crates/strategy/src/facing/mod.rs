@@ -92,6 +92,7 @@ impl Strategy for Facing {
             axis,
             chains,
             reorder: false,
+            links: Vec::new(),
         };
         if top - bottom <= EPS {
             return Ok(Plan {

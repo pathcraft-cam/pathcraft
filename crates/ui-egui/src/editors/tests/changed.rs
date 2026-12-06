@@ -288,7 +288,7 @@ fn the_tools_editor_marks_text_numbers_choices_and_its_list() {
         note_of(&h, "Cutter").as_deref(),
         Some("Changed: was Flat end mill")
     );
-    click(&mut h, "Cancel tool");
+    click(&mut h, "Reset all: tool");
     assert_eq!(marked(&h), Vec::<String>::new());
 
     open_advanced(&mut h, "Advanced tool fields");
@@ -324,7 +324,10 @@ fn the_job_and_new_item_editors_mark_their_changed_fields() {
     type_into(&mut h, "Job name", "renamed");
     assert_eq!(marked(&h), ["Job name"]);
     h.get_by_label(UNSAVED);
-    click(&mut h, &cancel_label(crate::editors::APPLY_JOB));
+    click(
+        &mut h,
+        &reset_label(&close_label(crate::editors::APPLY_JOB)),
+    );
 
     click(&mut h, "Toolpaths");
     click(&mut h, "Add pocket");

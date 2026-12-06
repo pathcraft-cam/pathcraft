@@ -57,6 +57,8 @@ pub enum Icon {
     Drill,
     // Engraving (M5.3): a pointed cutter on the line it cuts.
     Engrave,
+    // V-carving (M5.8): a V-bit over the V-groove it cuts in the stock's top.
+    Vcarve,
     // The 3D operations (M3.10): Z-level roughing, raster finishing, waterline.
     ZLevel,
     Raster,
@@ -90,7 +92,8 @@ pub enum Icon {
     Info,
     OutOfDate,
     Disabled,
-    // An operation switched on and off in the job tree (M2d.4): an open eye, and a struck one.
+    // An operation's or a part's eye in the job tree (M2g.2): shown in the 3D view, an open eye;
+    // hidden, a struck one.
     Shown,
     Hidden,
     Locate,
@@ -130,7 +133,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 77] = [
+    pub const ALL: [Icon; 78] = [
         Icon::NewJob,
         Icon::Open,
         Icon::Save,
@@ -156,6 +159,7 @@ impl Icon {
         Icon::Chamfer,
         Icon::Drill,
         Icon::Engrave,
+        Icon::Vcarve,
         Icon::ZLevel,
         Icon::Raster,
         Icon::Waterline,
@@ -436,6 +440,17 @@ impl Icon {
                     (14.5, 14.0),
                 ]);
             }
+            Icon::Vcarve => {
+                // The stock's top with a V-groove in it, and the V-bit above the groove.
+                g.poly(&[
+                    (1.5, 8.0),
+                    (5.0, 8.0),
+                    (8.0, 14.0),
+                    (11.0, 8.0),
+                    (14.5, 8.0),
+                ]);
+                g.closed(&[(6.5, 1.0), (9.5, 1.0), (9.5, 3.5), (8.0, 6.5), (6.5, 3.5)]);
+            }
             Icon::ZLevel => {
                 // Roughing level by level: the stock left as terraces.
                 g.closed(&[
@@ -605,7 +620,7 @@ impl Icon {
                 g.circle(8.0, 8.0, 2.2);
             }
             Icon::Hidden => {
-                // The eye struck through: the operation is switched off.
+                // The eye struck through: hidden in the 3D view.
                 g.eye();
                 g.line((2.5, 14.0), (13.5, 2.0));
             }

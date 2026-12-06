@@ -28,6 +28,7 @@ pub mod tabs;
 
 use derive::Cut;
 use derive::Removal;
+use derive::Standing;
 use pathcraft_geom::Polyline;
 use pathcraft_geom::Side;
 use pathcraft_geom::Vec2;
@@ -98,6 +99,8 @@ pub fn setup_cuts<'p>(
             continue;
         }
         let at = format!("/setups/{setup}/operations/{j}");
+        // The part the operation works on, recorded on its cuts (issue #305).
+        let own = op_part(job, op).map(str::to_owned);
         let part = op_part(job, op).and_then(parts);
         let curves = || -> Result<&[Polyline], Error> {
             part.and_then(|p| p.curves).ok_or_else(|| {
@@ -157,6 +160,7 @@ pub fn setup_cuts<'p>(
                 cuts.push(Cut {
                     removal: Removal::Everywhere,
                     bottom: b,
+                    part: own.clone(),
                 });
             }
             // Adaptive clearing removes what a pocket removes: its regions down to its bottom.
@@ -166,15 +170,18 @@ pub fn setup_cuts<'p>(
             OpKind::Pocket(_) | OpKind::Adaptive(_) => cuts.push(Cut {
                 removal: Removal::Inside(region_rings(Side::Left)?),
                 bottom: need_bottom()?,
+                part: own.clone(),
             }),
             OpKind::Profile(p) => match p.side {
                 ProfileSide::Outside => cuts.push(Cut {
                     removal: Removal::Outside(region_rings(Side::Right)?),
                     bottom: need_bottom()?,
+                    part: own.clone(),
                 }),
                 ProfileSide::Inside => cuts.push(Cut {
                     removal: Removal::Inside(region_rings(Side::Left)?),
                     bottom: need_bottom()?,
+                    part: own.clone(),
                 }),
                 ProfileSide::On => {
                     // The band the tool sweeps with its centre on the curves; chords stay
@@ -195,6 +202,7 @@ pub fn setup_cuts<'p>(
                             cuts.push(Cut {
                                 removal: Removal::Inside(vec![ring]),
                                 bottom: b,
+                                part: own.clone(),
                             });
                         }
                     }
@@ -219,6 +227,7 @@ pub fn setup_cuts<'p>(
                     cuts.push(Cut {
                         removal: Removal::Inside(vec![ring(curve, inside)?]),
                         bottom: b,
+                        part: own.clone(),
                     });
                 }
             }
@@ -237,6 +246,76 @@ pub fn setup_cuts<'p>(
         }
     }
     Ok(cuts)
+}
+
+/// The outline of every instance of every part on setup `setup`'s nested sheet (issue #305,
+/// proposed): what [`derive::derived_part_standing`] keeps standing against the other parts'
+/// operations, so a cut into a neighbouring instance is a gouge. Empty when the setup has no
+/// nesting. Every part with an instance counts, machined or not.
+///
+/// A drawing's outline is read here, from its curves as `parts` gives them (every instance
+/// placed): the outer boundaries of its regions (even-odd, [`select::regions`]), as polygons
+/// that hold the curves (arcs as chords outside them). A part without curves (a mesh or STEP
+/// part) takes `footprint`'s rings, its silhouette on XY with every instance placed, from the
+/// caller; without them the part's material cannot be kept, which is `unsupported`, never a
+/// part dropped silently.
+pub fn setup_standing<'p>(
+    job: &Job,
+    setup: usize,
+    parts: &dyn Fn(&str) -> Option<PartView<'p>>,
+    footprint: &dyn Fn(&str) -> Option<Vec<Vec<Vec2>>>,
+) -> Result<Vec<Standing>, Error> {
+    let Some(nesting) = job.setups.get(setup).and_then(|s| s.nesting.as_ref()) else {
+        return Ok(Vec::new());
+    };
+    let mut ids: Vec<&str> = nesting.instances.iter().map(|i| i.part.as_str()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let at = format!("/setups/{setup}/nesting/instances");
+    let mut out = Vec::new();
+    for id in ids {
+        let view = parts(id);
+        let rings = match view.and_then(|v| v.curves) {
+            Some(curves) => {
+                let mut rings = Vec::new();
+                for r in select::regions(curves, &pathcraft_job::Selection::All, &at)? {
+                    // A region lies left of its outer boundary: chords kept off that side hold
+                    // the true outline.
+                    let ring = r
+                        .outer
+                        .linearize_avoiding(
+                            derive::LINEAR_TOL,
+                            derive::MAX_POINTS_PER_CURVE,
+                            Some(Side::Left),
+                        )
+                        .map_err(|e| {
+                            Error::new(
+                                code::TOO_LARGE,
+                                at.clone(),
+                                format!("the outline of part `{id}`: {e}"),
+                            )
+                        })?;
+                    rings.push(ring);
+                }
+                rings
+            }
+            None => footprint(id).ok_or_else(|| {
+                Error::new(
+                    code::UNSUPPORTED,
+                    at.clone(),
+                    format!(
+                        "part `{id}` has instances on the sheet but no outline the derived part can keep standing: \
+                         give its silhouette, or set the setup's `verify_part`"
+                    ),
+                )
+            })?,
+        };
+        out.push(Standing {
+            part: id.to_owned(),
+            rings,
+        });
+    }
+    Ok(out)
 }
 
 /// The diameter the operation's tool cuts: its measured diameter, else the nominal one.

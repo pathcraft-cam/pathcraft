@@ -63,7 +63,7 @@ fn ids(shell: &Shell) -> Vec<&str> {
         .enumerate()
         .filter(|(i, _)| !on_leave.contains(i))
         .map(|(_, r)| r.id.as_str())
-        .filter(|id| !matches!(*id, "job.get" | "view.scene"))
+        .filter(|id| !crate::actions::READS.contains(id))
         .collect()
 }
 
@@ -166,7 +166,7 @@ fn calculate_marks_operations_and_edits_make_them_out_of_date() {
         .state()
         .log()
         .iter()
-        .rfind(|r| !matches!(r.id.as_str(), "job.get" | "view.scene"))
+        .rfind(|r| !crate::actions::READS.contains(&r.id.as_str()))
         .unwrap();
     assert_eq!(last.id, "op.update");
     assert_eq!(
@@ -187,7 +187,7 @@ fn calculate_marks_operations_and_edits_make_them_out_of_date() {
     click(&mut h, crate::editors::APPLY_PROPERTIES);
     assert_eq!(h.state().op_status("pocket"), Some(OpStatus::OutOfDate));
 
-    // A switched-off operation is not calculated (M2d.4: its eye in the job tree).
+    // A switched-off operation is not calculated (M2d.4, M2g.2: its In program switch).
     click(&mut h, "Switch off operation pocket");
     assert_eq!(h.state().op_status("pocket"), Some(OpStatus::Disabled));
     assert!(
@@ -560,7 +560,7 @@ fn the_machine_node_shows_and_changes_the_machine() {
         .state()
         .log()
         .iter()
-        .rfind(|r| !matches!(r.id.as_str(), "job.get" | "view.scene"))
+        .rfind(|r| !crate::actions::READS.contains(&r.id.as_str()))
         .unwrap();
     assert_eq!(last.id, "job.edit");
 }

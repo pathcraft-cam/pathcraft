@@ -59,6 +59,9 @@ pub struct Context {
     /// The radius of the operation's helix entry, if it asks for one (pockets then make room
     /// for it where a path starts without).
     pub helix_r: Option<f64>,
+    /// Whether the operation links with `retract: keep_down` (strategies that can then offer
+    /// links along their surface, [`crate::Link`]).
+    pub keep_down: bool,
     /// The setup's in-process material before this operation: the stock after the enabled
     /// operations before it in the same setup, in order (architecture §3). `None` where the
     /// caller has none (previews); set by the caller after `from_job`, like `planar`.
@@ -225,6 +228,7 @@ impl Context {
                 pathcraft_job::Entry::Helix { r, .. } => Some(r),
                 _ => None,
             },
+            keep_down: o.linking.retract == pathcraft_job::Retract::KeepDown,
             material: None,
             cancel: Cancel::never(),
             fixtures,

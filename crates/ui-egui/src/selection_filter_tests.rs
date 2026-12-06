@@ -293,7 +293,7 @@ fn a_filter_without_contours_switches_them_on_while_choosing() {
 }
 
 /// Every way out of the mode restores the filter from before: Done, Cancel, Escape, the
-/// editor's Cancel, the bin on the operation's row, another item selected.
+/// editor's Reset all, the bin on the operation's row, another item selected.
 #[test]
 fn every_way_of_leaving_the_choosing_restores_the_filter() {
     type Leave = fn(&mut Script<'_, '_>);
@@ -301,7 +301,9 @@ fn every_way_of_leaving_the_choosing_restores_the_filter() {
         ("Done", |s| s.click(DONE)),
         ("Cancel", |s| s.click(CANCEL)),
         ("Escape", |s| s.key("Escape", Modifiers::NONE, Key::Escape)),
-        ("the editor's Cancel", |s| s.click("Cancel operation")),
+        ("the editor's Reset all", |s| {
+            s.click("Reset all: operation")
+        }),
         ("the bin", |s| s.click("Remove operation pocket")),
         ("another item", |s| s.click("Part plate")),
     ];
