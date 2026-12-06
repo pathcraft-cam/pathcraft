@@ -96,7 +96,7 @@
       "operations": [
         {
           "id": "profile-plate",
-          "tool": "flat6",
+          "tool": "flat6", "linking": { "retract": "keep_down" },
           "kind": {
             "profile": {}
           },
@@ -115,7 +115,7 @@
         },
         {
           "id": "profile-tab",
-          "tool": "flat6",
+          "tool": "flat6", "linking": { "retract": "keep_down" },
           "kind": {
             "profile": {}
           },
