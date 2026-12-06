@@ -19,34 +19,32 @@
 # red single gets a failure status and `queue-failed`. A dropped pull request gets a comment and
 # loses its label.
 #
-# Runs start when `merge-queue` or `queue-single` is added, when a run of this workflow that
-# reported a batch completes (to take the next one while labels remain), and by hand. The
-# workflow file and xtask come from main, never from a pull request.
+# Runs start when `merge-queue` or `queue-single` is added, by hand, and from the report job:
+# after it reported a batch it starts the next run (`workflow_dispatch`), which waits in the
+# concurrency group and takes the next batch while labels remain. Every report takes the queue's
+# labels off its batch, so the series ends. The workflow file and xtask come from main, never
+# from a pull request.
 #
 # Security: `pull_request_target` runs with secrets, so only the gate job runs pull request code,
 # with a read-only token (`contents: read`) and the read-only corpus deploy key, and passes on
 # only the numbers it merged. `select` has a read-only token, and `report`, which writes
 # statuses, comments and labels, checks out and builds main only and runs no pull request code.
 # Neither builds with rust-cache, which pull request code in the gate job could have written.
+# `report` also has `actions: write`, only to start the next run.
 name: queue
 
 on:
   pull_request_target:
     types: [labeled]
-  workflow_run:
-    workflows: [queue]
-    types: [completed]
   workflow_dispatch:
 
 permissions: {}
 
-# One batch at a time; a running batch is never cancelled. A newer start replaces a waiting one,
-# which loses nothing: every run takes the next batch from the labels. Labels other than the
-# queue's get their own group, so they never replace a waiting run.
+# One batch at a time (`queue-batch`); a running batch is never cancelled. A newer start replaces
+# a waiting one, which loses nothing: every run takes the next batch from the labels. Labels
+# other than the queue's get a group of their own run, so they never replace a waiting run.
 concurrency:
-  group: ${{ (github.event_name == 'pull_request_target'
-    && github.event.label.name != 'merge-queue' && github.event.label.name != 'queue-single')
-    && format('queue-ignored-{0}', github.run_id) || 'merge-queue' }}
+  group: queue-${{ github.event_name == 'pull_request_target' && github.event.label.name != 'merge-queue' && github.event.label.name != 'queue-single' && github.run_id || 'batch' }}
   cancel-in-progress: false
 
 env:
@@ -55,19 +53,13 @@ env:
 jobs:
   # The next batch, as JSON (`cargo xtask queue select`).
   select:
-    # After a run of this workflow, only when it succeeded; `select` checks that it reported a
-    # batch, so a run that found nothing ends the chain.
-    if: github.ref == 'refs/heads/main'
-      && (github.event_name != 'pull_request_target'
-      || github.event.label.name == 'merge-queue' || github.event.label.name == 'queue-single')
-      && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    if: ${{ github.ref == 'refs/heads/main' && (github.event_name != 'pull_request_target' || github.event.label.name == 'merge-queue' || github.event.label.name == 'queue-single') }}
     runs-on: ubicloud-standard-2-ubuntu-2404
     permissions:
       contents: read
       pull-requests: read
       issues: read
       checks: read
-      actions: read
     outputs:
       batch: ${{ steps.select.outputs.batch }}
       count: ${{ steps.select.outputs.count }}
@@ -80,11 +72,8 @@ jobs:
         id: select
         env:
           GH_TOKEN: ${{ github.token }}
-          AFTER_RUN: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.id || '' }}
         run: |
-          args=(--repo "$GITHUB_REPOSITORY")
-          if [ -n "$AFTER_RUN" ]; then args+=(--after-run "$AFTER_RUN"); fi
-          cargo xtask queue select "${args[@]}" > batch.json
+          cargo xtask queue select --repo "$GITHUB_REPOSITORY" > batch.json
           echo "batch=$(jq -c . batch.json)" >> "$GITHUB_OUTPUT"
           echo "count=$(jq '.prs | length' batch.json)" >> "$GITHUB_OUTPUT"
           {
@@ -99,7 +88,7 @@ jobs:
   # read-only token, no write permission, and the corpus key only in the corpus checkout.
   gate:
     needs: select
-    if: needs.select.outputs.count != '' && needs.select.outputs.count != '0'
+    if: ${{ needs.select.outputs.count != '' && needs.select.outputs.count != '0' }}
     runs-on: ubicloud-standard-4-ubuntu-2404
     timeout-minutes: 150
     permissions:
@@ -196,14 +185,14 @@ jobs:
   # the gate's result and the numbers it merged, which `plan` checks against the batch.
   report:
     needs: [select, gate]
-    if: always() && needs.select.result == 'success'
-      && needs.select.outputs.count != '' && needs.select.outputs.count != '0'
+    if: ${{ always() && needs.select.result == 'success' && needs.select.outputs.count != '' && needs.select.outputs.count != '0' }}
     runs-on: ubicloud-standard-2-ubuntu-2404
     permissions:
       contents: read
       statuses: write
       pull-requests: write
       issues: write
+      actions: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -222,6 +211,7 @@ jobs:
           cargo xtask queue plan --repo "$GITHUB_REPOSITORY" --batch batch.json --merge merge.json \
             --result "$RESULT" --run-id "$GITHUB_RUN_ID" --run-url "$RUN_URL" > plan.json
       - name: write statuses, comments and labels
+        id: write
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -246,8 +236,15 @@ jobs:
                   -f "labels[]=$(jq -r .label <<<"$a")" > /dev/null
                 echo "- #$pr labelled $(jq -r .label <<<"$a")" >> "$GITHUB_STEP_SUMMARY" ;;
               remove_label)
-                # Not carrying the label is fine (404).
-                gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$pr/labels/$(jq -r .label <<<"$a")" > /dev/null 2>&1 || true ;;
+                # Not carrying the label is fine (404); any other failure stops the series, which
+                # would otherwise pick the same pull request again.
+                label=$(jq -r .label <<<"$a")
+                if ! gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$pr/labels/$label" > /dev/null 2> err.txt \
+                  && ! grep -q 'HTTP 404' err.txt; then
+                  cat err.txt
+                  echo "::error::could not remove $label from #$pr"
+                  exit 1
+                fi ;;
               *)
                 echo "::error::unknown action $kind"; exit 1 ;;
             esac
@@ -258,3 +255,13 @@ jobs:
             echo "Failed: $fail" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
+          echo "next=true" >> "$GITHUB_OUTPUT"
+      # The next batch, if labels remain: the new run waits until this one ends. Only after a
+      # plan without `fail`, whose labels took the batch out of the queue, so the next run cannot
+      # pick the same batch. A dispatch with the job's token starts a run, unlike its label
+      # changes; a run that finds no labelled pull request ends at `select`.
+      - name: start the next run
+        if: ${{ steps.write.outputs.next == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/queue.yml/dispatches" -f ref=main

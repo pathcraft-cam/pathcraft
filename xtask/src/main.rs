@@ -105,7 +105,7 @@ commands:
                    lists every crash, out-of-memory input and timeout and fails on one. Needs
                    a nightly toolchain with cargo-fuzz; not part of `ci` (docs/workflow.md,
                    \"Fuzzing\")
-  queue select [--after-run <id>] | gated --head <sha> | plan --batch <f> --merge <f>
+  queue select | gated --head <sha> | plan --batch <f> --merge <f>
         --result <r> --run-id <id> --run-url <url>      [--repo <owner/name>]
                    the merge queue's decisions (D80; docs/workflow.md, \"Merge queue\"),
                    read through `gh api` and printed as JSON: `select` the next batch of

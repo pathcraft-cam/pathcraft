@@ -87,10 +87,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     let api = Gh { repo };
     let out = match cmd.as_str() {
-        "select" => {
-            let after = opts.value("--after-run").map(parse_u64).transpose()?;
-            select(&api, after)?.to_json()
-        }
+        "select" => select(&api)?.to_json(),
         "plan" => {
             let batch = read_json(opts.need("--batch")?)?;
             let batch = Batch::from_json(&batch)?;
@@ -327,24 +324,8 @@ impl Batch {
     }
 }
 
-/// Picks the next batch. After a run of the queue itself (`after_run`), only when that run's
-/// report job succeeded: a run that tested nothing, or whose report failed, does not start
-/// another, so the queue cannot loop on itself.
-pub fn select(api: &dyn Api, after_run: Option<u64>) -> Result<Batch, String> {
-    if let Some(id) = after_run {
-        let jobs = api.get(&format!("actions/runs/{id}/jobs?per_page=100"))?;
-        let jobs = array(jobs.get("jobs").unwrap_or(&Value::Null), "run jobs")?;
-        let reported = jobs.iter().any(|j| {
-            j.get("name").and_then(Value::as_str) == Some("report")
-                && j.get("conclusion").and_then(Value::as_str) == Some("success")
-        });
-        if !reported {
-            return Ok(Batch::none(format!(
-                "run {id} reported no batch: nothing follows it"
-            )));
-        }
-    }
-
+/// Picks the next batch.
+pub fn select(api: &dyn Api) -> Result<Batch, String> {
     let pulls = paged(api, &format!("pulls?state=open&base={BASE_BRANCH}"))?;
     // (single?, label time, number, head, label)
     let mut eligible: Vec<(bool, Option<String>, u64, String, String)> = Vec::new();
@@ -1337,7 +1318,7 @@ mod tests {
                 &[(LABEL_QUEUE, &t), ("other", "2026-01-01T00:00:00Z")],
             );
         }
-        let b = select(&f, None).unwrap();
+        let b = select(&f).unwrap();
         assert_eq!(numbers(&b), vec![16, 15, 14, 13, 12]);
         assert!(!b.single);
         assert_eq!(b.base, Some(sha('b')));
@@ -1365,7 +1346,7 @@ mod tests {
                 (LABEL_SINGLE, "2026-12-06T10:00:00Z"),
             ],
         );
-        let b = select(&f, None).unwrap();
+        let b = select(&f).unwrap();
         assert_eq!(numbers(&b), vec![3]);
         assert!(b.single);
         assert_eq!(b.prs[0].label, LABEL_SINGLE);
@@ -1400,7 +1381,7 @@ mod tests {
         check(&mut f, &sha('4'), json!([]));
         green(&mut f, &sha('6'));
         labelled(&mut f, 6, &[(LABEL_QUEUE, "2026-12-06T09:00:00Z")]);
-        let b = select(&f, None).unwrap();
+        let b = select(&f).unwrap();
         assert_eq!(numbers(&b), vec![6]);
         let skipped: Vec<u64> = b.skipped.iter().map(|(n, _)| *n).collect();
         assert_eq!(skipped, vec![1, 2, 3, 4]);
@@ -1411,44 +1392,22 @@ mod tests {
     #[test]
     fn select_with_nothing_ready_is_empty() {
         let f = queue_fixture(vec![pr(5, &["bug"], false, &sha('5'))]);
-        let b = select(&f, None).unwrap();
+        let b = select(&f).unwrap();
         assert!(b.prs.is_empty() && b.base.is_none() && b.note.is_some());
-    }
-
-    #[test]
-    fn select_after_a_run_follows_only_a_reported_batch() {
-        let mut f = queue_fixture(vec![pr(1, &[LABEL_QUEUE], false, &sha('1'))]);
-        green(&mut f, &sha('1'));
-        labelled(&mut f, 1, &[(LABEL_QUEUE, "2026-12-06T09:00:00Z")]);
-        f.set(
-            "actions/runs/7/jobs?per_page=100",
-            json!({"jobs": [{"name": "select", "conclusion": "success"},
-                            {"name": "gate", "conclusion": "skipped"},
-                            {"name": "report", "conclusion": "skipped"}]}),
-        );
-        f.set(
-            "actions/runs/8/jobs?per_page=100",
-            json!({"jobs": [{"name": "report", "conclusion": "success"}]}),
-        );
-        let b = select(&f, Some(7)).unwrap();
-        assert!(b.prs.is_empty(), "{b:?}");
-        let b = select(&f, Some(8)).unwrap();
-        assert_eq!(numbers(&b), vec![1]);
-        assert!(select(&f, Some(9)).is_err());
     }
 
     #[test]
     fn select_rejects_hostile_lists() {
         let mut f = queue_fixture(vec![json!({"number": "1"})]);
-        assert!(select(&f, None).is_err());
+        assert!(select(&f).is_err());
         f.set(
             "pulls?state=open&base=main&per_page=100&page=1",
             json!({"x": 1}),
         );
-        assert!(select(&f, None).is_err());
+        assert!(select(&f).is_err());
         let mut f = queue_fixture(vec![pr(1, &[LABEL_QUEUE], false, "not-a-sha")]);
         green(&mut f, "not-a-sha");
-        assert!(select(&f, None).is_err());
+        assert!(select(&f).is_err());
         // An endless list stops after MAX_PAGES pages.
         let mut f = Fixture::default();
         let full: Vec<Value> = (0..PER_PAGE)
@@ -1460,7 +1419,7 @@ mod tests {
                 Value::Array(full.clone()),
             );
         }
-        assert!(select(&f, None).is_err_and(|e| e.contains("pages")));
+        assert!(select(&f).is_err_and(|e| e.contains("pages")));
     }
 
     #[test]
