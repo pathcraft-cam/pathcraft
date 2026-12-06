@@ -1012,6 +1012,15 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Repair the mesh (close its holes) in the program that made it and import it again.",
     ),
     e(
+        "part_not_held",
+        "Part cut free despite tabs",
+        "A part beside a profile tab is no longer joined to the stock at the tab's top when the \
+         program ends: the tabs leave no bridge, so the part comes loose and can be thrown at the \
+         tool.",
+        "Make the tabs wider than the tool, move them off corners, or add tabs, and check that no \
+         other cut runs through them.",
+    ),
+    e(
         "unexpected_leftover",
         "Material left over",
         "After the program, material stays above the finished part (plus its allowance) by more \
