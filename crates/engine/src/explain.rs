@@ -667,6 +667,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Check the location; use a finer step or a finishing pass if the feature matters.",
     ),
     e(
+        "edge_pass_reduced",
+        "Stock-edge pass shortened",
+        "A Z-level pockets each level up to the stock's outline, so its outermost pass runs along \
+         the stock edge; where the pass inside it already reaches the edge, the edge pass is left \
+         out, or cut only at the stock's corners, where the pass inside leaves a sliver.",
+        "Nothing to do; the stock is cleared to its edge and corners as before.",
+    ),
+    e(
         "small_leftover",
         "Leftover crumbs left",
         "A rest operation clears what earlier operations left, but leaves pieces smaller than \
