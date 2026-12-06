@@ -862,6 +862,11 @@ Items that belong to no work package yet. Remove an item when a package takes it
   retry of `zlevel::adaptive::off`. Its kept pieces are grown one by one and the grown pieces
   overlap (two come within about 0.07 mm of each other beside the face's hole edge), which the
   difference with the face does not take; uniting them before the difference is the fix to try.
+- An offset can still come back as a curve that crosses itself at a point between its vertices,
+  without an error: `pinched_cases()` case 358 of `crates/geom/src/offset/tests.rs` (a run of
+  short arcs of about the tool's radius, shrunk by 4), the one invalid offset the test
+  `offsets_of_the_comparison_cases_are_valid_regions` keeps listed. Golden rule 2 wants an
+  error or a valid region; checking the curves an offset builds for crossings is the fix to try.
 
 **Rest machining and feed modulation**
 
