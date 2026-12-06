@@ -1039,3 +1039,75 @@ fn dead_end_tips_and_residue_are_bounded() {
         Err(GeomError::OffsetFailed { .. })
     ));
 }
+
+/// [`square_with_arc`] with its arc split into `parts` arcs of equal sweep, one after another.
+fn square_with_arcs(line: f64, r: f64, sweep: f64, parts: usize, size: f64) -> Region {
+    let each = sweep / parts as f64;
+    let chord = 2.0 * r * m::sin(each / 2.0).abs();
+    let mut vs = vec![Vertex::line(v(0.0, 0.0))];
+    let mut p = v(line, 0.0);
+    for k in 0..parts {
+        vs.push(Vertex::arc(p, m::tan(each / 4.0)));
+        let dir = each * k as f64 + each / 2.0;
+        p = p + v(chord * m::cos(dir), chord * m::sin(dir));
+    }
+    vs.push(Vertex::line(p));
+    vs.push(Vertex::line(v(size, p.y + (size - p.x) * m::tan(sweep))));
+    vs.push(Vertex::line(v(size, size)));
+    vs.push(Vertex::line(v(0.0, size)));
+    region(Polyline::new(vs, true).unwrap(), vec![])
+}
+
+/// Several arcs in a row, each inverted past its centre, between two lines (as the material a
+/// level of the corpus hemisphere left has them, at stepover 0.15 and step-down 0.5: runs of
+/// arcs a few µm long, of radius 3.6, shrunk by the tool's radius of 4). No corner cut spans a
+/// run; its raw offsets stay for the distance test, and the result is that of the same arc in
+/// one piece.
+#[test]
+fn a_run_of_inverted_arcs_between_two_lines_closes() {
+    let one = off(&square_with_arcs(5.0, 0.5, -2e-3, 1, 10.0), 1.0);
+    for parts in [2, 3, 7] {
+        let r = square_with_arcs(5.0, 0.5, -2e-3, parts, 10.0);
+        let grown = off(&r, 1.0);
+        assert_eq!(grown.len(), 1, "{parts} arcs");
+        assert_eq!(needle(&grown), None, "{parts} arcs");
+        assert!(
+            close(total_area(&grown), total_area(&one), 1e-9),
+            "{parts} arcs: {} against {}",
+            total_area(&grown),
+            total_area(&one)
+        );
+    }
+}
+
+/// A sliver hole the material of a level of the corpus hemisphere had (stepover 0.15,
+/// step-down 0.5, z = -14.5; reduced from the level's 1951 vertices to the three that still
+/// failed), grown by the tool's radius. At its tip, an arc 0.33 µm long of radius 3.6 is
+/// inverted past its centre, and its neighbours turn back on each other there, so no corner cut
+/// spans it. Its raw offset stays for the distance test: dropped, it left a gap, and offsetting
+/// failed to close the curve. The result is the one the distance test alone gives.
+#[test]
+fn an_inverted_arc_at_a_sharp_corner_is_kept_for_the_distance_test() {
+    let hole = Polyline::new(
+        vec![
+            Vertex::arc(
+                v(5.186875227282169, 34.56516592276591),
+                2.2955376036395984e-5,
+            ),
+            Vertex::arc(
+                v(5.186986905617152, 34.565476555691426),
+                -4.213357114934465e-6,
+            ),
+            Vertex::arc(
+                v(5.3704013514440625, 35.07511917545726),
+                -0.0014874906858385114,
+            ),
+        ],
+        true,
+    )
+    .unwrap();
+    let grown = offset_loops(&[hole], 4.0, OffsetLimits::default()).unwrap();
+    assert_eq!(grown.len(), 1);
+    let area = grown[0].signed_area().unwrap();
+    assert!(close(area, -54.6014114985499, 1e-9), "{area}");
+}

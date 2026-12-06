@@ -16,7 +16,8 @@
 //! leaving a point with one tangent separate as (κ₁ − κ₂)s²/2). The same parameter cut trims
 //! a nearly straight reflex corner of a line and an arc or of two arcs, and the corner the two
 //! neighbours of an arc inverted past its centre make (no point of an inverted arc's raw offset
-//! lies on the offset curve). What is left of such an overlap is dropped, within a stated
+//! lies on the offset curve, which drops it there; where no cut spans it, its raw offset stays
+//! for the distance test). What is left of such an overlap is dropped, within a stated
 //! bound: a piece of a closed curve that doubles back and is at most 4·STITCH_EPS (4e-6 mm)
 //! long, a tip that long at a dead end, and an open chain at most twice that long. A dropped
 //! piece runs out and back along the curve, so it encloses no area; the curve moves by at most
@@ -179,10 +180,19 @@ fn raw_curve(
     for i in 0..n {
         if let Some(Some(o)) = offs.get(i) {
             // Kept between the cuts of its corners: `i` before it, `i + 1` after it. An arc
-            // inverted past its centre is never kept (`inverted`).
+            // inverted past its centre (`inverted`) is dropped where its neighbours' cut across
+            // it exists. Where none does (at a sharp corner, where the cut does not apply, or in
+            // a run of inverted arcs), it is kept whole, for the distance test to judge:
+            // dropped, it would leave a gap the curve cannot close across.
             let lo = cut_at(i).map_or(0.0, |c| c.on_next);
             let hi = cut_at(after(i)).map_or(1.0, |c| c.on_prev);
-            let keep = if is_inv(i) { (1.0, 0.0) } else { (lo, hi) };
+            let keep = if !is_inv(i) {
+                (lo, hi)
+            } else if cut_at(after((i + n - 1) % n)).is_some() {
+                (1.0, 0.0)
+            } else {
+                (0.0, 1.0)
+            };
             push(out, *o, keep, limit)?;
         }
         let j = (i + 1) % n;
