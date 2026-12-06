@@ -2020,7 +2020,7 @@ the oracle's input: a plane, or a cylinder (a point, the axis, `safe_r`) about t
   `Indexed` block per run of operations at one position, a `Reorient` (with the angle as its
   hint) between positions, on the clearance surface. `ir::validate` checks that the axis
   changes only there and that arcs lie normal to it.
-* **Drawings (proposed, open: D65).** A 2D operation at an index reads its drawing in the
+* **Drawings (D65).** A 2D operation at an index reads its drawing in the
   operation frame: the drawing's plane is the plane normal to the tool axis, through the
   rotary axis, so one drawing serves every face of a prism. A rotary setup is verified against
   its `verify_part` or its 3D operations' part; without either it is `unsupported` (the derived
