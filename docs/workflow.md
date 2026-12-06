@@ -169,25 +169,27 @@ How the owner uses it:
    running or red is left out (the run summary says why); add the label again, or run the
    workflow by hand, once they are green.
 2. Nothing else. The queue merges up to 5 labelled pull requests, in the order they were
-   labelled, onto `main` in the runner and runs the full gate on the result. On a green batch it
-   merges them into `main` in that order, each with a merge commit pinned to its tested head,
-   and only while `main` is still at the batch's base (or at its own previous merge), so that
-   `main` gets exactly the tested tree. Each merged head carries the commit status
-   `merge-queue` (`batch <run> base <main> prs <numbers>`), a comment and `queue-passed`.
-   - `main` moved meanwhile: nothing is merged; the pull requests stay in the queue and are
-     tested again on the new `main`.
-   - A pull request closed or pushed to after testing, or a merge GitHub refuses: the queue
-     stops there and says in comments what landed. The ones after it stay in the queue; one
-     pushed to stays too (its new head needs green checks), one GitHub refused with its tested
-     head leaves it.
-   - A pull request that does not merge cleanly in the runner is dropped with a comment and
-     loses its label.
+   labelled, onto `main` in the runner and runs the full gate on the result. A green batch lands
+   whole, in one push: the queue re-creates the same merges of the same heads onto the batch's
+   base, checks that the tree is the one it tested, and pushes it to `main` without force, so
+   `main` gets exactly the tested tree or nothing; GitHub then shows each pull request merged.
+   Each one carries the commit status `merge-queue` (`batch <run> base <main> prs <numbers>`), a
+   comment and `queue-passed`. Nothing lands, and the batch stays in the queue, when:
+   - `main` moved meanwhile (the push is rejected): the next run tests it on the new `main`;
+   - a pull request was closed or pushed to after testing: that one leaves the queue;
+   - the re-created tree differs, or the push is refused otherwise: the run fails and the queue
+     waits for the owner;
+   - a pull request changes `.github/workflows/`, which the workflow's token may not push: that
+     one gets `queue-passed` and the owner merges it by hand with its tested head.
+
+   A pull request that does not merge cleanly in the runner is dropped with a comment and loses
+   its label.
 3. A red batch of several gives each pull request `queue-single`, and the following runs test
    them one at a time; nothing is needed from the owner. A pull request with `queue-failed`
    needs a fix: once its checks are green again, add `merge-queue`.
 4. **Decline:** close the pull request, or remove its label and say why in a comment.
 
-The queue's merges are made with the workflow's token, so they start no push run of `ci.yml`:
+The queue pushes with the workflow's token, so its landings start no push run of `ci.yml`:
 what lands is the tree the queue tested, and the nightly full run covers `main` (while reduced
 CI holds, only with `FULL_CI`, D46; otherwise run `ci` by hand on `main`). A pull request
 the owner merges by hand starts the push run, which skips its full check only while every merge

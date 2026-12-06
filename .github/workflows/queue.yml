@@ -13,31 +13,37 @@
 # `cargo xtask ci --no-deny` with the STEP corpus plus cargo deny on the merged tree. The gate
 # job pushes nothing.
 #
-# The report job (`cargo xtask queue plan`): on a green batch it merges the pull requests in the
-# tested order, each with a merge commit pinned to its tested head (`sha`), and only while main
-# is where the batch's base or its own previous merge left it, so that main gets exactly the
-# tested tree. Each merged head gets the commit status `merge-queue` (success, `batch <run> base
-# <main> prs <numbers>`, linking the run), a comment, and `queue-passed` for `merge-queue`. If
-# main moved, nothing is merged and the batch stays in the queue; a pull request closed or pushed
-# to after testing, or a merge GitHub refuses, stops the merging there (`cargo xtask queue
-# requeue`), and the ones after it stay in the queue. On a red batch of several, each pull
-# request gets `queue-single` and is tested alone next; a red single gets a failure status and
-# `queue-failed`. A dropped pull request gets a comment and loses its label. Merges made with the
-# workflow's token start no push run of ci.yml: what lands is the tested tree, and the nightly
-# full run covers main (under reduced CI only with FULL_CI, D46).
+# The report job (`cargo xtask queue plan`): a green batch lands whole, in one push. The job
+# re-creates the gate's `--no-ff` merges of the same heads, in the same order, onto the batch's
+# base, checks that the tree is the one the gate wrote before any pull request code ran, and
+# pushes it to main without force; GitHub then marks each pull request merged. Each one gets the
+# commit status `merge-queue` (success, `batch <run> base <main> prs <numbers>`, linking the
+# run), a comment, and `queue-passed` for `merge-queue`. Nothing lands, and the batch stays in
+# the queue (`cargo xtask queue requeue`), when main moved (the push is rejected), when the tree
+# differs or the push is refused otherwise (the report then fails and no next run starts), or
+# when a pull request was closed or pushed to after testing (that one leaves the queue). A pull
+# request that changes `.github/workflows/` passes for a hand merge, because the workflow's token
+# may not push workflow files. On a red batch of several, each pull request gets `queue-single`
+# and is tested alone next; a red single gets a failure status and `queue-failed`. A dropped pull
+# request gets a comment and loses its label. A push with the workflow's token starts no push run
+# of ci.yml: what lands is the tested tree, and the nightly full run covers main (under reduced
+# CI only with FULL_CI, D46).
 #
 # Runs start when `merge-queue` or `queue-single` is added, by hand, and from the report job:
 # after it reported a batch it starts the next run (`workflow_dispatch`), which waits in the
-# concurrency group and takes the next batch while labels remain. Every report merges, takes a
-# pull request out of the queue, or finds that main moved, so the series ends. The workflow file
+# concurrency group and takes the next batch while labels remain. Every report lands its batch,
+# takes a pull request out of the queue, or finds that main moved, so the series ends. The workflow file
 # and xtask come from main, never from a pull request.
 #
 # Security: `pull_request_target` runs with secrets, so only the gate job runs pull request code,
 # with a read-only token (`contents: read`) and the read-only corpus deploy key, and passes on
-# only the numbers it merged. `select` has a read-only token. `report`, the only job that can
-# write (merges with `contents: write`, statuses, comments and labels, and `actions: write` to
-# start the next run), checks out and builds main only and runs no pull request code. Neither
-# builds with rust-cache, which pull request code in the gate job could have written.
+# only its merge outcome, written before that code runs. `select` has a read-only token.
+# `report`, the only job that can write (the push to main with `contents: write`, statuses,
+# comments and labels, and `actions: write` to start the next run), builds xtask from the batch's
+# base only and runs no pull request code: it re-creates the merges with `git merge`, which runs
+# no repository code, in a worktree outside its checkout, and its token reaches git only on the
+# fetch and push command lines. Neither builds with rust-cache, which pull request code in the
+# gate job could have written.
 name: queue
 
 on:
@@ -110,7 +116,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       # Each head by its SHA, in the batch's order. The token reaches git only through this
-      # step's command line; it is not left in the checkout for the pull requests' code.
+      # step's command line; it is not left in the checkout for the pull requests' code. The
+      # outcome (merged numbers, their heads and the merged tree) is this step's output, written
+      # before any pull request code runs, which cannot change it afterwards; the report job
+      # lands exactly this tree.
       - name: merge the batch
         id: merge
         env:
@@ -122,22 +131,26 @@ jobs:
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
           echo "::add-mask::$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
           merged='[]'
+          heads='[]'
           dropped='[]'
           while read -r n sha; do
             if ! git -c http.extraheader="$auth" fetch --no-tags --quiet origin "$sha"; then
               dropped=$(jq -c --argjson n "$n" '. + [{number: $n, reason: "fetch"}]' <<<"$dropped")
             elif git merge --no-ff --no-edit -m "merge queue: #$n ($sha)" "$sha"; then
               merged=$(jq -c --argjson n "$n" '. + [$n]' <<<"$merged")
+              heads=$(jq -c --arg h "$sha" '. + [$h]' <<<"$heads")
             else
               git merge --abort
               dropped=$(jq -c --argjson n "$n" '. + [{number: $n, reason: "conflict"}]' <<<"$dropped")
             fi
           done < <(jq -r '.prs[] | "\(.number) \(.head)"' <<<"$BATCH")
-          echo "merge=$(jq -cn --argjson m "$merged" --argjson d "$dropped" '{merged: $m, dropped: $d}')" >> "$GITHUB_OUTPUT"
+          if [ "$merged" = '[]' ]; then tree=null; else tree="\"$(git rev-parse 'HEAD^{tree}')\""; fi
+          echo "merge=$(jq -cn --argjson m "$merged" --argjson h "$heads" --argjson t "$tree" --argjson d "$dropped" \
+            '{merged: $m, heads: $h, tree: $t, dropped: $d}')" >> "$GITHUB_OUTPUT"
           if [ "$merged" = '[]' ]; then echo "any=false" >> "$GITHUB_OUTPUT"; else echo "any=true" >> "$GITHUB_OUTPUT"; fi
           {
             echo "## Merge queue: merged tree"
-            echo "Merged: $merged; dropped: $dropped"
+            echo "Merged: $merged; dropped: $dropped; tree: $tree"
             echo
             git log --oneline --first-parent -n 7 | sed 's/^/    /'
           } >> "$GITHUB_STEP_SUMMARY"
@@ -188,9 +201,11 @@ jobs:
         if: ${{ always() && steps.merge.outputs.any == 'true' }}
         run: df -h / && du -sh target
 
-  # Statuses, comments, labels and merges (`cargo xtask queue plan`, `requeue`). Builds main's
-  # xtask only; reads the gate's result and the numbers it merged, which `plan` checks against
-  # the batch.
+  # The landing, statuses, comments and labels (`cargo xtask queue plan`, `requeue`). Builds
+  # main's xtask only, from the batch's base; reads the gate's result and outcome, which `plan`
+  # checks against the batch. The landing re-creates the gate's merges in a separate worktree
+  # outside this checkout (`git merge` runs no repository code), so xtask is never built from
+  # pull request code here.
   report:
     needs: [select, gate]
     if: ${{ always() && needs.select.result == 'success' && needs.select.outputs.count != '' && needs.select.outputs.count != '0' }}
@@ -204,6 +219,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ fromJSON(needs.select.outputs.batch).base }}
+          fetch-depth: 0
           persist-credentials: false
       - run: rustup show active-toolchain
       - name: plan the report
@@ -214,29 +231,76 @@ jobs:
           RESULT: ${{ needs.gate.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          printf '%s' "$BATCH" > batch.json
-          printf '%s' "$MERGE" > merge.json
-          cargo xtask queue plan --repo "$GITHUB_REPOSITORY" --batch batch.json --merge merge.json \
-            --result "$RESULT" --run-id "$GITHUB_RUN_ID" --run-url "$RUN_URL" > plan.json
-      # In the plan's order. A merge first checks that main is where the batch's base or the
-      # previous merge left it; when it is not, or GitHub refuses the merge, nothing more of
-      # the plan is written and `requeue` says what follows for the pull requests from that
-      # one on.
-      - name: write statuses, comments, labels and merges
+          printf '%s' "$BATCH" > "$RUNNER_TEMP/batch.json"
+          printf '%s' "$MERGE" > "$RUNNER_TEMP/merge.json"
+          cargo xtask queue plan --repo "$GITHUB_REPOSITORY" --batch "$RUNNER_TEMP/batch.json" \
+            --merge "$RUNNER_TEMP/merge.json" --result "$RESULT" --run-id "$GITHUB_RUN_ID" \
+            --run-url "$RUN_URL" > "$RUNNER_TEMP/plan.json"
+      # In the plan's order; the landing is its first action. When the landing does not happen,
+      # nothing more of the plan is written and `requeue` says what follows. The token reaches
+      # git only through the fetch and push command lines.
+      - name: land, then write statuses, comments and labels
         id: write
         env:
           GH_TOKEN: ${{ github.token }}
+          TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           echo "## Merge queue: report" >> "$GITHUB_STEP_SUMMARY"
-          expect=$(jq -r .base batch.json)
-          stop_pr=''
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          echo "::add-mask::$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
           stop_args=()
+          # Re-creates the gate's merges onto the base and pushes them to main without force.
+          land() {
+            local base tree wt got
+            base=$(jq -r .base <<<"$1")
+            tree=$(jq -r .tree <<<"$1")
+            wt="$RUNNER_TEMP/land"
+            git worktree add --quiet --detach "$wt" "$base"
+            git -C "$wt" config user.name "pathcraft merge queue"
+            git -C "$wt" config user.email "41898099+github-actions[bot]@users.noreply.github.com"
+            while read -r m; do
+              local sha
+              sha=$(jq -r .sha <<<"$m")
+              if ! git -C "$wt" -c http.extraheader="$auth" fetch --no-tags --quiet origin "$sha" \
+                || ! git -C "$wt" merge --quiet --no-ff -m "$(jq -r .message <<<"$m")" "$sha"; then
+                stop_args=(--tree ""); return 0
+              fi
+            done < <(jq -c '.merges[]' <<<"$1")
+            got=$(git -C "$wt" rev-parse 'HEAD^{tree}')
+            if [ "$got" != "$tree" ]; then stop_args=(--tree "$got"); return 0; fi
+            if git -C "$wt" -c http.extraheader="$auth" push --quiet origin HEAD:refs/heads/main 2> push.txt; then
+              echo "- landed on main as $(git -C "$wt" rev-parse --short HEAD) (tree ${tree:0:7})" >> "$GITHUB_STEP_SUMMARY"
+              return 0
+            fi
+            cat push.txt
+            main=$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha) || main=''
+            if [ -n "$main" ] && [ "$main" != "$base" ]; then stop_args=(--main-moved "$main")
+            else stop_args=(--push-refused "push: $(head -c 400 push.txt)"); fi
+          }
           apply() {
             while read -r a; do
               kind=$(jq -r .kind <<<"$a")
               pr=$(jq -r '.pr // empty' <<<"$a")
               case "$kind" in
+                land)
+                  if [ "$2" != plan ]; then echo "::error::a landing outside the plan"; exit 1; fi
+                  land "$a"
+                  if [ "${#stop_args[@]}" -gt 0 ]; then return 0; fi ;;
+                expect_merged)
+                  # GitHub marks a pull request merged once its head is on main; give it a minute.
+                  merged=false
+                  for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+                    merged=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq .merged) || merged=false
+                    if [ "$merged" = true ]; then break; fi
+                    sleep 5
+                  done
+                  if [ "$merged" != true ]; then
+                    echo "::warning::#$pr is on main but GitHub does not show it merged yet"
+                    echo "- #$pr landed, not yet shown merged" >> "$GITHUB_STEP_SUMMARY"
+                  else
+                    echo "- #$pr merged" >> "$GITHUB_STEP_SUMMARY"
+                  fi ;;
                 status)
                   sha=$(jq -r .sha <<<"$a")
                   gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" \
@@ -262,36 +326,21 @@ jobs:
                     echo "::error::could not remove $label from #$pr"
                     exit 1
                   fi ;;
-                merge)
-                  if [ "$2" != merges ]; then echo "::error::a merge outside the plan"; exit 1; fi
-                  sha=$(jq -r .sha <<<"$a")
-                  main=$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha) || main=''
-                  if [ -z "$main" ]; then
-                    stop_pr=$pr; stop_args=(--error "main could not be read"); return 0
-                  elif [ "$main" != "$expect" ]; then
-                    stop_pr=$pr; stop_args=(--main-moved "$main"); return 0
-                  fi
-                  if out=$(gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$pr/merge" -f sha="$sha" \
-                      -f merge_method=merge -f commit_title="$(jq -r .title <<<"$a")" 2>&1); then
-                    expect=$(jq -r .sha <<<"$out")
-                    echo "- merged #$pr (${sha:0:7}) as ${expect:0:7}" >> "$GITHUB_STEP_SUMMARY"
-                  else
-                    echo "$out"
-                    stop_pr=$pr; stop_args=(--error "merge: $out"); return 0
-                  fi ;;
                 *)
                   echo "::error::unknown action $kind"; exit 1 ;;
               esac
             done < <(jq -c '.actions[]' "$1")
           }
-          apply plan.json merges
-          if [ -n "$stop_pr" ]; then
-            echo "- stopped before merging #$stop_pr" >> "$GITHUB_STEP_SUMMARY"
-            cargo xtask queue requeue --repo "$GITHUB_REPOSITORY" --batch batch.json --merge merge.json \
-              --failed "$stop_pr" "${stop_args[@]}" --run-id "$GITHUB_RUN_ID" --run-url "$RUN_URL" > requeue.json
-            apply requeue.json
+          apply "$RUNNER_TEMP/plan.json" plan
+          fail=$(jq -r '.fail // empty' "$RUNNER_TEMP/plan.json")
+          if [ "${#stop_args[@]}" -gt 0 ]; then
+            echo "- nothing landed: ${stop_args[*]}" >> "$GITHUB_STEP_SUMMARY"
+            cargo xtask queue requeue --repo "$GITHUB_REPOSITORY" --batch "$RUNNER_TEMP/batch.json" \
+              --merge "$RUNNER_TEMP/merge.json" "${stop_args[@]}" --run-id "$GITHUB_RUN_ID" \
+              --run-url "$RUN_URL" > "$RUNNER_TEMP/requeue.json"
+            apply "$RUNNER_TEMP/requeue.json" requeue
+            fail=$(jq -r '.fail // empty' "$RUNNER_TEMP/requeue.json")
           fi
-          fail=$(jq -r '.fail // empty' plan.json)
           if [ -n "$fail" ]; then
             echo "::error::$fail"
             echo "Failed: $fail" >> "$GITHUB_STEP_SUMMARY"
@@ -299,9 +348,9 @@ jobs:
           fi
           echo "next=true" >> "$GITHUB_OUTPUT"
       # The next batch, if labels remain: the new run waits until this one ends. Only after a
-      # plan without `fail`, whose writes took the batch out of the queue or left it for a main
+      # report without `fail`: its writes took the batch out of the queue, or left it for a main
       # that moved, so the next run cannot pick the same batch on the same main. A dispatch with
-      # the job's token starts a run, unlike its label changes and merges; a run that finds no
+      # the job's token starts a run, unlike its label changes and its push; a run that finds no
       # labelled pull request ends at `select`.
       - name: start the next run
         if: ${{ steps.write.outputs.next == 'true' }}

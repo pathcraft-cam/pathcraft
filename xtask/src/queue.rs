@@ -6,14 +6,15 @@
 //!   (the earliest labelled one, alone), or else up to [`MAX_BATCH`] labelled `merge-queue`, in
 //!   the order the label was added. A pull request is taken only when the latest [`CHECK`] and
 //!   [`OWNER_PATHS`] checks of its head passed.
-//! - `plan` turns the gate's outcome into the statuses, comments, label changes and merges the
-//!   report job writes. A green batch is merged in the tested order, each pull request pinned to
-//!   its tested head, and only while `main` is still at the batch's base, so that what lands is
-//!   the tested tree. A pull request closed or pushed to after testing stops the merging there;
-//!   the ones after it stay in the queue.
-//! - `requeue` answers a merge the report job could not make (main moved meanwhile, or GitHub
-//!   refused it): nothing more is merged, and the pull requests from that one on are commented
-//!   and stay in the queue, except one GitHub refused with its tested head, which leaves it.
+//! - `plan` turns the gate's outcome into the statuses, comments, label changes and the landing
+//!   the report job writes. A green batch lands whole, in one push: the report job re-creates the
+//!   gate's merges of the same heads in the same order onto the batch's base, checks that the
+//!   tree is the one the gate tested, and pushes it to `main` without force, so `main` gets
+//!   exactly the tested tree or nothing. A batch whose base is no longer `main`, or with a pull
+//!   request closed or pushed to after testing, does not land.
+//! - `requeue` answers a landing that did not happen (main moved, so the push was rejected; the
+//!   re-created tree differs from the gate's; the push was refused otherwise): nothing landed,
+//!   and the batch's pull requests are commented and stay in the queue.
 //! - `gated` decides whether a push to `main` was already gated: walking the first-parent history
 //!   from the pushed commit back to a batch's base, every commit must have merged (a merge
 //!   commit's second parent, or a squash merge's pull request head) a head that carries a
@@ -107,13 +108,21 @@ pub fn run(args: &[String]) -> Result<(), String> {
             let batch = Batch::from_json(&read_json(opts.need("--batch")?)?)?;
             let merge = read_merge(opts.need("--merge")?)?
                 .ok_or_else(|| "queue requeue: --merge is empty".to_owned())?;
-            let stop = match (opts.value("--main-moved"), opts.value("--error")) {
-                (Some(sha), None) => Stop::MainMoved(sha.to_owned()),
-                (None, Some(e)) => Stop::Refused(e.to_owned()),
-                _ => return Err("queue requeue: one of --main-moved or --error".to_owned()),
+            let stop = match (
+                opts.value("--main-moved"),
+                opts.value("--tree"),
+                opts.value("--push-refused"),
+            ) {
+                (Some(sha), None, None) => Stop::MainMoved(sha.to_owned()),
+                (None, Some(t), None) => Stop::TreeMismatch(t.to_owned()),
+                (None, None, Some(e)) => Stop::PushRefused(e.to_owned()),
+                _ => {
+                    return Err(
+                        "queue requeue: one of --main-moved, --tree or --push-refused".to_owned(),
+                    );
+                }
             };
-            let failed = parse_u64(opts.need("--failed")?)?;
-            requeue(&api, &batch, &merge, failed, &stop, &run_info(&opts)?)?.to_json()
+            requeue(&batch, &merge, &stop, &run_info(&opts)?)?.to_json()
         }
         // Never fails on the API: an error means the full check runs.
         "gated" => {
@@ -482,10 +491,15 @@ fn label_time(api: &dyn Api, number: u64, label: &str) -> Result<Option<String>,
 // ---------------------------------------------------------------------------------------------
 // plan
 
-/// What the gate job's merge step did: merged in order, and dropped with a reason.
+/// What the gate job's merge step did, written before any pull request code ran: merged in
+/// order, with the heads it merged and the resulting tree, and dropped with a reason.
 #[derive(Debug, PartialEq, Eq)]
 pub struct MergeOutcome {
     pub merged: Vec<u64>,
+    /// The head merged for each of `merged`, in the same order.
+    pub heads: Vec<String>,
+    /// The merged tree (`git rev-parse HEAD^{tree}`), when anything merged.
+    pub tree: Option<String>,
     pub dropped: Vec<(u64, Drop)>,
 }
 
@@ -516,7 +530,34 @@ impl MergeOutcome {
             };
             dropped.push((u64_at(d, &["number"], WHAT)?, why));
         }
-        Ok(MergeOutcome { merged, dropped })
+        let heads = array(v.get("heads").unwrap_or(&Value::Null), WHAT)?
+            .iter()
+            .map(|h| match h.as_str() {
+                Some(h) if is_sha(h) => Ok(h.to_owned()),
+                _ => Err(format!("{WHAT}: head {h} is no SHA")),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if heads.len() != merged.len() {
+            return Err(format!(
+                "{WHAT}: {} heads for {} merged",
+                heads.len(),
+                merged.len()
+            ));
+        }
+        let tree = match v.get("tree") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(t)) if is_sha(t) => Some(t.clone()),
+            Some(t) => return Err(format!("{WHAT}: tree {t} is no SHA")),
+        };
+        if tree.is_none() != merged.is_empty() {
+            return Err(format!("{WHAT}: a tree goes with merged pull requests"));
+        }
+        Ok(MergeOutcome {
+            merged,
+            heads,
+            tree,
+            dropped,
+        })
     }
 }
 
@@ -547,14 +588,27 @@ pub enum Action {
         pr: u64,
         label: String,
     },
-    /// Merge the pull request with a merge commit, only with head `sha`, and only while `main` is
-    /// where the batch's base or the previous merge of this plan left it; else the report job
-    /// stops and asks [`requeue`].
-    Merge {
-        pr: u64,
-        sha: String,
-        title: String,
+    /// Land the batch in one push: onto `base`, merge each head with `--no-ff` and its message,
+    /// in order; the tree must be `tree`; push to `main` without force. When any of this fails
+    /// the report job writes nothing more of the plan and asks [`requeue`]. Always the plan's
+    /// first action.
+    Land {
+        base: String,
+        tree: String,
+        merges: Vec<LandMerge>,
     },
+    /// Check that GitHub marks the pull request merged now that its head is on `main`.
+    ExpectMerged {
+        pr: u64,
+    },
+}
+
+/// One merge of a landing.
+#[derive(Debug, PartialEq, Eq)]
+pub struct LandMerge {
+    pub pr: u64,
+    pub sha: String,
+    pub message: String,
 }
 
 /// The report job's writes, and a reason to fail the job once they are done.
@@ -584,9 +638,14 @@ impl Plan {
                 Action::RemoveLabel { pr, label } => {
                     json!({"kind": "remove_label", "pr": pr, "label": label})
                 }
-                Action::Merge { pr, sha, title } => {
-                    json!({"kind": "merge", "pr": pr, "sha": sha, "title": title})
+                Action::Land { base, tree, merges } => {
+                    let merges: Vec<Value> = merges
+                        .iter()
+                        .map(|m| json!({"pr": m.pr, "sha": m.sha, "message": m.message}))
+                        .collect();
+                    json!({"kind": "land", "base": base, "tree": tree, "merges": merges})
                 }
+                Action::ExpectMerged { pr } => json!({"kind": "expect_merged", "pr": pr}),
             })
             .collect();
         json!({"actions": actions, "fail": self.fail}).to_string()
@@ -702,6 +761,10 @@ pub fn plan(
     if numbers != merge.merged {
         return Err("plan: merged out of the batch's order".to_owned());
     }
+    // The gate merged the heads the batch named, nothing else.
+    if merged.iter().map(|p| &p.head).ne(merge.heads.iter()) {
+        return Err("plan: the gate merged other heads than the batch's".to_owned());
+    }
     if merged.is_empty() {
         return Ok(Plan {
             actions,
@@ -711,6 +774,9 @@ pub fn plan(
     let desc = description(run.id, &base, &numbers);
     match result {
         "success" => {
+            let Some(tree) = merge.tree.clone() else {
+                return Err("plan: a green batch without the gate's tree".to_owned());
+            };
             // What lands must be the tested tree: main still at the base, and each head as tested.
             let main = api.get(&format!("branches/{BASE_BRANCH}"))?;
             let now = sha_at(&main, &["commit", "sha"], "branch")?;
@@ -719,7 +785,7 @@ pub fn plan(
                     actions.push(Action::Comment {
                         pr: p.number,
                         body: format!(
-                            "Batch {} ({} on main {}) passed the full gate, but main is now {}: nothing was merged, so that main only gets a tree the queue tested. This pull request stays in the queue and is tested again on the new main: {}",
+                            "Batch {} ({} on main {}) passed the full gate, but main is now {}: nothing landed, so that main only gets a tree the queue tested. This pull request stays in the queue and is tested again on the new main: {}",
                             run.id, pr_list(&numbers), short(&base), short(&now), run.url
                         ),
                     });
@@ -729,77 +795,156 @@ pub fn plan(
                     fail: None,
                 });
             }
-            let mut stopped: Option<u64> = None;
+            let mut changed = Vec::new();
             for p in &merged {
-                if let Some(k) = stopped {
-                    actions.push(Action::Comment {
-                        pr: p.number,
-                        body: format!(
-                            "Batch {} passed the full gate, but #{k} before this pull request changed after testing, so the queue stopped merging there. This pull request was not merged; it stays in the queue and is tested again on the new main: {}",
-                            run.id, run.url
-                        ),
-                    });
-                    continue;
-                }
                 let pr = api.get(&format!("pulls/{}", p.number))?;
                 let head = sha_at(&pr, &["head", "sha"], "pull request")?;
                 let open = pr.get("state").and_then(Value::as_str) == Some("open");
-                if open && head == p.head {
-                    actions.push(Action::Status {
-                        sha: p.head.clone(),
-                        state: "success",
-                        description: desc.clone(),
-                        target_url: run.url.clone(),
-                    });
-                    actions.push(Action::Merge {
+                if !open || head != p.head {
+                    changed.push((p.number, open, head));
+                }
+            }
+            if !changed.is_empty() {
+                let which: Vec<u64> = changed.iter().map(|c| c.0).collect();
+                for p in &merged {
+                    match changed.iter().find(|c| c.0 == p.number) {
+                        Some((_, true, head)) => {
+                            actions.push(Action::Comment {
+                                pr: p.number,
+                                body: format!(
+                                    "Batch {} passed with this pull request's head {}, but its head is now {}, which was not tested, so the batch did not land. Add `{LABEL_QUEUE}` again once its checks are green: {}",
+                                    run.id, short(&p.head), short(head), run.url
+                                ),
+                            });
+                            actions.push(Action::RemoveLabel {
+                                pr: p.number,
+                                label: p.label.clone(),
+                            });
+                        }
+                        Some((_, false, _)) => {
+                            actions.push(Action::Comment {
+                                pr: p.number,
+                                body: format!(
+                                    "Batch {} passed with this pull request, but it was closed meanwhile, so the batch did not land: {}",
+                                    run.id, run.url
+                                ),
+                            });
+                            actions.push(Action::RemoveLabel {
+                                pr: p.number,
+                                label: p.label.clone(),
+                            });
+                        }
+                        None => actions.push(Action::Comment {
+                            pr: p.number,
+                            body: format!(
+                                "Batch {} passed the full gate, but {} changed after testing, so the batch did not land. This pull request stays in the queue and is tested again without it: {}",
+                                run.id, pr_list(&which), run.url
+                            ),
+                        }),
+                    }
+                }
+                return Ok(Plan {
+                    actions,
+                    fail: None,
+                });
+            }
+            // The workflow's token may not push changes to workflow files (GitHub refuses them
+            // without the `workflows` permission, which that token cannot have): such a pull
+            // request passes, and the owner merges it by hand.
+            let mut by_hand = Vec::new();
+            for p in &merged {
+                if touches_workflows(api, p.number)? {
+                    by_hand.push(p.number);
+                }
+            }
+            if !by_hand.is_empty() {
+                for p in &merged {
+                    if by_hand.contains(&p.number) {
+                        actions.push(Action::Status {
+                            sha: p.head.clone(),
+                            state: "success",
+                            description: desc.clone(),
+                            target_url: run.url.clone(),
+                        });
+                        actions.push(Action::Comment {
+                            pr: p.number,
+                            body: format!(
+                                "Batch {} ({} on main {}) passed the full gate, but this pull request changes `.github/workflows/`, which the queue's token may not push. Merge it by hand with its tested head {}; nothing of the batch landed: {}",
+                                run.id, pr_list(&numbers), short(&base), short(&p.head), run.url
+                            ),
+                        });
+                        actions.push(Action::RemoveLabel {
+                            pr: p.number,
+                            label: p.label.clone(),
+                        });
+                        actions.push(Action::RemoveLabel {
+                            pr: p.number,
+                            label: LABEL_FAILED.to_owned(),
+                        });
+                        actions.push(Action::AddLabel {
+                            pr: p.number,
+                            label: LABEL_PASSED,
+                        });
+                    } else {
+                        actions.push(Action::Comment {
+                            pr: p.number,
+                            body: format!(
+                                "Batch {} passed the full gate, but {} changes workflow files and is merged by hand, so the batch did not land. This pull request stays in the queue and is tested again without it: {}",
+                                run.id, pr_list(&by_hand), run.url
+                            ),
+                        });
+                    }
+                }
+                return Ok(Plan {
+                    actions,
+                    fail: None,
+                });
+            }
+            // The landing first: nothing below is written unless the whole batch is on main.
+            let mut written = vec![Action::Land {
+                base: base.clone(),
+                tree,
+                merges: merged
+                    .iter()
+                    .map(|p| LandMerge {
                         pr: p.number,
                         sha: p.head.clone(),
-                        title: format!(
+                        message: format!(
                             "Merge pull request #{} (merge queue batch {})",
                             p.number, run.id
                         ),
-                    });
-                    actions.push(Action::Comment {
-                        pr: p.number,
-                        body: format!(
-                            "Merged by the queue: batch {} passed the full gate (`cargo xtask ci` with the STEP corpus, and cargo deny) on main {} with {} merged in that order, and this pull request was merged with its tested head {}: {}",
-                            run.id, short(&base), pr_list(&numbers), short(&p.head), run.url
-                        ),
-                    });
-                    actions.push(Action::RemoveLabel {
-                        pr: p.number,
-                        label: p.label.clone(),
-                    });
-                    actions.push(Action::RemoveLabel {
-                        pr: p.number,
-                        label: LABEL_FAILED.to_owned(),
-                    });
-                    actions.push(Action::AddLabel {
-                        pr: p.number,
-                        label: LABEL_PASSED,
-                    });
-                } else {
-                    stopped = Some(p.number);
-                    let body = if open {
-                        format!(
-                            "Batch {} passed with this pull request's head {}, but its head is now {}, which was not tested, so it was not merged. Add `{LABEL_QUEUE}` again once its check is green: {}",
-                            run.id,
-                            short(&p.head),
-                            short(&head),
-                            run.url
-                        )
-                    } else {
-                        format!(
-                            "Batch {} passed with this pull request, but it was closed meanwhile, so it was not merged: {}",
-                            run.id, run.url
-                        )
-                    };
-                    actions.push(Action::Comment { pr: p.number, body });
-                    actions.push(Action::RemoveLabel {
-                        pr: p.number,
-                        label: p.label.clone(),
-                    });
-                }
+                    })
+                    .collect(),
+            }];
+            written.append(&mut actions);
+            let mut actions = written;
+            for p in &merged {
+                actions.push(Action::ExpectMerged { pr: p.number });
+                actions.push(Action::Status {
+                    sha: p.head.clone(),
+                    state: "success",
+                    description: desc.clone(),
+                    target_url: run.url.clone(),
+                });
+                actions.push(Action::Comment {
+                    pr: p.number,
+                    body: format!(
+                        "Merged by the queue in batch {}: it passed the full gate (`cargo xtask ci` with the STEP corpus, and cargo deny) on main {} with {} merged in that order, and that tree landed on main in one push, with this pull request's tested head {}: {}",
+                        run.id, short(&base), pr_list(&numbers), short(&p.head), run.url
+                    ),
+                });
+                actions.push(Action::RemoveLabel {
+                    pr: p.number,
+                    label: p.label.clone(),
+                });
+                actions.push(Action::RemoveLabel {
+                    pr: p.number,
+                    label: LABEL_FAILED.to_owned(),
+                });
+                actions.push(Action::AddLabel {
+                    pr: p.number,
+                    label: LABEL_PASSED,
+                });
             }
             Ok(Plan {
                 actions,
@@ -871,95 +1016,100 @@ pub fn plan(
     }
 }
 
+/// Whether the pull request changes a file under `.github/workflows/` (also by renaming one).
+fn touches_workflows(api: &dyn Api, number: u64) -> Result<bool, String> {
+    let files = paged(api, &format!("pulls/{number}/files"))?;
+    for f in &files {
+        let name = str_at(f, &["filename"], "pull request file")?;
+        let old = f.get("previous_filename").and_then(Value::as_str);
+        if name.starts_with(".github/workflows/")
+            || old.is_some_and(|o| o.starts_with(".github/workflows/"))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 // ---------------------------------------------------------------------------------------------
 // requeue
 
-/// Why the report job stopped merging.
+/// Why a landing did not happen.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Stop {
-    /// `main` was not where the batch's base or the previous merge left it (its SHA then).
+    /// The push was rejected because `main` moved from the base (its SHA then).
     MainMoved(String),
-    /// GitHub refused the merge (its message).
-    Refused(String),
+    /// The re-created merges gave another tree than the gate's (that tree), or did not merge.
+    TreeMismatch(String),
+    /// The push failed with `main` still at the base (git's message).
+    PushRefused(String),
 }
 
-/// The writes after the report job stopped before merging `failed`: the merges before it landed,
-/// nothing after it does. The pull requests from `failed` on are commented and stay in the
-/// queue, so the next run tests them on the new main; only one that GitHub refused with its
-/// tested head, still open, leaves the queue, so that the same refusal does not repeat.
+/// The writes after a landing that did not happen: nothing landed, and every pull request of the
+/// batch is commented and stays in the queue. When main moved, the next run tests them on the
+/// new main. A tree mismatch or a refused push says that something is wrong with the queue
+/// itself: the report then fails, so that no next run starts before the owner looks.
 pub fn requeue(
-    api: &dyn Api,
     batch: &Batch,
     merge: &MergeOutcome,
-    failed: u64,
     stop: &Stop,
     run: &RunInfo,
 ) -> Result<Plan, String> {
     if !run.url.starts_with("https://") || run.url.chars().any(char::is_control) {
         return Err(format!("requeue: run URL {:?}", run.url));
     }
-    let Some(pos) = merge.merged.iter().position(|n| *n == failed) else {
-        return Err(format!("requeue: #{failed} was not merged in the gate"));
+    let one_line = |msg: &str| -> String {
+        msg.chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .take(300)
+            .collect::<String>()
+            .trim()
+            .to_owned()
     };
-    let (landed, rest) = merge.merged.split_at(pos);
-    let reason = match stop {
-        Stop::MainMoved(sha) if is_sha(sha) => format!("main moved to {}", short(sha)),
-        Stop::MainMoved(sha) => return Err(format!("requeue: main {sha:?} is no SHA")),
-        Stop::Refused(msg) => {
-            // GitHub's message, on one line and short.
-            let msg: String = msg
-                .chars()
-                .map(|c| if c.is_control() { ' ' } else { c })
-                .take(300)
-                .collect();
-            format!("GitHub refused the merge: {}", msg.trim())
+    let (reason, fail) = match stop {
+        Stop::MainMoved(sha) if is_sha(sha) => (
+            format!(
+                "main moved to {} meanwhile, so the push was rejected",
+                short(sha)
+            ),
+            None,
+        ),
+        Stop::TreeMismatch(tree) if is_sha(tree) || tree.is_empty() => (
+            format!(
+                "re-creating the gate's merges gave the tree {} instead of {}",
+                if tree.is_empty() {
+                    "(none: a merge stopped)"
+                } else {
+                    short(tree)
+                },
+                merge.tree.as_deref().map_or("(none)", short)
+            ),
+            Some("the landing's tree differs from the gate's; nothing landed".to_owned()),
+        ),
+        Stop::PushRefused(msg) => (
+            format!("the push to main was refused: {}", one_line(msg)),
+            Some("the push to main was refused; nothing landed".to_owned()),
+        ),
+        Stop::MainMoved(x) | Stop::TreeMismatch(x) => {
+            return Err(format!("requeue: {x:?} is no SHA"));
         }
-    };
-    let landed_text = if landed.is_empty() {
-        "Nothing of the batch was merged.".to_owned()
-    } else {
-        format!("Merged before it: {}.", pr_list(landed))
     };
     let mut actions = Vec::new();
-    for n in rest {
-        let Some(p) = batch.prs.iter().find(|p| p.number == *n) else {
+    for n in &merge.merged {
+        if !batch.prs.iter().any(|p| p.number == *n) {
             return Err(format!("requeue: #{n} is not in the batch"));
-        };
-        let mut leaves = false;
-        if *n == failed && matches!(stop, Stop::Refused(_)) {
-            let pr = api.get(&format!("pulls/{n}"))?;
-            let head = sha_at(&pr, &["head", "sha"], "pull request")?;
-            let open = pr.get("state").and_then(Value::as_str) == Some("open");
-            leaves = !open || head == p.head;
         }
-        let body = if *n == failed && leaves {
-            format!(
-                "Batch {} passed the full gate, but the queue could not merge this pull request ({reason}). {landed_text} It leaves the queue; add `{LABEL_QUEUE}` again once the cause is fixed: {}",
-                run.id, run.url
-            )
-        } else if *n == failed {
-            format!(
-                "Batch {} passed the full gate, but the queue could not merge this pull request ({reason}). {landed_text} It stays in the queue and is tested again on the new main: {}",
-                run.id, run.url
-            )
-        } else {
-            format!(
-                "Batch {} passed the full gate, but the queue stopped before this pull request: #{failed} could not be merged ({reason}). {landed_text} This pull request was not merged; it stays in the queue and is tested again on the new main: {}",
-                run.id, run.url
-            )
-        };
-        actions.push(Action::Comment { pr: *n, body });
-        if leaves {
-            actions.push(Action::RemoveLabel {
-                pr: *n,
-                label: p.label.clone(),
-            });
-        }
+        actions.push(Action::Comment {
+            pr: *n,
+            body: format!(
+                "Batch {} ({}) passed the full gate, but it did not land: {reason}. Nothing of the batch was merged; this pull request stays in the queue: {}",
+                run.id,
+                pr_list(&merge.merged),
+                run.url
+            ),
+        });
     }
-    Ok(Plan {
-        actions,
-        fail: None,
-    })
+    Ok(Plan { actions, fail })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1713,18 +1863,32 @@ mod tests {
                 json!({"number": n, "state": "open", "head": {"sha": sha(*c)}}),
             );
         }
+        for (n, _) in prs {
+            f.set(
+                &format!("pulls/{n}/files?per_page=100&page=1"),
+                json!([{"filename": "crates/x/src/lib.rs"}]),
+            );
+        }
         f.set("branches/main", json!({"commit": {"sha": sha('b')}}));
         f
     }
 
-    fn merges(p: &Plan) -> Vec<(u64, &str, &str)> {
-        p.actions
-            .iter()
-            .filter_map(|a| match a {
-                Action::Merge { pr, sha, title } => Some((*pr, sha.as_str(), title.as_str())),
-                _ => None,
-            })
-            .collect()
+    /// A landing's merges: (pr, sha, message).
+    type Merges<'a> = Vec<(u64, &'a str, &'a str)>;
+
+    /// The plan's landing: (base, tree, merges).
+    fn landing(p: &Plan) -> Option<(&str, &str, Merges<'_>)> {
+        p.actions.iter().find_map(|a| match a {
+            Action::Land { base, tree, merges } => Some((
+                base.as_str(),
+                tree.as_str(),
+                merges
+                    .iter()
+                    .map(|m| (m.pr, m.sha.as_str(), m.message.as_str()))
+                    .collect(),
+            )),
+            _ => None,
+        })
     }
 
     fn adds(p: &Plan, pr: u64) -> Vec<&'static str> {
@@ -1772,15 +1936,27 @@ mod tests {
             .collect()
     }
 
+    /// The heads the tests' batches give their pull requests (see `batch`).
+    fn test_head(n: u64) -> String {
+        match n {
+            370 => sha('1'),
+            382 => sha('2'),
+            385 => sha('3'),
+            n => sha(char::from_digit((n % 10) as u32, 10).unwrap_or('0')),
+        }
+    }
+
     fn outcome(merged: &[u64], dropped: &[(u64, Drop)]) -> MergeOutcome {
         MergeOutcome {
             merged: merged.to_vec(),
+            heads: merged.iter().map(|n| test_head(*n)).collect(),
+            tree: (!merged.is_empty()).then(|| sha('e')),
             dropped: dropped.to_vec(),
         }
     }
 
     #[test]
-    fn a_green_batch_gets_statuses_order_and_labels() {
+    fn a_green_batch_lands_whole_and_then_gets_statuses_comments_and_labels() {
         let prs = [(370, '1'), (382, '2'), (385, '3')];
         let p = plan(
             &heads(&prs),
@@ -1791,17 +1967,12 @@ mod tests {
         );
         let Ok(p) = p else { panic!("{p:?}") };
         assert_eq!(p.fail, None);
-        let s = statuses(&p);
-        assert_eq!(s.len(), 3);
-        for (i, (sha_, state, desc)) in s.iter().enumerate() {
-            assert_eq!(*sha_, sha(prs[i].1));
-            assert_eq!(*state, "success");
-            assert_eq!(*desc, "batch 123 base bbbbbbb prs 370,382,385");
-        }
-        // Merged in the tested order, each pinned to its tested head.
-        let m = merges(&p);
+        // The landing comes first: the gate's tree, onto the base, the tested heads in order.
+        assert!(matches!(p.actions[0], Action::Land { .. }));
+        let (base, tree, merges) = landing(&p).unwrap();
+        assert_eq!((base, tree), (sha('b').as_str(), sha('e').as_str()));
         assert_eq!(
-            m,
+            merges,
             vec![
                 (
                     370,
@@ -1820,40 +1991,41 @@ mod tests {
                 ),
             ]
         );
+        assert_eq!(
+            p.actions
+                .iter()
+                .filter(|a| matches!(a, Action::Land { .. }))
+                .count(),
+            1
+        );
+        let s = statuses(&p);
+        assert_eq!(s.len(), 3);
+        for (i, (sha_, state, desc)) in s.iter().enumerate() {
+            assert_eq!(*sha_, sha(prs[i].1));
+            assert_eq!(*state, "success");
+            assert_eq!(*desc, "batch 123 base bbbbbbb prs 370,382,385");
+        }
         for (n, _) in prs {
+            assert!(p.actions.contains(&Action::ExpectMerged { pr: n }));
             assert_eq!(adds(&p, n), vec![LABEL_PASSED]);
             assert_eq!(removes(&p, n), vec![LABEL_QUEUE, LABEL_FAILED]);
             let c = comments(&p, n);
             assert_eq!(c.len(), 1);
-            assert!(c[0].starts_with("Merged by the queue"), "{}", c[0]);
+            assert!(
+                c[0].starts_with("Merged by the queue in batch 123"),
+                "{}",
+                c[0]
+            );
             assert!(
                 c[0].contains("#370, #382, #385 merged in that order"),
                 "{}",
                 c[0]
             );
         }
-        // Per pull request: its status, then the merge, and only then what says it merged, so a
-        // merge the report job cannot make leaves no comment or label claiming it.
-        let kinds: Vec<&str> = p
-            .actions
-            .iter()
-            .take(6)
-            .map(|a| match a {
-                Action::Status { .. } => "status",
-                Action::Merge { .. } => "merge",
-                Action::Comment { .. } => "comment",
-                Action::AddLabel { .. } => "add",
-                Action::RemoveLabel { .. } => "remove",
-            })
-            .collect();
-        assert_eq!(
-            kinds,
-            vec!["status", "merge", "comment", "remove", "remove", "add"]
-        );
     }
 
     #[test]
-    fn main_moved_after_the_gate_merges_nothing_and_requeues() {
+    fn main_moved_after_the_gate_lands_nothing_and_requeues() {
         let prs = [(1, '1'), (2, '2')];
         let mut f = heads(&prs);
         f.set("branches/main", json!({"commit": {"sha": sha('c')}}));
@@ -1866,7 +2038,7 @@ mod tests {
         );
         let Ok(p) = p else { panic!("{p:?}") };
         assert_eq!(p.fail, None);
-        assert!(merges(&p).is_empty() && statuses(&p).is_empty());
+        assert!(landing(&p).is_none() && statuses(&p).is_empty());
         for n in [1, 2] {
             // Still labelled `merge-queue`: the next run tests it on the new main.
             assert!(adds(&p, n).is_empty() && removes(&p, n).is_empty());
@@ -1946,7 +2118,7 @@ mod tests {
     }
 
     #[test]
-    fn a_head_moved_during_the_run_is_not_passed() {
+    fn a_head_moved_during_the_run_lands_nothing() {
         let prs = [(1, '1'), (2, '2')];
         let mut now = heads(&prs);
         now.set(
@@ -1961,19 +2133,50 @@ mod tests {
             &run_info(),
         );
         let Ok(p) = p else { panic!("{p:?}") };
-        assert_eq!(adds(&p, 1), vec![LABEL_PASSED]);
-        assert!(adds(&p, 2).is_empty());
+        assert!(landing(&p).is_none() && statuses(&p).is_empty());
+        // #2 leaves the queue (its new head needs its checks and the label again); #1 stays.
         assert_eq!(removes(&p, 2), vec![LABEL_QUEUE]);
         assert!(comments(&p, 2)[0].contains("9999999"));
-        assert_eq!(merges(&p).len(), 1);
-        assert_eq!(merges(&p)[0].0, 1);
+        assert!(removes(&p, 1).is_empty() && adds(&p, 1).is_empty());
+        assert!(comments(&p, 1)[0].contains("#2 changed"));
     }
 
     #[test]
-    fn a_changed_pull_request_stops_the_merging_and_the_rest_stay_queued() {
+    fn a_workflow_change_passes_for_a_hand_merge_and_nothing_lands() {
+        let prs = [(1, '1'), (2, '2')];
+        let mut f = heads(&prs);
+        f.set(
+            "pulls/2/files?per_page=100&page=1",
+            json!([{"filename": "docs/x.md"}, {"filename": ".github/workflows/queue.yml"}]),
+        );
+        let p = plan(
+            &f,
+            &batch(&prs, LABEL_QUEUE),
+            Some(&outcome(&[1, 2], &[])),
+            "success",
+            &run_info(),
+        );
+        let Ok(p) = p else { panic!("{p:?}") };
+        assert!(landing(&p).is_none());
+        assert_eq!(adds(&p, 2), vec![LABEL_PASSED]);
+        assert_eq!(statuses(&p).len(), 1);
+        assert!(comments(&p, 2)[0].contains("Merge it by hand"));
+        assert!(adds(&p, 1).is_empty() && removes(&p, 1).is_empty());
+        assert!(comments(&p, 1)[0].contains("#2 changes workflow files"));
+        // A rename out of the workflows directory counts too.
+        f.set(
+            "pulls/2/files?per_page=100&page=1",
+            json!([{"filename": "old.yml", "previous_filename": ".github/workflows/x.yml"}]),
+        );
+        assert!(touches_workflows(&f, 2).unwrap());
+        f.set("pulls/2/files?per_page=100&page=1", json!([{"name": 1}]));
+        assert!(touches_workflows(&f, 2).is_err());
+    }
+
+    #[test]
+    fn a_closed_pull_request_lands_nothing() {
         let prs = [(1, '1'), (2, '2'), (3, '3')];
         let mut now = heads(&prs);
-        // #2 was closed (declined) while the batch ran.
         now.set(
             "pulls/2",
             json!({"number": 2, "state": "closed", "head": {"sha": sha('2')}}),
@@ -1986,108 +2189,73 @@ mod tests {
             &run_info(),
         );
         let Ok(p) = p else { panic!("{p:?}") };
-        let merged: Vec<u64> = merges(&p).iter().map(|m| m.0).collect();
-        assert_eq!(merged, vec![1]);
+        assert!(landing(&p).is_none());
         assert!(comments(&p, 2)[0].contains("closed"));
-        // #3 was tested on top of #2: not merged, no status, still labelled.
-        assert!(adds(&p, 3).is_empty() && removes(&p, 3).is_empty());
-        assert!(comments(&p, 3)[0].contains("#2"));
-        assert_eq!(statuses(&p).len(), 1);
+        assert_eq!(removes(&p, 2), vec![LABEL_QUEUE]);
+        for n in [1, 3] {
+            assert!(adds(&p, n).is_empty() && removes(&p, n).is_empty());
+        }
     }
 
     #[test]
-    fn a_failed_merge_mid_batch_requeues_the_rest() {
+    fn a_landing_that_did_not_happen_requeues_the_batch() {
         let prs = [(1, '1'), (2, '2'), (3, '3')];
         let b = batch(&prs, LABEL_QUEUE);
-        let o = outcome(&[1, 2, 3], &[]);
-        // GitHub refused #2 with its tested head: #2 leaves the queue, #3 stays.
-        let p = requeue(
-            &heads(&prs),
-            &b,
-            &o,
-            2,
-            &Stop::Refused("Pull Request is not mergeable\n(HTTP 405)".to_owned()),
-            &run_info(),
-        );
-        let Ok(p) = p else { panic!("{p:?}") };
-        assert!(comments(&p, 1).is_empty() && removes(&p, 1).is_empty());
-        assert_eq!(removes(&p, 2), vec![LABEL_QUEUE]);
-        let c = comments(&p, 2)[0];
-        assert!(
-            c.contains("Merged before it: #1.") && c.contains("leaves the queue"),
-            "{c}"
-        );
-        assert!(c.contains("not mergeable (HTTP 405)"), "{c}");
-        assert!(removes(&p, 3).is_empty());
-        assert!(comments(&p, 3)[0].contains("stays in the queue"));
-        assert!(p.actions.iter().all(|a| !matches!(a, Action::Merge { .. })));
-
-        // Its head moved after testing (the 409 case): it stays in the queue too.
-        let mut moved = heads(&prs);
-        moved.set(
-            "pulls/2",
-            json!({"number": 2, "state": "open", "head": {"sha": sha('9')}}),
-        );
-        let p = requeue(
-            &moved,
-            &b,
-            &o,
-            2,
-            &Stop::Refused("409".to_owned()),
-            &run_info(),
-        )
-        .unwrap();
-        assert!(removes(&p, 2).is_empty());
-        assert!(comments(&p, 2)[0].contains("stays in the queue"));
-
-        // Main moved before the first merge: nothing landed, everything stays.
-        let p = requeue(
-            &heads(&prs),
-            &b,
-            &o,
-            1,
-            &Stop::MainMoved(sha('c')),
-            &run_info(),
-        )
-        .unwrap();
-        for n in [1, 2, 3] {
-            assert!(removes(&p, n).is_empty());
+        let o = outcome(&[1, 3], &[(2, Drop::Conflict)]);
+        let r = run_info();
+        // The push was rejected because main moved: everything stays queued, the series goes on.
+        let p = requeue(&b, &o, &Stop::MainMoved(sha('c')), &r).unwrap();
+        assert_eq!(p.fail, None);
+        for n in [1, 3] {
+            assert!(removes(&p, n).is_empty() && adds(&p, n).is_empty());
             let c = comments(&p, n)[0];
             assert!(
-                c.contains("Nothing of the batch was merged") && c.contains("ccccccc"),
+                c.contains("main moved to ccccccc") && c.contains("stays in the queue"),
                 "{c}"
             );
         }
+        // #2 was dropped by the gate and handled by the plan, not here.
+        assert!(comments(&p, 2).is_empty());
+        // A different tree, or a refused push with main unmoved: stays queued, and the report
+        // fails, so that no next run starts before the owner looks.
+        let p = requeue(&b, &o, &Stop::TreeMismatch(sha('d')), &r).unwrap();
+        assert!(p.fail.is_some());
+        assert!(comments(&p, 1)[0].contains("ddddddd instead of eeeeeee"));
+        let p = requeue(&b, &o, &Stop::TreeMismatch(String::new()), &r).unwrap();
+        assert!(p.fail.is_some() && comments(&p, 1)[0].contains("a merge stopped"));
+        let p = requeue(
+            &b,
+            &o,
+            &Stop::PushRefused("remote: Permission denied\nfatal: unable to access".to_owned()),
+            &r,
+        )
+        .unwrap();
+        assert!(p.fail.is_some());
+        assert!(comments(&p, 3)[0].contains("Permission denied fatal"));
+        assert!(
+            p.actions
+                .iter()
+                .all(|a| matches!(a, Action::Comment { .. }))
+        );
     }
 
     #[test]
     fn a_hostile_requeue_is_an_error() {
         let prs = [(1, '1'), (2, '2')];
         let b = batch(&prs, LABEL_QUEUE);
-        let f = heads(&prs);
         let o = outcome(&[1, 2], &[]);
         let r = run_info();
-        assert!(requeue(&f, &b, &o, 9, &Stop::Refused(String::new()), &r).is_err());
-        assert!(requeue(&f, &b, &o, 1, &Stop::MainMoved("main".to_owned()), &r).is_err());
-        assert!(
-            requeue(
-                &f,
-                &b,
-                &outcome(&[1, 7], &[]),
-                1,
-                &Stop::MainMoved(sha('c')),
-                &r
-            )
-            .is_err()
-        );
+        assert!(requeue(&b, &o, &Stop::MainMoved("main".to_owned()), &r).is_err());
+        assert!(requeue(&b, &o, &Stop::TreeMismatch("x".to_owned()), &r).is_err());
+        assert!(requeue(&b, &outcome(&[1, 7], &[]), &Stop::MainMoved(sha('c')), &r).is_err());
         let bad_url = RunInfo {
             id: 1,
             url: "http://x".to_owned(),
         };
-        assert!(requeue(&f, &b, &o, 1, &Stop::MainMoved(sha('c')), &bad_url).is_err());
+        assert!(requeue(&b, &o, &Stop::MainMoved(sha('c')), &bad_url).is_err());
         // A long message with control characters is cut to one line.
         let long = format!("{}\u{7}end", "x".repeat(1000));
-        let p = requeue(&f, &b, &o, 2, &Stop::Refused(long), &r).unwrap();
+        let p = requeue(&b, &o, &Stop::PushRefused(long), &r).unwrap();
         let c = comments(&p, 2)[0];
         assert!(c.len() < 800 && !c.chars().any(char::is_control), "{c}");
     }
@@ -2136,6 +2304,31 @@ mod tests {
             .is_err()
         );
         assert!(MergeOutcome::from_json(&json!({"merged": ["1"], "dropped": []})).is_err());
+        // The gate's heads and tree: SHAs, one head per merged number, a tree with merges only.
+        let h = sha('1');
+        let t = sha('e');
+        assert!(
+            MergeOutcome::from_json(
+                &json!({"merged": [1], "heads": [h], "tree": t, "dropped": []})
+            )
+            .is_ok()
+        );
+        for bad in [
+            json!({"merged": [1], "heads": [], "tree": t, "dropped": []}),
+            json!({"merged": [1], "heads": ["main"], "tree": t, "dropped": []}),
+            json!({"merged": [1], "heads": [h], "tree": null, "dropped": []}),
+            json!({"merged": [1], "heads": [h], "tree": "HEAD", "dropped": []}),
+            json!({"merged": [], "heads": [], "tree": t, "dropped": []}),
+        ] {
+            assert!(MergeOutcome::from_json(&bad).is_err(), "{bad}");
+        }
+        // Heads other than the batch's, or a green batch without a tree.
+        let mut other = outcome(&[1, 2], &[]);
+        other.heads[1] = sha('9');
+        assert!(plan(&f, &b, Some(&other), "success", &run_info()).is_err());
+        let mut treeless = outcome(&[1, 2], &[]);
+        treeless.tree = None;
+        assert!(plan(&f, &b, Some(&treeless), "success", &run_info()).is_err());
     }
 
     #[test]

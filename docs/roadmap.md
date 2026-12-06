@@ -18,10 +18,10 @@ every corpus job; `.github/workflows/ci.yml`). The **full gate**, the full `carg
 the STEP corpus (read with a read-only deploy key; the run fails when that gate cannot run) and
 cargo deny, runs once per batch in the label-driven **merge queue**
 (`.github/workflows/queue.yml`, [workflow.md](workflow.md#merge-queue)) on the batch merged onto
-`main` in the runner, and merges a green batch itself, each pull request pinned to its tested
-head and only while `main` is at the batch's base, so that `main` gets exactly the tested tree
-(owner, 2026-12-06, D83: the owner's `merge-queue` label is the approval, because GitHub's merge
-queue, auto-merge and approving reviews are not available here). The queue's merges start no
+`main` in the runner, and lands a green batch itself, in one push of the re-created merges
+onto the batch's base, without force and only with the tested tree, so that `main` gets exactly
+the tested tree or nothing (owner, 2026-12-06, D83: the owner's `merge-queue` label is the approval, because GitHub's merge
+queue, auto-merge and approving reviews are not available here). The queue's push starts no
 push run; the nightly full run covers `main` (under reduced CI only with `FULL_CI`). A push to `main` that a hand merge starts runs the
 full gate again as the fail-safe, unless every merge since a batch's base came from that one
 tested batch. Before marking a pull request ready, its author runs
