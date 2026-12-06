@@ -1331,3 +1331,42 @@ fn a_curve_of_the_offset_is_never_left_out_silently() {
         1e-3
     ));
 }
+
+/// Re-review: a piece shorter than a segment can be goes from a curve, and the vertex left
+/// carries the next piece's bulge, not the dropped piece's. A 10×10 square whose right side is
+/// a half circle out (bulge 1), reached through a stub backed off at a dead end or a line
+/// 5e-10 mm long, has the half circle's area; a 5e-10 mm arc before a straight side leaves it
+/// straight.
+#[test]
+fn a_dropped_short_piece_keeps_the_next_pieces_bulge() {
+    let seg = |a: Vec2, b: Vec2, bulge: f64, seq: usize| Piece {
+        seg: Segment { a, b, bulge },
+        seq,
+        certain: true,
+    };
+    let square = |right: Vec<Piece>| {
+        let mut pieces = vec![seg(v(0.0, 0.0), v(10.0, 0.0), 0.0, 0)];
+        pieces.extend(right);
+        pieces.push(seg(v(10.0, 10.0), v(0.0, 10.0), 0.0, 10));
+        pieces.push(seg(v(0.0, 10.0), v(0.0, 0.0), 0.0, 11));
+        let out = stitch(pieces, &[]).unwrap();
+        assert_eq!(out.len(), 1);
+        out[0].signed_area().unwrap()
+    };
+    let half = 100.0 + 12.5 * m::PI;
+    let stub = square(vec![
+        seg(v(10.0, 0.0), v(10.0, -5e-7), 0.0, 1),
+        seg(v(10.0 + 3e-10, 0.0), v(10.0, 10.0), 1.0, 2),
+    ]);
+    assert!(close(stub, half, 1e-6), "{stub}");
+    let line = square(vec![
+        seg(v(10.0, 0.0), v(10.0 + 5e-10, 0.0), 0.0, 1),
+        seg(v(10.0 + 5e-10, 0.0), v(10.0, 10.0), 1.0, 2),
+    ]);
+    assert!(close(line, half, 1e-6), "{line}");
+    let arc = square(vec![
+        seg(v(10.0, 0.0), v(10.0, 5e-10), 0.5, 1),
+        seg(v(10.0, 5e-10), v(10.0, 10.0), 0.0, 2),
+    ]);
+    assert!(close(arc, 100.0, 1e-6), "{arc}");
+}

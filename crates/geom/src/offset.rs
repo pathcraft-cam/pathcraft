@@ -712,11 +712,12 @@ fn stitch(pieces: Vec<Piece>, bridges: &[Segment]) -> Result<Vec<Polyline>, Geom
         let chain = without_needles(chain);
         let at = chain.first().map_or(end, |p| p.seg.a);
         // A piece shorter than a segment can be (a crossing split it next to its end) goes; it
-        // moves the curve by less than `MIN_SEGMENT`.
+        // moves the curve by less than `MIN_SEGMENT`. Its start stays as the next piece's start,
+        // with the next piece's bulge.
         let mut vertices: Vec<Vertex> = Vec::with_capacity(chain.len());
         for p in &chain {
-            match vertices.last() {
-                Some(last) if (p.seg.a - last.p).length() < MIN_SEGMENT => {}
+            match vertices.last_mut() {
+                Some(last) if (p.seg.a - last.p).length() < MIN_SEGMENT => last.bulge = p.seg.bulge,
                 _ => vertices.push(Vertex::arc(p.seg.a, p.seg.bulge)),
             }
         }
