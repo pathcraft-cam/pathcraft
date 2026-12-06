@@ -620,9 +620,20 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "nothing_to_cut",
         "Nothing to cut",
-        "The operation removes no material: its shape is empty or outside the stock, or its top \
-         and bottom heights leave no depth to cut.",
-        "Check the operation's part and selection, and its top and bottom heights.",
+        "The operation removes no material: its shape is empty or outside the stock, its top \
+         and bottom heights leave no depth to cut, or the earlier operations of the setup \
+         already removed everything it would cut.",
+        "Check the operation's part and selection, and its top and bottom heights; an operation \
+         whose work the earlier ones did can be disabled.",
+    ),
+    e(
+        "cleared_levels",
+        "Cleared levels skipped",
+        "A pocket skips its top levels where the earlier operations of the setup left no \
+         material within the tool's reach, so it does not cut air there. The message names the \
+         levels, or why every level is cut.",
+        "Nothing to do; the program is shorter. Reorder or disable operations if a pocket should \
+         cut those levels itself.",
     ),
     e(
         "not_drilled",
@@ -999,6 +1010,15 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "The part's mesh is not closed, so inside and outside cannot be told apart and gouges \
          cannot be checked.",
         "Repair the mesh (close its holes) in the program that made it and import it again.",
+    ),
+    e(
+        "part_not_held",
+        "Part cut free despite tabs",
+        "A part beside a profile tab is no longer joined to the stock at the tab's top when the \
+         program ends: the tabs leave no bridge, so the part comes loose and can be thrown at the \
+         tool.",
+        "Make the tabs wider than the tool, move them off corners, or add tabs, and check that no \
+         other cut runs through them.",
     ),
     e(
         "unexpected_leftover",

@@ -11,11 +11,21 @@ platform ([architecture §2](architecture.md#platforms-and-toolchain)), plus the
 exit criterion counts only once that full run on `main` is green, and is ticked with the tests or
 gate that prove it.
 
-CI (GitHub Actions, `.github/workflows/ci.yml`; the repository is private for now) has two tiers:
-a pull request runs the **quick check**, `cargo xtask ci --quick` (every gate but the full
-`cargo test`; the golden and corpus gates still run every corpus job), and every push to `main`
-runs the **full** `cargo xtask ci`. The full local run before a pull request is ready is the gate
-for tests; a red `main` is fixed before any other work. `owner-paths` refuses a pull request that
+CI (GitHub Actions; the repository is private for now) has three parts (owner, 2026-12-06,
+D80). A pull request that is ready for review runs the **quick check**, `cargo xtask ci --quick`
+(every gate but the full `cargo test` and the STEP corpus; the golden and corpus gates still run
+every corpus job; `.github/workflows/ci.yml`). The **full gate**, the full `cargo xtask ci` with
+the STEP corpus (read with a read-only deploy key; the run fails when that gate cannot run) and
+cargo deny, runs once per batch in the label-driven **merge queue**
+(`.github/workflows/queue.yml`, [workflow.md](workflow.md#merge-queue)) on the batch merged onto
+`main` in the runner; its green `merge-queue` status is what lets a pull request merge. A push to
+`main` runs the full gate again as the fail-safe, unless every merge since a batch's base came
+from that one tested batch. Before marking a pull request ready, its author runs
+`cargo xtask ci --quick` and the tests of the crates it changes. Why: the full suite takes about
+45 minutes on a 4-vCPU runner, the same as locally; running it once per batch instead of per pull
+request and again on `main` keeps runs from repeating, and a merge queue of GitHub's own is not
+available for a user account's private repository. The owner accepts that a partly merged batch
+leaves intermediate states of `main` untested. A red `main` is fixed before any other work. `owner-paths` refuses a pull request that
 mixes the oracle's paths with other files (D35). While the repository is private, pull requests
 run Linux x86_64, Windows x86_64 and wasm, and `main` plus a nightly run cover the full Tier 1
 and Tier 2 matrix. The Linux jobs run on Ubicloud's runners (4 vCPU, through the Ubicloud GitHub
@@ -23,8 +33,8 @@ app), the Windows and macOS jobs on GitHub's; the check names stay those of GitH
 
 **Reduced CI (D46, temporary).** Until Actions minutes are available again, CI runs only the
 `gates` job on Linux x86_64 plus `owner-paths`; the repository variable `FULL_CI` set to `true`
-brings the other jobs back. Meanwhile every pull request runs the full `cargo xtask ci` (with
-`cargo deny`) locally and says so in its description, and no exit criterion is ticked.
+brings the other jobs back. Cargo deny is part of the full gate (D80): it runs in the merge queue
+and on pushes to `main` the queue did not gate. No exit criterion is ticked meanwhile.
 
 Estimates are **agent-hours** (one coding agent with tool access, tests and review fixes
 included). So far they run 5–8× high: read them as relative sizes until they are recalibrated at
@@ -360,7 +370,7 @@ Exit criteria:
 - [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id`, M2f.6's area check and the byte-identical pocket script pass.
 - [ ] The owner's walkthrough of the areas, signed off in the pull request that closes M2f.
 
-## M2g — UI review 4 (≈ 66 h)
+## M2g — UI review 4 (≈ 80 h)
 
 Blocked by: —
 
@@ -376,7 +386,8 @@ open M5 packages.
 - **Bins.** Every row's bin is shown, dimmed until the row is hovered or selected.
 - **The inspector.** *Reset all* and *Close* replace *Cancel*; *Close* with unapplied changes
   asks *Apply* or *Discard* (this replaces M2c.2's "no Revert"). Each changed field has a reset
-  to its last applied value.
+  to its last applied value. *Apply* and *Reset all* show only while there are unapplied
+  changes; a new item's *Add* always shows.
 - **Selection.** The selected part's body is highlighted, not only its box. A selection is one
   state, shown in the job tree and in the 3D view both ways.
 - **Lay flat.** The candidates are the facets of the part's convex hull that the part rests on
@@ -385,15 +396,16 @@ open M5 packages.
 - **Linking.** Short gaps are linked with keep-down feed moves along the drop-cutter surface
   (architecture §3): raster finishing across a steep band, and waterline from level to level.
   On the hemisphere, raster finishing retracted 84 times inside the part and waterline 27 times
-  between levels; those links stay down. The rapid policy stays strict, and `minimum` retract
-  stays unsupported.
+  between levels; those links stay down. New profile operations keep down too, from one level
+  of a closed loop to the next (the owner, 2026-12-06). The rapid policy stays strict, and
+  `minimum` retract stays unsupported.
 - **Program bar.** The calculation, verification, simulation and export controls become one
   program bar. It is designed in a proposal the owner approves before it is built, and checked
   against D62's areas.
 
 | ID | Work package | h | Done |
 |---|---|---|---|
-| M2g.1 | Keep-down links (`retract: keep_down`, architecture §3): between two chains of a drop-cutter or waterline toolpath, a link no longer than its budget (from the tool's diameter) follows the drop-cutter surface of the part plus its allowance, as feed moves at the cut feed within the machine's limits. It is never a straight chord across a convex surface. Descents into uncut material stay within the tool's ramp limit, else the link is a full retract. Waterline levels start near the previous level's end. The UI's new drop-cutter and waterline operations and `17-hemisphere-r25` use it; the schema's default stays `full`. The golden is reviewed, the oracle judges the links like cuts, and the retracts and cycle time are measured before and after | 12 | |
+| M2g.1 | Keep-down links (`retract: keep_down`, architecture §3): between two chains of a drop-cutter or waterline toolpath, a link no longer than its budget (from the tool's diameter) follows the drop-cutter surface of the part plus its allowance, as feed moves at the cut feed within the machine's limits. It is never a straight chord across a convex surface. Descents into uncut material stay within the tool's ramp limit, else the link is a full retract. Waterline levels start near the previous level's end. The UI's new drop-cutter, waterline and profile operations (profile: the owner, 2026-12-06; a profile stays down between the levels of a closed loop) and `17-hemisphere-r25` use it; the schema's default stays `full`. The golden is reviewed, the oracle judges the links like cuts, and the retracts and cycle time are measured before and after | 12 | |
 | M2g.2 | The eye only hides: the eye of an operation's and a part's row hides or shows its toolpath or part in the 3D view and changes no status, undo step or job file. An *In program* switch on the operation's row and in its inspector runs the `op.update` of `enabled` as M2d.4's eye did. The context menus offer both, and the keys stay one each, named in the tooltips | 8 | |
 | M2g.3 | Precise out-of-date: the engine says, for the job as it stands, which operations' plans the session's plan cache does not hold (M2e.13's keys). Only those show *out of date*; the setup's program shows *to verify* when only the posted and verified program is stale. Switching off an operation leaves those before it and those that do not read the material as they were | 6 | |
 | M2g.4 | Bins always shown: every row's bin is drawn dimmed, at full strength while its row is hovered or selected, hidden while dragging as now, with room kept between the eye or switch and the bin | 2 | |
@@ -403,6 +415,9 @@ open M5 packages.
 | M2g.8 | Slope ranges shown: a drop-cutter or waterline operation limited to slopes shows its range ("steeper than 45°") in its row text, its inspector and the 3D view's legend | 2 | |
 | M2g.9 | The program bar, a proposal: one bar for the selected setup's program (state, *Calculate*, verdict, *Simulate*, *Export*), placed and checked against D62's areas, with mockups drawn by the UI harness. No code lands; the owner approves it or changes it in the pull request | 4 | |
 | M2g.10 | The program bar built as the owner approved it in M2g.9, the controls it replaces removed from their old places, `actions.rs`' homes updated (after M2g.9) | 10 | |
+| M2g.11 | The view cube and its clicks (the owner, 2026-12-06: merged with the triad in the canvas's top-left corner, Z always up, no perspective): a cube drawn in code in the workpiece frame's axes (rule 7), the triad's X, Y and Z arrows from its centre under it, its faces named Top, Bottom, Front, Rear, Left and Right, hidden while turned away. Each of its 6 faces, 12 edges and 8 corners looks from there and fits, corners over edges over faces; the one under the pointer is highlighted and its tooltip names the view and its axes. Each is an AccessKit button by its name (*Top front*, *Bottom rear left*); *Top*, *Front*, *Right* and *Iso* (the top front right corner) keep their names and keys, and their buttons leave the row. `triad_rect` grows to the cube's square. Tests: each target's direction and hit point, harness clicks asserting the camera's `eye_dir` | 6 | |
+| M2g.12 | The cube's arrows and menu (after M2g.11): four arrows turn the view 90° about the frame's Z or tilt it 90° to the top or bottom (no roll arrows: Z stays up, the owner); a move eases over about 150 ms on egui's input time; a menu beside the cube offers *Isometric* (4), *Fit all* (F) and *Fit selection* (the selected part's box or operation's toolpath, disabled with the reason without one; no perspective entry, the owner), and the row's *Fit* goes. Tests: Front then *Turn right* looks from the right, *Tilt up* from the front from the top, a move ends at its target, the fitted boxes, keys F and 1–4 unchanged | 5 | |
+| M2g.13 | The view's row without its buttons (after M2g.12): the row keeps its heading and *Part* and *Stock*; below a canvas 480 pt wide the cube's arrows and menu show only while the pointer is over its square; the banners keep out of the grown corner at 800 × 600 to 1920 × 1080; `actions.rs`' homes, the area and layout tests, a snapshot screen and the user guide follow, and architecture §9.1's 3D view paragraph says the cube | 3 | |
 
 Exit criteria:
 - [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id`, M2f.6's area check and the byte-identical pocket script pass.
@@ -480,9 +495,9 @@ Exit criteria:
 - [ ] Rest machining after a 6 mm rough with a 2 mm tool: coverage ≥ 99.5 % and removed volume = the analytic remaining volume ±2 %.
 - [ ] Cycle-time estimate within ±10 % of the times measured on two real machines (owner-provided logs).
 
-## M5 — v1.0 release (≈ 240 h)
+## M5 — v1.0 release (≈ 273 h)
 
-Blocked by: — (M5.4 waits for D78; packages: M5.2, M5.11 and M5.22 wait for the oracle-only
+Blocked by: — (packages: M5.2, M5.11 and M5.22 wait for the oracle-only
 session the owner assigns and for its tolerance values; M5.23, M5.24 and M5.25 each for the
 owner's sign-off of that controller; M5.29's macOS package for the owner's licence review of the
 objc2 crates and `dispatch`; the Smoothieware column of M5.21 and M5.26 for M1.18)
@@ -519,6 +534,20 @@ the owner (2026-11-02):
 * **Engraving projected onto a surface** (≈ 12 h, after the flat laser): a drawing projected
   along Z onto a mesh or STEP part, for a cutter (drop-cutter along the path, at the engraving
   depth) and for the laser (focus height following the surface).
+* **V-carve inlays** (≈ 33 h; added by the owner, 2026-12-06, D79): a pocket (female) and a
+  plug (male) cut from the mirrored design and glued together. One job holds two setups, the
+  pocket board and the plug board, with the same drawing placed mirrored in the plug's. The
+  pocket is an ordinary flat-bottom `vcarve`. The plug is a `vcarve` linked to it by an additive
+  `inlay: { of, glue_gap, depth, margin }`: at planning time it takes the pocket operation's
+  regions (mirrored, and inverted within `margin`), its V-bit and its floor depth `Df`, and cuts
+  with the start depth `S = Df − glue_gap`, so its walls meet the drawn outline at `S` below its
+  top. Only the plug's own values are stored on it; an edit of the pocket moves the plug at the
+  next plan. Rejected (D79): one operation across both setups (an operation belongs to one setup,
+  stock, WCS and program) and a template expanded into plain operations (the first edit breaks
+  the link). The clearing pockets derive their wall allowance from the V-carve they serve. A fit
+  check compares the two carvings depth by depth, reports the smallest gap and refuses
+  interference. The oracle's reference derives the V-carved shape first (D33: oracle packages
+  land before the generators they judge).
 
 * **Release packaging** (≈ 26 h; added by the owner, 2026-11-03). The two executables
   (`pathcraft`, and `pathcraft-cli`, also the MCP server) find the machine library and the
@@ -553,7 +582,7 @@ M5.25, 20 h together) leave the total.
 | M5.1 | Shared change: the cutter kinds `vbit` (included angle, tip diameter), `chamfer` (angle, tip and body diameter) and `engraver` (angle, tip flat) in `pathcraft-tool` with their profile function and validation, in the tool schema and the tool library; every existing operation refuses them with `unsupported` at its `tool` | 6 | |
 | M5.2 | Oracle: the sweep of V-bit, chamfer mill and engraver, the 0.01 mm cells on tiles over the engraving region ([oracle.md](oracle.md) §3), analytic V-groove tests and injected faults (D33: the oracle-only session the owner assigns; after M5.1; lands before M5.3–M5.5, M5.7–M5.9 and M5.14) | 12 | |
 | M5.3 | `engrave`: a drawing's open and closed curves followed on centre at a depth with an engraver, V-bit or end mill, the cut width at that depth in the diagnostics; the kind in job, engine, CLI, MCP and UI, and the tool editor's fields for the three cutter kinds (after M5.2) | 8 | |
-| M5.4 | Engraving text (proposed, open: D78): single-line fonts read from `PATHCRAFT_FONTS_DIR` (a missing font is an error, rule 8), a text entry of a job laid out into curves (size, spacing, alignment, position; additive, D27) that `engrave` follows; the engraved-text corpus part, its font data generated in code for the test (after M5.3) | 8 | |
+| M5.4 | Engraving text (D78, architecture §3 "Engraved text"): single-line fonts read from `PATHCRAFT_FONTS_DIR` by file stem, SVG 1.1 fonts and Hershey `.jhf` by extension (a missing font is `font_missing`, rule 8), an additive `text` selection in an engrave operation's geometry laid out into curves (content, font, size, spacing, alignment, position; D27) that `engrave` follows; the engraved-text corpus part, its font data generated in code for the test (after M5.3) | 8 | |
 | M5.5 | `chamfer`: a chamfer mill or V-bit along selected contours at a chamfer width, the tip kept below the edge by an offset, places the tool's body does not fit an `unreachable` warning; the kind in job, engine, CLI, MCP and UI; the chamfered-block corpus part (after M5.2) | 6 | |
 | M5.6 | Shared change: the medial axis of a region with holes and arcs in `geom` (segments with the local clearance radius along them), bounded and checked by property tests against the distance to the boundary | 8 | |
 | M5.7 | `vcarve`: V-bit walls from the medial axis, the depth from the bit angle and the local width, limited by the bit's cutting depth and the operation's maximum depth; the kind in job, engine, CLI and MCP (after M5.2, M5.6) | 8 | |
@@ -586,6 +615,11 @@ M5.25, 20 h together) leave the total.
 | M5.34 | User guide on the site: installing and the first start per platform (unsigned builds), from a part to a verified program in the app and the CLI, a page per workflow (2.5D, 3D, V-carving, engraving and text, PCB, nesting, laser), choosing a machine and controller; its command lines run as tests (after M5.33 and the operations it describes) | 8 | |
 | M5.35 | MCP tool docs and the agent tutorial: every tool's description, parameters and examples complete (a test refuses a command without a summary, a body and an example), and a tutorial that takes an agent from a part to verified G-code over `pathcraft-cli mcp`, its calls replayed as a test against the stdio server (after M5.33) | 6 | |
 | M5.36 | Own ISO 10303-21 reader for STEP import (owner, 2026-11-23, D51): the exchange structure parsed by PathCraft's own bounded reader under the existing entity mapping, ruststep and its dependencies removed, the `catch_unwind` boundary and the RUSTSEC ignore dropped, STEP built for wasm | 10 | |
+| M5.37 | Oracle (oracle-only session, D33; assigned by the owner, D79): `pathcraft-reference` derives the shape a `vcarve` leaves (walls at the bit's angle from the regions' outlines, the depth limits, flat bottom and start depth), so a V-carving setup from a drawing runs without a `verify_part`; injected faults (a wall cut past the outline, a floor too deep) caught at their line; the tolerance values the owner's | 10 | |
+| M5.38 | `vcarve` start depth: the walls meet the outline `start_depth` below the stock top and the cone cuts above it, the depth limits and flat-bottom mode measured from it; `heights.top` stays the stock top (after M5.8; merges after M5.37) | 6 | |
+| M5.39 | Inlays in the job and engine (D79): the plug's `inlay` link (additive, D27), its derived regions, V-bit and start depth, the clearing pockets' derived allowance, validation (another bit, `glue_gap` above `Df`, a plug floor too close to `S`), the fit check; CLI and MCP (after M5.38) | 8 | |
+| M5.40 | Inlays in the app: an *Inlay* action on a V-carving that adds the plug setup, the mirrored placement, the plug and its pockets; the plug's inspector shows the shared values read-only, set on the pocket (after M5.39) | 6 | |
+| M5.41 | Inlay corpus pair: a design with sharp corners and an island letter, pocket and plug in one job, both verified, and a fit test (after M5.39) | 3 | |
 
 Exit criteria:
 - [ ] Every corpus part × every applicable op × every v1 dialect: 0 errors (`cargo xtask verify-corpus`, M5.21); the floors in `corpus/` are all at or above M4 values.
@@ -599,12 +633,13 @@ Exit criteria:
 - [ ] Clean `cargo deny`, complete ATTRIBUTION.md, reproducible release builds (two builders, same hash).
 - [ ] Release packaging: a test starts the app and the CLI in an empty directory with no `PATHCRAFT_*` variables, and both find the built-in machine library and examples; on a clean Windows, Linux and macOS machine the package installs, starts from the menu, runs the corpus pocket job to a verified program, and uninstalls without leftovers outside the configuration directory; every release asset has its published checksum.
 - [ ] V-carving on corpus text and a drawing with sharp inside corners, with and without flat bottom: 0 gouges; wall depth within `tol.gouge` of the analytic V depth; every place neither tool reaches is a warning with its location (a test removes the corner cleanup and checks the warnings appear).
+- [ ] Inlays: the corpus pair's pocket and plug both pass the oracle with 0 gouges against the derived V-carved shapes; the plug's walls match the pocket's, depth by depth, within `tol.gouge` once mirrored and lowered by `S`, with no interference; a plug whose pocket changes depth or bit plans again without an edit of its own.
 - [ ] Nesting a corpus sheet of mixed DXF, SVG and mesh parts: the oracle finds 0 gouges in any neighbouring part, every gap is at least the set separation, and the same stored job gives byte-identical G-code on every platform.
 - [ ] Laser: injected faults (beam on during a rapid, power above the machine's range, a program ending with the beam on) are each caught at their line; the laser corpus part passes the oracle.
 
 ## M6 — Indexed 4th axis, 3+1 (≈ 198 h, ±100 %)
 
-Blocked by: D63, D64, D65, D66, D67, D68
+Blocked by: —
 
 Goal: rotary workholding (chuck, tailstock as workpiece-frame fixtures), removable rotary units
 (D44: `removable` and `body` on the machine's rotary axis, `rotary_mounted` on the setup, the
@@ -628,9 +663,9 @@ numbered when they are added.
 | M6.4 | Shared change (`kin`): `ik` for one part-side rotary joint in closed form (`Unreachable`, the range, hints, least travel, the fixed tie-breaks, the singular case), `part_motion` for the operation frame, `unwrap` under hints; `fk`∘`ik` round trips over a grid of poses and the hand-computed 4-axis poses | 10 | |
 | M6.5 | Shared change (`geom`, `ir`): the clearance surface as a type (plane, cylinder) with its tangent height for a tool axis; `ir::validate` accepts `Indexed` blocks and `Reorient` (the axis constant between reorientations, arcs normal to it, hints for known joints only) and still refuses `Simultaneous`; a program moved between frames | 8 | |
 | M6.6 | Oracle: its own forward kinematics for one rotary joint and rotary moves subdivided in joint space (oracle.md §2 step 1b); the rotary range in `envelope`; cylinder clearance and the rapid rule on it (a rotary or crossing rapid with any point of the tool inside the cylinder blocks at its line); injected faults for each (D33; before M6.11–M6.14) | 14 | |
-| M6.7 | Oracle: the `TriDexel` stock model behind `StockModel` for box and cylinder stock, the sweep of flat, ball and bull-nose cutters along any fixed tool axis, the order-dependent checks on it (rapid contact, shank, ramp, spindle off); it agrees with the heightmap within the owner's bounds on every M0–M3 corpus case (D33; after M6.6) | 16 | |
-| M6.8 | Oracle: judging on the tri-dexel stock: the exact part and fixture checks at any pose (workpiece-frame fixtures turn with the part, machine-frame ones and a unit's `body` do not), target, leftover and coverage per face of an indexed part, the report (D33; after M6.7) | 14 | |
-| M6.9 | Oracle: shank and holder collision: the tool's holder stack as a solid of revolution above the stickout against stock, part and fixtures at every pose, with injected faults (D33; after M6.7) | 12 | |
+| M6.7 | Oracle: the `TriDexel` stock model behind `StockModel` for box and cylinder stock, the sweep of flat, ball and bull-nose cutters along any fixed tool axis, the order-dependent checks on it (rapid contact, shank, ramp, spindle off); it agrees with the heightmap within the owner's bounds on every M0–M3 corpus case (D33; after M6.6; values (cell size, caps, the bounds of agreement with the heightmap): owner decides in this package) | 16 | |
+| M6.8 | Oracle: judging on the tri-dexel stock: the exact part and fixture checks at any pose (workpiece-frame fixtures turn with the part, machine-frame ones and a unit's `body` do not), target, leftover and coverage per face of an indexed part, the report (D33; after M6.7; values (comparison tolerances): owner decides in this package) | 14 | |
+| M6.9 | Oracle: shank and holder collision: the tool's holder stack as a solid of revolution above the stickout against stock, part and fixtures at every pose, with injected faults (D33; after M6.7; values (severity of a holder or shank finding): owner decides in this package) | 12 | |
 | M6.10 | Oracle: snapshots and playback of the tri-dexel stock (`stock_snapshots`, `StockPlayer`), bit for bit the stock of a full run (D33; after M6.7, before M6.17) | 8 | |
 | M6.11 | Indexed operations in the strategies: a `Context` resolved in the operation frame (part mesh, fixtures, the stock's bounding box there, heights and `safe_z` from the clearance cylinder); every operation kind accepts `indexed` on a one-rotary machine and plans as for +Z; a 2D operation reads its drawing in the operation frame; everything else stays `unsupported_axis_mode` (after M6.3–M6.5) | 12 | |
 | M6.12 | Linking for rotary setups: links at the tangent height of the clearance cylinder, fixtures of both frames and the unit's `body` avoided, a `Reorient` on the clearance surface between index positions, operations ordered by position as the job lists them, the IR written in the workpiece frame as `Indexed` blocks; the D44 keep-out in a table setup with the unit mounted (after M6.5, M6.11) | 12 | |
@@ -651,7 +686,7 @@ Exit criteria:
 
 ## M7 — Wrapped and simultaneous 4th axis (≈ 204 h, ±100 %)
 
-Blocked by: D66, D67, D69
+Blocked by: —
 
 Goal: wrapped 2.5D (geometry unrolled onto a cylinder: engraving, slots, pockets), rotary
 roughing and finishing around the A axis, `Simultaneous` blocks, joint-space subdivision,
@@ -872,6 +907,13 @@ Items that belong to no work package yet. Remove an item when a package takes it
   (`MAX_FEED_SAMPLES` caps feed modulation with `too_large`).
 - A Z-level rest's time is dominated by the section (`regions_at`) when the earlier cuts are
   rounded, which gets no reuse.
+- A plain pocket skips only its top levels that hold no material within its tool's reach
+  (`pocket::Cleared`). A level the earlier operations cleared in part is cut whole: dropping
+  the passes whose sweep meets no material is safe by the same argument but needs a test of a
+  pass's sweep against the section and changes linking within the level. The levels also stay
+  where the stock top puts them, so the first level a pocket cuts after a skip can be thin;
+  spacing them from the material's top needs a safe top (the bounded heightfield) and moves the
+  levels of every pocket after a facing.
 
 **Adaptive clearing (`strategy::adaptive`)**
 
@@ -967,6 +1009,11 @@ Items that belong to no work package yet. Remove an item when a package takes it
   reads only a level's own material: material an earlier setup left hanging over a void (a
   flipped setup) drops out of what the next level is checked against, and a pass through the
   void under it is not measured, so a lower level can still cut it deeper than a step.
+- Adaptive passes on Z-levels fail on a plain part: `corpus/17-hemisphere-r25` with its rough
+  at `heights.step_down` 1.0 (an 8 mm flat end mill, `adaptive.stepover` 0.2, allowances
+  0.4 mm) returns `invalid_value` at `/setups/0/operations/0/geometry`: "the level at z = -5:
+  removing the swept material: a boolean operation failed to close a boundary near
+  (15.64, 44.58)". The corpus job runs at step-down 2 and stepover 0.3, which does not hit it.
 
 **V-carving (`strategy::vcarve`)**
 

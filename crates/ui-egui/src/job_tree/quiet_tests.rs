@@ -218,11 +218,11 @@ fn one_setup_says_setup_nowhere_but_add_setup() {
     // The quiet setup's editor asks no name, says what it edits, and has no Delete.
     click(&mut h, PROPS);
     assert!(h.query_by_label("Setup name").is_none());
-    h.get_by_label(crate::editors::APPLY_PROPERTIES);
+    h.get_by_label("Close properties");
     assert!(h.query_by_label("Delete setup").is_none());
     // The Job (M2f.3): its own editor, which names no setup.
     click(&mut h, SPACE);
-    h.get_by_label(crate::editors::APPLY_JOB);
+    h.get_by_label("Job name");
     assert_eq!(setup_words(&h), Vec::<String>::new());
     // Calculated and exported: the Verify tab, the G-code tab, the status bar and the toast.
     click(&mut h, "Calculate all");
@@ -311,7 +311,7 @@ fn a_second_setup_brings_the_setup_level() {
     }
     click(&mut h, PROPS);
     h.get_by_label("Setup name");
-    h.get_by_label("Apply setup");
+    h.get_by_label("Close setup");
     // Deleted by the bin on its row (M2f.2), not in its editor.
     assert!(h.query_by_label("Delete setup").is_none());
     click(&mut h, OPS);
@@ -345,7 +345,7 @@ fn removing_the_second_setup_returns_quiet() {
     Script::new(&mut h).key("Undo", Modifiers::COMMAND, Key::Z);
     assert!(!h.state().quiet_setup());
     click(&mut h, "Setup top");
-    h.get_by_label("Apply setup");
+    h.get_by_label("Close setup");
     Script::new(&mut h).key("Undo", Modifiers::COMMAND, Key::Z);
     assert!(h.state().quiet_setup());
     assert_eq!(
@@ -353,7 +353,7 @@ fn removing_the_second_setup_returns_quiet() {
         &Selection::Group("top".into(), SetupGroup::Properties)
     );
     assert!(shown(&h));
-    h.get_by_label(crate::editors::APPLY_PROPERTIES);
+    h.get_by_label("Close properties");
     // The undo's note names the step taken back, the second setup's addition, in its words.
     let words: Vec<String> = setup_words(&h)
         .into_iter()

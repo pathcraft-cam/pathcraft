@@ -516,20 +516,10 @@ impl Shell {
         let (headline, status, empty) = (m.headline(), m.status(), m.chosen.is_empty());
         let note = m.region_note.clone();
         let (chips, kinds, hint) = (m.chips(), m.kinds, m.click_hint());
-        // Along the top, right of the corner triad (it stays in view), centred in the room
-        // left there.
-        let inner = canvas.shrink(theme::space::M);
-        let triad = crate::view3d::triad_rect(canvas);
-        let left = inner.left().max(triad.right() + theme::space::M);
-        let right = inner.right();
-        let room = (right - left).max(0.0);
-        let width = room.min(640.0);
-        let x = left + (room - width) / 2.0;
+        // Along the top, right of the view cube (it stays in view), centred in the room left
+        // there, or under the cube where that room is narrow (M2g.11).
         let builder = egui::UiBuilder::new()
-            .max_rect(egui::Rect::from_min_max(
-                egui::pos2(x, inner.top()),
-                egui::pos2(x + width, inner.bottom()),
-            ))
+            .max_rect(crate::view3d::banner_rect(canvas, 640.0))
             .layout(egui::Layout::top_down(egui::Align::Min));
         let (mut done, mut cancel) = (false, false);
         let mut switched: Option<(PickKind, bool)> = None;
