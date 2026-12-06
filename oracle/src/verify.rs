@@ -2588,7 +2588,7 @@ impl<'a> Run<'a> {
                 .detail(format!("area_mm2={region_area}")),
             );
         }
-        // Parts the declared tabs should hold (step 4b, #335; proposed, open for the owner):
+        // Parts the declared tabs should hold (step 4b, #335; owner decision 2026-12-06):
         // material at a tab's top joined to the stock's edge, at most `tol.gouge` below it.
         match crate::hold::unheld_parts(hm, &part_h, &e.ignore_regions, self.tol.gouge_mm, cancel) {
             Ok(free) => {

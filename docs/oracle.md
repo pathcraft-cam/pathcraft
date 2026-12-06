@@ -465,9 +465,9 @@ pub trait HeightField: StockModel {
      (`reference::tabs`, D47), which rebuilds each profile's tool-centre loops from the job and
      the placement rule of architecture §3, and the engine passes them as `Tab` regions with
      the tab's top.
-4b. **Parts held by tabs** (issue #335; proposed, open for the owner: the severity and the
-   slack below). A job that declares profile tabs wants the parts beside them still joined to
-   the stock when the program ends; a part cut free is thrown at the tool. The check reads the
+4b. **Parts held by tabs** (issue #335). A job that declares profile tabs wants the parts beside
+   them still joined to the stock when the program ends; a part cut free is thrown at the tool.
+   The check reads the
    final stock, the declared `Tab` regions with a top and the part, never where the program put
    its tabs (`oracle::hold`). At each tab top `L`, *material at `L`* is the cells whose final
    height is at least `L − tol.gouge`, joined through their four edge neighbours; *the edge* is
@@ -482,13 +482,16 @@ pub trait HeightField: StockModel {
    descending order in one incremental flood, each cell reached once. What a tab leaves is the
    slot over its span less the discs the tool cuts at the ends of the stretches beside it
    (architecture §3), so a tab no wider than the tool bridges nothing and its part is reported,
-   as the generator's `tab_not_bridged` warning says (D47). Why `warn`: D47 keeps jobs with
-   such tabs running, and a `block` here would refuse them; a part cut free is a hazard, so a
-   `block` is the owner's alternative. Why `tol.gouge`: a tab is material the job asks to
-   keep, so it may be cut as far below its top as the part below its surface; how far is the
-   owner's value (`height_noise_mm` is the strict alternative). Any bridge of four-connected
-   cell centres holds; a minimum width is not checked (open for the owner). Tests:
-   `oracle/tests/tab_hold.rs`.
+   as the generator's `tab_not_bridged` warning says (D47). The owner decided on 2026-12-06
+   (#335):
+   * **Severity `warn`**: D47 keeps jobs whose tabs bridge nothing running, with the
+     generator's `tab_not_bridged` warning; a `block` would refuse them.
+   * **Slack `tol.gouge`**: a tab is material the job asks to keep, so it may stand as far
+     below its top as the part below its surface, the slack the other height checks use.
+   * **No minimum bridge width** beyond four-connected cell centres: tabs too narrow to bridge
+     are the generator's `tab_not_bridged` warning.
+
+   Tests: `oracle/tests/tab_hold.rs`.
 5. **Report** (JSON, deterministic): pass/fail, counts and the worst instances of every check,
    coverage `%` (ungouged cells within tolerance of the target or the achievable surface, whichever
    is higher, normal to the part's surface, or excused by an ignore region), removed volume, max gouge, max leftover,
@@ -501,7 +504,7 @@ pub trait HeightField: StockModel {
    | Severity | Effect | Findings |
    |---|---|---|
    | **block** | The program fails. `job.run` returns the error `verification_failed` with every finding as a diagnostic, and writes no file (architecture §13). | `parse_error` and `unsupported_construct` (step 1), `unsupported_axis_mode`, `unsupported` (a construct or input this build cannot judge yet: keep-down rapids, an arc of too many chords, a machine-frame fixture without `wcs_origin`, a stock that needs more cells than the cap even at the coarsest cell size), `invalid_input` (malformed oracle input: non-finite limits, bad tool data or another cutter kind (§1), stock coordinates too large for the grid), `preamble`, `feed_limit`, `rpm_limit`, `feed_missing` (feed move without F), `unknown_tool`, `envelope`, `start_unknown`, `rapid_contact`, `rapid_clearance`, `shank_contact`, `fixture_contact`, `spindle_off_cut`, `ramp_angle`, `gouge` (either finder), `part_not_closed`; for a laser program (§2b) `beam_on_rapid`, `beam_on_at_end`, `power_limit`, `head_contact`, `burn_outside` |
-   | **warn** | The file is written. The warning stays visible until the job changes and can be acknowledged, not hidden (architecture §9.1). | `unexpected_leftover` (each region with location, area and max height), `engagement_over_target` (step 3c, D71), `envelope_span_only` (no `wcs_origin`), `grid_coarsened` (by the cell cap, §3, or an engraving region past its bounds, step 4), `gcode_warning` (a parser warning not listed in step 1, with its code), `part_not_held` (step 4b; proposed), `unburnt` (laser, §2b) |
+   | **warn** | The file is written. The warning stays visible until the job changes and can be acknowledged, not hidden (architecture §9.1). | `unexpected_leftover` (each region with location, area and max height), `engagement_over_target` (step 3c, D71), `envelope_span_only` (no `wcs_origin`), `grid_coarsened` (by the cell cap, §3, or an engraving region past its bounds, step 4), `gcode_warning` (a parser warning not listed in step 1, with its code), `part_not_held` (step 4b), `unburnt` (laser, §2b) |
    | **metric** | A number in the report; the corpus compares it with its floors (§5). | coverage, removed volume, max leftover, the radial engagement per operation (step 3c), measured scallop (`scallop_mm`: the highest stock above its target among the cells counted as covered outside ignore regions, normal to the part's surface; reported for programs with a ball or bull-nose cutter), `ignored_leftover` (leftover in a declared `ignore_region`, with its area), resolution and error bounds, the blind-spot statement, runtime; for a laser program `laser_coverage_pct` and `laser_off_track_mm` (§2b) |
 
    Leftover is not a safety finding on its own: material that one file leaves and the next one
