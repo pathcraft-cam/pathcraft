@@ -19488,6 +19488,18 @@
             "bbox": {
               "$ref": "#/$defs/Box3"
             },
+            "curve_circles": {
+              "description": "The curves of a drawing that are full circles, ascending (indices as `curve_lines`):\nclosed, every segment an arc on one centre and radius, one full turn. Drill drills\nthese (`pathcraft_strategy::planar::circle`); the 3D view picks them as their own kind\nwhile an operation that can use them chooses its geometry (M2c.12).",
+              "items": {
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "curve_lines": {
               "description": "The chords of each curve of a drawing, in curve order (the indices of\n`geometry.select.curves`): curve 0 is the first `curve_lines[0]` chords of `lines_f32`,\nand so on.",
               "items": {

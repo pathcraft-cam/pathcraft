@@ -21,9 +21,10 @@
 //! * only what is drawn is picked: solids while *Part* is on, toolpath classes the legend shows
 //!   (of the operation shown alone, when one is, M2b.21), during playback the path run so far
 //!   (instead of the preview);
-//! * only the kinds the selection filter lets through are picked (M2c.12, [`super::filter`]);
-//!   the rules above apply among them, and a part the filter leaves out still hides what lies
-//!   behind it while it is drawn.
+//! * only the kinds [`PickFilter::kinds`] lets through are picked (every kind in the view; the
+//!   geometry mode picks with its own rules, [`super::Choosing`] and M2c.12's chips); the rules
+//!   above apply among them, and a part left out still hides what lies behind it while it is
+//!   drawn.
 
 use super::camera::Camera;
 use super::filter::PickKind;
@@ -236,7 +237,8 @@ fn near_lines<'a>(
 pub struct PickFilter<'a> {
     /// Solids are drawn (*Part* is on): they are picked, and hide what lies behind them.
     pub solids: bool,
-    /// The kinds picked (M2c.12): a kind left out is not picked, whatever is drawn.
+    /// The kinds picked: a kind left out is not picked, whatever is drawn (the view passes
+    /// every kind: outside the geometry mode there is no filter, M2c.12).
     pub kinds: PickKinds,
     pub hidden: &'a [MoveClass],
     /// Only this operation's preview segments are drawn (M2b.21: the others hidden), and only
@@ -654,10 +656,12 @@ impl PickScene {
     }
 
     /// The contour of drawing `part` under normalised device point `ndc`, as [`PickScene::pick`]
-    /// finds lines, looking at that drawing alone: no solid, no toolpath and no other drawing
-    /// is picked or hides it. What a click and the hover pick while an operation's contours are
-    /// chosen (M2d.1, [`super::Choosing`]). `None` for anything else, a hostile query or a
-    /// drawing whose scene does not say which chords make which curve.
+    /// finds lines, looking at that drawing alone and at its curves that `allow` lets through:
+    /// no solid, no toolpath, no other drawing and no curve left out is picked or hides it.
+    /// What a click and the hover pick while an operation's contours are chosen (M2d.1,
+    /// [`super::Choosing`]; a chip switched off leaves its curves out, M2c.12). `None` for
+    /// anything else, a hostile query or a drawing whose scene does not say which chords make
+    /// which curve.
     pub fn pick_contour(
         &self,
         camera: &Camera,
@@ -665,6 +669,7 @@ impl PickScene {
         ndc: [f64; 2],
         tol: f64,
         part: &str,
+        allow: impl Fn(usize) -> bool,
     ) -> Option<Picked> {
         if !(ndc.iter().all(|x| x.is_finite())
             && aspect.is_finite()
@@ -684,11 +689,28 @@ impl PickScene {
             .iter()
             .enumerate()
             .find(|(_, d)| d.id == part && !d.curves.is_empty())?;
+        // Each curve's chords end where the running sum says; a chord is let through when its
+        // curve is.
+        let ends: Vec<usize> = d
+            .curves
+            .iter()
+            .scan(0usize, |e, &n| {
+                *e = e.saturating_add(n);
+                Some(*e)
+            })
+            .collect();
+        let allowed: Vec<bool> = (0..d.curves.len()).map(allow).collect();
+        let curve_allowed = |chord: usize| {
+            let c = ends.partition_point(|&e| e <= chord);
+            allowed.get(c).copied().unwrap_or(false)
+        };
         let boxes = self.drawing_boxes.get(k).map_or(&[][..], Vec::as_slice);
-        let lines = near_lines(boxes, &plane, p, tol, d.lines.len()).filter_map(|i| {
-            let [a, b] = d.lines.get(i)?;
-            Some((i, f(a), f(b)))
-        });
+        let lines = near_lines(boxes, &plane, p, tol, d.lines.len())
+            .filter(|&i| curve_allowed(i))
+            .filter_map(|i| {
+                let [a, b] = d.lines.get(i)?;
+                Some((i, f(a), f(b)))
+            });
         let mut best: Option<Near> = None;
         scan(&plane, p, tol, lines, 0, k, &mut best);
         Some(Picked::Contour {

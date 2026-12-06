@@ -9,12 +9,18 @@
 //! a chosen one removes it; a click on anything else (a part, a toolpath segment, another
 //! drawing, empty space) does nothing: it neither selects nor deselects (M2c.11's click into
 //! empty space does not end the mode). What can be picked is decided in one place,
-//! [`crate::view3d::Choosing::pick`], within M2c.12's selection filter, which keeps to what the
-//! operation can use ([`crate::view3d::filter::usable_by`]) while the mode is on and comes back
-//! as it was when the mode ends, however it ends (the view restores it).
+//! [`crate::view3d::Choosing::pick`].
+//!
+//! The selection filter (M2c.12): between the banner's title and *Done* / *Cancel*, one chip
+//! per kind the operation can use ([`crate::view3d::filter::usable_by`]: a drill's circles and
+//! contours), all on when the mode starts and forgotten when it ends. A chip switched off
+//! leaves its kind out of the click and the hover: the view greys its contours and a click
+//! passes through them to the nearest contour of a kind still on. With one usable kind there
+//! is no chip, and the banner says what a click adds ("Click contours to add or remove them").
+//! The chips are the mode's own state: they run no command (`crate::actions::LOCAL`).
 //!
 //! The keyboard (the banner's tooltip says so): Up and Down move a current contour, drawn with
-//! a halo, through the drawing's contours; Space or Enter adds or removes it; Escape cancels.
+//! a halo, through the drawing's contours a click can choose (greyed ones are skipped); Space or Enter adds or removes it; Escape cancels.
 //! These keys go to the mode before any shortcut while no text field has the focus (Space and
 //! Enter while no widget has it, so a focused button keeps them).
 //!
@@ -51,6 +57,7 @@ use crate::form::Form;
 use crate::theme;
 use crate::theme::ActionButton;
 use crate::view3d::Choosing;
+use crate::view3d::filter::PickKind;
 use crate::view3d::filter::PickKinds;
 use crate::view3d::pick::Picked;
 use crate::view3d::region::CutRegion;
@@ -92,8 +99,10 @@ pub struct GeometryMode {
     pub replaces: Option<String>,
     /// The mode started from *All of the part*.
     pub from_all: bool,
-    /// What the operation can use: the selection filter keeps to it (M2c.12).
+    /// What the operation can use.
     pub usable: PickKinds,
+    /// The kinds whose chips are on (M2c.12): all of `usable` when the mode starts.
+    pub kinds: PickKinds,
     /// Where the banner was drawn last frame.
     pub banner: Option<egui::Rect>,
     /// The params of the last `op.region` run for the cut region (M2d.2); a different
@@ -117,24 +126,46 @@ impl GeometryMode {
         }
     }
 
-    /// Moves the keyboard's current contour to the next one (`forward`) or the previous one,
-    /// around the end; from none, to the first or the last.
-    pub fn step(&mut self, forward: bool) {
+    /// Moves the keyboard's current contour to the next one (`forward`) or the previous one
+    /// that `allowed` lets the mode choose, around the end; from none, to the first or the
+    /// last. The contours of a chip switched off are skipped as the click skips them (M2c.12);
+    /// with none allowed there is no current contour.
+    pub fn step(&mut self, forward: bool, allowed: impl Fn(usize) -> bool) {
         let n = self.count;
-        if n == 0 {
-            return;
-        }
-        self.current = Some(match (self.current.filter(|&c| c < n), forward) {
-            (None, true) => 0,
-            (None, false) => n - 1,
-            (Some(c), true) => (c + 1) % n,
-            (Some(c), false) => (c + n - 1) % n,
-        });
+        let start = self.current.filter(|&c| c < n);
+        self.current = (1..=n)
+            .map(|k| match (start, forward) {
+                (None, true) => k - 1,
+                (None, false) => n - k,
+                (Some(c), true) => (c + k) % n,
+                (Some(c), false) => (c + n - k % n) % n,
+            })
+            .find(|&c| allowed(c));
     }
 
-    /// The banner's headline: "Choose the contours of pocket: click to add or remove".
+    /// The banner's headline: "Choose the geometry of pocket".
     pub fn headline(&self) -> String {
-        format!("Choose the contours of {}: click to add or remove", self.op)
+        format!("Choose the geometry of {}", self.op)
+    }
+
+    /// The banner's chips (M2c.12): one per kind the operation can use, none when it can use
+    /// one kind only.
+    pub fn chips(&self) -> Vec<PickKind> {
+        if self.usable.len() > 1 {
+            self.usable.iter().collect()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Switches the chip of `kind` on or off; a kind the operation cannot use stays off.
+    pub fn set_kind(&mut self, kind: PickKind, on: bool) {
+        self.kinds = self.kinds.with(kind, on).and(self.usable);
+    }
+
+    /// What a click adds, said while there is no chip: "Click contours to add or remove them".
+    pub fn click_hint(&self) -> String {
+        format!("Click {} to add or remove them", self.usable.words())
     }
 
     /// The banner's second line: how many are chosen, and what they replace.
@@ -156,6 +187,7 @@ impl GeometryMode {
         Choosing {
             op: self.op.clone(),
             usable: self.usable,
+            kinds: self.kinds,
             part: self.part.clone(),
             chosen: self.chosen.clone(),
             current: self.current,
@@ -273,6 +305,7 @@ impl Shell {
             replaces,
             from_all,
             usable,
+            kinds: usable,
             banner: None,
             asked: None,
             region_note: None,
@@ -410,13 +443,14 @@ impl Shell {
     /// A click in the 3D view while the mode is on: a contour of its drawing is added or
     /// removed; anything else does nothing.
     pub(crate) fn geometry_mode_click(&mut self, picked: Option<&Picked>) {
+        let scene = self.view.pick_scene();
         let Some(m) = &mut self.geometry_mode else {
             return;
         };
         let Some(p @ Picked::Contour { curve, .. }) = picked else {
             return;
         };
-        if m.choosing().pickable(p) {
+        if scene.is_some_and(|s| m.choosing().pickable(s, p)) {
             m.toggle(*curve);
             m.current = Some(*curve);
         }
@@ -441,16 +475,30 @@ impl Shell {
             self.end_geometry_mode(false);
             return;
         }
+        let scene = self.view.pick_scene();
         let Some(m) = &mut self.geometry_mode else {
             return;
         };
+        let choosing = m.choosing();
+        let allowed = |curve| {
+            scene.is_some_and(|s| {
+                choosing.pickable(
+                    s,
+                    &Picked::Contour {
+                        part: choosing.part.clone(),
+                        curve,
+                    },
+                )
+            })
+        };
         if up {
-            m.step(false);
+            m.step(false, allowed);
         }
         if down {
-            m.step(true);
+            m.step(true, allowed);
         }
-        if toggle && let Some(c) = m.current {
+        // A current contour whose chip was switched off is greyed: Space leaves it alone.
+        if toggle && let Some(c) = m.current.filter(|&c| allowed(c)) {
             m.toggle(c);
         }
         if up || down || toggle {
@@ -459,21 +507,22 @@ impl Shell {
     }
 
     /// The banner over the top of the 3D view's canvas while the mode is on: what is chosen
-    /// for which operation, and *Done* and *Cancel*. It is drawn after the canvas, so it takes
-    /// the clicks over it.
+    /// for which operation, the selection filter's chips (M2c.12), and *Done* and *Cancel*. It
+    /// is drawn after the canvas, so it takes the clicks over it.
     pub(crate) fn geometry_banner_ui(&mut self, ui: &mut egui::Ui) {
         let (Some(m), Some(canvas)) = (&self.geometry_mode, self.view.canvas()) else {
             return;
         };
         let (headline, status, empty) = (m.headline(), m.status(), m.chosen.is_empty());
         let note = m.region_note.clone();
-        // Along the top, between the view cube and the selection filter's button (both stay in
-        // view), centred in the room left there, or under the cube where that room is narrow
-        // (M2g.11).
+        let (chips, kinds, hint) = (m.chips(), m.kinds, m.click_hint());
+        // Along the top, right of the view cube (it stays in view), centred in the room left
+        // there, or under the cube where that room is narrow (M2g.11).
         let builder = egui::UiBuilder::new()
             .max_rect(crate::view3d::banner_rect(canvas, 640.0))
             .layout(egui::Layout::top_down(egui::Align::Min));
         let (mut done, mut cancel) = (false, false);
+        let mut switched: Option<(PickKind, bool)> = None;
         let shown = ui.scope_builder(builder, |ui| {
             ui.set_clip_rect(canvas.intersect(ui.clip_rect()));
             let frame = theme::group_frame()
@@ -507,6 +556,19 @@ impl Shell {
                         }
                     });
                 });
+                // The selection filter (M2c.12): a chip per usable kind, or what a click adds.
+                if chips.is_empty() {
+                    theme::hint(ui, &hint);
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        theme::hint(ui, "Click to add or remove:");
+                        for kind in chips {
+                            if let Some(on) = chip(ui, kind, kinds.contains(kind)) {
+                                switched = Some((kind, on));
+                            }
+                        }
+                    });
+                }
                 ui.horizontal(|ui| {
                     let d = ui
                         .add_enabled(
@@ -531,11 +593,35 @@ impl Shell {
         });
         if let Some(m) = &mut self.geometry_mode {
             m.banner = Some(shown.response.rect);
+            if let Some((kind, on)) = switched {
+                m.set_kind(kind, on);
+                self.repaint = true;
+            }
         }
         if done || cancel {
             self.end_geometry_mode(done);
         }
     }
+}
+
+/// The chip of `kind` in the banner, on or off; what it was switched to when it was clicked.
+/// The accessibility tree names it [`PickKind::name`] ("Pick circles"), a toggled button.
+fn chip(ui: &mut egui::Ui, kind: PickKind, on: bool) -> Option<bool> {
+    let r = ui.add(egui::Button::selectable(on, kind.label()));
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, kind.name()));
+    let tip = if on {
+        format!(
+            "A click and the hover pick {}; click to leave them out",
+            kind.words()
+        )
+    } else {
+        format!(
+            "{} are left out of the click and the hover (greyed); click to pick them again",
+            kind.label()
+        )
+    };
+    let r = r.on_hover_text(tip);
+    r.clicked().then_some(!on)
 }
 
 /// What an `op.region` result leaves uncut, in words for the banner: its first warning, and
