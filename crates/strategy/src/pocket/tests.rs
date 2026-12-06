@@ -584,7 +584,9 @@ fn a_pocket_measures_the_in_process_material() {
     use crate::material::Cut;
     use crate::material::InProcess;
     use std::sync::Arc;
-    // An earlier pocket cleared a larger rectangle to the same depth: this one cuts air.
+    // An earlier pocket cleared a larger rectangle to the same depth: this one cuts air. Its
+    // tool's shank is narrower than its cutter, so the pocket skips no level (`Cleared`) and
+    // every pass runs through the cleared air.
     let earlier = ctx(vec![rect(-5.0, -5.0, 65.0, 45.0)]);
     let cleared = plan(&pocket(PocketPattern::Offset, 0.4), &earlier).unwrap();
     let mut c = ctx(vec![rect(0.0, 0.0, 60.0, 40.0)]);
@@ -594,11 +596,18 @@ fn a_pocket_measures_the_in_process_material() {
         c.stock,
         vec![Arc::new(Cut {
             op_pointer: "/setups/0/operations/0".into(),
-            tool: c.tool.clone(),
+            tool: pathcraft_tool::Tool {
+                shank_d: c.tool.effective_diameter() / 2.0,
+                ..c.tool.clone()
+            },
             toolpath: cleared.toolpath,
         })],
     )));
     let p = plan(&modulated(PocketPattern::Offset, 0.4), &c).unwrap();
+    assert!(
+        p.diagnostics.iter().any(|d| d.code == code::CLEARED_LEVELS
+            && d.message.contains("shank narrower than its cutter"))
+    );
     let moves: usize = p.toolpath.chains.iter().map(|ch| ch.feed_scale.len()).sum();
     assert!(
         p.toolpath
@@ -823,3 +832,5 @@ fn zigzag_never_joins_across_a_gap_by_a_long_way_round() {
     }
     check(vec![u], zigzag(0.0, 0.45), 1500);
 }
+
+mod cleared;

@@ -716,19 +716,8 @@ impl Shell {
         let snap = m.active.map(|a| a.snap.words(units));
         let note = m.note.clone();
         let pending = m.pending();
-        let inner = canvas.shrink(theme::space::M);
-        let triad = crate::view3d::triad_rect(canvas);
-        let filter = crate::view3d::filter_rect(canvas);
-        let left = inner.left().max(triad.right() + theme::space::M);
-        let right = inner.right().min(filter.left() - theme::space::M);
-        let room = (right - left).max(0.0);
-        let width = room.min(560.0);
-        let x = left + (room - width) / 2.0;
         let builder = egui::UiBuilder::new()
-            .max_rect(egui::Rect::from_min_max(
-                egui::pos2(x, inner.top()),
-                egui::pos2(x + width, inner.bottom()),
-            ))
+            .max_rect(crate::view3d::banner_rect(canvas, 560.0))
             .layout(egui::Layout::top_down(egui::Align::Min));
         let (mut done, mut cancel) = (false, false);
         ui.scope_builder(builder, |ui| {
