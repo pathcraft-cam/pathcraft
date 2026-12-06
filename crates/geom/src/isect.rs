@@ -18,16 +18,18 @@ pub const POINT_EPS: f64 = 1e-7;
 /// A segment end this close (mm) to the other segment lies on it, and a crossing computed
 /// this close to such an end is that end ([`intersections_touching`]): near tangency the
 /// computed crossings move by up to about this much, and curves that run this close cross
-/// back and forth at points no computation places reliably. So is a crossing farther from the
-/// end (up to [`ALONG_SNAP`]) when both segments run within this of each other all the way
-/// between the two: where they meet at a shallow angle, an offset this small between them
-/// moves the crossing along them by more than itself.
+/// back and forth at points no computation places reliably. So is a crossing up to
+/// [`ALONG_SNAP`] from the end when both segments run within this of each other between the
+/// two.
 pub(crate) const END_SNAP: f64 = 1e-6;
 
-/// How far (mm) along the segments a computed crossing may lie from an end on the other
-/// segment and still be that end, when the two run within [`END_SNAP`] of each other between
-/// them ([`END_SNAP`]).
-const ALONG_SNAP: f64 = 100.0 * END_SNAP;
+/// How far (mm) a computed crossing may lie from an end on the other segment and still be that
+/// end, when the two run within [`END_SNAP`] of each other between them: the end is on the
+/// other segment only to within [`END_SNAP`], so the same meeting computed as a crossing can
+/// come out up to about twice that from it. Farther crossings are real, even where curves of a
+/// micrometre's radius keep them all within [`END_SNAP`] of each other (adaptive clearing
+/// round a rounded corner).
+const ALONG_SNAP: f64 = 2.0 * END_SNAP;
 
 /// A segment with its derived geometry, ready for repeated queries.
 #[derive(Debug, Clone, Copy, PartialEq)]
