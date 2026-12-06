@@ -189,3 +189,53 @@ fn the_setup_frame_refuses_what_v1_cannot_resolve() {
         ("unknown_reference", "/setups/0/stock/shape/from_part/part")
     );
 }
+
+/// M5.13: a setup's stock, origin, clearance height and fixtures resolve without any operation
+/// (`setup_context`), as every operation's context has them; and a laser operation is never
+/// resolved or planned as a cutter's: `Context::from_job` and `strategy::plan` refuse it.
+#[test]
+fn the_setup_context_needs_no_operation_and_a_laser_kind_no_cutter_context() {
+    for edit in [
+        json!(null),
+        json!([{ "name": "clamp", "shape": { "box": { "min": [0, 0, 0], "max": [10, 10, 30] } } }]),
+    ] {
+        let j = job(|v| {
+            if !edit.is_null() {
+                v["setups"][0]["fixtures"] = edit.clone();
+            }
+        });
+        let c = ctx(&j).unwrap();
+        let s =
+            pathcraft_strategy::setup_context(&j, 0, &|id| (id == "p").then_some(part())).unwrap();
+        assert_eq!(
+            (s.stock, s.wcs_origin, s.safe_z, &s.fixtures),
+            (c.stock, c.wcs_origin, c.safe_z, &c.fixtures)
+        );
+        assert_eq!(s.setup_pointer, "/setups/0");
+    }
+    // A laser operation: its context is not a cutter's.
+    let laser = |v: &mut Value| {
+        v["machine"] = json!({ "inline": serde_json::from_str::<Value>(include_str!(
+            "../../../machines/generic-grbl-dc-laser-400x400.json"
+        ))
+        .unwrap() });
+        v["lasers"] = json!([{ "id": "diode",
+            "laser": { "name": "5 W diode", "spot_d": 0.2, "focus_distance": 20 } }]);
+        v["parts"][0]["source"]["format"] = json!("dxf");
+        v["parts"][0]["source"]["path"] = json!("p.dxf");
+        v["setups"][0]["operations"][0] = json!({ "id": "op", "tool": "diode",
+            "kind": { "laser_line": { "power": 0.5 } },
+            "feeds": { "rpm": 0, "cut": 1500, "plunge": 300 } });
+    };
+    let j = job(laser);
+    let e = ctx(&j).unwrap_err();
+    assert_eq!(e.code, "unsupported");
+    assert_eq!(e.pointer, "/setups/0/operations/0/kind");
+    // The setup still resolves.
+    assert!(pathcraft_strategy::setup_context(&j, 0, &|id| (id == "p").then_some(part())).is_ok());
+    // A cutter's context never plans a laser kind.
+    let cutter = ctx(&job(|_| {})).unwrap();
+    let kind = &j.setups[0].operations[0].kind;
+    let e = pathcraft_strategy::plan(kind, &cutter).unwrap_err();
+    assert_eq!(e.code, "unsupported");
+}

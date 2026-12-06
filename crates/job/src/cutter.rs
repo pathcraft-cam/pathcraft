@@ -63,6 +63,8 @@ impl OpKind {
                 | Cutter::Bull { .. }
                 | Cutter::Engraver { .. } => false,
             },
+            // A laser kind burns with a laser, never a cutter (`head`).
+            OpKind::LaserLine(_) | OpKind::LaserFill(_) => false,
         }
     }
 
@@ -86,6 +88,7 @@ impl OpKind {
             OpKind::Engrave(_) => "end mills, V-bits and engravers",
             OpKind::Vcarve(_) => "V-bits",
             OpKind::Chamfer(_) => "chamfer mills and V-bits",
+            OpKind::LaserLine(_) | OpKind::LaserFill(_) => "no cutter: it burns with a laser",
         }
     }
 }
@@ -107,6 +110,10 @@ impl Job {
     /// cutter, or its `tool` names no cutting tool (a laser is `head`'s concern, an unknown id
     /// an `unknown_reference`, both reported elsewhere).
     pub fn operation_cutter_problem(&self, op: &Operation) -> Option<String> {
+        // A laser kind given a cutter is the head's problem, said once (`head`).
+        if op.kind.head() == crate::Head::Laser {
+            return None;
+        }
         let tool = &self.tool(&op.tool)?.tool;
         cutter_problem(
             &op.kind,
