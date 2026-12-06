@@ -80,7 +80,15 @@ pub fn link_laser(
     let rapid = |q: Vec3| mv(MoveKind::Rapid, q);
     let mut items = Vec::new();
     let mut at = from.p;
-    for chain in ordered(toolpath, from.p) {
+    for i in ordered(toolpath, from.p) {
+        // `ordered` returns every chain's index once; one it lacks is never skipped.
+        let Some(chain) = toolpath.chains.get(i) else {
+            return Err(StrategyError::new(
+                code::INVALID_VALUE,
+                op,
+                format!("no chain {i} in a toolpath of {}", toolpath.chains.len()),
+            ));
+        };
         if !chain.bends_fit() || !chain.power_fits() || !chain.is_laser() {
             return Err(StrategyError::new(
                 code::INVALID_VALUE,
