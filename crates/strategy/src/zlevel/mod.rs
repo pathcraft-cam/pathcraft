@@ -766,9 +766,14 @@ pub fn plan_with_report(
         let mut segs = Vec::new();
         for (track, room) in &order {
             let Some(start) = track.first() else { continue };
-            let mut top_here = material_top(&swept, start_top, start, radius, &|rho| {
-                tool.profile(rho + CHORD_TOL)
-            });
+            let mut top_here = material_top(
+                &swept,
+                start_top,
+                start,
+                radius,
+                &|rho| tool.profile(rho + CHORD_TOL),
+                Some(&stock),
+            );
             if let Some(r) = &rest {
                 // Two bounds on the same material: the lower holds.
                 top_here = top_here.min(r.top_under(start, radius));
@@ -918,19 +923,27 @@ fn levels(
 /// The highest material left under a tool of `radius` at `e` after the levels in `swept`
 /// (top-down), starting from `start_top`: at points around `e`, the lowest any earlier cutter
 /// reached there (its tip height plus `profile` at the point's distance from its path).
+///
+/// With `stock`, only the points inside its outline (seen along the axis) hold material: a
+/// point beside the stock holds none at any height. Where no point of the footprint is inside
+/// it, the result is the stock's bottom, so the rapid goes down to the level.
 fn material_top(
     swept: &[Swept],
     start_top: f64,
     e: Vec2,
     radius: f64,
     profile: &dyn Fn(f64) -> Option<f64>,
+    stock: Option<&pathcraft_geom::Aabb3>,
 ) -> f64 {
-    if swept.is_empty() {
-        return start_top;
-    }
+    let inside = |p: Vec2| {
+        stock.is_none_or(|b| p.x >= b.min.x && p.x <= b.max.x && p.y >= b.min.y && p.y <= b.max.y)
+    };
     let spacing = SAMPLE.min(radius / 8.0).max(1e-3);
     let n = (radius / spacing).ceil() as i64;
     let remaining = |p: Vec2| -> f64 {
+        if !inside(p) {
+            return f64::NEG_INFINITY;
+        }
         let mut best = start_top;
         // A level cut after a lower one (`adaptive`'s steps up a column) can stand anywhere in
         // the list, so every level is read.
@@ -960,6 +973,9 @@ fn material_top(
     for k in 0..ring {
         let a = 2.0 * m::PI * k as f64 / ring as f64;
         check(e + Vec2::new(m::cos(a), m::sin(a)) * radius);
+    }
+    if worst == f64::NEG_INFINITY {
+        return stock.map_or(start_top, |b| b.min.z.min(start_top));
     }
     worst.min(start_top)
 }

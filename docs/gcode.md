@@ -76,7 +76,8 @@ behind it.
   - Uppercase.
   - One space between words, or none.
   - At most a fixed number of decimals: mm 3 dp (feed 1 dp), inch 4 dp (feed 2 dp) (D25,
-    architecture §6). Trailing zeros and a trailing point are dropped (`X104`, `Y6.6`).
+    architecture §6); an inverse-time feed (`G93`) 3 dp (D67). Trailing zeros and a trailing
+    point are dropped (`X104`, `Y6.6`).
   - Always a leading digit (`0.5`, not `.5`). No exponent notation (NIST number grammar has
     none [V] NIST §3.3.2.1).
   - `-0` is written as `0`.
@@ -93,8 +94,10 @@ behind it.
   Motion [V] C3D, and differs on Marlin and Smoothie; it is not emitted in v1 and could become a
   per-machine opt-in after the WCS retract.
 - **Rapids.** Every `G0` moves only along Z or only in XY at safe Z, never both (architecture §3,
-  "Rapid policy"), so a controller that moves axes independently during G0
-  ([oracle.md](oracle.md) §2) cannot dog-leg into stock or fixtures. A file assumes nothing
+  "Rapid policy"; a rotary setup adds a `G0` that keeps the whole tool on or beyond the
+  clearance surface in any axis order, and the index rotation, D64, architecture §12.1), so a
+  controller that moves axes independently during G0 ([oracle.md](oracle.md) §2) cannot dog-leg
+  into stock or fixtures. A file assumes nothing
   about where the machine stands in XY when it starts: after its retract along Z, its first
   motion is a `G0` with both X and Y at that height, before any descent or cut. The post checks
   every `G0` as it writes it, and one that breaks this rule is an error, never a line
