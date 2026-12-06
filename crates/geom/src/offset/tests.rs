@@ -1111,3 +1111,223 @@ fn an_inverted_arc_at_a_sharp_corner_is_kept_for_the_distance_test() {
     let area = grown[0].signed_area().unwrap();
     assert!(close(area, -54.6014114985499, 1e-9), "{area}");
 }
+
+/// Review of the corner cuts: a short arc between two corners whose cuts overlap on it keeps
+/// nothing, and its neighbours ended on a piece that was not there. Both cuts are dropped and
+/// the pieces left to the distance test, which closes the curve as before the cuts. The areas
+/// are those the distance test alone gives.
+#[test]
+fn cuts_that_overlap_on_a_short_segment_are_dropped() {
+    let pts = [
+        (0.0, 0.0, 0.0),
+        (10.0, 0.0, -1.5000000001125e-5),
+        (
+            10.000029999999922,
+            2.0999999979700005e-9,
+            -1.5000000001125e-5,
+        ),
+        (10.000059999999737, 5.399999990820001e-9, 0.0),
+        (20.000059997999735, -0.00019999459998667568, 0.0),
+        (20.000059997999735, 12.000200005399988, 0.0),
+        (0.0, 12.000200005399988, 0.0),
+    ];
+    let r = region(
+        Polyline::new(
+            pts.iter()
+                .map(|&(x, y, b)| Vertex::arc(v(x, y), b))
+                .collect(),
+            true,
+        )
+        .unwrap(),
+        vec![],
+    );
+    let shrunk = off(&r, -1.0);
+    assert!(close(total_area(&shrunk), 180.00501003879623, 1e-9));
+    // An arc of radius 8 and 1e-4 mm between two left turns of 1e-4, shrunk by 1.
+    let corner = |sweep: f64| {
+        let (r, len, turn) = (8.0, 1e-4, 1e-4);
+        let sw = sweep * len / r;
+        let p1 = v(10.0, 0.0);
+        let mid = turn + sw / 2.0;
+        let chord = 2.0 * r * m::sin(sw.abs() / 2.0);
+        let p2 = p1 + v(chord * m::cos(mid), chord * m::sin(mid));
+        let dir = turn + sw + turn;
+        let p3 = p2 + v(10.0 * m::cos(dir), 10.0 * m::sin(dir));
+        region(
+            Polyline::new(
+                vec![
+                    Vertex::line(v(0.0, 0.0)),
+                    Vertex::arc(p1, m::tan(sw / 4.0)),
+                    Vertex::line(p2),
+                    Vertex::line(p3),
+                    Vertex::line(v(p3.x, 12.0)),
+                    Vertex::line(v(0.0, 12.0)),
+                ],
+                true,
+            )
+            .unwrap(),
+            vec![],
+        )
+    };
+    assert!(close(
+        total_area(&off(&corner(1.0), -1.0)),
+        179.9923911936534,
+        1e-9
+    ));
+    assert!(close(
+        total_area(&off(&corner(-1.0), -1.0)),
+        179.99340424981068,
+        1e-9
+    ));
+}
+
+/// The points `from`..`to` split into `k` equal pieces (both ends included, `to` last).
+fn split(from: Vec2, to: Vec2, k: usize) -> Vec<Vec2> {
+    (1..=k)
+        .map(|i| from + (to - from) * (i as f64 / k as f64))
+        .collect()
+}
+
+/// Review of the needle rule: an acute corner made of short pieces is a corner, not a needle.
+/// A triangle with a 20° tip whose sides near the tip are 300 pieces of 3.9e-6 mm loses
+/// nothing; through `offset`, a wedge with a finely split tip shrinks as the plain wedge does.
+#[test]
+fn an_acute_corner_of_short_pieces_is_not_worn_away() {
+    let tip = v(10.0, 0.0);
+    let half = m::deg_to_rad(10.0);
+    let (ca, sa) = (m::cos(half), m::sin(half));
+    let near = 300.0 * 3.9e-6;
+    let a = tip + v(-ca * near, -sa * near);
+    let b = tip + v(-ca * near, sa * near);
+    let (fa, fb) = (
+        tip + v(-ca * 10.0, -sa * 10.0),
+        tip + v(-ca * 10.0, sa * 10.0),
+    );
+    let mut pts = vec![fa];
+    pts.extend(split(fa, a, 1));
+    pts.extend(split(a, tip, 300));
+    pts.extend(split(tip, b, 300));
+    pts.extend(split(b, fb, 1));
+    let chain: Vec<Piece> = (0..pts.len())
+        .map(|i| piece(pts[i], pts[(i + 1) % pts.len()], i))
+        .filter(|p| (p.seg.b - p.seg.a).length() > 0.0)
+        .collect();
+    let out = without_needles(chain.clone());
+    assert_eq!(out.len(), chain.len());
+    // Through `offset`: the wedge with its tip split into pieces of 3.9e-6 mm, and plain.
+    let wedge = |fine: bool| {
+        let mut vs = vec![Vertex::line(fa)];
+        if fine {
+            vs.extend(split(a, tip, 300).into_iter().map(Vertex::line));
+            vs.extend(split(tip, b, 300).into_iter().map(Vertex::line));
+        } else {
+            vs.push(Vertex::line(tip));
+        }
+        vs.push(Vertex::line(fb));
+        region(Polyline::new(vs, true).unwrap(), vec![])
+    };
+    for d in [-1e-3, -0.05] {
+        let (fine, plain) = (off(&wedge(true), d), off(&wedge(false), d));
+        assert!(close(total_area(&fine), total_area(&plain), 1e-9), "{d}");
+    }
+}
+
+/// Review of the dead-end back-off: the tips stitching backs off in one chain total at most
+/// `NEEDLE`. A dead-end run of 30 pieces of 3e-6 mm is an error, not a curve that closes
+/// without it; a single such tip still closes.
+#[test]
+fn backing_off_dead_ends_is_bounded() {
+    let x = v(10.0, 0.0);
+    let square = |tips: usize| {
+        let mut pieces = vec![piece(v(0.0, 0.0), x, 0)];
+        let mut at = x;
+        for k in 0..tips {
+            let next = at + v(3e-6, 1e-9 * k as f64);
+            pieces.push(piece(at, next, 1 + k));
+            at = next;
+        }
+        let n = pieces.len();
+        pieces.push(piece(x, v(10.0, 10.0), n + 100));
+        pieces.push(piece(v(10.0, 10.0), v(0.0, 10.0), n + 101));
+        pieces.push(piece(v(0.0, 10.0), v(0.0, 0.0), n + 102));
+        pieces
+    };
+    let one = stitch(square(1), &[]).unwrap();
+    assert_eq!(one.len(), 1);
+    assert!(close(one[0].signed_area().unwrap(), 100.0, 1e-9));
+    assert!(matches!(
+        stitch(square(30), &[]),
+        Err(GeomError::OffsetFailed { .. })
+    ));
+}
+
+/// Review: a run of tiny arcs inverted past their centres (radius 0.5–4, 5 µm each) left a
+/// piece shorter than a segment can be in the offset's one curve, and the curve was left out
+/// without a word: the offset of a 10 mm square came back empty (the first case also on main).
+/// Such a piece goes, and a curve that bounds an area and still cannot be built is an error.
+/// Both come back whole, at the area of the square grown or shrunk.
+#[test]
+fn a_curve_of_the_offset_is_never_left_out_silently() {
+    let square = |run: &[(f64, f64, f64)]| {
+        let mut vs = vec![Vertex::line(v(0.0, 0.0))];
+        vs.extend(run.iter().map(|&(x, y, b)| Vertex::arc(v(x, y), b)));
+        vs.push(Vertex::line(v(10.0, 10.0)));
+        vs.push(Vertex::line(v(0.0, 10.0)));
+        region(Polyline::new(vs, true).unwrap(), vec![])
+    };
+    let grown = square(&[
+        (5.0, 0.0, -6.275071127932927e-7),
+        (5.000005, -6.275071127928809e-12, -3.1924161046717923e-7),
+        (5.00001, -2.2017629488437618e-11, -5.570368290793577e-7),
+        (
+            5.000014999999999,
+            -4.652297224433502e-11,
+            -4.6299344976470157e-7,
+        ),
+        (
+            5.000019999999999,
+            -8.122861778849164e-11,
+            -4.518644413478054e-7,
+        ),
+        (5.000024999999999, -1.250828422434881e-10, 0.0),
+        (10.0, -4.837275208904954e-5, 0.0),
+    ]);
+    let d = 3.490886261960897;
+    let g = off(&grown, d);
+    assert_eq!(g.len(), 1);
+    assert!(close(
+        total_area(&g),
+        100.0 + 40.0 * d + m::PI * d * d,
+        1e-3
+    ));
+    let shrunk = square(&[
+        (5.0, 0.0, 5.322662476092415e-7),
+        (5.000005, 5.322662476089903e-12, 4.7187956259174274e-7),
+        (5.00001, 2.0686783054164348e-11, 4.325156249070587e-7),
+        (
+            5.000014999999999,
+            4.5094855507152654e-11,
+            3.289487050810536e-7,
+        ),
+        (
+            5.000019999999999,
+            7.711757125990046e-11,
+            5.828731144907047e-7,
+        ),
+        (
+            5.000024999999999,
+            1.1825850520811275e-10,
+            8.505646293673284e-7,
+        ),
+        (5.000029999999999, 1.7373381659421128e-10, 0.0),
+        (10.0, 6.398074753249732e-5, 0.0),
+    ]);
+    let d = 2.5193166745214297;
+    let s = off(&shrunk, -d);
+    assert_eq!(s.len(), 1);
+    assert!(close(
+        total_area(&s),
+        (10.0 - 2.0 * d) * (10.0 - 2.0 * d),
+        1e-3
+    ));
+}
