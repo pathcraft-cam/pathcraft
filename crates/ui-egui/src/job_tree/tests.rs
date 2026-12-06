@@ -282,11 +282,11 @@ fn every_node_opens_its_editor_in_the_inspector() {
     click(&mut h, MACHINE);
     h.get_by_label("Machine");
     click(&mut h, "Tool flat6");
-    h.get_by_label("Apply tool");
+    h.get_by_label("Close tool");
     click(&mut h, "Part plate");
-    h.get_by_label("Apply part");
+    h.get_by_label("Close part");
     click(&mut h, "Properties of top");
-    h.get_by_label(crate::editors::APPLY_PROPERTIES);
+    h.get_by_label("Close properties");
     click(&mut h, "Program of top");
     h.get_by_label("Export is locked: the program is not calculated yet");
 }

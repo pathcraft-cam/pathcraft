@@ -340,6 +340,8 @@ pub const LOCAL: &[&str] = &[
     crate::pcb::PCB_BOARD,
     crate::pcb::USE_PCB_BOARD,
     "Fit",
+    // The view cube's faces and its top front right corner (M2g.11): the names and keys of the
+    // standard views before it; its other faces, edges and corners are [`VIEW_CUBE`].
     "Top",
     "Front",
     "Right",
@@ -757,6 +759,10 @@ pub fn home(label: &str) -> Option<Area> {
     None
 }
 
+/// The view cube's faces, edges and corners beyond *Top*, *Front*, *Right* and *Iso* (M2g.11,
+/// [`LOCAL`]): each turns the camera and fits, and runs no command.
+pub const VIEW_CUBE: &[&str] = &crate::view3d::view_cube::NEW_NAMES;
+
 /// Whether the button labelled `label` is an action of the table: one that runs commands (a
 /// button, a row, a drop, a gesture), plays back, opens an editor, or is host-local. Every
 /// button the UI shows is one, and a context menu's entries (M2f.5) are such buttons' names.
@@ -765,6 +771,7 @@ pub fn classified(label: &str) -> bool {
         || PLAYBACK.contains(&label)
         || OPENERS.iter().any(|(l, _)| *l == label)
         || LOCAL.contains(&label)
+        || VIEW_CUBE.contains(&label)
         || LOCAL_PREFIXES.iter().any(|p| label.starts_with(p))
 }
 
@@ -801,6 +808,7 @@ mod tests {
         let mut labels: Vec<&str> = ACTIONS.iter().map(|a| a.label).collect();
         labels.extend(OPENERS.iter().map(|(o, _)| *o));
         labels.extend(LOCAL);
+        labels.extend(VIEW_CUBE);
         labels.extend(PLAYBACK);
         labels.extend(ROWS.iter().chain(DROPS).chain(GESTURES).map(|a| a.label));
         let n = labels.len();

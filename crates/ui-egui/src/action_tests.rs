@@ -129,7 +129,8 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         s.click_at("click a contour in the 3D view", pos, egui::Modifiers::NONE);
         s.click(DONE);
         assert!(s.shell().geometry_mode().is_none());
-        s.click("Apply operation");
+        // The contour chosen is the one it had: nothing to apply, so no Apply.
+        assert!(crate::harness::Queryable::query_by_label(&*s.h, "Apply operation").is_none());
     }
 
     // The part's placement presets (M2b.16), on the picker (M2c.8): each moves the drawing on
@@ -803,6 +804,7 @@ fn every_ui_action_maps_to_a_registry_id() {
         let known = crate::actions::action(b).is_some()
             || OPENERS.iter().any(|(o, _)| o == b)
             || LOCAL.contains(&b.as_str())
+            || crate::actions::VIEW_CUBE.contains(&b.as_str())
             || LOCAL_PREFIXES.iter().any(|p| b.starts_with(p))
             || PLAYBACK.contains(&b.as_str())
             || tabs.contains(&b.as_str())

@@ -84,10 +84,12 @@ pub(crate) fn new_kind(kind: &str) -> Value {
 }
 
 /// The linking a new operation of `kind` starts from where it differs from the format's
-/// default: drop-cutter and waterline finishing stay down between nearby cuts (`keep_down`,
-/// D77), while the format's default stays `full`.
+/// default: drop-cutter and waterline finishing stay down between nearby cuts, and a profile
+/// between the levels of a closed loop (`keep_down`, D77), while the format's default stays
+/// `full`: an operation that states no retract, in a job or added by `op.add`, keeps it.
 pub(crate) fn new_linking(kind: &str) -> Option<Value> {
-    matches!(kind, "dropcutter" | "waterline").then(|| json!({ "retract": "keep_down" }))
+    matches!(kind, "dropcutter" | "waterline" | "profile")
+        .then(|| json!({ "retract": "keep_down" }))
 }
 
 /// The icon of an operation kind.
@@ -1897,9 +1899,10 @@ pub(crate) const UNSAVED: &str = "Unsaved changes";
 pub(crate) const SAVED: &str = "No unsaved changes";
 
 /// An editor's footer (M2b.20, review E3, M2g.5): whether the form has unsaved changes, then
-/// its apply button, *Reset all* (enabled while there are changes) and *Close* (not in the
-/// job's own editor, [`FooterButtons::closable`]); while *Close*'s prompt is open the prompt
-/// holds the buttons and the footer shows its line alone. An existing item is deleted by the
+/// its apply button and *Reset all*, each shown only while the form has unsaved changes (a new
+/// item's *Add* always; *Reset all* also while the geometry is being chosen), and *Close* (not
+/// in the job's own editor, [`FooterButtons::closable`]). The job's own editor unchanged shows
+/// its line alone, as the footer does while *Close*'s prompt holds the buttons. An existing item is deleted by the
 /// bin on its row in the job tree (D62, M2f.2), not here. The buttons show one word each
 /// ("Apply", "Add", "Close", [`short_text`]; "Reset all") and keep their specific names as
 /// accessibility labels. Its
@@ -1921,21 +1924,29 @@ fn footer_ui(
         new,
     } = buttons;
     let (apply, close, closable, new) = (*apply, *close, *closable, *new);
+    // Apply and Reset all show only while they have something to do: Apply while the form
+    // holds unsaved changes (a new item's Add always, it adds the item), Reset all while there
+    // are changes or the geometry is being chosen (it ends that).
+    let show_apply = new || state.changed;
+    let show_reset = state.changed || state.choosing;
     let id = egui::Id::unique(("editor-footer", key));
     let gap = theme::space::S;
     let guess = 2.0 * ui.spacing().interact_size.y + 3.0 * gap;
     let height: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(guess);
     ui.add_space(theme::space::XS);
     let width = ui.available_width();
-    let (natural, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
-    ui.add_space(theme::space::M);
+    // The room holds the footer and the gap under it, so that the footer pinned to the
+    // view's bottom (gap included) lies exactly where it lies unpinned once the panel is
+    // scrolled to its end: it does not move up by the gap there.
+    let tail = theme::space::M;
+    let (room, _) = ui.allocate_exact_size(egui::vec2(width, height + tail), egui::Sense::hover());
     let view = ui.clip_rect();
-    let y = natural
+    let y = room
         .top()
-        .min(view.bottom() - height)
-        .max(form_top.min(natural.top()));
-    let rect = egui::Rect::from_min_size(egui::pos2(natural.left(), y), natural.size());
-    let stuck = y < natural.top() - 0.5;
+        .min(view.bottom() - height - tail)
+        .max(form_top.min(room.top()));
+    let rect = egui::Rect::from_min_size(egui::pos2(room.left(), y), egui::vec2(width, height));
+    let stuck = y < room.top() - 0.5;
     let mut child = ui.new_child(
         egui::UiBuilder::new()
             .id_salt(("editor-footer", key))
@@ -1944,7 +1955,11 @@ fn footer_ui(
     );
     // Over the fields it covers: their colour, a line along its top, a shadow while it sits
     // over them, and no click through it.
-    child.interact(rect, id.with("under"), egui::Sense::click());
+    child.interact(
+        rect.with_max_y(rect.bottom() + tail),
+        id.with("under"),
+        egui::Sense::click(),
+    );
     if stuck {
         let shadow =
             egui::Rect::from_min_max(rect.left_top() - egui::vec2(0.0, 6.0), rect.right_top());
@@ -1952,7 +1967,12 @@ fn footer_ui(
             .painter()
             .rect_filled(shadow, 0.0, theme::color::SHADOW.gamma_multiply(0.4));
     }
-    child.painter().rect_filled(rect, 0.0, theme::color::PANEL);
+    // The gap under it too, so that no field shows through below a pinned footer.
+    child.painter().rect_filled(
+        rect.with_max_y(rect.bottom() + tail),
+        0.0,
+        theme::color::PANEL,
+    );
     child.painter().line_segment(
         [rect.left_top(), rect.right_top()],
         egui::Stroke::new(1.0, theme::color::GROUP_STROKE),
@@ -1971,32 +1991,37 @@ fn footer_ui(
         theme::status(
             &mut child,
             theme::Severity::Warning,
-            match state.elsewhere {
-                1 => "1 problem elsewhere in the job: Apply lists it".to_owned(),
-                n => format!("{n} problems elsewhere in the job: Apply lists them"),
+            match (state.elsewhere, show_apply) {
+                (1, true) => "1 problem elsewhere in the job: Apply lists it".to_owned(),
+                (1, false) => "1 problem elsewhere in the job".to_owned(),
+                (n, true) => format!("{n} problems elsewhere in the job: Apply lists them"),
+                (n, false) => format!("{n} problems elsewhere in the job"),
             },
         );
     }
     child.add_space(theme::space::XS);
     let mut clicked = FooterClicks::default();
     let narrow = width < 290.0;
-    // The prompt holds the buttons while it is open (its Apply is named as this one).
-    if !state.prompting {
+    // The prompt holds the buttons while it is open (its Apply is named as this one); a
+    // footer with no button to show (the job's own editor, unchanged) shows its line alone.
+    if !state.prompting && (show_apply || show_reset || closable) {
         child.horizontal(|ui| {
-            let hover = crate::actions::with_shortcut(
-                ui.ctx(),
-                &format!("{apply}: applies the editor"),
-                apply,
-            );
-            clicked.apply = ui
-                .add(
-                    ActionButton::new(short_text(apply))
-                        .named(apply)
-                        .icon(Icon::Verified)
-                        .primary(),
-                )
-                .on_hover_text(hover)
-                .clicked();
+            if show_apply {
+                let hover = crate::actions::with_shortcut(
+                    ui.ctx(),
+                    &format!("{apply}: applies the editor"),
+                    apply,
+                );
+                clicked.apply = ui
+                    .add(
+                        ActionButton::new(short_text(apply))
+                            .named(apply)
+                            .icon(Icon::Verified)
+                            .primary(),
+                    )
+                    .on_hover_text(hover)
+                    .clicked();
+            }
             // Icons alone where a panel is too narrow for the buttons on one line; each label
             // stays its accessibility label and heads its tooltip.
             let reset = reset_label(close);
@@ -2010,14 +2035,15 @@ fn footer_ui(
             } else {
                 "their last applied values, as they are in the job"
             };
-            clicked.reset = ui
-                .add_enabled(state.changed || state.choosing, button)
-                .on_hover_text(format!(
-                    "{reset}: puts every field back to {back}; the editor stays open (runs no \
-                     command)"
-                ))
-                .on_disabled_hover_text(format!("{reset}: nothing to reset, no field was changed"))
-                .clicked();
+            if show_reset {
+                clicked.reset = ui
+                    .add(button)
+                    .on_hover_text(format!(
+                        "{reset}: puts every field back to {back}; the editor stays open (runs \
+                         no command)"
+                    ))
+                    .clicked();
+            }
             if closable {
                 let button = if narrow {
                     ActionButton::icon_only(Icon::Close, close)
