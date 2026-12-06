@@ -360,7 +360,7 @@ Exit criteria:
 - [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id`, M2f.6's area check and the byte-identical pocket script pass.
 - [ ] The owner's walkthrough of the areas, signed off in the pull request that closes M2f.
 
-## M2g — UI review 4 (≈ 66 h)
+## M2g — UI review 4 (≈ 80 h)
 
 Blocked by: —
 
@@ -403,6 +403,9 @@ open M5 packages.
 | M2g.8 | Slope ranges shown: a drop-cutter or waterline operation limited to slopes shows its range ("steeper than 45°") in its row text, its inspector and the 3D view's legend | 2 | |
 | M2g.9 | The program bar, a proposal: one bar for the selected setup's program (state, *Calculate*, verdict, *Simulate*, *Export*), placed and checked against D62's areas, with mockups drawn by the UI harness. No code lands; the owner approves it or changes it in the pull request | 4 | |
 | M2g.10 | The program bar built as the owner approved it in M2g.9, the controls it replaces removed from their old places, `actions.rs`' homes updated (after M2g.9) | 10 | |
+| M2g.11 | The view cube and its clicks (the owner, 2026-12-06: merged with the triad in the canvas's top-left corner, Z always up, no perspective): a cube drawn in code in the workpiece frame's axes (rule 7), the triad's X, Y and Z arrows from its centre under it, its faces named Top, Bottom, Front, Rear, Left and Right, hidden while turned away. Each of its 6 faces, 12 edges and 8 corners looks from there and fits, corners over edges over faces; the one under the pointer is highlighted and its tooltip names the view and its axes. Each is an AccessKit button by its name (*Top front*, *Bottom rear left*); *Top*, *Front*, *Right* and *Iso* (the top front right corner) keep their names and keys, and their buttons leave the row. `triad_rect` grows to the cube's square. Tests: each target's direction and hit point, harness clicks asserting the camera's `eye_dir` | 6 | |
+| M2g.12 | The cube's arrows and menu (after M2g.11): four arrows turn the view 90° about the frame's Z or tilt it 90° to the top or bottom (no roll arrows: Z stays up, the owner); a move eases over about 150 ms on egui's input time; a menu beside the cube offers *Isometric* (4), *Fit all* (F) and *Fit selection* (the selected part's box or operation's toolpath, disabled with the reason without one; no perspective entry, the owner), and the row's *Fit* goes. Tests: Front then *Turn right* looks from the right, *Tilt up* from the front from the top, a move ends at its target, the fitted boxes, keys F and 1–4 unchanged | 5 | |
+| M2g.13 | The view's row without its buttons (after M2g.12): the row keeps its heading and *Part* and *Stock*; below a canvas 480 pt wide the cube's arrows and menu show only while the pointer is over its square; the banners keep out of the grown corner at 800 × 600 to 1920 × 1080; `actions.rs`' homes, the area and layout tests, a snapshot screen and the user guide follow, and architecture §9.1's 3D view paragraph says the cube | 3 | |
 
 Exit criteria:
 - [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id`, M2f.6's area check and the byte-identical pocket script pass.
