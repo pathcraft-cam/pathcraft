@@ -226,8 +226,23 @@ fn shape(c: &Cutter) -> CutterShape {
             flute_length,
             shank_radius,
         },
+        // A cone (M5.14): its tip flat and its flank at the half angle, from the tool crate's
+        // own fields, never its profile.
         Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. } => {
-            panic!("the drop-cutter models no {}", c.kind_name())
+            let (Some(angle), Some(tip)) = (c.included_angle(), c.tip_diameter()) else {
+                return CutterShape::Flat {
+                    radius,
+                    flute_length,
+                    shank_radius,
+                };
+            };
+            CutterShape::Cone {
+                radius,
+                tip: tip / 2.0,
+                tan: pathcraft_geom::m::tan(pathcraft_geom::m::deg_to_rad(angle / 2.0)),
+                flute_length,
+                shank_radius,
+            }
         }
     }
 }
@@ -238,6 +253,22 @@ fn the_drop_cutter_matches_the_oracle_opening_on_ten_thousand_points() {
         Cutter::Flat { d: 6.0 },
         Cutter::Ball { d: 6.0 },
         Cutter::Bull { d: 6.0, r: 1.0 },
+        // The cone kinds (M5.14), against the oracle's own cone.
+        Cutter::Vbit {
+            d: 6.0,
+            angle: 60.0,
+            tip_d: 0.0,
+        },
+        Cutter::Chamfer {
+            d: 6.0,
+            angle: 90.0,
+            tip_d: 1.0,
+        },
+        Cutter::Engraver {
+            d: 3.0,
+            angle: 30.0,
+            tip_flat: 0.2,
+        },
     ];
     let mut worst = 0.0f64;
     let mut points = 0;
@@ -281,5 +312,5 @@ fn the_drop_cutter_matches_the_oracle_opening_on_ten_thousand_points() {
         }
     }
     assert_eq!(points, 10_000);
-    eprintln!("largest |CL-z − opening-z| over 10⁴ points × 3 cutters: {worst:e} mm");
+    eprintln!("largest |CL-z − opening-z| over 10⁴ points × 6 cutters: {worst:e} mm");
 }
