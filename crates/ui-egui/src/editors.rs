@@ -1182,7 +1182,12 @@ impl Shell {
             Some(p) => p.template["tool"].clone(),
             None => job["tools"].get(0).map_or(Value::Null, |t| t["id"].clone()),
         };
-        let template = match &preset {
+        // The stock top in the setup's workpiece frame (for a new isolation's depth, M5.9),
+        // from the job, not the 3D view's scene, which may still show an earlier stock.
+        let stock_top = job["setups"]
+            .get(s)
+            .and_then(crate::pcb::stock_top_in_workpiece);
+        let mut template = match &preset {
             Some(p) => p.template.clone(),
             None => {
                 let mut t = json!({
@@ -1197,6 +1202,20 @@ impl Shell {
                 t
             }
         };
+        // On a PCB stock whose copper the board preset gave (M5.9), a new profile isolates:
+        // its passes and a bottom through the copper, in its fields to change.
+        let pcb = (kind == "profile" && preset.is_none())
+            .then(|| {
+                let material = &job["setups"].get(s)?["stock"]["material"];
+                crate::pcb::profile_template(material, self.pcb_copper(), stock_top)
+            })
+            .flatten();
+        if let Some((profile, heights)) = &pcb {
+            template["kind"]["profile"] = profile.clone();
+            if let Some(h) = heights {
+                template["heights"] = h.clone();
+            }
+        }
         // The setup it goes into only once there are two (M2c.10).
         let heading = if self.quiet_setup() {
             format!("New operation · {}", crate::labels::op_kind(kind))
@@ -1207,6 +1226,22 @@ impl Shell {
             )
         };
         editor_heading(ui, kind_icon(kind), &heading);
+        if let (Some((_, heights)), Some(copper)) = (&pcb, self.pcb_copper()) {
+            let depth = match heights {
+                Some(_) => format!(
+                    "{} mm deep through the {copper} mm copper",
+                    crate::pcb::isolation_depth(copper)
+                ),
+                None => "set the bottom (the stock top is not known yet)".to_owned(),
+            };
+            theme::hint(
+                ui,
+                format!(
+                    "PCB board: isolation passes, {depth} (untick Isolation for the board's \
+                     outline)"
+                ),
+            );
+        }
         if let Some(p) = &preset {
             theme::status(
                 ui,
