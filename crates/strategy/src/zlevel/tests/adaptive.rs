@@ -1387,6 +1387,9 @@ fn pieces_kept_off_that_grow_into_one_another_are_kept_off_as_one() {
         let kept = 400.0 - parts[0].area();
         let pieces = 2.0 * 10.0 * (5.0 - gap / 2.0);
         assert!(kept >= pieces - 1e-9, "gap {gap}: {kept} < {pieces}");
-        assert!(kept <= pieces + 2.0 * 40.0 * 0.01 + 0.2, "gap {gap}: {kept}");
+        assert!(
+            kept <= pieces + 2.0 * 40.0 * 0.01 + 0.2,
+            "gap {gap}: {kept}"
+        );
     }
 }
