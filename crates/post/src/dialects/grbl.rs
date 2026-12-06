@@ -5,10 +5,20 @@
 //! M7–M9; GRBL rejects M6 and canned cycles with error 20 (gcode.md §2), so tool changes are
 //! split files. GRBL's line limit is undocumented; 70 characters is the safe-subset judgment of
 //! gcode.md §1.
+//!
+//! Laser mode. Source: GRBL v1.1 Laser Mode and Configuration wiki pages (GR-LASER, GR-CONF).
+//! `$32=1` switches laser mode on ("Grbl will move continuously through consecutive G1, G2, or
+//! G3 motion commands when programmed with a S spindle speed (laser power)") and must be
+//! switched off again for milling; `$30` is the S value of full output. M4 is dynamic power:
+//! "When not in motion, M4 dynamic mode turns off the laser"; M3 keeps it on at rest, so the
+//! post never writes M3 for a laser. S may stand on a G1/G2/G3 line and S0 "will turn off the
+//! laser" without stopping. G0 darkens the beam in laser mode, but only by configuration the
+//! text does not show, so the post writes `S0` before every rapid itself (oracle.md §2b).
 
 use super::Comments;
 use super::Decimals;
 use super::Dialect;
+use super::LaserOutput;
 use super::Supports;
 use super::ToolChange;
 use super::Units;
@@ -39,5 +49,10 @@ pub fn grbl_1_1() -> Dialect {
             m7: true,
             m8: true,
         },
+        laser: Some(LaserOutput {
+            mode_setting: "$32=1",
+            full_power_setting: "$30",
+            s_decimals: 0,
+        }),
     }
 }

@@ -212,7 +212,9 @@ fn a_rest_pass_shrinks_the_corner_fillets_to_its_own_radius() {
         )
         .unwrap();
         let (lr, lf) = (length(&rest), length(&full));
-        assert!(lr < 0.03 * lf, "{pattern:?}: {lr} of {lf}");
+        // A zigzag rest pass joins its lines along the zone's edge in each corner (one chain where
+        // there were two, for a few connectors' length): 3.2 % of the full pocket.
+        assert!(lr < 0.035 * lf, "{pattern:?}: {lr} of {lf}");
         for ch in &rest.toolpath.chains {
             for q in crate::dense(ch) {
                 let near = [(10.0, 10.0), (50.0, 10.0), (50.0, 40.0), (10.0, 40.0)]

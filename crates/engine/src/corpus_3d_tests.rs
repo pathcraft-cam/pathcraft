@@ -87,26 +87,35 @@ fn cuts(program: &pathcraft_ir::Program, op: &str) -> Vec<(Vec3, Vec3, Shape)> {
     out
 }
 
-/// The steep-and-shallow finishing job of D53 (the M3 exit criterion's setup), which is the
-/// corpus job of `17-hemisphere-r25`: its part finished from fresh stock with a 6 mm ball long
-/// enough to reach the block top, by raster finishing (`dropcutter`) at stepover 1.0 mm where
-/// the part is shallower than 45° and waterline at step-down 0.8 mm where it is steeper, down
-/// to the block top. The waterline's step-down keeps its passes at most 1.0 mm apart along the
+/// The steep-and-shallow finishing job of D53 (the M3 exit criterion's setup): the finishing
+/// operations of the corpus job of `17-hemisphere-r25` without its rough, so its part is
+/// finished from fresh stock with a 6 mm ball long enough to reach the block top, by raster
+/// finishing (`dropcutter`) at stepover 1.0 mm where the part is shallower than 45° and
+/// waterline at step-down 0.8 mm where it is steeper, down to the block top. The waterline's step-down keeps its passes at most 1.0 mm apart along the
 /// sphere where it starts (0.8 / sin 45° · 25 / 28 mm), so it declares no larger scallop than
 /// the raster.
 pub(crate) fn d53_job() -> Value {
-    let job = job_value("17-hemisphere-r25");
+    let mut job = job_value("17-hemisphere-r25");
     let top = job["setups"][0]["stock"]["shape"]["box"]["max"][2]
         .as_f64()
         .unwrap();
-    let ops = &job["setups"][0]["operations"];
-    let ids: Vec<&str> = ops
+    // The corpus job roughs with an 8 mm end mill first; the criterion is the finishing alone.
+    let ids: Vec<&str> = job["setups"][0]["operations"]
         .as_array()
         .unwrap()
         .iter()
         .map(|o| o["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["shallow", "steep"]);
+    assert_eq!(ids, ["rough", "shallow", "steep"]);
+    job["setups"][0]["operations"]
+        .as_array_mut()
+        .unwrap()
+        .remove(0);
+    job["tools"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|t| t["id"] == json!("ball6"));
+    let ops = &job["setups"][0]["operations"];
     let raster = &ops[0]["kind"]["dropcutter"];
     assert_eq!(raster["stepover"].as_f64(), Some(1.0));
     assert_eq!(raster["slope"]["max_deg"].as_f64(), Some(45.0));
@@ -124,7 +133,8 @@ pub(crate) fn d53_job() -> Value {
 }
 
 /// Z-level roughing of the hemisphere R25 (the part and stock of `17-hemisphere-r25`, whose
-/// corpus job finishes it): a 6 mm end mill level by level at step-down 2 mm, leaving 0.3 mm.
+/// corpus job roughs it in adaptive passes and finishes it): a 6 mm end mill level by level in
+/// offset passes at step-down 2 mm, leaving 0.3 mm.
 /// The terraces it leaves on the dome are leftover above the allowance.
 pub(crate) fn hemisphere_rough_job() -> Value {
     let mut job = job_value("17-hemisphere-r25");

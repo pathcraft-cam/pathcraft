@@ -1954,3 +1954,96 @@ fn a_long_run_of_segments_shorter_than_the_stitching_tolerance_is_not_bridged() 
         }
     }
 }
+
+/// Adaptive Z-level clearing on the corpus hemisphere: the tool's circle (radius 4) lay nearly on
+/// an arc of the material (the same radius, centres 8.8e-7 mm apart), and both met the next arc
+/// of the material at a shallow angle. That arc's end lay within `END_SNAP` of the circle, and
+/// its computed crossing with the circle came out 1.2e-6 mm along from it: two meeting points
+/// for one contact, pieces between them just longer than the stitching tolerance, and a boundary
+/// that could not be closed. The crossing is that end now (`isect`'s `runs_together`). The
+/// numbers are the failing level's, the rest of its boundary replaced by straight lines.
+#[test]
+fn a_circle_nearly_on_an_arc_meeting_the_next_at_a_shallow_angle_closes() {
+    let vert = |x: f64, y: f64, bulge: f64| Vertex { p: v(x, y), bulge };
+    let outer = Polyline::new(
+        vec![
+            vert(15.950000000000003, 46.800000000000004, -0.07042621236706449),
+            vert(15.635695054723858, 44.57961905840614, -0.33092574777909567),
+            vert(14.772255559259579, 39.88618099300693, 0.0),
+            vert(25.0, 39.88618099300693, 0.0),
+            vert(25.0, 46.800000000000004, 0.0),
+        ],
+        true,
+    )
+    .unwrap();
+    let a = [Region::new(outer, vec![]).unwrap()];
+    let circle = Polyline::new(
+        vec![
+            vert(14.772255548617071, 39.88618098309839, 0.9999999999999999),
+            vert(9.320909694977614, 45.741334984831305, 0.9999999999999999),
+        ],
+        true,
+    )
+    .unwrap();
+    let b = [Region::new(circle, vec![]).unwrap()];
+    let res = difference(&a, &b, OffsetLimits::default()).unwrap();
+    // What the circle covers of `a` is gone, the rest stays.
+    assert_difference_on_grid(&a, &b, &res, v(9.0, 39.0), v(26.0, 47.5));
+}
+
+/// The number of points of a 400 × 400 grid over `lo`..`hi` where `res` disagrees with `a`
+/// less `b`, asserted to be none.
+fn assert_difference_on_grid(a: &[Region], b: &[Region], res: &[Region], lo: Vec2, hi: Vec2) {
+    let n = 400;
+    let mut wrong = 0;
+    for i in 0..n {
+        for j in 0..n {
+            let p = v(
+                lo.x + (hi.x - lo.x) * (i as f64 + 0.5) / n as f64,
+                lo.y + (hi.y - lo.y) * (j as f64 + 0.5) / n as f64,
+            );
+            let want = inside(a, p) && !inside(b, p);
+            if inside(res, p) != want {
+                wrong += 1;
+            }
+        }
+    }
+    assert_eq!(wrong, 0, "{wrong} of {} grid points", n * n);
+}
+
+/// A crossing a little past the end of a corner arc of 2 µm radius is real, though the curves
+/// run within `END_SNAP` of each other between the end and the crossing: they part just past
+/// it (`isect`'s `runs_together` looks past the crossing too). A rectangle with such corners
+/// less a circle over one of them.
+#[test]
+fn a_crossing_just_past_a_micrometre_corner_arc_is_kept() {
+    let vert = |x: f64, y: f64, bulge: f64| Vertex { p: v(x, y), bulge };
+    let (r, k) = (2e-6, 0.41421356237309503);
+    let rounded = Polyline::new(
+        vec![
+            vert(r, 0.0, 0.0),
+            vert(10.0 - r, 0.0, k),
+            vert(10.0, r, 0.0),
+            vert(10.0, 6.0 - r, k),
+            vert(10.0 - r, 6.0, 0.0),
+            vert(r, 6.0, k),
+            vert(0.0, 6.0 - r, 0.0),
+            vert(0.0, r, k),
+        ],
+        true,
+    )
+    .unwrap();
+    let a = [Region::new(rounded, vec![]).unwrap()];
+    let circle = Polyline::new(
+        vec![
+            vert(10.178652679275778, 5.953995948950588, 1.0),
+            vert(9.39907557539027, 3.666320743926846, 1.0),
+        ],
+        true,
+    )
+    .unwrap();
+    let b = [Region::new(circle, vec![]).unwrap()];
+    let res = difference(&a, &b, OffsetLimits::default()).unwrap();
+    assert!((area(&res) - 57.2037).abs() < 1e-4, "{}", area(&res));
+    assert_difference_on_grid(&a, &b, &res, v(-0.5, -0.5), v(10.5, 6.5));
+}
