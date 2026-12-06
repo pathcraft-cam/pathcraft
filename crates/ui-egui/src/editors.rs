@@ -84,10 +84,12 @@ pub(crate) fn new_kind(kind: &str) -> Value {
 }
 
 /// The linking a new operation of `kind` starts from where it differs from the format's
-/// default: drop-cutter and waterline finishing stay down between nearby cuts (`keep_down`,
-/// D77), while the format's default stays `full`.
+/// default: drop-cutter and waterline finishing stay down between nearby cuts, and a profile
+/// between the levels of a closed loop (`keep_down`, D77), while the format's default stays
+/// `full`: an operation that states no retract, in a job or added by `op.add`, keeps it.
 pub(crate) fn new_linking(kind: &str) -> Option<Value> {
-    matches!(kind, "dropcutter" | "waterline").then(|| json!({ "retract": "keep_down" }))
+    matches!(kind, "dropcutter" | "waterline" | "profile")
+        .then(|| json!({ "retract": "keep_down" }))
 }
 
 /// The icon of an operation kind.
