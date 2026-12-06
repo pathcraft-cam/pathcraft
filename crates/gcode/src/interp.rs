@@ -670,6 +670,13 @@ impl<'a> Interp<'a> {
                 40 => SpindleDir::Ccw,
                 _ => SpindleDir::Off,
             };
+            if self.profile.laser && dir == SpindleDir::Cw {
+                sink.push(err(
+                    code::W_LASERM3,
+                    col,
+                    "M3 in laser mode: constant power keeps the beam burning while the machine stands still or slows down; laser programs use M4 (dynamic power)".to_owned(),
+                ));
+            }
             self.spindle = dir;
             let rpm = if dir == SpindleDir::Off {
                 0.0

@@ -669,8 +669,21 @@
       ]
     },
     "Engrave": {
-      "description": "Engraves the selected curves of a 2D part: the tool's tip follows each curve on centre at\n`heights.bottom`, open curves as they are drawn and closed ones as loops, with an end mill, a\nV-bit or an engraver, into the stock top (a `heights.top` other than it is unsupported). The\nline is as wide as the cutter is at that depth, which the run reports. `heights.step_down`\ncuts deep lines in several passes (default: one pass); the allowances do not apply.",
+      "description": "Engraves the selected curves of a 2D part: the tool's tip follows each curve on centre at\n`heights.bottom`, open curves as they are drawn and closed ones as loops, with an end mill, a\nV-bit or an engraver, into the stock top (a `heights.top` other than it is unsupported). The\nline is as wide as the cutter is at that depth, which the run reports. `heights.step_down`\ncuts deep lines in several passes (default: one pass); the allowances do not apply.\n\nWith `onto`, the curves are engraved into the surface of a 3D part instead of the stock top\n(projected along the tool axis, +Z): the tool rides on the part's drop-cutter surface along\neach curve, lowered by `onto.depth`, so no point of it cuts deeper than that below the\nsurface along the axis, whatever the slope. `heights.bottom` is then the lowest the tip goes\n(default: the stock bottom), and `heights.top` does not apply.",
       "type": "object",
+      "properties": {
+        "onto": {
+          "description": "The 3D part whose surface the curves are engraved into. Default: none, the stock top.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Onto"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
       "additionalProperties": false
     },
     "Entry": {
@@ -1052,6 +1065,28 @@
       "required": [
         "id",
         "part"
+      ]
+    },
+    "Isolation": {
+      "description": "Isolation passes of a profile ([`Profile::isolation`]).",
+      "type": "object",
+      "properties": {
+        "overlap": {
+          "description": "How much of the cut's width each loop overlaps the one inside it: at least 0, below 1.\nDefault: 0.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "passes": {
+          "description": "Loops around the regions, from 1 to [`MAX_ISOLATION_PASSES`].",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "passes"
       ]
     },
     "Kinematics": {
@@ -1573,6 +1608,26 @@
       },
       "additionalProperties": false
     },
+    "Onto": {
+      "description": "The surface an engraving is projected onto (M5.14).",
+      "type": "object",
+      "properties": {
+        "depth": {
+          "description": "How deep (mm) the tool cuts below the surface, along the tool axis; above 0 and at most\nthe tool's cutting length (`flute_length`).",
+          "type": "number",
+          "format": "double"
+        },
+        "part": {
+          "description": "A `parts[].id` of a 3D part (STL, STEP or 3MF); the operation's `geometry.part` stays the\ndrawing whose curves are engraved.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "part",
+        "depth"
+      ]
+    },
     "OpKind": {
       "description": "The operation and its parameters; one variant per strategy module.",
       "oneOf": [
@@ -1948,6 +2003,17 @@
           "description": "Default: `climb`.",
           "$ref": "#/$defs/CutDirection",
           "default": "climb"
+        },
+        "isolation": {
+          "description": "Isolation passes (PCB isolation milling, roadmap M5.9): with `side: outside` only, the\ntool runs `passes` loops around the regions (the copper), the first touching them, each\nfurther one the cut's width less `overlap` of it further out. The cut is as wide as the\ntool at the depth: a flat end mill's diameter, or a V-bit's or an engraver's width at\n`heights.bottom` below the stock top, which they cut into: a `heights.top` other than\nthe stock top is `unsupported`, as is any `heights.top` where the stock top is not known\nfrom the setup alone (a stock from a part or a mesh, or a cylinder). Gaps narrower\nthan that width are not cut (an `unreachable` warning with their places). It\ncuts in one level unless `heights.step_down` is set. Without it, one loop. A setup with\nisolation is verified against its `verify_part`. Default: none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Isolation"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "side": {
           "description": "Default: `outside`.",

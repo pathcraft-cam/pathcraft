@@ -1,0 +1,180 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": {
+    "name": "34-pcb-isolation",
+    "notes": "The copper of a 50 x 30 x 1.6 mm board (two square pads, two traces, a round pad) isolated 0.1 mm deep with a 30 degree V-bit in two passes overlapping by 40 %, one trace 0.0937 mm from a pad (narrower than the cut: an unreachable warning), and the board's outline cut out with a 2 mm flat end mill. Verified against a 3D model of the isolated board generated in code (verify_part)."
+  },
+  "machine": {
+    "ref": {
+      "id": "generic-grbl-300x300"
+    }
+  },
+  "tools": [
+    {
+      "id": "vbit30",
+      "tool": {
+        "number": 1,
+        "name": "30 degree V-bit, 0.1 mm tip",
+        "cutter": {
+          "kind": "vbit",
+          "d": 3.175,
+          "angle": 30,
+          "tip_d": 0.1
+        },
+        "flute_length": 3,
+        "shank_d": 3.175,
+        "stickout": 20,
+        "gauge_length": 50,
+        "flutes": 1,
+        "center_cutting": true
+      }
+    },
+    {
+      "id": "flat2",
+      "tool": {
+        "number": 2,
+        "name": "2 mm flat end mill",
+        "cutter": {
+          "kind": "flat",
+          "d": 2
+        },
+        "flute_length": 6,
+        "shank_d": 3.175,
+        "stickout": 15,
+        "gauge_length": 50,
+        "flutes": 2,
+        "center_cutting": true
+      }
+    }
+  ],
+  "parts": [
+    {
+      "id": "copper",
+      "source": {
+        "path": "part.dxf",
+        "sha256": "dda61a9adeeeb25d244ae0409fd20aa0cd0f12771b97538df05a9c913c49a3c0",
+        "format": "dxf"
+      },
+      "transform": [
+        [
+          1,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1,
+          1.6
+        ]
+      ]
+    },
+    {
+      "id": "board",
+      "source": {
+        "path": "part.stl",
+        "sha256": "0a2fcb304be7f1618b3b1d45aeae24e5befdc29dec205f96b4d4af8c92240c8f",
+        "format": "stl"
+      }
+    }
+  ],
+  "setups": [
+    {
+      "id": "top",
+      "stock": {
+        "shape": {
+          "box": {
+            "min": [
+              0,
+              0,
+              0
+            ],
+            "max": [
+              50,
+              30,
+              1.6
+            ]
+          }
+        },
+        "material": "pcb"
+      },
+      "wcs": {
+        "register": "G54",
+        "origin": {
+          "stock_corner": {
+            "x": "min",
+            "y": "min",
+            "z": "top"
+          }
+        }
+      },
+      "verify_part": "board",
+      "operations": [
+        {
+          "id": "isolate",
+          "tool": "vbit30",
+          "kind": {
+            "profile": {
+              "isolation": {
+                "passes": 2,
+                "overlap": 0.4
+              }
+            }
+          },
+          "geometry": {
+            "part": "copper",
+            "select": {
+              "curves": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ]
+            }
+          },
+          "feeds": {
+            "rpm": 20000,
+            "cut": 300,
+            "plunge": 100
+          },
+          "heights": {
+            "bottom": -0.1
+          }
+        },
+        {
+          "id": "outline",
+          "tool": "flat2",
+          "kind": {
+            "profile": {}
+          },
+          "geometry": {
+            "part": "copper",
+            "select": {
+              "curves": [
+                5
+              ]
+            }
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 600,
+            "plunge": 200
+          },
+          "heights": {
+            "bottom": -1.7,
+            "step_down": 0.6
+          }
+        }
+      ]
+    }
+  ]
+}

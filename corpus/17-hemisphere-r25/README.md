@@ -7,8 +7,10 @@ of 264 points each, every edge at most 0.6 mm long, so that the mesh lies within
 
 The corpus job is the steep-and-shallow finishing job of D53: a 6 mm ball from 36 mm stock,
 raster finishing (`dropcutter`) at stepover 1.0 mm where the part is shallower than 45° and
-waterline at step-down 0.8 mm where it is steeper, down to the block top. Its floors hold the
-coverage within scallop_max + tol and the leftover as measured.
+waterline at step-down 0.8 mm where it is steeper, down to the block top. Both link with
+keep-down moves (`retract: keep_down`, D77): the raster stays down across the steep ring it
+leaves out, and the waterline from each level to the next. Its floors hold the coverage within
+scallop_max + tol and the leftover as measured.
 
 The M3 exit criteria are tested on this part (`crates/engine/src/corpus_3d_tests.rs`):
 
@@ -21,3 +23,7 @@ The M3 exit criteria are tested on this part (`crates/engine/src/corpus_3d_tests
   2 mm, leaving 0.3 mm), judged by the oracle and its allowance measured exactly against the
   mesh. The corpus jobs of `18-stepped-bosses`, `19-thin-wall` and `20-freeform` are Z-level
   roughing with goldens and floors.
+
+M2g's exit criterion on keep-down links is tested on its golden program
+(`crates/engine/src/corpus_hemisphere_tests.rs`): no retract before a cut closer than the
+keep-down budget, and none between waterline levels.

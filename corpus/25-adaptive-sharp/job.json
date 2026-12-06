@@ -1,0 +1,111 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": {
+    "name": "25-adaptive-sharp",
+    "notes": "A triangular pocket with corners of 32, 39 and 109 degrees, 3 mm deep: adaptive clearing with the 6 mm end mill loops in the corners; what the round tool and the wall pass's corner radius leave there is reported."
+  },
+  "machine": {
+    "ref": {
+      "id": "generic-grbl-300x300"
+    }
+  },
+  "tools": [
+    {
+      "id": "flat6",
+      "tool": {
+        "number": 1,
+        "name": "6 mm flat",
+        "cutter": {
+          "kind": "flat",
+          "d": 6
+        },
+        "flute_length": 20,
+        "shank_d": 6,
+        "stickout": 30,
+        "gauge_length": 70,
+        "flutes": 2,
+        "center_cutting": true
+      }
+    }
+  ],
+  "parts": [
+    {
+      "id": "plate",
+      "source": {
+        "path": "part.dxf",
+        "sha256": "34506d8ee15889385cd1fe259d0e7fd6bd066cab309f666b73a4fd8cff1daa5f",
+        "format": "dxf"
+      },
+      "transform": [
+        [
+          1,
+          0,
+          0,
+          8
+        ],
+        [
+          0,
+          1,
+          0,
+          7
+        ],
+        [
+          0,
+          0,
+          1,
+          12
+        ]
+      ]
+    }
+  ],
+  "setups": [
+    {
+      "id": "top",
+      "stock": {
+        "shape": {
+          "box": {
+            "min": [
+              0,
+              0,
+              0
+            ],
+            "max": [
+              61,
+              42,
+              12
+            ]
+          }
+        },
+        "material": "aluminium"
+      },
+      "wcs": {
+        "register": "G54",
+        "origin": {
+          "stock_corner": {
+            "x": "min",
+            "y": "min",
+            "z": "top"
+          }
+        }
+      },
+      "operations": [
+        {
+          "id": "clear",
+          "tool": "flat6",
+          "kind": {
+            "adaptive": {}
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 1200,
+            "plunge": 300
+          },
+          "heights": {
+            "bottom": -3
+          }
+        }
+      ]
+    }
+  ]
+}
