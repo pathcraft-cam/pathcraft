@@ -102,6 +102,20 @@ impl Context {
                 format!("setup {} has no operation {op}", s.id),
             )
         })?;
+        // A laser operation is planned with its own context (`laser::LaserContext`): it has no
+        // cutter to stand in this one's `tool`.
+        if o.kind.head() == pathcraft_job::Head::Laser {
+            return Err(StrategyError::new(
+                code::UNSUPPORTED,
+                format!("{op_pointer}/kind"),
+                format!(
+                    "operation `{}` ({}) is a laser operation; it is planned with a laser's \
+                     context, not a cutter's",
+                    o.id,
+                    o.kind.name()
+                ),
+            ));
+        }
         // A spindle operation given a laser, or a laser operation given a cutter: never
         // planned with the wrong head (`pathcraft_job::head_problem`).
         if let Some(message) = job.operation_head_problem(o) {
@@ -162,53 +176,7 @@ impl Context {
             None => None,
         };
 
-        let mut top = stock.max.z;
-        let mut fixtures = Vec::with_capacity(s.fixtures.len());
-        for (i, f) in s.fixtures.iter().enumerate() {
-            let at = format!("{setup_pointer}/fixtures/{i}");
-            if f.frame == FixtureFrame::Machine {
-                return Err(StrategyError::new(
-                    code::UNSUPPORTED,
-                    format!("{at}/frame"),
-                    "fixtures in the machine frame are not implemented yet",
-                ));
-            }
-            match f.shape {
-                FixtureShape::Box { min, max } => {
-                    top = top.max(max[2] - origin.z);
-                    let (a, b) = (
-                        Vec3::new(min[0], min[1], min[2]),
-                        Vec3::new(max[0], max[1], max[2]),
-                    );
-                    fixtures.push(Aabb3 {
-                        min: a.min(b) - origin,
-                        max: a.max(b) - origin,
-                    });
-                }
-            }
-        }
-        let safe_z = match s.clearance {
-            Clearance::Plane {
-                safe_z: Some(z), ..
-            } => z,
-            Clearance::Plane { safe_z: None, .. } => top + SAFE_Z_MARGIN,
-            Clearance::Cylinder { .. } => {
-                return Err(StrategyError::new(
-                    code::UNSUPPORTED_AXIS_MODE,
-                    format!("{setup_pointer}/clearance/cylinder"),
-                    "a cylindrical clearance surface needs rotary work",
-                ));
-            }
-        };
-        if safe_z < top + 1.0 {
-            return Err(StrategyError::new(
-                code::INVALID_VALUE,
-                format!("{setup_pointer}/clearance/plane/safe_z"),
-                format!(
-                    "safe_z {safe_z} must be at least 1 mm above the stock and fixtures (top {top})"
-                ),
-            ));
-        }
+        let (fixtures, safe_z) = setup_clearance(s, &setup_pointer, stock, origin)?;
 
         Ok(Context {
             op_pointer,
@@ -241,6 +209,108 @@ impl Context {
     pub fn checkpoint(&self) -> Result<(), StrategyError> {
         checkpoint(&self.cancel, &self.op_pointer)
     }
+}
+
+/// A setup's fixtures as boxes in the workpiece frame and its clearance height `safe_z`
+/// (architecture §3), checked to lie at least 1 mm above the stock and the fixtures. `stock` is
+/// in the workpiece frame and `origin` is the WCS origin in the job frame ([`setup_frame`]).
+pub fn setup_clearance(
+    s: &pathcraft_job::Setup,
+    setup_pointer: &str,
+    stock: Aabb3,
+    origin: Vec3,
+) -> Result<(Vec<Aabb3>, f64), StrategyError> {
+    let mut top = stock.max.z;
+    let mut fixtures = Vec::with_capacity(s.fixtures.len());
+    for (i, f) in s.fixtures.iter().enumerate() {
+        let at = format!("{setup_pointer}/fixtures/{i}");
+        if f.frame == FixtureFrame::Machine {
+            return Err(StrategyError::new(
+                code::UNSUPPORTED,
+                format!("{at}/frame"),
+                "fixtures in the machine frame are not implemented yet",
+            ));
+        }
+        match f.shape {
+            FixtureShape::Box { min, max } => {
+                top = top.max(max[2] - origin.z);
+                let (a, b) = (
+                    Vec3::new(min[0], min[1], min[2]),
+                    Vec3::new(max[0], max[1], max[2]),
+                );
+                fixtures.push(Aabb3 {
+                    min: a.min(b) - origin,
+                    max: a.max(b) - origin,
+                });
+            }
+        }
+    }
+    let safe_z = match s.clearance {
+        Clearance::Plane {
+            safe_z: Some(z), ..
+        } => z,
+        Clearance::Plane { safe_z: None, .. } => top + SAFE_Z_MARGIN,
+        Clearance::Cylinder { .. } => {
+            return Err(StrategyError::new(
+                code::UNSUPPORTED_AXIS_MODE,
+                format!("{setup_pointer}/clearance/cylinder"),
+                "a cylindrical clearance surface needs rotary work",
+            ));
+        }
+    };
+    if safe_z < top + 1.0 {
+        return Err(StrategyError::new(
+            code::INVALID_VALUE,
+            format!("{setup_pointer}/clearance/plane/safe_z"),
+            format!(
+                "safe_z {safe_z} must be at least 1 mm above the stock and fixtures (top {top})"
+            ),
+        ));
+    }
+    Ok((fixtures, safe_z))
+}
+
+/// What a setup's operations share, resolved without any of them: the stock and fixtures in
+/// the workpiece frame, the WCS origin and the clearance height. A setup's program starts on its
+/// clearance surface above the WCS origin (architecture §4), whichever head its operations work
+/// with.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SetupContext {
+    /// JSON pointer of the setup.
+    pub setup_pointer: String,
+    pub stock: Aabb3,
+    /// The WCS origin in the job frame.
+    pub wcs_origin: Vec3,
+    /// XY rapids happen at or above this height (architecture §3, rapid policy).
+    pub safe_z: f64,
+    /// The setup's fixtures as boxes in the workpiece frame.
+    pub fixtures: Vec<Aabb3>,
+}
+
+/// Resolves setup `setup` ([`setup_frame`], then the fixtures and the clearance height);
+/// `part_bbox` as for [`Context::from_job`].
+pub fn setup_context(
+    job: &Job,
+    setup: usize,
+    part_bbox: &dyn Fn(&str) -> Option<Aabb3>,
+) -> Result<SetupContext, StrategyError> {
+    let setup_pointer = format!("/setups/{setup}");
+    let s = job.setups.get(setup).ok_or_else(|| {
+        StrategyError::new(
+            code::INVALID_VALUE,
+            "/setups",
+            format!("the job has no setup {setup}"),
+        )
+    })?;
+    let frame = setup_frame(job, setup, part_bbox)?;
+    let (fixtures, safe_z) = setup_clearance(s, &setup_pointer, frame.stock, frame.wcs_origin)?;
+    Ok(SetupContext {
+        setup_pointer,
+        stock: frame.stock,
+        wcs_origin: frame.wcs_origin,
+        safe_z,
+        fixtures,
+    })
 }
 
 /// A checkpoint on `cancel`: `cancelled` at `pointer` once it is set.
