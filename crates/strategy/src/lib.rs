@@ -411,8 +411,9 @@ pub fn adaptive_params(a: &pathcraft_job::Adaptive, ctx: &Context) -> adaptive::
 }
 
 /// Whether planning `kind` reads the in-process material (`Context::material`): every pocket
-/// (the top levels the earlier operations cleared, which it skips), rest machining
-/// (`dropcutter`, `zlevel` with `rest`) and adaptive
+/// (the top levels the earlier operations cleared, which it skips, its rest machining and its
+/// feed modulation), rest machining (`dropcutter`, `zlevel` with `rest`), the shank and holder of
+/// `dropcutter` and of an `engrave` projected onto a part, and adaptive
 /// clearing (the `adaptive` kind and `zlevel` with `adaptive`), whose loops and entries follow
 /// the material it meets. Every other
 /// plan is the same with or without it; the engine gives the material only to these, so a
@@ -423,7 +424,6 @@ pub fn reads_material(kind: &OpKind) -> bool {
         | OpKind::Profile(_)
         | OpKind::Drill(_)
         | OpKind::Waterline(_)
-        | OpKind::Engrave(_)
         | OpKind::Chamfer(_) => false,
         // A flat-bottom carving reports what the earlier operations left on its floor.
         OpKind::Vcarve(v) => v.flat_bottom,
@@ -431,6 +431,8 @@ pub fn reads_material(kind: &OpKind) -> bool {
         OpKind::Pocket(_) => true,
         // The shank and the holder clear what the earlier operations left (`dropcutter::body`).
         OpKind::Dropcutter(_) => true,
+        // Projected onto a part, the same (`engrave::projected`).
+        OpKind::Engrave(e) => e.onto.is_some(),
         OpKind::Zlevel(z) => z.rest || z.adaptive.is_some(),
         OpKind::Adaptive(_) => true,
     }

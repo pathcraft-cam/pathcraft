@@ -18,8 +18,18 @@ pub const POINT_EPS: f64 = 1e-7;
 /// A segment end this close (mm) to the other segment lies on it, and a crossing computed
 /// this close to such an end is that end ([`intersections_touching`]): near tangency the
 /// computed crossings move by up to about this much, and curves that run this close cross
-/// back and forth at points no computation places reliably.
+/// back and forth at points no computation places reliably. So is a crossing up to
+/// [`ALONG_SNAP`] from the end when both segments run within this of each other between the
+/// two.
 pub(crate) const END_SNAP: f64 = 1e-6;
+
+/// How far (mm) a computed crossing may lie from an end on the other segment and still be that
+/// end, when the two run within [`END_SNAP`] of each other between them: the end is on the
+/// other segment only to within [`END_SNAP`], so the same meeting computed as a crossing can
+/// come out up to about twice that from it. Farther crossings are real, even where curves of a
+/// micrometre's radius keep them all within [`END_SNAP`] of each other (adaptive clearing
+/// round a rounded corner).
+const ALONG_SNAP: f64 = 2.0 * END_SNAP;
 
 /// A segment with its derived geometry, ready for repeated queries.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -225,12 +235,34 @@ fn meet(s: &Seg, t: &Seg, touch: bool) -> Vec<(Vec2, f64, f64)> {
     }
     for p in pts {
         if let (Some(u), Some(v)) = (s.param(p), t.param(p))
-            && !out.iter().any(|q| (q.0 - p).length() <= near)
+            && !out.iter().any(|q| {
+                (q.0 - p).length() <= near || (touch && runs_together(s, t, *q, (p, u, v)))
+            })
         {
             out.push((p, u, v));
         }
     }
     out
+}
+
+/// Whether the computed crossing `p` and the meeting point `q` (an end of one segment on the
+/// other, [`END_SNAP`]) are one meeting: at most [`ALONG_SNAP`] apart, with each segment
+/// within [`END_SNAP`] of the other at a quarter, the middle and three quarters of the way
+/// from `q` to `p`, and as far again and twice as far past `p` (within the segments). Curves
+/// that run that close there are one within the tolerance, and the crossings between them are
+/// rounding (adaptive Z-level clearing on the corpus hemisphere: a tool circle nearly on an arc
+/// of the material, both meeting the next arc at a shallow angle, put the computed crossing
+/// 1.2e-6 mm from the end, and the boundary could not be closed). Curves that part just past
+/// `p` cross there for real, however close they run before it (a corner arc of 2 µm radius).
+fn runs_together(s: &Seg, t: &Seg, q: (Vec2, f64, f64), p: (Vec2, f64, f64)) -> bool {
+    if (q.0 - p.0).length() > ALONG_SNAP {
+        return false;
+    }
+    [0.25, 0.5, 0.75, 1.5, 2.0].into_iter().all(|f| {
+        let on_s = s.at((q.1 + (p.1 - q.1) * f).clamp(0.0, 1.0));
+        let on_t = t.at((q.2 + (p.2 - q.2) * f).clamp(0.0, 1.0));
+        t.distance(on_s) <= END_SNAP && s.distance(on_t) <= END_SNAP
+    })
 }
 
 fn line_line(s: &Seg, t: &Seg, pts: &mut Vec<Vec2>) {

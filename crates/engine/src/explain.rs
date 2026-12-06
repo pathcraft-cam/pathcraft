@@ -927,7 +927,8 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "power_limit",
         "Laser power out of range",
         "A commanded laser power (S divided by the machine's S value of full power) lies outside \
-         the range of the machine or of the laser head.",
+         the range of the machine or of the laser head, or no S value the controller is written \
+         with lies inside it.",
         "Choose a power within both ranges, or correct the machine's `laser.s_full` or the \
          laser's power range.",
     ),
