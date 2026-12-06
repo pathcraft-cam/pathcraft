@@ -782,3 +782,168 @@ fn regions_grow_together() {
             .is_empty()
     );
 }
+
+/// Whether a boundary of `rs` doubles back within a short piece: a piece shorter than 1e-4 mm
+/// whose neighbour turns back by more than a right angle (a needle).
+fn needle(rs: &[Region]) -> Option<Vec2> {
+    rs.iter()
+        .flat_map(|r| std::iter::once(r.outer()).chain(r.holes()))
+        .find_map(|l| {
+            let segs: Vec<Seg> = l.segments().map(Seg::new).collect();
+            let n = segs.len();
+            (0..n).find_map(|i| {
+                let (p, q) = (segs.get(i)?, segs.get((i + 1) % n)?);
+                let short = (p.b - p.a).length().min((q.b - q.a).length()) < 1e-4;
+                (short && p.tangents().1.dot(q.tangents().0) < 0.0).then_some(p.b)
+            })
+        })
+}
+
+/// A square whose bottom edge runs `line` mm along the x axis, through an arc of radius `r`
+/// that leaves it turned by `turn` and sweeps by `sweep` (both radians, positive to the left),
+/// then on in the arc's end direction to x = `size`.
+fn square_with_arc(line: f64, r: f64, turn: f64, sweep: f64, size: f64) -> Region {
+    let start = turn;
+    let end = start + sweep;
+    let chord = 2.0 * r * m::sin(sweep / 2.0).abs();
+    let mid = start + sweep / 2.0;
+    let p2 = v(line + chord * m::cos(mid), chord * m::sin(mid));
+    let p3 = v(size, p2.y + (size - p2.x) * m::tan(end));
+    region(
+        Polyline::new(
+            vec![
+                Vertex::line(v(0.0, 0.0)),
+                Vertex::arc(v(line, 0.0), m::tan(sweep / 4.0)),
+                Vertex::line(p2),
+                Vertex::line(p3),
+                Vertex::line(v(size, size)),
+                Vertex::line(v(0.0, size)),
+            ],
+            true,
+        )
+        .unwrap(),
+        vec![],
+    )
+}
+
+/// Adaptive Z-level clearing on the corpus hemisphere (`chore-offset-close-hemisphere`): the
+/// material a level left, shrunk by 0.005 mm, where a line meets three short arcs of radius 4
+/// (the tool's circle) at reflex corners turning by about 1e-4 rad. The raw offsets of the line
+/// and the first arc overlap past their crossing by far less than any rounding tolerance, and
+/// the overlap stayed as a needle 5.3e-7 mm long; growing that curve by 0.01 mm failed to close
+/// it ("offsetting failed to close a curve near (13.06, 9.28)"). The level's vertices around
+/// that corner, closed by a box.
+#[test]
+fn a_nearly_straight_corner_of_a_line_and_an_arc_is_trimmed() {
+    let level = [
+        (12.23925317949416, 9.95790459918817, 0.0),
+        (12.641637401196013, 9.61753460798652, 0.002975095301932124),
+        (12.645299048169951, 9.614474472882621, 0.002975095301932124),
+        (12.648996851676554, 9.611458128299176, 0.0),
+        (
+            13.058706087913462,
+            9.281293448333315,
+            -2.6504115317671447e-5,
+        ),
+        (
+            13.059036325507252,
+            9.281027412673373,
+            -4.1027986734617885e-6,
+        ),
+        (13.059087443287625, 9.28098622760921, -2.2401317209323862e-5),
+        (13.059366534902097, 9.280761341998605, 0.0029749136693284057),
+        (13.063099742265008, 9.27778939519239, 0.0029749136693284057),
+        (13.06686804952004, 9.274862081497876, 0.0),
+        (13.484991278024248, 8.954024379880211, 0.0029751958897849063),
+        (13.488794513968669, 8.951141842523231, 0.0),
+        (20.0, 8.951141842523231, 0.0),
+        (20.0, 20.0, 0.0),
+        (12.23925317949416, 20.0, 0.0),
+    ];
+    let r = region(
+        Polyline::new(
+            level
+                .iter()
+                .map(|&(x, y, b)| Vertex::arc(v(x, y), b))
+                .collect(),
+            true,
+        )
+        .unwrap(),
+        vec![],
+    );
+    let shrunk = off(&r, -0.005);
+    assert_eq!(shrunk.len(), 1);
+    assert_eq!(needle(&shrunk), None);
+    let grown = shrunk[0].offset(0.01, OffsetLimits::default()).unwrap();
+    assert_eq!(grown.len(), 1);
+    assert_eq!(needle(&grown), None);
+}
+
+/// The same job: shrinking by 4.801 mm turned a short arc of radius 4.8 inside out (its raw
+/// offset a placeholder line of radius −0.001 on the far side of its centre). Every point of it
+/// lies closer than the distance to the arc, but only by about 5e-10 mm, so it was kept as a
+/// needle running back along the curve, and growing the result by 0.4 mm failed to close.
+#[test]
+fn an_arc_inverted_past_its_centre_leaves_no_needle() {
+    let r = square_with_arc(10.0, 4.8, 0.0, 1.25e-3, 20.0);
+    let shrunk = off(&r, -4.801);
+    assert_eq!(shrunk.len(), 1);
+    assert_eq!(needle(&shrunk), None);
+    let grown = shrunk[0].offset(0.4, OffsetLimits::default()).unwrap();
+    assert_eq!(grown.len(), 1);
+    assert_eq!(needle(&grown), None);
+}
+
+/// The same job: growing by 0.01 mm turned an arc of radius 0.005, 3.2e-6 mm long, inside out;
+/// without its placeholder its neighbours' raw offsets cross a hair from the corner, and the
+/// piece past the crossing ended in nothing. It is dropped, and the curve closes.
+#[test]
+fn a_tiny_inverted_arc_between_two_lines_closes() {
+    let r = square_with_arc(5.0, 0.005, 0.0, -6.4e-4, 10.0);
+    let grown = off(&r, 0.01);
+    assert_eq!(grown.len(), 1);
+    assert_eq!(needle(&grown), None);
+    assert!(close(
+        total_area(&grown),
+        r.area() + 0.4 + 1e-4 * m::PI,
+        1e-3
+    ));
+}
+
+/// A lens of two coincident arcs (zero area, as a boolean operation leaves it where two curves
+/// run together; this one from the same job) bounds nothing: shrunk by more than its size, it
+/// offsets without an error. Without the inverted arcs' placeholders, the raw offsets of its
+/// coincident sides, exactly at the distance from each other, would not close.
+#[test]
+fn a_lens_of_zero_area_offsets_without_an_error() {
+    let lens = Polyline::new(
+        [
+            (
+                -2.409999999999998,
+                0.01785221912916768,
+                0.0005578112534497761,
+            ),
+            (
+                -2.409999004309755,
+                0.016959721956758957,
+                0.0005578112534497761,
+            ),
+            (
+                -2.4099960172439845,
+                0.016067229227603865,
+                -0.0005578112534497761,
+            ),
+            (
+                -2.409999004309755,
+                0.016959721956758957,
+                -0.0005578112534497761,
+            ),
+        ]
+        .iter()
+        .map(|&(x, y, b)| Vertex::arc(v(x, y), b))
+        .collect(),
+        true,
+    )
+    .unwrap();
+    offset_loops(std::slice::from_ref(&lens), 4.0, OffsetLimits::default()).unwrap();
+}
