@@ -1615,6 +1615,9 @@ fn end_circles_cross_on_the_offset_side_or_not_at_all() {
     assert!(end_circles_cross(a, v(8.0, 0.0), 4.0).is_err());
     assert!(end_circles_cross(a, v(10.0, 0.0), 4.0).is_err());
     assert!(end_circles_cross(a, a, 4.0).is_err());
+    // A distance whose square overflows still gives the crossing.
+    let x = end_circles_cross(a, b, 1e200).unwrap();
+    assert!((x.x - 0.5).abs() < 1e-12 && close(x.y, 1e200, 1e185));
 }
 
 /// A sliver hole the material of a level of the corpus hemisphere had (stepover 0.15, step-down
@@ -1732,20 +1735,13 @@ fn thin_features_with_an_area_are_kept() {
 }
 
 /// The offsets of the comparison's cases ([`pinched_cases`], [`arc_run_cases`]) are valid
-/// regions (no curve crosses or touches itself or another), step after step, except five that
-/// stay known: two thin lobes about 1.1e-3 mm long that bound an area too small to keep and too
-/// large to drop as a spur (3e-11 mm²), two curves that cross themselves at a point between
-/// vertices, and one square of the runs. Main gives 1,096 offsets that are not valid regions on
-/// these cases, without an error. The list may only shrink.
+/// regions (no curve crosses or touches itself or another), step after step, or an error: one
+/// stays known, a curve that crosses itself at a point between vertices. Main gives 1,096
+/// offsets on these cases that are not valid regions, without an error. The list may only
+/// shrink.
 #[test]
 fn offsets_of_the_comparison_cases_are_valid_regions() {
-    let known = [
-        ("pinched", 315, 0),
-        ("pinched", 317, 1),
-        ("pinched", 358, 0),
-        ("pinched", 390, 1),
-        ("arc-run", 1867, 0),
-    ];
+    let known = [("pinched", 358, 0)];
     let mut invalid = Vec::new();
     for (name, cases) in [("pinched", pinched_cases()), ("arc-run", arc_run_cases())] {
         for (case, (loops, dls)) in cases.into_iter().enumerate() {
@@ -1764,4 +1760,61 @@ fn offsets_of_the_comparison_cases_are_valid_regions() {
     for i in &invalid {
         assert!(known.contains(i), "{i:?} is not a valid region");
     }
+}
+
+/// The square (0, 0)–(10, 10) as pieces, with a spike up from (5, 0): `k` pieces up the line
+/// x = 5 − w/2 to `len` mm, and `k` back down x = 5 + w/2 (0 for a spike that runs back on
+/// itself).
+fn square_with_spike(len: f64, k: usize, w: f64) -> Vec<Piece> {
+    let mut chain = vec![piece(v(0.0, 0.0), v(5.0, 0.0), 0)];
+    let up = |j: usize| v(5.0 - w / 2.0, len * j as f64 / k as f64);
+    let down = |j: usize| v(5.0 + w / 2.0, len * j as f64 / k as f64);
+    let mut at = v(5.0, 0.0);
+    for j in 1..=k {
+        chain.push(piece(at, up(j), chain.len()));
+        at = up(j);
+    }
+    for j in (0..k).rev() {
+        let next = if j == 0 { v(5.0, 0.0) } else { down(j) };
+        chain.push(piece(at, next, chain.len()));
+        at = next;
+    }
+    for (a, b) in [
+        (v(5.0, 0.0), v(10.0, 0.0)),
+        (v(10.0, 0.0), v(10.0, 10.0)),
+        (v(10.0, 10.0), v(0.0, 10.0)),
+        (v(0.0, 10.0), v(0.0, 0.0)),
+    ] {
+        chain.push(piece(a, b, chain.len()));
+    }
+    chain
+}
+
+/// Re-review: what spurs drop about one place stays within `SPUR` of one point, run after run.
+/// A zero-area sliver 1 mm long made of 2e-4 mm pieces (1e-12 to 2e-9 mm wide), a spike 0.05 mm
+/// long in 400 pieces, and one just past the bound are not worn away run by run until nothing is
+/// left: a spike goes whole or not at all, and one that stays runs back along itself, so the
+/// curve is an error, never left as it is. A spike within the bound in many pieces still goes,
+/// and the square keeps its area.
+#[test]
+fn spikes_past_the_bound_are_reported_not_worn_away() {
+    for w in [1e-12, 1e-10, 2e-9] {
+        let sliver = square_with_spike(1.0, 5000, w);
+        assert!(
+            matches!(stitch(sliver, &[]), Err(GeomError::OffsetFailed { .. })),
+            "{w}"
+        );
+    }
+    for (len, k) in [(0.05, 400), (1.1 * SPUR, 55)] {
+        assert!(
+            matches!(
+                stitch(square_with_spike(len, k, 0.0), &[]),
+                Err(GeomError::OffsetFailed { .. })
+            ),
+            "{len}"
+        );
+    }
+    let within = stitch(square_with_spike(0.9 * SPUR, 40, 0.0), &[]).unwrap();
+    assert_eq!(within.len(), 1);
+    assert!(close(within[0].signed_area().unwrap(), 100.0, 1e-9));
 }
