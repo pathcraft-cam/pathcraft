@@ -148,34 +148,52 @@ Pushing the tag and publishing the release are the owner's steps.
 ## Merge queue
 
 The full gate runs once per batch of pull requests in `.github/workflows/queue.yml` (D80), not
-on each pull request; a ready pull request's own CI is the quick check. The queue never pushes:
-the owner merges. Its labels:
+on each pull request; a ready pull request's own CI is the quick check. The owner's
+`merge-queue` label is the approval, and the queue merges a green batch itself (D83): GitHub's
+own merge queue and auto-merge need branch protection, which a private repository of a free
+personal account lacks, and approving reviews do not work when every pull request comes from
+the owner's account. Its labels:
 
 | Label | Set by | Meaning |
 |---|---|---|
-| `merge-queue` | the owner | queue this pull request |
+| `merge-queue` | the owner | approved: test it and merge it when its batch passes |
 | `queue-single` | the queue | it failed in a batch of several; it is tested alone next, before any batch |
-| `queue-passed` | the queue | its batch passed; merge it in the order of the queue's comment |
+| `queue-passed` | the queue | its batch passed and the queue merged it |
 | `queue-failed` | the queue | tested alone, it failed the full gate |
 
 How the owner uses it:
 
-1. Add `merge-queue` to a pull request that is ready and whose quick check
-   (`gates (ubuntu-24.04)`) is green. A pull request whose check is still running or red is left
-   out (the run summary says why); add the label again, or run the workflow by hand, once it
-   is green.
-2. Wait for the queue's comment. It merges up to 5 labelled pull requests, in the order they were
-   labelled, onto `main` in the runner, runs the full gate on the result, and gives each tested
-   head the commit status `merge-queue` (`batch <run> base <main> prs <numbers>`). A pull
-   request that does not merge cleanly is dropped with a comment and loses its label.
-3. Merge the `queue-passed` pull requests in the order the comment gives, with the head that was
-   tested (the `merge-queue` status is on the pull request's current head). `main` then skips its
-   full run while every merge since the batch's base belongs to that batch. A merge from
-   outside the batch in between, a head pushed after testing, or a second batch on the same
-   base makes `main` run the full gate again; a partly merged batch still counts as gated.
-4. A red batch of several gives each pull request `queue-single`, and the following runs test
+1. **Approve:** add `merge-queue` to a pull request that is ready and whose checks
+   `gates (ubuntu-24.04)` and `owner-paths` are green (`owner-paths` is green on a mixed pull
+   request once the owner labels it `oracle-mixed`, D35). A pull request whose checks are still
+   running or red is left out (the run summary says why); add the label again, or run the
+   workflow by hand, once they are green.
+2. Nothing else. The queue merges up to 5 labelled pull requests, in the order they were
+   labelled, onto `main` in the runner and runs the full gate on the result. On a green batch it
+   merges them into `main` in that order, each with a merge commit pinned to its tested head,
+   and only while `main` is still at the batch's base (or at its own previous merge), so that
+   `main` gets exactly the tested tree. Each merged head carries the commit status
+   `merge-queue` (`batch <run> base <main> prs <numbers>`), a comment and `queue-passed`.
+   - `main` moved meanwhile: nothing is merged; the pull requests stay in the queue and are
+     tested again on the new `main`.
+   - A pull request closed or pushed to after testing, or a merge GitHub refuses: the queue
+     stops there and says in comments what landed. The ones after it stay in the queue; one
+     pushed to stays too (its new head needs green checks), one GitHub refused with its tested
+     head leaves it.
+   - A pull request that does not merge cleanly in the runner is dropped with a comment and
+     loses its label.
+3. A red batch of several gives each pull request `queue-single`, and the following runs test
    them one at a time; nothing is needed from the owner. A pull request with `queue-failed`
-   needs a fix: once its quick check is green again, add `merge-queue`.
+   needs a fix: once its checks are green again, add `merge-queue`.
+4. **Decline:** close the pull request, or remove its label and say why in a comment.
+
+The queue's merges are made with the workflow's token, so they start no push run of `ci.yml`:
+what lands is the tree the queue tested, and the nightly full run covers `main` (while reduced
+CI holds, only with `FULL_CI`, D46; otherwise run `ci` by hand on `main`). A pull request
+the owner merges by hand starts the push run, which skips its full check only while every merge
+since a batch's base came from that one tested batch (`cargo xtask queue gated`); a merge from
+outside the batch in between, a head pushed after testing, or a second batch on the same base
+runs the full gate again, and a partly merged batch still counts as gated.
 
 The queue starts when one of its labels is added and by hand (Actions → queue → Run workflow, on
 `main`). After reporting a batch, a run starts the next one, which takes the next batch while

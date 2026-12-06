@@ -1,36 +1,43 @@
-# The merge queue (D80; docs/workflow.md, "Merge queue"). The owner labels green pull requests
-# `merge-queue`; this workflow gates them in batches with the full gate, which a ready pull
-# request's own CI (the quick check, ci.yml) leaves out, so the full gate runs once per batch
-# instead of once per pull request and again on main.
+# The merge queue (D80, D83; docs/workflow.md, "Merge queue"). The owner approves a green pull
+# request by labelling it `merge-queue`; this workflow gates such pull requests in batches with
+# the full gate, which a ready pull request's own CI (the quick check, ci.yml) leaves out, and
+# merges a green batch itself. The full gate runs once per batch instead of once per pull
+# request and again on main, and nobody merges by hand.
 #
-# One batch at a time (concurrency group `merge-queue`, never cancelled): the earliest labelled
+# One batch at a time (concurrency group `queue-batch`, never cancelled): the earliest labelled
 # ready pull request into main labelled `queue-single`, alone, or else up to 5 labelled
 # `merge-queue`, in the order the label was added; each one only when the latest
-# `gates (ubuntu-24.04)` check of its head passed (`cargo xtask queue select`). Starting from main
-# as it was when the batch was picked, the gate job merges each head by SHA (`git merge --no-ff`)
-# in the runner, drops one that conflicts, and runs the full `cargo xtask ci --no-deny` with the
-# STEP corpus plus cargo deny on the merged tree. Nothing is pushed: only the owner merges.
+# `gates (ubuntu-24.04)` and `owner-paths` checks of its head passed (`cargo xtask queue
+# select`). Starting from main as it was when the batch was picked, the gate job merges each head
+# by SHA (`git merge --no-ff`) in the runner, drops one that conflicts, and runs the full
+# `cargo xtask ci --no-deny` with the STEP corpus plus cargo deny on the merged tree. The gate
+# job pushes nothing.
 #
-# The report job (`cargo xtask queue plan`): on a green batch, each tested head gets the commit
-# status `merge-queue` (success, `batch <run> base <main> prs <numbers>`, linking the run), each
-# pull request a comment with the merge order, and `merge-queue` becomes `queue-passed`; main's CI
-# skips its full run while every merge since that base comes from that batch (ci.yml, `gated`).
-# On a red batch of several, each pull request gets `queue-single` and is tested alone next; a
-# red single gets a failure status and `queue-failed`. A dropped pull request gets a comment and
-# loses its label.
+# The report job (`cargo xtask queue plan`): on a green batch it merges the pull requests in the
+# tested order, each with a merge commit pinned to its tested head (`sha`), and only while main
+# is where the batch's base or its own previous merge left it, so that main gets exactly the
+# tested tree. Each merged head gets the commit status `merge-queue` (success, `batch <run> base
+# <main> prs <numbers>`, linking the run), a comment, and `queue-passed` for `merge-queue`. If
+# main moved, nothing is merged and the batch stays in the queue; a pull request closed or pushed
+# to after testing, or a merge GitHub refuses, stops the merging there (`cargo xtask queue
+# requeue`), and the ones after it stay in the queue. On a red batch of several, each pull
+# request gets `queue-single` and is tested alone next; a red single gets a failure status and
+# `queue-failed`. A dropped pull request gets a comment and loses its label. Merges made with the
+# workflow's token start no push run of ci.yml: what lands is the tested tree, and the nightly
+# full run covers main (under reduced CI only with FULL_CI, D46).
 #
 # Runs start when `merge-queue` or `queue-single` is added, by hand, and from the report job:
 # after it reported a batch it starts the next run (`workflow_dispatch`), which waits in the
-# concurrency group and takes the next batch while labels remain. Every report takes the queue's
-# labels off its batch, so the series ends. The workflow file and xtask come from main, never
-# from a pull request.
+# concurrency group and takes the next batch while labels remain. Every report merges, takes a
+# pull request out of the queue, or finds that main moved, so the series ends. The workflow file
+# and xtask come from main, never from a pull request.
 #
 # Security: `pull_request_target` runs with secrets, so only the gate job runs pull request code,
 # with a read-only token (`contents: read`) and the read-only corpus deploy key, and passes on
-# only the numbers it merged. `select` has a read-only token, and `report`, which writes
-# statuses, comments and labels, checks out and builds main only and runs no pull request code.
-# Neither builds with rust-cache, which pull request code in the gate job could have written.
-# `report` also has `actions: write`, only to start the next run.
+# only the numbers it merged. `select` has a read-only token. `report`, the only job that can
+# write (merges with `contents: write`, statuses, comments and labels, and `actions: write` to
+# start the next run), checks out and builds main only and runs no pull request code. Neither
+# builds with rust-cache, which pull request code in the gate job could have written.
 name: queue
 
 on:
@@ -136,17 +143,17 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       # As in ci.yml: the full check's target directory outgrows a hosted runner's free disk.
       - name: free disk space
-        if: steps.merge.outputs.any == 'true'
+        if: ${{ steps.merge.outputs.any == 'true' }}
         run: |
           df -h /
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
-      - if: steps.merge.outputs.any == 'true'
+      - if: ${{ steps.merge.outputs.any == 'true' }}
         run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@v2
-        if: steps.merge.outputs.any == 'true'
+        if: ${{ steps.merge.outputs.any == 'true' }}
       - name: corpus deploy key present?
-        if: steps.merge.outputs.any == 'true'
+        if: ${{ steps.merge.outputs.any == 'true' }}
         env:
           KEY: ${{ secrets.CORPUS_DEPLOY_KEY }}
         run: |
@@ -155,7 +162,7 @@ jobs:
             exit 1
           fi
       - uses: actions/checkout@v7
-        if: steps.merge.outputs.any == 'true'
+        if: ${{ steps.merge.outputs.any == 'true' }}
         with:
           repository: p3rd1x/pathcraft-corpus
           ssh-key: ${{ secrets.CORPUS_DEPLOY_KEY }}
@@ -163,13 +170,13 @@ jobs:
           fetch-depth: 0
           path: local/corpus
       - uses: EmbarkStudios/cargo-deny-action@v2
-        if: steps.merge.outputs.any == 'true'
+        if: ${{ steps.merge.outputs.any == 'true' }}
         with:
           command: check
           arguments: --locked
       # The full check must not skip the STEP corpus; a skipped gate is named in the output.
       - name: full check
-        if: steps.merge.outputs.any == 'true'
+        if: ${{ steps.merge.outputs.any == 'true' }}
         shell: bash
         run: |
           cargo xtask ci --no-deny 2>&1 | tee ci.log
@@ -178,17 +185,18 @@ jobs:
             exit 1
           fi
       - name: disk after the checks
-        if: always() && steps.merge.outputs.any == 'true'
+        if: ${{ always() && steps.merge.outputs.any == 'true' }}
         run: df -h / && du -sh target
 
-  # Statuses, comments and labels (`cargo xtask queue plan`). Builds main's xtask only; reads
-  # the gate's result and the numbers it merged, which `plan` checks against the batch.
+  # Statuses, comments, labels and merges (`cargo xtask queue plan`, `requeue`). Builds main's
+  # xtask only; reads the gate's result and the numbers it merged, which `plan` checks against
+  # the batch.
   report:
     needs: [select, gate]
     if: ${{ always() && needs.select.result == 'success' && needs.select.outputs.count != '' && needs.select.outputs.count != '0' }}
     runs-on: ubicloud-standard-2-ubuntu-2404
     permissions:
-      contents: read
+      contents: write
       statuses: write
       pull-requests: write
       issues: write
@@ -210,45 +218,79 @@ jobs:
           printf '%s' "$MERGE" > merge.json
           cargo xtask queue plan --repo "$GITHUB_REPOSITORY" --batch batch.json --merge merge.json \
             --result "$RESULT" --run-id "$GITHUB_RUN_ID" --run-url "$RUN_URL" > plan.json
-      - name: write statuses, comments and labels
+      # In the plan's order. A merge first checks that main is where the batch's base or the
+      # previous merge left it; when it is not, or GitHub refuses the merge, nothing more of
+      # the plan is written and `requeue` says what follows for the pull requests from that
+      # one on.
+      - name: write statuses, comments, labels and merges
         id: write
         env:
           GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           echo "## Merge queue: report" >> "$GITHUB_STEP_SUMMARY"
-          while read -r a; do
-            kind=$(jq -r .kind <<<"$a")
-            pr=$(jq -r '.pr // empty' <<<"$a")
-            case "$kind" in
-              status)
-                sha=$(jq -r .sha <<<"$a")
-                gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" \
-                  -f state="$(jq -r .state <<<"$a")" -f context=merge-queue \
-                  -f description="$(jq -r .description <<<"$a")" \
-                  -f target_url="$(jq -r .target_url <<<"$a")" > /dev/null
-                echo "- status $(jq -r .state <<<"$a") on ${sha:0:7}" >> "$GITHUB_STEP_SUMMARY" ;;
-              comment)
-                gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$pr/comments" \
-                  -f body="$(jq -r .body <<<"$a")" > /dev/null
-                echo "- comment on #$pr" >> "$GITHUB_STEP_SUMMARY" ;;
-              add_label)
-                gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$pr/labels" \
-                  -f "labels[]=$(jq -r .label <<<"$a")" > /dev/null
-                echo "- #$pr labelled $(jq -r .label <<<"$a")" >> "$GITHUB_STEP_SUMMARY" ;;
-              remove_label)
-                # Not carrying the label is fine (404); any other failure stops the series, which
-                # would otherwise pick the same pull request again.
-                label=$(jq -r .label <<<"$a")
-                if ! gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$pr/labels/$label" > /dev/null 2> err.txt \
-                  && ! grep -q 'HTTP 404' err.txt; then
-                  cat err.txt
-                  echo "::error::could not remove $label from #$pr"
-                  exit 1
-                fi ;;
-              *)
-                echo "::error::unknown action $kind"; exit 1 ;;
-            esac
-          done < <(jq -c '.actions[]' plan.json)
+          expect=$(jq -r .base batch.json)
+          stop_pr=''
+          stop_args=()
+          apply() {
+            while read -r a; do
+              kind=$(jq -r .kind <<<"$a")
+              pr=$(jq -r '.pr // empty' <<<"$a")
+              case "$kind" in
+                status)
+                  sha=$(jq -r .sha <<<"$a")
+                  gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" \
+                    -f state="$(jq -r .state <<<"$a")" -f context=merge-queue \
+                    -f description="$(jq -r .description <<<"$a")" \
+                    -f target_url="$(jq -r .target_url <<<"$a")" > /dev/null
+                  echo "- status $(jq -r .state <<<"$a") on ${sha:0:7}" >> "$GITHUB_STEP_SUMMARY" ;;
+                comment)
+                  gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$pr/comments" \
+                    -f body="$(jq -r .body <<<"$a")" > /dev/null
+                  echo "- comment on #$pr" >> "$GITHUB_STEP_SUMMARY" ;;
+                add_label)
+                  gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$pr/labels" \
+                    -f "labels[]=$(jq -r .label <<<"$a")" > /dev/null
+                  echo "- #$pr labelled $(jq -r .label <<<"$a")" >> "$GITHUB_STEP_SUMMARY" ;;
+                remove_label)
+                  # Not carrying the label is fine (404); any other failure stops the series,
+                  # which would otherwise pick the same pull request again.
+                  label=$(jq -r .label <<<"$a")
+                  if ! gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$pr/labels/$label" > /dev/null 2> err.txt \
+                    && ! grep -q 'HTTP 404' err.txt; then
+                    cat err.txt
+                    echo "::error::could not remove $label from #$pr"
+                    exit 1
+                  fi ;;
+                merge)
+                  if [ "$2" != merges ]; then echo "::error::a merge outside the plan"; exit 1; fi
+                  sha=$(jq -r .sha <<<"$a")
+                  main=$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha) || main=''
+                  if [ -z "$main" ]; then
+                    stop_pr=$pr; stop_args=(--error "main could not be read"); return 0
+                  elif [ "$main" != "$expect" ]; then
+                    stop_pr=$pr; stop_args=(--main-moved "$main"); return 0
+                  fi
+                  if out=$(gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$pr/merge" -f sha="$sha" \
+                      -f merge_method=merge -f commit_title="$(jq -r .title <<<"$a")" 2>&1); then
+                    expect=$(jq -r .sha <<<"$out")
+                    echo "- merged #$pr (${sha:0:7}) as ${expect:0:7}" >> "$GITHUB_STEP_SUMMARY"
+                  else
+                    echo "$out"
+                    stop_pr=$pr; stop_args=(--error "merge: $out"); return 0
+                  fi ;;
+                *)
+                  echo "::error::unknown action $kind"; exit 1 ;;
+              esac
+            done < <(jq -c '.actions[]' "$1")
+          }
+          apply plan.json merges
+          if [ -n "$stop_pr" ]; then
+            echo "- stopped before merging #$stop_pr" >> "$GITHUB_STEP_SUMMARY"
+            cargo xtask queue requeue --repo "$GITHUB_REPOSITORY" --batch batch.json --merge merge.json \
+              --failed "$stop_pr" "${stop_args[@]}" --run-id "$GITHUB_RUN_ID" --run-url "$RUN_URL" > requeue.json
+            apply requeue.json
+          fi
           fail=$(jq -r '.fail // empty' plan.json)
           if [ -n "$fail" ]; then
             echo "::error::$fail"
@@ -257,9 +299,10 @@ jobs:
           fi
           echo "next=true" >> "$GITHUB_OUTPUT"
       # The next batch, if labels remain: the new run waits until this one ends. Only after a
-      # plan without `fail`, whose labels took the batch out of the queue, so the next run cannot
-      # pick the same batch. A dispatch with the job's token starts a run, unlike its label
-      # changes; a run that finds no labelled pull request ends at `select`.
+      # plan without `fail`, whose writes took the batch out of the queue or left it for a main
+      # that moved, so the next run cannot pick the same batch on the same main. A dispatch with
+      # the job's token starts a run, unlike its label changes and merges; a run that finds no
+      # labelled pull request ends at `select`.
       - name: start the next run
         if: ${{ steps.write.outputs.next == 'true' }}
         env:
