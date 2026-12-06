@@ -485,7 +485,7 @@ Exit criteria:
 - [ ] Rest machining after a 6 mm rough with a 2 mm tool: coverage ≥ 99.5 % and removed volume = the analytic remaining volume ±2 %.
 - [ ] Cycle-time estimate within ±10 % of the times measured on two real machines (owner-provided logs).
 
-## M5 — v1.0 release (≈ 240 h)
+## M5 — v1.0 release (≈ 273 h)
 
 Blocked by: — (packages: M5.2, M5.11 and M5.22 wait for the oracle-only
 session the owner assigns and for its tolerance values; M5.23, M5.24 and M5.25 each for the
@@ -524,6 +524,20 @@ the owner (2026-11-02):
 * **Engraving projected onto a surface** (≈ 12 h, after the flat laser): a drawing projected
   along Z onto a mesh or STEP part, for a cutter (drop-cutter along the path, at the engraving
   depth) and for the laser (focus height following the surface).
+* **V-carve inlays** (≈ 33 h; added by the owner, 2026-12-06, D79): a pocket (female) and a
+  plug (male) cut from the mirrored design and glued together. One job holds two setups, the
+  pocket board and the plug board, with the same drawing placed mirrored in the plug's. The
+  pocket is an ordinary flat-bottom `vcarve`. The plug is a `vcarve` linked to it by an additive
+  `inlay: { of, glue_gap, depth, margin }`: at planning time it takes the pocket operation's
+  regions (mirrored, and inverted within `margin`), its V-bit and its floor depth `Df`, and cuts
+  with the start depth `S = Df − glue_gap`, so its walls meet the drawn outline at `S` below its
+  top. Only the plug's own values are stored on it; an edit of the pocket moves the plug at the
+  next plan. Rejected (D79): one operation across both setups (an operation belongs to one setup,
+  stock, WCS and program) and a template expanded into plain operations (the first edit breaks
+  the link). The clearing pockets derive their wall allowance from the V-carve they serve. A fit
+  check compares the two carvings depth by depth, reports the smallest gap and refuses
+  interference. The oracle's reference derives the V-carved shape first (D33: oracle packages
+  land before the generators they judge).
 
 * **Release packaging** (≈ 26 h; added by the owner, 2026-11-03). The two executables
   (`pathcraft`, and `pathcraft-cli`, also the MCP server) find the machine library and the
@@ -591,6 +605,11 @@ M5.25, 20 h together) leave the total.
 | M5.34 | User guide on the site: installing and the first start per platform (unsigned builds), from a part to a verified program in the app and the CLI, a page per workflow (2.5D, 3D, V-carving, engraving and text, PCB, nesting, laser), choosing a machine and controller; its command lines run as tests (after M5.33 and the operations it describes) | 8 | |
 | M5.35 | MCP tool docs and the agent tutorial: every tool's description, parameters and examples complete (a test refuses a command without a summary, a body and an example), and a tutorial that takes an agent from a part to verified G-code over `pathcraft-cli mcp`, its calls replayed as a test against the stdio server (after M5.33) | 6 | |
 | M5.36 | Own ISO 10303-21 reader for STEP import (owner, 2026-11-23, D51): the exchange structure parsed by PathCraft's own bounded reader under the existing entity mapping, ruststep and its dependencies removed, the `catch_unwind` boundary and the RUSTSEC ignore dropped, STEP built for wasm | 10 | |
+| M5.37 | Oracle (oracle-only session, D33; assigned by the owner, D79): `pathcraft-reference` derives the shape a `vcarve` leaves (walls at the bit's angle from the regions' outlines, the depth limits, flat bottom and start depth), so a V-carving setup from a drawing runs without a `verify_part`; injected faults (a wall cut past the outline, a floor too deep) caught at their line; the tolerance values the owner's | 10 | |
+| M5.38 | `vcarve` start depth: the walls meet the outline `start_depth` below the stock top and the cone cuts above it, the depth limits and flat-bottom mode measured from it; `heights.top` stays the stock top (after M5.8; merges after M5.37) | 6 | |
+| M5.39 | Inlays in the job and engine (D79): the plug's `inlay` link (additive, D27), its derived regions, V-bit and start depth, the clearing pockets' derived allowance, validation (another bit, `glue_gap` above `Df`, a plug floor too close to `S`), the fit check; CLI and MCP (after M5.38) | 8 | |
+| M5.40 | Inlays in the app: an *Inlay* action on a V-carving that adds the plug setup, the mirrored placement, the plug and its pockets; the plug's inspector shows the shared values read-only, set on the pocket (after M5.39) | 6 | |
+| M5.41 | Inlay corpus pair: a design with sharp corners and an island letter, pocket and plug in one job, both verified, and a fit test (after M5.39) | 3 | |
 
 Exit criteria:
 - [ ] Every corpus part × every applicable op × every v1 dialect: 0 errors (`cargo xtask verify-corpus`, M5.21); the floors in `corpus/` are all at or above M4 values.
@@ -604,6 +623,7 @@ Exit criteria:
 - [ ] Clean `cargo deny`, complete ATTRIBUTION.md, reproducible release builds (two builders, same hash).
 - [ ] Release packaging: a test starts the app and the CLI in an empty directory with no `PATHCRAFT_*` variables, and both find the built-in machine library and examples; on a clean Windows, Linux and macOS machine the package installs, starts from the menu, runs the corpus pocket job to a verified program, and uninstalls without leftovers outside the configuration directory; every release asset has its published checksum.
 - [ ] V-carving on corpus text and a drawing with sharp inside corners, with and without flat bottom: 0 gouges; wall depth within `tol.gouge` of the analytic V depth; every place neither tool reaches is a warning with its location (a test removes the corner cleanup and checks the warnings appear).
+- [ ] Inlays: the corpus pair's pocket and plug both pass the oracle with 0 gouges against the derived V-carved shapes; the plug's walls match the pocket's, depth by depth, within `tol.gouge` once mirrored and lowered by `S`, with no interference; a plug whose pocket changes depth or bit plans again without an edit of its own.
 - [ ] Nesting a corpus sheet of mixed DXF, SVG and mesh parts: the oracle finds 0 gouges in any neighbouring part, every gap is at least the set separation, and the same stored job gives byte-identical G-code on every platform.
 - [ ] Laser: injected faults (beam on during a rapid, power above the machine's range, a program ending with the beam on) are each caught at their line; the laser corpus part passes the oracle.
 
