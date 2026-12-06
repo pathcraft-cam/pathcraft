@@ -61,8 +61,8 @@
 //! - **A flat bottom** (`flat_bottom`): `heights.bottom` is the carving's floor instead of a
 //!   limit. The bit follows the axis only where it fits above the floor, and the outline's
 //!   offset curves with its tip on the floor, which cuts the walls down to it; end mills clear
-//!   the floor in the operations before, and the floor material they left is reported
-//!   (`flat`).
+//!   the floor in the operations before, the bit's tip carves what they left in its corners,
+//!   and the floor material no tool reached is reported (`flat`).
 //! - **Descent.** A move that descends steeper than the tool's ramp limit is an error naming
 //!   it; the path is never flattened to fit.
 //!
@@ -630,6 +630,9 @@ impl Strategy for Vcarve {
         let mut budget = MAX_POINTS;
         let mut wanted: Vec<Vec<Vec<Want>>> = Vec::with_capacity(regions.len());
         let mut deepest: f64 = 0.0;
+        // With a floor: each region's paths in the floor's corners (`flat::cleanup`).
+        let mut corners: Vec<Vec<flat::Loop>> = Vec::with_capacity(regions.len());
+        let mut clean_budget = MAX_POINTS;
         for (ri, region) in regions.iter().enumerate() {
             ctx.checkpoint()?;
             let medial = medial_axis_cancellable(region, &opts, &ctx.cancel).map_err(|e| {
@@ -692,15 +695,16 @@ impl Strategy for Vcarve {
             report(&mut diagnostics, ctx, ri, &left, &bit, limit, by_bottom);
             wanted.push(of_region);
             if let Some(f) = floor {
-                diagnostics.extend(flat::floor_left(
-                    ctx,
-                    axis,
-                    region,
-                    ri,
-                    top - f,
-                    f * bit.t,
-                    &bit,
-                )?);
+                let kept = flat::floor_material(ctx, axis, region, ri, top - f, f * bit.t, &bit)?;
+                let at = flat::Floor {
+                    depth: f,
+                    top,
+                    step: h.step_down.unwrap_or(f),
+                };
+                let (rings, carved) =
+                    flat::cleanup(ctx, region, ri, &bit, at, &kept, &mut clean_budget)?;
+                diagnostics.extend(flat::floor_left(ctx, ri, &kept, &carved)?);
+                corners.push(rings);
             }
         }
         let depth = deepest.min(limit);
@@ -849,6 +853,15 @@ impl Strategy for Vcarve {
                     }
                 }
                 hi = lo;
+            }
+            // Last, with the walls cut down to the floor: the floor's corners.
+            if let Some(rings) = corners.get_mut(ri) {
+                for l in std::mem::take(rings) {
+                    budget = budget
+                        .checked_sub(l.points.len())
+                        .ok_or_else(|| too_many("rings in the floor's corners"))?;
+                    chains.push(chain(l.points, l.bends, ri));
+                }
             }
             // A region without a chain is said so, whatever the reason.
             if chains.len() == before
