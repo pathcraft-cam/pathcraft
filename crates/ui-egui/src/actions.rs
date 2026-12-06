@@ -344,7 +344,17 @@ pub const LOCAL: &[&str] = &[
     // *Use PCB board*, which fills the stock's fields; the editor's Apply sends them.
     crate::pcb::PCB_BOARD,
     crate::pcb::USE_PCB_BOARD,
-    "Fit",
+    // The view cube's menu (M2g.12): the isometric view, the whole scene fitted (its key F,
+    // or a double-click on the canvas), the selection fitted; it opens with *View options*.
+    crate::view3d::VIEW_OPTIONS,
+    crate::view3d::ISOMETRIC,
+    crate::view3d::FIT_ALL,
+    crate::view3d::FIT_SELECTION,
+    // The view cube's arrows (M2g.12): 90° turns about Z and tilts.
+    crate::view3d::TURN_LEFT,
+    crate::view3d::TURN_RIGHT,
+    crate::view3d::TILT_UP,
+    crate::view3d::TILT_DOWN,
     // The view cube's faces and its top front right corner (M2g.11): the names and keys of the
     // standard views before it; its other faces, edges and corners are [`VIEW_CUBE`].
     "Top",
@@ -643,7 +653,12 @@ pub const SHORTCUTS: &[Shortcut] = &[
         ],
         When::InEditorField,
     ),
-    key(PLAIN, egui::Key::F, &["Fit"], When::Unfocused),
+    key(
+        PLAIN,
+        egui::Key::F,
+        &[crate::view3d::FIT_ALL],
+        When::Unfocused,
+    ),
     key(PLAIN, egui::Key::Num1, &["Top"], When::Unfocused),
     key(PLAIN, egui::Key::Num2, &["Front"], When::Unfocused),
     key(PLAIN, egui::Key::Num3, &["Right"], When::Unfocused),
@@ -907,7 +922,7 @@ mod tests {
         );
         assert_eq!(text("Open"), None);
         assert_eq!(
-            with_shortcut(&ctx, "Fit the view", "Fit"),
+            with_shortcut(&ctx, "Fit the view", crate::view3d::FIT_ALL),
             "Fit the view\nShortcut: F"
         );
         // The panels' keys (M2b.9) name both of their buttons.

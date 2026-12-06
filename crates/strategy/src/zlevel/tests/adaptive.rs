@@ -429,9 +429,11 @@ fn every_level_of_a_stepped_part_is_cut_within_the_target() {
         offset.toolpath.chains.len()
     );
     // Offset passes slot: that is what the adaptive passes are for. Cut from the stock's edge
-    // inwards at half offset's stepover, the adaptive passes are about twice as long.
+    // inwards at half offset's stepover, the adaptive passes are about three times as long
+    // (offset leaves out its pass along the stock edge, `edge`, and cuts only the corners: 2247
+    // mm against 2593 with it; adaptive 7030).
     assert!(om > 170.0 && am <= target);
-    assert!(al < 3.0 * ol && at < 2.5 * ot);
+    assert!(al < 3.2 * ol && at < 2.5 * ot);
 }
 
 /// Pieces of the passes around the stock that open towards a boss end on one side of its band

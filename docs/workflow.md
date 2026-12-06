@@ -73,9 +73,10 @@ git clone git@github.com:p3rd1x/pathcraft-corpus.git local/corpus
   `cargo xtask step-corpus` clones it into `local/corpus` when that is missing, fetches the
   pinned commit when the checkout lacks it, checks every file against the pinned commit's
   `SHA256SUMS` before use, and then imports every STEP file (at least `MIN_IMPORTED` import,
-  every failure an import error). Without access to the repository (GitHub CI has no credential
-  for it) `cargo xtask ci` names the gate as not run. Files are only added, never changed or
-  removed, so old pins keep working.
+  every failure an import error). Without access to the repository `cargo xtask ci` names the
+  gate as not run; the merge queue and the full check on `main` read it with a read-only deploy
+  key (the secret `CORPUS_DEPLOY_KEY`) and fail when it does not run (D80). Files are only
+  added, never changed or removed, so old pins keep working.
 - Its `ATTRIBUTION.md` has a row per source, under golden rule 8: no vendor sample files.
 - The parts that can be generated in code live in `corpus/`
   ([corpus/README.md](../corpus/README.md)).
@@ -143,6 +144,42 @@ Pushing the tag and publishing the release are the owner's steps.
   ends in a draft, which is deleted afterwards together with the tag.
 - The workflow's actions are pinned by commit (its `release` job can write to the repository),
   and it installs the cargo-packager version that `cargo xtask package` checks for.
+
+## Merge queue
+
+The full gate runs once per batch of pull requests in `.github/workflows/queue.yml` (D80), not
+on each pull request; a ready pull request's own CI is the quick check. The queue never pushes:
+the owner merges. Its labels:
+
+| Label | Set by | Meaning |
+|---|---|---|
+| `merge-queue` | the owner | queue this pull request |
+| `queue-single` | the queue | it failed in a batch of several; it is tested alone next, before any batch |
+| `queue-passed` | the queue | its batch passed; merge it in the order of the queue's comment |
+| `queue-failed` | the queue | tested alone, it failed the full gate |
+
+How the owner uses it:
+
+1. Add `merge-queue` to a pull request that is ready and whose quick check
+   (`gates (ubuntu-24.04)`) is green. A pull request whose check is still running or red is left
+   out (the run summary says why); add the label again, or run the workflow by hand, once it
+   is green.
+2. Wait for the queue's comment. It merges up to 5 labelled pull requests, in the order they were
+   labelled, onto `main` in the runner, runs the full gate on the result, and gives each tested
+   head the commit status `merge-queue` (`batch <run> base <main> prs <numbers>`). A pull
+   request that does not merge cleanly is dropped with a comment and loses its label.
+3. Merge the `queue-passed` pull requests in the order the comment gives, with the head that was
+   tested (the `merge-queue` status is on the pull request's current head). `main` then skips its
+   full run while every merge since the batch's base belongs to that batch. A merge from
+   outside the batch in between, a head pushed after testing, or a second batch on the same
+   base makes `main` run the full gate again; a partly merged batch still counts as gated.
+4. A red batch of several gives each pull request `queue-single`, and the following runs test
+   them one at a time; nothing is needed from the owner. A pull request with `queue-failed`
+   needs a fix: once its quick check is green again, add `merge-queue`.
+
+The queue starts when one of its labels is added and by hand (Actions → queue → Run workflow, on
+`main`). After reporting a batch, a run starts the next one, which takes the next batch while
+labels remain.
 
 ## Worktrees
 

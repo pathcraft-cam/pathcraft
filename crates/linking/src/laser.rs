@@ -351,6 +351,7 @@ mod tests {
             ],
             max_plunge: 500.0,
             max_cut: 2500.0,
+            feed_steps: 10.0,
         };
         let start = Pose::new(Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z);
         let tp = toolpath(vec![chain(

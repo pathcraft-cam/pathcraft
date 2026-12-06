@@ -11,11 +11,21 @@ platform ([architecture §2](architecture.md#platforms-and-toolchain)), plus the
 exit criterion counts only once that full run on `main` is green, and is ticked with the tests or
 gate that prove it.
 
-CI (GitHub Actions, `.github/workflows/ci.yml`; the repository is private for now) has two tiers:
-a pull request runs the **quick check**, `cargo xtask ci --quick` (every gate but the full
-`cargo test`; the golden and corpus gates still run every corpus job), and every push to `main`
-runs the **full** `cargo xtask ci`. The full local run before a pull request is ready is the gate
-for tests; a red `main` is fixed before any other work. `owner-paths` refuses a pull request that
+CI (GitHub Actions; the repository is private for now) has three parts (owner, 2026-12-06,
+D80). A pull request that is ready for review runs the **quick check**, `cargo xtask ci --quick`
+(every gate but the full `cargo test` and the STEP corpus; the golden and corpus gates still run
+every corpus job; `.github/workflows/ci.yml`). The **full gate**, the full `cargo xtask ci` with
+the STEP corpus (read with a read-only deploy key; the run fails when that gate cannot run) and
+cargo deny, runs once per batch in the label-driven **merge queue**
+(`.github/workflows/queue.yml`, [workflow.md](workflow.md#merge-queue)) on the batch merged onto
+`main` in the runner; its green `merge-queue` status is what lets a pull request merge. A push to
+`main` runs the full gate again as the fail-safe, unless every merge since a batch's base came
+from that one tested batch. Before marking a pull request ready, its author runs
+`cargo xtask ci --quick` and the tests of the crates it changes. Why: the full suite takes about
+45 minutes on a 4-vCPU runner, the same as locally; running it once per batch instead of per pull
+request and again on `main` keeps runs from repeating, and a merge queue of GitHub's own is not
+available for a user account's private repository. The owner accepts that a partly merged batch
+leaves intermediate states of `main` untested. A red `main` is fixed before any other work. `owner-paths` refuses a pull request that
 mixes the oracle's paths with other files (D35). While the repository is private, pull requests
 run Linux x86_64, Windows x86_64 and wasm, and `main` plus a nightly run cover the full Tier 1
 and Tier 2 matrix. The Linux jobs run on Ubicloud's runners (4 vCPU, through the Ubicloud GitHub
@@ -23,8 +33,8 @@ app), the Windows and macOS jobs on GitHub's; the check names stay those of GitH
 
 **Reduced CI (D46, temporary).** Until Actions minutes are available again, CI runs only the
 `gates` job on Linux x86_64 plus `owner-paths`; the repository variable `FULL_CI` set to `true`
-brings the other jobs back. Meanwhile every pull request runs the full `cargo xtask ci` (with
-`cargo deny`) locally and says so in its description, and no exit criterion is ticked.
+brings the other jobs back. Cargo deny is part of the full gate (D80): it runs in the merge queue
+and on pushes to `main` the queue did not gate. No exit criterion is ticked meanwhile.
 
 Estimates are **agent-hours** (one coding agent with tool access, tests and review fixes
 included). So far they run 5–8× high: read them as relative sizes until they are recalibrated at

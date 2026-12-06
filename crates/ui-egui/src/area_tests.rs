@@ -159,7 +159,11 @@ fn the_placed_actions_have_their_homes() {
     ] {
         assert_eq!(home(label), Some(Area::Ribbon), "{label}");
     }
-    for label in ["Apply operation", crate::editors::SHOW_REPORT, "Fit"] {
+    for label in [
+        "Apply operation",
+        crate::editors::SHOW_REPORT,
+        crate::view3d::FIT_ALL,
+    ] {
         assert_eq!(home(label), None, "{label}");
     }
 }
