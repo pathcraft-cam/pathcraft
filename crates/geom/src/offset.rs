@@ -814,9 +814,11 @@ fn without_needles(mut chain: Vec<Piece>) -> Vec<Piece> {
         };
         match drop {
             Some((which, len, step)) if dropped + len <= NEEDLE => {
-                // The piece before a step ends where the step ended, on its own circle.
+                // The piece before a step ends, on its own circle, where the piece after it starts
+                // (where the step ended, within `STITCH_EPS`), so the curve keeps its vertex.
+                let next = chain.get((j + 1) % n).map_or(q.seg.b, |z| z.seg.a);
                 if step && let Some(p) = chain.get_mut(i) {
-                    p.seg = ending_at(p.seg, q.seg.b);
+                    p.seg = ending_at(p.seg, next);
                 }
                 // The first index left is the piece before them.
                 let first = match which {
@@ -848,10 +850,15 @@ fn without_needles(mut chain: Vec<Piece>) -> Vec<Piece> {
 
 /// Whether piece `k` of `chain`, a closed curve, is a step back: it runs back along the piece
 /// before it, ending on it, and the piece after it runs back along it again from a point of it,
-/// its middle on one of them (all within 2·`STITCH_EPS`; the caller checks the first two). The
-/// three run along one path, so without the step the curve covers the same points: the piece
-/// before it ends where the step ended, and the piece after it goes on from there. A needle cut
-/// part of the way ([`without_needles`]) leaves such a step.
+/// its quarter points and middle on one of them (all within 2·`STITCH_EPS`; the caller checks
+/// the first two). The three run along one path, so without the step the curve covers the same
+/// points: the piece before it ends where the step ended, and the piece after it goes on from
+/// there. A step goes whatever its length, so it must lie on the path along its whole length,
+/// not only at its ends: an arc or line through five points spread evenly along it, each within
+/// 2·`STITCH_EPS` of a line or arc of a neighbour, cannot bow away from it between them by more
+/// than a small multiple of that (two circles that meet at three points coincide), whereas an
+/// arc of another radius between the same ends, its middle off by its sagitta difference, is
+/// kept. A needle cut part of the way ([`without_needles`]) leaves such a step.
 fn back_step(chain: &[Piece], k: usize) -> bool {
     let n = chain.len();
     if n < 4 {
@@ -867,10 +874,13 @@ fn back_step(chain: &[Piece], k: usize) -> bool {
     let (sx, sy, sz) = (Seg::new(x.seg), Seg::new(y.seg), Seg::new(z.seg));
     let (_, t_y) = sy.tangents();
     let (t_z, _) = sz.tangents();
-    let mid = sy.at(0.5);
+    let on_path = |t: f64| {
+        let q = sy.at(t);
+        sx.distance(q).min(sz.distance(q)) <= 2.0 * STITCH_EPS
+    };
     t_y.dot(t_z) <= -NEEDLE_COS
         && sz.distance(y.seg.a) <= 2.0 * STITCH_EPS
-        && sx.distance(mid).min(sz.distance(mid)) <= 2.0 * STITCH_EPS
+        && [0.25, 0.5, 0.75].into_iter().all(on_path)
 }
 
 /// `s` ending at `to`, a point on it (or within rounding of it): a line to `to`, or the arc of

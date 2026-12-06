@@ -1476,8 +1476,8 @@ fn rectangle_with_step(back: f64, bulge: f64) -> Vec<Piece> {
     ]
 }
 
-/// A step back goes whatever its length: the side before it ends where it ended, and the curve
-/// covers the same points. One that bulges off the side (its middle more than 2·`STITCH_EPS`
+/// A step back goes whatever its length: the side before it ends where the next piece starts,
+/// and the curve covers the same points. One that bulges off the side (its middle more than 2·`STITCH_EPS`
 /// away) stays, and so does a needle past the bound that the next piece does not run over.
 #[test]
 fn a_step_back_goes_whatever_its_length() {
@@ -1491,6 +1491,14 @@ fn a_step_back_goes_whatever_its_length() {
         );
         assert!(close(chain_area(&out), 200.0, 1e-6), "{back}");
     }
+    // The piece after the step starting 5e-7 from where the step ended: the side before it ends
+    // where that piece starts, so the curve keeps its vertex.
+    let mut gap = rectangle_with_step(1e-3, 0.0);
+    let start = v(10.0 - 1e-3 + 5e-7, 0.0);
+    gap[2].seg.a = start;
+    let out = without_needles(gap);
+    assert_eq!(out.len(), 5);
+    assert_eq!(out[0].seg.b, start);
     // A 1 mm arc whose middle lies 0.01 mm off the side.
     let bulged = rectangle_with_step(1.0, 0.02);
     assert_eq!(without_needles(bulged.clone()).len(), bulged.len());
