@@ -105,6 +105,26 @@ impl Ray {
     }
 }
 
+/// Where an eased turn of the camera is at `t` (0…1) from `from` to `to` (yaw and pitch,
+/// rad; M2g.12): smoothstep in time, the yaw the short way round.
+pub fn eased(from: [f64; 2], to: [f64; 2], t: f64) -> [f64; 2] {
+    let t = if t.is_finite() {
+        t.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let s = t * t * (3.0 - 2.0 * t);
+    let turn = 2.0 * m::PI;
+    let mut dy = (to[0] - from[0]).rem_euclid(turn);
+    if dy > m::PI {
+        dy -= turn;
+    }
+    if t >= 1.0 {
+        return [to[0], to[1]];
+    }
+    [from[0] + dy * s, from[1] + (to[1] - from[1]) * s]
+}
+
 /// An orthographic orbit camera.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Camera {
@@ -174,6 +194,15 @@ impl Camera {
             m::atan2(dir[1], dir[0])
         };
         self.pitch = m::atan2(dir[2], flat).clamp(-MAX_PITCH, MAX_PITCH);
+    }
+
+    /// The yaw and pitch after turning `yaw_deg` about the frame's Z and tilting `pitch_deg`
+    /// towards the top (M2g.12, the view cube's arrows): the yaw within one turn, the pitch
+    /// within the pitch limit, so a tilt stops at the top or the bottom.
+    pub fn turned(&self, yaw_deg: f64, pitch_deg: f64) -> (f64, f64) {
+        let yaw = (self.yaw + m::deg_to_rad(yaw_deg)).rem_euclid(2.0 * m::PI);
+        let pitch = (self.pitch + m::deg_to_rad(pitch_deg)).clamp(-MAX_PITCH, MAX_PITCH);
+        (yaw, pitch)
     }
 
     /// Centres `b` and zooms so that it fits a viewport of `aspect` (width / height) from any
@@ -317,6 +346,31 @@ mod tests {
             *o = (0..3).map(|j| f64::from(mtx[j][i]) * p[j]).sum::<f64>() + f64::from(mtx[3][i]);
         }
         out
+    }
+
+    /// The view cube's arrows and its eased moves (M2g.12).
+    #[test]
+    fn turns_tilts_and_eased_moves() {
+        let mut c = Camera::default();
+        c.set_view(StandardView::Front);
+        let (yaw, pitch) = c.turned(90.0, 0.0);
+        let mut r = Camera::default();
+        r.set_view(StandardView::Right);
+        assert!(close(yaw, r.yaw) && close(pitch, r.pitch));
+        // A tilt up from the front looks from the top, and stops there.
+        let (_, pitch) = c.turned(0.0, 90.0);
+        assert!(close(pitch, MAX_PITCH));
+        c.pitch = MAX_PITCH;
+        assert!(close(c.turned(0.0, 90.0).1, MAX_PITCH));
+        assert!(close(c.turned(0.0, -90.0).1, MAX_PITCH - m::PI / 2.0));
+        // The short way round: from 350° to 10° through 0°.
+        let (a, b) = (m::deg_to_rad(350.0), m::deg_to_rad(10.0));
+        let mid = eased([a, 0.0], [b, 0.2], 0.5);
+        assert!(close(mid[0].rem_euclid(2.0 * m::PI), 0.0) || close(mid[0], 2.0 * m::PI));
+        assert!(close(mid[1], 0.1));
+        assert_eq!(eased([a, 0.0], [b, 0.2], 1.0), [b, 0.2]);
+        assert_eq!(eased([a, 0.0], [b, 0.2], 0.0), [a, 0.0]);
+        assert_eq!(eased([a, 0.0], [b, 0.2], f64::NAN), [b, 0.2]);
     }
 
     /// The view cube's directions (M2g.11): `look_from` agrees with the standard views and

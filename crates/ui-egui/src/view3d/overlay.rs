@@ -23,6 +23,31 @@ pub struct ViewNotice {
     pub label: String,
 }
 
+/// The view cube's arrows (M2g.12), by their accessibility names: a turn of 90° about the
+/// frame's Z either way, a tilt of 90° towards the top or the bottom.
+pub const TURN_LEFT: &str = "Turn left";
+pub const TURN_RIGHT: &str = "Turn right";
+pub const TILT_UP: &str = "Tilt up";
+pub const TILT_DOWN: &str = "Tilt down";
+/// The button that opens the view cube's menu, and the menu's entries (M2g.12).
+pub const VIEW_OPTIONS: &str = "View options";
+pub const ISOMETRIC: &str = "Isometric";
+pub const FIT_ALL: &str = "Fit all";
+pub const FIT_SELECTION: &str = "Fit selection";
+
+/// How long an eased move of the camera takes, in egui's animation times (M2g.12): about
+/// 150 ms at egui's default; none where animations are off (the test harness).
+const MOVE_ANIMATIONS: f32 = 1.8;
+
+/// An eased move of the camera to a view cube's target or by an arrow (M2g.12).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct CubeMove {
+    from: [f64; 2],
+    to: [f64; 2],
+    start: f64,
+    duration: f64,
+}
+
 /// The accessibility name of the view cube's square, whose pointer clicks pick the face, edge
 /// or corner under the pointer; each of those is a button of its own by its name.
 pub const VIEW_CUBE: &str = "View cube";
@@ -259,9 +284,200 @@ impl View3d {
                 clicked = Some(t);
             }
         }
+        // The arrows on the square's sides, over the square so they take its clicks there.
+        let half = square.width() / 2.0 - 7.0;
+        let arrows = [
+            (TURN_LEFT, egui::vec2(-1.0, 0.0), (-90.0, 0.0)),
+            (TURN_RIGHT, egui::vec2(1.0, 0.0), (90.0, 0.0)),
+            (TILT_UP, egui::vec2(0.0, -1.0), (0.0, 90.0)),
+            (TILT_DOWN, egui::vec2(0.0, 1.0), (0.0, -90.0)),
+        ];
+        let mut turn = None;
+        for (name, dir, by) in arrows {
+            let at = c + dir * half;
+            let b = ui.interact(
+                egui::Rect::from_center_size(at, egui::Vec2::splat(14.0)),
+                id.with(name),
+                egui::Sense::click(),
+            );
+            b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+            let colour = if b.hovered() || b.has_focus() {
+                theme::color::ACCENT_HIGHLIGHT
+            } else {
+                theme::color::HINT
+            };
+            // A triangle pointing out of the square.
+            let side = egui::vec2(-dir.y, dir.x);
+            let tip = at + dir * 5.0;
+            let back = at - dir * 3.0;
+            ui.painter()
+                .with_clip_rect(rect)
+                .add(egui::Shape::convex_polygon(
+                    vec![tip, back + side * 5.0, back - side * 5.0],
+                    colour,
+                    egui::Stroke::NONE,
+                ));
+            let words = match name {
+                TURN_LEFT => "Turns the view 90° about Z: from the front to the left",
+                TURN_RIGHT => "Turns the view 90° about Z: from the front to the right",
+                TILT_UP => "Tilts the view 90° towards the top: from the front to the top",
+                _ => "Tilts the view 90° towards the bottom: from the top to the front",
+            };
+            if b.on_hover_text(words).clicked() {
+                turn = Some(self.camera.turned(by.0, by.1));
+            }
+        }
+        // The menu, in the square's bottom right corner.
+        let at = egui::Rect::from_center_size(
+            square.right_bottom() - egui::vec2(11.0, 11.0),
+            egui::Vec2::splat(20.0),
+        );
+        // A stable id, so the menu stays open from frame to frame whatever was drawn before.
+        let menu = ui
+            .push_id("view_cube_menu", |ui| {
+                ui.put(
+                    at,
+                    crate::theme::ActionButton::icon_only(crate::icons::Icon::Menu, VIEW_OPTIONS)
+                        .small(),
+                )
+            })
+            .inner
+            .on_hover_text("The view's options: the isometric view and fitting");
+        let mut chosen = None;
+        let has_selection = self.selection_bounds().is_some();
+        egui::Popup::from_toggle_button_response(&menu)
+            .align(egui::RectAlign::BOTTOM_START)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                // The keys in the tooltips, as everywhere: a button's shortcut text would
+                // change its accessibility name.
+                let ctx = ui.ctx().clone();
+                let tip = |text: &str, key: &str| crate::actions::with_shortcut(&ctx, text, key);
+                let entry = |ui: &mut Ui, label: &'static str, on: bool| {
+                    ui.add_enabled(on, egui::Button::new(label))
+                };
+                if entry(ui, ISOMETRIC, true)
+                    .on_hover_text(tip(
+                        "Looks at the part from the top, the front and the right",
+                        view_cube::ISO,
+                    ))
+                    .clicked()
+                {
+                    chosen = Some(ISOMETRIC);
+                }
+                if entry(ui, FIT_ALL, true)
+                    .on_hover_text(tip(
+                        "The part, the stock and the toolpath fill the view (or double-click \
+                         the view)",
+                        FIT_ALL,
+                    ))
+                    .clicked()
+                {
+                    chosen = Some(FIT_ALL);
+                }
+                let r = entry(ui, FIT_SELECTION, has_selection);
+                let r = if has_selection {
+                    r.on_hover_text("The selected part or operation fills the view")
+                } else {
+                    r.on_disabled_hover_text("Select a part or an operation first")
+                };
+                if r.clicked() {
+                    chosen = Some(FIT_SELECTION);
+                }
+                if chosen.is_some() {
+                    ui.close();
+                }
+            });
+        match chosen {
+            Some(ISOMETRIC) => {
+                clicked = Some(Target([1, -1, 1]));
+            }
+            Some(FIT_ALL) => self.fit(),
+            Some(_) => self.fit_selection(),
+            None => {}
+        }
         if let Some(t) = clicked {
-            self.camera.look_from(t.dir());
+            let mut to = self.camera;
+            to.look_from(t.dir());
+            turn = Some((to.yaw, to.pitch));
             self.fit();
+        }
+        if let Some((yaw, pitch)) = turn {
+            self.turn_to(ui.ctx(), yaw, pitch);
+        }
+    }
+
+    /// Turns the camera to `yaw` and `pitch`, eased over [`MOVE_ANIMATIONS`] of egui's
+    /// animation time, at once where animations are off.
+    pub(super) fn turn_to(&mut self, ctx: &egui::Context, yaw: f64, pitch: f64) {
+        let duration = f64::from(ctx.global_style().animation_time * MOVE_ANIMATIONS);
+        if !duration.is_finite() || duration <= 0.0 {
+            self.camera.yaw = yaw;
+            self.camera.pitch = pitch;
+            self.cube_move = None;
+            return;
+        }
+        self.cube_move = Some(CubeMove {
+            from: [self.camera.yaw, self.camera.pitch],
+            to: [yaw, pitch],
+            start: ctx.input(|i| i.time),
+            duration,
+        });
+        ctx.request_repaint();
+    }
+
+    /// Moves the camera along the eased move under way, if one is (each frame, before the
+    /// view draws); a drag of the view ends it where it is.
+    pub(super) fn step_cube_move(&mut self, ctx: &egui::Context) {
+        let Some(m) = self.cube_move else {
+            return;
+        };
+        let t = (ctx.input(|i| i.time) - m.start) / m.duration;
+        let [yaw, pitch] = super::camera::eased(m.from, m.to, t);
+        self.camera.yaw = yaw;
+        self.camera.pitch = pitch;
+        if t >= 1.0 || !t.is_finite() {
+            self.cube_move = None;
+        } else {
+            ctx.request_repaint();
+        }
+    }
+
+    /// The box of what is selected: the selected part's, else the selected operation's
+    /// toolpath; `None` without a scene or a selection.
+    pub fn selection_bounds(&self) -> Option<Bounds> {
+        let ViewState::Ready(l) = &self.state else {
+            return None;
+        };
+        if let Some(part) = &self.selection.part {
+            return l.parts.iter().find(|p| &p.id == part).map(|p| p.bounds);
+        }
+        let op = self.selected_op.as_deref()?;
+        let path = self.pick_scene()?.toolpath.as_ref()?;
+        let tips = path
+            .blocks
+            .iter()
+            .filter(|b| b.op == op)
+            .flat_map(|b| {
+                let end = b.first.saturating_add(b.count);
+                path.points
+                    .get(b.first..=end.min(path.points.len().saturating_sub(1)))
+                    .unwrap_or(&[])
+            })
+            .map(|p| p.tip.map(f64::from));
+        Bounds::of(tips)
+    }
+
+    /// Fits the camera to [`View3d::selection_bounds`], keeping the whole scene between the
+    /// near and far planes; nothing without a selection.
+    pub fn fit_selection(&mut self) {
+        let Some(b) = self.selection_bounds() else {
+            return;
+        };
+        if let ViewState::Ready(l) = &self.state {
+            let scene = l.buffers.bounds;
+            self.camera.fit(&b, self.aspect);
+            self.camera.cover(&scene);
         }
     }
 }

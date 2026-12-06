@@ -352,12 +352,11 @@ fn an_operation_is_shown_alone_from_the_legend_and_the_tree() {
     assert_eq!(hits, std::collections::BTreeSet::from(["op-1".to_owned()]));
 }
 
-/// M2b.21 (V1): Fit carries its name where the view has room, and at the least window shows its
-/// icon alone, its name still its accessibility label; the standard views are the view cube's
-/// buttons by the same names (M2g.11).
+/// M2b.21 (V1), M2g.11, M2g.12: the view's orientation and fitting are the view cube's, buttons
+/// by their names at every window size; the row holds no view buttons.
 #[test]
 fn the_view_buttons_carry_their_names() {
-    for (size, labelled) in [([1280.0, 800.0], true), ([800.0, 600.0], false)] {
+    for size in [[1280.0, 800.0], [800.0, 600.0]] {
         let stl = crate::tests::box_stl();
         let mut host = MemHost::default();
         host.files.insert("part.stl".into(), stl.clone());
@@ -369,27 +368,19 @@ fn the_view_buttons_carry_their_names() {
         h.state_mut().refresh();
         h.run();
         h.run();
-        // The standard views are the view cube's (M2g.11), buttons by their names off the row.
-        for name in ["Top", "Front", "Right", "Iso"] {
-            assert!(
-                !h.get_by_role_and_label(Role::Button, name)
-                    .accesskit_node()
-                    .is_disabled()
-            );
-        }
-        {
-            let name = "Fit";
+        for name in [
+            "Top",
+            "Front",
+            "Right",
+            "Iso",
+            crate::view3d::TURN_LEFT,
+            crate::view3d::TILT_UP,
+            crate::view3d::VIEW_OPTIONS,
+        ] {
             let b = h.get_by_role_and_label(Role::Button, name);
-            assert!(!b.accesskit_node().is_disabled(), "{name}");
-            let r = b.rect();
-            // A name beside the icon makes the button more than twice as wide as it is high;
-            // an icon alone keeps it under 1.7 times its height.
-            if labelled {
-                assert!(r.width() > r.height() * 2.0, "{name} at {size:?}: {r:?}");
-            } else {
-                assert!(r.width() < r.height() * 1.7, "{name} at {size:?}: {r:?}");
-            }
+            assert!(!b.accesskit_node().is_disabled(), "{name} at {size:?}");
         }
+        assert!(h.query_by_label("Fit").is_none(), "{size:?}");
         assert!(h.query_by_label("Reload view").is_none());
     }
 }
