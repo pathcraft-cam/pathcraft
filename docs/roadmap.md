@@ -872,6 +872,13 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 **Adaptive clearing (`strategy::adaptive`)**
 
+- `geom::difference` fails to close a boundary where a corner of one boundary pokes less
+  than `END_SNAP` across a side of the other, close to that side's own corner: both crossings
+  snap to the corner (`isect`'s `runs_together`), and the piece from it to the next crossing,
+  2.2e-6 mm long, lies within `ON_EPS` of the other boundary with no piece of that boundary to
+  match. Reproducer: A = [(0, 0) bulge 0.1528584806485802, (8, 0), (8, 5)], B = [(0, −4),
+  (8.000000389744462, −0.00354164236943509) bulge −0.15285847188082852,
+  (1.1745118064938276e-6, 1.841351305573887e-6)], A less B; without that snap it closes.
 - Path length and time against offset pocketing at the same stepover, both with feed modulation
   (the first level of the seven test shapes, 6 mm tool, target 90°, stepover 0.2): 1.3 to 2.5
   times the length and 1.05 to 1.8 times the time. Adaptive writes a move in parts where its
