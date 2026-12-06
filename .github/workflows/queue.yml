@@ -60,7 +60,6 @@ jobs:
       pull-requests: read
       issues: read
       checks: read
-      actions: read
     outputs:
       batch: ${{ steps.select.outputs.batch }}
       count: ${{ steps.select.outputs.count }}
@@ -212,6 +211,7 @@ jobs:
           cargo xtask queue plan --repo "$GITHUB_REPOSITORY" --batch batch.json --merge merge.json \
             --result "$RESULT" --run-id "$GITHUB_RUN_ID" --run-url "$RUN_URL" > plan.json
       - name: write statuses, comments and labels
+        id: write
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -255,9 +255,13 @@ jobs:
             echo "Failed: $fail" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
-      # The next batch, if labels remain: the new run waits until this one ends. A dispatch with
-      # the job's token starts a run, unlike its label changes.
+          echo "next=true" >> "$GITHUB_OUTPUT"
+      # The next batch, if labels remain: the new run waits until this one ends. Only after a
+      # plan without `fail`, whose labels took the batch out of the queue, so the next run cannot
+      # pick the same batch. A dispatch with the job's token starts a run, unlike its label
+      # changes; a run that finds no labelled pull request ends at `select`.
       - name: start the next run
+        if: ${{ steps.write.outputs.next == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/queue.yml/dispatches" -f ref=main

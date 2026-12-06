@@ -177,8 +177,9 @@ How the owner uses it:
    them one at a time; nothing is needed from the owner. A pull request with `queue-failed`
    needs a fix: once its quick check is green again, add `merge-queue`.
 
-The queue starts when one of its labels is added, after each run that reported a batch, and by
-hand (Actions → queue → Run workflow, on `main`).
+The queue starts when one of its labels is added and by hand (Actions → queue → Run workflow, on
+`main`). After reporting a batch, a run starts the next one, which takes the next batch while
+labels remain.
 
 ## Worktrees
 
