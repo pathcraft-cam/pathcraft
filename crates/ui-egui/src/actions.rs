@@ -133,9 +133,6 @@ pub const ACTIONS: &[Action] = &[
     ),
     op_apply("Add the operation", &["job.validate", "op.add"]),
     op_apply("Apply operation", &["job.validate", "op.update"]),
-    // The operation's *In program* switch in its inspector (M2g.2), as the one on its row: one
-    // `op.update` of its `enabled`.
-    act(crate::job_tree::IN_PROGRAM, &["op.update"]),
     act("Apply part", &["job.validate", "job.edit"]),
     // The part's placement presets (M2b.16): each one `job.edit` of its transform. The picker
     // (M2c.8) draws the nine places in X and Y and the three levels in Z; *Centre on the stock
