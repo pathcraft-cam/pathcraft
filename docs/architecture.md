@@ -365,6 +365,22 @@ into, even-odd, in the order of their outer curves). The strategies (`strategy::
 verification reference (`reference::select`) implement these rules independently (see "What a
 2D job is verified against").
 
+**Engraved text (D78, M5.4).** An `engrave` operation's geometry may be a `text` selection
+instead of a drawing's curves (additive, D27): its content, `font`, `size` (the cap height in
+mm), spacing, alignment and position in the setup's workpiece frame. The text is laid out into
+curves that `engrave` follows as it follows a drawing's.
+
+* `font` is a file stem. The engine resolves it under `PATHCRAFT_FONTS_DIR` through its host's
+  file access, as `part.import` reads files, so the L0–L5 crates stay without `std::fs`. An
+  unset directory or no font file of that stem is a `font_missing` error naming the stem: fonts
+  are never committed (rule 8), so there is no fallback.
+* The file's extension chooses the reader: `.svg` is an SVG 1.1 font (`<font>` with `<glyph d
+  horiz-adv-x>`, W3C SVG 1.1 §20), its path data parsed as the SVG import parses paths; `.jhf`
+  is Hershey's fixed-column format. A stem with a file of each format is an error naming both,
+  never a silent choice (rule 2).
+* The reference derives no part for `engrave`, text included, so a setup with engraved text
+  needs its `verify_part` (see "What a 2D job is verified against").
+
 **Nesting.** A setup's `nesting` holds the instances of parts on its stock and the parameters
 a packing keeps. The packing is a random search, so its result is data of the job: every
 instance carries the `placement` stored for it, and G-code follows from the file alone (§10).
