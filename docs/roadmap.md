@@ -482,7 +482,7 @@ Exit criteria:
 
 ## M5 — v1.0 release (≈ 240 h)
 
-Blocked by: — (M5.4 waits for D78; packages: M5.2, M5.11 and M5.22 wait for the oracle-only
+Blocked by: — (packages: M5.2, M5.11 and M5.22 wait for the oracle-only
 session the owner assigns and for its tolerance values; M5.23, M5.24 and M5.25 each for the
 owner's sign-off of that controller; M5.29's macOS package for the owner's licence review of the
 objc2 crates and `dispatch`; the Smoothieware column of M5.21 and M5.26 for M1.18)
@@ -553,7 +553,7 @@ M5.25, 20 h together) leave the total.
 | M5.1 | Shared change: the cutter kinds `vbit` (included angle, tip diameter), `chamfer` (angle, tip and body diameter) and `engraver` (angle, tip flat) in `pathcraft-tool` with their profile function and validation, in the tool schema and the tool library; every existing operation refuses them with `unsupported` at its `tool` | 6 | |
 | M5.2 | Oracle: the sweep of V-bit, chamfer mill and engraver, the 0.01 mm cells on tiles over the engraving region ([oracle.md](oracle.md) §3), analytic V-groove tests and injected faults (D33: the oracle-only session the owner assigns; after M5.1; lands before M5.3–M5.5, M5.7–M5.9 and M5.14) | 12 | |
 | M5.3 | `engrave`: a drawing's open and closed curves followed on centre at a depth with an engraver, V-bit or end mill, the cut width at that depth in the diagnostics; the kind in job, engine, CLI, MCP and UI, and the tool editor's fields for the three cutter kinds (after M5.2) | 8 | |
-| M5.4 | Engraving text (proposed, open: D78): single-line fonts read from `PATHCRAFT_FONTS_DIR` (a missing font is an error, rule 8), a text entry of a job laid out into curves (size, spacing, alignment, position; additive, D27) that `engrave` follows; the engraved-text corpus part, its font data generated in code for the test (after M5.3) | 8 | |
+| M5.4 | Engraving text (D78, architecture §3 "Engraved text"): single-line fonts read from `PATHCRAFT_FONTS_DIR` by file stem, SVG 1.1 fonts and Hershey `.jhf` by extension (a missing font is `font_missing`, rule 8), an additive `text` selection in an engrave operation's geometry laid out into curves (content, font, size, spacing, alignment, position; D27) that `engrave` follows; the engraved-text corpus part, its font data generated in code for the test (after M5.3) | 8 | |
 | M5.5 | `chamfer`: a chamfer mill or V-bit along selected contours at a chamfer width, the tip kept below the edge by an offset, places the tool's body does not fit an `unreachable` warning; the kind in job, engine, CLI, MCP and UI; the chamfered-block corpus part (after M5.2) | 6 | |
 | M5.6 | Shared change: the medial axis of a region with holes and arcs in `geom` (segments with the local clearance radius along them), bounded and checked by property tests against the distance to the boundary | 8 | |
 | M5.7 | `vcarve`: V-bit walls from the medial axis, the depth from the bit angle and the local width, limited by the bit's cutting depth and the operation's maximum depth; the kind in job, engine, CLI and MCP (after M5.2, M5.6) | 8 | |
@@ -604,7 +604,7 @@ Exit criteria:
 
 ## M6 — Indexed 4th axis, 3+1 (≈ 198 h, ±100 %)
 
-Blocked by: D63, D64, D65, D66, D67, D68
+Blocked by: —
 
 Goal: rotary workholding (chuck, tailstock as workpiece-frame fixtures), removable rotary units
 (D44: `removable` and `body` on the machine's rotary axis, `rotary_mounted` on the setup, the
@@ -628,9 +628,9 @@ numbered when they are added.
 | M6.4 | Shared change (`kin`): `ik` for one part-side rotary joint in closed form (`Unreachable`, the range, hints, least travel, the fixed tie-breaks, the singular case), `part_motion` for the operation frame, `unwrap` under hints; `fk`∘`ik` round trips over a grid of poses and the hand-computed 4-axis poses | 10 | |
 | M6.5 | Shared change (`geom`, `ir`): the clearance surface as a type (plane, cylinder) with its tangent height for a tool axis; `ir::validate` accepts `Indexed` blocks and `Reorient` (the axis constant between reorientations, arcs normal to it, hints for known joints only) and still refuses `Simultaneous`; a program moved between frames | 8 | |
 | M6.6 | Oracle: its own forward kinematics for one rotary joint and rotary moves subdivided in joint space (oracle.md §2 step 1b); the rotary range in `envelope`; cylinder clearance and the rapid rule on it (a rotary or crossing rapid with any point of the tool inside the cylinder blocks at its line); injected faults for each (D33; before M6.11–M6.14) | 14 | |
-| M6.7 | Oracle: the `TriDexel` stock model behind `StockModel` for box and cylinder stock, the sweep of flat, ball and bull-nose cutters along any fixed tool axis, the order-dependent checks on it (rapid contact, shank, ramp, spindle off); it agrees with the heightmap within the owner's bounds on every M0–M3 corpus case (D33; after M6.6) | 16 | |
-| M6.8 | Oracle: judging on the tri-dexel stock: the exact part and fixture checks at any pose (workpiece-frame fixtures turn with the part, machine-frame ones and a unit's `body` do not), target, leftover and coverage per face of an indexed part, the report (D33; after M6.7) | 14 | |
-| M6.9 | Oracle: shank and holder collision: the tool's holder stack as a solid of revolution above the stickout against stock, part and fixtures at every pose, with injected faults (D33; after M6.7) | 12 | |
+| M6.7 | Oracle: the `TriDexel` stock model behind `StockModel` for box and cylinder stock, the sweep of flat, ball and bull-nose cutters along any fixed tool axis, the order-dependent checks on it (rapid contact, shank, ramp, spindle off); it agrees with the heightmap within the owner's bounds on every M0–M3 corpus case (D33; after M6.6; values (cell size, caps, the bounds of agreement with the heightmap): owner decides in this package) | 16 | |
+| M6.8 | Oracle: judging on the tri-dexel stock: the exact part and fixture checks at any pose (workpiece-frame fixtures turn with the part, machine-frame ones and a unit's `body` do not), target, leftover and coverage per face of an indexed part, the report (D33; after M6.7; values (comparison tolerances): owner decides in this package) | 14 | |
+| M6.9 | Oracle: shank and holder collision: the tool's holder stack as a solid of revolution above the stickout against stock, part and fixtures at every pose, with injected faults (D33; after M6.7; values (severity of a holder or shank finding): owner decides in this package) | 12 | |
 | M6.10 | Oracle: snapshots and playback of the tri-dexel stock (`stock_snapshots`, `StockPlayer`), bit for bit the stock of a full run (D33; after M6.7, before M6.17) | 8 | |
 | M6.11 | Indexed operations in the strategies: a `Context` resolved in the operation frame (part mesh, fixtures, the stock's bounding box there, heights and `safe_z` from the clearance cylinder); every operation kind accepts `indexed` on a one-rotary machine and plans as for +Z; a 2D operation reads its drawing in the operation frame; everything else stays `unsupported_axis_mode` (after M6.3–M6.5) | 12 | |
 | M6.12 | Linking for rotary setups: links at the tangent height of the clearance cylinder, fixtures of both frames and the unit's `body` avoided, a `Reorient` on the clearance surface between index positions, operations ordered by position as the job lists them, the IR written in the workpiece frame as `Indexed` blocks; the D44 keep-out in a table setup with the unit mounted (after M6.5, M6.11) | 12 | |
@@ -651,7 +651,7 @@ Exit criteria:
 
 ## M7 — Wrapped and simultaneous 4th axis (≈ 204 h, ±100 %)
 
-Blocked by: D66, D67, D69
+Blocked by: —
 
 Goal: wrapped 2.5D (geometry unrolled onto a cylinder: engraving, slots, pockets), rotary
 roughing and finishing around the A axis, `Simultaneous` blocks, joint-space subdivision,
