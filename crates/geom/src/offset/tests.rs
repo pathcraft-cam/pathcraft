@@ -782,3 +782,332 @@ fn regions_grow_together() {
             .is_empty()
     );
 }
+
+/// Whether a boundary of `rs` doubles back within a short piece: a piece shorter than 1e-4 mm
+/// whose neighbour turns back by more than a right angle (a needle).
+fn needle(rs: &[Region]) -> Option<Vec2> {
+    rs.iter()
+        .flat_map(|r| std::iter::once(r.outer()).chain(r.holes()))
+        .find_map(|l| {
+            let segs: Vec<Seg> = l.segments().map(Seg::new).collect();
+            let n = segs.len();
+            (0..n).find_map(|i| {
+                let (p, q) = (segs.get(i)?, segs.get((i + 1) % n)?);
+                let short = (p.b - p.a).length().min((q.b - q.a).length()) < 1e-4;
+                (short && p.tangents().1.dot(q.tangents().0) < 0.0).then_some(p.b)
+            })
+        })
+}
+
+/// A square whose bottom edge runs `line` mm along the x axis, through an arc of radius `r`
+/// that leaves it turned by `turn` and sweeps by `sweep` (both radians, positive to the left),
+/// then on in the arc's end direction to x = `size`.
+fn square_with_arc(line: f64, r: f64, turn: f64, sweep: f64, size: f64) -> Region {
+    let start = turn;
+    let end = start + sweep;
+    let chord = 2.0 * r * m::sin(sweep / 2.0).abs();
+    let mid = start + sweep / 2.0;
+    let p2 = v(line + chord * m::cos(mid), chord * m::sin(mid));
+    let p3 = v(size, p2.y + (size - p2.x) * m::tan(end));
+    region(
+        Polyline::new(
+            vec![
+                Vertex::line(v(0.0, 0.0)),
+                Vertex::arc(v(line, 0.0), m::tan(sweep / 4.0)),
+                Vertex::line(p2),
+                Vertex::line(p3),
+                Vertex::line(v(size, size)),
+                Vertex::line(v(0.0, size)),
+            ],
+            true,
+        )
+        .unwrap(),
+        vec![],
+    )
+}
+
+/// Adaptive Z-level clearing on the corpus hemisphere (`chore-offset-close-hemisphere`): the
+/// material a level left, shrunk by 0.005 mm, where a line meets three short arcs of radius 4
+/// (the tool's circle) at reflex corners turning by about 1e-4 rad. The raw offsets of the line
+/// and the first arc overlap past their crossing by far less than any rounding tolerance, and
+/// the overlap stayed as a needle 5.3e-7 mm long; growing that curve by 0.01 mm failed to close
+/// it ("offsetting failed to close a curve near (13.06, 9.28)"). The level's vertices around
+/// that corner, closed by a box.
+#[test]
+fn a_nearly_straight_corner_of_a_line_and_an_arc_is_trimmed() {
+    let level = [
+        (12.23925317949416, 9.95790459918817, 0.0),
+        (12.641637401196013, 9.61753460798652, 0.002975095301932124),
+        (12.645299048169951, 9.614474472882621, 0.002975095301932124),
+        (12.648996851676554, 9.611458128299176, 0.0),
+        (
+            13.058706087913462,
+            9.281293448333315,
+            -2.6504115317671447e-5,
+        ),
+        (
+            13.059036325507252,
+            9.281027412673373,
+            -4.1027986734617885e-6,
+        ),
+        (13.059087443287625, 9.28098622760921, -2.2401317209323862e-5),
+        (13.059366534902097, 9.280761341998605, 0.0029749136693284057),
+        (13.063099742265008, 9.27778939519239, 0.0029749136693284057),
+        (13.06686804952004, 9.274862081497876, 0.0),
+        (13.484991278024248, 8.954024379880211, 0.0029751958897849063),
+        (13.488794513968669, 8.951141842523231, 0.0),
+        (20.0, 8.951141842523231, 0.0),
+        (20.0, 20.0, 0.0),
+        (12.23925317949416, 20.0, 0.0),
+    ];
+    let r = region(
+        Polyline::new(
+            level
+                .iter()
+                .map(|&(x, y, b)| Vertex::arc(v(x, y), b))
+                .collect(),
+            true,
+        )
+        .unwrap(),
+        vec![],
+    );
+    let shrunk = off(&r, -0.005);
+    assert_eq!(shrunk.len(), 1);
+    assert_eq!(needle(&shrunk), None);
+    let grown = shrunk[0].offset(0.01, OffsetLimits::default()).unwrap();
+    assert_eq!(grown.len(), 1);
+    assert_eq!(needle(&grown), None);
+}
+
+/// The same job: shrinking by 4.801 mm turned a short arc of radius 4.8 inside out (its raw
+/// offset a placeholder line of radius −0.001 on the far side of its centre). Every point of it
+/// lies closer than the distance to the arc, but only by about 5e-10 mm, so it was kept as a
+/// needle running back along the curve, and growing the result by 0.4 mm failed to close.
+#[test]
+fn an_arc_inverted_past_its_centre_leaves_no_needle() {
+    let r = square_with_arc(10.0, 4.8, 0.0, 1.25e-3, 20.0);
+    let shrunk = off(&r, -4.801);
+    assert_eq!(shrunk.len(), 1);
+    assert_eq!(needle(&shrunk), None);
+    let grown = shrunk[0].offset(0.4, OffsetLimits::default()).unwrap();
+    assert_eq!(grown.len(), 1);
+    assert_eq!(needle(&grown), None);
+}
+
+/// The same job: growing by 0.01 mm turned an arc of radius 0.005, 3.2e-6 mm long, inside out;
+/// without its placeholder its neighbours' raw offsets cross a hair from the corner, and the
+/// piece past the crossing ended in nothing. It is dropped, and the curve closes.
+#[test]
+fn a_tiny_inverted_arc_between_two_lines_closes() {
+    let r = square_with_arc(5.0, 0.005, 0.0, -6.4e-4, 10.0);
+    let grown = off(&r, 0.01);
+    assert_eq!(grown.len(), 1);
+    assert_eq!(needle(&grown), None);
+    assert!(close(
+        total_area(&grown),
+        r.area() + 0.4 + 1e-4 * m::PI,
+        1e-3
+    ));
+}
+
+/// A lens of two coincident arcs (zero area, as a boolean operation leaves it where two curves
+/// run together; this one from the same job) bounds nothing: shrunk by more than its size, it
+/// offsets without an error. Without the inverted arcs' placeholders, the raw offsets of its
+/// coincident sides, exactly at the distance from each other, would not close.
+#[test]
+fn a_lens_of_zero_area_offsets_without_an_error() {
+    let lens = Polyline::new(
+        [
+            (
+                -2.409999999999998,
+                0.01785221912916768,
+                0.0005578112534497761,
+            ),
+            (
+                -2.409999004309755,
+                0.016959721956758957,
+                0.0005578112534497761,
+            ),
+            (
+                -2.4099960172439845,
+                0.016067229227603865,
+                -0.0005578112534497761,
+            ),
+            (
+                -2.409999004309755,
+                0.016959721956758957,
+                -0.0005578112534497761,
+            ),
+        ]
+        .iter()
+        .map(|&(x, y, b)| Vertex::arc(v(x, y), b))
+        .collect(),
+        true,
+    )
+    .unwrap();
+    offset_loops(std::slice::from_ref(&lens), 4.0, OffsetLimits::default()).unwrap();
+}
+
+fn piece(a: Vec2, b: Vec2, seq: usize) -> Piece {
+    Piece {
+        seg: Segment { a, b, bulge: 0.0 },
+        seq,
+        certain: true,
+    }
+}
+
+fn chain_area(chain: &[Piece]) -> f64 {
+    Polyline::new(
+        chain
+            .iter()
+            .map(|p| Vertex::arc(p.seg.a, p.seg.bulge))
+            .collect(),
+        true,
+    )
+    .unwrap()
+    .signed_area()
+    .unwrap()
+}
+
+/// The square (0, 0)–(10, 10) as pieces, with a needle of `len` mm (out and back along the
+/// bottom edge, slightly off it) at (10, 0).
+fn square_with_needle(len: f64) -> Vec<Piece> {
+    let tip = v(10.0 + len, 1e-9);
+    vec![
+        piece(v(0.0, 0.0), v(10.0, 0.0), 0),
+        piece(v(10.0, 0.0), tip, 1),
+        piece(tip, v(10.0, 0.0), 2),
+        piece(v(10.0, 0.0), v(10.0, 10.0), 3),
+        piece(v(10.0, 10.0), v(0.0, 10.0), 4),
+        piece(v(0.0, 10.0), v(0.0, 0.0), 5),
+    ]
+}
+
+/// What stitching drops is bounded (golden rule 2: nothing of substance goes without a
+/// diagnostic): every piece `without_needles` drops is at most `NEEDLE` (4·`STITCH_EPS`) long
+/// and doubles back, so the curve's area does not change; a longer piece that doubles back
+/// stays.
+#[test]
+fn only_needles_no_longer_than_the_bound_are_dropped() {
+    assert!(close(NEEDLE, 4.0 * STITCH_EPS, 0.0));
+    for len in [5e-7, 2e-6, 0.999 * NEEDLE] {
+        let chain = square_with_needle(len);
+        let out = without_needles(chain.clone());
+        assert_eq!(out.len(), 4, "{len}");
+        for p in chain.iter().filter(|p| {
+            !out.iter()
+                .any(|q| q.seq == p.seq && (q.seg.a - p.seg.a).length() == 0.0)
+        }) {
+            assert!((p.seg.b - p.seg.a).length() <= NEEDLE, "{len}: {p:?}");
+        }
+        assert!(close(chain_area(&out), chain_area(&chain), 1e-12), "{len}");
+        assert!(close(chain_area(&out), 100.0, 1e-9));
+    }
+    let long = square_with_needle(2.0 * NEEDLE);
+    assert_eq!(without_needles(long.clone()).len(), long.len());
+}
+
+/// At a dead end, stitching backs off a tip no longer than `NEEDLE` to the crossing it
+/// started at, and an open chain no longer than two needles (the fishtail left of an overlap)
+/// is dropped: the square closes with its whole area, and nothing longer is dropped.
+#[test]
+fn dead_end_tips_and_residue_are_bounded() {
+    let x = v(10.0, 0.0);
+    let p0 = v(10.0 + 2e-6, 0.0);
+    let p1 = v(10.0 - 2e-6, 1e-7);
+    let pieces = vec![
+        piece(v(0.0, 0.0), x, 0),
+        // The overlap past the crossing: a tip ending in nothing, and the fishtail before it.
+        piece(x, p0, 1),
+        piece(p1, x, 2),
+        piece(x, v(10.0, 10.0), 3),
+        piece(v(10.0, 10.0), v(0.0, 10.0), 4),
+        piece(v(0.0, 10.0), v(0.0, 0.0), 5),
+    ];
+    let out = stitch(pieces, &[]).unwrap();
+    assert_eq!(out.len(), 1);
+    assert!(close(out[0].signed_area().unwrap(), 100.0, 1e-9));
+    // A tip longer than a needle at a dead end is still an error.
+    let long = vec![
+        piece(v(0.0, 0.0), x, 0),
+        piece(x, v(10.0 + 2.0 * NEEDLE, 0.0), 1),
+        piece(v(10.0, 10.0), v(0.0, 10.0), 4),
+        piece(v(0.0, 10.0), v(0.0, 0.0), 5),
+    ];
+    assert!(matches!(
+        stitch(long, &[]),
+        Err(GeomError::OffsetFailed { .. })
+    ));
+}
+
+/// [`square_with_arc`] with its arc split into `parts` arcs of equal sweep, one after another.
+fn square_with_arcs(line: f64, r: f64, sweep: f64, parts: usize, size: f64) -> Region {
+    let each = sweep / parts as f64;
+    let chord = 2.0 * r * m::sin(each / 2.0).abs();
+    let mut vs = vec![Vertex::line(v(0.0, 0.0))];
+    let mut p = v(line, 0.0);
+    for k in 0..parts {
+        vs.push(Vertex::arc(p, m::tan(each / 4.0)));
+        let dir = each * k as f64 + each / 2.0;
+        p = p + v(chord * m::cos(dir), chord * m::sin(dir));
+    }
+    vs.push(Vertex::line(p));
+    vs.push(Vertex::line(v(size, p.y + (size - p.x) * m::tan(sweep))));
+    vs.push(Vertex::line(v(size, size)));
+    vs.push(Vertex::line(v(0.0, size)));
+    region(Polyline::new(vs, true).unwrap(), vec![])
+}
+
+/// Several arcs in a row, each inverted past its centre, between two lines (as the material a
+/// level of the corpus hemisphere left has them, at stepover 0.15 and step-down 0.5: runs of
+/// arcs a few µm long, of radius 3.6, shrunk by the tool's radius of 4). No corner cut spans a
+/// run; its raw offsets stay for the distance test, and the result is that of the same arc in
+/// one piece.
+#[test]
+fn a_run_of_inverted_arcs_between_two_lines_closes() {
+    let one = off(&square_with_arcs(5.0, 0.5, -2e-3, 1, 10.0), 1.0);
+    for parts in [2, 3, 7] {
+        let r = square_with_arcs(5.0, 0.5, -2e-3, parts, 10.0);
+        let grown = off(&r, 1.0);
+        assert_eq!(grown.len(), 1, "{parts} arcs");
+        assert_eq!(needle(&grown), None, "{parts} arcs");
+        assert!(
+            close(total_area(&grown), total_area(&one), 1e-9),
+            "{parts} arcs: {} against {}",
+            total_area(&grown),
+            total_area(&one)
+        );
+    }
+}
+
+/// A sliver hole the material of a level of the corpus hemisphere had (stepover 0.15,
+/// step-down 0.5, z = -14.5; reduced from the level's 1951 vertices to the three that still
+/// failed), grown by the tool's radius. At its tip, an arc 0.33 µm long of radius 3.6 is
+/// inverted past its centre, and its neighbours turn back on each other there, so no corner cut
+/// spans it. Its raw offset stays for the distance test: dropped, it left a gap, and offsetting
+/// failed to close the curve. The result is the one the distance test alone gives.
+#[test]
+fn an_inverted_arc_at_a_sharp_corner_is_kept_for_the_distance_test() {
+    let hole = Polyline::new(
+        vec![
+            Vertex::arc(
+                v(5.186875227282169, 34.56516592276591),
+                2.2955376036395984e-5,
+            ),
+            Vertex::arc(
+                v(5.186986905617152, 34.565476555691426),
+                -4.213357114934465e-6,
+            ),
+            Vertex::arc(
+                v(5.3704013514440625, 35.07511917545726),
+                -0.0014874906858385114,
+            ),
+        ],
+        true,
+    )
+    .unwrap();
+    let grown = offset_loops(&[hole], 4.0, OffsetLimits::default()).unwrap();
+    assert_eq!(grown.len(), 1);
+    let area = grown[0].signed_area().unwrap();
+    assert!(close(area, -54.6014114985499, 1e-9), "{area}");
+}

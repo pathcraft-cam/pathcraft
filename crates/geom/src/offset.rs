@@ -13,8 +13,16 @@
 //! pinch come in pairs running opposite ways along one path; they bound nothing and are dropped,
 //! so the curves on either side join across the pinch and meet at cusps. A cusp turns the way
 //! the curvatures of its two segments say (differential geometry of plane curves: two curves
-//! leaving a point with one tangent separate as (κ₁ − κ₂)s²/2). Regions from loops use the
-//! even-odd nesting rule (a loop inside an even number of other loops is an outer boundary).
+//! leaving a point with one tangent separate as (κ₁ − κ₂)s²/2). The same parameter cut trims
+//! a nearly straight reflex corner of a line and an arc or of two arcs, and the corner the two
+//! neighbours of an arc inverted past its centre make (no point of an inverted arc's raw offset
+//! lies on the offset curve, which drops it there; where no cut spans it, its raw offset stays
+//! for the distance test). What is left of such an overlap is dropped, within a stated
+//! bound: a piece of a closed curve that doubles back and is at most 4·STITCH_EPS (4e-6 mm)
+//! long, a tip that long at a dead end, and an open chain at most twice that long. A dropped
+//! piece runs out and back along the curve, so it encloses no area; the curve moves by at most
+//! the bound. Regions from loops use the even-odd nesting rule (a loop inside an even number
+//! of other loops is an outer boundary).
 
 use crate::Aabb2;
 use crate::GeomError;
@@ -109,6 +117,27 @@ fn offset_segment(s: &Seg, dl: f64) -> Option<Seg> {
     }
 }
 
+/// Whether `boundary` encloses no area: at most [`ROUNDING`] times its length, two sides that
+/// run along each other (a lens of two coincident arcs, its sign rounding). Such a loop is
+/// offset as plain raw curves are, without the rules for inverted arcs and arc corners
+/// ([`raw_curve`]): its coincident sides keep each other's raw offsets exactly at the distance,
+/// so the curve they close bounds nothing again and is dropped, whereas without the inverted
+/// arcs' placeholders its pieces would not close.
+fn zero_area(boundary: &Polyline) -> bool {
+    boundary
+        .signed_area()
+        .is_some_and(|a| a.abs() <= ROUNDING * boundary.length())
+}
+
+/// Whether `o`, the raw offset of `s`, is the placeholder line of an arc inverted past its
+/// centre ([`offset_segment`]). No point of it lies on the offset: the point opposite the arc's
+/// point at angle φ lies |r₂| + r = d from it but strictly closer to the rest of the arc, by
+/// about |r₂|·r·Δ²/(2d) for an arc Δ away. At a short arc that is below any rounding tolerance,
+/// so the distance test alone kept it, as a needle running back along the curve.
+fn inverted(s: &Seg, o: &Seg) -> bool {
+    s.arc.is_some() && o.arc.is_none()
+}
+
 /// The raw offset curve of one closed boundary: offset segments and the joins between them.
 fn raw_curve(
     boundary: &Polyline,
@@ -119,6 +148,14 @@ fn raw_curve(
     let segs: Vec<Seg> = boundary.segments().map(Seg::new).collect();
     let n = segs.len();
     let offs: Vec<Option<Seg>> = segs.iter().map(|s| offset_segment(s, dl)).collect();
+    // The rules for inverted arcs and arc corners hold except on a loop of zero area.
+    let plain = zero_area(boundary);
+    let inv: Vec<bool> = segs
+        .iter()
+        .zip(&offs)
+        .map(|(s, o)| !plain && o.as_ref().is_some_and(|o| inverted(s, o)))
+        .collect();
+    let is_inv = |k: usize| inv.get(k).copied().unwrap_or(false);
     // Start and end of each raw segment; a collapsed arc is a point at its centre.
     let ends = |i: usize| -> Option<(Vec2, Vec2)> {
         let s = segs.get(i)?;
@@ -127,19 +164,45 @@ fn raw_curve(
             None => s.arc.map(|(c, ..)| (c, c)),
         }
     };
-    let cuts = corner_cuts(&segs, &offs, dl);
+    let cuts = corner_cuts(&segs, &offs, &inv, !plain, dl);
     let cut_at = |c: usize| cuts.get(c).copied().flatten();
+    // The corner after segment `i` (the one whose cut ends it): `i + 1`, or `i + 2` across an
+    // inverted arc ([`before`]).
+    let after = |i: usize| {
+        let j = (i + 1) % n;
+        let k = (i + 2) % n;
+        if n >= 3 && is_inv(j) && before(&inv, k) == i {
+            k
+        } else {
+            j
+        }
+    };
     for i in 0..n {
         if let Some(Some(o)) = offs.get(i) {
-            // Kept between the cuts of its corners: `i` before it, `i + 1` after it.
+            // Kept between the cuts of its corners: `i` before it, `i + 1` after it. An arc
+            // inverted past its centre (`inverted`) is dropped where its neighbours' cut across
+            // it exists. Where none does (at a sharp corner, where the cut does not apply, or in
+            // a run of inverted arcs), it is kept whole, for the distance test to judge:
+            // dropped, it would leave a gap the curve cannot close across.
             let lo = cut_at(i).map_or(0.0, |c| c.on_next);
-            let hi = cut_at((i + 1) % n).map_or(1.0, |c| c.on_prev);
-            push(out, *o, (lo, hi), limit)?;
+            let hi = cut_at(after(i)).map_or(1.0, |c| c.on_prev);
+            let keep = if !is_inv(i) {
+                (lo, hi)
+            } else if cut_at(after((i + n - 1) % n)).is_some() {
+                (1.0, 0.0)
+            } else {
+                (0.0, 1.0)
+            };
+            push(out, *o, keep, limit)?;
         }
         let j = (i + 1) % n;
         // The join at a cut corner lies in the overlap, entirely too close to the boundary. It
         // stays in the raw curve, so the crossings everything else is split at stay the same.
-        let keep = if cut_at(j).is_some() {
+        // Across an inverted arc both joins beside it lie in the overlap its neighbours' cut
+        // removes.
+        let across =
+            (is_inv(j) && cut_at(after(i)).is_some()) || (is_inv(i) && cut_at(j).is_some());
+        let keep = if cut_at(j).is_some() || across {
             (1.0, 0.0)
         } else {
             (0.0, 1.0)
@@ -200,26 +263,48 @@ struct Cut {
 /// of the distance by only about d·θ²/4, below any rounding tolerance, and was kept as a spike
 /// of zero width that pinches the curve. The crossing is computed with the arguments in the
 /// raw curve's order, as splitting computes it, so the parameters match the split points bit
-/// for bit.
-fn corner_cuts(segs: &[Seg], offs: &[Option<Seg>], dl: f64) -> Vec<Option<Cut>> {
+/// for bit. A line and an arc, or two arcs, overlap the same way at a nearly straight reflex
+/// corner (their end tangents turn towards the offset side), and so do the two neighbours of an
+/// arc inverted past its centre ([`before`]); for them the crossing nearest the corner, within
+/// twice the distance of it, bounds the overlap. A loop of zero area keeps the cuts of lines
+/// only (`arcs` false, [`zero_area`]).
+fn corner_cuts(
+    segs: &[Seg],
+    offs: &[Option<Seg>],
+    inv: &[bool],
+    arcs: bool,
+    dl: f64,
+) -> Vec<Option<Cut>> {
     let n = segs.len();
+    let is_inv = |k: usize| inv.get(k).copied().unwrap_or(false);
     (0..n)
         .map(|c| {
-            let i = (c + n - 1) % n;
-            if i == c {
+            let i = before(inv, c);
+            if i == c || is_inv(c) {
                 return None;
             }
             let (si, sc) = (segs.get(i)?, segs.get(c)?);
             let (oi, oc) = (offs.get(i)?.as_ref()?, offs.get(c)?.as_ref()?);
-            if si.arc.is_some() || sc.arc.is_some() {
+            let adjacent = i == (c + n - 1) % n;
+            let lines = adjacent && si.arc.is_none() && sc.arc.is_none();
+            if !lines && !arcs {
                 return None;
             }
-            let cross = (si.b - si.a).cross(sc.b - sc.a);
-            if cross * dl <= 0.0 {
+            let (_, t_in) = si.tangents();
+            let (t_out, _) = sc.tangents();
+            let cross = if lines {
+                (si.b - si.a).cross(sc.b - sc.a)
+            } else {
+                t_in.cross(t_out)
+            };
+            if cross * dl <= 0.0 || (!lines && t_in.dot(t_out) <= 0.0) {
+                return None;
+            }
+            if inverted(si, oi) || inverted(sc, oc) {
                 return None;
             }
             // Segment 0 comes first in the raw curve, segment n − 1 last.
-            let found = if c == 0 {
+            let found = if c < i {
                 intersections(oc, oi)
                     .into_iter()
                     .map(|(_, w, u)| (u, w))
@@ -230,15 +315,43 @@ fn corner_cuts(segs: &[Seg], offs: &[Option<Seg>], dl: f64) -> Vec<Option<Cut>> 
                     .map(|(_, u, w)| (u, w))
                     .collect()
             };
-            found
+            let mut within = found
                 .into_iter()
-                .find(|&(u, w)| u > 0.0 && u <= 1.0 && (0.0..1.0).contains(&w))
-                .map(|(u, w)| Cut {
+                .filter(|&(u, w)| u > 0.0 && u <= 1.0 && (0.0..1.0).contains(&w));
+            if lines {
+                return within.next().map(|(u, w)| Cut {
+                    on_prev: u,
+                    on_next: w,
+                });
+            }
+            // A line and an arc, or two arcs, can cross twice: the crossing nearest the corner
+            // bounds its overlap, and only one within reach of the vertex is taken (a turn of up
+            // to a right angle puts it within √2·d). Across an inverted arc likewise.
+            let v = sc.a;
+            within
+                .map(|(u, w)| (u, w, (oi.at(u) - v).length()))
+                .filter(|&(.., r)| r <= 2.0 * dl.abs())
+                .min_by(|x, y| x.2.total_cmp(&y.2))
+                .map(|(u, w, _)| Cut {
                     on_prev: u,
                     on_next: w,
                 })
         })
         .collect()
+}
+
+/// The segment whose raw offset meets segment `c`'s at the corner before `c`: `c − 1`, or
+/// `c − 2` across an arc inverted past its centre, which bounds nothing ([`inverted`]); its two
+/// neighbours' raw offsets then overlap like those at a corner, a few times the inverted
+/// arc's length apart, and are cut the same way.
+fn before(inv: &[bool], c: usize) -> usize {
+    let n = inv.len();
+    let i = (c + n - 1) % n;
+    if n >= 3 && inv.get(i).copied().unwrap_or(false) {
+        (c + n - 2) % n
+    } else {
+        i
+    }
 }
 
 /// Signed curvature (positive: turning left) of a segment.
@@ -484,6 +597,8 @@ fn stitch(pieces: Vec<Piece>, bridges: &[Segment]) -> Result<Vec<Polyline>, Geom
             *u = true;
         }
         let mut chain = vec![p0];
+        // The length of every piece the chain took, dropped needle tips included.
+        let mut span = (p0.seg.b - p0.seg.a).length();
         let mut seq = p0.seq;
         let mut end = p0.seg.b;
         let mut closed = true;
@@ -524,6 +639,20 @@ fn stitch(pieces: Vec<Piece>, bridges: &[Segment]) -> Result<Vec<Polyline>, Geom
                     end = b.b;
                     continue;
                 }
+                // A dead end after a piece no longer than `NEEDLE`: the piece is the tip of a
+                // needle (`without_needles`), the overlap past a crossing that the distance test
+                // could not see; the curve goes on from its start.
+                if chain.len() > 1
+                    && let Some(last) = chain.last()
+                    && (last.seg.b - last.seg.a).length() <= NEEDLE
+                {
+                    chain.pop();
+                    if let Some(prev) = chain.last() {
+                        seq = prev.seq;
+                        end = prev.seg.b;
+                    }
+                    continue;
+                }
                 closed = false;
                 break;
             };
@@ -534,16 +663,20 @@ fn stitch(pieces: Vec<Piece>, bridges: &[Segment]) -> Result<Vec<Polyline>, Geom
                 break;
             };
             chain.push(p);
+            span += (p.seg.b - p.seg.a).length();
             seq = p.seq;
             end = p.seg.b;
         }
-        // Uncertain pieces alone, closed or not, are the residue of a shallow corner.
-        if chain.iter().all(|p| !p.certain) {
+        // Uncertain pieces alone, closed or not, are the residue of a shallow corner; an open
+        // chain no longer than two needles is what is left of one (`without_needles`) once the
+        // curve went on past it.
+        if chain.iter().all(|p| !p.certain) || (!closed && span <= 2.0 * NEEDLE) {
             continue;
         }
         if !closed {
             return Err(GeomError::OffsetFailed { at: end });
         }
+        let chain = without_needles(chain);
         let vertices: Vec<Vertex> = chain
             .iter()
             .map(|p| Vertex::arc(p.seg.a, p.seg.bulge))
@@ -555,6 +688,56 @@ fn stitch(pieces: Vec<Piece>, bridges: &[Segment]) -> Result<Vec<Polyline>, Geom
         }
     }
     Ok(out)
+}
+
+/// Pieces of a closed curve no longer than this (mm) that double back on a neighbour are
+/// dropped ([`without_needles`]).
+const NEEDLE: f64 = 4.0 * STITCH_EPS;
+
+/// `chain`, a closed curve, without the needles that rounding leaves: a piece no longer than
+/// [`NEEDLE`] that turns back by more than a right angle from its neighbour (both of them when
+/// both are that short, the two sides of the needle's tip). A valid offset
+/// turns back only at a cusp, between two long pieces; a short piece that doubles back is the
+/// residue of an overlap the distance test could not see (it falls short of the distance by
+/// far less than any rounding tolerance: at an arc inverted past its centre, by about
+/// |r₂|·r·Δ²/(2d)), and offsetting such a curve again could not close it. The neighbour then
+/// ends where the next piece starts, which moves the curve by at most `NEEDLE`.
+fn without_needles(mut chain: Vec<Piece>) -> Vec<Piece> {
+    let mut i = 0;
+    let mut steady = 0;
+    // Every step either drops a piece or moves on; `steady` counts the junctions checked since
+    // the last drop, so this ends once a full round drops nothing.
+    while chain.len() >= 3 && steady < chain.len() {
+        let n = chain.len();
+        let j = (i + 1) % n;
+        let (Some(p), Some(q)) = (chain.get(i), chain.get(j)) else {
+            break;
+        };
+        let (_, t_in) = Seg::new(p.seg).tangents();
+        let (t_out, _) = Seg::new(q.seg).tangents();
+        let (lp, lq) = ((p.seg.b - p.seg.a).length(), (q.seg.b - q.seg.a).length());
+        if t_in.dot(t_out) < 0.0 && lp.min(lq) <= NEEDLE {
+            // Both pieces when both are short (the two sides of the needle's tip), else the
+            // short one; the first index left is the piece before them.
+            let first = if lp.max(lq) <= NEEDLE {
+                let (lo, hi) = (i.min(j), i.max(j));
+                chain.remove(hi);
+                chain.remove(lo);
+                lo
+            } else {
+                let k = if lq <= lp { j } else { i };
+                chain.remove(k);
+                k
+            };
+            steady = 0;
+            // Check the junction the drop made.
+            i = (first + chain.len() - 1) % chain.len().max(1);
+        } else {
+            i = j;
+            steady += 1;
+        }
+    }
+    chain
 }
 
 /// Groups closed curves into regions: counter-clockwise curves are outer boundaries,
