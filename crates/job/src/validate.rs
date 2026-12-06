@@ -227,6 +227,7 @@ impl Job {
                 let oa = ptr(&ptr(&at, "operations"), j);
                 e.id(ptr(&oa, "id"), &op.id, &mut op_ids, "operation");
                 self.check_operation(&mut e, &oa, op, machine);
+                self.isolation_top(&mut e, &oa, s, op);
             }
         }
         e.0
@@ -485,6 +486,113 @@ impl Job {
                 code::UNSUPPORTED_AXIS_MODE,
                 ptr(&ptr(at, "clearance"), "cylinder"),
                 "a cylindrical clearance surface needs rotary work (roadmap M6)",
+            ),
+        }
+    }
+
+    /// A profile's isolation passes (roadmap M5.9) at `ia`: 1 to [`MAX_ISOLATION_PASSES`]
+    /// passes, an overlap in [0, 1), on the outside only (an inside or on profile has no
+    /// copper around which to isolate), without tabs (the copper stays on the board, so a tab
+    /// would hold nothing) and, with a cone cutter, without a lead-out (a cone leaves its cut
+    /// straight up at feed: it cannot leave it by a rapid). Its `heights.top` is
+    /// checked by `isolation_top`.
+    fn isolation_fields(
+        &self,
+        e: &mut Errors,
+        at: &str,
+        ia: &str,
+        p: &Profile,
+        iso: &Isolation,
+        op: &Operation,
+    ) {
+        if iso.passes == 0 || iso.passes > MAX_ISOLATION_PASSES {
+            e.invalid(
+                ptr(ia, "passes"),
+                format!("from 1 to {MAX_ISOLATION_PASSES}, is {}", iso.passes),
+            );
+        }
+        if !(iso.overlap.is_finite() && (0.0..1.0).contains(&iso.overlap)) {
+            e.invalid(
+                ptr(ia, "overlap"),
+                format!("at least 0 and below 1, is {}", iso.overlap),
+            );
+        }
+        if p.side != ProfileSide::Outside {
+            e.invalid(
+                ia.to_owned(),
+                "isolation runs around the regions: it needs `side: outside`",
+            );
+        }
+        if p.tabs.is_some() {
+            e.invalid(
+                ptr(&ptr(&ptr(at, "kind"), "profile"), "tabs"),
+                "isolation leaves the copper on the board, so a tab holds nothing: remove \
+                 `tabs`",
+            );
+        }
+        let cone = self.tool(&op.tool).is_some_and(|t| {
+            matches!(
+                t.tool.cutter,
+                pathcraft_tool::Cutter::Vbit { .. }
+                    | pathcraft_tool::Cutter::Chamfer { .. }
+                    | pathcraft_tool::Cutter::Engraver { .. }
+            )
+        });
+        if cone && op.linking.lead_out.is_some() {
+            e.push(
+                code::UNSUPPORTED,
+                ptr(&ptr(at, "linking"), "lead_out"),
+                "isolation with a V-bit or an engraver leaves its cut straight up along the tool \
+                 axis, at feed (a cone cannot leave it by a rapid); remove `lead_out`",
+            );
+        }
+    }
+
+    /// The `heights.top` of operation `op` at `at` in setup `s`, when it isolates with a V-bit
+    /// or an engraver: such a cone meets the copper at the stock top, where it is widest, and
+    /// its width is taken there, so a top is allowed only where it is the stock top (the
+    /// strategy says the same). Where the stock top cannot be worked out from the job alone
+    /// ([`Setup::stock_top_in_workpiece`]) a top is refused, the stricter rule, and the
+    /// message says why.
+    fn isolation_top(&self, e: &mut Errors, at: &str, s: &Setup, op: &Operation) {
+        let (
+            OpKind::Profile(Profile {
+                isolation: Some(_), ..
+            }),
+            Some(top),
+        ) = (&op.kind, op.heights.top)
+        else {
+            return;
+        };
+        let cone = self.tool(&op.tool).is_some_and(|t| {
+            matches!(
+                t.tool.cutter,
+                pathcraft_tool::Cutter::Vbit { .. }
+                    | pathcraft_tool::Cutter::Chamfer { .. }
+                    | pathcraft_tool::Cutter::Engraver { .. }
+            )
+        });
+        if !cone {
+            return;
+        }
+        let at = ptr(&ptr(at, "heights"), "top");
+        match s.stock_top_in_workpiece() {
+            Some(st) if (top - st).abs() <= 1e-9 => {}
+            Some(st) => e.push(
+                code::UNSUPPORTED,
+                at,
+                format!(
+                    "isolation with a V-bit or an engraver cuts into the stock top ({st}), where \
+                     it meets the copper at its widest: a top of {top} is not supported; remove \
+                     `heights.top`"
+                ),
+            ),
+            None => e.push(
+                code::UNSUPPORTED,
+                at,
+                "isolation with a V-bit or an engraver cuts into the stock top, which cannot be \
+                 worked out from this setup's stock and origin alone (a stock from a part or a \
+                 mesh, or a cylinder), so no `heights.top` is accepted: remove it",
             ),
         }
     }
@@ -801,6 +909,16 @@ impl Job {
                 false
             }
             OpKind::Profile(p) => {
+                if let Some(iso) = &p.isolation {
+                    self.isolation_fields(
+                        e,
+                        at,
+                        &ptr(&ptr(&kind, "profile"), "isolation"),
+                        p,
+                        iso,
+                        op,
+                    );
+                }
                 if let Some(t) = &p.tabs {
                     let ta = ptr(&ptr(&kind, "profile"), "tabs");
                     if t.count == 0 {
@@ -888,7 +1006,40 @@ impl Job {
                 }
                 true
             }
-            OpKind::Engrave(_) => {
+            OpKind::Engrave(g) => {
+                // Projected onto a 3D part (M5.14): that part, its depth, and no top (the depth
+                // counts from the part's surface).
+                if let Some(onto) = &g.onto {
+                    let oa = ptr(&ptr(&ptr(at, "kind"), "engrave"), "onto");
+                    match self.part(&onto.part) {
+                        None => e.push(
+                            code::UNKNOWN_REFERENCE,
+                            ptr(&oa, "part"),
+                            format!("no part `{}`", onto.part),
+                        ),
+                        Some(p) if matches!(p.source.format, PartFormat::Dxf | PartFormat::Svg) => {
+                            e.push(
+                                code::UNSUPPORTED,
+                                ptr(&oa, "part"),
+                                format!(
+                                    "part `{}` is a 2D drawing; an engraving is projected onto \
+                                     a 3D part (STL, STEP or 3MF)",
+                                    p.id
+                                ),
+                            );
+                        }
+                        Some(_) => {}
+                    }
+                    e.positive(ptr(&oa, "depth"), onto.depth);
+                    if op.heights.top.is_some() {
+                        e.push(
+                            code::UNSUPPORTED,
+                            ptr(&ptr(at, "heights"), "top"),
+                            "an engraving projected onto a part cuts `onto.depth` below the \
+                             part's surface; `top` does not apply, remove it",
+                        );
+                    }
+                }
                 // Nothing may be dropped silently (rule 2): the tip runs on the curves at the
                 // bottom, so there is no wall or floor to leave an allowance on, and no waste
                 // side to lead from.
@@ -989,7 +1140,10 @@ impl Job {
             }
             // V-carving's depth comes from the bit and the region's width, a chamfer's from its
             // width and the tool's angle; their bottom is a limit.
+            // A projected engraving's depth is `onto.depth`, below the part's surface.
+            let projected = matches!(&op.kind, OpKind::Engrave(g) if g.onto.is_some());
             if op.heights.bottom.is_none()
+                && !projected
                 && !matches!(op.kind, OpKind::Vcarve(_) | OpKind::Chamfer(_))
             {
                 e.invalid(

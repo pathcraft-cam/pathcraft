@@ -466,7 +466,13 @@ mod corpus_tests;
 mod corpus_3d_tests;
 
 #[cfg(test)]
+mod corpus_m4_tests;
+
+#[cfg(test)]
 mod corpus_nest_tests;
+
+#[cfg(test)]
+mod corpus_hemisphere_tests;
 
 #[cfg(test)]
 mod dropcutter_oracle_tests;
@@ -482,6 +488,9 @@ mod edit_tests;
 
 #[cfg(test)]
 mod explain_tests;
+
+#[cfg(test)]
+mod laser_post_tests;
 
 #[cfg(test)]
 mod part_transform_tests;
@@ -518,6 +527,8 @@ mod chamfer_tests;
 mod rest_tests;
 
 #[cfg(test)]
+mod adaptive_level_tests;
+#[cfg(test)]
 mod cancel_tests;
 #[cfg(test)]
 mod cutter_kinds_tests;
@@ -526,9 +537,13 @@ mod engagement_tests;
 #[cfg(test)]
 mod engrave_tests;
 #[cfg(test)]
+mod isolation_tests;
+#[cfg(test)]
 mod laser_tests;
 #[cfg(test)]
 mod machine_library_tests;
+#[cfg(test)]
+mod projected_tests;
 #[cfg(test)]
 mod reuse_tests;
 #[cfg(test)]

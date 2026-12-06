@@ -1037,6 +1037,26 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
         click(&mut h, op);
         click(&mut h, "Close new operation");
     }
+    // Raster finishing and waterline start keeping down between nearby cuts (M2g.1, D77); the
+    // others start from the format's default, a full retract.
+    for (button, retract) in [
+        ("Add raster finishing", "Keep down"),
+        ("Add waterline", "Keep down"),
+        (
+            "Add Z-level roughing",
+            "default (Full (to the safe height))",
+        ),
+    ] {
+        click(&mut h, button);
+        click(&mut h, op);
+        assert_eq!(
+            h.get_by_label("Retract").value().as_deref(),
+            Some(retract),
+            "{button}"
+        );
+        click(&mut h, op);
+        click(&mut h, "Close new operation");
+    }
 
     // The setup: the job's one, quiet (M2c.10), without its name.
     click(&mut h, "Properties of top");

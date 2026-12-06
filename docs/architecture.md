@@ -309,11 +309,25 @@ never a hard-coded height, and rotary joints move only on it (§6).
 only along the tool axis (a retract, or a descent that stops 1.0 mm above the simulated stock)
 or only across it at `safe_z`, never both: some controllers move each axis independently during
 G0 ("dog-leg", [oracle.md](oracle.md) §2), and a single-axis or constant-height rapid cannot
-dog-leg into anything. `retract: keep_down` links are feed moves (G1, up to the machine's
-`max_cut` feed) inside the already-cleared region, which the oracle checks like any cut. Rapids
-are the one move a machine makes at full speed without thought, so their rule must be the
-simplest to verify. Clearance-based rapids (closer than `safe_z` over cleared stock) are a later
-opt-in mode that needs its own owner decision.
+dog-leg into anything. `retract: keep_down` links (D77) are feed moves (G1, within the machine's
+feed limits) between two consecutive cuts of one drop-cutter or waterline operation, which the
+oracle checks like any cut. A link follows the drop-cutter surface of the part plus its
+allowance, never a chord across it; beside a near-vertical wall a waterline link instead runs
+across at the upper level, checked clear of the part like a loop's move, and straight down
+onto the next level. Its ends lie at most three tool diameters apart, measured in the plane,
+and its straight way in the plane stays inside the operation's boundary. No point of it lies
+more than 0.01 mm below the lower of its two ends, both of which the operation's own cuts
+reach, so no link move, level and rising ones included, cuts deeper below the stock top than
+the deeper of those two cuts; the material it crosses may be uncut stock (across a band a
+slope limit leaves out, or outside a waterline loop), and the oracle judges it as cut. A
+waterline link joins two loops of one level or of consecutive levels only. Descending moves
+run at the entry's feed (plunge or ramp) and no steeper than the entry may (the tool's ramp
+limit for a plunge entry, the ramp's or helix's angle otherwise); level and rising moves run
+at the cut feed. A link that does not meet all of these is not taken: the tool retracts fully,
+and infos count those retracts by reason. Rapids are the one move a machine makes at full speed
+without thought, so their rule must be the simplest to verify.
+Clearance-based rapids (closer than `safe_z` over cleared stock) are a later opt-in mode that
+needs its own owner decision.
 
 **Multi-axis fields are part of schema 1.** `tool_axis`, `workholding`, `clearance`, fixture
 `frame`, cylinder stock and rotary machine axes exist from the first file version, with defaults
@@ -424,7 +438,7 @@ source, in the strategy module's `//!` docs:
 | `adaptive` | a drawing | `strategy::adaptive` | Clears the regions like a pocket, keeping every level move's radial engagement within `target_engagement_deg` (Stage A: offset passes with rounded corners and loops, D21); always plans on the in-process material, so it clears only what the earlier operations left; enters with its own vertical plunge pairs or where the tool is free of material (D71), so `linking.entry` other than `plunge` and the leads are `unsupported`; `feed_modulation` on by default |
 | `chamfer` | a drawing | `strategy::chamfer` | Bevels the top edges (at the stock top; a `heights.top` other than it is `unsupported`) of the regions `width` wide with the flank of a chamfer mill or V-bit, the tip `tip_offset` below the bevel; `side` `outside` (default: the regions remain) or `inside` (the material around them); one pass, or passes of at most `step_down`; `heights.bottom` is not a depth but the floor the tip must clear, as is the stock's bottom; where the cone does not fit beside an edge, an `unreachable` warning with the place; where a wall is narrower than the bevels cut into it, a `bevels_meet` warning with the place and the edge's drop (the module's docs have the proof that the cone never enters the bevelled part) |
 | `drill` | a drawing | `strategy::drill` | Full circles; G81/G82/G83 semantics as plain moves, each peck its own chain retracting to `safe_z` |
-| `engrave` | a drawing | `strategy::engrave` | The tool's tip on the selected curves at `heights.bottom`, open curves as drawn and closed ones as loops, with an end mill, a V-bit or an engraver; cut into the stock top (a `heights.top` other than it is `unsupported`), the depth at most the flute length; one pass unless `step_down` is set, the points of all passes bounded (`too_large`); the allowances, the leads and a helix entry are `unsupported`; reports the line's width at the top (`cut_width`); every pass of a cutter narrower at its tip than its body ends with a feed straight up to the stock top, and the next comes down above the stock top (the oracle sweeps a rapid as the body's cylinder from the tip) |
+| `engrave` | a drawing | `strategy::engrave` | The tool's tip on the selected curves at `heights.bottom`, open curves as drawn and closed ones as loops, with an end mill, a V-bit or an engraver; cut into the stock top (a `heights.top` other than it is `unsupported`), the depth at most the flute length; one pass unless `step_down` is set, the points of all passes bounded (`too_large`); the allowances, the leads and a helix entry are `unsupported`; reports the line's width at the top (`cut_width`); every pass of a cutter narrower at its tip than its body ends with a feed straight up to the stock top, and the next comes down above the stock top (the oracle sweeps a rapid as the body's cylinder from the tip). With `onto` (a 3D part and a depth, M5.14, `engrave::projected`) the curves are projected along the tool axis (+Z only) onto that part: the tool rides on the part's drop-cutter surface (every cutter `engrave` takes: end mills, V-bits, engravers), lowered by the depth, so no point of it cuts deeper than the depth below the surface along the axis (with a cone the depth also sets the line's width, reported as `cut_width`); the shank and holder clear the part and the in-process material with the tool lowered; stretches without the part in reach, where the curve leaves the part (`off_part`) and where a wall holds the lowered tip above the surface under the curve (`unreachable`) are warnings with their places |
 | `vcarve` | a drawing | `strategy::vcarve` | A V-bit follows the regions' medial axes (`geom::medial_axis`) at the depth where it is as wide as the region, `(r − tip_d/2) / tan(angle/2)` for the clearance r, so its flanks cut the outline at the stock top and sloped walls below it; a `heights.top` other than the stock top is `unsupported` (the depth limits and the width cut at the surface count from the material that stands). The depth is limited by the bit's cutting depth (its cone's height, at most the flute length) and by `heights.bottom` when given: where the walls ask for more the tool follows the axis at the limit (`depth_limited`, an info) and the strips it leaves along the walls are an `unreachable` warning, as is every place narrower than a tip flat. `heights.step_down` cuts in passes (default: one). Allowances, a `linking.entry` other than `plunge` and leads are `unsupported`. With `flat_bottom`, `heights.bottom` is required and is the carving's flat floor at the depth F below the stock top, which the bit must reach: the bit follows the axis only where it fits above the floor and the outline's offset curves by `tip_d/2 + F·tan(angle/2)` with its tip on the floor (with a step-down, each level as a floor of its own, the levels half a step apart: an outline pass's tip lands where the level before left the material its spacing higher, so it cuts twice the spacing), so its flanks cut the walls down to the floor. The floor is cleared by the setup's operations before it: a `pocket` with the same `bottom` and an `allowance_xy` of `F·tan(angle/2)`, and a `pocket` with `rest` and a smaller end mill for its corners. One operation has one tool, so the clearing is no option of `vcarve`; instead the carving reads the in-process material and reports each piece of the floor that still stands as an `unreachable` warning with its location (`strategy::vcarve::flat`). Every chain ends with a feed move up to the stock top: the oracle sweeps a rapid as the bit's body cylinder, which does not fit the groove. A setup with a `vcarve` needs `verify_part` (below) |
 | `zlevel` | a 3D part | `strategy::zlevel` | Roughing level by level, never under an overhang; `rest` clears only what the earlier operations left (below); with `adaptive` (the `adaptive` kind's parameters) each level is cleared with adaptive passes on the in-process material of its layer, within `adaptive.target_engagement_deg` and entered as `adaptive` enters (D71), with a flat end mill; the offset passes' `stepover`, `pattern`, `angle` and `direction` changed from their defaults, `rest`, and a `linking.entry` other than `plunge` are then `unsupported` |
 | `waterline` | a 3D part | `strategy::waterline` | Closed loops of the cutter-location surface per level |
@@ -749,11 +763,11 @@ build is a pure function of the mesh, and every query (`for_each_in_xy`, `triang
 `ray_hit` for picking in the 3D view) answers in a fixed order, ties to the lowest triangle
 index, so a result equals a linear scan's.
 
-`DropCutter` gives the lowest tip on a drop line at which a flat, ball or bull-nose cutter
-touches the mesh without penetrating it, with its contact (vertex, edge or facet), by the
-inverse tool offset (Choi and Jerard, "Sculptured Surface Machining", 1998), on one thread
-(L0 builds for wasm, §11). The cutter drops along its axis; v1 implements +Z, and every other
-axis is `unsupported_axis_mode`. Queries and results are 3D points, so an indexed axis needs no
+`DropCutter` gives the lowest tip on a drop line at which a flat, ball or bull-nose cutter, or
+a cone cutter (V-bit, chamfer mill, engraver; M5.14), touches the mesh without penetrating it,
+with its contact (vertex, edge or facet), by the inverse tool offset (Choi and Jerard,
+"Sculptured Surface Machining", 1998), on one thread (L0 builds for wasm, §11). The cutter
+drops along its axis; v1 implements +Z, and every other axis is `unsupported_axis_mode`. Queries and results are 3D points, so an indexed axis needs no
 new interface. No contact within the cutter's radius is `None`, the strategy's case to report.
 `DropCutter::above_along` certifies, rather than samples, that the cutter location stays at or
 below a height along a horizontal segment. The tests compare the drop-cutter with a dense
@@ -878,8 +892,8 @@ DrillCycle { holes: [Vec3], r_plane: f64, depth: f64, peck: Option<f64>, dwell: 
   actual speed along the path, so the beam is off at rest (GRBL's M4 in laser mode); `Constant`
   holds it whatever the speed (M3). A laser's feed moves are `Beam` moves with their `power`
   (§3 "Tool": a fraction of full power, 0 the beam off), and its rapids never burn. Its poses
-  are the beam's focus. A post that does not write laser work returns `unsupported` for a
-  program that holds any; every dialect there is does (the laser dialect is M5.12).
+  are the beam's focus. A dialect without a laser mode returns `unsupported` for a program
+  that holds any (LinuxCNC); GRBL 1.1 writes it in its laser mode (§6).
 * **Interpolation.** A `Line` moves the tip on a straight line in the workpiece frame while the
   tool axis turns along the great circle from the start axis to `to.axis`. Controllers interpolate
   *joints* linearly, which is a different path once a rotary joint moves. The post subdivides such
@@ -1022,6 +1036,7 @@ Dialect {
   preamble: [Word],   postamble: [Word],             # see below
   tool_change: M6 | M6Probe | PauseM0 | SplitFiles,
   supports: { g43: bool, g61: bool, g91_1: bool, unit_words: bool, m7: bool, m8: bool, g53: bool },
+  laser: Option<{ mode_setting: "$32=1", full_power_setting: "$30", s_decimals }>,  # None: no laser output
   rotary: { words: [A | B | C], wrap: Continuous | Shortest | Signed,      # how the controller treats
             feed_mode: InverseTime | DegPerMin | None, tcp: None | G43_4 }, # rotary moves; empty = no rotaries
   # never emitted by any dialect: G28, G28.1, G30, G92, G10, G41/G42, R-format arcs, N numbers
@@ -1091,6 +1106,14 @@ Dialect {
   3 decimals), so the post needs no idea which side the material is on. Profiles and pockets
   hand their arcs to the post as arcs (§3); where they keep straight edges themselves they bias
   them away from the material (`linearize_avoiding`).
+* **Laser output** (dialects with `laser`). Laser work is a file of its own per laser
+  (`PostedFile::laser`), since the controller runs it in its laser mode: the header names the
+  settings it needs, `M4 S0` arms (dynamic power; constant power, M3, is `unsupported`), each
+  burning move carries `S` = power × the machine's `laser.s_full` on its line, `S0` precedes
+  every rapid, `M5` disarms, and there are no spindle start, coolant or tool-change words. A
+  burning power outside the machine's range is `power_limit`; rounding to the S grid never
+  leaves the range, and a burning power whose S rounds to 0 is an error. The rules and their
+  sources: [gcode.md](gcode.md) §1 "Laser".
 * **Drill cycles and pauses.** No strategy produces `Item::Cycle` (drilling is written as plain
   moves, §3) and canned cycles are off on every dialect; a cycle or a pause the post cannot
   write returns `unsupported`. Nothing is dropped.
@@ -1602,11 +1625,13 @@ operation, and the Delete key on the selected or focused one (`op.remove` for an
 placeholder have no bin: a job has one machine, a program is a result, and a quiet setup is the
 job's stock and origin. A removal the validator rejects changes nothing and its error is in the
 Messages tab. *The run order*: an operation's row dragged within its setup, or Alt+Up and Alt+Down
-(`op.move`, `job_tree/order_tests.rs`). *Switching an operation on and off*: the eye on its row or
-the H key (`op.update` of `enabled`, no calculation). A switched-off operation's toolpath is hidden
-in the view at once by a mask, and its setup is out of date, so an export recalculates first (D61)
-and never drops an operation from a verified program without the oracle verifying the result
-(`job_tree/switch_tests.rs`). **The Job** is the tree's first row, its name as the row's value, and
+(`op.move`, `job_tree/order_tests.rs`). *Switching an operation on and off*: the *In program*
+switch on its row, also in its inspector, or the P key (`op.update` of `enabled`, no calculation).
+A switched-off operation's toolpath is hidden in the view at once by a mask, and its setup is out
+of date, so an export recalculates first (D61) and never drops an operation from a verified program
+without the oracle verifying the result (`job_tree/switch_tests.rs`). The eye on an operation's or
+a part's row, or the H key, only hides it in the 3D view: view state, no command, no undo step, no
+status change (D77). **The Job** is the tree's first row, its name as the row's value, and
 is selected while no other node is: a click on it, into the tree's or the 3D view's empty space, or
 Escape in the tree selects it, and its inspector is the job's own editor (its name); the machine,
 parts, setups and programs are on their own rows (`editors/overview.rs`). Any node of a setup makes

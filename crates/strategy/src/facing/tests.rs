@@ -303,3 +303,71 @@ fn ball_and_bull_nose_end_mills_are_refused() {
     let kind = pathcraft_job::OpKind::Facing(facing());
     crate::assert_refuses_round_cutters(&ctx(), &kind, "facing");
 }
+
+/// The distance (in the XY plane) from `p` to the stock outline, 0 inside.
+fn to_stock(p: Vec3, stock: Aabb3) -> f64 {
+    let dx = (stock.min.x - p.x).max(p.x - stock.max.x).max(0.0);
+    let dy = (stock.min.y - p.y).max(p.y - stock.max.y).max(0.0);
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// At an angle each pass ends within the radius plus the overrun of the stock: inside its chord
+/// through the stock grown by r + overrun, not the turned box's full width. The stock stays
+/// covered, every pass still starts and ends clear of it by the overrun less the radius, and the
+/// cutting length at 30° is far below the old full-width passes.
+#[test]
+fn angled_passes_end_near_the_stock() {
+    let c = ctx();
+    let (r, overrun) = (3.0, 4.0);
+    for pattern in [FacingPattern::Zigzag, FacingPattern::OneWay] {
+        for angle in [30.0, 45.0, 137.0, -60.0, 0.0, 90.0] {
+            let f = Facing {
+                angle,
+                pattern,
+                ..facing()
+            };
+            let p = plan(&f, &c).unwrap();
+            assert!(
+                covers(&p.toolpath.chains, c.stock, r, -1.0),
+                "{pattern:?} {angle}"
+            );
+            let near = |q: Vec3| to_stock(q, c.stock) <= r + overrun + 1e-9;
+            for ch in &p.toolpath.chains {
+                // Every point clear of the stock by more than the radius: the tool enters and
+                // leaves from the side and every link runs outside the material.
+                for q in &ch.points {
+                    let d = to_stock(*q, c.stock);
+                    assert!(d > r, "{pattern:?} {angle}: {q} at {d}");
+                }
+                // One way: both ends of each pass within r + overrun. Zigzag: the first and last
+                // point, and of each link (the shared end of two neighbours, taken at the outer
+                // of their two ends) at least one end.
+                let pts = &ch.points;
+                assert!(
+                    near(pts[0]) && near(*pts.last().unwrap()),
+                    "{pattern:?} {angle}"
+                );
+                for link in pts[1..pts.len() - 1].chunks(2) {
+                    assert!(
+                        link.iter().any(|q| near(*q)),
+                        "{pattern:?} {angle}: {link:?}"
+                    );
+                }
+            }
+        }
+    }
+    // 30°, one way: the passes sum to much less than the passes across the turned box's width
+    // (100·cos 30° + 60·sin 30° + 2·4 = 124.6 mm each).
+    let f = Facing {
+        angle: 30.0,
+        pattern: FacingPattern::OneWay,
+        ..facing()
+    };
+    let chains = plan(&f, &c).unwrap().toolpath.chains;
+    let total: f64 = chains
+        .iter()
+        .map(|ch| (ch.points[1] - ch.points[0]).length())
+        .sum();
+    let full = chains.len() as f64 * (100.0 * 0.75f64.sqrt() + 30.0 + 8.0);
+    assert!(total < 0.8 * full, "{total} vs {full}");
+}

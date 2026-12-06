@@ -482,11 +482,10 @@ Exit criteria:
 
 ## M5 — v1.0 release (≈ 240 h)
 
-Blocked by: — (packages: M5.2, M5.11 and M5.22 wait for the oracle-only session the owner
-assigns and for its tolerance values; M5.23, M5.24 and M5.25 each for the owner's sign-off of
-that controller; M5.29's macOS package for the owner's licence review of the objc2 crates and
-`dispatch`; the Smoothieware column of M5.21 and
-M5.26 for M1.18)
+Blocked by: — (M5.4 waits for D78; packages: M5.2, M5.11 and M5.22 wait for the oracle-only
+session the owner assigns and for its tolerance values; M5.23, M5.24 and M5.25 each for the
+owner's sign-off of that controller; M5.29's macOS package for the owner's licence review of the
+objc2 crates and `dispatch`; the Smoothieware column of M5.21 and M5.26 for M1.18)
 
 Goal: the committed v1 controllers (GRBL 1.1, Smoothieware, LinuxCNC) with goldens, plus each
 conditional one (grblHAL, Mach3/4, FluidNC) the owner signs off; a machine library (≥ 8 desktop
@@ -554,7 +553,7 @@ M5.25, 20 h together) leave the total.
 | M5.1 | Shared change: the cutter kinds `vbit` (included angle, tip diameter), `chamfer` (angle, tip and body diameter) and `engraver` (angle, tip flat) in `pathcraft-tool` with their profile function and validation, in the tool schema and the tool library; every existing operation refuses them with `unsupported` at its `tool` | 6 | |
 | M5.2 | Oracle: the sweep of V-bit, chamfer mill and engraver, the 0.01 mm cells on tiles over the engraving region ([oracle.md](oracle.md) §3), analytic V-groove tests and injected faults (D33: the oracle-only session the owner assigns; after M5.1; lands before M5.3–M5.5, M5.7–M5.9 and M5.14) | 12 | |
 | M5.3 | `engrave`: a drawing's open and closed curves followed on centre at a depth with an engraver, V-bit or end mill, the cut width at that depth in the diagnostics; the kind in job, engine, CLI, MCP and UI, and the tool editor's fields for the three cutter kinds (after M5.2) | 8 | |
-| M5.4 | Engraving text: single-line fonts read from `PATHCRAFT_FONTS_DIR` (a missing font is an error, rule 8), a text entry of a job laid out into curves (size, spacing, alignment, position; additive, D27) that `engrave` follows; the engraved-text corpus part, its font data generated in code for the test (after M5.3) | 8 | |
+| M5.4 | Engraving text (proposed, open: D78): single-line fonts read from `PATHCRAFT_FONTS_DIR` (a missing font is an error, rule 8), a text entry of a job laid out into curves (size, spacing, alignment, position; additive, D27) that `engrave` follows; the engraved-text corpus part, its font data generated in code for the test (after M5.3) | 8 | |
 | M5.5 | `chamfer`: a chamfer mill or V-bit along selected contours at a chamfer width, the tip kept below the edge by an offset, places the tool's body does not fit an `unreachable` warning; the kind in job, engine, CLI, MCP and UI; the chamfered-block corpus part (after M5.2) | 6 | |
 | M5.6 | Shared change: the medial axis of a region with holes and arcs in `geom` (segments with the local clearance radius along them), bounded and checked by property tests against the distance to the boundary | 8 | |
 | M5.7 | `vcarve`: V-bit walls from the medial axis, the depth from the bit angle and the local width, limited by the bit's cutting depth and the operation's maximum depth; the kind in job, engine, CLI and MCP (after M5.2, M5.6) | 8 | |
@@ -709,6 +708,15 @@ Items that belong to no work package yet. Remove an item when a package takes it
   not have (the corpus builds its own, `carved_plate`). Deriving the carved shape there (the
   regions' walls at the bit's angle, limited by the depth limits) is oracle-path work the
   owner assigns; until then `job.run` refuses such a setup at `verify_part`.
+- The reference judges profile isolation bands (oracle session): `pathcraft-reference` (D36, an
+  owner path) takes an outside profile to remove everything around its regions, and only for a
+  flat end mill, so a setup with a profile's `isolation` passes (M5.9) runs only with a
+  `verify_part`, which `job.run` asks for at the operation's `isolation`. Deriving the band the
+  passes clear (and a V-bit's grooves) is oracle-path work the owner assigns.
+- The oracle's engagement reports `axial_depth 0` for an operation that cuts with a cone (a
+  V-bit's isolation, engraving or V-carving): its engagement model takes a flat end mill's
+  depth of cut, which a cone's has none of. What it should report for a cone is oracle-path
+  work the owner assigns.
 - A V-bit leaves its groove by a feed move: the oracle sweeps every rapid as the cylinder of
   the cutter's body from its tip (oracle.md §2), which a cone's own groove does not hold, so
   `vcarve` ends each chain with a move up to the stock top at the plunge feed. Whether a
@@ -765,6 +773,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - A laser-only machine (an engraver without a spindle): `spindle` is required in
   `pathcraft.machine/1`, so the machine library's laser machines are routers with a spindle and a
   laser module; a machine without a spindle needs a format change (D27).
+- Milling files on a GRBL machine with a laser name no `$32=0`, though GRBL's laser mode
+  must be off for a spindle ([gcode.md](gcode.md) §1 "Laser"); naming it changes every GRBL
+  golden of such machines. Air assist (coolant words in a laser file) is refused, not modelled.
 - Owner review of [oracle.md](oracle.md), including the multi-axis changes.
 - Oracle (M0.7) points for the owner, where oracle.md leaves the implementation a choice: the
   per-triangle depth of the exact check (how deep the part surface reaches into the cutter; it
@@ -864,6 +875,13 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 **Adaptive clearing (`strategy::adaptive`)**
 
+- `geom::difference` fails to close a boundary where a corner of one boundary pokes less
+  than `END_SNAP` across a side of the other, close to that side's own corner: both crossings
+  snap to the corner (`isect`'s `runs_together`), and the piece from it to the next crossing,
+  2.2e-6 mm long, lies within `ON_EPS` of the other boundary with no piece of that boundary to
+  match. Reproducer: A = [(0, 0) bulge 0.1528584806485802, (8, 0), (8, 5)], B = [(0, −4),
+  (8.000000389744462, −0.00354164236943509) bulge −0.15285847188082852,
+  (1.1745118064938276e-6, 1.841351305573887e-6)], A less B; without that snap it closes.
 - Path length and time against offset pocketing at the same stepover, both with feed modulation
   (the first level of the seven test shapes, 6 mm tool, target 90°, stepover 0.2): 1.3 to 2.5
   times the length and 1.05 to 1.8 times the time. Adaptive writes a move in parts where its
@@ -893,9 +911,15 @@ Items that belong to no work package yet. Remove an item when a package takes it
   (`adaptive::walk`); at 0.01 mm the seven test shapes read nothing above it. The
   oracle reads more (a ring 0.035 mm outside the edge on a 0.05 mm grid): on a 24 × 16 mm
   pocket 3 mm deep in two levels, 6 mm tool, target 90°, 91.3° where the plan says 88.4°, within
-  the D71 limit by 3.7° (`engine::engagement_tests`). The corpus pockets are compared in M4.12.
+  the D71 limit by 3.7° (`engine::engagement_tests`). On the corpus pockets (`corpus/23-*` to
+  `26-*`, `engine::corpus_m4_tests`) it reads 91.8° to 93.7°.
 - `op.region` shades an adaptive operation with its pocket's area; the slivers its corner
   radius leaves in the walls' corners (reported as `engagement_limited`) are not cut out of it.
+- Corner cleanup: the slivers the wall pass's corner radius leaves inside the tool's reach are
+  reported but not cut. On `corpus/25-adaptive-sharp` (a triangle with corners of 32°, 39° and
+  109°, 6 mm tool, 3 mm deep) the oracle finds 15 `unexpected_leftover`, up to 3 mm high, the
+  largest 2.3 mm², and 99.87 % coverage; the part's floors hold them. A pass into each corner
+  within the target would cut them.
 - Adaptive planning time is not bounded by a test and grows with the loops a level needs: a
   pocket up to 50 × 40 mm around a round island, 4–8 mm tools, target 40°–90°, stepover 0.05–0.25
   plans in up to 3.4 s (1000 random layouts, 0.4 s on average;
@@ -1106,6 +1130,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
   engraving and no 3D model of the engraved shape is `unsupported` and writes no G-code. What
   it is verified against without one is the owner's to decide (issue #328). The corpus part
   `29-engrave-plate` carries a model generated in code, its V-grooves as stairs of 0.01 mm.
+- The UI's engrave editor has no fields for an engraving projected onto a 3D part
+  (`kind.engrave.onto`, M5.14): applying keeps it, but the editor still asks for a bottom,
+  which is then only the lowest the tip goes.
 - The area an operation cuts (`op.region`, the 3D view's shading) is not shown for `engrave`:
   `strategy::area` returns `unsupported` for it, as for facing and the 3D operations.
 - The oracle's exact check of a cone that gouges takes seconds a move (about a minute for the

@@ -16,7 +16,7 @@
           "column": 1,
           "deg": 136.1205766710354,
           "file": 0,
-          "line": 40,
+          "line": 36,
           "mean_axial_depth_mm": 2.214904679376083
         },
         "name": "profile"
@@ -26,7 +26,7 @@
   "files": [
     {
       "counts": {},
-      "moves": 38,
+      "moves": 34,
       "name": "T1",
       "pass": true,
       "removed_volume_mm3": 2723.339999999506

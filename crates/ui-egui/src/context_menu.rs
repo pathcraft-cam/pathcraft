@@ -6,11 +6,12 @@
 //!
 //! What a node's menu offers, from the homes of its actions:
 //!
-//! * an operation: the bin (*Remove operation pocket*), the eye (*Switch off operation pocket*,
-//!   *Switch on …*) and the run order (*Move operation up*, *Move operation down*) of the job
-//!   tree, and the 3D view's *Operations shown* (*Show only this operation*, *Show all
-//!   operations*);
-//! * a tool, a part, a setup (with two or more): its bin;
+//! * an operation: the bin (*Remove operation pocket*), the eye (*Hide operation pocket*, *Show
+//!   …*, M2g.2), the *In program* switch (*Switch off operation pocket*, *Switch on …*) and the
+//!   run order (*Move operation up*, *Move operation down*) of the job tree, and the 3D view's
+//!   *Operations shown* (*Show only this operation*, *Show all operations*);
+//! * a part: its bin and its eye (*Hide part plate*, *Show part plate*);
+//! * a tool, a setup (with two or more): its bin;
 //! * the Tools heading: *Add tool* and *Tool library…*; the Parts heading: *Import part…*; a
 //!   setup's Operations: the Toolpaths tab's *Add …* buttons; the Job: *Add setup* (the ribbon's
 //!   creators, which create in them);
@@ -69,6 +70,11 @@ impl Shell {
             job_tree::bin_of(node)
                 .map(|(start, id, _)| Entry::when(format!("{start}{id}"), ready(Ok(()))))
         };
+        // The eye (M2g.2): view state, so it works while a command runs too.
+        let eye = |node: &Selection| {
+            job_tree::eye_of(node, &self.ws.hidden_ops, &self.ws.hidden_parts)
+                .map(|(start, id, _)| Entry::on(format!("{start}{id}")))
+        };
         let mut out = Vec::new();
         match node {
             Selection::Op(id) => {
@@ -79,12 +85,13 @@ impl Shell {
                 });
                 let (index, count, on) = place.unwrap_or((0, 0, true));
                 out.extend(bin(node));
-                let eye = if on {
+                out.extend(eye(node));
+                let switch = if on {
                     job_tree::SWITCH_OFF_OP
                 } else {
                     job_tree::SWITCH_ON_OP
                 };
-                out.push(Entry::when(format!("{eye}{id}"), ready(Ok(()))));
+                out.push(Entry::when(format!("{switch}{id}"), ready(Ok(()))));
                 let first = (index == 0).then(|| "It runs first in its setup".to_owned());
                 let last = (index + 1 >= count).then(|| "It runs last in its setup".to_owned());
                 out.push(Entry::when(
@@ -110,7 +117,11 @@ impl Shell {
                     },
                 ));
             }
-            Selection::Tool(_) | Selection::Part(_) | Selection::Setup(_) => {
+            Selection::Part(_) => {
+                out.extend(bin(node));
+                out.extend(eye(node));
+            }
+            Selection::Tool(_) | Selection::Setup(_) => {
                 out.extend(bin(node));
             }
             Selection::Tools => {
@@ -198,6 +209,18 @@ impl Shell {
             || label.starts_with(job_tree::REMOVE_SETUP)
         {
             self.remove_node(node);
+            return;
+        }
+        if [
+            job_tree::HIDE_OP,
+            job_tree::SHOW_OP,
+            job_tree::HIDE_PART,
+            job_tree::SHOW_PART,
+        ]
+        .iter()
+        .any(|p| label.starts_with(p))
+        {
+            self.hide_node(node);
             return;
         }
         if let Selection::Op(id) = node {

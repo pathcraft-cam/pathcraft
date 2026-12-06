@@ -57,6 +57,22 @@ use std::fmt;
 /// tolerance. The material left is far below `tol.leftover`.
 pub const WALL_MARGIN: f64 = 0.001;
 
+/// A keep-down link's ends lie at most this many tool diameters apart in the plane
+/// (`pathcraft_linking`'s module note): a link crosses a band an operation leaves out or joins
+/// two waterline levels, and a longer way round goes up, across at `safe_z` and down instead.
+pub const KEEP_DOWN_DIAMETERS: f64 = 3.0;
+
+/// The longest keep-down link (mm, between its ends in the plane) for a tool of `diameter`.
+pub fn keep_down_budget(diameter: f64) -> f64 {
+    KEEP_DOWN_DIAMETERS * diameter
+}
+
+/// A keep-down link may dip this far (mm) below the lower of its two ends: the rounding between
+/// a chain's own surface and the drop-cutter surface the link follows (a waterline vertex lies a
+/// margin outside its contour, under a cutter grown otherwise by the allowances). A link that
+/// would go lower (beside a wall, down to the floor) is not offered, and linking refuses one.
+pub const KEEP_DOWN_BELOW: f64 = 0.01;
+
 /// Error and diagnostic codes, shared with the job validation codes where they overlap.
 pub mod code {
     pub use pathcraft_job::code::*;
@@ -392,7 +408,8 @@ pub fn adaptive_params(a: &pathcraft_job::Adaptive, ctx: &Context) -> adaptive::
 }
 
 /// Whether planning `kind` reads the in-process material (`Context::material`): rest machining
-/// (`pocket`, `dropcutter`, `zlevel` with `rest`), a pocket's feed modulation and adaptive
+/// (`pocket`, `dropcutter`, `zlevel` with `rest`), the shank and holder of `dropcutter` and of an
+/// `engrave` projected onto a part, a pocket's feed modulation and adaptive
 /// clearing (the `adaptive` kind and `zlevel` with `adaptive`), whose loops and entries follow
 /// the material it meets. Every other
 /// plan is the same with or without it; the engine gives the material only to these, so a
@@ -403,13 +420,14 @@ pub fn reads_material(kind: &OpKind) -> bool {
         | OpKind::Profile(_)
         | OpKind::Drill(_)
         | OpKind::Waterline(_)
-        | OpKind::Engrave(_)
         | OpKind::Chamfer(_) => false,
         // A flat-bottom carving reports what the earlier operations left on its floor.
         OpKind::Vcarve(v) => v.flat_bottom,
         OpKind::Pocket(p) => p.rest || p.feed_modulation,
         // The shank and the holder clear what the earlier operations left (`dropcutter::body`).
         OpKind::Dropcutter(_) => true,
+        // Projected onto a part, the same (`engrave::projected`).
+        OpKind::Engrave(e) => e.onto.is_some(),
         OpKind::Zlevel(z) => z.rest || z.adaptive.is_some(),
         OpKind::Adaptive(_) => true,
     }

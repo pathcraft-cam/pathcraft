@@ -108,7 +108,7 @@ fn ctx(curves: Vec<Polyline>) -> Context {
 }
 
 fn engrave() -> OpKind {
-    OpKind::Engrave(Engrave {})
+    OpKind::Engrave(Engrave::default())
 }
 
 /// The chain's points at the depth: all but its last, the V-bit's feed straight up out of its

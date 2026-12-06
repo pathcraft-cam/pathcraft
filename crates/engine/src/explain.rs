@@ -758,6 +758,33 @@ pub const EXPLANATIONS: &[Explanation] = &[
          bottom height instead.",
         "Lower the bottom height if those areas should be finished too.",
     ),
+    e(
+        "keep_down_retracts",
+        "Retracts despite keep-down",
+        "With keep-down linking, the tool still retracts to the safe height between some cuts: the \
+         operation offers no link there, the cuts lie farther apart than three tool diameters, \
+         the link would dip below both cuts, or it would descend more steeply than the entry \
+         allows.",
+        "Nothing to do: these retracts are safe. Keep-down links only raster finishing and \
+         waterline cuts that lie close together.",
+    ),
+    e(
+        "keep_down_withheld",
+        "No keep-down link offered",
+        "Raster finishing or waterline offers no link between some pairs of cuts: they lie \
+         farther apart than three tool diameters, the way between them leaves the boundary or \
+         the part, the surface between them lies below both (beside a steep wall), or the link \
+         would descend by more than one waterline level. The tool retracts there.",
+        "Nothing to do: these retracts are safe.",
+    ),
+    e(
+        "keep_down_untraced",
+        "Keep-down links not traced",
+        "The links along the part's surface could not all be worked out (too many cutter \
+         locations, or a tool the surface cannot be built for), so the tool retracts between \
+         those cuts.",
+        "Use a coarser stepover or a smaller boundary, or check the tool's holder.",
+    ),
     // --- Post-processor and toolpath program (`post::code`, `ir::code`) -------------------------
     e(
         "feed_limit",
@@ -871,6 +898,48 @@ pub const EXPLANATIONS: &[Explanation] = &[
          file starts is not known, so the path of this move cannot be checked.",
         "Start the file with a retract to the safe height (Z alone), then position X and Y at \
          that height, before any descent or cut.",
+    ),
+    e(
+        "beam_on_rapid",
+        "Laser on during a rapid",
+        "A rapid move runs while the laser beam is on (M3 or M4 with S above 0), so it would burn \
+         a line where nothing is drawn.",
+        "Turn the beam off with S0 or M5 before every rapid.",
+    ),
+    e(
+        "beam_on_at_end",
+        "Laser on at the end",
+        "The program, or one of its files, ends with the laser beam still on.",
+        "End with M5 (or S0) before M2/M30 and before the end of each file.",
+    ),
+    e(
+        "power_limit",
+        "Laser power out of range",
+        "A commanded laser power (S divided by the machine's S value of full power) lies outside \
+         the range of the machine or of the laser head, or no S value the controller is written \
+         with lies inside it.",
+        "Choose a power within both ranges, or correct the machine's `laser.s_full` or the \
+         laser's power range.",
+    ),
+    e(
+        "head_contact",
+        "Laser head hits the part",
+        "The laser head, its focus distance above the focus, would reach into the part on this \
+         move.",
+        "Raise the focus height or the rapid height, or check the laser's focus distance.",
+    ),
+    e(
+        "burn_outside",
+        "Laser burns off the drawing",
+        "A move with the beam on runs farther from the drawing than the track tolerance.",
+        "Check the drawing, its placement and the operation; the burn must follow the drawn \
+         lines or stay inside the filled regions.",
+    ),
+    e(
+        "unburnt",
+        "Parts of the drawing not burnt",
+        "Some drawn lines or filled areas are never reached by the burning beam.",
+        "Check the operation's selection and its fill spacing against the spot size.",
     ),
     e(
         "engagement_over_target",
@@ -1164,6 +1233,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "G61.1 or G64 (or G61 where it is not exact path) lets the controller round corners, \
          which depends on its configuration.",
         "Remove the code if the exact path matters.",
+    ),
+    e(
+        "W-LASERM3",
+        "Laser with constant power (M3)",
+        "In laser mode M3 keeps the beam at full commanded power while the machine stands still \
+         or slows down, which burns holes and dark corners.",
+        "Use M4 (dynamic power), which scales the power with the actual speed.",
     ),
     e(
         "W-UVW",

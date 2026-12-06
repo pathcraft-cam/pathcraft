@@ -379,6 +379,31 @@ pub struct Wcs {
 
 pub const ROT_IDENTITY: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
+impl Setup {
+    /// The stock top in the setup's workpiece frame (mm), worked out from the job alone: a box
+    /// stock's top less the WCS origin's height, when the workpiece frame is the job frame moved
+    /// (identity `orientation`). `None` where the stock or the origin needs a part's geometry
+    /// (`from_part`, `from_mesh`), a cylinder, or a turned frame: only the engine
+    /// knows it then.
+    pub fn stock_top_in_workpiece(&self) -> Option<f64> {
+        if self.wcs.orientation != ROT_IDENTITY {
+            return None;
+        }
+        let StockShape::Box { min, max } = &self.stock.shape else {
+            return None;
+        };
+        let origin_z = match &self.wcs.origin {
+            WcsOrigin::StockCorner { z: Face::Top, .. } | WcsOrigin::StockTopCenter => max[2],
+            WcsOrigin::StockCorner {
+                z: Face::Bottom, ..
+            } => min[2],
+            WcsOrigin::PartPoint { point, .. } | WcsOrigin::Explicit(point) => point[2],
+        };
+        let top = max[2] - origin_z;
+        top.is_finite().then_some(top)
+    }
+}
+
 fn rot_identity() -> [[f64; 3]; 3] {
     ROT_IDENTITY
 }
@@ -634,6 +659,33 @@ pub struct Profile {
     /// Bridges left standing on the last levels so the part stays attached. Default: none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tabs: Option<Tabs>,
+    /// Isolation passes (PCB isolation milling, roadmap M5.9): with `side: outside` only, the
+    /// tool runs `passes` loops around the regions (the copper), the first touching them, each
+    /// further one the cut's width less `overlap` of it further out. The cut is as wide as the
+    /// tool at the depth: a flat end mill's diameter, or a V-bit's or an engraver's width at
+    /// `heights.bottom` below the stock top, which they cut into: a `heights.top` other than
+    /// the stock top is `unsupported`, as is any `heights.top` where the stock top is not known
+    /// from the setup alone (a stock from a part or a mesh, or a cylinder). Gaps narrower
+    /// than that width are not cut (an `unreachable` warning with their places). It
+    /// cuts in one level unless `heights.step_down` is set. Without it, one loop. A setup with
+    /// isolation is verified against its `verify_part`. Default: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isolation: Option<Isolation>,
+}
+
+/// The most isolation passes (roadmap M5.9).
+pub const MAX_ISOLATION_PASSES: u32 = 16;
+
+/// Isolation passes of a profile ([`Profile::isolation`]).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Isolation {
+    /// Loops around the regions, from 1 to [`MAX_ISOLATION_PASSES`].
+    pub passes: u32,
+    /// How much of the cut's width each loop overlaps the one inside it: at least 0, below 1.
+    /// Default: 0.
+    #[serde(default)]
+    pub overlap: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
@@ -675,9 +727,33 @@ pub struct Tabs {
 /// V-bit or an engraver, into the stock top (a `heights.top` other than it is unsupported). The
 /// line is as wide as the cutter is at that depth, which the run reports. `heights.step_down`
 /// cuts deep lines in several passes (default: one pass); the allowances do not apply.
+///
+/// With `onto`, the curves are engraved into the surface of a 3D part instead of the stock top
+/// (projected along the tool axis, +Z): the tool rides on the part's drop-cutter surface along
+/// each curve, lowered by `onto.depth`, so no point of it cuts deeper than that below the
+/// surface along the axis, whatever the slope. `heights.bottom` is then the lowest the tip goes
+/// (default: the stock bottom), and `heights.top` does not apply.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct Engrave {}
+pub struct Engrave {
+    /// The 3D part whose surface the curves are engraved into. Default: none, the stock top.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub onto: Option<Onto>,
+}
+
+/// The surface an engraving is projected onto (M5.14).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Onto {
+    /// A `parts[].id` of a 3D part (STL, STEP or 3MF); the operation's `geometry.part` stays the
+    /// drawing whose curves are engraved.
+    pub part: String,
+    /// How deep (mm) the tool cuts below the surface, along the tool axis; above 0 and at most
+    /// the tool's cutting length (`flute_length`). With a V-bit or an engraver it also sets the
+    /// line's width, `tip + 2 depth tan(angle / 2)` where the surface is level, which the run
+    /// reports.
+    pub depth: f64,
+}
 
 /// Bevels the top edges of the selected regions of a 2D part with the flank of a chamfer mill
 /// or V-bit, in one pass or, with `heights.step_down`, in passes of growing depth along the same

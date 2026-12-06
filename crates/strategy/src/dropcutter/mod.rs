@@ -105,6 +105,12 @@
 //! 3D surface, and linking refuses it, as it refuses a ramp along a chain that rises above its
 //! start within the ramp's reach.
 //!
+//! **Keep-down links** (`retract: keep_down`): between two chains whose ends lie within the
+//! keep-down budget the strategy offers a link along this surface, without the slope mask
+//! ([`links`]): a pass that crosses a band of the other slope range stays down across it.
+//! The straight way between the two cuts in the plane stays inside the boundary, as a zigzag
+//! join's does. Rest finishing offers none.
+//!
 //! **Rest finishing** (`rest`): only the cutter locations where the earlier operations of the
 //! setup left material above the cutter are kept, each run its own chain, entered and left
 //! over the in-process heightfield's bound instead of the stock top (`leftover`,
@@ -112,6 +118,7 @@
 
 pub mod body;
 mod leftover;
+pub(crate) mod links;
 pub mod surface;
 
 #[cfg(test)]
@@ -220,6 +227,21 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
     let tool = &ctx.tool;
     let cutter = tool.effective_cutter();
     let d = tool.effective_diameter();
+    // The drop-cutter models cones (M5.14), but no package has tested a raster with one: the
+    // job refuses them for this kind (`pathcraft_job::cutter_problem`), and so does this plan.
+    if cutter.included_angle().is_some() {
+        return err(
+            code::UNSUPPORTED,
+            "/tool",
+            format!(
+                "raster finishing takes flat, ball and bull-nose end mills; tool T{} ({}) is a \
+                 {}, which raster finishing does not take yet",
+                tool.number,
+                tool.name,
+                cutter.kind_name()
+            ),
+        );
+    }
 
     if !(r.stepover.is_finite() && r.stepover > 0.0 && r.stepover <= d) {
         return err(
@@ -605,7 +627,7 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
         });
     }
     let top = stock.max.z;
-    let chains = chains
+    let chains: Vec<Chain> = chains
         .into_iter()
         .map(|mut points| {
             // Off the surface by a feed move straight up to the stock top: the cutter's own
@@ -634,12 +656,31 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
             power: Vec::new(),
         })
         .collect();
+    let links = if ctx.keep_down {
+        ctx.checkpoint()?;
+        // The straight way between two cuts stays inside the boundary, as a zigzag join does.
+        let offered = links::offer(
+            &chains,
+            &mut surf,
+            spacing,
+            crate::keep_down_budget(d),
+            &|a, b| inside(&rings, a, b),
+        )
+        .map_err(drop_err)?;
+        if offered.exhausted {
+            diagnostics.push(links::exhausted_note(op));
+        }
+        diagnostics.extend(links::withheld_note(op, &offered.withheld, &offered.links));
+        offered.links
+    } else {
+        Vec::new()
+    };
     Ok(Plan {
         toolpath: Toolpath {
             axis,
             chains,
             reorder: false,
-            links: Vec::new(),
+            links,
         },
         diagnostics,
     })
@@ -650,11 +691,11 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
 /// samples lies at least `R − e` from the move between them (it enters the cutter's side by at
 /// most e); for a rounded cutter also at most `√(8·r·e)`, the chord of its corner circle with
 /// sag e; at most [`MAX_SPACING`].
-fn sample_spacing(cutter: pathcraft_tool::Cutter, smallest_r: f64) -> f64 {
+pub(crate) fn sample_spacing(cutter: pathcraft_tool::Cutter, smallest_r: f64) -> f64 {
     let e = surface::CHORD_TOL;
     let big_r = (cutter.diameter() / 2.0).min(smallest_r);
-    // The surface's cutter is an end mill (`Surface::new` refuses the others); a cone kind's
-    // straight flank needs no finer spacing than its radius's.
+    // A cone kind's straight flank needs no finer spacing than its radius's (the raster takes
+    // end mills only; a projected engraving may drop a cone, M5.14).
     let r = cutter.corner_radius().unwrap_or(0.0);
     let mut s = 2.0 * (2.0 * big_r * e - e * e).max(0.0).sqrt();
     if r > 0.0 {

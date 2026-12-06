@@ -24,7 +24,10 @@
 //! cutter's cutting length (`flute_length`): above it the shank would rub the line. Deeper than
 //! a cone's flank is high, its cylindrical body cuts, and the line is as wide as the body; the
 //! diagnostic says so. The points of all passes together stay within `profile::MAX_POINTS`.
+//!
+//! With `onto` the curves are engraved into a 3D part's surface instead ([`projected`]).
 
+pub mod projected;
 #[cfg(test)]
 mod tests;
 
@@ -78,6 +81,10 @@ impl Strategy for Engrave {
                     ),
                 );
             }
+        }
+        // Projected onto a 3D part (M5.14): its own planning.
+        if let Some(onto) = &self.onto {
+            return projected::plan(onto, ctx);
         }
         // The line is cut into the stock top: the depth, the width and the lift-out all count
         // from the surface that stands (module docs).
@@ -249,7 +256,7 @@ impl Strategy for Engrave {
 
 /// The `cut_width` diagnostic: the line's width at the surface for the tool and depth, its
 /// width at the bottom where the tool has a tip, and whether a cone's body cuts.
-fn width_message(tool: &pathcraft_tool::Tool, depth: f64, width: f64) -> String {
+pub(crate) fn width_message(tool: &pathcraft_tool::Tool, depth: f64, width: f64) -> String {
     let cutter = tool.effective_cutter();
     let mut m = format!(
         "tool T{} ({}, {} {}) cuts a line {} mm wide at the top, {} mm deep",
@@ -284,7 +291,7 @@ fn width_message(tool: &pathcraft_tool::Tool, depth: f64, width: f64) -> String 
 }
 
 /// A length to 0.001 mm, without trailing zeros.
-fn mm(x: f64) -> String {
+pub(crate) fn mm(x: f64) -> String {
     let s = format!("{x:.3}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s == "-0" {
