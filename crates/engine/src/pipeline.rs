@@ -413,7 +413,9 @@ pub(crate) fn generate(
 }
 
 /// The machine's feed limits in the workpiece frame: its linear axes (v1 has no rotated
-/// workpiece frame, so their directions are the machine's), `max_plunge` and `max_cut`.
+/// workpiece frame, so their directions are the machine's), `max_plunge` and `max_cut`, and
+/// the feed resolution of its dialect's post (a feed lowered to a limit is one it writes
+/// exactly).
 fn feed_limits(m: &Machine) -> pathcraft_linking::FeedLimits {
     pathcraft_linking::FeedLimits {
         axes: m
@@ -431,7 +433,18 @@ fn feed_limits(m: &Machine) -> pathcraft_linking::FeedLimits {
             .collect(),
         max_plunge: m.feeds.max_plunge,
         max_cut: m.feeds.max_cut,
+        feed_steps: pathcraft_post::dialects::by_id(&m.controller.dialect).map_or(1.0, |d| match d
+            .units
+        {
+            pathcraft_post::dialects::Units::Mm => pow10(d.decimals.feed_mm),
+            pathcraft_post::dialects::Units::Inch => pow10(d.decimals.feed_inch) / 25.4,
+        }),
     }
+}
+
+/// 10 to the `n` (at most 9; `f64::powi` is not used for output, architecture §10).
+fn pow10(n: usize) -> f64 {
+    (0..n.min(9)).fold(1.0, |a, _| a * 10.0)
 }
 
 /// The info that linking lowered feeds to the machine's limits (golden rule 2: nothing is
