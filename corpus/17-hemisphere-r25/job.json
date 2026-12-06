@@ -1,7 +1,7 @@
 {
   "$schema": "../../schemas/pathcraft.job-1.json",
   "schema": "pathcraft.job/1",
-  "meta": { "name": "17-hemisphere-r25", "notes": "A hemisphere R25 on a 54 x 54 x 10 mm block, from 36 mm stock: roughed level by level with an 8 mm end mill in adaptive passes (step-down 2 mm, leaving 0.4 mm), then finished with a 6 mm ball (the steep-and-shallow job of D53): raster finishing at stepover 1.0 mm where the part is shallower than 45 degrees, waterline at step-down 0.8 mm where it is steeper, down to the block top." },
+  "meta": { "name": "17-hemisphere-r25", "notes": "A hemisphere R25 on a 54 x 54 x 10 mm block, from 36 mm stock: roughed level by level with an 8 mm end mill in adaptive passes (step-down 2 mm, leaving 0.4 mm), then finished with a 6 mm ball (the steep-and-shallow job of D53): raster finishing at stepover 1.0 mm where the part is shallower than 45 degrees, waterline at step-down 0.8 mm where it is steeper, down to the block top; both stay down between nearby cuts (keep_down)." },
   "machine": { "ref": { "id": "generic-grbl-300x300" } },
   "tools": [
     {
@@ -39,13 +39,15 @@
         {
           "id": "shallow", "tool": "ball6",
           "kind": { "dropcutter": { "stepover": 1.0, "slope": { "max_deg": 45 } } },
-          "feeds": { "rpm": 18000, "cut": 2000, "plunge": 600, "ramp": 1000 }
+          "feeds": { "rpm": 18000, "cut": 2000, "plunge": 600, "ramp": 1000 },
+          "linking": { "retract": "keep_down" }
         },
         {
           "id": "steep", "tool": "ball6",
           "kind": { "waterline": { "slope": { "min_deg": 45 } } },
           "feeds": { "rpm": 18000, "cut": 2000, "plunge": 600, "ramp": 1000 },
-          "heights": { "step_down": 0.8, "bottom": -26 }
+          "heights": { "step_down": 0.8, "bottom": -26 },
+          "linking": { "retract": "keep_down" }
         }
       ]
     }

@@ -27,4 +27,6 @@ pathcraft-mesh = { path = "../mesh" }
 pathcraft-tool = { path = "../tool" }
 
 [dev-dependencies]
+pathcraft-gcode = { path = "../gcode" }
+pathcraft-kin = { path = "../kin" }
 pathcraft-oracle = { path = "../../oracle" }

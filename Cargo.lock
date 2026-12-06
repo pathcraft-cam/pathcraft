@@ -2183,8 +2183,10 @@ dependencies = [
 name = "pathcraft-reference"
 version = "0.0.0"
 dependencies = [
+ "pathcraft-gcode",
  "pathcraft-geom",
  "pathcraft-job",
+ "pathcraft-kin",
  "pathcraft-mesh",
  "pathcraft-oracle",
  "pathcraft-tool",

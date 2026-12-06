@@ -12,7 +12,9 @@ the dome and the stock's sides from outside the stock; offset passes stay inside
 there what the ball cannot reach. A 6 mm ball then finishes by raster (`dropcutter`) at stepover
 1.0 mm where the part is shallower than 45° and waterline at step-down 0.8 mm where it is
 steeper, down to the block top, so that it removes the allowance and the rough's terraces (at
-most 2.4 mm normal to the dome, near its top) instead of the 26 mm of stock. Its floors hold the
+most 2.4 mm normal to the dome, near its top) instead of the 26 mm of stock. Both finishing
+operations link with keep-down moves (`retract: keep_down`, D77): the raster stays down across
+the steep ring it leaves out, and the waterline from each level to the next. Its floors hold the
 coverage within scallop_max + tol and the leftover as measured.
 
 The M3 exit criteria are tested on this part (`crates/engine/src/corpus_3d_tests.rs`):
@@ -27,3 +29,7 @@ The M3 exit criteria are tested on this part (`crates/engine/src/corpus_3d_tests
   2 mm, leaving 0.3 mm), judged by the oracle and its allowance measured exactly against the
   mesh. The corpus jobs of `18-stepped-bosses`, `19-thin-wall` and `20-freeform` are Z-level
   roughing with goldens and floors.
+
+M2g's exit criterion on keep-down links is tested on the finishing file of its golden program
+(`expected.T2.nc`, `crates/engine/src/corpus_hemisphere_tests.rs`): no retract before a cut
+closer than the keep-down budget, and none between waterline levels.
