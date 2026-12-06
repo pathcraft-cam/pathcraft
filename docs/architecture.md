@@ -2079,7 +2079,7 @@ generator it judges (D33):
 heightmap as in v1, a rotary setup on the tri-dexel stock; cell sizes, caps, the holder
 finding's severity and every tolerance are the owner's.
 
-**Wrapped 2.5D (M7) (proposed, open: D69).** `tool_axis: { "wrapped": { "joint": "A" } }`
+**Wrapped 2.5D (M7, D69).** `tool_axis: { "wrapped": { "joint": "A" } }`
 lays the drawing on the cylinder of the wrap radius `r_w` about the joint's axis (the stock
 radius; an optional `radius` would be additive): the drawing's first coordinate runs along the
 axis, the second is arc length at `r_w`, heights are radial distances from that cylinder.
