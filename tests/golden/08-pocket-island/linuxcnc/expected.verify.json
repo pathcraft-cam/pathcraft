@@ -5,7 +5,7 @@
     "edge_offset_mm": 0.03535533905932738,
     "operations": [
       {
-        "cutting_moves": 624,
+        "cutting_moves": 344,
         "descending_max": {
           "at": [
             72.001,
@@ -29,7 +29,7 @@
           "column": 1,
           "deg": 180.0,
           "file": 0,
-          "line": 737,
+          "line": 270,
           "mean_axial_depth_mm": 1.6435124508519003
         },
         "name": "pocket"
@@ -39,10 +39,10 @@
   "files": [
     {
       "counts": {},
-      "moves": 1408,
+      "moves": 474,
       "name": "T1",
       "pass": true,
-      "removed_volume_mm3": 9803.819999996464
+      "removed_volume_mm3": 9803.819999997211
     }
   ],
   "findings": [],
