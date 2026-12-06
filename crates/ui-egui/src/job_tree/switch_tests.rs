@@ -274,32 +274,34 @@ fn h_hides_and_p_switches_the_selected_operation() {
     );
 }
 
-/// The inspector has the operation's *In program* switch too: toggled while the operation is
-/// in the program, a click runs the same `op.update` of `enabled` at once. Edits not yet applied
-/// in the editor stay when either switch is clicked, and its Apply keeps the operation off.
+/// The operation's inspector has no *In program* switch and no status: its row in the job tree,
+/// always in view, holds both (the owner's testing). The row's switch runs one `op.update` of
+/// `enabled`; edits not yet applied in the inspector stay, and its Apply keeps the operation
+/// off.
 #[test]
-fn the_inspector_has_the_switch_and_keeps_its_edits() {
+fn the_rows_switch_keeps_the_inspectors_edits() {
     let (mut h, ..) = calculated();
     click(&mut h, "Operation op-1");
     h.get_by_label("Close operation");
-    assert_eq!(toggled(&h, IN_PROGRAM), Some(Toggled::True));
+    assert!(h.query_by_label("In program").is_none());
+    assert!(h.query_by_label_contains("Status: ").is_none());
+    h.get_by_label_contains("Tool axis: ");
     Script::new(&mut h).type_into("Cut feed (mm/min)", "777");
     // Leaving the feed's field for the switch checks it (M2b.20: `job.validate`, sending
     // nothing); the switch sends itself alone.
-    let ran: Vec<(String, Value)> = click(&mut h, IN_PROGRAM)
+    let ran: Vec<(String, Value)> = click(&mut h, "Switch off operation op-1")
         .into_iter()
         .filter(|(id, _)| id != "job.validate")
         .collect();
     assert_eq!(ran, switched("op-1", false));
     assert!(!on(&h, "op-1"));
-    assert_eq!(toggled(&h, IN_PROGRAM), Some(Toggled::False));
-    // What the switched-off status means, in its tooltip and description (M2d.3).
-    let status = h
-        .query_all_by_label_contains("Status: ")
-        .find_map(|n| n.accesskit_node().description())
-        .unwrap_or_default();
-    assert_eq!(status, crate::editors::OP_DISABLED);
-    assert!(status.contains("The In program switch"));
+    // What the switched-off status means, in the row's tooltip under its status (M2d.3).
+    h.get_by_label("Operation op-1").hover();
+    h.run();
+    h.get_by_label_contains(&format!(
+        "Status: switched off\n{}",
+        crate::job_tree::OP_DISABLED
+    ));
     // The typed feed is still there, and Apply sends it alone.
     let applied = click(&mut h, "Apply operation");
     let (id, params) = applied.last().cloned().unwrap();

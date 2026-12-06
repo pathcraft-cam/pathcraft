@@ -11,11 +11,26 @@ platform ([architecture §2](architecture.md#platforms-and-toolchain)), plus the
 exit criterion counts only once that full run on `main` is green, and is ticked with the tests or
 gate that prove it.
 
-CI (GitHub Actions, `.github/workflows/ci.yml`; the repository is private for now) has two tiers:
-a pull request runs the **quick check**, `cargo xtask ci --quick` (every gate but the full
-`cargo test`; the golden and corpus gates still run every corpus job), and every push to `main`
-runs the **full** `cargo xtask ci`. The full local run before a pull request is ready is the gate
-for tests; a red `main` is fixed before any other work. `owner-paths` refuses a pull request that
+CI (GitHub Actions; the repository is private for now) has three parts (owner, 2026-12-06,
+D80). A pull request that is ready for review runs the **quick check**, `cargo xtask ci --quick`
+(every gate but the full `cargo test` and the STEP corpus; the golden and corpus gates still run
+every corpus job; `.github/workflows/ci.yml`). The **full gate**, the full `cargo xtask ci` with
+the STEP corpus (read with a read-only deploy key; the run fails when that gate cannot run) and
+cargo deny, runs once per batch in the label-driven **merge queue**
+(`.github/workflows/queue.yml`, [workflow.md](workflow.md#merge-queue)) on the batch merged onto
+`main` in the runner, and lands a green batch itself, in one push of the re-created merges
+onto the batch's base, without force and only with the tested tree, so that `main` gets exactly
+the tested tree or nothing (owner, 2026-12-06, D83: the owner's `merge-queue` label is the approval, because GitHub's merge
+queue, auto-merge and approving reviews are not available here). The queue's push starts no
+push run and needs none, since `main`'s tree is then exactly the tree the full gate passed. A
+push to `main` that a hand merge starts runs the
+full gate again as the fail-safe, unless every merge since a batch's base came from that one
+tested batch. Before marking a pull request ready, its author runs
+`cargo xtask ci --quick` and the tests of the crates it changes. Why: the full suite takes about
+45 minutes on a 4-vCPU runner, the same as locally; running it once per batch instead of per pull
+request and again on `main` keeps runs from repeating, and a merge queue of GitHub's own is not
+available for a user account's private repository. The owner accepts that a partly merged batch
+leaves intermediate states of `main` untested. A red `main` is fixed before any other work. `owner-paths` refuses a pull request that
 mixes the oracle's paths with other files (D35). While the repository is private, pull requests
 run Linux x86_64, Windows x86_64 and wasm, and `main` plus a nightly run cover the full Tier 1
 and Tier 2 matrix. The Linux jobs run on Ubicloud's runners (4 vCPU, through the Ubicloud GitHub
@@ -23,8 +38,8 @@ app), the Windows and macOS jobs on GitHub's; the check names stay those of GitH
 
 **Reduced CI (D46, temporary).** Until Actions minutes are available again, CI runs only the
 `gates` job on Linux x86_64 plus `owner-paths`; the repository variable `FULL_CI` set to `true`
-brings the other jobs back. Meanwhile every pull request runs the full `cargo xtask ci` (with
-`cargo deny`) locally and says so in its description, and no exit criterion is ticked.
+brings the other jobs back. Cargo deny is part of the full gate (D80): it runs in the merge queue
+and on pushes to `main` the queue did not gate. No exit criterion is ticked meanwhile.
 
 Estimates are **agent-hours** (one coding agent with tool access, tests and review fixes
 included). So far they run 5–8× high: read them as relative sizes until they are recalibrated at
@@ -259,7 +274,7 @@ fold chevron of a selected tree row, the bottom panel's height per tab).
 | M2c.9 | A ribbon of buttons: no input fields, drop-downs or checkboxes in it; the machine is chosen on the Machine node, a file's units (inches) at import and in the part's inspector, the typed-path fields go (the UI tests use the fake file dialog) | 6 | ✓ #161 (3.2 h) |
 | M2c.10 | One setup stays quiet: a new job has its setup from the start, and the job tree shows the setup level only once there are two; the rest of the UI says "setup" only then | 8 | ✓ #184 (1.9 h) |
 | M2c.11 | Nothing selected: a click into empty space in the job tree or the 3D view clears the selection, and the inspector shows the job's overview (name, machine, parts, setups, each program's state) | 4 | ✓ #166 (1.2 h) |
-| M2c.12 | Selection filter (owner, 2026-11-04): a filter button in the 3D view (an icon with a popover, not a permanent panel) chooses which kinds a click and the hover highlight pick: parts, drawing contours, toolpath segments (later STEP faces and edges, stock, fixtures and keep-outs; locked parts with M5's nesting); the button marks a filter that is not "everything". While an operation's geometry is chosen the filter switches to what that operation can use (contours for profile and pocket, circles for drilling, a part for facing): the kinds it cannot use are greyed out and cannot be switched on, and the user chooses freely among the ones it can; leaving the geometry choice restores the filter before it. The pick rules of M2b.6 apply within the filter | 6 | ✓ #182 (1.4 h) |
+| M2c.12 | Selection filter (owner, 2026-12-06): while an operation's geometry is chosen (M2d.1), the mode's banner shows one chip per kind that operation can use (contours, circles, later STEP faces and edges), all on at the start; a chip switched off leaves its kind out of the click and the hover. With one usable kind, no chip. Outside the geometry mode there is no filter: the pick rules of M2b.6 decide | 6 | ✓ #182 (1.4 h) |
 
 Exit criteria:
 - [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id` and the byte-identical pocket script pass.
@@ -278,7 +293,7 @@ in the operations that use it rather than in the job tree. Every action stays a 
 
 | ID | Work package | h | Done |
 |---|---|---|---|
-| M2d.1 | Geometry selection mode: *Select geometry* in an operation's editor starts a mode in the 3D view in which a click on a contour adds it to the operation's selection and a click on a selected one removes it, the selected ones drawn in the accent; *Done* and *Cancel* end it (Escape cancels); the editor shows what is selected (a short list or a count), never a typed list of numbers; applied with the editor's Apply, one undo step. M2c.12's selection filter switches to what the operation can use while this mode is on | 10 | ✓ #174 (1.9 h) |
+| M2d.1 | Geometry selection mode: *Select geometry* in an operation's editor starts a mode in the 3D view in which a click on a contour adds it to the operation's selection and a click on a selected one removes it, the selected ones drawn in the accent; *Done* and *Cancel* end it (Escape cancels); the editor shows what is selected (a short list or a count), never a typed list of numbers; applied with the editor's Apply, one undo step. While this mode is on, the banner's chips choose among the kinds the operation can use (M2c.12) | 10 | ✓ #174 (1.9 h) |
 | M2d.2 | The cut region while choosing: the area an operation would cut (a pocket's region, a profile's side) shaded in the 3D view while its geometry is chosen, from a read-only engine command | 8 | ✓ #179 (1.4 h) |
 | M2d.3 | A quieter ribbon and inspector: notes under buttons and fields (e.g. *New job*'s machine, *Import*'s formats) go into tooltips; no *Show parts* or other ribbon buttons that only select a job tree node | 4 | ✓ #183 (1.8 h) |
 | M2d.4 | Switch an operation on and off from the job tree: an eye beside the bin; switched off, the operation is hidden in the 3D view at once and its setup is out of date, so export runs the "Program out of date – recalculate?" prompt (D61) and the exported program is one the oracle verified without it; the switch leaves the inspector | 5 | ✓ #175 (1.8 h) |
@@ -396,7 +411,7 @@ open M5 packages.
 | ID | Work package | h | Done |
 |---|---|---|---|
 | M2g.1 | Keep-down links (`retract: keep_down`, architecture §3): between two chains of a drop-cutter or waterline toolpath, a link no longer than its budget (from the tool's diameter) follows the drop-cutter surface of the part plus its allowance, as feed moves at the cut feed within the machine's limits. It is never a straight chord across a convex surface. Descents into uncut material stay within the tool's ramp limit, else the link is a full retract. Waterline levels start near the previous level's end. The UI's new drop-cutter, waterline and profile operations (profile: the owner, 2026-12-06; a profile stays down between the levels of a closed loop) and `17-hemisphere-r25` use it; the schema's default stays `full`. The golden is reviewed, the oracle judges the links like cuts, and the retracts and cycle time are measured before and after | 12 | |
-| M2g.2 | The eye only hides: the eye of an operation's and a part's row hides or shows its toolpath or part in the 3D view and changes no status, undo step or job file. An *In program* switch on the operation's row and in its inspector runs the `op.update` of `enabled` as M2d.4's eye did. The context menus offer both, and the keys stay one each, named in the tooltips | 8 | |
+| M2g.2 | The eye only hides: the eye of an operation's and a part's row hides or shows its toolpath or part in the 3D view and changes no status, undo step or job file. An *In program* switch on the operation's row (only there, owner 2026-12-06) runs the `op.update` of `enabled` as M2d.4's eye did. The context menus offer both, and the keys stay one each, named in the tooltips | 8 | |
 | M2g.3 | Precise out-of-date: the engine says, for the job as it stands, which operations' plans the session's plan cache does not hold (M2e.13's keys). Only those show *out of date*; the setup's program shows *to verify* when only the posted and verified program is stale. Switching off an operation leaves those before it and those that do not read the material as they were | 6 | |
 | M2g.4 | Bins always shown: every row's bin is drawn dimmed, at full strength while its row is hovered or selected, hidden while dragging as now, with room kept between the eye or switch and the bin | 2 | |
 | M2g.5 | The inspector's footer: *Apply* (*Add*), *Reset all* and *Close*. *Close* with unapplied changes asks *Apply*, *Discard* or keep editing. Each highlighted field has a reset arrow beside it that returns it to its last applied value, form-local with no command; its tooltip names the value | 6 | |
@@ -485,7 +500,7 @@ Exit criteria:
 - [ ] Rest machining after a 6 mm rough with a 2 mm tool: coverage ≥ 99.5 % and removed volume = the analytic remaining volume ±2 %.
 - [ ] Cycle-time estimate within ±10 % of the times measured on two real machines (owner-provided logs).
 
-## M5 — v1.0 release (≈ 240 h)
+## M5 — v1.0 release (≈ 273 h)
 
 Blocked by: — (packages: M5.2, M5.11 and M5.22 wait for the oracle-only
 session the owner assigns and for its tolerance values; M5.23, M5.24 and M5.25 each for the
@@ -524,6 +539,20 @@ the owner (2026-11-02):
 * **Engraving projected onto a surface** (≈ 12 h, after the flat laser): a drawing projected
   along Z onto a mesh or STEP part, for a cutter (drop-cutter along the path, at the engraving
   depth) and for the laser (focus height following the surface).
+* **V-carve inlays** (≈ 33 h; added by the owner, 2026-12-06, D79): a pocket (female) and a
+  plug (male) cut from the mirrored design and glued together. One job holds two setups, the
+  pocket board and the plug board, with the same drawing placed mirrored in the plug's. The
+  pocket is an ordinary flat-bottom `vcarve`. The plug is a `vcarve` linked to it by an additive
+  `inlay: { of, glue_gap, depth, margin }`: at planning time it takes the pocket operation's
+  regions (mirrored, and inverted within `margin`), its V-bit and its floor depth `Df`, and cuts
+  with the start depth `S = Df − glue_gap`, so its walls meet the drawn outline at `S` below its
+  top. Only the plug's own values are stored on it; an edit of the pocket moves the plug at the
+  next plan. Rejected (D79): one operation across both setups (an operation belongs to one setup,
+  stock, WCS and program) and a template expanded into plain operations (the first edit breaks
+  the link). The clearing pockets derive their wall allowance from the V-carve they serve. A fit
+  check compares the two carvings depth by depth, reports the smallest gap and refuses
+  interference. The oracle's reference derives the V-carved shape first (D33: oracle packages
+  land before the generators they judge).
 
 * **Release packaging** (≈ 26 h; added by the owner, 2026-11-03). The two executables
   (`pathcraft`, and `pathcraft-cli`, also the MCP server) find the machine library and the
@@ -591,6 +620,11 @@ M5.25, 20 h together) leave the total.
 | M5.34 | User guide on the site: installing and the first start per platform (unsigned builds), from a part to a verified program in the app and the CLI, a page per workflow (2.5D, 3D, V-carving, engraving and text, PCB, nesting, laser), choosing a machine and controller; its command lines run as tests (after M5.33 and the operations it describes) | 8 | |
 | M5.35 | MCP tool docs and the agent tutorial: every tool's description, parameters and examples complete (a test refuses a command without a summary, a body and an example), and a tutorial that takes an agent from a part to verified G-code over `pathcraft-cli mcp`, its calls replayed as a test against the stdio server (after M5.33) | 6 | |
 | M5.36 | Own ISO 10303-21 reader for STEP import (owner, 2026-11-23, D51): the exchange structure parsed by PathCraft's own bounded reader under the existing entity mapping, ruststep and its dependencies removed, the `catch_unwind` boundary and the RUSTSEC ignore dropped, STEP built for wasm | 10 | |
+| M5.37 | Oracle (oracle-only session, D33; assigned by the owner, D79): `pathcraft-reference` derives the shape a `vcarve` leaves (walls at the bit's angle from the regions' outlines, the depth limits, flat bottom and start depth), so a V-carving setup from a drawing runs without a `verify_part`; injected faults (a wall cut past the outline, a floor too deep) caught at their line; the tolerance values the owner's | 10 | |
+| M5.38 | `vcarve` start depth: the walls meet the outline `start_depth` below the stock top and the cone cuts above it, the depth limits and flat-bottom mode measured from it; `heights.top` stays the stock top (after M5.8; merges after M5.37) | 6 | |
+| M5.39 | Inlays in the job and engine (D79): the plug's `inlay` link (additive, D27), its derived regions, V-bit and start depth, the clearing pockets' derived allowance, validation (another bit, `glue_gap` above `Df`, a plug floor too close to `S`), the fit check; CLI and MCP (after M5.38) | 8 | |
+| M5.40 | Inlays in the app: an *Inlay* action on a V-carving that adds the plug setup, the mirrored placement, the plug and its pockets; the plug's inspector shows the shared values read-only, set on the pocket (after M5.39) | 6 | |
+| M5.41 | Inlay corpus pair: a design with sharp corners and an island letter, pocket and plug in one job, both verified, and a fit test (after M5.39) | 3 | |
 
 Exit criteria:
 - [ ] Every corpus part × every applicable op × every v1 dialect: 0 errors (`cargo xtask verify-corpus`, M5.21); the floors in `corpus/` are all at or above M4 values.
@@ -604,6 +638,7 @@ Exit criteria:
 - [ ] Clean `cargo deny`, complete ATTRIBUTION.md, reproducible release builds (two builders, same hash).
 - [ ] Release packaging: a test starts the app and the CLI in an empty directory with no `PATHCRAFT_*` variables, and both find the built-in machine library and examples; on a clean Windows, Linux and macOS machine the package installs, starts from the menu, runs the corpus pocket job to a verified program, and uninstalls without leftovers outside the configuration directory; every release asset has its published checksum.
 - [ ] V-carving on corpus text and a drawing with sharp inside corners, with and without flat bottom: 0 gouges; wall depth within `tol.gouge` of the analytic V depth; every place neither tool reaches is a warning with its location (a test removes the corner cleanup and checks the warnings appear).
+- [ ] Inlays: the corpus pair's pocket and plug both pass the oracle with 0 gouges against the derived V-carved shapes; the plug's walls match the pocket's, depth by depth, within `tol.gouge` once mirrored and lowered by `S`, with no interference; a plug whose pocket changes depth or bit plans again without an edit of its own.
 - [ ] Nesting a corpus sheet of mixed DXF, SVG and mesh parts: the oracle finds 0 gouges in any neighbouring part, every gap is at least the set separation, and the same stored job gives byte-identical G-code on every platform.
 - [ ] Laser: injected faults (beam on during a rapid, power above the machine's range, a program ending with the beam on) are each caught at their line; the laser corpus part passes the oracle.
 
@@ -733,6 +768,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
   the owner's decision; publishing adds a deploy job with its own permissions.
 - Reinstate the full CI (D46): set `FULL_CI` to `true`, check the first full run on `main`, then
   remove the D46 switch from `.github/workflows/ci.yml` and the "Reduced CI" paragraph above.
+- Until then no scheduled full run checks `main`: the nightly run needs `FULL_CI`. A queue
+  landing does not need one (D83: `main`'s tree is then the tree the full gate passed); a
+  scheduled run only catches drift (toolchain, dependencies, the corpus). A scheduled `gates`
+  run on Linux x86_64 alone is the owner's choice.
 - Arm runners (`ubuntu-24.04-arm`, `windows-11-arm`) may be unavailable to a private repository
   on the free plan; check the first full run and adjust the matrix or the Tier 1/Tier 2 promise.
 - Going public (after the D1 trademark check) ends the CI split and enforces `CODEOWNERS` review
@@ -861,6 +900,12 @@ Items that belong to no work package yet. Remove an item when a package takes it
   (`strategy::material`), which a `rest` raster reads, would let it and a plain raster stop lower.
 - Oracle run time for rounded cutters (oracle path): one waterline loop of about 200 moves takes
   about 90 s with a bull-nose in the test build; the waterline tests are the suite's slowest.
+- Adaptive Z-level roughing of `17-hemisphere-r25` (8 mm flat, allowances 0.4, from the corpus
+  stock to the block) fails at stepover 0.15 and step-down 0.5: "the material the levels left: a
+  boolean operation failed to close a boundary near (49.38, 26.08)", after every `OFF_TRIES`
+  retry of `zlevel::adaptive::off`. Its kept pieces are grown one by one and the grown pieces
+  overlap (two come within about 0.07 mm of each other beside the face's hole edge), which the
+  difference with the face does not take; uniting them before the difference is the fix to try.
 
 **Rest machining and feed modulation**
 
@@ -979,6 +1024,11 @@ Items that belong to no work package yet. Remove an item when a package takes it
   reads only a level's own material: material an earlier setup left hanging over a void (a
   flipped setup) drops out of what the next level is checked against, and a pass through the
   void under it is not measured, so a lower level can still cut it deeper than a step.
+- Adaptive passes on Z-levels fail on a plain part: `corpus/17-hemisphere-r25` with its rough
+  at `heights.step_down` 1.0 (an 8 mm flat end mill, `adaptive.stepover` 0.2, allowances
+  0.4 mm) returns `invalid_value` at `/setups/0/operations/0/geometry`: "the level at z = -5:
+  removing the swept material: a boolean operation failed to close a boundary near
+  (15.64, 44.58)". The corpus job runs at step-down 2 and stepover 0.3, which does not hit it.
 
 **V-carving (`strategy::vcarve`)**
 

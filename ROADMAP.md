@@ -42,7 +42,7 @@ has every package done.
 | M2g | UI review 4 (D77): the eye only hides, precise out-of-date, bins shown, inspector reset and close, selection on the body, lay flat on hull facets, keep-down links, one program bar | not started | — |
 | M3 | 3D finishing and roughing, STEP and 3MF import | packages done; the exit criteria wait for the full CI (D46) and a corpus credential for CI | — |
 | M4 | Adaptive clearing (Stage A) and rest machining | under way | — |
-| M5 | v1.0 release: v1 controllers, machine library, V-carving, nesting, laser engraving, unsigned installers | not started | — |
+| M5 | v1.0 release: v1 controllers, machine library, V-carving and inlays, nesting, laser engraving, unsigned installers | not started | — |
 | M6 | Indexed 4th axis (3+1) | not started | — |
 | M7 | Wrapped and simultaneous 4th axis, wrapped laser engraving | not started | — |
 

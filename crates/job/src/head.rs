@@ -55,6 +55,7 @@ impl OpKind {
             | OpKind::Engrave(_)
             | OpKind::Vcarve(_)
             | OpKind::Chamfer(_) => Head::Spindle,
+            OpKind::LaserLine(_) | OpKind::LaserFill(_) => Head::Laser,
         }
     }
 }

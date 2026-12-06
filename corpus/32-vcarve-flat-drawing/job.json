@@ -172,8 +172,8 @@
           },
           "feeds": {
             "rpm": 24000,
-            "cut": 200,
-            "plunge": 80
+            "cut": 576,
+            "plunge": 172
           },
           "heights": {
             "bottom": -2,

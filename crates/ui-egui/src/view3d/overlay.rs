@@ -67,21 +67,19 @@ pub fn triad_rect(canvas: egui::Rect) -> egui::Rect {
 }
 
 /// The least width a banner over the canvas (geometry selection, *Lay flat*, *Move / turn*)
-/// takes between the view cube and the selection filter's button; with less room it goes under
-/// the cube instead (M2g.11).
+/// takes right of the view cube; with less room it goes under the cube instead (M2g.11).
 pub const BANNER_MIN: f32 = 160.0;
 
 /// Where a banner over `canvas` goes, at most `max_width` wide: along the top between the view
-/// cube's square and the selection filter's button, centred in the room there, or under the
-/// cube's square across the canvas where that room is narrower than [`BANNER_MIN`]. Its height
+/// cube's square and the canvas's right edge, centred in the room there, or under the cube's
+/// square across the canvas where that room is narrower than [`BANNER_MIN`]. Its height
 /// is the rest of the canvas; the banner takes what it needs from the top.
 pub fn banner_rect(canvas: egui::Rect, max_width: f32) -> egui::Rect {
     let m = theme::space::M;
     let inner = canvas.shrink(m);
     let triad = triad_rect(canvas);
-    let filter = super::filter_rect(canvas);
     let left = inner.left().max(triad.right() + m);
-    let right = inner.right().min(filter.left() - m);
+    let right = inner.right();
     let room = (right - left).max(0.0);
     let (left, room, top) = if room >= BANNER_MIN.min(max_width) {
         (left, room, inner.top())
