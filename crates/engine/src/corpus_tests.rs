@@ -789,6 +789,7 @@ fn engraved_plate() -> Mesh {
             cuts.push(Cut {
                 removal: Removal::Inside(band_outline(&pts, closed, r + LINEAR_TOL)),
                 bottom,
+                part: None,
             });
         }
     }
