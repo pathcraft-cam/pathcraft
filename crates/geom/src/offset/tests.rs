@@ -1606,7 +1606,9 @@ fn offset_cases_for_comparison() {
                     Ok(r) => {
                         let mut a: Vec<f64> = r.iter().filter_map(Polyline::signed_area).collect();
                         a.sort_by(f64::total_cmp);
+                        let valid = crate::regions_from_loops(&r).is_ok();
                         println!("CMP {name} {case} {step} ok {a:?}");
+                        println!("VAL {name} {case} {step} {valid}");
                         cur = Some(r);
                     }
                     Err(e) => println!("CMP {name} {case} {step} err {e}"),
