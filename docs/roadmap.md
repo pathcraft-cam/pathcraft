@@ -943,6 +943,11 @@ Items that belong to no work package yet. Remove an item when a package takes it
   reads only a level's own material: material an earlier setup left hanging over a void (a
   flipped setup) drops out of what the next level is checked against, and a pass through the
   void under it is not measured, so a lower level can still cut it deeper than a step.
+- Adaptive passes on Z-levels fail on a plain part: `corpus/17-hemisphere-r25` with its rough
+  at `heights.step_down` 1.0 (an 8 mm flat end mill, `adaptive.stepover` 0.2, allowances
+  0.4 mm) returns `invalid_value` at `/setups/0/operations/0/geometry`: "the level at z = -5:
+  removing the swept material: a boolean operation failed to close a boundary near
+  (15.64, 44.58)". The corpus job runs at step-down 2 and stepover 0.3, which does not hit it.
 
 **V-carving (`strategy::vcarve`)**
 
