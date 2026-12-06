@@ -2588,6 +2588,45 @@ impl<'a> Run<'a> {
                 .detail(format!("area_mm2={region_area}")),
             );
         }
+        // Parts the declared tabs should hold (step 4b, #335; proposed, open for the owner):
+        // material at a tab's top joined to the stock's edge, at most `tol.gouge` below it.
+        match crate::hold::unheld_parts(hm, &part_h, &e.ignore_regions, self.tol.gouge_mm, cancel) {
+            Ok(free) => {
+                for u in free {
+                    let (fi, line, column) = u
+                        .cut_tag
+                        .checked_sub(1)
+                        .and_then(|t| self.moves.get(t as usize))
+                        .copied()
+                        .unwrap_or((0, 0, 0));
+                    col.push(
+                        Finding::new(
+                            code::PART_NOT_HELD,
+                            Severity::Warn,
+                            format!(
+                                "a part beside a tab is cut free: its material at the tab's top \
+                                 (z = {} mm) does not reach the stock's edge ({} mm² free)",
+                                u.level, u.area_mm2
+                            ),
+                        )
+                        .at_line(fi, line, column)
+                        .point(u.at[0], u.at[1], u.at[2])
+                        .value(u.area_mm2)
+                        .limit(u.level)
+                        .detail(format!("area_mm2={}", u.area_mm2)),
+                    );
+                }
+            }
+            Err(crate::hold::HoldError::Cancelled) => return Err(Cancelled),
+            Err(crate::hold::HoldError::TooLarge(n)) => col.push(
+                Finding::new(
+                    code::UNSUPPORTED,
+                    Severity::Block,
+                    format!("the tab hold check cannot index {n} cells"),
+                )
+                .value(n as f64),
+            ),
+        }
         Ok(met)
     }
 }
