@@ -1,8 +1,11 @@
-# Two tiers (docs/roadmap.md, "CI"): a pull request runs the quick check
-# (`cargo xtask ci --no-deny --quick`: every gate but the full `cargo test`; the golden and
-# corpus gates still run the corpus), and every push to main runs the full
-# `cargo xtask ci --no-deny` as the fail-safe. Contributors run the full `cargo xtask ci` (with
-# cargo deny) locally before a pull request is ready; a red main is fixed before anything else.
+# The gate (docs/roadmap.md, "CI"; D80): a pull request that is ready for review runs the full
+# `cargo xtask ci --no-deny` with the STEP corpus checked out (`step-corpus` must run), plus
+# cargo deny in its own job; a green run is what lets it merge. Every push to main runs the same
+# again as the fail-safe. Contributors run `cargo xtask ci --quick` and the tests of the crates
+# they changed locally before marking a pull request ready; a red main is fixed before anything
+# else. The corpus (p3rd1x/pathcraft-corpus, private) is read with the read-only deploy key in
+# the CORPUS_DEPLOY_KEY secret (an Actions secret, and a Dependabot secret for Dependabot's pull
+# requests); without it the run fails rather than skipping the gate.
 # Reduced CI (D46): while the Actions minutes are short, everything runs on Linux x86_64 only.
 # The other jobs, the other platforms and the nightly run come back when the repository variable
 # FULL_CI is set to "true"; reinstating the full CI is open in docs/roadmap.md.
@@ -117,12 +120,36 @@ jobs:
         with:
           # A Markdown-only run builds only xtask; its cache would be incomplete.
           save-if: ${{ steps.changes.outputs.markdown_only != 'true' }}
-      - name: quick check (pull request)
-        if: github.event_name == 'pull_request' && steps.changes.outputs.markdown_only != 'true'
-        run: cargo xtask ci --no-deny --quick
-      - name: full check (main, nightly, manual)
-        if: github.event_name != 'pull_request' && steps.changes.outputs.markdown_only != 'true'
-        run: cargo xtask ci --no-deny
+      # The STEP corpus for the `step-corpus` gate (D80), at the default branch, which contains
+      # the pinned commit (pins only move forward); the gate checks out nothing else.
+      - name: corpus deploy key present?
+        if: matrix.os == 'ubuntu-24.04' && steps.changes.outputs.markdown_only != 'true'
+        env:
+          KEY: ${{ secrets.CORPUS_DEPLOY_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::the CORPUS_DEPLOY_KEY secret is missing: the step-corpus gate cannot run (D80)"
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        if: matrix.os == 'ubuntu-24.04' && steps.changes.outputs.markdown_only != 'true'
+        with:
+          repository: p3rd1x/pathcraft-corpus
+          ssh-key: ${{ secrets.CORPUS_DEPLOY_KEY }}
+          persist-credentials: false
+          fetch-depth: 0
+          path: local/corpus
+      # The full check is the gate on every event (D80). On Linux x86_64 it must not skip the
+      # STEP corpus; a skipped gate is named in the output, which is kept and checked.
+      - name: full check
+        if: steps.changes.outputs.markdown_only != 'true'
+        shell: bash
+        run: |
+          cargo xtask ci --no-deny 2>&1 | tee ci.log
+          if [ "${{ matrix.os }}" = ubuntu-24.04 ] && grep -q '^step-corpus: not run' ci.log; then
+            echo "::error::step-corpus did not run (see the log above)"
+            exit 1
+          fi
       - name: disk after the checks
         if: always() && runner.os == 'Linux' && steps.changes.outputs.markdown_only != 'true'
         run: df -h / && du -sh target
@@ -179,8 +206,11 @@ jobs:
       - uses: bytecodealliance/actions/wasmtime/setup@v1
       - run: cargo xtask golden --wasi
 
+  # Part of the gate (D80): on every ready pull request and every push to main; the nightly run
+  # only with FULL_CI (D46).
   deny:
-    if: vars.FULL_CI == 'true' && github.event.pull_request.draft != true
+    if: (vars.FULL_CI == 'true' || github.event_name != 'schedule')
+      && github.event.pull_request.draft != true
     runs-on: ubicloud-standard-2-ubuntu-2404
     steps:
       - uses: actions/checkout@v7

@@ -11,11 +11,14 @@ platform ([architecture §2](architecture.md#platforms-and-toolchain)), plus the
 exit criterion counts only once that full run on `main` is green, and is ticked with the tests or
 gate that prove it.
 
-CI (GitHub Actions, `.github/workflows/ci.yml`; the repository is private for now) has two tiers:
-a pull request runs the **quick check**, `cargo xtask ci --quick` (every gate but the full
-`cargo test`; the golden and corpus gates still run every corpus job), and every push to `main`
-runs the **full** `cargo xtask ci`. The full local run before a pull request is ready is the gate
-for tests; a red `main` is fixed before any other work. `owner-paths` refuses a pull request that
+CI (GitHub Actions, `.github/workflows/ci.yml`; the repository is private for now) is the gate
+(owner, 2026-12-06, D80): a pull request that is ready for review runs the **full**
+`cargo xtask ci` with the STEP corpus (read with a read-only deploy key; the run fails when the
+gate cannot run) and cargo deny, and every push to `main` runs it again as the fail-safe.
+Before marking a pull request ready, its author runs `cargo xtask ci --quick` and the tests of
+the crates it changes. Why: the full suite takes about 45 minutes on a 4-vCPU runner, the same
+as locally, and each pull request gets its own runner instead of a serial local queue; a red
+`main` is fixed before any other work. `owner-paths` refuses a pull request that
 mixes the oracle's paths with other files (D35). While the repository is private, pull requests
 run Linux x86_64, Windows x86_64 and wasm, and `main` plus a nightly run cover the full Tier 1
 and Tier 2 matrix. The Linux jobs run on Ubicloud's runners (4 vCPU, through the Ubicloud GitHub
@@ -23,8 +26,8 @@ app), the Windows and macOS jobs on GitHub's; the check names stay those of GitH
 
 **Reduced CI (D46, temporary).** Until Actions minutes are available again, CI runs only the
 `gates` job on Linux x86_64 plus `owner-paths`; the repository variable `FULL_CI` set to `true`
-brings the other jobs back. Meanwhile every pull request runs the full `cargo xtask ci` (with
-`cargo deny`) locally and says so in its description, and no exit criterion is ticked.
+brings the other jobs back, except cargo deny, which is part of the gate (D80). No exit criterion
+is ticked meanwhile.
 
 Estimates are **agent-hours** (one coding agent with tool access, tests and review fixes
 included). So far they run 5–8× high: read them as relative sizes until they are recalibrated at

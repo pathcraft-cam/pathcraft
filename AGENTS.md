@@ -108,9 +108,10 @@ binaries, files, schema ids).
    and a package (`Mn.k`) nobody has claimed: no open pull request has the ID in its title and no
    branch carries it (`git branch -a --list '*<ID>*'`). Claim it with a **draft pull request**
    titled `<ID>: <summary>` on your first commit (without GitHub: your branch `<ID>-<slug>`).
-   Drafts run no CI; mark the pull request ready for review once local `cargo xtask ci` passes.
-   CI on a pull request is only the quick check (no full `cargo test`), so the full local run is
-   the gate for tests; `main` runs the full set after every merge. **A red `main` comes first:**
+   Drafts run no CI; mark the pull request ready for review once `cargo xtask ci --quick` and
+   the tests of the crates you changed pass locally. CI on a ready pull request then runs the
+   full `cargo xtask ci` with cargo deny and the STEP corpus, and that run is the gate (D80);
+   `main` runs the full set again after every merge. **A red `main` comes first:**
    while CI on `main` fails, the next work is the fix (a `chore:` pull request), and no package
    starts from the red commit.
    When every open package of a milestone waits on the owner, a package of the next milestone
@@ -160,10 +161,11 @@ No `Signed-off-by:` (D31); an agent adds its `Co-Authored-By:` trailer.
 
 ## Before you finish
 
-- [ ] `cargo xtask ci` passes. It runs fmt, clippy, tests, `layers`, `wasm-check`, `assets`,
-      `docs`, `golden`, the floors and `verify-corpus`, and `cargo deny` unless `--no-deny`; it
-      names any gate it skipped. Bless golden diffs only after reviewing them; raise the floors
-      you improved (`cargo xtask floors --raise`).
+- [ ] `cargo xtask ci --quick` and the tests of the crates you changed pass locally, and the
+      pull request's CI, the full `cargo xtask ci` (fmt, clippy, tests, `layers`, `wasm-check`,
+      `assets`, `docs`, `golden`, the floors, `verify-corpus`, `step-corpus`) and cargo deny, is
+      green (D80). Bless golden diffs only after reviewing them; raise the floors you improved
+      (`cargo xtask floors --raise`).
 - [ ] New behaviour has tests; a crash fix has a regression test.
 - [ ] A new dependency: licence file read and recorded in `ATTRIBUTION.md`; if it influences
       output, audited for `std` transcendental calls (architecture §10).
