@@ -248,17 +248,19 @@ fn meet(s: &Seg, t: &Seg, touch: bool) -> Vec<(Vec2, f64, f64)> {
 /// Whether the computed crossing `p` and the meeting point `q` (an end of one segment on the
 /// other, [`END_SNAP`]) are one meeting: at most [`ALONG_SNAP`] apart, with each segment
 /// within [`END_SNAP`] of the other at a quarter, the middle and three quarters of the way
-/// between them. Curves that run that close there are one within the tolerance, and the
-/// crossings between them are rounding (adaptive Z-level clearing on the corpus hemisphere: a
-/// tool circle nearly on an arc of the material, both meeting the next arc at a shallow angle,
-/// put the computed crossing 1.2e-6 mm from the end, and the boundary could not be closed).
+/// from `q` to `p`, and as far again and twice as far past `p` (within the segments). Curves
+/// that run that close there are one within the tolerance, and the crossings between them are
+/// rounding (adaptive Z-level clearing on the corpus hemisphere: a tool circle nearly on an arc
+/// of the material, both meeting the next arc at a shallow angle, put the computed crossing
+/// 1.2e-6 mm from the end, and the boundary could not be closed). Curves that part just past
+/// `p` cross there for real, however close they run before it (a corner arc of 2 µm radius).
 fn runs_together(s: &Seg, t: &Seg, q: (Vec2, f64, f64), p: (Vec2, f64, f64)) -> bool {
     if (q.0 - p.0).length() > ALONG_SNAP {
         return false;
     }
-    [0.25, 0.5, 0.75].into_iter().all(|f| {
-        let on_s = s.at(q.1 + (p.1 - q.1) * f);
-        let on_t = t.at(q.2 + (p.2 - q.2) * f);
+    [0.25, 0.5, 0.75, 1.5, 2.0].into_iter().all(|f| {
+        let on_s = s.at((q.1 + (p.1 - q.1) * f).clamp(0.0, 1.0));
+        let on_t = t.at((q.2 + (p.2 - q.2) * f).clamp(0.0, 1.0));
         t.distance(on_s) <= END_SNAP && s.distance(on_t) <= END_SNAP
     })
 }

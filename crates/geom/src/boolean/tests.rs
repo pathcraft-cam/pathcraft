@@ -1987,9 +1987,13 @@ fn a_circle_nearly_on_an_arc_meeting_the_next_at_a_shallow_angle_closes() {
     .unwrap();
     let b = [Region::new(circle, vec![]).unwrap()];
     let res = difference(&a, &b, OffsetLimits::default()).unwrap();
-    // What the circle covers of `a` is gone, the rest stays: the area of `a` less their
-    // overlap, measured on a grid of points.
-    let (lo, hi) = (v(9.0, 39.0), v(26.0, 47.5));
+    // What the circle covers of `a` is gone, the rest stays.
+    assert_difference_on_grid(&a, &b, &res, v(9.0, 39.0), v(26.0, 47.5));
+}
+
+/// The number of points of a 400 × 400 grid over `lo`..`hi` where `res` disagrees with `a`
+/// less `b`, asserted to be none.
+fn assert_difference_on_grid(a: &[Region], b: &[Region], res: &[Region], lo: Vec2, hi: Vec2) {
     let n = 400;
     let mut wrong = 0;
     for i in 0..n {
@@ -1998,11 +2002,48 @@ fn a_circle_nearly_on_an_arc_meeting_the_next_at_a_shallow_angle_closes() {
                 lo.x + (hi.x - lo.x) * (i as f64 + 0.5) / n as f64,
                 lo.y + (hi.y - lo.y) * (j as f64 + 0.5) / n as f64,
             );
-            let want = inside(&a, p) && !inside(&b, p);
-            if inside(&res, p) != want {
+            let want = inside(a, p) && !inside(b, p);
+            if inside(res, p) != want {
                 wrong += 1;
             }
         }
     }
     assert_eq!(wrong, 0, "{wrong} of {} grid points", n * n);
+}
+
+/// A crossing a little past the end of a corner arc of 2 µm radius is real, though the curves
+/// run within `END_SNAP` of each other between the end and the crossing: they part just past
+/// it (`isect`'s `runs_together` looks past the crossing too). A rectangle with such corners
+/// less a circle over one of them.
+#[test]
+fn a_crossing_just_past_a_micrometre_corner_arc_is_kept() {
+    let vert = |x: f64, y: f64, bulge: f64| Vertex { p: v(x, y), bulge };
+    let (r, k) = (2e-6, 0.41421356237309503);
+    let rounded = Polyline::new(
+        vec![
+            vert(r, 0.0, 0.0),
+            vert(10.0 - r, 0.0, k),
+            vert(10.0, r, 0.0),
+            vert(10.0, 6.0 - r, k),
+            vert(10.0 - r, 6.0, 0.0),
+            vert(r, 6.0, k),
+            vert(0.0, 6.0 - r, 0.0),
+            vert(0.0, r, k),
+        ],
+        true,
+    )
+    .unwrap();
+    let a = [Region::new(rounded, vec![]).unwrap()];
+    let circle = Polyline::new(
+        vec![
+            vert(10.178652679275778, 5.953995948950588, 1.0),
+            vert(9.39907557539027, 3.666320743926846, 1.0),
+        ],
+        true,
+    )
+    .unwrap();
+    let b = [Region::new(circle, vec![]).unwrap()];
+    let res = difference(&a, &b, OffsetLimits::default()).unwrap();
+    assert!((area(&res) - 57.2037).abs() < 1e-4, "{}", area(&res));
+    assert_difference_on_grid(&a, &b, &res, v(-0.5, -0.5), v(10.5, 6.5));
 }
