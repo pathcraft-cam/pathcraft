@@ -1044,3 +1044,42 @@ fn axis_set_names_the_first_motion_that_sets_each_axis() {
     let p = ok("G21 G17 G90 G91.1\nG2 X2 Y0 I1 J0 F100\nM30\n");
     assert!(p.axis_set[0].is_some() && p.axis_set[1].is_some() && p.axis_set[2].is_none());
 }
+
+/// Laser mode (M5.11): S is the beam's power, M4 dynamic power, M5 off; the events stay
+/// `Spindle` events with `rpm` holding S. M3 (constant power) warns.
+#[test]
+fn laser_mode_reads_s_as_power_and_warns_on_m3() {
+    let p = Profile::grbl_1_1().laser_mode();
+    let text = "G21 G90 G17\nM4 S0\nG1 X1 F600 S6000\nG0 X2 S0\nM5\n";
+    let prog = run_with(text, &p, &machine()).unwrap();
+    assert!(prog.warnings.is_empty(), "{:?}", prog.warnings);
+    let beams: Vec<(f64, SpindleDir)> = prog
+        .events
+        .iter()
+        .filter_map(|e| match e.kind {
+            EventKind::Spindle { rpm, dir } => Some((rpm, dir)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        beams,
+        vec![
+            (0.0, SpindleDir::Ccw),
+            (6000.0, SpindleDir::Ccw),
+            (0.0, SpindleDir::Ccw),
+            (0.0, SpindleDir::Off)
+        ]
+    );
+    // M3 warns in laser mode only.
+    let m3 = "G21 G90 G17\nM3 S1000\nG1 X1 F600\nM5\n";
+    let w = run_with(m3, &p, &machine()).unwrap().warnings;
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert_eq!(w[0].code, code::W_LASERM3);
+    assert_eq!(w[0].line, 2);
+    assert!(
+        run_with(m3, &Profile::grbl_1_1(), &machine())
+            .unwrap()
+            .warnings
+            .is_empty()
+    );
+}

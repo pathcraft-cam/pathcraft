@@ -14,6 +14,8 @@
 //! - The 3D corpus (M3.11): meshes generated here (columns, a height field, the hemisphere), and
 //!   faults injected into their programs caught at their line; M3's exit criteria on them are
 //!   in `corpus_3d_tests`.
+//! - The M4 corpus (M4.12): pockets for adaptive clearing and a rest part; M4's exit criteria on
+//!   them are in `corpus_m4_tests`.
 //!
 //! Corpus floors are compared by `cargo xtask verify-corpus`, which runs the CLI.
 
@@ -1315,6 +1317,79 @@ const ENTRIES_CARVED: &[Entry] = &[
     },
 ];
 
+/// The M4 corpus (M4.12): pockets cleared by `adaptive` within its engagement target (open
+/// beside the stock, a slot, sharp corners, around an island) and a pocket for rest machining
+/// (a 6 mm rough, a 2 mm rest pass). M4's exit criteria on them are in `corpus_m4_tests`.
+const ENTRIES_M4: &[Entry] = &[
+    Entry {
+        // The job places the drawing at x = 0 of the stock: the pocket runs 8 mm past the
+        // stock's edge, so it is open there. The two corners at its closed end are rounded.
+        name: "23-adaptive-open",
+        part: Source::Dxf(|| {
+            let q = quarter();
+            dxf(
+                4,
+                &[vec![
+                    (-8.0, 0.0, 0.0),
+                    (34.0, 0.0, q),
+                    (38.0, 4.0, 0.0),
+                    (38.0, 20.0, q),
+                    (34.0, 24.0, 0.0),
+                    (-8.0, 24.0, 0.0),
+                ]],
+                &[],
+            )
+        }),
+    },
+    Entry {
+        // 5 mm of room for the 6 mm tool's centre across the slot.
+        name: "24-adaptive-slot",
+        part: Source::Dxf(|| dxf(4, &[slot(0.0, 0.0, 30.0, 11.0)], &[])),
+    },
+    Entry {
+        // Corners of about 32°, 39° and 109°.
+        name: "25-adaptive-sharp",
+        part: Source::Dxf(|| {
+            dxf(
+                4,
+                &[vec![(0.0, 0.0, 0.0), (45.0, 0.0, 0.0), (10.0, 28.0, 0.0)]],
+                &[],
+            )
+        }),
+    },
+    Entry {
+        name: "26-adaptive-island",
+        part: Source::Dxf(|| {
+            dxf(
+                4,
+                &[rounded_rect(0.0, 0.0, 50.0, 40.0, 5.0)],
+                &[(25.0, 20.0, 7.0)],
+            )
+        }),
+    },
+    Entry {
+        // A 36 x 24 mm pocket with sharp corners and a notch 4 mm wide and 8 mm long in its
+        // far side, which the 6 mm tool cannot enter.
+        name: "27-rest-notch",
+        part: Source::Dxf(|| {
+            dxf(
+                4,
+                &[vec![
+                    (0.0, 0.0, 0.0),
+                    (36.0, 0.0, 0.0),
+                    (36.0, 24.0, 0.0),
+                    (20.0, 24.0, 0.0),
+                    (20.0, 32.0, 0.0),
+                    (16.0, 32.0, 0.0),
+                    (16.0, 24.0, 0.0),
+                    (0.0, 24.0, 0.0),
+                ]],
+                &[],
+            )
+        }),
+    },
+];
+
 /// The cone-cutter corpus (M5.5): operations that cut with a chamfer mill or a V-bit, each
 /// verified against a mesh of its finished shape (a part derived from a drawing has no bevel).
 const ENTRIES_CONE: &[Entry] = &[Entry {
@@ -1368,8 +1443,8 @@ pub(crate) fn chamfered_block(w: f64, d: f64, h: f64, width: f64, depth: f64) ->
     Mesh::new(vertices, triangles).unwrap()
 }
 
-/// Every corpus entry, 3D then 2D, then the nested sheet, the carved drawing, the cone-cutter
-/// parts, the engraved plate and the engraved barrel.
+/// Every corpus entry, 3D then 2D, then the nested sheet, the carved drawing, M4's pockets, the
+/// cone-cutter parts, the engraved plate and the engraved barrel.
 fn all_entries() -> impl Iterator<Item = &'static Entry> {
     ENTRIES
         .iter()
@@ -1377,6 +1452,7 @@ fn all_entries() -> impl Iterator<Item = &'static Entry> {
         .chain(ENTRIES_3D)
         .chain(ENTRIES_NEST)
         .chain(ENTRIES_CARVED)
+        .chain(ENTRIES_M4)
         .chain(ENTRIES_CONE)
         .chain(ENTRIES_ENGRAVE)
         .chain(ENTRIES_PROJECTED)
@@ -2437,8 +2513,10 @@ fn injected_faults(e: &Entry) {
 }
 
 /// The last feed move that reaches the lowest level of a program (a plunge counts), and that
-/// level.
-fn last_lowest_g1(text: &str, pos: &[(Vec3, Vec3)]) -> (usize, f64) {
+/// level. A move with an end over the part (within its box) is preferred: a pocket open at the
+/// stock's edge leaves the part beyond the edge, where a move into the floor cuts air. A
+/// profile runs outside the part's box altogether and keeps its last move.
+fn last_lowest_g1(text: &str, pos: &[(Vec3, Vec3)], part: &pathcraft_geom::Aabb3) -> (usize, f64) {
     let feeds: Vec<usize> = text
         .lines()
         .enumerate()
@@ -2449,7 +2527,14 @@ fn last_lowest_g1(text: &str, pos: &[(Vec3, Vec3)]) -> (usize, f64) {
         .iter()
         .map(|&i| pos[i].1.z)
         .fold(f64::INFINITY, f64::min);
-    (*feeds.iter().rfind(|&&i| pos[i].1.z == z).unwrap(), z)
+    let over =
+        |p: Vec3| p.x > part.min.x && p.x < part.max.x && p.y > part.min.y && p.y < part.max.y;
+    let lowest = || feeds.iter().filter(|&&i| pos[i].1.z == z);
+    let i = lowest()
+        .rfind(|&&i| over(pos[i].0) || over(pos[i].1))
+        .or_else(|| lowest().next_back())
+        .unwrap();
+    (*i, z)
 }
 
 /// M1.14: faults injected into the 2D corpus programs are `block` findings at their line,
@@ -2479,7 +2564,7 @@ fn injected_faults_2d(e: &Entry) {
             );
             checked += 1;
         };
-        let (i, level) = last_lowest_g1(&good, &pos);
+        let (i, level) = last_lowest_g1(&good, &pos, &c.part);
         let lowered = set_word(lines[i], 'Z', level - 0.5);
         expect(
             "a feed 0.5 mm into the floor",
@@ -2803,6 +2888,30 @@ per_entry_2d! {
     c14_star_pocket: 8,
     c15_plate_two_tools: 9,
     c16_linuxcnc_plate: 10,
+}
+
+/// One test per M4 corpus entry (M4.12): the same faults as the 2D corpus, in programs of
+/// adaptive clearing and of a rest pass.
+macro_rules! per_entry_m4 {
+    ($($test:ident: $index:expr),* $(,)?) => {
+        mod per_entry_m4 {
+            use super::*;
+            $(
+                #[test]
+                fn $test() {
+                    injected_faults_2d(&ENTRIES_M4[$index]);
+                }
+            )*
+        }
+    };
+}
+
+per_entry_m4! {
+    c23_adaptive_open: 0,
+    c24_adaptive_slot: 1,
+    c25_adaptive_sharp: 2,
+    c26_adaptive_island: 3,
+    c27_rest_notch: 4,
 }
 
 /// M3.11: faults injected into the 3D corpus programs are `block` findings at their line,

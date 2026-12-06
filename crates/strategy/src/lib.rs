@@ -57,6 +57,22 @@ use std::fmt;
 /// tolerance. The material left is far below `tol.leftover`.
 pub const WALL_MARGIN: f64 = 0.001;
 
+/// A keep-down link's ends lie at most this many tool diameters apart in the plane
+/// (`pathcraft_linking`'s module note): a link crosses a band an operation leaves out or joins
+/// two waterline levels, and a longer way round goes up, across at `safe_z` and down instead.
+pub const KEEP_DOWN_DIAMETERS: f64 = 3.0;
+
+/// The longest keep-down link (mm, between its ends in the plane) for a tool of `diameter`.
+pub fn keep_down_budget(diameter: f64) -> f64 {
+    KEEP_DOWN_DIAMETERS * diameter
+}
+
+/// A keep-down link may dip this far (mm) below the lower of its two ends: the rounding between
+/// a chain's own surface and the drop-cutter surface the link follows (a waterline vertex lies a
+/// margin outside its contour, under a cutter grown otherwise by the allowances). A link that
+/// would go lower (beside a wall, down to the floor) is not offered, and linking refuses one.
+pub const KEEP_DOWN_BELOW: f64 = 0.01;
+
 /// Error and diagnostic codes, shared with the job validation codes where they overlap.
 pub mod code {
     pub use pathcraft_job::code::*;

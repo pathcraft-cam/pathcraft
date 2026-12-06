@@ -309,11 +309,25 @@ never a hard-coded height, and rotary joints move only on it (§6).
 only along the tool axis (a retract, or a descent that stops 1.0 mm above the simulated stock)
 or only across it at `safe_z`, never both: some controllers move each axis independently during
 G0 ("dog-leg", [oracle.md](oracle.md) §2), and a single-axis or constant-height rapid cannot
-dog-leg into anything. `retract: keep_down` links are feed moves (G1, up to the machine's
-`max_cut` feed) inside the already-cleared region, which the oracle checks like any cut. Rapids
-are the one move a machine makes at full speed without thought, so their rule must be the
-simplest to verify. Clearance-based rapids (closer than `safe_z` over cleared stock) are a later
-opt-in mode that needs its own owner decision.
+dog-leg into anything. `retract: keep_down` links (D77) are feed moves (G1, within the machine's
+feed limits) between two consecutive cuts of one drop-cutter or waterline operation, which the
+oracle checks like any cut. A link follows the drop-cutter surface of the part plus its
+allowance, never a chord across it; beside a near-vertical wall a waterline link instead runs
+across at the upper level, checked clear of the part like a loop's move, and straight down
+onto the next level. Its ends lie at most three tool diameters apart, measured in the plane,
+and its straight way in the plane stays inside the operation's boundary. No point of it lies
+more than 0.01 mm below the lower of its two ends, both of which the operation's own cuts
+reach, so no link move, level and rising ones included, cuts deeper below the stock top than
+the deeper of those two cuts; the material it crosses may be uncut stock (across a band a
+slope limit leaves out, or outside a waterline loop), and the oracle judges it as cut. A
+waterline link joins two loops of one level or of consecutive levels only. Descending moves
+run at the entry's feed (plunge or ramp) and no steeper than the entry may (the tool's ramp
+limit for a plunge entry, the ramp's or helix's angle otherwise); level and rising moves run
+at the cut feed. A link that does not meet all of these is not taken: the tool retracts fully,
+and infos count those retracts by reason. Rapids are the one move a machine makes at full speed
+without thought, so their rule must be the simplest to verify.
+Clearance-based rapids (closer than `safe_z` over cleared stock) are a later opt-in mode that
+needs its own owner decision.
 
 **Multi-axis fields are part of schema 1.** `tool_axis`, `workholding`, `clearance`, fixture
 `frame`, cylinder stock and rotary machine axes exist from the first file version, with defaults
@@ -1602,11 +1616,13 @@ operation, and the Delete key on the selected or focused one (`op.remove` for an
 placeholder have no bin: a job has one machine, a program is a result, and a quiet setup is the
 job's stock and origin. A removal the validator rejects changes nothing and its error is in the
 Messages tab. *The run order*: an operation's row dragged within its setup, or Alt+Up and Alt+Down
-(`op.move`, `job_tree/order_tests.rs`). *Switching an operation on and off*: the eye on its row or
-the H key (`op.update` of `enabled`, no calculation). A switched-off operation's toolpath is hidden
-in the view at once by a mask, and its setup is out of date, so an export recalculates first (D61)
-and never drops an operation from a verified program without the oracle verifying the result
-(`job_tree/switch_tests.rs`). **The Job** is the tree's first row, its name as the row's value, and
+(`op.move`, `job_tree/order_tests.rs`). *Switching an operation on and off*: the *In program*
+switch on its row, also in its inspector, or the P key (`op.update` of `enabled`, no calculation).
+A switched-off operation's toolpath is hidden in the view at once by a mask, and its setup is out
+of date, so an export recalculates first (D61) and never drops an operation from a verified program
+without the oracle verifying the result (`job_tree/switch_tests.rs`). The eye on an operation's or
+a part's row, or the H key, only hides it in the 3D view: view state, no command, no undo step, no
+status change (D77). **The Job** is the tree's first row, its name as the row's value, and
 is selected while no other node is: a click on it, into the tree's or the 3D view's empty space, or
 Escape in the tree selects it, and its inspector is the job's own editor (its name); the machine,
 parts, setups and programs are on their own rows (`editors/overview.rs`). Any node of a setup makes
