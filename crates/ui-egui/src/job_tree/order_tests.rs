@@ -311,7 +311,7 @@ fn bins_are_always_shown_dimmed_until_hovered_or_selected() {
     h.get_by_label_contains(REMOVE_TOOL);
     h.get_by_label_contains(REMOVE_PART);
     // Room between the eye and the bin.
-    let eye = h.get_by_label("Switch off operation c").rect();
+    let eye = h.get_by_label("Hide operation c").rect();
     let bin = h.get_by_label("Remove operation c").rect();
     assert!(bin.left() - eye.right() >= BIN_GAP - 0.5, "{eye:?} {bin:?}");
 }

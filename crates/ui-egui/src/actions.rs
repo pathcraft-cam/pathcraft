@@ -133,6 +133,9 @@ pub const ACTIONS: &[Action] = &[
     ),
     op_apply("Add the operation", &["job.validate", "op.add"]),
     op_apply("Apply operation", &["job.validate", "op.update"]),
+    // The operation's *In program* switch in its inspector (M2g.2), as the one on its row: one
+    // `op.update` of its `enabled`.
+    act(crate::job_tree::IN_PROGRAM, &["op.update"]),
     act("Apply part", &["job.validate", "job.edit"]),
     // The part's placement presets (M2b.16): each one `job.edit` of its transform. The picker
     // (M2c.8) draws the nine places in X and Y and the three levels in Z; *Centre on the stock
@@ -209,8 +212,9 @@ pub const ACTIONS: &[Action] = &[
 /// open job or a new one, an example job opens; and the bin on an operation's row
 /// in the job tree (M2c.7, *Remove operation pocket*), which removes it with no question (Undo
 /// brings it back), as the bins on a tool's, a part's and a setup's rows do (M2f.2, D62: the
-/// job tree deletes, with one `job.edit` each), and the eye beside it (M2d.4, *Switch off operation pocket*, *Switch on
-/// operation pocket*), which switches it off or on with one `op.update` of its `enabled`.
+/// job tree deletes, with one `job.edit` each), and the *In program* switch beside it (M2d.4,
+/// M2g.2: *Switch off operation pocket*, *Switch on operation pocket*), which switches it off or
+/// on with one `op.update` of its `enabled`, as the switch in its inspector does.
 pub const ROWS: &[Action] = &[
     act(crate::job_tree::REMOVE_OP, &["op.remove"]),
     act(crate::job_tree::REMOVE_TOOL, &["job.edit"]),
@@ -452,6 +456,12 @@ pub const LOCAL: &[&str] = &[
 /// inspector, a ribbon tab) and run nothing; and a row of the tool library window (M2d.8,
 /// `Library tool flat6.35`), which shows that tool beside the list.
 pub const LOCAL_PREFIXES: &[&str] = &[
+    // The eye on an operation's and a part's row in the job tree (M2g.2): it hides its
+    // toolpath or the part in the 3D view, view state with no command and no undo step.
+    crate::job_tree::HIDE_OP,
+    crate::job_tree::SHOW_OP,
+    crate::job_tree::HIDE_PART,
+    crate::job_tree::SHOW_PART,
     "Remove preset ",
     // An editor's *Reset all* ("Reset all: operation") and the reset arrow of a changed field
     // ("Reset Step down", M2g.5): the form's fields back to their last applied values.
@@ -520,8 +530,8 @@ pub enum When {
     /// (M2b.24).
     Unfocused,
     /// While no widget has keyboard focus, or a row of the job tree has it (*Delete*: it
-    /// removes the selected node, which is the focused row, M2b.24; *H* switches the selected
-    /// operation off or on, M2d.4).
+    /// removes the selected node, which is the focused row, M2b.24; *H* hides or shows the
+    /// selected operation or part, *P* switches the selected operation off or on, M2g.2).
     UnfocusedOrTree,
     /// Only in a text field of an editor: *Enter* applies that editor.
     InEditorField,
@@ -586,10 +596,23 @@ pub const SHORTCUTS: &[Shortcut] = &[
         ],
         When::UnfocusedOrTree,
     ),
-    // The selected operation switched off or on (M2d.4), as its eye does.
+    // The selected operation or part hidden or shown in the 3D view (M2g.2), as its eye does.
     key(
         PLAIN,
         egui::Key::H,
+        &[
+            crate::job_tree::HIDE_OP,
+            crate::job_tree::SHOW_OP,
+            crate::job_tree::HIDE_PART,
+            crate::job_tree::SHOW_PART,
+        ],
+        When::UnfocusedOrTree,
+    ),
+    // The selected operation put in the program or left out (M2d.4, M2g.2), as its *In
+    // program* switch does.
+    key(
+        PLAIN,
+        egui::Key::P,
         &[
             crate::job_tree::SWITCH_OFF_OP,
             crate::job_tree::SWITCH_ON_OP,
@@ -705,7 +728,7 @@ pub enum Area {
 }
 
 /// The home of the action labelled `label`, for the actions D62 places (M2f.6): the job tree's
-/// structure edits (a row's bin and eye, the run order) and the ribbon's tools (its buttons and
+/// structure edits (a row's bin, eye and switch, the run order) and the ribbon's tools (its buttons and
 /// the strip's). `None` for the rest: an editor's own buttons, the 3D view's and the bottom
 /// panel's controls, windows and prompts. A button of a placed action stands in its home only;
 /// its secondary routes (keys, context menus) are no buttons of an area.
@@ -717,6 +740,10 @@ pub fn home(label: &str) -> Option<Area> {
         crate::job_tree::REMOVE_SETUP,
         crate::job_tree::SWITCH_OFF_OP,
         crate::job_tree::SWITCH_ON_OP,
+        crate::job_tree::HIDE_OP,
+        crate::job_tree::SHOW_OP,
+        crate::job_tree::HIDE_PART,
+        crate::job_tree::SHOW_PART,
     ];
     if tree.iter().any(|p| label.starts_with(p))
         || [crate::job_tree::MOVE_UP, crate::job_tree::MOVE_DOWN].contains(&label)
@@ -809,7 +836,10 @@ mod tests {
         for s in SHORTCUTS {
             for a in s.actions.iter().chain(s.otherwise) {
                 assert!(
-                    action(a).is_some() || LOCAL.contains(a) || PLAYBACK.contains(a),
+                    action(a).is_some()
+                        || LOCAL.contains(a)
+                        || LOCAL_PREFIXES.contains(a)
+                        || PLAYBACK.contains(a),
                     "{a}"
                 );
             }
@@ -834,9 +864,18 @@ mod tests {
             Some("Alt+Down")
         );
         assert_eq!(text(crate::job_tree::REMOVE_OP).as_deref(), Some("Delete"));
-        // The eye's key (M2d.4), for both of its labels.
-        assert_eq!(text(crate::job_tree::SWITCH_OFF_OP).as_deref(), Some("H"));
-        assert_eq!(text(crate::job_tree::SWITCH_ON_OP).as_deref(), Some("H"));
+        // The eye's key (M2g.2), for each of its labels, and the In program switch's.
+        for eye in [
+            crate::job_tree::HIDE_OP,
+            crate::job_tree::SHOW_OP,
+            crate::job_tree::HIDE_PART,
+            crate::job_tree::SHOW_PART,
+        ] {
+            assert_eq!(text(eye).as_deref(), Some("H"));
+            assert_eq!(tooltip(&format!("{eye}pocket")), None);
+        }
+        assert_eq!(text(crate::job_tree::SWITCH_OFF_OP).as_deref(), Some("P"));
+        assert_eq!(text(crate::job_tree::SWITCH_ON_OP).as_deref(), Some("P"));
         assert_eq!(
             tooltip("Switch off operation pocket").as_deref(),
             Some("Runs op.update")
