@@ -309,7 +309,8 @@ never a hard-coded height, and rotary joints move only on it (§6).
 only along the tool axis (a retract, or a descent that stops 1.0 mm above the simulated stock)
 or only across it at `safe_z`, never both: some controllers move each axis independently during
 G0 ("dog-leg", [oracle.md](oracle.md) §2), and a single-axis or constant-height rapid cannot
-dog-leg into anything. `retract: keep_down` links (D77) are feed moves (G1, within the machine's
+dog-leg into anything. On a rotary setup a G0 may also move its axes in any order while the
+whole tool stays on or beyond the clearance cylinder (D64, §12.1). `retract: keep_down` links (D77) are feed moves (G1, within the machine's
 feed limits) between two consecutive cuts of one drop-cutter or waterline operation, which the
 oracle checks like any cut. A link follows the drop-cutter surface of the part plus its
 allowance, never a chord across it; beside a near-vertical wall a waterline link instead runs
@@ -1997,13 +1998,16 @@ the oracle's input: a plane, or a cylinder (a point, the axis, `safe_r`) about t
 * The stock and every workpiece-frame fixture lie within `safe_r` of the axis (an error
   otherwise), so the part turns freely under a tool on the surface. Rotary workholding requires
   a cylinder, table workholding a plane.
-* **Defaults and rapids (proposed, open: D64).** `safe_r` defaults to the largest distance from
-  the axis of the stock, the workpiece-frame fixtures and the tops of the machine-frame
-  keep-outs, plus 5 mm; `clearance_r` defaults to `safe_r` (both fields become optional:
-  additive). The strict rapid policy (§3) gains one case: a G0 moves only along the tool axis,
-  or keeps the whole tool on or beyond the clearance surface in whatever order its axes move.
-  On a cylinder those are X, Y and the rotary joint at or above the tangent height. An index
-  rotation is a G0 with the rotary word alone.
+* **Defaults and rapids (D64).** `safe_r` defaults to the largest distance from the axis of
+  the stock, the workpiece-frame fixtures and the tops of the machine-frame keep-outs, plus
+  5 mm; `clearance_r` defaults to `safe_r` (both fields are optional, an additive change, D27).
+  The strict rapid policy (§3) has one more case: a G0 moves only along the tool axis, or keeps
+  the whole tool on or beyond the clearance surface in whatever order its axes move. On a
+  cylinder those are X, Y and the rotary joint at or above the tangent height. An index
+  rotation is a G0 with the rotary word alone. Reason: a tool wholly on or beyond the surface
+  cannot reach the stock, the part or a fixture however the controller orders the axes, so a
+  dog-leg there is harmless, while a rotary move limited to one axis at a time would gain
+  nothing.
 
 **`Indexed` (M6).** `tool_axis: { "indexed": { "joints": { "A": 60 } } }`.
 

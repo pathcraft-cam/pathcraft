@@ -93,7 +93,8 @@ behind it.
   Motion [V] C3D, and differs on Marlin and Smoothie; it is not emitted in v1 and could become a
   per-machine opt-in after the WCS retract.
 - **Rapids.** Every `G0` moves only along Z or only in XY at safe Z, never both (architecture §3,
-  "Rapid policy"), so a controller that moves axes independently during G0
+  "Rapid policy"; a rotary setup adds a `G0` that keeps the whole tool on or beyond the
+  clearance cylinder in any axis order, D64), so a controller that moves axes independently during G0
   ([oracle.md](oracle.md) §2) cannot dog-leg into stock or fixtures. A file assumes nothing
   about where the machine stands in XY when it starts: after its retract along Z, its first
   motion is a `G0` with both X and Y at that height, before any descent or cut. The post checks
