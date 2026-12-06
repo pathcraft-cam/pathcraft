@@ -1082,6 +1082,7 @@ Dialect {
   (`F1200`, `F333.3`). Integer feeds would round inch feeds by up to 4 % and computed feeds
   (feed modulation, inverse time) up, past limits the oracle checks exactly; so the post
   rounds to nearest and checks the rounded feed against the machine limit before writing it.
+  An inverse-time `F` (`G93`, M7) has `decimals.feed_inverse` places, 3 (D67, §12.1).
 * **Number formatting**: a single function `fmt_fixed(x, decimals)` built on Rust's `core::fmt`,
   which formats exactly and the same on every platform. Negative zero becomes `0`.
   Trailing zeros are trimmed per dialect.
@@ -2046,7 +2047,7 @@ dialect is `unsupported`.
   `ρ · 0.0005° · π/180` at distance ρ from the axis. The post checks, per move, that this, the
   linear rounding and the subdivision bound together stay within `linearize_tol`, and returns
   an error otherwise.
-* **Feed (proposed, open: D67).** M6 writes no rotary feed: rotary joints move in rapids only.
+* **Feed (D67).** M6 writes no rotary feed: rotary joints move in rapids only.
   M7 writes a feed move with rotary motion in inverse time: `G93` before a run of such moves,
   `F = f / L` on every line (f: the IR's tip feed, L: the move's tip path length in the
   workpiece frame, so F is 1/min), `G94` again before any other feed move. F gets

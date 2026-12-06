@@ -76,7 +76,7 @@ behind it.
   - Uppercase.
   - One space between words, or none.
   - At most a fixed number of decimals: mm 3 dp (feed 1 dp), inch 4 dp (feed 2 dp) (D25,
-    architecture §6). Trailing zeros and a trailing point are dropped (`X104`, `Y6.6`).
+    architecture §6); an inverse-time feed (`G93`) 3 dp (D67). Trailing zeros and a trailing point are dropped (`X104`, `Y6.6`).
   - Always a leading digit (`0.5`, not `.5`). No exponent notation (NIST number grammar has
     none [V] NIST §3.3.2.1).
   - `-0` is written as `0`.
