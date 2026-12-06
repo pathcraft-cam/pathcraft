@@ -116,6 +116,7 @@ use pathcraft_geom::Region;
 use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec2;
 use pathcraft_geom::Vec3;
+use pathcraft_geom::offset_regions;
 use std::borrow::Cow;
 
 /// What the walls' corner radius leaves is a part too narrow for a pass, not a corner's
@@ -964,10 +965,12 @@ fn left_by(material: &[Region], planned: Option<&Planned>) -> Result<Vec<Region>
 /// `face` less `keep` opened by [`COLUMN_TOL`] and grown by as much again, so that no boundary
 /// of the two coincides: what the levels above left often lies along the part's walls, which
 /// bound the face, and a band no wider than twice the tolerance along them (the wall margin)
-/// does not count for a column. Where its edges still come so close to the face's that the
-/// boolean operation cannot close a boundary, `keep` is grown by twice as much, up to
-/// [`OFF_TRIES`] times.
-fn off(face: &Region, keep: &[Region]) -> Result<Vec<Region>, GeomError> {
+/// does not count for a column. The opened pieces are grown together ([`offset_regions`]): two
+/// pieces closer than twice the growth merge into one region, where grown apart they would
+/// overlap, and the difference takes only regions that do not. Where its edges still come so
+/// close to the face's that the boolean operation cannot close a boundary, `keep` is grown by
+/// twice as much, up to [`OFF_TRIES`] times.
+pub(super) fn off(face: &Region, keep: &[Region]) -> Result<Vec<Region>, GeomError> {
     let mut core = Vec::new();
     for g in keep {
         core.extend(g.offset(-COLUMN_TOL, OffsetLimits::default())?);
@@ -978,10 +981,7 @@ fn off(face: &Region, keep: &[Region]) -> Result<Vec<Region>, GeomError> {
     let mut by = COLUMN_TOL;
     let mut last = None;
     for _ in 0..OFF_TRIES {
-        let mut grown = Vec::new();
-        for g in &core {
-            grown.extend(g.offset(COLUMN_TOL + by, OffsetLimits::default())?);
-        }
+        let grown = offset_regions(&core, COLUMN_TOL + by, OffsetLimits::default())?;
         match pathcraft_geom::difference(
             std::slice::from_ref(face),
             &grown,
