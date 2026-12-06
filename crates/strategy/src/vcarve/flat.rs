@@ -23,7 +23,10 @@
 //!
 //! So the bit follows the shallow parts of the axis at the depth it fits and the offset curves
 //! at F ([`contours`]). A cone on the offset curve is never closer to the outline than c, and
-//! its tip is on the floor: it cuts no wall and no floor deeper than drawn. With passes
+//! its tip is on the floor: it cuts no wall and no floor deeper than drawn. A shallow part
+//! that ends on a vertex of the offset curve (the branch into a corner ends on the curve's
+//! corner) is cut from the curve on its way, up and back down the same path ([`splice`]), so
+//! that it costs no entry and no retract of its own. With passes
 //! (`heights.step_down`), level L is cut as a carving with the floor at L: the offset curves by
 //! a + L·tan θ at L, and the axis where the bit fits between the level before and L. The curve
 //! of a level s deeper lies s·tan θ further from the outline, where the cone of the level before
@@ -195,6 +198,117 @@ pub(super) fn contours(
         }
     }
     Ok((out, inner))
+}
+
+/// How far (mm) the deep end of a piece of the centre line may lie from a vertex of an offset
+/// curve at the same level for [`splice`] to cut it from that vertex. A corner branch ends
+/// where its clearance is [`FIT`] more than the curve's (the shallow part's cap), FIT / sin(α/2)
+/// beyond the curve's vertex on the bisector of a corner of angle α: within this down to a
+/// corner of about 11.5°. The tip moves between the two at the level, where the clearance is
+/// at most half of this less than at either end (it changes no faster than the position): half
+/// the wall margin ([`super::margin`]) at most, and nothing in a convex corner, where the
+/// clearance is the smaller of the distances to two lines.
+pub(super) const JOIN: f64 = 1e-3;
+
+/// The level's pieces of the centre line (`strokes`, tip positions) cut from the level's offset
+/// curves (`loops`, at height `z`) where they meet: a piece whose one end is at `z` and within
+/// [`JOIN`] of a vertex of a curve is cut on the way round, from that vertex up the piece to its
+/// other end and back down the same path to the vertex, so that it needs no entry and no
+/// retract of its own; the way back re-cuts what the way up cut. In a corner the piece is the
+/// branch from the outline's corner down to the curve's corner (module docs: the bit follows the
+/// axis where it fits above the level, the curve below). A piece whose way back
+/// `may_descend` refuses (steeper than the tool may ramp), or that meets no vertex, is returned
+/// to be cut alone: none is dropped. `budget` counts the points the way back adds; `None` when
+/// it runs out.
+pub(super) fn splice(
+    mut loops: Vec<Loop>,
+    strokes: Vec<Vec<Vec3>>,
+    z: f64,
+    budget: &mut usize,
+    may_descend: impl Fn(&[Vec3]) -> bool,
+) -> Option<(Vec<Loop>, Vec<Vec<Vec3>>)> {
+    let mut alone = Vec::new();
+    // Per loop: (vertex, the piece from its deep end up).
+    let mut at: Vec<Vec<(usize, Vec<Vec3>)>> = loops.iter().map(|_| Vec::new()).collect();
+    for stroke in strokes {
+        let deep = |q: &Vec3| (q.z - z).abs() <= EPS;
+        let up: Vec<Vec3> = match (stroke.first(), stroke.last()) {
+            (Some(f), Some(_)) if stroke.len() >= 2 && deep(f) => stroke.clone(),
+            (Some(_), Some(l)) if stroke.len() >= 2 && deep(l) => {
+                stroke.iter().rev().copied().collect()
+            }
+            _ => {
+                alone.push(stroke);
+                continue;
+            }
+        };
+        let Some(&end) = up.first() else {
+            alone.push(stroke);
+            continue;
+        };
+        // The nearest vertex of a curve at this level.
+        let mut best: Option<(f64, usize, usize)> = None;
+        for (li, l) in loops.iter().enumerate() {
+            for (vi, q) in l.points.iter().enumerate() {
+                let d = (q.xy() - end.xy()).length();
+                if deep(q) && d <= JOIN && best.is_none_or(|b| d < b.0) {
+                    best = Some((d, li, vi));
+                }
+            }
+        }
+        let Some((_, li, vi)) = best else {
+            alone.push(stroke);
+            continue;
+        };
+        let vertex = loops.get(li).and_then(|l| l.points.get(vi)).copied();
+        let back: Vec<Vec3> = up.iter().rev().copied().chain(vertex).collect();
+        if !may_descend(&back) {
+            alone.push(stroke);
+            continue;
+        }
+        *budget = budget.checked_sub(up.len())?;
+        if let Some(list) = at.get_mut(li) {
+            list.push((vi, up));
+        }
+    }
+    for (l, mut list) in loops.iter_mut().zip(at) {
+        if list.is_empty() {
+            continue;
+        }
+        list.sort_by_key(|e| e.0);
+        let n = l.points.len();
+        let mut bends = std::mem::take(&mut l.bends);
+        if bends.len() + 1 != n {
+            bends = vec![Bend::Straight; n.saturating_sub(1)];
+        }
+        let mut points: Vec<Vec3> = Vec::with_capacity(n);
+        let mut out_bends: Vec<Bend> = Vec::with_capacity(n);
+        // A straight move to `q`, unless the tool is there.
+        let step = |points: &mut Vec<Vec3>, out_bends: &mut Vec<Bend>, q: Vec3| {
+            if points.last() != Some(&q) {
+                if !points.is_empty() {
+                    out_bends.push(Bend::Straight);
+                }
+                points.push(q);
+            }
+        };
+        let mut next = list.iter().peekable();
+        for (k, &q) in l.points.iter().enumerate() {
+            if k > 0 {
+                out_bends.push(bends.get(k - 1).copied().unwrap_or(Bend::Straight));
+            }
+            points.push(q);
+            while let Some((_, up)) = next.next_if(|e| e.0 == k) {
+                for &p in up.iter().chain(up.iter().rev().skip(1)) {
+                    step(&mut points, &mut out_bends, p);
+                }
+                step(&mut points, &mut out_bends, q);
+            }
+        }
+        l.points = points;
+        l.bends = out_bends;
+    }
+    Some((loops, alone))
 }
 
 /// The points of `trails` the carving at the floor `floor` leaves uncut (rule 2): neither on a
