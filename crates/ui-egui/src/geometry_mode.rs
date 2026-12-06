@@ -20,7 +20,7 @@
 //! The chips are the mode's own state: they run no command (`crate::actions::LOCAL`).
 //!
 //! The keyboard (the banner's tooltip says so): Up and Down move a current contour, drawn with
-//! a halo, through the drawing's contours; Space or Enter adds or removes it; Escape cancels.
+//! a halo, through the drawing's contours a click can choose (greyed ones are skipped); Space or Enter adds or removes it; Escape cancels.
 //! These keys go to the mode before any shortcut while no text field has the focus (Space and
 //! Enter while no widget has it, so a focused button keeps them).
 //!
@@ -126,19 +126,21 @@ impl GeometryMode {
         }
     }
 
-    /// Moves the keyboard's current contour to the next one (`forward`) or the previous one,
-    /// around the end; from none, to the first or the last.
-    pub fn step(&mut self, forward: bool) {
+    /// Moves the keyboard's current contour to the next one (`forward`) or the previous one
+    /// that `allowed` lets the mode choose, around the end; from none, to the first or the
+    /// last. The contours of a chip switched off are skipped as the click skips them (M2c.12);
+    /// with none allowed there is no current contour.
+    pub fn step(&mut self, forward: bool, allowed: impl Fn(usize) -> bool) {
         let n = self.count;
-        if n == 0 {
-            return;
-        }
-        self.current = Some(match (self.current.filter(|&c| c < n), forward) {
-            (None, true) => 0,
-            (None, false) => n - 1,
-            (Some(c), true) => (c + 1) % n,
-            (Some(c), false) => (c + n - 1) % n,
-        });
+        let start = self.current.filter(|&c| c < n);
+        self.current = (1..=n)
+            .map(|k| match (start, forward) {
+                (None, true) => k - 1,
+                (None, false) => n - k,
+                (Some(c), true) => (c + k) % n,
+                (Some(c), false) => (c + n - k % n) % n,
+            })
+            .find(|&c| allowed(c));
     }
 
     /// The banner's headline: "Choose the geometry of pocket".
@@ -473,16 +475,30 @@ impl Shell {
             self.end_geometry_mode(false);
             return;
         }
+        let scene = self.view.pick_scene();
         let Some(m) = &mut self.geometry_mode else {
             return;
         };
+        let choosing = m.choosing();
+        let allowed = |curve| {
+            scene.is_some_and(|s| {
+                choosing.pickable(
+                    s,
+                    &Picked::Contour {
+                        part: choosing.part.clone(),
+                        curve,
+                    },
+                )
+            })
+        };
         if up {
-            m.step(false);
+            m.step(false, allowed);
         }
         if down {
-            m.step(true);
+            m.step(true, allowed);
         }
-        if toggle && let Some(c) = m.current {
+        // A current contour whose chip was switched off is greyed: Space leaves it alone.
+        if toggle && let Some(c) = m.current.filter(|&c| allowed(c)) {
             m.toggle(c);
         }
         if up || down || toggle {

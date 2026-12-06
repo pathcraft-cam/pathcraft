@@ -398,13 +398,21 @@ fn the_mode_state_stays_within_the_drawing() {
     m.toggle(2);
     m.toggle(0);
     assert_eq!(m.chosen, [0, 2]);
-    m.step(false);
+    let any = |_| true;
+    m.step(false, any);
     assert_eq!(m.current, Some(2));
-    m.step(true);
+    m.step(true, any);
     assert_eq!(m.current, Some(0));
+    // Contours `allowed` refuses are stepped over, both ways and around the end.
+    let odd = |c: usize| c % 2 == 1;
+    m.step(true, odd);
+    assert_eq!(m.current, Some(1));
+    m.step(false, odd);
+    assert_eq!(m.current, Some(1), "around the end to the only odd one");
+    m.step(true, |_| false);
+    assert_eq!(m.current, None);
     m.count = 0;
-    m.current = None;
-    m.step(true);
+    m.step(true, any);
     assert_eq!(m.current, None);
 }
 

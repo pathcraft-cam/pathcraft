@@ -19,6 +19,7 @@ use crate::harness::shell_with;
 use crate::view3d::filter::PickKind;
 use crate::view3d::filter::PickKinds;
 use crate::view3d::pick::Picked;
+use egui::Key;
 use egui::Modifiers;
 use egui::accesskit::Role;
 use egui::accesskit::Toggled;
@@ -315,4 +316,38 @@ fn profile_and_pocket_have_no_chips() {
             "{op}"
         );
     }
+}
+
+/// The keyboard skips greyed contours as the click does: Up and Down step over the contours
+/// of a chip switched off, and Space leaves a current contour alone once its chip goes off.
+#[test]
+fn the_keyboard_skips_greyed_contours() {
+    let mut h = drill_choosing();
+    let mut s = Script::new(&mut h);
+    let current = |s: &Script<'_, '_>| s.shell().geometry_mode().unwrap().current;
+    s.click(CONTOUR.name());
+    s.key("next contour", Modifiers::NONE, Key::ArrowDown);
+    assert_eq!(current(&s), Some(1), "the rectangle is skipped");
+    s.key("next contour", Modifiers::NONE, Key::ArrowDown);
+    assert_eq!(current(&s), Some(1), "around the end, to the circle again");
+    s.key("previous contour", Modifiers::NONE, Key::ArrowUp);
+    assert_eq!(current(&s), Some(1));
+    s.key("remove it", Modifiers::NONE, Key::Space);
+    assert_eq!(chosen(s.h), [0]);
+    // Circles off, contours on: the current circle is greyed, and Space leaves it alone.
+    s.click(CONTOUR.name());
+    s.click(CIRCLE.name());
+    assert_eq!(chips_on(s.h), PickKinds::of(&[CONTOUR]));
+    s.key("add it", Modifiers::NONE, Key::Space);
+    assert_eq!(chosen(s.h), [0], "Space passes over a greyed contour");
+    s.key("next contour", Modifiers::NONE, Key::ArrowDown);
+    assert_eq!(current(&s), Some(0));
+    s.key("previous contour", Modifiers::NONE, Key::ArrowUp);
+    assert_eq!(current(&s), Some(0), "the circle is skipped");
+    // Both off: there is nothing to step to.
+    s.click(CONTOUR.name());
+    s.key("next contour", Modifiers::NONE, Key::ArrowDown);
+    assert_eq!(current(&s), None);
+    s.key("add it", Modifiers::NONE, Key::Space);
+    assert_eq!(chosen(s.h), [0]);
 }
