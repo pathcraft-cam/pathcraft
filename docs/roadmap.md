@@ -376,7 +376,8 @@ open M5 packages.
 - **Bins.** Every row's bin is shown, dimmed until the row is hovered or selected.
 - **The inspector.** *Reset all* and *Close* replace *Cancel*; *Close* with unapplied changes
   asks *Apply* or *Discard* (this replaces M2c.2's "no Revert"). Each changed field has a reset
-  to its last applied value.
+  to its last applied value. *Apply* and *Reset all* show only while there are unapplied
+  changes; a new item's *Add* always shows.
 - **Selection.** The selected part's body is highlighted, not only its box. A selection is one
   state, shown in the job tree and in the 3D view both ways.
 - **Lay flat.** The candidates are the facets of the part's convex hull that the part rests on
