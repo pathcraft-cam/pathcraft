@@ -1565,8 +1565,9 @@ shown or done in the area whose role it is:
 | 3D view | the job's geometry, the active setup's program, and in its empty state why the canvas shows what it shows | selects by picking, plays a program back |
 | Bottom panel | the active setup's reports (Verify, G-code) and the app's log (Commands, Messages) | goes where a line points |
 
-Each fact has one home. An element's state is on its row in the job tree and, while it is selected,
-in the inspector; the job-wide state is in the status bar; nothing is shown twice beyond that but
+Each fact has one home. An element's state is on its row in the job tree, which is always in view
+(a status as a badge on the row's icon, its words in the tooltip and the accessible value); an
+operation's inspector repeats neither its status nor its *In program* switch; the job-wide state is in the status bar; nothing is shown twice beyond that but
 the 3D view's empty state, which says why the canvas shows what it shows (no part, no stock, no
 operation, nothing calculated, out of date, failed verification, a failed calculation), since that
 is where the user looks for the toolpath. Each action has one **home**, the area its kind belongs to
@@ -1645,7 +1646,7 @@ placeholder have no bin: a job has one machine, a program is a result, and a qui
 job's stock and origin. A removal the validator rejects changes nothing and its error is in the
 Messages tab. *The run order*: an operation's row dragged within its setup, or Alt+Up and Alt+Down
 (`op.move`, `job_tree/order_tests.rs`). *Switching an operation on and off*: the *In program*
-switch on its row, also in its inspector, or the P key (`op.update` of `enabled`, no calculation).
+switch on its row, or the P key (`op.update` of `enabled`, no calculation).
 A switched-off operation's toolpath is hidden in the view at once by a mask, and its setup is out
 of date, so an export recalculates first (D61) and never drops an operation from a verified program
 without the oracle verifying the result (`job_tree/switch_tests.rs`). The eye on an operation's or

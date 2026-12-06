@@ -352,8 +352,6 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         egui::Modifiers::NONE,
         egui::Key::P,
     );
-    s.click(crate::job_tree::IN_PROGRAM);
-    s.click(crate::job_tree::IN_PROGRAM);
     s.click("Hide operation op-1");
     s.key(
         crate::job_tree::SHOW_OP,
