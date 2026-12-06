@@ -21,8 +21,10 @@ the same job file.
 On the start screen, the group *Examples* lists the built-in jobs. Open `07-pocket-rect`: the
 3D view shows the plate and the drawing. Press *Calculate all* at the right of the ribbon. The
 toolpath appears, the *Verify* tab at the bottom reports the verification, and *Simulate* in
-the 3D view plays the program back on the verifier's stock. The examples are read-only:
-*Save as…* keeps a copy of your own.
+the 3D view plays the program back on the verifier's stock. Turn the view by dragging it, or
+with the cube in its top left corner: a click on a face, an edge or a corner looks from there,
+its arrows turn the view by 90°, and its *View options* menu fits everything (F) or what you
+selected. The examples are read-only: *Save as…* keeps a copy of your own.
 
 ### Build the job yourself
 

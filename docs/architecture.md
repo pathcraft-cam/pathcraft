@@ -1756,7 +1756,9 @@ tree (*Top*, *Top front*, *Iso* for the top front right corner), the triad's arr
 centre, and the banners over the canvas keep out of its square (`triad_rect`, `banner_rect`). Its
 arrows turn the view 90° about Z or tilt it 90° (no roll), and its menu (*View options*) holds
 *Isometric*, *Fit all* and *Fit selection* (M2g.12); a move eases over a fraction of a second where
-egui animates, at once where it does not. The keys F and 1 to 4 stay. Picking runs no command; a click runs one only in *Lay flat* (below). What a
+egui animates, at once where it does not. On a canvas narrower than 480 points its arrows and
+menu show only while the pointer is over it, and stay buttons in the accessibility tree (M2g.13).
+The keys F and 1 to 4 stay. Picking runs no command; a click runs one only in *Lay flat* (below). What a
 click and the hover pick is narrowed by the
 view's selection filter (the kinds of `view3d::filter::PickKind`: parts, contours, toolpath
 segments), view state that runs no command; while an operation's geometry is chosen it keeps to the
