@@ -676,6 +676,34 @@ const ENTRIES_ENGRAVE: &[Entry] = &[Entry {
 /// A curve of a drawing: whether it is closed, and its `(x, y, bulge)` vertices.
 type Curve = (bool, Vec<(f64, f64, f64)>);
 
+/// The laser corpus part (M5.13): a plywood tag burnt with a diode laser.
+const ENTRIES_LASER: &[Entry] = &[Entry {
+    name: "33-laser-tag",
+    part: Source::Dxf(|| dxf_curves(4, &laser_tag_curves())),
+}];
+
+/// The drawing of `33-laser-tag` on its 80 × 50 mm sheet (mm): the tag's outline with 4 mm
+/// corners (curve 0) and a hanging hole of radius 3 (curve 1), cut out; a ring of radii 12 and 5
+/// (curves 2 and 3), filled; an open wave of two half arcs and a line (curve 4), engraved.
+fn laser_tag_curves() -> Vec<Curve> {
+    let circle = |x: f64, y: f64, r: f64| (true, vec![(x + r, y, 1.0), (x - r, y, 1.0)]);
+    vec![
+        (true, rounded_rect(2.0, 2.0, 76.0, 46.0, 4.0)),
+        circle(10.0, 40.0, 3.0),
+        circle(56.0, 25.0, 12.0),
+        circle(56.0, 25.0, 5.0),
+        (
+            false,
+            vec![
+                (10.0, 16.0, 1.0),
+                (18.0, 16.0, -1.0),
+                (26.0, 16.0, 0.0),
+                (36.0, 16.0, 0.0),
+            ],
+        ),
+    ]
+}
+
 /// The drawing of `29-engrave-plate` on its 60 × 40 mm plate (mm): an open zigzag, an open
 /// quarter arc of radius 12 running on into a line, a circle of 8 mm and a closed frame of
 /// 30 × 9 mm with 2 mm corners.
@@ -1452,6 +1480,7 @@ fn all_entries() -> impl Iterator<Item = &'static Entry> {
         .chain(ENTRIES_M4)
         .chain(ENTRIES_CONE)
         .chain(ENTRIES_ENGRAVE)
+        .chain(ENTRIES_LASER)
 }
 
 /// Checks a carved model against the analytic V: at points all over the plate its top is the
