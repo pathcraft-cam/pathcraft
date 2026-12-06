@@ -31,4 +31,3 @@ pathcraft-tool = { path = "../tool" }
 pathcraft-gcode = { path = "../gcode" }
 pathcraft-kin = { path = "../kin" }
 pathcraft-oracle = { path = "../../oracle" }
-serde_json = { workspace = true }

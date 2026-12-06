@@ -7,8 +7,6 @@
 #[path = "../../../oracle/tests/common/mod.rs"]
 mod common;
 
-use common::*;
-use pathcraft_gcode::Profile;
 use pathcraft_geom::Aabb3;
 use pathcraft_geom::Polyline;
 use pathcraft_geom::Vec2;
@@ -19,118 +17,10 @@ use pathcraft_mesh::Mesh;
 use pathcraft_oracle::ProgramFile;
 use pathcraft_oracle::VerifyInput;
 use pathcraft_oracle::code;
-use pathcraft_oracle::profile::ToolModel;
 use pathcraft_reference::PartView;
-use pathcraft_tool::Cutter;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::path::PathBuf;
-
-// The corpus inputs as `oracle/tests/corpus` builds them (its `repo()` is relative to the
-// oracle's crate).
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn num(v: &serde_json::Value) -> f64 {
-    v.as_f64().unwrap()
-}
-
-fn vec3(a: &serde_json::Value) -> pathcraft_geom::Vec3 {
-    v(num(&a[0]), num(&a[1]), num(&a[2]))
-}
-
-/// The verify input of a corpus job, enough for its stock: its stock box in its WCS, its tools,
-/// its controller's dialect. The part only bounds the triangle count, so a box stands for it.
-fn corpus_input(job: &Path) -> VerifyInput {
-    let j: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(job.join("job.json")).unwrap()).unwrap();
-    let setups = j["setups"].as_array().unwrap();
-    assert_eq!(setups.len(), 1, "{}: one setup", job.display());
-    let s = &setups[0];
-    let shape = &s["stock"]["shape"]["box"];
-    let (min, max) = (vec3(&shape["min"]), vec3(&shape["max"]));
-    let o = &s["wcs"]["origin"];
-    let pick = |w: &serde_json::Value, lo: f64, hi: f64| match w.as_str().unwrap() {
-        "min" | "bottom" => lo,
-        "max" | "top" => hi,
-        "center" => (lo + hi) / 2.0,
-        other => panic!("{}: stock corner {other}", job.display()),
-    };
-    let origin = if o.as_str() == Some("stock_top_center") {
-        v((min.x + max.x) / 2.0, (min.y + max.y) / 2.0, max.z)
-    } else if let Some(c) = o.get("stock_corner") {
-        v(
-            pick(&c["x"], min.x, max.x),
-            pick(&c["y"], min.y, max.y),
-            pick(&c["z"], min.z, max.z),
-        )
-    } else if let Some(e) = o.get("explicit") {
-        vec3(e)
-    } else {
-        panic!("{}: WCS origin {o}", job.display())
-    };
-    let (smin, smax) = (min - origin, max - origin);
-    let mut inp = input(box_mesh(smin, smax), smin, smax);
-    inp.start = v(smin.x, smin.y, smax.z + 50.0);
-    inp.tools.clear();
-    for t in j["tools"].as_array().unwrap() {
-        let t = &t["tool"];
-        let n = t["number"].as_u64().unwrap() as u32;
-        // The job's cutter as written, of any kind the tool format has; the oracle's own
-        // reading of it must accept it, or the corpus job cannot be judged here.
-        let cutter: Cutter = serde_json::from_value(t["cutter"].clone())
-            .unwrap_or_else(|e| panic!("{}: T{n}: cutter {}: {e}", job.display(), t["cutter"]));
-        let mut tool = flat_tool(n, cutter.diameter());
-        tool.name = format!("T{n} {}", cutter.kind_name());
-        tool.cutter = cutter;
-        tool.flute_length = num(&t["flute_length"]);
-        tool.shank_d = num(&t["shank_d"]);
-        if let Err(e) = ToolModel::from_tool(&tool) {
-            panic!(
-                "{}: T{n} ({}): the oracle cannot judge this cutter: {e}",
-                job.display(),
-                cutter.kind()
-            );
-        }
-        inp.tools.insert(n, tool);
-    }
-    let machine = j["machine"]["ref"]["id"].as_str().unwrap();
-    let m: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(repo().join("machines").join(format!("{machine}.json"))).unwrap(),
-    )
-    .unwrap();
-    inp.dialect = match m["controller"]["dialect"].as_str().unwrap() {
-        "grbl" | "grbl-1.1" => Profile::grbl_1_1(),
-        "linuxcnc" => Profile::rs274ngc(),
-        d => panic!("{}: dialect {d}", job.display()),
-    };
-    inp
-}
-
-/// The program files of a corpus job: `expected.nc`, or `expected.T<n>.nc` for each tool.
-fn corpus_files(golden: &Path) -> Vec<ProgramFile> {
-    let mut names: Vec<String> = std::fs::read_dir(golden)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().into_string().unwrap())
-        .filter(|n| n.starts_with("expected") && n.ends_with(".nc"))
-        .collect();
-    names.sort();
-    names
-        .into_iter()
-        .map(|n| {
-            let tool = n
-                .strip_prefix("expected.T")
-                .and_then(|t| t.strip_suffix(".nc"))
-                .map(|t| t.parse().unwrap());
-            ProgramFile {
-                text: std::fs::read(golden.join(&n)).unwrap(),
-                name: n,
-                tool,
-            }
-        })
-        .collect()
-}
 
 const CARVINGS: [&str; 4] = [
     "22-vcarve-letters",
@@ -190,70 +80,127 @@ struct Carving {
     input: VerifyInput,
 }
 
+fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// Every machine of the library, by id.
+fn machines() -> BTreeMap<String, pathcraft_job::Machine> {
+    let mut out = BTreeMap::new();
+    for e in std::fs::read_dir(repo().join("machines")).unwrap() {
+        let path = e.unwrap().path();
+        if path.extension().is_some_and(|x| x == "json") {
+            let m =
+                pathcraft_job::Machine::from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
+            out.insert(m.id.clone(), m);
+        }
+    }
+    out
+}
+
+/// The program files of a corpus job: `expected.nc`, or `expected.T<n>.nc` for each tool.
+fn corpus_files(golden: &Path) -> Vec<ProgramFile> {
+    let mut names: Vec<String> = std::fs::read_dir(golden)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.starts_with("expected") && n.ends_with(".nc"))
+        .collect();
+    names.sort();
+    names
+        .into_iter()
+        .map(|n| ProgramFile {
+            text: std::fs::read(golden.join(&n)).unwrap(),
+            tool: n
+                .strip_prefix("expected.T")
+                .and_then(|t| t.strip_suffix(".nc"))
+                .map(|t| t.parse().unwrap()),
+            name: n,
+        })
+        .collect()
+}
+
 fn load(name: &str) -> Carving {
     let dir = repo().join("corpus").join(name);
-    let text = std::fs::read_to_string(dir.join("job.json")).unwrap();
-    let raw: serde_json::Value = serde_json::from_str(&text).unwrap();
-    let machine_id = raw["machine"]["ref"]["id"].as_str().unwrap();
-    let m = pathcraft_job::Machine::from_json(
-        &std::fs::read_to_string(repo().join("machines").join(format!("{machine_id}.json")))
-            .unwrap(),
+    let machines = machines();
+    let job = Job::from_json(
+        &std::fs::read_to_string(dir.join("job.json")).unwrap(),
+        &machines,
     )
     .unwrap();
-    let machines = BTreeMap::from([(m.id.clone(), m)]);
-    let job = Job::from_json(&text, &machines).unwrap();
-    let input = corpus_input(&dir);
-    let pathcraft_oracle::StockShape::Box { min, max } = input.stock else {
+    let setup = &job.setups[0];
+    let pathcraft_job::StockShape::Box { min, max } = setup.stock.shape else {
         panic!("{name}: box stock")
     };
-    // The WCS origin in the stock's frame.
-    let shape = &raw["setups"][0]["stock"]["shape"]["box"];
-    let origin = vec3(&shape["min"]) - min;
-    let part = |id: &str| {
-        raw["parts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|p| p["id"] == id)
-            .unwrap()
-            .clone()
+    let (min, max) = (
+        Vec3::new(min[0], min[1], min[2]),
+        Vec3::new(max[0], max[1], max[2]),
+    );
+    let pick = |s: pathcraft_job::Side, lo: f64, hi: f64| match s {
+        pathcraft_job::Side::Min => lo,
+        pathcraft_job::Side::Max => hi,
     };
-    let drawing = raw["setups"][0]["operations"][0]["geometry"]["part"]
-        .as_str()
-        .unwrap();
-    let dp = part(drawing);
-    let tf = &dp["transform"];
-    let at = |r: usize, c: usize| tf[r][c].as_f64().unwrap();
-    let curves = dxf_loops(
-        &std::fs::read_to_string(dir.join(dp["source"]["path"].as_str().unwrap())).unwrap(),
-    )
-    .into_iter()
-    .map(|pts| {
-        let vs = pts
-            .into_iter()
-            .map(|p| {
-                Vertex::line(Vec2::new(
-                    at(0, 0) * p.x + at(0, 1) * p.y + at(0, 3) - origin.x,
-                    at(1, 0) * p.x + at(1, 1) * p.y + at(1, 3) - origin.y,
-                ))
-            })
-            .collect();
-        Polyline::new(vs, true).unwrap()
-    })
-    .collect();
-    let verify = raw["setups"][0]["verify_part"].as_str().unwrap();
-    let vp = part(verify);
-    assert!(
-        vp.get("transform").is_none(),
+    let origin = match &setup.wcs.origin {
+        pathcraft_job::WcsOrigin::StockCorner { x, y, z } => Vec3::new(
+            pick(*x, min.x, max.x),
+            pick(*y, min.y, max.y),
+            match z {
+                pathcraft_job::Face::Top => max.z,
+                pathcraft_job::Face::Bottom => min.z,
+            },
+        ),
+        o => panic!("{name}: WCS origin {o:?}"),
+    };
+    let (smin, smax) = (min - origin, max - origin);
+    let mut input = common::input(common::box_mesh(smin, smax), smin, smax);
+    input.start = Vec3::new(smin.x, smin.y, smax.z + 50.0);
+    input.tools = job
+        .tools
+        .iter()
+        .map(|t| (t.tool.number, t.tool.clone()))
+        .collect();
+    let pathcraft_job::MachineSel::Ref { id } = &job.machine else {
+        panic!("{name}: machine by reference")
+    };
+    input.dialect = match machines[id].controller.dialect.as_str() {
+        "grbl" | "grbl-1.1" => pathcraft_gcode::Profile::grbl_1_1(),
+        "linuxcnc" => pathcraft_gcode::Profile::rs274ngc(),
+        d => panic!("{name}: dialect {d}"),
+    };
+    let part = |id: &str| job.parts.iter().find(|p| p.id == id).unwrap();
+    let drawing = part(setup.operations[0].geometry.part.as_deref().unwrap());
+    let tf = drawing.transform;
+    let curves = dxf_loops(&std::fs::read_to_string(dir.join(&drawing.source.path)).unwrap())
+        .into_iter()
+        .map(|pts| {
+            let vs = pts
+                .into_iter()
+                .map(|p| {
+                    Vertex::line(Vec2::new(
+                        tf[0][0] * p.x + tf[0][1] * p.y + tf[0][3] - origin.x,
+                        tf[1][0] * p.x + tf[1][1] * p.y + tf[1][3] - origin.y,
+                    ))
+                })
+                .collect();
+            Polyline::new(vs, true).unwrap()
+        })
+        .collect();
+    let model_part = part(setup.verify_part.as_deref().unwrap());
+    assert_eq!(
+        model_part.transform,
+        [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0]
+        ],
         "{name}: the model is placed as is"
     );
-    let model = stl(&std::fs::read(dir.join(vp["source"]["path"].as_str().unwrap())).unwrap())
+    let model = stl(&std::fs::read(dir.join(&model_part.source.path)).unwrap())
         .into_iter()
         .map(|t| t.map(|p| p - origin))
         .collect();
     // The programs in the order their tools first run.
     let mut order: Vec<u32> = Vec::new();
-    for op in &job.setups[0].operations {
+    for op in &setup.operations {
         let n = job
             .tools
             .iter()
@@ -271,8 +218,11 @@ fn load(name: &str) -> Carving {
             .map_or(0, |t| order.iter().position(|&n| n == t).unwrap())
     });
     Carving {
+        stock: Aabb3 {
+            min: smin,
+            max: smax,
+        },
         job,
-        stock: Aabb3 { min, max },
         curves,
         model,
         files,
@@ -379,7 +329,7 @@ fn judge(name: &str) {
     );
     // Until the owner sets the bound (issue #397), the derived part may stand above the model
     // by no more than the oracle's own gouge tolerance (tolerances.json, gouge_mm).
-    let tol = tolerances();
+    let tol = common::tolerances();
     assert!(above <= tol.gouge_mm, "{name}: {above}");
     assert!(below <= tol.gouge_mm, "{name}: {below}");
     // Judged against the derived part exactly as against the model: the same verdict and
@@ -403,7 +353,7 @@ fn judge(name: &str) {
             })
             .collect::<Vec<_>>()
     };
-    assert!(ours.pass, "{name}: {:?}", blocks(&ours));
+    assert!(ours.pass, "{name}: {:?}", common::blocks(&ours));
     assert_eq!(ours.count(code::GOUGE), 0, "{name}");
     assert_eq!(key(&ours), key(&theirs), "{name}");
     eprintln!(
@@ -468,7 +418,7 @@ fn first_gouge(c: &Carving, files: &[ProgramFile]) -> (usize, usize) {
     r.with_code(code::GOUGE)
         .map(|g| (g.file, g.line))
         .min()
-        .unwrap_or_else(|| panic!("no gouge: {:?}", blocks(&r)))
+        .unwrap_or_else(|| panic!("no gouge: {:?}", common::blocks(&r)))
 }
 
 #[test]
