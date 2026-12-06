@@ -872,6 +872,13 @@ Items that belong to no work package yet. Remove an item when a package takes it
   (`MAX_FEED_SAMPLES` caps feed modulation with `too_large`).
 - A Z-level rest's time is dominated by the section (`regions_at`) when the earlier cuts are
   rounded, which gets no reuse.
+- A plain pocket skips only its top levels that hold no material within its tool's reach
+  (`pocket::Cleared`). A level the earlier operations cleared in part is cut whole: dropping
+  the passes whose sweep meets no material is safe by the same argument but needs a test of a
+  pass's sweep against the section and changes linking within the level. The levels also stay
+  where the stock top puts them, so the first level a pocket cuts after a skip can be thin;
+  spacing them from the material's top needs a safe top (the bounded heightfield) and moves the
+  levels of every pocket after a facing.
 
 **Adaptive clearing (`strategy::adaptive`)**
 
