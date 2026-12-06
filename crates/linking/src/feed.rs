@@ -17,8 +17,10 @@
 //! Source: the per-axis velocity of a straight move is the feed times the axis's share of the
 //! move's length (elementary kinematics; the oracle checks the same quantity, oracle.md §2 step
 //! 2). The post rounds coordinates, which changes a short move's shares, so the shares here are
-//! bounded over every rounding the posts can make ([`ROUND`]), and the lowered feed lies a feed
-//! rounding ([`FEED_ROUND`]) below the limit.
+//! bounded over every rounding the posts can make ([`ROUND`]). The post rounds a feed to the
+//! nearest step of its resolution (D25), so a lowered feed is the largest one the post writes
+//! exactly that does not exceed the allowed feed ([`FeedLimits::feed_steps`]): a feed limited
+//! to 800 mm/min is written as F800, never above it.
 
 use pathcraft_geom::Vec3;
 use pathcraft_ir::Item;
@@ -28,9 +30,6 @@ use pathcraft_ir::Shape;
 /// How far (mm) a post's rounding moves a coordinate at most: half a unit of the coarsest
 /// output (inch at 4 decimals, 0.00254 mm), with room to spare.
 pub const ROUND: f64 = 0.0013;
-/// How far (mm/min) a post's rounding raises a feed at most (inch at 2 decimals: half of
-/// 0.254 mm/min), with room to spare.
-pub const FEED_ROUND: f64 = 0.13;
 
 /// The machine's feed limits in the workpiece frame.
 #[derive(Debug, Clone, PartialEq)]
@@ -43,6 +42,24 @@ pub struct FeedLimits {
     pub max_plunge: f64,
     /// The fastest feed of any other move (mm/min), the machine's `max_cut`.
     pub max_cut: f64,
+    /// The steps of the post's feed resolution per 1 mm/min: 10 for mm/min at one decimal,
+    /// 100 / 25.4 for in/min at two. A lowered feed is a whole number of steps; a value that is
+    /// not finite and positive leaves it unrounded.
+    pub feed_steps: f64,
+}
+
+impl FeedLimits {
+    /// The largest feed (mm/min) the post writes exactly that is at most `allowed`, and at
+    /// least one step. A division, not a multiplication by the step, so 8000 steps of 0.1 are
+    /// 800 exactly.
+    fn written_at_most(&self, allowed: f64) -> f64 {
+        let q = self.feed_steps;
+        if !q.is_finite() || q <= 0.0 {
+            return allowed;
+        }
+        let n = (allowed * q + 1e-9).floor().max(1.0);
+        n / q
+    }
 }
 
 /// What [`limit_feeds`] changed.
@@ -59,7 +76,7 @@ pub struct Limited {
 }
 
 /// Lowers the feed of every feed move in `items` (starting from `from`) that would exceed a
-/// limit, to the most the limits allow less [`FEED_ROUND`]; see the module note.
+/// limit, to the most the limits allow that the post writes exactly; see the module note.
 pub fn limit_feeds(items: &mut [Item], from: Vec3, limits: &FeedLimits) -> Limited {
     let mut out = Limited::default();
     let mut at = from;
@@ -77,7 +94,7 @@ pub fn limit_feeds(items: &mut [Item], from: Vec3, limits: &FeedLimits) -> Limit
             && let Some((allowed, by)) = allowed(at, to, &mv.shape, limits)
             && f > allowed
         {
-            let lowered = (allowed - FEED_ROUND).max(FEED_ROUND);
+            let lowered = limits.written_at_most(allowed);
             if lowered < f {
                 mv.kind = MoveKind::Feed { f: lowered, class };
                 out.moves += 1;
@@ -199,6 +216,7 @@ mod tests {
             ],
             max_plunge: 800.0,
             max_cut: 4000.0,
+            feed_steps: 10.0,
         }
     }
 
@@ -250,10 +268,10 @@ mod tests {
         // The written move, rounded at either end, stays within the Z limit.
         let exact = 1000.0 / (3f64.sqrt() / 2.0);
         assert!(steep < exact && steep > exact - 1.0, "{steep} vs {exact}");
-        assert_eq!(f_of(&items[2]), 800.0 - FEED_ROUND);
+        assert_eq!(f_of(&items[2]), 800.0);
         assert_eq!(f_of(&items[3]), 1000.0);
         assert_eq!(got.moves, 2);
-        assert_eq!(got.slowest, Some((800.0 - FEED_ROUND, 2000.0)));
+        assert_eq!(got.slowest, Some((800.0, 2000.0)));
         assert_eq!(got.by, vec!["Z".to_owned(), "max_plunge".to_owned()]);
     }
 
@@ -270,13 +288,13 @@ mod tests {
         ];
         let got = limit_feeds(&mut items, Vec3::ZERO, &limits());
         assert_eq!(f_of(&items[0]), 4000.0);
-        assert_eq!(f_of(&items[1]), 4000.0 - FEED_ROUND);
+        assert_eq!(f_of(&items[1]), 4000.0);
         assert_eq!(f_of(&items[2]), 1000.0);
-        assert_eq!(f_of(&items[3]), 4000.0 - FEED_ROUND);
+        assert_eq!(f_of(&items[3]), 4000.0);
         assert_eq!(got.moves, 2);
         assert_eq!(got.first, Some(Vec3::new(20.0, 0.0, 0.0)));
         assert_eq!(got.by, vec!["max_cut".to_owned()]);
-        assert_eq!(got.slowest, Some((4000.0 - FEED_ROUND, 4500.0)));
+        assert_eq!(got.slowest, Some((4000.0, 4500.0)));
         // Nothing lowered: no location.
         let mut calm = vec![feed(4000.0, Vec3::new(10.0, 0.0, 0.0))];
         assert_eq!(
@@ -290,7 +308,7 @@ mod tests {
         // 0.002 mm across and 0.002 mm up: rounded, its Z share can reach 1.
         let mut items = vec![feed(3000.0, Vec3::new(0.002, 0.0, 0.002))];
         limit_feeds(&mut items, Vec3::ZERO, &limits());
-        assert_eq!(f_of(&items[0]), 1000.0 - FEED_ROUND);
+        assert!(f_of(&items[0]) <= 1000.0);
         // Every rounding of both ends to 0.001 mm keeps the Z component within its limit.
         let f = f_of(&items[0]);
         for (ax, az, bx, bz) in [
@@ -302,5 +320,39 @@ mod tests {
             let share = dz.abs() / (dx * dx + dz * dz).sqrt();
             assert!(f * share <= 1000.0, "{}", f * share);
         }
+    }
+
+    #[test]
+    fn a_lowered_feed_is_written_exactly_and_never_above_the_limit() {
+        let plunge = |l: &FeedLimits| {
+            let mut items = vec![feed(2000.0, Vec3::new(0.0, 0.0, -5.0))];
+            limit_feeds(&mut items, Vec3::ZERO, l);
+            f_of(&items[0])
+        };
+        // mm/min at one decimal: the limit itself, written F800.
+        assert_eq!(plunge(&limits()), 800.0);
+        // in/min at two decimals: 31.49 in/min, the largest written value within 800 mm/min.
+        let inch = FeedLimits {
+            feed_steps: 100.0 / 25.4,
+            ..limits()
+        };
+        let f = plunge(&inch);
+        assert!((f / 25.4 - 31.49).abs() < 1e-9, "{}", f / 25.4);
+        assert!(f <= 800.0);
+        // As the post writes it, in/min at two decimals, it is still within the limit.
+        let written = (f / 25.4 * 100.0).round() / 100.0;
+        assert!(written * 25.4 <= 800.0, "{written}");
+        // A limit between two written values: the lower one.
+        let between = FeedLimits {
+            max_plunge: 799.96,
+            ..limits()
+        };
+        assert_eq!(plunge(&between), 799.9);
+        // No resolution: the allowed feed itself.
+        let free = FeedLimits {
+            feed_steps: f64::NAN,
+            ..limits()
+        };
+        assert_eq!(plunge(&free), 800.0);
     }
 }

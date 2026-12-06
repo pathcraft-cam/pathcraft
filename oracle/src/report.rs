@@ -39,6 +39,9 @@ pub mod code {
     pub const RAMP_ANGLE: &str = "ramp_angle";
     pub const GOUGE: &str = "gouge";
     pub const PART_NOT_CLOSED: &str = "part_not_closed";
+    /// A part beside a declared profile tab whose material at the tab's top does not reach the
+    /// stock's edge in the final stock: the program cuts it free (oracle.md §2 step 4b, #335).
+    pub const PART_NOT_HELD: &str = "part_not_held";
     pub const UNEXPECTED_LEFTOVER: &str = "unexpected_leftover";
     pub const GRID_COARSENED: &str = "grid_coarsened";
     /// An operation's largest measured radial engagement is above its declared target by more

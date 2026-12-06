@@ -11,11 +11,26 @@ platform ([architecture §2](architecture.md#platforms-and-toolchain)), plus the
 exit criterion counts only once that full run on `main` is green, and is ticked with the tests or
 gate that prove it.
 
-CI (GitHub Actions, `.github/workflows/ci.yml`; the repository is private for now) has two tiers:
-a pull request runs the **quick check**, `cargo xtask ci --quick` (every gate but the full
-`cargo test`; the golden and corpus gates still run every corpus job), and every push to `main`
-runs the **full** `cargo xtask ci`. The full local run before a pull request is ready is the gate
-for tests; a red `main` is fixed before any other work. `owner-paths` refuses a pull request that
+CI (GitHub Actions; the repository is private for now) has three parts (owner, 2026-12-06,
+D80). A pull request that is ready for review runs the **quick check**, `cargo xtask ci --quick`
+(every gate but the full `cargo test` and the STEP corpus; the golden and corpus gates still run
+every corpus job; `.github/workflows/ci.yml`). The **full gate**, the full `cargo xtask ci` with
+the STEP corpus (read with a read-only deploy key; the run fails when that gate cannot run) and
+cargo deny, runs once per batch in the label-driven **merge queue**
+(`.github/workflows/queue.yml`, [workflow.md](workflow.md#merge-queue)) on the batch merged onto
+`main` in the runner, and lands a green batch itself, in one push of the re-created merges
+onto the batch's base, without force and only with the tested tree, so that `main` gets exactly
+the tested tree or nothing (owner, 2026-12-06, D83: the owner's `merge-queue` label is the approval, because GitHub's merge
+queue, auto-merge and approving reviews are not available here). The queue's push starts no
+push run and needs none, since `main`'s tree is then exactly the tree the full gate passed. A
+push to `main` that a hand merge starts runs the
+full gate again as the fail-safe, unless every merge since a batch's base came from that one
+tested batch. Before marking a pull request ready, its author runs
+`cargo xtask ci --quick` and the tests of the crates it changes. Why: the full suite takes about
+45 minutes on a 4-vCPU runner, the same as locally; running it once per batch instead of per pull
+request and again on `main` keeps runs from repeating, and a merge queue of GitHub's own is not
+available for a user account's private repository. The owner accepts that a partly merged batch
+leaves intermediate states of `main` untested. A red `main` is fixed before any other work. `owner-paths` refuses a pull request that
 mixes the oracle's paths with other files (D35). While the repository is private, pull requests
 run Linux x86_64, Windows x86_64 and wasm, and `main` plus a nightly run cover the full Tier 1
 and Tier 2 matrix. The Linux jobs run on Ubicloud's runners (4 vCPU, through the Ubicloud GitHub
@@ -23,8 +38,8 @@ app), the Windows and macOS jobs on GitHub's; the check names stay those of GitH
 
 **Reduced CI (D46, temporary).** Until Actions minutes are available again, CI runs only the
 `gates` job on Linux x86_64 plus `owner-paths`; the repository variable `FULL_CI` set to `true`
-brings the other jobs back. Meanwhile every pull request runs the full `cargo xtask ci` (with
-`cargo deny`) locally and says so in its description, and no exit criterion is ticked.
+brings the other jobs back. Cargo deny is part of the full gate (D80): it runs in the merge queue
+and on pushes to `main` the queue did not gate. No exit criterion is ticked meanwhile.
 
 Estimates are **agent-hours** (one coding agent with tool access, tests and review fixes
 included). So far they run 5–8× high: read them as relative sizes until they are recalibrated at
@@ -396,7 +411,7 @@ open M5 packages.
 | ID | Work package | h | Done |
 |---|---|---|---|
 | M2g.1 | Keep-down links (`retract: keep_down`, architecture §3): between two chains of a drop-cutter or waterline toolpath, a link no longer than its budget (from the tool's diameter) follows the drop-cutter surface of the part plus its allowance, as feed moves at the cut feed within the machine's limits. It is never a straight chord across a convex surface. Descents into uncut material stay within the tool's ramp limit, else the link is a full retract. Waterline levels start near the previous level's end. The UI's new drop-cutter, waterline and profile operations (profile: the owner, 2026-12-06; a profile stays down between the levels of a closed loop) and `17-hemisphere-r25` use it; the schema's default stays `full`. The golden is reviewed, the oracle judges the links like cuts, and the retracts and cycle time are measured before and after | 12 | |
-| M2g.2 | The eye only hides: the eye of an operation's and a part's row hides or shows its toolpath or part in the 3D view and changes no status, undo step or job file. An *In program* switch on the operation's row and in its inspector runs the `op.update` of `enabled` as M2d.4's eye did. The context menus offer both, and the keys stay one each, named in the tooltips | 8 | |
+| M2g.2 | The eye only hides: the eye of an operation's and a part's row hides or shows its toolpath or part in the 3D view and changes no status, undo step or job file. An *In program* switch on the operation's row (only there, owner 2026-12-06) runs the `op.update` of `enabled` as M2d.4's eye did. The context menus offer both, and the keys stay one each, named in the tooltips | 8 | |
 | M2g.3 | Precise out-of-date: the engine says, for the job as it stands, which operations' plans the session's plan cache does not hold (M2e.13's keys). Only those show *out of date*; the setup's program shows *to verify* when only the posted and verified program is stale. Switching off an operation leaves those before it and those that do not read the material as they were | 6 | |
 | M2g.4 | Bins always shown: every row's bin is drawn dimmed, at full strength while its row is hovered or selected, hidden while dragging as now, with room kept between the eye or switch and the bin | 2 | |
 | M2g.5 | The inspector's footer: *Apply* (*Add*), *Reset all* and *Close*. *Close* with unapplied changes asks *Apply*, *Discard* or keep editing. Each highlighted field has a reset arrow beside it that returns it to its last applied value, form-local with no command; its tooltip names the value | 6 | |
@@ -753,6 +768,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
   the owner's decision; publishing adds a deploy job with its own permissions.
 - Reinstate the full CI (D46): set `FULL_CI` to `true`, check the first full run on `main`, then
   remove the D46 switch from `.github/workflows/ci.yml` and the "Reduced CI" paragraph above.
+- Until then no scheduled full run checks `main`: the nightly run needs `FULL_CI`. A queue
+  landing does not need one (D83: `main`'s tree is then the tree the full gate passed); a
+  scheduled run only catches drift (toolchain, dependencies, the corpus). A scheduled `gates`
+  run on Linux x86_64 alone is the owner's choice.
 - Arm runners (`ubuntu-24.04-arm`, `windows-11-arm`) may be unavailable to a private repository
   on the free plan; check the first full run and adjust the matrix or the Tier 1/Tier 2 promise.
 - Going public (after the D1 trademark check) ends the CI split and enforces `CODEOWNERS` review

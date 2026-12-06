@@ -52,7 +52,7 @@
 //! **Deleting** (M2f.2, D62: the job tree deletes, nothing else does): every row of a tool, a
 //! part, a setup (shown with two or more) or an operation has a bin at its right end
 //! ([`bin_of`]: "Remove part plate"), drawn dimmed until its row is hovered or selected
-//! (M2g.4, the owner's review 4, [`bin_look`]), hidden while something is dragged, its place
+//! (M2g.4, the owner's review 4, [`bin_look`]), hidden while a row is dragged, its place
 //! kept so the status never moves, with room ([`BIN_GAP`]) between it and the eye before it; *Delete* on the selected or focused row does the same
 //! ([`Shell::remove_node`]). Each is one command (`op.remove`, else one `job.edit`; a setup
 //! goes with its operations), one undo step, no question; the item's editor's edits go with
@@ -99,6 +99,14 @@
 //! no operation (findings of the whole program, an error with no operation) stays on all of
 //! them. A folded setup's row shows its program's status.
 //!
+//! **A status is a badge, its words are read** (the owner's testing): it is drawn as a small
+//! badge over the bottom right corner of the row's icon, each status with a glyph of its own
+//! in its colour (verified a check, out of date and to verify a clock, switched off a slashed
+//! circle, failed a cross, not verified and not calculated an i, warnings a triangle), so that
+//! the shape tells it without the colour (WCAG 1.4.1). The row draws no status words, which
+//! leaves its name and value the room up to its controls; the words are the tooltip's first
+//! status line ("Status: out of date") and part of the row's accessible value ([`Row::text`]).
+//!
 //! **Out of date, precisely** (M2g.3, the owner's review 4, D77): after an edit, the shell asks
 //! the engine which operations of each setup whose program is no longer current the next
 //! calculation plans again (`toolpath.plans`, keyed by the session's plan cache, once per
@@ -132,12 +140,13 @@
 //!   is opened): no command, no undo step, no change of the job, of a status or of the export.
 //!   The view hides it at once by a mask ([`crate::view3d::View3d::set_ops_hidden`],
 //!   [`crate::view3d::View3d::set_parts_hidden`]): a hidden part is neither drawn nor picked.
-//! * **The *In program* switch** ([`IN_PROGRAM`]) on every operation's row, left of the eye, and
-//!   in its inspector: on while the operation is in the program ([`SWITCH_OFF_OP`], "Switch off
+//! * **The *In program* switch** on every operation's row, left of the eye (not in its
+//!   inspector: the tree, always in view, holds it and the status): on while the operation is in
+//!   the program ([`SWITCH_OFF_OP`], "Switch off
 //!   operation pocket", toggled), off while it is not ([`SWITCH_ON_OP`], not toggled); *P* on
 //!   the selected operation does the same, and so does its menu's entry. Each runs one
 //!   `op.update` of the operation's `enabled`, one undo step, and nothing else: no
-//!   calculation. A switched-off operation's row is dimmed and reads "switched off"; the 3D
+//!   calculation. A switched-off operation's row is dimmed, its status "switched off"; the 3D
 //!   view hides its toolpath at once by the same mask; its setup is out of date, so export
 //!   asks "Program out of date – recalculate?" (D61) and writes only a program the oracle
 //!   verified without it. Unapplied edits in the operation's editor stay when either switch
@@ -263,8 +272,12 @@ pub const HIDE_OP: &str = "Hide operation ";
 pub const SHOW_OP: &str = "Show operation ";
 pub const HIDE_PART: &str = "Hide part ";
 pub const SHOW_PART: &str = "Show part ";
-/// The name of the operation's switch (M2g.2), on its row and in its inspector.
-pub const IN_PROGRAM: &str = "In program";
+/// What a switched-off operation's status means (M2d.4), in its row's tooltip.
+pub(crate) const OP_DISABLED: &str = "Not calculated and not in the program; its stock is left \
+     to the next operation uncut. The In program switch on its row puts it in again.";
+/// What an operation's "not verified" means (M2b.18), in its row's tooltip.
+pub(crate) const OP_NOT_VERIFIED: &str = "The program failed verification; no blocking finding \
+     listed is in this operation's lines. The Verify tab lists them by operation.";
 
 /// The eye of `node`'s row (M2g.2): the start of its label by what a click does, the id, and
 /// whether the node is hidden; `None` for a node without one (all but an operation and a part).
@@ -1240,9 +1253,17 @@ impl Shell {
                 r.status = self.op_status_view(op_id);
                 r.off = op["enabled"] == false;
                 r.hidden = self.ws.hidden_ops.contains(op_id);
+                // What a status means where its word does not say it (M2d.3), under the status
+                // line of the tooltip; the inspector shows no status (the owner's testing).
+                let meaning = match self.op_status(op_id) {
+                    Some(OpStatus::Disabled) => Some(OP_DISABLED),
+                    Some(OpStatus::NotVerified(_)) => Some(OP_NOT_VERIFIED),
+                    _ => None,
+                };
                 r.tooltip = Some(format!(
-                    "{}\nRight-click: its menu (remove, hide, switch, move, or show it alone in \
-                     the 3D view)",
+                    "{}{}\nRight-click: its menu (remove, hide, switch, move, or show it alone \
+                     in the 3D view)",
+                    meaning.map(|m| format!("{m}\n")).unwrap_or_default(),
                     labels::op_name(op_id, &kind)
                 ));
                 r.picked = self.picked_note_for_op(op_id);
@@ -1379,7 +1400,14 @@ impl Shell {
         let mut switch = None;
         let mut hide = None;
         let mut drop = None;
-        let dragging = ui.ctx().dragged_id().is_some();
+        // An operation's row dragged to a new place hides the bins (M2c.7); a drag anywhere
+        // else (orbiting or panning the 3D view, a scroll bar, a splitter) leaves them. Any
+        // drag at all hid them before, so they vanished while the view moved (the owner's
+        // testing).
+        let dragging = ui
+            .ctx()
+            .dragged_id()
+            .is_some_and(|d| rows.iter().any(|r| row_id(&r.label) == d));
         let order = order_hint(ui.ctx());
         // The empty space (M2c.11): the whole panel under the rows, registered before them so
         // that a row, its chevron and the scroll bar take the clicks on them. Not a Tab stop.
@@ -1992,6 +2020,13 @@ fn row_ui(ui: &mut Ui, row: &Row, look: &RowLook<'_>) -> RowEvents {
         theme::color::LABEL
     };
     row.icon.paint(painter, icon_rect, icon_color);
+    // The status as a badge on the row's icon (the owner's testing): its own glyph (a check,
+    // a clock, a slashed circle, a cross, an i, a triangle) in its colour, so that the shape
+    // tells it without the colour (WCAG 1.4.1). Its words are in the tooltip and the row's
+    // accessible value ([`Row::text`]), not in the row.
+    if let Some(st) = &row.status {
+        paint_badge(painter, icon_rect, st);
+    }
     let text_left = icon_rect.right() + theme::space::S;
     let mut right = rect.right() - theme::space::XS;
     if eye.is_some() {
@@ -2050,28 +2085,9 @@ fn row_ui(ui: &mut Ui, row: &Row, look: &RowLook<'_>) -> RowEvents {
         );
         Icon::Remove.paint(painter, icon, color);
     }
-    // The status at the right end: the room the name leaves, and at least two fifths of the
-    // row (the value is cut first).
-    let mut text_right = right;
-    if let Some(st) = &row.status {
-        let name_w = line_galley(ui, &row.name, theme::color::TEXT, f32::INFINITY)
-            .size()
-            .x;
-        let room = (right - text_left - name_w - theme::space::L)
-            .max((right - text_left) * 0.4)
-            .max(0.0);
-        let galley = line_galley(ui, &st.text, st.color, room - theme::size::ICON - 4.0);
-        let w = galley.size().x;
-        let x = right - w;
-        let pos = egui::pos2(x, rect.center().y - galley.size().y / 2.0);
-        painter.galley(pos, galley, st.color);
-        let icon = egui::Rect::from_center_size(
-            egui::pos2(x - 4.0 - theme::size::ICON / 2.0, rect.center().y),
-            egui::Vec2::splat(theme::size::ICON - 2.0),
-        );
-        st.icon.paint(painter, icon, st.color);
-        text_right = icon.left() - theme::space::S;
-    }
+    // The name and the value take the row up to its controls: the status is a badge on the
+    // icon.
+    let text_right = right;
     // The name, then the value in the hint colour, cut together to the room left.
     let name_color = if row.off {
         theme::color::HINT
@@ -2139,6 +2155,19 @@ fn row_ui(ui: &mut Ui, row: &Row, look: &RowLook<'_>) -> RowEvents {
     events(response)
 }
 
+/// The side of a status badge on a row's icon (points).
+pub(crate) const BADGE: f32 = 10.0;
+
+/// Status `st` as a badge over the bottom right corner of a row's icon at `icon`: its glyph in
+/// its colour on a disc of the panel's colour, which parts it from the icon under it in the
+/// light and the dark theme alike.
+fn paint_badge(painter: &egui::Painter, icon: egui::Rect, st: &Status) {
+    let center = icon.right_bottom() - egui::vec2(BADGE / 2.0 - 2.0, BADGE / 2.0 - 2.0);
+    painter.circle_filled(center, BADGE / 2.0 + 1.0, theme::color::PANEL);
+    let glyph = egui::Rect::from_center_size(center, egui::Vec2::splat(BADGE));
+    st.icon.paint(painter, glyph, st.color);
+}
+
 /// An *In program* switch (M2g.2) in `rect`: a rounded track, filled in the accent while `on`
 /// with the knob at the right, an outline with the knob at the left while off.
 pub(crate) fn paint_switch(painter: &egui::Painter, rect: egui::Rect, on: bool, hovered: bool) {
@@ -2181,19 +2210,6 @@ fn heading_gap(ui: &mut Ui) {
             egui::Stroke::new(1.0, theme::color::GROUP_STROKE),
         );
     }
-}
-
-/// One line of text in `color`, cut to `width` with an ellipsis.
-fn line_galley(ui: &Ui, text: &str, color: Color32, width: f32) -> std::sync::Arc<egui::Galley> {
-    let mut job = egui::text::LayoutJob::simple_singleline(
-        text.to_owned(),
-        egui::FontId::proportional(theme::size::SMALL + 1.0),
-        color,
-    );
-    job.wrap.max_width = width.max(1.0);
-    job.wrap.max_rows = 1;
-    job.wrap.break_anywhere = true;
-    ui.painter().layout_job(job)
 }
 
 /// What the 3D view picked of a row's item (M2b.6), under the row in the accent colour.
