@@ -99,7 +99,9 @@ fn the_editor_shows_what_is_chosen_and_select_geometry_starts_the_mode() {
     );
     assert_eq!(m.chosen, [0]);
     // The banner names the mode and the operation; the view draws and picks the contours.
-    s.h.get_by_label("Choose the contours of outer: click to add or remove");
+    s.h.get_by_label("Choose the geometry of outer");
+    // A pocket uses contours alone: no chip, the banner says what a click adds (M2c.12).
+    s.h.get_by_label("Click contours to add or remove them");
     s.h.get_by_label("1 of 2 contours of plate chosen");
     s.h.get_by_label(DONE);
     s.h.get_by_label(CANCEL);
@@ -315,7 +317,7 @@ fn a_new_operations_contours_are_chosen_the_same_way() {
         s.type_into(label, text);
     }
     s.click(SELECT_GEOMETRY);
-    s.h.get_by_label("Choose the contours of the new drill: click to add or remove");
+    s.h.get_by_label("Choose the geometry of the new drill");
     // All of the part: both chosen; the circle alone is kept.
     assert_eq!(chosen(s.h), Some(vec![0, 1]));
     click_contour(&mut s, 0);
@@ -385,6 +387,7 @@ fn the_mode_state_stays_within_the_drawing() {
         replaces: None,
         from_all: false,
         usable: crate::view3d::filter::usable_by("pocket"),
+        kinds: crate::view3d::filter::usable_by("pocket"),
         banner: None,
         asked: None,
         region_note: None,
@@ -405,9 +408,8 @@ fn the_mode_state_stays_within_the_drawing() {
     assert_eq!(m.current, None);
 }
 
-/// The banner keeps the corner triad and the selection filter's button (M2c.12) in view and
-/// stays inside the canvas at every window size the layout tests use (800 × 600 to
-/// 1920 × 1080).
+/// The banner keeps the corner triad in view and stays inside the canvas at every window size
+/// the layout tests use (800 × 600 to 1920 × 1080).
 #[test]
 fn the_banner_leaves_the_corner_triad_free() {
     for size in [[800.0, 600.0], [1280.0, 800.0], [1920.0, 1080.0]] {
@@ -430,15 +432,6 @@ fn the_banner_leaves_the_corner_triad_free() {
         assert!(
             !banner.intersects(triad),
             "{size:?}: {banner:?} over {triad:?}"
-        );
-        let filter = s.h.get_by_label(crate::view3d::FILTER).rect();
-        assert!(
-            crate::view3d::filter_rect(canvas).contains_rect(filter),
-            "{size:?}: {filter:?}"
-        );
-        assert!(
-            !banner.intersects(filter),
-            "{size:?}: {banner:?} over {filter:?}"
         );
         assert!(
             canvas.contains_rect(banner),

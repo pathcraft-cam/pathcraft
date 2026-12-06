@@ -347,9 +347,10 @@ pub const LOCAL: &[&str] = &[
     "Front",
     "Right",
     "Iso",
-    // The 3D view's selection filter (M2c.12): the button opens its popover, whose checkboxes
-    // (no buttons) choose which kinds a click and the hover pick; view state, no command.
-    crate::view3d::FILTER,
+    // The geometry mode's chips (M2c.12, `crate::geometry_mode`): which kinds a click and the
+    // hover pick while an operation's geometry is chosen; the mode's state, no command.
+    crate::view3d::filter::PickKind::Circle.name(),
+    crate::view3d::filter::PickKind::Contour.name(),
     // The 3D view's Operations shown in a menu (M2b.21, M2f.5): that operation alone, or all;
     // a mask in the view, no command. (The legend's choice of the same is a combo box, no
     // button.)

@@ -718,9 +718,8 @@ impl Shell {
         let pending = m.pending();
         let inner = canvas.shrink(theme::space::M);
         let triad = crate::view3d::triad_rect(canvas);
-        let filter = crate::view3d::filter_rect(canvas);
         let left = inner.left().max(triad.right() + theme::space::M);
-        let right = inner.right().min(filter.left() - theme::space::M);
+        let right = inner.right();
         let room = (right - left).max(0.0);
         let width = room.min(560.0);
         let x = left + (room - width) / 2.0;

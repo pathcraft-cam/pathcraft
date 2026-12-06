@@ -55,7 +55,8 @@ fn value() -> Value {
                 "bbox": { "min": [0.0, 0.0, 10.0], "max": [10.0, 10.0, 10.0] },
                 "lines_f32": f32_b64(&[0.0, 0.0, 10.0, 10.0, 0.0, 10.0, 10.0, 0.0, 10.0, 10.0, 10.0, 10.0]),
                 "lines": 2,
-                "curve_lines": [1, 1]
+                "curve_lines": [1, 1],
+                "curve_circles": [1]
             }
         ],
         "toolpath": {
@@ -102,6 +103,9 @@ fn a_scene_decodes_with_every_part() {
     );
     assert_eq!(d.chords_of(1), Some(1..2));
     assert_eq!(d.chords_of(2), None);
+    // M2c.12: which curves are full circles.
+    assert_eq!(d.circles, [1]);
+    assert!(!d.is_circle(0) && d.is_circle(1) && !d.is_circle(2));
     assert_eq!(t.line_of(0), Some((0, 9)));
     assert_eq!(t.line_of(2), Some((1, 11)));
     // The files' names where the scene gives them (`job.run`'s), none made up for the rest.
@@ -190,6 +194,27 @@ fn bad_scene_data_is_rejected() {
         (
             "curve_lines",
             Box::new(|v| v["parts"][1]["curve_lines"] = json!({ "0": 2 })),
+        ),
+        // M2c.12: a drawing's circles are its curves, ascending.
+        (
+            "curve_circles/0",
+            Box::new(|v| v["parts"][1]["curve_circles"] = json!([2])),
+        ),
+        (
+            "curve_circles/1",
+            Box::new(|v| v["parts"][1]["curve_circles"] = json!([1, 0])),
+        ),
+        (
+            "curve_circles/0",
+            Box::new(|v| v["parts"][1]["curve_circles"] = json!([-1])),
+        ),
+        (
+            "curve_circles",
+            Box::new(|v| v["parts"][1]["curve_circles"] = json!([0, 1, 1])),
+        ),
+        (
+            "curve_circles",
+            Box::new(|v| v["parts"][1]["curve_circles"] = json!("0")),
         ),
         (
             "lines_u32",
