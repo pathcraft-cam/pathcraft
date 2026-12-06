@@ -209,9 +209,116 @@ fn a_pocket_below_no_earlier_cut_reads_no_section() {
     let mut c = second(vec![circle(30.0, 20.0, 8.0)], -8.0, Some(vec![shallow]));
     let alone = plan(&kind, &second(vec![circle(30.0, 20.0, 8.0)], -8.0, None)).unwrap();
     // The top level is −1.333, below the earlier cut's −0.5.
-    assert!(Cleared::new(&c, UnitVec3::Z, &[-1.0 - 1.0 / 3.0], &mut Vec::new()).is_none());
+    let near = pathcraft_geom::Aabb2 {
+        min: Vec2::new(22.0, 12.0),
+        max: Vec2::new(38.0, 28.0),
+    };
+    assert!(Cleared::new(&c, UnitVec3::Z, &[-1.0 - 1.0 / 3.0], near, &mut Vec::new()).is_none());
     c.heights.step_down = Some(1.5);
     let p = plan(&kind, &c).unwrap();
     assert_eq!(p.toolpath, alone.toolpath);
     assert!(notes(&p).is_empty());
+}
+
+/// Only the earlier moves that can reach into the pocket's box are kept, split into runs; the
+/// material they leave is the full cut's inside the box (and holds more outside it).
+#[test]
+fn near_moves_keep_the_material_inside_the_box() {
+    let outer = earlier(vec![rect(0.0, 0.0, 60.0, 40.0)], -3.0, 6.0);
+    let near = pathcraft_geom::Aabb2 {
+        min: Vec2::new(40.0, 25.0),
+        max: Vec2::new(55.0, 35.0),
+    };
+    let kept = near_moves(&outer, near).unwrap();
+    let moves = |c: &Cut| -> usize {
+        c.toolpath
+            .chains
+            .iter()
+            .map(|ch| ch.points.len().saturating_sub(1))
+            .sum()
+    };
+    assert!(
+        moves(&kept) < moves(&outer) / 2,
+        "{} of {}",
+        moves(&kept),
+        moves(&outer)
+    );
+    assert!(kept.toolpath.chains.len() >= outer.toolpath.chains.len());
+    for ch in &kept.toolpath.chains {
+        assert!(ch.bends.is_empty() || ch.bends.len() + 1 == ch.points.len());
+        assert!(ch.feed_scale.is_empty());
+    }
+    let stock = ctx(Vec::new()).stock;
+    let full = InProcess::new("/op", stock, vec![Arc::clone(&outer)]);
+    let part = InProcess::new("/op", stock, vec![Arc::new(kept)]);
+    let window = vec![
+        regions_from_loops(&[rect(near.min.x, near.min.y, near.max.x, near.max.y)])
+            .unwrap()
+            .remove(0),
+    ];
+    let inside = |m: &InProcess| -> f64 {
+        let s = m.regions_at(UnitVec3::Z, -2.0, 0.01).unwrap();
+        let out = pathcraft_geom::difference(&s, &window, OffsetLimits::default()).unwrap();
+        pathcraft_geom::difference(&s, &out, OffsetLimits::default())
+            .unwrap()
+            .iter()
+            .map(Region::area)
+            .sum()
+    };
+    let area = |m: &InProcess| -> f64 {
+        m.regions_at(UnitVec3::Z, -2.0, 0.01)
+            .unwrap()
+            .iter()
+            .map(Region::area)
+            .sum()
+    };
+    assert!(
+        (inside(&full) - inside(&part)).abs() < 1e-6,
+        "{} {}",
+        inside(&full),
+        inside(&part)
+    );
+    assert!(area(&part) > area(&full) + 100.0);
+    // A box no move comes near keeps nothing.
+    let far = pathcraft_geom::Aabb2 {
+        min: Vec2::new(100.0, 100.0),
+        max: Vec2::new(105.0, 105.0),
+    };
+    assert!(near_moves(&outer, far).is_none());
+}
+
+/// Past `MAX_CLEARED_MOVES` earlier moves near the regions the check reads nothing and every
+/// level is cut, with an info that gives the count.
+#[test]
+fn too_many_earlier_moves_cut_every_level() {
+    let kind = pocket(PocketPattern::Offset, 0.4);
+    let inner = || vec![circle(30.0, 20.0, 8.0)];
+    let alone = plan(&kind, &second(inner(), -8.0, None)).unwrap();
+    let outer = earlier(vec![rect(0.0, 0.0, 60.0, 40.0)], -3.0, 6.0);
+    // The moves near the circle's box are the ones counted.
+    let near = pathcraft_geom::Aabb2 {
+        min: Vec2::new(22.0, 12.0),
+        max: Vec2::new(38.0, 28.0),
+    };
+    let n: usize = near_moves(&outer, near)
+        .unwrap()
+        .toolpath
+        .chains
+        .iter()
+        .map(|ch| ch.points.len().saturating_sub(1).max(1))
+        .sum();
+    let copies = MAX_CLEARED_MOVES / n + 1;
+    let many = vec![Arc::clone(&outer); copies];
+    let p = plan(&kind, &second(inner(), -8.0, Some(many))).unwrap();
+    assert_eq!(p.toolpath, alone.toolpath);
+    let notes = notes(&p);
+    assert_eq!(notes.len(), 1, "{:?}", p.diagnostics);
+    assert!(
+        notes[0].message.starts_with("every level is cut: ")
+            && notes[0]
+                .message
+                .contains(&format!("more than the {MAX_CLEARED_MOVES}")),
+        "{}",
+        notes[0].message
+    );
 }

@@ -50,7 +50,9 @@
 //! level with material ends the skipping (every level below has material too), its chains enter
 //! from the last skipped level, and it cuts at most a step-down. Any piece of material counts,
 //! however thin: no opening, no crumb filter. Only levels at or above the deepest tip of the
-//! earlier cuts are read. Nothing is skipped after an earlier tool with a shank narrower than
+//! earlier cuts are read, and only the earlier moves that come near the regions (a move left
+//! out removes less, so the material holds more). Past [`MAX_CLEARED_MOVES`] of them (after a
+//! large 3D operation) no level is checked (an info). Nothing is skipped after an earlier tool with a shank narrower than
 //! its cutter (the model takes the cutter's radius above the flutes) or when a section cannot
 //! be read (an info each).
 
@@ -292,10 +294,13 @@ impl Strategy for Pocket {
         let regions = planar::selected_regions(ctx, &ctx.select)?;
         let mut diagnostics = Vec::new();
         // A plain pocket skips the top levels the setup's earlier operations cleared.
-        let mut cleared = if self.rest {
-            None
-        } else {
-            Cleared::new(ctx, axis, &levels, &mut diagnostics)
+        let mut cleared = match regions
+            .iter()
+            .map(Region::bbox)
+            .reduce(pathcraft_geom::Aabb2::union)
+        {
+            Some(near) if !self.rest => Cleared::new(ctx, axis, &levels, near, &mut diagnostics),
+            _ => None,
         };
         let mut regions_cleared = 0usize;
         let mut chains = Vec::new();
@@ -618,10 +623,16 @@ fn modulate_region(
     Ok(())
 }
 
+/// The most earlier moves near a plain pocket's regions that its check for cleared levels reads
+/// (`Cleared`): a section of them takes about a second in a release build (about 0.7 ms per
+/// move after a 3D finishing operation), and one is read per skipped level and one more.
+pub const MAX_CLEARED_MOVES: usize = 1_500;
+
 /// The top levels of a plain pocket that the setup's earlier operations cleared (see the module
 /// note), read from the in-process material's sections just above the levels.
-struct Cleared<'a> {
-    material: &'a crate::material::InProcess,
+struct Cleared {
+    /// The material from the earlier moves that come near the pocket's regions.
+    material: crate::material::InProcess,
     axis: UnitVec3,
     /// How many top levels can have been cleared: those at or above the deepest tip of the
     /// earlier cuts. Below it the stock is whole at the level's height.
@@ -630,16 +641,29 @@ struct Cleared<'a> {
     sections: Vec<Option<Vec<Region>>>,
 }
 
-impl<'a> Cleared<'a> {
-    /// `None` when no level can be skipped: no material model, no earlier cut down to the top
-    /// level, or an earlier tool with a shank narrower than its cutter (an info then).
+impl Cleared {
+    /// `None` when no level can be skipped: no material model, no earlier move near the box
+    /// `near` of the pocket's regions down to the top level, or an earlier tool with a shank
+    /// narrower than its cutter (an info then).
+    ///
+    /// Only the earlier moves whose sweep can reach into `near` are kept (`near_moves`): a
+    /// move left out removes less, so the material holds more and the skipping stays safe;
+    /// inside `near` it is the same material. This bounds a section after a large 3D
+    /// operation by the pocket's own area.
     fn new(
-        ctx: &'a Context,
+        ctx: &Context,
         axis: UnitVec3,
         levels: &[f64],
+        near: pathcraft_geom::Aabb2,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<Self> {
-        let material = ctx.material.as_deref()?;
+        let all = ctx.material.as_deref()?;
+        let cuts: Vec<std::sync::Arc<crate::material::Cut>> = all
+            .cuts()
+            .iter()
+            .filter_map(|c| near_moves(c, near).map(std::sync::Arc::new))
+            .collect();
+        let material = crate::material::InProcess::new(all.op_pointer(), all.stock(), cuts);
         let deepest = material
             .cuts()
             .iter()
@@ -652,6 +676,27 @@ impl<'a> Cleared<'a> {
             .take_while(|&&z| z + LAYER_ABOVE >= deepest)
             .count();
         if candidates == 0 {
+            return None;
+        }
+        // A section costs about its moves' count (a large 3D operation's union): past the
+        // bound the check costs more than the air it saves, and every level is cut.
+        let moves: usize = material
+            .cuts()
+            .iter()
+            .flat_map(|c| c.toolpath.chains.iter())
+            .map(|ch| ch.points.len().saturating_sub(1).max(1))
+            .sum();
+        if moves > MAX_CLEARED_MOVES {
+            diagnostics.push(Diagnostic {
+                severity: Severity::Info,
+                code: code::CLEARED_LEVELS,
+                pointer: format!("{}/heights", ctx.op_pointer),
+                message: format!(
+                    "every level is cut: {moves} moves of the earlier operations come near this \
+                     pocket's regions, more than the {MAX_CLEARED_MOVES} the check for levels \
+                     they cleared reads"
+                ),
+            });
             return None;
         }
         // The model takes every cutter's full radius above its tip, which a necked tool's
@@ -715,7 +760,7 @@ impl<'a> Cleared<'a> {
                         pointer: format!("{op}/heights"),
                         message: format!(
                             "every level from region {ri} on is cut: the material the earlier \
-                             operations left could not be read at z = {z} ({})",
+                             operations left could not be read at z = {z:.3} ({})",
                             e.message
                         ),
                     });
@@ -773,6 +818,106 @@ impl<'a> Cleared<'a> {
             pathcraft_geom::difference(section, &outside, OffsetLimits::default()).map_err(geo)?;
         Ok(!inside.is_empty())
     }
+}
+
+/// The moves of earlier cut `cut` whose sweep can reach into box `near`: each chain split into
+/// its runs of consecutive moves whose box, grown by the tool's radius, meets `near` (an arc's
+/// box is its circle's), and a chain of one point kept where its disc can. `None` when no move
+/// is kept. The kept moves are the cut's own, so the material they leave is the cut's inside
+/// `near` and holds more outside it.
+fn near_moves(
+    cut: &crate::material::Cut,
+    near: pathcraft_geom::Aabb2,
+) -> Option<crate::material::Cut> {
+    let r = cut.tool.effective_diameter() / 2.0;
+    // A radius that is not a number keeps every move: the material model reports it.
+    let grow = if r.is_finite() && r > 0.0 {
+        r
+    } else {
+        f64::INFINITY
+    };
+    let meets = |lo: Vec2, hi: Vec2| {
+        lo.x - grow <= near.max.x
+            && hi.x + grow >= near.min.x
+            && lo.y - grow <= near.max.y
+            && hi.y + grow >= near.min.y
+    };
+    let mut chains = Vec::new();
+    for chain in &cut.toolpath.chains {
+        let pts = &chain.points;
+        if pts.len() == 1 {
+            if let Some(p) = pts.first()
+                && (!p.x.is_finite() || !p.y.is_finite() || meets(p.xy(), p.xy()))
+            {
+                chains.push(chain.clone());
+            }
+            continue;
+        }
+        let keep = |k: usize| -> bool {
+            let (Some(a), Some(b)) = (pts.get(k), pts.get(k + 1)) else {
+                return false;
+            };
+            let (mut lo, mut hi) = (
+                Vec2::new(a.x.min(b.x), a.y.min(b.y)),
+                Vec2::new(a.x.max(b.x), a.y.max(b.y)),
+            );
+            if let Some(crate::Bend::Arc { center, .. }) = chain.bends.get(k) {
+                let rad = (a.xy() - center.xy()).length();
+                lo = Vec2::new(lo.x.min(center.x - rad), lo.y.min(center.y - rad));
+                hi = Vec2::new(hi.x.max(center.x + rad), hi.y.max(center.y + rad));
+            }
+            // Coordinates that are not numbers keep the move, for the model to report.
+            !(lo.x.is_finite() && lo.y.is_finite() && hi.x.is_finite() && hi.y.is_finite())
+                || meets(lo, hi)
+        };
+        let moves = pts.len() - 1;
+        let mut k = 0;
+        while k < moves {
+            if !keep(k) {
+                k += 1;
+                continue;
+            }
+            let start = k;
+            while k < moves && keep(k) {
+                k += 1;
+            }
+            // Moves start..k, points start..=k.
+            let points = pts.get(start..=k).map(<[Vec3]>::to_vec).unwrap_or_default();
+            let bends = chain
+                .bends
+                .get(start..k)
+                .map(<[crate::Bend]>::to_vec)
+                .unwrap_or_default();
+            // Feed scales and powers are left out: the material model reads only the shape.
+            chains.push(Chain {
+                points,
+                bends,
+                material_top: chain.material_top,
+                enters_material: chain.enters_material,
+                dwell: chain.dwell,
+                group: chain.group,
+                entry_room: chain.entry_room,
+                waste: chain.waste,
+                lead_room: chain.lead_room,
+                line_room: chain.line_room,
+                feed_scale: Vec::new(),
+                power: Vec::new(),
+            });
+        }
+    }
+    if chains.is_empty() {
+        return None;
+    }
+    Some(crate::material::Cut {
+        op_pointer: cut.op_pointer.clone(),
+        tool: cut.tool.clone(),
+        toolpath: Toolpath {
+            axis: cut.toolpath.axis,
+            chains,
+            reorder: cut.toolpath.reorder,
+            links: Vec::new(),
+        },
+    })
 }
 
 /// The in-process material's section at each level, for a rest pocket: an error where there is
