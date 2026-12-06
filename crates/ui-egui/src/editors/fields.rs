@@ -1132,8 +1132,10 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
             .hint("How the tool moves between cuts")
             .tooltip(
                 "Full: up to the safe height before every move across (the strict rapid \
-                 policy). Minimum and Keep down are part of the format but not implemented \
-                 yet: Calculate reports them.",
+                 policy). Keep down: raster finishing and waterline feed along the part's \
+                 surface between nearby cuts instead (within three tool diameters); other \
+                 operations retract fully. Minimum is part of the format but not implemented \
+                 yet: Calculate reports it.",
             ),
     );
     advanced.push(Field::section("Entry and linking", linking));

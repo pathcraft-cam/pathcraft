@@ -242,8 +242,12 @@ pub struct PickFilter<'a> {
     /// Only this operation's preview segments are drawn (M2b.21: the others hidden), and only
     /// they are picked.
     pub only_op: Option<&'a str>,
-    /// The operations switched off (M2d.4): their preview segments are hidden, and not picked.
+    /// The operations hidden (M2d.4, M2g.2): their preview segments are not drawn, and not
+    /// picked.
     pub off_ops: &'a [String],
+    /// The parts hidden with the eye on their row (M2g.2): not drawn, so not picked, and they
+    /// hide nothing behind them.
+    pub hidden_parts: &'a [String],
     /// The playback path and the segments run so far.
     pub playback: Option<(&'a SimData, usize)>,
 }
@@ -463,6 +467,7 @@ impl PickScene {
         camera: &Camera,
         aspect: f64,
         ndc: [f64; 2],
+        hidden: &[String],
     ) -> Option<(usize, f64, pathcraft_mesh::RayHit)> {
         let ray = camera.ray(ndc, aspect);
         let origin = Vec3::new(ray.origin[0], ray.origin[1], ray.origin[2]);
@@ -470,6 +475,9 @@ impl PickScene {
         let plane = Plane::of(camera);
         let mut best: Option<(usize, f64, pathcraft_mesh::RayHit)> = None;
         for (i, s) in self.solids.iter_mut().enumerate() {
+            if hidden.contains(&s.id) {
+                continue;
+            }
             let Some(mesh) = &s.mesh else { continue };
             let bvh = s
                 .bvh
@@ -489,11 +497,18 @@ impl PickScene {
     /// The solid nearest to the eye under normalised device point `ndc` (−1…1, +y up) in a view
     /// of `aspect`, and where the ray meets it: what *Lay flat* picks a face of (M2e.6,
     /// [`super::face`]). `None` for empty space, a hostile query or a scene without solids.
-    pub fn solid_at(&mut self, camera: &Camera, aspect: f64, ndc: [f64; 2]) -> Option<SolidHit> {
+    /// Parts in `hidden` (M2g.2) are not met.
+    pub fn solid_at(
+        &mut self,
+        camera: &Camera,
+        aspect: f64,
+        ndc: [f64; 2],
+        hidden: &[String],
+    ) -> Option<SolidHit> {
         if !(ndc.iter().all(|x| x.is_finite()) && aspect.is_finite() && aspect > 0.0) {
             return None;
         }
-        let (i, _, hit) = self.solid_ray_hit(camera, aspect, ndc)?;
+        let (i, _, hit) = self.solid_ray_hit(camera, aspect, ndc, hidden)?;
         let s = self.solids.get(i)?;
         let corners = s.mesh.as_ref()?.triangle(hit.triangle)?;
         Some(SolidHit {
@@ -540,12 +555,9 @@ impl PickScene {
         // A drawing whose scene does not say which chords make which curve has no contours to
         // pick.
         let contours = filter.kinds.contains(PickKind::Contour);
-        for (k, d) in self
-            .drawings
-            .iter()
-            .enumerate()
-            .filter(|(_, d)| contours && !d.curves.is_empty())
-        {
+        for (k, d) in self.drawings.iter().enumerate().filter(|(_, d)| {
+            contours && !d.curves.is_empty() && !filter.hidden_parts.contains(&d.id)
+        }) {
             let boxes = self.drawing_boxes.get(k).map_or(&[][..], Vec::as_slice);
             let lines = near_lines(boxes, &plane, p, tol, d.lines.len()).filter_map(|i| {
                 let [a, b] = d.lines.get(i)?;
@@ -598,7 +610,7 @@ impl PickScene {
             }
         }
         let hit = if filter.solids {
-            self.solid_ray_hit(camera, aspect, ndc)
+            self.solid_ray_hit(camera, aspect, ndc, filter.hidden_parts)
                 .map(|(i, depth, h)| (i, depth, h.triangle))
         } else {
             None

@@ -98,6 +98,7 @@ impl Shell {
             "Fit" | "Top" | "Front" | "Right" | "Iso" | "Back" | crate::prefs::PREFERENCES
         ) || first == crate::view3d::playback::FORWARD
             || crate::panels::Pane::of_label(first).is_some()
+            || first == crate::job_tree::HIDE_OP
             || (first == "Play" && self.view.playback().is_some());
         if !local && self.refused(first) {
             return;
@@ -119,6 +120,7 @@ impl Shell {
             "Redo" => self.redo(),
             crate::job_tree::REMOVE_OP => self.delete_selected(),
             crate::job_tree::SWITCH_OFF_OP => self.switch_selected_operation(),
+            crate::job_tree::HIDE_OP => self.hide_selected(),
             crate::job_tree::MOVE_UP => self.step_operation(false),
             crate::job_tree::MOVE_DOWN => self.step_operation(true),
             "Fit" => self.view.fit(),

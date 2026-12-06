@@ -888,7 +888,40 @@ impl Job {
                 }
                 true
             }
-            OpKind::Engrave(_) => {
+            OpKind::Engrave(g) => {
+                // Projected onto a 3D part (M5.14): that part, its depth, and no top (the depth
+                // counts from the part's surface).
+                if let Some(onto) = &g.onto {
+                    let oa = ptr(&ptr(&ptr(at, "kind"), "engrave"), "onto");
+                    match self.part(&onto.part) {
+                        None => e.push(
+                            code::UNKNOWN_REFERENCE,
+                            ptr(&oa, "part"),
+                            format!("no part `{}`", onto.part),
+                        ),
+                        Some(p) if matches!(p.source.format, PartFormat::Dxf | PartFormat::Svg) => {
+                            e.push(
+                                code::UNSUPPORTED,
+                                ptr(&oa, "part"),
+                                format!(
+                                    "part `{}` is a 2D drawing; an engraving is projected onto \
+                                     a 3D part (STL, STEP or 3MF)",
+                                    p.id
+                                ),
+                            );
+                        }
+                        Some(_) => {}
+                    }
+                    e.positive(ptr(&oa, "depth"), onto.depth);
+                    if op.heights.top.is_some() {
+                        e.push(
+                            code::UNSUPPORTED,
+                            ptr(&ptr(at, "heights"), "top"),
+                            "an engraving projected onto a part cuts `onto.depth` below the \
+                             part's surface; `top` does not apply, remove it",
+                        );
+                    }
+                }
                 // Nothing may be dropped silently (rule 2): the tip runs on the curves at the
                 // bottom, so there is no wall or floor to leave an allowance on, and no waste
                 // side to lead from.
@@ -989,7 +1022,10 @@ impl Job {
             }
             // V-carving's depth comes from the bit and the region's width, a chamfer's from its
             // width and the tool's angle; their bottom is a limit.
+            // A projected engraving's depth is `onto.depth`, below the part's surface.
+            let projected = matches!(&op.kind, OpKind::Engrave(g) if g.onto.is_some());
             if op.heights.bottom.is_none()
+                && !projected
                 && !matches!(op.kind, OpKind::Vcarve(_) | OpKind::Chamfer(_))
             {
                 e.invalid(

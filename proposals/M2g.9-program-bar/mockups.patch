@@ -1,0 +1,265 @@
+diff --git a/apps/pathcraft/examples/snapshot.rs b/apps/pathcraft/examples/snapshot.rs
+index d1a4e66..a2044eb 100644
+--- a/apps/pathcraft/examples/snapshot.rs
++++ b/apps/pathcraft/examples/snapshot.rs
+@@ -66,6 +66,7 @@ const BROKEN_STL: &[u8] = b"this is not an STL file\n";
+ /// The screens, by name.
+ const SCREENS: &[&str] = &[
+     "start",
++    "pocket-ready",
+     // The 3D view's empty states and what exists before a program (M2b.10): a new job, its
+     // part without a setup, the setup's stock and origin without an operation.
+     "new-job",
+@@ -912,6 +913,19 @@ fn their_tools() -> String {
+ }
+ 
+ fn render(name: &str, out: &str, size: [f32; 2]) -> Result<(), String> {
++    if name.starts_with("bar-") {
++        return render_mock(name, out, size);
++    }
++    render_with(name, out, size, |_| {}, |_| {})
++}
++
++fn render_with(
++    name: &str,
++    out: &str,
++    size: [f32; 2],
++    overlay: impl Fn(&eframe::egui::Context) + 'static,
++    plan: impl FnOnce(&Harness<'_, Shell>),
++) -> Result<(), String> {
+     let state = render_state()?;
+     let info = state.adapter.get_info();
+     eprintln!(
+@@ -962,7 +976,10 @@ fn render(name: &str, out: &str, size: [f32; 2]) -> Result<(), String> {
+         .with_theme(eframe::egui::Theme::Dark)
+         .renderer(renderer)
+         .build_ui_state(
+-            |ui: &mut eframe::egui::Ui, shell: &mut Shell| shell.ui(ui),
++            move |ui: &mut eframe::egui::Ui, shell: &mut Shell| {
++                shell.ui(ui);
++                overlay(ui.ctx());
++            },
+             shell,
+         );
+     pathcraft_ui_egui::apply_style(&h.ctx);
+@@ -973,6 +990,10 @@ fn render(name: &str, out: &str, size: [f32; 2]) -> Result<(), String> {
+     h.run();
+     let mut s = Script::new(&mut h);
+     pick(&mut s, name)?;
++    h.run();
++    plan(&h);
++    h.run();
++    h.run();
+     let img = h.render()?;
+     let rgb: Vec<u8> = img
+         .as_raw()
+@@ -1042,3 +1063,209 @@ fn main() -> ExitCode {
+         }
+     }
+ }
++
++// ---- M2g.9 program bar mockups (proposal only; not part of the app) ----
++
++use eframe::egui;
++use pathcraft_ui_egui::icons::Icon;
++use pathcraft_ui_egui::theme;
++use pathcraft_ui_egui::theme::ActionButton;
++use std::cell::RefCell;
++use std::rc::Rc;
++
++/// Where the bar goes: at the 3D view's foot (above the bottom panel), or at its top.
++#[derive(Clone, Copy, PartialEq)]
++enum Place {
++    Foot,
++    Top,
++}
++
++/// One mockup: the screen it is drawn over, where the bar is and what it shows.
++struct Mock {
++    place: Place,
++    /// The program's name in the bar: "Program", or "Program of flip" with two setups.
++    title: &'static str,
++    /// The state: its icon, colour, words, and whether it is a link to the Verify tab.
++    state: (Icon, egui::Color32, &'static str, bool),
++    /// The buttons, left to right: label, icon, accent, enabled.
++    buttons: &'static [(&'static str, Icon, bool, bool)],
++    /// Rects drawn over in a colour: the controls the bar replaces.
++    hide: Vec<(egui::Rect, egui::Color32)>,
++    /// The bar's rect, set once the screen is laid out.
++    bar: Option<egui::Rect>,
++}
++
++fn mock_for(name: &str) -> Option<(&'static str, Mock)> {
++    use theme::color::*;
++    let m = |screen, place, title, state, buttons| {
++        Some((
++            screen,
++            Mock { place, title, state, buttons, hide: Vec::new(), bar: None },
++        ))
++    };
++    match name {
++        "bar-not-calculated" => m(
++            "pocket-ready",
++            Place::Foot,
++            "Program",
++            (Icon::Info, HINT, "Not calculated: 1 operation", false),
++            &[("Calculate", Icon::Calculate, true, true)],
++        ),
++        "bar-out-of-date" => m(
++            "out-of-date",
++            Place::Foot,
++            "Program",
++            (Icon::OutOfDate, WARNING, "Out of date: pocket changed since the calculation", false),
++            &[("Calculate", Icon::Calculate, true, true)],
++        ),
++        "bar-verified" => m(
++            "calculated",
++            Place::Foot,
++            "Program",
++            (Icon::Verified, OK, "Verified: passed", true),
++            &[
++                ("Simulate", Icon::Simulate, false, true),
++                ("Export G-code…", Icon::Export, true, true),
++            ],
++        ),
++        "bar-failed" => m(
++            "verification-failed",
++            Place::Foot,
++            "Program",
++            (Icon::Error, ERROR, "Verification failed: 202 blocking findings", true),
++            &[
++                ("Simulate", Icon::Simulate, false, true),
++                ("Export G-code…", Icon::Export, false, false),
++            ],
++        ),
++        "bar-two-setups" => m(
++            "tree-two-setups",
++            Place::Foot,
++            "Program of flip",
++            (Icon::Info, HINT, "Not calculated: no operation yet", false),
++            &[
++                ("Calculate", Icon::Calculate, false, false),
++                ("Calculate all", Icon::Calculate, false, true),
++            ],
++        ),
++        "bar-top" => m(
++            "calculated",
++            Place::Top,
++            "Program",
++            (Icon::Verified, OK, "Verified: passed", true),
++            &[
++                ("Simulate", Icon::Simulate, false, true),
++                ("Export G-code…", Icon::Export, true, true),
++            ],
++        ),
++        _ => None,
++    }
++}
++
++const BAR_H: f32 = 38.0;
++
++/// Finds the controls the bar replaces and where the bar goes, once the screen is laid out.
++fn plan(h: &Harness<'_, Shell>, mock: &mut Mock) {
++    use theme::color::*;
++    let pad = |r: egui::Rect, d: f32| r.expand(d);
++    if let Some(n) = h.query_by_label("Calculate all") {
++        mock.hide.push((pad(n.rect(), 12.0), RIBBON));
++    }
++    if let Some(n) = h.query_by_label("Simulate") {
++        mock.hide.push((pad(n.rect(), 2.0), APP));
++    }
++    // The ribbon's Export tab: its one tool moves to the bar.
++    if let Some(n) = h.query_all_by_label("Export").find(|n| n.rect().top() < 50.0) {
++        mock.hide.push((pad(n.rect(), 3.0), RIBBON));
++    }
++    let shell = h.state();
++    let r = shell.regions();
++    // The status bar's export slot (its second, 0.17 to 0.40 of its width).
++    let sb = r.status_bar;
++    mock.hide.push((
++        egui::Rect::from_x_y_ranges(
++            sb.left() + sb.width() * 0.17..=sb.left() + sb.width() * 0.41,
++            sb.top() + 1.0..=sb.bottom() - 1.0,
++        ),
++        APP,
++    ));
++    let Some(canvas) = shell.view().canvas() else { return };
++    // The empty state's strip over a scene: the bar says what it said.
++    use pathcraft_ui_egui::empty_state as es;
++    let strip = [es::CALCULATE, es::FINDINGS, es::CHOOSE_OPERATION]
++        .iter()
++        .find_map(|l| h.query_by_label(l));
++    if let Some(n) = strip {
++        let top = n.rect().top() - 18.0;
++        mock.hide.push((
++            egui::Rect::from_x_y_ranges(canvas.left()..=canvas.right(), top..=canvas.bottom()),
++            egui::Color32::from_rgb(20, 22, 24),
++        ));
++    }
++    let bar = match mock.place {
++        Place::Foot => egui::Rect::from_x_y_ranges(
++            canvas.left()..=canvas.right(),
++            canvas.bottom() - BAR_H..=canvas.bottom(),
++        ),
++        Place::Top => egui::Rect::from_x_y_ranges(
++            canvas.left()..=canvas.right(),
++            canvas.top()..=canvas.top() + BAR_H,
++        ),
++    };
++    mock.bar = Some(bar);
++}
++
++fn draw(ctx: &egui::Context, mock: &Mock) {
++    use theme::color::*;
++    let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("m2g9-hide"));
++    let p = ctx.layer_painter(layer);
++    for (r, c) in &mock.hide {
++        p.rect_filled(*r, 0.0, *c);
++    }
++    let Some(bar) = mock.bar else { return };
++    egui::Area::new(egui::Id::unique("m2g9-bar"))
++        .order(egui::Order::Tooltip)
++        .fixed_pos(bar.min)
++        .show(ctx, |ui| {
++            ui.set_min_size(bar.size());
++            ui.set_max_size(bar.size());
++            egui::Frame::new()
++                .fill(GROUP)
++                .stroke(egui::Stroke::new(1.0, GROUP_STROKE))
++                .inner_margin(egui::Margin::symmetric(theme::space::M as i8, 4))
++                .show(ui, |ui| {
++                    ui.set_min_size(bar.size() - egui::vec2(16.0, 8.0));
++                    ui.horizontal_centered(|ui| {
++                        theme::icon(ui, Icon::Program, theme::size::ICON, HEADING);
++                        ui.label(egui::RichText::new(mock.title).color(HEADING).strong());
++                        theme::divider(ui);
++                        let (icon, colour, words, link) = mock.state;
++                        theme::icon(ui, icon, theme::size::ICON, colour);
++                        let text = egui::RichText::new(words).color(colour);
++                        if link {
++                            ui.add(egui::Label::new(text.underline()));
++                        } else {
++                            ui.label(text);
++                        }
++                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
++                            for (label, icon, accent, enabled) in mock.buttons.iter().rev() {
++                                let mut b = ActionButton::new(label).icon(*icon);
++                                if *accent {
++                                    b = b.primary();
++                                }
++                                ui.add_enabled(*enabled, b);
++                            }
++                        });
++                    });
++                });
++        });
++}
++
++fn render_mock(name: &str, out: &str, size: [f32; 2]) -> Result<(), String> {
++    let (screen, mock) = mock_for(name).ok_or_else(|| format!("no mockup {name:?}"))?;
++    let mock = Rc::new(RefCell::new(mock));
++    let m2 = Rc::clone(&mock);
++    render_with(screen, out, size, move |ctx| draw(ctx, &m2.borrow()), move |h| {
++        plan(h, &mut mock.borrow_mut())
++    })
++}
