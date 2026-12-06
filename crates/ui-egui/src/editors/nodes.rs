@@ -234,6 +234,8 @@ impl Shell {
         {
             self.ws.forms.remove(&key);
         }
+        // The PCB board preset (M5.9): fills the stock's fields, form-local.
+        self.pcb_preset_ui(ui, &key, &setup, &fields);
         let place = Place::At(format!("/setups/{i}"));
         if let Some(new) = self.form_ui(ui, &key, &setup, &fields, &place, apply) {
             let summary = if quiet {
@@ -288,6 +290,7 @@ impl Shell {
             editor_heading(ui, Icon::AddSetup, "New setup");
             ("Add the setup", "Close new setup")
         };
+        self.pcb_preset_ui(ui, "new-setup", &template, &fields);
         let place = Place::Append("/setups".to_owned());
         let (built, cancel) = self.form_ui_with(
             ui,
