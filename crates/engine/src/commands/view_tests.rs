@@ -7,6 +7,7 @@ use crate::tests::ctx_with;
 use pathcraft_geom::Polyline;
 use pathcraft_geom::Vec2;
 use pathcraft_geom::Vertex;
+use pathcraft_geom::m;
 use serde_json::json;
 
 fn v(x: f64, y: f64) -> Vec2 {
@@ -32,7 +33,7 @@ fn a_circle_of_two_half_arcs_is_a_circle() {
 /// still make one circle; the same polygon with a vertex 0.01 mm off does not.
 #[test]
 fn an_arc_polygon_circle_within_tolerance_is_a_circle() {
-    let q = (std::f64::consts::PI / 8.0).tan();
+    let q = m::tan(std::f64::consts::PI / 8.0);
     let quarters = |e: f64| {
         Polyline::new(
             vec![
@@ -56,7 +57,7 @@ fn an_ellipse_is_not_a_circle() {
     let chords: Vec<Vertex> = (0..64)
         .map(|k| {
             let t = f64::from(k) * std::f64::consts::TAU / 64.0;
-            Vertex::line(v(2.0 * t.cos(), t.sin()))
+            Vertex::line(v(2.0 * m::cos(t), m::sin(t)))
         })
         .collect();
     let flattened = Polyline::new(chords, true).unwrap();
@@ -77,7 +78,7 @@ fn an_ellipse_is_not_a_circle() {
 #[test]
 fn an_open_arc_is_not_a_circle() {
     // Three quarters of a circle, and the full turn of two half arcs left open.
-    let q = (3.0 * std::f64::consts::PI / 8.0).tan();
+    let q = m::tan(3.0 * std::f64::consts::PI / 8.0);
     let three_quarters = Polyline::new(
         vec![Vertex::arc(v(1.0, 0.0), q), Vertex::line(v(0.0, -1.0))],
         false,
