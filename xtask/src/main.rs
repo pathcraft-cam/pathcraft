@@ -106,11 +106,15 @@ commands:
                    a nightly toolchain with cargo-fuzz; not part of `ci` (docs/workflow.md,
                    \"Fuzzing\")
   queue select | gated --head <sha> | plan --batch <f> --merge <f>
-        --result <r> --run-id <id> --run-url <url>      [--repo <owner/name>]
-                   the merge queue's decisions (D80; docs/workflow.md, \"Merge queue\"),
+        --result <r> --run-id <id> --run-url <url> | requeue --batch <f> --merge <f>
+        (--main-moved <sha> | --tree <sha> | --push-refused <text>) --run-id <id>
+        --run-url <url>
+        [--repo <owner/name>]
+                   the merge queue's decisions (D80, D83; docs/workflow.md, \"Merge queue\"),
                    read through `gh api` and printed as JSON: `select` the next batch of
-                   labelled pull requests, `plan` the statuses, comments and labels after its
-                   gate, `gated` whether a push to main was already gated by one batch";
+                   labelled pull requests, `plan` the landing, statuses, comments and labels
+                   after its gate, `requeue` the comments after a landing that did not
+                   happen, `gated` whether a push to main was already gated by one batch";
 
 /// The gates `ci` cannot run yet; it names them so a green run is not mistaken for a full one.
 const PENDING_GATES: &[&str] = &[];

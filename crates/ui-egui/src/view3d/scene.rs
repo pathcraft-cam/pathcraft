@@ -87,9 +87,18 @@ pub struct Drawing {
     /// The chords of each curve, in curve order (`geometry.select.curves` indices); they add up
     /// to `lines.len()`. Empty when the scene does not say.
     pub curves: Vec<usize>,
+    /// The curves that are full circles (`curve_circles`), ascending: the pick kind
+    /// [`super::filter::PickKind::Circle`] while an operation that can use circles chooses
+    /// its geometry (M2c.12). Empty when the scene does not say.
+    pub circles: Vec<usize>,
 }
 
 impl Drawing {
+    /// Whether curve `curve` is a full circle.
+    pub fn is_circle(&self, curve: usize) -> bool {
+        self.circles.binary_search(&curve).is_ok()
+    }
+
     /// The curve chord `chord` belongs to, `None` when the scene does not say.
     pub fn curve_of(&self, chord: usize) -> Option<usize> {
         let mut end = 0usize;
@@ -516,6 +525,36 @@ fn curve_lines(p: &Value, path: &str, lines: usize) -> Result<Vec<usize>, String
     Ok(out)
 }
 
+/// A drawing's `curve_circles` (absent: empty): strictly ascending indices of its `curves`
+/// curves.
+fn curve_circles(p: &Value, path: &str, curves: usize) -> Result<Vec<usize>, String> {
+    let Some(list) = p.get("curve_circles") else {
+        return Ok(Vec::new());
+    };
+    let at = format!("{path}/curve_circles");
+    let list = list
+        .as_array()
+        .ok_or_else(|| format!("{at} is not a list"))?;
+    if list.len() > curves {
+        return Err(format!(
+            "{at}: more circles than the drawing's {curves} curves"
+        ));
+    }
+    let mut out: Vec<usize> = Vec::with_capacity(list.len());
+    for (i, n) in list.iter().enumerate() {
+        let n = n
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|&n| n < curves)
+            .ok_or_else(|| format!("{at}/{i} is not one of the drawing's {curves} curves"))?;
+        if out.last().is_some_and(|&last| last >= n) {
+            return Err(format!("{at}/{i}: the list is not ascending"));
+        }
+        out.push(n);
+    }
+    Ok(out)
+}
+
 /// `toolpath.gcode`: one `u32` line per segment, the file runs in segment order, and each
 /// file's name where a run gives it.
 #[allow(clippy::type_complexity)]
@@ -637,7 +676,13 @@ impl Scene {
                         ));
                     }
                     instances.extend(part_instances(p, &path, &id, "curves", curves.len())?);
-                    drawings.push(Drawing { id, lines, curves });
+                    let circles = curve_circles(p, &path, curves.len())?;
+                    drawings.push(Drawing {
+                        id,
+                        lines,
+                        curves,
+                        circles,
+                    });
                 }
                 other => return Err(format!("{path}/kind: unknown part kind `{other}`")),
             }

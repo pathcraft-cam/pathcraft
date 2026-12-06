@@ -539,6 +539,8 @@ mod engagement_tests;
 #[cfg(test)]
 mod engrave_tests;
 #[cfg(test)]
+mod hemisphere_offset_tests;
+#[cfg(test)]
 mod isolation_tests;
 #[cfg(test)]
 mod laser_tests;
