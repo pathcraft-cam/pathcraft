@@ -339,7 +339,9 @@ mod tests {
         let f = plunge(&inch);
         assert!((f / 25.4 - 31.49).abs() < 1e-9, "{}", f / 25.4);
         assert!(f <= 800.0);
-        assert!(31.49 * 25.4 <= 800.0);
+        // As the post writes it, in/min at two decimals, it is still within the limit.
+        let written = (f / 25.4 * 100.0).round() / 100.0;
+        assert!(written * 25.4 <= 800.0, "{written}");
         // A limit between two written values: the lower one.
         let between = FeedLimits {
             max_plunge: 799.96,
