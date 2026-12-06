@@ -281,7 +281,7 @@ fn h_hides_and_p_switches_the_selected_operation() {
 fn the_inspector_has_the_switch_and_keeps_its_edits() {
     let (mut h, ..) = calculated();
     click(&mut h, "Operation op-1");
-    h.get_by_label("Apply operation");
+    h.get_by_label("Close operation");
     assert_eq!(toggled(&h, IN_PROGRAM), Some(Toggled::True));
     Script::new(&mut h).type_into("Cut feed (mm/min)", "777");
     // Leaving the feed's field for the switch checks it (M2b.20: `job.validate`, sending

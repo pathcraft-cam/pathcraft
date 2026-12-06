@@ -44,5 +44,6 @@ pub fn linuxcnc() -> Dialect {
             m7: true,
             m8: true,
         },
+        laser: None,
     }
 }

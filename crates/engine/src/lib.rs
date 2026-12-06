@@ -490,6 +490,9 @@ mod edit_tests;
 mod explain_tests;
 
 #[cfg(test)]
+mod laser_post_tests;
+
+#[cfg(test)]
 mod part_transform_tests;
 
 #[cfg(test)]
@@ -521,8 +524,12 @@ mod adaptive_tests;
 #[cfg(test)]
 mod chamfer_tests;
 #[cfg(test)]
+mod cleared_tests;
+#[cfg(test)]
 mod rest_tests;
 
+#[cfg(test)]
+mod adaptive_level_tests;
 #[cfg(test)]
 mod cancel_tests;
 #[cfg(test)]
@@ -537,6 +544,8 @@ mod isolation_tests;
 mod laser_tests;
 #[cfg(test)]
 mod machine_library_tests;
+#[cfg(test)]
+mod projected_tests;
 #[cfg(test)]
 mod reuse_tests;
 #[cfg(test)]

@@ -45,6 +45,18 @@ behind it.
     deviation changes speed, not the path).
 - **Spindle and coolant.** M3 S…, M5, M7/M8, M9. Never M7 and M8 on the same line (grblHAL [V]
   GH-REF). M4 only on request.
+- **Laser (GRBL laser mode).** Laser work goes to a file of its own (one per laser), because the
+  controller runs it with laser mode on (`$32=1`) and milling with it off ("you MUST disable
+  laser mode" for a spindle [V] GR-LASER). The header comment names `$32=1` and the S value of
+  full power (`$30`, the machine's `laser.s_full` [V] GR-CONF). The beam is armed with `M4 S0`:
+  M4 is dynamic power, which turns the laser off "when not in motion"; M3 keeps it on at rest,
+  so it is never written for a laser (the oracle blocks it, oracle.md §2b) [V] GR-LASER. Each
+  burning move carries its power as `S` (power × `s_full`, rounded to the S grid and never out
+  of the machine's power range) on its G1/G2/G3 line, which GRBL laser mode runs without
+  stopping [V] GR-LASER. `S0` is written before every G0 although laser mode darkens G0 by
+  itself: that depends on a setting the text does not show [J]. `M5` disarms. A laser file has
+  no spindle start, coolant (air assist is not modelled), T or M6 words. Spindle files carry no
+  `$32` note yet ([roadmap](roadmap.md), "Open").
 - **Program.** M0 (optional pause), and M30 at the end (also M2).
 - **Tool changes.** Default: split files, one file per tool with the full preamble, and
   another file when a tool comes back (architecture §5, which names them). Emit `T… M6` only
@@ -64,7 +76,8 @@ behind it.
   - Uppercase.
   - One space between words, or none.
   - At most a fixed number of decimals: mm 3 dp (feed 1 dp), inch 4 dp (feed 2 dp) (D25,
-    architecture §6). Trailing zeros and a trailing point are dropped (`X104`, `Y6.6`).
+    architecture §6); an inverse-time feed (`G93`) 3 dp (D67). Trailing zeros and a trailing
+    point are dropped (`X104`, `Y6.6`).
   - Always a leading digit (`0.5`, not `.5`). No exponent notation (NIST number grammar has
     none [V] NIST §3.3.2.1).
   - `-0` is written as `0`.
@@ -81,8 +94,10 @@ behind it.
   Motion [V] C3D, and differs on Marlin and Smoothie; it is not emitted in v1 and could become a
   per-machine opt-in after the WCS retract.
 - **Rapids.** Every `G0` moves only along Z or only in XY at safe Z, never both (architecture §3,
-  "Rapid policy"), so a controller that moves axes independently during G0
-  ([oracle.md](oracle.md) §2) cannot dog-leg into stock or fixtures. A file assumes nothing
+  "Rapid policy"; a rotary setup adds a `G0` that keeps the whole tool on or beyond the
+  clearance surface in any axis order, and the index rotation, D64, architecture §12.1), so a
+  controller that moves axes independently during G0 ([oracle.md](oracle.md) §2) cannot dog-leg
+  into stock or fixtures. A file assumes nothing
   about where the machine stands in XY when it starts: after its retract along Z, its first
   motion is a `G0` with both X and Y at that height, before any descent or cut. The post checks
   every `G0` as it writes it, and one that breaks this rule is an error, never a line
@@ -361,6 +376,8 @@ Sources were last checked on 2026-10-22.
 | GR-CFG | GRBL v1.1 Configuration (wiki): https://github.com/gnea/grbl/wiki/Grbl-v1.1-Configuration |
 | GR-WIKI | GRBL wiki home: https://github.com/gnea/grbl/wiki |
 | GR-FAQ | GRBL FAQ: https://github.com/gnea/grbl/wiki/Frequently-Asked-Questions |
+| GR-LASER | GRBL v1.1 Laser Mode (wiki): https://github.com/gnea/grbl/wiki/Grbl-v1.1-Laser-Mode |
+| GR-CONF | GRBL v1.1 Configuration (wiki), `$30`–`$32`: https://github.com/gnea/grbl/wiki/Grbl-v1.1-Configuration |
 | GH-REF | grblHAL G-code & M-code reference: https://grblhal.org/docs/reference/gcode/ |
 | ESP32 | Grbl_Esp32 wiki, Supported GCodes (FluidNC predecessor): https://github.com/bdring/Grbl_Esp32/wiki/Supported-GCodes |
 | M3-MAN | *Using Mach3Mill*, Rev 1.84: https://www.machsupport.com/wp-content/uploads/2013/02/Mach3Mill_1.84.pdf |

@@ -26,6 +26,7 @@ use pathcraft_post::dialects;
 use pathcraft_post::dialects::Comments;
 use pathcraft_post::dialects::Decimals;
 use pathcraft_post::dialects::Dialect;
+use pathcraft_post::dialects::LaserOutput;
 use pathcraft_post::dialects::Supports;
 use pathcraft_post::dialects::ToolChange;
 use pathcraft_post::dialects::Units;
@@ -999,6 +1000,7 @@ pub fn dialect_facts(d: &Dialect) -> Vec<(String, String)> {
         max_line_len,
         tool_change,
         supports,
+        laser,
     } = d;
     let Decimals {
         mm,
@@ -1072,6 +1074,21 @@ pub fn dialect_facts(d: &Dialect) -> Vec<(String, String)> {
         ("M6 (tool change)".to_owned(), yes(m6)),
         ("M7 (mist coolant)".to_owned(), yes(m7)),
         ("M8 (flood coolant)".to_owned(), yes(m8)),
+        (
+            "Laser".to_owned(),
+            match laser {
+                None => "none: laser work is unsupported".to_owned(),
+                Some(LaserOutput {
+                    mode_setting,
+                    full_power_setting,
+                    s_decimals,
+                }) => format!(
+                    "a file of its own in laser mode ({mode_setting}): M4 dynamic power, S as \
+                     power with {s_decimals} decimals ({full_power_setting} is full power), S0 \
+                     before every rapid, M5 off"
+                ),
+            },
+        ),
     ]
 }
 

@@ -584,7 +584,9 @@ fn a_pocket_measures_the_in_process_material() {
     use crate::material::Cut;
     use crate::material::InProcess;
     use std::sync::Arc;
-    // An earlier pocket cleared a larger rectangle to the same depth: this one cuts air.
+    // An earlier pocket cleared a larger rectangle to the same depth: this one cuts air. Its
+    // tool's shank is narrower than its cutter, so the pocket skips no level (`Cleared`) and
+    // every pass runs through the cleared air.
     let earlier = ctx(vec![rect(-5.0, -5.0, 65.0, 45.0)]);
     let cleared = plan(&pocket(PocketPattern::Offset, 0.4), &earlier).unwrap();
     let mut c = ctx(vec![rect(0.0, 0.0, 60.0, 40.0)]);
@@ -594,11 +596,18 @@ fn a_pocket_measures_the_in_process_material() {
         c.stock,
         vec![Arc::new(Cut {
             op_pointer: "/setups/0/operations/0".into(),
-            tool: c.tool.clone(),
+            tool: pathcraft_tool::Tool {
+                shank_d: c.tool.effective_diameter() / 2.0,
+                ..c.tool.clone()
+            },
             toolpath: cleared.toolpath,
         })],
     )));
     let p = plan(&modulated(PocketPattern::Offset, 0.4), &c).unwrap();
+    assert!(
+        p.diagnostics.iter().any(|d| d.code == code::CLEARED_LEVELS
+            && d.message.contains("shank narrower than its cutter"))
+    );
     let moves: usize = p.toolpath.chains.iter().map(|ch| ch.feed_scale.len()).sum();
     assert!(
         p.toolpath
@@ -690,3 +699,138 @@ fn feed_modulation_of_a_rectangle_with_a_square_island() {
         }
     }
 }
+
+/// The zigzag chains of the first level (`plan`'s chains at its depth), without the finishing
+/// rings along the zone's boundary, which are closed.
+fn first_level_zigzags(p: &Plan) -> Vec<&crate::Chain> {
+    let z = p.toolpath.chains[0].points[0].z;
+    p.toolpath
+        .chains
+        .iter()
+        .filter(|c| c.points[0].z == z)
+        .filter(|c| c.points.first() != c.points.last())
+        .collect()
+}
+
+fn zigzag(angle: f64, stepover: f64) -> OpKind {
+    OpKind::Pocket(Pocket {
+        stepover,
+        pattern: PocketPattern::Zigzag,
+        angle,
+        direction: CutDirection::Climb,
+        feed_modulation: false,
+        rest: false,
+    })
+}
+
+/// The way along a closed ring between two points on it: the shorter direction, the ring's
+/// corners in between; none for a point off the ring.
+#[test]
+fn along_ring_takes_the_shorter_way_and_needs_both_ends_on_the_ring() {
+    let sq = [
+        v(0.0, 0.0),
+        v(10.0, 0.0),
+        v(10.0, 10.0),
+        v(0.0, 10.0),
+        v(0.0, 0.0),
+    ];
+    // One edge, either order: straight, no corner.
+    assert_eq!(
+        along_ring(&sq, v(2.0, 0.0), v(7.0, 0.0)),
+        Some((5.0, vec![]))
+    );
+    assert_eq!(
+        along_ring(&sq, v(7.0, 0.0), v(2.0, 0.0)),
+        Some((5.0, vec![]))
+    );
+    // Two adjacent edges: round the corner between them.
+    assert_eq!(
+        along_ring(&sq, v(8.0, 0.0), v(10.0, 3.0)),
+        Some((5.0, vec![v(10.0, 0.0)]))
+    );
+    // Across the start of the ring, the other way round.
+    assert_eq!(
+        along_ring(&sq, v(0.0, 2.0), v(3.0, 0.0)),
+        Some((5.0, vec![v(0.0, 0.0)]))
+    );
+    // Opposite edges: through two corners, the shorter side.
+    let (len, via) = along_ring(&sq, v(9.0, 0.0), v(9.0, 10.0)).unwrap();
+    assert_eq!(len, 12.0);
+    assert_eq!(via, vec![v(10.0, 0.0), v(10.0, 10.0)]);
+    // A point off the ring, or a degenerate ring.
+    assert_eq!(along_ring(&sq, v(5.0, 0.5), v(7.0, 0.0)), None);
+    assert_eq!(along_ring(&sq[..2], v(2.0, 0.0), v(7.0, 0.0)), None);
+}
+
+/// Zigzag lines whose ends lie on one straight edge of the zone are joined along it: a
+/// rectangle at any angle is one zigzag per level, not a chain per line (corpus 08 cut every
+/// line on its own, each with an entry, before).
+#[test]
+fn zigzag_lines_join_along_a_straight_zone_edge() {
+    let curves = vec![rect(0.0, 0.0, 60.0, 40.0)];
+    for angle in [0.0, 30.0, 90.0] {
+        let c = ctx(curves.clone());
+        let p = plan(&zigzag(angle, 0.45), &c).unwrap();
+        let zz = first_level_zigzags(&p);
+        assert_eq!(zz.len(), 1, "angle {angle}: {} zigzags", zz.len());
+        check(curves.clone(), zigzag(angle, 0.45), 1500);
+    }
+}
+
+/// Around an island the straight connector would cut into it; the lines are joined along the
+/// island's boundary instead, never closer to it than the tool's radius (the coverage and
+/// no-gouge check), so the zone on each side of the island is one zigzag or close to it.
+#[test]
+fn zigzag_joins_round_an_island_follow_its_boundary() {
+    let curves = vec![rect(0.0, 0.0, 70.0, 50.0), circle(35.0, 25.0, 8.0)];
+    let c = ctx(curves.clone());
+    let p = plan(&zigzag(30.0, 0.45), &c).unwrap();
+    let zz = first_level_zigzags(&p);
+    // 50 mm / 2.7 mm ≈ 25 lines, split by the island: a handful of zigzags, not 25.
+    assert!(zz.len() <= 4, "{} zigzags", zz.len());
+    // Every point of the zigzags is a tool radius (and the wall margin) from the island.
+    for ch in &zz {
+        for q in &ch.points {
+            let d = (Vec2::new(q.x, q.y) - v(35.0, 25.0)).length();
+            assert!(d >= 8.0 + 3.0 - 1e-6, "{q} is {d} from the island's centre");
+        }
+    }
+    check(curves, zigzag(30.0, 0.45), 1500);
+}
+
+/// A connector along the boundary is taken only when it is short: lines on the two prongs of
+/// a U are not joined round the U's bottom (the right prong is lower, so the zigzag that reaches
+/// its top tries the left one), and nothing leaves the region.
+#[test]
+fn zigzag_never_joins_across_a_gap_by_a_long_way_round() {
+    let u = poly(&[
+        (0.0, 0.0),
+        (60.0, 0.0),
+        (60.0, 40.0),
+        (40.0, 40.0),
+        (40.0, 20.0),
+        (20.0, 20.0),
+        (20.0, 60.0),
+        (0.0, 60.0),
+    ]);
+    let c = ctx(vec![u.clone()]);
+    let p = plan(&zigzag(0.0, 0.45), &c).unwrap();
+    for ch in first_level_zigzags(&p) {
+        // Near the bar a join along its top edge is barely longer than the straight connector
+        // and is taken; higher up the way round is long, so no zigzag holds both prongs there
+        // (a bound relative to the straight connector alone took the 80 mm way round the U
+        // for a 40 mm connector).
+        let upper: Vec<f64> = ch
+            .points
+            .iter()
+            .filter(|q| q.y > 30.0)
+            .map(|q| q.x)
+            .collect();
+        let left = upper.iter().any(|&x| x < 20.0);
+        let right = upper.iter().any(|&x| x > 40.0);
+        assert!(!(left && right), "a zigzag on both prongs");
+    }
+    check(vec![u], zigzag(0.0, 0.45), 1500);
+}
+
+mod cleared;

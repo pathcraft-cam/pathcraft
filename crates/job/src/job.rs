@@ -749,7 +749,9 @@ pub struct Onto {
     /// drawing whose curves are engraved.
     pub part: String,
     /// How deep (mm) the tool cuts below the surface, along the tool axis; above 0 and at most
-    /// the tool's cutting length (`flute_length`).
+    /// the tool's cutting length (`flute_length`). With a V-bit or an engraver it also sets the
+    /// line's width, `tip + 2 depth tan(angle / 2)` where the surface is level, which the run
+    /// reports.
     pub depth: f64,
 }
 

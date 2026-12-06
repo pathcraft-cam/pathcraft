@@ -5,6 +5,7 @@ use super::scene::Bounds;
 use super::scene::PathPoint;
 use super::scene::Toolpath;
 use super::*;
+use crate::view3d::camera::StandardView;
 use pathcraft_engine::base64;
 use pathcraft_engine::preview::ARC_FLAG;
 use serde_json::json;

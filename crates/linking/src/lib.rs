@@ -12,7 +12,9 @@
 //! takes the link in place of the chain's exit, the retract, the rapids and the next chain's
 //! entry when all of these hold, and retracts fully otherwise:
 //!
-//! * the chains keep their order (`reorder` off), the operation has no leads and the first
+//! * its two chains stay next to each other: the chains keep their order (`reorder` off), or
+//!   the link joins two chains of one group, which linking moves whole and keeps in order
+//!   (`reorder` on; a link across groups is refused); the operation has no leads and the first
 //!   chain no dwell, and the moves the link replaces go straight up;
 //! * its ends lie at most [`keep_down_budget`] apart in the plane: [`KEEP_DOWN_DIAMETERS`] tool
 //!   diameters (the diameter the strategy measures with: the engine passes the effective radius,
@@ -25,6 +27,12 @@
 //! * no move of it descends more steeply than the operation's entry may (a plunge entry: the
 //!   tool's ramp limit, its `max_ramp_angle`, 90° for a centre-cutting tool; a ramp or helix:
 //!   its angle), since a link may run through material the operation has not cut yet.
+//!
+//! Between two levels of one closed loop (a profile's levels: consecutive chains of one group,
+//! the next starting right below the last point of the one before) no link is needed: under
+//! `keep_down`, without leads, the tool stays down and the next level's own entry (plunge or
+//! ramp, at its feed and angle) starts from where it is, through the slot just cut, instead of
+//! after a retract and a rapid descent to 1 mm above it.
 //!
 //! A link's moves are `Link` feed moves: descending ones at the entry's feed (the plunge feed for
 //! a plunge entry, the ramp feed for a ramp or helix), level and rising ones at the cut feed, all
@@ -217,13 +225,22 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
         f: p.feeds.lead.unwrap_or(p.feeds.cut),
         class: FeedClass::LeadIn,
     };
-    let chains = ordered(toolpath, from.p);
+    let order = ordered(toolpath, from.p);
+    let chains: Vec<&Chain> = order
+        .iter()
+        .filter_map(|&i| toolpath.chains.get(i))
+        .collect();
+    // Where the tool stays down from one level of a loop to the next (keep-down only).
+    let stays = level_stays(&chains, p);
     // The link taken after each chain, in linking order (keep-down only).
-    let (taken, diagnostics) = taken_links(toolpath, &chains, p);
+    let (taken, diagnostics) = taken_links(toolpath, &order, p, &stays);
     // Whether the chain being linked was reached by a keep-down link (it is then entered there).
     let mut linked_in = false;
+    // Whether the tool stayed down above the chain's first point (its entry starts there).
+    let mut stay_in = false;
     for (i, &chain) in chains.iter().enumerate() {
         let link_out = taken.get(i).and_then(|l| l.as_ref());
+        let stay_out = link_out.is_none() && stays.get(i).copied().unwrap_or(false);
         if !chain.bends_fit() {
             return Err(StrategyError::new(
                 code::INVALID_VALUE,
@@ -336,19 +353,20 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
                 ),
             ));
         }
-        // Up along the axis, across at safe_z, down along the axis: never two at once.
-        if linked_in {
-            // The link ended on the chain's first point.
-        } else if at.z != safe {
+        // Up along the axis, across at safe_z, down along the axis: never two at once. A link
+        // ended on the chain's first point; a stay left the tool right above it, where the
+        // entry starts.
+        let down = linked_in || stay_in;
+        if !down && at.z != safe {
             at = Vec3::new(at.x, at.y, safe);
             items.push(rapid(at));
         }
-        if !linked_in && (at.x, at.y) != (start.x, start.y) {
+        if !down && (at.x, at.y) != (start.x, start.y) {
             at = Vec3::new(start.x, start.y, safe);
             items.push(rapid(at));
         }
         let stop = start.z.max(floor);
-        if !linked_in && stop < at.z {
+        if !down && stop < at.z {
             at = Vec3::new(start.x, start.y, stop);
             items.push(rapid(at));
         }
@@ -425,6 +443,12 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
             .copied()
             .unwrap_or(start);
         linked_in = false;
+        stay_in = false;
+        if stay_out {
+            // Down to the next level from here, by its own entry.
+            stay_in = true;
+            continue;
+        }
         if let Some(l) = link_out {
             // Down at the entry's feed, level and up at the cut feed.
             let (_, down_feed) = descent(p);
@@ -471,6 +495,9 @@ pub const KEEP_DOWN_RETRACTS: &str = "keep_down_retracts";
 struct Refused {
     /// Gaps between chains the strategy offered no link for.
     unoffered: usize,
+    /// Links between chains of two groups, which linking reorders (counted where the two chains
+    /// still come one after the other; elsewhere a link is `other`).
+    across: usize,
     /// Links whose ends lie beyond the budget, or that do not end on the next chain.
     budget: usize,
     /// Links that dip below the lower of their ends.
@@ -493,26 +520,33 @@ fn descent(p: &LinkParams) -> (f64, f64) {
     }
 }
 
-/// The keep-down link taken after each of `chains` (in linking order), `None` where the chain
-/// retracts: every link the strategy offers that meets the conditions of the module note; and
-/// the info on the moves between chains that still retract.
+/// The keep-down link taken after each chain in linking order (`order`: the toolpath's chain
+/// indices in that order), `None` where the chain retracts: every link the strategy offers that
+/// meets the conditions of the module note; and the info on the moves between chains that still
+/// retract.
 fn taken_links<'a>(
     toolpath: &'a Toolpath,
-    chains: &[&Chain],
+    order: &[usize],
     p: &LinkParams,
+    stays: &[bool],
 ) -> (Vec<Option<&'a Link>>, Vec<Diagnostic>) {
-    let mut out: Vec<Option<&Link>> = vec![None; chains.len()];
+    let all = &toolpath.chains;
+    let mut out: Vec<Option<&Link>> = vec![None; order.len()];
+    let chains = order.len();
     if p.linking.retract != Retract::KeepDown {
         return (out, vec![]);
     }
-    let gaps = chains.len().saturating_sub(1);
+    let gaps = chains.saturating_sub(1);
+    let stayed = stays.iter().take(gaps).filter(|s| **s).count();
     let note = |message: String| Diagnostic {
         severity: Severity::Info,
         code: KEEP_DOWN_RETRACTS,
         pointer: format!("{}/linking/retract", p.op_pointer),
         message,
     };
-    let why = if toolpath.reorder {
+    // Reordered cuts keep only the links within a group; an operation that offers none is told
+    // so as before.
+    let why = if toolpath.reorder && toolpath.links.is_empty() {
         Some("its cuts are reordered")
     } else if p.linking.lead_in.is_some() || p.linking.lead_out.is_some() {
         Some("it has leads")
@@ -520,11 +554,13 @@ fn taken_links<'a>(
         None
     };
     if let Some(why) = why {
-        let notes = if gaps > 0 {
+        let retracting = gaps.saturating_sub(stayed);
+        let notes = if retracting > 0 {
             vec![note(format!(
-                "keep_down: the tool retracts fully between all {gaps} pairs of cuts because \
-                 {why}; links stay down only between the unreordered cuts of raster finishing \
-                 and waterline without leads"
+                "keep_down: the tool retracts fully between {retracting} of {gaps} pairs of \
+                 cuts because {why}; it stays down from one level of a closed loop to the next \
+                 below it, and along the links of raster finishing and waterline without \
+                 leads (within a group where linking reorders the cuts)"
             ))]
         } else {
             vec![]
@@ -534,15 +570,37 @@ fn taken_links<'a>(
     let budget = keep_down_budget(p.tool_radius);
     let (steepest, _) = descent(p);
     let mut refused = Refused::default();
-    let mut offered = vec![false; chains.len()];
+    // Where each chain of the toolpath comes in linking order.
+    let mut at = vec![usize::MAX; all.len()];
+    for (k, &i) in order.iter().enumerate() {
+        if let Some(slot) = at.get_mut(i) {
+            *slot = k;
+        }
+    }
+    let mut offered = vec![false; chains];
     for l in &toolpath.links {
-        let (Some(chain), Some(next)) = (chains.get(l.after), chains.get(l.after.wrapping_add(1)))
-        else {
+        let (Some(chain), Some(next)) = (all.get(l.after), all.get(l.after.wrapping_add(1))) else {
             refused.other += 1;
             continue;
         };
-        if let Some(o) = offered.get_mut(l.after) {
+        // Its place in linking order: the chain's, and the next chain right after it. Linking
+        // moves groups whole and keeps their order, so a link within a group keeps its two
+        // chains next to each other; a link across groups is refused when the groups move.
+        let Some(&k) = at.get(l.after).filter(|&&k| k != usize::MAX) else {
+            refused.other += 1;
+            continue;
+        };
+        let adjacent = at.get(l.after.wrapping_add(1)) == Some(&k.wrapping_add(1));
+        if !adjacent {
+            refused.other += 1;
+            continue;
+        }
+        if let Some(o) = offered.get_mut(k) {
             *o = true;
+        }
+        if toolpath.reorder && chain.group != next.group {
+            refused.across += 1;
+            continue;
         }
         // The chain's last point the link keeps: at least its first.
         let kept = chain
@@ -585,16 +643,23 @@ fn taken_links<'a>(
             refused.steep += 1;
             continue;
         }
-        if let Some(slot) = out.get_mut(l.after) {
+        if let Some(slot) = out.get_mut(k) {
             *slot = Some(l);
         }
     }
-    refused.unoffered = offered.iter().take(gaps).filter(|o| !**o).count();
-    let retracting = refused.unoffered + refused.budget + refused.below + refused.steep;
+    refused.unoffered = offered
+        .iter()
+        .zip(stays.iter().chain(std::iter::repeat(&false)))
+        .take(gaps)
+        .filter(|(o, s)| !**o && !**s)
+        .count();
+    let retracting =
+        refused.unoffered + refused.across + refused.budget + refused.below + refused.steep;
     let mut notes = Vec::new();
     if retracting + refused.other > 0 {
         let mut parts = Vec::new();
         for (n, what) in [
+            (refused.across, "the link joins cuts of two groups that linking reorders".to_owned()),
             (refused.unoffered, "the operation offers no link (an operation that cuts along a surface says why in its `keep_down_withheld` note; others offer none)".to_owned()),
             (refused.budget, format!("the cuts lie more than the keep-down budget of {} mm apart", budget)),
             (refused.below, "the link would dip below both of its ends".to_owned()),
@@ -612,6 +677,42 @@ fn taken_links<'a>(
         )));
     }
     (out, notes)
+}
+
+/// Whether the tool stays down after each of `chains` (in linking order), under `keep_down`:
+/// where the next chain belongs to the same group and starts right below the chain's last
+/// point (the next level of a closed loop: the same point in the plane, lower), there are no
+/// leads and the chain has no dwell. The next chain's entry (plunge, ramp) then starts from
+/// where the tool is, at the entry's feed and angle as after a rapid descent, through the slot
+/// the chain above has just cut: no retract and no rapids, and the descent ends on the next
+/// chain's start, the lower of the two cuts.
+fn level_stays(chains: &[&Chain], p: &LinkParams) -> Vec<bool> {
+    let mut out = vec![false; chains.len()];
+    if p.linking.retract != Retract::KeepDown
+        || p.linking.lead_in.is_some()
+        || p.linking.lead_out.is_some()
+    {
+        return out;
+    }
+    for (i, pair) in chains.windows(2).enumerate() {
+        let [chain, next] = pair else { continue };
+        let (Some(&end), Some(&start)) = (chain.points.last(), next.points.first()) else {
+            continue;
+        };
+        let stays = chain.group == next.group
+            && chain.dwell.is_none()
+            && !chain.is_laser()
+            && !next.is_laser()
+            && end.is_finite()
+            && start.is_finite()
+            && end.x == start.x
+            && end.y == start.y
+            && start.z < end.z;
+        if let Some(slot) = out.get_mut(i) {
+            *slot = stays;
+        }
+    }
+    out
 }
 
 /// How steeply the move from `a` to `b` descends along +Z, in degrees from the plane (0 for a
@@ -792,47 +893,47 @@ fn line_lead(
     Ok(vec![Vec3::new(p.x + e.x, p.y + e.y, p.z)])
 }
 
-/// The chains in linking order: as given, or with their groups reordered (nearest neighbour and
-/// 2-opt, `order`) when the toolpath allows it. Chains of a group stay together and in order.
-fn ordered(toolpath: &Toolpath, from: Vec3) -> Vec<&Chain> {
+/// The chains' indices in linking order: as given, or with their groups reordered (nearest
+/// neighbour and 2-opt, `order`) when the toolpath allows it. Chains of a group stay together and
+/// in order.
+fn ordered(toolpath: &Toolpath, from: Vec3) -> Vec<usize> {
     let chains = &toolpath.chains;
     if !toolpath.reorder {
-        return chains.iter().collect();
+        return (0..chains.len()).collect();
     }
     // Groups: runs of consecutive chains with the same group id.
-    let mut groups: Vec<&[Chain]> = Vec::new();
+    let mut groups: Vec<std::ops::Range<usize>> = Vec::new();
     let mut start = 0;
     for i in 1..=chains.len() {
         let split = i == chains.len()
             || chains.get(i).map(|c| c.group) != chains.get(i - 1).map(|c| c.group);
         if split {
-            if let Some(g) = chains.get(start..i) {
-                groups.push(g);
-            }
+            groups.push(start..i);
             start = i;
         }
     }
     let xy = |p: Vec3| Vec2::new(p.x, p.y);
-    let entries: Vec<Vec2> = groups
-        .iter()
-        .map(|g| {
-            g.first()
-                .and_then(|c| c.points.first())
-                .map_or(Vec2::ZERO, |p| xy(*p))
-        })
-        .collect();
+    let point = |i: usize, first: bool| {
+        chains
+            .get(i)
+            .and_then(|c| {
+                if first {
+                    c.points.first()
+                } else {
+                    c.points.last()
+                }
+            })
+            .map_or(Vec2::ZERO, |p| xy(*p))
+    };
+    let entries: Vec<Vec2> = groups.iter().map(|g| point(g.start, true)).collect();
     let exits: Vec<Vec2> = groups
         .iter()
-        .map(|g| {
-            g.last()
-                .and_then(|c| c.points.last())
-                .map_or(Vec2::ZERO, |p| xy(*p))
-        })
+        .map(|g| point(g.end.saturating_sub(1), false))
         .collect();
     order::order(xy(from), &entries, &exits)
         .into_iter()
-        .filter_map(|i| groups.get(i))
-        .flat_map(|g| g.iter())
+        .filter_map(|i| groups.get(i).cloned())
+        .flatten()
         .collect()
 }
 

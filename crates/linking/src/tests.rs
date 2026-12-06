@@ -1480,7 +1480,9 @@ fn keep_down_without_links_retracts_and_says_so() {
     assert!(
         out.diagnostics[0]
             .message
-            .contains("because its cuts are reordered")
+            .contains("the link joins cuts of two groups that linking reorders"),
+        "{}",
+        out.diagnostics[0].message
     );
     // Without keep-down, or with one chain, nothing to say.
     let mut full = keep_down_params();
@@ -1494,4 +1496,210 @@ fn keep_down_without_links_retracts_and_says_so() {
     let mut one = none.clone();
     one.chains.truncate(1);
     assert!(link(&one, &p, start_pose()).unwrap().diagnostics.is_empty());
+}
+
+// ---- Links within a group under reorder ----
+
+/// Group 1 far out first, then group 0 near the start: two chains with a link between them.
+/// Linking takes group 0 first (it is nearer), so the link moves from chain 1 to the front.
+fn reordered_groups() -> Toolpath {
+    let far = surface_chain(Vec3::new(60.0, 0.0, 2.0), Vec3::new(70.0, 0.0, 2.0), 1);
+    let mut tp = linked_pair(0.5);
+    for c in &mut tp.chains {
+        c.group = 0;
+    }
+    tp.chains.insert(0, far);
+    tp.reorder = true;
+    tp.links[0].after = 1;
+    tp
+}
+
+#[test]
+fn a_reordered_group_keeps_the_links_within_it() {
+    let tp = reordered_groups();
+    let p = keep_down_params();
+    let out = link(&tp, &p, start_pose()).unwrap();
+    let to: Vec<Vec3> = out
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Move(m) => Some(m.to.p),
+            _ => None,
+        })
+        .collect();
+    // Group 0 first (it starts at the start pose), linked down; then group 1 after a retract.
+    assert_eq!(to[0], Vec3::new(0.0, 0.0, 11.0));
+    assert!(to.contains(&Vec3::new(12.0, 0.0, 3.0)), "{to:?}");
+    assert_eq!(retracts(&out.items), 2);
+    // Only the move to the other group retracts (it has no link).
+    assert_eq!(out.diagnostics.len(), 1);
+    assert!(
+        out.diagnostics[0]
+            .message
+            .starts_with("keep_down: the tool retracts fully between 1 of 2 pairs of cuts: 1 where the operation offers no link"),
+        "{}",
+        out.diagnostics[0].message
+    );
+    // The same link with the chains in their given order takes the same moves.
+    let mut kept = tp.clone();
+    kept.reorder = false;
+    kept.chains.rotate_left(1);
+    kept.links[0].after = 0;
+    let given = link(&kept, &p, start_pose()).unwrap();
+    assert_eq!(given.items, out.items);
+    // Without keep-down every chain retracts.
+    let mut full = keep_down_params();
+    full.linking.retract = Retract::Full;
+    assert_eq!(retracts(&link(&tp, &full, start_pose()).unwrap().items), 3);
+}
+
+#[test]
+fn a_link_across_reordered_groups_is_refused_and_counted() {
+    let mut tp = linked_pair(0.5);
+    tp.reorder = true;
+    let out = link(&tp, &keep_down_params(), start_pose()).unwrap();
+    assert_eq!(retracts(&out.items), 2);
+    assert_eq!(out.diagnostics.len(), 1);
+    assert!(
+        out.diagnostics[0]
+            .message
+            .contains("1 where the link joins cuts of two groups that linking reorders"),
+        "{}",
+        out.diagnostics[0].message
+    );
+    // A link whose chains linking separates (another group between them) does not fit.
+    let mut apart = reordered_groups();
+    apart.chains.swap(0, 1);
+    apart.links[0].after = 0;
+    let out = link(&apart, &keep_down_params(), start_pose()).unwrap();
+    assert_eq!(retracts(&out.items), 3);
+}
+
+#[test]
+fn reordered_cuts_without_links_link_as_before() {
+    let mut tp = reordered_groups();
+    tp.links.clear();
+    let p = keep_down_params();
+    let out = link(&tp, &p, start_pose()).unwrap();
+    let mut full = keep_down_params();
+    full.linking.retract = Retract::Full;
+    let plain = link(&tp, &full, start_pose()).unwrap();
+    assert_eq!(out.items, plain.items);
+    assert_eq!(out.diagnostics.len(), 1);
+    assert!(
+        out.diagnostics[0]
+            .message
+            .contains("retracts fully between 2 of 2 pairs of cuts because its cuts are reordered"),
+        "{}",
+        out.diagnostics[0].message
+    );
+}
+
+// ---- Staying down between the levels of a loop (B3) ----
+
+/// A square loop 10 mm wide starting at (0, 0), at `z`, in group `group`.
+fn level_loop(z: f64, group: usize, top: f64) -> Chain {
+    let p = |x, y| Vec3::new(x, y, z);
+    Chain {
+        points: vec![
+            p(0.0, 0.0),
+            p(10.0, 0.0),
+            p(10.0, 10.0),
+            p(0.0, 10.0),
+            p(0.0, 0.0),
+        ],
+        bends: vec![],
+        material_top: top,
+        enters_material: true,
+        dwell: None,
+        group,
+        entry_room: 0.0,
+        waste: Some(pathcraft_geom::Side::Left),
+        lead_room: [0.0, 0.0],
+        line_room: [0.0, 0.0],
+        feed_scale: Vec::new(),
+        power: Vec::new(),
+    }
+}
+
+fn levels_toolpath() -> Toolpath {
+    Toolpath {
+        axis: UnitVec3::Z,
+        chains: vec![level_loop(-2.0, 0, 0.0), level_loop(-4.0, 0, -2.0)],
+        reorder: true,
+        links: Vec::new(),
+    }
+}
+
+#[test]
+fn keep_down_stays_down_between_the_levels_of_a_closed_loop() {
+    let tp = levels_toolpath();
+    let mut p = keep_down_params();
+    let out = link(&tp, &p, start_pose()).unwrap();
+    // One retract, at the end; the second level is entered by a plunge from the first's end.
+    assert_eq!(retracts(&out.items), 1);
+    let moves: Vec<&Move> = out
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Move(m) => Some(m),
+            _ => None,
+        })
+        .collect();
+    let plunge = MoveKind::Feed {
+        f: 300.0,
+        class: FeedClass::Plunge,
+    };
+    let after_first = &moves[2 + 4];
+    assert_eq!(after_first.to.p, Vec3::new(0.0, 0.0, -4.0));
+    assert_eq!(after_first.kind, plunge);
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    // With a ramp entry the descent ramps along the loop from the first level's end.
+    p.linking.entry = Entry::Ramp { angle: 10.0 };
+    let ramped = link(&tp, &p, start_pose()).unwrap();
+    assert_eq!(retracts(&ramped.items), 1);
+    let zs: Vec<f64> = ramped
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Move(m) => Some(m.to.p.z),
+            _ => None,
+        })
+        .collect();
+    assert!(zs.iter().all(|&z| z >= -4.0 - 1e-9));
+    // Without keep-down, or with leads, it retracts between them.
+    let mut full = keep_down_params();
+    full.linking.retract = Retract::Full;
+    assert_eq!(retracts(&link(&tp, &full, start_pose()).unwrap().items), 2);
+}
+
+#[test]
+fn keep_down_retracts_between_loops_and_where_the_next_level_starts_elsewhere() {
+    let p = keep_down_params();
+    // Another loop (another group): retract, and the info counts it.
+    let mut two = levels_toolpath();
+    two.chains[1].group = 1;
+    let out = link(&two, &p, start_pose()).unwrap();
+    assert_eq!(retracts(&out.items), 2);
+    assert!(
+        out.diagnostics[0]
+            .message
+            .contains("retracts fully between 1 of 1 pairs of cuts because its cuts are reordered"),
+        "{}",
+        out.diagnostics[0].message
+    );
+    // The next level starting elsewhere (beside a tab), above, or after a dwell: retract.
+    let mut shifted = levels_toolpath();
+    shifted.chains[1].points.rotate_left(1);
+    assert_eq!(
+        retracts(&link(&shifted, &p, start_pose()).unwrap().items),
+        2
+    );
+    let mut up = levels_toolpath();
+    up.chains.swap(0, 1);
+    up.chains[1].material_top = 0.0;
+    assert_eq!(retracts(&link(&up, &p, start_pose()).unwrap().items), 2);
+    let mut dwell = levels_toolpath();
+    dwell.chains[0].dwell = Some(0.5);
+    assert_eq!(retracts(&link(&dwell, &p, start_pose()).unwrap().items), 2);
 }
