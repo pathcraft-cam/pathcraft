@@ -386,15 +386,16 @@ open M5 packages.
 - **Linking.** Short gaps are linked with keep-down feed moves along the drop-cutter surface
   (architecture §3): raster finishing across a steep band, and waterline from level to level.
   On the hemisphere, raster finishing retracted 84 times inside the part and waterline 27 times
-  between levels; those links stay down. The rapid policy stays strict, and `minimum` retract
-  stays unsupported.
+  between levels; those links stay down. New profile operations keep down too, from one level
+  of a closed loop to the next (the owner, 2026-12-06). The rapid policy stays strict, and
+  `minimum` retract stays unsupported.
 - **Program bar.** The calculation, verification, simulation and export controls become one
   program bar. It is designed in a proposal the owner approves before it is built, and checked
   against D62's areas.
 
 | ID | Work package | h | Done |
 |---|---|---|---|
-| M2g.1 | Keep-down links (`retract: keep_down`, architecture §3): between two chains of a drop-cutter or waterline toolpath, a link no longer than its budget (from the tool's diameter) follows the drop-cutter surface of the part plus its allowance, as feed moves at the cut feed within the machine's limits. It is never a straight chord across a convex surface. Descents into uncut material stay within the tool's ramp limit, else the link is a full retract. Waterline levels start near the previous level's end. The UI's new drop-cutter and waterline operations and `17-hemisphere-r25` use it; the schema's default stays `full`. The golden is reviewed, the oracle judges the links like cuts, and the retracts and cycle time are measured before and after | 12 | |
+| M2g.1 | Keep-down links (`retract: keep_down`, architecture §3): between two chains of a drop-cutter or waterline toolpath, a link no longer than its budget (from the tool's diameter) follows the drop-cutter surface of the part plus its allowance, as feed moves at the cut feed within the machine's limits. It is never a straight chord across a convex surface. Descents into uncut material stay within the tool's ramp limit, else the link is a full retract. Waterline levels start near the previous level's end. The UI's new drop-cutter, waterline and profile operations (profile: the owner, 2026-12-06; a profile stays down between the levels of a closed loop) and `17-hemisphere-r25` use it; the schema's default stays `full`. The golden is reviewed, the oracle judges the links like cuts, and the retracts and cycle time are measured before and after | 12 | |
 | M2g.2 | The eye only hides: the eye of an operation's and a part's row hides or shows its toolpath or part in the 3D view and changes no status, undo step or job file. An *In program* switch on the operation's row and in its inspector runs the `op.update` of `enabled` as M2d.4's eye did. The context menus offer both, and the keys stay one each, named in the tooltips | 8 | |
 | M2g.3 | Precise out-of-date: the engine says, for the job as it stands, which operations' plans the session's plan cache does not hold (M2e.13's keys). Only those show *out of date*; the setup's program shows *to verify* when only the posted and verified program is stale. Switching off an operation leaves those before it and those that do not read the material as they were | 6 | |
 | M2g.4 | Bins always shown: every row's bin is drawn dimmed, at full strength while its row is hovered or selected, hidden while dragging as now, with room kept between the eye or switch and the bin | 2 | |

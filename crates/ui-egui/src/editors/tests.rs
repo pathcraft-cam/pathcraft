@@ -1037,15 +1037,17 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
         click(&mut h, op);
         click(&mut h, "Close new operation");
     }
-    // Raster finishing and waterline start keeping down between nearby cuts (M2g.1, D77); the
-    // others start from the format's default, a full retract.
+    // Raster finishing, waterline and profile start keeping down (M2g.1, D77); the others start
+    // from the format's default, a full retract.
     for (button, retract) in [
         ("Add raster finishing", "Keep down"),
         ("Add waterline", "Keep down"),
+        ("Add profile", "Keep down"),
         (
             "Add Z-level roughing",
             "default (Full (to the safe height))",
         ),
+        ("Add pocket", "default (Full (to the safe height))"),
     ] {
         click(&mut h, button);
         click(&mut h, op);
@@ -1648,4 +1650,28 @@ fn every_choice_of_every_editor_shows_words() {
     }
     assert!(problems.is_empty(), "{problems:#?}");
     assert!(count > 30, "only {count} choices");
+}
+
+#[test]
+fn keep_down_is_a_default_for_new_operations_only() {
+    // The UI's new drop-cutter, waterline and profile operations start with keep_down (D77);
+    // the format's default stays `full`, so a job (or an `op.add`) that states no retract keeps
+    // a full retract.
+    for kind in ["dropcutter", "waterline", "profile"] {
+        assert_eq!(
+            super::new_linking(kind),
+            Some(serde_json::json!({ "retract": "keep_down" })),
+            "{kind}"
+        );
+    }
+    for kind in KINDS
+        .iter()
+        .filter(|k| !matches!(**k, "dropcutter" | "waterline" | "profile"))
+    {
+        assert_eq!(super::new_linking(kind), None, "{kind}");
+    }
+    assert_eq!(
+        pathcraft_job::Linking::default().retract,
+        pathcraft_job::Retract::Full
+    );
 }
