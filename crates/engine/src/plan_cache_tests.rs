@@ -90,10 +90,11 @@ fn an_edit_of_the_last_operation_plans_only_it_again() {
     assert!(texts(&fed).contains("F900"));
     assert_eq!(fed, fresh(std::slice::from_ref(&feed)));
 
-    // Its tabs: the strategy reads them.
+    // Its direction: the strategy reads it. (Not its tabs: the setup's `verify_part`, the finished
+    // plate with its two tabs, holds the job to them; a conventional cut sweeps the same band.)
     let tabs = (
         "outline",
-        json!({ "kind": { "profile": { "tabs": { "count": 3 } } } }),
+        json!({ "kind": { "profile": { "direction": "conventional" } } }),
     );
     ok(
         &mut ctx,
