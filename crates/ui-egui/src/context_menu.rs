@@ -73,7 +73,8 @@ impl Shell {
         // The eye (M2g.2): view state, so it works while a command runs too.
         let eye = |node: &Selection| {
             let hidden = self.eye_hidden(node)?;
-            job_tree::eye_label(node, hidden).map(|(start, id, _)| Entry::on(format!("{start}{id}")))
+            job_tree::eye_label(node, hidden)
+                .map(|(start, id, _)| Entry::on(format!("{start}{id}")))
         };
         let mut out = Vec::new();
         match node {

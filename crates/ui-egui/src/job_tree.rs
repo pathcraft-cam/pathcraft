@@ -346,7 +346,10 @@ pub fn group_name(label: &str) -> &str {
         return "Parts";
     }
     for g in [SetupGroup::Operations, SetupGroup::Properties] {
-        if label.strip_prefix(g.label()).is_some_and(|r| r.starts_with(" of ")) {
+        if label
+            .strip_prefix(g.label())
+            .is_some_and(|r| r.starts_with(" of "))
+        {
             return g.label();
         }
     }

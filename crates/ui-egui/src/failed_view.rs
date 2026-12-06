@@ -18,9 +18,9 @@
 use crate::Shell;
 use crate::findings::Finding;
 use crate::findings::Level;
+use crate::view3d::failed::FindingMark;
 use crate::workspace::Selection;
 use crate::workspace::SetupItem;
-use crate::view3d::failed::FindingMark;
 use pathcraft_engine::CommandError;
 use serde_json::Value;
 
@@ -131,9 +131,10 @@ impl Shell {
         self.view
             .set_parts_hidden(self.ws.hidden_parts.iter().cloned().collect());
         let parts = self.eye_shows(&Selection::Parts);
-        let stock = self.setup.as_ref().is_none_or(|s| {
-            self.eye_shows(&Selection::SetupItem(s.clone(), SetupItem::Stock))
-        });
+        let stock = self
+            .setup
+            .as_ref()
+            .is_none_or(|s| self.eye_shows(&Selection::SetupItem(s.clone(), SetupItem::Stock)));
         self.view.set_shown(parts, stock);
     }
 
