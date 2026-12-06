@@ -220,8 +220,11 @@ mod tests {
         }
     }
 
-    /// Each item as (rapid?, target, power).
-    fn moves(items: &[Item]) -> Vec<(bool, (f64, f64, f64), Option<(f64, f64)>)> {
+    /// A move as (rapid?, target, (feed, power) of a beam move).
+    type Seen = (bool, (f64, f64, f64), Option<(f64, f64)>);
+
+    /// Each item as [`Seen`].
+    fn moves(items: &[Item]) -> Vec<Seen> {
         items
             .iter()
             .filter_map(|i| match i {
