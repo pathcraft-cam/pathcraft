@@ -216,7 +216,7 @@ impl IgnoreRegion {
 }
 
 /// Squared distance from `p` to the segment `a b`.
-fn segment_d2(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+pub(crate) fn segment_d2(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
     let len2 = dx * dx + dy * dy;
     let t = if len2 > 0.0 {
