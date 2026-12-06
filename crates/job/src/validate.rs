@@ -229,6 +229,7 @@ impl Job {
                 self.check_operation(&mut e, &oa, op, machine);
                 self.isolation_top(&mut e, &oa, s, op);
             }
+            self.check_setup_heads(&mut e, &at, s);
         }
         e.0
     }
@@ -368,6 +369,48 @@ impl Job {
                          index over several instances is not implemented, use `all`"
                     ),
                 );
+            }
+        }
+    }
+
+    /// A setup's operations work with one head, and a laser setup with one laser: its program
+    /// runs on the controller in one mode (GRBL's laser mode for a laser, off for a spindle),
+    /// and the oracle judges it as one laser's (oracle.md §2b) or as a cutter's. Mixing them in
+    /// a setup is not implemented; the first operation that differs is `unsupported`.
+    fn check_setup_heads(&self, e: &mut Errors, at: &str, s: &Setup) {
+        let Some(first) = s.operations.first() else {
+            return;
+        };
+        let head = first.kind.head();
+        for (j, op) in s.operations.iter().enumerate().skip(1) {
+            let oa = ptr(&ptr(at, "operations"), j);
+            if op.kind.head() != head {
+                e.push(
+                    code::UNSUPPORTED,
+                    ptr(&oa, "kind"),
+                    format!(
+                        "operation `{}` is a {} and operation `{}` a {}; spindle and laser \
+                         operations in one setup are not implemented, put them in setups of \
+                         their own",
+                        op.id,
+                        op.kind.head().operation_name(),
+                        first.id,
+                        head.operation_name()
+                    ),
+                );
+                return;
+            }
+            if head == crate::Head::Laser && op.tool != first.tool {
+                e.push(
+                    code::UNSUPPORTED,
+                    ptr(&oa, "tool"),
+                    format!(
+                        "operation `{}` burns with laser `{}` and operation `{}` with `{}`; one \
+                         laser per setup is implemented, put them in setups of their own",
+                        op.id, op.tool, first.id, first.tool
+                    ),
+                );
+                return;
             }
         }
     }
@@ -730,6 +773,148 @@ impl Job {
         }
     }
 
+    /// The fields of a laser operation (`laser_line`, `laser_fill`): the power within the
+    /// laser's and the machine's range, the kind's own fields, and no field of a cutter's (a
+    /// spindle speed, a depth, an allowance, a lead, a ramp or a keep-down link), which would
+    /// be dropped (rule 2).
+    fn check_laser_operation(
+        &self,
+        e: &mut Errors,
+        at: &str,
+        op: &Operation,
+        machine: Option<&Machine>,
+    ) {
+        let kind = ptr(at, "kind");
+        let power = match &op.kind {
+            OpKind::LaserLine(l) => {
+                let la = ptr(&kind, "laser_line");
+                if l.passes == 0 {
+                    e.invalid(ptr(&la, "passes"), "at least 1");
+                }
+                e.non_negative(ptr(&la, "focus_step"), l.focus_step);
+                Some((ptr(&la, "power"), l.power))
+            }
+            OpKind::LaserFill(f) => {
+                let la = ptr(&kind, "laser_fill");
+                if let Some(v) = f.spacing {
+                    e.positive(ptr(&la, "spacing"), v);
+                }
+                if !f.angle.is_finite() {
+                    e.invalid(ptr(&la, "angle"), "must be finite");
+                }
+                e.non_negative(ptr(&la, "overscan"), f.overscan);
+                Some((ptr(&la, "power"), f.power))
+            }
+            _ => None,
+        };
+        if let Some((pa, p)) = power {
+            if !(p.is_finite() && p > 0.0 && p <= 1.0) {
+                e.invalid(
+                    pa,
+                    format!("must be above 0 and at most 1 (a fraction of full power), is {p}"),
+                );
+            } else {
+                if let Some(l) = self.laser(&op.tool)
+                    && l.laser.check_power(p).is_err()
+                {
+                    e.invalid(
+                        pa.clone(),
+                        format!(
+                            "{p} is outside laser `{}`'s power range {} to {}",
+                            l.id, l.laser.power_min, l.laser.power_max
+                        ),
+                    );
+                }
+                if let Some(ml) = machine.and_then(|m| m.laser.as_ref())
+                    && !ml.allows(p)
+                {
+                    e.invalid(
+                        pa,
+                        format!(
+                            "{p} is outside the machine's laser power range {} to {}",
+                            ml.power_min, ml.power_max
+                        ),
+                    );
+                }
+            }
+        }
+        if let Some(m) = machine
+            && m.laser.is_none()
+        {
+            e.push(
+                code::UNSUPPORTED,
+                ptr(at, "tool"),
+                format!(
+                    "machine `{}` has no laser (its definition has no `laser`), so it cannot \
+                     run a laser operation",
+                    m.id
+                ),
+            );
+        }
+        let fa = ptr(at, "feeds");
+        if op.feeds.rpm != 0.0 {
+            e.push(
+                code::UNSUPPORTED,
+                ptr(&fa, "rpm"),
+                "a laser has no spindle speed; set `rpm` to 0",
+            );
+        }
+        for (name, v) in [("ramp", op.feeds.ramp), ("lead", op.feeds.lead)] {
+            if v.is_some() {
+                e.push(
+                    code::UNSUPPORTED,
+                    ptr(&fa, name),
+                    format!("a laser operation has no ramps or leads; remove `{name}`"),
+                );
+            }
+        }
+        let ha = ptr(at, "heights");
+        for (name, v) in [
+            ("bottom", op.heights.bottom),
+            ("step_down", op.heights.step_down),
+            ("allowance_xy", op.heights.allowance_xy),
+            ("allowance_z", op.heights.allowance_z),
+        ] {
+            if v.is_some() {
+                e.push(
+                    code::UNSUPPORTED,
+                    ptr(&ha, name),
+                    format!(
+                        "a laser burns at its focus height (`top`, default the stock top); \
+                         `{name}` does not apply, remove it"
+                    ),
+                );
+            }
+        }
+        let la = ptr(at, "linking");
+        for (name, lead) in [
+            ("lead_in", &op.linking.lead_in),
+            ("lead_out", &op.linking.lead_out),
+        ] {
+            if lead.is_some() {
+                e.push(
+                    code::UNSUPPORTED,
+                    ptr(&la, name),
+                    format!("a laser operation has no leads; remove `{name}`"),
+                );
+            }
+        }
+        if op.linking.entry != Entry::Plunge {
+            e.push(
+                code::UNSUPPORTED,
+                ptr(&la, "entry"),
+                "a laser comes down to its focus height with the beam off; only `plunge` applies",
+            );
+        }
+        if op.linking.retract != crate::Retract::Full {
+            e.push(
+                code::UNSUPPORTED,
+                ptr(&la, "retract"),
+                "a laser goes up to the clearance height between its curves; only `full` applies",
+            );
+        }
+    }
+
     fn check_operation(&self, e: &mut Errors, at: &str, op: &Operation, machine: Option<&Machine>) {
         if self.tool_ref(&op.tool).is_none() {
             e.push(
@@ -982,6 +1167,10 @@ impl Job {
                 }
                 true
             }
+            OpKind::LaserLine(_) | OpKind::LaserFill(_) => {
+                self.check_laser_operation(e, at, op, machine);
+                true
+            }
             OpKind::Drill(d) => {
                 let da = ptr(&kind, "drill");
                 match d.cycle {
@@ -1142,8 +1331,11 @@ impl Job {
             // width and the tool's angle; their bottom is a limit.
             // A projected engraving's depth is `onto.depth`, below the part's surface.
             let projected = matches!(&op.kind, OpKind::Engrave(g) if g.onto.is_some());
+            // A laser burns at its focus height (`heights.top` or the stock top).
+            let laser = op.kind.head() == crate::Head::Laser;
             if op.heights.bottom.is_none()
                 && !projected
+                && !laser
                 && !matches!(op.kind, OpKind::Vcarve(_) | OpKind::Chamfer(_))
             {
                 e.invalid(
@@ -1187,7 +1379,11 @@ impl Job {
 
         let fa = ptr(at, "feeds");
         let f = op.feeds;
-        e.positive(ptr(&fa, "rpm"), f.rpm);
+        // A laser has no spindle speed: `rpm` is 0 there (`check_laser_operation`).
+        let spindle = op.kind.head() == crate::Head::Spindle;
+        if spindle {
+            e.positive(ptr(&fa, "rpm"), f.rpm);
+        }
         e.positive(ptr(&fa, "cut"), f.cut);
         e.positive(ptr(&fa, "plunge"), f.plunge);
         if let Some(v) = f.ramp {
@@ -1219,7 +1415,7 @@ impl Job {
                     ),
                 );
             }
-            if f.rpm < m.spindle.min_rpm || f.rpm > m.spindle.max_rpm {
+            if spindle && (f.rpm < m.spindle.min_rpm || f.rpm > m.spindle.max_rpm) {
                 e.invalid(
                     ptr(&fa, "rpm"),
                     format!(

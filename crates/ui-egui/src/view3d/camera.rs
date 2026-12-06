@@ -105,6 +105,26 @@ impl Ray {
     }
 }
 
+/// Where an eased turn of the camera is at `t` (0…1) from `from` to `to` (yaw and pitch,
+/// rad; M2g.12): smoothstep in time, the yaw the short way round.
+pub fn eased(from: [f64; 2], to: [f64; 2], t: f64) -> [f64; 2] {
+    let t = if t.is_finite() {
+        t.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let s = t * t * (3.0 - 2.0 * t);
+    let turn = 2.0 * m::PI;
+    let mut dy = (to[0] - from[0]).rem_euclid(turn);
+    if dy > m::PI {
+        dy -= turn;
+    }
+    if t >= 1.0 {
+        return [to[0], to[1]];
+    }
+    [from[0] + dy * s, from[1] + (to[1] - from[1]) * s]
+}
+
 /// An orthographic orbit camera.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Camera {
@@ -155,6 +175,34 @@ impl Camera {
         let (yaw, pitch) = v.angles();
         self.yaw = yaw * m::PI / 180.0;
         self.pitch = (pitch * m::PI / 180.0).clamp(-MAX_PITCH, MAX_PITCH);
+    }
+
+    /// Looks from `dir` (the direction from the target to the eye, in the workpiece frame, any
+    /// length), Z up (M2g.11, the view cube). Straight down or up keeps +X to the right, as the
+    /// Top view does. A zero or non-finite `dir` changes nothing.
+    pub fn look_from(&mut self, dir: V3) {
+        if !dir.iter().all(|c| c.is_finite()) {
+            return;
+        }
+        let flat = (dir[0] * dir[0] + dir[1] * dir[1]).sqrt();
+        if flat == 0.0 && dir[2] == 0.0 {
+            return;
+        }
+        self.yaw = if flat < 1e-12 {
+            -m::PI / 2.0
+        } else {
+            m::atan2(dir[1], dir[0])
+        };
+        self.pitch = m::atan2(dir[2], flat).clamp(-MAX_PITCH, MAX_PITCH);
+    }
+
+    /// The yaw and pitch after turning `yaw_deg` about the frame's Z and tilting `pitch_deg`
+    /// towards the top (M2g.12, the view cube's arrows): the yaw within one turn, the pitch
+    /// within the pitch limit, so a tilt stops at the top or the bottom.
+    pub fn turned(&self, yaw_deg: f64, pitch_deg: f64) -> (f64, f64) {
+        let yaw = (self.yaw + m::deg_to_rad(yaw_deg)).rem_euclid(2.0 * m::PI);
+        let pitch = (self.pitch + m::deg_to_rad(pitch_deg)).clamp(-MAX_PITCH, MAX_PITCH);
+        (yaw, pitch)
     }
 
     /// Centres `b` and zooms so that it fits a viewport of `aspect` (width / height) from any
@@ -298,6 +346,63 @@ mod tests {
             *o = (0..3).map(|j| f64::from(mtx[j][i]) * p[j]).sum::<f64>() + f64::from(mtx[3][i]);
         }
         out
+    }
+
+    /// The view cube's arrows and its eased moves (M2g.12).
+    #[test]
+    fn turns_tilts_and_eased_moves() {
+        let mut c = Camera::default();
+        c.set_view(StandardView::Front);
+        let (yaw, pitch) = c.turned(90.0, 0.0);
+        let mut r = Camera::default();
+        r.set_view(StandardView::Right);
+        assert!(close(yaw, r.yaw) && close(pitch, r.pitch));
+        // A tilt up from the front looks from the top, and stops there.
+        let (_, pitch) = c.turned(0.0, 90.0);
+        assert!(close(pitch, MAX_PITCH));
+        c.pitch = MAX_PITCH;
+        assert!(close(c.turned(0.0, 90.0).1, MAX_PITCH));
+        assert!(close(c.turned(0.0, -90.0).1, MAX_PITCH - m::PI / 2.0));
+        // The short way round: from 350° to 10° through 0°.
+        let (a, b) = (m::deg_to_rad(350.0), m::deg_to_rad(10.0));
+        let mid = eased([a, 0.0], [b, 0.2], 0.5);
+        assert!(close(mid[0].rem_euclid(2.0 * m::PI), 0.0) || close(mid[0], 2.0 * m::PI));
+        assert!(close(mid[1], 0.1));
+        assert_eq!(eased([a, 0.0], [b, 0.2], 1.0), [b, 0.2]);
+        assert_eq!(eased([a, 0.0], [b, 0.2], 0.0), [a, 0.0]);
+        assert_eq!(eased([a, 0.0], [b, 0.2], f64::NAN), [b, 0.2]);
+    }
+
+    /// The view cube's directions (M2g.11): `look_from` agrees with the standard views and
+    /// looks along any direction, straight down and up within the pitch limit.
+    #[test]
+    fn look_from_matches_the_standard_views() {
+        for (v, dir) in [
+            (StandardView::Top, [0.0, 0.0, 1.0]),
+            (StandardView::Front, [0.0, -1.0, 0.0]),
+            (StandardView::Right, [1.0, 0.0, 0.0]),
+            (StandardView::Iso, [1.0, -1.0, 1.0]),
+        ] {
+            let mut a = Camera::default();
+            a.set_view(v);
+            let mut b = Camera::default();
+            b.look_from(dir);
+            assert!(close(a.yaw, b.yaw) && close(a.pitch, b.pitch), "{v:?}");
+        }
+        let mut c = Camera::default();
+        c.look_from([-2.0, 2.0, -2.0]);
+        let d = c.eye_dir();
+        let k = 1.0 / 3f64.sqrt();
+        assert!(
+            close(d[0], -k) && close(d[1], k) && close(d[2], -k),
+            "{d:?}"
+        );
+        c.look_from([0.0, 0.0, -1.0]);
+        assert!(c.eye_dir()[2] < -0.999 && close(c.basis().0[0], 1.0));
+        let before = c;
+        c.look_from([0.0; 3]);
+        c.look_from([f64::NAN, 0.0, 1.0]);
+        assert_eq!(c, before);
     }
 
     #[test]

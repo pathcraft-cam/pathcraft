@@ -1,8 +1,17 @@
-# Two tiers (docs/roadmap.md, "CI"): a pull request runs the quick check
-# (`cargo xtask ci --no-deny --quick`: every gate but the full `cargo test`; the golden and
-# corpus gates still run the corpus), and every push to main runs the full
-# `cargo xtask ci --no-deny` as the fail-safe. Contributors run the full `cargo xtask ci` (with
-# cargo deny) locally before a pull request is ready; a red main is fixed before anything else.
+# Three parts (docs/roadmap.md, "CI"; D80). A pull request that is ready for review runs the
+# quick check (`cargo xtask ci --no-deny --quick`: every gate but the full `cargo test` and the
+# STEP corpus; the golden and corpus gates still run the corpus). The full gate (the full
+# `cargo xtask ci --no-deny` with the STEP corpus, plus cargo deny) runs once per batch in the
+# merge queue (.github/workflows/queue.yml), which lands a green batch itself (D83). Its push
+# uses the workflow's token and starts no push run here, and needs none: main's tree is then
+# exactly the tree the full gate passed. A push to main from a hand merge runs the full check and
+# cargo deny again as the fail-safe, unless the `gated` job finds that every merge since a batch's base
+# came from that one tested batch (`cargo xtask queue gated`); its decision and reason are in the
+# run summary. Contributors run
+# `cargo xtask ci --quick` and the tests of the crates they changed locally before marking a pull
+# request ready; a red main is fixed before anything else. The corpus (p3rd1x/pathcraft-corpus,
+# private) is read with the read-only deploy key in the CORPUS_DEPLOY_KEY secret; without it a
+# full run fails rather than skipping the gate.
 # Reduced CI (D46): while the Actions minutes are short, everything runs on Linux x86_64 only.
 # The other jobs, the other platforms and the nightly run come back when the repository variable
 # FULL_CI is set to "true"; reinstating the full CI is open in docs/roadmap.md.
@@ -42,13 +51,50 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
+  # A push to main whose every merge since a batch's base came from that one batch, each with its
+  # tested head, was gated by the merge queue: the full check and cargo deny do not run again
+  # (D80). Builds xtask from the pushed commit (no cache: a cache could have been written by pull
+  # request code in the queue's gate job) and reads the history through the REST API. When the
+  # step fails, `full` is empty and everything runs.
+  gated:
+    if: github.event_name == 'push'
+    runs-on: ubicloud-standard-2-ubuntu-2404
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: read
+    outputs:
+      full: ${{ steps.decide.outputs.full }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain
+      - name: already gated by the merge queue?
+        id: decide
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ github.sha }}
+        run: |
+          cargo xtask queue gated --repo "$GITHUB_REPOSITORY" --head "$HEAD" > gated.json
+          full=$(jq -r 'if .full == false then "false" else "true" end' gated.json)
+          echo "full=$full" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Main's full check"
+            if [ "$full" = false ]; then echo "Skipped: $(jq -r .reason gated.json)"
+            else echo "Runs: $(jq -r .reason gated.json)"; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
   # Every gate of `cargo xtask ci` except cargo deny, which runs in its own job.
   gates:
-    # Pull requests (quick), pushes to main and manual runs (full); the nightly run only with
-    # FULL_CI (D46). Never on drafts.
-    if: (vars.FULL_CI == 'true' || github.event_name == 'pull_request'
+    needs: gated
+    # Pull requests (quick), pushes to main that the queue did not gate and manual runs (full);
+    # the nightly run only with FULL_CI (D46). Never on drafts.
+    if: ${{ !cancelled() && needs.gated.outputs.full != 'false'
+      && (vars.FULL_CI == 'true' || github.event_name == 'pull_request'
       || github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-      && github.event.pull_request.draft != true
+      && github.event.pull_request.draft != true }}
     name: gates (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -117,12 +163,42 @@ jobs:
         with:
           # A Markdown-only run builds only xtask; its cache would be incomplete.
           save-if: ${{ steps.changes.outputs.markdown_only != 'true' }}
+      # The STEP corpus for the full check's `step-corpus` gate (D80), at the default branch,
+      # which contains the pinned commit (pins only move forward); a pull request's quick check
+      # does not read it.
+      - name: corpus deploy key present?
+        if: github.event_name != 'pull_request' && matrix.os == 'ubuntu-24.04'
+          && steps.changes.outputs.markdown_only != 'true'
+        env:
+          KEY: ${{ secrets.CORPUS_DEPLOY_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::the CORPUS_DEPLOY_KEY secret is missing: the step-corpus gate cannot run (D80)"
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        if: github.event_name != 'pull_request' && matrix.os == 'ubuntu-24.04'
+          && steps.changes.outputs.markdown_only != 'true'
+        with:
+          repository: p3rd1x/pathcraft-corpus
+          ssh-key: ${{ secrets.CORPUS_DEPLOY_KEY }}
+          persist-credentials: false
+          fetch-depth: 0
+          path: local/corpus
       - name: quick check (pull request)
         if: github.event_name == 'pull_request' && steps.changes.outputs.markdown_only != 'true'
         run: cargo xtask ci --no-deny --quick
+      # The full check on Linux x86_64 must not skip the STEP corpus; a skipped gate is named in
+      # the output, which is kept and checked.
       - name: full check (main, nightly, manual)
         if: github.event_name != 'pull_request' && steps.changes.outputs.markdown_only != 'true'
-        run: cargo xtask ci --no-deny
+        shell: bash
+        run: |
+          cargo xtask ci --no-deny 2>&1 | tee ci.log
+          if [ "${{ matrix.os }}" = ubuntu-24.04 ] && grep -q '^step-corpus: not run' ci.log; then
+            echo "::error::step-corpus did not run (see the log above)"
+            exit 1
+          fi
       - name: disk after the checks
         if: always() && runner.os == 'Linux' && steps.changes.outputs.markdown_only != 'true'
         run: df -h / && du -sh target
@@ -179,8 +255,13 @@ jobs:
       - uses: bytecodealliance/actions/wasmtime/setup@v1
       - run: cargo xtask golden --wasi
 
+  # Part of the full gate (D80): it runs in the merge queue for pull requests, here on pushes to
+  # main that the queue did not gate and on manual runs; the nightly run only with FULL_CI (D46).
   deny:
-    if: vars.FULL_CI == 'true' && github.event.pull_request.draft != true
+    needs: gated
+    if: ${{ !cancelled() && needs.gated.outputs.full != 'false'
+      && github.event_name != 'pull_request'
+      && (vars.FULL_CI == 'true' || github.event_name != 'schedule') }}
     runs-on: ubicloud-standard-2-ubuntu-2404
     steps:
       - uses: actions/checkout@v7

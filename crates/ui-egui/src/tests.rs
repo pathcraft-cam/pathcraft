@@ -323,7 +323,8 @@ fn the_3d_view_shows_the_job_and_hides_without_one() {
     let mut h = harness(Shell::new(Box::new(EngineDispatch::new(host))));
     h.get_by_label("3D view");
     h.get_by_label("No job open");
-    assert!(h.get_by_label("Fit").accesskit_node().is_disabled());
+    // No scene, no view cube and no menu (M2g.12).
+    assert!(h.query_by_label(crate::view3d::VIEW_OPTIONS).is_none());
     assert!(matches!(h.state().view().state(), ViewState::NoJob));
 
     // Without a job there is nothing to ask the engine for, and no *Reload view* to ask with
@@ -343,7 +344,11 @@ fn the_3d_view_shows_the_job_and_hides_without_one() {
     // No toolpath yet: no legend; the canvas's empty state says so (M2b.10,
     // `empty_state_tests`).
     assert!(h.query_by_label("No toolpath").is_none());
-    assert!(!h.get_by_label("Fit").accesskit_node().is_disabled());
+    assert!(
+        !h.get_by_label(crate::view3d::VIEW_OPTIONS)
+            .accesskit_node()
+            .is_disabled()
+    );
     // The harness installs no GPU renderer, and the view says so instead of a blank canvas.
     h.get_by_label("The 3D view needs the GPU renderer");
 
@@ -368,10 +373,14 @@ fn the_3d_view_shows_the_job_and_hides_without_one() {
     h.get_by_label(&format!("Cut ({cuts})")).click();
     h.run();
     assert!(h.state().view().is_hidden(MoveClass::Cut));
-    for v in ["Top", "Front", "Right", "Iso", "Fit"] {
+    for v in ["Top", "Front", "Right", "Iso"] {
         h.get_by_label(v).click();
         h.run();
     }
+    h.get_by_label(crate::view3d::VIEW_OPTIONS).click();
+    h.run();
+    h.get_by_label(crate::view3d::FIT_ALL).click();
+    h.run();
     // Dragging and scrolling over the view never panics and moves the camera.
     let before = *h.state().view().camera();
     let at = h.get_by_label("3D view").rect().center() + egui::vec2(200.0, 250.0);

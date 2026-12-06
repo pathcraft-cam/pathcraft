@@ -282,11 +282,11 @@ fn every_node_opens_its_editor_in_the_inspector() {
     click(&mut h, MACHINE);
     h.get_by_label("Machine");
     click(&mut h, "Tool flat6");
-    h.get_by_label("Apply tool");
+    h.get_by_label("Close tool");
     click(&mut h, "Part plate");
-    h.get_by_label("Apply part");
+    h.get_by_label("Close part");
     click(&mut h, "Properties of top");
-    h.get_by_label(crate::editors::APPLY_PROPERTIES);
+    h.get_by_label("Close properties");
     click(&mut h, "Program of top");
     h.get_by_label("Export is locked: the program is not calculated yet");
 }
@@ -559,4 +559,119 @@ fn a_selected_row_keeps_its_fold_chevron() {
         chevron > background,
         "chevron {chevron} under background {background}"
     );
+}
+
+/// The texts painted inside `rect` last frame.
+fn texts_in(output: &egui::FullOutput, rect: egui::Rect) -> Vec<String> {
+    fn walk(s: &egui::Shape, rect: egui::Rect, out: &mut Vec<String>) {
+        match s {
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, rect, out)),
+            egui::Shape::Text(t) if rect.intersects(t.visual_bounding_rect()) => {
+                out.push(t.galley.text().to_owned());
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for c in &output.shapes {
+        walk(&c.shape, rect, &mut out);
+    }
+    out
+}
+
+/// A row's status is a badge on its icon (the owner's testing): the row paints no status
+/// words, so its name and value have the room; the words are in its accessible value and its
+/// tooltip.
+#[test]
+fn a_status_is_a_badge_whose_words_are_read() {
+    let mut h = pocket_job();
+    click(&mut h, "Calculate all");
+    let words = |h: &Harness<'_, Shell>, l: &str| row(h, l).status.map(|s| s.text).unwrap();
+    for l in ["Operation pocket", "Program of top"] {
+        let status = words(&h, l);
+        let node = h.get_by_label(l);
+        let painted = texts_in(h.output(), node.rect());
+        assert!(
+            painted.iter().all(|t| !t.contains(&status)),
+            "{l}: {status:?} painted in {painted:?}"
+        );
+        let value = node.accesskit_node().value().unwrap_or_default();
+        assert!(value.contains(&status), "{l}: {value:?} without {status:?}");
+    }
+    // The tooltip says it.
+    h.get_by_label("Operation pocket").hover();
+    h.run();
+    h.get_by_label_contains("Status: verified");
+
+    // Out of date after an edit: the same, in its words.
+    click(&mut h, "Clearance of top");
+    Script::new(&mut h).type_into("Safe Z (mm)", "30");
+    click(&mut h, crate::editors::APPLY_PROPERTIES);
+    let node = h.get_by_label("Operation pocket");
+    assert!(
+        texts_in(h.output(), node.rect())
+            .iter()
+            .all(|t| !t.contains("out of date"))
+    );
+    assert!(
+        node.accesskit_node()
+            .value()
+            .unwrap_or_default()
+            .contains("out of date")
+    );
+}
+
+/// Each operation status has a glyph of its own, so that the badge tells it without its
+/// colour (WCAG 1.4.1).
+#[test]
+fn each_operation_status_has_its_own_glyph() {
+    let looks = [
+        OpStatus::Verified,
+        OpStatus::Failed(String::new()),
+        OpStatus::NotVerified(String::new()),
+        OpStatus::OutOfDate,
+        OpStatus::Disabled,
+    ]
+    .map(|s| status_look(&s).0);
+    for (i, a) in looks.iter().enumerate() {
+        for b in &looks[i + 1..] {
+            assert_ne!(a, b, "{looks:?}");
+        }
+    }
+}
+
+/// The bins stay while the 3D view is orbited or panned (the owner's testing): only a row
+/// dragged to a new place hides them (M2c.7). Any drag hid them before, the view's too.
+#[test]
+fn the_bins_stay_while_the_view_is_dragged() {
+    let mut h = pocket_job();
+    let bin = format!("{REMOVE_OP}pocket");
+    h.get_by_label(&bin);
+    let view = h.state().regions().view;
+    let from = view.center();
+    h.hover_at(from);
+    h.run();
+    h.event(egui::Event::PointerButton {
+        pos: from,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    for k in 1..=8 {
+        h.hover_at(from + egui::vec2(10.0 * k as f32, 4.0 * k as f32));
+        h.step();
+    }
+    assert!(
+        h.ctx.dragged_id().is_some(),
+        "the view is not being dragged"
+    );
+    h.get_by_label(&bin);
+    h.event(egui::Event::PointerButton {
+        pos: from + egui::vec2(80.0, 32.0),
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run();
+    h.get_by_label(&bin);
 }

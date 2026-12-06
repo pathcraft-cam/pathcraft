@@ -115,8 +115,6 @@ pub enum Icon {
     Linked,
     LinkChanged,
     Unlinked,
-    // The 3D view's selection filter (M2c.12): a funnel.
-    Filter,
     // The Geometry tab's Arrange group (M2e.6): a quarter turn about X, Y or Z (an axis with an
     // arrow around it), a mirror in X or Y (a shape and its outline beyond a dashed line), and
     // Lay flat (a tilted block, the face to lay down drawn twice, an arrow down to the table).
@@ -130,6 +128,8 @@ pub enum Icon {
     MoveTurn,
     // Nest parts (M5.20): a sheet with three shapes packed on it, a square, a disc and a bar.
     Nest,
+    // The view cube's options (M2g.12): three dots in a row.
+    Menu,
 }
 
 impl Icon {
@@ -203,7 +203,6 @@ impl Icon {
         Icon::Linked,
         Icon::LinkChanged,
         Icon::Unlinked,
-        Icon::Filter,
         Icon::TurnX,
         Icon::TurnY,
         Icon::TurnZ,
@@ -212,6 +211,7 @@ impl Icon {
         Icon::LayFlat,
         Icon::MoveTurn,
         Icon::Nest,
+        Icon::Menu,
     ];
 
     /// The shapes of the icon in `rect` (a square is best; a wider or taller one centres the
@@ -688,17 +688,6 @@ impl Icon {
                     ]);
                 }
             }
-            Icon::Filter => {
-                // A funnel: wide at the top, its spout narrow below.
-                g.closed(&[
-                    (1.5, 2.5),
-                    (14.5, 2.5),
-                    (9.5, 8.5),
-                    (9.5, 14.0),
-                    (6.5, 12.5),
-                    (6.5, 8.5),
-                ]);
-            }
             // The axes as the 3D view's triad draws them: X across, Y back to the right, Z up.
             Icon::TurnX => g.spin((1.0, 0.0)),
             Icon::TurnY => g.spin((
@@ -757,6 +746,11 @@ impl Icon {
                 g.closed(&[(3.0, 4.0), (7.5, 4.0), (7.5, 8.5), (3.0, 8.5)]);
                 g.circle(11.5, 6.25, 2.25);
                 g.closed(&[(3.0, 10.5), (13.0, 10.5), (13.0, 12.0), (3.0, 12.0)]);
+            }
+            Icon::Menu => {
+                for x in [3.5, 8.0, 12.5] {
+                    g.circle_filled(x, 8.0, 1.6);
+                }
             }
             Icon::Preferences => {
                 // Three sliders, each knob at another place on its track.

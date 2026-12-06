@@ -1,0 +1,140 @@
+//! `view.scene`'s `curve_circles` (M2c.12): which curves of a drawing are full circles, as
+//! drill recognises them.
+
+use super::circles_of;
+use crate::Registry;
+use crate::tests::ctx_with;
+use pathcraft_geom::Polyline;
+use pathcraft_geom::Vec2;
+use pathcraft_geom::Vertex;
+use pathcraft_geom::m;
+use serde_json::json;
+
+fn v(x: f64, y: f64) -> Vec2 {
+    Vec2::new(x, y)
+}
+
+/// A circle of radius 1 about (2, 0) from two half arcs (bulge 1).
+fn circle() -> Polyline {
+    Polyline::new(
+        vec![Vertex::arc(v(3.0, 0.0), 1.0), Vertex::arc(v(1.0, 0.0), 1.0)],
+        true,
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_circle_of_two_half_arcs_is_a_circle() {
+    assert_eq!(circles_of(&[circle()]), [0]);
+    assert_eq!(circles_of(&[circle().reversed()]), [0]);
+}
+
+/// Four quarter arcs (an arc polygon) whose ends are off by far less than the fit tolerance
+/// still make one circle; the same polygon with a vertex 0.01 mm off does not.
+#[test]
+fn an_arc_polygon_circle_within_tolerance_is_a_circle() {
+    let q = m::tan(std::f64::consts::PI / 8.0);
+    let quarters = |e: f64| {
+        Polyline::new(
+            vec![
+                Vertex::arc(v(1.0 + e, 0.0), q),
+                Vertex::arc(v(0.0, 1.0), q),
+                Vertex::arc(v(-1.0, 0.0), q),
+                Vertex::arc(v(0.0, -1.0), q),
+            ],
+            true,
+        )
+        .unwrap()
+    };
+    assert_eq!(circles_of(&[quarters(0.0)]), [0]);
+    assert_eq!(circles_of(&[quarters(1e-9)]), [0]);
+    assert!(circles_of(&[quarters(0.01)]).is_empty());
+}
+
+/// An ellipse (as the importers give one: chords, or arcs on different centres) is not a circle.
+#[test]
+fn an_ellipse_is_not_a_circle() {
+    let chords: Vec<Vertex> = (0..64)
+        .map(|k| {
+            let t = f64::from(k) * std::f64::consts::TAU / 64.0;
+            Vertex::line(v(2.0 * m::cos(t), m::sin(t)))
+        })
+        .collect();
+    let flattened = Polyline::new(chords, true).unwrap();
+    // Four arcs through the axis ends: two on one centre, two on another.
+    let arcs = Polyline::new(
+        vec![
+            Vertex::arc(v(2.0, 0.0), 0.3),
+            Vertex::arc(v(0.0, 1.0), 0.6),
+            Vertex::arc(v(-2.0, 0.0), 0.3),
+            Vertex::arc(v(0.0, -1.0), 0.6),
+        ],
+        true,
+    )
+    .unwrap();
+    assert!(circles_of(&[flattened, arcs]).is_empty());
+}
+
+#[test]
+fn an_open_arc_is_not_a_circle() {
+    // Three quarters of a circle, and the full turn of two half arcs left open.
+    let q = m::tan(3.0 * std::f64::consts::PI / 8.0);
+    let three_quarters = Polyline::new(
+        vec![Vertex::arc(v(1.0, 0.0), q), Vertex::line(v(0.0, -1.0))],
+        false,
+    )
+    .unwrap();
+    let open = Polyline::new(
+        vec![
+            Vertex::arc(v(3.0, 0.0), 1.0),
+            Vertex::arc(v(1.0, 0.0), 1.0),
+            Vertex::line(v(3.0, 0.0)),
+        ],
+        false,
+    )
+    .unwrap();
+    assert!(circles_of(&[three_quarters, open]).is_empty());
+}
+
+/// The indices are those of `curve_lines`: the drill corpus's twelve holes are circles, its
+/// outline is not.
+#[test]
+fn view_scene_lists_a_drawings_circles() {
+    let read = |f: &str| std::fs::read(format!("../../corpus/09-drill-grid/{f}")).unwrap();
+    let files = [
+        ("c/job.json", read("job.json")),
+        ("c/part.dxf", read("part.dxf")),
+    ];
+    let r = Registry::new();
+    let mut ctx = ctx_with(&files);
+    let v = r
+        .invoke(&mut ctx, "view.scene", json!({ "path": "c/job.json" }))
+        .unwrap();
+    let part = &v["value"]["parts"][0];
+    let n = part["curve_lines"].as_array().unwrap().len();
+    assert_eq!(n, 13);
+    let circles: Vec<usize> = part["curve_circles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i.as_u64().unwrap() as usize)
+        .collect();
+    assert_eq!(circles.len(), 12);
+    assert!(circles.windows(2).all(|w| w[0] < w[1]) && circles.iter().all(|&i| i < n));
+}
+
+/// A drawing of a rectangle has no circles: the list is there, empty.
+#[test]
+fn view_scene_lists_no_circles_of_a_rectangle() {
+    let read = |f: &str| std::fs::read(format!("../../corpus/07-pocket-rect/{f}")).unwrap();
+    let files = [
+        ("c/job.json", read("job.json")),
+        ("c/part.dxf", read("part.dxf")),
+    ];
+    let r = Registry::new();
+    let mut ctx = ctx_with(&files);
+    let v = r
+        .invoke(&mut ctx, "view.scene", json!({ "path": "c/job.json" }))
+        .unwrap();
+    assert_eq!(v["value"]["parts"][0]["curve_circles"], json!([]));
+}

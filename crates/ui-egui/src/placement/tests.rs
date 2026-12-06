@@ -692,7 +692,9 @@ fn the_corner_triad_follows_the_view() {
         .set_view(StandardView::Top);
     s.h.run();
     let (c, [x, y, z]) = s.shell().view.corner_triad().unwrap();
-    assert!(canvas.contains(c) && c.x - canvas.left() < 40.0 && c.y - canvas.top() < 40.0);
+    // The view cube's centre (M2g.11), its arrows from there.
+    let corner = crate::view3d::triad_rect(canvas);
+    assert!(canvas.contains(c) && (c - corner.center()).length() < 0.5);
     let (x, y) = (x.unwrap() - c, y.unwrap() - c);
     assert!(x.x > 20.0 && x.y.abs() < 0.5, "{x:?}");
     assert!(y.y < -20.0 && y.x.abs() < 0.5, "{y:?}");
