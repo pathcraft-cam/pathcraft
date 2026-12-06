@@ -140,7 +140,8 @@ pub struct Toolpath {
 /// A keep-down link a strategy offers from one chain to the next (architecture §3,
 /// `retract: keep_down`): feed moves along the surface the strategy cuts, so that linking can
 /// stay down instead of retracting to `safe_z`. Linking takes it only under `keep_down`, only
-/// when the chains keep their order, and only within its budget and the tool's ramp limit;
+/// when its two chains stay next to each other (the chains keep their order, or both belong to
+/// one group, which linking moves whole), and only within its budget and the tool's ramp limit;
 /// otherwise the chain keeps its exit and the tool retracts as usual.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Link {
