@@ -758,6 +758,33 @@ pub const EXPLANATIONS: &[Explanation] = &[
          bottom height instead.",
         "Lower the bottom height if those areas should be finished too.",
     ),
+    e(
+        "keep_down_retracts",
+        "Retracts despite keep-down",
+        "With keep-down linking, the tool still retracts to the safe height between some cuts: the \
+         operation offers no link there, the cuts lie farther apart than three tool diameters, \
+         the link would dip below both cuts, or it would descend more steeply than the entry \
+         allows.",
+        "Nothing to do: these retracts are safe. Keep-down links only raster finishing and \
+         waterline cuts that lie close together.",
+    ),
+    e(
+        "keep_down_withheld",
+        "No keep-down link offered",
+        "Raster finishing or waterline offers no link between some pairs of cuts: they lie \
+         farther apart than three tool diameters, the way between them leaves the boundary or \
+         the part, the surface between them lies below both (beside a steep wall), or the link \
+         would descend by more than one waterline level. The tool retracts there.",
+        "Nothing to do: these retracts are safe.",
+    ),
+    e(
+        "keep_down_untraced",
+        "Keep-down links not traced",
+        "The links along the part's surface could not all be worked out (too many cutter \
+         locations, or a tool the surface cannot be built for), so the tool retracts between \
+         those cuts.",
+        "Use a coarser stepover or a smaller boundary, or check the tool's holder.",
+    ),
     // --- Post-processor and toolpath program (`post::code`, `ir::code`) -------------------------
     e(
         "feed_limit",

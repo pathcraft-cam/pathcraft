@@ -83,6 +83,13 @@ pub(crate) fn new_kind(kind: &str) -> Value {
     }
 }
 
+/// The linking a new operation of `kind` starts from where it differs from the format's
+/// default: drop-cutter and waterline finishing stay down between nearby cuts (`keep_down`,
+/// D77), while the format's default stays `full`.
+pub(crate) fn new_linking(kind: &str) -> Option<Value> {
+    matches!(kind, "dropcutter" | "waterline").then(|| json!({ "retract": "keep_down" }))
+}
+
 /// The icon of an operation kind.
 pub(crate) fn kind_icon(kind: &str) -> Icon {
     match kind {
@@ -1177,12 +1184,18 @@ impl Shell {
         };
         let template = match &preset {
             Some(p) => p.template.clone(),
-            None => json!({
-                "enabled": true,
-                "tool": tool,
-                "kind": { kind: new_kind(kind) },
-                "feeds": {},
-            }),
+            None => {
+                let mut t = json!({
+                    "enabled": true,
+                    "tool": tool,
+                    "kind": { kind: new_kind(kind) },
+                    "feeds": {},
+                });
+                if let Some(linking) = new_linking(kind) {
+                    t["linking"] = linking;
+                }
+                t
+            }
         };
         // The setup it goes into only once there are two (M2c.10).
         let heading = if self.quiet_setup() {
