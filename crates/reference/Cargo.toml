@@ -10,14 +10,15 @@ publish.workspace = true
 # `verify_part` is given. It sits beside the oracle (L4½, an owner path) and reads the job
 # itself: allow-listed dependencies only, and none of the shared helpers whose bugs it must not
 # share with the strategies (tool profile and data helpers, offsetting, the even-odd nesting of
-# `geom::regions_from_loops`). `cargo xtask layers` enforces both. The tool crate is here for the
+# `geom::regions_from_loops`, and the medial axis the V-carving strategy follows: the reference
+# derives a carving from distances alone, M5.37). `cargo xtask layers` enforces both. The tool crate is here for the
 # job's data types alone. One exception (D47): `src/tabs.rs` may call `geom`'s offsetting to
 # rebuild the tool-centre loops tabs lie on, because tab positions are not job data; `allow_calls`
 # lifts `offset` for that file alone, and every other file of the crate stays denied it.
 [package.metadata.pathcraft]
 layer = 4.5
 allow = ["pathcraft-geom", "pathcraft-mesh", "pathcraft-job", "pathcraft-tool"]
-deny_calls = ["profile", "effective_diameter", "effective_cutter", "ramp_limit", "offset", "regions_from_loops", "selected_regions", "selected_curves"]
+deny_calls = ["profile", "effective_diameter", "effective_cutter", "ramp_limit", "offset", "regions_from_loops", "selected_regions", "selected_curves", "medial_axis"]
 allow_calls = { "src/tabs.rs" = ["offset"] }
 
 [dependencies]
