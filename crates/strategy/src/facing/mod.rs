@@ -6,8 +6,11 @@
 //! stepover; levels are spread evenly between top and bottom.
 //!
 //! The passes cover the stock outline (the box, seen along the tool axis) in levels from
-//! `heights.top` to `heights.bottom`. Each pass runs `overrun` past the stock on both ends, so with
-//! the default overrun the tool enters and leaves the stock from the side, outside the material.
+//! `heights.top` to `heights.bottom`. Each pass runs `overrun` past the stock its swath touches
+//! (the band within the tool radius of its centre line) on both ends, so with the default overrun
+//! the tool enters and leaves the stock from the side, outside the material; at an angle the
+//! passes near the corners of the turned outline are shorter. A zigzag's neighbours meet at the
+//! outer of their two ends, so the link between them keeps the same distance from the stock.
 
 use crate::Chain;
 use crate::Context;
@@ -182,7 +185,40 @@ impl Strategy for Facing {
                 format!("more than {MAX_PASSES} passes per level"),
             )
         })?;
-        let (a, b) = (s0 - overrun, s1 + overrun);
+        // Each pass spans what its swath (the band within r of its centre line) holds of the
+        // stock, plus the overrun on both ends; on a turned stock the outer passes are shorter.
+        let outline: Vec<(f64, f64)> = [corners[0], corners[1], corners[3], corners[2]]
+            .iter()
+            .map(|c| (c.dot(u), c.dot(w)))
+            .collect();
+        let mut ends: Vec<(f64, f64)> = centres
+            .iter()
+            .map(|&t| {
+                let (lo, hi) = band_span(&outline, t - r, t + r).unwrap_or((s0, s1));
+                (lo - overrun, hi + overrun)
+            })
+            .collect();
+        // A zigzag links neighbours at their shared end along the across direction: both take
+        // the outer of the two, so the link stays as far from the stock as either pass end (the
+        // two swaths together hold every band the link crosses).
+        if self.pattern == FacingPattern::Zigzag {
+            for i in 0..ends.len().saturating_sub(1) {
+                let (Some(&(a0, b0)), Some(&(a1, b1))) = (ends.get(i), ends.get(i + 1)) else {
+                    continue;
+                };
+                let (e0, e1) = if i % 2 == 0 {
+                    ((a0, b0.max(b1)), (a1, b0.max(b1)))
+                } else {
+                    ((a0.min(a1), b0), (a0.min(a1), b1))
+                };
+                if let Some(x) = ends.get_mut(i) {
+                    *x = e0;
+                }
+                if let Some(x) = ends.get_mut(i + 1) {
+                    *x = e1;
+                }
+            }
+        }
         let at = |s: f64, t: f64, z: f64| {
             let p = u * s + w * t;
             Vec3::new(p.x, p.y, z)
@@ -200,7 +236,7 @@ impl Strategy for Facing {
             match self.pattern {
                 FacingPattern::Zigzag => {
                     let mut points = Vec::with_capacity(2 * centres.len());
-                    for (i, &t) in centres.iter().enumerate() {
+                    for (i, (&t, &(a, b))) in centres.iter().zip(&ends).enumerate() {
                         let (from, to) = if i % 2 == 0 { (a, b) } else { (b, a) };
                         points.push(at(from, t, z));
                         points.push(at(to, t, z));
@@ -221,7 +257,7 @@ impl Strategy for Facing {
                     });
                 }
                 FacingPattern::OneWay => {
-                    for &t in &centres {
+                    for (&t, &(a, b)) in centres.iter().zip(&ends) {
                         chains.push(Chain {
                             points: vec![at(a, t, z), at(b, t, z)],
                             bends: vec![],
@@ -246,6 +282,32 @@ impl Strategy for Facing {
             diagnostics: vec![],
         })
     }
+}
+
+/// The extent along the pass direction of the part of the convex polygon `outline` (vertices
+/// `(s, t)` in order, s along the passes, t across them) between `t = lo` and `t = hi`; `None`
+/// when that part is empty.
+fn band_span(outline: &[(f64, f64)], lo: f64, hi: f64) -> Option<(f64, f64)> {
+    let mut range: Option<(f64, f64)> = None;
+    let mut add = |s: f64| {
+        range = Some(range.map_or((s, s), |(a, b)| (a.min(s), b.max(s))));
+    };
+    let n = outline.len();
+    for k in 0..n {
+        let (Some(&(s0, t0)), Some(&(s1, t1))) = (outline.get(k), outline.get((k + 1) % n)) else {
+            continue;
+        };
+        if (lo..=hi).contains(&t0) {
+            add(s0);
+        }
+        // Where the edge crosses either bound.
+        for bound in [lo, hi] {
+            if (t0 - bound) * (t1 - bound) < 0.0 {
+                add(s0 + (s1 - s0) * (bound - t0) / (t1 - t0));
+            }
+        }
+    }
+    range
 }
 
 /// Pass centres across `[t0, t1]` for a tool of radius `r`: the outer passes are flush with the

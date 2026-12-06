@@ -79,7 +79,7 @@ impl DropCutter<'_> {
                 Vec2::new(n.bbox.min.x, n.bbox.max.y),
             ];
             let d = seg_poly_dist(a, b, &rect);
-            if d > self.big_r || n.bbox.max.z - self.prof(d) <= limit {
+            if d > self.reach_radius() || n.bbox.max.z - self.prof(d) <= limit {
                 continue;
             }
             if n.count == 0 {
@@ -106,6 +106,37 @@ impl DropCutter<'_> {
             .unwrap_or(0.0)
     }
 
+    /// The radius within which a point counts as in reach: the cutter's, with a slack of
+    /// rounding (1e-12 of it), so that a corner `drop_at` touches at ρ = R is not lost to a
+    /// distance computed a rounding beyond it.
+    fn reach_radius(&self) -> f64 {
+        self.big_r * (1.0 + 1e-12)
+    }
+
+    /// The contact of triangle `t`'s point nearest to the axis at `c` in the plane, at the
+    /// profile of its distance (at most the radius): where rounding puts the disc just off the
+    /// triangle, the limit of the cutter location beside that point.
+    fn graze(&self, c: Vec2, t: &[Vec3; 3]) -> f64 {
+        let mut best: Option<(f64, Vec3)> = None;
+        let [t0, t1, t2] = *t;
+        for (p, q) in [(t0, t1), (t1, t2), (t2, t0)] {
+            let e = q.xy() - p.xy();
+            let l2 = e.dot(e);
+            let s = if l2 > 0.0 {
+                ((c - p.xy()).dot(e) / l2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let at = p + (q - p) * s;
+            let dist = (at.xy() - c).length();
+            if best.is_none_or(|(b, _)| dist < b) {
+                best = Some((dist, at));
+            }
+        }
+        let (dist, at) = best.unwrap_or((self.big_r, t[0]));
+        at.z - self.prof(dist)
+    }
+
     /// [`DropCutter::above_along`] for one triangle.
     fn triangle_along(
         &self,
@@ -116,27 +147,33 @@ impl DropCutter<'_> {
         id: usize,
     ) -> Result<Option<Above>, DropError> {
         let zmax = t[0].z.max(t[1].z).max(t[2].z);
-        let zmin = t[0].z.min(t[1].z).min(t[2].z);
         if zmax <= limit {
             return Ok(None);
         }
         let tri = [t[0].xy(), t[1].xy(), t[2].xy()];
+        // A point at the radius is within reach, as `drop_at` counts it (ρ ≤ R), with the
+        // slack of [`DropCutter::reach_radius`] (#365's re-review).
+        let reach_r = self.reach_radius();
         let dist = seg_poly_dist(a, b, &tri);
-        if dist > self.big_r || zmax - self.prof(dist) <= limit {
+        if dist > reach_r || zmax - self.prof(dist) <= limit {
             return Ok(None);
         }
         let numerical = |Bad| DropError::Numerical { triangle: id };
-        // Below every value the concave function takes where the disc reaches the triangle;
-        // standing in at a point where rounding puts the disc just off it keeps the function
-        // concave (lowering a concave function at the ends of its interval keeps it concave).
-        let low = zmin - self.big_r - 1.0;
+        // Inside the reach interval rounding may put the disc just off the triangle (an end
+        // of the interval, where the disc only touches it). There the value is the contact of
+        // the triangle's nearest point at the rim, the limit of the function's values beside
+        // it: no stand-in, so the function stays concave, the chord bound holds and every hit
+        // names a real contact (#365's review: a stand-in below the real values is not below
+        // them for a narrow cone, whose profile reaches far above its radius).
         let d = b - a;
-        let g = |s: f64| -> Result<f64, DropError> {
+        // The value at `s` and whether it is a contact the drop-cutter finds there (`false`:
+        // a grazing value).
+        let g = |s: f64| -> Result<(f64, bool), DropError> {
             let c = a + d * s;
-            Ok(self
-                .triangle(c, t, f64::NEG_INFINITY)
-                .map_err(numerical)?
-                .map_or(low, |cand| cand.z))
+            match self.triangle(c, t, f64::NEG_INFINITY).map_err(numerical)? {
+                Some(cand) => Ok((cand.z, true)),
+                None => Ok((self.graze(c, t), false)),
+            }
         };
         let hit = |s: f64, height: f64| {
             Ok(Some(Above {
@@ -146,57 +183,81 @@ impl DropCutter<'_> {
             }))
         };
         if d.dot(d) == 0.0 {
-            let h = g(0.0)?;
-            return if h > limit { hit(0.0, h) } else { Ok(None) };
+            let (h, real) = g(0.0)?;
+            return if real && h > limit {
+                hit(0.0, h)
+            } else {
+                Ok(None)
+            };
         }
-        let Some((lo, hi)) = reach(a, d, &tri, self.big_r) else {
+        let Some((lo, hi)) = reach(a, d, &tri, reach_r) else {
             // Rounding put the segment just within the radius by one test and just beyond by
             // the other: the cutter can only graze the triangle's rim there.
             return Ok(None);
         };
         const INV_PHI: f64 = 0.618_033_988_749_894_8;
+        // A hit is reported where the value is a contact; a grazing value above the limit
+        // only keeps the search going (the contacts beside it are as high, up to rounding).
         let (mut x0, mut x3) = (lo, hi);
-        let (mut f0, mut f3) = (g(x0)?, g(x3)?);
-        for (x, f) in [(x0, f0), (x3, f3)] {
-            if f > limit {
+        let ((mut f0, r0), (mut f3, r3)) = (g(x0)?, g(x3)?);
+        let (mut r0, mut r3) = (r0, r3);
+        for (x, f, real) in [(x0, f0, r0), (x3, f3, r3)] {
+            if real && f > limit {
                 return hit(x, f);
             }
         }
         if x3 - x0 <= 0.0 {
-            return Ok(None);
+            return if r0 && f0 > limit {
+                hit(x0, f0)
+            } else {
+                Ok(None)
+            };
         }
         let mut x1 = x3 - INV_PHI * (x3 - x0);
         let mut x2 = x0 + INV_PHI * (x3 - x0);
-        let (mut f1, mut f2) = (g(x1)?, g(x2)?);
+        let ((mut f1, mut r1), (mut f2, mut r2)) = (g(x1)?, g(x2)?);
         let mut steps = 0;
         loop {
-            for (x, f) in [(x1, f1), (x2, f2)] {
-                if f > limit {
+            for (x, f, real) in [(x1, f1, r1), (x2, f2, r2)] {
+                if real && f > limit {
                     return hit(x, f);
                 }
             }
             let pts = [(x0, f0), (x1, f1), (x2, f2), (x3, f3)];
-            let (bx, bf) = pts.iter().copied().fold((x0, f64::NEG_INFINITY), |acc, p| {
-                if p.1 > acc.1 { p } else { acc }
-            });
-            if chord_bound(&pts).max(bf) <= limit {
+            if chord_bound(&pts).max(f0.max(f1).max(f2).max(f3)) <= limit {
                 return Ok(None);
             }
             let tiny = x3 - x0 <= 4.0 * f64::EPSILON * x0.abs().max(x3.abs()).max(1.0);
             if tiny || steps >= MAX_STEPS {
-                return hit(bx, bf);
+                // Undecided within its steps: the best contact found, as `Above` allows ("the
+                // highest value it found"); where the bracket holds no contact at all, the
+                // cutter only grazes the triangle at its rim, where the drop-cutter finds none.
+                let flags = [r0, r1, r2, r3];
+                let best = pts
+                    .iter()
+                    .zip(flags)
+                    .filter(|(_, real)| *real)
+                    .map(|(p, _)| *p)
+                    .fold(None, |acc: Option<(f64, f64)>, p| match acc {
+                        Some(b) if b.1 >= p.1 => Some(b),
+                        _ => Some(p),
+                    });
+                return match best {
+                    Some((bx, bf)) => hit(bx, bf),
+                    None => Ok(None),
+                };
             }
             steps += 1;
             if f1 >= f2 {
-                (x3, f3) = (x2, f2);
-                (x2, f2) = (x1, f1);
+                (x3, f3, r3) = (x2, f2, r2);
+                (x2, f2, r2) = (x1, f1, r1);
                 x1 = x3 - INV_PHI * (x3 - x0);
-                f1 = g(x1)?;
+                (f1, r1) = g(x1)?;
             } else {
-                (x0, f0) = (x1, f1);
-                (x1, f1) = (x2, f2);
+                (x0, f0, r0) = (x1, f1, r1);
+                (x1, f1, r1) = (x2, f2, r2);
                 x2 = x0 + INV_PHI * (x3 - x0);
-                f2 = g(x2)?;
+                (f2, r2) = g(x2)?;
             }
         }
     }
@@ -354,10 +415,21 @@ mod tests {
     use pathcraft_geom::m;
     use pathcraft_tool::Cutter;
 
-    const CUTTERS: [Cutter; 3] = [
+    const CUTTERS: [Cutter; 5] = [
         Cutter::Flat { d: 6.0 },
         Cutter::Ball { d: 6.0 },
         Cutter::Bull { d: 6.0, r: 1.0 },
+        // The cone kinds (M5.14), convex as the end mills.
+        Cutter::Vbit {
+            d: 6.0,
+            angle: 60.0,
+            tip_d: 0.0,
+        },
+        Cutter::Engraver {
+            d: 3.0,
+            angle: 30.0,
+            tip_flat: 0.2,
+        },
     ];
 
     struct Rng(u64);
@@ -546,5 +618,223 @@ mod tests {
             seg_poly_dist(Vec2::new(-5.0, 0.5), Vec2::new(5.0, 0.5), &tri),
             0.0
         );
+    }
+
+    /// #365's review, B1: a narrow V-bit fed past one triangle. Its profile reaches far above
+    /// its radius, so the old stand-in at an end of the reach interval stood above the real
+    /// values beside it, the sampled function was not concave, and `above_along` certified
+    /// the segment below limits the cutter location passes by up to 1 mm. Every limit below the
+    /// drop at s = 0.5965 is a hit now, at a point whose drop is above the limit.
+    #[test]
+    fn a_narrow_cone_past_a_triangle_is_not_certified_below_its_peak() {
+        let cutter = Cutter::Vbit {
+            d: 2.884_524_018_505_308_7,
+            angle: 15.766_634_816_587_537,
+            tip_d: 0.0,
+        };
+        let mesh = Mesh::new(
+            vec![
+                Vec3::new(
+                    7.679_854_012_570_7,
+                    14.131_003_181_205_13,
+                    -0.159_199_070_171_620_6,
+                ),
+                Vec3::new(
+                    9.366_711_130_475_355,
+                    16.900_107_768_836_317,
+                    1.188_323_873_254_620_2,
+                ),
+                Vec3::new(
+                    9.225_032_699_719_565,
+                    17.331_206_069_991_833,
+                    1.046_529_805_661_634_8,
+                ),
+            ],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        let bvh = Bvh::new(&mesh).unwrap();
+        let dc = DropCutter::new(&bvh, &cutter, UnitVec3::Z).unwrap();
+        let a = Vec2::new(10.777_290_335_153_495, 14.271_443_893_209_147);
+        let b = Vec2::new(6.888_449_921_630_794, 16.179_203_194_678_344);
+        let at = a + (b - a) * 0.5965;
+        let peak = dc
+            .drop_at(Vec3::new(at.x, at.y, 0.0))
+            .unwrap()
+            .unwrap()
+            .tip
+            .z;
+        assert!((peak - 0.462_02).abs() < 1e-4, "{peak}");
+        for k in 0..=100 {
+            let limit = peak - 1e-9 - k as f64 * 0.01;
+            let hit = dc
+                .above_along(a, b, limit)
+                .unwrap()
+                .unwrap_or_else(|| panic!("certified below {limit}, the peak is {peak}"));
+            let p = a + (b - a) * hit.t;
+            let there = dc.drop_at(Vec3::new(p.x, p.y, 0.0)).unwrap().unwrap();
+            assert!(
+                hit.height > limit && there.tip.z >= hit.height - 1e-9,
+                "{hit:?} {there:?}"
+            );
+        }
+    }
+
+    /// Property test (#365's review): with the cone cutters, narrow ones too, fed along random
+    /// segments past random triangles of every slope (slivers and steep ones included), a
+    /// segment `above_along` certifies has no dense sample of `drop_at` above the limit, and a
+    /// hit names a point where `drop_at` finds a contact, above the limit.
+    #[test]
+    fn cones_along_random_segments_agree_with_dense_drops() {
+        let mut rng = Rng(0xc0de_a10e_0365);
+        let (mut cleared, mut hits) = (0, 0);
+        for case in 0..400 {
+            let angle = [10.0, 15.766_634_816_587_537, 30.0, 60.0, 90.0, 150.0][case % 6];
+            let cutter = if case % 2 == 0 {
+                Cutter::Vbit {
+                    d: 2.0 + rng.range(0.0, 2.0),
+                    angle,
+                    tip_d: 0.0,
+                }
+            } else {
+                Cutter::Engraver {
+                    d: 3.0,
+                    angle,
+                    tip_flat: 0.2,
+                }
+            };
+            let t: Vec<Vec3> = (0..3)
+                .map(|_| {
+                    Vec3::new(
+                        rng.range(-3.0, 3.0),
+                        rng.range(-3.0, 3.0),
+                        rng.range(-2.0, 2.0),
+                    )
+                })
+                .collect();
+            let mesh = Mesh::new(t, vec![[0, 1, 2]]).unwrap();
+            let bvh = Bvh::new(&mesh).unwrap();
+            let dc = DropCutter::new(&bvh, &cutter, UnitVec3::Z).unwrap();
+            let a = Vec2::new(rng.range(-5.0, 5.0), rng.range(-5.0, 5.0));
+            let b = a + Vec2::new(rng.range(-6.0, 6.0), rng.range(-6.0, 6.0));
+            let top = sampled_max(&dc, a, b, 2000);
+            if !top.is_finite() {
+                continue;
+            }
+            for limit in [top - 1.0, top - 0.05, top - 1e-3, top + 1e-3] {
+                match dc.above_along(a, b, limit).unwrap() {
+                    None => {
+                        cleared += 1;
+                        assert!(top <= limit + 1e-9, "{cutter:?} {a} {b}: {top} > {limit}");
+                    }
+                    Some(hit) => {
+                        hits += 1;
+                        let p = a + (b - a) * hit.t;
+                        assert!(hit.height > limit, "{cutter:?}: {hit:?} at {limit}");
+                        let there = dc
+                            .drop_at(Vec3::new(p.x, p.y, 0.0))
+                            .unwrap()
+                            .unwrap_or_else(|| panic!("{cutter:?}: a hit without contact {hit:?}"));
+                        assert!(there.tip.z >= hit.height - 1e-9, "{there:?} {hit:?}");
+                    }
+                }
+            }
+        }
+        assert!(cleared > 50 && hits > 300, "{cleared} {hits}");
+    }
+
+    /// A cutter that only grazes a triangle (a point segment just beyond its radius from a
+    /// corner, within the rounding slack of the reach) has no contact there: `drop_at` finds
+    /// none, and `above_along` reports no hit, whatever the limit (#365's re-review: a hit from
+    /// a grazing value named a point without contact).
+    #[test]
+    fn a_point_that_only_grazes_reports_no_hit() {
+        let mesh = Mesh::new(
+            vec![
+                Vec3::new(0.0, 0.0, 2.0),
+                Vec3::new(5.0, 0.0, 2.0),
+                Vec3::new(0.0, 5.0, 2.0),
+            ],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        let bvh = Bvh::new(&mesh).unwrap();
+        for cutter in CUTTERS {
+            let dc = DropCutter::new(&bvh, &cutter, UnitVec3::Z).unwrap();
+            let r = cutter.diameter() / 2.0;
+            let p = Vec2::new(-r * (1.0 + 1e-13), 0.0);
+            assert!(
+                dc.drop_at(Vec3::new(p.x, p.y, 0.0)).unwrap().is_none(),
+                "{cutter:?}"
+            );
+            for limit in [-100.0, -1.0, 0.0, 1.9] {
+                assert_eq!(
+                    dc.above_along(p, p, limit).unwrap(),
+                    None,
+                    "{cutter:?} {limit}"
+                );
+            }
+        }
+    }
+
+    /// A corner that rounding puts at the radius (ρ computed ≤ R by `drop_at`) is within reach
+    /// for `above_along` too (#365's re-review: an engraver at 178° was certified 0.01 mm below
+    /// the drop at the segment's start, the corner rounded beyond R by the reach). Corners at
+    /// R in many directions from the start of a segment leading away: wherever `drop_at` at the
+    /// start touches the corner, a limit below that drop is a hit.
+    #[test]
+    fn a_corner_at_the_radius_is_within_reach() {
+        let cutters = [
+            Cutter::Engraver {
+                d: 3.0,
+                angle: 178.0,
+                tip_flat: 0.2,
+            },
+            Cutter::Vbit {
+                d: 2.0,
+                angle: 60.0,
+                tip_d: 0.0,
+            },
+            Cutter::Ball { d: 3.0 },
+            Cutter::Flat { d: 3.0 },
+        ];
+        let mut touched = 0;
+        for cutter in cutters {
+            let r = cutter.diameter() / 2.0;
+            for k in 0..720 {
+                let phi = m::PI * k as f64 / 360.0;
+                let (sn, cs) = (m::sin(phi), m::cos(phi));
+                let corner = Vec2::new(0.3 + r * cs, 0.7 + r * sn);
+                // The triangle reaches away from the start; the segment leads the other way.
+                let out = Vec2::new(cs, sn);
+                let side = Vec2::new(-sn, cs);
+                let p1 = corner + out * 4.0 + side * 2.0;
+                let p2 = corner + out * 4.0 - side * 2.0;
+                let mesh = Mesh::new(
+                    vec![
+                        Vec3::new(corner.x, corner.y, 3.0),
+                        Vec3::new(p1.x, p1.y, 1.0),
+                        Vec3::new(p2.x, p2.y, 1.0),
+                    ],
+                    vec![[0, 1, 2]],
+                )
+                .unwrap();
+                let bvh = Bvh::new(&mesh).unwrap();
+                let dc = DropCutter::new(&bvh, &cutter, UnitVec3::Z).unwrap();
+                let a = Vec2::new(0.3, 0.7);
+                let b = a - out * 2.0;
+                let Some(at) = dc.drop_at(Vec3::new(a.x, a.y, 0.0)).unwrap() else {
+                    continue;
+                };
+                touched += 1;
+                let limit = at.tip.z - 0.01;
+                assert!(
+                    dc.above_along(a, b, limit).unwrap().is_some(),
+                    "{cutter:?} at {phi}: certified below {limit}, the drop is {}",
+                    at.tip.z
+                );
+            }
+        }
+        assert!(touched > 1000, "{touched}");
     }
 }
