@@ -377,7 +377,8 @@ fn the_view_buttons_carry_their_names() {
                     .is_disabled()
             );
         }
-        for name in ["Fit"] {
+        {
+            let name = "Fit";
             let b = h.get_by_role_and_label(Role::Button, name);
             assert!(!b.accesskit_node().is_disabled(), "{name}");
             let r = b.rect();
