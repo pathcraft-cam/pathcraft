@@ -773,6 +773,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - A laser-only machine (an engraver without a spindle): `spindle` is required in
   `pathcraft.machine/1`, so the machine library's laser machines are routers with a spindle and a
   laser module; a machine without a spindle needs a format change (D27).
+- Milling files on a GRBL machine with a laser name no `$32=0`, though GRBL's laser mode
+  must be off for a spindle ([gcode.md](gcode.md) §1 "Laser"); naming it changes every GRBL
+  golden of such machines. Air assist (coolant words in a laser file) is refused, not modelled.
 - Owner review of [oracle.md](oracle.md), including the multi-axis changes.
 - Oracle (M0.7) points for the owner, where oracle.md leaves the implementation a choice: the
   per-triangle depth of the exact check (how deep the part surface reaches into the cutter; it
@@ -878,6 +881,13 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 **Adaptive clearing (`strategy::adaptive`)**
 
+- `geom::difference` fails to close a boundary where a corner of one boundary pokes less
+  than `END_SNAP` across a side of the other, close to that side's own corner: both crossings
+  snap to the corner (`isect`'s `runs_together`), and the piece from it to the next crossing,
+  2.2e-6 mm long, lies within `ON_EPS` of the other boundary with no piece of that boundary to
+  match. Reproducer: A = [(0, 0) bulge 0.1528584806485802, (8, 0), (8, 5)], B = [(0, −4),
+  (8.000000389744462, −0.00354164236943509) bulge −0.15285847188082852,
+  (1.1745118064938276e-6, 1.841351305573887e-6)], A less B; without that snap it closes.
 - Path length and time against offset pocketing at the same stepover, both with feed modulation
   (the first level of the seven test shapes, 6 mm tool, target 90°, stepover 0.2): 1.3 to 2.5
   times the length and 1.05 to 1.8 times the time. Adaptive writes a move in parts where its
@@ -1122,6 +1132,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
   engraving and no 3D model of the engraved shape is `unsupported` and writes no G-code. What
   it is verified against without one is the owner's to decide (issue #328). The corpus part
   `29-engrave-plate` carries a model generated in code, its V-grooves as stairs of 0.01 mm.
+- The UI's engrave editor has no fields for an engraving projected onto a 3D part
+  (`kind.engrave.onto`, M5.14): applying keeps it, but the editor still asks for a bottom,
+  which is then only the lowest the tip goes.
 - The area an operation cuts (`op.region`, the 3D view's shading) is not shown for `engrave`:
   `strategy::area` returns `unsupported` for it, as for facing and the 3D operations.
 - The oracle's exact check of a cone that gouges takes seconds a move (about a minute for the

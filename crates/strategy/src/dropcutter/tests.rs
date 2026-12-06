@@ -1107,6 +1107,38 @@ fn on_one_thread_a_cancel_stops_the_raster_at_its_checkpoint() {
 
 mod body;
 
+/// The drop-cutter models cones (M5.14), but raster finishing does not take one yet: a V-bit,
+/// a chamfer mill or an engraver is `unsupported` at the tool, never rastered untested.
+#[test]
+fn raster_finishing_refuses_a_cone() {
+    let stock = Aabb3 {
+        min: v3(0.0, 0.0, 0.0),
+        max: v3(20.0, 20.0, 10.0),
+    };
+    let part = cuboid(v3(0.0, 0.0, 0.0), v3(20.0, 20.0, 8.0));
+    for cutter in [
+        Cutter::Vbit {
+            d: 6.0,
+            angle: 60.0,
+            tip_d: 0.0,
+        },
+        Cutter::Chamfer {
+            d: 6.0,
+            angle: 90.0,
+            tip_d: 1.0,
+        },
+        Cutter::Engraver {
+            d: 3.0,
+            angle: 30.0,
+            tip_flat: 0.2,
+        },
+    ] {
+        let e = plan(&raster(1.0), &ctx(stock, cutter), &part).unwrap_err();
+        assert_eq!(e.code, code::UNSUPPORTED, "{cutter:?}");
+        assert_eq!(e.pointer, "/setups/0/operations/0/tool");
+    }
+}
+
 // ---- Keep-down links (M2g.1) ----
 
 /// A dome R25 rising out of the plane z = 20 (up to r = 15, where it is 37° steep), over a
