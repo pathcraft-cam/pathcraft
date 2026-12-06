@@ -1370,3 +1370,290 @@ fn a_dropped_short_piece_keeps_the_next_pieces_bulge() {
     ]);
     assert!(close(arc, 100.0, 1e-6), "{arc}");
 }
+
+fn dbg_read(path: &str) -> (f64, Vec<Vec<Vertex>>) {
+    let s = std::fs::read_to_string(path).unwrap();
+    let mut dl = 0.0;
+    let mut loops: Vec<Vec<Vertex>> = Vec::new();
+    for l in s.lines() {
+        let w: Vec<&str> = l.split(' ').collect();
+        match w[0] {
+            "dl" => dl = w[1].parse().unwrap(),
+            "loop" => loops.push(Vec::new()),
+            _ => loops.last_mut().unwrap().push(Vertex { p: Vec2::new(w[0].parse().unwrap(), w[1].parse().unwrap()), bulge: w[2].parse().unwrap() }),
+        }
+    }
+    (dl, loops)
+}
+
+#[test]
+#[ignore]
+fn dbg_repros() {
+    let h = "/tmp/claude-0/s/188708953686/scratchpad/hemi/";
+    for f in ["c324min2", "c324", "fail2"] {
+        let (dl, loops) = dbg_read(&format!("{h}{f}.txt"));
+        let b: Vec<Polyline> = loops.into_iter().map(|v| Polyline::new(v, true).unwrap()).collect();
+        println!("R {f} dl={dl} in={:?} -> {:?}", areas(&b), offset_loops(&b, dl, OffsetLimits::default()).map(|v| areas(&v)));
+    }
+    for f in ["min3", "fail-0.15-0.5"] {
+        let (_, loops) = dbg_read(&format!("{h}{f}.txt"));
+        let b: Vec<Polyline> = loops.into_iter().map(|v| Polyline::new(v, true).unwrap()).collect();
+        let s = offset_loops(&b, 4.0, OffsetLimits::default());
+        let g = s.as_ref().map(|s| offset_loops(s, -4.0, OffsetLimits::default()).map(|v| areas(&v)));
+        println!("R {f} in={:?} shrink={:?} back={:?}", areas(&b), s.as_ref().map(|v| areas(v)), g);
+    }
+}
+fn areas(loops: &[Polyline]) -> Vec<f64> { let mut a: Vec<f64> = loops.iter().filter_map(Polyline::signed_area).collect(); a.sort_by(f64::total_cmp); a }
+
+#[test]
+#[ignore]
+fn dbg_dump_shrink() {
+    let h = "/tmp/claude-0/s/188708953686/scratchpad/hemi/";
+    let (_, loops) = dbg_read(&format!("{h}fail-0.15-0.5.txt"));
+    let b: Vec<Polyline> = loops.into_iter().map(|v| Polyline::new(v, true).unwrap()).collect();
+    let s = offset_loops(&b, 4.0, OffsetLimits::default()).unwrap();
+    println!("VALID {:?}", crate::regions_from_loops(&s).map(|r| r.len()));
+    let mut out = String::from("dl -4.0\n");
+    for l in &s { out.push_str("loop\n"); for x in l.vertices() { out.push_str(&format!("{:?} {:?} {:?}\n", x.p.x, x.p.y, x.bulge)); } }
+    std::fs::write(format!("{h}shrink3.txt"), out).unwrap();
+}
+
+#[test]
+#[ignore]
+fn dbg_min_valid() {
+    let (dl, mut loops) = dbg_read(&std::env::var("DUMPIN").unwrap());
+    let fails = |ls: &Vec<Vec<Vertex>>| -> bool {
+        let mut b = Vec::new();
+        for v in ls { match Polyline::new(v.clone(), true) { Ok(p) => b.push(p), Err(_) => return false } }
+        if crate::regions_from_loops(&b).is_err() { return false; }
+        if b.iter().any(|l| l.signed_area().unwrap_or(0.0).abs() < 1.0) { return false; }
+        matches!(offset_loops(&b, dl, OffsetLimits::default()), Err(GeomError::OffsetFailed { .. }))
+    };
+    if !fails(&loops) { println!("MIN does not fail as given"); return; }
+    let mut k = 0;
+    while k < loops.len() { let mut t = loops.clone(); t.remove(k); if !t.is_empty() && fails(&t) { loops = t; } else { k += 1; } }
+    let mut chunk = 512;
+    while chunk >= 1 {
+        for li in 0..loops.len() {
+            let mut i = 0;
+            while i < loops[li].len() {
+                let mut t = loops.clone();
+                let end = (i + chunk).min(t[li].len());
+                if t[li].len() - (end - i) < 3 { i += chunk; continue; }
+                t[li].drain(i..end);
+                if fails(&t) { loops = t; } else { i += chunk; }
+            }
+        }
+        chunk /= 2;
+    }
+    let mut out = format!("dl {:?}\n", dl);
+    for l in &loops { out.push_str("loop\n"); for v in l { out.push_str(&format!("{:?} {:?} {:?}\n", v.p.x, v.p.y, v.bulge)); } }
+    std::fs::write(std::env::var("DUMPOUT").unwrap(), out).unwrap();
+}
+
+/// A deterministic stream of numbers in [0, 1).
+fn stream(mut seed: u64) -> impl FnMut() -> f64 {
+    move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    }
+}
+
+/// Inputs that pinch or leave spurs, each with the offsets applied one after another: dumbbells
+/// shrunk to their neck's half-width (a pinch) and just around it; edges made of runs of arcs a
+/// few µm long and of about the tool's radius, shrunk and grown back by it (as the levels of
+/// the corpus hemisphere); and random curves of lines and arcs opened by random distances. Every
+/// input is turned and moved at random, which changes how it rounds.
+fn pinched_cases() -> Vec<(Vec<Polyline>, Vec<f64>)> {
+    let mut rnd = stream(0x5b1e_5b1e_2026_1206);
+    let mut cases = Vec::new();
+    let mut place = |pts: Vec<Vertex>, rnd: &mut dyn FnMut() -> f64| {
+        let (a, o) = (
+            2.0 * m::PI * rnd(),
+            v(40.0 * rnd() - 20.0, 40.0 * rnd() - 20.0),
+        );
+        let (c, s) = (m::cos(a), m::sin(a));
+        let moved: Vec<Vertex> = pts
+            .into_iter()
+            .map(|x| Vertex::arc(v(c * x.p.x - s * x.p.y, s * x.p.x + c * x.p.y) + o, x.bulge))
+            .collect();
+        Polyline::new(moved, true).ok()
+    };
+    // Dumbbells: two circles of radius r joined by a neck of half-width h.
+    for _ in 0..60 {
+        let (r, h, c) = (2.0 + 3.0 * rnd(), 0.1 + 0.8 * rnd(), 6.0 + 4.0 * rnd());
+        let x = (r * r - h * h).sqrt();
+        let sweep = 2.0 * m::PI - 2.0 * m::atan2(h, x);
+        let pts = vec![
+            Vertex::line(v(-c + x, -h)),
+            Vertex::arc(v(c - x, -h), m::tan(sweep / 4.0)),
+            Vertex::line(v(c - x, h)),
+            Vertex::arc(v(-c + x, h), m::tan(sweep / 4.0)),
+        ];
+        let Some(l) = place(pts, &mut rnd) else {
+            continue;
+        };
+        for d in [h, h * (1.0 + 1e-12), h * (1.0 - 1e-12), h + 1e-7, h - 1e-7] {
+            cases.push((vec![l.clone()], vec![d, -d]));
+        }
+    }
+    // Runs of short arcs of about the tool's radius between two lines, both ways round.
+    for k in 0..80 {
+        let mut pts = vec![Vertex::line(v(-10.0, -10.0))];
+        let mut p = v(-6.0, -10.0);
+        let mut dir = 0.0;
+        for _ in 0..(2 + (rnd() * 12.0) as usize) {
+            let rho = 3.5 + 0.2 * rnd();
+            let scale = [1e-6, 3e-6, 1e-5, 3e-5, 1e-4][(rnd() * 5.0) as usize % 5];
+            let len = scale * (0.5 + rnd());
+            let sweep = if rnd() < 0.7 { 1.0 } else { -1.0 } * len / rho;
+            pts.push(Vertex::arc(p, m::tan(sweep / 4.0)));
+            let mid = dir + sweep / 2.0;
+            let chord = 2.0 * rho * m::sin(sweep.abs() / 2.0);
+            p = p + v(chord * m::cos(mid), chord * m::sin(mid));
+            dir += sweep;
+            if rnd() < 0.3 {
+                pts.push(Vertex::line(p));
+                p = p + v(1e-3 * rnd() * m::cos(dir), 1e-3 * rnd() * m::sin(dir));
+            }
+        }
+        pts.push(Vertex::line(p));
+        pts.push(Vertex::line(v(10.0, -10.0)));
+        pts.push(Vertex::line(v(10.0, 10.0)));
+        pts.push(Vertex::line(v(-10.0, 10.0)));
+        if k % 2 == 1 {
+            pts.reverse();
+            // Reversed, each arc's bulge belongs to the vertex before it.
+            let bulges: Vec<f64> = pts.iter().map(|x| -x.bulge).collect();
+            let n = pts.len();
+            for (i, x) in pts.iter_mut().enumerate() {
+                x.bulge = bulges[(i + n - 1) % n];
+            }
+        }
+        let Some(l) = place(pts, &mut rnd) else {
+            continue;
+        };
+        cases.push((vec![l.clone()], vec![4.0, -4.0]));
+        cases.push((vec![l], vec![-4.0, 4.0]));
+    }
+    // Random curves of lines and arcs, opened and closed by random distances.
+    for _ in 0..80 {
+        let n = 3 + (rnd() * 9.0) as usize;
+        let pts: Vec<Vertex> = (0..n)
+            .map(|i| {
+                let t = 2.0 * m::PI * (i as f64 + 0.4 * rnd()) / n as f64;
+                let r = 4.0 + 8.0 * rnd();
+                Vertex::arc(v(r * m::cos(t), r * m::sin(t)), 0.6 * rnd() - 0.3)
+            })
+            .collect();
+        let Some(l) = place(pts, &mut rnd) else {
+            continue;
+        };
+        let d = 0.2 + 4.0 * rnd();
+        cases.push((vec![l.clone()], vec![d, -d]));
+        cases.push((vec![l], vec![-d, d]));
+    }
+    cases
+}
+
+
+/// Squares whose bottom side has a run of 4 to 11 arcs of radius 0.5–4, 5 µm each, all turning
+/// one way, with an offset distance of 0.5–6 either way.
+fn arc_run_cases() -> Vec<(Vec<Polyline>, Vec<f64>)> {
+    let mut rnd = stream(0x1234_5678_9abc_def1);
+    let mut cases = Vec::new();
+    for _ in 0..3000 {
+        let mut vs = vec![Vertex::line(v(0.0, 0.0))];
+        let mut p = v(5.0, 0.0);
+        let mut dir = 0.0;
+        let k = 4 + (rnd() * 8.0) as usize;
+        let sgn = if rnd() < 0.5 { -1.0 } else { 1.0 };
+        for _ in 0..k {
+            let r = 0.5 + 3.5 * rnd();
+            let sw = sgn * 5e-6 / r;
+            vs.push(Vertex::arc(p, m::tan(sw / 4.0)));
+            let mid = dir + sw / 2.0;
+            let chord = 2.0 * r * m::sin(sw.abs() / 2.0);
+            p = p + v(chord * m::cos(mid), chord * m::sin(mid));
+            dir += sw;
+        }
+        vs.push(Vertex::line(p));
+        vs.push(Vertex::line(v(10.0, p.y + (10.0 - p.x) * m::tan(dir))));
+        vs.push(Vertex::line(v(10.0, 10.0)));
+        vs.push(Vertex::line(v(0.0, 10.0)));
+        let d = (0.5 + 5.5 * rnd()) * if rnd() < 0.5 { -1.0 } else { 1.0 };
+        if let Ok(l) = Polyline::new(vs, true) {
+            cases.push((vec![l], vec![-d]));
+        }
+    }
+    cases
+}
+
+/// Every case of [`pinched_cases`] and [`arc_run_cases`], one line per offset step: its loops'
+/// areas, or the error. Run it in two checkouts and compare the lines to see where they differ:
+/// `cargo test --release -p pathcraft-geom offset_cases_for_comparison -- --ignored --nocapture`.
+#[test]
+#[ignore = "prints results to compare with another checkout"]
+fn offset_cases_for_comparison() {
+    for (name, cases) in [("pinched", pinched_cases()), ("arc-run", arc_run_cases())] {
+        for (case, (loops, dls)) in cases.into_iter().enumerate() {
+            let mut cur = Some(loops);
+            for (step, &dl) in dls.iter().enumerate() {
+                let Some(l) = cur.take() else { break };
+                match offset_loops(&l, dl, OffsetLimits::default()) {
+                    Ok(r) => {
+                        let mut a: Vec<f64> = r.iter().filter_map(Polyline::signed_area).collect();
+                        a.sort_by(f64::total_cmp);
+                        println!("CMP {name} {case} {step} ok {a:?}");
+                        cur = Some(r);
+                    }
+                    Err(e) => println!("CMP {name} {case} {step} err {e}"),
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn dbg_on_offset() {
+    for k in [316usize, 324, 376] {
+        let (loops, dls) = pinched_cases().into_iter().nth(k).unwrap();
+        let r = crate::regions_from_loops(&loops).unwrap().remove(0);
+        let out = offset_loops(&loops, dls[0], OffsetLimits::default()).unwrap();
+        let d = dls[0].abs();
+        let (mut worst, mut at) = (0.0f64, v(0.0, 0.0));
+        for l in &out {
+            for s in l.segments() {
+                let sg = crate::isect::Seg::new(s);
+                for t in 0..=20 {
+                    let p = sg.at(t as f64 / 20.0);
+                    let e = (boundary_distance(&r, p) - d).abs();
+                    if e > worst { worst = e; at = p; }
+                }
+            }
+        }
+        println!("ONOFF case {k} worst |dist - d| = {worst:e} at {at:?} area {:?}", areas(&out));
+    }
+}
+
+#[test]
+#[ignore]
+fn dbg_case2() {
+    let name = std::env::var("GEN").unwrap();
+    let k: usize = std::env::var("CASE").unwrap().parse().unwrap();
+    let (loops, dls) = if name == "arc" { arc_run_cases() } else { pinched_cases() }.into_iter().nth(k).unwrap();
+    println!("INVALID-IN {:?}", crate::regions_from_loops(&loops).err());
+    let mut cur = loops.clone();
+    for (st, &dl) in dls.iter().enumerate() {
+        let r = offset_loops(&cur, dl, OffsetLimits::default());
+        match r {
+            Ok(o) => { println!("STEP {st} dl={dl} ok {:?} valid={:?}", areas(&o), crate::regions_from_loops(&o).map(|x| x.len())); cur = o; }
+            Err(e) => { println!("STEP {st} dl={dl} err {e}"); 
+                for l in &cur { let vs = l.vertices(); println!(" input n={}", vs.len()); for (i, x) in vs.iter().enumerate() { let y = &vs[(i+1)%vs.len()]; let len=(y.p-x.p).length(); if len < 2e-3 { println!("  {i} {:?} {:?} b={:e} len={len:e}", x.p.x, x.p.y, x.bulge); } } }
+                break; }
+        }
+    }
+}
