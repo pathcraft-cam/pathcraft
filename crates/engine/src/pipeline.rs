@@ -1043,6 +1043,22 @@ pub(crate) fn tab_regions(
         .collect())
 }
 
+/// The allowance a setup's final stock is judged with (D82): the smallest one of its enabled
+/// operations, an operation without one counting as 0; a setup without enabled operations
+/// keeps 0. A roughing allowance is left for a later finishing pass, so it must not dilate the
+/// part the whole program is judged against; a disabled operation cuts nothing.
+pub(crate) fn final_allowance(
+    operations: &[pathcraft_job::Operation],
+    f: fn(&pathcraft_job::Heights) -> Option<f64>,
+) -> f64 {
+    operations
+        .iter()
+        .filter(|o| o.enabled)
+        .map(|o| f(&o.heights).unwrap_or(0.0))
+        .reduce(f64::min)
+        .unwrap_or(0.0)
+}
+
 /// The oracle's plain inputs for one setup (oracle.md §1: the oracle never sees the job).
 pub(crate) fn verify_input(
     loaded: &Loaded,
@@ -1114,12 +1130,8 @@ pub(crate) fn verify_input(
             }),
         })
         .collect();
-    let allowance = |f: fn(&pathcraft_job::Heights) -> Option<f64>| {
-        s.operations
-            .iter()
-            .filter_map(|o| f(&o.heights))
-            .fold(0.0, f64::max)
-    };
+    let allowance =
+        |f: fn(&pathcraft_job::Heights) -> Option<f64>| final_allowance(&s.operations, f);
     let tolerances = pathcraft_oracle::Tolerances::owner().map_err(|e| {
         CommandError::new(code::INVALID_TOOLPATH, format!("oracle tolerances: {e}"))
     })?;
