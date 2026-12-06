@@ -338,6 +338,10 @@ pub const LOCAL: &[&str] = &[
     "Close tool",
     crate::editors::DISCARD,
     crate::editors::KEEP_EDITING,
+    // The PCB board preset in the stock editor (M5.9, `crate::pcb`): its folded section and
+    // *Use PCB board*, which fills the stock's fields; the editor's Apply sends them.
+    crate::pcb::PCB_BOARD,
+    crate::pcb::USE_PCB_BOARD,
     "Fit",
     "Top",
     "Front",
