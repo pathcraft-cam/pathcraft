@@ -30,8 +30,9 @@ use pathcraft_geom::m;
 
 /// How far (mm, along the tool axis) the planar facets that model a V-bit's cone at an outline
 /// vertex may stray from the cone, always towards removing more (a leftover warning, never a
-/// false gouge). **Proposed, open for the owner (issue #397): a value for the owner to decide.**
-/// Smaller values give more facets around every vertex (more triangles to verify).
+/// false gouge). The owner's value (D79, issue #397, 2026-12-06): the same as the reference's
+/// `LINEAR_TOL` for arcs, well inside the oracle's tolerances. Smaller values give more facets
+/// around every vertex (more triangles to verify).
 pub const CONE_FACET_TOL: f64 = 1e-3;
 
 /// The most facets one vertex's cone is split into, and the most pieces of one carving

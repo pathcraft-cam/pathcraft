@@ -318,6 +318,16 @@ fn agreement(c: &Carving, mesh: &Mesh) -> (f64, f64) {
     (above, below)
 }
 
+/// How far (mm) the derived part may stand above or below a corpus carving's `carved_plate`
+/// model. The owner's value (D79, issue #397, 2026-12-06): twice the cone facets' tolerance
+/// (`CONE_FACET_TOL`), within which both models follow the true cone; measured agreement is at
+/// most 0.000975 mm.
+const AGREEMENT_MM: f64 = 0.002;
+
+fn agrees(above: f64, below: f64) -> bool {
+    above <= AGREEMENT_MM && below <= AGREEMENT_MM
+}
+
 fn judge(name: &str) {
     let c = load(name);
     let mesh = derived(&c);
@@ -327,11 +337,7 @@ fn judge(name: &str) {
         "{name}: derived part {} triangles; above the model by at most {above:.6} mm, below it by at most {below:.6} mm",
         mesh.triangle_count()
     );
-    // Until the owner sets the bound (issue #397), the derived part may stand above the model
-    // by no more than the oracle's own gouge tolerance (tolerances.json, gouge_mm).
-    let tol = common::tolerances();
-    assert!(above <= tol.gouge_mm, "{name}: {above}");
-    assert!(below <= tol.gouge_mm, "{name}: {below}");
+    assert!(agrees(above, below), "{name}: {above} above, {below} below");
     // Judged against the derived part exactly as against the model: the same verdict and
     // the same findings at the same places.
     let run = |part: Mesh| {
@@ -463,4 +469,34 @@ fn model_mesh(c: &Carving) -> Mesh {
         })
         .collect();
     Mesh::new(verts, tris).unwrap()
+}
+
+/// The model's triangles moved by `dz` along the tool axis.
+fn lifted(c: &Carving, dz: f64) -> Carving {
+    Carving {
+        model: c
+            .model
+            .iter()
+            .map(|t| t.map(|p| p + Vec3::new(0.0, 0.0, dz)))
+            .collect(),
+        job: c.job.clone(),
+        stock: c.stock,
+        curves: c.curves.clone(),
+        files: c.files.clone(),
+        input: c.input.clone(),
+    }
+}
+
+#[test]
+fn a_disagreement_just_past_the_bound_fails() {
+    // The model moved 0.0021 mm down or up: the derived part stands that much (and its own
+    // measured difference) above or below it, just past the owner's 0.002 mm.
+    let c = load("22-vcarve-letters");
+    let mesh = derived(&c);
+    let (above, below) = agreement(&c, &mesh);
+    assert!(agrees(above, below));
+    for dz in [-0.0021, 0.0021] {
+        let (a, b) = agreement(&lifted(&c, dz), &mesh);
+        assert!(!agrees(a, b), "moved {dz}: {a} above, {b} below");
+    }
 }
