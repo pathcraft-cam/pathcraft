@@ -219,7 +219,7 @@ fn a_group_row_selects_and_shows_its_inspector() {
         Some(egui::accesskit::Toggled::True)
     );
     h.get_by_label("Inspector: Setup top");
-    h.get_by_label("Apply setup");
+    h.get_by_label("Close setup");
     // Selecting it does not unfold it: the chevron does.
     assert_eq!(row(&h, PROPS).folded, Some(true));
     click(&mut h, OPS);

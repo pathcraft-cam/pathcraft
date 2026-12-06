@@ -36,6 +36,7 @@ pub mod fine;
 pub mod fixture;
 pub mod fk;
 pub mod heightmap;
+mod hold;
 mod input;
 pub mod laser;
 pub mod par;
