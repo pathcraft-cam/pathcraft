@@ -434,7 +434,7 @@ source, in the strategy module's `//!` docs:
 |---|---|---|---|
 | `facing` | the stock | `strategy::facing` | Flattens the stock top over its outline |
 | `profile` | a drawing | `strategy::profile` | `side` `outside` (default: the regions remain), `inside` (cut out) or `on` (the tool centre on the curves; the only side for open ones); tabs (below) |
-| `pocket` | a drawing | `strategy::pocket` | Clears the regions, islands left standing; with `rest`, only the material the setup's earlier enabled operations left in them (the in-process material below), an error when none comes before it; `feed_modulation` (off by default) scales each move's feed by its engagement (below), with `rest` on the material the earlier operations left |
+| `pocket` | a drawing | `strategy::pocket` | Clears the regions, islands left standing, skipping the top levels where the setup's earlier operations left no material within the tool's reach (`cleared_levels`, an info; `nothing_to_cut`, a warning, when that is every level); with `rest`, only the material the setup's earlier enabled operations left in them (the in-process material below), an error when none comes before it; `feed_modulation` (off by default) scales each move's feed by its engagement (below), with `rest` on the material the earlier operations left |
 | `adaptive` | a drawing | `strategy::adaptive` | Clears the regions like a pocket, keeping every level move's radial engagement within `target_engagement_deg` (Stage A: offset passes with rounded corners and loops, D21); always plans on the in-process material, so it clears only what the earlier operations left; enters with its own vertical plunge pairs or where the tool is free of material (D71), so `linking.entry` other than `plunge` and the leads are `unsupported`; `feed_modulation` on by default |
 | `chamfer` | a drawing | `strategy::chamfer` | Bevels the top edges (at the stock top; a `heights.top` other than it is `unsupported`) of the regions `width` wide with the flank of a chamfer mill or V-bit, the tip `tip_offset` below the bevel; `side` `outside` (default: the regions remain) or `inside` (the material around them); one pass, or passes of at most `step_down`; `heights.bottom` is not a depth but the floor the tip must clear, as is the stock's bottom; where the cone does not fit beside an edge, an `unreachable` warning with the place; where a wall is narrower than the bevels cut into it, a `bevels_meet` warning with the place and the edge's drop (the module's docs have the proof that the cone never enters the bevelled part) |
 | `drill` | a drawing | `strategy::drill` | Full circles; G81/G82/G83 semantics as plain moves, each peck its own chain retracting to `safe_z` |
@@ -831,8 +831,8 @@ full tool-axis policy and return `unsupported_axis_mode` for the rest (golden ru
 **In-process material (strategy input).** A strategy's `Context` carries the setup's material
 before its operation (`strategy::material::InProcess`): the stock box and the cutting chains of
 the enabled operations before it in the same setup, in order, each with its tool. The engine's
-pipeline fills it for the operations that read it (`strategy::reads_material`: rest machining,
-a pocket's feed modulation, adaptive clearing, as its own kind or as `zlevel`'s passes, and
+pipeline fills it for the operations that read it (`strategy::reads_material`: every pocket
+(the levels it skips, rest machining, feed modulation), adaptive clearing, as its own kind or as `zlevel`'s passes, and
 drop-cutter finishing, whose shank and holder clear the material) and leaves it out for the others, so no other plan can depend on
 what came before it (§9 "Reuse"); nothing is computed until a strategy asks for a view: the
 section at a height (planar regions) or a heightfield on a capped grid. The model is conservative: every
