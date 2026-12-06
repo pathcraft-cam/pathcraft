@@ -64,6 +64,22 @@ pub struct Dialect {
     pub max_line_len: usize,
     pub tool_change: ToolChange,
     pub supports: Supports,
+    /// How the controller runs a laser, if it does: `None` refuses laser work as `unsupported`.
+    pub laser: Option<LaserOutput>,
+}
+
+/// A controller's laser mode (architecture §6): the spindle words drive the beam. A laser file
+/// arms the beam with M4 (dynamic power: dark at rest) and `S0`, writes each burning move's power
+/// as `S` (power × the machine's `laser.s_full`) on its line, writes `S0` before every rapid and
+/// `M5` to disarm, and has no spindle start, coolant or tool-change words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LaserOutput {
+    /// The controller setting that switches laser mode on, named in each laser file's header.
+    pub mode_setting: &'static str,
+    /// The controller setting that holds the S value of full power (the machine's `s_full`).
+    pub full_power_setting: &'static str,
+    /// Decimals of the S word.
+    pub s_decimals: usize,
 }
 
 /// Every dialect of this build.

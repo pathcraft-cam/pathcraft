@@ -1495,3 +1495,112 @@ fn keep_down_without_links_retracts_and_says_so() {
     one.chains.truncate(1);
     assert!(link(&one, &p, start_pose()).unwrap().diagnostics.is_empty());
 }
+
+// ---- Staying down between the levels of a loop (B3) ----
+
+/// A square loop 10 mm wide starting at (0, 0), at `z`, in group `group`.
+fn level_loop(z: f64, group: usize, top: f64) -> Chain {
+    let p = |x, y| Vec3::new(x, y, z);
+    Chain {
+        points: vec![
+            p(0.0, 0.0),
+            p(10.0, 0.0),
+            p(10.0, 10.0),
+            p(0.0, 10.0),
+            p(0.0, 0.0),
+        ],
+        bends: vec![],
+        material_top: top,
+        enters_material: true,
+        dwell: None,
+        group,
+        entry_room: 0.0,
+        waste: Some(pathcraft_geom::Side::Left),
+        lead_room: [0.0, 0.0],
+        line_room: [0.0, 0.0],
+        feed_scale: Vec::new(),
+        power: Vec::new(),
+    }
+}
+
+fn levels_toolpath() -> Toolpath {
+    Toolpath {
+        axis: UnitVec3::Z,
+        chains: vec![level_loop(-2.0, 0, 0.0), level_loop(-4.0, 0, -2.0)],
+        reorder: true,
+        links: Vec::new(),
+    }
+}
+
+#[test]
+fn keep_down_stays_down_between_the_levels_of_a_closed_loop() {
+    let tp = levels_toolpath();
+    let mut p = keep_down_params();
+    let out = link(&tp, &p, start_pose()).unwrap();
+    // One retract, at the end; the second level is entered by a plunge from the first's end.
+    assert_eq!(retracts(&out.items), 1);
+    let moves: Vec<&Move> = out
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Move(m) => Some(m),
+            _ => None,
+        })
+        .collect();
+    let plunge = MoveKind::Feed {
+        f: 300.0,
+        class: FeedClass::Plunge,
+    };
+    let after_first = &moves[2 + 4];
+    assert_eq!(after_first.to.p, Vec3::new(0.0, 0.0, -4.0));
+    assert_eq!(after_first.kind, plunge);
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    // With a ramp entry the descent ramps along the loop from the first level's end.
+    p.linking.entry = Entry::Ramp { angle: 10.0 };
+    let ramped = link(&tp, &p, start_pose()).unwrap();
+    assert_eq!(retracts(&ramped.items), 1);
+    let zs: Vec<f64> = ramped
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Move(m) => Some(m.to.p.z),
+            _ => None,
+        })
+        .collect();
+    assert!(zs.iter().all(|&z| z >= -4.0 - 1e-9));
+    // Without keep-down, or with leads, it retracts between them.
+    let mut full = keep_down_params();
+    full.linking.retract = Retract::Full;
+    assert_eq!(retracts(&link(&tp, &full, start_pose()).unwrap().items), 2);
+}
+
+#[test]
+fn keep_down_retracts_between_loops_and_where_the_next_level_starts_elsewhere() {
+    let p = keep_down_params();
+    // Another loop (another group): retract, and the info counts it.
+    let mut two = levels_toolpath();
+    two.chains[1].group = 1;
+    let out = link(&two, &p, start_pose()).unwrap();
+    assert_eq!(retracts(&out.items), 2);
+    assert!(
+        out.diagnostics[0]
+            .message
+            .contains("retracts fully between 1 of 1 pairs of cuts because its cuts are reordered"),
+        "{}",
+        out.diagnostics[0].message
+    );
+    // The next level starting elsewhere (beside a tab), above, or after a dwell: retract.
+    let mut shifted = levels_toolpath();
+    shifted.chains[1].points.rotate_left(1);
+    assert_eq!(
+        retracts(&link(&shifted, &p, start_pose()).unwrap().items),
+        2
+    );
+    let mut up = levels_toolpath();
+    up.chains.swap(0, 1);
+    up.chains[1].material_top = 0.0;
+    assert_eq!(retracts(&link(&up, &p, start_pose()).unwrap().items), 2);
+    let mut dwell = levels_toolpath();
+    dwell.chains[0].dwell = Some(0.5);
+    assert_eq!(retracts(&link(&dwell, &p, start_pose()).unwrap().items), 2);
+}

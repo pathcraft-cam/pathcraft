@@ -255,6 +255,13 @@ fn dialect_facts_come_from_the_dialect_value() {
     assert_eq!(get("Longest line"), Some("70 characters"));
     assert_eq!(get("Tool change"), Some("one program file per tool"));
     assert_eq!(get("M6 (tool change)"), Some("no"));
+    assert!(get("Laser").is_some_and(|l| l.contains("$32=1") && l.contains("M4")));
+    let linuxcnc = dialect_facts(&dialects::linuxcnc());
+    assert!(
+        linuxcnc
+            .iter()
+            .any(|(f, v)| f == "Laser" && v.starts_with("none"))
+    );
     assert_eq!(
         module_docs("//! A.\n//!\n//! B\n\nuse x;\n//! not docs"),
         "A.\n\nB\n"

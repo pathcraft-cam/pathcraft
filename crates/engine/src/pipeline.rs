@@ -218,6 +218,9 @@ pub(crate) fn generate(
         let reads = pathcraft_strategy::reads_material(&op.kind);
         let part = op_part(job, op).and_then(|id| parts.get(id).map(|p| (id, p)));
         let key = op_key(loaded, setup, op, &c, &parts, &keys);
+        // The 3D part an engraving is projected onto (M5.14): its surface is the strategy's
+        // `solid` (its file is in the key, `op_key`).
+        let onto = onto_part(op);
         let plan = match ctx.session.plan_cache.get(&key) {
             Some(plan) => plan,
             None => {
@@ -246,6 +249,27 @@ pub(crate) fn generate(
                         };
                         c.solid = Some(solid);
                     }
+                }
+                if let Some(id) = onto {
+                    let at = || loaded.locate(&format!("{}/kind/engrave/onto/part", c.op_pointer));
+                    let Some(PartGeom::Solid(m)) = parts.get(id) else {
+                        return Err(CommandError::new(
+                            code::INVALID_JOB,
+                            format!("part `{id}` is not a 3D part to engrave onto"),
+                        )
+                        .at(at()));
+                    };
+                    let solid = match solids.get(id) {
+                        Some(s) => Arc::clone(s),
+                        None => {
+                            let s = Arc::new(
+                                solid_in_workpiece(m, c.wcs_origin).map_err(|e| e.at(at()))?,
+                            );
+                            solids.insert(id.to_owned(), Arc::clone(&s));
+                            s
+                        }
+                    };
+                    c.solid = Some(solid);
                 }
                 // Only an operation that reads the material gets it, so a plan of any other
                 // is the same whatever came before it (its key leaves the material out).
@@ -636,7 +660,6 @@ pub(crate) fn post_mapped(
     Ok((posted, dialect))
 }
 
-/// The id of an operation's part: its own, or the job's only part (as `Context::from_job`).
 /// The plan key of operation `op` of `setup` in its context `c` (`plan_cache::key`): its part
 /// as the job states it, when it has one, and `earlier`, the keys of the enabled operations
 /// before it, when it reads the in-process material. [`generate`] and [`plan_states`] both key
@@ -651,26 +674,51 @@ fn op_key(
 ) -> plan_cache::Key {
     let job = &loaded.job;
     let reads = pathcraft_strategy::reads_material(&op.kind);
-    let source = op_part(job, op)
-        .filter(|id| parts.contains_key(*id))
-        .and_then(|id| job.parts.iter().find(|p| p.id == id))
-        .map(|p| (sibling(loaded.path.as_deref(), &p.source.path), p));
+    let source_of = |id: &str| {
+        Some(id)
+            .filter(|id| parts.contains_key(*id))
+            .and_then(|id| job.parts.iter().find(|p| p.id == id))
+            .map(|p| (sibling(loaded.path.as_deref(), &p.source.path), p))
+    };
+    let source = op_part(job, op).and_then(source_of);
+    // The part an engraving is projected onto (M5.14), as the operation's own.
+    let onto = onto_part(op).and_then(source_of);
     plan_cache::key(
         &op.kind,
         c,
         source
             .as_ref()
-            .map(|(path, part)| plan_cache::PartSource {
-                path,
-                part,
-                placements: setup
-                    .instances_of(&part.id)
-                    .map(|(_, i)| i.placement)
-                    .collect(),
-            })
+            .map(|(path, part)| part_source(setup, path, part))
+            .as_ref(),
+        onto.as_ref()
+            .map(|(path, part)| part_source(setup, path, part))
             .as_ref(),
         reads.then_some(earlier),
     )
+}
+
+/// The part an engraving is projected onto (`kind.engrave.onto`, M5.14), if any.
+fn onto_part(op: &pathcraft_job::Operation) -> Option<&str> {
+    match &op.kind {
+        pathcraft_job::OpKind::Engrave(g) => g.onto.as_ref().map(|o| o.part.as_str()),
+        _ => None,
+    }
+}
+
+/// Part `part` at `path` as a plan's key names it, with its instances' placements in `setup`.
+fn part_source<'a>(
+    setup: &pathcraft_job::Setup,
+    path: &'a str,
+    part: &'a pathcraft_job::Part,
+) -> plan_cache::PartSource<'a> {
+    plan_cache::PartSource {
+        path,
+        part,
+        placements: setup
+            .instances_of(&part.id)
+            .map(|(_, i)| i.placement)
+            .collect(),
+    }
 }
 
 /// Whether the session holds the plan of each operation of setup `setup` (M2g.3, the owner's
@@ -727,6 +775,7 @@ pub enum PlanState {
     Disabled,
 }
 
+/// The id of an operation's part: its own, or the job's only part (as `Context::from_job`).
 fn op_part<'a>(job: &'a pathcraft_job::Job, op: &'a pathcraft_job::Operation) -> Option<&'a str> {
     match (&op.geometry.part, job.parts.as_slice()) {
         (Some(id), _) => Some(id.as_str()),
@@ -862,6 +911,24 @@ fn verification_part(
                     ),
                 )
                 .at(at(&format!("/operations/{j}/kind"))));
+            }
+            // Nor for isolation passes (M5.9): the reference takes an outside profile to
+            // remove everything around the regions, not a band of passes.
+            if let Some((j, op)) = s.operations.iter().enumerate().find(|(_, o)| {
+                o.enabled
+                    && matches!(&o.kind, pathcraft_job::OpKind::Profile(p) if p.isolation.is_some())
+            }) {
+                return Err(CommandError::new(
+                    code::UNSUPPORTED,
+                    format!(
+                        "operation `{}` has isolation passes: isolation is judged against a \
+                         verify part; the reference does not model isolation bands. Set the \
+                         setup's `verify_part` to an STL, STEP or 3MF model of the isolated \
+                         board. Without a part to verify against no G-code is written",
+                        op.id
+                    ),
+                )
+                .at(at(&format!("/operations/{j}/kind/profile/isolation"))));
             }
             let cuts = setup_cuts(loaded, setup, context, parts)?;
             let mesh = pathcraft_reference::derive::derived_part(context.stock, &cuts).map_err(|e| {
