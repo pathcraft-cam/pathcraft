@@ -17,12 +17,16 @@
 //! a nearly straight reflex corner of a line and an arc or of two arcs, and the corner the two
 //! neighbours of an arc inverted past its centre make (no point of an inverted arc's raw offset
 //! lies on the offset curve, which drops it there; where no cut spans it, its raw offset stays
-//! for the distance test). What is left of such an overlap is dropped, within a stated
-//! bound: a piece of a closed curve that doubles back and is at most 4·STITCH_EPS (4e-6 mm)
-//! long, a tip that long at a dead end, and an open chain at most twice that long. A dropped
+//! for the distance test). Where the cuts at both corners of a short segment overlap on it,
+//! both are dropped and the distance test judges the pieces. What is left of such an overlap
+//! is dropped, within a stated bound: pieces of a closed curve that run back along their
+//! neighbour (within 10°), at most 4·STITCH_EPS (4e-6 mm) in all at one junction, tips totalling
+//! that much at the dead ends of one curve, and an open chain at most twice that long. A dropped
 //! piece runs out and back along the curve, so it encloses no area; the curve moves by at most
-//! the bound. Regions from loops use the even-odd nesting rule (a loop inside an even number
-//! of other loops is an outer boundary).
+//! the bound. A closed curve that bounds no area (within 1e-9 mm²) is left out; one that bounds
+//! an area is never left out: a piece shorter than a segment can be goes from it, and if it
+//! still cannot be built the offset is an error. Regions from loops use the even-odd nesting
+//! rule (a loop inside an even number of other loops is an outer boundary).
 
 use crate::Aabb2;
 use crate::GeomError;
@@ -31,6 +35,7 @@ use crate::Region;
 use crate::Segment;
 use crate::Vec2;
 use crate::Vertex;
+use crate::curve::MIN_SEGMENT;
 use crate::isect::Grid;
 use crate::isect::POINT_EPS;
 use crate::isect::Seg;
@@ -164,8 +169,6 @@ fn raw_curve(
             None => s.arc.map(|(c, ..)| (c, c)),
         }
     };
-    let cuts = corner_cuts(&segs, &offs, &inv, !plain, dl);
-    let cut_at = |c: usize| cuts.get(c).copied().flatten();
     // The corner after segment `i` (the one whose cut ends it): `i + 1`, or `i + 2` across an
     // inverted arc ([`before`]).
     let after = |i: usize| {
@@ -177,6 +180,32 @@ fn raw_curve(
             j
         }
     };
+    let mut cuts = corner_cuts(&segs, &offs, &inv, !plain, dl);
+    // The cuts at the two corners of a segment are found apart; on a short segment between two
+    // cut corners they can overlap and leave it nothing, and its neighbours would end on a piece
+    // that is not there. Both cuts are then dropped and the pieces left to the distance test.
+    // Each round drops two cuts or ends, so this takes at most `n` rounds.
+    for _ in 0..n {
+        let empty = (0..n).find(|&i| {
+            !is_inv(i)
+                && match (
+                    cuts.get(i).copied().flatten(),
+                    cuts.get(after(i)).copied().flatten(),
+                ) {
+                    (Some(lo), Some(hi)) => lo.on_next >= hi.on_prev,
+                    _ => false,
+                }
+        });
+        let Some(i) = empty else {
+            break;
+        };
+        for c in [i, after(i)] {
+            if let Some(cut) = cuts.get_mut(c) {
+                *cut = None;
+            }
+        }
+    }
+    let cut_at = |c: usize| cuts.get(c).copied().flatten();
     for i in 0..n {
         if let Some(Some(o)) = offs.get(i) {
             // Kept between the cuts of its corners: `i` before it, `i + 1` after it. An arc
@@ -599,6 +628,8 @@ fn stitch(pieces: Vec<Piece>, bridges: &[Segment]) -> Result<Vec<Polyline>, Geom
         let mut chain = vec![p0];
         // The length of every piece the chain took, dropped needle tips included.
         let mut span = (p0.seg.b - p0.seg.a).length();
+        // The length of the tips backed off at dead ends, at most `NEEDLE` in all.
+        let mut popped = 0.0;
         let mut seq = p0.seq;
         let mut end = p0.seg.b;
         let mut closed = true;
@@ -641,11 +672,13 @@ fn stitch(pieces: Vec<Piece>, bridges: &[Segment]) -> Result<Vec<Polyline>, Geom
                 }
                 // A dead end after a piece no longer than `NEEDLE`: the piece is the tip of a
                 // needle (`without_needles`), the overlap past a crossing that the distance test
-                // could not see; the curve goes on from its start.
+                // could not see; the curve goes on from its start. The tips backed off in a chain
+                // total at most `NEEDLE`; past that the dead end is an error.
                 if chain.len() > 1
                     && let Some(last) = chain.last()
-                    && (last.seg.b - last.seg.a).length() <= NEEDLE
+                    && popped + (last.seg.b - last.seg.a).length() <= NEEDLE
                 {
+                    popped += (last.seg.b - last.seg.a).length();
                     chain.pop();
                     if let Some(prev) = chain.last() {
                         seq = prev.seq;
@@ -677,13 +710,42 @@ fn stitch(pieces: Vec<Piece>, bridges: &[Segment]) -> Result<Vec<Polyline>, Geom
             return Err(GeomError::OffsetFailed { at: end });
         }
         let chain = without_needles(chain);
-        let vertices: Vec<Vertex> = chain
-            .iter()
-            .map(|p| Vertex::arc(p.seg.a, p.seg.bulge))
-            .collect();
-        if let Ok(p) = Polyline::new(vertices, true)
-            && p.signed_area().is_some_and(|a| a.abs() > 1e-9)
+        let at = chain.first().map_or(end, |p| p.seg.a);
+        // A piece shorter than a segment can be (a crossing split it next to its end) goes; it
+        // moves the curve by less than `MIN_SEGMENT`.
+        let mut vertices: Vec<Vertex> = Vec::with_capacity(chain.len());
+        for p in &chain {
+            match vertices.last() {
+                Some(last) if (p.seg.a - last.p).length() < MIN_SEGMENT => {}
+                _ => vertices.push(Vertex::arc(p.seg.a, p.seg.bulge)),
+            }
+        }
+        while vertices.len() > 1
+            && let (Some(first), Some(last)) = (vertices.first(), vertices.last())
+            && (first.p - last.p).length() < MIN_SEGMENT
         {
+            vertices.pop();
+        }
+        // A closed chain that bounds nothing (the two sides of a pinch, or a loop a few
+        // rounding errors across) is left out; one that bounds an area is a curve of the offset,
+        // and one of those that cannot be built is an error, never left out. The area is taken
+        // from the pieces, about the chain's start, so it is known either way.
+        let area: f64 = chain
+            .iter()
+            .map(|p| {
+                Segment {
+                    a: p.seg.a - at,
+                    b: p.seg.b - at,
+                    bulge: p.seg.bulge,
+                }
+                .area_term()
+            })
+            .sum();
+        if area.abs() <= 1e-9 {
+            continue;
+        }
+        let p = Polyline::new(vertices, true).map_err(|_| GeomError::OffsetFailed { at })?;
+        if p.signed_area().is_some_and(|a| a.abs() > 1e-9) {
             out.push(p);
         }
     }
@@ -694,17 +756,24 @@ fn stitch(pieces: Vec<Piece>, bridges: &[Segment]) -> Result<Vec<Polyline>, Geom
 /// dropped ([`without_needles`]).
 const NEEDLE: f64 = 4.0 * STITCH_EPS;
 
+/// The cosine of the largest angle (10°) between a needle and the reverse of its neighbour.
+const NEEDLE_COS: f64 = 0.984_807_753_012_208;
+
 /// `chain`, a closed curve, without the needles that rounding leaves: a piece no longer than
-/// [`NEEDLE`] that turns back by more than a right angle from its neighbour (both of them when
-/// both are that short, the two sides of the needle's tip). A valid offset
-/// turns back only at a cusp, between two long pieces; a short piece that doubles back is the
-/// residue of an overlap the distance test could not see (it falls short of the distance by
-/// far less than any rounding tolerance: at an arc inverted past its centre, by about
-/// |r₂|·r·Δ²/(2d)), and offsetting such a curve again could not close it. The neighbour then
-/// ends where the next piece starts, which moves the curve by at most `NEEDLE`.
+/// [`NEEDLE`] that runs back along its neighbour (the two nearly opposite, within 10°, and the
+/// piece's far end within 2·`STITCH_EPS` of the neighbour), both of them when both are that short
+/// (the two sides of the needle's tip). A valid offset turns back only at a cusp, between two
+/// long pieces; a short piece that runs back is the residue of an overlap the distance test could
+/// not see (it falls short of the distance by far less than any rounding tolerance: at an arc
+/// inverted past its centre, by about |r₂|·r·Δ²/(2d)), and offsetting such a curve again could
+/// not close it. What is dropped one after another at a junction (a tip counting as its longer
+/// side) totals at most `NEEDLE`, so an acute corner made of short pieces is never worn away; the
+/// curve moves by at most `NEEDLE`.
 fn without_needles(mut chain: Vec<Piece>) -> Vec<Piece> {
     let mut i = 0;
     let mut steady = 0;
+    // The length dropped at the junction being checked, since the scan last moved on.
+    let mut dropped = 0.0;
     // Every step either drops a piece or moves on; `steady` counts the junctions checked since
     // the last drop, so this ends once a full round drops nothing.
     while chain.len() >= 3 && steady < chain.len() {
@@ -713,28 +782,49 @@ fn without_needles(mut chain: Vec<Piece>) -> Vec<Piece> {
         let (Some(p), Some(q)) = (chain.get(i), chain.get(j)) else {
             break;
         };
-        let (_, t_in) = Seg::new(p.seg).tangents();
-        let (t_out, _) = Seg::new(q.seg).tangents();
+        let (sp, sq) = (Seg::new(p.seg), Seg::new(q.seg));
+        let (_, t_in) = sp.tangents();
+        let (t_out, _) = sq.tangents();
         let (lp, lq) = ((p.seg.b - p.seg.a).length(), (q.seg.b - q.seg.a).length());
-        if t_in.dot(t_out) < 0.0 && lp.min(lq) <= NEEDLE {
-            // Both pieces when both are short (the two sides of the needle's tip), else the
-            // short one; the first index left is the piece before them.
-            let first = if lp.max(lq) <= NEEDLE {
-                let (lo, hi) = (i.min(j), i.max(j));
-                chain.remove(hi);
-                chain.remove(lo);
-                lo
-            } else {
-                let k = if lq <= lp { j } else { i };
-                chain.remove(k);
-                k
-            };
-            steady = 0;
-            // Check the junction the drop made.
-            i = (first + chain.len() - 1) % chain.len().max(1);
+        // Each runs back along the other: its far end lies on the other.
+        let back = t_in.dot(t_out) <= -NEEDLE_COS;
+        let q_on_p = sp.distance(q.seg.b) <= 2.0 * STITCH_EPS;
+        let p_on_q = sq.distance(p.seg.a) <= 2.0 * STITCH_EPS;
+        let drop = if !back {
+            None
+        } else if lp.max(lq) <= NEEDLE && (q_on_p || p_on_q) {
+            // The tip reaches as far as its longer side.
+            Some((true, lp.max(lq)))
+        } else if lq <= lp && lq <= NEEDLE && q_on_p {
+            Some((false, lq))
+        } else if lp < lq && lp <= NEEDLE && p_on_q {
+            Some((false, lp))
         } else {
-            i = j;
-            steady += 1;
+            None
+        };
+        match drop {
+            Some((both, len)) if dropped + len <= NEEDLE => {
+                // The first index left is the piece before them.
+                let first = if both {
+                    let (lo, hi) = (i.min(j), i.max(j));
+                    chain.remove(hi);
+                    chain.remove(lo);
+                    lo
+                } else {
+                    let k = if lq <= lp { j } else { i };
+                    chain.remove(k);
+                    k
+                };
+                dropped += len;
+                steady = 0;
+                // Check the junction the drop made.
+                i = (first + chain.len() - 1) % chain.len().max(1);
+            }
+            _ => {
+                i = j;
+                steady += 1;
+                dropped = 0.0;
+            }
         }
     }
     chain
