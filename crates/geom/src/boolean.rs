@@ -8,9 +8,11 @@
 //! it meets the other set's (`isect`, which reports the ends of collinear and co-circular
 //! overlaps, one touching point where a line or circle is within `POINT_EPS` of tangent to a
 //! circle, and every end of a segment that lies within `ON_EPS` of the other, which near
-//! tangency the computed crossings can miss; each segment is split at its own point there,
-//! and the two are joined within the stitching tolerance); where two segments overlap, each
-//! one's split points on the overlap split the other too. So the two boundaries are split
+//! tangency the computed crossings can miss, taking a crossing computed within twice that of
+//! such an end, along a stretch where the two run within that of each other, for that end;
+//! each segment is split at its own point there, and the two are joined within the stitching
+//! tolerance); where two segments overlap, each one's split points on the overlap split the
+//! other too. So the two boundaries are split
 //! alike along every stretch they share, and a piece lies on the other boundary exactly when a
 //! piece of it has the same ends and runs along it (its points at a quarter, a half and three
 //! quarters within `ON_EPS`); the two directions give the orientation. A piece that merely

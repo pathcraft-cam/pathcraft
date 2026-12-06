@@ -1,0 +1,169 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": {
+    "name": "33-engrave-barrel",
+    "notes": "A 40 x 30 mm block with a cylindrical top (radius 30 mm, 30 degrees steep at its long edges), finished with a 6 mm ball raster, and a closed rectangle of a drawing engraved into the curved top 0.2 mm deep with a sharp 60 degree V-bit, projected along Z (engrave onto): its long sides along the barrel on its 24 degree slopes, its short sides across it from slope to slope over the crown. Verified against a 3D model of the engraved barrel generated in code (verify_part)."
+  },
+  "machine": {
+    "ref": {
+      "id": "generic-grbl-300x300"
+    }
+  },
+  "tools": [
+    {
+      "id": "ball6",
+      "tool": {
+        "number": 1,
+        "name": "6 mm ball end mill",
+        "cutter": {
+          "kind": "ball",
+          "d": 6
+        },
+        "flute_length": 20,
+        "shank_d": 6,
+        "stickout": 30,
+        "gauge_length": 70,
+        "flutes": 2,
+        "center_cutting": true
+      }
+    },
+    {
+      "id": "vbit60",
+      "tool": {
+        "number": 2,
+        "name": "60 degree V-bit, 3.175 mm",
+        "cutter": {
+          "kind": "vbit",
+          "d": 3.175,
+          "angle": 60,
+          "tip_d": 0
+        },
+        "flute_length": 3,
+        "shank_d": 3.175,
+        "stickout": 15,
+        "gauge_length": 50,
+        "flutes": 2,
+        "center_cutting": true
+      }
+    }
+  ],
+  "parts": [
+    {
+      "id": "drawing",
+      "source": {
+        "path": "part.dxf",
+        "sha256": "0e0a62bf75144915c211d3642f543c892ce509a88a0da6144d0377c513b71ffd",
+        "format": "dxf"
+      },
+      "transform": [
+        [
+          1,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1,
+          12
+        ]
+      ]
+    },
+    {
+      "id": "barrel",
+      "source": {
+        "path": "barrel.stl",
+        "sha256": "c0d7dcda785068b13fbc5ead37356141d7fec1a8bbdb1ba3d3e363fa0b3a22d7",
+        "format": "stl"
+      }
+    },
+    {
+      "id": "engraved",
+      "source": {
+        "path": "part.stl",
+        "sha256": "8aa87a14bd7d8267af4ec22309981f6e789a71134b6a661f56b5786c92bc0ead",
+        "format": "stl"
+      }
+    }
+  ],
+  "setups": [
+    {
+      "id": "top",
+      "stock": {
+        "shape": {
+          "box": {
+            "min": [
+              0,
+              0,
+              0
+            ],
+            "max": [
+              40,
+              30,
+              12
+            ]
+          }
+        },
+        "material": "aluminium"
+      },
+      "wcs": {
+        "register": "G54",
+        "origin": {
+          "stock_corner": {
+            "x": "min",
+            "y": "min",
+            "z": "top"
+          }
+        }
+      },
+      "verify_part": "engraved",
+      "operations": [
+        {
+          "id": "finish",
+          "tool": "ball6",
+          "kind": {
+            "dropcutter": {
+              "stepover": 0.4
+            }
+          },
+          "geometry": {
+            "part": "barrel"
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 2000,
+            "plunge": 300
+          }
+        },
+        {
+          "id": "lines",
+          "tool": "vbit60",
+          "kind": {
+            "engrave": {
+              "onto": {
+                "part": "barrel",
+                "depth": 0.2
+              }
+            }
+          },
+          "geometry": {
+            "part": "drawing"
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 600,
+            "plunge": 150
+          }
+        }
+      ]
+    }
+  ]
+}

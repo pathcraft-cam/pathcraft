@@ -409,7 +409,8 @@ pub fn adaptive_params(a: &pathcraft_job::Adaptive, ctx: &Context) -> adaptive::
 }
 
 /// Whether planning `kind` reads the in-process material (`Context::material`): rest machining
-/// (`pocket`, `dropcutter`, `zlevel` with `rest`), a pocket's feed modulation and adaptive
+/// (`pocket`, `dropcutter`, `zlevel` with `rest`), the shank and holder of `dropcutter` and of an
+/// `engrave` projected onto a part, a pocket's feed modulation and adaptive
 /// clearing (the `adaptive` kind and `zlevel` with `adaptive`), whose loops and entries follow
 /// the material it meets. Every other
 /// plan is the same with or without it; the engine gives the material only to these, so a
@@ -420,13 +421,14 @@ pub fn reads_material(kind: &OpKind) -> bool {
         | OpKind::Profile(_)
         | OpKind::Drill(_)
         | OpKind::Waterline(_)
-        | OpKind::Engrave(_)
         | OpKind::Chamfer(_) => false,
         // A flat-bottom carving reports what the earlier operations left on its floor.
         OpKind::Vcarve(v) => v.flat_bottom,
         OpKind::Pocket(p) => p.rest || p.feed_modulation,
         // The shank and the holder clear what the earlier operations left (`dropcutter::body`).
         OpKind::Dropcutter(_) => true,
+        // Projected onto a part, the same (`engrave::projected`).
+        OpKind::Engrave(e) => e.onto.is_some(),
         OpKind::Zlevel(z) => z.rest || z.adaptive.is_some(),
         OpKind::Adaptive(_) => true,
     }
