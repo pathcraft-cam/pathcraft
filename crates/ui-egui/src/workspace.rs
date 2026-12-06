@@ -371,6 +371,11 @@ pub(crate) struct Workspace {
     /// last board it filled in, which seeds a new isolation's depth.
     pub pcb: crate::pcb::Preset,
     pub pcb_copper: Option<f64>,
+    /// The operations and the parts hidden in the 3D view with the eye on their rows (M2g.2),
+    /// by id: view state, not the job's. No undo step and no status change; a new job or a job
+    /// opened starts with everything shown.
+    pub hidden_ops: std::collections::BTreeSet<String>,
+    pub hidden_parts: std::collections::BTreeSet<String>,
     /// What `toolpath.plans` said of each setup whose program is not current (M2g.3), by setup
     /// id ([`Shell::ask_plans`]).
     pub plans: BTreeMap<String, Plans>,

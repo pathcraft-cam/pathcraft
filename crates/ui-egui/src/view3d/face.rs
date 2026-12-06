@@ -26,8 +26,9 @@
 //! **The pick.** The facet whose outline the ray enters the hull through; a convex hull has one,
 //! facing the eye. Another part nearer to the eye along the ray hides it ([`FacePick::OtherPart`]).
 //! A ray that meets the part but no offered facet is [`FacePick::NotOffered`] (it would not rest
-//! there). While *Part* is unticked nothing is drawn to click, so nothing is picked
-//! ([`FacePick::Hidden`]).
+//! there). While *Part* is unticked, or the part is hidden with the eye on its row (M2g.2),
+//! nothing of it is drawn to click, so nothing is picked ([`FacePick::Hidden`]); another part
+//! hidden so hides nothing.
 //!
 //! **Precision.** The scene's points are `f32` and in the workpiece frame of the setup shown, so
 //! a normal is good to about 1e-7. A component below [`SNAP`] is set to zero: a facet along the
@@ -321,15 +322,17 @@ impl View3d {
     }
 
     fn face_pick(&mut self, part: &str, ndc: [f64; 2]) -> FacePick {
-        if !self.show_part {
+        if !self.show_part || self.hidden_parts.iter().any(|p| p == part) {
             return FacePick::Hidden;
         }
         let (camera, aspect) = (self.camera, self.aspect);
         let ray = camera.ray(ndc, aspect);
+        // A part hidden with the eye on its row (M2g.2) hides nothing behind it.
+        let hidden = &self.hidden_parts;
         let solid = self
             .pick
             .as_mut()
-            .and_then(|s| s.solid_at(&camera, aspect, ndc));
+            .and_then(|s| s.solid_at(&camera, aspect, ndc, hidden));
         let solid_t = solid
             .as_ref()
             .map(|h| dot(sub(h.point, ray.origin), ray.dir));

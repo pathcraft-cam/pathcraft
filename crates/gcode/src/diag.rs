@@ -85,6 +85,9 @@ pub mod code {
     pub const W_ARC_OFFPLANE: &str = "W-ARC-OFFPLANE";
     /// More warnings than `Limits::max_warnings`; the rest are counted, not listed.
     pub const W_LIMIT: &str = "W-LIMIT";
+    /// M3 in laser mode: constant power, which keeps the beam burning while the machine stands
+    /// still or slows down (laser mode reads M4, dynamic power).
+    pub const W_LASERM3: &str = "W-LASERM3";
 }
 
 /// An error or warning at a 1-based line and byte column (column 1 when the whole line is meant).

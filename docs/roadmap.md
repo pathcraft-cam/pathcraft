@@ -482,11 +482,10 @@ Exit criteria:
 
 ## M5 — v1.0 release (≈ 240 h)
 
-Blocked by: — (packages: M5.2, M5.11 and M5.22 wait for the oracle-only session the owner
-assigns and for its tolerance values; M5.23, M5.24 and M5.25 each for the owner's sign-off of
-that controller; M5.29's macOS package for the owner's licence review of the objc2 crates and
-`dispatch`; the Smoothieware column of M5.21 and
-M5.26 for M1.18)
+Blocked by: — (M5.4 waits for D78; packages: M5.2, M5.11 and M5.22 wait for the oracle-only
+session the owner assigns and for its tolerance values; M5.23, M5.24 and M5.25 each for the
+owner's sign-off of that controller; M5.29's macOS package for the owner's licence review of the
+objc2 crates and `dispatch`; the Smoothieware column of M5.21 and M5.26 for M1.18)
 
 Goal: the committed v1 controllers (GRBL 1.1, Smoothieware, LinuxCNC) with goldens, plus each
 conditional one (grblHAL, Mach3/4, FluidNC) the owner signs off; a machine library (≥ 8 desktop
@@ -554,7 +553,7 @@ M5.25, 20 h together) leave the total.
 | M5.1 | Shared change: the cutter kinds `vbit` (included angle, tip diameter), `chamfer` (angle, tip and body diameter) and `engraver` (angle, tip flat) in `pathcraft-tool` with their profile function and validation, in the tool schema and the tool library; every existing operation refuses them with `unsupported` at its `tool` | 6 | |
 | M5.2 | Oracle: the sweep of V-bit, chamfer mill and engraver, the 0.01 mm cells on tiles over the engraving region ([oracle.md](oracle.md) §3), analytic V-groove tests and injected faults (D33: the oracle-only session the owner assigns; after M5.1; lands before M5.3–M5.5, M5.7–M5.9 and M5.14) | 12 | |
 | M5.3 | `engrave`: a drawing's open and closed curves followed on centre at a depth with an engraver, V-bit or end mill, the cut width at that depth in the diagnostics; the kind in job, engine, CLI, MCP and UI, and the tool editor's fields for the three cutter kinds (after M5.2) | 8 | |
-| M5.4 | Engraving text: single-line fonts read from `PATHCRAFT_FONTS_DIR` (a missing font is an error, rule 8), a text entry of a job laid out into curves (size, spacing, alignment, position; additive, D27) that `engrave` follows; the engraved-text corpus part, its font data generated in code for the test (after M5.3) | 8 | |
+| M5.4 | Engraving text (proposed, open: D78): single-line fonts read from `PATHCRAFT_FONTS_DIR` (a missing font is an error, rule 8), a text entry of a job laid out into curves (size, spacing, alignment, position; additive, D27) that `engrave` follows; the engraved-text corpus part, its font data generated in code for the test (after M5.3) | 8 | |
 | M5.5 | `chamfer`: a chamfer mill or V-bit along selected contours at a chamfer width, the tip kept below the edge by an offset, places the tool's body does not fit an `unreachable` warning; the kind in job, engine, CLI, MCP and UI; the chamfered-block corpus part (after M5.2) | 6 | |
 | M5.6 | Shared change: the medial axis of a region with holes and arcs in `geom` (segments with the local clearance radius along them), bounded and checked by property tests against the distance to the boundary | 8 | |
 | M5.7 | `vcarve`: V-bit walls from the medial axis, the depth from the bit angle and the local width, limited by the bit's cutting depth and the operation's maximum depth; the kind in job, engine, CLI and MCP (after M5.2, M5.6) | 8 | |
@@ -902,9 +901,15 @@ Items that belong to no work package yet. Remove an item when a package takes it
   (`adaptive::walk`); at 0.01 mm the seven test shapes read nothing above it. The
   oracle reads more (a ring 0.035 mm outside the edge on a 0.05 mm grid): on a 24 × 16 mm
   pocket 3 mm deep in two levels, 6 mm tool, target 90°, 91.3° where the plan says 88.4°, within
-  the D71 limit by 3.7° (`engine::engagement_tests`). The corpus pockets are compared in M4.12.
+  the D71 limit by 3.7° (`engine::engagement_tests`). On the corpus pockets (`corpus/23-*` to
+  `26-*`, `engine::corpus_m4_tests`) it reads 91.8° to 93.7°.
 - `op.region` shades an adaptive operation with its pocket's area; the slivers its corner
   radius leaves in the walls' corners (reported as `engagement_limited`) are not cut out of it.
+- Corner cleanup: the slivers the wall pass's corner radius leaves inside the tool's reach are
+  reported but not cut. On `corpus/25-adaptive-sharp` (a triangle with corners of 32°, 39° and
+  109°, 6 mm tool, 3 mm deep) the oracle finds 15 `unexpected_leftover`, up to 3 mm high, the
+  largest 2.3 mm², and 99.87 % coverage; the part's floors hold them. A pass into each corner
+  within the target would cut them.
 - Adaptive planning time is not bounded by a test and grows with the loops a level needs: a
   pocket up to 50 × 40 mm around a round island, 4–8 mm tools, target 40°–90°, stepover 0.05–0.25
   plans in up to 3.4 s (1000 random layouts, 0.4 s on average;

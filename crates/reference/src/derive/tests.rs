@@ -42,6 +42,7 @@ fn inside(r: Vec<Vec<Vec2>>, bottom: f64) -> Cut {
     Cut {
         removal: Removal::Inside(r),
         bottom,
+        part: None,
     }
 }
 
@@ -88,6 +89,7 @@ fn a_profile_outside_leaves_the_regions_standing() {
     let cuts = vec![Cut {
         removal: Removal::Outside(rings),
         bottom: -12.0,
+        part: None,
     }];
     let mesh = derived_part(stock(), &cuts).unwrap();
     let want = kept * 20.0 + (6000.0 - kept) * 8.0;
@@ -105,6 +107,7 @@ fn cutting_through_splits_the_part() {
         Cut {
             removal: Removal::Everywhere,
             bottom: -1.0,
+            part: None,
         },
         inside(vec![rect(-5.0, 20.0, 105.0, 30.0)], -20.0),
     ];
@@ -114,6 +117,7 @@ fn cutting_through_splits_the_part() {
     let all = [Cut {
         removal: Removal::Everywhere,
         bottom: -20.0,
+        part: None,
     }];
     assert!(derived_part(stock(), &all).is_err());
 }
@@ -186,7 +190,11 @@ fn random_cuts_match_their_height_field() {
             } else {
                 Removal::Outside(vec![ring])
             };
-            cuts.push(Cut { removal, bottom });
+            cuts.push(Cut {
+                removal,
+                bottom,
+                part: None,
+            });
         }
         let mesh = match derived_part(s, &cuts) {
             Ok(m) => m,
@@ -323,4 +331,154 @@ fn random_grid_pockets_touching_at_corners() {
             volume(&mesh)
         );
     }
+}
+
+/// A sheet with two parts (issue #305): `a` (20 × 20 at 10..30) and `b` (20 × 20 at 50..70),
+/// stock 0..100 × 0..60, 20 deep. A's profile removes everything outside A down to −19.
+fn sheet_cuts() -> Vec<Cut> {
+    vec![Cut {
+        removal: Removal::Outside(vec![rect(10.0, 10.0, 30.0, 30.0)]),
+        bottom: -19.0,
+        part: Some("a".to_owned()),
+    }]
+}
+
+fn sheet_standing() -> Vec<Standing> {
+    vec![
+        Standing {
+            part: "a".to_owned(),
+            rings: vec![rect(10.0, 10.0, 30.0, 30.0)],
+        },
+        Standing {
+            part: "b".to_owned(),
+            rings: vec![rect(50.0, 10.0, 70.0, 30.0)],
+        },
+    ]
+}
+
+#[test]
+fn every_instance_stands_against_the_other_parts_cuts() {
+    // Without the standing outlines A's profile removes B too: A's column and a 1 mm floor.
+    let alone = volume(&derived_part(stock(), &sheet_cuts()).unwrap());
+    assert!((alone - (400.0 * 20.0 + 5600.0)).abs() < 1e-6, "{alone}");
+    // With them B stays standing.
+    let kept = volume(&derived_part_standing(stock(), &sheet_cuts(), &sheet_standing()).unwrap());
+    assert!((kept - (800.0 * 20.0 + 5200.0)).abs() < 1e-6, "{kept}");
+    // B's own pocket still removes from B, and facing (no particular part) from both.
+    let mut cuts = sheet_cuts();
+    cuts.push(Cut {
+        removal: Removal::Inside(vec![rect(55.0, 15.0, 65.0, 25.0)]),
+        bottom: -5.0,
+        part: Some("b".to_owned()),
+    });
+    cuts.push(Cut {
+        removal: Removal::Everywhere,
+        bottom: -1.0,
+        part: None,
+    });
+    let both = volume(&derived_part_standing(stock(), &cuts, &sheet_standing()).unwrap());
+    let want = 400.0 * 19.0 + 300.0 * 19.0 + 100.0 * 15.0 + 5200.0;
+    assert!((both - want).abs() < 1e-6, "{both} vs {want}");
+}
+
+/// The oracle reports a cut into a neighbouring instance as a gouge against the part with
+/// every instance standing, and not against the part without: a 6 mm end mill runs along
+/// y = 20 from A's side into B, 10 mm deep.
+#[test]
+fn the_oracle_reports_a_cut_into_a_neighbouring_instance() {
+    use pathcraft_oracle as o;
+    let verify = |part: Mesh| {
+        let mut tools = std::collections::BTreeMap::new();
+        tools.insert(
+            1,
+            pathcraft_tool::Tool {
+                number: 1,
+                name: "6 mm flat".to_owned(),
+                cutter: pathcraft_tool::Cutter::Flat { d: 6.0 },
+                measured_d: None,
+                flute_length: 25.0,
+                shank_d: 6.0,
+                stickout: 30.0,
+                gauge_length: 50.0,
+                flutes: 2,
+                center_cutting: true,
+                max_ramp_angle: None,
+                holder: vec![],
+            },
+        );
+        let lim = |name, min, max| o::AxisLimit {
+            name,
+            min: Some(min),
+            max: Some(max),
+            max_feed: 5000.0,
+        };
+        let input = o::VerifyInput {
+            part,
+            stock: o::StockShape::Box {
+                min: stock().min,
+                max: stock().max,
+            },
+            dialect: pathcraft_gcode::Profile::grbl_1_1(),
+            tools,
+            kinematics: pathcraft_kin::Chain::new(
+                ["X", "Y", "Z"]
+                    .iter()
+                    .zip([
+                        Vec3::new(1.0, 0.0, 0.0),
+                        Vec3::new(0.0, 1.0, 0.0),
+                        Vec3::new(0.0, 0.0, 1.0),
+                    ])
+                    .map(|(n, d)| pathcraft_kin::Joint {
+                        name: (*n).into(),
+                        dir: pathcraft_geom::UnitVec3::new(d).unwrap(),
+                        kind: pathcraft_kin::JointKind::Linear { limits: None },
+                        max_feed: 5000.0,
+                        max_accel: 500.0,
+                    })
+                    .collect(),
+                &[],
+                &["X", "Y", "Z"],
+            )
+            .unwrap(),
+            limits: o::Limits {
+                axes: vec![
+                    lim('X', -500.0, 500.0),
+                    lim('Y', -500.0, 500.0),
+                    lim('Z', -100.0, 100.0),
+                ],
+                max_cut_feed: 4000.0,
+                rpm_min: 1000.0,
+                rpm_max: 24000.0,
+                wcs_origin: Some(Vec3::ZERO),
+            },
+            expect: o::Expectations {
+                allowance_xy: 0.0,
+                allowance_z: 0.0,
+                scallop_max: 0.01,
+                clearance: o::Clearance::Plane { z: 5.0 },
+                rapid_policy: o::RapidPolicy::Retract,
+                ignore_regions: vec![],
+            },
+            resolution: o::Resolution::owner(&o::Tolerances::owner().unwrap()),
+            start: Vec3::new(0.0, 0.0, 5.0),
+            tessellation_tol: None,
+            fixtures: vec![],
+        };
+        let program = "G21\nG17 G90 G91.1 G94\nG54\nG0 Z5\nM3 S18000\nG0 X33 Y20\n\
+                       G1 Z-10 F300\nG1 X55 F1000\nG0 Z5\nM5\nM30\n";
+        o::verify(program.as_bytes(), &input)
+    };
+    let gouges = |r: &o::Report| r.with_code(o::code::GOUGE).count();
+    let open = verify(derived_part(stock(), &sheet_cuts()).unwrap());
+    assert_eq!(gouges(&open), 0, "{:?}", open.findings);
+    let kept = verify(derived_part_standing(stock(), &sheet_cuts(), &sheet_standing()).unwrap());
+    assert!(gouges(&kept) > 0, "{:?}", kept.findings);
+    let g = kept.with_code(o::code::GOUGE).next().unwrap();
+    assert_eq!(g.line, 8, "{g:?}");
+    // The cutter's edge reaches x = 58, 8 mm into B; the heightmap's vertical depth is 10 mm.
+    assert!(
+        kept.metrics.max_gouge_mm >= 8.0 - 1e-6,
+        "{}",
+        kept.metrics.max_gouge_mm
+    );
 }

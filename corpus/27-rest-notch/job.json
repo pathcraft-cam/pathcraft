@@ -1,0 +1,147 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": {
+    "name": "27-rest-notch",
+    "notes": "A 36 x 24 mm pocket with sharp corners and a notch 4 mm wide and 8 mm long, 4 mm deep: roughed with a 6 mm end mill, then the corners and the notch cleared by a rest pass with a 2 mm end mill."
+  },
+  "machine": {
+    "ref": {
+      "id": "generic-grbl-300x300"
+    }
+  },
+  "tools": [
+    {
+      "id": "flat6",
+      "tool": {
+        "number": 1,
+        "name": "6 mm flat",
+        "cutter": {
+          "kind": "flat",
+          "d": 6
+        },
+        "flute_length": 20,
+        "shank_d": 6,
+        "stickout": 30,
+        "gauge_length": 70,
+        "flutes": 2,
+        "center_cutting": true
+      }
+    },
+    {
+      "id": "flat2",
+      "tool": {
+        "number": 2,
+        "name": "2 mm flat",
+        "cutter": {
+          "kind": "flat",
+          "d": 2
+        },
+        "flute_length": 8,
+        "shank_d": 3,
+        "stickout": 20,
+        "gauge_length": 70,
+        "flutes": 2,
+        "center_cutting": true
+      }
+    }
+  ],
+  "parts": [
+    {
+      "id": "plate",
+      "source": {
+        "path": "part.dxf",
+        "sha256": "7946c43ab39c7e45a8e67f7cc060470d4b06b898f2a4dadd2b5c59e84ee7f4d3",
+        "format": "dxf"
+      },
+      "transform": [
+        [
+          1,
+          0,
+          0,
+          8
+        ],
+        [
+          0,
+          1,
+          0,
+          8
+        ],
+        [
+          0,
+          0,
+          1,
+          12
+        ]
+      ]
+    }
+  ],
+  "setups": [
+    {
+      "id": "top",
+      "stock": {
+        "shape": {
+          "box": {
+            "min": [
+              0,
+              0,
+              0
+            ],
+            "max": [
+              52,
+              48,
+              12
+            ]
+          }
+        },
+        "material": "aluminium"
+      },
+      "wcs": {
+        "register": "G54",
+        "origin": {
+          "stock_corner": {
+            "x": "min",
+            "y": "min",
+            "z": "top"
+          }
+        }
+      },
+      "operations": [
+        {
+          "id": "rough",
+          "tool": "flat6",
+          "kind": {
+            "pocket": {}
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 1200,
+            "plunge": 300
+          },
+          "heights": {
+            "bottom": -4,
+            "step_down": 2
+          }
+        },
+        {
+          "id": "rest",
+          "tool": "flat2",
+          "kind": {
+            "pocket": {
+              "rest": true
+            }
+          },
+          "feeds": {
+            "rpm": 24000,
+            "cut": 600,
+            "plunge": 200
+          },
+          "heights": {
+            "bottom": -4,
+            "step_down": 1
+          }
+        }
+      ]
+    }
+  ]
+}

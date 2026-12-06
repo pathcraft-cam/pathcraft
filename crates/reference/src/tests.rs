@@ -78,6 +78,7 @@ fn adaptive_removes_what_a_pocket_removes() {
         Cut {
             removal: Removal::Inside(rings),
             bottom,
+            ..
         },
     ] = adaptive.as_slice()
     else {

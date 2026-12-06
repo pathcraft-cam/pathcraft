@@ -3,9 +3,34 @@
 //! Chains are linked with the strict rapid policy of architecture §3: every rapid moves only
 //! along the tool axis or only across it at `safe_z`, and a rapid descent stops `RAPID_STANDOFF`
 //! above the remaining material; the rest of the way down is a plunge, a ramp or a helix. Between
-//! chains the tool retracts fully to `safe_z`; the other retract modes return `unsupported`.
-//! The arcs of a chain, lead arcs and helix turns are IR arcs, which the post writes as G2/G3
-//! (architecture §6); a ramp along an arc of the chain is a helix about the arc's centre.
+//! chains the tool retracts fully to `safe_z`; `minimum` returns `unsupported`.
+//!
+//! **Keep-down links** (`retract: keep_down`, architecture §3). A strategy that cuts along a
+//! surface offers a link from a chain to the next one ([`pathcraft_strategy::Link`]): feed moves
+//! along that surface, never a straight chord across it (drop-cutter and waterline follow the
+//! drop-cutter surface of the part plus its allowance, `pathcraft_strategy::dropcutter`). Linking
+//! takes the link in place of the chain's exit, the retract, the rapids and the next chain's
+//! entry when all of these hold, and retracts fully otherwise:
+//!
+//! * the chains keep their order (`reorder` off), the operation has no leads and the first
+//!   chain no dwell, and the moves the link replaces go straight up;
+//! * its ends lie at most [`keep_down_budget`] apart in the plane: [`KEEP_DOWN_DIAMETERS`] tool
+//!   diameters (the diameter the strategy measures with: the engine passes the effective radius,
+//!   and twice it is the effective diameter exactly), so a link crosses a band the operation
+//!   leaves out (a slope range) or joins two waterline levels, but never runs across the part
+//!   where a retract and a rapid are the shorter way;
+//! * no point of it lies more than [`KEEP_DOWN_BELOW`] below the lower of its ends: a link never
+//!   reaches down to a floor beside a wall through material the operation has not cut, and a
+//!   waterline link descends at most from one level to the next;
+//! * no move of it descends more steeply than the operation's entry may (a plunge entry: the
+//!   tool's ramp limit, its `max_ramp_angle`, 90° for a centre-cutting tool; a ramp or helix:
+//!   its angle), since a link may run through material the operation has not cut yet.
+//!
+//! A link's moves are `Link` feed moves: descending ones at the entry's feed (the plunge feed for
+//! a plunge entry, the ramp feed for a ramp or helix), level and rising ones at the cut feed, all
+//! within the machine's limits like every feed ([`limit_feeds`]); the oracle judges them like any
+//! cut. The moves between chains that still retract under `keep_down` are counted in an info
+//! ([`KEEP_DOWN_RETRACTS`]) by reason, also when the operation offers no links at all.
 #![forbid(unsafe_code)]
 #![deny(
     clippy::unwrap_used,
@@ -37,6 +62,9 @@ use pathcraft_job::Linking;
 use pathcraft_job::Retract;
 use pathcraft_strategy::Bend;
 use pathcraft_strategy::Chain;
+use pathcraft_strategy::Diagnostic;
+use pathcraft_strategy::Link;
+use pathcraft_strategy::Severity;
 use pathcraft_strategy::StrategyError;
 use pathcraft_strategy::Toolpath;
 use pathcraft_strategy::code;
@@ -47,6 +75,14 @@ pub use feed::limit_feeds;
 
 /// A rapid descent stops this far above the remaining material (oracle.md §3, rapid clearance).
 pub const RAPID_STANDOFF: f64 = 1.0;
+
+/// A keep-down link's ends lie at most this many tool diameters apart in the plane.
+pub const KEEP_DOWN_DIAMETERS: f64 = pathcraft_strategy::KEEP_DOWN_DIAMETERS;
+
+/// The longest keep-down link (mm, between its ends in the plane) for a tool of `radius`.
+pub fn keep_down_budget(radius: f64) -> f64 {
+    pathcraft_strategy::keep_down_budget(2.0 * radius)
+}
 
 /// What linking needs besides the toolpath.
 #[derive(Debug, Clone, PartialEq)]
@@ -69,6 +105,8 @@ pub struct LinkParams {
 pub struct Linked {
     pub items: Vec<Item>,
     pub end: Pose,
+    /// Notes on the linking (`keep_down`'s retracts).
+    pub diagnostics: Vec<Diagnostic>,
 }
 
 fn mv(kind: MoveKind, p: Vec3) -> Item {
@@ -140,7 +178,7 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
     match p.linking.retract {
         Retract::Full => {}
         Retract::Minimum => return unsupported("retract", "minimum retract"),
-        Retract::KeepDown => return unsupported("retract", "keep-down linking"),
+        Retract::KeepDown => {}
     }
     for (axis, at) in [
         (toolpath.axis, "the toolpath"),
@@ -179,7 +217,13 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
         f: p.feeds.lead.unwrap_or(p.feeds.cut),
         class: FeedClass::LeadIn,
     };
-    for chain in ordered(toolpath, from.p) {
+    let chains = ordered(toolpath, from.p);
+    // The link taken after each chain, in linking order (keep-down only).
+    let (taken, diagnostics) = taken_links(toolpath, &chains, p);
+    // Whether the chain being linked was reached by a keep-down link (it is then entered there).
+    let mut linked_in = false;
+    for (i, &chain) in chains.iter().enumerate() {
+        let link_out = taken.get(i).and_then(|l| l.as_ref());
         if !chain.bends_fit() {
             return Err(StrategyError::new(
                 code::INVALID_VALUE,
@@ -293,20 +337,22 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
             ));
         }
         // Up along the axis, across at safe_z, down along the axis: never two at once.
-        if at.z != safe {
+        if linked_in {
+            // The link ended on the chain's first point.
+        } else if at.z != safe {
             at = Vec3::new(at.x, at.y, safe);
             items.push(rapid(at));
         }
-        if (at.x, at.y) != (start.x, start.y) {
+        if !linked_in && (at.x, at.y) != (start.x, start.y) {
             at = Vec3::new(start.x, start.y, safe);
             items.push(rapid(at));
         }
         let stop = start.z.max(floor);
-        if stop < at.z {
+        if !linked_in && stop < at.z {
             at = Vec3::new(start.x, start.y, stop);
             items.push(rapid(at));
         }
-        if start.z < at.z {
+        if !linked_in && start.z < at.z {
             let pts = &path;
             match p.linking.entry {
                 // A single point (a drilled hole) is always a plunge.
@@ -357,7 +403,9 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
                 }
             }
         }
-        for (k, &q) in rest.iter().enumerate() {
+        // A link out replaces the chain's exit.
+        let kept = rest.len().saturating_sub(link_out.map_or(0, |l| l.exit));
+        for (k, &q) in rest.iter().take(kept).enumerate() {
             let shape = shapes.get(k + 1).copied().unwrap_or(Shape::Line);
             // A straight move of the chain up along the axis leaves the material (a waterline
             // loop's exit): it is fed like a plunge, the feed meant for moves along the axis.
@@ -371,7 +419,31 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
         if let Some(seconds) = chain.dwell {
             items.push(Item::Dwell { seconds });
         }
-        at = rest.last().copied().unwrap_or(start);
+        at = rest
+            .get(..kept)
+            .and_then(|r| r.last())
+            .copied()
+            .unwrap_or(start);
+        linked_in = false;
+        if let Some(l) = link_out {
+            // Down at the entry's feed, level and up at the cut feed.
+            let (_, down_feed) = descent(p);
+            let mut from = at;
+            for &q in &l.points {
+                let f = if q.z < from.z { down_feed } else { p.feeds.cut };
+                items.push(mv(
+                    MoveKind::Feed {
+                        f,
+                        class: FeedClass::Link,
+                    },
+                    q,
+                ));
+                from = q;
+            }
+            at = l.points.last().copied().unwrap_or(at);
+            linked_in = true;
+            continue;
+        }
         // Full retract: straight up to safe_z.
         if at.z < safe {
             at = Vec3::new(at.x, at.y, safe);
@@ -381,7 +453,179 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
     Ok(Linked {
         items,
         end: Pose::new(at, UnitVec3::Z),
+        diagnostics,
     })
+}
+
+/// A keep-down link may dip this far (mm) below the lower of its two ends: the rounding between
+/// a chain's own surface and the drop-cutter surface the link follows (a waterline vertex lies a
+/// margin outside its contour), never a way down to a floor below the chains.
+pub const KEEP_DOWN_BELOW: f64 = pathcraft_strategy::KEEP_DOWN_BELOW;
+
+/// Diagnostic: under `keep_down`, how many moves between chains still retract fully, and why
+/// (an info, so that no link is dropped silently).
+pub const KEEP_DOWN_RETRACTS: &str = "keep_down_retracts";
+
+/// Why moves between chains retract under `keep_down`, counted.
+#[derive(Debug, Default)]
+struct Refused {
+    /// Gaps between chains the strategy offered no link for.
+    unoffered: usize,
+    /// Links whose ends lie beyond the budget, or that do not end on the next chain.
+    budget: usize,
+    /// Links that dip below the lower of their ends.
+    below: usize,
+    /// Links with a descent steeper than the entry allows.
+    steep: usize,
+    /// Links linking cannot take as given (a dwell, an exit that is not a move straight up, a
+    /// non-finite point, an index past the chains).
+    other: usize,
+}
+
+/// The steepest descent (degrees from the plane) a keep-down link may make, and the feed of its
+/// descending moves: those of the operation's entry (a plunge entry: the tool's ramp limit at the
+/// plunge feed; a ramp or helix: its angle, within the tool's limit, at the ramp feed).
+fn descent(p: &LinkParams) -> (f64, f64) {
+    let ramp_feed = p.feeds.ramp.unwrap_or(p.feeds.plunge);
+    match p.linking.entry {
+        Entry::Plunge => (p.ramp_limit, p.feeds.plunge),
+        Entry::Ramp { angle } | Entry::Helix { angle, .. } => (angle.min(p.ramp_limit), ramp_feed),
+    }
+}
+
+/// The keep-down link taken after each of `chains` (in linking order), `None` where the chain
+/// retracts: every link the strategy offers that meets the conditions of the module note; and
+/// the info on the moves between chains that still retract.
+fn taken_links<'a>(
+    toolpath: &'a Toolpath,
+    chains: &[&Chain],
+    p: &LinkParams,
+) -> (Vec<Option<&'a Link>>, Vec<Diagnostic>) {
+    let mut out: Vec<Option<&Link>> = vec![None; chains.len()];
+    if p.linking.retract != Retract::KeepDown {
+        return (out, vec![]);
+    }
+    let gaps = chains.len().saturating_sub(1);
+    let note = |message: String| Diagnostic {
+        severity: Severity::Info,
+        code: KEEP_DOWN_RETRACTS,
+        pointer: format!("{}/linking/retract", p.op_pointer),
+        message,
+    };
+    let why = if toolpath.reorder {
+        Some("its cuts are reordered")
+    } else if p.linking.lead_in.is_some() || p.linking.lead_out.is_some() {
+        Some("it has leads")
+    } else {
+        None
+    };
+    if let Some(why) = why {
+        let notes = if gaps > 0 {
+            vec![note(format!(
+                "keep_down: the tool retracts fully between all {gaps} pairs of cuts because \
+                 {why}; links stay down only between the unreordered cuts of raster finishing \
+                 and waterline without leads"
+            ))]
+        } else {
+            vec![]
+        };
+        return (out, notes);
+    }
+    let budget = keep_down_budget(p.tool_radius);
+    let (steepest, _) = descent(p);
+    let mut refused = Refused::default();
+    let mut offered = vec![false; chains.len()];
+    for l in &toolpath.links {
+        let (Some(chain), Some(next)) = (chains.get(l.after), chains.get(l.after.wrapping_add(1)))
+        else {
+            refused.other += 1;
+            continue;
+        };
+        if let Some(o) = offered.get_mut(l.after) {
+            *o = true;
+        }
+        // The chain's last point the link keeps: at least its first.
+        let kept = chain
+            .points
+            .len()
+            .checked_sub(1)
+            .and_then(|n| n.checked_sub(l.exit));
+        let Some(&from) = kept.and_then(|k| chain.points.get(k)) else {
+            refused.other += 1;
+            continue;
+        };
+        // The moves the link replaces go straight up from there.
+        let dropped = kept.and_then(|k| chain.points.get(k..)).unwrap_or(&[]);
+        let straight_up = dropped
+            .windows(2)
+            .all(|w| matches!(w, [a, b] if a.x == b.x && a.y == b.y && b.z > a.z));
+        let finite = l.points.iter().all(|q| q.is_finite());
+        if chain.dwell.is_some() || !straight_up || !finite {
+            refused.other += 1;
+            continue;
+        }
+        let (Some(&to), Some(&start)) = (l.points.last(), next.points.first()) else {
+            refused.other += 1;
+            continue;
+        };
+        if to != start || (to.xy() - from.xy()).length() > budget {
+            refused.budget += 1;
+            continue;
+        }
+        let lowest = from.z.min(to.z) - KEEP_DOWN_BELOW;
+        if l.points.iter().any(|q| q.z < lowest) {
+            refused.below += 1;
+            continue;
+        }
+        let steep = std::iter::once(from)
+            .chain(l.points.iter().copied())
+            .zip(l.points.iter().copied())
+            .any(|(a, b)| descent_deg(a, b) > steepest);
+        if steep {
+            refused.steep += 1;
+            continue;
+        }
+        if let Some(slot) = out.get_mut(l.after) {
+            *slot = Some(l);
+        }
+    }
+    refused.unoffered = offered.iter().take(gaps).filter(|o| !**o).count();
+    let retracting = refused.unoffered + refused.budget + refused.below + refused.steep;
+    let mut notes = Vec::new();
+    if retracting + refused.other > 0 {
+        let mut parts = Vec::new();
+        for (n, what) in [
+            (refused.unoffered, "the operation offers no link (an operation that cuts along a surface says why in its `keep_down_withheld` note; others offer none)".to_owned()),
+            (refused.budget, format!("the cuts lie more than the keep-down budget of {} mm apart", budget)),
+            (refused.below, "the link would dip below both of its ends".to_owned()),
+            (refused.steep, format!("the link descends more steeply than the entry allows ({steepest}°)")),
+            (refused.other, "the link does not fit the cuts as given".to_owned()),
+        ] {
+            if n > 0 {
+                parts.push(format!("{n} where {what}"));
+            }
+        }
+        notes.push(note(format!(
+            "keep_down: the tool retracts fully between {} of {gaps} pairs of cuts: {}",
+            retracting + refused.other,
+            parts.join("; ")
+        )));
+    }
+    (out, notes)
+}
+
+/// How steeply the move from `a` to `b` descends along +Z, in degrees from the plane (0 for a
+/// level or rising move, 90 for a plunge).
+fn descent_deg(a: Vec3, b: Vec3) -> f64 {
+    let down = a.z - b.z;
+    if down <= 0.0 {
+        return 0.0;
+    }
+    let run = (b.xy() - a.xy()).length();
+    if run <= 0.0 {
+        return 90.0;
+    }
+    pathcraft_geom::m::atan2(down, run).to_degrees()
 }
 
 /// A lead: the points it adds before the chain's first point (lead-in) or after its last
