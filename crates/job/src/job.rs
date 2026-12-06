@@ -555,6 +555,8 @@ pub enum OpKind {
     Engrave(Engrave),
     Vcarve(Vcarve),
     Chamfer(Chamfer),
+    LaserLine(LaserLine),
+    LaserFill(LaserFill),
 }
 
 impl OpKind {
@@ -572,6 +574,8 @@ impl OpKind {
             OpKind::Engrave(_) => "engrave",
             OpKind::Vcarve(_) => "vcarve",
             OpKind::Chamfer(_) => "chamfer",
+            OpKind::LaserLine(_) => "laser_line",
+            OpKind::LaserFill(_) => "laser_fill",
         }
     }
 
@@ -744,6 +748,69 @@ pub enum ChamferSide {
     /// The regions are cut out (pockets, holes): the tool runs inside them and bevels the
     /// edges of the material around them.
     Inside,
+}
+
+/// A laser follows the selected curves of a drawing on centre, at a fixed focus height
+/// (`heights.top`, default the stock top), at `power` and the operation's cut feed: engraving
+/// in one pass, cutting in several, with the focus lowered by `focus_step` after each. Open
+/// curves run in the direction they are drawn, closed ones as loops from their first vertex.
+/// The operation's tool is a laser of the job's `lasers`; `feeds.rpm` is 0 (a laser has no
+/// spindle speed) and `feeds.plunge` is the feed of the focus steps.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LaserLine {
+    /// The beam's power while it burns, a fraction of the machine's full power, above 0 and at
+    /// most 1, within the laser's and the machine's power range.
+    pub power: f64,
+    /// How many times each curve is burnt; at least 1. Default: 1.
+    #[serde(default = "one_pass")]
+    pub passes: u32,
+    /// How far (mm) the focus is lowered after each pass, to follow a cut into the material;
+    /// at least 0. Default: 0 (every pass at the focus height).
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub focus_step: f64,
+}
+
+fn one_pass() -> u32 {
+    1
+}
+
+// Exact comparison: the field is left out of a file only when it holds the default itself.
+fn is_zero_f64(x: &f64) -> bool {
+    *x == 0.0
+}
+
+/// A laser fills the selected closed regions of a drawing with parallel raster lines at a fixed
+/// focus height (`heights.top`, default the stock top), back and forth, at `power` and the
+/// operation's cut feed. Each line runs `overscan` past the region at both ends with the beam
+/// off, so the head is at speed where it burns, and steps over to the next line there, with the
+/// beam off. The operation's tool is a laser of the job's `lasers`; `feeds.rpm` is 0.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LaserFill {
+    /// The beam's power while it burns, a fraction of the machine's full power, above 0 and at
+    /// most 1, within the laser's and the machine's power range.
+    pub power: f64,
+    /// Distance (mm) between raster lines; above 0. Default: half the laser's spot diameter,
+    /// so every point of the region, also where its boundary runs nearly along the lines, lies
+    /// within half a spot of a burnt line. Lines further apart than the spot leave unburnt
+    /// strips between them (a warning).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<f64>,
+    /// Line direction in degrees from +X, counter-clockwise seen from +Z. Default: 0.
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub angle: f64,
+    /// How far (mm) each line runs past the region at both ends with the beam off; at least 0.
+    /// Default: 2.
+    #[serde(default = "laser_overscan")]
+    pub overscan: f64,
+}
+
+/// The default `overscan` of `laser_fill` (mm).
+pub const LASER_OVERSCAN: f64 = 2.0;
+
+fn laser_overscan() -> f64 {
+    LASER_OVERSCAN
 }
 
 /// Clears the inside of the selected regions of a 2D part down to `heights.bottom`.

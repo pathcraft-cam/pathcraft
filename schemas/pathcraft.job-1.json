@@ -1143,6 +1143,67 @@
         "laser"
       ]
     },
+    "LaserFill": {
+      "description": "A laser fills the selected closed regions of a drawing with parallel raster lines at a fixed\nfocus height (`heights.top`, default the stock top), back and forth, at `power` and the\noperation's cut feed. Each line runs `overscan` past the region at both ends with the beam\noff, so the head is at speed where it burns, and steps over to the next line there, with the\nbeam off. The operation's tool is a laser of the job's `lasers`; `feeds.rpm` is 0.",
+      "type": "object",
+      "properties": {
+        "angle": {
+          "description": "Line direction in degrees from +X, counter-clockwise seen from +Z. Default: 0.",
+          "type": "number",
+          "format": "double"
+        },
+        "overscan": {
+          "description": "How far (mm) each line runs past the region at both ends with the beam off; at least 0.\nDefault: 2.",
+          "type": "number",
+          "format": "double",
+          "default": 2.0
+        },
+        "power": {
+          "description": "The beam's power while it burns, a fraction of the machine's full power, above 0 and at\nmost 1, within the laser's and the machine's power range.",
+          "type": "number",
+          "format": "double"
+        },
+        "spacing": {
+          "description": "Distance (mm) between raster lines; above 0. Default: half the laser's spot diameter,\nso every point of the region, also where its boundary runs nearly along the lines, lies\nwithin half a spot of a burnt line. Lines further apart than the spot leave unburnt\nstrips between them (a warning).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "power"
+      ]
+    },
+    "LaserLine": {
+      "description": "A laser follows the selected curves of a drawing on centre, at a fixed focus height\n(`heights.top`, default the stock top), at `power` and the operation's cut feed: engraving\nin one pass, cutting in several, with the focus lowered by `focus_step` after each. Open\ncurves run in the direction they are drawn, closed ones as loops from their first vertex.\nThe operation's tool is a laser of the job's `lasers`; `feeds.rpm` is 0 (a laser has no\nspindle speed) and `feeds.plunge` is the feed of the focus steps.",
+      "type": "object",
+      "properties": {
+        "focus_step": {
+          "description": "How far (mm) the focus is lowered after each pass, to follow a cut into the material;\nat least 0. Default: 0 (every pass at the focus height).",
+          "type": "number",
+          "format": "double"
+        },
+        "passes": {
+          "description": "How many times each curve is burnt; at least 1. Default: 1.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 1,
+          "minimum": 0
+        },
+        "power": {
+          "description": "The beam's power while it burns, a fraction of the machine's full power, above 0 and at\nmost 1, within the laser's and the machine's power range.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "power"
+      ]
+    },
     "Lead": {
       "oneOf": [
         {
@@ -1739,6 +1800,30 @@
           "additionalProperties": false,
           "required": [
             "chamfer"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "laser_line": {
+              "$ref": "#/$defs/LaserLine"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "laser_line"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "laser_fill": {
+              "$ref": "#/$defs/LaserFill"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "laser_fill"
           ]
         }
       ]
