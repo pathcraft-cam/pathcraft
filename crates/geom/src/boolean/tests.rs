@@ -1954,3 +1954,55 @@ fn a_long_run_of_segments_shorter_than_the_stitching_tolerance_is_not_bridged() 
         }
     }
 }
+
+/// Adaptive Z-level clearing on the corpus hemisphere: the tool's circle (radius 4) lay nearly on
+/// an arc of the material (the same radius, centres 8.8e-7 mm apart), and both met the next arc
+/// of the material at a shallow angle. That arc's end lay within `END_SNAP` of the circle, and
+/// its computed crossing with the circle came out 1.2e-6 mm along from it: two meeting points
+/// for one contact, pieces between them just longer than the stitching tolerance, and a boundary
+/// that could not be closed. The crossing is that end now (`isect`'s `runs_together`). The
+/// numbers are the failing level's, the rest of its boundary replaced by straight lines.
+#[test]
+fn a_circle_nearly_on_an_arc_meeting_the_next_at_a_shallow_angle_closes() {
+    let vert = |x: f64, y: f64, bulge: f64| Vertex { p: v(x, y), bulge };
+    let outer = Polyline::new(
+        vec![
+            vert(15.950000000000003, 46.800000000000004, -0.07042621236706449),
+            vert(15.635695054723858, 44.57961905840614, -0.33092574777909567),
+            vert(14.772255559259579, 39.88618099300693, 0.0),
+            vert(25.0, 39.88618099300693, 0.0),
+            vert(25.0, 46.800000000000004, 0.0),
+        ],
+        true,
+    )
+    .unwrap();
+    let a = [Region::new(outer, vec![]).unwrap()];
+    let circle = Polyline::new(
+        vec![
+            vert(14.772255548617071, 39.886180983098392, 0.9999999999999999),
+            vert(9.320909694977614, 45.741334984831305, 0.9999999999999999),
+        ],
+        true,
+    )
+    .unwrap();
+    let b = [Region::new(circle, vec![]).unwrap()];
+    let res = difference(&a, &b, OffsetLimits::default()).unwrap();
+    // What the circle covers of `a` is gone, the rest stays: the area of `a` less their
+    // overlap, measured on a grid of points.
+    let (lo, hi) = (v(9.0, 39.0), v(26.0, 47.5));
+    let n = 400;
+    let mut wrong = 0;
+    for i in 0..n {
+        for j in 0..n {
+            let p = v(
+                lo.x + (hi.x - lo.x) * (i as f64 + 0.5) / n as f64,
+                lo.y + (hi.y - lo.y) * (j as f64 + 0.5) / n as f64,
+            );
+            let want = inside(&a, p) && !inside(&b, p);
+            if inside(&res, p) != want {
+                wrong += 1;
+            }
+        }
+    }
+    assert_eq!(wrong, 0, "{wrong} of {} grid points", n * n);
+}

@@ -18,8 +18,16 @@ pub const POINT_EPS: f64 = 1e-7;
 /// A segment end this close (mm) to the other segment lies on it, and a crossing computed
 /// this close to such an end is that end ([`intersections_touching`]): near tangency the
 /// computed crossings move by up to about this much, and curves that run this close cross
-/// back and forth at points no computation places reliably.
+/// back and forth at points no computation places reliably. So is a crossing farther from the
+/// end (up to [`ALONG_SNAP`]) when both segments run within this of each other all the way
+/// between the two: where they meet at a shallow angle, an offset this small between them
+/// moves the crossing along them by more than itself.
 pub(crate) const END_SNAP: f64 = 1e-6;
+
+/// How far (mm) along the segments a computed crossing may lie from an end on the other
+/// segment and still be that end, when the two run within [`END_SNAP`] of each other between
+/// them ([`END_SNAP`]).
+const ALONG_SNAP: f64 = 100.0 * END_SNAP;
 
 /// A segment with its derived geometry, ready for repeated queries.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -225,12 +233,32 @@ fn meet(s: &Seg, t: &Seg, touch: bool) -> Vec<(Vec2, f64, f64)> {
     }
     for p in pts {
         if let (Some(u), Some(v)) = (s.param(p), t.param(p))
-            && !out.iter().any(|q| (q.0 - p).length() <= near)
+            && !out.iter().any(|q| {
+                (q.0 - p).length() <= near || (touch && runs_together(s, t, *q, (p, u, v)))
+            })
         {
             out.push((p, u, v));
         }
     }
     out
+}
+
+/// Whether the computed crossing `p` and the meeting point `q` (an end of one segment on the
+/// other, [`END_SNAP`]) are one meeting: at most [`ALONG_SNAP`] apart, with each segment
+/// within [`END_SNAP`] of the other at a quarter, the middle and three quarters of the way
+/// between them. Curves that run that close there are one within the tolerance, and the
+/// crossings between them are rounding (adaptive Z-level clearing on the corpus hemisphere: a
+/// tool circle nearly on an arc of the material, both meeting the next arc at a shallow angle,
+/// put the computed crossing 1.2e-6 mm from the end, and the boundary could not be closed).
+fn runs_together(s: &Seg, t: &Seg, q: (Vec2, f64, f64), p: (Vec2, f64, f64)) -> bool {
+    if (q.0 - p.0).length() > ALONG_SNAP {
+        return false;
+    }
+    [0.25, 0.5, 0.75].into_iter().all(|f| {
+        let on_s = s.at(q.1 + (p.1 - q.1) * f);
+        let on_t = t.at(q.2 + (p.2 - q.2) * f);
+        t.distance(on_s) <= END_SNAP && s.distance(on_t) <= END_SNAP
+    })
 }
 
 fn line_line(s: &Seg, t: &Seg, pts: &mut Vec<Vec2>) {
