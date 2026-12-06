@@ -7,19 +7,19 @@
     "edge_offset_mm": 0.03535533905932738,
     "operations": [
       {
-        "cutting_moves": 17945,
+        "cutting_moves": 18929,
         "descending_max": {
           "at": [
-            27.0,
-            49.0,
-            -11.68
+            26.912399999999998,
+            50.0,
+            -13.0356
           ],
-          "axial_depth_mm": 8.68,
+          "axial_depth_mm": 10.0356,
           "column": 1,
-          "deg": 86.10747051114024,
+          "deg": 54.73132372214941,
           "file": 0,
-          "line": 21887,
-          "mean_axial_depth_mm": 7.24764477115786
+          "line": 22827,
+          "mean_axial_depth_mm": 8.992332347093775
         },
         "max": {
           "at": [
@@ -31,13 +31,26 @@
           "column": 1,
           "deg": 160.65530799475755,
           "file": 0,
-          "line": 22160,
+          "line": 22724,
           "mean_axial_depth_mm": 9.020148195667138
         },
         "name": "shallow"
       },
       {
-        "cutting_moves": 15982,
+        "cutting_moves": 16059,
+        "descending_max": {
+          "at": [
+            22.94,
+            12.032,
+            -5.689
+          ],
+          "axial_depth_mm": 0.0,
+          "column": 1,
+          "deg": 0.0,
+          "file": 0,
+          "line": 25135,
+          "mean_axial_depth_mm": 0.0
+        },
         "max": {
           "at": [
             39.749,
@@ -48,7 +61,7 @@
           "column": 1,
           "deg": 16.041939711664483,
           "file": 0,
-          "line": 40037,
+          "line": 40628,
           "mean_axial_depth_mm": 0.12775398703182445
         },
         "name": "steep"
@@ -60,10 +73,10 @@
       "counts": {
         "unexpected_leftover": 8
       },
-      "moves": 40816,
+      "moves": 41403,
       "name": "T1",
       "pass": true,
-      "removed_volume_mm3": 42801.841534201485
+      "removed_volume_mm3": 42803.00270402614
     }
   ],
   "findings": [
@@ -199,7 +212,7 @@
     "max_gouge_mm": 0.0,
     "max_leftover_mm": 0.08471855944694795,
     "part_closed": true,
-    "removed_volume_mm3": 42801.841534201514,
+    "removed_volume_mm3": 42803.00270402611,
     "scallop_mm": 0.061957365736773795,
     "sweep_error_mm": 0.0,
     "tol_gouge_mm": 0.01,

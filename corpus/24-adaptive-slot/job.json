@@ -1,0 +1,111 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": {
+    "name": "24-adaptive-slot",
+    "notes": "A slot 11 mm wide and 41 mm long, 3 mm deep: the 6 mm end mill has 5 mm of room across it, so adaptive clearing cuts it as a trochoidal groove."
+  },
+  "machine": {
+    "ref": {
+      "id": "generic-grbl-300x300"
+    }
+  },
+  "tools": [
+    {
+      "id": "flat6",
+      "tool": {
+        "number": 1,
+        "name": "6 mm flat",
+        "cutter": {
+          "kind": "flat",
+          "d": 6
+        },
+        "flute_length": 20,
+        "shank_d": 6,
+        "stickout": 30,
+        "gauge_length": 70,
+        "flutes": 2,
+        "center_cutting": true
+      }
+    }
+  ],
+  "parts": [
+    {
+      "id": "plate",
+      "source": {
+        "path": "part.dxf",
+        "sha256": "cf04caf5d8673056209892470852379d5a8a1b21f2a09394c7c55062d95325d1",
+        "format": "dxf"
+      },
+      "transform": [
+        [
+          1,
+          0,
+          0,
+          15
+        ],
+        [
+          0,
+          1,
+          0,
+          13
+        ],
+        [
+          0,
+          0,
+          1,
+          12
+        ]
+      ]
+    }
+  ],
+  "setups": [
+    {
+      "id": "top",
+      "stock": {
+        "shape": {
+          "box": {
+            "min": [
+              0,
+              0,
+              0
+            ],
+            "max": [
+              60,
+              26,
+              12
+            ]
+          }
+        },
+        "material": "aluminium"
+      },
+      "wcs": {
+        "register": "G54",
+        "origin": {
+          "stock_corner": {
+            "x": "min",
+            "y": "min",
+            "z": "top"
+          }
+        }
+      },
+      "operations": [
+        {
+          "id": "clear",
+          "tool": "flat6",
+          "kind": {
+            "adaptive": {}
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 1200,
+            "plunge": 300
+          },
+          "heights": {
+            "bottom": -3
+          }
+        }
+      ]
+    }
+  ]
+}

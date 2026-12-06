@@ -60,6 +60,16 @@ impl Strategy for Engrave {
         let err = |code, field: &str, msg: String| {
             Err(StrategyError::new(code, format!("{op}{field}"), msg))
         };
+        if self.onto.is_some() {
+            // Projected onto a 3D part (M5.14): not planned yet, never planned as flat (rule 2).
+            return err(
+                code::UNSUPPORTED,
+                "/kind/engrave/onto",
+                "an engraving projected onto a 3D part is not implemented yet; remove `onto` to \
+                 engrave the stock top"
+                    .to_owned(),
+            );
+        }
         let h = ctx.heights;
         let tool = &ctx.tool;
         // The tip runs on the curves at the bottom: nothing an allowance could be left on
@@ -249,7 +259,7 @@ impl Strategy for Engrave {
 
 /// The `cut_width` diagnostic: the line's width at the surface for the tool and depth, its
 /// width at the bottom where the tool has a tip, and whether a cone's body cuts.
-fn width_message(tool: &pathcraft_tool::Tool, depth: f64, width: f64) -> String {
+pub(crate) fn width_message(tool: &pathcraft_tool::Tool, depth: f64, width: f64) -> String {
     let cutter = tool.effective_cutter();
     let mut m = format!(
         "tool T{} ({}, {} {}) cuts a line {} mm wide at the top, {} mm deep",
@@ -284,7 +294,7 @@ fn width_message(tool: &pathcraft_tool::Tool, depth: f64, width: f64) -> String 
 }
 
 /// A length to 0.001 mm, without trailing zeros.
-fn mm(x: f64) -> String {
+pub(crate) fn mm(x: f64) -> String {
     let s = format!("{x:.3}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s == "-0" {

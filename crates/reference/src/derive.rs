@@ -52,6 +52,18 @@ pub enum Removal {
 pub struct Cut {
     pub removal: Removal,
     pub bottom: f64,
+    /// The part the operation works on (`None`: no particular part, such as facing the whole
+    /// stock). On a nested sheet another part's standing outline stops it ([`Standing`]).
+    pub part: Option<String>,
+}
+
+/// The outline of every instance of one part on a nested sheet (issue #305): material that no
+/// other part's operation may remove. Rings in the workpiece frame's XY plane, even-odd, each
+/// holding the instance's true outline (arcs as polygons outside it).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Standing {
+    pub part: String,
+    pub rings: Vec<Vec<Vec2>>,
 }
 
 fn even_odd(rings: &[Vec<Vec2>], p: Vec2) -> bool {
@@ -74,6 +86,16 @@ fn even_odd(rings: &[Vec<Vec2>], p: Vec2) -> bool {
 }
 
 impl Cut {
+    /// Whether this cut lowers the point `p`, with `standing` the outlines of the instances
+    /// on a nested sheet: a cut of one part never removes another part's standing material.
+    /// A cut of no particular part (facing) is not stopped.
+    fn lowers(&self, p: Vec2, standing: &[Standing]) -> bool {
+        self.removes(p)
+            && !standing.iter().any(|s| {
+                self.part.as_ref().is_some_and(|own| *own != s.part) && even_odd(&s.rings, p)
+            })
+    }
+
     fn removes(&self, p: Vec2) -> bool {
         match &self.removal {
             Removal::Inside(r) => even_odd(r, p),
@@ -301,6 +323,18 @@ fn pinches(
 /// The part left of the box `stock` (workpiece frame) by `cuts`. Errors say what went wrong in
 /// words; nothing is approximated silently.
 pub fn derived_part(stock: Aabb3, cuts: &[Cut]) -> Result<Mesh, String> {
+    derived_part_standing(stock, cuts, &[])
+}
+
+/// [`derived_part`] on a nested sheet (issue #305, proposed): every instance of every part in
+/// `standing` stays standing against the operations of the other parts, so a cut into a
+/// neighbouring instance is a gouge. A part's own operations, and cuts of no particular part,
+/// remove from it as before.
+pub fn derived_part_standing(
+    stock: Aabb3,
+    cuts: &[Cut],
+    standing: &[Standing],
+) -> Result<Mesh, String> {
     let (zb, zt) = (stock.min.z, stock.max.z);
     let (x0, y0, x1, y1) = (stock.min.x, stock.min.y, stock.max.x, stock.max.y);
     if !(x1 > x0 && y1 > y0 && zt > zb) {
@@ -316,6 +350,9 @@ pub fn derived_part(stock: Aabb3, cuts: &[Cut]) -> Result<Mesh, String> {
         if let Removal::Inside(r) | Removal::Outside(r) = &c.removal {
             rings.extend(r.iter().cloned());
         }
+    }
+    for s in standing {
+        rings.extend(s.rings.iter().cloned());
     }
     // Tiles keep every face, and so every triangle, small: ear clipping fans long slivers
     // across a large face, and the oracle rasterises each triangle over its bounding box. Tile
@@ -372,7 +409,7 @@ pub fn derived_part(stock: Aabb3, cuts: &[Cut]) -> Result<Mesh, String> {
                 stock_area += t.iter().map(area).sum::<f64>();
                 let h = cuts
                     .iter()
-                    .filter(|c| c.removes(p))
+                    .filter(|c| c.lowers(p, standing))
                     .map(|c| c.bottom)
                     .fold(zt, f64::min);
                 (h > zb + 1e-9).then_some(h)
