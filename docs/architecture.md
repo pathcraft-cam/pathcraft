@@ -1748,12 +1748,14 @@ are decoded (bad base64, wrong lengths, non-finite numbers, indices out of range
 are errors, never a panic or a partial scene). Only drawing needs a GPU (feature `wgpu`), and wgpu's
 errors are caught through error scopes and shown. Nothing assumes a +Z tool axis: picking casts
 along the view direction, the origin and triad follow the frame's axes, the tool is drawn about its
-own axis (rule 7). Picking runs no command; a click runs one only in *Lay flat* (below). What a
-click and the hover pick is narrowed by the
-view's selection filter (the kinds of `view3d::filter::PickKind`: parts, contours, toolpath
-segments), view state that runs no command; while an operation's geometry is chosen it keeps to the
-kinds the operation can use and the filter from before comes back when the choosing ends
-(`view3d/filter.rs`). An operation's geometry is never typed: *Select geometry* in its editor starts
+own axis (rule 7). Picking runs no command; a click runs one only in *Lay flat* (below). Outside
+the geometry mode nothing filters what a click and the hover pick: the pick rules decide. The
+selection filter (owner, 2026-12-06) lives in the geometry mode: its banner shows one chip per kind
+of `view3d::filter::PickKind` the operation can use (a drill's circles and contours; circles are
+the drawing's full circles as `view.scene`'s `curve_circles` marks them, the ones drill drills),
+all on at the start of each choosing, none with one usable kind; a chip switched off leaves its kind
+out of the click and the hover (`view3d/filter.rs`). An operation's geometry is never typed:
+*Select geometry* in its editor starts
 a selection mode in which a click on a contour of its part adds or removes it, and the mode's *Done*
 puts the choice into the editor's form, which the editor's *Apply* sends as one edit, one undo step;
 the mode itself changes nothing. While it is on, the area the operation would cut with the contours
