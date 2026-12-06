@@ -2091,9 +2091,12 @@ generator it judges (D33):
   of every move (inverse time included) and the reconstructed pose path in its result, which
   engine tests compare with the IR (the oracle never reads the IR).
 
-**Which model judges (proposed, open: D68).** A setup with table workholding is judged on the
-heightmap as in v1, a rotary setup on the tri-dexel stock; cell sizes, caps, the holder
-finding's severity and every tolerance are the owner's.
+**Which model judges (D68).** A setup with table workholding is judged on the heightmap as in
+v1, a rotary setup on the tri-dexel stock. The owner's direction: every setup, whatever its
+workholding, moves to the tri-dexel stock once that stock is verified against the heightmap and
+performs comparably. The tri-dexel cell size, its caps, the severity of a holder or shank
+finding and the tolerances of the comparison are the owner's, decided in the oracle packages
+M6.7–M6.10 as every tolerance is (D33); those packages do not land without them.
 
 **Wrapped 2.5D (M7, D69).** `tool_axis: { "wrapped": { "joint": "A" } }`
 lays the drawing on the cylinder of the wrap radius `r_w` about the joint's axis (the stock
