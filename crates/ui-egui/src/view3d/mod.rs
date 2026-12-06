@@ -38,6 +38,7 @@ pub mod playback;
 pub mod region;
 pub mod scene;
 pub mod timeline;
+pub mod view_cube;
 
 use filter::PickKind;
 use filter::PickKinds;
@@ -51,7 +52,6 @@ use buffers::OpFocus;
 use buffers::OpSegments;
 use buffers::SceneBuffers;
 use camera::Camera;
-use camera::StandardView;
 use egui::Ui;
 use pathcraft_engine::CommandError;
 use pathcraft_engine::code;
@@ -346,6 +346,8 @@ pub struct View3d {
     /// A point the view was moved to (a located finding, M2.5), marked on the canvas until the
     /// scene reloads.
     marker: Option<[f64; 3]>,
+    /// The view cube's face, edge or corner under the pointer last frame (M2g.11).
+    cube_hover: Option<view_cube::Target>,
     #[cfg(feature = "wgpu")]
     status: Arc<std::sync::Mutex<gpu::GpuStatus>>,
     /// Simulation playback (M2.6), when loaded.
@@ -440,6 +442,7 @@ impl View3d {
             aspect: 1.5,
             gpu: false,
             marker: None,
+            cube_hover: None,
             #[cfg(feature = "wgpu")]
             status: Arc::default(),
             playback: None,
@@ -1162,26 +1165,6 @@ impl View3d {
             {
                 self.fit();
             }
-            for v in StandardView::ALL {
-                let icon = match v {
-                    StandardView::Top => Icon::ViewTop,
-                    StandardView::Front => Icon::ViewFront,
-                    StandardView::Right => Icon::ViewRight,
-                    StandardView::Iso => Icon::ViewIso,
-                };
-                if ui
-                    .add_enabled(ready, button(icon, v.label()))
-                    .on_hover_text(crate::actions::with_shortcut(
-                        ui.ctx(),
-                        v.tooltip(),
-                        v.label(),
-                    ))
-                    .clicked()
-                {
-                    self.camera.set_view(v);
-                    self.fit();
-                }
-            }
             crate::theme::divider(ui);
             ui.add_enabled(ready, egui::Checkbox::new(&mut self.show_part, "Part"));
             ui.add_enabled(ready, egui::Checkbox::new(&mut self.show_stock, "Stock"));
@@ -1337,6 +1320,7 @@ impl View3d {
         self.paint_marks(ui, rect);
         self.paint_marker(ui, rect);
         self.paint_picks(ui, rect);
+        self.cube_ui(ui, rect);
         self.paint_overlay(ui, rect);
         self.filter_ui(ui, rect);
         self.playback_bar(ui, rect);
@@ -1824,7 +1808,10 @@ mod filter_button;
 mod overlay;
 pub use filter_button::FILTER;
 pub use filter_button::filter_rect;
+pub use overlay::BANNER_MIN;
+pub use overlay::VIEW_CUBE;
 pub use overlay::ViewNotice;
+pub use overlay::banner_rect;
 pub use overlay::triad_rect;
 
 #[cfg(test)]
@@ -1835,6 +1822,9 @@ pub(crate) mod playback_tests;
 
 #[cfg(test)]
 mod pick_tests;
+
+#[cfg(test)]
+mod cube_tests;
 
 #[cfg(test)]
 mod filter_tests;

@@ -50,13 +50,15 @@ fn inspector_view(h: &Harness<'_, Shell>) -> egui::Rect {
     egui::Rect::from_x_y_ranges(x..=x + 400.0, top..=bottom)
 }
 
-/// In a long editor at 800 × 600 (the pocket with its Advanced section open), *Apply* and
-/// *Reset all* stay in the inspector's view wherever it is scrolled: at the top of the form, with
+/// In a long editor at 800 × 600 (the pocket with its Advanced section open, a field changed),
+/// *Apply* and *Reset all* stay in the inspector's view wherever it is scrolled: at the top of the form, with
 /// fields running on below them, and at its end.
 #[test]
 fn the_buttons_stay_in_view_in_a_long_editor_at_800x600() {
     let mut h = pocket_job();
     click(&mut h, "Advanced operation fields");
+    // A change, so that Apply and Reset all show (M2g.5's footer rule as the owner set it).
+    type_into(&mut h, "Step down (mm)", "1.5");
     resize(&mut h, SMALL);
     let view = inspector_view(&h);
     let role = egui::accesskit::Role::ComboBox;
@@ -80,6 +82,7 @@ fn the_buttons_stay_in_view_in_a_long_editor_at_800x600() {
     // The same in the setup's editor, opened from its node in the job tree (M2b.17).
     click(&mut h, "Properties of top");
     open_advanced(&mut h, "Advanced setup fields");
+    type_into(&mut h, "Stock size (mm) x", "123");
     h.get_by_label("Stock size (mm) x").scroll_to_me();
     h.run();
     let view = inspector_view(&h);
@@ -101,19 +104,24 @@ fn an_existing_items_reset_all_drops_the_edits_and_runs_no_command() {
     let mut h = pocket_job();
     assert_eq!(changed_fields(&h), Vec::<String>::new());
     h.get_by_label(SAVED);
-    let reset = h.get_by_label("Reset all: operation");
-    assert!(reset.accesskit_node().is_disabled(), "nothing to reset");
+    // Nothing to reset or apply: neither button shows; Close does.
+    assert!(
+        h.query_by_label("Reset all: operation").is_none(),
+        "nothing to reset"
+    );
+    assert!(
+        h.query_by_label("Apply operation").is_none(),
+        "nothing to apply"
+    );
+    h.get_by_label("Close operation");
     assert!(h.query_by_label_contains("Revert").is_none());
 
     type_into(&mut h, "Step down (mm)", "1.5");
     assert_eq!(changed_fields(&h), ["Step down (mm)"]);
     assert!(!shown(&h, OLD_MARK));
     h.get_by_label(UNSAVED);
-    assert!(
-        !h.get_by_label("Reset all: operation")
-            .accesskit_node()
-            .is_disabled()
-    );
+    h.get_by_label("Reset all: operation");
+    h.get_by_label("Apply operation");
     let n = h.state().log().len();
     let selection = h.state().ws.selection.clone();
     click(&mut h, "Reset all: operation");
@@ -131,7 +139,7 @@ fn an_existing_items_reset_all_drops_the_edits_and_runs_no_command() {
         h.query_by_label_contains("Inspector: Operation pocket")
             .is_some()
     );
-    h.get_by_label("Apply operation");
+    assert!(h.query_by_label("Apply operation").is_none());
 
     // Applied, the mark goes: the form loads again from the changed job.
     type_into(&mut h, "Step down (mm)", "1.5");
@@ -236,7 +244,10 @@ fn a_new_items_editor_has_add_reset_all_and_close() {
             !h.get_by_label(close).accesskit_node().is_disabled(),
             "{close} before a change"
         );
-        assert!(h.get_by_label(&reset).accesskit_node().is_disabled());
+        assert!(
+            h.query_by_label(&reset).is_none(),
+            "{reset} before a change"
+        );
         assert!(h.query_by_label_contains("Revert").is_none(), "{heading}");
         // Unchanged, Close closes at once.
         let n = h.state().log().len();
@@ -390,11 +401,8 @@ fn every_editor_of_the_job_tree_has_the_footer_mark_and_checks() {
         );
         h.get_by_label(SAVED);
         assert!(h.query_by_label_contains("Revert").is_none(), "{heading}");
-        // Reset all has nothing to drop yet; Close closes any time.
-        assert!(
-            h.get_by_label(&reset).accesskit_node().is_disabled(),
-            "{reset}"
-        );
+        // Reset all has nothing to drop yet and does not show; Close closes any time.
+        assert!(h.query_by_label(&reset).is_none(), "{reset}");
         assert!(
             !h.get_by_label(close).accesskit_node().is_disabled(),
             "{close}"
@@ -413,10 +421,7 @@ fn every_editor_of_the_job_tree_has_the_footer_mark_and_checks() {
         assert_eq!(changed_fields(&h), [field], "{heading}");
         assert!(!shown(&h, OLD_MARK));
         h.get_by_label(UNSAVED);
-        assert!(
-            !h.get_by_label(&reset).accesskit_node().is_disabled(),
-            "{reset}"
-        );
+        h.get_by_label(&reset);
 
         // Reset all: the edits, their marks and problems gone, no command, the editor open.
         click(&mut h, &reset);

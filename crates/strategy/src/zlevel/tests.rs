@@ -530,17 +530,55 @@ fn material_left_above_an_entry_raises_it() {
     let swept = vec![Swept::new(8.0, 3.0, segs, 3.0)];
     let flat = |rho: f64| (rho <= 3.0).then_some(0.0);
     assert_eq!(
-        material_top(&swept, 10.0, Vec2::new(0.0, 5.0), 3.0, &flat),
+        material_top(&swept, 10.0, Vec2::new(0.0, 5.0), 3.0, &flat, None),
         8.0
     );
     assert_eq!(
-        material_top(&swept, 10.0, Vec2::new(1.0, 5.0), 3.0, &flat),
+        material_top(&swept, 10.0, Vec2::new(1.0, 5.0), 3.0, &flat, None),
         10.0
     );
     // A ball leaves its profile: at the edge of its reach the material stands up to its radius.
     let ball = |rho: f64| (rho <= 3.0).then(|| 3.0 - (9.0 - rho * rho).sqrt());
-    let t = material_top(&swept, 20.0, Vec2::new(0.0, 5.0), 3.0, &ball);
+    let t = material_top(&swept, 20.0, Vec2::new(0.0, 5.0), 3.0, &ball, None);
     assert!((t - 11.0).abs() < 1e-9, "{t}");
+}
+
+/// Review A4: a footprint reaching past the stock's outline counts only its points inside it.
+/// The entry at x = 1 sees the stock top while the stock runs on past the path's reach; with the
+/// stock ending at x = 3, every point of it under the tool was cut to 8. A footprint wholly
+/// beside the stock has no material at all: the stock's bottom.
+#[test]
+fn material_beside_the_stock_does_not_count() {
+    let left = Track::lines(vec![Vec2::new(0.0, 0.0), Vec2::new(0.0, 10.0)]);
+    let mut segs = Vec::new();
+    segments(&left, &mut segs);
+    let swept = vec![Swept::new(8.0, 3.0, segs, 3.0)];
+    let flat = |rho: f64| (rho <= 3.0).then_some(0.0);
+    let wide = Aabb3 {
+        min: v3(-20.0, -20.0, -5.0),
+        max: v3(20.0, 20.0, 10.0),
+    };
+    let narrow = Aabb3 {
+        max: v3(3.0, 20.0, 10.0),
+        ..wide
+    };
+    let e = Vec2::new(1.0, 5.0);
+    assert_eq!(material_top(&swept, 10.0, e, 3.0, &flat, Some(&wide)), 10.0);
+    assert_eq!(
+        material_top(&swept, 10.0, e, 3.0, &flat, Some(&narrow)),
+        8.0
+    );
+    let beside = Vec2::new(10.0, 5.0);
+    assert_eq!(
+        material_top(&swept, 10.0, beside, 3.0, &flat, Some(&narrow)),
+        -5.0
+    );
+    // Before any level, inside the stock: the top; beside it: the bottom.
+    assert_eq!(material_top(&[], 10.0, e, 3.0, &flat, Some(&narrow)), 10.0);
+    assert_eq!(
+        material_top(&[], 10.0, beside, 3.0, &flat, Some(&narrow)),
+        -5.0
+    );
 }
 
 #[test]

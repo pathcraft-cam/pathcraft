@@ -309,8 +309,10 @@ never a hard-coded height, and rotary joints move only on it (§6).
 only along the tool axis (a retract, or a descent that stops 1.0 mm above the simulated stock)
 or only across it at `safe_z`, never both: some controllers move each axis independently during
 G0 ("dog-leg", [oracle.md](oracle.md) §2), and a single-axis or constant-height rapid cannot
-dog-leg into anything. `retract: keep_down` links (D77) are feed moves (G1, within the machine's
-feed limits) between two consecutive cuts of one drop-cutter or waterline operation, which the
+dog-leg into anything. On a rotary setup a G0 may also move its axes in any order while the
+whole tool stays on or beyond the clearance surface, and an index rotation is a G0 with the
+rotary word alone (D64, §12.1). `retract: keep_down` links (D77) are feed moves (G1, within the
+machine's feed limits) between two consecutive cuts of one drop-cutter or waterline operation, which the
 oracle checks like any cut. A link follows the drop-cutter surface of the part plus its
 allowance, never a chord across it; beside a near-vertical wall a waterline link instead runs
 across at the upper level, checked clear of the part like a loop's move, and straight down
@@ -363,6 +365,22 @@ order they start in the file) or `regions` (indices over the regions the closed 
 into, even-odd, in the order of their outer curves). The strategies (`strategy::planar`) and the
 verification reference (`reference::select`) implement these rules independently (see "What a
 2D job is verified against").
+
+**Engraved text (D78, M5.4).** An `engrave` operation's geometry may be a `text` selection
+instead of a drawing's curves (additive, D27): its content, `font`, `size` (the cap height in
+mm), spacing, alignment and position in the setup's workpiece frame. The text is laid out into
+curves that `engrave` follows as it follows a drawing's.
+
+* `font` is a file stem. The engine resolves it under `PATHCRAFT_FONTS_DIR` through its host's
+  file access, as `part.import` reads files, so the L0–L5 crates stay without `std::fs`. An
+  unset directory or no font file of that stem is a `font_missing` error naming the stem: fonts
+  are never committed (rule 8), so there is no fallback.
+* The file's extension chooses the reader: `.svg` is an SVG 1.1 font (`<font>` with `<glyph d
+  horiz-adv-x>`, W3C SVG 1.1 §20), its path data parsed as the SVG import parses paths; `.jhf`
+  is Hershey's fixed-column format. A stem with a file of each format is an error naming both,
+  never a silent choice (rule 2).
+* The reference derives no part for `engrave`, text included, so a setup with engraved text
+  needs its `verify_part` (see "What a 2D job is verified against").
 
 **Nesting.** A setup's `nesting` holds the instances of parts on its stock and the parameters
 a packing keeps. The packing is a random search, so its result is data of the job: every
@@ -1101,6 +1119,7 @@ Dialect {
   (`F1200`, `F333.3`). Integer feeds would round inch feeds by up to 4 % and computed feeds
   (feed modulation, inverse time) up, past limits the oracle checks exactly; so the post
   rounds to nearest and checks the rounded feed against the machine limit before writing it.
+  An inverse-time `F` (`G93`, M7) has `decimals.feed_inverse` places, 3 (D67, §12.1).
 * **Number formatting**: a single function `fmt_fixed(x, decimals)` built on Rust's `core::fmt`,
   which formats exactly and the same on every platform. Negative zero becomes `0`.
   Trailing zeros are trimmed per dialect.
@@ -1768,7 +1787,13 @@ are decoded (bad base64, wrong lengths, non-finite numbers, indices out of range
 are errors, never a panic or a partial scene). Only drawing needs a GPU (feature `wgpu`), and wgpu's
 errors are caught through error scopes and shown. Nothing assumes a +Z tool axis: picking casts
 along the view direction, the origin and triad follow the frame's axes, the tool is drawn about its
-own axis (rule 7). Picking runs no command; a click runs one only in *Lay flat* (below). What a
+own axis (rule 7). The camera is orthographic, the frame's Z up, with no roll (the owner,
+2026-12-06). It is turned by dragging and by the **view cube** in the canvas's top left corner
+(`view3d/view_cube.rs`, M2g.11): each of its 6 faces, 12 edges and 8 corners looks from there in the
+workpiece frame, never the machine's, and fits; each is a button by its name in the accessibility
+tree (*Top*, *Top front*, *Iso* for the top front right corner), the triad's arrows start at its
+centre, and the banners over the canvas keep out of its square (`triad_rect`, `banner_rect`). The
+keys F and 1 to 4 stay. Picking runs no command; a click runs one only in *Lay flat* (below). What a
 click and the hover pick is narrowed by the
 view's selection filter (the kinds of `view3d::filter::PickKind`: parts, contours, toolpath
 segments), view state that runs no command; while an operation's geometry is chosen it keeps to the
@@ -1972,9 +1997,8 @@ location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 5-axis 
 ### 12.1 The 4th axis (M6, M7)
 
 The design the packages of M6 and M7 build ([roadmap.md](roadmap.md)), for a machine with one
-part-side rotary joint: A about X in the corpus, any direction in the code. Q1–Q7 label this
-section's open owner questions; each becomes a `Dn` when it is filed, and a package that builds
-on one waits for its answer.
+part-side rotary joint: A about X in the corpus, any direction in the code. The owner's
+decisions behind it are D44 and D63–D69, each named at the rule it sets.
 
 **One rotary joint (`kin`, M6).** With the part-side motion `P(q)` (the turn about the joint's
 pivot line by its angle), `fk` gives the tip `P(q)⁻¹·x` and the axis `P(q)⁻¹·(+Z)` for linear
@@ -1992,7 +2016,7 @@ values `x`: at A = +90° about +X the tool axis is workpiece +Y.
 * **Round trip.** `kin::fk` of the joint values the post writes and `oracle::fk` of the values
   the reader returns agree within 1e-6 mm; the two share only `kin`'s data types (§2). The
   written values differ from the IR pose by rounding only (below).
-* **Where the axis is (proposed, open: D63).** A setup with rotary workholding has its WCS
+* **Where the axis is (D63).** A setup with rotary workholding has its WCS
   origin on the joint's axis: the operator zeroes the two axes across it on the centreline, as
   is usual on a 4th axis, and an origin off the axis is `invalid_value`. The chain's pivot in
   WCS terms is then the origin, a rotary program needs no `wcs_hint`, and it does not depend on
@@ -2000,7 +2024,7 @@ values `x`: at A = +90° about +X the tool axis is workpiece +Y.
   the axis in machine coordinates, for the envelope and machine-frame keep-outs only. Reason: a
   program computed from an assumed distance between origin and axis is wrong by that distance,
   turned, when the operator zeroes elsewhere, and the oracle cannot see it (§5, the tool-change
-  note). Alternative: the offset from origin to axis as job data.
+  note).
 
 **Removable units (D44)** enter the formats as §3 says (`removable`, `body`, `rotary_mounted`;
 additive, D27). The body is a machine-frame keep-out for linking and one of the oracle's
@@ -2017,13 +2041,16 @@ the oracle's input: a plane, or a cylinder (a point, the axis, `safe_r`) about t
 * The stock and every workpiece-frame fixture lie within `safe_r` of the axis (an error
   otherwise), so the part turns freely under a tool on the surface. Rotary workholding requires
   a cylinder, table workholding a plane.
-* **Defaults and rapids (proposed, open: D64).** `safe_r` defaults to the largest distance from
-  the axis of the stock, the workpiece-frame fixtures and the tops of the machine-frame
-  keep-outs, plus 5 mm; `clearance_r` defaults to `safe_r` (both fields become optional:
-  additive). The strict rapid policy (§3) gains one case: a G0 moves only along the tool axis,
-  or keeps the whole tool on or beyond the clearance surface in whatever order its axes move.
-  On a cylinder those are X, Y and the rotary joint at or above the tangent height. An index
-  rotation is a G0 with the rotary word alone.
+* **Defaults and rapids (D64).** `safe_r` defaults to the largest distance from the axis of
+  the stock, the workpiece-frame fixtures and the tops of the machine-frame keep-outs, plus
+  5 mm; `clearance_r` defaults to `safe_r` (both fields are optional, an additive change, D27).
+  The strict rapid policy (§3) has one more case: a G0 moves only along the tool axis, or keeps
+  the whole tool on or beyond the clearance surface in whatever order its axes move. On a
+  cylinder those are X, Y and the rotary joint at or above the tangent height. An index
+  rotation is a G0 with the rotary word alone. Reason: a tool wholly on or beyond the surface
+  cannot reach the stock, the part or a workpiece-frame fixture however the controller orders
+  the axes, since only these are bound to lie within `safe_r`; machine-frame keep-outs stay with
+  the oracle's fixture check (`fixture_contact`, [oracle.md](oracle.md) §2).
 
 **`Indexed` (M6).** `tool_axis: { "indexed": { "joints": { "A": 60 } } }`.
 
@@ -2036,7 +2063,7 @@ the oracle's input: a plane, or a cylinder (a point, the axis, `safe_r`) about t
   `Indexed` block per run of operations at one position, a `Reorient` (with the angle as its
   hint) between positions, on the clearance surface. `ir::validate` checks that the axis
   changes only there and that arcs lie normal to it.
-* **Drawings (proposed, open: D65).** A 2D operation at an index reads its drawing in the
+* **Drawings (D65).** A 2D operation at an index reads its drawing in the
   operation frame: the drawing's plane is the plane normal to the tool axis, through the
   rotary axis, so one drawing serves every face of a prism. A rotary setup is verified against
   its `verify_part` or its 3D operations' part; without either it is `unsupported` (the derived
@@ -2053,7 +2080,7 @@ dialect is `unsupported`.
 * **Exact index angles.** An index angle must be a multiple of the dialect's angular
   resolution (0.001°), otherwise the post returns an error naming the nearest angles: a rounded
   index would turn every cut of the operation, and rounding moves nothing silently (rule 2).
-* **Wrap and rollover (proposed, open: D66).** The posts write for `wrap: Continuous` only: the
+* **Wrap and rollover (D66).** The posts write for `wrap: Continuous` only: the
   word is the unwrapped angle, and the controller moves the joint linearly to it (A720 is two
   turns). `Shortest` and `Signed` controllers are `unsupported` until one is verified. Each
   file commands every rotary joint its setup uses in its first rapid on the clearance surface
@@ -2062,7 +2089,7 @@ dialect is `unsupported`.
   `ρ · 0.0005° · π/180` at distance ρ from the axis. The post checks, per move, that this, the
   linear rounding and the subdivision bound together stay within `linearize_tol`, and returns
   an error otherwise.
-* **Feed (proposed, open: D67).** M6 writes no rotary feed: rotary joints move in rapids only.
+* **Feed (D67).** M6 writes no rotary feed: rotary joints move in rapids only.
   M7 writes a feed move with rotary motion in inverse time: `G93` before a run of such moves,
   `F = f / L` on every line (f: the IR's tip feed, L: the move's tip path length in the
   workpiece frame, so F is 1/min), `G94` again before any other feed move. F gets
@@ -2090,11 +2117,14 @@ generator it judges (D33):
   of every move (inverse time included) and the reconstructed pose path in its result, which
   engine tests compare with the IR (the oracle never reads the IR).
 
-**Which model judges (proposed, open: D68).** A setup with table workholding is judged on the
-heightmap as in v1, a rotary setup on the tri-dexel stock; cell sizes, caps, the holder
-finding's severity and every tolerance are the owner's.
+**Which model judges (D68).** A setup with table workholding is judged on the heightmap as in
+v1, a rotary setup on the tri-dexel stock. The owner's direction: every setup, whatever its
+workholding, moves to the tri-dexel stock once that stock is verified against the heightmap and
+performs comparably. The tri-dexel cell size, its caps, the severity of a holder or shank
+finding and the tolerances of the comparison are the owner's, decided in the oracle packages
+M6.7–M6.10 as every tolerance is (D33); those packages do not land without them.
 
-**Wrapped 2.5D (M7) (proposed, open: D69).** `tool_axis: { "wrapped": { "joint": "A" } }`
+**Wrapped 2.5D (M7, D69).** `tool_axis: { "wrapped": { "joint": "A" } }`
 lays the drawing on the cylinder of the wrap radius `r_w` about the joint's axis (the stock
 radius; an optional `radius` would be additive): the drawing's first coordinate runs along the
 axis, the second is arc length at `r_w`, heights are radial distances from that cylinder.

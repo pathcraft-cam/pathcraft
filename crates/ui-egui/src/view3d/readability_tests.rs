@@ -352,8 +352,9 @@ fn an_operation_is_shown_alone_from_the_legend_and_the_tree() {
     assert_eq!(hits, std::collections::BTreeSet::from(["op-1".to_owned()]));
 }
 
-/// M2b.21 (V1): the standard views and Fit carry their names where the view has room, and at
-/// the least window show their icons alone, their names still their accessibility labels.
+/// M2b.21 (V1): Fit carries its name where the view has room, and at the least window shows its
+/// icon alone, its name still its accessibility label; the standard views are the view cube's
+/// buttons by the same names (M2g.11).
 #[test]
 fn the_view_buttons_carry_their_names() {
     for (size, labelled) in [([1280.0, 800.0], true), ([800.0, 600.0], false)] {
@@ -368,7 +369,16 @@ fn the_view_buttons_carry_their_names() {
         h.state_mut().refresh();
         h.run();
         h.run();
-        for name in ["Fit", "Top", "Front", "Right", "Iso"] {
+        // The standard views are the view cube's (M2g.11), buttons by their names off the row.
+        for name in ["Top", "Front", "Right", "Iso"] {
+            assert!(
+                !h.get_by_role_and_label(Role::Button, name)
+                    .accesskit_node()
+                    .is_disabled()
+            );
+        }
+        {
+            let name = "Fit";
             let b = h.get_by_role_and_label(Role::Button, name);
             assert!(!b.accesskit_node().is_disabled(), "{name}");
             let r = b.rect();

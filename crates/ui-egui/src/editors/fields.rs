@@ -1176,9 +1176,10 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
             .tooltip(
                 "Full: up to the safe height before every move across (the strict rapid \
                  policy). Keep down: raster finishing and waterline feed along the part's \
-                 surface between nearby cuts instead (within three tool diameters); other \
-                 operations retract fully. Minimum is part of the format but not implemented \
-                 yet: Calculate reports it.",
+                 surface between nearby cuts instead (within three tool diameters), and a \
+                 profile goes down from one level of a closed loop to the next without \
+                 lifting; other moves retract fully. Minimum is part of the format but not \
+                 implemented yet: Calculate reports it.",
             ),
     );
     advanced.push(Field::section("Entry and linking", linking));
