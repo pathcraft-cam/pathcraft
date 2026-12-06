@@ -312,11 +312,13 @@ G0 ("dog-leg", [oracle.md](oracle.md) §2), and a single-axis or constant-height
 dog-leg into anything. On a rotary setup a G0 may also move its axes in any order while the
 whole tool stays on or beyond the clearance surface, and an index rotation is a G0 with the
 rotary word alone (D64, §12.1). `retract: keep_down` links (D77) are feed moves (G1, within the
-machine's feed limits) between two consecutive cuts of one drop-cutter or waterline operation, which the
-oracle checks like any cut. A link follows the drop-cutter surface of the part plus its
-allowance, never a chord across it; beside a near-vertical wall a waterline link instead runs
-across at the upper level, checked clear of the part like a loop's move, and straight down
-onto the next level. Its ends lie at most three tool diameters apart, measured in the plane,
+machine's feed limits) between two consecutive cuts of one drop-cutter, waterline or pocket
+operation, which the oracle checks like any cut. A link follows the drop-cutter surface of the
+part plus its allowance, never a chord across it; beside a near-vertical wall a waterline link
+instead runs across at the upper level, checked clear of the part like a loop's move, and
+straight down onto the next level. A pocket link joins the last cut of a level in an area to
+the next level's first cut only: across at the upper level inside the area that level left cut
+(the zone, or a rest piece's tool-centre area), and straight down onto the next cut. Its ends lie at most three tool diameters apart, measured in the plane,
 and its straight way in the plane stays inside the operation's boundary. No point of it lies
 more than 0.01 mm below the lower of its two ends, both of which the operation's own cuts
 reach, so no link move, level and rising ones included, cuts deeper below the stock top than

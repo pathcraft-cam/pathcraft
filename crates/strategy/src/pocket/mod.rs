@@ -48,6 +48,17 @@
 //! the material level order would leave it (`order`); feed modulation then measures each level's
 //! chains on that level's own material, in the order they are cut.
 //!
+//! **Keep-down links** (`retract: keep_down`, `pocket_links`). After the last chain that cuts an
+//! area at a level (the region's zone; for a rest pocket, a piece's tool-centre area), the pocket
+//! offers a link onto the next chain of the same region when that one starts at a lower level:
+//! across at the level's depth to above its first point, then straight down to it. The way across
+//! stays inside the area (`Area::holds`, on its boundaries traced inside it), which that level
+//! has just cut entirely, every point of the area within the tool's reach from the tip up; so the
+//! tool crosses no island and no wall. Chains of one level get no link: between them a zigzag
+//! leaves strips uncut. The descent replaces the next chain's plunge and runs at its feed;
+//! linking refuses it where the entry is a ramp or a helix (steeper than the entry allows) or the
+//! ends lie farther apart than its budget, and the tool retracts as before.
+//!
 //! **Cleared levels** (`Cleared`). Without `rest`, a region's top levels that hold no material
 //! within the tool's reach are skipped (`cleared_levels`, an info naming them; `nothing_to_cut`,
 //! a warning, when every level of every region goes). The reach is the region's opening by the
@@ -76,6 +87,7 @@ mod tests;
 use crate::Chain;
 use crate::Context;
 use crate::Diagnostic;
+use crate::Link;
 use crate::Plan;
 use crate::Severity;
 use crate::Strategy;
@@ -315,6 +327,10 @@ impl Strategy for Pocket {
         };
         let mut regions_cleared = 0usize;
         let mut chains = Vec::new();
+        // Under `keep_down`: per chain, the area it leaves cut at its level and whether it is
+        // the last chain to cut there (module note, keep-down links).
+        let mut areas: Vec<Area> = Vec::new();
+        let mut cuts: Vec<Cuts> = Vec::new();
         let mut crumbs: Vec<(f64, Vec2, f64)> = Vec::new();
         let mut budget = MAX_POINTS;
         let mut tally = Tally::default();
@@ -379,6 +395,7 @@ impl Strategy for Pocket {
                     &mut budget,
                     &mut chains,
                     &mut crumbs,
+                    ctx.keep_down.then_some((&mut areas, &mut cuts)),
                 )
                 .map_err(|e| match e {
                     RestError::Geom(e) => geo(format!("region {ri}: rest machining: {e}")),
@@ -416,9 +433,18 @@ impl Strategy for Pocket {
                 None => ctx.stock.max.z.max(top),
             };
             let first = chains.len();
+            let area = if ctx.keep_down {
+                areas.push(Area::new(&zone, &mut budget).map_err(big)?);
+                Some(areas.len() - 1)
+            } else {
+                None
+            };
             for &z in levels.get(skip..).unwrap_or_default() {
-                for (p, room) in &paths {
+                for (j, (p, room)) in paths.iter().enumerate() {
                     let room = *room;
+                    if ctx.keep_down {
+                        cuts.push(area.map(|a| (a, j + 1 == paths.len())));
+                    }
                     let (points, bends) = p.lift(z);
                     chains.push(Chain {
                         points,
@@ -485,16 +511,100 @@ impl Strategy for Pocket {
                 "no region of the selection is wide enough for the tool".to_owned(),
             );
         }
+        let links = if ctx.keep_down && cuts.len() == chains.len() {
+            pocket_links(&chains, &cuts, &areas)
+        } else {
+            Vec::new()
+        };
         Ok(Plan {
             toolpath: Toolpath {
                 axis,
                 chains,
                 reorder: true,
-                links: Vec::new(),
+                links,
             },
             diagnostics,
         })
     }
+}
+
+/// Per chain, for keep-down links: the area it leaves cut at its level (an index into the
+/// areas) and whether it is the last chain to cut there.
+type Cuts = Option<(usize, bool)>;
+
+/// An area a level leaves cut, for keep-down links: the edges of its boundaries traced inside it
+/// (chords of arcs that never leave it, as the rings are traced).
+struct Area(Edges);
+
+impl Area {
+    fn new(regions: &[Region], budget: &mut usize) -> Result<Area, String> {
+        let mut edges = Vec::new();
+        for r in regions {
+            for b in std::iter::once(r.outer()).chain(r.holes()) {
+                edges.extend(ring(b, false, budget)?.edges());
+            }
+        }
+        Ok(Area(Edges(edges)))
+    }
+
+    /// Whether the segment `a`–`b` stays inside: it crosses no edge (touching one at an end, or
+    /// running along one, is inside) and its midpoint lies inside the traced boundaries (an
+    /// even number of them to its right on a ray to +x is outside).
+    fn holds(&self, a: Vec2, b: Vec2) -> bool {
+        if self.0.blocks(a, b) {
+            return false;
+        }
+        let m = (a + b) * 0.5;
+        let mut inside = false;
+        for &(p, q) in &self.0.0 {
+            if (p.y > m.y) != (q.y > m.y) {
+                let x = p.x + (m.y - p.y) / (q.y - p.y) * (q.x - p.x);
+                if x > m.x {
+                    inside = !inside;
+                }
+            }
+        }
+        inside
+    }
+}
+
+/// The keep-down links a pocket offers (module note): after the last chain that cuts an area at
+/// its level, onto the next chain of the same group when that one starts lower and the way across
+/// at the level's depth stays inside the area. The link runs across at that depth to above the
+/// next chain's first point, then down to it.
+fn pocket_links(chains: &[Chain], cuts: &[Cuts], areas: &[Area]) -> Vec<Link> {
+    let mut links = Vec::new();
+    for (i, pair) in chains.windows(2).enumerate() {
+        let (Some(c), Some(next)) = (pair.first(), pair.get(1)) else {
+            continue;
+        };
+        let Some(Some((a, true))) = cuts.get(i) else {
+            continue;
+        };
+        let (Some(end), Some(&start), Some(area)) =
+            (c.points.last(), next.points.first(), areas.get(*a))
+        else {
+            continue;
+        };
+        if c.group != next.group || start.z >= end.z - EPS {
+            continue;
+        }
+        let (from, to) = (Vec2::new(end.x, end.y), Vec2::new(start.x, start.y));
+        if !area.holds(from, to) {
+            continue;
+        }
+        let mut points = Vec::with_capacity(2);
+        if (to - from).length() > EPS {
+            points.push(Vec3::new(start.x, start.y, end.z));
+        }
+        points.push(start);
+        links.push(Link {
+            after: i,
+            exit: 0,
+            points,
+        });
+    }
+    links
 }
 
 /// The spacing of the engagement samples along a chain, as a share of the tool radius.
@@ -1008,6 +1118,7 @@ fn rest_chains(
     budget: &mut usize,
     chains: &mut Vec<Chain>,
     crumbs: &mut Vec<(f64, Vec2, f64)>,
+    mut links: Option<(&mut Vec<Area>, &mut Vec<Cuts>)>,
 ) -> Result<Vec<usize>, RestError> {
     let mut done: Vec<(f64, leftover::Level)> = Vec::new();
     let clearing = Clearing {
@@ -1109,12 +1220,22 @@ fn rest_chains(
         let both = leftover::intersect(g, std::slice::from_ref(rq)).map_err(RestError::Geom)?;
         Ok(!both.is_empty())
     })?;
-    let mut slots: Vec<Option<(usize, Vec<Chain>)>> =
-        pieces.into_iter().map(|(k, _, c)| Some((k, c))).collect();
+    let mut slots: Vec<Option<(usize, Region, Vec<Chain>)>> = pieces
+        .into_iter()
+        .map(|(k, r, c)| Some((k, r, c)))
+        .collect();
     let mut level_of = Vec::new();
     for i in order.order {
-        if let Some((k, own)) = slots.get_mut(i).and_then(Option::take) {
+        if let Some((k, piece, own)) = slots.get_mut(i).and_then(Option::take) {
             level_of.extend(std::iter::repeat_n(k, own.len()));
+            // Under `keep_down`: the piece's centre area is what its chains leave cut.
+            if let Some((areas, cuts)) = links.as_mut() {
+                let area = Area::new(std::slice::from_ref(&piece), budget)
+                    .map_err(|e| RestError::Clear(ClearError::TooLarge(e)))?;
+                areas.push(area);
+                let a = areas.len() - 1;
+                cuts.extend((0..own.len()).map(|j| Some((a, j + 1 == own.len()))));
+            }
             chains.extend(own);
         }
     }
