@@ -1371,86 +1371,6 @@ fn a_dropped_short_piece_keeps_the_next_pieces_bulge() {
     assert!(close(arc, 100.0, 1e-6), "{arc}");
 }
 
-fn dbg_read(path: &str) -> (f64, Vec<Vec<Vertex>>) {
-    let s = std::fs::read_to_string(path).unwrap();
-    let mut dl = 0.0;
-    let mut loops: Vec<Vec<Vertex>> = Vec::new();
-    for l in s.lines() {
-        let w: Vec<&str> = l.split(' ').collect();
-        match w[0] {
-            "dl" => dl = w[1].parse().unwrap(),
-            "loop" => loops.push(Vec::new()),
-            _ => loops.last_mut().unwrap().push(Vertex { p: Vec2::new(w[0].parse().unwrap(), w[1].parse().unwrap()), bulge: w[2].parse().unwrap() }),
-        }
-    }
-    (dl, loops)
-}
-
-#[test]
-#[ignore]
-fn dbg_repros() {
-    let h = "/tmp/claude-0/s/188708953686/scratchpad/hemi/";
-    for f in ["c324min2", "c324", "fail2"] {
-        let (dl, loops) = dbg_read(&format!("{h}{f}.txt"));
-        let b: Vec<Polyline> = loops.into_iter().map(|v| Polyline::new(v, true).unwrap()).collect();
-        println!("R {f} dl={dl} in={:?} -> {:?}", areas(&b), offset_loops(&b, dl, OffsetLimits::default()).map(|v| areas(&v)));
-    }
-    for f in ["min3", "fail-0.15-0.5"] {
-        let (_, loops) = dbg_read(&format!("{h}{f}.txt"));
-        let b: Vec<Polyline> = loops.into_iter().map(|v| Polyline::new(v, true).unwrap()).collect();
-        let s = offset_loops(&b, 4.0, OffsetLimits::default());
-        let g = s.as_ref().map(|s| offset_loops(s, -4.0, OffsetLimits::default()).map(|v| areas(&v)));
-        println!("R {f} in={:?} shrink={:?} back={:?}", areas(&b), s.as_ref().map(|v| areas(v)), g);
-    }
-}
-fn areas(loops: &[Polyline]) -> Vec<f64> { let mut a: Vec<f64> = loops.iter().filter_map(Polyline::signed_area).collect(); a.sort_by(f64::total_cmp); a }
-
-#[test]
-#[ignore]
-fn dbg_dump_shrink() {
-    let h = "/tmp/claude-0/s/188708953686/scratchpad/hemi/";
-    let (_, loops) = dbg_read(&format!("{h}fail-0.15-0.5.txt"));
-    let b: Vec<Polyline> = loops.into_iter().map(|v| Polyline::new(v, true).unwrap()).collect();
-    let s = offset_loops(&b, 4.0, OffsetLimits::default()).unwrap();
-    println!("VALID {:?}", crate::regions_from_loops(&s).map(|r| r.len()));
-    let mut out = String::from("dl -4.0\n");
-    for l in &s { out.push_str("loop\n"); for x in l.vertices() { out.push_str(&format!("{:?} {:?} {:?}\n", x.p.x, x.p.y, x.bulge)); } }
-    std::fs::write(format!("{h}shrink3.txt"), out).unwrap();
-}
-
-#[test]
-#[ignore]
-fn dbg_min_valid() {
-    let (dl, mut loops) = dbg_read(&std::env::var("DUMPIN").unwrap());
-    let fails = |ls: &Vec<Vec<Vertex>>| -> bool {
-        let mut b = Vec::new();
-        for v in ls { match Polyline::new(v.clone(), true) { Ok(p) => b.push(p), Err(_) => return false } }
-        if crate::regions_from_loops(&b).is_err() { return false; }
-        if b.iter().any(|l| l.signed_area().unwrap_or(0.0).abs() < 1.0) { return false; }
-        matches!(offset_loops(&b, dl, OffsetLimits::default()), Err(GeomError::OffsetFailed { .. }))
-    };
-    if !fails(&loops) { println!("MIN does not fail as given"); return; }
-    let mut k = 0;
-    while k < loops.len() { let mut t = loops.clone(); t.remove(k); if !t.is_empty() && fails(&t) { loops = t; } else { k += 1; } }
-    let mut chunk = 512;
-    while chunk >= 1 {
-        for li in 0..loops.len() {
-            let mut i = 0;
-            while i < loops[li].len() {
-                let mut t = loops.clone();
-                let end = (i + chunk).min(t[li].len());
-                if t[li].len() - (end - i) < 3 { i += chunk; continue; }
-                t[li].drain(i..end);
-                if fails(&t) { loops = t; } else { i += chunk; }
-            }
-        }
-        chunk /= 2;
-    }
-    let mut out = format!("dl {:?}\n", dl);
-    for l in &loops { out.push_str("loop\n"); for v in l { out.push_str(&format!("{:?} {:?} {:?}\n", v.p.x, v.p.y, v.bulge)); } }
-    std::fs::write(std::env::var("DUMPOUT").unwrap(), out).unwrap();
-}
-
 /// A deterministic stream of numbers in [0, 1).
 fn stream(mut seed: u64) -> impl FnMut() -> f64 {
     move || {
@@ -1469,7 +1389,7 @@ fn stream(mut seed: u64) -> impl FnMut() -> f64 {
 fn pinched_cases() -> Vec<(Vec<Polyline>, Vec<f64>)> {
     let mut rnd = stream(0x5b1e_5b1e_2026_1206);
     let mut cases = Vec::new();
-    let mut place = |pts: Vec<Vertex>, rnd: &mut dyn FnMut() -> f64| {
+    let place = |pts: Vec<Vertex>, rnd: &mut dyn FnMut() -> f64| {
         let (a, o) = (
             2.0 * m::PI * rnd(),
             v(40.0 * rnd() - 20.0, 40.0 * rnd() - 20.0),
@@ -1558,7 +1478,6 @@ fn pinched_cases() -> Vec<(Vec<Polyline>, Vec<f64>)> {
     cases
 }
 
-
 /// Squares whose bottom side has a run of 4 to 11 arcs of radius 0.5–4, 5 µm each, all turning
 /// one way, with an offset distance of 0.5–6 either way.
 fn arc_run_cases() -> Vec<(Vec<Polyline>, Vec<f64>)> {
@@ -1618,44 +1537,231 @@ fn offset_cases_for_comparison() {
     }
 }
 
-#[test]
-#[ignore]
-fn dbg_on_offset() {
-    for k in [316usize, 324, 376] {
-        let (loops, dls) = pinched_cases().into_iter().nth(k).unwrap();
-        let r = crate::regions_from_loops(&loops).unwrap().remove(0);
-        let out = offset_loops(&loops, dls[0], OffsetLimits::default()).unwrap();
-        let d = dls[0].abs();
-        let (mut worst, mut at) = (0.0f64, v(0.0, 0.0));
-        for l in &out {
-            for s in l.segments() {
-                let sg = crate::isect::Seg::new(s);
-                for t in 0..=20 {
-                    let p = sg.at(t as f64 / 20.0);
-                    let e = (boundary_distance(&r, p) - d).abs();
-                    if e > worst { worst = e; at = p; }
-                }
+/// Every point sampled along `loops` (21 per segment) lies at `d` from the boundary of `r`,
+/// within `tol`.
+fn on_the_offset(r: &Region, loops: &[Polyline], d: f64, tol: f64) {
+    for l in loops {
+        for s in l.segments() {
+            let sg = Seg::new(s);
+            for t in 0..=20 {
+                let p = sg.at(t as f64 / 20.0);
+                let e = boundary_distance(r, p) - d;
+                assert!(e.abs() <= tol, "{p:?}: {e:e}");
             }
         }
-        println!("ONOFF case {k} worst |dist - d| = {worst:e} at {at:?} area {:?}", areas(&out));
     }
 }
 
+/// The material a level of the corpus hemisphere left (stepover 0.15, step-down 0.5), shrunk
+/// by the tool's radius and reduced to the four vertices that still failed to grow back by it:
+/// a triangle whose acute corner carries an arc 3.9e-5 mm long of radius 3.9925, the trace of
+/// the tool's circle. Grown by 4 it is inverted past its centre, at a corner where no cut
+/// applies; the joins about its two ends meet where their circles cross. Main fails here too.
+fn hemisphere_triangle(split: bool) -> Region {
+    let a = v(8.57861124706669, 2.8118526119415566);
+    let b = v(8.578627157327567, 2.8118171687720532);
+    let bulge = -2.4326993732413343e-6;
+    let mut vs = Vec::new();
+    if split {
+        // The same arc as two arcs in a row, meeting at its middle.
+        let mid = Seg::new(Segment { a, b, bulge }).at(0.5);
+        let half = m::tan(4.0 * m::atan(bulge) / 8.0);
+        vs.push(Vertex::arc(a, half));
+        vs.push(Vertex::arc(mid, half));
+    } else {
+        vs.push(Vertex::arc(a, bulge));
+    }
+    vs.push(Vertex::arc(b, -9.75887412130175e-8));
+    vs.push(Vertex::line(v(13.492850328709782, -8.135741788104177)));
+    vs.push(Vertex::line(v(24.440461114750356, -3.2214953528391934)));
+    region(Polyline::new(vs, true).unwrap(), vec![])
+}
+
+/// The hemisphere triangle grows by the tool's radius: every point of the result at the
+/// distance, the same with one inverted arc at the corner or two in a row.
 #[test]
-#[ignore]
-fn dbg_case2() {
-    let name = std::env::var("GEN").unwrap();
-    let k: usize = std::env::var("CASE").unwrap().parse().unwrap();
-    let (loops, dls) = if name == "arc" { arc_run_cases() } else { pinched_cases() }.into_iter().nth(k).unwrap();
-    println!("INVALID-IN {:?}", crate::regions_from_loops(&loops).err());
-    let mut cur = loops.clone();
-    for (st, &dl) in dls.iter().enumerate() {
-        let r = offset_loops(&cur, dl, OffsetLimits::default());
-        match r {
-            Ok(o) => { println!("STEP {st} dl={dl} ok {:?} valid={:?}", areas(&o), crate::regions_from_loops(&o).map(|x| x.len())); cur = o; }
-            Err(e) => { println!("STEP {st} dl={dl} err {e}"); 
-                for l in &cur { let vs = l.vertices(); println!(" input n={}", vs.len()); for (i, x) in vs.iter().enumerate() { let y = &vs[(i+1)%vs.len()]; let len=(y.p-x.p).length(); if len < 2e-3 { println!("  {i} {:?} {:?} b={:e} len={len:e}", x.p.x, x.p.y, x.bulge); } } }
-                break; }
+fn inverted_arcs_at_a_sharp_corner_join_where_their_end_circles_cross() {
+    for split in [false, true] {
+        let r = hemisphere_triangle(split);
+        let grown = off(&r, 4.0);
+        assert_eq!(grown.len(), 1, "split {split}");
+        let loops: Vec<Polyline> = grown.iter().map(|g| g.outer().clone()).collect();
+        // Within `STITCH_EPS`: stitching ends each piece where the next one starts, which may
+        // be that far off, and an arc keeps its bulge (two arcs in a row leave the join about
+        // the corner 7.8e-7 mm out).
+        on_the_offset(&r, &loops, 4.0, STITCH_EPS);
+        // Main's area for the arc in one piece; split, within what stitching may move the
+        // curve (`STITCH_EPS` along its 50 mm).
+        let tol = if split { 50.0 * STITCH_EPS } else { 1e-9 };
+        let area = total_area(&grown);
+        assert!(
+            close(area, 286.14749828909396, tol),
+            "split {split}: {area}"
+        );
+    }
+}
+
+/// Where the circles of the distance about an inverted arc's ends cross, and an error where
+/// numbers break the reason they always do (a chord of zero length, or one of twice the
+/// distance or more).
+#[test]
+fn end_circles_cross_on_the_offset_side_or_not_at_all() {
+    let (a, b) = (v(0.0, 0.0), v(1.0, 0.0));
+    let h = (16.0f64 - 0.25).sqrt();
+    let x = end_circles_cross(a, b, 4.0).unwrap();
+    assert!((x - v(0.5, h)).length() < 1e-12);
+    let x = end_circles_cross(a, b, -4.0).unwrap();
+    assert!((x - v(0.5, -h)).length() < 1e-12);
+    assert!(end_circles_cross(a, v(8.0, 0.0), 4.0).is_err());
+    assert!(end_circles_cross(a, v(10.0, 0.0), 4.0).is_err());
+    assert!(end_circles_cross(a, a, 4.0).is_err());
+}
+
+/// A sliver hole the material of a level of the corpus hemisphere had (stepover 0.15, step-down
+/// 0.5, z = -14.5; reduced to the four vertices that still failed). Grown by the tool's radius,
+/// it kept a spur 1.15e-5 mm long that turned back twice, and shrinking the curve back failed.
+/// Now it shrinks back to the hole it was.
+#[test]
+fn the_hemisphere_sliver_hole_grows_and_shrinks_back() {
+    let hole = Polyline::new(
+        vec![
+            Vertex::line(v(4.33220895451158, 31.383556435611812)),
+            Vertex::arc(
+                v(4.436062839203392, 31.889897698788552),
+                1.4552543773514945e-7,
+            ),
+            Vertex::arc(
+                v(4.436063377230487, 31.889900321971464),
+                2.900515521653175e-7,
+            ),
+            Vertex::arc(
+                v(4.436813736004962, 31.89355876154885),
+                -0.0014875858831980156,
+            ),
+        ],
+        true,
+    )
+    .unwrap();
+    let area = hole.signed_area().unwrap();
+    let grown = offset_loops(&[hole], 4.0, OffsetLimits::default()).unwrap();
+    assert_eq!(grown.len(), 1);
+    let back = offset_loops(&grown, -4.0, OffsetLimits::default()).unwrap();
+    assert_eq!(back.len(), 1);
+    assert!(close(back[0].signed_area().unwrap(), area, 1e-12));
+}
+
+/// The cases of the comparison with main ([`offset_cases_for_comparison`]) that failed with
+/// the offset before this change where main closed them (main, on an invalid curve it left one
+/// step earlier): shrunk and grown back by the tool's radius over runs of short arcs, and one
+/// square with a run of arcs, shrunk. Every step closes, into valid regions.
+#[test]
+fn the_cases_main_closed_close_into_valid_regions() {
+    let pinched = pinched_cases();
+    let runs = arc_run_cases();
+    let picked = [336, 350, 355, 400, 411, 449]
+        .iter()
+        .map(|&k| (format!("pinched {k}"), pinched[k].clone()))
+        .chain(std::iter::once((
+            "arc-run 2978".to_owned(),
+            runs[2978].clone(),
+        )));
+    for (name, (loops, dls)) in picked {
+        let mut cur = loops;
+        for &dl in &dls {
+            cur = offset_loops(&cur, dl, OffsetLimits::default())
+                .unwrap_or_else(|e| panic!("{name}, {dl}: {e}"));
+            assert!(regions_from_loops(&cur).is_ok(), "{name}, {dl}");
         }
+    }
+}
+
+/// The square (0, 0)–(10, 10) as pieces, with `extra` pieces leaving its bottom side at (5, 0)
+/// and coming back there before the side goes on.
+fn square_with(extra: &[Vec2]) -> Vec<Piece> {
+    let mut chain = vec![piece(v(0.0, 0.0), v(5.0, 0.0), 0)];
+    let mut at = v(5.0, 0.0);
+    for (k, &p) in extra.iter().chain([v(5.0, 0.0)].iter()).enumerate() {
+        chain.push(piece(at, p, 1 + k));
+        at = p;
+    }
+    let n = chain.len();
+    chain.push(piece(v(5.0, 0.0), v(10.0, 0.0), n));
+    chain.push(piece(v(10.0, 0.0), v(10.0, 10.0), n + 1));
+    chain.push(piece(v(10.0, 10.0), v(0.0, 10.0), n + 2));
+    chain.push(piece(v(0.0, 10.0), v(0.0, 0.0), n + 3));
+    chain
+}
+
+/// A spur that turns back more than once is dropped whole when it reaches no further than
+/// `SPUR` (5e-4 mm), and the square keeps its area; one reaching just past it stays. A fold
+/// that comes back onto the side it left is dropped too, and the side ends where it came back.
+#[test]
+fn spurs_within_the_bound_are_dropped_whole() {
+    assert!(close(SPUR, 5e-4, 0.0));
+    for reach in [1e-6, 1e-4, 0.99 * SPUR] {
+        let zig = [v(5.0, reach), v(5.0, reach / 2.0), v(5.0, reach)];
+        let out = without_spurs(square_with(&zig));
+        assert_eq!(out.len(), 5, "{reach}");
+        assert!(close(chain_area(&out), 100.0, 1e-9), "{reach}");
+    }
+    let far = square_with(&[v(5.0, 1.01 * SPUR)]);
+    assert_eq!(without_spurs(far.clone()).len(), far.len());
+    // Along the bottom side: on 1e-4 mm past (5, 0), back to (5 − 1e-4, 0), on again.
+    let fold = vec![
+        piece(v(0.0, 0.0), v(5.0, 0.0), 0),
+        piece(v(5.0, 0.0), v(5.0001, 0.0), 1),
+        piece(v(5.0001, 0.0), v(4.9999, 0.0), 2),
+        piece(v(4.9999, 0.0), v(10.0, 0.0), 3),
+        piece(v(10.0, 0.0), v(10.0, 10.0), 4),
+        piece(v(10.0, 10.0), v(0.0, 10.0), 5),
+        piece(v(0.0, 10.0), v(0.0, 0.0), 6),
+    ];
+    let out = without_spurs(fold);
+    assert_eq!(out.len(), 5);
+    assert!(close(chain_area(&out), 100.0, 1e-9));
+}
+
+/// A thin feature with an area is never a spur: a slot 1e-3 mm wide, and a tooth 8e-4 mm wide
+/// within the reach of the bound.
+#[test]
+fn thin_features_with_an_area_are_kept() {
+    let slot = square_with(&[v(5.0 - 5e-4, 4e-4), v(5.0 + 5e-4, 4e-4)]);
+    assert_eq!(without_spurs(slot.clone()).len(), slot.len());
+    let tooth = square_with(&[v(5.0 - 4e-4, 2e-4), v(5.0 + 4e-4, 2e-4)]);
+    assert_eq!(without_spurs(tooth.clone()).len(), tooth.len());
+}
+
+/// The offsets of the comparison's cases ([`pinched_cases`], [`arc_run_cases`]) are valid
+/// regions (no curve crosses or touches itself or another), step after step, except five that
+/// stay known: two thin lobes about 1.1e-3 mm long that bound an area too small to keep and too
+/// large to drop as a spur (3e-11 mm²), two curves that cross themselves at a point between
+/// vertices, and one square of the runs. Main gives 1,096 offsets that are not valid regions on
+/// these cases, without an error. The list may only shrink.
+#[test]
+fn offsets_of_the_comparison_cases_are_valid_regions() {
+    let known = [
+        ("pinched", 315, 0),
+        ("pinched", 317, 1),
+        ("pinched", 358, 0),
+        ("pinched", 390, 1),
+        ("arc-run", 1867, 0),
+    ];
+    let mut invalid = Vec::new();
+    for (name, cases) in [("pinched", pinched_cases()), ("arc-run", arc_run_cases())] {
+        for (case, (loops, dls)) in cases.into_iter().enumerate() {
+            let mut cur = loops;
+            for (step, &dl) in dls.iter().enumerate() {
+                let Ok(r) = offset_loops(&cur, dl, OffsetLimits::default()) else {
+                    break;
+                };
+                if regions_from_loops(&r).is_err() {
+                    invalid.push((name, case, step));
+                }
+                cur = r;
+            }
+        }
+    }
+    for i in &invalid {
+        assert!(known.contains(i), "{i:?} is not a valid region");
     }
 }

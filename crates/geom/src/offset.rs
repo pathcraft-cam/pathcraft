@@ -15,18 +15,25 @@
 //! the curvatures of its two segments say (differential geometry of plane curves: two curves
 //! leaving a point with one tangent separate as (κ₁ − κ₂)s²/2). The same parameter cut trims
 //! a nearly straight reflex corner of a line and an arc or of two arcs, and the corner the two
-//! neighbours of an arc inverted past its centre make (no point of an inverted arc's raw offset
-//! lies on the offset curve, which drops it there; where no cut spans it, its raw offset stays
-//! for the distance test). Where the cuts at both corners of a short segment overlap on it,
-//! both are dropped and the distance test judges the pieces. What is left of such an overlap
-//! is dropped, within a stated bound: pieces of a closed curve that run back along their
-//! neighbour (within 10°), at most 4·STITCH_EPS (4e-6 mm) in all at one junction, tips totalling
-//! that much at the dead ends of one curve, and an open chain at most twice that long. A dropped
-//! piece runs out and back along the curve, so it encloses no area; the curve moves by at most
-//! the bound. A closed curve that bounds no area (within 1e-9 mm²) is left out; one that bounds
-//! an area is never left out: a piece shorter than a segment can be goes from it, and if it
-//! still cannot be built the offset is an error. Regions from loops use the even-odd nesting
-//! rule (a loop inside an even number of other loops is an outer boundary).
+//! neighbours of an arc inverted past its centre make (no point inside an inverted arc is the
+//! nearest point of the boundary to any point of the offset curve, which drops it there). Where
+//! no cut spans a run of inverted arcs and the run is entered or left at a sharp corner, the
+//! offset near it is the envelope of the circles about the arcs' ends: the joins meet where
+//! those circles cross (`end_circles_cross`, which proves they do), a construction, not a
+//! tolerance. Elsewhere the raw offsets stay for the distance test. Where the cuts at both
+//! corners of a short segment overlap on it, both are dropped and the distance test judges the
+//! pieces. What is left of such an overlap is dropped, within stated bounds, and only where it
+//! encloses no area, so the region the curve bounds stays as it is: needles, pieces that run
+//! back along their neighbour (within 10°), all lying within 4·STITCH_EPS (4e-6 mm) of where the
+//! curve goes on; spurs, runs of at most 64 pieces that leave a point of the curve and come back
+//! to it (or onto the piece they left, a fold), reaching no further than 5e-4 mm from it (2×
+//! under LINEAR_TOL and 20× under the verifier's gouge tolerance) and enclosing no area within
+//! ROUNDING per mm; tips totalling 4·STITCH_EPS at the dead ends of one curve; and an open chain
+//! at most twice that long. The curve moves by at most these bounds, and the area it bounds not
+//! at all. A closed curve that bounds no area (within 1e-9 mm²) is left out; one that bounds an
+//! area is never left out: a piece shorter than a segment can be goes from it, and if it still
+//! cannot be built the offset is an error. Regions from loops use the even-odd nesting rule (a
+//! loop inside an even number of other loops is an outer boundary).
 
 use crate::Aabb2;
 use crate::GeomError;
@@ -349,8 +356,8 @@ fn raw_curve(
         let (turn, cusp) = turn_sign(si, sj, t_in, t_out, dl);
         // A join to or from the crossing of an inverted arc's end circles lies on the circle
         // about `v` whatever the turn: both its ends are at the distance from `v`.
-        let on_circle = matches!(crossing.get(i), Some(Some(_)))
-            || matches!(crossing.get(j), Some(Some(_)));
+        let on_circle =
+            matches!(crossing.get(i), Some(Some(_))) || matches!(crossing.get(j), Some(Some(_)));
         let gap = turn * dl < 0.0 || on_circle;
         let join = if gap {
             let (pe, ps) = (e - v, s2 - v);
@@ -861,17 +868,24 @@ fn stitch(pieces: Vec<Piece>, bridges: &[Segment]) -> Result<Vec<Polyline>, Geom
 const NEEDLE: f64 = 4.0 * STITCH_EPS;
 
 /// How far (mm) from the point it leaves and comes back to a spur [`without_spurs`] drops may
-/// reach.
-const SPUR: f64 = 5e-5;
+/// reach: the most it moves the curve, 2× under `LINEAR_TOL` and 20× under the verifier's gouge
+/// tolerance.
+const SPUR: f64 = 5e-4;
+
+/// How close (mm) to the piece before it a fold [`without_spurs`] drops must come back: that piece
+/// is cut there, which moves it by no more than this.
+const FOLD_EPS: f64 = 1e-8;
 
 /// The most pieces a spur [`without_spurs`] drops may have, so finding them stays linear.
 const SPUR_PIECES: usize = 64;
 
 /// `chain`, a closed curve, without its spurs: runs of pieces, taken as the curve will have them
 /// (each from its start to the next one's), that leave a point of the curve and come back to it
-/// (within `STITCH_EPS`), reaching no further than [`SPUR`] from it, enclosing no area (within
-/// `ROUNDING` per mm of their length) and made of at most [`SPUR_PIECES`] pieces. A valid offset
-/// has none; a spur is what is left of overlaps the distance test could not see, as with needles
+/// (within `STITCH_EPS`) or onto the piece before them (within [`FOLD_EPS`], a fold: the curve
+/// runs on, turns back over itself and turns forward again; that piece then ends where the run
+/// came back), reaching no further than [`SPUR`] from it, enclosing no area (within `ROUNDING`
+/// per mm of their length) and made of at most [`SPUR_PIECES`] pieces. A valid offset has none;
+/// a spur is what is left of overlaps the distance test could not see, as with needles
 /// ([`without_needles`]), split into pieces that turn back more than once. A spur encloses no
 /// area, so dropping it leaves the region the curve bounds as it is, and moves the curve by at
 /// most `SPUR`. From each piece the longest run is taken; each round drops pieces or moves on.
@@ -883,12 +897,20 @@ fn without_spurs(mut chain: Vec<Piece>) -> Vec<Piece> {
         let Some(start) = chain.get(i).map(|p| p.seg.a) else {
             break;
         };
+        // The piece before the run, as the curve has it (ending at `start`): a fold comes back
+        // to a point inside it.
+        let host = chain.get((i + n - 1) % n).map(|h| {
+            Seg::new(Segment {
+                a: h.seg.a,
+                b: start,
+                bulge: h.seg.bulge,
+            })
+        });
         let mut found = None;
         let (mut area, mut length) = (0.0, 0.0);
         // A run from `i` of `k + 1` pieces, leaving at least three.
         for k in 0..n.saturating_sub(3).min(SPUR_PIECES) {
-            let (Some(p), Some(next)) = (chain.get((i + k) % n), chain.get((i + k + 1) % n))
-            else {
+            let (Some(p), Some(next)) = (chain.get((i + k) % n), chain.get((i + k + 1) % n)) else {
                 break;
             };
             let (a, b) = (p.seg.a, next.seg.a);
@@ -903,14 +925,38 @@ fn without_spurs(mut chain: Vec<Piece>) -> Vec<Piece> {
             area += rel.area_term();
             length += (b - a).length();
             if k >= 1 && rel.b.length() <= STITCH_EPS && area.abs() <= ROUNDING * length {
-                found = Some(k + 1);
+                found = Some((k + 1, None));
+            } else if k >= 1
+                && let Some(h) = host.filter(|h| h.distance(b) <= FOLD_EPS)
+                && let Some(t) = h.param(b).filter(|&t| t > 0.0 && t < 1.0)
+            {
+                // A fold: the run comes back to `b` on the piece before it, which then ends at
+                // `b`; the stretch of it past `b` and the run go.
+                let tail = h.sub(t, 1.0, b - start, Vec2::ZERO);
+                let (fa, fl) = (area + tail.area_term(), length + (start - b).length());
+                if fa.abs() <= ROUNDING * fl {
+                    found = Some((k + 1, Some(h.sub(0.0, t, h.a, b).bulge)));
+                }
             }
         }
         match found {
-            Some(count) => {
+            Some((count, cut)) => {
                 for _ in 0..count {
                     let at = if i < chain.len() { i } else { 0 };
                     chain.remove(at);
+                }
+                // The piece before the run, cut where a fold comes back to it: it stood at
+                // `i − 1` (the last piece for `i = 0`), less the pieces removed before it where
+                // the run wrapped round to the start.
+                if let Some(bulge) = cut {
+                    let h = if i == 0 {
+                        (n - 1).saturating_sub(count)
+                    } else {
+                        (i - 1).saturating_sub((i + count).saturating_sub(n))
+                    };
+                    if let Some(p) = chain.get_mut(h) {
+                        p.seg.bulge = bulge;
+                    }
                 }
                 i = i.min(chain.len().saturating_sub(1));
                 steady = 0;
