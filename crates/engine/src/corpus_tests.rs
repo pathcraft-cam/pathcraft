@@ -820,6 +820,7 @@ fn isolated_board() -> Mesh {
                     cuts.push(Cut {
                         removal: Removal::Inside(rings(piece)),
                         bottom,
+                        part: None,
                     });
                 }
             }
@@ -833,6 +834,7 @@ fn isolated_board() -> Mesh {
     cuts.push(Cut {
         removal: Removal::Outside(vec![edge]),
         bottom: -0.1,
+        part: None,
     });
     pathcraft_reference::derive::derived_part(stock, &cuts).unwrap()
 }
