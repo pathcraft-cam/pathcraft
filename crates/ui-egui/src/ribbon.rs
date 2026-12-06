@@ -64,12 +64,15 @@ use serde_json::Value;
 use serde_json::json;
 
 /// The operation kinds the Toolpaths tab adds, as the job format names them.
-pub const OP_KINDS: [(&str, &str); 8] = [
+pub const OP_KINDS: [(&str, &str); 11] = [
     ("facing", "Add facing"),
     ("profile", "Add profile"),
     ("pocket", "Add pocket"),
     ("adaptive", "Add adaptive clearing"),
+    ("chamfer", "Add chamfer"),
     ("drill", "Add drill"),
+    ("engrave", "Add engraving"),
+    ("vcarve", "Add V-carving"),
     ("zlevel", "Add Z-level roughing"),
     ("dropcutter", "Add raster finishing"),
     ("waterline", "Add waterline"),
@@ -141,7 +144,10 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         "Add profile" => Icon::Profile,
         "Add pocket" => Icon::Pocket,
         "Add adaptive clearing" => Icon::Adaptive,
+        "Add chamfer" => Icon::Chamfer,
         "Add drill" => Icon::Drill,
+        "Add engraving" => Icon::Engrave,
+        "Add V-carving" => Icon::Vcarve,
         "Add Z-level roughing" => Icon::ZLevel,
         "Add raster finishing" => Icon::Raster,
         "Add waterline" => Icon::Waterline,
@@ -199,7 +205,19 @@ pub fn what(label: &str) -> Option<&'static str> {
             "Opens the editor of a new adaptive clearing: clears the area inside a contour, \
              keeping the tool's engagement within a target"
         }
+        "Add chamfer" => {
+            "Opens the editor of a new chamfer: bevels the edges along a contour with a chamfer \
+             mill or a V-bit"
+        }
         "Add drill" => "Opens the editor of a new drill operation: drills the drawing's holes",
+        "Add engraving" => {
+            "Opens the editor of a new engraving: follows the drawing's curves with the tool's \
+             tip, with a V-bit, an engraver or an end mill"
+        }
+        "Add V-carving" => {
+            "Opens the editor of a new V-carving: a V-bit cuts the drawing's regions with sloped \
+             walls and sharp corners, optionally down to a flat floor"
+        }
         "Add Z-level roughing" => {
             "Opens the editor of a new Z-level roughing: clears the stock around a 3D part, \
              level by level"
@@ -477,7 +495,7 @@ impl Shell {
             return Some("Import part…");
         }
         let (stale, _) = self.out_of_date();
-        if stale > self.failed_ops() {
+        if stale > self.failed_ops() || self.programs_to_verify() > 0 {
             return Some("Calculate all");
         }
         if stale == 0 && self.export_lock().is_none() {
@@ -615,6 +633,9 @@ impl Shell {
         self.msgs.new_job();
         self.ws.calcs.clear();
         self.ws.fit_pending.clear();
+        self.ws.hidden_ops.clear();
+        self.ws.hidden_parts.clear();
+        self.sync_hidden();
         self.ws.last_result = None;
         self.ws.selection = Selection::None;
 

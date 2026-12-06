@@ -293,7 +293,7 @@ fn a_second_setup_brings_the_setup_level() {
     // The second asks its name.
     h.get_by_label("Setup name");
     h.get_by_label("Add the setup");
-    click(&mut h, "Cancel new setup");
+    click(&mut h, "Close new setup");
     assert!(h.state().quiet_setup());
     assert_eq!(
         headings(&h),

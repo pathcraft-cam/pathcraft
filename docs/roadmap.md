@@ -360,6 +360,55 @@ Exit criteria:
 - [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id`, M2f.6's area check and the byte-identical pocket script pass.
 - [ ] The owner's walkthrough of the areas, signed off in the pull request that closes M2f.
 
+## M2g — UI review 4 (≈ 66 h)
+
+Blocked by: —
+
+Goal: the owner's review of 2026-12-04 on `corpus/17-hemisphere-r25` (D77), taken before the
+open M5 packages.
+
+- **Hiding vs. switching off.** The eye means shown in the 3D view, for operations and parts
+  alike. It is view state, not the job's: no undo step, no status change. Whether an operation
+  is in the program is a switch of its own, the operation's `enabled` (this replaces M2d.4's
+  eye).
+- **Out of date.** A change marks out of date only the operations whose plan it changes, and
+  the setup's program as needing verification.
+- **Bins.** Every row's bin is shown, dimmed until the row is hovered or selected.
+- **The inspector.** *Reset all* and *Close* replace *Cancel*; *Close* with unapplied changes
+  asks *Apply* or *Discard* (this replaces M2c.2's "no Revert"). Each changed field has a reset
+  to its last applied value.
+- **Selection.** The selected part's body is highlighted, not only its box. A selection is one
+  state, shown in the job tree and in the 3D view both ways.
+- **Lay flat.** The candidates are the facets of the part's convex hull that the part rests on
+  stably, highlighted under the pointer. The behaviour is like OrcaSlicer's, built clean-room
+  from the geometry literature; OrcaSlicer's source is AGPL and not read.
+- **Linking.** Short gaps are linked with keep-down feed moves along the drop-cutter surface
+  (architecture §3): raster finishing across a steep band, and waterline from level to level.
+  On the hemisphere, raster finishing retracted 84 times inside the part and waterline 27 times
+  between levels; those links stay down. The rapid policy stays strict, and `minimum` retract
+  stays unsupported.
+- **Program bar.** The calculation, verification, simulation and export controls become one
+  program bar. It is designed in a proposal the owner approves before it is built, and checked
+  against D62's areas.
+
+| ID | Work package | h | Done |
+|---|---|---|---|
+| M2g.1 | Keep-down links (`retract: keep_down`, architecture §3): between two chains of a drop-cutter or waterline toolpath, a link no longer than its budget (from the tool's diameter) follows the drop-cutter surface of the part plus its allowance, as feed moves at the cut feed within the machine's limits. It is never a straight chord across a convex surface. Descents into uncut material stay within the tool's ramp limit, else the link is a full retract. Waterline levels start near the previous level's end. The UI's new drop-cutter and waterline operations and `17-hemisphere-r25` use it; the schema's default stays `full`. The golden is reviewed, the oracle judges the links like cuts, and the retracts and cycle time are measured before and after | 12 | |
+| M2g.2 | The eye only hides: the eye of an operation's and a part's row hides or shows its toolpath or part in the 3D view and changes no status, undo step or job file. An *In program* switch on the operation's row and in its inspector runs the `op.update` of `enabled` as M2d.4's eye did. The context menus offer both, and the keys stay one each, named in the tooltips | 8 | |
+| M2g.3 | Precise out-of-date: the engine says, for the job as it stands, which operations' plans the session's plan cache does not hold (M2e.13's keys). Only those show *out of date*; the setup's program shows *to verify* when only the posted and verified program is stale. Switching off an operation leaves those before it and those that do not read the material as they were | 6 | |
+| M2g.4 | Bins always shown: every row's bin is drawn dimmed, at full strength while its row is hovered or selected, hidden while dragging as now, with room kept between the eye or switch and the bin | 2 | |
+| M2g.5 | The inspector's footer: *Apply* (*Add*), *Reset all* and *Close*. *Close* with unapplied changes asks *Apply*, *Discard* or keep editing. Each highlighted field has a reset arrow beside it that returns it to its last applied value, form-local with no command; its tooltip names the value | 6 | |
+| M2g.6 | Selection shown on the body: the selected part's body is tinted and outlined in the 3D view, and the hovered one lighter. A part or operation selected in the job tree is the view's selection and the other way round, one selection state for both | 6 | |
+| M2g.7 | Lay flat on hull facets: the part's convex hull (`geom`, its `//! Source:` named), near-coplanar facets merged within an angle tolerance. A facet is offered where the part's centre of mass projects inside it with a margin, ranked by area. The mode highlights the offered facets and the one under the pointer, and a click lays it down through `part.transform`'s lay-flat step. Tests on a cube, a cylinder, a wedge and an L-shaped part | 10 | |
+| M2g.8 | Slope ranges shown: a drop-cutter or waterline operation limited to slopes shows its range ("steeper than 45°") in its row text, its inspector and the 3D view's legend | 2 | |
+| M2g.9 | The program bar, a proposal: one bar for the selected setup's program (state, *Calculate*, verdict, *Simulate*, *Export*), placed and checked against D62's areas, with mockups drawn by the UI harness. No code lands; the owner approves it or changes it in the pull request | 4 | |
+| M2g.10 | The program bar built as the owner approved it in M2g.9, the controls it replaces removed from their old places, `actions.rs`' homes updated (after M2g.9) | 10 | |
+
+Exit criteria:
+- [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id`, M2f.6's area check and the byte-identical pocket script pass.
+- [ ] On `17-hemisphere-r25` no raster finishing line retracts between two pieces closer than the keep-down budget, and no waterline level retracts to the next; a test counts the retracts.
+- [ ] The owner's walkthrough of the review's points, signed off in the pull request that closes M2g.
+
 ## M3 — 3D finishing and roughing (≈ 184 h)
 
 Blocked by: —
@@ -433,11 +482,10 @@ Exit criteria:
 
 ## M5 — v1.0 release (≈ 240 h)
 
-Blocked by: — (packages: M5.2, M5.11 and M5.22 wait for the oracle-only session the owner
-assigns and for its tolerance values; M5.23, M5.24 and M5.25 each for the owner's sign-off of
-that controller; M5.29's macOS package for the owner's licence review of the objc2 crates and
-`dispatch`; the Smoothieware column of M5.21 and
-M5.26 for M1.18)
+Blocked by: — (M5.4 waits for D78; packages: M5.2, M5.11 and M5.22 wait for the oracle-only
+session the owner assigns and for its tolerance values; M5.23, M5.24 and M5.25 each for the
+owner's sign-off of that controller; M5.29's macOS package for the owner's licence review of the
+objc2 crates and `dispatch`; the Smoothieware column of M5.21 and M5.26 for M1.18)
 
 Goal: the committed v1 controllers (GRBL 1.1, Smoothieware, LinuxCNC) with goldens, plus each
 conditional one (grblHAL, Mach3/4, FluidNC) the owner signs off; a machine library (≥ 8 desktop
@@ -505,7 +553,7 @@ M5.25, 20 h together) leave the total.
 | M5.1 | Shared change: the cutter kinds `vbit` (included angle, tip diameter), `chamfer` (angle, tip and body diameter) and `engraver` (angle, tip flat) in `pathcraft-tool` with their profile function and validation, in the tool schema and the tool library; every existing operation refuses them with `unsupported` at its `tool` | 6 | |
 | M5.2 | Oracle: the sweep of V-bit, chamfer mill and engraver, the 0.01 mm cells on tiles over the engraving region ([oracle.md](oracle.md) §3), analytic V-groove tests and injected faults (D33: the oracle-only session the owner assigns; after M5.1; lands before M5.3–M5.5, M5.7–M5.9 and M5.14) | 12 | |
 | M5.3 | `engrave`: a drawing's open and closed curves followed on centre at a depth with an engraver, V-bit or end mill, the cut width at that depth in the diagnostics; the kind in job, engine, CLI, MCP and UI, and the tool editor's fields for the three cutter kinds (after M5.2) | 8 | |
-| M5.4 | Engraving text: single-line fonts read from `PATHCRAFT_FONTS_DIR` (a missing font is an error, rule 8), a text entry of a job laid out into curves (size, spacing, alignment, position; additive, D27) that `engrave` follows; the engraved-text corpus part, its font data generated in code for the test (after M5.3) | 8 | |
+| M5.4 | Engraving text (proposed, open: D78): single-line fonts read from `PATHCRAFT_FONTS_DIR` (a missing font is an error, rule 8), a text entry of a job laid out into curves (size, spacing, alignment, position; additive, D27) that `engrave` follows; the engraved-text corpus part, its font data generated in code for the test (after M5.3) | 8 | |
 | M5.5 | `chamfer`: a chamfer mill or V-bit along selected contours at a chamfer width, the tip kept below the edge by an offset, places the tool's body does not fit an `unreachable` warning; the kind in job, engine, CLI, MCP and UI; the chamfered-block corpus part (after M5.2) | 6 | |
 | M5.6 | Shared change: the medial axis of a region with holes and arcs in `geom` (segments with the local clearance radius along them), bounded and checked by property tests against the distance to the boundary | 8 | |
 | M5.7 | `vcarve`: V-bit walls from the medial axis, the depth from the bit angle and the local width, limited by the bit's cutting depth and the operation's maximum depth; the kind in job, engine, CLI and MCP (after M5.2, M5.6) | 8 | |
@@ -789,19 +837,14 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Waterline: of the free space between the CL-net's nodes (`waterline::narrow` finds, traces
   or reports it), two kinds get neither a loop nor a diagnostic: open space that holds no node
   (only a rounded cutter's tip enters it, by at most spacing² / (8 · radius)), and the end of a
-  taper (two walls closing to the tool's width) narrower than the finer net that traces it. The
-  space out of reach is found on the net's nodes, so a blind slot shorter than about 1.4 tool
-  radii plus the spacing is not named, and an inside corner never is.
+  taper (two walls closing to the tool's width) narrower than the finer net that traces it (in a
+  slot tapering from 7 to 5.5 mm under a 6 mm cutter the loops stop at y = 2.91 where the tool
+  fits to about y = 3.28, and the warning names only 0.563 mm² a level). The space out of
+  reach is found on the net's nodes, so a blind slot shorter than about 1.4 tool radii plus the
+  spacing is not named, and an inside corner is named only where a loop stays slack beside it
+  (`waterline::tighten`).
   Every loop ends with a feed up to the stock top; the in-process material
   (`strategy::material`), which a `rest` raster reads, would let it and a plain raster stop lower.
-- Waterline loops cut a sharp corner of the free space short: the net's contour joins the
-  crossings of a cell's edges, and a loop is refined only where a move would touch the part,
-  never outwards. In a square pocket with vertical walls the loop passes the corner of the
-  tool-centre square at 0.646 mm for a 6 mm flat end mill (spacing 0.75 mm; loop area 204.06 of
-  204.38 mm²) and at 0.296 mm for a 3 mm one (spacing 0.375 mm), so the walls keep material
-  beside every inside corner, without a diagnostic. On the finer net of `waterline::narrow` a
-  0.396 mm square came out 4 % small. A vertex where two boundary pieces of a cell meet would
-  close it.
 - Oracle run time for rounded cutters (oracle path): one waterline loop of about 200 moves takes
   about 90 s with a bull-nose in the test build; the waterline tests are the suite's slowest.
 
@@ -810,9 +853,11 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - `op.region` shades a rest pocket's whole regions, not what the rest pass cuts
   (`strategy::area` takes no `rest`). A crumb standing only within the 0.01 mm ring at a tool's
   edge is not seen by `material_top` (the oracle would block such a program, never pass it).
-- Feed modulation of a rest pocket is an `unsupported` error.
 - A modulated move runs at the scale of its highest engagement, so a long edge ending in a corner
   runs at the corner's feed along its whole length; splitting moves would change the paths.
+  Splitting at every engagement change would save at most 0.7–3.3 % of a job's cycle time on
+  the seven corpus pocket jobs (feed time only, before block and acceleration cost); what is
+  left to gain is an even chip load along a wall that ends in a corner.
 - `geom::difference` and `engagement::along_removing` cost a boolean per move over the touched
   material, so taking many moves out of one region is quadratic in the number of moves
   (`MAX_FEED_SAMPLES` caps feed modulation with `too_large`).
@@ -850,9 +895,15 @@ Items that belong to no work package yet. Remove an item when a package takes it
   (`adaptive::walk`); at 0.01 mm the seven test shapes read nothing above it. The
   oracle reads more (a ring 0.035 mm outside the edge on a 0.05 mm grid): on a 24 × 16 mm
   pocket 3 mm deep in two levels, 6 mm tool, target 90°, 91.3° where the plan says 88.4°, within
-  the D71 limit by 3.7° (`engine::engagement_tests`). The corpus pockets are compared in M4.12.
+  the D71 limit by 3.7° (`engine::engagement_tests`). On the corpus pockets (`corpus/23-*` to
+  `26-*`, `engine::corpus_m4_tests`) it reads 91.8° to 93.7°.
 - `op.region` shades an adaptive operation with its pocket's area; the slivers its corner
   radius leaves in the walls' corners (reported as `engagement_limited`) are not cut out of it.
+- Corner cleanup: the slivers the wall pass's corner radius leaves inside the tool's reach are
+  reported but not cut. On `corpus/25-adaptive-sharp` (a triangle with corners of 32°, 39° and
+  109°, 6 mm tool, 3 mm deep) the oracle finds 15 `unexpected_leftover`, up to 3 mm high, the
+  largest 2.3 mm², and 99.87 % coverage; the part's floors hold them. A pass into each corner
+  within the target would cut them.
 - Adaptive planning time is not bounded by a test and grows with the loops a level needs: a
   pocket up to 50 × 40 mm around a round island, 4–8 mm tools, target 40°–90°, stepover 0.05–0.25
   plans in up to 3.4 s (1000 random layouts, 0.4 s on average;
@@ -907,10 +958,23 @@ Items that belong to no work package yet. Remove an item when a package takes it
   faced or pocketed surface) is `unsupported`. It needs the in-process material over the
   regions, grown by the bit's body, to know that what stood above the surface is gone.
 - The oracle has judged V-carved straight-edged regions only, without a depth limit
-  (`22-vcarve-letters`, the engine's rectangle). Arcs, a depth-limited section and a tip flat
-  are checked by the strategy's own tests against the distance to the outline; a model of
-  such a carving for the oracle (a cone's facets on the right side of the surface, a groove
-  of the limited depth) is not built.
+  (`22-vcarve-letters` to `32-vcarve-flat-drawing`, the engine's rectangle). Arcs, a
+  depth-limited section and a tip flat are checked by the strategy's own tests against the
+  distance to the outline; a model of such a carving for the oracle (a cone's facets on the
+  right side of the surface, a groove of the limited depth) is not built.
+- Flat-bottom mode (`vcarve.flat_bottom`): the bit clears no floor. What the end mills leave
+  in the floor's corners stays, under the slope the bit's offset pass cuts over it, and is
+  reported; passes of the bit that would lower it (along the floor corners' bisectors, or
+  offset passes of a tip flat) are not built. The clearing pockets take their wall allowance
+  `F·tan(angle/2)` as a number in `heights.allowance_xy` (the editor's preset works it out):
+  nothing derives it from the bit, and a pocket cut with too small an allowance is found by
+  the oracle against `verify_part`, not by the plan. The pockets keep the full allowance on
+  every level, so the bit cuts the whole wedge along the walls; pockets that step in with
+  the wall's slope are not built. Every offset curve is entered by a plunge to its level.
+- V-carving in the app: while its contours are chosen in the 3D view, no cut region is shown
+  (`op.region` covers profile, pocket, adaptive clearing and drilling; the banner says so). The
+  carving's editor opens the floor's two pockets with the job's largest and smallest flat end
+  mills; it does not ask which end mill reaches which corner.
   
 **Medial axis (`geom::medial`)**
 
@@ -928,6 +992,25 @@ Items that belong to no work package yet. Remove an item when a package takes it
   from 0.003 to 0.02), and a star with a small polygon hole near its middle (3 of 2000 random
   ones, rounds 102, 766 and 1003 of `holed_star` from the seed of
   `stars_with_small_polygon_holes_have_the_axis_properties`).
+
+**Cone cutters (`strategy::chamfer`)**
+
+- Linking has no way out of a cut for a cone cutter: a rapid is judged as the cylinder of the
+  cutter's body radius from its tip (oracle.md §2, "Rapids"), so a retract from the depth of a
+  cone's own cut is `rapid_contact`. Each cone operation ends its chains with a feed move up to
+  the material's top instead (`strategy::feed_out`) and refuses lead-outs. A shared feed-out to
+  the material top in linking, for cone cutters, would replace the per-strategy exits and allow
+  lead-outs.
+- The part derived from a drawing (D36, `reference::derive`, an owner path) has no bevel, so a
+  setup with a `chamfer` needs `verify_part` (`unsupported` at `verify_part` without it). An arm
+  for `chamfer` in the reference is the owner's to assign.
+- `chamfer` bevels edges at the stock top only (a `heights.top` other than it is
+  `unsupported`): above a lower edge the cone widens into whatever stands higher beside it (a
+  counterbore's wall around the hole at its floor, a boss beside a taller boss). Reading the
+  in-process material for the cone above the edge would allow edges below the stock top and
+  report such walls when planning. It sees only the selected regions: an unselected island
+  beside an edge is not avoided (as in `profile`).
+- `op.region` shows no cut area for `chamfer` (`unsupported`).
 
 **Desktop UI, engine and front ends**
 
@@ -1020,11 +1103,25 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - The job tree lists no instances, and the nesting editor (`crate::nest`) has no row of its own:
   instances are shown and picked in the 3D view, and nested from the Geometry tab.
 
+**Engraving** (`strategy::engrave`, M5.3)
+
+- An engraving on a drawing is verified against the setup's `verify_part` only: the reference
+  (`pathcraft-reference`, an owner path, D36) derives no part for `engrave`, so a setup with an
+  engraving and no 3D model of the engraved shape is `unsupported` and writes no G-code. What
+  it is verified against without one is the owner's to decide (issue #328). The corpus part
+  `29-engrave-plate` carries a model generated in code, its V-grooves as stairs of 0.01 mm.
+- The area an operation cuts (`op.region`, the 3D view's shading) is not shown for `engrave`:
+  `strategy::area` returns `unsupported` for it, as for facing and the 3D operations.
+- The oracle's exact check of a cone that gouges takes seconds a move (about a minute for the
+  corpus plate's V-bit program cut 0.05 mm too deep, 2.3 s when it is right): a V-bit job with
+  an error is slow to be told so.
+
 **User guide** (M5.34; [docs/guide/](guide/README.md), architecture §9 "The user guide")
 
-- Four workflow pages of M5.34 wait for their operations and are written with them: engraving
-  and text (M5.3, M5.4, with chamfering M5.5), V-carving (M5.7, M5.8), PCB (M5.9) and laser
-  (M5.13). The guide's index says these are missing; each page drops its sentence there.
+- Four workflow pages of M5.34 wait for their operations and are written with them: engraved
+  text (M5.4, with chamfering M5.5; engraving a drawing's curves, M5.3, is a section of the 2D
+  page), V-carving (M5.7, M5.8), PCB (M5.9) and laser (M5.13). The guide's index says these are
+  missing; each page drops its sentence there.
 - The installing page describes the portable zip of `cargo xtask dist`, the only package there
   is. The installers (M5.29) and the releases with their checksums (M5.30) add their sections
   to it: the setup, AppImage, `.deb` and `.dmg`, the download address, updating over an old

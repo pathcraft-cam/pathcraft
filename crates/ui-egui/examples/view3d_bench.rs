@@ -228,12 +228,19 @@ fn main() -> Result<(), String> {
                 focus: buffers::OpFocus::default(),
                 dashed: buffers::dashed_mask(),
                 dash_px: buffers::DASH_PERIOD,
+                // The first operation selected (M2g.6): its toolpath tinted, as in the app.
+                highlight: gpu::Highlight {
+                    accent: [0.4, 0.6, 0.9],
+                    op: 1,
+                    ..Default::default()
+                },
                 // As the view picks it at fit-to-part, or the full detail.
                 lod: if detail {
                     None
                 } else {
                     b.pick_lod(2.0 * camera.half_height / f64::from(size[1]))
                 },
+                draw: None,
             };
             let t = Instant::now();
             let mut encoder = device.create_command_encoder(&Default::default());

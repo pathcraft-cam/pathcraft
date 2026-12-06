@@ -610,7 +610,7 @@ fn vcarve_parses_and_is_validated_at_its_fields() {
     };
     let job = parse(&carve(&|_| {})).unwrap();
     let o = &job.setups[0].operations[0];
-    assert_eq!(o.kind, OpKind::Vcarve(Vcarve {}));
+    assert_eq!(o.kind, OpKind::Vcarve(Vcarve::default()));
     assert_eq!(o.kind.name(), "vcarve");
     assert!(!o.kind.needs_solid());
     assert_eq!(o.kind.head(), Head::Spindle);
@@ -626,6 +626,27 @@ fn vcarve_parses_and_is_validated_at_its_fields() {
         codes(&carve(&|v| v["setups"][0]["operations"][0]["heights"] =
             json!({ "top": 20, "bottom": 18, "step_down": 0.5 }))),
         vec![]
+    );
+    // Flat-bottom mode (M5.8) is an option of the kind; its floor is `heights.bottom`, which
+    // it then needs. Written only when set.
+    let flat = carve(&|v| {
+        v["setups"][0]["operations"][0]["kind"] = json!({ "vcarve": { "flat_bottom": true } });
+        v["setups"][0]["operations"][0]["heights"] = json!({ "bottom": 18 });
+    });
+    let job_flat = parse(&flat).unwrap();
+    assert_eq!(
+        job_flat.setups[0].operations[0].kind,
+        OpKind::Vcarve(Vcarve { flat_bottom: true })
+    );
+    let written: Value = serde_json::from_str(&job_flat.to_json()).unwrap();
+    assert_eq!(
+        written["setups"][0]["operations"][0]["kind"],
+        json!({ "vcarve": { "flat_bottom": true } })
+    );
+    assert_eq!(
+        codes(&carve(&|v| v["setups"][0]["operations"][0]["kind"] =
+            json!({ "vcarve": { "flat_bottom": true } }))),
+        one("invalid_value", &format!("{op}/heights/bottom"))
     );
     // A misspelt or foreign parameter is a parse error, never dropped.
     let e = codes(&carve(&|v| {
@@ -1201,4 +1222,100 @@ fn zlevel_takes_adaptive_passes_and_refuses_what_they_would_drop() {
         one("unsupported", &format!("{op}/tool"))
     );
     assert!(solid_errors(json!({ "zlevel": {} }), ball).is_empty());
+}
+
+/// M5.5: the `chamfer` kind parses with its defaults, round trips, reads a drawing like the
+/// other 2D kinds, needs no `heights.bottom`, and takes a chamfer mill or a V-bit only.
+#[test]
+fn chamfer_parses_with_its_defaults_and_is_validated() {
+    let with_tool = |kind: Value, cutter: Value| {
+        let mut v = planar(kind);
+        v["tools"][0]["tool"]["cutter"] = cutter;
+        v["setups"][0]["operations"][0]["heights"] = json!({});
+        v
+    };
+    let mill = json!({ "kind": "chamfer", "d": 12, "angle": 90, "tip_d": 2 });
+    let v = with_tool(json!({ "chamfer": { "width": 1.5 } }), mill.clone());
+    let job = parse(&v).unwrap();
+    assert_eq!(
+        job.setups[0].operations[0].kind,
+        OpKind::Chamfer(Chamfer {
+            width: 1.5,
+            tip_offset: 0.5,
+            side: ChamferSide::Outside,
+            direction: CutDirection::Climb,
+        })
+    );
+    assert_eq!(job.setups[0].operations[0].kind.name(), "chamfer");
+    assert_eq!(Job::from_json(&job.to_json(), &library()).unwrap(), job);
+    let full = json!({ "chamfer": {
+        "width": 2.5, "tip_offset": 0.25, "side": "inside", "direction": "conventional" } });
+    let job = parse(&with_tool(full.clone(), mill.clone())).unwrap();
+    let written: Value = serde_json::from_str(&job.to_json()).unwrap();
+    assert_eq!(written["setups"][0]["operations"][0]["kind"], full);
+    // A V-bit bevels too.
+    let vbit = json!({ "kind": "vbit", "d": 6, "angle": 60, "tip_d": 0 });
+    assert!(parse(&with_tool(json!({ "chamfer": { "width": 1 } }), vbit)).is_ok());
+
+    let located = |v: &Value| -> Vec<(&'static str, String)> {
+        parse(v)
+            .err()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| (e.code, e.location.to_string()))
+            .collect()
+    };
+    let op = "/setups/0/operations/0";
+    // The width is required; unknown fields and sides are parse errors.
+    for bad in [
+        json!({}),
+        json!({ "width": 1, "depth": 1 }),
+        json!({ "width": 1, "side": "on" }),
+    ] {
+        let e = located(&with_tool(json!({ "chamfer": bad }), mill.clone()));
+        assert_eq!(e.len(), 1, "{bad}: {e:?}");
+        assert_eq!(e[0].0, "parse", "{bad}: {e:?}");
+    }
+    for (bad, field) in [
+        (json!({ "width": 0 }), "width"),
+        (json!({ "width": -1 }), "width"),
+        (json!({ "width": 1, "tip_offset": -0.1 }), "tip_offset"),
+    ] {
+        assert_eq!(
+            located(&with_tool(json!({ "chamfer": bad }), mill.clone())),
+            one("invalid_value", &format!("{op}/kind/chamfer/{field}"))
+        );
+    }
+    // An end mill and an engraver are refused at the operation's tool.
+    for cutter in [
+        json!({ "kind": "flat", "d": 6 }),
+        json!({ "kind": "engraver", "d": 3, "angle": 30, "tip_flat": 0.2 }),
+    ] {
+        assert_eq!(
+            located(&with_tool(json!({ "chamfer": { "width": 1 } }), cutter)),
+            one("unsupported", &format!("{op}/tool"))
+        );
+    }
+    // It leaves the cut straight up: a lead-in is fine, a lead-out refused.
+    let mut leads = with_tool(json!({ "chamfer": { "width": 1 } }), mill.clone());
+    leads["setups"][0]["operations"][0]["linking"] = json!({ "lead_in": { "arc": { "r": 2 } } });
+    assert!(parse(&leads).is_ok());
+    leads["setups"][0]["operations"][0]["linking"] = json!({ "lead_out": { "arc": { "r": 2 } } });
+    assert_eq!(
+        located(&leads),
+        one("unsupported", &format!("{op}/linking/lead_out"))
+    );
+    // It reads a drawing's curves and regions.
+    let mut solid = with_tool(json!({ "chamfer": { "width": 1 } }), mill.clone());
+    solid["parts"][0]["source"]["format"] = json!("stl");
+    assert_eq!(
+        located(&solid),
+        one("unsupported", &format!("{op}/geometry/part"))
+    );
+    let mut faces = with_tool(json!({ "chamfer": { "width": 1 } }), mill);
+    faces["setups"][0]["operations"][0]["geometry"] = json!({ "select": { "faces": [0] } });
+    assert_eq!(
+        located(&faces),
+        one("unsupported", &format!("{op}/geometry/select"))
+    );
 }

@@ -1,5 +1,5 @@
-//! The editors (architecture §9.1): operations (facing, profile, pocket, drill, zlevel,
-//! dropcutter, waterline), setup, part and tool library. Each is a [`Form`] over a value of the
+//! The editors (architecture §9.1): operations (facing, profile, pocket, adaptive, drill,
+//! vcarve, zlevel, dropcutter, waterline), setup, part and tool library. Each is a [`Form`] over a value of the
 //! open job; applying it sends one command (`op.update`, `op.add` or `job.edit`), so each apply
 //! is one undo step. An operation applied with a tool of the user's library sends one
 //! `job.edit` that copies the tool into the job and adds or changes the operation
@@ -21,9 +21,12 @@
 //! the new Name (`Shell::edit_renaming`).
 
 mod fields;
+pub(crate) mod floor_clearing;
 
 #[cfg(test)]
 pub(crate) use fields::ADAPTIVE_ENTRY_NOTE;
+#[cfg(test)]
+pub(crate) use fields::ENGRAVE_WIDTH_NOTE;
 pub(crate) use fields::OpContext;
 #[cfg(test)]
 pub(crate) use fields::is_planar;
@@ -80,6 +83,13 @@ pub(crate) fn new_kind(kind: &str) -> Value {
     }
 }
 
+/// The linking a new operation of `kind` starts from where it differs from the format's
+/// default: drop-cutter and waterline finishing stay down between nearby cuts (`keep_down`,
+/// D77), while the format's default stays `full`.
+pub(crate) fn new_linking(kind: &str) -> Option<Value> {
+    matches!(kind, "dropcutter" | "waterline").then(|| json!({ "retract": "keep_down" }))
+}
+
 /// The icon of an operation kind.
 pub(crate) fn kind_icon(kind: &str) -> Icon {
     match kind {
@@ -87,10 +97,13 @@ pub(crate) fn kind_icon(kind: &str) -> Icon {
         "profile" => Icon::Profile,
         "pocket" => Icon::Pocket,
         "adaptive" => Icon::Adaptive,
+        "chamfer" => Icon::Chamfer,
         "drill" => Icon::Drill,
+        "engrave" => Icon::Engrave,
         "zlevel" => Icon::ZLevel,
         "dropcutter" => Icon::Raster,
         "waterline" => Icon::Waterline,
+        "vcarve" => Icon::Vcarve,
         _ => Icon::Operation,
     }
 }
@@ -350,10 +363,9 @@ impl Shell {
     }
 
     /// Draws the editor of an existing item: form `key` over `source` (the value at `place` in
-    /// the job) and its footer with the apply button and *Cancel* (M2c.2), which drops the edits
-    /// not applied yet and leaves the editor open on the item's values. Returns the edited
-    /// value when the user applied it and every field read as its type; otherwise the problems
-    /// are shown beside the fields.
+    /// the job) and its footer with the apply button, *Reset all* and *Close* (M2g.5). Returns
+    /// the edited value when the user applied it and every field read as its type; otherwise
+    /// the problems are shown beside the fields.
     pub(crate) fn form_ui(
         &mut self,
         ui: &mut Ui,
@@ -367,17 +379,29 @@ impl Shell {
             .0
     }
 
-    /// [`Shell::form_ui`], or with `close` the editor of a new item: its cancel button is
-    /// labelled `close` and the second value says whether it was clicked (the caller closes the
-    /// editor).
+    /// [`Shell::form_ui`], or with `close` the editor of a new item: its *Close* is named
+    /// `close` and the second value says whether it closed (the caller drops its form and
+    /// closes the editor).
     ///
-    /// The footer (M2b.20) holds *Apply* (or *Add*) and *Cancel* under a line that says whether
-    /// the form has unsaved changes; an existing item is deleted by the bin on its row in the job
-    /// tree (D62, M2f.2), never here. It stays at the bottom of the panel's view while the form
-    /// runs on below it ([`footer_ui`]). There is no *Revert* (M2c.2): an existing item's
-    /// *Cancel* loads the form again from `source`, runs no command and keeps the editor open;
-    /// a new item's closes it. Leaving a field (a text field losing its focus, a choice or a
-    /// switch changed) checks the values once per change ([`Shell::check_on_leave`]).
+    /// The footer (M2b.20, M2g.5) holds *Apply* (a new item's *Add*), *Reset all* and *Close*
+    /// under a line that says whether the form has unsaved changes; an existing item is deleted
+    /// by the bin on its row in the job tree (D62, M2f.2), never here. It stays at the bottom of
+    /// the panel's view while the form runs on below it ([`footer_ui`]).
+    ///
+    /// * *Reset all* puts every field back to its last applied value (a new item's to the
+    ///   values it starts with) and keeps the editor open; it runs no command. Each changed
+    ///   field also has a reset arrow of its own ([`crate::form`]).
+    /// * *Close* closes the editor: an existing item's selects nothing, a new item's drops it.
+    ///   With changes not applied yet it asks first ([`close_prompt_ui`]): *Apply* (*Add*)
+    ///   applies them and closes the editor once the apply went through (a refused one keeps
+    ///   it open, the problems beside the fields), *Discard* drops them and closes it, *Keep
+    ///   editing* (or Escape, or a click beside the prompt) goes back to the fields. The
+    ///   prompt's *Apply* is the footer's own action under the same name, so it runs the same
+    ///   commands. The job's own editor, shown while nothing is selected, has nothing to close
+    ///   to and no *Close*.
+    ///
+    /// Leaving a field (a text field losing its focus, a choice or a switch changed) checks the
+    /// values once per change ([`Shell::check_on_leave`]).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn form_ui_with(
         &mut self,
@@ -389,11 +413,35 @@ impl Shell {
         apply: &str,
         close: Option<&str>,
     ) -> (Option<Value>, bool) {
+        let new = close.is_some();
+        let close_name = close.map_or_else(|| close_label(apply), str::to_owned);
+        // An editor closes after its prompt's Apply once the apply went through: an existing
+        // item's form loaded again from the job as applied, a new item's dropped by its caller
+        // once it was added (the editor now shows the item added).
+        let pass = ui.ctx().cumulative_pass_nr();
+        if let Some((after, at)) = self.ws.close_after.clone() {
+            let units = self.units();
+            if pass > at.saturating_add(3) {
+                self.ws.close_after = None;
+            } else if after == key {
+                self.ws.close_after = None;
+                let form = form_in(&mut self.ws.forms, key, source, fields, units);
+                if !form.changed() {
+                    return self.close_editor(key, new);
+                }
+            } else if !self.ws.forms.contains_key(&after) {
+                self.ws.close_after = None;
+                self.select(Selection::None);
+                return (None, false);
+            }
+        }
         // Click-to-locate from the Messages tab: the field this editor focuses and marks. It is
         // found as the validator's problems are (`Form::locate`, `Form::mark`), and a collapsed
         // "Advanced" section holding it opens as for them.
         let focus = self.ws.focus.take_if(|f| f.editor == key);
         let choosing = self.geometry_mode.as_ref().is_some_and(|m| m.form == key);
+        let closable = new || self.ws.selection != Selection::None;
+        let prompting = self.ws.close_prompt.as_deref() == Some(key);
         let busy = self.busy();
         let units = self.units();
         let form = form_in(&mut self.ws.forms, key, source, fields, units);
@@ -414,36 +462,61 @@ impl Shell {
         // Enter in one of the form's fields applies it (M2b.14).
         let drawn = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top());
         let entered = crate::shortcuts::enter_in(&mut self.basics.enter, ui, drawn);
+        let changed = form.changed();
         let state = FooterState {
-            changed: form.changed(),
+            changed,
             elsewhere: form.elsewhere,
             locating,
             choosing,
+            prompting,
         };
-        // An existing item is deleted in the job tree (D62, M2f.2), not in its editor; a new
-        // item's Cancel discards it.
-        let buttons = FooterButtons { apply, close };
-        let clicked = footer_ui(ui, key, top, state, &buttons);
+        // An existing item is deleted in the job tree (D62, M2f.2), not in its editor.
+        let buttons = FooterButtons {
+            apply,
+            close: &close_name,
+            closable,
+            new,
+        };
+        let mut clicked = footer_ui(ui, key, top, state, &buttons);
         // A field left while a long command runs is checked once it is done (M2e.8).
         let left = !busy && std::mem::take(&mut form.left);
         if requested.is_some() {
             self.start_geometry_mode(key);
             return (None, false);
         }
-        if clicked.cancel {
+        if prompting {
+            match close_prompt_ui(ui.ctx(), apply, &close_name) {
+                Some(CloseAnswer::Apply) => {
+                    self.ws.close_prompt = None;
+                    self.ws.close_after = Some((key.to_owned(), pass));
+                    clicked.apply = true;
+                }
+                Some(CloseAnswer::Discard) => {
+                    self.ws.close_prompt = None;
+                    return self.close_editor(key, new);
+                }
+                Some(CloseAnswer::Keep) => self.ws.close_prompt = None,
+                None => {}
+            }
+        }
+        if clicked.reset || clicked.close {
             // Choosing the operation's contours ends as Cancel (M2d.1).
             self.cancel_geometry_mode_of(key);
+        }
+        if clicked.close {
+            if changed {
+                self.ws.close_prompt = Some(key.to_owned());
+                ui.ctx().request_repaint();
+                return (None, false);
+            }
+            return self.close_editor(key, new);
         }
         let Some(form) = self.ws.forms.get_mut(key) else {
             return (None, false);
         };
-        if clicked.cancel {
-            if close.is_some() {
-                return (None, true);
-            }
-            // An existing item's Cancel: its edits dropped, the item's values shown again, in
-            // the display units.
-            *form = Form::load_in(fields, source, self.prefs.prefs.units);
+        if clicked.reset {
+            // Every field back to its last applied value, the editor open.
+            form.reset_all();
             ui.ctx().request_repaint();
             return (None, false);
         }
@@ -504,6 +577,20 @@ impl Shell {
             }
         }
         (built, false)
+    }
+
+    /// Closes editor `key` (M2g.5): a new item's is closed by its caller, which drops its form
+    /// (the second value); an existing item's form is dropped here and nothing is selected.
+    fn close_editor(&mut self, key: &str, new: bool) -> (Option<Value>, bool) {
+        if self.ws.close_prompt.as_deref() == Some(key) {
+            self.ws.close_prompt = None;
+        }
+        if new {
+            return (None, true);
+        }
+        self.ws.forms.remove(key);
+        self.select(Selection::None);
+        (None, false)
     }
 
     /// The job as an edit would leave it, with `value` at `place`, and the pointer of `value`
@@ -855,9 +942,13 @@ impl Shell {
             kind_icon(&kind),
             &format!("Operation {}", crate::labels::op_name(id, &kind)),
         );
+        // The *In program* switch (M2g.2), as on the operation's row: one `op.update` of its
+        // `enabled`, at once, after the form is drawn (the form takes the new `enabled` into
+        // what it edits then, so its unapplied edits stay).
+        let on = op["enabled"] != false;
+        let switched = in_program_switch(ui, on);
         if let Some(st) = self.op_status_view(id) {
-            // The status stays in view; what it means, in its tooltip (M2d.3). The switch is
-            // the eye on the operation's row in the job tree (M2d.4), not here.
+            // The status stays in view; what it means, in its tooltip (M2d.3).
             let what = match self.op_status(id) {
                 Some(crate::OpStatus::Disabled) => Some(OP_DISABLED),
                 Some(crate::OpStatus::NotVerified(_)) => Some(
@@ -883,6 +974,14 @@ impl Shell {
             "The direction the tool points along, from the operation's tool_axis: {}",
             serde_json::to_string(&op["tool_axis"]).unwrap_or_default()
         ));
+        // The slope range it finishes (M2g.8), as its row in the job tree says it; the
+        // switch and the two ends are the Slope limit fields below.
+        if let Some(range) = crate::labels::slope_range(&op) {
+            theme::hint(ui, format!("{SLOPES}: {range}")).on_hover_text(
+                "Finishes only where the part's slope lies in this range (the Slope limit \
+                 fields); 0° is a floor, 90° a wall",
+            );
+        }
         ui.add_space(theme::space::XS);
         let mut ctx = self.op_context(s, op["tool"].as_str().unwrap_or_default());
         self.choice_context(&mut ctx, &key, &op);
@@ -892,12 +991,37 @@ impl Shell {
         ctx.library_feeds = feeds
             .as_ref()
             .map(|f| library_feeds::feeds_row(f, self.library_kept(), self.units()));
+        // A flat-bottom carving's floor pockets (M5.8), from the carving as saved.
+        let job = self
+            .ws
+            .job
+            .as_ref()
+            .map(|j| j.job.clone())
+            .unwrap_or_default();
+        let floor = (kind == "vcarve").then(|| floor_clearing::floor_of(&job, &op, ctx.stock_top));
+        ctx.floor_clearing = floor
+            .as_ref()
+            .map(|f| floor_clearing::row(&job, s, o, f, self.units()));
         let fields = op_fields(&kind, &ctx);
         let place = Place::At(format!("/setups/{s}/operations/{o}"));
         let built = self.form_ui(ui, &key, &op, &fields, &place, "Apply operation");
+        if switched {
+            self.switch_operation(id);
+            return;
+        }
         let pressed = self.ws.forms.get_mut(&key).and_then(|f| f.pressed.take());
-        if let Some(p) = pressed {
-            self.library_feeds_pressed(&key, &p, feeds.as_ref());
+        match (pressed.as_deref(), &floor) {
+            (Some(p @ (floor_clearing::CLEARING | floor_clearing::CORNERS)), Some(Ok(f))) => {
+                let rest = p == floor_clearing::CORNERS;
+                if let Some(preset) = self.floor_pocket(&job, s, o, &op, f, rest) {
+                    self.ws.forms.remove("new-op");
+                    self.select(Selection::NewOp(preset.kind.clone()));
+                    self.ws.new_op_preset = Some(preset);
+                }
+                return;
+            }
+            (Some(p), _) => self.library_feeds_pressed(&key, p, feeds.as_ref()),
+            (None, _) => {}
         }
         let Some(new) = built else {
             return;
@@ -939,6 +1063,100 @@ impl Shell {
         }
     }
 
+    /// The floor pocket of the flat-bottom carving `op` (operation `o` of setup `s` of `job`)
+    /// whose button was pressed (`rest`: the corners'), with its tool and its place
+    /// (`floor_clearing`). The clearing pocket takes the largest flat end mill for which
+    /// `op.region` reports no region of the drawing narrower than the tool plus the allowance
+    /// (a narrow neck inside a region is not checked here: the carving warns about the floor it
+    /// leaves when it is calculated). `None` when nothing opens, each time with a message
+    /// saying why (rule 2); an engine error is shown as itself.
+    fn floor_pocket(
+        &mut self,
+        job: &Value,
+        s: usize,
+        o: usize,
+        op: &Value,
+        floor: &floor_clearing::Floor,
+        rest: bool,
+    ) -> Option<floor_clearing::NewOpPreset> {
+        let id = op["id"].as_str().unwrap_or_default().to_owned();
+        let ops = job["setups"][s]["operations"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let setup = job["setups"][s]["id"].as_str().map(str::to_owned);
+        let (Some(before), Some(setup)) = (floor_clearing::place_before(&ops, o, rest), setup)
+        else {
+            self.floor_pocket_refused(&format!(
+                "the carving {id} is no longer where its editor found it in the job"
+            ));
+            return None;
+        };
+        if rest {
+            return match floor_clearing::corner_tool(job, &ops, o) {
+                Ok(tool) => Some(floor_clearing::pocket_preset(
+                    op, floor, &tool, true, before,
+                )),
+                Err(why) => {
+                    self.floor_pocket_refused(&why);
+                    None
+                }
+            };
+        }
+        let tools = match floor_clearing::clearing_tools(job) {
+            Ok(t) => t,
+            Err(why) => {
+                self.floor_pocket_refused(&why);
+                return None;
+            }
+        };
+        let mut narrow = String::new();
+        for tool in tools {
+            let preset = floor_clearing::pocket_preset(op, floor, &tool, false, before.clone());
+            // The carving's feeds stand in for the pocket's: the area does not depend on them.
+            let mut probe = preset.template.clone();
+            probe["feeds"] = op["feeds"].clone();
+            let params = json!({ "session": true, "setup": setup, "op": probe });
+            match self.call(crate::actions::CUT_REGION, params) {
+                Ok(v) => {
+                    // Only a region the pocket leaves uncut counts; a warning of the part's
+                    // import, or any other, says nothing about this tool.
+                    match floor_clearing::uncut_region(&v) {
+                        None => return Some(preset),
+                        Some(w) => narrow = format!("{tool}: {w}"),
+                    }
+                }
+                Err(e) => {
+                    self.msgs.error(&e, crate::actions::CUT_REGION);
+                    return None;
+                }
+            }
+        }
+        self.msgs.push(
+            Severity::Error,
+            code::NO_FLOOR_TOOL,
+            format!(
+                "No flat end mill of the job clears the floor of {id}: with the smallest, a \
+                 region of the drawing is narrower than the tool plus the allowance ({narrow}); \
+                 nothing was opened"
+            ),
+            None,
+            None,
+        );
+        None
+    }
+
+    /// Why a floor pocket button opened nothing, in the Messages tab.
+    fn floor_pocket_refused(&mut self, why: &str) {
+        self.msgs.push(
+            Severity::Error,
+            code::NO_FLOOR_TOOL,
+            format!("No floor pocket opened: {why}"),
+            None,
+            None,
+        );
+    }
+
     /// A new operation: its form starts from the kind's defaults, the job's first tool and that
     /// tool's preset for the stock's material, if it has one ([`follow_tool`]); feeds are
     /// never made up. A job without tools starts with none chosen: a tool of the user's library
@@ -953,13 +1171,32 @@ impl Shell {
         let job = j.job.clone();
         // A tool comes from the job or from the user's library (M2b.18).
         let no_tools = j.ids("tools").is_empty() && self.library.tools.is_empty();
-        let tool = job["tools"].get(0).map_or(Value::Null, |t| t["id"].clone());
-        let template = json!({
-            "enabled": true,
-            "tool": tool,
-            "kind": { kind: new_kind(kind) },
-            "feeds": {},
-        });
+        // A preset's operation (M5.8, `floor_clearing`) starts from its own value and goes
+        // before the operation it was made for.
+        let preset = self
+            .ws
+            .new_op_preset
+            .clone()
+            .filter(|p| p.kind == kind && j.find_op(&p.before).is_some());
+        let tool = match &preset {
+            Some(p) => p.template["tool"].clone(),
+            None => job["tools"].get(0).map_or(Value::Null, |t| t["id"].clone()),
+        };
+        let template = match &preset {
+            Some(p) => p.template.clone(),
+            None => {
+                let mut t = json!({
+                    "enabled": true,
+                    "tool": tool,
+                    "kind": { kind: new_kind(kind) },
+                    "feeds": {},
+                });
+                if let Some(linking) = new_linking(kind) {
+                    t["linking"] = linking;
+                }
+                t
+            }
+        };
         // The setup it goes into only once there are two (M2c.10).
         let heading = if self.quiet_setup() {
             format!("New operation · {}", crate::labels::op_kind(kind))
@@ -970,6 +1207,16 @@ impl Shell {
             )
         };
         editor_heading(ui, kind_icon(kind), &heading);
+        if let Some(p) = &preset {
+            theme::status(
+                ui,
+                theme::Severity::Info,
+                format!(
+                    "Clears the floor of {}: Add puts it before {}, which reads what it leaves",
+                    p.before, p.before
+                ),
+            );
+        }
         if no_tools {
             theme::status(
                 ui,
@@ -1006,17 +1253,24 @@ impl Shell {
             &fields,
             &Place::NewOp(s),
             "Add the operation",
-            Some("Cancel new operation"),
+            Some("Close new operation"),
         );
         if cancel {
             self.ws.selection = Selection::None;
             self.ws.forms.remove("new-op");
+            self.ws.new_op_preset = None;
             return;
         }
         let Some(op) = built else { return };
         if !self.validated("new-op", &fields, &Place::NewOp(s), &op) {
             return;
         }
+        // Where it goes: at the end of the setup, or before the operation of its preset.
+        let at = preset
+            .as_ref()
+            .and_then(|p| self.ws.job.as_ref()?.find_op(&p.before))
+            .filter(|(ps, _)| *ps == s)
+            .map(|(_, o)| o);
         // A tool of the library: copied into the job with the operation, in one edit (M2b.18).
         if tool_choice::library_id(op["tool"].as_str().unwrap_or_default()).is_some() {
             let Some((mut op, entry, copied)) = self.library_tool_of(&op) else {
@@ -1028,9 +1282,10 @@ impl Shell {
                 None => free_op_id(&job),
             };
             op["id"] = json!(id);
+            let place = at.map_or("-".to_owned(), |o| o.to_string());
             let patch = json!([
                 { "op": "add", "path": "/tools/-", "value": entry },
-                { "op": "add", "path": format!("/setups/{s}/operations/-"), "value": op },
+                { "op": "add", "path": format!("/setups/{s}/operations/{place}"), "value": op },
             ]);
             let summary = format!("add {id}, with {copied}");
             if self
@@ -1038,12 +1293,36 @@ impl Shell {
                 .is_some()
             {
                 self.ws.forms.remove("new-op");
+                self.ws.new_op_preset = None;
+                self.ws.selection = Selection::Op(id);
+            }
+            return;
+        }
+        // Before another operation (a preset's): one `job.edit`, one undo step.
+        if let (Some(o), Some(p)) = (at, &preset) {
+            let mut op = op;
+            let id = match op["id"].as_str() {
+                Some(id) => id.to_owned(),
+                None => free_op_id(&job),
+            };
+            op["id"] = json!(id);
+            let patch = json!([
+                { "op": "add", "path": format!("/setups/{s}/operations/{o}"), "value": op },
+            ]);
+            let summary = format!("add {id} before {}", p.before);
+            if self
+                .edit("job.edit", json!({ "patch": patch, "summary": summary }))
+                .is_some()
+            {
+                self.ws.forms.remove("new-op");
+                self.ws.new_op_preset = None;
                 self.ws.selection = Selection::Op(id);
             }
             return;
         }
         if let Some(v) = self.edit("op.add", json!({ "setup": setup_id, "op": op })) {
             self.ws.forms.remove("new-op");
+            self.ws.new_op_preset = None;
             self.ws.selection = match v["value"]["op_id"].as_str() {
                 Some(id) => Selection::Op(id.to_owned()),
                 None => Selection::None,
@@ -1341,7 +1620,7 @@ impl Shell {
             &fields,
             &place,
             "Add the tool",
-            Some(CANCEL_NEW_TOOL),
+            Some(CLOSE_NEW_TOOL),
         );
         if cancel {
             self.ws.forms.remove("new-tool");
@@ -1370,7 +1649,7 @@ impl Shell {
 }
 
 /// The new tool editor's cancel button; it runs nothing.
-pub const CANCEL_NEW_TOOL: &str = "Cancel new tool";
+pub const CLOSE_NEW_TOOL: &str = "Close new tool";
 
 /// The first `op-<n>` that `job` does not use, as `op.add` picks it for an operation without
 /// an id.
@@ -1454,62 +1733,212 @@ struct FooterState {
     elsewhere: usize,
     /// The form focuses a located field this frame (and scrolls to it itself).
     locating: bool,
-    /// The operation's contours are being chosen in the 3D view (M2d.1): *Cancel* ends that.
+    /// The operation's contours are being chosen in the 3D view (M2d.1): *Reset all* and
+    /// *Close* end that.
     choosing: bool,
+    /// *Close* asks what to do with the changes ([`close_prompt_ui`]): the prompt holds the
+    /// buttons meanwhile.
+    prompting: bool,
 }
 
 /// What was clicked in an editor's footer.
 #[derive(Debug, Clone, Copy, Default)]
 struct FooterClicks {
     apply: bool,
-    cancel: bool,
+    reset: bool,
+    close: bool,
 }
 
 /// The buttons of an editor's footer, by their accessibility names; each shows only the first
-/// word of its name ([`short_text`], M2d.6).
+/// word of its name ([`short_text`], M2d.6), *Reset all* its first two.
 #[derive(Debug, Clone)]
 struct FooterButtons<'a> {
     /// "Apply operation", or a new item's "Add the operation".
     apply: &'a str,
-    /// A new item's cancel button ("Cancel new tool"), which closes its editor; `None` for an
-    /// existing item's ([`cancel_label`]).
-    close: Option<&'a str>,
+    /// *Close*: "Close operation" ([`close_label`]), a new item's "Close new tool".
+    close: &'a str,
+    /// Whether the editor has a *Close*: not the job's own editor, shown while nothing is
+    /// selected.
+    closable: bool,
+    /// A new item's editor.
+    new: bool,
 }
 
 /// The text a footer button named `name` shows: its first word, "Apply" for "Apply
-/// operation", "Add" for "Add the operation", "Cancel" for "Cancel new tool" (M2d.6). The
+/// operation", "Add" for "Add the operation", "Close" for "Close new tool" (M2d.6). The
 /// name stays its accessibility label and heads its tooltip, so that editors shown together
 /// and the tests keep the buttons apart.
 pub(crate) fn short_text(name: &str) -> &str {
     name.split(' ').next().unwrap_or(name)
 }
 
-/// *Cancel*'s label in the editor of an existing item whose apply button is `apply` (M2c.2):
-/// "Cancel operation" for "Apply operation" (each editor's own, so that editors shown side by
-/// side keep their buttons apart). A new item's editor names its own ("Cancel new tool").
-pub(crate) fn cancel_label(apply: &str) -> String {
+/// *Close*'s name in the editor of an existing item whose apply button is `apply` (M2g.5):
+/// "Close operation" for "Apply operation" (each editor's own, so that editors shown side by
+/// side keep their buttons apart). A new item's editor names its own ("Close new tool").
+pub(crate) fn close_label(apply: &str) -> String {
     match apply.strip_prefix("Apply ") {
-        Some(rest) => format!("Cancel {rest}"),
-        None => crate::basics::CANCEL.to_owned(),
+        Some(rest) => format!("Close {rest}"),
+        None => CLOSE.to_owned(),
     }
+}
+
+/// *Reset all*'s name in the editor whose *Close* is named `close` (M2g.5): "Reset all:
+/// operation" for "Close operation", "Reset all: new tool" for "Close new tool".
+pub(crate) fn reset_label(close: &str) -> String {
+    match close.strip_prefix("Close ") {
+        Some(rest) => format!("{RESET_ALL}: {rest}"),
+        None => RESET_ALL.to_owned(),
+    }
+}
+
+/// What an editor's *Reset all* shows (M2g.5).
+pub(crate) const RESET_ALL: &str = "Reset all";
+/// What an editor's *Close* shows (M2g.5).
+pub(crate) const CLOSE: &str = "Close";
+/// The close prompt's *Discard* (M2g.5): the changes dropped, the editor closed; no command.
+pub const DISCARD: &str = "Discard changes";
+/// The close prompt's *Keep editing* (M2g.5): back to the fields; no command.
+pub const KEEP_EDITING: &str = "Keep editing";
+
+/// What the close prompt was answered with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CloseAnswer {
+    Apply,
+    Discard,
+    Keep,
+}
+
+/// The prompt of an editor's *Close* while it has changes not applied yet (M2g.5): modal,
+/// over the whole window. Its *Apply* is named as the footer's apply button `apply` ("Apply
+/// operation", a new item's "Add the operation") and runs it, so the action and its commands
+/// are the editor's own; *Discard* ([`DISCARD`]) and *Keep editing* ([`KEEP_EDITING`], Escape,
+/// a click beside it) run nothing. `close` names the editor's *Close*.
+fn close_prompt_ui(ctx: &egui::Context, apply: &str, close: &str) -> Option<CloseAnswer> {
+    let what = close.strip_prefix("Close ").unwrap_or("item");
+    let mut answer = None;
+    let modal = egui::Modal::new(egui::Id::unique("editor_close_prompt"))
+        .frame(
+            egui::Frame::new()
+                .fill(theme::color::PANEL)
+                .stroke(egui::Stroke::new(1.0, theme::color::GROUP_STROKE))
+                .corner_radius(egui::CornerRadius::same(theme::GROUP_RADIUS))
+                .inner_margin(egui::Margin::same(theme::space::L as i8)),
+        )
+        .show(ctx, |ui| {
+            ui.set_max_width(420.0);
+            theme::heading(ui, format!("Apply the changes to the {what}?"));
+            ui.add_space(theme::space::S);
+            ui.label(format!(
+                "The fields hold values not applied yet. {} applies them and closes the \
+                 editor; Discard drops them.",
+                short_text(apply)
+            ));
+            ui.add_space(theme::space::M);
+            ui.horizontal(|ui| {
+                if ui
+                    .add(
+                        ActionButton::new(short_text(apply))
+                            .named(apply)
+                            .icon(Icon::Verified)
+                            .primary(),
+                    )
+                    .on_hover_text(format!("{apply}: applies the changes, then closes"))
+                    .clicked()
+                {
+                    answer = Some(CloseAnswer::Apply);
+                }
+                if ui
+                    .add(
+                        ActionButton::new("Discard")
+                            .named(DISCARD)
+                            .icon(Icon::Remove),
+                    )
+                    .on_hover_text(format!(
+                        "{DISCARD}: drops the changes and closes the editor (runs no command)"
+                    ))
+                    .clicked()
+                {
+                    answer = Some(CloseAnswer::Discard);
+                }
+                if theme::button(ui, KEEP_EDITING)
+                    .on_hover_text("Goes back to the fields, the changes kept (runs no command)")
+                    .clicked()
+                {
+                    answer = Some(CloseAnswer::Keep);
+                }
+            });
+        });
+    if answer.is_none() && modal.should_close() {
+        answer = Some(CloseAnswer::Keep);
+    }
+    answer
 }
 
 /// What a switched-off operation's status means (M2d.4), in the tooltip of its editor's status
 /// line (M2d.3) and as its accessibility description.
 pub(crate) const OP_DISABLED: &str = "Not calculated and not in the program; its stock is left \
-     to the next operation uncut. The eye on its row in the job tree switches it on.";
+     to the next operation uncut. The In program switch, here or on its row in the job tree, \
+     puts it in again.";
+
+/// An operation's *In program* switch in its inspector (M2g.2, [`crate::job_tree::IN_PROGRAM`]):
+/// a switch and its name, toggled while `on`; whether it was clicked. Its tooltip names its key.
+fn in_program_switch(ui: &mut Ui, on: bool) -> bool {
+    let label = crate::job_tree::IN_PROGRAM;
+    let font = egui::FontId::proportional(theme::size::BODY);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, theme::color::TEXT);
+    let track = egui::vec2(22.0, 12.0);
+    let size = egui::vec2(
+        track.x + theme::space::S + galley.size().x,
+        galley.size().y.max(track.y),
+    );
+    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, label));
+    if ui.is_rect_visible(rect) {
+        let t = egui::Rect::from_min_size(
+            egui::pos2(rect.left(), rect.center().y - track.y / 2.0),
+            track,
+        );
+        crate::job_tree::paint_switch(ui.painter(), t, on, r.hovered());
+        let at = egui::pos2(
+            t.right() + theme::space::S,
+            rect.center().y - galley.size().y / 2.0,
+        );
+        ui.painter().galley(at, galley, theme::color::TEXT);
+    }
+    let what = if on {
+        "In program: the next calculation includes this operation. Switch it off to keep it in \
+         the job without cutting it"
+    } else {
+        "Not in program: the next calculation leaves it out. Switch it on to cut it again"
+    };
+    let start = if on {
+        crate::job_tree::SWITCH_OFF_OP
+    } else {
+        crate::job_tree::SWITCH_ON_OP
+    };
+    let what = crate::actions::with_shortcut(ui.ctx(), what, start);
+    let runs = crate::actions::tooltip(label).unwrap_or_default();
+    r.on_hover_text(format!("{what}\n{runs}")).clicked()
+}
+
+/// How an operation's inspector starts the line of the slope range it finishes (M2g.8):
+/// "Slopes: steeper than 45°".
+pub(crate) const SLOPES: &str = "Slopes";
 
 /// The status line of a changed editor's footer.
 pub(crate) const UNSAVED: &str = "Unsaved changes";
 /// The status line of an unchanged editor's footer.
 pub(crate) const SAVED: &str = "No unsaved changes";
 
-/// An editor's footer (M2b.20, review E3): whether the form has unsaved changes, then its
-/// apply button and *Cancel* (M2c.2): labelled `close` in a new item's editor, where it closes
-/// the editor; in an existing item's ([`cancel_label`]) it drops the edits and is enabled while
-/// there are changes. An existing item is deleted by the bin on its row in the job tree (D62,
-/// M2f.2), not here. The buttons show one word each ("Apply", "Add", "Cancel",
-/// [`short_text`]) and keep their specific names as accessibility labels. Its
+/// An editor's footer (M2b.20, review E3, M2g.5): whether the form has unsaved changes, then
+/// its apply button, *Reset all* (enabled while there are changes) and *Close* (not in the
+/// job's own editor, [`FooterButtons::closable`]); while *Close*'s prompt is open the prompt
+/// holds the buttons and the footer shows its line alone. An existing item is deleted by the
+/// bin on its row in the job tree (D62, M2f.2), not here. The buttons show one word each
+/// ("Apply", "Add", "Close", [`short_text`]; "Reset all") and keep their specific names as
+/// accessibility labels. Its
 /// room is kept after the form; while that place lies below the view of the panel (`ui`'s clip
 /// rectangle, the scroll area's view), the footer is drawn at the bottom of the view instead,
 /// over the fields, never above the form's top `form_top`: the buttons stay in view however
@@ -1521,8 +1950,13 @@ fn footer_ui(
     state: FooterState,
     buttons: &FooterButtons<'_>,
 ) -> FooterClicks {
-    let FooterButtons { apply, close } = buttons;
-    let (apply, close) = (*apply, *close);
+    let FooterButtons {
+        apply,
+        close,
+        closable,
+        new,
+    } = buttons;
+    let (apply, close, closable, new) = (*apply, *close, *closable, *new);
     let id = egui::Id::unique(("editor-footer", key));
     let gap = theme::space::S;
     let guess = 2.0 * ui.spacing().interact_size.y + 3.0 * gap;
@@ -1564,7 +1998,7 @@ fn footer_ui(
         theme::icon_text(&mut child, Icon::OutOfDate, theme::color::WARNING, UNSAVED)
             .on_hover_text(
                 "The fields hold values not applied yet: Apply sends them (Enter in a field \
-                 does too), Cancel drops them",
+                 does too), Reset all drops them, the arrow beside a field drops its own",
             );
     } else {
         theme::hint(&mut child, SAVED);
@@ -1582,44 +2016,67 @@ fn footer_ui(
     child.add_space(theme::space::XS);
     let mut clicked = FooterClicks::default();
     let narrow = width < 290.0;
-    child.horizontal(|ui| {
-        let hover =
-            crate::actions::with_shortcut(ui.ctx(), &format!("{apply}: applies the editor"), apply);
-        clicked.apply = ui
-            .add(
-                ActionButton::new(short_text(apply))
-                    .named(apply)
-                    .icon(Icon::Verified)
-                    .primary(),
-            )
-            .on_hover_text(hover)
-            .clicked();
-        // Its icon alone where a panel is too narrow for the buttons on one line; its label
-        // stays its accessibility label and heads its tooltip.
-        let label = close.map_or_else(|| cancel_label(apply), str::to_owned);
-        let button = if narrow {
-            ActionButton::icon_only(Icon::Close, &label)
-        } else {
-            ActionButton::new(short_text(&label))
-                .named(&label)
-                .icon(Icon::Close)
-        };
-        clicked.cancel = if close.is_some() {
-            ui.add(button)
+    // The prompt holds the buttons while it is open (its Apply is named as this one).
+    if !state.prompting {
+        child.horizontal(|ui| {
+            let hover = crate::actions::with_shortcut(
+                ui.ctx(),
+                &format!("{apply}: applies the editor"),
+                apply,
+            );
+            clicked.apply = ui
+                .add(
+                    ActionButton::new(short_text(apply))
+                        .named(apply)
+                        .icon(Icon::Verified)
+                        .primary(),
+                )
+                .on_hover_text(hover)
+                .clicked();
+            // Icons alone where a panel is too narrow for the buttons on one line; each label
+            // stays its accessibility label and heads its tooltip.
+            let reset = reset_label(close);
+            let button = if narrow {
+                ActionButton::icon_only(Icon::Undo, &reset)
+            } else {
+                ActionButton::new(RESET_ALL).named(&reset).icon(Icon::Undo)
+            };
+            let back = if new {
+                "the values the new item starts with"
+            } else {
+                "their last applied values, as they are in the job"
+            };
+            clicked.reset = ui
+                .add_enabled(state.changed || state.choosing, button)
                 .on_hover_text(format!(
-                    "{label}: closes this editor; nothing is added (runs no command)"
+                    "{reset}: puts every field back to {back}; the editor stays open (runs no \
+                     command)"
                 ))
-                .clicked()
-        } else {
-            ui.add_enabled(state.changed || state.choosing, button)
-                .on_hover_text(format!(
-                    "{label}: drops the edits not applied yet; the fields show the values as \
-                     they are in the job (runs no command)"
-                ))
-                .on_disabled_hover_text(format!("{label}: nothing to cancel, no field was changed"))
-                .clicked()
-        };
-    });
+                .on_disabled_hover_text(format!("{reset}: nothing to reset, no field was changed"))
+                .clicked();
+            if closable {
+                let button = if narrow {
+                    ActionButton::icon_only(Icon::Close, close)
+                } else {
+                    ActionButton::new(short_text(close))
+                        .named(close)
+                        .icon(Icon::Close)
+                };
+                let what = if new {
+                    "closes this editor; nothing is added"
+                } else {
+                    "closes this editor"
+                };
+                clicked.close = ui
+                    .add(button)
+                    .on_hover_text(format!(
+                        "{close}: {what}. With changes not applied yet it asks first whether to \
+                         apply or discard them (runs no command)"
+                    ))
+                    .clicked();
+            }
+        });
+    }
     let used = child.min_rect().height() + gap;
     if (used - height).abs() > 0.5 {
         ui.data_mut(|d| d.insert_temp(id, used));
@@ -1698,5 +2155,5 @@ pub use library_feeds::CONFIRM as CONFIRM_SAVE_FEEDS;
 pub use library_feeds::LOAD as LOAD_FEEDS;
 pub use library_feeds::SAVE as SAVE_FEEDS;
 use library_ui::demo_presets_note;
-pub(crate) use nodes::{ADD_PROPERTIES, APPLY_PROPERTIES, CANCEL_NEW_PROPERTIES};
+pub(crate) use nodes::{ADD_PROPERTIES, APPLY_PROPERTIES, CLOSE_NEW_PROPERTIES};
 pub(crate) use nodes::{APPLY_JOB, SHOW_GCODE, SHOW_REPORT};

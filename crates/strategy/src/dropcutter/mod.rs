@@ -105,6 +105,12 @@
 //! 3D surface, and linking refuses it, as it refuses a ramp along a chain that rises above its
 //! start within the ramp's reach.
 //!
+//! **Keep-down links** (`retract: keep_down`): between two chains whose ends lie within the
+//! keep-down budget the strategy offers a link along this surface, without the slope mask
+//! ([`links`]): a pass that crosses a band of the other slope range stays down across it.
+//! The straight way between the two cuts in the plane stays inside the boundary, as a zigzag
+//! join's does. Rest finishing offers none.
+//!
 //! **Rest finishing** (`rest`): only the cutter locations where the earlier operations of the
 //! setup left material above the cutter are kept, each run its own chain, entered and left
 //! over the in-process heightfield's bound instead of the stock top (`leftover`,
@@ -112,6 +118,7 @@
 
 pub mod body;
 mod leftover;
+pub(crate) mod links;
 pub mod surface;
 
 #[cfg(test)]
@@ -599,12 +606,13 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
                 axis,
                 chains,
                 reorder: false,
+                links: Vec::new(),
             },
             diagnostics,
         });
     }
     let top = stock.max.z;
-    let chains = chains
+    let chains: Vec<Chain> = chains
         .into_iter()
         .map(|mut points| {
             // Off the surface by a feed move straight up to the stock top: the cutter's own
@@ -633,11 +641,31 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
             power: Vec::new(),
         })
         .collect();
+    let links = if ctx.keep_down {
+        ctx.checkpoint()?;
+        // The straight way between two cuts stays inside the boundary, as a zigzag join does.
+        let offered = links::offer(
+            &chains,
+            &mut surf,
+            spacing,
+            crate::keep_down_budget(d),
+            &|a, b| inside(&rings, a, b),
+        )
+        .map_err(drop_err)?;
+        if offered.exhausted {
+            diagnostics.push(links::exhausted_note(op));
+        }
+        diagnostics.extend(links::withheld_note(op, &offered.withheld, &offered.links));
+        offered.links
+    } else {
+        Vec::new()
+    };
     Ok(Plan {
         toolpath: Toolpath {
             axis,
             chains,
             reorder: false,
+            links,
         },
         diagnostics,
     })

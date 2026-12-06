@@ -85,6 +85,7 @@ fn pocket(d: f64, w: f64, h: f64, r: f64, cx: f64, cy: f64) -> Result<Context, F
         solid: None,
         select: Selection::All,
         wants_leads: false,
+        keep_down: false,
         helix_r: None,
         material: None,
         cancel: Default::default(),

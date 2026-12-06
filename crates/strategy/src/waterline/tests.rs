@@ -7,11 +7,11 @@ use pathcraft_job::Heights;
 use pathcraft_job::ToolAxis;
 use pathcraft_tool::Tool;
 
-fn v3(x: f64, y: f64, z: f64) -> Vec3 {
+pub(super) fn v3(x: f64, y: f64, z: f64) -> Vec3 {
     Vec3::new(x, y, z)
 }
 
-fn tool(cutter: Cutter) -> Tool {
+pub(super) fn tool(cutter: Cutter) -> Tool {
     let d = cutter.diameter();
     Tool {
         number: 1,
@@ -29,7 +29,7 @@ fn tool(cutter: Cutter) -> Tool {
     }
 }
 
-fn ctx(stock: Aabb3, cutter: Cutter, heights: Heights) -> Context {
+pub(super) fn ctx(stock: Aabb3, cutter: Cutter, heights: Heights) -> Context {
     Context {
         op_pointer: "/setups/0/operations/0".into(),
         setup_pointer: "/setups/0".into(),
@@ -44,6 +44,7 @@ fn ctx(stock: Aabb3, cutter: Cutter, heights: Heights) -> Context {
         solid: None,
         select: Selection::All,
         wants_leads: false,
+        keep_down: false,
         helix_r: None,
         material: None,
         cancel: Default::default(),
@@ -51,7 +52,7 @@ fn ctx(stock: Aabb3, cutter: Cutter, heights: Heights) -> Context {
     }
 }
 
-fn stock(half: f64, top: f64) -> Aabb3 {
+pub(super) fn stock(half: f64, top: f64) -> Aabb3 {
     Aabb3 {
         min: v3(-half, -half, 0.0),
         max: v3(half, half, top),
@@ -67,24 +68,24 @@ fn step(s: f64) -> Heights {
 
 /// Builds a mesh from quads and triangles given counter-clockwise seen from outside.
 #[derive(Default)]
-struct Builder {
+pub(super) struct Builder {
     vertices: Vec<Vec3>,
     triangles: Vec<[u32; 3]>,
 }
 
 impl Builder {
-    fn v(&mut self, p: Vec3) -> u32 {
+    pub(super) fn v(&mut self, p: Vec3) -> u32 {
         self.vertices.push(p);
         (self.vertices.len() - 1) as u32
     }
-    fn tri(&mut self, a: u32, b: u32, c: u32) {
+    pub(super) fn tri(&mut self, a: u32, b: u32, c: u32) {
         self.triangles.push([a, b, c]);
     }
-    fn quad(&mut self, a: u32, b: u32, c: u32, d: u32) {
+    pub(super) fn quad(&mut self, a: u32, b: u32, c: u32, d: u32) {
         self.tri(a, b, c);
         self.tri(a, c, d);
     }
-    fn mesh(self) -> Mesh {
+    pub(super) fn mesh(self) -> Mesh {
         Mesh::new(self.vertices, self.triangles).unwrap()
     }
 }
@@ -117,7 +118,7 @@ fn hemisphere(r: f64, n: usize, rings: usize) -> Mesh {
 }
 
 /// A box with outward faces.
-fn cuboid(b: &mut Builder, min: Vec3, max: Vec3) {
+pub(super) fn cuboid(b: &mut Builder, min: Vec3, max: Vec3) {
     let c: Vec<u32> = (0..8)
         .map(|i| {
             b.v(v3(
@@ -167,7 +168,7 @@ fn height_field(half: f64, n: usize, f: impl Fn(f64, f64) -> f64) -> Mesh {
 
 /// The chains of the plan grouped by their height (top-down), as XY rings without the closing
 /// point.
-fn rings_by_level(plan: &Plan) -> Vec<(f64, Vec<Vec<Vec2>>)> {
+pub(super) fn rings_by_level(plan: &Plan) -> Vec<(f64, Vec<Vec<Vec2>>)> {
     let mut out: Vec<(f64, Vec<Vec<Vec2>>)> = Vec::new();
     for c in &plan.toolpath.chains {
         let z = c.points[0].z;
@@ -186,14 +187,14 @@ fn rings_by_level(plan: &Plan) -> Vec<(f64, Vec<Vec<Vec2>>)> {
     out
 }
 
-fn area(ring: &[Vec2]) -> f64 {
+pub(super) fn area(ring: &[Vec2]) -> f64 {
     slice::ring_area(ring)
 }
 
 /// Checks every chain of `plan` against the tool `cutter` with `dense` samples: at every
 /// sample (and around it within the posts' rounding) the cutter stays out of the part, and every
 /// vertex lies within `3·WALL_MARGIN` (plus the allowance) of a position where it would not.
-fn assert_safe_and_tight(part: &Mesh, cutter: &Cutter, plan: &Plan, slack: f64) {
+pub(super) fn assert_safe_and_tight(part: &Mesh, cutter: &Cutter, plan: &Plan, slack: f64) {
     let bvh = Bvh::new(part).unwrap();
     let dc = DropCutter::new(&bvh, cutter, UnitVec3::Z).unwrap();
     let h = |p: Vec2| net::height(&dc, p).unwrap();
@@ -634,7 +635,7 @@ fn open_degenerate_and_bad_input_are_errors() {
 }
 
 /// A plate `[-20, 20]² × [0, 2]` with a square pocket of `side` in a block up to z = 10.
-fn square_pocket(side: f64) -> Mesh {
+pub(super) fn square_pocket(side: f64) -> Mesh {
     let s = side / 2.0;
     let mut b = Builder::default();
     cuboid(&mut b, v3(-20.0, -20.0, 0.0), v3(20.0, 20.0, 2.0));
@@ -650,7 +651,7 @@ fn square_pocket(side: f64) -> Mesh {
 }
 
 /// The loop of `plan` at height `z` that lies inside the square pocket of `side`.
-fn pocket_loop(plan: &Plan, z: f64, side: f64) -> Vec<Vec2> {
+pub(super) fn pocket_loop(plan: &Plan, z: f64, side: f64) -> Vec<Vec2> {
     let levels = rings_by_level(plan);
     let (_, rings) = levels.iter().find(|l| (l.0 - z).abs() < 1e-9).unwrap();
     let inner: Vec<&Vec<Vec2>> = rings
@@ -701,8 +702,8 @@ fn pockets_with_walls_on_and_beside_the_nets_lines_all_get_their_loop() {
     // Pocket sizes in steps of 0.5 µm across the 4 µm in which a line of the net lies between
     // the tool's boundary and the vertex cutter's (sides from 19.9965 to 20 mm were refused),
     // and one spacing further, where the next line does; three cutters. Every plan has the
-    // pocket's loop on both levels, of the area of the tool centres' square less what the
-    // net cuts the corners short by.
+    // pocket's loop on both levels, of the area of the vertex cutter's square (the loop
+    // reaches its corners, `tests_corners`).
     let heights = Heights {
         top: Some(10.0),
         bottom: Some(2.0),
@@ -728,7 +729,7 @@ fn pockets_with_walls_on_and_beside_the_nets_lines_all_get_their_loop() {
                 for z in [6.0, 2.0 + Z_MARGIN] {
                     let a = area(&pocket_loop(&plan, z, side)).abs();
                     assert!(
-                        a <= full + 1e-6 && a > full - 1.5,
+                        a <= full + 1e-6 && a > full - 0.01,
                         "side {side} {cutter:?}: {a}"
                     );
                 }
@@ -913,6 +914,10 @@ fn the_loops_are_the_same_on_any_number_of_threads() {
             max_deg: None,
         });
         crate::par::testing::same_on_any_threads(|| super::plan(&w, &c, &part)).unwrap();
+        // With keep-down links (M2g.1).
+        c.keep_down = true;
+        let p = crate::par::testing::same_on_any_threads(|| super::plan(&w, &c, &part)).unwrap();
+        assert!(!p.toolpath.links.is_empty());
     }
     let island = pocket_with_island();
     let c = ctx(stock(25.0, 10.0), Cutter::Flat { d: 4.0 }, step(2.0));
@@ -959,7 +964,7 @@ fn a_cancel_inside_a_levels_contours_stops_the_waterline() {
 }
 
 /// A prism over the convex polygon `poly` (counter-clockwise) from `z0` to `z1`, faces outwards.
-fn prism(b: &mut Builder, poly: &[Vec2], z0: f64, z1: f64) {
+pub(super) fn prism(b: &mut Builder, poly: &[Vec2], z0: f64, z1: f64) {
     let n = poly.len();
     let low: Vec<u32> = poly.iter().map(|p| b.v(v3(p.x, p.y, z0))).collect();
     let top: Vec<u32> = poly.iter().map(|p| b.v(v3(p.x, p.y, z1))).collect();
@@ -984,7 +989,7 @@ fn turned(x0: f64, x1: f64, y0: f64, y1: f64, deg: f64) -> Vec<Vec2> {
 
 /// A plate `[-20, 20]² × [0, 2]` with two blocks up to z = 10 that leave a slot `width` wide
 /// along the y axis between them, 20 mm long and open at both ends, all turned by `deg`.
-fn slotted(width: f64, deg: f64) -> Mesh {
+pub(super) fn slotted(width: f64, deg: f64) -> Mesh {
     let mut b = Builder::default();
     cuboid(&mut b, v3(-20.0, -20.0, 0.0), v3(20.0, 20.0, 2.0));
     prism(
@@ -1002,7 +1007,7 @@ fn slotted(width: f64, deg: f64) -> Mesh {
     b.mesh()
 }
 
-fn slot_heights() -> Heights {
+pub(super) fn slot_heights() -> Heights {
     Heights {
         top: Some(10.0),
         bottom: Some(2.0),
@@ -1068,7 +1073,7 @@ fn a_slot_narrower_than_the_net_spacing_gets_its_loops() {
     }
 }
 
-fn warnings(plan: &Plan) -> Vec<&Diagnostic> {
+pub(super) fn warnings(plan: &Plan) -> Vec<&Diagnostic> {
     plan.diagnostics
         .iter()
         .filter(|d| d.severity == Severity::Warning)
@@ -1138,11 +1143,11 @@ fn a_pocket_the_tool_just_fits_gets_a_closed_loop() {
                 .filter(|r| r.iter().all(|p| p.x.abs() < 1.0 && p.y.abs() < 1.0))
                 .collect();
             assert_eq!(inner.len(), 1, "{cutter:?} z = {z}");
-            // The square of the tool's centres, 0.4 mm less the margins a side.
-            // (The finer net cuts each corner short by less than its spacing.)
+            // The square of the tool's centres, 0.4 mm less the margins a side, corners
+            // included (the finer net alone left it 4 % small).
             let a = area(inner[0]).abs();
             assert!(
-                a > 0.12 && a < 0.396 * 0.396 + 1e-6,
+                a > 0.396 * 0.396 - 1e-4 && a < 0.396 * 0.396 + 1e-6,
                 "{cutter:?} z = {z}: {a}"
             );
         }
@@ -1212,4 +1217,176 @@ fn parts_the_net_sees_whole_get_no_warning() {
             && d.message
                 .contains("on the level z = 4 is narrower than the tool")
     }));
+}
+
+#[test]
+fn keep_down_links_each_level_to_the_next_along_the_drop_cutter_surface() {
+    // The hemisphere R25 and a ball R3 in 10 levels: each level starts at its vertex nearest to
+    // where the level above ended, and a link along the drop-cutter surface joins them.
+    let big_r = 25.0;
+    let part = hemisphere(big_r, 256, 64);
+    let mut c = ctx(stock(35.0, 26.0), Cutter::Ball { d: 6.0 }, step(2.5));
+    let plain = super::plan(&Waterline::default(), &c, &part).unwrap();
+    assert!(plain.toolpath.links.is_empty());
+    c.keep_down = true;
+    let plan = super::plan(&Waterline::default(), &c, &part).unwrap();
+    assert_eq!(plan.toolpath.chains, plain.toolpath.chains);
+    let chains = &plan.toolpath.chains;
+    assert_eq!(chains.len(), 10);
+    let after: Vec<usize> = plan.toolpath.links.iter().map(|l| l.after).collect();
+    assert_eq!(after, (0..9).collect::<Vec<_>>());
+    let bvh = Bvh::new(&part).unwrap();
+    let ball = Cutter::Ball { d: 6.0 };
+    let drop = DropCutter::new(&bvh, &ball, UnitVec3::Z).unwrap();
+    let surface = |x: f64, y: f64| drop.drop_at(v3(x, y, 0.0)).unwrap().map(|c| c.tip.z);
+    for l in &plan.toolpath.links {
+        let chain = &chains[l.after];
+        // The loop's exit up to the stock top is what the link replaces.
+        assert_eq!(l.exit, 1);
+        let from = chain.points[chain.points.len() - 2];
+        let to = chains[l.after + 1].points[0];
+        assert_eq!(l.points.last(), Some(&to));
+        // The next level starts near: within the step down's run along the 37°–90° slopes and
+        // a vertex spacing.
+        assert!((to.xy() - from.xy()).length() < 5.0, "{from} to {to}");
+        let mut a = from;
+        for &b in &l.points {
+            for i in 0..=16 {
+                let q = a + (b - a) * (i as f64 / 16.0);
+                if let Some(z) = surface(q.x, q.y) {
+                    assert!(z - q.z <= 0.002, "{q}: surface at {z}");
+                }
+            }
+            a = b;
+        }
+    }
+}
+
+/// Every link of `plan` stays above the lower of its ends (less the tolerance) and ends on the
+/// next chain's start; the number of links.
+fn links_bounded(plan: &Plan) -> usize {
+    let chains = &plan.toolpath.chains;
+    for l in &plan.toolpath.links {
+        let c = &chains[l.after];
+        let from = c.points[c.points.len() - 1 - l.exit];
+        let to = chains[l.after + 1].points[0];
+        assert_eq!(l.points.last(), Some(&to));
+        let lowest = l.points.iter().map(|q| q.z).fold(f64::INFINITY, f64::min);
+        assert!(
+            lowest >= from.z.min(to.z) - crate::KEEP_DOWN_BELOW,
+            "link after {}: down to {lowest} between {from} and {to}",
+            l.after
+        );
+    }
+    plan.toolpath.links.len()
+}
+
+#[test]
+fn keep_down_never_links_a_wall_down_to_the_floor() {
+    // A 16 x 16 x 15 mm boss on a 2 mm plate, step-down 2: beside the vertical walls the
+    // drop-cutter surface is the plate, so a link along it from one level to the next would
+    // plunge to the plate through the material the levels below have not cut. No link goes
+    // below the lower of its ends: each level is linked to the next across at its own height
+    // and down one step.
+    let part = height_field(20.0, 40, |x, y| {
+        if x.abs() < 8.0 && y.abs() < 8.0 {
+            17.0
+        } else {
+            2.0
+        }
+    });
+    for cutter in [Cutter::Ball { d: 6.0 }, Cutter::Flat { d: 6.0 }] {
+        let mut c = ctx(stock(20.0, 17.0), cutter, step(2.0));
+        c.keep_down = true;
+        let plan = super::plan(&Waterline::default(), &c, &part).unwrap();
+        assert!(plan.toolpath.chains.len() >= 7, "{cutter:?}");
+        assert_eq!(
+            links_bounded(&plan),
+            plan.toolpath.chains.len() - 1,
+            "{cutter:?}"
+        );
+        // Each link descends at most one step down, from its upper end.
+        for l in &plan.toolpath.links {
+            let a = plan.toolpath.chains[l.after].points[0].z;
+            let b = plan.toolpath.chains[l.after + 1].points[0].z;
+            let lowest = l.points.iter().map(|q| q.z).fold(f64::INFINITY, f64::min);
+            assert!(
+                a.max(b) - lowest <= 2.0 + crate::KEEP_DOWN_BELOW,
+                "{cutter:?}: a link from level {a} to {b} down to {lowest}"
+            );
+        }
+    }
+}
+
+#[test]
+fn hemisphere_links_stay_between_their_levels() {
+    let part = hemisphere(25.0, 256, 64);
+    let mut c = ctx(stock(35.0, 26.0), Cutter::Ball { d: 6.0 }, step(2.5));
+    c.keep_down = true;
+    let plan = super::plan(&Waterline::default(), &c, &part).unwrap();
+    // Near the equator the sphere is near vertical: the drop-cutter surface just outside the
+    // loop at z = 2.5 lies more than the tolerance below it, so the link onto it runs across at
+    // z = 5 and straight down instead of along the surface.
+    assert_eq!(links_bounded(&plan), 9);
+    let across = &plan.toolpath.links[7];
+    assert_eq!(across.points.len(), 2);
+    assert_eq!(across.points[0].z, plan.toolpath.chains[7].points[0].z);
+    assert_eq!(across.points[1], plan.toolpath.chains[8].points[0]);
+}
+
+#[test]
+fn keep_down_links_only_consecutive_levels_when_a_slope_limit_leaves_levels_out() {
+    // A plateau with a steep rim (z 12 to 9 at r 4 to 5), a gentle slope (9 down to 4 at r 12)
+    // and a steep foot (4 down to 1 at r 13). Steeper than 60° only, step 1: the loops on the
+    // rim and on the foot are kept, the levels between have none, so the last rim loop and the
+    // first foot loop are not consecutive levels and get no link, and the info says why.
+    let part = height_field(16.0, 128, |x, y| {
+        let r = (x * x + y * y).sqrt();
+        if r < 4.0 {
+            12.0
+        } else if r < 5.0 {
+            12.0 - 3.0 * (r - 4.0)
+        } else if r < 12.0 {
+            9.0 - 5.0 * (r - 5.0) / 7.0
+        } else if r < 13.0 {
+            4.0 - 3.0 * (r - 12.0)
+        } else {
+            1.0
+        }
+    });
+    let mut c = ctx(stock(16.0, 12.0), Cutter::Ball { d: 2.0 }, step(1.0));
+    c.keep_down = true;
+    let w = Waterline {
+        slope: Some(Slope {
+            min_deg: Some(60.0),
+            max_deg: None,
+        }),
+        flat_levels: false,
+        ..Waterline::default()
+    };
+    let plan = super::plan(&w, &c, &part).unwrap();
+    links_bounded(&plan);
+    let chains = &plan.toolpath.chains;
+    for l in &plan.toolpath.links {
+        let a = chains[l.after].points[0].z;
+        let b = chains[l.after + 1].points[0].z;
+        assert!(a - b <= 1.0 + 1e-9, "a link from level {a} to {b}");
+    }
+    let zs: Vec<f64> = chains.iter().map(|c| c.points[0].z).collect();
+    let gap = zs.windows(2).any(|w| w[0] - w[1] > 1.0 + 1e-9);
+    assert!(
+        gap,
+        "the levels between the rim and the foot are kept: {zs:?}"
+    );
+    let note = plan
+        .diagnostics
+        .iter()
+        .find(|d| d.code == crate::dropcutter::links::KEEP_DOWN_WITHHELD)
+        .unwrap_or_else(|| panic!("{:?}", plan.diagnostics));
+    assert!(
+        note.message
+            .contains("the link would descend by more than one level"),
+        "{}",
+        note.message
+    );
 }

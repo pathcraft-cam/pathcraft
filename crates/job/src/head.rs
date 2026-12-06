@@ -52,7 +52,9 @@ impl OpKind {
             | OpKind::Waterline(_)
             | OpKind::Zlevel(_)
             | OpKind::Adaptive(_)
-            | OpKind::Vcarve(_) => Head::Spindle,
+            | OpKind::Engrave(_)
+            | OpKind::Vcarve(_)
+            | OpKind::Chamfer(_) => Head::Spindle,
         }
     }
 }

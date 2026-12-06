@@ -28,12 +28,29 @@
 //!
 //! A loop therefore lies between 0.001 and 0.002 mm (in the plane) outside the base cutter's
 //! exact contour, plus what lowering the tip by 0.0005 mm moves it on a slope.
+//!
+//! **Keep-down links** (`retract: keep_down`): each loop is entered at its vertex nearest to
+//! where the loop before it ended, so a level starts near the previous level's end, and between
+//! two loops within the keep-down budget the strategy offers a link along the drop-cutter surface
+//! of the part plus the allowance (`dropcutter::links`), which replaces the loop's exit. Where
+//! that surface would take the link below the lower loop (beside a near-vertical wall) and the
+//! next loop lies on the next level, the link runs across at the upper level, certified clear
+//! like a loop's move, and straight down onto the next loop (`level_links`). A link joins two
+//! loops of one level or of consecutive levels only: where a slope limit leaves levels out
+//! between them, they retract.
+//!
+//! `refine` adds vertices where a move would touch the part; `tighten` adds them where a move
+//! passes inside the boundary (the chord across an inside corner of the free space), until
+//! every move's middle lies within `tighten::TIGHT` of it, and names the moves that stay slack.
 
 mod narrow;
 mod net;
 mod refine;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_corners;
+mod tighten;
 
 use crate::Chain;
 use crate::Context;
@@ -66,6 +83,8 @@ use pathcraft_mesh::Mesh;
 use pathcraft_tool::Cutter;
 use refine::Probe;
 use std::collections::BTreeSet;
+use tighten::Around;
+use tighten::Slack;
 
 /// How far (mm) the check cutter's tip lies below the base cutter's: the posts' rounding of a
 /// height to 0.001 mm.
@@ -163,7 +182,8 @@ type Piece = (Vec<Vec2>, bool);
 /// One level's loops before they are ordered: each kept loop's point count (for the budget) and
 /// its pieces, then the error that stopped the level, if any; the material the net misses; and
 /// the space between the net's nodes (`narrow`): room for the tool that got no loop, where the
-/// search for such room stopped, and the pieces no tool position reaches (with their areas).
+/// search for such room stopped, and the pieces no tool position reaches (with their areas); and
+/// the moves that stay inside the level's boundary (`tighten`).
 #[derive(Default)]
 struct LevelLoops {
     rings: Vec<(usize, Vec<Piece>)>,
@@ -172,6 +192,7 @@ struct LevelLoops {
     untraced: Vec<Vec2>,
     stopped: Option<Vec2>,
     unreached: Vec<(Vec2, f64)>,
+    slack: Vec<Slack>,
 }
 
 /// A place on a level a diagnostic is about, with a size (an area, or 0).
@@ -431,6 +452,8 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
         bvh: &bvh,
         w: margin,
         cancel: &ctx.cancel,
+        stock: (smin, smax),
+        radius,
     };
     let unresolved = |z: f64, at: Vec2| {
         StrategyError::new(
@@ -476,13 +499,21 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
                 out.failed = Some(e);
                 return Ok(Some(out));
             }
-            let mut ring = match probe.refine(&ring, limit) {
+            let tight = probe
+                .refine(&ring, limit)
+                .and_then(|r| probe.tighten(&r, limit, Around::default()));
+            let (mut ring, slack) = match tight {
                 Ok(r) => r,
                 Err(e) => {
                     out.failed = Some(place_err(z)(e));
                     return Ok(Some(out));
                 }
             };
+            out.slack.extend(
+                slack
+                    .into_iter()
+                    .filter(|s| region.as_ref().is_none_or(|r| r.contains(s.at))),
+            );
             for (k, &a) in ring.iter().enumerate() {
                 let b = ring.get((k + 1) % ring.len()).copied().unwrap_or(a);
                 let steps = ((b - a).length() / (0.5 * spacing)).ceil().clamp(1.0, 1e6) as usize;
@@ -527,8 +558,10 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
                 stock: (smin, smax),
                 radius,
             };
-            let (rings, untraced) = fine.loops(&group, &mut fine_drops).map_err(place_err(z))?;
+            let (rings, untraced, slack) =
+                fine.loops(&group, &mut fine_drops).map_err(place_err(z))?;
             out.rings.extend(rings);
+            out.slack.extend(slack);
             out.untraced.extend(untraced.iter().map(|r| r.at));
         }
         let in_stock = |p: Vec2| rect_dist(p, smin, smax) <= 0.0 && in_region(p);
@@ -576,8 +609,11 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
     }
 
     let mut chains: Vec<Chain> = Vec::new();
+    // Each chain's level: its index in `levels`, its height and the check cutter's limit there.
+    let mut chain_levels: Vec<(usize, f64, f64)> = Vec::new();
     let mut missed: Vec<Missed> = Vec::new();
     let (mut untraced, mut stopped, mut unreached) = (Vec::new(), Vec::new(), Vec::new());
+    let mut slack: Vec<Spot> = Vec::new();
     let mut at: Option<Vec2> = None;
     let mut budget = MAX_POINTS;
     for (li, (level, done)) in levels.iter().zip(done).enumerate() {
@@ -607,6 +643,7 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
         let spot = |at: Vec2, size: f64| Spot { at, z, size };
         untraced.extend(found.untraced.iter().map(|&p| spot(p, 0.0)));
         stopped.extend(found.stopped.map(|p| spot(p, 0.0)));
+        slack.extend(found.slack.iter().map(|s| spot(s.at, s.by)));
         unreached.extend(
             found
                 .unreached
@@ -659,6 +696,7 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
                 )
                 .map_err(drop_err)?,
             );
+            chain_levels.push((li, z, limit));
         }
     }
 
@@ -681,6 +719,7 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
         },
         &|n| format!("{n} more places with material narrower than the tool are left uncut"),
     ));
+    diagnostics.extend(slack_warnings(&slack, radius, &format!("{op}/geometry")));
     diagnostics.extend(warn(
         &untraced,
         &|at, levels, _| {
@@ -739,18 +778,51 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
             format!("no level has a loop where the tool meets the stock{finer}"),
         );
     }
+    let links = if ctx.keep_down {
+        ctx.checkpoint()?;
+        use crate::dropcutter::links::Withheld;
+        let (offered, notes) =
+            crate::dropcutter::links::offer_for(ctx, &bvh, part, a_xy, a_z, bottom, &chains)?;
+        diagnostics.extend(notes);
+        let mut withheld = offered.withheld;
+        // A link joins one level to the same or the next one only: where a slope limit leaves
+        // levels out between two loops, a surface link would descend by several steps.
+        let mut links = Vec::new();
+        for l in offered.links {
+            if adjacent(&chain_levels, l.after) {
+                links.push(l);
+            } else {
+                withheld.push((l.after, Withheld::Levels));
+            }
+        }
+        for after in 0..chains.len().saturating_sub(1) {
+            if !adjacent(&chain_levels, after) && !withheld.iter().any(|w| w.0 == after) {
+                withheld.push((after, Withheld::Levels));
+            }
+        }
+        links.extend(level_links(&chains, &chain_levels, &links, &probe, d).map_err(drop_err)?);
+        links.sort_by_key(|l| l.after);
+        diagnostics.extend(crate::dropcutter::links::withheld_note(
+            op, &withheld, &links,
+        ));
+        links
+    } else {
+        Vec::new()
+    };
     Ok(Plan {
         toolpath: Toolpath {
             axis,
             chains,
             reorder: false,
+            links,
         },
         diagnostics,
     })
 }
 
-/// Loops (each with its point count and its pieces) and the rooms that got none.
-type Traced = (Vec<(usize, Vec<Piece>)>, Vec<Room>);
+/// Loops (each with its point count and its pieces), the rooms that got none, and the moves
+/// of the kept pieces that stay inside the level's boundary.
+type Traced = (Vec<(usize, Vec<Piece>)>, Vec<Room>, Vec<Slack>);
 
 /// What traces the room the net did not see on a finer net.
 struct Fine<'a> {
@@ -772,7 +844,7 @@ impl Fine<'_> {
     /// has no loop through or beside its cell, down to what the search resolves and while the
     /// finer net is not too large.
     fn loops(&self, group: &[Room], drops: &mut usize) -> Result<Traced, PlaceError> {
-        let mut best = (Vec::new(), group.to_vec());
+        let mut best = (Vec::new(), group.to_vec(), Vec::new());
         let mut hf = self.finder.net.h * narrow::PATCH_FRACTION;
         while hf >= 0.5 * narrow::STOP && !best.1.is_empty() {
             match self.traced(group, hf, drops)? {
@@ -801,11 +873,32 @@ impl Fine<'_> {
             Err(PlaceError::Unresolved { .. }) => return Ok(None),
             Err(e) => return Err(e),
         };
-        let mut rings = Vec::new();
+        let (mut rings, mut slacks) = (Vec::new(), Vec::new());
         let mut cut_cells: BTreeSet<(usize, usize)> = BTreeSet::new();
+        // The finer net is real inside its mask and off its own border; beyond, its loops
+        // follow no wall.
+        let fine = &patch.net;
+        let (lo, hi) = (
+            fine.node(1, 1),
+            fine.node(fine.nx.saturating_sub(1), fine.ny.saturating_sub(1)),
+        );
+        let live = |p: Vec2| {
+            p.x > lo.x
+                && p.y > lo.y
+                && p.x < hi.x
+                && p.y < hi.y
+                && net.cell_of(p).is_some_and(|c| patch.mask.contains(&c))
+        };
+        let around = Around {
+            border: Some((&live, fine.h)),
+        };
         for ring in found {
-            let mut ring = match self.probe.refine(&ring, self.limit) {
-                Ok(ring) => ring,
+            let tight = self
+                .probe
+                .refine(&ring, self.limit)
+                .and_then(|r| self.probe.tighten(&r, self.limit, around));
+            let (mut ring, slack) = match tight {
+                Ok(r) => r,
                 Err(PlaceError::Unresolved { .. }) => continue,
                 Err(e) => return Err(e),
             };
@@ -819,13 +912,12 @@ impl Fine<'_> {
             if self.reverse {
                 ring.reverse();
             }
-            let inside: Vec<bool> = ring
-                .iter()
-                .map(|&p| {
-                    net.cell_of(p).is_some_and(|c| patch.keep.contains(&c))
-                        && self.region.is_none_or(|r| r.contains(p))
-                })
-                .collect();
+            let wanted = |p: Vec2| {
+                net.cell_of(p).is_some_and(|c| patch.keep.contains(&c))
+                    && self.region.is_none_or(|r| r.contains(p))
+            };
+            let inside: Vec<bool> = ring.iter().map(|&p| wanted(p)).collect();
+            slacks.extend(slack.into_iter().filter(|s| wanted(s.at)));
             let kept = pieces(&ring, &inside);
             for (piece, _) in &kept {
                 cut_cells.extend(piece.iter().filter_map(|&p| net.cell_of(p)));
@@ -844,7 +936,7 @@ impl Fine<'_> {
             })
             .copied()
             .collect();
-        Ok(Some((rings, untraced)))
+        Ok(Some((rings, untraced, slacks)))
     }
 }
 
@@ -882,6 +974,72 @@ fn pieces(ring: &[Vec2], inside: &[bool]) -> Vec<(Vec<Vec2>, bool)> {
         }
     }
     out
+}
+
+/// Whether the chain `after` and the one after it lie on the same level or on consecutive
+/// levels (`levels` holds each chain's level index, height and limit).
+fn adjacent(levels: &[(usize, f64, f64)], after: usize) -> bool {
+    match (levels.get(after), levels.get(after + 1)) {
+        (Some(&(a, ..)), Some(&(b, ..))) => b == a || b == a + 1,
+        _ => false,
+    }
+}
+
+/// The links from one level down to the next where the drop-cutter surface gives none (beside
+/// a near-vertical wall the surface just outside the lower loop lies below it, and a link along
+/// it would reach below the level, `dropcutter::links`): across at the upper level to above the
+/// next loop's start, the move certified clear of the part with the check cutter at the upper
+/// level's limit as every loop move is (`refine`), then straight down onto it, one level down.
+/// The next loop's start is a free cutter location, and one stays free when raised, so the move
+/// down touches no part. `chains` with their levels (index, height, limit), the links already
+/// offered and the tool's diameter (for the budget).
+fn level_links(
+    chains: &[Chain],
+    levels: &[(usize, f64, f64)],
+    offered: &[crate::Link],
+    probe: &Probe,
+    d: f64,
+) -> Result<Vec<crate::Link>, DropError> {
+    let budget = crate::keep_down_budget(d);
+    let have: BTreeSet<usize> = offered.iter().map(|l| l.after).collect();
+    let mut out = Vec::new();
+    for (after, pair) in chains.windows(2).enumerate() {
+        let [chain, next] = pair else { continue };
+        let (Some(&(level, z, limit)), Some(&(next_level, below, _))) =
+            (levels.get(after), levels.get(after + 1))
+        else {
+            continue;
+        };
+        if have.contains(&after) || next_level != level + 1 || below >= z {
+            continue;
+        }
+        let exit = crate::dropcutter::links::exit_len(&chain.points);
+        let from = chain
+            .points
+            .len()
+            .checked_sub(1 + exit)
+            .and_then(|k| chain.points.get(k));
+        let (Some(&a), Some(&b)) = (from, next.points.first()) else {
+            continue;
+        };
+        if a.z != z || b.z != below || (b.xy() - a.xy()).length() > budget {
+            continue;
+        }
+        if a.xy() != b.xy() && probe.check.above_along(a.xy(), b.xy(), limit)?.is_some() {
+            continue;
+        }
+        let mut points = Vec::with_capacity(2);
+        if a.xy() != b.xy() {
+            points.push(Vec3::new(b.x, b.y, z));
+        }
+        points.push(b);
+        out.push(crate::Link {
+            after,
+            exit,
+            points,
+        });
+    }
+    Ok(out)
 }
 
 /// The chain of one closed loop at height `z` (or of an open piece of one, `closed` false),
@@ -1064,6 +1222,27 @@ fn report(missed: &[Missed], radius: f64, spacing: f64, pointer: &str) -> Vec<Di
         });
     }
     out
+}
+
+/// The warnings for the moves that stay inside the level's boundary (`tighten`), their sizes
+/// the distance to it at least.
+fn slack_warnings(spots: &[Spot], radius: f64, pointer: &str) -> Vec<Diagnostic> {
+    noted(
+        spots,
+        radius,
+        pointer,
+        &|at, levels, by| {
+            format!(
+                "the loop near ({}, {}) {levels} stays at least {} mm inside the space the \
+                 tool could reach: no move closer to the part there could be kept off it or \
+                 clear of another stretch of a loop, so material is left beside the loop",
+                num(at.x),
+                num(at.y),
+                num(by)
+            )
+        },
+        &|n| format!("at {n} more places a loop stays inside the space the tool could reach"),
+    )
 }
 
 /// One warning per place of `spots`, those near each other (within a tool radius) on any level

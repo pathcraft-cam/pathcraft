@@ -216,12 +216,13 @@ impl Shell {
         self.edit("op.move", json!({ "id": id, "index": index }));
     }
 
-    /// The eye on an operation's row in the job tree, and *H* on the selected operation
-    /// (M2d.4): the operation switched off, or on again, with one `op.update` of its `enabled`
-    /// (one undo step). The setup is out of date then; the 3D view hides a switched-off
-    /// operation's toolpath at once by a mask ([`crate::view3d::View3d::set_ops_off`]), and the
-    /// next calculation leaves it out. Unapplied edits in the operation's editor stay: its form
-    /// takes the new `enabled` into the value it edits (the form has no field for it).
+    /// The *In program* switch on an operation's row in the job tree and in its inspector, and
+    /// its key on the selected operation (M2d.4, M2g.2): the operation switched off, or on
+    /// again, with one `op.update` of its `enabled` (one undo step). The setup is out of date
+    /// then; the 3D view hides a switched-off operation's toolpath at once by a mask
+    /// ([`crate::view3d::View3d::set_ops_hidden`]), and the next calculation leaves it out.
+    /// Unapplied edits in the operation's editor stay: its form takes the new `enabled` into
+    /// the value it edits (the switch is no field of the form).
     pub(crate) fn switch_operation(&mut self, id: &str) {
         let op_of = |s: &Self| -> Option<Value> {
             let j = s.ws.job.as_ref()?;
@@ -253,12 +254,38 @@ impl Shell {
         }
     }
 
-    /// *H* (M2d.4): the selected operation switched off or on ([`Shell::switch_operation`]);
-    /// nothing with no operation selected.
+    /// The switch's key (M2d.4, M2g.2): the selected operation switched off or on
+    /// ([`Shell::switch_operation`]); nothing with no operation selected.
     pub(crate) fn switch_selected_operation(&mut self) {
         if let Selection::Op(id) = self.ws.selection.clone() {
             self.switch_operation(&id);
         }
+    }
+
+    /// The eye on an operation's or a part's row in the job tree, its menu entry and *H* on the
+    /// selected one (M2g.2): its toolpath or the part hidden in the 3D view, or shown again. View
+    /// state only: no command, no undo step, no change of the job or of any status; the view
+    /// hides it at once by a mask. Nothing for another node.
+    pub(crate) fn hide_node(&mut self, node: &Selection) {
+        let set = match node {
+            Selection::Op(_) => &mut self.ws.hidden_ops,
+            Selection::Part(_) => &mut self.ws.hidden_parts,
+            _ => return,
+        };
+        let (Selection::Op(id) | Selection::Part(id)) = node else {
+            return;
+        };
+        if !set.remove(id) {
+            set.insert(id.clone());
+        }
+        self.sync_hidden();
+        self.repaint = true;
+    }
+
+    /// *H* (M2g.2): the selected operation or part hidden or shown ([`Shell::hide_node`]).
+    pub(crate) fn hide_selected(&mut self) {
+        let node = self.ws.selection.clone();
+        self.hide_node(&node);
     }
 
     /// *Alt+Up* and *Alt+Down* (M2c.7): the selected operation one place earlier, or `later`;

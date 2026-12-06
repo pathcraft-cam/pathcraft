@@ -840,8 +840,28 @@ impl Job {
                 }
                 true
             }
-            OpKind::Vcarve(_) => {
+            OpKind::Vcarve(v) => {
                 self.vcarve_fields(e, at, op);
+                if v.flat_bottom && op.heights.bottom.is_none() {
+                    e.invalid(
+                        ptr(&ptr(at, "heights"), "bottom"),
+                        "required with `flat_bottom`: the height of the carving's flat floor",
+                    );
+                }
+                true
+            }
+            OpKind::Chamfer(c) => {
+                let ca = ptr(&kind, "chamfer");
+                e.positive(ptr(&ca, "width"), c.width);
+                e.non_negative(ptr(&ca, "tip_offset"), c.tip_offset);
+                if op.linking.lead_out.is_some() {
+                    e.push(
+                        code::UNSUPPORTED,
+                        ptr(&ptr(at, "linking"), "lead_out"),
+                        "a chamfer leaves its cut straight up along the tool axis, at feed (a \
+                         cone cannot leave it by a rapid); remove `lead_out`",
+                    );
+                }
                 true
             }
             OpKind::Drill(d) => {
@@ -865,6 +885,85 @@ impl Job {
                 }
                 if let Some(c) = d.clearance {
                     e.positive(ptr(&da, "clearance"), c);
+                }
+                true
+            }
+            OpKind::Engrave(g) => {
+                // Projected onto a 3D part (M5.14): that part, its depth, and no top (the depth
+                // counts from the part's surface).
+                if let Some(onto) = &g.onto {
+                    let oa = ptr(&ptr(&ptr(at, "kind"), "engrave"), "onto");
+                    match self.part(&onto.part) {
+                        None => e.push(
+                            code::UNKNOWN_REFERENCE,
+                            ptr(&oa, "part"),
+                            format!("no part `{}`", onto.part),
+                        ),
+                        Some(p) if matches!(p.source.format, PartFormat::Dxf | PartFormat::Svg) => {
+                            e.push(
+                                code::UNSUPPORTED,
+                                ptr(&oa, "part"),
+                                format!(
+                                    "part `{}` is a 2D drawing; an engraving is projected onto \
+                                     a 3D part (STL, STEP or 3MF)",
+                                    p.id
+                                ),
+                            );
+                        }
+                        Some(_) => {}
+                    }
+                    e.positive(ptr(&oa, "depth"), onto.depth);
+                    if op.heights.top.is_some() {
+                        e.push(
+                            code::UNSUPPORTED,
+                            ptr(&ptr(at, "heights"), "top"),
+                            "an engraving projected onto a part cuts `onto.depth` below the \
+                             part's surface; `top` does not apply, remove it",
+                        );
+                    }
+                }
+                // Nothing may be dropped silently (rule 2): the tip runs on the curves at the
+                // bottom, so there is no wall or floor to leave an allowance on, and no waste
+                // side to lead from.
+                let ha = ptr(at, "heights");
+                for (name, v) in [
+                    ("allowance_xy", op.heights.allowance_xy),
+                    ("allowance_z", op.heights.allowance_z),
+                ] {
+                    if v.is_some() {
+                        e.push(
+                            code::UNSUPPORTED,
+                            ptr(&ha, name),
+                            format!(
+                                "an engraving follows its curves on centre at `bottom`; \
+                                 `{name}` does not apply, remove it"
+                            ),
+                        );
+                    }
+                }
+                let la = ptr(at, "linking");
+                for (name, lead) in [
+                    ("lead_in", &op.linking.lead_in),
+                    ("lead_out", &op.linking.lead_out),
+                ] {
+                    if lead.is_some() {
+                        e.push(
+                            code::UNSUPPORTED,
+                            ptr(&la, name),
+                            format!(
+                                "an engraving has no leads: the line it cuts is the drawing, \
+                                 with no waste side to lead from; remove `{name}`"
+                            ),
+                        );
+                    }
+                }
+                if matches!(op.linking.entry, Entry::Helix { .. }) {
+                    e.push(
+                        code::UNSUPPORTED,
+                        ptr(&ptr(&la, "entry"), "helix"),
+                        "an engraving has no room for a helix beside its line; enter with \
+                         `plunge`, or `ramp` along the curve",
+                    );
                 }
                 true
             }
@@ -896,7 +995,8 @@ impl Job {
             },
         };
         if planar {
-            // Profile, pocket, drill, adaptive and vcarve read the curves of a 2D drawing.
+            // Profile, pocket, drill, adaptive, engrave, vcarve and chamfer read the curves of a
+            // 2D drawing.
             if let Some(p) = part
                 && !matches!(p.source.format, PartFormat::Dxf | PartFormat::Svg)
             {
@@ -904,8 +1004,9 @@ impl Job {
                     code::UNSUPPORTED,
                     ptr(&geo, "part"),
                     format!(
-                        "part `{}` is not a 2D drawing; profile, pocket, drill, adaptive and vcarve read DXF or SVG curves",
-                        p.id
+                        "part `{}` is not a 2D drawing; {} reads DXF or SVG curves",
+                        p.id,
+                        op.kind.name()
                     ),
                 );
             }
@@ -919,8 +1020,14 @@ impl Job {
                     "faces and edges select 3D parts; a 2D drawing has curves and regions",
                 );
             }
-            // V-carving's depth comes from the bit and the region's width; its bottom is a limit.
-            if op.heights.bottom.is_none() && !matches!(op.kind, OpKind::Vcarve(_)) {
+            // V-carving's depth comes from the bit and the region's width, a chamfer's from its
+            // width and the tool's angle; their bottom is a limit.
+            // A projected engraving's depth is `onto.depth`, below the part's surface.
+            let projected = matches!(&op.kind, OpKind::Engrave(g) if g.onto.is_some());
+            if op.heights.bottom.is_none()
+                && !projected
+                && !matches!(op.kind, OpKind::Vcarve(_) | OpKind::Chamfer(_))
+            {
                 e.invalid(
                     ptr(&ptr(at, "heights"), "bottom"),
                     "required: a 2D drawing has no depth of its own",

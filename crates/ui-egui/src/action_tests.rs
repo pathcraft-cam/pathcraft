@@ -186,7 +186,7 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Tool spare");
     s.click("Remove tool spare");
     s.click("Add tool");
-    s.click(crate::editors::CANCEL_NEW_TOOL);
+    s.click(crate::editors::CLOSE_NEW_TOOL);
     // The user's library (M2b.25) in its window (M2d.8): a demo tool copied into the job and
     // removed from the library; the job's copy, not in the library then, saved back; an
     // operation's feeds loaded from and saved to its preset (changing the library tool), the
@@ -219,7 +219,7 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
             s.click(CANCEL_SAVE_FEEDS);
             s.click(SAVE_FEEDS);
             s.click(CONFIRM_SAVE_FEEDS);
-            s.click("Cancel operation");
+            s.click("Reset all: operation");
             s.click("Job");
             s.click("Undo");
             s.click("Undo");
@@ -275,7 +275,7 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         s.click("Add tool");
         s.click(FROM_LIBRARY);
         s.click(CLOSE);
-        s.click(crate::editors::CANCEL_NEW_TOOL);
+        s.click(crate::editors::CLOSE_NEW_TOOL);
     }
 
     // The machine: another one from the library, undone, redone and undone.
@@ -343,10 +343,19 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Apply operation");
     s.choose("Tool", FLAT3);
     s.click("Apply operation");
-    // Its eye (M2d.4): switched off, and on again with H on the selected operation.
+    // Its In program switch (M2d.4, M2g.2): switched off, and on again with P on the selected
+    // operation; its eye hides it in the 3D view and shows it again with H, running nothing.
     s.click("Switch off operation op-1");
     s.key(
         crate::job_tree::SWITCH_ON_OP,
+        egui::Modifiers::NONE,
+        egui::Key::P,
+    );
+    s.click(crate::job_tree::IN_PROGRAM);
+    s.click(crate::job_tree::IN_PROGRAM);
+    s.click("Hide operation op-1");
+    s.key(
+        crate::job_tree::SHOW_OP,
         egui::Modifiers::NONE,
         egui::Key::H,
     );

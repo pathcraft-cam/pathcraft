@@ -274,6 +274,30 @@ pub const PART_EFFECTS: &[(&str, &str)] = &[
          run through the work or a clamp.",
     ),
     (
+        "beam_on_rapid",
+        "The laser would stay on during a rapid move and burn a line where nothing is drawn.",
+    ),
+    (
+        "beam_on_at_end",
+        "The laser would still be on when the program ends, burning into the work or the bed.",
+    ),
+    (
+        "power_limit",
+        "The laser would be driven outside the power range of the machine or the laser head.",
+    ),
+    (
+        "head_contact",
+        "The laser head would run into the part: a crash that can damage the head and the work.",
+    ),
+    (
+        "burn_outside",
+        "The laser would burn the work away from the drawing.",
+    ),
+    (
+        "unburnt",
+        "Parts of the drawing would not be burnt into the work.",
+    ),
+    (
         "rapid_clearance",
         "A rapid move passes too close above the work, so a small setup error would make it a \
          crash.",

@@ -16,10 +16,12 @@
 
 pub mod adaptive;
 pub mod area;
+pub mod chamfer;
 mod context;
 pub mod drill;
 pub mod dropcutter;
 pub mod engagement;
+pub mod engrave;
 pub mod facing;
 pub mod feed;
 #[cfg(test)]
@@ -55,6 +57,22 @@ use std::fmt;
 /// tolerance. The material left is far below `tol.leftover`.
 pub const WALL_MARGIN: f64 = 0.001;
 
+/// A keep-down link's ends lie at most this many tool diameters apart in the plane
+/// (`pathcraft_linking`'s module note): a link crosses a band an operation leaves out or joins
+/// two waterline levels, and a longer way round goes up, across at `safe_z` and down instead.
+pub const KEEP_DOWN_DIAMETERS: f64 = 3.0;
+
+/// The longest keep-down link (mm, between its ends in the plane) for a tool of `diameter`.
+pub fn keep_down_budget(diameter: f64) -> f64 {
+    KEEP_DOWN_DIAMETERS * diameter
+}
+
+/// A keep-down link may dip this far (mm) below the lower of its two ends: the rounding between
+/// a chain's own surface and the drop-cutter surface the link follows (a waterline vertex lies a
+/// margin outside its contour, under a cutter grown otherwise by the allowances). A link that
+/// would go lower (beside a wall, down to the floor) is not offered, and linking refuses one.
+pub const KEEP_DOWN_BELOW: f64 = 0.01;
+
 /// Error and diagnostic codes, shared with the job validation codes where they overlap.
 pub mod code {
     pub use pathcraft_job::code::*;
@@ -85,6 +103,9 @@ pub mod code {
     /// Material adaptive clearing leaves although its tool reaches it, because cutting it would
     /// pass the engagement target (a warning, with the location).
     pub const ENGAGEMENT_LIMITED: &str = "engagement_limited";
+    /// How wide the line of an engraving is at the top, from the cutter's shape and the depth
+    /// (an info).
+    pub const CUT_WIDTH: &str = "cut_width";
     /// A region of an outside profile with tabs gets none: regions closer than the tool surround
     /// it, so no path runs along it (a warning, with the region).
     pub const NO_TAB: &str = "no_tab";
@@ -96,6 +117,10 @@ pub mod code {
     /// operation's maximum depth) where the walls would ask for more (an info, with the
     /// deepest place; the walls it leaves uncut there are an `unreachable` warning).
     pub const DEPTH_LIMITED: &str = "depth_limited";
+    /// The bevels of two edges facing each other across a wall narrower than twice the bevel
+    /// width meet, so the wall's top is cut away (a warning, with the location, the wall's
+    /// width and how far the edge drops).
+    pub const BEVELS_MEET: &str = "bevels_meet";
 }
 
 /// Cutting chains along a fixed tool axis.
@@ -106,6 +131,27 @@ pub struct Toolpath {
     /// Whether linking may change the order of the groups (to shorten the rapids); the chains
     /// of one group always stay together and in order.
     pub reorder: bool,
+    /// Keep-down links the strategy offers between consecutive chains, at most one after each
+    /// chain and in chain order; empty when it offers none (it offers them only when the
+    /// operation asks, [`Context::keep_down`]).
+    pub links: Vec<Link>,
+}
+
+/// A keep-down link a strategy offers from one chain to the next (architecture §3,
+/// `retract: keep_down`): feed moves along the surface the strategy cuts, so that linking can
+/// stay down instead of retracting to `safe_z`. Linking takes it only under `keep_down`, only
+/// when the chains keep their order, and only within its budget and the tool's ramp limit;
+/// otherwise the chain keeps its exit and the tool retracts as usual.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Link {
+    /// The chain it leaves (an index into [`Toolpath::chains`]); it leads onto the next one.
+    pub after: usize,
+    /// How many of that chain's last points are its exit (the feed off the surface, up along
+    /// the axis), which the link replaces.
+    pub exit: usize,
+    /// The link's points after the chain's last kept point; the last one is the next chain's
+    /// first point.
+    pub points: Vec<Vec3>,
 }
 
 /// The shape of one move of a chain: straight, or an arc in the plane normal to the toolpath's
@@ -239,6 +285,30 @@ impl Chain {
     }
 }
 
+/// Ends a cone cutter's chain with its way out of the cut: a straight move from the last of
+/// `points` up along the axis (+Z) to `material_top`, the highest material around the cut,
+/// with its entry in `bends` when the chain has bends; nothing when the chain ends at or above
+/// that height. Linking feeds such a move like a plunge.
+///
+/// A rapid is judged as the cylinder of the cutter's body radius from its tip (oracle.md §2,
+/// "Rapids"), and a V-bit, chamfer mill or engraver in its own cut has stock within that
+/// radius, so linking's retract from the cut's depth would be a `rapid_contact`. Every
+/// operation that cuts with a cone ends its chains with this move (`chamfer`, `vcarve`, `engrave`,
+/// which also ends a ball's or bull nose's); a lead-out has no place before it, so such an
+/// operation refuses one in the job's validation.
+pub(crate) fn feed_out(points: &mut Vec<Vec3>, bends: &mut Vec<Bend>, material_top: f64) {
+    let Some(&last) = points.last() else {
+        return;
+    };
+    if last.z.is_nan() || material_top.is_nan() || last.z >= material_top {
+        return;
+    }
+    if bends.len() + 1 == points.len() {
+        bends.push(Bend::Straight);
+    }
+    points.push(Vec3::new(last.x, last.y, material_top));
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
     Warning,
@@ -315,7 +385,9 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
         OpKind::Waterline(w) => waterline::plan(&waterline::Waterline::of(w), ctx, solid(ctx)?),
         OpKind::Zlevel(z) => zlevel::plan(&zlevel::ZLevel::of(z), ctx, solid(ctx)?),
         OpKind::Adaptive(a) => adaptive::plan(&adaptive_params(a, ctx), ctx),
+        OpKind::Engrave(e) => e.plan(ctx),
         OpKind::Vcarve(v) => v.plan(ctx),
+        OpKind::Chamfer(c) => c.plan(ctx),
     }
 }
 
@@ -347,7 +419,10 @@ pub fn reads_material(kind: &OpKind) -> bool {
         | OpKind::Profile(_)
         | OpKind::Drill(_)
         | OpKind::Waterline(_)
-        | OpKind::Vcarve(_) => false,
+        | OpKind::Engrave(_)
+        | OpKind::Chamfer(_) => false,
+        // A flat-bottom carving reports what the earlier operations left on its floor.
+        OpKind::Vcarve(v) => v.flat_bottom,
         OpKind::Pocket(p) => p.rest || p.feed_modulation,
         // The shank and the holder clear what the earlier operations left (`dropcutter::body`).
         OpKind::Dropcutter(_) => true,

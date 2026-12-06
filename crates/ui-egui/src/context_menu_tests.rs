@@ -84,8 +84,8 @@ fn every_entry_is_an_action_with_a_home() {
     }
 }
 
-/// An operation's menu: the bin, the eye and the run order run what the tree's own controls
-/// run; the view's Operations shown is offered once the toolpath is drawn.
+/// An operation's menu: the bin, the eye, the In program switch and the run order run what
+/// the tree's own controls run (the eye nothing, M2g.2); the view's Operations shown is offered once the toolpath is drawn.
 #[test]
 fn an_operations_menu_runs_the_trees_actions() {
     let mut h = pocket();
@@ -100,6 +100,7 @@ fn an_operations_menu_runs_the_trees_actions() {
         labels,
         [
             "Remove operation pocket",
+            "Hide operation pocket",
             "Switch off operation pocket",
             job_tree::MOVE_UP,
             job_tree::MOVE_DOWN,
@@ -109,10 +110,18 @@ fn an_operations_menu_runs_the_trees_actions() {
     );
     // The only operation: it moves nowhere, and no toolpath is drawn yet.
     let entries = h.state().menu_entries(&Selection::Op("pocket".into()));
-    for e in &entries[2..] {
+    for e in &entries[3..] {
         assert!(e.disabled.is_some(), "{} is enabled", e.label);
     }
 
+    open_menu(&mut h, row);
+    let n = h.state().log().len();
+    choose(&mut h, "Hide operation pocket");
+    assert_eq!(ran_since(&h, n), [] as [&str; 0]);
+    assert_eq!(h.state().view().ops_hidden(), ["pocket"]);
+    open_menu(&mut h, row);
+    choose(&mut h, "Show operation pocket");
+    assert!(h.state().view().ops_hidden().is_empty());
     open_menu(&mut h, row);
     let n = h.state().log().len();
     choose(&mut h, "Switch off operation pocket");
@@ -139,17 +148,17 @@ fn headings_and_programs_offer_the_ribbons_tools() {
     open_menu(&mut h, "Operations of top");
     choose(&mut h, "Add drill");
     assert_eq!(h.state().selection(), &Selection::NewOp("drill".into()));
-    Script::new(&mut h).click("Cancel new operation");
+    Script::new(&mut h).click("Close new operation");
     // The Tools heading: Add tool opens the new tool's editor.
     open_menu(&mut h, job_tree::TOOLS);
     choose(&mut h, "Add tool");
     assert_eq!(h.state().selection(), &Selection::NewTool);
-    Script::new(&mut h).click(crate::editors::CANCEL_NEW_TOOL);
+    Script::new(&mut h).click(crate::editors::CLOSE_NEW_TOOL);
     // The Job: Add setup.
     open_menu(&mut h, job_tree::JOB);
     choose(&mut h, "Add setup");
     assert_eq!(h.state().selection(), &Selection::NewSetup);
-    Script::new(&mut h).click("Cancel new setup");
+    Script::new(&mut h).click("Close new setup");
     // The program: Calculate all (one setup), then Export G-code… is offered.
     let entries = h.state().menu_entries(&Selection::Program("top".into()));
     assert_eq!(entries[0].label, "Calculate all");

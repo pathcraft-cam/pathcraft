@@ -430,6 +430,7 @@ fn facing_end_to_end() {
         solid: None,
         select: Default::default(),
         wants_leads: false,
+        keep_down: false,
         helix_r: None,
         material: None,
         cancel: Default::default(),

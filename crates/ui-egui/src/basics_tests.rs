@@ -109,7 +109,7 @@ impl Fx {
     fn calls(&self, from: usize) -> Vec<(String, Value)> {
         self.shell().log()[from..]
             .iter()
-            .filter(|r| r.id != "job.get" && r.id != "view.scene")
+            .filter(|r| !crate::actions::READS.contains(&r.id.as_str()))
             .map(|r| (r.id.clone(), r.params.clone()))
             .collect()
     }

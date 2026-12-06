@@ -52,7 +52,13 @@ pub enum Icon {
     Pocket,
     // Adaptive clearing (M4.11): a pocket's wall and a looping pass inside it.
     Adaptive,
+    // Chamfer (M5.5): an edge's bevel and the cone whose flank cuts it.
+    Chamfer,
     Drill,
+    // Engraving (M5.3): a pointed cutter on the line it cuts.
+    Engrave,
+    // V-carving (M5.8): a V-bit over the V-groove it cuts in the stock's top.
+    Vcarve,
     // The 3D operations (M3.10): Z-level roughing, raster finishing, waterline.
     ZLevel,
     Raster,
@@ -86,7 +92,8 @@ pub enum Icon {
     Info,
     OutOfDate,
     Disabled,
-    // An operation switched on and off in the job tree (M2d.4): an open eye, and a struck one.
+    // An operation's or a part's eye in the job tree (M2g.2): shown in the 3D view, an open eye;
+    // hidden, a struck one.
     Shown,
     Hidden,
     Locate,
@@ -126,7 +133,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 75] = [
+    pub const ALL: [Icon; 78] = [
         Icon::NewJob,
         Icon::Open,
         Icon::Save,
@@ -149,7 +156,10 @@ impl Icon {
         Icon::Profile,
         Icon::Pocket,
         Icon::Adaptive,
+        Icon::Chamfer,
         Icon::Drill,
+        Icon::Engrave,
+        Icon::Vcarve,
         Icon::ZLevel,
         Icon::Raster,
         Icon::Waterline,
@@ -395,11 +405,51 @@ impl Icon {
                     .collect();
                 g.poly(&pts);
             }
+            Icon::Chamfer => {
+                // A part's edge in section, bevelled, and the cone whose flank lies on the
+                // bevel with its tip below it.
+                g.poly(&[(1.0, 8.0), (6.0, 8.0), (9.0, 11.0), (9.0, 15.0)]);
+                g.poly(&[
+                    (5.0, 2.0),
+                    (5.0, 7.0),
+                    (10.0, 12.0),
+                    (15.0, 7.0),
+                    (15.0, 2.0),
+                ]);
+            }
             Icon::Drill => {
                 // A hole's centre mark and the drill coming down into it.
                 g.circle(8.0, 11.0, 3.5);
                 g.line((3.0, 11.0), (13.0, 11.0));
                 g.arrow_down(8.0, 1.0, 9.5);
+            }
+            Icon::Engrave => {
+                // A pointed cutter standing on the curved line it engraves.
+                g.poly(&[
+                    (5.0, 1.5),
+                    (5.0, 4.5),
+                    (8.0, 10.5),
+                    (11.0, 4.5),
+                    (11.0, 1.5),
+                ]);
+                g.poly(&[
+                    (1.5, 12.0),
+                    (4.0, 10.8),
+                    (8.0, 10.5),
+                    (11.5, 11.6),
+                    (14.5, 14.0),
+                ]);
+            }
+            Icon::Vcarve => {
+                // The stock's top with a V-groove in it, and the V-bit above the groove.
+                g.poly(&[
+                    (1.5, 8.0),
+                    (5.0, 8.0),
+                    (8.0, 14.0),
+                    (11.0, 8.0),
+                    (14.5, 8.0),
+                ]);
+                g.closed(&[(6.5, 1.0), (9.5, 1.0), (9.5, 3.5), (8.0, 6.5), (6.5, 3.5)]);
             }
             Icon::ZLevel => {
                 // Roughing level by level: the stock left as terraces.
@@ -570,7 +620,7 @@ impl Icon {
                 g.circle(8.0, 8.0, 2.2);
             }
             Icon::Hidden => {
-                // The eye struck through: the operation is switched off.
+                // The eye struck through: hidden in the 3D view.
                 g.eye();
                 g.line((2.5, 14.0), (13.5, 2.0));
             }

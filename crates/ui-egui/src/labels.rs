@@ -45,7 +45,9 @@ pub(crate) const OP_KIND: Table = Table {
         ("profile", "Profile"),
         ("pocket", "Pocket"),
         ("adaptive", "Adaptive clearing"),
+        ("chamfer", "Chamfer"),
         ("drill", "Drill"),
+        ("engrave", "Engraving"),
         ("vcarve", "V-carving"),
         ("zlevel", "Z-level roughing"),
         ("dropcutter", "Raster finishing"),
@@ -121,6 +123,12 @@ pub(crate) const PROFILE_SIDE: Table = Table {
         ("inside", "Inside"),
         ("on", "On the line"),
     ],
+};
+
+/// The side a chamfer's tool runs on.
+pub(crate) const CHAMFER_SIDE: Table = Table {
+    def: "ChamferSide",
+    rows: &[("outside", "Outside"), ("inside", "Inside")],
 };
 
 /// The drill cycles, with the G-code cycle each one's moves follow.
@@ -260,6 +268,7 @@ pub(crate) const ALL: &[&Table] = &[
     &AREA_PATTERN,
     &DIRECTION,
     &PROFILE_SIDE,
+    &CHAMFER_SIDE,
     &CYCLE,
     &ENTRY,
     &LEAD,
@@ -288,6 +297,35 @@ pub(crate) fn op_kind(kind: &str) -> String {
 /// (`finish · Raster finishing`).
 pub(crate) fn op_name(id: &str, kind: &str) -> String {
     format!("{id} · {}", op_kind(kind))
+}
+
+/// The slope range a drop-cutter or waterline operation `op` is limited to (D53, M2g.8), in
+/// words: "steeper than 45°" (only a least slope), "flatter than 45°" (only a greatest),
+/// "slopes 30° to 60°" (both). `None` for an operation without a slope limit, or with one that
+/// leaves the whole range from 0° to 90°, and for the other kinds. The job tree's row, the
+/// operation's inspector and the 3D view's legend show it, so that two operations splitting a
+/// part by slope read apart. A value that is not a number is shown as it is, never dropped
+/// (the validator reports it).
+pub(crate) fn slope_range(op: &Value) -> Option<String> {
+    let slope = ["dropcutter", "waterline"]
+        .iter()
+        .find_map(|k| op["kind"].get(*k))
+        .and_then(|k| k.get("slope"))
+        .filter(|s| s.is_object())?;
+    let end = |name: &str, unset: f64| -> Option<String> {
+        let v = slope.get(name).filter(|v| !v.is_null())?;
+        match v.as_f64() {
+            Some(d) if d == unset => None,
+            Some(d) => Some(format!("{d}°")),
+            None => Some(v.to_string()),
+        }
+    };
+    match (end("min_deg", 0.0), end("max_deg", 90.0)) {
+        (Some(lo), Some(hi)) => Some(format!("slopes {lo} to {hi}")),
+        (Some(lo), None) => Some(format!("steeper than {lo}")),
+        (None, Some(hi)) => Some(format!("flatter than {hi}")),
+        (None, None) => None,
+    }
 }
 
 /// Contour `index` (a `geometry.select.curves` index, from 0) as the UI numbers it, from 1.
