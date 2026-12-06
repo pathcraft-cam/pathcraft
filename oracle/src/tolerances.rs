@@ -47,6 +47,9 @@ pub struct Tolerances {
     pub volume_relative_max: f64,
     pub scallop_abs_mm: f64,
     pub hole_centroid_cells: f64,
+    /// Laser programs (oracle.md §2b, §3): how far the centre of a burning move may stray from
+    /// the drawing (mm). Proposed in M5.11, open for the owner.
+    pub laser_track_mm: f64,
 }
 
 impl Tolerances {

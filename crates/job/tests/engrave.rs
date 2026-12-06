@@ -73,7 +73,7 @@ fn errors(edit: impl Fn(&mut Value)) -> Vec<(&'static str, String)> {
 fn an_engraving_round_trips() {
     let j = Job::from_json(&job().to_string(), &machines()).unwrap();
     let op = &j.setups[0].operations[0];
-    assert_eq!(op.kind, OpKind::Engrave(Engrave {}));
+    assert_eq!(op.kind, OpKind::Engrave(Engrave::default()));
     assert_eq!(op.kind.name(), "engrave");
     assert!(!op.kind.needs_solid());
     assert_eq!(op.kind.head(), Head::Spindle);
@@ -150,4 +150,81 @@ fn what_an_engraving_cannot_have_is_refused_at_its_field() {
         errors(|op| op["heights"] = json!({ "top": -1, "bottom": -1.3, "step_down": 0.1 })),
         vec![]
     );
+}
+
+/// An engraving projected onto a 3D part (M5.14): `kind.engrave.onto` names the part and the
+/// depth below its surface; it round-trips, needs no bottom, and a drawing, an unknown part, a
+/// depth not above 0 or a `top` are refused at their fields.
+#[test]
+fn a_projected_engraving_names_its_part_and_depth() {
+    let onto = |op: &mut Value, onto: Value| {
+        op["kind"] = json!({ "engrave": { "onto": onto } });
+        op["heights"] = json!({});
+    };
+    let mut v = job();
+    onto(
+        &mut v["setups"][0]["operations"][0],
+        json!({ "part": "model", "depth": 0.2 }),
+    );
+    let j = Job::from_json(&v.to_string(), &machines()).unwrap();
+    let want = Engrave {
+        onto: Some(Onto {
+            part: "model".to_owned(),
+            depth: 0.2,
+        }),
+    };
+    assert_eq!(
+        j.setups[0].operations[0].kind,
+        OpKind::Engrave(want.clone())
+    );
+    let again = Job::from_json(&j.to_json(), &machines()).unwrap();
+    assert_eq!(again.setups[0].operations[0].kind, OpKind::Engrave(want));
+    // A bottom is the lowest the tip goes, and a step-down is allowed.
+    assert_eq!(
+        errors(|op| {
+            onto(op, json!({ "part": "model", "depth": 0.2 }));
+            op["heights"] = json!({ "bottom": -5, "step_down": 0.1 });
+        }),
+        vec![]
+    );
+
+    let at = |f: &str| format!("/setups/0/operations/0{f}");
+    for (value, heights, want) in [
+        (
+            json!({ "part": "drawing", "depth": 0.2 }),
+            json!({}),
+            (code::UNSUPPORTED, at("/kind/engrave/onto/part")),
+        ),
+        (
+            json!({ "part": "nowhere", "depth": 0.2 }),
+            json!({}),
+            (code::UNKNOWN_REFERENCE, at("/kind/engrave/onto/part")),
+        ),
+        (
+            json!({ "part": "model", "depth": 0 }),
+            json!({}),
+            (code::INVALID_VALUE, at("/kind/engrave/onto/depth")),
+        ),
+        (
+            json!({ "part": "model", "depth": 0.2 }),
+            json!({ "top": 1 }),
+            (code::UNSUPPORTED, at("/heights/top")),
+        ),
+    ] {
+        assert_eq!(
+            errors(|op| {
+                onto(op, value.clone());
+                op["heights"] = heights.clone();
+            }),
+            vec![want.clone()],
+            "{value} {heights}"
+        );
+    }
+    // An unknown field of `onto` is refused (`deny_unknown_fields`).
+    let mut v = job();
+    onto(
+        &mut v["setups"][0]["operations"][0],
+        json!({ "part": "model", "depth": 0.2, "angle": 3 }),
+    );
+    assert!(Job::from_json(&v.to_string(), &machines()).is_err());
 }

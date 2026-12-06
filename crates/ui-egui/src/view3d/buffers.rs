@@ -216,6 +216,31 @@ pub struct SceneBuffers {
     pub ops: Vec<OpSegments>,
     /// Coarser index lists, coarsest first; each ends with the same drawing and stock pairs.
     pub lods: Vec<Lod>,
+    /// What each part takes of the buffers, solids first (M2g.2: a part hidden with the eye on
+    /// its row is left out of the draw calls, [`SceneBuffers::draw_ranges`]).
+    pub parts: Vec<PartRanges>,
+    /// The drawing and stock indices that end every index list.
+    pub tail_indices: u32,
+}
+
+/// What one part takes of the buffers (M2g.2): a solid's run of mesh vertices, or a drawing's
+/// run of line indices counted from the start of the drawing and stock pairs that end every
+/// index list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartRanges {
+    pub id: String,
+    /// Mesh vertices (a solid's; empty for a drawing).
+    pub mesh: std::ops::Range<u32>,
+    /// Line indices after the toolpath's (a drawing's; empty for a solid).
+    pub lines: std::ops::Range<u32>,
+}
+
+/// What a frame draws of the scene's buffers (M2g.2): the runs of mesh vertices and of line
+/// indices of index list `list`, without the parts hidden.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DrawRanges {
+    pub mesh: Vec<std::ops::Range<u32>>,
+    pub lines: Vec<std::ops::Range<u32>>,
 }
 
 /// A solid's vertices in [`SceneBuffers::mesh`]: `start..end`.
@@ -258,6 +283,54 @@ impl SceneBuffers {
         }
         self.lods.iter().position(|l| l.tolerance <= pixel_mm / 2.0)
     }
+
+    /// The runs to draw of index list `list` (0 the full one, `n + 1` level `n`) with the
+    /// parts `hidden` left out (M2g.2): the whole mesh and list when none is, else the runs
+    /// between the hidden parts'. An unknown list draws no lines.
+    pub fn draw_ranges(&self, list: usize, hidden: &[String]) -> DrawRanges {
+        let count = match list {
+            0 => self.line_index_count,
+            n => self.lods.get(n - 1).map_or(0, |l| l.count),
+        };
+        let hidden: Vec<&PartRanges> = self
+            .parts
+            .iter()
+            .filter(|p| hidden.contains(&p.id))
+            .collect();
+        let mesh = hidden.iter().map(|p| p.mesh.clone()).collect();
+        // The drawing and stock pairs end every list: they start `tail` indices before its end.
+        let start = count.saturating_sub(self.tail_indices);
+        let lines = hidden
+            .iter()
+            .map(|p| p.lines.start.saturating_add(start)..p.lines.end.saturating_add(start))
+            .collect();
+        DrawRanges {
+            mesh: runs_between(0..self.mesh_vertices, mesh),
+            lines: runs_between(0..count, lines),
+        }
+    }
+}
+
+/// The runs of `whole` outside `holes`, in order; none empty.
+fn runs_between(
+    whole: std::ops::Range<u32>,
+    mut holes: Vec<std::ops::Range<u32>>,
+) -> Vec<std::ops::Range<u32>> {
+    holes.retain(|h| !h.is_empty());
+    holes.sort_by_key(|h| h.start);
+    let mut runs = Vec::new();
+    let mut at = whole.start;
+    for h in holes {
+        let end = h.start.min(whole.end);
+        if end > at {
+            runs.push(at..end);
+        }
+        at = at.max(h.end);
+    }
+    if at < whole.end {
+        runs.push(at..whole.end);
+    }
+    runs
 }
 
 fn dist2_to_segment(p: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -353,10 +426,16 @@ pub fn build(scene: &Scene) -> Result<SceneBuffers, String> {
         .ok_or_else(|| too_many("triangles"))?;
     let mut mesh = Vec::with_capacity(tri_count.saturating_mul(3 * MESH_VERTEX_BYTES));
     let mut solids = Vec::with_capacity(scene.solids.len());
+    let mut parts = Vec::with_capacity(scene.solids.len() + scene.drawings.len());
     let mut first: u32 = 0;
     for s in &scene.solids {
         // Within `mesh_vertices`, which fits a u32.
         let end = first.saturating_add(u32::try_from(s.triangles.len() * 3).unwrap_or(u32::MAX));
+        parts.push(PartRanges {
+            id: s.id.clone(),
+            mesh: first..end,
+            lines: 0..0,
+        });
         solids.push(SolidRange {
             id: s.id.clone(),
             start: first,
@@ -443,7 +522,16 @@ pub fn build(scene: &Scene) -> Result<SceneBuffers, String> {
         }
         next = t.points.len() as u32;
     }
+    let mut at: u32 = 0;
     for d in &scene.drawings {
+        // Within `index_count`, which fits.
+        let end = at.saturating_add(u32::try_from(d.lines.len() * 2).unwrap_or(u32::MAX));
+        parts.push(PartRanges {
+            id: d.id.clone(),
+            mesh: 0..0,
+            lines: at..end,
+        });
+        at = end;
         for [a, b] in &d.lines {
             push_line_vertex(&mut lines, rel(*a, origin), CLASS_DRAWING);
             push_line_vertex(&mut lines, rel(*b, origin), CLASS_DRAWING);
@@ -505,6 +593,9 @@ pub fn build(scene: &Scene) -> Result<SceneBuffers, String> {
         segments_by_class,
         ops,
         lods,
+        parts,
+        tail_indices: u32::try_from((drawing_lines + stock_lines) * 2)
+            .map_err(|_| too_many("lines"))?,
     })
 }
 

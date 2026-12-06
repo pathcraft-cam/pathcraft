@@ -240,6 +240,7 @@ fn main() -> Result<(), String> {
                 } else {
                     b.pick_lod(2.0 * camera.half_height / f64::from(size[1]))
                 },
+                draw: None,
             };
             let t = Instant::now();
             let mut encoder = device.create_command_encoder(&Default::default());

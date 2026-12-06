@@ -69,6 +69,13 @@ pub struct Profile {
     pub m7: bool,
     /// M60 (pallet change stop) is supported.
     pub m60: bool,
+    /// Laser mode (M5.11; oracle.md §2b): the spindle words drive a laser's beam. `S` is the
+    /// beam's power on the controller's scale (the machine's S value of full power is
+    /// `laser.s_full`), M4 is dynamic power (scaled with the actual speed, so the beam is dark
+    /// while the machine stands still), M5 turns it off. The events stay `Spindle` events with
+    /// `rpm` holding S. M3 (constant power, which keeps burning while the machine stands still
+    /// or slows down) gives `W-LASERM3`. Off for every milling profile.
+    pub laser: bool,
 }
 
 impl Profile {
@@ -97,6 +104,7 @@ impl Profile {
             m6: true,
             m7: true,
             m60: true,
+            laser: false,
         }
     }
 
@@ -122,6 +130,14 @@ impl Profile {
             m6: false,
             m60: false,
             ..Profile::rs274ngc()
+        }
+    }
+
+    /// The same profile in laser mode (see [`Profile::laser`]).
+    pub fn laser_mode(self) -> Self {
+        Profile {
+            laser: true,
+            ..self
         }
     }
 

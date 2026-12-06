@@ -21,6 +21,17 @@ rebuilds each profile tab, which the oracle excuses as intended leftover (§2 st
 alone it may call `geom`'s offsetting (D47), so a shared offsetting bug could at worst excuse
 leftover inside a tab-sized band, never a `block` finding.
 
+**Nested sheets (issue #305; proposed, open for the owner).** On a setup with nesting instances
+the derived part keeps every instance of every part standing against the other parts'
+operations (`reference::setup_standing`, `derive::derived_part_standing`): each cut records the
+part its operation works on, and a face inside another part's outline is not lowered by it, so a
+cut into a neighbouring instance is a gouge. A part's own operations, and cuts of no particular
+part (facing), remove as before. Every part with an instance counts, machined or not. A drawing's
+outline is read by the reference (the outer boundaries of its regions, arcs as polygons outside
+them); a mesh or STEP part's silhouette comes from the caller, and without it the derived part is
+`unsupported`, never a part dropped silently. Test:
+`the_oracle_reports_a_cut_into_a_neighbouring_instance` (`crates/reference`).
+
 The oracle uses `pathcraft-mesh` for the mesh type only. That crate also holds
 generator code: its BVH queries and drop-cutter (`for_each_in_xy`, `triangles_in_xy`,
 `ray_hit`, `drop_at`, `drop_many`), which the oracle may never call: they are on its
@@ -464,14 +475,64 @@ pub trait HeightField: StockModel {
 
    | Severity | Effect | Findings |
    |---|---|---|
-   | **block** | The program fails. `job.run` returns the error `verification_failed` with every finding as a diagnostic, and writes no file (architecture §13). | `parse_error` and `unsupported_construct` (step 1), `unsupported_axis_mode`, `unsupported` (a construct or input this build cannot judge yet: keep-down rapids, an arc of too many chords, a machine-frame fixture without `wcs_origin`, a stock that needs more cells than the cap even at the coarsest cell size), `invalid_input` (malformed oracle input: non-finite limits, bad tool data or another cutter kind (§1), stock coordinates too large for the grid), `preamble`, `feed_limit`, `rpm_limit`, `feed_missing` (feed move without F), `unknown_tool`, `envelope`, `start_unknown`, `rapid_contact`, `rapid_clearance`, `shank_contact`, `fixture_contact`, `spindle_off_cut`, `ramp_angle`, `gouge` (either finder), `part_not_closed` |
-   | **warn** | The file is written. The warning stays visible until the job changes and can be acknowledged, not hidden (architecture §9.1). | `unexpected_leftover` (each region with location, area and max height), `engagement_over_target` (step 3c, D71), `envelope_span_only` (no `wcs_origin`), `grid_coarsened` (by the cell cap, §3, or an engraving region past its bounds, step 4), `gcode_warning` (a parser warning not listed in step 1, with its code) |
-   | **metric** | A number in the report; the corpus compares it with its floors (§5). | coverage, removed volume, max leftover, the radial engagement per operation (step 3c), measured scallop (`scallop_mm`: the highest stock above its target among the cells counted as covered outside ignore regions, normal to the part's surface; reported for programs with a ball or bull-nose cutter), `ignored_leftover` (leftover in a declared `ignore_region`, with its area), resolution and error bounds, the blind-spot statement, runtime |
+   | **block** | The program fails. `job.run` returns the error `verification_failed` with every finding as a diagnostic, and writes no file (architecture §13). | `parse_error` and `unsupported_construct` (step 1), `unsupported_axis_mode`, `unsupported` (a construct or input this build cannot judge yet: keep-down rapids, an arc of too many chords, a machine-frame fixture without `wcs_origin`, a stock that needs more cells than the cap even at the coarsest cell size), `invalid_input` (malformed oracle input: non-finite limits, bad tool data or another cutter kind (§1), stock coordinates too large for the grid), `preamble`, `feed_limit`, `rpm_limit`, `feed_missing` (feed move without F), `unknown_tool`, `envelope`, `start_unknown`, `rapid_contact`, `rapid_clearance`, `shank_contact`, `fixture_contact`, `spindle_off_cut`, `ramp_angle`, `gouge` (either finder), `part_not_closed`; for a laser program (§2b) `beam_on_rapid`, `beam_on_at_end`, `power_limit`, `head_contact`, `burn_outside` |
+   | **warn** | The file is written. The warning stays visible until the job changes and can be acknowledged, not hidden (architecture §9.1). | `unexpected_leftover` (each region with location, area and max height), `engagement_over_target` (step 3c, D71), `envelope_span_only` (no `wcs_origin`), `grid_coarsened` (by the cell cap, §3, or an engraving region past its bounds, step 4), `gcode_warning` (a parser warning not listed in step 1, with its code), `unburnt` (laser, §2b) |
+   | **metric** | A number in the report; the corpus compares it with its floors (§5). | coverage, removed volume, max leftover, the radial engagement per operation (step 3c), measured scallop (`scallop_mm`: the highest stock above its target among the cells counted as covered outside ignore regions, normal to the part's surface; reported for programs with a ball or bull-nose cutter), `ignored_leftover` (leftover in a declared `ignore_region`, with its area), resolution and error bounds, the blind-spot statement, runtime; for a laser program `laser_coverage_pct` and `laser_off_track_mm` (§2b) |
 
    Leftover is not a safety finding on its own: material that one file leaves and the next one
    hits is a `rapid_contact`, `shank_contact` or `gouge`, because a split job is verified as one
    sequence (§1). A new check gets its severity when it is added; moving a finding to a weaker
    severity is an owner decision.
+
+## 2b. Laser programs (M5.11; proposed, open for the owner)
+
+A laser program is verified by its own entry point, `verify_laser(files, input, laser)`, so
+`VerifyInput` keeps its form. `LaserInput` holds the laser head's data (`pathcraft_tool::Laser`,
+read as data: spot diameter, focus distance, power range), the machine's power range and its S
+value of full power (`s_full`), and the drawing in the WCS's XY plane: lines the beam follows on
+its centre, and regions it fills (even-odd rings). The oracle checks them itself: spot, focus
+distance and `s_full` finite and above 0, both power ranges fractions within 0 to 1, rings of at
+least 3 finite points; else `invalid_input`. `input`'s tools, spindle range and the stock's
+material are not used; its part is what the head must not enter.
+
+1. **Reading.** The reader in laser mode (`gcode::Profile::laser`): `S` is the beam's power on
+   the controller's scale, M4 dynamic power (scaled with the actual speed, dark while the
+   machine stands still), M5 off. M3, constant power, gives `W-LASERM3`, a `block` finding like
+   the configuration-dependent warnings of step 1: it keeps burning while the machine stands
+   still or slows down. Everything else in step 1 and every static check of step 2 apply
+   (preamble, F, feed limits, envelope, start position), except the spindle range, which the
+   power check replaces; fixtures are checked against the head's column (item 4).
+2. **Beam off on every rapid and at the end.** The beam is on while M3 or M4 is active with S
+   above 0. A rapid with the beam on is `beam_on_rapid`; the beam still on at M2/M30, or at the
+   end of a file without them, is `beam_on_at_end`. The program has to say it (S0 or M5): a
+   controller that darkens rapids by itself in its laser mode does so by configuration the text
+   does not show.
+3. **Power within range.** Every power commanded with the beam on, `S / s_full`, lies within
+   the machine's range and the head's, else `power_limit` (exact comparison).
+4. **No plunge semantics; the head.** A laser removes nothing the oracle models, so no stock
+   grid is built and no cutter is swept: a move along Z changes the focus height, which may
+   follow a surface, and is no plunge, ramp, cut or rapid below the clearance plane. What can
+   crash is the head. The data give its distance above the focus, not its width, so it is the
+   column of the spot's radius from `focus_distance` above the focus upward: on a feed move it
+   must not enter the part (the exact part check's depth of that column along the move, step
+   3b), on a rapid its lowest point must stay above the part's highest point over the dog-leg
+   box grown by the spot's radius (each triangle clipped to the box), else `head_contact`, by
+   more than the height noise. The same column touches no fixture (`fixture_contact`, exactly,
+   as a cutter's column, §2 step 3).
+5. **The burnt track against the drawing.** Every feed move with the beam on (an arc as its
+   chords, within `ε_arc`) is sampled every tenth of `laser_track_mm`. A sample farther than
+   `laser_track_mm` from the drawing (the drawn lines, or a filled region, inside of which the
+   distance is 0) is `burn_outside`, the farthest per line; beyond the index cell (the larger of
+   10 × `laser_track_mm`, the spot and 0.5 mm) the distance is reported as a lower bound.
+   Between samples the distance changes by at most half the spacing, so a stray of up to
+   `laser_track_mm` plus half the spacing (plus `ε_arc` on arcs) can pass unseen: the report's
+   `sweep_error_mm`. The drawing burnt: drawn lines sampled every quarter spot, filled regions
+   on a grid of half the spot, each point burnt when a burning move passes within half the spot
+   plus `laser_track_mm`; the rest is the warning `unburnt` and lowers `laser_coverage_pct` (by
+   length and area). More than 2²⁶ samples is `unsupported`, never a coarser judgement.
+
+Tests: `oracle/tests/laser.rs` (every check with an injected fault; a burn 0.06 mm off the
+drawing is reported, 0.04 mm is not) and the reader's laser mode in `crates/gcode`.
 
 ## 3. Tolerances (`oracle/tolerances.json`) **[ORACLE]**
 
@@ -499,11 +560,12 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 | Post arc rounding | radius mismatch ≤ **0.001 mm** after rounding; IJK only, never R-format; ≤ 180° per block. A rule for the post, not checked by the oracle: its reader accepts the profile's arc tolerance (0.002 mm) and R-format arcs ([gcode.md](gcode.md) §5) | Beats the strictest *documented* controller limit (NIST RS274NGC / Mach3: 0.002 mm). GRBL's limit is not documented. See [gcode.md](gcode.md) §1. |
 | Analytic: volume | `|V_sim − V_true| ≤ √2·P·cell·d` (P = boundary length, d = depth) and ≤ 1 % | Derived from boundary-cell count. Typical observed error is far smaller. |
 | Analytic: scallop | `h_true − m·cell/2 − e − 1e-4 ≤ h_meas ≤ h_true + 1e-4` (`m` = slope of the stock above the surface at the cusp; `e` = how far the program's chords sag below its curved passes, 0 for straight passes; the `e` term is proposed to the owner) | A cusp between samples is under-measured by at most slope × half cell. Chords lie inside a convex pass, so they cut lower and under-measure the cusp by at most their sag. Hemisphere R25, ball R3, stepover 1.0: `h_true` = 0.0376 mm at the top (test `ball_raster_on_the_hemisphere_matches_the_closed_form_cell_by_cell`). Measured normal to the surface (D54) the band is the same, scaled by `cos θ`; a raster at 0°, 30°, 60° and 75° with the passes 1.0 mm apart along the surface measures the same normal cusp, 0.0420 mm, within it (test `a_ball_raster_leaves_the_same_normal_cusp_on_every_slope_and_covers_it`). |
+| Laser track (`laser_track_mm`) | **0.05 mm** (proposed in M5.11, open for the owner): how far the centre of a burning move may stray from the drawing (§2b) | About a quarter of a diode laser's spot (0.1–0.3 mm) and within desktop-machine repeatability; the sampling adds at most 0.0025 mm. |
 | Analytic: hole position | centroid of removed cells within **0.25 × cell** of nominal (planned with the hole-position test, §4; not applied yet) | Digitised-disk centroid error is a small fraction of a cell. |
 
 The oracle reads `cell_mm`, the cap and coarsening, the arc chord fraction, `gouge_mm`,
 `leftover_mm`, the scallop default, the rapid values, `height_noise_mm`,
-`engagement_over_target_deg`, `feed_relative`, `cell_vbit_engraver_mm` and
+`engagement_over_target_deg`, `feed_relative`, `cell_vbit_engraver_mm`, `laser_track_mm` and
 `volume_relative_max` from the file. The search accuracy (1e-7 mm) is a constant in the code;
 the ramp, rpm and envelope checks are exact comparisons; `scallop_abs_mm` is used by the
 analytic tests. The file's fields for these, and for the post arc rounding and

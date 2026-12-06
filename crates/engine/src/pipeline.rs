@@ -289,6 +289,18 @@ pub(crate) fn generate(
         };
         let mut linked = pathcraft_linking::link(&plan.toolpath, &params, at).map_err(fail)?;
         ctx.checkpoint()?;
+        for d in &linked.diagnostics {
+            let severity = match d.severity {
+                pathcraft_strategy::Severity::Warning => Severity::Warning,
+                pathcraft_strategy::Severity::Info => Severity::Info,
+            };
+            diagnostics.push(Diagnostic::new(
+                severity,
+                d.code,
+                d.message.clone(),
+                Some(loaded.locate(&d.pointer)),
+            ));
+        }
         if let Some(limits) = &feed_limits {
             let lowered = pathcraft_linking::limit_feeds(&mut linked.items, at.p, limits);
             if let Some(d) = feed_limited_note(loaded, &c.op_pointer, &op.id, &lowered) {
@@ -850,6 +862,24 @@ fn verification_part(
                     ),
                 )
                 .at(at(&format!("/operations/{j}/kind"))));
+            }
+            // Nor for isolation passes (M5.9): the reference takes an outside profile to
+            // remove everything around the regions, not a band of passes.
+            if let Some((j, op)) = s.operations.iter().enumerate().find(|(_, o)| {
+                o.enabled
+                    && matches!(&o.kind, pathcraft_job::OpKind::Profile(p) if p.isolation.is_some())
+            }) {
+                return Err(CommandError::new(
+                    code::UNSUPPORTED,
+                    format!(
+                        "operation `{}` has isolation passes: isolation is judged against a \
+                         verify part; the reference does not model isolation bands. Set the \
+                         setup's `verify_part` to an STL, STEP or 3MF model of the isolated \
+                         board. Without a part to verify against no G-code is written",
+                        op.id
+                    ),
+                )
+                .at(at(&format!("/operations/{j}/kind/profile/isolation"))));
             }
             let cuts = setup_cuts(loaded, setup, context, parts)?;
             let mesh = pathcraft_reference::derive::derived_part(context.stock, &cuts).map_err(|e| {
