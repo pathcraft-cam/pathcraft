@@ -638,16 +638,19 @@ fn no_label_unit_or_default_is_cut_in_the_editors() {
 
 /// Opens the collapsed Advanced section labelled `label` unless a field in it shows.
 pub(super) fn open_advanced(h: &mut Harness<'_, Shell>, label: &str) {
-    let inside = match label {
-        "Advanced operation fields" => "Retract",
-        "Advanced setup fields" => "Workholding",
-        "Advanced part fields" => "Rotate, scale, mirror row 1 column 1",
-        _ => "Measured diameter (mm)",
+    // A laser operation's advanced fields hold its focus height (M5.13), a cutter's the
+    // retract.
+    let inside: &[&str] = match label {
+        "Advanced operation fields" => &["Retract", "Focus height (mm)"],
+        "Advanced setup fields" => &["Workholding"],
+        "Advanced part fields" => &["Rotate, scale, mirror row 1 column 1"],
+        _ => &["Measured diameter (mm)"],
     };
-    if !shown(h, inside) {
+    let any = |h: &Harness<'_, Shell>| inside.iter().any(|i| shown(h, i));
+    if !any(h) {
         click(h, label);
     }
-    assert!(shown(h, inside), "{label}: {inside}");
+    assert!(any(h), "{label}: {inside:?}");
 }
 
 /// The detector the test above relies on sees a cut: a default wider than its field.

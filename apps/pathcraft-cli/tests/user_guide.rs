@@ -299,6 +299,7 @@ const PAGES: &[&str] = &[
     "README.md",
     "first-program.md",
     "install.md",
+    "laser.md",
     "machines.md",
     "nesting.md",
 ];
