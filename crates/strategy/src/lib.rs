@@ -26,6 +26,7 @@ pub mod facing;
 pub mod feed;
 #[cfg(test)]
 mod kind_tests;
+pub mod laser;
 pub mod material;
 pub mod outline;
 pub mod par;
@@ -123,6 +124,12 @@ pub mod code {
     /// width meet, so the wall's top is cut away (a warning, with the location, the wall's
     /// width and how far the edge drops).
     pub const BEVELS_MEET: &str = "bevels_meet";
+    /// A laser fill's raster lines lie further apart than the spot, so strips between them stay
+    /// unburnt (a warning, with their width).
+    pub const FILL_GAPS: &str = "fill_gaps";
+    /// Open curves a laser fill of the whole drawing does not fill: a fill needs closed curves
+    /// (a warning, with the count and the first curve).
+    pub const NOT_FILLED: &str = "not_filled";
 }
 
 /// Cutting chains along a fixed tool axis.

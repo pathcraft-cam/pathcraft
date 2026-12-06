@@ -43,6 +43,7 @@
 
 mod entry;
 pub mod feed;
+pub mod laser;
 pub mod order;
 
 use pathcraft_geom::Pose;
@@ -72,6 +73,9 @@ use pathcraft_strategy::code;
 pub use feed::FeedLimits;
 pub use feed::Limited;
 pub use feed::limit_feeds;
+pub use laser::LaserLinkParams;
+pub use laser::beam_over_limit;
+pub use laser::link_laser;
 
 /// A rapid descent stops this far above the remaining material (oracle.md §3, rapid clearance).
 pub const RAPID_STANDOFF: f64 = 1.0;
@@ -109,7 +113,7 @@ pub struct Linked {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-fn mv(kind: MoveKind, p: Vec3) -> Item {
+pub(crate) fn mv(kind: MoveKind, p: Vec3) -> Item {
     shaped(kind, Shape::Line, p)
 }
 
@@ -247,14 +251,14 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
                 ),
             ));
         }
-        // Entries, leads and plunges are a cutter's; a beam's links are not written yet, and
-        // its power is never dropped to link it as a cutter's chain (AGENTS.md rule 2).
+        // Entries, leads and plunges are a cutter's; a beam's chains are `link_laser`'s, and
+        // their power is never dropped to link them as a cutter's (AGENTS.md rule 2).
         if chain.is_laser() {
             return Err(StrategyError::new(
                 code::UNSUPPORTED,
                 op,
-                "linking a laser's chains (moves with a beam power) is not implemented yet \
-                 (roadmap M5.13)",
+                "a laser's chains (moves with a beam power) are linked by `link_laser`, not as \
+                 a cutter's",
             ));
         }
         if !chain.feed_scale_fits() {
@@ -794,7 +798,7 @@ fn line_lead(
 
 /// The chains in linking order: as given, or with their groups reordered (nearest neighbour and
 /// 2-opt, `order`) when the toolpath allows it. Chains of a group stay together and in order.
-fn ordered(toolpath: &Toolpath, from: Vec3) -> Vec<&Chain> {
+pub(crate) fn ordered(toolpath: &Toolpath, from: Vec3) -> Vec<&Chain> {
     let chains = &toolpath.chains;
     if !toolpath.reorder {
         return chains.iter().collect();
