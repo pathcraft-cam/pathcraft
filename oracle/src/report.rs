@@ -46,6 +46,19 @@ pub mod code {
     pub const ENGAGEMENT_OVER_TARGET: &str = "engagement_over_target";
     /// Leftover inside a declared ignore region (reported, never hidden).
     pub const IGNORED_LEFTOVER: &str = "ignored_leftover";
+    /// Laser (oracle.md §2b): a rapid while the beam is on (M3/M4 with S above 0).
+    pub const BEAM_ON_RAPID: &str = "beam_on_rapid";
+    /// Laser: the beam still on at the program's end (M2/M30, or the end of the file).
+    pub const BEAM_ON_AT_END: &str = "beam_on_at_end";
+    /// Laser: a commanded power outside the machine's or the laser head's range.
+    pub const POWER_LIMIT: &str = "power_limit";
+    /// Laser: the head (the column from `focus_distance` above the focus up) reaches into the
+    /// part.
+    pub const HEAD_CONTACT: &str = "head_contact";
+    /// Laser: the beam burns farther from the drawing than the track tolerance.
+    pub const BURN_OUTSIDE: &str = "burn_outside";
+    /// Laser: drawn lines or filled regions the beam never burns (quality).
+    pub const UNBURNT: &str = "unburnt";
     /// The caller's cancellation token stopped the run (`geom::cancel::CANCELLED`): the error of
     /// a cancelled snapshot or playback call. A cancelled verification returns no report.
     pub const CANCELLED: &str = pathcraft_geom::cancel::CANCELLED;
@@ -193,6 +206,13 @@ pub struct Metrics {
     /// Cells of those tiles; omitted when 0.
     #[serde(skip_serializing_if = "is_zero")]
     pub fine_cells: u64,
+    /// Laser programs (oracle.md §2b): the share of the drawing the beam burns, in % (drawn
+    /// lines by length, filled regions by area), and the farthest a burning move strays from
+    /// the drawing (mm).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub laser_coverage_pct: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub laser_off_track_mm: Option<f64>,
     pub part_closed: bool,
     /// Informational; set by the caller (the oracle has no clock), excluded from goldens.
     #[serde(skip_serializing_if = "Option::is_none")]

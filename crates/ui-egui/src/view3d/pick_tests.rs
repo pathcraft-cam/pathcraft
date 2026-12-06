@@ -108,6 +108,7 @@ fn all<'a>() -> PickFilter<'a> {
         hidden: &[],
         only_op: None,
         off_ops: &[],
+        hidden_parts: &[],
         playback: None,
     }
 }
@@ -295,6 +296,7 @@ fn during_playback_the_path_run_so_far_is_picked_with_its_step_and_line() {
         hidden: &[],
         only_op: None,
         off_ops: &[],
+        hidden_parts: &[],
         playback: Some((&data, upto)),
     };
     // The feed down at x 40, run after two steps: step 2, T1 line 8.
@@ -394,6 +396,7 @@ fn empty_scenes_and_hostile_queries_pick_nothing() {
         hidden: &[],
         only_op: None,
         off_ops: &[],
+        hidden_parts: &[],
         playback: Some((&data, usize::MAX)),
     };
     let _ = at(&mut b, &front, [40.0, 0.0, 2.0], f);

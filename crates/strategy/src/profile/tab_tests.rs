@@ -222,6 +222,7 @@ fn tabs_that_cannot_hold_are_refused() {
     assert!(e.message.contains("region 1"), "{}", e.message);
     // More tabs than any loop takes are refused before they are placed.
     let k = OpKind::Profile(Profile {
+        isolation: None,
         side: ProfileSide::Outside,
         direction: CutDirection::Climb,
         tabs: Some(Tabs {
@@ -483,6 +484,7 @@ fn the_held_width_is_what_the_material_shows() {
 
 fn tabbed(side: ProfileSide, count: u32, width: f64) -> OpKind {
     OpKind::Profile(Profile {
+        isolation: None,
         side,
         direction: CutDirection::Climb,
         tabs: Some(Tabs {

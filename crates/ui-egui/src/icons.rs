@@ -92,7 +92,8 @@ pub enum Icon {
     Info,
     OutOfDate,
     Disabled,
-    // An operation switched on and off in the job tree (M2d.4): an open eye, and a struck one.
+    // An operation's or a part's eye in the job tree (M2g.2): shown in the 3D view, an open eye;
+    // hidden, a struck one.
     Shown,
     Hidden,
     Locate,
@@ -619,7 +620,7 @@ impl Icon {
                 g.circle(8.0, 8.0, 2.2);
             }
             Icon::Hidden => {
-                // The eye struck through: the operation is switched off.
+                // The eye struck through: hidden in the 3D view.
                 g.eye();
                 g.line((2.5, 14.0), (13.5, 2.0));
             }

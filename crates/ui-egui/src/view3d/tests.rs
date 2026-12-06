@@ -393,6 +393,7 @@ fn a_pick_over_a_million_segments_finds_the_segment() {
         hidden: &[],
         only_op: None,
         off_ops: &[],
+        hidden_parts: &[],
         playback: None,
     };
     let got = s.pick(&c, 1.5, [x, y], 0.05, filter);
@@ -430,6 +431,7 @@ fn culling_never_changes_a_pick() {
         hidden: &[MoveClass::Plunge],
         only_op: None,
         off_ops: &[],
+        hidden_parts: &[],
         playback: None,
     };
     let mut found = 0;
@@ -716,4 +718,101 @@ fn instances_decode_with_their_runs_and_bad_ones_are_errors() {
         let e = Scene::from_value(&v).unwrap_err();
         assert!(e.contains(want), "{want}: {e}");
     }
+}
+
+/// M2g.2: each part's share of the buffers is known, so a part hidden with the eye on its row
+/// is left out of the draw calls: a solid's run of mesh vertices, a drawing's run of line
+/// indices in every index list (the full one and each level of detail, which end with the same
+/// drawing and stock pairs). Nothing is rebuilt; nothing hidden draws everything.
+#[test]
+fn a_hidden_part_is_left_out_of_the_draw_calls() {
+    let s = Scene::from_value(&value()).unwrap();
+    let b = buffers::build(&s).unwrap();
+    assert_eq!(
+        b.parts,
+        [
+            buffers::PartRanges {
+                id: "cube".into(),
+                mesh: 0..36,
+                lines: 0..0
+            },
+            buffers::PartRanges {
+                id: "outline".into(),
+                mesh: 0..0,
+                lines: 0..4
+            },
+        ]
+    );
+    assert_eq!(b.tail_indices, (2 + 12) * 2);
+    let all = b.draw_ranges(0, &[]);
+    assert_eq!(all.mesh, vec![0..36]);
+    assert_eq!(all.lines, vec![0..36]);
+    // The cube hidden: no mesh; every line.
+    let cube = b.draw_ranges(0, &["cube".to_owned()]);
+    assert!(cube.mesh.is_empty());
+    assert_eq!(cube.lines, vec![0..36]);
+    // The drawing hidden: the toolpath's 8 indices, then the stock's 24.
+    let outline = b.draw_ranges(0, &["outline".to_owned()]);
+    assert_eq!(outline.mesh, vec![0..36]);
+    assert_eq!(outline.lines, [0..8, 12..36]);
+    // An unknown part, or an unknown list: nothing more hidden, no line drawn.
+    assert_eq!(b.draw_ranges(0, &["other".to_owned()]), all);
+    assert!(b.draw_ranges(9, &[]).lines.is_empty());
+
+    // In a level of detail the drawing's run is as far from the list's end.
+    let mut big = synthetic(200_000);
+    big.drawings = s.drawings.clone();
+    let b = buffers::build(&big).unwrap();
+    let l = b.lods.first().unwrap();
+    let tail = b.tail_indices;
+    let r = b.draw_ranges(1, &["outline".to_owned()]);
+    let start = l.count - tail;
+    assert_eq!(r.lines, [0..start, start + 4..l.count]);
+    // The indices left out are the drawing's: its four vertices, after the toolpath's.
+    let at = |i: u32| {
+        let k = i as usize * 4;
+        u32::from_le_bytes(l.indices[k..k + 4].try_into().unwrap())
+    };
+    let first = big.toolpath.as_ref().unwrap().points.len() as u32;
+    assert_eq!(
+        (start..start + 4).map(at).collect::<Vec<_>>(),
+        [first, first + 1, first + 2, first + 3]
+    );
+}
+
+/// M2g.2: a hidden part is not picked, and hides nothing behind it.
+#[test]
+fn a_hidden_part_is_not_picked() {
+    let mut p = pick::PickScene::new(Scene::from_value(&value()).unwrap());
+    let mut c = Camera::default();
+    c.set_view(StandardView::Top);
+    c.fit(
+        &Bounds {
+            min: [0.0, 0.0, 0.0],
+            max: [10.0, 10.0, 10.0],
+        },
+        1.0,
+    );
+    fn filter(hidden: &[String]) -> pick::PickFilter<'_> {
+        pick::PickFilter {
+            solids: true,
+            kinds: super::filter::PickKinds::all(),
+            hidden: &[],
+            only_op: None,
+            off_ops: &[],
+            hidden_parts: hidden,
+            playback: None,
+        }
+    }
+    // On the cube's top, away from the toolpath and the drawing's lines.
+    let [x, y, _] = c.project([2.0, 8.0, 10.0], 1.0);
+    let tol = 0.01;
+    assert_eq!(
+        p.pick(&c, 1.0, [x, y], tol, filter(&[])),
+        Some(pick::Picked::Part { id: "cube".into() })
+    );
+    let cube = ["cube".to_owned()];
+    assert_eq!(p.pick(&c, 1.0, [x, y], tol, filter(&cube)), None);
+    assert!(p.solid_at(&c, 1.0, [x, y], &cube).is_none());
+    assert!(p.solid_at(&c, 1.0, [x, y], &[]).is_some());
 }
