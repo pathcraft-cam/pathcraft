@@ -204,11 +204,34 @@ pub(super) fn contours(
 /// curve at the same level for [`splice`] to cut it from that vertex. A corner branch ends
 /// where its clearance is [`FIT`] more than the curve's (the shallow part's cap), FIT / sin(α/2)
 /// beyond the curve's vertex on the bisector of a corner of angle α: within this down to a
-/// corner of about 11.5°. The tip moves between the two at the level, where the clearance is
-/// at most half of this less than at either end (it changes no faster than the position): half
-/// the wall margin ([`super::margin`]) at most, and nothing in a convex corner, where the
-/// clearance is the smaller of the distances to two lines.
+/// corner of about 11.5°; a sharper corner's branch is cut alone.
+///
+/// The move between the vertex and the deep end, at the level, costs no clearance: the vertex
+/// must lie on the piece's own last move (within [`ON_BRANCH`]), so the move runs along the
+/// branch, whose clearance there rises from the curve's (c, where the cone at the level just
+/// keeps the wall margin) to c + FIT. The bit's distance to the drawn outline at the level's
+/// height therefore stays at least the wall margin ([`super::margin`]) less [`ON_BRANCH`], as
+/// on the curve itself. Without that condition a vertex within this distance could be up to
+/// (JOIN − FIT) / 2 = 4.5e-4 mm short of c on the way (the clearance changes no faster than
+/// the position): inside the margin, a twentieth of the oracle's gouge tolerance (0.01 mm), but
+/// not nothing.
 pub(super) const JOIN: f64 = 1e-3;
+
+/// How far (mm) a curve's vertex may lie from a piece's last move for [`splice`] to count it as
+/// on the piece's branch: the offset's own tolerance (`geom::offset`, 1e-6 mm).
+pub(super) const ON_BRANCH: f64 = 1e-6;
+
+/// The distance from `p` to the segment from `a` to `b`.
+fn to_segment(p: Vec2, a: Vec2, b: Vec2) -> f64 {
+    let ab = b - a;
+    let len2 = ab.dot(ab);
+    let s = if len2 > 0.0 {
+        ((p - a).dot(ab) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (p - (a + ab * s)).length()
+}
 
 /// The level's pieces of the centre line (`strokes`, tip positions) cut from the level's offset
 /// curves (`loops`, at height `z`) where they meet: a piece whose one end is at `z` and within
@@ -242,16 +265,20 @@ pub(super) fn splice(
                 continue;
             }
         };
-        let Some(&end) = up.first() else {
+        let (Some(&end), Some(&prev)) = (up.first(), up.get(1)) else {
             alone.push(stroke);
             continue;
         };
-        // The nearest vertex of a curve at this level.
+        // The nearest vertex of a curve at this level on the piece's last move.
         let mut best: Option<(f64, usize, usize)> = None;
         for (li, l) in loops.iter().enumerate() {
             for (vi, q) in l.points.iter().enumerate() {
                 let d = (q.xy() - end.xy()).length();
-                if deep(q) && d <= JOIN && best.is_none_or(|b| d < b.0) {
+                if deep(q)
+                    && d <= JOIN
+                    && to_segment(q.xy(), end.xy(), prev.xy()) <= ON_BRANCH
+                    && best.is_none_or(|b| d < b.0)
+                {
                     best = Some((d, li, vi));
                 }
             }

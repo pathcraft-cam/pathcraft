@@ -794,7 +794,7 @@ fn the_corner_branches_add_no_retract() {
 }
 
 /// `splice` cuts a piece of the centre line from the loop only where its end on the level is
-/// within `JOIN` of a vertex and the way back may descend; every other piece comes back to be
+/// within `JOIN` of a vertex that lies on its last move, and the way back may descend; every other piece comes back to be
 /// cut alone (rule 2), and a spliced piece is cut up and back down the same path.
 #[test]
 fn splice_keeps_what_it_cannot_join() {
@@ -816,18 +816,27 @@ fn splice_keeps_what_it_cannot_join() {
         bends: Vec::new(),
     };
     let p = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
-    // Into the corner at (10, 10), deep end last and within JOIN of the vertex.
+    // From the outline's corner at (11, 11) through the loop's corner at (10, 10) to the deep
+    // end just past it, deep end last.
     let joins = vec![
         p(11.0, 11.0, 0.0),
-        p(10.0 + 0.4 * JOIN, 10.0 + 0.4 * JOIN, z),
+        p(10.0 - 0.4 * JOIN, 10.0 - 0.4 * JOIN, z),
     ];
     let far = vec![p(-1.0, -1.0, 0.0), p(-1.1 * JOIN, 0.0, z)];
+    // Within JOIN of the corner at (10, 0), but the vertex is not on its last move.
+    let off = vec![p(10.0 + 0.5 * JOIN, 5.0, 0.0), p(10.0 + 0.5 * JOIN, 0.0, z)];
     let level = vec![p(5.0, 5.0, -0.5), p(6.0, 6.0, -0.5)];
     let single = vec![p(10.0, 0.0, z)];
-    let strokes = vec![joins.clone(), far.clone(), level.clone(), single.clone()];
+    let strokes = vec![
+        joins.clone(),
+        far.clone(),
+        off.clone(),
+        level.clone(),
+        single.clone(),
+    ];
     let mut budget = 100;
     let (loops, alone) = splice(vec![square()], strokes.clone(), z, &mut budget, |_| true).unwrap();
-    assert_eq!(alone, vec![far, level, single]);
+    assert_eq!(alone, vec![far, off, level, single]);
     assert_eq!(budget, 98);
     let pts = &loops[0].points;
     let corner = p(10.0, 10.0, z);
@@ -847,4 +856,67 @@ fn splice_keeps_what_it_cannot_join() {
     // Out of budget: `None`, never a partial splice.
     let mut none = 1;
     assert!(splice(vec![square()], strokes, z, &mut none, |_| true).is_none());
+}
+
+/// The review of #385: the move from the loop's corner to the branch's end at the level costs
+/// no clearance, down to the sharpest corner `splice` joins. A wedge with a 12° point (its
+/// branch ends FIT / sin 6° ≈ 9.6e-4 mm past the loop's corner, just within `JOIN`) and one
+/// with a 10° point (beyond it): every move at the floor keeps the bit at least the wall
+/// margin (less the offset's tolerance) from the outline; the 12° point is cut from the loop,
+/// the 10° point's branch alone, and none is lost.
+#[test]
+fn joining_a_branch_costs_no_clearance_at_the_sharpest_corner() {
+    const F: f64 = 1.0;
+    let fit = super::super::flat::FIT;
+    let join = super::super::flat::JOIN;
+    let on = super::super::flat::ON_BRANCH;
+    for (apex, chains) in [(12.0_f64, 1), (10.0, 2)] {
+        let half = (apex / 2.0).to_radians();
+        assert_eq!(
+            fit / m::sin(half) <= join,
+            chains == 1,
+            "the wedge tests the limit"
+        );
+        let w = 40.0 * m::tan(half);
+        let ctx = flat_ctx(
+            vec![poly(&[(0.0, 0.0), (40.0, -w), (40.0, w)])],
+            vbit(60.0, 0.0),
+            F,
+            vec![],
+        );
+        let p = carve_flat(&ctx).unwrap();
+        assert_eq!(
+            p.toolpath.chains.len(),
+            chains,
+            "{apex}°: {:#?}",
+            p.toolpath.chains
+        );
+        let (t, a) = cone(&ctx);
+        let walls = walls(&ctx);
+        let c = a + F * t + margin(t);
+        let mut least = f64::INFINITY;
+        for ch in &p.toolpath.chains {
+            for (k, s) in ch.points.windows(2).enumerate() {
+                if s[0].z != -F || s[1].z != -F {
+                    continue;
+                }
+                if matches!(ch.bends.get(k), Some(Bend::Arc { .. })) {
+                    continue;
+                }
+                for i in 0..=100 {
+                    let q = s[0].xy() + (s[1].xy() - s[0].xy()) * (i as f64 / 100.0);
+                    least = least.min(clearance(&walls, q) - c);
+                }
+            }
+        }
+        assert!(least.is_finite(), "{apex}°: moves at the floor");
+        assert!(
+            least >= -on,
+            "{apex}°: {least} short of the clearance the cone needs"
+        );
+        // The point is carved: some tip reaches its branch.
+        let tips = positions_on_arcs(&p, 0.01);
+        let at = v(c / m::sin(half) + 0.5, 0.0);
+        assert!(carved(&tips, t, a, at) > 0.0, "{apex}°");
+    }
 }
