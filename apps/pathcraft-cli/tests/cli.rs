@@ -1094,7 +1094,7 @@ fn cli_and_mcp_run_a_chamfer_alike() {
 #[test]
 fn cli_and_mcp_run_a_laser_job_alike() {
     let d = tempdir("laser");
-    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/33-laser-tag");
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/35-laser-tag");
     for f in ["job.json", "part.dxf"] {
         std::fs::copy(corpus.join(f), d.join(f)).unwrap();
     }

@@ -1,4 +1,4 @@
-(PathCraft job: 33-laser-tag)
+(PathCraft job: 35-laser-tag)
 (Laser: diode)
 (Laser mode: set $32=1 and $30=12000 before running)
 (Fit the laser, then set Z zero at its focus before running)

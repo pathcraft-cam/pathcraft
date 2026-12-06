@@ -1,4 +1,4 @@
-# 33-laser-tag
+# 35-laser-tag
 
 An 80 × 50 × 3 mm plywood tag burnt with a 5 W diode laser (0.2 mm spot, 20 mm focus distance)
 on the GRBL router with a laser module, at a fixed focus height on the sheet's top. The drawing

@@ -8,7 +8,8 @@
 //! and `strategy::plan` again, and [`cutter_problem`] is the one wording of it.
 //!
 //! `engrave` cuts with the end mills, V-bits and engravers, V-carving with V-bits only,
-//! `chamfer` with a chamfer mill or a V-bit; every other kind refuses the cone kinds (V-bit,
+//! `chamfer` with a chamfer mill or a V-bit, a profile with `isolation` passes (M5.9) with a
+//! flat end mill, a V-bit or an engraver; every other kind refuses the cone kinds (V-bit,
 //! chamfer mill, engraver). Facing, profile, pocket and drill narrow the check further when
 //! they are planned: they cut with a flat end mill only (`strategy::flat_end_mill`).
 
@@ -25,6 +26,12 @@ impl OpKind {
             Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. } => false,
         };
         match self {
+            // Isolation (M5.9) cuts as wide as the cutter is at the depth: a V-bit's or an
+            // engraver's line around the copper, or a flat end mill's.
+            OpKind::Profile(p) if p.isolation.is_some() => matches!(
+                c,
+                Cutter::Flat { .. } | Cutter::Vbit { .. } | Cutter::Engraver { .. }
+            ),
             OpKind::Facing(_)
             | OpKind::Profile(_)
             | OpKind::Pocket(_)
@@ -64,6 +71,9 @@ impl OpKind {
     /// The cutters the kind cuts with, in words: "flat end mills".
     pub fn cutters_taken(&self) -> &'static str {
         match self {
+            OpKind::Profile(p) if p.isolation.is_some() => {
+                "flat end mills, V-bits and engravers when it has `isolation` passes"
+            }
             OpKind::Facing(_)
             | OpKind::Profile(_)
             | OpKind::Pocket(_)

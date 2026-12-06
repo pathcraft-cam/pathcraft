@@ -708,6 +708,15 @@ Items that belong to no work package yet. Remove an item when a package takes it
   not have (the corpus builds its own, `carved_plate`). Deriving the carved shape there (the
   regions' walls at the bit's angle, limited by the depth limits) is oracle-path work the
   owner assigns; until then `job.run` refuses such a setup at `verify_part`.
+- The reference judges profile isolation bands (oracle session): `pathcraft-reference` (D36, an
+  owner path) takes an outside profile to remove everything around its regions, and only for a
+  flat end mill, so a setup with a profile's `isolation` passes (M5.9) runs only with a
+  `verify_part`, which `job.run` asks for at the operation's `isolation`. Deriving the band the
+  passes clear (and a V-bit's grooves) is oracle-path work the owner assigns.
+- The oracle's engagement reports `axial_depth 0` for an operation that cuts with a cone (a
+  V-bit's isolation, engraving or V-carving): its engagement model takes a flat end mill's
+  depth of cut, which a cone's has none of. What it should report for a cone is oracle-path
+  work the owner assigns.
 - A V-bit leaves its groove by a feed move: the oracle sweeps every rapid as the cylinder of
   the cutter's body from its tip (oracle.md §2), which a cone's own groove does not hold, so
   `vcarve` ends each chain with a move up to the stock top at the plunge feed. Whether a
@@ -873,6 +882,13 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 **Adaptive clearing (`strategy::adaptive`)**
 
+- `geom::difference` fails to close a boundary where a corner of one boundary pokes less
+  than `END_SNAP` across a side of the other, close to that side's own corner: both crossings
+  snap to the corner (`isect`'s `runs_together`), and the piece from it to the next crossing,
+  2.2e-6 mm long, lies within `ON_EPS` of the other boundary with no piece of that boundary to
+  match. Reproducer: A = [(0, 0) bulge 0.1528584806485802, (8, 0), (8, 5)], B = [(0, −4),
+  (8.000000389744462, −0.00354164236943509) bulge −0.15285847188082852,
+  (1.1745118064938276e-6, 1.841351305573887e-6)], A less B; without that snap it closes.
 - Path length and time against offset pocketing at the same stepover, both with feed modulation
   (the first level of the seven test shapes, 6 mm tool, target 90°, stepover 0.2): 1.3 to 2.5
   times the length and 1.05 to 1.8 times the time. Adaptive writes a move in parts where its
@@ -1117,6 +1133,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
   engraving and no 3D model of the engraved shape is `unsupported` and writes no G-code. What
   it is verified against without one is the owner's to decide (issue #328). The corpus part
   `29-engrave-plate` carries a model generated in code, its V-grooves as stairs of 0.01 mm.
+- The UI's engrave editor has no fields for an engraving projected onto a 3D part
+  (`kind.engrave.onto`, M5.14): applying keeps it, but the editor still asks for a bottom,
+  which is then only the lowest the tip goes.
 - The area an operation cuts (`op.region`, the 3D view's shading) is not shown for `engrave`:
   `strategy::area` returns `unsupported` for it, as for facing and the 3D operations.
 - The oracle's exact check of a cone that gouges takes seconds a move (about a minute for the

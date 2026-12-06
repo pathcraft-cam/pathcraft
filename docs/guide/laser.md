@@ -38,11 +38,11 @@ entry, leads) are refused, never ignored.
 
 ## A tag, engraved, filled and cut out
 
-The built-in example `33-laser-tag` burns an 80 × 50 mm tag from 3 mm plywood: a wave engraved,
+The built-in example `35-laser-tag` burns an 80 × 50 mm tag from 3 mm plywood: a wave engraved,
 a ring filled, and the outline and a hanging hole cut through.
 
 ```sh
-pathcraft-cli run builtin:examples/33-laser-tag/job.json -o tag.nc
+pathcraft-cli run builtin:examples/35-laser-tag/job.json -o tag.nc
 ```
 
 ```json output

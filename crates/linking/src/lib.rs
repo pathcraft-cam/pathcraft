@@ -26,6 +26,12 @@
 //!   tool's ramp limit, its `max_ramp_angle`, 90° for a centre-cutting tool; a ramp or helix:
 //!   its angle), since a link may run through material the operation has not cut yet.
 //!
+//! Between two levels of one closed loop (a profile's levels: consecutive chains of one group,
+//! the next starting right below the last point of the one before) no link is needed: under
+//! `keep_down`, without leads, the tool stays down and the next level's own entry (plunge or
+//! ramp, at its feed and angle) starts from where it is, through the slot just cut, instead of
+//! after a retract and a rapid descent to 1 mm above it.
+//!
 //! A link's moves are `Link` feed moves: descending ones at the entry's feed (the plunge feed for
 //! a plunge entry, the ramp feed for a ramp or helix), level and rising ones at the cut feed, all
 //! within the machine's limits like every feed ([`limit_feeds`]); the oracle judges them like any
@@ -222,12 +228,17 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
         class: FeedClass::LeadIn,
     };
     let chains = ordered(toolpath, from.p);
+    // Where the tool stays down from one level of a loop to the next (keep-down only).
+    let stays = level_stays(&chains, p);
     // The link taken after each chain, in linking order (keep-down only).
-    let (taken, diagnostics) = taken_links(toolpath, &chains, p);
+    let (taken, diagnostics) = taken_links(toolpath, &chains, p, &stays);
     // Whether the chain being linked was reached by a keep-down link (it is then entered there).
     let mut linked_in = false;
+    // Whether the tool stayed down above the chain's first point (its entry starts there).
+    let mut stay_in = false;
     for (i, &chain) in chains.iter().enumerate() {
         let link_out = taken.get(i).and_then(|l| l.as_ref());
+        let stay_out = link_out.is_none() && stays.get(i).copied().unwrap_or(false);
         if !chain.bends_fit() {
             return Err(StrategyError::new(
                 code::INVALID_VALUE,
@@ -340,19 +351,20 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
                 ),
             ));
         }
-        // Up along the axis, across at safe_z, down along the axis: never two at once.
-        if linked_in {
-            // The link ended on the chain's first point.
-        } else if at.z != safe {
+        // Up along the axis, across at safe_z, down along the axis: never two at once. A link
+        // ended on the chain's first point; a stay left the tool right above it, where the
+        // entry starts.
+        let down = linked_in || stay_in;
+        if !down && at.z != safe {
             at = Vec3::new(at.x, at.y, safe);
             items.push(rapid(at));
         }
-        if !linked_in && (at.x, at.y) != (start.x, start.y) {
+        if !down && (at.x, at.y) != (start.x, start.y) {
             at = Vec3::new(start.x, start.y, safe);
             items.push(rapid(at));
         }
         let stop = start.z.max(floor);
-        if !linked_in && stop < at.z {
+        if !down && stop < at.z {
             at = Vec3::new(start.x, start.y, stop);
             items.push(rapid(at));
         }
@@ -429,6 +441,12 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
             .copied()
             .unwrap_or(start);
         linked_in = false;
+        stay_in = false;
+        if stay_out {
+            // Down to the next level from here, by its own entry.
+            stay_in = true;
+            continue;
+        }
         if let Some(l) = link_out {
             // Down at the entry's feed, level and up at the cut feed.
             let (_, down_feed) = descent(p);
@@ -504,12 +522,14 @@ fn taken_links<'a>(
     toolpath: &'a Toolpath,
     chains: &[&Chain],
     p: &LinkParams,
+    stays: &[bool],
 ) -> (Vec<Option<&'a Link>>, Vec<Diagnostic>) {
     let mut out: Vec<Option<&Link>> = vec![None; chains.len()];
     if p.linking.retract != Retract::KeepDown {
         return (out, vec![]);
     }
     let gaps = chains.len().saturating_sub(1);
+    let stayed = stays.iter().take(gaps).filter(|s| **s).count();
     let note = |message: String| Diagnostic {
         severity: Severity::Info,
         code: KEEP_DOWN_RETRACTS,
@@ -524,11 +544,13 @@ fn taken_links<'a>(
         None
     };
     if let Some(why) = why {
-        let notes = if gaps > 0 {
+        let retracting = gaps.saturating_sub(stayed);
+        let notes = if retracting > 0 {
             vec![note(format!(
-                "keep_down: the tool retracts fully between all {gaps} pairs of cuts because \
-                 {why}; links stay down only between the unreordered cuts of raster finishing \
-                 and waterline without leads"
+                "keep_down: the tool retracts fully between {retracting} of {gaps} pairs of \
+                 cuts because {why}; it stays down from one level of a closed loop to the next \
+                 below it, and links stay down between the unreordered cuts of raster \
+                 finishing and waterline without leads"
             ))]
         } else {
             vec![]
@@ -593,7 +615,12 @@ fn taken_links<'a>(
             *slot = Some(l);
         }
     }
-    refused.unoffered = offered.iter().take(gaps).filter(|o| !**o).count();
+    refused.unoffered = offered
+        .iter()
+        .zip(stays.iter().chain(std::iter::repeat(&false)))
+        .take(gaps)
+        .filter(|(o, s)| !**o && !**s)
+        .count();
     let retracting = refused.unoffered + refused.budget + refused.below + refused.steep;
     let mut notes = Vec::new();
     if retracting + refused.other > 0 {
@@ -616,6 +643,42 @@ fn taken_links<'a>(
         )));
     }
     (out, notes)
+}
+
+/// Whether the tool stays down after each of `chains` (in linking order), under `keep_down`:
+/// where the next chain belongs to the same group and starts right below the chain's last
+/// point (the next level of a closed loop: the same point in the plane, lower), there are no
+/// leads and the chain has no dwell. The next chain's entry (plunge, ramp) then starts from
+/// where the tool is, at the entry's feed and angle as after a rapid descent, through the slot
+/// the chain above has just cut: no retract and no rapids, and the descent ends on the next
+/// chain's start, the lower of the two cuts.
+fn level_stays(chains: &[&Chain], p: &LinkParams) -> Vec<bool> {
+    let mut out = vec![false; chains.len()];
+    if p.linking.retract != Retract::KeepDown
+        || p.linking.lead_in.is_some()
+        || p.linking.lead_out.is_some()
+    {
+        return out;
+    }
+    for (i, pair) in chains.windows(2).enumerate() {
+        let [chain, next] = pair else { continue };
+        let (Some(&end), Some(&start)) = (chain.points.last(), next.points.first()) else {
+            continue;
+        };
+        let stays = chain.group == next.group
+            && chain.dwell.is_none()
+            && !chain.is_laser()
+            && !next.is_laser()
+            && end.is_finite()
+            && start.is_finite()
+            && end.x == start.x
+            && end.y == start.y
+            && start.z < end.z;
+        if let Some(slot) = out.get_mut(i) {
+            *slot = stays;
+        }
+    }
+    out
 }
 
 /// How steeply the move from `a` to `b` descends along +Z, in degrees from the plane (0 for a

@@ -2,7 +2,7 @@
   "$schema": "../../schemas/pathcraft.job-1.json",
   "schema": "pathcraft.job/1",
   "meta": {
-    "name": "33-laser-tag",
+    "name": "35-laser-tag",
     "notes": "A plywood tag burnt with a 5 W diode laser at a fixed focus height on the top of an 80 x 50 x 3 mm sheet: a wave engraved at 40 % power, a ring filled at 35 % with raster lines at 45 degrees, and the outline and a hanging hole cut through in three passes at 90 %, the focus lowered 1 mm after each. Verified by the oracle's laser checks against the drawing."
   },
   "machine": {

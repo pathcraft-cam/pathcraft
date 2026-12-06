@@ -1067,6 +1067,28 @@
         "part"
       ]
     },
+    "Isolation": {
+      "description": "Isolation passes of a profile ([`Profile::isolation`]).",
+      "type": "object",
+      "properties": {
+        "overlap": {
+          "description": "How much of the cut's width each loop overlaps the one inside it: at least 0, below 1.\nDefault: 0.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "passes": {
+          "description": "Loops around the regions, from 1 to [`MAX_ISOLATION_PASSES`].",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "passes"
+      ]
+    },
     "Kinematics": {
       "description": "The serial chain (architecture §5.1), each side ordered from the machine base outwards.\nLinear axes are listed on the tool side by G-code convention.",
       "type": "object",
@@ -1652,7 +1674,7 @@
       "type": "object",
       "properties": {
         "depth": {
-          "description": "How deep (mm) the tool cuts below the surface, along the tool axis; above 0 and at most\nthe tool's cutting length (`flute_length`).",
+          "description": "How deep (mm) the tool cuts below the surface, along the tool axis; above 0 and at most\nthe tool's cutting length (`flute_length`). With a V-bit or an engraver it also sets the\nline's width, `tip + 2 depth tan(angle / 2)` where the surface is level, which the run\nreports.",
           "type": "number",
           "format": "double"
         },
@@ -2066,6 +2088,17 @@
           "description": "Default: `climb`.",
           "$ref": "#/$defs/CutDirection",
           "default": "climb"
+        },
+        "isolation": {
+          "description": "Isolation passes (PCB isolation milling, roadmap M5.9): with `side: outside` only, the\ntool runs `passes` loops around the regions (the copper), the first touching them, each\nfurther one the cut's width less `overlap` of it further out. The cut is as wide as the\ntool at the depth: a flat end mill's diameter, or a V-bit's or an engraver's width at\n`heights.bottom` below the stock top, which they cut into: a `heights.top` other than\nthe stock top is `unsupported`, as is any `heights.top` where the stock top is not known\nfrom the setup alone (a stock from a part or a mesh, or a cylinder). Gaps narrower\nthan that width are not cut (an `unreachable` warning with their places). It\ncuts in one level unless `heights.step_down` is set. Without it, one loop. A setup with\nisolation is verified against its `verify_part`. Default: none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Isolation"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "side": {
           "description": "Default: `outside`.",

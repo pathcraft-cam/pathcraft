@@ -116,6 +116,9 @@ fn lattice_box(min: Vec3, max: Vec3, n: [u32; 3]) -> Mesh {
 /// A corpus part as its generator writes it (file units, before the job's transform).
 enum Source {
     Stl(fn() -> Mesh),
+    /// An STL part under a name of its own, beside a sheet's `part.stl` (M5.14: the surface an
+    /// engraving is projected onto, beside the verify part).
+    StlNamed(&'static str, fn() -> Mesh),
     Dxf(fn() -> String),
     Svg(fn() -> String),
     /// Several parts of a job, one file of each format at most (M5.20's nested sheet of a DXF,
@@ -136,6 +139,7 @@ impl Source {
     fn file(&self) -> &'static str {
         match self {
             Source::Stl(_) => "part.stl",
+            Source::StlNamed(name, _) => name,
             Source::Dxf(_) => "part.dxf",
             Source::Svg(_) => "part.svg",
             Source::Sheet(_) => "",
@@ -144,7 +148,7 @@ impl Source {
 
     fn bytes(&self) -> Vec<u8> {
         match self {
-            Source::Stl(f) => pathcraft_mesh::stl::write_binary(&f()),
+            Source::Stl(f) | Source::StlNamed(_, f) => pathcraft_mesh::stl::write_binary(&f()),
             Source::Dxf(f) | Source::Svg(f) => f().into_bytes(),
             Source::Sheet(_) => Vec::new(),
         }
@@ -673,16 +677,182 @@ const ENTRIES_ENGRAVE: &[Entry] = &[Entry {
     ]),
 }];
 
+/// The PCB corpus (M5.9): the copper of a small board isolated with a V-bit in two passes, the
+/// board's outline cut out with an end mill, and a 3D model of the isolated board, which the job
+/// names as its `verify_part` (the reference does not model isolation bands).
+const ENTRIES_PCB: &[Entry] = &[Entry {
+    name: "34-pcb-isolation",
+    part: Source::Sheet(&[
+        Source::Dxf(|| dxf_curves(4, &pcb_curves())),
+        Source::Stl(isolated_board),
+    ]),
+}];
+
+/// The copper of `34-pcb-isolation` on its 50 × 30 mm board (mm), every shape convex and apart
+/// from the others: curves 0 and 1 square pads, 2 a trace between them 2 mm from each, 3 a trace
+/// [`PCB_GAP`] above pad 0 (narrower than the cut: the strategy's `unreachable` warning), 4 a
+/// round pad; curve 5 is the board's outline.
+fn pcb_curves() -> Vec<Curve> {
+    vec![
+        (true, rounded_rect(8.0, 8.0, 4.0, 4.0, 0.0)),
+        (true, rounded_rect(36.0, 8.0, 4.0, 4.0, 0.0)),
+        (true, rounded_rect(14.0, 9.5, 20.0, 1.0, 0.0)),
+        (true, rounded_rect(8.0, 12.0 + PCB_GAP, 12.0, 1.0, 0.0)),
+        (true, vec![(26.0, 22.0, 1.0), (22.0, 22.0, 1.0)]),
+        (true, rounded_rect(1.0, 1.0, 48.0, 28.0, 0.0)),
+    ]
+}
+
+/// The gap (mm) between pad 0 and trace 3 of `34-pcb-isolation`: narrower than the V-bit's cut.
+const PCB_GAP: f64 = 0.0937;
+/// The board's thickness, the isolation's depth (mm) and the stair steps of its V-grooves.
+const PCB_TOP: f64 = 1.6;
+const PCB_DEPTH: f64 = 0.1;
+const PCB_STEPS: u32 = 10;
+/// The isolation's V-bit: its tip's diameter and half its included angle (degrees).
+const PCB_TIP: f64 = 0.1;
+const PCB_HALF_ANGLE: f64 = 15.0;
+/// Its passes, how much each overlaps the one inside it, and how far (mm) the model reaches
+/// beyond what the cutter sweeps (and stops short of it on the copper's side): the strategy's
+/// wall margin and the polygons' chords.
+const PCB_PASSES: u32 = 2;
+const PCB_OVERLAP: f64 = 0.4;
+const PCB_TOL: f64 = 0.004;
+
+/// The isolated board of `34-pcb-isolation`, modelled without the strategy and without
+/// `pathcraft-tool`: the 50 × 30 × 1.6 mm board minus what the cutters sweep, never its copper.
+///
+/// - Isolation: a V-bit with a 0.1 mm tip and a 30° included angle, 0.1 mm deep, is
+///   `w = 0.1 + 2 · 0.1 · tan 15°` wide at the surface. Pass `k` runs with its centre
+///   `o_k = w/2 + k · 0.6 w` from the copper (all of it together: where two shapes lie closer
+///   than that, the loop goes round both), so at the height `h` above its tip, where the bit's
+///   radius is `r(h) = 0.05 + h · tan 15°`, it sweeps only points whose distance `d` from the
+///   copper lies within `o_k ± r(h)`. The model removes exactly those, grown by [`PCB_TOL`] each
+///   way: for each shape, the band within `o_k + r` of it, less the points within `o_k − r` of
+///   any shape (each shape's own copper among them), by `geom::difference` of the shapes'
+///   offsets drawn by hand (a rectangle's sides moved out with arcs at its corners, a circle's
+///   radius grown). So no copper is ever removed, and the gap the tool cannot pass, nearer
+///   than `o_k − r` to no shape, is removed only where it is that far from both: the leftover
+///   the strategy reports there. The grooves are stairs of [`PCB_STEPS`] steps of 0.01 mm,
+///   each as wide as the bit at the step's top: the stair holds every groove.
+/// - The outline: a 2 mm flat end mill around the 48 × 28 mm rectangle, through the board,
+///   clears everything outside it (the rectangle lies 1 mm inside the stock's edges).
+fn isolated_board() -> Mesh {
+    use pathcraft_geom::OffsetLimits;
+    use pathcraft_geom::Polyline;
+    use pathcraft_geom::Region;
+    use pathcraft_geom::Side;
+    use pathcraft_geom::Vec2;
+    use pathcraft_geom::Vertex;
+    use pathcraft_geom::m;
+    use pathcraft_reference::derive::Cut;
+    use pathcraft_reference::derive::Removal;
+    let stock = pathcraft_geom::Aabb3 {
+        min: Vec3::ZERO,
+        max: Vec3::new(50.0, 30.0, PCB_TOP),
+    };
+    let tan = m::tan(m::deg_to_rad(PCB_HALF_ANGLE));
+    let w = PCB_TIP + 2.0 * PCB_DEPTH * tan;
+    // The points within `t` of a shape, as a region with arcs.
+    let offset = |shape: &Curve, t: f64| -> Region {
+        let (_, v) = shape;
+        let pts: Vec<(f64, f64, f64)> = if v.len() == 2 {
+            let (cx, cy, rc) = (
+                (v[0].0 + v[1].0) / 2.0,
+                v[0].1,
+                (v[0].0 - v[1].0).abs() / 2.0,
+            );
+            vec![(cx + rc + t, cy, 1.0), (cx - rc - t, cy, 1.0)]
+        } else {
+            let xs = v.iter().map(|p| p.0);
+            let ys = v.iter().map(|p| p.1);
+            let (x0, x1) = (
+                xs.clone().fold(f64::MAX, f64::min),
+                xs.fold(f64::MIN, f64::max),
+            );
+            let (y0, y1) = (
+                ys.clone().fold(f64::MAX, f64::min),
+                ys.fold(f64::MIN, f64::max),
+            );
+            rounded_rect(x0 - t, y0 - t, x1 - x0 + 2.0 * t, y1 - y0 + 2.0 * t, t)
+        };
+        let outer = Polyline::new(
+            pts.iter()
+                .map(|&(x, y, b)| Vertex {
+                    p: Vec2::new(x, y),
+                    bulge: b,
+                })
+                .collect(),
+            true,
+        )
+        .unwrap();
+        Region::new(outer, vec![]).unwrap()
+    };
+    // A region's rings for an even-odd fill, every arc's polygon kept off the region's outside
+    // (its right): within 0.0005 mm, so the outer boundaries give up less than PCB_TOL and the
+    // holes never shrink into what they keep.
+    let rings = |r: &Region| -> Vec<Vec<Vec2>> {
+        std::iter::once(r.outer())
+            .chain(r.holes())
+            .map(|b| {
+                b.linearize_avoiding(0.0005, 1_000_000, Some(Side::Right))
+                    .unwrap()
+            })
+            .collect()
+    };
+    let curves = pcb_curves();
+    let (copper, outline) = curves.split_at(5);
+    let mut cuts = Vec::new();
+    let step = PCB_DEPTH / f64::from(PCB_STEPS);
+    for j in 1..=PCB_STEPS {
+        let r = PCB_TIP / 2.0 + step * f64::from(j) * tan;
+        let bottom = PCB_TOP - PCB_DEPTH + step * f64::from(j - 1);
+        for k in 0..PCB_PASSES {
+            let o = w / 2.0 + f64::from(k) * w * (1.0 - PCB_OVERLAP);
+            let inner = (o - r - PCB_TOL).max(0.0);
+            for shape in copper {
+                let mut band = vec![offset(shape, o + r + PCB_TOL)];
+                for near in copper {
+                    band = pathcraft_geom::difference(
+                        &band,
+                        &[offset(near, inner)],
+                        OffsetLimits::default(),
+                    )
+                    .unwrap();
+                }
+                for piece in &band {
+                    cuts.push(Cut {
+                        removal: Removal::Inside(rings(piece)),
+                        bottom,
+                        part: None,
+                    });
+                }
+            }
+        }
+    }
+    let edge: Vec<Vec2> = outline[0]
+        .1
+        .iter()
+        .map(|&(x, y, _)| Vec2::new(x, y))
+        .collect();
+    cuts.push(Cut {
+        removal: Removal::Outside(vec![edge]),
+        bottom: -0.1,
+        part: None,
+    });
+    pathcraft_reference::derive::derived_part(stock, &cuts).unwrap()
+}
+
 /// A curve of a drawing: whether it is closed, and its `(x, y, bulge)` vertices.
 type Curve = (bool, Vec<(f64, f64, f64)>);
 
 /// The laser corpus part (M5.13): a plywood tag burnt with a diode laser.
 const ENTRIES_LASER: &[Entry] = &[Entry {
-    name: "33-laser-tag",
+    name: "35-laser-tag",
     part: Source::Dxf(|| dxf_curves(4, &laser_tag_curves())),
 }];
 
-/// The drawing of `33-laser-tag` on its 80 × 50 mm sheet (mm): the tag's outline with 4 mm
+/// The drawing of `35-laser-tag` on its 80 × 50 mm sheet (mm): the tag's outline with 4 mm
 /// corners (curve 0) and a hanging hole of radius 3 (curve 1), cut out; a ring of radii 12 and 5
 /// (curves 2 and 3), filled; an open wave of two half arcs and a line (curve 4), engraved.
 fn laser_tag_curves() -> Vec<Curve> {
@@ -1469,7 +1639,7 @@ pub(crate) fn chamfered_block(w: f64, d: f64, h: f64, width: f64, depth: f64) ->
 }
 
 /// Every corpus entry, 3D then 2D, then the nested sheet, the carved drawing, M4's pockets, the
-/// cone-cutter parts and the engraved plate.
+/// cone-cutter parts, the engraved plate and the engraved barrel.
 fn all_entries() -> impl Iterator<Item = &'static Entry> {
     ENTRIES
         .iter()
@@ -1481,6 +1651,208 @@ fn all_entries() -> impl Iterator<Item = &'static Entry> {
         .chain(ENTRIES_CONE)
         .chain(ENTRIES_ENGRAVE)
         .chain(ENTRIES_LASER)
+        .chain(ENTRIES_PROJECTED)
+        .chain(ENTRIES_PCB)
+}
+
+/// The projected engraving corpus (M5.14): a block with a cylindrical top (`barrel.stl`),
+/// finished with a ball raster, and a rectangle of a drawing engraved into its curved top with a
+/// sharp 60° V-bit; the setup's `verify_part` is the engraved barrel (`part.stl`), modelled in
+/// code from the analytic surface and V-grooves ([`engraved_barrel`]).
+const ENTRIES_PROJECTED: &[Entry] = &[Entry {
+    name: "33-engrave-barrel",
+    part: Source::Sheet(&[
+        Source::Dxf(|| dxf_curves(4, &barrel_lines())),
+        Source::StlNamed("barrel.stl", barrel),
+        Source::Stl(engraved_barrel),
+    ]),
+}];
+
+/// The barrel of `33-engrave-barrel` (mm): a block over `[0, BARREL_W] × [0, BARREL_D]` whose
+/// top is the cylinder of radius [`BARREL_R`] about the line y = `BARREL_D / 2`, z =
+/// `BARREL_TOP − BARREL_R` (its crown at `BARREL_TOP`, 30° steep at the long edges).
+const BARREL_W: f64 = 40.0;
+const BARREL_D: f64 = 30.0;
+const BARREL_R: f64 = 30.0;
+const BARREL_TOP: f64 = 12.0;
+/// The engraving: a sharp V-bit of this included angle (degrees), lowered by this depth (mm)
+/// below the surface.
+const BARREL_VBIT_ANGLE: f64 = 60.0;
+const BARREL_DEPTH: f64 = 0.2;
+/// The top's grid: this spacing (mm), and [`BARREL_FINE`] within [`BARREL_FINE_HALF`] of a
+/// line of the drawing, across it.
+const BARREL_COARSE: f64 = 0.5;
+const BARREL_FINE: f64 = 0.01;
+const BARREL_FINE_HALF: f64 = 0.25;
+
+/// `v` squared (`f64::powi` is not used for output, architecture §10).
+fn sq(v: f64) -> f64 {
+    v * v
+}
+
+/// The top of the barrel at `y`.
+fn barrel_z(y: f64) -> f64 {
+    let dy = y - BARREL_D / 2.0;
+    BARREL_TOP - BARREL_R + (BARREL_R * BARREL_R - dy * dy).sqrt()
+}
+
+/// The drawing of `33-engrave-barrel`: a closed rectangle from (8, 3) to (32, 27), its long
+/// sides along the barrel on its 24° slopes (y = 3 and 27), its short sides across it from
+/// slope to slope over the crown (x = 8 and 32). Closed, it has no line ends, so the model's
+/// fine grid is needed only across its sides.
+fn barrel_lines() -> Vec<Curve> {
+    vec![(
+        true,
+        vec![
+            (8.0, 3.0, 0.0),
+            (32.0, 3.0, 0.0),
+            (32.0, 27.0, 0.0),
+            (8.0, 27.0, 0.0),
+        ],
+    )]
+}
+
+/// The X of the rectangle's short sides and the Y of its long sides.
+const BARREL_XS: [f64; 2] = [8.0, 32.0];
+const BARREL_YS: [f64; 2] = [3.0, 27.0];
+
+/// The grid's coordinates on `[0, len]`: every [`BARREL_COARSE`], and every [`BARREL_FINE`]
+/// within [`BARREL_FINE_HALF`] of each of `lines`.
+fn barrel_grid(len: f64, lines: &[f64]) -> Vec<f64> {
+    let mut v: Vec<f64> = (0..=((len / BARREL_COARSE).round() as i64))
+        .map(|i| i as f64 * BARREL_COARSE)
+        .collect();
+    for &c in lines {
+        let n = (BARREL_FINE_HALF / BARREL_FINE).round() as i64;
+        v.extend((-n..=n).map(|i| c + i as f64 * BARREL_FINE));
+    }
+    v.retain(|x| (0.0..=len).contains(x));
+    v.sort_by(f64::total_cmp);
+    v.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    v
+}
+
+/// A closed mesh of the barrel's block: its top on the grid of `xs` × `ys` at the heights
+/// `top(x, y)`, walls down to z = 0 and a bottom fanned from its centre.
+fn barrel_mesh_with(xs: &[f64], ys: &[f64], top: &dyn Fn(f64, f64) -> f64) -> Mesh {
+    let (nx, ny) = (xs.len(), ys.len());
+    let mut vertices = Vec::with_capacity(nx * ny + 2 * (nx + ny) + 1);
+    for &x in xs {
+        for &y in ys {
+            vertices.push(Vec3::new(x, y, top(x, y)));
+        }
+    }
+    let at = |i: usize, j: usize| (i * ny + j) as u32;
+    let mut triangles = Vec::new();
+    for i in 0..nx - 1 {
+        for j in 0..ny - 1 {
+            triangles.push([at(i, j), at(i + 1, j), at(i + 1, j + 1)]);
+            triangles.push([at(i, j), at(i + 1, j + 1), at(i, j + 1)]);
+        }
+    }
+    // The border of the top counter-clockwise seen from +Z, and the same points at z = 0.
+    let mut ring: Vec<(usize, usize)> = Vec::new();
+    ring.extend((0..nx - 1).map(|i| (i, 0)));
+    ring.extend((0..ny - 1).map(|j| (nx - 1, j)));
+    ring.extend((1..nx).rev().map(|i| (i, ny - 1)));
+    ring.extend((1..ny).rev().map(|j| (0, j)));
+    let base = vertices.len() as u32;
+    for &(i, j) in &ring {
+        vertices.push(Vec3::new(xs[i], ys[j], 0.0));
+    }
+    let centre = vertices.len() as u32;
+    vertices.push(Vec3::new(BARREL_W / 2.0, BARREL_D / 2.0, 0.0));
+    let n = ring.len() as u32;
+    for k in 0..n {
+        let (a, b) = (ring[k as usize], ring[((k + 1) % n) as usize]);
+        let (ta, tb) = (at(a.0, a.1), at(b.0, b.1));
+        let (ba, bb) = (base + k, base + (k + 1) % n);
+        // The wall below the border edge, facing out; the bottom facing down.
+        triangles.push([ta, ba, bb]);
+        triangles.push([ta, bb, tb]);
+        triangles.push([centre, bb, ba]);
+    }
+    Mesh::new(vertices, triangles).unwrap()
+}
+
+/// The barrel of `33-engrave-barrel`, the part its raster finishes and its lines are engraved
+/// onto: its top on the coarse grid, every node on the cylinder.
+fn barrel() -> Mesh {
+    barrel_mesh_with(
+        &barrel_grid(BARREL_W, &[]),
+        &barrel_grid(BARREL_D, &[]),
+        &|_, y| barrel_z(y),
+    )
+}
+
+/// Where the V-bit engraving the barrel has its tip over a point at `y`: the barrel's top there
+/// less the depth. The top is concave and nowhere steeper than 30°, less than the flank's 60°,
+/// so the top stays below the cone touching it at its tip (z ≤ z(c) + |∇z| ρ < z(c) + ρ / tan
+/// 30°): a sharp cone dropped onto it touches at its tip.
+fn barrel_tip(y: f64) -> f64 {
+    barrel_z(y) - BARREL_DEPTH
+}
+
+/// The rise of the V-bit's flank per mm of radius, 1 / tan(30°).
+fn barrel_rise() -> f64 {
+    1.0 / pathcraft_geom::m::tan(pathcraft_geom::m::deg_to_rad(BARREL_VBIT_ANGLE / 2.0))
+}
+
+/// The lowest the V-bit reaches over `(x, y)` along the drawing's rectangle, `None` out of its
+/// reach: the cone `tip + ρ / tan 30°` over every tip position within its reach (the depth's
+/// width, 0.115 mm, and more). Modelled without the strategy and without `pathcraft-tool`:
+/// along a long side the tip is the same everywhere; along a short side, across the barrel, it
+/// is the least over tip positions sampled every 0.0002 mm (between two samples the cone moves
+/// by less than 2e-8 mm there).
+fn barrel_groove(x: f64, y: f64) -> Option<f64> {
+    let rise = barrel_rise();
+    // Beyond this the cone stands above the barrel's top everywhere (its tip lies 0.2 mm
+    // below, the top varies by less than 0.6 mm over 1 mm).
+    let reach = 1.0;
+    let mut low: Option<f64> = None;
+    let mut take = |z: f64| low = Some(low.map_or(z, |l: f64| l.min(z)));
+    let [x0, x1] = BARREL_XS;
+    let [y0, y1] = BARREL_YS;
+    for side_y in BARREL_YS {
+        let cx = x.clamp(x0, x1);
+        let rho = (sq(x - cx) + sq(y - side_y)).sqrt();
+        if rho < reach {
+            take(barrel_tip(side_y) + rise * rho);
+        }
+    }
+    for side_x in BARREL_XS {
+        let dx2 = sq(x - side_x);
+        if dx2 >= reach * reach {
+            continue;
+        }
+        let (lo, hi) = ((y - reach).max(y0), (y + reach).min(y1));
+        if lo > hi {
+            continue;
+        }
+        let n = ((hi - lo) / 0.0002).ceil().max(1.0) as usize;
+        for k in 0..=n {
+            let cy = lo + (hi - lo) * k as f64 / n as f64;
+            take(barrel_tip(cy) + rise * (dx2 + sq(y - cy)).sqrt());
+        }
+    }
+    low
+}
+
+/// The engraved barrel of `33-engrave-barrel`, the setup's `verify_part`: the barrel's top
+/// lowered to the grooves the V-bit cuts along the drawing's lines ([`barrel_groove`]), on the
+/// coarse grid with fine columns and rows across the rectangle's sides. Each side lies on a row
+/// or column of the grid, so the V's bottom is an edge of the model; between nodes the model is
+/// linear, along a short side the cylinder's curve within 0.001 mm, and
+/// where a groove meets the top it lies below the true edge, which is never a gouge.
+fn engraved_barrel() -> Mesh {
+    barrel_mesh_with(
+        &barrel_grid(BARREL_W, &BARREL_XS),
+        &barrel_grid(BARREL_D, &BARREL_YS),
+        &|x, y| {
+            let z = barrel_z(y);
+            barrel_groove(x, y).map_or(z, |g| g.min(z))
+        },
+    )
 }
 
 /// Checks a carved model against the analytic V: at points all over the plate its top is the
@@ -3243,6 +3615,66 @@ fn the_reference_and_the_strategies_read_every_corpus_selection_alike() {
 /// of 0.4 mm), and the end mill's frame 0.05 mm too deep. The V-bit faults are one short move
 /// along the zigzag's first edge each, since the oracle's exact check of a gouging cone takes
 /// seconds a move; the same move on its curve at its depth passes.
+/// The model of `34-pcb-isolation` keeps every copper shape whole (the lead's review of M5.9):
+/// its top is the board's at points all over each shape, up to 0.005 mm from its edges; and it
+/// is cut where the isolation runs, beside each shape.
+#[test]
+fn c34_pcb_model_keeps_the_copper() {
+    let mesh = isolated_board();
+    let bvh = pathcraft_mesh::Bvh::new(&mesh).unwrap();
+    let top = |x: f64, y: f64| {
+        bvh.ray_hit(Vec3::new(x, y, 10.0), Vec3::new(0.0, 0.0, -1.0))
+            .map(|h| h.point.z)
+    };
+    let e = 0.005;
+    let curves = pcb_curves();
+    for (i, (_, v)) in curves.iter().take(5).enumerate() {
+        let points: Vec<(f64, f64)> = if v.len() == 2 {
+            let (cx, cy, rc) = (
+                (v[0].0 + v[1].0) / 2.0,
+                v[0].1,
+                (v[0].0 - v[1].0).abs() / 2.0,
+            );
+            (0..12)
+                .map(|k| {
+                    let a = f64::from(k) * std::f64::consts::PI / 6.0;
+                    let (sa, ca) = (pathcraft_geom::m::sin(a), pathcraft_geom::m::cos(a));
+                    (cx + (rc - e) * ca, cy + (rc - e) * sa)
+                })
+                .chain([(cx, cy)])
+                .collect()
+        } else {
+            let xs: Vec<f64> = v.iter().map(|p| p.0).collect();
+            let ys: Vec<f64> = v.iter().map(|p| p.1).collect();
+            let (x0, x1) = (xs[0].min(xs[2]) + e, xs[0].max(xs[2]) - e);
+            let (y0, y1) = (ys[0].min(ys[2]) + e, ys[0].max(ys[2]) - e);
+            let (xm, ym) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+            vec![
+                (x0, y0),
+                (x1, y0),
+                (x1, y1),
+                (x0, y1),
+                (xm, y0),
+                (xm, y1),
+                (x0, ym),
+                (x1, ym),
+                (xm, ym),
+            ]
+        };
+        for (x, y) in points {
+            let z = top(x, y).unwrap();
+            assert!(
+                (z - PCB_TOP).abs() < 1e-6,
+                "shape {i} at ({x}, {y}): top {z}"
+            );
+        }
+    }
+    // Beside pad 1 (no neighbour near), where the first pass runs: cut to the depth.
+    let w = PCB_TIP + 2.0 * PCB_DEPTH * pathcraft_geom::m::tan(pathcraft_geom::m::deg_to_rad(15.0));
+    let z = top(40.0 + w / 2.0, 10.0).unwrap();
+    assert!((z - (PCB_TOP - PCB_DEPTH)).abs() < 1e-6, "{z}");
+}
+
 #[test]
 fn c22_engrave_plate_faults_are_gouges() {
     let c = case(&ENTRIES_ENGRAVE[0]);
@@ -3292,5 +3724,90 @@ fn c22_engrave_plate_faults_are_gouges() {
     gouged(
         "a 120° V-bit in the 90° grooves",
         &verify_with(&wide, 0, &one_move(6.0, 8.0, -0.2)),
+    );
+}
+
+/// `33-engrave-barrel`'s model catches what a projected engraving can get wrong, each as a
+/// blocking gouge: a V-bit line 0.05 mm too deep, and one 0.05 mm across the barrel from its
+/// curve (the long side at y = 3 lies on a 24° slope). Each is one move of 3 mm along that side,
+/// since the oracle's exact check of a gouging cone takes seconds a move; the same move on its
+/// curve at its depth passes, and so does the whole program.
+#[test]
+fn c23_engrave_barrel_faults_are_gouges() {
+    let c = case(&ENTRIES_PROJECTED[0]);
+    let good = pathcraft_oracle::verify_sequence(&c.files, &c.input);
+    assert!(good.pass, "{:?}", blocks(&good));
+    assert_eq!(good.count(oc::GOUGE), 0);
+    let bit = String::from_utf8(c.files[1].text.clone()).unwrap();
+    assert!(
+        bit.contains("(Tool T2: 60 degree V-bit, 3.175 mm)"),
+        "{bit}"
+    );
+    let head = bit.split("G0 X8 Y3\n").next().unwrap().to_owned();
+    assert!(
+        head.contains("M3 S18000") && head.len() < bit.len(),
+        "{bit}"
+    );
+    // The tip on the long side at y = 3: the barrel there less the depth, in the WCS (z from
+    // the stock top).
+    let on = barrel_tip(3.0) - BARREL_TOP;
+    let one_move = |y: f64, z: f64| {
+        format!(
+            "{head}G0 X8 Y{y}\nG0 Z1\nG1 Z{z:.4} F150\nG1 X11 F600\nG1 Z0 F150\nG0 Z5\nM5\nM9\nM30\n"
+        )
+    };
+    let on_curve = verify_with(&c, 1, &one_move(3.0, on));
+    assert_eq!(on_curve.count(oc::GOUGE), 0, "{:?}", blocks(&on_curve));
+    for (what, text) in [
+        ("a line 0.05 mm too deep", one_move(3.0, on - 0.05)),
+        ("a line 0.05 mm across the barrel", one_move(3.05, on)),
+    ] {
+        let r = verify_with(&c, 1, &text);
+        assert!(!r.pass, "{what} passes");
+        assert!(r.count(oc::GOUGE) > 0, "{what}: {:?}", blocks(&r));
+    }
+}
+
+/// The model of `33-engrave-barrel` holds the analytic V-grooves: at points all over the
+/// rectangle's sides, between the grid's nodes, the model's top lies at most 0.005 mm above the
+/// lowest the ball reaches (0.003 mm measured; a gouge the oracle reports needs 0.01 mm) and
+/// at most 0.015 mm below it (leftover, 0.02 mm).
+#[test]
+fn the_engraved_barrel_model_holds_the_grooves() {
+    use pathcraft_geom::UnitVec3;
+    use pathcraft_mesh::Bvh;
+    use pathcraft_mesh::DropCutter;
+    let mesh = engraved_barrel();
+    let bvh = Bvh::new(&mesh).unwrap();
+    // A needle: the model's top over a point.
+    let needle =
+        DropCutter::new(&bvh, &pathcraft_tool::Cutter::Ball { d: 1e-4 }, UnitVec3::Z).unwrap();
+    let mut worst = (0.0_f64, 0.0_f64);
+    let mut n = 0;
+    for k in 0..4000 {
+        // Points spread over bands 1.2 mm wide along the four sides.
+        let t = (k as f64 * 0.618_034) % 1.0;
+        let u = ((k as f64 * 0.414_214) % 1.0 - 0.5) * 1.2;
+        let (x, y) = match k % 4 {
+            0 => (8.0 + 24.0 * t, 3.0 + u),
+            1 => (8.0 + 24.0 * t, 27.0 + u),
+            2 => (8.0 + u, 3.0 + 24.0 * t),
+            _ => (32.0 + u, 3.0 + 24.0 * t),
+        };
+        let want = barrel_groove(x, y).map_or(barrel_z(y), |g| g.min(barrel_z(y)));
+        let got = needle.drop_at(Vec3::new(x, y, 0.0)).unwrap().unwrap().tip.z;
+        worst = (worst.0.max(got - want), worst.1.max(want - got));
+        n += 1;
+    }
+    assert_eq!(n, 4000);
+    assert!(
+        worst.0 <= 0.005,
+        "the model stands {} mm above a groove",
+        worst.0
+    );
+    assert!(
+        worst.1 <= 0.015,
+        "the model lies {} mm below a groove",
+        worst.1
     );
 }

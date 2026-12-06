@@ -50,6 +50,7 @@ pub mod messages;
 pub mod move_turn;
 pub mod nest;
 pub mod panels;
+pub mod pcb;
 pub mod placement;
 pub mod prefs;
 mod ribbon;
@@ -857,6 +858,8 @@ mod file_tests;
 mod geometry_mode_tests;
 #[cfg(test)]
 mod move_turn_tests;
+#[cfg(test)]
+mod pcb_tests;
 
 #[cfg(test)]
 mod cut_region_tests;

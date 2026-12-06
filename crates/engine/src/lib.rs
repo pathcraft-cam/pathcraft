@@ -531,6 +531,8 @@ mod chamfer_tests;
 mod rest_tests;
 
 #[cfg(test)]
+mod adaptive_level_tests;
+#[cfg(test)]
 mod cancel_tests;
 #[cfg(test)]
 mod cutter_kinds_tests;
@@ -539,9 +541,13 @@ mod engagement_tests;
 #[cfg(test)]
 mod engrave_tests;
 #[cfg(test)]
+mod isolation_tests;
+#[cfg(test)]
 mod laser_tests;
 #[cfg(test)]
 mod machine_library_tests;
+#[cfg(test)]
+mod projected_tests;
 #[cfg(test)]
 mod reuse_tests;
 #[cfg(test)]

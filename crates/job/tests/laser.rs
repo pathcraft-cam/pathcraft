@@ -341,7 +341,7 @@ fn corpus_jobs_from_before_the_laser_read_and_write_unchanged() {
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
-        // A laser job (corpus 33-laser-tag, M5.13) is not one from before the laser.
+        // A laser job (corpus 35-laser-tag, M5.13) is not one from before the laser.
         if text.contains("\"lasers\"") {
             continue;
         }
