@@ -564,11 +564,11 @@ fn plan_fill(f: &LaserFill, ctx: &LaserContext) -> Result<Plan, StrategyError> {
             ));
         }
         let mut spans: Vec<(f64, f64)> = xs
-            .chunks_exact(2)
-            .filter_map(|c| match c {
-                [a, b] if b - a > EPS => Some((*a, *b)),
-                _ => None,
-            })
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .filter(|[a, b]| b - a > EPS)
+            .map(|&[a, b]| (a, b))
             .collect();
         if spans.is_empty() {
             continue;

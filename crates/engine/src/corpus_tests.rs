@@ -2971,10 +2971,13 @@ fn posted_programs_read_back_as_their_ir() {
         for item in g.program.blocks.iter().flat_map(|b| &b.items) {
             let Item::Move(mv) = item else { continue };
             let from = std::mem::replace(&mut ir_at, mv.to.p);
-            // A written piece of an IR arc: a feed at its feed, ending on its circle.
+            // A written piece of an IR arc: a feed (or a beam move) at its feed, ending on its
+            // circle.
             let piece = |rapid: bool, to: Vec3, f: f64| -> bool {
-                let (Shape::Arc { center, normal, .. }, MoveKind::Feed { f: fi, .. }) =
-                    (mv.shape, mv.kind)
+                let (
+                    Shape::Arc { center, normal, .. },
+                    MoveKind::Feed { f: fi, .. } | MoveKind::Beam { f: fi, .. },
+                ) = (mv.shape, mv.kind)
                 else {
                     return false;
                 };
@@ -3006,7 +3009,7 @@ fn posted_programs_read_back_as_their_ir() {
                 if close(*to, want) {
                     match mv.kind {
                         MoveKind::Rapid => assert!(rapid, "{}: {at}: rapid read as a feed", e.name),
-                        MoveKind::Feed { f: fi, .. } => {
+                        MoveKind::Feed { f: fi, .. } | MoveKind::Beam { f: fi, .. } => {
                             assert!(!rapid, "{}: {at}: feed move read as a rapid", e.name);
                             let fw = written(fi, feed_dec);
                             assert!(
@@ -3014,9 +3017,6 @@ fn posted_programs_read_back_as_their_ir() {
                                 "{}: {at}: feed {f} read back, {fw} intended",
                                 e.name
                             );
-                        }
-                        MoveKind::Beam { .. } => {
-                            panic!("{}: {at}: a beam move in a spindle job", e.name)
                         }
                     }
                     matched += 1;
@@ -3073,8 +3073,9 @@ fn the_reference_and_the_strategies_place_every_corpus_tab_alike() {
         let parts = pipeline::load_parts(&ctx, &loaded, &mut d).unwrap();
         let bbox = |id: &str| parts.get(id).map(PartGeom::bbox);
         for (si, s) in loaded.job.setups.iter().enumerate() {
-            let c0 = pathcraft_strategy::Context::from_job(&loaded.job, si, 0, &bbox).unwrap();
-            let origin = c0.wcs_origin;
+            let origin = pathcraft_strategy::setup_context(&loaded.job, si, &bbox)
+                .unwrap()
+                .wcs_origin;
             let drawings: BTreeMap<&str, Vec<pathcraft_geom::Polyline>> = parts
                 .iter()
                 .filter_map(|(id, p)| {
@@ -3169,6 +3170,11 @@ fn the_reference_and_the_strategies_read_every_corpus_selection_alike() {
         let bbox = |id: &str| parts.get(id).map(PartGeom::bbox);
         for (si, s) in loaded.job.setups.iter().enumerate() {
             for (oi, op) in s.operations.iter().enumerate() {
+                // A laser burns with its own context, and the reference derives no part for
+                // it: the oracle reads its drawing with the strategies' selection (M5.13).
+                if op.kind.head() == pathcraft_job::Head::Laser {
+                    continue;
+                }
                 let mut c =
                     pathcraft_strategy::Context::from_job(&loaded.job, si, oi, &bbox).unwrap();
                 let Some(part) = op

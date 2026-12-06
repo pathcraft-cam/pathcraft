@@ -8191,6 +8191,320 @@
         },
         {
           "expect": {
+            "ok": null
+          },
+          "params": {
+            "job": {
+              "lasers": [
+                {
+                  "id": "diode",
+                  "laser": {
+                    "focus_distance": 20,
+                    "name": "5 W diode",
+                    "spot_d": 0.2
+                  }
+                }
+              ],
+              "machine": {
+                "inline": {
+                  "$schema": "../schemas/pathcraft.machine-1.json",
+                  "axes": [
+                    {
+                      "dir": [
+                        1,
+                        0,
+                        0
+                      ],
+                      "kind": "linear",
+                      "max": 400,
+                      "max_accel": 300,
+                      "max_feed": 3000,
+                      "min": 0,
+                      "name": "X"
+                    },
+                    {
+                      "dir": [
+                        0,
+                        1,
+                        0
+                      ],
+                      "kind": "linear",
+                      "max": 400,
+                      "max_accel": 300,
+                      "max_feed": 3000,
+                      "min": 0,
+                      "name": "Y"
+                    },
+                    {
+                      "dir": [
+                        0,
+                        0,
+                        1
+                      ],
+                      "kind": "linear",
+                      "max": 0,
+                      "max_accel": 150,
+                      "max_feed": 800,
+                      "min": -60,
+                      "name": "Z"
+                    }
+                  ],
+                  "controller": {
+                    "dialect": "grbl-1.1",
+                    "overrides": {}
+                  },
+                  "feeds": {
+                    "max_cut": 2500,
+                    "max_plunge": 500,
+                    "rapid_estimate": 3000
+                  },
+                  "id": "generic-grbl-dc-laser-400x400",
+                  "kinematics": {
+                    "part_side": [],
+                    "tool_side": [
+                      "X",
+                      "Y",
+                      "Z"
+                    ]
+                  },
+                  "laser": {
+                    "s_full": 12000
+                  },
+                  "name": "Generic GRBL router 400x400, DC spindle and laser module",
+                  "notes": "A generic mid-size desktop router with a DC spindle of up to 12000 rpm and a diode laser module on the same PWM output, run by GRBL 1.1; not a product. GRBL has one S scale ($30) for both heads: $30=12000 commands the spindle's top speed and the laser's full power. Laser mode ($32=1) only while the laser is fitted, never with the spindle. Limits are typical values, check your machine.",
+                  "schema": "pathcraft.machine/1",
+                  "spindle": {
+                    "control": "pwm",
+                    "directions": [
+                      "cw"
+                    ],
+                    "max_rpm": 12000,
+                    "min_rpm": 1000,
+                    "spinup_s": 2.0
+                  },
+                  "tool_change": {
+                    "procedure": "split_files",
+                    "type": "manual"
+                  },
+                  "wcs_hint": {
+                    "G54": [
+                      200,
+                      200,
+                      -30
+                    ]
+                  }
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
+                  "id": "plate",
+                  "source": {
+                    "format": "dxf",
+                    "path": "plate.dxf",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1500,
+                        "plunge": 300,
+                        "rpm": 0
+                      },
+                      "id": "lines",
+                      "kind": {
+                        "laser_line": {
+                          "power": 0.6
+                        }
+                      },
+                      "tool": "diode"
+                    },
+                    {
+                      "feeds": {
+                        "cut": 2500,
+                        "plunge": 300,
+                        "rpm": 0
+                      },
+                      "id": "fill",
+                      "kind": {
+                        "laser_fill": {
+                          "angle": 45,
+                          "power": 0.35
+                        }
+                      },
+                      "tool": "diode"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            }
+          },
+          "title": "Laser work on a router with a laser module: a drawing's curves burnt at 60 % power and its regions filled at 35 %, at the focus height on the stock top"
+        },
+        {
+          "expect": {
+            "error": "invalid_job"
+          },
+          "params": {
+            "job": {
+              "lasers": [
+                {
+                  "id": "diode",
+                  "laser": {
+                    "focus_distance": 20,
+                    "name": "5 W diode",
+                    "spot_d": 0.2
+                  }
+                }
+              ],
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
+                  "id": "plate",
+                  "source": {
+                    "format": "dxf",
+                    "path": "plate.dxf",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1500,
+                        "plunge": 300,
+                        "rpm": 0
+                      },
+                      "id": "lines",
+                      "kind": {
+                        "laser_line": {
+                          "focus_step": 0.5,
+                          "passes": 3,
+                          "power": 0.6
+                        }
+                      },
+                      "tool": "diode"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            }
+          },
+          "title": "A laser operation on a machine without a laser is refused at its tool"
+        },
+        {
+          "expect": {
             "error": "invalid_job"
           },
           "params": {
