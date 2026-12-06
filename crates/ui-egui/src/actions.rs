@@ -460,12 +460,22 @@ pub const LOCAL: &[&str] = &[
 /// inspector, a ribbon tab) and run nothing; and a row of the tool library window (M2d.8,
 /// `Library tool flat6.35`), which shows that tool beside the list.
 pub const LOCAL_PREFIXES: &[&str] = &[
-    // The eye on an operation's and a part's row in the job tree (M2g.2): it hides its
-    // toolpath or the part in the 3D view, view state with no command and no undo step.
+    // The eye on a row of the job tree (M2g.2): it hides an operation's toolpath, a part, the
+    // stock or a group in the 3D view, view state with no command and no undo step.
     crate::job_tree::HIDE_OP,
     crate::job_tree::SHOW_OP,
     crate::job_tree::HIDE_PART,
     crate::job_tree::SHOW_PART,
+    crate::job_tree::HIDE_STOCK,
+    crate::job_tree::SHOW_STOCK,
+    crate::job_tree::HIDE_PARTS,
+    crate::job_tree::SHOW_PARTS,
+    crate::job_tree::HIDE_OPERATIONS,
+    crate::job_tree::SHOW_OPERATIONS,
+    crate::job_tree::HIDE_PROPERTIES,
+    crate::job_tree::SHOW_PROPERTIES,
+    crate::job_tree::HIDE_SETUP,
+    crate::job_tree::SHOW_SETUP,
     "Remove preset ",
     // An editor's *Reset all* ("Reset all: operation") and the reset arrow of a changed field
     // ("Reset Step down", M2g.5): the form's fields back to their last applied values.
@@ -600,7 +610,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         ],
         When::UnfocusedOrTree,
     ),
-    // The selected operation or part hidden or shown in the 3D view (M2g.2), as its eye does.
+    // The selected node hidden or shown in the 3D view (M2g.2), as its eye does.
     key(
         PLAIN,
         egui::Key::H,
@@ -609,6 +619,16 @@ pub const SHORTCUTS: &[Shortcut] = &[
             crate::job_tree::SHOW_OP,
             crate::job_tree::HIDE_PART,
             crate::job_tree::SHOW_PART,
+            crate::job_tree::HIDE_STOCK,
+            crate::job_tree::SHOW_STOCK,
+            crate::job_tree::HIDE_PARTS,
+            crate::job_tree::SHOW_PARTS,
+            crate::job_tree::HIDE_OPERATIONS,
+            crate::job_tree::SHOW_OPERATIONS,
+            crate::job_tree::HIDE_PROPERTIES,
+            crate::job_tree::SHOW_PROPERTIES,
+            crate::job_tree::HIDE_SETUP,
+            crate::job_tree::SHOW_SETUP,
         ],
         When::UnfocusedOrTree,
     ),
@@ -748,6 +768,16 @@ pub fn home(label: &str) -> Option<Area> {
         crate::job_tree::SHOW_OP,
         crate::job_tree::HIDE_PART,
         crate::job_tree::SHOW_PART,
+        crate::job_tree::HIDE_STOCK,
+        crate::job_tree::SHOW_STOCK,
+        crate::job_tree::HIDE_PARTS,
+        crate::job_tree::SHOW_PARTS,
+        crate::job_tree::HIDE_OPERATIONS,
+        crate::job_tree::SHOW_OPERATIONS,
+        crate::job_tree::HIDE_PROPERTIES,
+        crate::job_tree::SHOW_PROPERTIES,
+        crate::job_tree::HIDE_SETUP,
+        crate::job_tree::SHOW_SETUP,
     ];
     if tree.iter().any(|p| label.starts_with(p))
         || [crate::job_tree::MOVE_UP, crate::job_tree::MOVE_DOWN].contains(&label)
@@ -869,12 +899,7 @@ mod tests {
         );
         assert_eq!(text(crate::job_tree::REMOVE_OP).as_deref(), Some("Delete"));
         // The eye's key (M2g.2), for each of its labels, and the In program switch's.
-        for eye in [
-            crate::job_tree::HIDE_OP,
-            crate::job_tree::SHOW_OP,
-            crate::job_tree::HIDE_PART,
-            crate::job_tree::SHOW_PART,
-        ] {
+        for &eye in crate::job_tree::EYES {
             assert_eq!(text(eye).as_deref(), Some("H"));
             assert_eq!(tooltip(&format!("{eye}pocket")), None);
         }

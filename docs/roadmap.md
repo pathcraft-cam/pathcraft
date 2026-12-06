@@ -367,8 +367,10 @@ Blocked by: —
 Goal: the owner's review of 2026-12-04 on `corpus/17-hemisphere-r25` (D77), taken before the
 open M5 packages.
 
-- **Hiding vs. switching off.** The eye means shown in the 3D view, for operations and parts
-  alike. It is view state, not the job's: no undo step, no status change. Whether an operation
+- **Hiding vs. switching off.** The eye means shown in the 3D view, for operations, parts, the
+  stock and the tree's groups alike (a group's eye hides its rows, each keeping its own; the 3D
+  view's header has no Part and Stock checkboxes). It is view state, not the job's: no undo
+  step, no status change. Whether an operation
   is in the program is a switch of its own, the operation's `enabled` (this replaces M2d.4's
   eye).
 - **Out of date.** A change marks out of date only the operations whose plan it changes, and

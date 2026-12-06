@@ -1006,6 +1006,19 @@ impl View3d {
         &self.hidden_parts
     }
 
+    /// Whether the parts' bodies and the stock are drawn: the eyes on the job tree's Parts
+    /// group and on the active setup's stock (with the groups above it), the shell's. A mask:
+    /// nothing is rebuilt.
+    pub fn set_shown(&mut self, parts: bool, stock: bool) {
+        self.show_part = parts;
+        self.show_stock = stock;
+    }
+
+    /// Whether the parts' bodies and the stock are drawn ([`View3d::set_shown`]).
+    pub fn shown(&self) -> (bool, bool) {
+        (self.show_part, self.show_stock)
+    }
+
     /// The operations hidden whose toolpath the mask cannot hide (after the first
     /// [`buffers::OFF_SLOTS`] of the toolpath): the view says so above the canvas.
     pub fn ops_hidden_drawn(&self) -> Vec<String> {
@@ -1182,9 +1195,6 @@ impl View3d {
                     self.fit();
                 }
             }
-            crate::theme::divider(ui);
-            ui.add_enabled(ready, egui::Checkbox::new(&mut self.show_part, "Part"));
-            ui.add_enabled(ready, egui::Checkbox::new(&mut self.show_stock, "Stock"));
             crate::theme::divider(ui);
             let has_path = self.has_path();
             // While a long command runs, Simulate waits for it (M2e.8).

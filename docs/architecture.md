@@ -1629,9 +1629,14 @@ Messages tab. *The run order*: an operation's row dragged within its setup, or A
 switch on its row, also in its inspector, or the P key (`op.update` of `enabled`, no calculation).
 A switched-off operation's toolpath is hidden in the view at once by a mask, and its setup is out
 of date, so an export recalculates first (D61) and never drops an operation from a verified program
-without the oracle verifying the result (`job_tree/switch_tests.rs`). The eye on an operation's or
-a part's row, or the H key, only hides it in the 3D view: view state, no command, no undo step, no
-status change (D77). **The Job** is the tree's first row, its name as the row's value, and
+without the oracle verifying the result (`job_tree/switch_tests.rs`). The eye on an operation's, a
+part's or the stock's row, or the H key, only hides it in the 3D view: view state, no command, no
+undo step, no status change, not saved, and a job opened starts with everything shown (D77). The
+groups (the parts, a setup, its properties, its operations) have one too: it hides everything under
+it whatever their own eyes say, each keeping its own state, so showing the group again shows what
+was shown before; a row hidden by its group is muted. These eyes are the only place the parts and
+the stock are hidden: the 3D view's header has no checkboxes for them (`job_tree/eye_tests.rs`).
+**The Job** is the tree's first row, its name as the row's value, and
 is selected while no other node is: a click on it, into the tree's or the 3D view's empty space, or
 Escape in the tree selects it, and its inspector is the job's own editor (its name); the machine,
 parts, setups and programs are on their own rows (`editors/overview.rs`). Any node of a setup makes
