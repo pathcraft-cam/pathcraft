@@ -94,11 +94,6 @@ pub const ORIGIN_COLORS: [egui::Color32; 3] = [
     egui::Color32::from_rgb(96, 150, 240),
 ];
 
-/// The view's buttons with their names shown from this width of the row up, points; below it
-/// they show their icons alone, their names in their tooltips and accessibility labels (as the
-/// ribbon does in a narrow window, M2b.8).
-pub const VIEW_LABELS_MIN: f32 = 560.0;
-
 /// The view's playback button (M2b.22): its one home, since playing a program back is the 3D
 /// view's (D62, M2f.6: the ribbon has no Simulation tab).
 pub const SIMULATE: &str = "Simulate";
@@ -372,6 +367,8 @@ pub struct View3d {
     marker: Option<[f64; 3]>,
     /// The view cube's face, edge or corner under the pointer last frame (M2g.11).
     cube_hover: Option<view_cube::Target>,
+    /// The eased move of the camera under way (M2g.12).
+    cube_move: Option<overlay::CubeMove>,
     #[cfg(feature = "wgpu")]
     status: Arc<std::sync::Mutex<gpu::GpuStatus>>,
     /// Simulation playback (M2.6), when loaded.
@@ -466,6 +463,7 @@ impl View3d {
             gpu: false,
             marker: None,
             cube_hover: None,
+            cube_move: None,
             #[cfg(feature = "wgpu")]
             status: Arc::default(),
             playback: None,
@@ -1137,33 +1135,12 @@ impl View3d {
         let mut action = None;
         use crate::icons::Icon;
         use crate::theme::ActionButton;
-        // The view's buttons carry their names where the row has room for them (M2b.21, review
-        // V1), else their icons alone with the names in their tooltips.
-        let labelled = ui.available_width() >= VIEW_LABELS_MIN;
+        // The view's orientation and fitting are the view cube's (M2g.11, M2g.12): the row
+        // keeps its heading, what is shown and Simulate.
         ui.horizontal_wrapped(|ui| {
             crate::theme::heading(ui, "3D view");
             crate::theme::divider(ui);
             let ready = matches!(self.state, ViewState::Ready(_));
-            let button = |icon: Icon, label: &'static str| {
-                if labelled {
-                    ActionButton::new(label).icon(icon)
-                } else {
-                    ActionButton::icon_only(icon, label)
-                }
-            };
-            if ui
-                .add_enabled(ready, button(Icon::Fit, "Fit"))
-                .on_hover_text(crate::actions::with_shortcut(
-                    ui.ctx(),
-                    "Fit: the part, the stock and the toolpath fill the view (or double-click \
-                     the view)",
-                    "Fit",
-                ))
-                .clicked()
-            {
-                self.fit();
-            }
-            crate::theme::divider(ui);
             ui.add_enabled(ready, egui::Checkbox::new(&mut self.show_part, "Part"));
             ui.add_enabled(ready, egui::Checkbox::new(&mut self.show_stock, "Stock"));
             crate::theme::divider(ui);
@@ -1306,6 +1283,7 @@ impl View3d {
             self.aspect = aspect;
         }
         self.rect = Some(rect);
+        self.step_cube_move(ui.ctx());
         // A handle held (M2e.7) takes the drag: the camera stays.
         let held = self.moving_input(ui, &response, rect);
         self.handle_input(ui, &response, rect, held);
@@ -1753,6 +1731,7 @@ impl View3d {
         if held {
             // The handle's drag: no orbit, no pan.
         } else if response.dragged_by(egui::PointerButton::Primary) && !shift {
+            self.cube_move = None;
             self.camera.orbit(dx, dy);
         } else if response.dragged_by(egui::PointerButton::Secondary)
             || response.dragged_by(egui::PointerButton::Middle)
@@ -1811,7 +1790,15 @@ fn line_sample(ui: &mut Ui, color: egui::Color32, dashed: bool) {
 
 mod overlay;
 pub use overlay::BANNER_MIN;
+pub use overlay::FIT_ALL;
+pub use overlay::FIT_SELECTION;
+pub use overlay::ISOMETRIC;
+pub use overlay::TILT_DOWN;
+pub use overlay::TILT_UP;
+pub use overlay::TURN_LEFT;
+pub use overlay::TURN_RIGHT;
 pub use overlay::VIEW_CUBE;
+pub use overlay::VIEW_OPTIONS;
 pub use overlay::ViewNotice;
 pub use overlay::banner_rect;
 pub use overlay::triad_rect;

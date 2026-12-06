@@ -3,6 +3,8 @@
 //! programs (facing, arcs and helices, a split job, checks that fire, a reading error part-way,
 //! `%` markers) and at many points of every corpus program in `tests/golden`, in small steps
 //! and in big ones, from clones kept as keyframes. `take_changed` holds every changed cell.
+//! A cutter program changes the stock; a laser program (oracle.md §2b: a laser removes nothing
+//! the oracle models) leaves it bit for bit as it was, with `take_changed` empty at every point.
 
 mod common;
 mod corpus;
@@ -64,7 +66,17 @@ fn diff_rect(a: &Heightmap, b: &Heightmap) -> Option<CellRect> {
 /// (it may be wider only where a file's stock is put back, which the caller then disables).
 /// Returns the number of points compared.
 fn agrees(what: &str, files: &[ProgramFile], inp: &VerifyInput, at: &[SnapshotAt]) -> usize {
-    agrees_with(what, files, inp, at, true)
+    agrees_with(what, files, inp, at, true, Stock::Cut)
+}
+
+/// What a program does to the stock over the points compared.
+#[derive(Clone, Copy, PartialEq)]
+enum Stock {
+    /// Something is cut, so the comparisons are not of untouched stock only.
+    Cut,
+    /// Nothing is: at every point the stock is bit for bit the stock before the program, and
+    /// `take_changed` is empty (a laser program).
+    Untouched,
 }
 
 fn agrees_with(
@@ -73,6 +85,7 @@ fn agrees_with(
     inp: &VerifyInput,
     at: &[SnapshotAt],
     exact_changed: bool,
+    expect: Stock,
 ) -> usize {
     // In as few calls as its cell cap allows.
     let cells = StockPlayer::new(files, inp)
@@ -167,11 +180,36 @@ fn agrees_with(
         assert_eq!(kf.position(), from);
         assert!(bytes(kf.stock()) == kept, "{what}: the keyframe changed");
     }
-    // Something was cut, so the comparisons are not of untouched stock only.
-    assert!(
-        want.iter().any(|w| Some(w) != want.first()),
-        "{what}: the stock never changed"
-    );
+    match expect {
+        Stock::Cut => assert!(
+            want.iter().any(|w| Some(w) != want.first()),
+            "{what}: the stock never changed"
+        ),
+        Stock::Untouched => {
+            let before = bytes(StockPlayer::new(files, inp).stock());
+            assert!(before.is_some(), "{what}: no stock model to compare");
+            for (&a, w) in at.iter().zip(&want) {
+                assert!(
+                    *w == before,
+                    "{what}: file {} line {}: the stock changed, a laser removes none",
+                    a.file,
+                    a.line
+                );
+            }
+            // Every line, in one go: still untouched, and no changed cell.
+            let mut p = StockPlayer::new(files, inp);
+            for a in every_line(files) {
+                p.advance_to(a).unwrap();
+                assert!(
+                    p.take_changed().is_none(),
+                    "{what}: file {} line {}: changed cells",
+                    a.file,
+                    a.line
+                );
+            }
+            assert!(bytes(p.stock()) == before, "{what}: the stock at the end");
+        }
+    }
     at.len()
 }
 
@@ -266,7 +304,14 @@ fn playback_matches_snapshots_where_checks_fire_reading_fails_and_percent_is_ope
     let mut early = helix_pocket();
     early.insert(9, "G1 X".to_owned());
     let one = [file("late", &late, None)];
-    agrees_with("read error", &one, &inp, &every_line(&one), false);
+    agrees_with(
+        "read error",
+        &one,
+        &inp,
+        &every_line(&one),
+        false,
+        Stock::Cut,
+    );
     let mut p = StockPlayer::new(&one, &inp);
     let start = bytes(p.stock());
     p.advance_to(SnapshotAt { file: 0, line: 13 }).unwrap();
@@ -287,6 +332,7 @@ fn playback_matches_snapshots_where_checks_fire_reading_fails_and_percent_is_ope
             &inp,
             &every_line(&three),
             false,
+            Stock::Cut,
         );
     }
 
@@ -346,18 +392,83 @@ fn a_player_can_move_to_a_worker_thread() {
     send::<StockPlayer>();
 }
 
+/// The stock test of a laser program: it burns (the beam comes on with power), and the player
+/// follows `stock_snapshots` with the stock untouched throughout.
+fn laser_agrees(what: &str, files: &[ProgramFile], inp: &VerifyInput, at: &[SnapshotAt]) {
+    let burns = files.iter().any(|f| {
+        String::from_utf8_lossy(&f.text)
+            .lines()
+            .any(|l| l.split_whitespace().any(|w| w == "M3" || w == "M4"))
+    });
+    assert!(
+        burns,
+        "{what}: a laser job whose program never turns the beam on"
+    );
+    agrees_with(what, files, inp, at, true, Stock::Untouched);
+}
+
 #[test]
 fn playback_matches_snapshots_on_every_corpus_program() {
-    let mut done = 0;
-    for (name, files, mut inp) in corpus_jobs() {
+    let (mut cutters, mut lasers) = (0, 0);
+    for CorpusJob {
+        name,
+        files,
+        input: mut inp,
+        laser,
+    } in corpus_jobs()
+    {
         // 0.1 mm cells keep the test to seconds; how the player follows `stock_snapshots`
         // does not depend on the cell size (the hand-written programs above use the owner's).
         inp.resolution.cell = 0.1;
         let at = spread(&files, 12);
-        agrees(&name, &files, &inp, &at);
-        done += 1;
+        if laser {
+            laser_agrees(&name, &files, &inp, &at);
+            lasers += 1;
+        } else {
+            agrees(&name, &files, &inp, &at);
+            cutters += 1;
+        }
     }
-    assert!(done >= 20, "{done} corpus jobs");
+    assert!(
+        cutters >= 20,
+        "{cutters} cutter corpus jobs ({lasers} laser)"
+    );
+}
+
+/// A laser program read by the player: the stock stays as it was at every line, even where
+/// the focus goes below the stock's top; the same program's moves with a cutter loaded cut.
+#[test]
+fn a_laser_program_leaves_the_stock_untouched() {
+    let mut inp = plate();
+    inp.tools.clear();
+    let burn = program(&[
+        "M4 S0".to_owned(),
+        "G0 X5 Y20".to_owned(),
+        "G0 Z0".to_owned(),
+        "G1 X35 F1500 S800".to_owned(),
+        "G1 Z-1 S0".to_owned(),
+        "G1 X5 S800".to_owned(),
+        "G1 Z-2 S0".to_owned(),
+        "G1 X35 S800".to_owned(),
+        "S0".to_owned(),
+        "G0 Z5".to_owned(),
+        "M5".to_owned(),
+    ]);
+    let files = [file("laser", &burn, None)];
+    laser_agrees("laser", &files, &inp, &every_line(&files));
+
+    // The same moves with a cutter loaded cut, so the stock above is untouched because a laser
+    // removes nothing, not because the moves miss it.
+    let mut cutter = plate();
+    cutter.tools.insert(1, flat_tool(1, 6.0));
+    let at = every_line(&files);
+    let snaps = stock_snapshots(&files, &cutter, &at).unwrap();
+    assert!(
+        snaps
+            .iter()
+            .any(|h| bytes(h.as_ref()) != bytes(snaps[0].as_ref())),
+        "the same moves with a cutter cut nothing"
+    );
 }
 
 /// Timing on the program the owner found playback stalling on (run with `--ignored

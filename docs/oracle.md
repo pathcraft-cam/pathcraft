@@ -560,7 +560,9 @@ material are not used; its part is what the head must not enter.
    length and area). More than 2²⁶ samples is `unsupported`, never a coarser judgement.
 
 Tests: `oracle/tests/laser.rs` (every check with an injected fault; a burn 0.06 mm off the
-drawing is reported, 0.04 mm is not) and the reader's laser mode in `crates/gcode`.
+drawing is reported, 0.04 mm is not), the reader's laser mode in `crates/gcode`, and
+`oracle/tests/playback.rs`: simulation playback (`StockPlayer`, `stock_snapshots`) of a laser
+program leaves the stock bit for bit as it was at every line, the corpus's laser parts included.
 
 ## 3. Tolerances (`oracle/tolerances.json`) **[ORACLE]**
 
@@ -724,7 +726,11 @@ files are not committed here: the NIST STEP corpus lives in `p3rd1x/pathcraft-co
 checksums and imports it; [workflow.md](workflow.md#corpus-files-d50)), `expect.json` and `README.md` (what it tests). `expect.json` names the job
 and the applicable operations (descriptive; no code reads them), and holds the part's **floors**: `min_coverage_pct`,
 `max_gouge_mm`, `max_leftover_mm` (the largest height of unexpected leftover above its target,
-not an area) and `max_warnings` (the report's `warn` findings). Planned, not built yet: a
+not an area) and `max_warnings` (the report's `warn` findings). A laser part (§2b) has no
+stock grid to measure; its floors measure the drawing it burns instead of the first three:
+`min_laser_coverage_pct` (the report's `laser_coverage_pct`, the drawing's burnt share by length
+and area) and `max_laser_off_track_mm` (`laser_off_track_mm`, the farthest any burning sample lies
+from the drawing), with `max_warnings` as for every part. Planned, not built yet: a
 runtime floor (max runtime ×) and a floor on the area of declared `ignore_regions`.
 
 The corpus runs on every dialect of the build (M5.21), today GRBL 1.1 and LinuxCNC. `floors`
