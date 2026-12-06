@@ -3,7 +3,9 @@
 //! One generic RS-274 writer, configured by a `Dialect` value. Positions go through the machine's
 //! kinematic chain (`kin::ik`) to joint values before they become words. The writer always emits
 //! the mandatory preamble, starts with a retract along Z, writes one motion word per line, and
-//! ends with the postamble (spindle off, coolant off, `G0 Z<safe_z>` in the WCS, `M30`; D26).
+//! ends with the postamble (spindle off, coolant off, `G0 Z<safe_z>` in the WCS, `M30`; D26). In
+//! a cutting tool's file the postamble skips the `M5` when the spindle is off already and the
+//! retract when Z is at `safe_z` already; a laser file always writes both.
 //! Anything it cannot express is an error with the operation and IR index, never an omission.
 //!
 //! **Rapids (gcode.md §1).** A file knows nothing about where the machine stands in XY when it
