@@ -7,6 +7,7 @@ use crate::Shell;
 use crate::harness::EngineDispatch;
 use crate::harness::Harness;
 use crate::harness::MemHost;
+use crate::harness::NodeT;
 use crate::harness::Queryable;
 use egui::accesskit::Role;
 use serde_json::json;
@@ -111,4 +112,112 @@ fn banners_keep_out_of_the_cube() {
     let b = super::banner_rect(narrow, 560.0);
     let cube = super::triad_rect(narrow);
     assert!(b.top() > cube.bottom() && narrow.contains_rect(b), "{b:?}");
+}
+
+/// M2g.12: the arrows turn the view 90° about Z and tilt it, stopping at the top.
+#[test]
+fn the_arrows_turn_and_tilt_by_90_degrees() {
+    let mut h = loaded();
+    h.get_by_label("Front").click();
+    h.run();
+    h.get_by_label(super::TURN_RIGHT).click();
+    h.run();
+    assert!(looks_from(&h, [1.0, 0.0, 0.0]));
+    h.get_by_label(super::TURN_LEFT).click();
+    h.run();
+    assert!(looks_from(&h, [0.0, -1.0, 0.0]));
+    h.get_by_label(super::TILT_UP).click();
+    h.run();
+    assert!(looks_from(&h, [0.0, 0.0, 1.0]));
+    // At the top a tilt up stays there; a tilt down comes back to the front.
+    h.get_by_label(super::TILT_UP).click();
+    h.run();
+    assert!(looks_from(&h, [0.0, 0.0, 1.0]));
+    h.get_by_label(super::TILT_DOWN).click();
+    h.run();
+    assert!(looks_from(&h, [0.0, -1.0, 0.0]));
+}
+
+/// M2g.12: the menu's Isometric, Fit all and Fit selection; Fit selection waits for a
+/// selection and then fits the selected part's box.
+#[test]
+fn the_menu_fits_and_turns() {
+    let mut h = loaded();
+    let open = |h: &mut Harness<'_, Shell>| {
+        h.get_by_label(super::VIEW_OPTIONS).click();
+        h.run();
+    };
+    h.get_by_label("Front").click();
+    h.run();
+    open(&mut h);
+    h.get_by_label(super::ISOMETRIC).click();
+    h.run();
+    let k = 1.0 / 3f64.sqrt();
+    assert!(looks_from(&h, [k, -k, k]));
+    // Zoomed far out, Fit all brings the scene back.
+    h.state_mut().view_mut().camera_mut().half_height = 1e5;
+    open(&mut h);
+    h.get_by_label(super::FIT_ALL).click();
+    h.run();
+    let fitted = h.state().view().camera().half_height;
+    assert!(fitted < 1e3, "{fitted}");
+    open(&mut h);
+    assert!(
+        h.get_by_label(super::FIT_SELECTION)
+            .accesskit_node()
+            .is_disabled()
+    );
+    h.key_press(egui::Key::Escape);
+    h.run();
+    let super::ViewState::Ready(l) = h.state().view().state() else {
+        panic!("no scene");
+    };
+    let part = l.parts[0].id.clone();
+    // Selected in the job tree, which is the view's selection (M2g.6).
+    h.get_by_label(&format!("Part {part}")).click();
+    h.run();
+    let b = h.state().view().selection_bounds().unwrap();
+    open(&mut h);
+    h.get_by_label(super::FIT_SELECTION).click();
+    h.run();
+    let c = h.state().view().camera();
+    assert!((c.target[0] - b.center()[0]).abs() < 1e-9);
+}
+
+/// M2g.12: with animations on, a move eases from where the camera was to the target, and a
+/// frame past its time ends it there.
+#[test]
+fn a_move_eases_to_its_target() {
+    let ctx = egui::Context::default();
+    ctx.all_styles_mut(|s| s.animation_time = 1.0 / 12.0);
+    let frame = |t: f64, view: &mut super::View3d| {
+        let input = egui::RawInput {
+            time: Some(t),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| view.step_cube_move(ui.ctx()));
+        out.textures_delta.clear();
+    };
+    let mut view = super::View3d::new();
+    let mut out = ctx.run_ui(
+        egui::RawInput {
+            time: Some(0.0),
+            ..Default::default()
+        },
+        |_| {},
+    );
+    out.textures_delta.clear();
+    view.camera_mut()
+        .set_view(super::camera::StandardView::Front);
+    let (yaw, pitch) = view.camera().turned(90.0, 0.0);
+    view.turn_to(&ctx, yaw, pitch);
+    frame(0.05, &mut view);
+    let mid = view.camera().yaw;
+    assert!(
+        mid > -std::f64::consts::FRAC_PI_2 + 0.01 && mid < yaw - 0.01,
+        "{mid}"
+    );
+    frame(1.0, &mut view);
+    assert_eq!(view.camera().yaw, yaw);
+    assert_eq!(view.cube_move, None);
 }

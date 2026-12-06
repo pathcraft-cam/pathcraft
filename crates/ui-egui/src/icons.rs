@@ -130,10 +130,12 @@ pub enum Icon {
     MoveTurn,
     // Nest parts (M5.20): a sheet with three shapes packed on it, a square, a disc and a bar.
     Nest,
+    // The view cube's options (M2g.12): three dots in a row.
+    Menu,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 78] = [
+    pub const ALL: [Icon; 79] = [
         Icon::NewJob,
         Icon::Open,
         Icon::Save,
@@ -212,6 +214,7 @@ impl Icon {
         Icon::LayFlat,
         Icon::MoveTurn,
         Icon::Nest,
+        Icon::Menu,
     ];
 
     /// The shapes of the icon in `rect` (a square is best; a wider or taller one centres the
@@ -757,6 +760,11 @@ impl Icon {
                 g.closed(&[(3.0, 4.0), (7.5, 4.0), (7.5, 8.5), (3.0, 8.5)]);
                 g.circle(11.5, 6.25, 2.25);
                 g.closed(&[(3.0, 10.5), (13.0, 10.5), (13.0, 12.0), (3.0, 12.0)]);
+            }
+            Icon::Menu => {
+                for x in [3.5, 8.0, 12.5] {
+                    g.circle_filled(x, 8.0, 1.6);
+                }
             }
             Icon::Preferences => {
                 // Three sliders, each knob at another place on its track.
