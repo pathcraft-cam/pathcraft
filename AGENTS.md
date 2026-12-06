@@ -41,7 +41,10 @@ binaries, files, schema ids).
      `//! Source:` note naming what it implements (paper, book chapter, spec section).
    - Never read the source code of copyleft CAM or firmware projects (e.g. FreeCAD CAM,
      OpenCAMLib, hronn, GRBL, grblHAL, FluidNC, LinuxCNC, Marlin, PyCAM, CAMotics, Kiri:Moto,
-     libactp). Reading controller *documentation* for dialect behaviour is fine.
+     libactp). Reading controller *documentation* for dialect behaviour is fine, and so is the
+     public user documentation of any CAM program, and running FreeCAD CAM as a black box to
+     compare its output with ours on our own parts (D81). Nothing of another program (output,
+     screenshots, text, tables, defaults) is committed; findings are written in our own words.
    - Every crate is `MIT OR Apache-2.0`. Contributions come under the same terms with the
      clean-room statement of [CONTRIBUTING.md](CONTRIBUTING.md); no CLA, no sign-off (D31).
    - Only permissive dependencies (MIT, Apache-2.0, BSD, ISC, Zlib, BSL-1.0, Unicode-3.0; no
