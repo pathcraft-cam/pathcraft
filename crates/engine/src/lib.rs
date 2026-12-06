@@ -532,6 +532,8 @@ mod engagement_tests;
 #[cfg(test)]
 mod engrave_tests;
 #[cfg(test)]
+mod isolation_tests;
+#[cfg(test)]
 mod laser_tests;
 #[cfg(test)]
 mod machine_library_tests;
