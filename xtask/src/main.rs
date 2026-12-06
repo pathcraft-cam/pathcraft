@@ -18,6 +18,7 @@ mod docs;
 mod fuzz;
 mod layers;
 mod package;
+mod queue;
 mod roadmap;
 mod site;
 // The app's icon drawn in code, rendered at every size for the packages (M5.29).
@@ -103,7 +104,13 @@ commands:
                    minutes unless given), --jobs of them at once (one per core unless given);
                    lists every crash, out-of-memory input and timeout and fails on one. Needs
                    a nightly toolchain with cargo-fuzz; not part of `ci` (docs/workflow.md,
-                   \"Fuzzing\")";
+                   \"Fuzzing\")
+  queue select [--after-run <id>] | gated --head <sha> | plan --batch <f> --merge <f>
+        --result <r> --run-id <id> --run-url <url>      [--repo <owner/name>]
+                   the merge queue's decisions (D80; docs/workflow.md, \"Merge queue\"),
+                   read through `gh api` and printed as JSON: `select` the next batch of
+                   labelled pull requests, `plan` the statuses, comments and labels after its
+                   gate, `gated` whether a push to main was already gated by one batch";
 
 /// The gates `ci` cannot run yet; it names them so a green run is not mistaken for a full one.
 const PENDING_GATES: &[&str] = &[];
@@ -143,6 +150,7 @@ fn main() -> ExitCode {
         Some("fuzz") => {
             workspace_root().and_then(|root| fuzz::run(&root, args.get(1..).unwrap_or_default()))
         }
+        Some("queue") => queue::run(args.get(1..).unwrap_or_default()),
         Some("floors") => workspace_root()
             .and_then(|root| floors(&root, has(&args, "--check"), has(&args, "--raise"))),
         Some("-h" | "--help" | "help") => {

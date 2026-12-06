@@ -109,9 +109,11 @@ binaries, files, schema ids).
    branch carries it (`git branch -a --list '*<ID>*'`). Claim it with a **draft pull request**
    titled `<ID>: <summary>` on your first commit (without GitHub: your branch `<ID>-<slug>`).
    Drafts run no CI; mark the pull request ready for review once `cargo xtask ci --quick` and
-   the tests of the crates you changed pass locally. CI on a ready pull request then runs the
-   full `cargo xtask ci` with cargo deny and the STEP corpus, and that run is the gate (D80);
-   `main` runs the full set again after every merge. **A red `main` comes first:**
+   the tests of the crates you changed pass locally. CI on a ready pull request runs the quick
+   check, which must be green. The full gate (the full `cargo xtask ci` with the STEP corpus,
+   and cargo deny) runs once in the merge queue, and its green `merge-queue` status is what lets
+   the pull request merge (D80; [docs/workflow.md](docs/workflow.md#merge-queue)). `main` runs
+   the full set again after a merge the queue did not gate. **A red `main` comes first:**
    while CI on `main` fails, the next work is the fix (a `chore:` pull request), and no package
    starts from the red commit.
    When every open package of a milestone waits on the owner, a package of the next milestone
@@ -162,10 +164,11 @@ No `Signed-off-by:` (D31); an agent adds its `Co-Authored-By:` trailer.
 ## Before you finish
 
 - [ ] `cargo xtask ci --quick` and the tests of the crates you changed pass locally, and the
-      pull request's CI, the full `cargo xtask ci` (fmt, clippy, tests, `layers`, `wasm-check`,
-      `assets`, `docs`, `golden`, the floors, `verify-corpus`, `step-corpus`) and cargo deny, is
-      green (D80). Bless golden diffs only after reviewing them; raise the floors you improved
-      (`cargo xtask floors --raise`).
+      ready pull request's quick check is green. The full gate, the full `cargo xtask ci` (fmt,
+      clippy, tests, `layers`, `wasm-check`, `assets`, `docs`, `golden`, the floors,
+      `verify-corpus`, `step-corpus`) and cargo deny, runs once in the merge queue; its green
+      `merge-queue` status is what lets the pull request merge (D80). Bless golden diffs only
+      after reviewing them; raise the floors you improved (`cargo xtask floors --raise`).
 - [ ] New behaviour has tests; a crash fix has a regression test.
 - [ ] A new dependency: licence file read and recorded in `ATTRIBUTION.md`; if it influences
       output, audited for `std` transcendental calls (architecture §10).

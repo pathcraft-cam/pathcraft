@@ -1,0 +1,260 @@
+# The merge queue (D80; docs/workflow.md, "Merge queue"). The owner labels green pull requests
+# `merge-queue`; this workflow gates them in batches with the full gate, which a ready pull
+# request's own CI (the quick check, ci.yml) leaves out, so the full gate runs once per batch
+# instead of once per pull request and again on main.
+#
+# One batch at a time (concurrency group `merge-queue`, never cancelled): the earliest labelled
+# ready pull request into main labelled `queue-single`, alone, or else up to 5 labelled
+# `merge-queue`, in the order the label was added; each one only when the latest
+# `gates (ubuntu-24.04)` check of its head passed (`cargo xtask queue select`). Starting from main
+# as it was when the batch was picked, the gate job merges each head by SHA (`git merge --no-ff`)
+# in the runner, drops one that conflicts, and runs the full `cargo xtask ci --no-deny` with the
+# STEP corpus plus cargo deny on the merged tree. Nothing is pushed: only the owner merges.
+#
+# The report job (`cargo xtask queue plan`): on a green batch, each tested head gets the commit
+# status `merge-queue` (success, `batch <run> base <main> prs <numbers>`, linking the run), each
+# pull request a comment with the merge order, and `merge-queue` becomes `queue-passed`; main's CI
+# skips its full run while every merge since that base comes from that batch (ci.yml, `gated`).
+# On a red batch of several, each pull request gets `queue-single` and is tested alone next; a
+# red single gets a failure status and `queue-failed`. A dropped pull request gets a comment and
+# loses its label.
+#
+# Runs start when `merge-queue` or `queue-single` is added, when a run of this workflow that
+# reported a batch completes (to take the next one while labels remain), and by hand. The
+# workflow file and xtask come from main, never from a pull request.
+#
+# Security: `pull_request_target` runs with secrets, so only the gate job runs pull request code,
+# with a read-only token (`contents: read`) and the read-only corpus deploy key, and passes on
+# only the numbers it merged. `select` has a read-only token, and `report`, which writes
+# statuses, comments and labels, checks out and builds main only and runs no pull request code.
+# Neither builds with rust-cache, which pull request code in the gate job could have written.
+name: queue
+
+on:
+  pull_request_target:
+    types: [labeled]
+  workflow_run:
+    workflows: [queue]
+    types: [completed]
+  workflow_dispatch:
+
+permissions: {}
+
+# One batch at a time; a running batch is never cancelled. A newer start replaces a waiting one,
+# which loses nothing: every run takes the next batch from the labels. Labels other than the
+# queue's get their own group, so they never replace a waiting run.
+concurrency:
+  group: ${{ (github.event_name == 'pull_request_target'
+    && github.event.label.name != 'merge-queue' && github.event.label.name != 'queue-single')
+    && format('queue-ignored-{0}', github.run_id) || 'merge-queue' }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # The next batch, as JSON (`cargo xtask queue select`).
+  select:
+    # After a run of this workflow, only when it succeeded; `select` checks that it reported a
+    # batch, so a run that found nothing ends the chain.
+    if: github.ref == 'refs/heads/main'
+      && (github.event_name != 'pull_request_target'
+      || github.event.label.name == 'merge-queue' || github.event.label.name == 'queue-single')
+      && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubicloud-standard-2-ubuntu-2404
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      checks: read
+      actions: read
+    outputs:
+      batch: ${{ steps.select.outputs.batch }}
+      count: ${{ steps.select.outputs.count }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain
+      - name: select the batch
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AFTER_RUN: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.id || '' }}
+        run: |
+          args=(--repo "$GITHUB_REPOSITORY")
+          if [ -n "$AFTER_RUN" ]; then args+=(--after-run "$AFTER_RUN"); fi
+          cargo xtask queue select "${args[@]}" > batch.json
+          echo "batch=$(jq -c . batch.json)" >> "$GITHUB_OUTPUT"
+          echo "count=$(jq '.prs | length' batch.json)" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Merge queue: batch"
+            jq -r 'if (.prs | length) == 0 then "Nothing to test: \(.note)"
+              else "On main \(.base[0:7]): " + ([.prs[] | "#\(.number) (\(.head[0:7]))"] | join(", "))
+                + (if .single then " (alone, `queue-single`)" else "" end) end' batch.json
+            jq -r '.skipped[] | "- #\(.number) left out: \(.reason)"' batch.json
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # The batch merged onto main and the full gate on the result. Runs the pull requests' code:
+  # read-only token, no write permission, and the corpus key only in the corpus checkout.
+  gate:
+    needs: select
+    if: needs.select.outputs.count != '' && needs.select.outputs.count != '0'
+    runs-on: ubicloud-standard-4-ubuntu-2404
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    outputs:
+      merge: ${{ steps.merge.outputs.merge }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ fromJSON(needs.select.outputs.batch).base }}
+          # `xtask docs` reads the `Dn:` commits of the whole history.
+          fetch-depth: 0
+          persist-credentials: false
+      # Each head by its SHA, in the batch's order. The token reaches git only through this
+      # step's command line; it is not left in the checkout for the pull requests' code.
+      - name: merge the batch
+        id: merge
+        env:
+          BATCH: ${{ needs.select.outputs.batch }}
+          TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "pathcraft merge queue"
+          git config user.email "41898099+github-actions[bot]@users.noreply.github.com"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          echo "::add-mask::$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          merged='[]'
+          dropped='[]'
+          while read -r n sha; do
+            if ! git -c http.extraheader="$auth" fetch --no-tags --quiet origin "$sha"; then
+              dropped=$(jq -c --argjson n "$n" '. + [{number: $n, reason: "fetch"}]' <<<"$dropped")
+            elif git merge --no-ff --no-edit -m "merge queue: #$n ($sha)" "$sha"; then
+              merged=$(jq -c --argjson n "$n" '. + [$n]' <<<"$merged")
+            else
+              git merge --abort
+              dropped=$(jq -c --argjson n "$n" '. + [{number: $n, reason: "conflict"}]' <<<"$dropped")
+            fi
+          done < <(jq -r '.prs[] | "\(.number) \(.head)"' <<<"$BATCH")
+          echo "merge=$(jq -cn --argjson m "$merged" --argjson d "$dropped" '{merged: $m, dropped: $d}')" >> "$GITHUB_OUTPUT"
+          if [ "$merged" = '[]' ]; then echo "any=false" >> "$GITHUB_OUTPUT"; else echo "any=true" >> "$GITHUB_OUTPUT"; fi
+          {
+            echo "## Merge queue: merged tree"
+            echo "Merged: $merged; dropped: $dropped"
+            echo
+            git log --oneline --first-parent -n 7 | sed 's/^/    /'
+          } >> "$GITHUB_STEP_SUMMARY"
+      # As in ci.yml: the full check's target directory outgrows a hosted runner's free disk.
+      - name: free disk space
+        if: steps.merge.outputs.any == 'true'
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - if: steps.merge.outputs.any == 'true'
+        run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+        if: steps.merge.outputs.any == 'true'
+      - name: corpus deploy key present?
+        if: steps.merge.outputs.any == 'true'
+        env:
+          KEY: ${{ secrets.CORPUS_DEPLOY_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::the CORPUS_DEPLOY_KEY secret is missing: the step-corpus gate cannot run (D80)"
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        if: steps.merge.outputs.any == 'true'
+        with:
+          repository: p3rd1x/pathcraft-corpus
+          ssh-key: ${{ secrets.CORPUS_DEPLOY_KEY }}
+          persist-credentials: false
+          fetch-depth: 0
+          path: local/corpus
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        if: steps.merge.outputs.any == 'true'
+        with:
+          command: check
+          arguments: --locked
+      # The full check must not skip the STEP corpus; a skipped gate is named in the output.
+      - name: full check
+        if: steps.merge.outputs.any == 'true'
+        shell: bash
+        run: |
+          cargo xtask ci --no-deny 2>&1 | tee ci.log
+          if grep -q '^step-corpus: not run' ci.log; then
+            echo "::error::step-corpus did not run (see the log above)"
+            exit 1
+          fi
+      - name: disk after the checks
+        if: always() && steps.merge.outputs.any == 'true'
+        run: df -h / && du -sh target
+
+  # Statuses, comments and labels (`cargo xtask queue plan`). Builds main's xtask only; reads
+  # the gate's result and the numbers it merged, which `plan` checks against the batch.
+  report:
+    needs: [select, gate]
+    if: always() && needs.select.result == 'success'
+      && needs.select.outputs.count != '' && needs.select.outputs.count != '0'
+    runs-on: ubicloud-standard-2-ubuntu-2404
+    permissions:
+      contents: read
+      statuses: write
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain
+      - name: plan the report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BATCH: ${{ needs.select.outputs.batch }}
+          MERGE: ${{ needs.gate.outputs.merge }}
+          RESULT: ${{ needs.gate.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          printf '%s' "$BATCH" > batch.json
+          printf '%s' "$MERGE" > merge.json
+          cargo xtask queue plan --repo "$GITHUB_REPOSITORY" --batch batch.json --merge merge.json \
+            --result "$RESULT" --run-id "$GITHUB_RUN_ID" --run-url "$RUN_URL" > plan.json
+      - name: write statuses, comments and labels
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "## Merge queue: report" >> "$GITHUB_STEP_SUMMARY"
+          while read -r a; do
+            kind=$(jq -r .kind <<<"$a")
+            pr=$(jq -r '.pr // empty' <<<"$a")
+            case "$kind" in
+              status)
+                sha=$(jq -r .sha <<<"$a")
+                gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" \
+                  -f state="$(jq -r .state <<<"$a")" -f context=merge-queue \
+                  -f description="$(jq -r .description <<<"$a")" \
+                  -f target_url="$(jq -r .target_url <<<"$a")" > /dev/null
+                echo "- status $(jq -r .state <<<"$a") on ${sha:0:7}" >> "$GITHUB_STEP_SUMMARY" ;;
+              comment)
+                gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$pr/comments" \
+                  -f body="$(jq -r .body <<<"$a")" > /dev/null
+                echo "- comment on #$pr" >> "$GITHUB_STEP_SUMMARY" ;;
+              add_label)
+                gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$pr/labels" \
+                  -f "labels[]=$(jq -r .label <<<"$a")" > /dev/null
+                echo "- #$pr labelled $(jq -r .label <<<"$a")" >> "$GITHUB_STEP_SUMMARY" ;;
+              remove_label)
+                # Not carrying the label is fine (404).
+                gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$pr/labels/$(jq -r .label <<<"$a")" > /dev/null 2>&1 || true ;;
+              *)
+                echo "::error::unknown action $kind"; exit 1 ;;
+            esac
+          done < <(jq -c '.actions[]' plan.json)
+          fail=$(jq -r '.fail // empty' plan.json)
+          if [ -n "$fail" ]; then
+            echo "::error::$fail"
+            echo "Failed: $fail" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
