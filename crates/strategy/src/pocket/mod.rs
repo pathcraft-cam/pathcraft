@@ -13,6 +13,8 @@
 //! along the ring both ends lie on, the shorter way, if that is at most [`MAX_DETOUR`]
 //! stepovers longer than the straight connector; else the zigzag ends there (a long way round,
 //! such as across the gap between two prongs, is a new chain).
+//! A join runs along the uncut strip between two lines, so it engages up to about a half-slot
+//! (101–130° in an adversarial review of 100 shapes), never a full slot.
 //!
 //! The rings keep their arcs (`track`); they are measured (nearest points, crossings, rooms) on
 //! their straight edges that never leave the zone (`linearize_avoiding`), and a ring entered
