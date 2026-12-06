@@ -10,6 +10,11 @@
 //! agree on the corpus. [`tabs::setup_tabs`] rebuilds each profile tab, which the engine hands
 //! the oracle as intended leftover (D47).
 //!
+//! A V-carving (`vcarve`) is read as a [`derive::Carve`]: its regions, the bit's angle and cutting
+//! depth, the depth limits and the start depth; its sloped surface comes from the distance to the
+//! outline ([`carve`]), never from the medial axis the strategy follows, and setups with one mesh
+//! through [`terrain`].
+//!
 //! Like the oracle, this crate is an owner path (AGENTS.md, "Parallel agents"; docs/oracle.md,
 //! "Enforcement"), at L4½ with an allow-list of dependencies.
 #![forbid(unsafe_code)]

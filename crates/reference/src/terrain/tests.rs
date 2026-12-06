@@ -32,9 +32,18 @@ fn cells_with_t_junctions_and_steps_make_a_closed_solid() {
         c: 0.0,
     };
     let cells = [
-        cell(vec![v(0.0, 0.0), v(5.0, 0.0), v(5.0, 10.0), v(0.0, 10.0)], slope),
-        cell(vec![v(5.0, 0.0), v(10.0, 0.0), v(10.0, 3.0), v(5.0, 3.0)], Affine::constant(-1.0)),
-        cell(vec![v(5.0, 3.0), v(10.0, 3.0), v(10.0, 10.0), v(5.0, 10.0)], Affine::constant(-7.0)),
+        cell(
+            vec![v(0.0, 0.0), v(5.0, 0.0), v(5.0, 10.0), v(0.0, 10.0)],
+            slope,
+        ),
+        cell(
+            vec![v(5.0, 0.0), v(10.0, 0.0), v(10.0, 3.0), v(5.0, 3.0)],
+            Affine::constant(-1.0),
+        ),
+        cell(
+            vec![v(5.0, 3.0), v(10.0, 3.0), v(10.0, 10.0), v(5.0, 10.0)],
+            Affine::constant(-7.0),
+        ),
     ];
     let mesh = terrain(stock(), &cells).unwrap();
     // Slope: 50 mm² at a mean height 4 above the bottom; the flat cell 15 mm² at 4.
