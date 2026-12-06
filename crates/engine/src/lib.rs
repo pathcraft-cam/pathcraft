@@ -534,6 +534,8 @@ mod engrave_tests;
 #[cfg(test)]
 mod hemisphere_offset_tests;
 #[cfg(test)]
+mod isolation_tests;
+#[cfg(test)]
 mod laser_tests;
 #[cfg(test)]
 mod machine_library_tests;
