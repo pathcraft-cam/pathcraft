@@ -604,7 +604,7 @@ Exit criteria:
 
 ## M6 — Indexed 4th axis, 3+1 (≈ 198 h, ±100 %)
 
-Blocked by: D63, D64, D65, D66, D67, D68
+Blocked by: D64, D65, D66, D67, D68
 
 Goal: rotary workholding (chuck, tailstock as workpiece-frame fixtures), removable rotary units
 (D44: `removable` and `body` on the machine's rotary axis, `rotary_mounted` on the setup, the

@@ -1972,7 +1972,7 @@ values `x`: at A = +90° about +X the tool axis is workpiece +Y.
 * **Round trip.** `kin::fk` of the joint values the post writes and `oracle::fk` of the values
   the reader returns agree within 1e-6 mm; the two share only `kin`'s data types (§2). The
   written values differ from the IR pose by rounding only (below).
-* **Where the axis is (proposed, open: D63).** A setup with rotary workholding has its WCS
+* **Where the axis is (D63).** A setup with rotary workholding has its WCS
   origin on the joint's axis: the operator zeroes the two axes across it on the centreline, as
   is usual on a 4th axis, and an origin off the axis is `invalid_value`. The chain's pivot in
   WCS terms is then the origin, a rotary program needs no `wcs_hint`, and it does not depend on
@@ -1980,7 +1980,7 @@ values `x`: at A = +90° about +X the tool axis is workpiece +Y.
   the axis in machine coordinates, for the envelope and machine-frame keep-outs only. Reason: a
   program computed from an assumed distance between origin and axis is wrong by that distance,
   turned, when the operator zeroes elsewhere, and the oracle cannot see it (§5, the tool-change
-  note). Alternative: the offset from origin to axis as job data.
+  note).
 
 **Removable units (D44)** enter the formats as §3 says (`removable`, `body`, `rotary_mounted`;
 additive, D27). The body is a machine-frame keep-out for linking and one of the oracle's
