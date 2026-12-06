@@ -468,7 +468,12 @@ fn joined(lines: &[&str]) -> String {
 ///   to the full depth, and the removed volume is short by the analytic remaining volume.
 #[test]
 fn a_rest_pass_that_misses_material_is_caught() {
-    let job = job_value(REST);
+    let mut job = job_value(REST);
+    // The cuts are told apart by the retracts between them: full retracts, not the corpus job's
+    // keep-down links.
+    for op in job["setups"][0]["operations"].as_array_mut().unwrap() {
+        op["linking"]["retract"] = json!("full");
+    }
     let (rough, rest, depth) = rest_setup(&job);
     let (left, unreachable) = rest_areas(rough, rest);
     let p = posted(job);
