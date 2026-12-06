@@ -773,6 +773,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - A laser-only machine (an engraver without a spindle): `spindle` is required in
   `pathcraft.machine/1`, so the machine library's laser machines are routers with a spindle and a
   laser module; a machine without a spindle needs a format change (D27).
+- Milling files on a GRBL machine with a laser name no `$32=0`, though GRBL's laser mode
+  must be off for a spindle ([gcode.md](gcode.md) §1 "Laser"); naming it changes every GRBL
+  golden of such machines. Air assist (coolant words in a laser file) is refused, not modelled.
 - Owner review of [oracle.md](oracle.md), including the multi-axis changes.
 - Oracle (M0.7) points for the owner, where oracle.md leaves the implementation a choice: the
   per-triangle depth of the exact check (how deep the part surface reaches into the cutter; it

@@ -490,6 +490,9 @@ mod edit_tests;
 mod explain_tests;
 
 #[cfg(test)]
+mod laser_post_tests;
+
+#[cfg(test)]
 mod part_transform_tests;
 
 #[cfg(test)]

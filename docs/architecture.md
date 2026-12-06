@@ -892,8 +892,8 @@ DrillCycle { holes: [Vec3], r_plane: f64, depth: f64, peck: Option<f64>, dwell: 
   actual speed along the path, so the beam is off at rest (GRBL's M4 in laser mode); `Constant`
   holds it whatever the speed (M3). A laser's feed moves are `Beam` moves with their `power`
   (§3 "Tool": a fraction of full power, 0 the beam off), and its rapids never burn. Its poses
-  are the beam's focus. A post that does not write laser work returns `unsupported` for a
-  program that holds any; every dialect there is does (the laser dialect is M5.12).
+  are the beam's focus. A dialect without a laser mode returns `unsupported` for a program
+  that holds any (LinuxCNC); GRBL 1.1 writes it in its laser mode (§6).
 * **Interpolation.** A `Line` moves the tip on a straight line in the workpiece frame while the
   tool axis turns along the great circle from the start axis to `to.axis`. Controllers interpolate
   *joints* linearly, which is a different path once a rotary joint moves. The post subdivides such
@@ -1036,6 +1036,7 @@ Dialect {
   preamble: [Word],   postamble: [Word],             # see below
   tool_change: M6 | M6Probe | PauseM0 | SplitFiles,
   supports: { g43: bool, g61: bool, g91_1: bool, unit_words: bool, m7: bool, m8: bool, g53: bool },
+  laser: Option<{ mode_setting: "$32=1", full_power_setting: "$30", s_decimals }>,  # None: no laser output
   rotary: { words: [A | B | C], wrap: Continuous | Shortest | Signed,      # how the controller treats
             feed_mode: InverseTime | DegPerMin | None, tcp: None | G43_4 }, # rotary moves; empty = no rotaries
   # never emitted by any dialect: G28, G28.1, G30, G92, G10, G41/G42, R-format arcs, N numbers
@@ -1105,6 +1106,14 @@ Dialect {
   3 decimals), so the post needs no idea which side the material is on. Profiles and pockets
   hand their arcs to the post as arcs (§3); where they keep straight edges themselves they bias
   them away from the material (`linearize_avoiding`).
+* **Laser output** (dialects with `laser`). Laser work is a file of its own per laser
+  (`PostedFile::laser`), since the controller runs it in its laser mode: the header names the
+  settings it needs, `M4 S0` arms (dynamic power; constant power, M3, is `unsupported`), each
+  burning move carries `S` = power × the machine's `laser.s_full` on its line, `S0` precedes
+  every rapid, `M5` disarms, and there are no spindle start, coolant or tool-change words. A
+  burning power outside the machine's range is `power_limit`; rounding to the S grid never
+  leaves the range, and a burning power whose S rounds to 0 is an error. The rules and their
+  sources: [gcode.md](gcode.md) §1 "Laser".
 * **Drill cycles and pauses.** No strategy produces `Item::Cycle` (drilling is written as plain
   moves, §3) and canned cycles are off on every dialect; a cycle or a pause the post cannot
   write returns `unsupported`. Nothing is dropped.
