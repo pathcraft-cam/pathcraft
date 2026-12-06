@@ -310,8 +310,9 @@ only along the tool axis (a retract, or a descent that stops 1.0 mm above the si
 or only across it at `safe_z`, never both: some controllers move each axis independently during
 G0 ("dog-leg", [oracle.md](oracle.md) §2), and a single-axis or constant-height rapid cannot
 dog-leg into anything. On a rotary setup a G0 may also move its axes in any order while the
-whole tool stays on or beyond the clearance cylinder (D64, §12.1). `retract: keep_down` links (D77) are feed moves (G1, within the machine's
-feed limits) between two consecutive cuts of one drop-cutter or waterline operation, which the
+whole tool stays on or beyond the clearance surface, and an index rotation is a G0 with the
+rotary word alone (D64, §12.1). `retract: keep_down` links (D77) are feed moves (G1, within the
+machine's feed limits) between two consecutive cuts of one drop-cutter or waterline operation, which the
 oracle checks like any cut. A link follows the drop-cutter surface of the part plus its
 allowance, never a chord across it; beside a near-vertical wall a waterline link instead runs
 across at the upper level, checked clear of the part like a loop's move, and straight down
@@ -1970,9 +1971,8 @@ location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 5-axis 
 ### 12.1 The 4th axis (M6, M7)
 
 The design the packages of M6 and M7 build ([roadmap.md](roadmap.md)), for a machine with one
-part-side rotary joint: A about X in the corpus, any direction in the code. Q1–Q7 label this
-section's open owner questions; each becomes a `Dn` when it is filed, and a package that builds
-on one waits for its answer.
+part-side rotary joint: A about X in the corpus, any direction in the code. The owner's
+decisions behind it are D44 and D63–D69, each named at the rule it sets.
 
 **One rotary joint (`kin`, M6).** With the part-side motion `P(q)` (the turn about the joint's
 pivot line by its angle), `fk` gives the tip `P(q)⁻¹·x` and the axis `P(q)⁻¹·(+Z)` for linear
@@ -2022,9 +2022,9 @@ the oracle's input: a plane, or a cylinder (a point, the axis, `safe_r`) about t
   the whole tool on or beyond the clearance surface in whatever order its axes move. On a
   cylinder those are X, Y and the rotary joint at or above the tangent height. An index
   rotation is a G0 with the rotary word alone. Reason: a tool wholly on or beyond the surface
-  cannot reach the stock, the part or a fixture however the controller orders the axes, so a
-  dog-leg there is harmless, while a rotary move limited to one axis at a time would gain
-  nothing.
+  cannot reach the stock, the part or a workpiece-frame fixture however the controller orders
+  the axes, since only these are bound to lie within `safe_r`; machine-frame keep-outs stay with
+  the oracle's fixture check (`fixture_contact`, [oracle.md](oracle.md) §2).
 
 **`Indexed` (M6).** `tool_axis: { "indexed": { "joints": { "A": 60 } } }`.
 
