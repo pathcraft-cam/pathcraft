@@ -620,9 +620,20 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "nothing_to_cut",
         "Nothing to cut",
-        "The operation removes no material: its shape is empty or outside the stock, or its top \
-         and bottom heights leave no depth to cut.",
-        "Check the operation's part and selection, and its top and bottom heights.",
+        "The operation removes no material: its shape is empty or outside the stock, its top \
+         and bottom heights leave no depth to cut, or the earlier operations of the setup \
+         already removed everything it would cut.",
+        "Check the operation's part and selection, and its top and bottom heights; an operation \
+         whose work the earlier ones did can be disabled.",
+    ),
+    e(
+        "cleared_levels",
+        "Cleared levels skipped",
+        "A pocket skips its top levels where the earlier operations of the setup left no \
+         material within the tool's reach, so it does not cut air there. The message names the \
+         levels, or why every level is cut.",
+        "Nothing to do; the program is shorter. Reorder or disable operations if a pocket should \
+         cut those levels itself.",
     ),
     e(
         "not_drilled",
@@ -916,7 +927,8 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "power_limit",
         "Laser power out of range",
         "A commanded laser power (S divided by the machine's S value of full power) lies outside \
-         the range of the machine or of the laser head.",
+         the range of the machine or of the laser head, or no S value the controller is written \
+         with lies inside it.",
         "Choose a power within both ranges, or correct the machine's `laser.s_full` or the \
          laser's power range.",
     ),

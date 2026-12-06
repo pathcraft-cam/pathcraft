@@ -32,18 +32,21 @@ pub use fmt::fmt_fixed;
 pub use fmt::rounded;
 
 use dialects::Comments;
+use dialects::LaserOutput;
 use dialects::ToolChange;
 use dialects::Units;
 use pathcraft_geom::Pose;
 use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec3;
 use pathcraft_ir::Item;
+use pathcraft_ir::LaserMode;
 use pathcraft_ir::Move;
 use pathcraft_ir::MoveKind;
 use pathcraft_ir::Program;
 use pathcraft_ir::Shape;
 use pathcraft_ir::SpindleDir;
 use pathcraft_job::Machine;
+use pathcraft_job::MachineLaser;
 use pathcraft_job::SpindleDir as MachineSpindleDir;
 use pathcraft_job::ToolChangeProcedure;
 use pathcraft_job::WcsRegister;
@@ -59,6 +62,7 @@ pub mod code {
     pub const INVALID_IR: &str = "invalid_ir";
     pub const LINE_TOO_LONG: &str = "line_too_long";
     pub const MACHINE: &str = "machine";
+    pub const POWER_LIMIT: &str = "power_limit";
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -113,11 +117,33 @@ pub struct PostInput<'a> {
 }
 
 /// One output file: with split-file tool changes, one per tool change, in the order to run
-/// them. A tool that comes back later in the program gets another file with its T number.
+/// them. A tool that comes back later in the program gets another file with its T number. Laser
+/// work gets a file of its own per laser (the controller runs it in laser mode).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PostedFile {
+    /// The T number of the file's cutting tool; 0 in a laser file.
     pub tool: u32,
+    /// The laser id (of the job's `lasers`) of a laser file; `None` in a cutting tool's file.
+    pub laser: Option<String>,
     pub text: String,
+}
+
+/// What an open file holds: a cutting tool by T number, or a laser by id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Head {
+    Tool(u32),
+    Laser(String),
+}
+
+/// A laser file's beam state as written (the controller's modal state).
+#[derive(Debug, Clone, Default)]
+struct Beam {
+    /// M4 is active (armed).
+    armed: bool,
+    /// The S word last written, as formatted.
+    written: Option<String>,
+    /// The S word the next feed line carries when it differs from `written`.
+    pending: Option<String>,
 }
 
 /// The lines one IR item wrote: in file `file` (an index into the posted files), `count` lines
@@ -145,9 +171,52 @@ struct Writer<'a> {
     /// The last value written per axis letter and for F, as formatted.
     last: BTreeMap<char, String>,
     feed: Option<String>,
+    /// The beam of a laser file; `None` in a cutting tool's file.
+    beam: Option<Beam>,
 }
 
 impl Writer<'_> {
+    fn new(d: &Dialect) -> Writer<'_> {
+        Writer {
+            d,
+            lines: vec![],
+            last: BTreeMap::new(),
+            feed: None,
+            beam: None,
+        }
+    }
+
+    /// The S word of a laser file's feed line (its power), empty when the controller already
+    /// has it or the file is a cutting tool's.
+    fn s_word(&mut self) -> String {
+        let Some(beam) = self.beam.as_mut() else {
+            return String::new();
+        };
+        match &beam.pending {
+            Some(s) if beam.written.as_ref() != Some(s) => {
+                beam.written = Some(s.clone());
+                format!(" S{s}")
+            }
+            _ => String::new(),
+        }
+    }
+
+    /// Before a rapid in a laser file: `S0` unless the beam is disarmed or dark already. GRBL's
+    /// laser mode darkens G0 by itself, but the program says it (oracle.md §2b).
+    fn dark_before_rapid(&mut self) -> Result<(), PostError> {
+        let lit = self
+            .beam
+            .as_ref()
+            .is_some_and(|b| b.armed && b.written.as_deref() != Some("0"));
+        if lit {
+            self.line("S0".to_owned())?;
+            if let Some(b) = self.beam.as_mut() {
+                b.written = Some("0".to_owned());
+            }
+        }
+        Ok(())
+    }
+
     fn line(&mut self, s: String) -> Result<(), PostError> {
         if s.len() > self.d.max_line_len {
             return Err(err(
@@ -272,22 +341,25 @@ impl Writer<'_> {
     }
 }
 
-/// The error of laser work in a program: no dialect writes it yet, and a beam's power is never
-/// dropped to post its moves as a spindle's (AGENTS.md rule 2).
+/// The error of laser work in a program for a dialect without a laser mode: a beam's power is
+/// never dropped to post its moves as a spindle's (AGENTS.md rule 2).
 fn no_laser(d: &Dialect) -> PostError {
     err(
         code::UNSUPPORTED,
         format!(
             "dialect {} has no laser output: the program arms a laser or gives a move a beam \
-             power, which only a laser dialect can write (roadmap M5.12)",
+             power, which only a dialect with a laser mode can write",
             d.id
         ),
     )
 }
 
-/// Refuses a program with laser work (an `Item::Laser`, a `MoveKind::Beam`), at its first such
-/// item, before anything is written.
+/// Refuses a program with laser work (an `Item::Laser`, a `MoveKind::Beam`) for a dialect
+/// without a laser mode, at its first such item, before anything is written.
 fn refuse_laser(program: &Program, d: &Dialect) -> Result<(), PostError> {
+    if d.laser.is_some() {
+        return Ok(());
+    }
     for (b, block) in program.blocks.iter().enumerate() {
         for (i, item) in block.items.iter().enumerate() {
             let laser = match item {
@@ -316,6 +388,139 @@ fn refuse_laser(program: &Program, d: &Dialect) -> Result<(), PostError> {
         }
     }
     Ok(())
+}
+
+/// A laser file up to its first motion: the header naming the laser and the controller
+/// settings it needs, the preamble, and the move to the clearance surface along Z.
+fn laser_file<'a>(
+    input: &PostInput<'a>,
+    lo: &LaserOutput,
+    ml: &MachineLaser,
+    tool: &str,
+    z: f64,
+) -> Result<Writer<'a>, PostError> {
+    let d = input.dialect;
+    let full = fmt_fixed(ml.s_full, lo.s_decimals)
+        .filter(|_| ml.s_full > 0.0 && rounded(ml.s_full, lo.s_decimals) == Some(ml.s_full))
+        .ok_or_else(|| {
+            err(
+                code::MACHINE,
+                format!(
+                    "the machine's laser.s_full {} is not an S value {} can write (a number \
+                     above 0 with at most {} decimals)",
+                    ml.s_full, d.id, lo.s_decimals
+                ),
+            )
+        })?;
+    let mut nw = Writer::new(d);
+    nw.comment(&format!("PathCraft job: {}", input.job_name))?;
+    nw.comment(&format!("Laser: {tool}"))?;
+    nw.comment(&format!(
+        "Laser mode: set {} and {}={full} before running",
+        lo.mode_setting, lo.full_power_setting
+    ))?;
+    nw.comment("Fit the laser, then set Z zero at its focus before running")?;
+    nw.preamble(input.wcs)?;
+    let zw = nw.axes(&[('Z', z)], true)?;
+    nw.line(format!("G0{zw}"))?;
+    nw.beam = Some(Beam::default());
+    Ok(nw)
+}
+
+/// Arms (M4 with the beam dark) or disarms (M5) the laser of a laser file. Constant power (M3)
+/// is refused: it keeps burning while the machine stands still (oracle.md §2b).
+fn arm(out: &mut Writer<'_>, mode: LaserMode) -> Result<(), PostError> {
+    let id = out.d.id;
+    let Some(beam) = out.beam.as_mut() else {
+        return Err(err(
+            code::INVALID_IR,
+            "a laser item in a cutting tool's file",
+        ));
+    };
+    match mode {
+        LaserMode::Dynamic => {
+            beam.armed = true;
+            beam.written = Some("0".to_owned());
+            beam.pending = None;
+            out.line("M4 S0".to_owned())
+        }
+        LaserMode::Off => {
+            beam.armed = false;
+            out.line("M5".to_owned())
+        }
+        LaserMode::Constant => Err(err(
+            code::UNSUPPORTED,
+            format!(
+                "{id} writes dynamic laser power (M4) only: constant power (M3) keeps the beam \
+                 burning while the machine stands still or slows down"
+            ),
+        )),
+    }
+}
+
+/// The S word of a beam power (a fraction of full power): `power × s_full` on the dialect's S
+/// grid. 0 is `0`. A burning power has to lie in the machine's range, and its written value too:
+/// where rounding to the nearest S would leave the range, the S on the grid next to it inside
+/// the range is written (less than one grid step from the exact value); a burning power whose
+/// nearest S is S0, or that has no S inside the range, is an error.
+fn laser_s(lo: &LaserOutput, ml: &MachineLaser, power: f64) -> Result<String, PostError> {
+    if power == 0.0 {
+        return Ok("0".to_owned());
+    }
+    if !(ml.s_full.is_finite() && ml.s_full > 0.0) {
+        return Err(err(
+            code::MACHINE,
+            format!("the machine's laser.s_full {} is not above 0", ml.s_full),
+        ));
+    }
+    if !ml.allows(power) {
+        return Err(err(
+            code::POWER_LIMIT,
+            format!(
+                "beam power {power} is outside the machine's laser range {} to {}",
+                ml.power_min, ml.power_max
+            ),
+        ));
+    }
+    let dec = lo.s_decimals;
+    let exact = power * ml.s_full;
+    let mut scale = 1.0;
+    for _ in 0..dec {
+        scale *= 10.0;
+    }
+    let fits = |v: f64| -> Option<String> {
+        let r = rounded(v, dec)?;
+        (r > 0.0 && ml.allows(r / ml.s_full)).then(|| fmt_fixed(r, dec))?
+    };
+    let nearest = rounded(exact, dec).unwrap_or(f64::NAN);
+    let down = (exact * scale).floor() / scale;
+    let up = (exact * scale).ceil() / scale;
+    let other = if nearest <= exact { up } else { down };
+    if nearest > 0.0
+        && let Some(s) = fits(nearest).or_else(|| fits(other))
+    {
+        return Ok(s);
+    }
+    let s = fmt_fixed(exact, dec).unwrap_or_default();
+    Err(err(
+        if nearest == 0.0 {
+            code::UNSUPPORTED
+        } else {
+            code::POWER_LIMIT
+        },
+        format!(
+            "beam power {power} would be written as S{s} (S{} is full power), which {}",
+            fmt_fixed(ml.s_full, dec).unwrap_or_default(),
+            if nearest == 0.0 {
+                "does not burn; raise the power".to_owned()
+            } else {
+                format!(
+                    "leaves the machine's laser range {} to {}",
+                    ml.power_min, ml.power_max
+                )
+            }
+        ),
+    ))
 }
 
 /// Posts `input.program`. Returns one file per tool change for split-file tool changes.
@@ -383,13 +588,7 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
     };
     let mut joints = Joints(vec![0.0; chain.joints().len()]);
     let mut at = input.start;
-    let (k, dec, feed_dec) = Writer {
-        d,
-        lines: vec![],
-        last: BTreeMap::new(),
-        feed: None,
-    }
-    .scale();
+    let (k, dec, feed_dec) = Writer::new(d).scale();
     let mc = MoveCtx {
         d,
         m,
@@ -405,17 +604,24 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
 
     let mut files = Vec::new();
     let mut map = Vec::new();
-    let mut w: Option<(u32, Writer)> = None;
+    let mut w: Option<(Head, Writer)> = None;
     let finish =
-        |(tool, mut w): (u32, Writer), files: &mut Vec<PostedFile>| -> Result<(), PostError> {
+        |(head, mut w): (Head, Writer), files: &mut Vec<PostedFile>| -> Result<(), PostError> {
+            // A laser file turns the beam off (M5); it has no coolant words.
             w.line("M5".to_owned())?;
-            w.line("M9".to_owned())?;
+            if matches!(head, Head::Tool(_)) {
+                w.line("M9".to_owned())?;
+            }
             let z = w.axes(&[('Z', input.safe_z)], true)?;
             w.line(format!("G0{z}"))?;
             w.line("M30".to_owned())?;
             let mut text = w.lines.join("\n");
             text.push('\n');
-            files.push(PostedFile { tool, text });
+            let (tool, laser) = match head {
+                Head::Tool(t) => (t, None),
+                Head::Laser(id) => (0, Some(id)),
+            };
+            files.push(PostedFile { tool, laser, text });
             Ok(())
         };
 
@@ -431,19 +637,38 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
             // (a tool change) starts at its first line.
             let before = w.as_ref().map(|(_, out)| (files.len(), out.lines.len()));
             let result: Result<(), PostError> = (|| {
+                if let Item::Laser { tool, mode } = item {
+                    let (Some(lo), Some(ml)) = (d.laser.as_ref(), m.laser.as_ref()) else {
+                        return Err(match d.laser {
+                            None => no_laser(d),
+                            Some(_) => err(
+                                code::MACHINE,
+                                "the program arms a laser, and the machine has none (its \
+                                 definition has no `laser`)",
+                            ),
+                        });
+                    };
+                    let head = Head::Laser(tool.clone());
+                    if w.as_ref().is_none_or(|(h, _)| *h != head) {
+                        if let Some(prev) = w.take() {
+                            finish(prev, &mut files)?;
+                        }
+                        let nw = laser_file(input, lo, ml, tool, at.p.z)?;
+                        w = Some((head, nw));
+                    }
+                    let Some((_, out)) = w.as_mut() else {
+                        return Err(err(code::INVALID_IR, "no file for the laser"));
+                    };
+                    return arm(out, *mode);
+                }
                 if let Item::ToolChange { tool, number } = item {
-                    if w.as_ref().is_some_and(|(t, _)| t == number) {
+                    if w.as_ref().is_some_and(|(h, _)| *h == Head::Tool(*number)) {
                         return Ok(());
                     }
                     if let Some(prev) = w.take() {
                         finish(prev, &mut files)?;
                     }
-                    let mut nw = Writer {
-                        d,
-                        lines: vec![],
-                        last: BTreeMap::new(),
-                        feed: None,
-                    };
+                    let mut nw = Writer::new(d);
                     let name = input
                         .tool_names
                         .get(number)
@@ -457,7 +682,7 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
                     // X and Y stay unknown: the file's first motion writes both (`write_move`).
                     let z = nw.axes(&[('Z', at.p.z)], true)?;
                     nw.line(format!("G0{z}"))?;
-                    w = Some((*number, nw));
+                    w = Some((Head::Tool(*number), nw));
                     return Ok(());
                 }
                 let Some((_, out)) = w.as_mut() else {
@@ -500,6 +725,14 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
                             ))
                         }
                     },
+                    Item::Coolant { .. } if out.beam.is_some() => Err(err(
+                        code::UNSUPPORTED,
+                        format!(
+                            "{} writes no coolant words in a laser file (air assist is not \
+                             modelled)",
+                            d.id
+                        ),
+                    )),
                     Item::Coolant { flood, mist } => {
                         if !flood && !mist {
                             return out.line("M9".to_owned());
@@ -542,8 +775,18 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
                         code::UNSUPPORTED_AXIS_MODE,
                         "reorientation needs rotary output (M6)",
                     )),
-                    Item::Laser { .. } => Err(no_laser(d)),
-                    Item::Move(mv) => write_move(&mc, out, &mut joints, &mut at, mv),
+                    Item::Laser { .. } => Ok(()),
+                    Item::Move(mv) => {
+                        if let MoveKind::Beam { power, .. } = mv.kind {
+                            let (Some(lo), Some(ml), Some(beam)) =
+                                (d.laser.as_ref(), m.laser.as_ref(), out.beam.as_mut())
+                            else {
+                                return Err(no_laser(d));
+                            };
+                            beam.pending = Some(laser_s(lo, ml, power)?);
+                        }
+                        write_move(&mc, out, &mut joints, &mut at, mv)
+                    }
                 }
             })();
             result.map_err(at_item)?;
@@ -718,8 +961,9 @@ fn write_move(
                 let force = !out.knows_xy();
                 rapid_to(c, out, c.xyz(&next), at.p.z.min(mv.to.p.z), force)?;
             }
-            MoveKind::Feed { f, .. } => feed_to(c, out, f, c.xyz(&next))?,
-            MoveKind::Beam { .. } => return Err(no_laser(out.d)),
+            MoveKind::Feed { f, .. } | MoveKind::Beam { f, .. } => {
+                feed_to(c, out, f, c.xyz(&next))?
+            }
         },
         Shape::Arc {
             center,
@@ -728,8 +972,7 @@ fn write_move(
             turns,
         } => {
             let f = match mv.kind {
-                MoveKind::Feed { f, .. } => f,
-                MoveKind::Beam { .. } => return Err(no_laser(out.d)),
+                MoveKind::Feed { f, .. } | MoveKind::Beam { f, .. } => f,
                 MoveKind::Rapid => {
                     return Err(err(
                         code::UNSUPPORTED,
@@ -798,6 +1041,7 @@ fn rapid_to(
     if words.is_empty() {
         return Ok(());
     }
+    out.dark_before_rapid()?;
     out.line(format!("G0{words}"))
 }
 
@@ -818,7 +1062,8 @@ fn feed_to(c: &MoveCtx<'_>, out: &mut Writer<'_>, f: f64, xyz: [f64; 3]) -> Resu
         return Ok(());
     }
     let fw = out.feed_word(s);
-    out.line(format!("G1{words}{fw}"))
+    let sw = out.s_word();
+    out.line(format!("G1{words}{fw}{sw}"))
 }
 
 /// An IR arc in the workpiece frame: from `from` to `to` about `center`, turning about `normal`
@@ -918,7 +1163,8 @@ fn arc_to(
                     let (i, j) = (ijw(ij[0])?, ijw(ij[1])?);
                     let g = if ccw { "G3" } else { "G2" };
                     let fw = out.feed_word(s.clone());
-                    out.line(format!("{g}{xy}{z} I{i} J{j}{fw}"))?;
+                    let sw = out.s_word();
+                    out.line(format!("{g}{xy}{z} I{i} J{j}{fw}{sw}"))?;
                 }
                 arc::Piece::Line { to } => {
                     c.check_travel(fx, to[0])?;
