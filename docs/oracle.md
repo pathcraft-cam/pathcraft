@@ -21,6 +21,17 @@ rebuilds each profile tab, which the oracle excuses as intended leftover (§2 st
 alone it may call `geom`'s offsetting (D47), so a shared offsetting bug could at worst excuse
 leftover inside a tab-sized band, never a `block` finding.
 
+**Nested sheets (issue #305; proposed, open for the owner).** On a setup with nesting instances
+the derived part keeps every instance of every part standing against the other parts'
+operations (`reference::setup_standing`, `derive::derived_part_standing`): each cut records the
+part its operation works on, and a face inside another part's outline is not lowered by it, so a
+cut into a neighbouring instance is a gouge. A part's own operations, and cuts of no particular
+part (facing), remove as before. Every part with an instance counts, machined or not. A drawing's
+outline is read by the reference (the outer boundaries of its regions, arcs as polygons outside
+them); a mesh or STEP part's silhouette comes from the caller, and without it the derived part is
+`unsupported`, never a part dropped silently. Test:
+`the_oracle_reports_a_cut_into_a_neighbouring_instance` (`crates/reference`).
+
 The oracle uses `pathcraft-mesh` for the mesh type only. That crate also holds
 generator code: its BVH queries and drop-cutter (`for_each_in_xy`, `triangles_in_xy`,
 `ray_hit`, `drop_at`, `drop_many`), which the oracle may never call: they are on its
