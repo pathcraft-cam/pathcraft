@@ -1979,7 +1979,7 @@ fn a_circle_nearly_on_an_arc_meeting_the_next_at_a_shallow_angle_closes() {
     let a = [Region::new(outer, vec![]).unwrap()];
     let circle = Polyline::new(
         vec![
-            vert(14.772255548617071, 39.886180983098392, 0.9999999999999999),
+            vert(14.772255548617071, 39.88618098309839, 0.9999999999999999),
             vert(9.320909694977614, 45.741334984831305, 0.9999999999999999),
         ],
         true,
