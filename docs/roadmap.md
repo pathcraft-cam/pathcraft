@@ -22,7 +22,8 @@ cargo deny, runs once per batch in the label-driven **merge queue**
 onto the batch's base, without force and only with the tested tree, so that `main` gets exactly
 the tested tree or nothing (owner, 2026-12-06, D83: the owner's `merge-queue` label is the approval, because GitHub's merge
 queue, auto-merge and approving reviews are not available here). The queue's push starts no
-push run; the nightly full run covers `main` (under reduced CI only with `FULL_CI`). A push to `main` that a hand merge starts runs the
+push run and needs none, since `main`'s tree is then exactly the tree the full gate passed. A
+push to `main` that a hand merge starts runs the
 full gate again as the fail-safe, unless every merge since a batch's base came from that one
 tested batch. Before marking a pull request ready, its author runs
 `cargo xtask ci --quick` and the tests of the crates it changes. Why: the full suite takes about
@@ -767,9 +768,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
   the owner's decision; publishing adds a deploy job with its own permissions.
 - Reinstate the full CI (D46): set `FULL_CI` to `true`, check the first full run on `main`, then
   remove the D46 switch from `.github/workflows/ci.yml` and the "Reduced CI" paragraph above.
-- Until then no scheduled run covers `main` after the merge queue's merges (D83), which start no
-  push run: the nightly full run needs `FULL_CI`. A scheduled `gates` run on Linux x86_64 alone,
-  or running `ci` by hand after a batch, is the owner's choice.
+- Until then no scheduled full run checks `main`: the nightly run needs `FULL_CI`. A queue
+  landing does not need one (D83: `main`'s tree is then the tree the full gate passed); a
+  scheduled run only catches drift (toolchain, dependencies, the corpus). A scheduled `gates`
+  run on Linux x86_64 alone is the owner's choice.
 - Arm runners (`ubuntu-24.04-arm`, `windows-11-arm`) may be unavailable to a private repository
   on the free plan; check the first full run and adjust the matrix or the Tier 1/Tier 2 promise.
 - Going public (after the D1 trademark check) ends the CI split and enforces `CODEOWNERS` review

@@ -189,9 +189,8 @@ How the owner uses it:
    needs a fix: once its checks are green again, add `merge-queue`.
 4. **Decline:** close the pull request, or remove its label and say why in a comment.
 
-The queue pushes with the workflow's token, so its landings start no push run of `ci.yml`:
-what lands is the tree the queue tested, and the nightly full run covers `main` (while reduced
-CI holds, only with `FULL_CI`, D46; otherwise run `ci` by hand on `main`). A pull request
+The queue pushes with the workflow's token, so its landings start no push run of `ci.yml`, and
+need none: `main`'s tree is then exactly the tree the full gate passed. A pull request
 the owner merges by hand starts the push run, which skips its full check only while every merge
 since a batch's base came from that one tested batch (`cargo xtask queue gated`); a merge from
 outside the batch in between, a head pushed after testing, or a second batch on the same base

@@ -26,8 +26,7 @@
 # may not push workflow files. On a red batch of several, each pull request gets `queue-single`
 # and is tested alone next; a red single gets a failure status and `queue-failed`. A dropped pull
 # request gets a comment and loses its label. A push with the workflow's token starts no push run
-# of ci.yml: what lands is the tested tree, and the nightly full run covers main (under reduced
-# CI only with FULL_CI, D46).
+# of ci.yml, and needs none: main's tree is then exactly the tree the full gate passed.
 #
 # Runs start when `merge-queue` or `queue-single` is added, by hand, and from the report job:
 # after it reported a batch it starts the next run (`workflow_dispatch`), which waits in the
