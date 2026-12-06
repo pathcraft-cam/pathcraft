@@ -21,14 +21,19 @@
 //! raster finishing, with their heights above the tip less the depth: the tool is lowered by
 //! it, and so are they ([`crate::dropcutter::body`]).
 //!
-//! **What is not engraved is said.** Where the cutter has no part within its radius the tool
-//! lifts out and comes back down where it meets the part again (`off_part`, with the first
-//! stretch and the total length). Where the curve itself leaves the part (no part under it),
-//! the cutter still rides on the edge within its reach, lowered by the depth: `off_part` too,
-//! with the first place and the count. Where the lowered tip stays above the surface under the
-//! curve (a wall steeper than the tool cuts holds its rim up, or the shank, the holder or the
-//! bottom does), the curve is not engraved there: `unreachable`, with the first place, the
-//! count of samples and the most the tip stays above the surface.
+//! **What is not engraved is said.** The tool engraves only where the part lies under the
+//! curve (a needle finds its surface there, the part's edges found by bisection): where the
+//! curve leaves the part the run feeds out at the edge and the next starts where the curve meets
+//! the part again (`off_part`, with the first place and the count). Riding the part's edge
+//! there instead would take the tool down the part's side into the stock beside it, as deep as
+//! its flutes reach, where no surface bounds the depth. Where the cutter has no part within its
+//! radius on the part's stretches the tool lifts out too (`off_part`, with the first stretch and
+//! the total length). Where the lowered tip stays above the surface under the curve (a wall
+//! steeper than the tool cuts holds its rim up, or the bottom does) the tool cuts the depth into
+//! that wall and the line under the curve is missing there, and shallower than the depth beside
+//! it: `unreachable`, with the first place, the count of samples and the most the tip stays
+//! above the surface. That check drops the cutter alone; the shank and the holder have their own
+//! warnings (`shank_lift`, `holder_lift`).
 //!
 //! **Cutters.** Every cutter `engrave` takes: flat, ball and bull-nose end mills, V-bits and
 //! engravers (the drop-cutter models the cones too). With a cone the depth sets the line's
@@ -74,6 +79,9 @@ const NEEDLE: f64 = 0.001;
 /// The lowered tip may stay this far (mm) above the surface under the curve before the curve
 /// counts as not engraved there.
 const REACH_TOL: f64 = 0.001;
+/// Bisection steps that find where the part's edge crosses a chord: the sample spacing (at
+/// most 0.5 mm) halved 40 times, below 1e-12 mm.
+const EDGE_STEPS: usize = 40;
 
 /// Places of a kind along the curves: the first, how many samples, the most (mm).
 #[derive(Debug, Clone, Copy, Default)]
@@ -236,6 +244,10 @@ pub fn plan(onto: &Onto, ctx: &Context) -> Result<Plan, StrategyError> {
     let spacing = dropcutter::sample_spacing(surf.grown(), surf.smallest_radius());
     let needle = DropCutter::new(&bvh, &Cutter::Ball { d: NEEDLE }, UnitVec3::Z)
         .map_err(|e| drop_err(SurfaceError::Drop(e)))?;
+    // The cutter alone, for the check of the surface under the curve: the shank, the holder
+    // and the budget are the trace's (`surf`), counted once there.
+    let plain =
+        DropCutter::new(&bvh, &cutter, UnitVec3::Z).map_err(|e| drop_err(SurfaceError::Drop(e)))?;
 
     let mut diagnostics = vec![Diagnostic {
         severity: Severity::Info,
@@ -287,53 +299,119 @@ pub fn plan(onto: &Onto, ctx: &Context) -> Result<Plan, StrategyError> {
             if (b - a).length() < 1e-9 {
                 continue;
             }
-            let t = surf.trace(a, b, spacing).map_err(drop_err)?;
-            gaps.extend(t.gaps.iter().copied());
-            let n = t.runs.len();
-            for (j, run) in t.runs.into_iter().enumerate() {
-                let joins = j == 0 && t.from_start;
-                match (open.as_mut(), joins) {
-                    (Some(o), true) => {
-                        let skip = usize::from(o.last() == run.first());
-                        o.extend(run.into_iter().skip(skip));
-                    }
-                    _ => {
-                        if let Some(done) = open.take() {
-                            runs.push(done);
+            // Where the part lies under the curve along this chord (the needle finds its
+            // surface), sampled at `spacing` with the edges found by bisection: the tool
+            // engraves only there. Beyond the part's edge it lifts out: riding the edge
+            // there would take it down the part's side into the stock beside it, as deep as
+            // the flutes reach (#364's review).
+            let under = |p: Vec2| -> Result<Option<f64>, StrategyError> {
+                Ok(needle
+                    .drop_at(Vec3::new(p.x, p.y, 0.0))
+                    .map_err(|e| drop_err(SurfaceError::Drop(e)))?
+                    .map(|c| c.tip.z))
+            };
+            let k = ((b - a).length() / spacing).ceil().max(1.0) as usize;
+            let at = |i: usize| {
+                if i == k {
+                    b
+                } else {
+                    a + (b - a) * (i as f64 / k as f64)
+                }
+            };
+            let mut stretches: Vec<(Vec2, Vec2)> = Vec::new();
+            let mut start: Option<Vec2> = None;
+            let mut prev: Option<(Vec2, bool)> = None;
+            for i in 0..=k {
+                let p = at(i);
+                let surface = under(p)?;
+                match surface {
+                    None => {
+                        if i < k {
+                            off_curve.add(p, 0.0);
                         }
-                        open = Some(run);
+                    }
+                    Some(z) => {
+                        // Where the lowered tip stays above the surface under the curve.
+                        let cl = plain
+                            .drop_at(Vec3::new(p.x, p.y, 0.0))
+                            .map_err(|e| drop_err(SurfaceError::Drop(e)))?
+                            .map(|c| c.tip.z.max(floor));
+                        if i < k
+                            && let Some(cl) = cl
+                            && cl - depth > z + REACH_TOL
+                        {
+                            held.add(p, cl - depth - z);
+                        }
                     }
                 }
-                // A run that does not reach the chord's end ends here.
-                if (j + 1 < n || !t.to_end)
+                let on = surface.is_some();
+                match prev {
+                    None if on => start = Some(p),
+                    Some((q, was)) if was != on => {
+                        // The last point on the part between q and p.
+                        let (mut inn, mut out) = if was { (q, p) } else { (p, q) };
+                        for _ in 0..EDGE_STEPS {
+                            let mid = (inn + out) * 0.5;
+                            if under(mid)?.is_some() {
+                                inn = mid;
+                            } else {
+                                out = mid;
+                            }
+                        }
+                        if on {
+                            start = Some(inn);
+                        } else if let Some(s0) = start.take() {
+                            stretches.push((s0, inn));
+                        }
+                    }
+                    _ => {}
+                }
+                prev = Some((p, on));
+            }
+            if let Some(s0) = start.take() {
+                stretches.push((s0, b));
+            }
+            if stretches.first().is_none_or(|(s0, _)| *s0 != a)
+                && let Some(done) = open.take()
+            {
+                // The curve leaves the part at this chord's start: its run ends there.
+                runs.push(done);
+            }
+            for (s0, s1) in stretches {
+                if (s1 - s0).length() < 1e-9 {
+                    if let Some(done) = open.take() {
+                        runs.push(done);
+                    }
+                    continue;
+                }
+                let t = surf.trace(s0, s1, spacing).map_err(drop_err)?;
+                gaps.extend(t.gaps.iter().copied());
+                let n = t.runs.len();
+                for (j, run) in t.runs.into_iter().enumerate() {
+                    let joins = j == 0 && t.from_start && s0 == a;
+                    match (open.as_mut(), joins) {
+                        (Some(o), true) => {
+                            let skip = usize::from(o.last() == run.first());
+                            o.extend(run.into_iter().skip(skip));
+                        }
+                        _ => {
+                            if let Some(done) = open.take() {
+                                runs.push(done);
+                            }
+                            open = Some(run);
+                        }
+                    }
+                    // A run that does not reach the chord's end ends here.
+                    if (j + 1 < n || !t.to_end || s1 != b)
+                        && let Some(done) = open.take()
+                    {
+                        runs.push(done);
+                    }
+                }
+                if n == 0
                     && let Some(done) = open.take()
                 {
                     runs.push(done);
-                }
-            }
-            if n == 0
-                && let Some(done) = open.take()
-            {
-                runs.push(done);
-            }
-            // The surface under the curve: where it leaves the part, and where the lowered
-            // tip stays above it.
-            let len = (b - a).length();
-            let k = (len / spacing).ceil().max(1.0) as usize;
-            for i in 0..k {
-                let p = a + (b - a) * (i as f64 / k as f64);
-                let under = needle
-                    .drop_at(Vec3::new(p.x, p.y, 0.0))
-                    .map_err(|e| drop_err(SurfaceError::Drop(e)))?;
-                let Some(under) = under else {
-                    off_curve.add(p, 0.0);
-                    continue;
-                };
-                let surface = under.tip.z;
-                if let Some(cl) = surf.at(p).map_err(drop_err)?
-                    && cl - depth > surface + REACH_TOL
-                {
-                    held.add(p, cl - depth - surface);
                 }
             }
         }
@@ -381,6 +459,9 @@ pub fn plan(onto: &Onto, ctx: &Context) -> Result<Plan, StrategyError> {
         group += 1;
     }
 
+    // A stretch at most two bisection steps of the trace long is where its contact ends at a
+    // stretch's end, within the trace's resolution, not a gap in it (as in raster finishing);
+    // the part's edges themselves are the needle's (`off_part` below).
     gaps.retain(|(a, b)| (*b - *a).length() > 2.0 * dropcutter::surface::MIN_STEP);
     if !gaps.is_empty() {
         let total: f64 = gaps.iter().map(|(a, b)| (*b - *a).length()).sum();
@@ -407,9 +488,9 @@ pub fn plan(onto: &Onto, ctx: &Context) -> Result<Plan, StrategyError> {
             code: dropcutter::OFF_PART,
             pointer: format!("{op}/geometry"),
             message: format!(
-                "the curves leave part `{}` at {} samples, the first at ({}, {}): there the \
-                 cutter rides on the part's edge within its reach, lowered by the depth, or \
-                 lifts out where it reaches none",
+                "the curves leave part `{}` at {} samples, the first at ({}, {}): the tool \
+                 feeds out at the part's edge and comes back down where the curve meets the \
+                 part again; beyond the edge nothing is engraved",
                 onto.part,
                 off_curve.count,
                 num(p.x),
@@ -423,10 +504,11 @@ pub fn plan(onto: &Onto, ctx: &Context) -> Result<Plan, StrategyError> {
             code: code::UNREACHABLE,
             pointer: format!("{op}/geometry"),
             message: format!(
-                "the tool does not reach the surface under the curves at {} samples, the first \
-                 at ({}, {}), staying up to {} mm above it: a wall steeper than the tool cuts \
-                 (or its shank, its holder or the bottom) holds it up, and the curve is not \
-                 engraved there",
+                "the lowered tool stays above the surface under the curves at {} samples, the \
+                 first at ({}, {}), up to {} mm above it: a wall steeper than the tool cuts (or \
+                 the bottom) holds it up there. The tool cuts the depth into that wall, and the \
+                 line under the curve is missing there and shallower than the depth beside \
+                 those places",
                 held.count,
                 num(p.x),
                 num(p.y),

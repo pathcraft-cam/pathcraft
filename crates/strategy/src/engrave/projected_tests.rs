@@ -300,7 +300,11 @@ fn a_wall_just_steeper_than_the_flank_holds_a_cone_up() {
             );
             // About 0.016 mm by the formula; the needle reads the surface a little high.
             assert!(
-                w[0].message.contains("staying up to 0.01"),
+                w[0].message.contains("up to 0.01")
+                    && w[0].message.contains("cuts the depth into that wall")
+                    && w[0]
+                        .message
+                        .contains("missing there and shallower than the depth"),
                 "{}",
                 w[0].message
             );
@@ -366,8 +370,8 @@ fn a_wall_that_holds_the_tool_up_is_a_warning_with_its_place() {
     assert!(w[0].message.contains("wall steeper than the tool cuts"));
 }
 
-/// A curve that leaves the part: where the cutter reaches no part the tool lifts out and comes
-/// back down, and both the stretch and the curve's leaving are warnings with their places.
+/// A curve that leaves the part: the run ends at the part's edge (the curve's last point on the
+/// part), an `off_part` warning names the first place, and nothing beyond the edge is cut.
 #[test]
 fn a_curve_that_leaves_the_part_is_a_warning_with_its_place() {
     // The part covers [0, 40]²; the curve runs on to x = 60.
@@ -384,16 +388,85 @@ fn a_curve_that_leaves_the_part_is_a_warning_with_its_place() {
         .filter(|d| d.code == dropcutter::OFF_PART)
         .map(|d| d.message.as_str())
         .collect();
-    assert_eq!(off.len(), 2, "{:?}", p.diagnostics);
+    assert_eq!(off.len(), 1, "{:?}", p.diagnostics);
+    assert!(off[0].contains("leave part `model`"), "{off:?}");
     assert!(
-        off.iter().any(|m| m.contains("leave part `model`")),
+        off[0].contains("beyond the edge nothing is engraved"),
         "{off:?}"
     );
-    assert!(off.iter().any(|m| m.contains("not engraved")), "{off:?}");
-    // What is cut stays within the cutter's reach of the part.
-    for ch in &p.toolpath.chains {
-        for q in cut(ch, 11.0) {
-            assert!(q.x <= 41.0 + 1e-6, "{q}");
+    assert_eq!(p.toolpath.chains.len(), 1);
+    let pts = cut(&p.toolpath.chains[0], 11.0);
+    // The edge is where the needle (0.001 mm wide) still finds the part: within 0.0005 mm.
+    for q in pts {
+        assert!(q.x <= 40.0 + 0.001, "{q}");
+        assert!((q.z - 9.7).abs() < 1e-6, "{q}");
+    }
+    assert!(pts.last().unwrap().x > 40.0 - 1e-6, "{:?}", pts.last());
+}
+
+/// #364's review: a curve running off a box's top. Riding the box's edge the tool went down its
+/// side into the stock beside it (a 60° V-bit to z = 6.951, 4.05 mm below the stock top and
+/// deeper than its cone; a 2 mm ball to 8.76). The run ends at the box's edge now: no point of
+/// the tool lies more than the depth below the box's top, and the part beyond the edge is not
+/// cut.
+#[test]
+fn beyond_the_parts_edge_the_tool_does_not_ride_down_its_side() {
+    // A closed box 10 mm high over [10, 30]².
+    let (lo, hi, top) = (10.0, 30.0, 10.0);
+    let c = |x: f64, y: f64, z: f64| v3(x, y, z);
+    let vertices = vec![
+        c(lo, lo, 0.0),
+        c(hi, lo, 0.0),
+        c(hi, hi, 0.0),
+        c(lo, hi, 0.0),
+        c(lo, lo, top),
+        c(hi, lo, top),
+        c(hi, hi, top),
+        c(lo, hi, top),
+    ];
+    let triangles = vec![
+        [0, 2, 1],
+        [0, 3, 2],
+        [4, 5, 6],
+        [4, 6, 7],
+        [0, 1, 5],
+        [0, 5, 4],
+        [1, 2, 6],
+        [1, 6, 5],
+        [2, 3, 7],
+        [2, 7, 6],
+        [3, 0, 4],
+        [3, 4, 7],
+    ];
+    let mesh = Mesh::new(vertices, triangles).unwrap();
+    let d = 0.3;
+    for cutter in [VBIT, Cutter::Ball { d: 2.0 }] {
+        let mut cx = ctx(
+            mesh.clone(),
+            vec![line((20.0, 20.3), (38.0, 20.3))],
+            cutter,
+            11.0,
+        );
+        cx.stock = Aabb3 {
+            min: v3(0.0, 0.0, 0.0),
+            max: v3(40.0, 40.0, 11.0),
+        };
+        let p = plan(&onto(d), &cx).unwrap();
+        assert!(
+            p.diagnostics.iter().any(|x| x.code == dropcutter::OFF_PART),
+            "{cutter:?}: {:?}",
+            p.diagnostics
+        );
+        // The edge is where the needle (0.001 mm wide) still finds the part: within 0.0005 mm,
+        // where the V-bit touching the box's corner from there is 0.0009 mm lower.
+        for ch in &p.toolpath.chains {
+            for &q in cut(ch, 11.0) {
+                assert!(q.x <= hi + 0.001, "{cutter:?}: {q} beyond the edge");
+                assert!(
+                    q.z >= top - d - 0.001,
+                    "{cutter:?}: {q} below the top less the depth"
+                );
+            }
         }
     }
 }
