@@ -62,6 +62,9 @@ pub mod code {
     pub use pathcraft_job::code::*;
     /// The operation leaves nothing to cut.
     pub const NOTHING_TO_CUT: &str = "nothing_to_cut";
+    /// Top levels a plain pocket skips because the setup's earlier operations cleared them
+    /// within its tool's reach, or why it checks none (an info, with the heights).
+    pub const CLEARED_LEVELS: &str = "cleared_levels";
     /// Selected curves a drill operation leaves out (not circles, outside the diameters).
     pub const NOT_DRILLED: &str = "not_drilled";
     /// A drawn hole is smaller than the tool that drills it.
@@ -391,8 +394,9 @@ pub fn adaptive_params(a: &pathcraft_job::Adaptive, ctx: &Context) -> adaptive::
     }
 }
 
-/// Whether planning `kind` reads the in-process material (`Context::material`): rest machining
-/// (`pocket`, `dropcutter`, `zlevel` with `rest`), a pocket's feed modulation and adaptive
+/// Whether planning `kind` reads the in-process material (`Context::material`): every pocket
+/// (the top levels the earlier operations cleared, which it skips), rest machining
+/// (`dropcutter`, `zlevel` with `rest`) and adaptive
 /// clearing (the `adaptive` kind and `zlevel` with `adaptive`), whose loops and entries follow
 /// the material it meets. Every other
 /// plan is the same with or without it; the engine gives the material only to these, so a
@@ -407,7 +411,8 @@ pub fn reads_material(kind: &OpKind) -> bool {
         | OpKind::Chamfer(_) => false,
         // A flat-bottom carving reports what the earlier operations left on its floor.
         OpKind::Vcarve(v) => v.flat_bottom,
-        OpKind::Pocket(p) => p.rest || p.feed_modulation,
+        // A plain pocket skips the top levels the earlier operations cleared.
+        OpKind::Pocket(_) => true,
         // The shank and the holder clear what the earlier operations left (`dropcutter::body`).
         OpKind::Dropcutter(_) => true,
         OpKind::Zlevel(z) => z.rest || z.adaptive.is_some(),
