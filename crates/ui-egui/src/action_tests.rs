@@ -806,6 +806,7 @@ fn every_ui_action_maps_to_a_registry_id() {
         let known = crate::actions::action(b).is_some()
             || OPENERS.iter().any(|(o, _)| o == b)
             || LOCAL.contains(&b.as_str())
+            || crate::actions::VIEW_CUBE.contains(&b.as_str())
             || LOCAL_PREFIXES.iter().any(|p| b.starts_with(p))
             || PLAYBACK.contains(&b.as_str())
             || tabs.contains(&b.as_str())

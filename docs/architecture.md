@@ -1767,7 +1767,13 @@ are decoded (bad base64, wrong lengths, non-finite numbers, indices out of range
 are errors, never a panic or a partial scene). Only drawing needs a GPU (feature `wgpu`), and wgpu's
 errors are caught through error scopes and shown. Nothing assumes a +Z tool axis: picking casts
 along the view direction, the origin and triad follow the frame's axes, the tool is drawn about its
-own axis (rule 7). Picking runs no command; a click runs one only in *Lay flat* (below). What a
+own axis (rule 7). The camera is orthographic, the frame's Z up, with no roll (the owner,
+2026-12-06). It is turned by dragging and by the **view cube** in the canvas's top left corner
+(`view3d/view_cube.rs`, M2g.11): each of its 6 faces, 12 edges and 8 corners looks from there in the
+workpiece frame, never the machine's, and fits; each is a button by its name in the accessibility
+tree (*Top*, *Top front*, *Iso* for the top front right corner), the triad's arrows start at its
+centre, and the banners over the canvas keep out of its square (`triad_rect`, `banner_rect`). The
+keys F and 1 to 4 stay. Picking runs no command; a click runs one only in *Lay flat* (below). What a
 click and the hover pick is narrowed by the
 view's selection filter (the kinds of `view3d::filter::PickKind`: parts, contours, toolpath
 segments), view state that runs no command; while an operation's geometry is chosen it keeps to the
