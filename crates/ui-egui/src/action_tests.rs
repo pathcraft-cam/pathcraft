@@ -129,7 +129,8 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         s.click_at("click a contour in the 3D view", pos, egui::Modifiers::NONE);
         s.click(DONE);
         assert!(s.shell().geometry_mode().is_none());
-        s.click("Apply operation");
+        // The contour chosen is the one it had: nothing to apply, so no Apply.
+        assert!(crate::harness::Queryable::query_by_label(&*s.h, "Apply operation").is_none());
     }
 
     // The part's placement presets (M2b.16), on the picker (M2c.8): each moves the drawing on
