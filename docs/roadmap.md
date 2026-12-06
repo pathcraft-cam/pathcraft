@@ -844,6 +844,12 @@ Items that belong to no work package yet. Remove an item when a package takes it
   (`strategy::material`), which a `rest` raster reads, would let it and a plain raster stop lower.
 - Oracle run time for rounded cutters (oracle path): one waterline loop of about 200 moves takes
   about 90 s with a bull-nose in the test build; the waterline tests are the suite's slowest.
+- Adaptive Z-level roughing of `17-hemisphere-r25` (8 mm flat, allowances 0.4, from the corpus
+  stock to the block) fails at stepover 0.15 and step-down 0.5: "the material the levels left: a
+  boolean operation failed to close a boundary near (49.38, 26.08)", after every `OFF_TRIES`
+  retry of `zlevel::adaptive::off`. Its kept pieces are grown one by one and the grown pieces
+  overlap (two come within about 0.07 mm of each other beside the face's hole edge), which the
+  difference with the face does not take; uniting them before the difference is the fix to try.
 
 **Rest machining and feed modulation**
 

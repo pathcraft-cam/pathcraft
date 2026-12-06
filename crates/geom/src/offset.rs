@@ -16,9 +16,12 @@
 //! leaving a point with one tangent separate as (κ₁ − κ₂)s²/2). The same parameter cut trims
 //! a nearly straight reflex corner of a line and an arc or of two arcs, and the corner the two
 //! neighbours of an arc inverted past its centre make (no point of an inverted arc's raw offset
-//! lies on the offset curve). A piece a few stitching tolerances long that doubles back is
-//! the residue of such an overlap and is dropped. Regions from loops use the even-odd nesting
-//! rule (a loop inside an even number of other loops is an outer boundary).
+//! lies on the offset curve). What is left of such an overlap is dropped, within a stated
+//! bound: a piece of a closed curve that doubles back and is at most 4·STITCH_EPS (4e-6 mm)
+//! long, a tip that long at a dead end, and an open chain at most twice that long. A dropped
+//! piece runs out and back along the curve, so it encloses no area; the curve moves by at most
+//! the bound. Regions from loops use the even-odd nesting rule (a loop inside an even number
+//! of other loops is an outer boundary).
 
 use crate::Aabb2;
 use crate::GeomError;
@@ -682,7 +685,8 @@ fn stitch(pieces: Vec<Piece>, bridges: &[Segment]) -> Result<Vec<Polyline>, Geom
 const NEEDLE: f64 = 4.0 * STITCH_EPS;
 
 /// `chain`, a closed curve, without the needles that rounding leaves: a piece no longer than
-/// [`NEEDLE`] that turns back by more than a right angle from its neighbour. A valid offset
+/// [`NEEDLE`] that turns back by more than a right angle from its neighbour (both of them when
+/// both are that short, the two sides of the needle's tip). A valid offset
 /// turns back only at a cusp, between two long pieces; a short piece that doubles back is the
 /// residue of an overlap the distance test could not see (it falls short of the distance by
 /// far less than any rounding tolerance: at an arc inverted past its centre, by about
@@ -703,11 +707,21 @@ fn without_needles(mut chain: Vec<Piece>) -> Vec<Piece> {
         let (t_out, _) = Seg::new(q.seg).tangents();
         let (lp, lq) = ((p.seg.b - p.seg.a).length(), (q.seg.b - q.seg.a).length());
         if t_in.dot(t_out) < 0.0 && lp.min(lq) <= NEEDLE {
-            let k = if lq <= lp { j } else { i };
-            chain.remove(k);
+            // Both pieces when both are short (the two sides of the needle's tip), else the
+            // short one; the first index left is the piece before them.
+            let first = if lp.max(lq) <= NEEDLE {
+                let (lo, hi) = (i.min(j), i.max(j));
+                chain.remove(hi);
+                chain.remove(lo);
+                lo
+            } else {
+                let k = if lq <= lp { j } else { i };
+                chain.remove(k);
+                k
+            };
             steady = 0;
-            // Check the junction the drop made: the piece before `k` and the one after.
-            i = (k + chain.len() - 1) % chain.len();
+            // Check the junction the drop made.
+            i = (first + chain.len() - 1) % chain.len().max(1);
         } else {
             i = j;
             steady += 1;

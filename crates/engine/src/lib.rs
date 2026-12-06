@@ -526,6 +526,8 @@ mod rest_tests;
 #[cfg(test)]
 mod cancel_tests;
 #[cfg(test)]
+mod hemisphere_offset_tests;
+#[cfg(test)]
 mod cutter_kinds_tests;
 #[cfg(test)]
 mod engagement_tests;

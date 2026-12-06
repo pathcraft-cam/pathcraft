@@ -947,3 +947,95 @@ fn a_lens_of_zero_area_offsets_without_an_error() {
     .unwrap();
     offset_loops(std::slice::from_ref(&lens), 4.0, OffsetLimits::default()).unwrap();
 }
+
+fn piece(a: Vec2, b: Vec2, seq: usize) -> Piece {
+    Piece {
+        seg: Segment { a, b, bulge: 0.0 },
+        seq,
+        certain: true,
+    }
+}
+
+fn chain_area(chain: &[Piece]) -> f64 {
+    Polyline::new(
+        chain
+            .iter()
+            .map(|p| Vertex::arc(p.seg.a, p.seg.bulge))
+            .collect(),
+        true,
+    )
+    .unwrap()
+    .signed_area()
+    .unwrap()
+}
+
+/// The square (0, 0)–(10, 10) as pieces, with a needle of `len` mm (out and back along the
+/// bottom edge, slightly off it) at (10, 0).
+fn square_with_needle(len: f64) -> Vec<Piece> {
+    let tip = v(10.0 + len, 1e-9);
+    vec![
+        piece(v(0.0, 0.0), v(10.0, 0.0), 0),
+        piece(v(10.0, 0.0), tip, 1),
+        piece(tip, v(10.0, 0.0), 2),
+        piece(v(10.0, 0.0), v(10.0, 10.0), 3),
+        piece(v(10.0, 10.0), v(0.0, 10.0), 4),
+        piece(v(0.0, 10.0), v(0.0, 0.0), 5),
+    ]
+}
+
+/// What stitching drops is bounded (golden rule 2: nothing of substance goes without a
+/// diagnostic): every piece `without_needles` drops is at most `NEEDLE` (4·`STITCH_EPS`) long
+/// and doubles back, so the curve's area does not change; a longer piece that doubles back
+/// stays.
+#[test]
+fn only_needles_no_longer_than_the_bound_are_dropped() {
+    assert!(close(NEEDLE, 4.0 * STITCH_EPS, 0.0));
+    for len in [5e-7, 2e-6, 0.999 * NEEDLE] {
+        let chain = square_with_needle(len);
+        let out = without_needles(chain.clone());
+        assert_eq!(out.len(), 4, "{len}");
+        for p in chain.iter().filter(|p| {
+            !out.iter()
+                .any(|q| q.seq == p.seq && (q.seg.a - p.seg.a).length() == 0.0)
+        }) {
+            assert!((p.seg.b - p.seg.a).length() <= NEEDLE, "{len}: {p:?}");
+        }
+        assert!(close(chain_area(&out), chain_area(&chain), 1e-12), "{len}");
+        assert!(close(chain_area(&out), 100.0, 1e-9));
+    }
+    let long = square_with_needle(2.0 * NEEDLE);
+    assert_eq!(without_needles(long.clone()).len(), long.len());
+}
+
+/// At a dead end, stitching backs off a tip no longer than `NEEDLE` to the crossing it
+/// started at, and an open chain no longer than two needles (the fishtail left of an overlap)
+/// is dropped: the square closes with its whole area, and nothing longer is dropped.
+#[test]
+fn dead_end_tips_and_residue_are_bounded() {
+    let x = v(10.0, 0.0);
+    let p0 = v(10.0 + 2e-6, 0.0);
+    let p1 = v(10.0 - 2e-6, 1e-7);
+    let pieces = vec![
+        piece(v(0.0, 0.0), x, 0),
+        // The overlap past the crossing: a tip ending in nothing, and the fishtail before it.
+        piece(x, p0, 1),
+        piece(p1, x, 2),
+        piece(x, v(10.0, 10.0), 3),
+        piece(v(10.0, 10.0), v(0.0, 10.0), 4),
+        piece(v(0.0, 10.0), v(0.0, 0.0), 5),
+    ];
+    let out = stitch(pieces, &[]).unwrap();
+    assert_eq!(out.len(), 1);
+    assert!(close(out[0].signed_area().unwrap(), 100.0, 1e-9));
+    // A tip longer than a needle at a dead end is still an error.
+    let long = vec![
+        piece(v(0.0, 0.0), x, 0),
+        piece(x, v(10.0 + 2.0 * NEEDLE, 0.0), 1),
+        piece(v(10.0, 10.0), v(0.0, 10.0), 4),
+        piece(v(0.0, 10.0), v(0.0, 0.0), 5),
+    ];
+    assert!(matches!(
+        stitch(long, &[]),
+        Err(GeomError::OffsetFailed { .. })
+    ));
+}
