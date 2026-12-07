@@ -101,7 +101,7 @@ fn rough_levels() -> Vec<Level> {
                 pathcraft_ir::MoveKind::Feed { .. } => {
                     descending = descending || to.z < from.z;
                 }
-                pathcraft_ir::MoveKind::Beam { .. } => unreachable!("no laser here"),
+                pathcraft_ir::MoveKind::Beam { .. } => panic!("a laser move in a milling rough"),
             }
         }
     }
