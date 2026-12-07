@@ -394,8 +394,9 @@ fn the_key_covers_every_input_of_a_strategy() {
         material: _,
         cancel: _,
         fixtures: _,
+        feed_cap: _,
     } = &c;
-    let resolved: [(&str, &Edit); 14] = [
+    let resolved: [(&str, &Edit); 15] = [
         ("op_pointer", &|c| c.op_pointer.push('1')),
         ("setup_pointer", &|c| c.setup_pointer.push('1')),
         ("tool", &|c| c.tool.flutes += 1),
@@ -419,6 +420,7 @@ fn the_key_covers_every_input_of_a_strategy() {
                 max: Vec3::new(1.0, 1.0, 1.0),
             });
         }),
+        ("feed_cap", &|c| c.feed_cap = Some(1.5)),
     ];
     for (name, f) in resolved {
         assert_ne!(changed(f), base, "{name}");

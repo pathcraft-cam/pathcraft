@@ -1632,9 +1632,10 @@ fn clip(
 }
 
 /// What a level's plan costs, in mm at the cut feed: each move's length over its feed scale,
+/// the scale no higher than `cap` (the machine runs no cutting move faster, [`scale_cap`]),
 /// and `chain_cost` for each chain (the retract before it and the way down to it, which
 /// linking adds).
-pub(crate) fn cost(plan: &LevelPlan, chain_cost: f64) -> f64 {
+pub(crate) fn cost(plan: &LevelPlan, chain_cost: f64, cap: f64) -> f64 {
     let moves: f64 = plan
         .chains
         .iter()
@@ -1656,12 +1657,22 @@ pub(crate) fn cost(plan: &LevelPlan, chain_cost: f64) -> f64 {
                             r0.length() * turn
                         }
                     };
-                    len / c.scales.get(k).copied().filter(|s| *s > 0.0).unwrap_or(1.0)
+                    let scale = c.scales.get(k).copied().filter(|s| *s > 0.0).unwrap_or(1.0);
+                    len / scale.min(cap)
                 })
                 .sum::<f64>()
         })
         .sum();
     moves + chain_cost * plan.chains.len() as f64
+}
+
+/// The highest feed scale [`cost`] counts for `ctx`'s operation: the machine's cutting limit
+/// over the cut feed (`Context::feed_cap`), at most [`feed::MAX_SCALE`]; that bound where the
+/// machine is not known.
+pub(crate) fn scale_cap(ctx: &Context) -> f64 {
+    ctx.feed_cap
+        .filter(|c| c.is_finite() && *c > 0.0)
+        .map_or(feed::MAX_SCALE, |c| c.min(feed::MAX_SCALE))
 }
 
 /// The straight move from `a` to `b`.

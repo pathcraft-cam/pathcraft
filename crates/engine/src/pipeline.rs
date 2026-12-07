@@ -236,6 +236,7 @@ pub(crate) fn generate(
         let fail = |e: StrategyError| strategy_error(loaded, e);
         let mut c = Context::from_job(job, setup_index, j, &bbox).map_err(fail)?;
         c.cancel = ctx.cancel.clone();
+        c.feed_cap = feed_cap(job.resolve_machine(&ctx.machines), op);
         let reads = pathcraft_strategy::reads_material(&op.kind);
         let part = op_part(job, op).and_then(|id| parts.get(id).map(|p| (id, p)));
         let key = op_key(loaded, setup, op, &c, &parts, &keys);
@@ -434,6 +435,14 @@ pub(crate) fn generate(
         summaries,
         diagnostics,
     })
+}
+
+/// The highest factor on `op`'s cut feed at which `machine` runs a cutting move: its `max_cut`
+/// over the cut feed (`pathcraft_strategy::Context::feed_cap`). `None` without a machine or
+/// for a cut feed that gives no finite positive factor.
+pub(crate) fn feed_cap(machine: Option<&Machine>, op: &pathcraft_job::Operation) -> Option<f64> {
+    let cap = machine?.feeds.max_cut / op.feeds.cut;
+    (cap.is_finite() && cap > 0.0).then_some(cap)
 }
 
 /// The machine's feed limits in the workpiece frame: its linear axes (v1 has no rotated
@@ -791,8 +800,9 @@ pub(crate) fn plan_states(
             out.push((op.id.clone(), PlanState::ToPlan));
             continue;
         }
-        let c =
+        let mut c =
             Context::from_job(job, setup_index, j, &bbox).map_err(|e| strategy_error(loaded, e))?;
+        c.feed_cap = feed_cap(job.resolve_machine(&ctx.machines), op);
         let key = op_key(loaded, setup, op, &c, &parts, &keys);
         let state = if ctx.session.plan_cache.holds(&key) {
             PlanState::Held

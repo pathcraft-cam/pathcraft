@@ -68,6 +68,7 @@ fn ctx(curves: Vec<Polyline>) -> Context {
         material: None,
         cancel: Default::default(),
         fixtures: Vec::new(),
+        feed_cap: None,
     }
 }
 
@@ -1669,4 +1670,54 @@ fn an_island_a_tool_diameter_from_a_wall() {
         d
     });
     assert_eq!(runs.len(), 4);
+}
+
+#[test]
+fn cost_counts_a_move_no_faster_than_the_machine_runs_it() {
+    // Two moves of 10 mm: one at three times the cut feed (in cleared space), one at it.
+    let plan = LevelPlan {
+        chains: vec![Chain2 {
+            track: Track::lines(vec![v(0.0, 0.0), v(10.0, 0.0), v(10.0, 10.0)]),
+            scales: vec![3.0, 1.0],
+            enters: false,
+        }],
+        ..LevelPlan::default()
+    };
+    // Without a machine limit the scale counts in full: 10 / 3 + 10, and one chain of 7.
+    let free = cost(&plan, 7.0, feed::MAX_SCALE);
+    assert!((free - (10.0 / 3.0 + 10.0 + 7.0)).abs() < 1e-12, "{free}");
+    // A machine that runs cutting moves at most 1.48 times the cut feed: 10 / 1.48 + 10.
+    let capped = cost(&plan, 7.0, 1.48);
+    assert!(
+        (capped - (10.0 / 1.48 + 10.0 + 7.0)).abs() < 1e-12,
+        "{capped}"
+    );
+    // The cap never lowers a scale below the move's own, nor raises one.
+    let low = LevelPlan {
+        chains: vec![Chain2 {
+            track: Track::lines(vec![v(0.0, 0.0), v(10.0, 0.0)]),
+            scales: vec![0.5],
+            enters: false,
+        }],
+        ..LevelPlan::default()
+    };
+    assert!((cost(&low, 0.0, 1.48) - 20.0).abs() < 1e-12);
+}
+
+#[test]
+fn the_scale_cap_is_the_machines_cutting_limit_over_the_cut_feed() {
+    let mut c = ctx(vec![rect(0.0, 0.0, 10.0, 10.0)]);
+    // No machine known: the feed modulation's own bound.
+    assert_eq!(scale_cap(&c), feed::MAX_SCALE);
+    // max_cut 4000 at a cut feed of 2700.
+    c.feed_cap = Some(4000.0 / 2700.0);
+    assert_eq!(scale_cap(&c), 4000.0 / 2700.0);
+    // A machine faster than the modulation's bound: that bound.
+    c.feed_cap = Some(5.0);
+    assert_eq!(scale_cap(&c), feed::MAX_SCALE);
+    // Nothing usable: the bound.
+    for bad in [f64::NAN, f64::INFINITY, 0.0, -1.0] {
+        c.feed_cap = Some(bad);
+        assert_eq!(scale_cap(&c), feed::MAX_SCALE, "{bad}");
+    }
 }

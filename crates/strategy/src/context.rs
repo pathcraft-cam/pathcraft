@@ -74,6 +74,12 @@ pub struct Context {
     /// `safe_z` lies above them all; a strategy that sends the tool down beside the stock keeps
     /// it out of them (`zlevel`'s adaptive levels).
     pub fixtures: Vec<Aabb3>,
+    /// The highest factor on the operation's cut feed at which the machine runs a cutting
+    /// move: its `max_cut` over the cut feed. A strategy that weighs its moves by their feed
+    /// (`adaptive::cost`) counts a move's feed scale no higher than this, as the machine runs
+    /// it. A path feed, the same for any tool axis. `None` where the caller knows no machine;
+    /// set by the caller after `from_job`, like `planar`.
+    pub feed_cap: Option<f64>,
 }
 
 impl Context {
@@ -198,6 +204,7 @@ impl Context {
             },
             keep_down: o.linking.retract == pathcraft_job::Retract::KeepDown,
             material: None,
+            feed_cap: None,
             cancel: Cancel::never(),
             fixtures,
         })

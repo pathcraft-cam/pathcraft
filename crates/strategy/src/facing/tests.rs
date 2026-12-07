@@ -46,6 +46,7 @@ fn ctx() -> Context {
         material: None,
         cancel: Default::default(),
         fixtures: Vec::new(),
+        feed_cap: None,
     }
 }
 

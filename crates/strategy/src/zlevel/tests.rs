@@ -52,6 +52,7 @@ fn ctx(stock: Aabb3, heights: Heights) -> Context {
         material: None,
         cancel: Default::default(),
         fixtures: Vec::new(),
+        feed_cap: None,
     }
 }
 
