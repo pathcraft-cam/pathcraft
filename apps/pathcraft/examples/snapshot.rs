@@ -118,7 +118,7 @@ const SCREENS: &[&str] = &[
     "unsaved-prompt",
     "undone",
     // Placement (M2b.16): the drawing where its file puts it (on the stock's bottom corner)
-    // with the part's presets, the same after "Centre on the stock top", a part sticking out of
+    // with the Geometry tab's Place group, the same after "Centre on the stock top", a part sticking out of
     // its stock, and the C28 stock larger than the machine's travel, with their notices.
     "placement",
     "placed",
@@ -787,6 +787,8 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
                 s.type_into(label, text);
             }
             s.click("Apply part");
+            // The presets are the Geometry tab's Place group (M2g.14).
+            s.click("Geometry");
             match name {
                 "placed" => s.click(pathcraft_ui_egui::placement::CENTRE_ON_TOP),
                 "placement-picker" => {

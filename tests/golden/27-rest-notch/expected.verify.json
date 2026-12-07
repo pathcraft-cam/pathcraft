@@ -33,7 +33,7 @@
           "column": 1,
           "deg": 180.0,
           "file": 1,
-          "line": 168,
+          "line": 94,
           "mean_axial_depth_mm": 1.0
         },
         "name": "rest"
@@ -50,10 +50,10 @@
     },
     {
       "counts": {},
-      "moves": 450,
+      "moves": 278,
       "name": "T2",
       "pass": true,
-      "removed_volume_mm3": 145.56000000000023
+      "removed_volume_mm3": 145.5600000000002
     }
   ],
   "findings": [],
