@@ -39,7 +39,7 @@
         "name": "corners"
       },
       {
-        "cutting_moves": 133,
+        "cutting_moves": 136,
         "descending_max": {
           "at": [
             3.006,
@@ -87,10 +87,10 @@
     },
     {
       "counts": {},
-      "moves": 351,
+      "moves": 354,
       "name": "T1",
       "pass": true,
-      "removed_volume_mm3": 274.77350622140676
+      "removed_volume_mm3": 274.77322334701995
     }
   ],
   "findings": [],
@@ -107,7 +107,7 @@
     "max_gouge_mm": 0.0,
     "max_leftover_mm": 0.0,
     "part_closed": true,
-    "removed_volume_mm3": 664.868506221407,
+    "removed_volume_mm3": 664.8682233470203,
     "sweep_error_mm": 0.0025000000000000005,
     "tol_gouge_mm": 0.01,
     "tol_leftover_mm": 0.02

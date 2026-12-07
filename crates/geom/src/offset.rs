@@ -834,13 +834,18 @@ fn stitch(pieces: Vec<Piece>, bridges: &[Segment]) -> Result<Vec<Polyline>, Geom
         // `STITCH_EPS`, and a bridge left out of the curve leaves such a gap) runs to that start
         // on its own circle: with its bulge kept on the changed chord its radius would change by
         // about r·gap/chord, which on a short arc is far past rounding, and offsetting the curve
-        // again by its radius would take it for an arc inverted past its centre.
+        // again by its radius would take it for an arc inverted past its centre. Only where its
+        // radius would change by more than rounding: an arc whose end moved along its circle keeps
+        // the bulge it has, so that arcs of one circle stay exactly one circle.
         let n = chain.len();
         let starts: Vec<Vec2> = chain.iter().map(|p| p.seg.a).collect();
         for (k, p) in chain.iter_mut().enumerate() {
             if let Some(&next) = starts.get((k + 1) % n)
                 && p.seg.bulge != 0.0
                 && (p.seg.b - next).length() > MIN_SEGMENT
+                && let Some(own) = p.seg.arc()
+                && let Some(kept) = (Segment { b: next, ..p.seg }).arc()
+                && (kept.radius - own.radius).abs() > 1e-9 * own.radius.max(1.0)
             {
                 p.seg = ending_at(p.seg, next);
             }
