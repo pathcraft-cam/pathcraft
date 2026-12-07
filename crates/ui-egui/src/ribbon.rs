@@ -318,8 +318,12 @@ pub(crate) enum Size {
     Large,
     /// The rest: the icon before the text, stacked in a column of the group.
     Small,
-    /// A button of the program bar: the icon before the text, one row high.
+    /// A button of the program bar: the icon before the text, one row high, whatever the
+    /// ribbon shows.
     Bar,
+    /// A button of a program bar too narrow for the names: the icon alone, the name in its
+    /// tooltip and accessibility label.
+    BarIcon,
 }
 
 /// The tooltip of a ribbon button: the action's name, what it does in plain words, why it is
@@ -402,14 +406,18 @@ fn ribbon_button_note(
     }
     // Below 1100 px the ribbon shows icons alone; the tooltip names the action (M2b.8).
     let b = match action_icon(label) {
-        Some(icon) if theme::ribbon_compact(ui.ctx()) => ActionButton::icon_only(icon, label),
+        Some(icon)
+            if size == Size::BarIcon || (size != Size::Bar && theme::ribbon_compact(ui.ctx())) =>
+        {
+            ActionButton::icon_only(icon, label)
+        }
         _ => action_button(label),
     }
     .tone(tone);
     let b = match size {
         Size::Large => b.large().min_height(theme::size::RIBBON),
         Size::Small => b.small(),
-        Size::Bar => b,
+        Size::Bar | Size::BarIcon => b,
     };
     let r = ui.add_enabled(enabled.is_ok(), b);
     let described: Vec<&str> = [what(label), note].into_iter().flatten().collect();

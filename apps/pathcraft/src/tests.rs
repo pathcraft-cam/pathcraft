@@ -39,7 +39,7 @@ fn engine() -> GuardedEngine {
 fn a_panicking_command_is_caught_and_shown() {
     let mut h = harness(Shell::new(Box::new(engine())));
     h.get_by_label("3D view");
-    h.get_by_label("Calculate all");
+    h.get_by_label("Job tree");
     let e = h.state_mut().call("test.boom", json!({})).unwrap_err();
     assert_eq!(e.code, pathcraft_mcp::INTERNAL_PANIC);
     assert!(e.message.contains("boom"), "{}", e.message);

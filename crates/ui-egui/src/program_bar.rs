@@ -63,6 +63,10 @@ pub const CALCULATION_FAILED: &str = "Calculation failed: ";
 /// The bar's height, its frame included: one row, in every state.
 pub const HEIGHT: f32 = 38.0;
 
+/// The least room (points) beside the program's name for buttons with their names; in a
+/// narrower bar they show their icons alone, the names in their tooltips.
+const NAMES_MIN: f32 = 460.0;
+
 /// What the bar shows: the program's name, its state, where the state links to, and the
 /// actions with why each is disabled.
 #[derive(Debug, Clone, PartialEq)]
@@ -307,6 +311,12 @@ impl Shell {
                     .strong(),
             );
             theme::divider(ui);
+            // Names on the buttons while the bar has room for them and some of the state.
+            let size = if ui.available_width() < NAMES_MIN {
+                Size::BarIcon
+            } else {
+                Size::Bar
+            };
             // The buttons first, right-aligned, so that the state takes the room they leave
             // and is cut with an ellipsis rather than pushing them out.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -318,7 +328,7 @@ impl Shell {
                             Tone::Normal
                         };
                         let enabled = why.as_ref().map(|_| ()).map_err(String::as_str);
-                        if crate::ribbon::ribbon_button_tone(ui, label, Size::Bar, tone, enabled) {
+                        if crate::ribbon::ribbon_button_tone(ui, label, size, tone, enabled) {
                             clicked = Some(*label);
                         }
                     }
