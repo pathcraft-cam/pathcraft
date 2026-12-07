@@ -1354,18 +1354,23 @@ fn material_a_level_above_left_uncut_is_kept_off_and_reported() {
         .iter()
         .filter(|d| d.message.contains("more than one step"))
         .collect();
-    assert_eq!(kept.len(), 1, "{:?}", plan.diagnostics);
-    let d = kept[0];
-    eprintln!("{}", d.message);
-    assert_eq!(
-        (d.severity, d.code),
-        (Severity::Warning, code::ENGAGEMENT_LIMITED)
-    );
+    // The strip, and on its own a corner piece that joins it by a band thinner than twice
+    // COLUMN_TOL (it does not count as one column with it, `staying`).
     assert!(
-        d.message.contains("on the levels from z = 4.4 to 3.001"),
-        "{}",
-        d.message
+        kept.iter()
+            .all(|d| (d.severity, d.code) == (Severity::Warning, code::ENGAGEMENT_LIMITED)),
+        "{:?}",
+        plan.diagnostics
     );
+    assert_eq!(
+        kept.iter()
+            .filter(|d| d.message.contains("on the levels from z = 4.4 to 3.001"))
+            .count(),
+        1,
+        "{:?}",
+        plan.diagnostics
+    );
+    assert!(kept.len() <= 2, "{:?}", plan.diagnostics);
     let (most, _, _) = engagement_in_order(&c, &plan, &lv, &|z| layer(&c, &STRIP, z));
     assert!(most <= pathcraft_job::ADAPTIVE_TARGET_DEG);
 }
