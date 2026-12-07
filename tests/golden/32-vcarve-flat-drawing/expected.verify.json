@@ -16,7 +16,7 @@
           "column": 1,
           "deg": 180.0,
           "file": 0,
-          "line": 44,
+          "line": 42,
           "mean_axial_depth_mm": 1.0595854922279793
         },
         "name": "clear"
@@ -33,7 +33,7 @@
           "column": 1,
           "deg": 180.0,
           "file": 1,
-          "line": 203,
+          "line": 197,
           "mean_axial_depth_mm": 0.6666666666666666
         },
         "name": "corners"
@@ -60,14 +60,14 @@
   "files": [
     {
       "counts": {},
-      "moves": 108,
+      "moves": 104,
       "name": "T2",
       "pass": true,
       "removed_volume_mm3": 357.0349999999935
     },
     {
       "counts": {},
-      "moves": 1946,
+      "moves": 1916,
       "name": "T3",
       "pass": true,
       "removed_volume_mm3": 33.0599999999998

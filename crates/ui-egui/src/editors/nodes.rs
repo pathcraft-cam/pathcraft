@@ -328,7 +328,7 @@ impl Shell {
 
     /// A placeholder row of the job tree (M2b.18): where its step is done. The new setup's
     /// editor, the machine's choice, the parts (the Geometry tab imports
-    /// one) and the program (the Toolpaths tab calculates it) are those of their nodes; an
+    /// one) and the program (the program bar calculates it) are those of their nodes; an
     /// operation to add says where its kind is chosen. Nothing here runs a command that the
     /// editor shown would not run.
     pub(super) fn todo_inspector(&mut self, ui: &mut Ui, todo: &crate::job_tree::Todo) {
@@ -428,7 +428,7 @@ impl Shell {
     /// A setup's program (D62, M2f.4): the state of its calculation, its files, and whether
     /// it can be exported and why not, with links to the bottom panel's G-code and Verify tabs
     /// where it is shown at length. A program is a result of its setup, so its inspector
-    /// changes nothing: calculating and exporting are the ribbon's tools.
+    /// changes nothing: calculating, simulating and exporting are the program bar's (M2g.10).
     pub(super) fn program_inspector(&mut self, ui: &mut Ui, id: &str) {
         let quiet = self.quiet_setup();
         let heading = if quiet {
@@ -442,14 +442,14 @@ impl Shell {
         let what = match &state {
             ProgramState::NoOperations if quiet => "Add an operation (Toolpaths tab) first.",
             ProgramState::NoOperations => "Add an operation to the setup (Toolpaths tab) first.",
-            // With one setup, Calculate all is the only Calculate of the ribbon (M2b.19).
+            // With one setup, Calculate all is the program bar's only Calculate (M2b.19).
             ProgramState::NotCalculated if quiet => {
-                "Calculate all (beside the ribbon's tabs) generates, posts and verifies the \
-                 program."
+                "Calculate all (in the program bar under the 3D view) generates, posts and \
+                 verifies the program."
             }
             ProgramState::NotCalculated => {
-                "Calculate setup (Toolpaths tab) or Calculate all generates, posts and verifies \
-                 its program."
+                "Calculate setup or Calculate all (in the program bar under the 3D view) \
+                 generates, posts and verifies its program."
             }
             ProgramState::OutOfDate => {
                 "The job changed since the program was calculated: calculate it again, or \

@@ -110,7 +110,8 @@
                 "r": 2,
                 "angle": 3
               }
-            }
+            },
+            "retract": "keep_down"
           },
           "geometry": {
             "select": {
@@ -140,7 +141,8 @@
                 "r": 2,
                 "angle": 3
               }
-            }
+            },
+            "retract": "keep_down"
           },
           "geometry": {
             "select": {

@@ -118,7 +118,6 @@ fn a_job_that_comes_back_to_a_tool_shows_and_exports_each_file_by_its_own_name()
         assert!(h.query_by_label(&format!("{tool}: {n} lines")).is_none());
     }
 
-    click(&mut h, "Export");
     pick_file(&mut h, "Export G-code…", "/out/block.nc");
     let paths = [
         "/out/block.1.T1.nc",
@@ -162,7 +161,6 @@ fn a_two_tool_job_keeps_its_files_named_t1_and_t2() {
         h.state().problem_lines()
     );
     files_are_shown_as(&mut h, &["T1", "T2"]);
-    click(&mut h, "Export");
     pick_file(&mut h, "Export G-code…", "/out/block.nc");
     assert_eq!(files.written(), ["/out/block.T1.nc", "/out/block.T2.nc"]);
     let t = h.state().export_toast().cloned().unwrap();
@@ -214,7 +212,6 @@ fn the_toast_names_the_files_written_and_shows_their_folder() {
         "{:?}",
         h.state().problem_lines()
     );
-    click(&mut h, "Export");
     assert!(h.state().export_toast().is_none());
     pick_file(&mut h, "Export G-code…", "/out/block.nc");
     assert_eq!(files.written(), ["/out/block.T1.nc", "/out/block.T2.nc"]);
@@ -274,21 +271,20 @@ fn the_toast_names_the_files_written_and_shows_their_folder() {
     let mut h = ui_with(&files, None, None);
     open(&mut h, block_job(100.0, false));
     click(&mut h, "Calculate all");
-    click(&mut h, "Export");
     pick_file(&mut h, "Export G-code…", "/out/one.nc");
     h.get_by_label("Exported the program: 1 file");
     assert!(h.get_by_label(SHOW_FOLDER).accesskit_node().is_disabled());
 }
 
-/// The export state's reason is the status bar's and the program node's (D62): the status bar
-/// says it once, the program node in its inspector, the Export tab not at all; no area but the
-/// ribbon calculates (M2f.1, M2f.4), so no *Calculate* stands beside a reason.
+/// The export state's reason is the program bar's and the program node's (D62, M2g.10): the
+/// program node says it in its inspector, the program bar in its state and in its *Export
+/// G-code…*'s tooltip, the status bar not at all; no area but the program bar calculates
+/// (M2f.4), so no *Calculate* stands beside a reason in the inspector.
 #[test]
 fn the_export_reason_is_said_where_its_state_lives() {
     let files = block_files();
     let mut h = ui_with(&files, None, None);
     open(&mut h, block_job(100.0, false));
-    click(&mut h, "Export");
     click(&mut h, "Program of top");
     assert_eq!(
         h.state().export_block(),
@@ -298,12 +294,13 @@ fn the_export_reason_is_said_where_its_state_lives() {
         })
     );
     h.get_by_label("Export is locked: the program is not calculated yet");
-    h.get_by_label("Export locked: the program is not calculated yet");
     assert!(
-        h.get_by_label("Export G-code…")
-            .accesskit_node()
-            .is_disabled()
+        h.query_by_label("Export locked: the program is not calculated yet")
+            .is_none()
     );
+    // The program bar: not calculated, its Calculate and no Export yet.
+    h.get_by_label("Not calculated: 1 operation");
+    assert!(h.query_by_label("Export G-code…").is_none());
     for gone in [
         "Calculate",
         "Calculate setup",
@@ -313,10 +310,12 @@ fn the_export_reason_is_said_where_its_state_lives() {
         assert!(h.query_by_label(gone).is_none(), "{gone}");
     }
 
-    // Calculated, then out of date: the reason in the status bar and the program node.
+    // Calculated, then out of date: the reason in the program node, the bar's state beside
+    // its Calculate and Export.
     click(&mut h, "Calculate all");
     assert_eq!(h.state().export_block(), None);
     h.get_by_label("Ready: verified");
+    h.get_by_label("Verified: passed");
     // A feed changes no facing pass's plan (M2g.3): the program is to verify.
     change_feed(&mut h, 1000);
     let why = "the job changed since the program was calculated";
@@ -328,9 +327,11 @@ fn the_export_reason_is_said_where_its_state_lives() {
     assert_eq!(
         h.get_all_by_label(&format!("Export asks to recalculate: {why}"))
             .count(),
-        2,
-        "the status bar and the program node"
+        1,
+        "the program node"
     );
+    h.get_by_label("To verify: post and verify it again");
+    h.get_by_label("Export G-code…");
 }
 
 /// D61: exporting a program out of date asks "Program out of date – recalculate?". *Cancel*
@@ -344,7 +345,6 @@ fn exporting_a_program_out_of_date_asks_to_recalculate() {
     open(&mut h, block_job(100.0, false));
     click(&mut h, "Calculate all");
     change_feed(&mut h, 1000);
-    click(&mut h, "Export");
     // Out of date does not lock export (D61): the button is enabled.
     assert_eq!(h.state().export_lock(), None);
     assert!(
@@ -419,7 +419,6 @@ fn a_failing_recalculation_exports_nothing_and_says_why() {
         h.state().export_block(),
         Some(ExportBlock::OutOfDate(_))
     ));
-    click(&mut h, "Export");
     pick_file(&mut h, "Export G-code…", "/out/block.nc");
     click(&mut h, RECALCULATE);
     assert!(files.written().is_empty(), "nothing was exported");
@@ -470,7 +469,6 @@ fn a_switched_off_operation_is_left_out_of_the_exported_program() {
         h.state().export_block(),
         Some(ExportBlock::OutOfDate(_))
     ));
-    click(&mut h, "Export");
     click(&mut h, "Export G-code…");
     let ask = h.state().recalculate_prompt().cloned().unwrap();
     assert_eq!(ask.setup, "top");

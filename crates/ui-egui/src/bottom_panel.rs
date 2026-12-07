@@ -49,8 +49,7 @@ pub(crate) struct Panel {
     /// The last text put on the clipboard, shown in the Commands tab.
     pub copied: Option<String>,
     /// Where the program goes (the path *Export G-code…*'s dialog picked), and what the last
-    /// export did, which the export toast and the Messages tab say (D62: the Export tab shows no
-    /// state).
+    /// export did, which the export toast and the Messages tab say (D62).
     pub export_path: String,
     pub last_export: Option<Result<String, String>>,
 }

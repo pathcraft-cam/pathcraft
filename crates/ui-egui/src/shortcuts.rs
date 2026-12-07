@@ -144,7 +144,9 @@ impl Shell {
             "Play" => {
                 if let Some(p) = self.view.playback_mut() {
                     p.player.toggle();
-                } else if self.view.has_path() {
+                } else if self.simulate_offered() {
+                    // Space opens a playback only while the program bar offers Simulate
+                    // (M2g.10): no action only on a secondary route.
                     self.start_playback();
                 }
             }

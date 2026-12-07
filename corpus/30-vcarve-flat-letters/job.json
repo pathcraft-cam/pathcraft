@@ -157,6 +157,9 @@
             "bottom": -2,
             "allowance_xy": 1.1547005383792515,
             "step_down": 1
+          },
+          "linking": {
+            "retract": "keep_down"
           }
         },
         {
@@ -179,6 +182,9 @@
             "bottom": -2,
             "allowance_xy": 1.1547005383792515,
             "step_down": 0.5
+          },
+          "linking": {
+            "retract": "keep_down"
           }
         },
         {

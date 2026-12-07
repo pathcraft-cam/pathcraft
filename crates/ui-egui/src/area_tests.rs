@@ -1,7 +1,8 @@
 //! M2f.6 (D62): every button stands in its home area. After every step of a walkthrough that
 //! visits each kind of node, a button of a placed action ([`crate::actions::home`]) is found in
 //! its home only: a row's bin and eye and the run order in the job tree, the ribbon's tools in
-//! the ribbon; the status bar holds no button; the ribbon holds no state (its texts besides its
+//! the ribbon, calculating, simulating and exporting the program in the program bar (M2g.10);
+//! the status bar holds no button; the ribbon holds no state (its texts besides its
 //! buttons are its groups' names, `ribbon_tests::the_ribbon_holds_no_notes`). A context menu's
 //! entries are actions with a home button (`context_menu_tests`), so no action lives in a menu
 //! alone.
@@ -36,6 +37,7 @@ fn areas(h: &Harness<'_, Shell>, step: &str) -> Result<(), String> {
         let inside = match home {
             Area::Ribbon => r.ribbon.contains(at),
             Area::Tree => r.left.contains(at),
+            Area::ProgramBar => r.program_bar.contains(at),
         };
         if !inside {
             wrong.push(format!("{label}: outside its home {home:?} at {at:?}"));
@@ -57,7 +59,7 @@ fn walkthrough(s: &mut Script<'_, '_>) {
         panic!("{e}");
     }
     s.click("Calculate all");
-    for tab in ["Job", "Geometry", "Toolpaths", "Export"] {
+    for tab in ["Job", "Geometry", "Toolpaths"] {
         s.click(tab);
     }
     s.pick_file("Export G-code…", OUTPUT);
@@ -131,8 +133,8 @@ fn the_status_bar_holds_no_button() {
     none(s.h, "calculated");
 }
 
-/// The classification itself: the tree's structure edits and the ribbon's tools are placed,
-/// an editor's buttons are not.
+/// The classification itself: the tree's structure edits, the ribbon's tools and the program
+/// bar's actions are placed, an editor's buttons are not.
 #[test]
 fn the_placed_actions_have_their_homes() {
     use crate::actions::home;
@@ -152,9 +154,6 @@ fn the_placed_actions_have_their_homes() {
         "Add setup",
         "Add pocket",
         "Import part…",
-        "Calculate all",
-        "Calculate setup",
-        "Export G-code…",
         crate::tool_library::OPEN,
         // The Place group (M2g.14): the picker's cells and its two buttons.
         crate::placement::CENTRE_ON_TOP,
@@ -163,6 +162,15 @@ fn the_placed_actions_have_their_homes() {
         crate::placement::MIDDLE,
     ] {
         assert_eq!(home(label), Some(Area::Ribbon), "{label}");
+    }
+    // The program bar's (M2g.10): Simulate's too, though the playback is the 3D view's.
+    for label in [
+        "Calculate all",
+        "Calculate setup",
+        crate::view3d::SIMULATE,
+        "Export G-code…",
+    ] {
+        assert_eq!(home(label), Some(Area::ProgramBar), "{label}");
     }
     for label in [
         "Apply operation",
