@@ -1,0 +1,19 @@
+{
+  "dialects": {
+    "linuxcnc": {
+      "skip": "LinuxCNC has no laser output in this build: its dialect refuses laser work (crates/post, laser output)"
+    }
+  },
+  "floors": {
+    "max_laser_off_track_mm": 0.002293944116364503,
+    "max_warnings": 0.0,
+    "min_laser_coverage_pct": 100.0
+  },
+  "job": "job.json",
+  "operations": [
+    "wave",
+    "ring",
+    "cut"
+  ],
+  "schema": "pathcraft.corpus-expect/1"
+}

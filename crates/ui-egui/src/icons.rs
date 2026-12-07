@@ -59,6 +59,10 @@ pub enum Icon {
     Engrave,
     // V-carving (M5.8): a V-bit over the V-groove it cuts in the stock's top.
     Vcarve,
+    // Laser operations (M5.13): a laser head and its beam on the curve it burns, and on raster
+    // lines it fills.
+    LaserLine,
+    LaserFill,
     // The 3D operations (M3.10): Z-level roughing, raster finishing, waterline.
     ZLevel,
     Raster,
@@ -133,7 +137,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 78] = [
+    pub const ALL: [Icon; 80] = [
         Icon::NewJob,
         Icon::Open,
         Icon::Save,
@@ -160,6 +164,8 @@ impl Icon {
         Icon::Drill,
         Icon::Engrave,
         Icon::Vcarve,
+        Icon::LaserLine,
+        Icon::LaserFill,
         Icon::ZLevel,
         Icon::Raster,
         Icon::Waterline,
@@ -450,6 +456,26 @@ impl Icon {
                     (14.5, 8.0),
                 ]);
                 g.closed(&[(6.5, 1.0), (9.5, 1.0), (9.5, 3.5), (8.0, 6.5), (6.5, 3.5)]);
+            }
+            Icon::LaserLine => {
+                // The head, its beam down to the focus, and the curve it burns there.
+                g.closed(&[(5.5, 1.0), (10.5, 1.0), (10.5, 4.5), (5.5, 4.5)]);
+                g.line((8.0, 4.5), (8.0, 10.5));
+                g.poly(&[
+                    (1.5, 13.5),
+                    (4.5, 11.5),
+                    (8.0, 10.5),
+                    (11.5, 11.5),
+                    (14.5, 13.5),
+                ]);
+            }
+            Icon::LaserFill => {
+                // The head and its beam over three raster lines.
+                g.closed(&[(5.5, 1.0), (10.5, 1.0), (10.5, 4.5), (5.5, 4.5)]);
+                g.line((8.0, 4.5), (8.0, 9.0));
+                g.line((2.0, 9.0), (14.0, 9.0));
+                g.line((2.0, 11.5), (14.0, 11.5));
+                g.line((2.0, 14.0), (14.0, 14.0));
             }
             Icon::ZLevel => {
                 // Roughing level by level: the stock left as terraces.

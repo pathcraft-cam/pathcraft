@@ -164,16 +164,15 @@ impl PickKinds {
 }
 
 /// What an operation's geometry choice can use, by its kind (`profile`, `drill`): a profile's,
-/// pocket's, adaptive clearing's, chamfer's and engraving's are contours of a drawing; a
+/// pocket's, adaptive clearing's, chamfer's, engraving's and laser's are contours of a drawing; a
 /// drill's are its full circles and its contours (it drills the circles among them and says
 /// which others it leaves); facing and the 3D operations work on a whole part. Only the 2D
 /// kinds have a geometry choice in the 3D view today (`crate::geometry_mode`).
 pub fn usable_by(op_kind: &str) -> PickKinds {
     match op_kind {
         "drill" => PickKinds::of(&[PickKind::Circle, PickKind::Contour]),
-        "profile" | "pocket" | "adaptive" | "chamfer" | "engrave" | "vcarve" => {
-            PickKinds::of(&[PickKind::Contour])
-        }
+        "profile" | "pocket" | "adaptive" | "chamfer" | "engrave" | "vcarve" | "laser_line"
+        | "laser_fill" => PickKinds::of(&[PickKind::Contour]),
         _ => PickKinds::of(&[PickKind::Part]),
     }
 }

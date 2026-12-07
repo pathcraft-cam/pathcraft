@@ -748,6 +748,21 @@ pub const EXPLANATIONS: &[Explanation] = &[
          top.",
     ),
     e(
+        "fill_gaps",
+        "Raster lines further apart than the spot",
+        "A laser fill's lines lie further apart than the laser's spot is wide, so strips between \
+         them stay unburnt; their width is given.",
+        "Set `spacing` to at most the spot diameter, or leave it unset: the default, half the \
+         spot, burns the whole region.",
+    ),
+    e(
+        "not_filled",
+        "Open curves are not filled",
+        "A laser fill of the whole drawing fills its closed regions; the drawing's open curves \
+         enclose nothing and are not filled. The count and the first curve are given.",
+        "Burn the open curves with a `laser_line` operation, or close them in the drawing.",
+    ),
+    e(
         "off_part",
         "Passes beyond the part",
         "Stretches of the passes have no part beneath the cutter; there the cutter runs at the \

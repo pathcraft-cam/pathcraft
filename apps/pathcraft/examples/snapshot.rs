@@ -252,10 +252,9 @@ const SCREENS: &[&str] = &[
     "ribbon-quiet",
     "ribbon-quiet-geometry",
     "inspector-quiet",
-    // The selection filter (M2c.12): the calculated pocket job with the filter's popover open
-    // over the 3D view, toolpath segments switched off and the button marked; the outer pocket
-    // of the nested job while its contours are chosen, the popover open with parts and
-    // segments greyed out, the pointer on Parts with its tooltip saying why.
+    // The selection filter in the geometry mode (M2c.12, the owner's chips of 2026-12-06): a new
+    // drill on the nested job choosing its geometry, the banner's Circles chip switched off;
+    // and both chips on, the pointer on Circles with its tooltip.
     "selection-filter",
     "selection-filter-choosing",
     // Inch display (M2c.5): the Preferences dialog with Inches chosen for the display units,
@@ -372,14 +371,12 @@ fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.h.get_by_label("Load feeds from library").scroll_to_me();
             s.h.run();
         }
-        // The filter's popover open over the canvas where the window has drawn it (M2c.12).
+        // The drill's banner chips where the window has drawn them.
         "selection-filter" => {
-            s.click(pathcraft_ui_egui::view3d::FILTER);
-            s.click(pathcraft_ui_egui::view3d::filter::PickKind::Segment.name());
+            s.click(pathcraft_ui_egui::view3d::filter::PickKind::Circle.name());
         }
         "selection-filter-choosing" => {
-            s.click(pathcraft_ui_egui::view3d::FILTER);
-            s.h.get_by_label(pathcraft_ui_egui::view3d::filter::PickKind::Part.name())
+            s.h.get_by_label(pathcraft_ui_egui::view3d::filter::PickKind::Circle.name())
                 .hover();
             s.h.run();
         }
@@ -506,7 +503,15 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click(pathcraft_ui_egui::geometry_mode::SELECT_GEOMETRY);
             return Ok(());
         }
-        "geometry-summary" | "geometry-mode" | "geometry-region" | "selection-filter-choosing" => {
+        // A new drill uses circles and contours, so its banner has a chip for each.
+        "selection-filter" | "selection-filter-choosing" => {
+            s.pick_file("Open…", NESTED_PATH);
+            s.click("Toolpaths");
+            s.click("Add drill");
+            s.click(pathcraft_ui_egui::geometry_mode::SELECT_GEOMETRY);
+            return Ok(());
+        }
+        "geometry-summary" | "geometry-mode" | "geometry-region" => {
             s.pick_file("Open…", NESTED_PATH);
             s.click("Operation outer");
             if name != "geometry-summary" {
@@ -648,8 +653,9 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Calculate all");
             s.click("Program of top");
         }
-        "calculated" | "picked-segment" | "job-overview" | "selection-filter" | "view-cube"
-        | "view-cube-menu" => s.click("Calculate all"),
+        "calculated" | "picked-segment" | "job-overview" | "view-cube" | "view-cube-menu" => {
+            s.click("Calculate all")
+        }
         "bottom-collapsed" | "panels-collapsed" => {
             use pathcraft_ui_egui::panels;
             s.click("Calculate all");

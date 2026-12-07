@@ -764,8 +764,28 @@ limit, and a cutter has no beam. A job and the tool library list lasers in `lase
 * **One head per operation.** Every operation kind works with the spindle or with the laser
   (`OpKind::head`). A spindle operation given a laser, and a laser operation given a cutter,
   are `unsupported` at the operation's `tool`, from `Job::validate` and from the strategies'
-  `Context::from_job` (`crates/job/src/head.rs`). Every operation kind there is works with the
-  spindle.
+  `Context::from_job` (`crates/job/src/head.rs`). `laser_line` and `laser_fill` work with the
+  laser; every other kind with the spindle.
+* **Laser operations** (M5.13; `crates/strategy/src/laser/`, module docs). At a fixed focus
+  height (`heights.top`, default the stock top): `laser_line` burns a drawing's curves on
+  centre at `power` and the cut feed, in `passes` with the focus lowered `focus_step` after
+  each (engraving: one pass; cutting: several); `laser_fill` fills its closed regions with
+  raster lines `spacing` apart (default half the spot, so every point lies within half a spot
+  of a line) at `angle`, back and forth with `overscan` at power 0 beyond each line. Their
+  `feeds.rpm` is 0 and `feeds.plunge` is the focus steps' feed; a cutter's fields (a bottom,
+  a step down, allowances, leads, a ramp or helix entry, keep-down links) are `unsupported`,
+  never dropped. A laser operation is planned with its own context (`LaserContext`, no cutter
+  stands in for the laser) and linked by `link_laser`: up to `safe_z`, across and down to the
+  focus by rapids, the beam off; beam feeds are never lowered to the machine's limits (with
+  dynamic power a lower programmed feed burns more), and one above them is an error.
+* **One head per setup.** A setup's operations all work with the spindle, or all with one
+  laser: its program runs on the controller in one mode (GRBL's laser mode is off for a
+  spindle and on for a laser), and the oracle judges it as a cutter's or as a laser's. A setup
+  that mixes them, or two lasers, is `unsupported` (`Job::validate`). A laser setup's program
+  is verified by `verify_laser` (oracle.md §2b): the reader's laser mode, the machine's power
+  range and `s_full`, the head against the stock (a laser removes nothing the oracle models),
+  and the drawing the operations select, read from the job and the drawing, never from the
+  toolpaths (`crates/engine/src/laser.rs`).
 
 `measured_d` is PathCraft's answer to controller wear compensation. To hold a dimension as the
 tool wears, the operator measures the cutter, enters the value and re-posts. Strategies, post
@@ -831,7 +851,7 @@ binds is the diagnostic `feed_scale_bound`. It changes no path, only feeds.
 
 A laser's chain gives a `power` for each of its moves (0: the beam off, as on a raster line's
 overscan), and its points are the beam's focus (§3 "Tool"). Linking never drops a power: it
-returns `unsupported` for a chain that has one until it links laser work (M5.13).
+links a laser's chains only with `link_laser` (§3 "Laser operations"), never as a cutter's.
 
 The strategy measures, linking decides: a strategy reports the room it knows about
 (`entry_room`, `lead_room`, `line_room`, `waste`), and linking chooses the entry, leads and order

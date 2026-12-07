@@ -1118,3 +1118,59 @@ fn cli_and_mcp_run_a_chamfer_alike() {
     assert_eq!(v["location"]["pointer"], json!(pointer), "{v}");
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+/// M5.13: the CLI and MCP run the laser corpus job alike: it validates, `run` and `job_run`
+/// write the same program, verified by the oracle's laser checks; `verify --job` judges the
+/// written file with them too, and a file whose beam burns through a rapid is refused.
+#[test]
+fn cli_and_mcp_run_a_laser_job_alike() {
+    let d = tempdir("laser");
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/35-laser-tag");
+    for f in ["job.json", "part.dxf"] {
+        std::fs::copy(corpus.join(f), d.join(f)).unwrap();
+    }
+    let (code, v) = run(&d, &["validate", "job.json"]);
+    assert_eq!(code, 0, "{v}");
+    let (code, cli) = run(&d, &["run", "job.json", "-o", "cli.nc"]);
+    assert_eq!(code, 0, "{cli}");
+    let report = &cli["value"]["report"];
+    assert_eq!(report["pass"], json!(true), "{cli}");
+    assert_eq!(
+        report["metrics"]["laser_coverage_pct"],
+        json!(100.0),
+        "{cli}"
+    );
+    let text = std::fs::read_to_string(d.join("cli.nc")).unwrap();
+    assert!(
+        text.contains("$32=1") && text.contains("\nM4 S0\n"),
+        "{text}"
+    );
+    let (code, v) = run(&d, &["verify", "cli.nc", "--job", "job.json"]);
+    assert_eq!((code, v["value"]["pass"].clone()), (0, json!(true)), "{v}");
+    // The beam left on through the first rapid after burning.
+    std::fs::write(
+        d.join("bad.nc"),
+        text.replacen("\nS0\nG0 Z5\n", "\nG0 Z5\n", 1),
+    )
+    .unwrap();
+    let (code, v) = run(&d, &["verify", "bad.nc", "--job", "job.json"]);
+    assert_eq!((code, v["value"]["pass"].clone()), (1, json!(false)), "{v}");
+    assert!(v.to_string().contains("beam_on_rapid"), "{v}");
+    let (code, r) = mcp(
+        &["--root", d.to_str().unwrap()],
+        &[call_tool(
+            1,
+            "job_run",
+            json!({ "path": "job.json", "output": "mcp.nc" }),
+        )],
+    );
+    assert_eq!(code, 0);
+    let (err, v) = tool_result(&r[0]);
+    assert!(!err, "{v}");
+    assert_eq!(v["value"]["report"], cli["value"]["report"]);
+    assert_eq!(
+        std::fs::read(d.join("cli.nc")).unwrap(),
+        std::fs::read(d.join("mcp.nc")).unwrap()
+    );
+    std::fs::remove_dir_all(&d).unwrap();
+}

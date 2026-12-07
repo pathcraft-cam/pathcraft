@@ -26,7 +26,9 @@ repository, with its source and licence (golden rule 8).
   [`crates/engine/src/corpus_tests.rs`](../crates/engine/src/corpus_tests.rs), never by hand.
 - `job.json`: the job (setups, tools, operations).
 - `expect.json`: the operations that apply and the **floors** (`min_coverage_pct`,
-  `max_gouge_mm`, `max_leftover_mm`, `max_warnings`) on the job's machine's own dialect, and in
+  `max_gouge_mm`, `max_leftover_mm`, `max_warnings`; a laser part, whose report measures the
+  drawing it burns, `min_laser_coverage_pct`, `max_laser_off_track_mm` and `max_warnings`) on
+  the job's machine's own dialect, and in
   `dialects`, for every other dialect of the build, either the floors of the same job on the
   same machine with that controller (`{ "floors": { ... } }`) or why it does not apply there
   (`{ "skip": "<reason>" }`).

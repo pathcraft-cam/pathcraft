@@ -79,6 +79,8 @@ pub(crate) fn new_kind(kind: &str) -> Value {
     match kind {
         "waterline" => json!({ "flat_levels": true }),
         "adaptive" => json!({ "feed_modulation": true }),
+        // A laser's power has no format default; half power is a starting value to adjust.
+        "laser_line" | "laser_fill" => json!({ "power": 0.5 }),
         _ => json!({}),
     }
 }
@@ -90,6 +92,11 @@ pub(crate) fn new_kind(kind: &str) -> Value {
 pub(crate) fn new_linking(kind: &str) -> Option<Value> {
     matches!(kind, "dropcutter" | "waterline" | "profile")
         .then(|| json!({ "retract": "keep_down" }))
+}
+
+/// Whether an operation kind burns with a laser (`laser_line`, `laser_fill`, M5.13).
+pub(crate) fn is_laser_kind(kind: &str) -> bool {
+    matches!(kind, "laser_line" | "laser_fill")
 }
 
 /// The icon of an operation kind.
@@ -106,6 +113,8 @@ pub(crate) fn kind_icon(kind: &str) -> Icon {
         "dropcutter" => Icon::Raster,
         "waterline" => Icon::Waterline,
         "vcarve" => Icon::Vcarve,
+        "laser_line" => Icon::LaserLine,
+        "laser_fill" => Icon::LaserFill,
         _ => Icon::Operation,
     }
 }
@@ -881,6 +890,7 @@ impl Shell {
         OpContext {
             tools,
             tool_texts,
+            lasers: j.ids("lasers"),
             parts: j.ids("parts"),
             tool_d,
             stock_top,
@@ -1149,8 +1159,14 @@ impl Shell {
         };
         let setup_id = self.setup.clone().unwrap_or_default();
         let job = j.job.clone();
-        // A tool comes from the job or from the user's library (M2b.18).
-        let no_tools = j.ids("tools").is_empty() && self.library.tools.is_empty();
+        // A tool comes from the job or from the user's library (M2b.18); a laser operation's
+        // from the job's lasers (M5.13).
+        let laser = is_laser_kind(kind);
+        let no_tools = if laser {
+            j.ids("lasers").is_empty()
+        } else {
+            j.ids("tools").is_empty() && self.library.tools.is_empty()
+        };
         // A preset's operation (M5.8, `floor_clearing`) starts from its own value and goes
         // before the operation it was made for.
         let preset = self
@@ -1160,7 +1176,9 @@ impl Shell {
             .filter(|p| p.kind == kind && j.find_op(&p.before).is_some());
         let tool = match &preset {
             Some(p) => p.template["tool"].clone(),
-            None => job["tools"].get(0).map_or(Value::Null, |t| t["id"].clone()),
+            None => job[if laser { "lasers" } else { "tools" }]
+                .get(0)
+                .map_or(Value::Null, |t| t["id"].clone()),
         };
         // The stock top in the setup's workpiece frame (for a new isolation's depth, M5.9),
         // from the job, not the 3D view's scene, which may still show an earlier stock.
@@ -1174,7 +1192,8 @@ impl Shell {
                     "enabled": true,
                     "tool": tool,
                     "kind": { kind: new_kind(kind) },
-                    "feeds": {},
+                    // A laser has no spindle speed: `rpm` 0, which its form does not show.
+                    "feeds": if laser { json!({ "rpm": 0 }) } else { json!({}) },
                 });
                 if let Some(linking) = new_linking(kind) {
                     t["linking"] = linking;
@@ -1232,7 +1251,15 @@ impl Shell {
                 ),
             );
         }
-        if no_tools {
+        if no_tools && laser {
+            theme::status(
+                ui,
+                theme::Severity::Warning,
+                "No laser to choose: the job has none. Add the laser to the job file's `lasers` \
+                 (its spot diameter and focus distance), on a machine whose definition has a \
+                 `laser`.",
+            );
+        } else if no_tools {
             theme::status(
                 ui,
                 theme::Severity::Warning,

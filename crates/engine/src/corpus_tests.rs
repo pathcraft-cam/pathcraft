@@ -834,6 +834,34 @@ fn isolated_board() -> Mesh {
 /// A curve of a drawing: whether it is closed, and its `(x, y, bulge)` vertices.
 type Curve = (bool, Vec<(f64, f64, f64)>);
 
+/// The laser corpus part (M5.13): a plywood tag burnt with a diode laser.
+const ENTRIES_LASER: &[Entry] = &[Entry {
+    name: "35-laser-tag",
+    part: Source::Dxf(|| dxf_curves(4, &laser_tag_curves())),
+}];
+
+/// The drawing of `35-laser-tag` on its 80 × 50 mm sheet (mm): the tag's outline with 4 mm
+/// corners (curve 0) and a hanging hole of radius 3 (curve 1), cut out; a ring of radii 12 and 5
+/// (curves 2 and 3), filled; an open wave of two half arcs and a line (curve 4), engraved.
+fn laser_tag_curves() -> Vec<Curve> {
+    let circle = |x: f64, y: f64, r: f64| (true, vec![(x + r, y, 1.0), (x - r, y, 1.0)]);
+    vec![
+        (true, rounded_rect(2.0, 2.0, 76.0, 46.0, 4.0)),
+        circle(10.0, 40.0, 3.0),
+        circle(56.0, 25.0, 12.0),
+        circle(56.0, 25.0, 5.0),
+        (
+            false,
+            vec![
+                (10.0, 16.0, 1.0),
+                (18.0, 16.0, -1.0),
+                (26.0, 16.0, 0.0),
+                (36.0, 16.0, 0.0),
+            ],
+        ),
+    ]
+}
+
 /// The drawing of `29-engrave-plate` on its 60 × 40 mm plate (mm): an open zigzag, an open
 /// quarter arc of radius 12 running on into a line, a circle of 8 mm and a closed frame of
 /// 30 × 9 mm with 2 mm corners.
@@ -1754,6 +1782,7 @@ fn all_entries() -> impl Iterator<Item = &'static Entry> {
         .chain(ENTRIES_M4)
         .chain(ENTRIES_CONE)
         .chain(ENTRIES_ENGRAVE)
+        .chain(ENTRIES_LASER)
         .chain(ENTRIES_PROJECTED)
         .chain(ENTRIES_PCB)
 }
@@ -3446,10 +3475,13 @@ fn posted_programs_read_back_as_their_ir() {
         for item in g.program.blocks.iter().flat_map(|b| &b.items) {
             let Item::Move(mv) = item else { continue };
             let from = std::mem::replace(&mut ir_at, mv.to.p);
-            // A written piece of an IR arc: a feed at its feed, ending on its circle.
+            // A written piece of an IR arc: a feed (or a beam move) at its feed, ending on its
+            // circle.
             let piece = |rapid: bool, to: Vec3, f: f64| -> bool {
-                let (Shape::Arc { center, normal, .. }, MoveKind::Feed { f: fi, .. }) =
-                    (mv.shape, mv.kind)
+                let (
+                    Shape::Arc { center, normal, .. },
+                    MoveKind::Feed { f: fi, .. } | MoveKind::Beam { f: fi, .. },
+                ) = (mv.shape, mv.kind)
                 else {
                     return false;
                 };
@@ -3481,7 +3513,7 @@ fn posted_programs_read_back_as_their_ir() {
                 if close(*to, want) {
                     match mv.kind {
                         MoveKind::Rapid => assert!(rapid, "{}: {at}: rapid read as a feed", e.name),
-                        MoveKind::Feed { f: fi, .. } => {
+                        MoveKind::Feed { f: fi, .. } | MoveKind::Beam { f: fi, .. } => {
                             assert!(!rapid, "{}: {at}: feed move read as a rapid", e.name);
                             let fw = written(fi, feed_dec);
                             assert!(
@@ -3489,9 +3521,6 @@ fn posted_programs_read_back_as_their_ir() {
                                 "{}: {at}: feed {f} read back, {fw} intended",
                                 e.name
                             );
-                        }
-                        MoveKind::Beam { .. } => {
-                            panic!("{}: {at}: a beam move in a spindle job", e.name)
                         }
                     }
                     matched += 1;
@@ -3595,8 +3624,9 @@ fn the_reference_and_the_strategies_place_every_corpus_tab_alike() {
         let parts = pipeline::load_parts(&ctx, &loaded, &mut d).unwrap();
         let bbox = |id: &str| parts.get(id).map(PartGeom::bbox);
         for (si, s) in loaded.job.setups.iter().enumerate() {
-            let c0 = pathcraft_strategy::Context::from_job(&loaded.job, si, 0, &bbox).unwrap();
-            let origin = c0.wcs_origin;
+            let origin = pathcraft_strategy::setup_context(&loaded.job, si, &bbox)
+                .unwrap()
+                .wcs_origin;
             let drawings: BTreeMap<&str, Vec<pathcraft_geom::Polyline>> = parts
                 .iter()
                 .filter_map(|(id, p)| {
@@ -3691,6 +3721,11 @@ fn the_reference_and_the_strategies_read_every_corpus_selection_alike() {
         let bbox = |id: &str| parts.get(id).map(PartGeom::bbox);
         for (si, s) in loaded.job.setups.iter().enumerate() {
             for (oi, op) in s.operations.iter().enumerate() {
+                // A laser burns with its own context, and the reference derives no part for
+                // it: the oracle reads its drawing with the strategies' selection (M5.13).
+                if op.kind.head() == pathcraft_job::Head::Laser {
+                    continue;
+                }
                 let mut c =
                     pathcraft_strategy::Context::from_job(&loaded.job, si, oi, &bbox).unwrap();
                 let Some(part) = op
