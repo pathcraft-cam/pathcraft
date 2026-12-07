@@ -72,8 +72,11 @@ const CROSS_STEPS: usize = 64;
 /// The tolerance (mm) of the Douglas–Peucker reduction of a traced curve.
 const SIMPLIFY_TOL: f64 = 0.01;
 /// Two neighbouring curves may lie this share of the stepover farther apart than the
-/// stepover before a curve is put between them: the sampling of the gap.
-const GAP_SLACK: f64 = 1e-3;
+/// stepover: the rounding of the distances.
+const GAP_SLACK: f64 = 1e-6;
+/// The spacing of the samples of a curve whose distance to its neighbour is measured, as a
+/// share of the grid's cell.
+const GAP_SAMPLE: f64 = 0.25;
 /// How far (mm) a level curve keeps off the walls: the reduction's chords and the sampling
 /// between the points of `room` stay within this.
 const WALL_KEEP: f64 = 4.0 * SIMPLIFY_TOL;
@@ -289,9 +292,12 @@ pub(super) fn passes(
         .map(|b| Route::of(b, false))
         .collect();
     // Two sets of curves are near enough when no point of either lies farther than the
-    // stepover from the other.
+    // stepover from the other. The distance to a curve changes no faster than the point moves,
+    // so between two samples `sample` apart it exceeds theirs by at most half that.
+    let sample = cell * GAP_SAMPLE;
     let near = |a: &[Route], b: &[Route]| -> Result<bool, Fail> {
-        Ok(gap(a, b, cell)?.max(gap(b, a, cell)?) <= over * (1.0 + GAP_SLACK))
+        let g = gap(a, b, sample)?.max(gap(b, a, sample)?);
+        Ok(g + 0.5 * sample <= over * (1.0 + GAP_SLACK))
     };
     // The levels from the outer curve in: each the farthest towards the walls that is still
     // near enough to the one before (by bisection on the level), until the walls are.
@@ -505,9 +511,9 @@ impl Grid {
                         on.push(id);
                     }
                 }
-                let pairs: Vec<(usize, usize)> = match on.as_slice() {
-                    &[a, b] => vec![(a, b)],
-                    &[a, b, c, d] => {
+                let pairs: Vec<(usize, usize)> = match *on.as_slice() {
+                    [a, b] => vec![(a, b)],
+                    [a, b, c, d] => {
                         // A saddle: the centre decides which corners are joined.
                         let centre = field.value(self.node(i, j) + Vec2::new(0.5, 0.5) * self.cell);
                         let first_above = above.first().copied().unwrap_or(false);
@@ -529,7 +535,7 @@ impl Grid {
         // Chain the pieces into closed curves.
         let mut used: BTreeMap<usize, bool> = BTreeMap::new();
         let mut out = Vec::new();
-        for (&start, _) in links.iter() {
+        for &start in links.keys() {
             if used.contains_key(&start) {
                 continue;
             }
@@ -689,3 +695,6 @@ fn simplify_closed(pts: &[Vec2], tol: f64) -> Vec<Vec2> {
         .filter_map(|(p, k)| k.then_some(*p))
         .collect()
 }
+
+#[cfg(test)]
+mod tests;
