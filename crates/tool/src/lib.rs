@@ -18,6 +18,10 @@
 //! height H = (R − a) / t; the radius at height h is ρ(h) = min(a + h·t, R). An `angle` is
 //! always the **included angle**, the full angle between opposite flanks (a 90° V-bit cuts a
 //! groove whose walls stand 90° apart), as the bits are sold; t for 90° is exactly 1.
+//!
+//! The thread mill (`thread_mill`) is a form tooth, or a row of them, on a neck narrower than
+//! the teeth: the radius of its section is not monotonic in height. Its shape, with its own
+//! `Source:` note (ISO 68-1), is the `thread` module's.
 #![forbid(unsafe_code)]
 #![deny(
     clippy::unwrap_used,
@@ -29,19 +33,22 @@
 )]
 
 mod laser;
+mod thread;
 
 pub use laser::Laser;
 pub use laser::LaserError;
 pub use laser::check_power_range;
 pub use laser::power_in_range;
+pub use thread::ThreadForm;
+use thread::ThreadData;
 use pathcraft_geom::m;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;
 use std::fmt;
 
-/// The cutting shape: the end mills (flat, ball, bull-nose) and the cone kinds (V-bit, chamfer
-/// mill, engraver). A drill follows with the strategy and oracle check that use it (roadmap M5).
+/// The cutting shape: the end mills (flat, ball, bull-nose), the cone kinds (V-bit, chamfer
+/// mill, engraver) and the thread mill. A drill follows with the strategy and oracle check that use it (roadmap M5).
 /// Which operations accept which shape is each operation's decision (architecture §3, "Tool").
 /// `d` is every kind's largest cutting diameter (an end mill's `measured_d` replaces it).
 ///
@@ -50,6 +57,10 @@ use std::fmt;
 /// kinds of their own because operations take them for different work: a V-bit carves and
 /// engraves, a chamfer mill bevels edges with its flank, an engraver (a single-flute ground
 /// tool) engraves fine lines with its tip flat.
+///
+/// The thread mill is no end mill and no cone: a form tooth (or a row of them) on a neck
+/// narrower than the teeth ([`ThreadForm`]), whose section is wider at each crest than above
+/// it. No operation cuts with it yet (the `thread` operation, roadmap M5.44).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Cutter {
@@ -97,6 +108,35 @@ pub enum Cutter {
         angle: f64,
         /// Width of the flat at the tip (mm), at least 0 and below `d`.
         tip_flat: f64,
+    },
+    /// Thread mill: `teeth` form teeth of crest diameter `d` (mm), `pitch` apart, on a neck of
+    /// diameter `neck_d` and length `neck_len` above them ([`ThreadForm`] has the shape). Each
+    /// tooth's flanks stand at half the included `form_angle` from the plane normal to the axis;
+    /// its crest is a flat (`crest_flat`) or rounded (`crest_r`), one of the two.
+    ThreadMill {
+        /// Crest diameter (mm): the teeth's largest cutting diameter; above 0.
+        d: f64,
+        /// Included angle (degrees) between a tooth's flanks, above 0 and below 180: 60 for
+        /// ISO metric threads.
+        form_angle: f64,
+        /// Axial width (mm) of the flat at a tooth's crest, at least 0 (a sharp crest); give
+        /// this or `crest_r`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        crest_flat: Option<f64>,
+        /// Radius (mm) of a rounded crest, above 0 and shallower than the tooth; give this or
+        /// `crest_flat`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        crest_r: Option<f64>,
+        /// Number of teeth, at least 1: 1 for a single-form tool, more for a multi-form one.
+        teeth: u32,
+        /// Axial distance (mm) between neighbouring teeth, above 0 and wider than a crest; a
+        /// multi-form tool's only (a single-form tool has none).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pitch: Option<f64>,
+        /// Neck diameter (mm), above 0 and below `d`: the neck is narrower than the teeth.
+        neck_d: f64,
+        /// Length of the neck (mm) from the top of the teeth to the shank, at least 0.
+        neck_len: f64,
     },
 }
 
@@ -148,23 +188,29 @@ impl Cutter {
             | Cutter::Bull { d, .. }
             | Cutter::Vbit { d, .. }
             | Cutter::Chamfer { d, .. }
-            | Cutter::Engraver { d, .. } => d,
+            | Cutter::Engraver { d, .. }
+            | Cutter::ThreadMill { d, .. } => d,
         }
     }
 
     /// The radius of the rounding where an end mill's bottom meets its side: 0 for a flat end
     /// mill, d/2 for a ball, `r` for a bull-nose. `None` for the cone kinds, whose flank is no
     /// rounding: a caller that models end mills must refuse them, never take a cone for a flat.
+    /// `None` for the thread mill too.
     pub fn corner_radius(&self) -> Option<f64> {
         match *self {
             Cutter::Flat { .. } => Some(0.0),
             Cutter::Ball { d } => Some(d / 2.0),
             Cutter::Bull { r, .. } => Some(r),
-            Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. } => None,
+            Cutter::Vbit { .. }
+            | Cutter::Chamfer { .. }
+            | Cutter::Engraver { .. }
+            | Cutter::ThreadMill { .. } => None,
         }
     }
 
-    /// The kind's tag in files: `flat`, `ball`, `bull`, `vbit`, `chamfer`, `engraver`.
+    /// The kind's tag in files: `flat`, `ball`, `bull`, `vbit`, `chamfer`, `engraver`,
+    /// `thread_mill`.
     pub fn kind(&self) -> &'static str {
         match self {
             Cutter::Flat { .. } => "flat",
@@ -173,6 +219,7 @@ impl Cutter {
             Cutter::Vbit { .. } => "vbit",
             Cutter::Chamfer { .. } => "chamfer",
             Cutter::Engraver { .. } => "engraver",
+            Cutter::ThreadMill { .. } => "thread_mill",
         }
     }
 
@@ -185,14 +232,18 @@ impl Cutter {
             Cutter::Vbit { .. } => "V-bit",
             Cutter::Chamfer { .. } => "chamfer mill",
             Cutter::Engraver { .. } => "engraver",
+            Cutter::ThreadMill { .. } => "thread mill",
         }
     }
 
     /// The cone kinds' included angle (degrees), tip diameter and body diameter; `None` for an
-    /// end mill.
+    /// end mill and the thread mill.
     fn cone_data(&self) -> Option<(f64, f64, f64)> {
         match *self {
-            Cutter::Flat { .. } | Cutter::Ball { .. } | Cutter::Bull { .. } => None,
+            Cutter::Flat { .. }
+            | Cutter::Ball { .. }
+            | Cutter::Bull { .. }
+            | Cutter::ThreadMill { .. } => None,
             Cutter::Vbit { d, angle, tip_d } | Cutter::Chamfer { d, angle, tip_d } => {
                 Some((angle, tip_d, d))
             }
@@ -200,13 +251,14 @@ impl Cutter {
         }
     }
 
-    /// The included angle (degrees) of a cone kind; `None` for an end mill.
+    /// The included angle (degrees) of a cone kind; `None` for an end mill and the thread mill
+    /// (whose tooth's angle is [`Cutter::thread_form`]'s, never a cone's).
     pub fn included_angle(&self) -> Option<f64> {
         self.cone_data().map(|(angle, _, _)| angle)
     }
 
     /// The diameter of a cone kind's tip flat (a V-bit's or chamfer mill's `tip_d`, an
-    /// engraver's `tip_flat`); `None` for an end mill.
+    /// engraver's `tip_flat`); `None` for an end mill and the thread mill.
     pub fn tip_diameter(&self) -> Option<f64> {
         self.cone_data().map(|(_, tip, _)| tip)
     }
@@ -219,6 +271,54 @@ impl Cutter {
         Cone::new(angle, tip, d).map(|c| c.height())
     }
 
+    /// The thread mill's data as [`ThreadForm::new`] reads it; `None` for every other kind.
+    fn thread_data(&self) -> Option<ThreadData> {
+        match *self {
+            Cutter::ThreadMill {
+                d,
+                form_angle,
+                crest_flat,
+                crest_r,
+                teeth,
+                pitch,
+                neck_d,
+                neck_len,
+            } => Some(ThreadData {
+                d,
+                form_angle,
+                crest_flat,
+                crest_r,
+                teeth,
+                pitch,
+                neck_d,
+                neck_len,
+            }),
+            _ => None,
+        }
+    }
+
+    /// The thread mill's shape; `None` for every other kind and for a thread mill whose data
+    /// is no shape (`Tool::validate` names the field).
+    pub fn thread_form(&self) -> Option<ThreadForm> {
+        ThreadForm::new(self.thread_data()?).ok()
+    }
+
+    /// Whether the radius of the cutter's section can fall as the height rises: the thread
+    /// mill's, whose teeth are wider than its neck. A caller that takes the shape above the
+    /// lower envelope ([`Cutter::profile`]) for the tool, or [`Cutter::radius_at`] for the
+    /// section, must refuse such a cutter (`unsupported`, golden rule 2).
+    pub fn is_undercut(&self) -> bool {
+        match self {
+            Cutter::Flat { .. }
+            | Cutter::Ball { .. }
+            | Cutter::Bull { .. }
+            | Cutter::Vbit { .. }
+            | Cutter::Chamfer { .. }
+            | Cutter::Engraver { .. } => false,
+            Cutter::ThreadMill { .. } => true,
+        }
+    }
+
     /// The same shape with cutting diameter `d` (used for a measured diameter). A ball stays a
     /// ball: its radius is half the diameter by definition. A bull-nose keeps its corner radius:
     /// a measured diameter is taken across the side, where wear and runout show, and says nothing
@@ -227,6 +327,8 @@ impl Cutter {
     /// nobody measured. `Tool::validate` rejects a measured diameter that leaves no flat bottom.
     /// A cone kind keeps its angle and tip and takes `d` as its body diameter; `Tool::validate`
     /// rejects a measured diameter on a cone kind, whose cut width comes from its angle and tip.
+    /// A thread mill keeps its form and neck (`Tool::validate` rejects a measured diameter on
+    /// it too).
     pub fn with_diameter(&self, d: f64) -> Cutter {
         match *self {
             Cutter::Flat { .. } => Cutter::Flat { d },
@@ -237,6 +339,25 @@ impl Cutter {
             Cutter::Engraver {
                 angle, tip_flat, ..
             } => Cutter::Engraver { d, angle, tip_flat },
+            Cutter::ThreadMill {
+                form_angle,
+                crest_flat,
+                crest_r,
+                teeth,
+                pitch,
+                neck_d,
+                neck_len,
+                ..
+            } => Cutter::ThreadMill {
+                d,
+                form_angle,
+                crest_flat,
+                crest_r,
+                teeth,
+                pitch,
+                neck_d,
+                neck_len,
+            },
         }
     }
 
@@ -244,7 +365,13 @@ impl Cutter {
     /// axis (the module's `Source:` note has the formulas). `None` outside the cutter (`rho`
     /// negative, beyond the radius or NaN) and for a shape that is none (a bull-nose corner
     /// radius outside 0 < r ≤ d/2; a cone kind's angle outside 0 < angle < 180, tip outside
-    /// 0 ≤ tip < d or body diameter not finite; a height that is not finite).
+    /// 0 ≤ tip < d or body diameter not finite; a thread mill's data that is no
+    /// [`ThreadForm`]; a height that is not finite).
+    ///
+    /// The thread mill's lower envelope is its lowest tooth's lower side
+    /// ([`ThreadForm::lower`]), monotonic in ρ like every kind's; but unlike the others, the tool
+    /// is not everything above it within its radius: the neck above the teeth is narrower
+    /// ([`Cutter::is_undercut`], [`Cutter::section_radius`]).
     pub fn profile(&self, rho: f64) -> Option<f64> {
         let big_r = self.diameter() / 2.0;
         if !(0.0..=big_r).contains(&rho) {
@@ -277,6 +404,7 @@ impl Cutter {
                     ((rho - c.a) / c.t).min(c.height())
                 }
             }
+            Cutter::ThreadMill { .. } => self.thread_form()?.lower(rho)?,
         };
         z.is_finite().then_some(z)
     }
@@ -288,6 +416,10 @@ impl Cutter {
     /// cylinder of radius R, without end: where the flutes end is the tool's
     /// ([`Tool::cutting_radius`]). `None` for `h` negative or NaN and for a shape that is none
     /// (as [`Cutter::profile`]).
+    ///
+    /// `None` for the thread mill, whose section narrows above each crest: the widest point at
+    /// or below `h` is not the radius there, and a caller that took it for one would model the
+    /// neck as cutting. Its exact radius is [`Cutter::section_radius`].
     pub fn radius_at(&self, h: f64) -> Option<f64> {
         if h.is_nan() || h < 0.0 {
             return None;
@@ -322,8 +454,23 @@ impl Cutter {
                     (c.a + h * c.t).min(big_r)
                 }
             }
+            Cutter::ThreadMill { .. } => return None,
         };
         (rho.is_finite() && rho <= big_r).then_some(rho)
+    }
+
+    /// The exact radius of the cutter's section at height `h` above the tip. For the end mills
+    /// and the cone kinds, whose section only widens upwards, it is [`Cutter::radius_at`]: the
+    /// cylinder of radius d/2 continues without end. For the thread mill it is
+    /// [`ThreadForm::section_radius`], **not monotonic** in `h`: R at each crest, less between
+    /// the teeth, the neck's radius above them, and `None` above the neck, where the tool's
+    /// shank (`Tool::shank_d`) begins. `None` for `h` negative or NaN and for a shape that is
+    /// none.
+    pub fn section_radius(&self, h: f64) -> Option<f64> {
+        match self {
+            Cutter::ThreadMill { .. } => self.thread_form()?.section_radius(h),
+            _ => self.radius_at(h),
+        }
     }
 }
 
@@ -486,6 +633,13 @@ impl Tool {
             Cutter::Engraver { d, angle, tip_flat } => {
                 self.check_cone(d, angle, "cutter.tip_flat", tip_flat)?;
             }
+            Cutter::ThreadMill { .. } => {
+                if let Some(data) = self.cutter.thread_data()
+                    && let Err((field, message)) = ThreadForm::new(data)
+                {
+                    return err(&format!("cutter.{field}"), message);
+                }
+            }
             Cutter::Bull { d, r } => {
                 positive("cutter.d", d)?;
                 if !(r.is_finite() && r > 0.0) {
@@ -519,6 +673,14 @@ impl Tool {
                          diameter: enter the measured angle and tip and leave measured_d empty",
                         self.cutter.kind_name()
                     ),
+                );
+            }
+            if matches!(self.cutter, Cutter::ThreadMill { .. }) {
+                return err(
+                    "measured_d",
+                    "a thread mill's teeth are ground to their form: enter the measured crest \
+                     diameter as cutter.d and leave measured_d empty"
+                        .to_owned(),
                 );
             }
             if let Cutter::Bull { r, .. } = self.cutter
@@ -556,6 +718,30 @@ impl Tool {
                 ),
             );
         }
+        // The teeth cut, and the neck lies between them and the holder.
+        if let Some(form) = self.cutter.thread_form() {
+            let teeth = form.teeth_height();
+            if self.flute_length < teeth {
+                return err(
+                    "flute_length",
+                    format!(
+                        "{} is shorter than the thread mill's teeth, {teeth} from the tip to \
+                         where the top tooth meets the neck",
+                        self.flute_length
+                    ),
+                );
+            }
+            if self.stickout < form.neck_top() {
+                return err(
+                    "stickout",
+                    format!(
+                        "{} is shorter than the thread mill's teeth and neck, {}",
+                        self.stickout,
+                        form.neck_top()
+                    ),
+                );
+            }
+        }
         if self.flutes == 0 {
             return err("flutes", "must be at least 1".to_owned());
         }
@@ -589,6 +775,8 @@ impl Tool {
 
 #[cfg(test)]
 mod cone_tests;
+#[cfg(test)]
+mod thread_tests;
 
 #[cfg(test)]
 mod tests {
