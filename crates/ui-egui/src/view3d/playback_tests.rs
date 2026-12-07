@@ -907,8 +907,8 @@ fn steps_shown(h: &Harness<'_, Shell>) -> (usize, usize) {
 #[test]
 fn playback_shows_and_scrubbing_changes_the_step() {
     let mut h = shell_with_job();
-    // Nothing to simulate before a calculation.
-    assert!(h.get_by_label("Simulate").accesskit_node().is_disabled());
+    // Nothing to simulate before a calculation: the program bar offers Calculate only (M2g.10).
+    assert!(h.query_by_label("Simulate").is_none());
     h.get_by_label("Calculate all").click();
     h.run();
     assert!(!h.get_by_label("Simulate").accesskit_node().is_disabled());
@@ -1039,7 +1039,9 @@ fn playback_shows_and_scrubbing_changes_the_step() {
     h.get_by_label("Simulate").click();
     h.run();
     assert!(h.state().view().playback().is_some());
-    h.get_by_label("Calculate all").click();
+    // A verified program's bar offers no Calculate (M2g.10): the shell calculates it as the
+    // button would.
+    h.state_mut().calculate(vec!["top".to_owned()]);
     h.run();
     assert!(h.state().view().playback().is_none());
 }

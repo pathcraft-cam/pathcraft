@@ -270,7 +270,8 @@ fn tab_reaches_the_ribbon_in_order() {
     for b in &buttons {
         assert!(labels.contains(&b.as_str()), "{b} not reached: {labels:?}");
     }
-    assert!(labels.contains(&"Calculate all"), "{labels:?}");
+    // Calculating is the program bar's (M2g.10), not the ribbon's.
+    assert!(!labels.contains(&"Calculate all"), "{labels:?}");
 
     // Enter on a tab selects it; Space on a button presses it.
     let mut h = pocket();

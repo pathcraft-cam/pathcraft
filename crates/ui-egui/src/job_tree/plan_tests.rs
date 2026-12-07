@@ -75,7 +75,7 @@ fn a_feed_change_leaves_the_operations_and_makes_the_program_to_verify() {
         "{}",
         h.state().job_status()
     );
-    assert_eq!(h.state().ribbon_primary(), Some("Calculate all"));
+    assert_eq!(h.state().primary(), Some("Calculate all"));
     // Export still recalculates first (D61).
     assert!(matches!(
         h.state().export_block(),

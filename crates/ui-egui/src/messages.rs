@@ -205,7 +205,7 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
         code::NO_OUTPUT_PATH,
         "No output file",
         "Export needs the path of the file to write.",
-        "Choose the output file with Export G-code… in the Export tab.",
+        "Choose the output file with Export G-code… in the program bar under the 3D view.",
     ),
     ui(
         code::EXPORT_MISMATCH,

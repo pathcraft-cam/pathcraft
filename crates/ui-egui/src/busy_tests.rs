@@ -236,7 +236,10 @@ fn calculate_runs_while_frames_keep_drawing() {
     h.get_by_label("Calculating toolpaths…");
     // The actions wait, with the reason; the tabs do not.
     assert!(disabled(&h, "Calculate all"));
-    assert!(disabled(&h, "Simulate"));
+    // The program bar says what runs (M2g.10); nothing to play back yet.
+    let bar = h.state().program_bar().unwrap();
+    assert!(bar.state.starts_with("Calculating toolpaths… "), "{bar:?}");
+    assert!(h.query_by_label("Simulate").is_none());
     press(&mut h, "Job");
     assert_eq!(h.state().ribbon_tab(), crate::RibbonTab::Job);
     assert!(disabled(&h, "Save as…"));
@@ -263,7 +266,8 @@ fn calculate_runs_while_frames_keep_drawing() {
     // Only the test's own call was refused.
     assert_eq!(refused(&h), 1);
     assert!(h.state().verdict("top").is_some());
-    assert!(!disabled(&h, "Calculate all"));
+    // Verified: the program bar offers Simulate, enabled again (M2g.10).
+    assert!(!disabled(&h, "Simulate"));
     assert_eq!(
         h.state().log().iter().filter(|r| r.id == "job.run").count(),
         1,

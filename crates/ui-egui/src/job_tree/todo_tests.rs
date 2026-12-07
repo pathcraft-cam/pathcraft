@@ -332,9 +332,10 @@ fn a_placeholder_only_navigates() {
     click(&mut h, "Job");
     let n = h.state().log().len();
     click(&mut h, "To do: calculate top");
-    assert_eq!(h.state().ribbon_tab(), RibbonTab::Toolpaths);
+    // The program bar calculates it (M2g.10): no ribbon tab is shown for it.
+    assert_eq!(h.state().ribbon_tab(), RibbonTab::Job);
     h.get_by_label("Inspector: Program");
-    // The program's inspector calculates nothing (D62, M2f.4): the ribbon does.
+    // The program's inspector calculates nothing (D62, M2f.4): the program bar does.
     assert!(h.query_by_label("Calculate program").is_none());
     assert!(ran_since(&h, n).is_empty(), "{:?}", ran_since(&h, n));
     // Calculated, the program is selected in its place.
@@ -429,11 +430,14 @@ fn a_failed_calculation_marks_the_failing_operation() {
     ));
     click(&mut h, "Operation pocket");
     assert!(h.query_by_label_contains("Status: ").is_none());
-    // The 3D view's empty state still points to the findings.
-    assert_eq!(
-        h.state().next_step(),
-        Some(crate::empty_state::Next::Findings)
+    // The program bar still points to the findings (M2g.10).
+    let bar = h.state().program_bar().unwrap();
+    assert!(
+        bar.state
+            .starts_with(crate::program_bar::VERIFICATION_FAILED),
+        "{bar:?}"
     );
+    assert_eq!(bar.link, Some(crate::BottomTab::Verify));
 }
 
 /// The marking reads the findings' operations: a failure that names no operation stays on
@@ -550,8 +554,8 @@ fn a_placeholder_opens_a_collapsed_inspector() {
     h.get_by_label("Inspector: Operations");
 }
 
-/// The calculate step points to the one button that calculates (M2f.1: *Calculate all* beside
-/// the tabs), never to a button that is gone.
+/// The calculate step points to the one button that calculates (M2g.10: the program bar's
+/// *Calculate all*), never to a button that is gone.
 #[test]
 fn the_calculate_step_names_a_button_that_exists() {
     let h = job_at(PocketStage::Operation);
@@ -562,5 +566,9 @@ fn the_calculate_step_names_a_button_that_exists() {
         .unwrap();
     assert!(calc.place.starts_with("Calculate all"), "{}", calc.place);
     assert!(!calc.place.contains("Calculate program"), "{}", calc.place);
-    assert!(crate::actions::home("Calculate all").is_some());
+    assert!(calc.place.contains("program bar"), "{}", calc.place);
+    assert_eq!(
+        crate::actions::home("Calculate all"),
+        Some(crate::actions::Area::ProgramBar)
+    );
 }

@@ -1573,8 +1573,8 @@ programs, reports, stocks, errors) and writes the same files, so nothing the UI 
 job through the UI; `pathcraft-cli run` on the corpus job and on the saved file writes the same
 bytes, which are the corpus golden.
 
-**Layout** (D42). A **ribbon** in tabs (Job, Geometry, Toolpaths, Export) with a strip visible on
-every tab (*Calculate all*); the **job tree** on the left; the **3D view** in the middle; the
+**Layout** (D42). A **ribbon** in tabs (Job, Geometry, Toolpaths); the **job tree** on the left;
+the **3D view** in the middle, with the **program bar** at the foot of its column; the
 **inspector** on the right; the **bottom panel** (Verify, G-code, Commands, Messages); a one-line
 **status bar**. Panels collapse (`panels.rs`, D55): the bottom panel to its tab row, with no
 separate results bar, opening by itself only on a blocking finding of the active setup (Verify) or a
@@ -1587,19 +1587,23 @@ shown or done in the area whose role it is:
 
 | Area | Shows | Does |
 |------|-------|------|
-| Ribbon | tools, never the job's state | creates, calculates, exports, opens files, windows and dialogs |
+| Ribbon | tools, never the job's state | creates, opens files, windows and dialogs |
 | Job tree | the job's elements, each with its state | structure only: selects, folds, deletes, reorders, switches on and off |
 | Inspector | the selected element and its entry in the user's tool library, nothing of the job as a whole | changes the selected element |
 | Status bar | the job-wide context and state | nothing |
 | 3D view | the job's geometry, the active setup's program, and in its empty state why the canvas shows what it shows | selects by picking, plays a program back |
+| Program bar | the selected setup's program: its state | calculates, simulates, exports it |
 | Bottom panel | the active setup's reports (Verify, G-code) and the app's log (Commands, Messages) | goes where a line points |
 
 Each fact has one home. An element's state is on its row in the job tree, which is always in view
 (a status as a badge on the row's icon, its words in the tooltip and the accessible value); an
-operation's inspector repeats neither its status nor its *In program* switch; the job-wide state is in the status bar; nothing is shown twice beyond that but
-the 3D view's empty state, which says why the canvas shows what it shows (no part, no stock, no
-operation, nothing calculated, out of date, failed verification, a failed calculation), since that
-is where the user looks for the toolpath. Each action has one **home**, the area its kind belongs to
+operation's inspector repeats neither its status nor its *In program* switch; the job-wide state is
+in the status bar; the selected setup's program's state, and why its export is locked, are in the
+program bar too, beside the actions that change them (M2g.9's proposal, approved in #351); nothing
+is shown twice beyond that but the 3D view's empty state, which says why the canvas shows what it
+shows (no part, no stock, no operation, a failed calculation), since that is where the user looks
+for the toolpath; that a program is not calculated, out of date or failing verification is the
+program bar's to say, right below the canvas. Each action has one **home**, the area its kind belongs to
 by the table, with its button there, and may be reached by the **secondary routes**, which are the
 same for every action: its key; the context menu (a right click) of what it acts on or creates in,
 on a tree row or in the 3D view, which offers the actions of that thing's homes; the 3D view's empty
@@ -1613,8 +1617,19 @@ a window hard to learn and its areas hard to tell apart. The context menus (`con
 only actions with a home button, under its name (`context_menu_tests.rs`); after every step of a
 walkthrough over every kind of node, the button of each action placed in the ribbon or the job tree
 (`actions::home`) stands in its home and the status bar holds none (`area_tests.rs`). Playing a
-program back is the 3D view's, so *Simulate* is its button alone and the ribbon has no Simulation
-tab.
+program back is the 3D view's, but *Simulate*, which opens it, is the program bar's button, so the
+ribbon has no Simulation tab.
+
+**The program bar** (`program_bar.rs`, M2g.10) is one fixed-height row at the foot of the 3D view's
+column, between the canvas (and its playback bar) and the bottom panel, shown while the job has a
+setup. It is for the selected setup's program: on the left its name and its state in the job
+tree's words (the verdict a link to the Verify tab, a failed calculation one to the Messages tab;
+neither runs a command), on the right only the actions that state allows: *Calculate* while it is
+not calculated, out of date or to verify (*Calculate all* with one setup, *Calculate setup* with
+two or more, and then *Calculate all* beside every state's buttons), *Simulate* and *Export
+G-code…* once it is judged (*Export G-code…* disabled with the lock while verification failed,
+and offered too while it is out of date, where it asks to recalculate first, D61). Space plays back
+only while the bar offers *Simulate*.
 
 **The layout's guard rails.** No state of the job and no text can take the 3D view's room: it keeps
 at least `theme::size::view_min` (two fifths of the window each way, at least 320 × 240 points),
@@ -1622,15 +1637,14 @@ at least `theme::size::view_min` (two fifths of the window each way, at least 32
 beyond `theme::size::canvas_min`. The ribbon and the status bar have fixed heights in every state:
 the ribbon's groups stay in one row (icon-only buttons in a narrow window, `theme::ribbon_compact`,
 the name in tooltip and accessibility label), and the status bar's slots depend on its width alone
-(`status_bar::slots`, the job's status and the export state first). Text longer than its room is cut
+(`status_bar::slots`, the job's status first), and so does the program bar. Text longer than its room is cut
 with an ellipsis, whole in its tooltip, never wrapped a letter per line. The least window is 800 ×
 600; `layout_tests` check these sizes after every scripted step (`Script::checked`) at 800 × 600,
 1280 × 800 and 1920 × 1080.
 
 **The ribbon** (`ribbon.rs`, `ribbon_tests.rs`) holds tools: buttons that act on the job (create an
-element, undo, calculate, export) or open a file, a window or a dialog. It shows no state of the
-job: no status line, verdict, export state or last result beside a button, in a group or in the
-strip. The job's state decides only whether a tool is enabled, with the reason in its tooltip, and
+element, undo) or open a file, a window or a dialog. It shows no state of the job: no status line,
+verdict, export state or last result beside a button or in a group. The job's state decides only whether a tool is enabled, with the reason in its tooltip, and
 which one button is in the accent. No text field, drop-down or checkbox: what a tool needs typed or
 chosen is in the inspector (a new job is for the Preferences' default machine, else the library's
 first, changed on the Machine node; a part is read in the units its file states, STL in mm, changed
@@ -1640,16 +1654,17 @@ description. A new part, setup or operation starts from a ribbon button, which o
 the inspector or the file dialog; a new tool from *Add tool* or from the tool library (its window's
 *Add to job*, an operation's Tool choice). A button that only selects a node of the job tree or only
 opens a tab of the bottom panel is no tool and is not in the ribbon. One action has one name
-wherever it appears. At most one button is in the accent, the next step of the job's state
-(`Shell::ribbon_primary`), and never a disabled one. Every tooltip says in plain words what the
+wherever it appears. At most one button of the window is in the accent, the next step of the job's
+state (`Shell::primary`: *New job* or *Import part…* in the ribbon, *Calculate* or *Export G-code…*
+in the program bar), and never a disabled one. Every tooltip says in plain words what the
 action does, then why it is disabled, its keys, and last, dimmed, the commands it runs (D60).
 
 **The status bar** (`status_bar.rs`) holds the job-wide context and state and does nothing: the
 job's status (the command running while one runs, else how many operations are out of date, failed
-or not verified, in the verdicts' colours), the active setup's export state with why it is locked,
-the display units, the bounding boxes of the part and the stock, the machine, its controller dialect
-and its axes. It has no button: what clears a state is the ribbon's (*Calculate all*, *Calculate
-setup*) or the job tree's.
+or not verified, in the verdicts' colours), the display units, the bounding boxes of the part and
+the stock, the machine, its controller dialect and its axes. The selected setup's export state is
+the program bar's. It has no button: what clears a state is the program bar's (*Calculate all*,
+*Calculate setup*) or the job tree's.
 
 **The job tree** (`job_tree.rs`, D56) is the navigation model and the setup selector, in the order
 work is done in the shop: the Job; Machine; Tools, each marked linked to the user's tool library,

@@ -284,7 +284,6 @@ fn export_picks_the_output_file() {
     let mut f = Fixture::new(None);
     f.click("Example: 07-pocket-rect");
     f.click("Calculate all");
-    f.click("Export");
     let from = f.log_len();
     f.dialog.pick("/w/out/pocket");
     f.click("Export G-code…");

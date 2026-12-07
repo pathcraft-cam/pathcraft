@@ -67,7 +67,7 @@ fn path(p: &Path) -> &str {
 /// The M2 exit criterion "a scripted UI test builds the M1 pocket job from scratch; its G-code
 /// is byte-identical to the CLI result": the shell builds `corpus/07-pocket-rect` from a new
 /// job through its editors (`harness::build_pocket_job`), calculates it and exports it through
-/// the Export tab; `pathcraft-cli run` on the corpus job writes the same bytes, and so does
+/// the program bar; `pathcraft-cli run` on the corpus job writes the same bytes, and so does
 /// `pathcraft-cli run` on the job file the UI saved. Both equal the corpus golden.
 #[test]
 fn the_scripted_ui_builds_the_pocket_job_byte_identical_to_the_cli() {
@@ -85,9 +85,8 @@ fn the_scripted_ui_builds_the_pocket_job_byte_identical_to_the_cli() {
     let mut s = Script::new(&mut h);
     build_pocket_job(&mut s, path(&corpus.join("part.dxf"))).unwrap();
     s.click("Calculate all");
-    s.click("Export");
     s.pick_file("Export G-code…", path(&ui_nc));
-    // What it wrote is the export's toast (the Export tab shows no state, D62).
+    // What it wrote is the export's toast (D62).
     s.h.get_by_label_contains("ui.nc: T1, ");
     s.click("Job");
     s.pick_file("Save as…", path(&ui_job));
