@@ -1010,32 +1010,32 @@ impl Adaptive {
 
 /// V-carving of the selected regions of a 2D part with a V-bit: the tool follows each region's
 /// medial axis (its centre lines) at the depth where the bit is as wide as the region, so its
-/// flanks cut the drawn outline at the stock top and sloped walls below it, and sharp corners
-/// stay sharp. The depth at a place where the region is `w` wide is `(w − tip_d) / 2 /
-/// tan(angle / 2)` below the stock top. The carving starts at the stock top: a `heights.top`
-/// other than it is `unsupported`.
+/// flanks cut the drawn outline `start_depth` below the stock top (default: at the top) and
+/// sloped walls below it, and sharp corners stay sharp. The depth at a place where the region
+/// is `w` wide is `start_depth + (w − tip_d) / 2 / tan(angle / 2)` below the stock top. The
+/// carving counts from the stock top: a `heights.top` other than it is `unsupported`.
 ///
 /// The depth is limited by the bit's cutting depth (the height of its cone, at most its flute
-/// length) and by `heights.bottom` when given (the operation's maximum depth; default: none).
-/// Where the region is wider than the bit cuts at the limit, the tool follows the centre line at
-/// the limit and the walls beside it are not cut: each such place is a warning
-/// (`depth_limited`, `unreachable`). `heights.step_down` cuts in passes that far apart
-/// (default: one pass at full depth). The allowances do not apply, and the tool enters by
-/// plunging: a ramp or helix entry and leads are `unsupported`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+/// length) and by `heights.bottom` when given (the operation's maximum depth; default: none),
+/// both measured from the stock top. Where the region is wider than the bit cuts at the limit,
+/// the tool follows the centre line at the limit and the walls beside it are not cut: each such
+/// place is a warning (`depth_limited`, `unreachable`). `heights.step_down` cuts in passes that
+/// far apart (default: one pass at full depth). The allowances do not apply, and the tool
+/// enters by plunging: a ramp or helix entry and leads are `unsupported`.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Vcarve {
     /// Flat-bottom mode: `heights.bottom` (then required) is the carving's flat floor instead
     /// of a depth limit. Where a region is wider than the bit cuts at the floor's depth `F`
     /// (the stock top less `heights.bottom`), the bit follows the outline at the distance
-    /// `tip_d / 2 + F · tan(angle / 2)` with its tip on the floor, so its flank cuts the wall
-    /// from the outline down to the floor; where the region is narrower (and into every sharp
-    /// corner) it follows the centre line at the depth it fits, as without the mode. The bit
-    /// does not clear the floor. That is the work of the setup's operations before this one,
-    /// with end mills on the same curves:
+    /// `tip_d / 2 + (F − start_depth) · tan(angle / 2)` with its tip on the floor, so its flank
+    /// cuts the wall from the outline down to the floor; where the region is narrower (and into
+    /// every sharp corner) it follows the centre line at the depth it fits, as without the
+    /// mode. The bit does not clear the floor. That is the work of the setup's operations
+    /// before this one, with end mills on the same curves:
     ///
     /// - a `pocket` with the same `heights.bottom` and `heights.allowance_xy` of
-    ///   `F · tan(angle / 2)`, which keeps the end mill off the sloped walls;
+    ///   `(F − start_depth) · tan(angle / 2)`, which keeps the end mill off the sloped walls;
     /// - for the corners that end mill cannot enter, a `pocket` with `rest` and a smaller end
     ///   mill, with the same bottom and allowance.
     ///
@@ -1047,6 +1047,37 @@ pub struct Vcarve {
     /// cuts deeper than the step. Default: false.
     #[serde(default, skip_serializing_if = "is_false")]
     pub flat_bottom: bool,
+    /// How far below the stock top (mm, at least 0) the walls meet the regions' outlines; the
+    /// cone cuts above that depth too, into the material beside the outline, up to the stock
+    /// top. With a start depth `S` the tip runs `S + (r − tip_d / 2) / tan(angle / 2)` deep
+    /// where the region's clearance (the distance from the centre line to the outline) is `r`,
+    /// and the carving at a depth `z` above `S` is the region grown by `(S − z) · tan(angle / 2)`:
+    /// the walls go on at the bit's angle past the outline up to the stock top. Below `S` it is
+    /// the region shrunk by `(z − S) · tan(angle / 2)`, as a carving from the top is. The depth
+    /// limits and the flat floor are measured from the stock top, so the start depth moves only
+    /// the walls; it must lie above both, else nothing is left to carve.
+    ///
+    /// This is the plug of an inlay (D79): carved around the mirrored design (the design's
+    /// shapes are islands of the region), the material that stands at the depth `z < S` is the
+    /// design shrunk by `(S − z) · tan(angle / 2)`, which is the pocket's (a carving from the
+    /// top of the design, with a floor `Df` deep) at the depth `S − z`. With the plug's start
+    /// depth `S = Df − glue_gap` and the plug turned over into the pocket, the walls meet and
+    /// the plug's face stays `glue_gap` above the pocket's floor. Corners, for a sharp bit:
+    ///
+    /// - a sharp convex corner of the design stays sharp on the plug at every depth: the
+    ///   region's reflex corner there stays sharp as the region grows (equally, a corner of the
+    ///   design rounded with a radius below the shrinking comes out sharp), as the pocket's
+    ///   convex corner stays sharp as it shrinks;
+    /// - a concave corner of the design is rounded on the plug with the radius `(S − z) ·
+    ///   tan(angle / 2)` about the drawn corner, the radius of the pocket's corner at the depth
+    ///   `S − z`: the two meet as the walls do.
+    ///
+    /// A tip flat of radius `a` leaves material on the plug's concave corners where that radius
+    /// is below `a`, and rounds the pocket's convex corners with `a` at every depth while the
+    /// plug's stay sharp: a pocket and plug cut with a flat-tipped bit meet at the corners
+    /// before the walls do. Default: 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub start_depth: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]

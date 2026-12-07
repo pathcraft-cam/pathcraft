@@ -1,8 +1,8 @@
 //! The flat-bottom V-carving's editor preset (M5.8). A carving with `vcarve.flat_bottom` cuts
 //! only the walls: the floor is cleared by the setup's operations before it, end mills on the
 //! same curves (architecture §3, the `vcarve` row). Those are a `pocket` down to the carving's
-//! Bottom with the wall allowance `F · tan(angle / 2)` (`F` the floor's depth below the stock
-//! top, `angle` the V-bit's), which keeps the end mill off the sloped walls, and a `rest` pocket
+//! Bottom with the wall allowance `(F − S) · tan(angle / 2)` (`F` the floor's depth below the
+//! stock top, `S` the carving's start depth, `angle` the V-bit's), which keeps the end mill off the sloped walls, and a `rest` pocket
 //! with a smaller end mill for the corners the first cannot enter.
 //!
 //! The carving's editor works that allowance out from its bit and its floor, as saved, and
@@ -112,7 +112,12 @@ pub(crate) fn floor_of(job: &Value, op: &Value, stock_top: Option<f64>) -> Resul
     if depth <= 0.0 {
         return Err("The floor is not below the stock top".to_owned());
     }
-    let Some(allowance) = wall_allowance(depth, angle) else {
+    // A start depth moves the walls down, and the floor's edge out with them.
+    let start = op["kind"]["vcarve"]["start_depth"].as_f64().unwrap_or(0.0);
+    if !(start.is_finite() && start < depth) {
+        return Err("The floor is not below the Start depth".to_owned());
+    }
+    let Some(allowance) = wall_allowance(depth - start, angle) else {
         return Err(format!(
             "The V-bit's angle {angle}° gives no wall allowance"
         ));

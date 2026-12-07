@@ -1145,6 +1145,7 @@ impl Job {
             }
             OpKind::Vcarve(v) => {
                 self.vcarve_fields(e, at, op);
+                e.non_negative(ptr(&ptr(&kind, "vcarve"), "start_depth"), v.start_depth);
                 if v.flat_bottom && op.heights.bottom.is_none() {
                     e.invalid(
                         ptr(&ptr(at, "heights"), "bottom"),
