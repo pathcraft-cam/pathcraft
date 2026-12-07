@@ -146,7 +146,8 @@ crates/{geom,mesh,tool,kin,job,ir,import,strategy,nest,linking,post,gcode,refere
 apps/pathcraft/         # desktop app (L7)
 apps/pathcraft-cli/     # CLI, including `pathcraft-cli mcp` (L7)
 oracle/                 # pathcraft-oracle crate + tolerances.json   [ORACLE]
-corpus/<part>/          # reference parts + expect.json              (floors only rise)
+corpus/<part>/          # reference parts + expect.json  (floors only rise, but for an owner-approved
+                        # lowering its `lowered` list records, D86; corpus/README.md)
 tests/golden/<case>/    # expected.nc (expected.T<n>.nc per tool), expected.verify.json;
                         # <dialect>/ the same on each other dialect of the build
 machines/               # machine definition data (*.json)

@@ -284,13 +284,15 @@ fn a_pocket_on_the_carvings_curves_keeps_its_allowance() {
 }
 
 #[test]
-fn the_start_depth_is_zero_until_the_job_has_it() {
-    let ops = format!(
-        "[{}]",
-        op("carve", "v", r#"{ "vcarve": {} }"#, "{}", r#""all""#)
-    );
-    assert_eq!(
-        start_depth(&carving_job(0.0, &ops).setups[0].operations[0]),
-        0.0
-    );
+fn the_start_depth_is_read_from_the_job() {
+    let read = |kind: &str| {
+        let ops = format!("[{}]", op("carve", "v", kind, "{}", r#""all""#));
+        let c = cuts(&carving_job(0.0, &ops), &drawing()).unwrap();
+        match &c[0].removal {
+            Removal::Carve(k) => k.start_depth,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(read(r#"{ "vcarve": {} }"#), 0.0);
+    assert_eq!(read(r#"{ "vcarve": { "start_depth": 0.75 } }"#), 0.75);
 }
