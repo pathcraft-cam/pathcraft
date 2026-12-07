@@ -367,9 +367,11 @@ fn a_step_down_cuts_the_walls_level_by_level() {
 }
 
 /// The floor material no tool reached is a warning with its location. The exit criterion's
-/// test: with the clearing pocket alone its end mill leaves the floor's four corners, each a
-/// warning near that corner; the corner cleanup (a `rest` pocket with a smaller end mill)
-/// takes them, and the warnings go; without any operation before, the whole floor stands.
+/// test: with a 6 mm clearing pocket alone its end mill leaves the floor's four corners, more
+/// than [`crate::vcarve::flat::CORNER`] deep, each a warning near that corner; the corner cleanup (a `rest`
+/// pocket with a smaller end mill) takes them, and the warnings go; without any operation
+/// before, the whole floor stands. A 3 mm pocket's corners the bit carves itself
+/// (`a_flat_carving_carves_the_corners_its_pocket_left`).
 #[test]
 fn floor_material_no_tool_reached_is_a_warning_with_its_location() {
     const F: f64 = 2.0;
@@ -399,11 +401,11 @@ fn floor_material_no_tool_reached_is_a_warning_with_its_location() {
         "{}",
         none[0].message
     );
-    // The clearing pocket (a 3 mm end mill): the four corners of the floor, r²·(1 − π/4) each.
-    let clear = pocket_cut(&curves, 3.0, F, inset, &[]);
+    // The clearing pocket (a 6 mm end mill): the four corners of the floor, r²·(1 − π/4) each.
+    let clear = pocket_cut(&curves, 6.0, F, inset, &[]);
     let corners = unreachable(vec![clear.clone()]);
     assert_eq!(corners.len(), 4, "{corners:#?}");
-    let corner_area = 1.5 * 1.5 * (1.0 - m::PI / 4.0);
+    let corner_area = 3.0 * 3.0 * (1.0 - m::PI / 4.0);
     let mut seen = [false; 4];
     for d in &corners {
         let a: f64 = d
@@ -426,7 +428,7 @@ fn floor_material_no_tool_reached_is_a_warning_with_its_location() {
             if xy[0] > 15.0 { 30.0 - inset } else { inset },
             if xy[1] > 8.0 { 16.0 - inset } else { inset },
         );
-        assert!((v(xy[0], xy[1]) - corner).length() < 0.6, "{}", d.message);
+        assert!((v(xy[0], xy[1]) - corner).length() < 1.2, "{}", d.message);
     }
     assert_eq!(seen, [true; 4]);
     // With the corner cleanup (a 1 mm end mill, `rest`): what is left is below the smallest
@@ -436,6 +438,120 @@ fn floor_material_no_tool_reached_is_a_warning_with_its_location() {
     let crumb = 0.5 * 0.5 * (1.0 - m::PI / 4.0);
     assert!(crumb < std::hint::black_box(crate::rest::MIN_AREA));
     assert_eq!(unreachable(vec![clear, cleanup]), vec![]);
+}
+
+/// The review of #418: material no level of the corner passes comes near is no carved floor.
+/// A pocket that leaves an island's foot standing in mid-floor (its curves have the island, the
+/// carving's do not): the bit carves the floor's corners, and the island's foot, far from the
+/// offset curve, is a warning with its place, as before the corner passes.
+#[test]
+fn floor_material_no_level_comes_near_is_still_reported() {
+    const F: f64 = 2.0;
+    let outer = rect(0.0, 0.0, 30.0, 16.0);
+    let island = rect(12.0, 5.0, 18.0, 11.0);
+    for (angle, tip_d) in [(60.0, 0.0), (90.0, 0.4)] {
+        let probe = flat_ctx(vec![outer.clone()], vbit(angle, tip_d), F, vec![]);
+        let (t, a) = cone(&probe);
+        let clear = pocket_cut(&[outer.clone(), island.clone()], 1.0, F, F * t + a, &[]);
+        let p = carve_flat(&flat_ctx(
+            vec![outer.clone()],
+            vbit(angle, tip_d),
+            F,
+            vec![clear],
+        ))
+        .unwrap();
+        let floor: Vec<&Diagnostic> = p
+            .diagnostics
+            .iter()
+            .filter(|d| d.message.contains("flat floor"))
+            .collect();
+        assert_eq!(floor.len(), 1, "{angle}/{tip_d}: {:#?}", p.diagnostics);
+        let m = &floor[0].message;
+        let area: f64 = m
+            .strip_prefix("about ")
+            .and_then(|s| s.split(' ').next())
+            .and_then(|s| s.parse().ok())
+            .unwrap();
+        assert!(area > 36.0, "{angle}/{tip_d}: {m}");
+        let xy: Vec<f64> = m
+            .rsplit("near ")
+            .next()
+            .unwrap()
+            .trim_matches(|ch| ch == '(' || ch == ')')
+            .split(", ")
+            .map(|s| s.parse().unwrap())
+            .collect();
+        assert!(
+            (v(xy[0], xy[1]) - v(15.0, 8.0)).length() < 1.0,
+            "{angle}/{tip_d}: {m}"
+        );
+    }
+}
+
+/// The bit carves the corners of the floor its clearing pocket left (`flat` module docs, "The
+/// floor's corners"): after a 3 mm pocket alone nothing is reported, and every point of the
+/// corners' material is cut to within [`crate::vcarve::flat::RIDGE`] of the floor, by tips that stay where the
+/// cone keeps off the walls (at least a + F·tan θ from the outline). The same for a bit with a
+/// tip flat, whose ring the pocket leaves to it.
+#[test]
+fn a_flat_carving_carves_the_corners_its_pocket_left() {
+    const F: f64 = 2.0;
+    let curves = vec![rect(0.0, 0.0, 30.0, 16.0)];
+    // (angle, tip diameter, start depth S): the walls start S down, so the floor's edge and
+    // the offset curve lie (F − S)·tan θ in.
+    for (angle, tip_d, start) in [
+        (60.0, 0.0, 0.0),
+        (90.0, 0.0, 0.0),
+        (90.0, 0.4, 0.0),
+        (60.0, 0.0, 0.5),
+    ] {
+        let probe = flat_ctx(curves.clone(), vbit(angle, tip_d), F, vec![]);
+        let (t, a) = cone(&probe);
+        let walls = walls(&probe);
+        let w = (F - start) * t;
+        let clear = pocket_cut(&curves, 3.0, F, w + a, &[]);
+        let c = flat_ctx(curves.clone(), vbit(angle, tip_d), F, vec![clear]);
+        let p = plan(
+            &OpKind::Vcarve(Vcarve {
+                flat_bottom: true,
+                start_depth: start,
+            }),
+            &c,
+        )
+        .unwrap();
+        let case = format!("{angle}/{tip_d}/S {start}");
+        // (A tip flat also leaves the outline's sharp corners: a warning of its own.)
+        assert!(
+            !p.diagnostics
+                .iter()
+                .any(|d| d.message.contains("flat floor")),
+            "{case}: {:#?}",
+            p.diagnostics
+        );
+        let tips = positions(&p, 0.001);
+        let keep = a + w + margin(t);
+        for q in &tips {
+            assert!(
+                clearance(&walls, q.xy()) >= keep - 1e-6 || q.z > -F + 1e-9,
+                "{case}: a tip on the floor at {q}, nearer the outline than {keep}"
+            );
+        }
+        // The 3 mm tool's leftover in the floor's corner at (keep, keep): out to
+        // 1.5·(√2 − 1) along the bisector, 1.5·(1 − sin 45°) from the floor's edges.
+        let lo = v(keep, keep);
+        for (sx, sy) in scatter(400) {
+            let q = lo + v(0.65 * sx, 0.65 * sy);
+            let centre = lo + v(1.5, 1.5);
+            if (q - centre).length() < 1.5 {
+                continue;
+            }
+            let got = carved(&tips, t, a, q);
+            assert!(
+                got >= F - crate::vcarve::flat::RIDGE - 1e-6,
+                "{case}: at {q} the floor's corner is cut to {got}, not {F}"
+            );
+        }
+    }
 }
 
 /// A tip flat clears the ring it runs in: a pocket that leaves that ring to the bit (its

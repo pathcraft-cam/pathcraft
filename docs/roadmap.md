@@ -382,8 +382,10 @@ Blocked by: —
 Goal: the owner's review of 2026-12-04 on `corpus/17-hemisphere-r25` (D77), taken before the
 open M5 packages.
 
-- **Hiding vs. switching off.** The eye means shown in the 3D view, for operations and parts
-  alike. It is view state, not the job's: no undo step, no status change. Whether an operation
+- **Hiding vs. switching off.** The eye means shown in the 3D view, for operations, parts, the
+  stock and the tree's groups alike (a group's eye hides its rows, each keeping its own; the 3D
+  view's header has no Part and Stock checkboxes). It is view state, not the job's: no undo
+  step, no status change. Whether an operation
   is in the program is a switch of its own, the operation's `enabled` (this replaces M2d.4's
   eye).
 - **Out of date.** A change marks out of date only the operations whose plan it changes, and
@@ -1052,10 +1054,11 @@ Items that belong to no work package yet. Remove an item when a package takes it
   depth-limited section and a tip flat are checked by the strategy's own tests against the
   distance to the outline; a model of such a carving for the oracle (a cone's facets on the
   right side of the surface, a groove of the limited depth) is not built.
-- Flat-bottom mode (`vcarve.flat_bottom`): the bit clears no floor. What the end mills leave
-  in the floor's corners stays, under the slope the bit's offset pass cuts over it, and is
-  reported; passes of the bit that would lower it (along the floor corners' bisectors, or
-  offset passes of a tip flat) are not built. The clearing pockets take their wall allowance
+- Flat-bottom mode (`vcarve.flat_bottom`): the bit clears no floor beyond its corners. What
+  the end mills leave beyond the corner allowance (`strategy::vcarve::flat::CORNER`) or a
+  step of the bit stays, under the slope the bit's offset pass cuts over it, and is reported; the
+  bit's corner passes run at a spacing of a sharp tip's (0.01 mm at 90°), and offset passes
+  of a tip flat that would clear wider floor are not built. The clearing pockets take their wall allowance
   `F·tan(angle/2)` as a number in `heights.allowance_xy` (the editor's preset works it out):
   nothing derives it from the bit, and a pocket cut with too small an allowance is found by
   the oracle against `verify_part`, not by the plan. The pockets keep the full allowance on

@@ -65,7 +65,14 @@ fn loops(
     direction: CutDirection,
     off: f64,
 ) -> Vec<Vec<Vec2>> {
-    tool_loops(curves, &Selection::All, side, direction, off, "/op").unwrap()
+    tool_loops(curves, &Selection::All, side, direction, off, "/op")
+        .unwrap()
+        .into_iter()
+        .map(|l| {
+            assert!(l.owners.is_none(), "one region per loop here");
+            l.pts
+        })
+        .collect()
 }
 
 #[test]
@@ -215,4 +222,425 @@ fn open_curves_get_no_tabs() {
     )
     .unwrap()];
     assert!(loops(&open, ProfileSide::On, CutDirection::Climb, 0.0).is_empty());
+}
+
+/// The tabs `place_on_loop` gives every loop of a profile of `curves` (6 mm tool), by region
+/// and loop order.
+fn tabs_of(
+    curves: &[Polyline],
+    side: ProfileSide,
+    direction: CutDirection,
+    count: u32,
+    width: f64,
+) -> Vec<Vec<Vec2>> {
+    let mut work = 0;
+    tool_loops(curves, &Selection::All, side, direction, 3.001, "/op")
+        .unwrap()
+        .iter()
+        .flat_map(|l| seats::place_on_loop(l, 3.0, count, width, &mut work).unwrap())
+        .collect()
+}
+
+/// Whether span `s` runs straight from `a` to `b`.
+fn runs(s: &[Vec2], a: Vec2, b: Vec2) -> bool {
+    close(s[0], a, 1e-6)
+        && close(*s.last().unwrap(), b, 1e-6)
+        && (polyline_length(s) - (b - a).length()).abs() < 1e-6
+}
+
+/// Issue #333's parts: two 10 × 20 mm rectangles 4 mm apart, closer than the 6 mm tool.
+fn two_close_parts() -> [Polyline; 2] {
+    [
+        closed(&[(0.0, 0.0), (10.0, 0.0), (10.0, 20.0), (0.0, 20.0)]),
+        closed(&[(14.0, 0.0), (24.0, 0.0), (24.0, 20.0), (14.0, 20.0)]),
+    ]
+}
+
+#[test]
+fn two_close_parts_share_one_loop_and_each_keeps_its_tabs_on_its_own_stretch() {
+    let parts = two_close_parts();
+    let ls = tool_loops(
+        &parts,
+        &Selection::All,
+        ProfileSide::Outside,
+        CutDirection::Climb,
+        3.001,
+        "/op",
+    )
+    .unwrap();
+    assert_eq!(ls.len(), 1, "one loop around both");
+    let owners = ls[0].owners.as_ref().expect("a shared loop");
+    assert!(owners.contains(&0) && owners.contains(&1));
+    // Two 10 mm tabs each: every corner of a part is a quarter arc of radius 3.001 (a barrier:
+    // 3·π/2 mm of wall, more than a quarter of the width), and so is the notch where the two
+    // parts' arcs meet above and below the gap. A part's seats are its 10 mm top and bottom
+    // sides and its 20 mm outer side; its tabs, centred a quarter and three quarters along its
+    // runs, move from the arcs to its top and bottom sides, filling them. Climb runs clockwise.
+    let tabs = tabs_of(&parts, ProfileSide::Outside, CutDirection::Climb, 2, 10.0);
+    assert_eq!(tabs.len(), 4, "{tabs:?}");
+    let want = [
+        (v(0.0, 23.001), v(10.0, 23.001)),
+        (v(14.0, 23.001), v(24.0, 23.001)),
+        (v(24.0, -3.001), v(14.0, -3.001)),
+        (v(10.0, -3.001), v(0.0, -3.001)),
+    ];
+    for (a, b) in want {
+        assert!(
+            tabs.iter().any(|s| runs(s, a, b)),
+            "no tab {a:?} → {b:?}: {tabs:?}"
+        );
+    }
+    // Conventional runs the other way round, over the same places.
+    let conv = tabs_of(
+        &parts,
+        ProfileSide::Outside,
+        CutDirection::Conventional,
+        2,
+        10.0,
+    );
+    for (a, b) in want {
+        assert!(
+            conv.iter().any(|s| runs(s, b, a)),
+            "no tab {b:?} → {a:?}: {conv:?}"
+        );
+    }
+}
+
+#[test]
+fn a_run_through_the_loops_start_is_one_run_measured_from_its_own_start() {
+    // One 5 mm tab each: a part's runs are measured from where its run begins, at a notch, so
+    // its tab goes halfway round, to the middle of its outer side. The left part's run passes
+    // through the loop's start (the middle of the first 20 mm side), and its tab with it.
+    let tabs = tabs_of(
+        &two_close_parts(),
+        ProfileSide::Outside,
+        CutDirection::Climb,
+        1,
+        5.0,
+    );
+    assert_eq!(tabs.len(), 2, "{tabs:?}");
+    assert!(
+        tabs.iter()
+            .any(|s| runs(s, v(-3.001, 7.5), v(-3.001, 12.5)) && s.len() == 3),
+        "{tabs:?}"
+    );
+    assert!(
+        tabs.iter()
+            .any(|s| runs(s, v(27.001, 12.5), v(27.001, 7.5))),
+        "{tabs:?}"
+    );
+}
+
+#[test]
+fn a_tab_on_a_corner_moves_to_the_nearest_place_in_a_seat() {
+    // A 30 × 20 rectangle cut outside with three 6 mm tabs: L = 100 + 2π·3.001, centres at
+    // L/6, L/2 and 5L/6 from the middle of a 30 mm side. The first and last fall across a
+    // corner arc (a barrier) and move to the short sides' ends nearest them; the middle one
+    // lies in the middle of the opposite long side and stays.
+    let rect = [closed(&[
+        (0.0, 0.0),
+        (30.0, 0.0),
+        (30.0, 20.0),
+        (0.0, 20.0),
+    ])];
+    let tabs = tabs_of(&rect, ProfileSide::Outside, CutDirection::Climb, 3, 6.0);
+    assert_eq!(tabs.len(), 3);
+    let side = |s: &Vec<Vec2>| {
+        s.iter().all(|p| (p.x + 3.001).abs() < 1e-6)
+            || s.iter().all(|p| (p.x - 33.001).abs() < 1e-6)
+    };
+    let ys = |s: &Vec<Vec2>| {
+        let (a, b) = (
+            s[0].y.min(s.last().unwrap().y),
+            s[0].y.max(s.last().unwrap().y),
+        );
+        (a, b)
+    };
+    let (first, mid, last) = (&tabs[0], &tabs[1], &tabs[2]);
+    for t in [first, last] {
+        assert!(side(t), "{t:?}");
+        let (a, b) = ys(t);
+        assert!(
+            (a.abs() < 1e-6 && (b - 6.0).abs() < 1e-6)
+                || ((a - 14.0).abs() < 1e-6 && (b - 20.0).abs() < 1e-6),
+            "a short side's end: {t:?}"
+        );
+    }
+    // The long side opposite the one the loop starts on.
+    let l = &loops(&rect, ProfileSide::Outside, CutDirection::Climb, 3.001)[0];
+    let opposite = if l[0].y > 10.0 { -3.001 } else { 23.001 };
+    assert!(close(centre(mid), v(15.0, opposite), 1e-6), "{mid:?}");
+}
+
+/// Issue #333 end to end: the job of two close parts with two 10 mm tabs each, the tabs the
+/// reference rebuilds handed to the oracle as the engine hands them, and a program that cuts
+/// the shared loop 6 mm deep and leaves its tabs where the placement rule puts them (each
+/// part's top and bottom sides, as in the test above), `tab_z` high.
+fn verify_two_close_parts(tab_z: &dyn Fn(usize) -> f64) -> pathcraft_oracle::Report {
+    use pathcraft_oracle as o;
+    let parts = two_close_parts();
+    let m = pathcraft_job::Machine::from_json(include_str!(
+        "../../../../machines/generic-grbl-300x300.json"
+    ))
+    .unwrap();
+    let machines = std::collections::BTreeMap::from([(m.id.clone(), m)]);
+    let job = pathcraft_job::Job::from_json(
+        &format!(
+            r#"{{
+        "schema": "pathcraft.job/1", "meta": {{ "name": "two close parts" }},
+        "machine": {{ "ref": {{ "id": "generic-grbl-300x300" }} }},
+        "tools": [{{ "id": "flat6", "tool": {{
+            "number": 1, "name": "6 mm flat", "cutter": {{ "kind": "flat", "d": 6 }},
+            "flute_length": 20, "shank_d": 6, "stickout": 30, "gauge_length": 70,
+            "flutes": 2, "center_cutting": true }} }}],
+        "parts": [{{ "id": "p", "source": {{ "path": "p.dxf", "sha256": "{}", "format": "dxf" }} }}],
+        "setups": [{{
+            "id": "top",
+            "stock": {{ "shape": {{ "box": {{ "min": [0, 0, 0], "max": [44, 40, 6] }} }},
+                        "material": "aluminium" }},
+            "wcs": {{ "register": "G54", "origin": {{ "stock_corner":
+                {{ "x": "min", "y": "min", "z": "top" }} }} }},
+            "operations": [{{
+                "id": "cut", "tool": "flat6",
+                "kind": {{ "profile": {{ "side": "outside",
+                    "tabs": {{ "count": 2, "width": 10, "height": 1.5 }} }} }},
+                "feeds": {{ "rpm": 18000, "cut": 1200, "plunge": 300 }},
+                "heights": {{ "bottom": -6 }}
+            }}]
+        }}]
+    }}"#,
+            "0".repeat(64)
+        ),
+        &machines,
+    )
+    .unwrap();
+    // The drawing in the workpiece frame; the stock runs 10 mm around the parts.
+    let view = |_: &str| {
+        Some(crate::PartView {
+            curves: Some(&parts[..]),
+            top: 0.0,
+        })
+    };
+    let tabs = setup_tabs(&job, 0, &view).unwrap();
+    assert_eq!(tabs.len(), 4);
+    assert!(tabs.iter().all(|t| (t.top + 4.5).abs() < 1e-12));
+    let mut ignore: Vec<o::IgnoreRegion> = tabs
+        .iter()
+        .map(|t| o::IgnoreRegion {
+            shape: o::RegionShape::Tab {
+                span: t.span.iter().map(|p| [p.x, p.y]).collect(),
+                radius: t.radius,
+            },
+            top: Some(t.top),
+        })
+        .collect();
+    // The frame beyond the slot's box, which this program never cuts, so that what a tab
+    // leaves stands apart from it.
+    ignore.push(o::IgnoreRegion {
+        shape: o::RegionShape::Polygon(vec![
+            [-10.0, -10.0],
+            [34.0, -10.0],
+            [34.0, 30.0],
+            [-10.0, 30.0],
+            [-10.0, -10.0],
+            [-6.0, -6.0],
+            [-6.0, 26.0],
+            [30.0, 26.0],
+            [30.0, -6.0],
+            [-6.0, -6.0],
+        ]),
+        top: None,
+    });
+
+    // The program: the loop at Z −6, over each tab's side at `tab_z(tab)`. The tabs are the
+    // parts' top and bottom sides (their straight edges of the loop), numbered in loop order.
+    let l = &tool_loops(
+        &parts,
+        &Selection::All,
+        ProfileSide::Outside,
+        CutDirection::Climb,
+        3.001,
+        "/op",
+    )
+    .unwrap()[0]
+        .pts;
+    let tab_of = |a: Vec2, b: Vec2| -> Option<usize> {
+        let on = |y: f64| (a.y - y).abs() < 1e-9 && (b.y - y).abs() < 1e-9;
+        // Within the side (a tab side may come as more than one edge of the loop).
+        let span = |x0: f64, x1: f64| {
+            let (lo, hi) = (a.x.min(b.x), a.x.max(b.x));
+            lo >= x0 - 1e-9 && hi <= x1 + 1e-9 && hi > lo
+        };
+        [
+            on(23.001) && span(0.0, 10.0),
+            on(23.001) && span(14.0, 24.0),
+            on(-3.001) && span(14.0, 24.0),
+            on(-3.001) && span(0.0, 10.0),
+        ]
+        .iter()
+        .position(|&t| t)
+    };
+    let f = |x: f64| format!("{x:.4}");
+    let mut g = String::from("G21\nG17 G90 G91.1 G94\nG54\nG0 Z5\nM3 S18000\n");
+    g += &format!("G0 X{} Y{}\nG1 Z-6 F300\n", f(l[0].x), f(l[0].y));
+    let mut path = l.clone();
+    path.push(l[0]);
+    let mut lifted = std::collections::BTreeSet::new();
+    for w in path.windows(2) {
+        match tab_of(w[0], w[1]) {
+            Some(t) => {
+                lifted.insert(t);
+                g += &format!("G1 Z{} F300\n", f(tab_z(t)));
+                g += &format!("G1 X{} Y{} F1000\n", f(w[1].x), f(w[1].y));
+                g += "G1 Z-6 F300\n";
+            }
+            None => g += &format!("G1 X{} Y{} F1000\n", f(w[1].x), f(w[1].y)),
+        }
+    }
+    assert_eq!(lifted.len(), 4, "every tab side lies on the loop");
+    g += "G0 Z5\nM5\nM30\n";
+
+    // The model: the two parts standing 6 mm high on the stock's floor, everything around them
+    // cut away (the reference's own derivation, as for a 2D job).
+    let stock = pathcraft_geom::Aabb3 {
+        min: pathcraft_geom::Vec3::new(-10.0, -10.0, -6.0),
+        max: pathcraft_geom::Vec3::new(34.0, 30.0, 0.0),
+    };
+    let ring =
+        |x0: f64, y0: f64, x1: f64, y1: f64| vec![v(x0, y0), v(x1, y0), v(x1, y1), v(x0, y1)];
+    let part = crate::derive::derived_part(
+        stock,
+        &[crate::derive::Cut {
+            removal: crate::derive::Removal::Inside(vec![
+                ring(-10.0, -10.0, 34.0, 30.0),
+                ring(0.0, 0.0, 10.0, 20.0),
+                ring(14.0, 0.0, 24.0, 20.0),
+            ]),
+            bottom: -6.0,
+            part: None,
+        }],
+    )
+    .unwrap();
+    let mut tools = std::collections::BTreeMap::new();
+    tools.insert(1, job.tools[0].tool.clone());
+    let lim = |name, min, max| o::AxisLimit {
+        name,
+        min: Some(min),
+        max: Some(max),
+        max_feed: 5000.0,
+    };
+    let input = o::VerifyInput {
+        part,
+        stock: o::StockShape::Box {
+            min: stock.min,
+            max: stock.max,
+        },
+        dialect: pathcraft_gcode::Profile::grbl_1_1(),
+        tools,
+        kinematics: pathcraft_kin::Chain::new(
+            ["X", "Y", "Z"]
+                .iter()
+                .zip([
+                    pathcraft_geom::Vec3::new(1.0, 0.0, 0.0),
+                    pathcraft_geom::Vec3::new(0.0, 1.0, 0.0),
+                    pathcraft_geom::Vec3::new(0.0, 0.0, 1.0),
+                ])
+                .map(|(n, d)| pathcraft_kin::Joint {
+                    name: (*n).into(),
+                    dir: pathcraft_geom::UnitVec3::new(d).unwrap(),
+                    kind: pathcraft_kin::JointKind::Linear { limits: None },
+                    max_feed: 5000.0,
+                    max_accel: 500.0,
+                })
+                .collect(),
+            &[],
+            &["X", "Y", "Z"],
+        )
+        .unwrap(),
+        limits: o::Limits {
+            axes: vec![
+                lim('X', -500.0, 500.0),
+                lim('Y', -500.0, 500.0),
+                lim('Z', -100.0, 100.0),
+            ],
+            max_cut_feed: 4000.0,
+            rpm_min: 1000.0,
+            rpm_max: 24000.0,
+            wcs_origin: Some(pathcraft_geom::Vec3::ZERO),
+        },
+        expect: o::Expectations {
+            allowance_xy: 0.0,
+            allowance_z: 0.0,
+            scallop_max: 0.01,
+            clearance: o::Clearance::Plane { z: 5.0 },
+            rapid_policy: o::RapidPolicy::Retract,
+            ignore_regions: ignore,
+        },
+        resolution: o::Resolution::owner(&o::Tolerances::owner().unwrap()),
+        start: pathcraft_geom::Vec3::new(0.0, 0.0, 5.0),
+        tessellation_tol: None,
+        fixtures: vec![],
+    };
+    o::verify(g.as_bytes(), &input)
+}
+
+/// The unexpected leftover found on a tab's side of the loop (within the tool radius of it):
+/// the frame outside the slot and the strip between the parts are leftover of their own.
+fn leftover_at_tabs(r: &pathcraft_oracle::Report) -> Vec<[f64; 3]> {
+    r.with_code(pathcraft_oracle::code::UNEXPECTED_LEFTOVER)
+        .filter_map(|f| f.at)
+        .filter(|p| {
+            let near_side = |y: f64| (p[1] - y).abs() <= 3.0;
+            let over_part = (0.0..=10.0).contains(&p[0]) || (14.0..=24.0).contains(&p[0]);
+            over_part && (near_side(23.001) || near_side(-3.001))
+        })
+        .collect()
+}
+
+#[test]
+fn the_tabs_of_two_close_parts_are_excused_and_hold_them() {
+    let r = verify_two_close_parts(&|_| -4.5);
+    assert_eq!(
+        leftover_at_tabs(&r),
+        Vec::<[f64; 3]>::new(),
+        "{:?}",
+        r.findings
+    );
+    assert!(
+        r.with_code(pathcraft_oracle::code::IGNORED_LEFTOVER)
+            .count()
+            > 0
+    );
+    assert_eq!(
+        r.with_code(pathcraft_oracle::code::PART_NOT_HELD).count(),
+        0,
+        "{:?}",
+        r.findings
+    );
+}
+
+#[test]
+fn a_tab_cut_too_low_or_left_too_high_there_is_still_reported() {
+    use pathcraft_oracle::code;
+    // Every tab 1 mm below its top: the parts are cut free at the tabs' top.
+    let low = verify_two_close_parts(&|_| -5.5);
+    assert!(
+        low.with_code(code::PART_NOT_HELD).count() > 0,
+        "{:?}",
+        low.findings
+    );
+    // One tab 1 mm above its top: the excess over it is unexpected leftover, measured from the top.
+    let high = verify_two_close_parts(&|t| if t == 1 { -3.5 } else { -4.5 });
+    let at = leftover_at_tabs(&high);
+    assert!(
+        at.iter()
+            .any(|p| (14.0..=24.0).contains(&p[0]) && p[1] > 10.0),
+        "{:?}",
+        high.findings
+    );
+    assert!(
+        high.metrics.max_leftover_mm >= 1.0 - 0.05,
+        "{}",
+        high.metrics.max_leftover_mm
+    );
 }

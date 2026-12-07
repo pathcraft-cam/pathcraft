@@ -99,18 +99,19 @@ pub(crate) fn d53_job() -> Value {
     let top = job["setups"][0]["stock"]["shape"]["box"]["max"][2]
         .as_f64()
         .unwrap();
-    // The corpus job roughs with an 8 mm end mill first; the criterion is the finishing alone.
+    // The corpus job roughs with an 8 mm end mill first and finishes the dome's foot with it;
+    // the criterion is the ball's finishing alone.
     let ids: Vec<&str> = job["setups"][0]["operations"]
         .as_array()
         .unwrap()
         .iter()
         .map(|o| o["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["rough", "shallow", "steep"]);
+    assert_eq!(ids, ["rough", "foot", "shallow", "steep"]);
     job["setups"][0]["operations"]
         .as_array_mut()
         .unwrap()
-        .remove(0);
+        .retain(|o| o["tool"] == json!("ball6"));
     job["tools"]
         .as_array_mut()
         .unwrap()

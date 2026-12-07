@@ -262,27 +262,31 @@ impl Shell {
         }
     }
 
-    /// The eye on an operation's or a part's row in the job tree, its menu entry and *H* on the
-    /// selected one (M2g.2): its toolpath or the part hidden in the 3D view, or shown again. View
-    /// state only: no command, no undo step, no change of the job or of any status; the view
-    /// hides it at once by a mask. Nothing for another node.
+    /// The eye on a row in the job tree, its menu entry and *H* on the selected node (M2g.2):
+    /// an operation's toolpath, a part, a setup's stock or a group (everything under it)
+    /// hidden in the 3D view, or shown again. View state only: no command, no undo step, no
+    /// change of the job or of any status; the view hides it at once by a mask. A group's eye
+    /// leaves the eyes under it as they are. Nothing for a node without an eye.
     pub(crate) fn hide_node(&mut self, node: &Selection) {
-        let set = match node {
-            Selection::Op(_) => &mut self.ws.hidden_ops,
-            Selection::Part(_) => &mut self.ws.hidden_parts,
-            _ => return,
-        };
-        let (Selection::Op(id) | Selection::Part(id)) = node else {
+        if crate::job_tree::eye_label(node, false).is_none() {
             return;
+        }
+        let (set, id) = match node {
+            Selection::Op(id) => (&mut self.ws.hidden_ops, id.clone()),
+            Selection::Part(id) => (&mut self.ws.hidden_parts, id.clone()),
+            _ => match crate::job_tree::label(node) {
+                Some(l) => (&mut self.ws.hidden_rows, l),
+                None => return,
+            },
         };
-        if !set.remove(id) {
-            set.insert(id.clone());
+        if !set.remove(&id) {
+            set.insert(id);
         }
         self.sync_hidden();
         self.repaint = true;
     }
 
-    /// *H* (M2g.2): the selected operation or part hidden or shown ([`Shell::hide_node`]).
+    /// *H* (M2g.2): the selected node hidden or shown by its eye ([`Shell::hide_node`]).
     pub(crate) fn hide_selected(&mut self) {
         let node = self.ws.selection.clone();
         self.hide_node(&node);
