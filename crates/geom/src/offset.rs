@@ -835,8 +835,10 @@ fn stitch(pieces: Vec<Piece>, bridges: &[Segment]) -> Result<Vec<Polyline>, Geom
         // on its own circle: with its bulge kept on the changed chord its radius would change by
         // about r·gap/chord, which on a short arc is far past rounding, and offsetting the curve
         // again by its radius would take it for an arc inverted past its centre. Only where its
-        // radius would change by more than rounding: an arc whose end moved along its circle keeps
-        // the bulge it has, so that arcs of one circle stay exactly one circle.
+        // radius would change by more than `STITCH_EPS`, the tolerance the ends are joined within:
+        // below that the arc keeps its bulge, so that an arc of an exact sweep (a quarter circle at
+        // a corner whose next piece starts 1e-7 mm on along its tangent) keeps it and is not
+        // stretched past it.
         let n = chain.len();
         let starts: Vec<Vec2> = chain.iter().map(|p| p.seg.a).collect();
         for (k, p) in chain.iter_mut().enumerate() {
@@ -845,7 +847,7 @@ fn stitch(pieces: Vec<Piece>, bridges: &[Segment]) -> Result<Vec<Polyline>, Geom
                 && (p.seg.b - next).length() > MIN_SEGMENT
                 && let Some(own) = p.seg.arc()
                 && let Some(kept) = (Segment { b: next, ..p.seg }).arc()
-                && (kept.radius - own.radius).abs() > 1e-9 * own.radius.max(1.0)
+                && (kept.radius - own.radius).abs() > STITCH_EPS
             {
                 p.seg = ending_at(p.seg, next);
             }
