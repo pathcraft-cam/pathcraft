@@ -951,7 +951,18 @@ Items that belong to no work package yet. Remove an item when a package takes it
   its levels before the next (`pocket::order`), but linking still retracts to `safe_z` after
   every chain, so a piece's levels cost one retract each. Staying down from a piece's level to
   the next (as M2g.1's keep-down links do for drop-cutter and waterline) needs the depth-first
-  order and would save most of the remaining retracts.
+  order and would save most of the remaining retracts. A pass opened in air
+  (`pocket::leftover::open`) ends away from where the next level's starts, so `keep_down`'s
+  stay-down between the levels of a closed loop (a descent onto the leftover) does not apply
+  to it: on `27-rest-notch` under `keep_down` the rest takes 59.5 s against 50.9 s with closed
+  rings (66.0 s and 59.5 s with full retracts). A link along the dropped air stretch and down at
+  the next level's start, both in air, would win that back.
+- A rest pass is opened in air only at a closed ring's longest air stretch and at an open
+  pass's ends (`pocket::leftover::open`). Offset rings linked outwards start on the innermost
+  ring, in material, and the air on their outer ring (a corner's arc) is still cut through, as
+  is air inside a zigzag; opening those needs a split chain or another ring order. On the corpus
+  that is the notch of `27-rest-notch` and the four multi-ring pieces of `32-vcarve-flat-drawing`
+  (4 and 16 of 20 and 36 entries still from above).
 - A plain pocket skips only its top levels that hold no material within its tool's reach
   (`pocket::Cleared`). A level the earlier operations cleared in part is cut whole: dropping
   the passes whose sweep meets no material is safe by the same argument but needs a test of a
