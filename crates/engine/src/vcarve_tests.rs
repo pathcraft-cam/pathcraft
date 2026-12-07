@@ -309,15 +309,24 @@ fn without_verify_part_a_carving_verifies_against_the_derived_part() {
     let t = pathcraft_geom::m::tan(pathcraft_geom::m::deg_to_rad(45.0));
     let margin = pathcraft_strategy::vcarve::margin(t);
     for start in [0.0, 1.0] {
-        let j = job(90.0, None, |op| op["kind"]["vcarve"]["start_depth"] = json!(start));
+        let j = job(90.0, None, |op| {
+            op["kind"]["vcarve"]["start_depth"] = json!(start)
+        });
         let v = run(&j).unwrap_or_else(|e| panic!("start {start}: {e}\n{:#?}", e.diagnostics));
         let r = &v["value"]["report"];
         assert_eq!(r["pass"], json!(true), "start {start}: {r:#}");
-        assert_eq!(r["metrics"]["max_gouge_mm"], json!(0.0), "start {start}: {r:#}");
+        assert_eq!(
+            r["metrics"]["max_gouge_mm"],
+            json!(0.0),
+            "start {start}: {r:#}"
+        );
         let diags = v["diagnostics"].as_array().unwrap();
         assert!(
             diags.iter().any(|d| d["code"] == json!("verify_part")
-                && d["message"].as_str().unwrap().contains("part derived from the drawing")),
+                && d["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("part derived from the drawing")),
             "start {start}: {diags:#?}"
         );
         assert!(
