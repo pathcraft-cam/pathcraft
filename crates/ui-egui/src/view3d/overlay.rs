@@ -35,6 +35,10 @@ pub const ISOMETRIC: &str = "Isometric";
 pub const FIT_ALL: &str = "Fit all";
 pub const FIT_SELECTION: &str = "Fit selection";
 
+/// Below this canvas width, points, the view cube's arrows and menu show only while the
+/// pointer is over its square (M2g.13), so a small canvas keeps its room for the scene.
+pub const COMPACT_WIDTH: f32 = 480.0;
+
 /// How long an eased move of the camera takes, in egui's animation times (M2g.12): about
 /// 150 ms at egui's default; none where animations are off (the test harness).
 const MOVE_ANIMATIONS: f32 = 1.8;
@@ -282,6 +286,22 @@ impl View3d {
                 clicked = Some(t);
             }
         }
+        // The arrows and the menu (M2g.13): on a narrow canvas only while the pointer is in the
+        // square or the menu is open; hidden, they are still buttons in the accessibility tree
+        // (an empty clip, as the targets' names), so a screen reader and the keys reach them.
+        let pointer_in = ui
+            .ctx()
+            .pointer_hover_pos()
+            .is_some_and(|p| square.contains(p));
+        let shown = rect.width() >= COMPACT_WIDTH || pointer_in || self.cube_menu_open;
+        self.cube_controls_shown = shown;
+        let mut controls = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("view_cube_controls")
+                .max_rect(square),
+        );
+        controls.set_clip_rect(if shown { rect } else { egui::Rect::NOTHING });
+        let ui = &mut controls;
         // The arrows on the square's sides, over the square so they take its clicks there.
         let half = square.width() / 2.0 - 7.0;
         let arrows = [
@@ -308,13 +328,11 @@ impl View3d {
             let side = egui::vec2(-dir.y, dir.x);
             let tip = at + dir * 5.0;
             let back = at - dir * 3.0;
-            ui.painter()
-                .with_clip_rect(rect)
-                .add(egui::Shape::convex_polygon(
-                    vec![tip, back + side * 5.0, back - side * 5.0],
-                    colour,
-                    egui::Stroke::NONE,
-                ));
+            ui.painter().add(egui::Shape::convex_polygon(
+                vec![tip, back + side * 5.0, back - side * 5.0],
+                colour,
+                egui::Stroke::NONE,
+            ));
             let words = match name {
                 TURN_LEFT => "Turns the view 90° about Z: from the front to the left",
                 TURN_RIGHT => "Turns the view 90° about Z: from the front to the right",
@@ -343,7 +361,7 @@ impl View3d {
             .on_hover_text("The view's options: the isometric view and fitting");
         let mut chosen = None;
         let has_selection = self.selection_bounds().is_some();
-        egui::Popup::from_toggle_button_response(&menu)
+        let popup = egui::Popup::from_toggle_button_response(&menu)
             .align(egui::RectAlign::BOTTOM_START)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
@@ -386,6 +404,7 @@ impl View3d {
                     ui.close();
                 }
             });
+        self.cube_menu_open = popup.is_some() && chosen.is_none();
         match chosen {
             Some(ISOMETRIC) => {
                 clicked = Some(Target([1, -1, 1]));

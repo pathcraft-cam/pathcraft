@@ -369,6 +369,9 @@ pub struct View3d {
     cube_hover: Option<view_cube::Target>,
     /// The eased move of the camera under way (M2g.12).
     cube_move: Option<overlay::CubeMove>,
+    /// The view cube's menu was open last frame, and its arrows and menu were shown (M2g.13).
+    cube_menu_open: bool,
+    cube_controls_shown: bool,
     #[cfg(feature = "wgpu")]
     status: Arc<std::sync::Mutex<gpu::GpuStatus>>,
     /// Simulation playback (M2.6), when loaded.
@@ -464,6 +467,8 @@ impl View3d {
             marker: None,
             cube_hover: None,
             cube_move: None,
+            cube_menu_open: false,
+            cube_controls_shown: false,
             #[cfg(feature = "wgpu")]
             status: Arc::default(),
             playback: None,
@@ -1061,6 +1066,12 @@ impl View3d {
         self.camera.cover(&l.buffers.bounds.union(Bounds::point(p)));
         self.marker = Some(p);
         true
+    }
+
+    /// Whether the view cube's arrows and menu were drawn last frame (M2g.13: on a narrow
+    /// canvas only while the pointer is over the cube).
+    pub fn cube_controls_shown(&self) -> bool {
+        self.cube_controls_shown
     }
 
     /// The point marked by [`View3d::look_at`].
@@ -1790,6 +1801,7 @@ fn line_sample(ui: &mut Ui, color: egui::Color32, dashed: bool) {
 
 mod overlay;
 pub use overlay::BANNER_MIN;
+pub use overlay::COMPACT_WIDTH;
 pub use overlay::FIT_ALL;
 pub use overlay::FIT_SELECTION;
 pub use overlay::ISOMETRIC;
