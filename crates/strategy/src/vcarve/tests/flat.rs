@@ -482,7 +482,6 @@ fn a_flat_carving_carves_the_corners_its_pocket_left() {
             &OpKind::Vcarve(Vcarve {
                 flat_bottom: true,
                 start_depth: start,
-                ..Vcarve::default()
             }),
             &c,
         )
