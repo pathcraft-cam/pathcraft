@@ -922,11 +922,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Oracle run time for rounded cutters (oracle path): one waterline loop of about 200 moves takes
   about 90 s with a bull-nose in the test build; the waterline tests are the suite's slowest.
 - Adaptive Z-level roughing of `17-hemisphere-r25` (8 mm flat, allowances 0.4, from the corpus
-  stock to the block) fails at stepover 0.15 and step-down 0.5: "the material the levels left: a
-  boolean operation failed to close a boundary near (49.38, 26.08)", after every `OFF_TRIES`
-  retry of `zlevel::adaptive::off`. Its kept pieces are grown one by one and the grown pieces
-  overlap (two come within about 0.07 mm of each other beside the face's hole edge), which the
-  difference with the face does not take; uniting them before the difference is the fix to try.
+  stock to the block) fails at stepover 0.15 and step-down 0.5: "the level at z = -15:
+  offsetting failed to close a curve near (0.28, 35.01)". The spur that stopped z = -14.5 goes
+  under the offset's spur rule (runs of zero area within 5e-4 mm); the cause at z = -15 is not
+  chased yet. The other stepovers (0.2, 0.25) and step-down 1.0 plan.
 - An offset can still come back as a curve that crosses itself at a point between its vertices,
   without an error: `pinched_cases()` case 358 of `crates/geom/src/offset/tests.rs` (a run of
   short arcs of about the tool's radius, shrunk by 4), the one invalid offset the test

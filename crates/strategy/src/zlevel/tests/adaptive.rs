@@ -1369,3 +1369,29 @@ fn material_a_level_above_left_uncut_is_kept_off_and_reported() {
     let (most, _, _) = engagement_in_order(&c, &plan, &lv, &|z| layer(&c, &STRIP, z));
     assert!(most <= pathcraft_job::ADAPTIVE_TARGET_DEG);
 }
+
+/// Two pieces a level left that lie closer than twice their growth are kept off as one: grown
+/// one by one they overlapped, and the difference with the face could not close a boundary
+/// (corpus 17 at stepover 0.15 and step-down 0.5). Pieces further apart stay apart.
+#[test]
+fn pieces_kept_off_that_grow_into_one_another_are_kept_off_as_one() {
+    use crate::zlevel::adaptive::off;
+    let face = rect((0.0, 0.0, 20.0, 20.0));
+    for (gap, holes) in [(0.004, 1), (0.03, 2), (2.0, 2)] {
+        let keep = [
+            rect((5.0, 5.0, 10.0 - gap / 2.0, 15.0)),
+            rect((10.0 + gap / 2.0, 5.0, 15.0, 15.0)),
+        ];
+        let parts = off(&face, &keep).unwrap();
+        assert_eq!(parts.len(), 1, "gap {gap}");
+        assert_eq!(parts[0].holes().len(), holes, "gap {gap}");
+        // The face less the pieces and a band at most twice COLUMN_TOL wide round them.
+        let kept = 400.0 - parts[0].area();
+        let pieces = 2.0 * 10.0 * (5.0 - gap / 2.0);
+        assert!(kept >= pieces - 1e-9, "gap {gap}: {kept} < {pieces}");
+        assert!(
+            kept <= pieces + 2.0 * 40.0 * 0.01 + 0.2,
+            "gap {gap}: {kept}"
+        );
+    }
+}
