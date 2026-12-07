@@ -305,3 +305,88 @@ fn the_oracle_is_given_the_tools_a_program_can_call() {
         report.findings
     );
 }
+
+/// The thread mill (M5.43): no operation kind cuts with it yet. Each refuses it at its `tool`,
+/// with the reason, in the job's validation, in `Context::from_job` and in `strategy::plan`.
+/// A job that only lists one posts the same program, and the oracle is not given it (no
+/// operation can call it).
+#[test]
+fn every_operation_kind_refuses_a_thread_mill_with_the_reason() {
+    let mill = json!({
+        "id": "thread",
+        "tool": {
+            "number": 9, "name": "M6 x 1 thread mill",
+            "cutter": {
+                "kind": "thread_mill", "d": 4.8, "form_angle": 60, "crest_flat": 0.125,
+                "teeth": 1, "neck_d": 3.4, "neck_len": 12
+            },
+            "flute_length": 2, "shank_d": 6, "stickout": 25, "gauge_length": 65,
+            "flutes": 3, "center_cutting": false
+        }
+    });
+    let reason = "; a thread mill cuts threads, and no operation of this build cuts threads: its \
+                  teeth are wider than its neck, which no other operation models";
+    let bbox = pathcraft_geom::Aabb3 {
+        min: pathcraft_geom::Vec3::new(0.0, 0.0, 0.0),
+        max: pathcraft_geom::Vec3::new(100.0, 60.0, 20.0),
+    };
+    let (_, mut v) = block_files();
+    v["tools"].as_array_mut().unwrap().extend(cones());
+    v["tools"].as_array_mut().unwrap().push(mill.clone());
+    let mut kinds = every_kind();
+    kinds.push(json!({ "profile": { "isolation": { "passes": 1 } } }));
+    kinds.push(json!({ "zlevel": { "adaptive": {} } }));
+    for kind in kinds {
+        v["setups"][0]["operations"][0]["kind"] = kind.clone();
+        let mut job: pathcraft_job::Job = serde_json::from_value(v.clone()).unwrap();
+        let op_kind = job.setups[0].operations[0].kind.clone();
+        let own = ["flat6", "vbit"]
+            .into_iter()
+            .find(|t| op_kind.takes_cutter(&job.tool(t).unwrap().tool.cutter))
+            .unwrap();
+        job.setups[0].operations[0].tool = own.to_owned();
+        let ctx = pathcraft_strategy::Context::from_job(&job, 0, 0, &|_| Some(bbox)).unwrap();
+        job.setups[0].operations[0].tool = "thread".to_owned();
+        let e = pathcraft_strategy::Context::from_job(&job, 0, 0, &|_| Some(bbox)).unwrap_err();
+        assert_eq!(e.code, pathcraft_strategy::code::UNSUPPORTED, "{kind}");
+        assert_eq!(e.pointer, "/setups/0/operations/0/tool");
+        assert!(e.message.ends_with(reason), "{kind}: {e}");
+        let mut c = ctx.clone();
+        c.tool = job.tool("thread").unwrap().tool.clone();
+        let e = pathcraft_strategy::plan(&op_kind, &c).unwrap_err();
+        assert_eq!(e.code, pathcraft_strategy::code::UNSUPPORTED, "{kind}");
+        assert_eq!(e.pointer, "/setups/0/operations/0/tool");
+        assert!(e.message.ends_with(reason), "{kind}: {e}");
+    }
+    // Through the engine: `job.validate` and `job.run` refuse it at the operation's tool.
+    let files = files_with(|j| {
+        j["tools"].as_array_mut().unwrap().push(mill.clone());
+        j["setups"][0]["operations"][0]["tool"] = json!("thread");
+    });
+    for command in ["job.validate", "job.run"] {
+        let e = invoke(&files, command).unwrap_err();
+        assert_eq!(e.code, "invalid_job", "{command}: {e}");
+        let d = e
+            .diagnostics
+            .iter()
+            .find(|d| d.code == "unsupported")
+            .unwrap_or_else(|| panic!("{command}: {:?}", e.diagnostics));
+        assert_eq!(
+            d.message,
+            format!(
+                "operation `op-1` (facing) does not cut with thread mills, and tool `thread` is \
+                 one (cutter kind `thread_mill`); facing cuts with flat end mills{reason}"
+            )
+        );
+    }
+    // Listed only, it changes nothing in the program.
+    let plain = invoke(&files_with(|_| {}), "job.run").unwrap();
+    let with = invoke(
+        &files_with(|j| j["tools"].as_array_mut().unwrap().push(mill.clone())),
+        "job.run",
+    )
+    .unwrap();
+    let text = |v: &Value| v["value"]["files"][0]["text"].as_str().unwrap().to_owned();
+    assert_eq!(text(&with), text(&plain));
+    assert_eq!(with["value"]["report"]["pass"], json!(true));
+}

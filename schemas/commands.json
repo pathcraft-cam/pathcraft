@@ -17523,7 +17523,7 @@
     "output_schema": {
       "$defs": {
         "Cutter": {
-          "description": "The cutting shape: the end mills (flat, ball, bull-nose) and the cone kinds (V-bit, chamfer\nmill, engraver). A drill follows with the strategy and oracle check that use it (roadmap M5).\nWhich operations accept which shape is each operation's decision (architecture §3, \"Tool\").\n`d` is every kind's largest cutting diameter (an end mill's `measured_d` replaces it).\n\nThe cone kinds share one shape (module docs): a flat tip, a straight flank at half the\nincluded `angle` from the axis, and a cylindrical body of diameter `d` above it. They are\nkinds of their own because operations take them for different work: a V-bit carves and\nengraves, a chamfer mill bevels edges with its flank, an engraver (a single-flute ground\ntool) engraves fine lines with its tip flat.",
+          "description": "The cutting shape: the end mills (flat, ball, bull-nose), the cone kinds (V-bit, chamfer\nmill, engraver) and the thread mill. A drill follows with the strategy and oracle check that use it (roadmap M5).\nWhich operations accept which shape is each operation's decision (architecture §3, \"Tool\").\n`d` is every kind's largest cutting diameter (an end mill's `measured_d` replaces it).\n\nThe cone kinds share one shape (module docs): a flat tip, a straight flank at half the\nincluded `angle` from the axis, and a cylindrical body of diameter `d` above it. They are\nkinds of their own because operations take them for different work: a V-bit carves and\nengraves, a chamfer mill bevels edges with its flank, an engraver (a single-flute ground\ntool) engraves fine lines with its tip flat.\n\nThe thread mill is no end mill and no cone: a form tooth (or a row of them) on a neck\nnarrower than the teeth ([`ThreadForm`]), whose section is wider at each crest than above\nit. No operation cuts with it yet (the `thread` operation, roadmap M5.44).",
           "oneOf": [
             {
               "additionalProperties": false,
@@ -17681,6 +17681,75 @@
                 "d",
                 "angle",
                 "tip_flat"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Thread mill: `teeth` form teeth of crest diameter `d` (mm), `pitch` apart, on a neck of\ndiameter `neck_d` and length `neck_len` above them ([`ThreadForm`] has the shape). Each\ntooth's flanks stand at half the included `form_angle` from the plane normal to the axis;\nits crest is a flat (`crest_flat`) or rounded (`crest_r`), one of the two.",
+              "properties": {
+                "crest_flat": {
+                  "description": "Axial width (mm) of the flat at a tooth's crest, at least 0 (a sharp crest); give\nthis or `crest_r`.",
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "crest_r": {
+                  "description": "Radius (mm) of a rounded crest, above 0 and shallower than the tooth; give this or\n`crest_flat`.",
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "d": {
+                  "description": "Crest diameter (mm): the teeth's largest cutting diameter; above 0.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "form_angle": {
+                  "description": "Included angle (degrees) between a tooth's flanks, above 0 and below 180: 60 for\nISO metric threads.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "kind": {
+                  "const": "thread_mill",
+                  "type": "string"
+                },
+                "neck_d": {
+                  "description": "Neck diameter (mm), above 0 and below `d`: the neck is narrower than the teeth.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "neck_len": {
+                  "description": "Length of the neck (mm) from the top of the teeth to the shank, at least 0.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "pitch": {
+                  "description": "Axial distance (mm) between neighbouring teeth, above 0 and wider than a crest; a\nmulti-form tool's only (a single-form tool has none).",
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "teeth": {
+                  "description": "Number of teeth, at least 1: 1 for a single-form tool, more for a multi-form one.",
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "d",
+                "form_angle",
+                "teeth",
+                "neck_d",
+                "neck_len"
               ],
               "type": "object"
             }
@@ -18276,7 +18345,7 @@
   },
   {
     "docs": {
-      "body": "Give the library file's `text` (with its `name` for the locations of its problems) or a `path` to read; with neither, the result is the demo tools a fresh installation starts with (`demo: true`, an info `demo_tools`). Every demo tool and preset is marked `demo`: their numbers are worked out from public-domain machining handbooks (US Army TC 9-524, US Navy NAVEDTRA 12204-A) and must be checked against the tool maker's figures before cutting. A file that is not a library (not JSON, another schema, larger than 1 MiB, a bad tool) is `invalid_tool_library` with every problem at its place. Add a tool to a job with `job.edit`, its entry being the library tool's `id`, `tool` and `presets`. Call it to find a tool and its feeds for a job; diameters and lengths are in mm, feeds in mm/min, speeds in rpm.\n\nErrors: `invalid_tool_library` with every problem at its place; `invalid_params` when both `text` and `path` are given; `io` when `path` cannot be read.",
+      "body": "Give the library file's `text` (with its `name` for the locations of its problems) or a `path` to read; with neither, the result is the demo tools a fresh installation starts with (`demo: true`, an info `demo_tools`). Every demo tool and preset is marked `demo`: their numbers are worked out from public-domain machining handbooks (US Army TC 9-524, US Navy NAVEDTRA 12204-A) and must be checked against the tool maker's figures before cutting. A file that is not a library (not JSON, another schema, larger than 1 MiB, a bad tool) is `invalid_tool_library` with every problem at its place. Add a tool to a job with `job.edit`, its entry being the library tool's `id`, `tool` and `presets`. A thread mill (cutter kind `thread_mill`: crest diameter `d`, the tooth's included `form_angle`, a `crest_flat` or `crest_r`, `teeth` and for more than one their `pitch`, the neck's `neck_d` and `neck_len`) may be listed, but no operation of this build cuts with one. Call it to find a tool and its feeds for a job; diameters and lengths are in mm, feeds in mm/min, speeds in rpm.\n\nErrors: `invalid_tool_library` with every problem at its place; `invalid_params` when both `text` and `path` are given; `io` when `path` cannot be read.",
       "examples": [
         {
           "expect": {
@@ -18294,6 +18363,26 @@
             "text": "{\"schema\":\"pathcraft.tools/1\",\"tools\":[{\"id\":\"flat6\",\"presets\":[{\"cut\":1800,\"material\":\"aluminium\",\"plunge\":500,\"rpm\":12000,\"step_down\":1.5,\"step_over\":2.4}],\"tool\":{\"center_cutting\":true,\"cutter\":{\"d\":6,\"kind\":\"flat\"},\"flute_length\":20,\"flutes\":2,\"gauge_length\":70,\"name\":\"6 mm flat\",\"number\":1,\"shank_d\":6,\"stickout\":30}}]}"
           },
           "title": "A stored library"
+        },
+        {
+          "expect": {
+            "ok": null
+          },
+          "params": {
+            "name": "tools.json",
+            "text": "{\"schema\":\"pathcraft.tools/1\",\"tools\":[{\"id\":\"flat6\",\"presets\":[{\"cut\":1800,\"material\":\"aluminium\",\"plunge\":500,\"rpm\":12000,\"step_down\":1.5,\"step_over\":2.4}],\"tool\":{\"center_cutting\":true,\"cutter\":{\"d\":6,\"kind\":\"flat\"},\"flute_length\":20,\"flutes\":2,\"gauge_length\":70,\"name\":\"6 mm flat\",\"number\":1,\"shank_d\":6,\"stickout\":30}},{\"id\":\"thread-m6\",\"tool\":{\"center_cutting\":false,\"cutter\":{\"crest_flat\":0.125,\"d\":4.8,\"form_angle\":60,\"kind\":\"thread_mill\",\"neck_d\":3.4,\"neck_len\":12,\"teeth\":1},\"flute_length\":2,\"flutes\":3,\"gauge_length\":65,\"name\":\"M6 x 1 thread mill\",\"number\":2,\"shank_d\":6,\"stickout\":25}}]}"
+          },
+          "title": "A library with a thread mill"
+        },
+        {
+          "expect": {
+            "error": "invalid_tool_library"
+          },
+          "params": {
+            "name": "tools.json",
+            "text": "{\"schema\":\"pathcraft.tools/1\",\"tools\":[{\"id\":\"flat6\",\"presets\":[{\"cut\":1800,\"material\":\"aluminium\",\"plunge\":500,\"rpm\":12000,\"step_down\":1.5,\"step_over\":2.4}],\"tool\":{\"center_cutting\":true,\"cutter\":{\"d\":6,\"kind\":\"flat\"},\"flute_length\":20,\"flutes\":2,\"gauge_length\":70,\"name\":\"6 mm flat\",\"number\":1,\"shank_d\":6,\"stickout\":30}},{\"id\":\"thread-m6\",\"tool\":{\"center_cutting\":false,\"cutter\":{\"crest_flat\":0.125,\"d\":4.8,\"form_angle\":60,\"kind\":\"thread_mill\",\"neck_d\":5.0,\"neck_len\":12,\"teeth\":1},\"flute_length\":2,\"flutes\":3,\"gauge_length\":65,\"name\":\"M6 x 1 thread mill\",\"number\":2,\"shank_d\":6,\"stickout\":25}}]}"
+          },
+          "title": "A thread mill whose neck is wider than its teeth"
         },
         {
           "expect": {
@@ -18323,7 +18412,7 @@
     "output_schema": {
       "$defs": {
         "Cutter": {
-          "description": "The cutting shape: the end mills (flat, ball, bull-nose) and the cone kinds (V-bit, chamfer\nmill, engraver). A drill follows with the strategy and oracle check that use it (roadmap M5).\nWhich operations accept which shape is each operation's decision (architecture §3, \"Tool\").\n`d` is every kind's largest cutting diameter (an end mill's `measured_d` replaces it).\n\nThe cone kinds share one shape (module docs): a flat tip, a straight flank at half the\nincluded `angle` from the axis, and a cylindrical body of diameter `d` above it. They are\nkinds of their own because operations take them for different work: a V-bit carves and\nengraves, a chamfer mill bevels edges with its flank, an engraver (a single-flute ground\ntool) engraves fine lines with its tip flat.",
+          "description": "The cutting shape: the end mills (flat, ball, bull-nose), the cone kinds (V-bit, chamfer\nmill, engraver) and the thread mill. A drill follows with the strategy and oracle check that use it (roadmap M5).\nWhich operations accept which shape is each operation's decision (architecture §3, \"Tool\").\n`d` is every kind's largest cutting diameter (an end mill's `measured_d` replaces it).\n\nThe cone kinds share one shape (module docs): a flat tip, a straight flank at half the\nincluded `angle` from the axis, and a cylindrical body of diameter `d` above it. They are\nkinds of their own because operations take them for different work: a V-bit carves and\nengraves, a chamfer mill bevels edges with its flank, an engraver (a single-flute ground\ntool) engraves fine lines with its tip flat.\n\nThe thread mill is no end mill and no cone: a form tooth (or a row of them) on a neck\nnarrower than the teeth ([`ThreadForm`]), whose section is wider at each crest than above\nit. No operation cuts with it yet (the `thread` operation, roadmap M5.44).",
           "oneOf": [
             {
               "additionalProperties": false,
@@ -18481,6 +18570,75 @@
                 "d",
                 "angle",
                 "tip_flat"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Thread mill: `teeth` form teeth of crest diameter `d` (mm), `pitch` apart, on a neck of\ndiameter `neck_d` and length `neck_len` above them ([`ThreadForm`] has the shape). Each\ntooth's flanks stand at half the included `form_angle` from the plane normal to the axis;\nits crest is a flat (`crest_flat`) or rounded (`crest_r`), one of the two.",
+              "properties": {
+                "crest_flat": {
+                  "description": "Axial width (mm) of the flat at a tooth's crest, at least 0 (a sharp crest); give\nthis or `crest_r`.",
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "crest_r": {
+                  "description": "Radius (mm) of a rounded crest, above 0 and shallower than the tooth; give this or\n`crest_flat`.",
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "d": {
+                  "description": "Crest diameter (mm): the teeth's largest cutting diameter; above 0.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "form_angle": {
+                  "description": "Included angle (degrees) between a tooth's flanks, above 0 and below 180: 60 for\nISO metric threads.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "kind": {
+                  "const": "thread_mill",
+                  "type": "string"
+                },
+                "neck_d": {
+                  "description": "Neck diameter (mm), above 0 and below `d`: the neck is narrower than the teeth.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "neck_len": {
+                  "description": "Length of the neck (mm) from the top of the teeth to the shank, at least 0.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "pitch": {
+                  "description": "Axial distance (mm) between neighbouring teeth, above 0 and wider than a crest; a\nmulti-form tool's only (a single-form tool has none).",
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "teeth": {
+                  "description": "Number of teeth, at least 1: 1 for a single-form tool, more for a multi-form one.",
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "d",
+                "form_angle",
+                "teeth",
+                "neck_d",
+                "neck_len"
               ],
               "type": "object"
             }

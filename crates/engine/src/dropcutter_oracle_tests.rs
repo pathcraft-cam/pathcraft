@@ -226,6 +226,7 @@ fn shape(c: &Cutter) -> CutterShape {
             flute_length,
             shank_radius,
         },
+        Cutter::ThreadMill { .. } => panic!("the drop-cutter refuses a thread mill"),
         // A cone (M5.14): its tip flat and its flank at the half angle, from the tool crate's
         // own fields, never its profile.
         Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. } => {
