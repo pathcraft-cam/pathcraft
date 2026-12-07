@@ -72,7 +72,8 @@ impl Shell {
         };
         // The eye (M2g.2): view state, so it works while a command runs too.
         let eye = |node: &Selection| {
-            job_tree::eye_of(node, &self.ws.hidden_ops, &self.ws.hidden_parts)
+            let hidden = self.eye_hidden(node)?;
+            job_tree::eye_label(node, hidden)
                 .map(|(start, id, _)| Entry::on(format!("{start}{id}")))
         };
         let mut out = Vec::new();
@@ -121,8 +122,12 @@ impl Shell {
                 out.extend(bin(node));
                 out.extend(eye(node));
             }
-            Selection::Tool(_) | Selection::Setup(_) => {
+            Selection::Tool(_) => {
                 out.extend(bin(node));
+            }
+            Selection::Setup(_) => {
+                out.extend(bin(node));
+                out.extend(eye(node));
             }
             Selection::Tools => {
                 out.push(Entry::when("Add tool", ready(has_job())));
@@ -131,6 +136,7 @@ impl Shell {
             Selection::Parts => {
                 let dialog = has_job().and(self.dialog_ready().map_err(str::to_owned));
                 out.push(Entry::when("Import part…", ready(dialog)));
+                out.extend(eye(node));
             }
             Selection::Group(setup, crate::workspace::SetupGroup::Operations) => {
                 let ok = ready(has_job()).and(
@@ -144,6 +150,7 @@ impl Shell {
                 for (_, label) in crate::ribbon::OP_KINDS {
                     out.push(Entry::when(label, ok.clone()));
                 }
+                out.extend(eye(node));
             }
             Selection::Program(_) => {
                 let (_, all) = self.out_of_date();
@@ -211,15 +218,7 @@ impl Shell {
             self.remove_node(node);
             return;
         }
-        if [
-            job_tree::HIDE_OP,
-            job_tree::SHOW_OP,
-            job_tree::HIDE_PART,
-            job_tree::SHOW_PART,
-        ]
-        .iter()
-        .any(|p| label.starts_with(p))
-        {
+        if job_tree::EYES.iter().any(|p| label.starts_with(p)) {
             self.hide_node(node);
             return;
         }
