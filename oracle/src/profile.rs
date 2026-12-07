@@ -256,12 +256,23 @@ impl ToolModel {
             None if t.center_cutting => 90.0,
             None => 0.0,
         };
+        if let Cutter::ThreadMill { .. } = t.cutter {
+            // M5.42 sweeps a thread mill (a tooth on a narrower neck, oracle.md §2c, proposed);
+            // until then the oracle cannot judge one, so the program blocks.
+            return Err(format!(
+                "a {} is not supported: the oracle does not sweep its tooth and neck yet (M5.42)",
+                t.cutter.kind_name()
+            ));
+        }
         let cone = match t.cutter {
             Cutter::Vbit { d, angle, tip_d } | Cutter::Chamfer { d, angle, tip_d } => {
                 Some((d, angle, tip_d, "tip_d"))
             }
             Cutter::Engraver { d, angle, tip_flat } => Some((d, angle, tip_flat, "tip_flat")),
-            Cutter::Flat { .. } | Cutter::Ball { .. } | Cutter::Bull { .. } => None,
+            Cutter::Flat { .. }
+            | Cutter::Ball { .. }
+            | Cutter::Bull { .. }
+            | Cutter::ThreadMill { .. } => None,
         };
         if let Some((d, angle, tip, tip_name)) = cone {
             if let Some(m) = t.measured_d {
@@ -309,7 +320,10 @@ impl ToolModel {
                     shank_radius: shank_d / 2.0,
                 }
             }
-            Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. } => {
+            Cutter::Vbit { .. }
+            | Cutter::Chamfer { .. }
+            | Cutter::Engraver { .. }
+            | Cutter::ThreadMill { .. } => {
                 return Err(format!("{} read as an end mill", t.cutter.kind_name()));
             }
         };
