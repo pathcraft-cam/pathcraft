@@ -31,13 +31,14 @@
 //! runs of at most 64 pieces that leave a point of the curve and come back to it (or onto the
 //! piece they left, a fold), whose whole spike reaches no further than 5e-4 mm from where it is
 //! rooted (2× under LINEAR_TOL and 20× under the verifier's gouge tolerance) and encloses no area
-//! within ROUNDING per mm; a curve still running back along itself after that is an error; tips
-//! totalling 4·STITCH_EPS at the dead ends of one curve; and an open chain at most twice that
-//! long. The curve moves by at most these bounds, and
-//! the area it bounds not at all. A closed curve that bounds no area (within 1e-9 mm²) is left out;
-//! one that bounds an area is never left out: a piece shorter than a segment can be goes from it,
-//! and if it still cannot be built the offset is an error. Regions from loops use the even-odd
-//! nesting rule (a loop inside an even number of other loops is an outer boundary).
+//! within 1e-8 mm² per mm of its length (a mean width a hundredth of STITCH_EPS); a curve still
+//! running back along itself after that, however little, is an error; tips totalling
+//! 4·STITCH_EPS at the dead ends of one curve; and an open chain at most twice that long. The curve
+//! moves by at most these bounds, and the area it bounds by no more than that width. A closed curve
+//! that bounds no area (within 1e-9 mm²) is left out; one that bounds an area is never left out: a
+//! piece shorter than a segment can be goes from it, and if it still cannot be built the offset is
+//! an error. Regions from loops use the even-odd nesting rule (a loop inside an even number of
+//! other loops is an outer boundary).
 
 use crate::Aabb2;
 use crate::GeomError;
@@ -828,11 +829,21 @@ fn stitch(pieces: Vec<Piece>, bridges: &[Segment]) -> Result<Vec<Polyline>, Geom
         if !closed {
             return Err(GeomError::OffsetFailed { at: end });
         }
-        let chain = without_needles(without_spurs(chain));
-        // A curve that still runs back along itself somewhere (a spike longer than the bounds
-        // allow dropping) is not a region boundary: an error, never a curve left as it is.
-        if let Some(at) = spike_tip(&chain) {
-            return Err(GeomError::OffsetFailed { at });
+        let mut chain = without_needles(without_spurs(chain));
+        // An arc that ends short of where the next piece starts (stitching joins ends within
+        // `STITCH_EPS`, and a bridge left out of the curve leaves such a gap) runs to that start
+        // on its own circle: with its bulge kept on the changed chord its radius would change by
+        // about r·gap/chord, which on a short arc is far past rounding, and offsetting the curve
+        // again by its radius would take it for an arc inverted past its centre.
+        let n = chain.len();
+        let starts: Vec<Vec2> = chain.iter().map(|p| p.seg.a).collect();
+        for (k, p) in chain.iter_mut().enumerate() {
+            if let Some(&next) = starts.get((k + 1) % n)
+                && p.seg.bulge != 0.0
+                && (p.seg.b - next).length() > MIN_SEGMENT
+            {
+                p.seg = ending_at(p.seg, next);
+            }
         }
         let at = chain.first().map_or(end, |p| p.seg.a);
         // A piece shorter than a segment can be (a crossing split it next to its end) goes; it
@@ -869,6 +880,12 @@ fn stitch(pieces: Vec<Piece>, bridges: &[Segment]) -> Result<Vec<Polyline>, Geom
         if area.abs() <= 1e-9 {
             continue;
         }
+        // A curve of the offset that still runs back along itself somewhere (a spike the
+        // bounds do not let go) is not a region boundary: an error, never a curve left as it is.
+        // A loop that bounds nothing is left out above, spikes and all.
+        if let Some(at) = spike_tip(&chain) {
+            return Err(GeomError::OffsetFailed { at });
+        }
         let p = Polyline::new(vertices, true).map_err(|_| GeomError::OffsetFailed { at })?;
         if p.signed_area().is_some_and(|a| a.abs() > 1e-9) {
             out.push(p);
@@ -892,20 +909,28 @@ const FOLD_EPS: f64 = 1e-8;
 /// The most pieces a spur [`without_spurs`] drops may have, so finding them stays linear.
 const SPUR_PIECES: usize = 64;
 
+/// The most area (mm²) per mm of its length a spur [`without_spurs`] drops may enclose: a mean
+/// width of 1e-8 mm. That is a hundredth of `STITCH_EPS`, the tolerance the curve's ends are
+/// joined within, and far below any cell of the stock or step of a path, so dropping such a spur
+/// moves no boundary measurably; tighter (ROUNDING per mm), spurs of a few 1e-4 mm whose sides
+/// part by rounding (2.4e-13 mm² over 2.3e-4 mm) were kept, and the curve crossed itself.
+const SPUR_WIDTH: f64 = 1e-8;
+
 /// `chain`, a closed curve, without its spurs: runs of pieces, taken as the curve will have them
 /// (each from its start to the next one's), that leave a point of the curve and come back to it
 /// (within `STITCH_EPS`) or onto the piece before them (within [`FOLD_EPS`], a fold: the curve
 /// runs on, turns back over itself and turns forward again; that piece then ends where the run
-/// came back), reaching no further than [`SPUR`] from it, enclosing no area (within `ROUNDING`
-/// per mm of their length) and made of at most [`SPUR_PIECES`] pieces. A valid offset has none;
-/// a spur is what is left of overlaps the distance test could not see, as with needles
-/// ([`without_needles`]), split into pieces that turn back more than once. A spur encloses no
-/// area, so dropping it leaves the region the curve bounds as it is. A run goes only if the whole
-/// spike it belongs to reaches no further than `SPUR` from where it is rooted ([`spike_reach`]),
-/// so the curve moves by at most `SPUR`, and a long spike is not worn away run by run: it stays,
-/// is found when the curve is built ([`spike_tip`]) and is an error. From each piece the longest
-/// run is taken; each round drops pieces or moves on. A run whose parts enclose areas that
-/// cancel (a figure of eight) counts as enclosing none; stitching does not build such runs.
+/// came back), reaching no further than [`SPUR`] from it, enclosing no area (within
+/// [`SPUR_WIDTH`] per mm of their length) and made of at most [`SPUR_PIECES`] pieces. A valid
+/// offset has none; a spur is what is left of overlaps the distance test could not see, as with
+/// needles ([`without_needles`]), split into pieces that turn back more than once. A spur encloses
+/// no area, so dropping it leaves the region the curve bounds as it is. A run goes only if the
+/// whole spike it belongs to reaches no further than `SPUR` from where it is rooted
+/// ([`spike_reach`]), so the curve moves by at most `SPUR`, and a long spike is not worn away run
+/// by run: it stays, is found when the curve is built ([`spike_tip`]) and is an error. From each
+/// piece the longest run is taken; each round drops pieces or moves on. A run whose parts enclose
+/// areas that cancel (a figure of eight) counts as enclosing none; stitching does not build such
+/// runs.
 fn without_spurs(mut chain: Vec<Piece>) -> Vec<Piece> {
     let mut i = 0;
     let mut steady = 0;
@@ -944,7 +969,7 @@ fn without_spurs(mut chain: Vec<Piece>) -> Vec<Piece> {
             length += (b - a).length();
             if k >= 1
                 && rel.b.length() <= STITCH_EPS
-                && area.abs() <= ROUNDING * length
+                && area.abs() <= SPUR_WIDTH * length
                 && spike_reach(&chain, i, k + 1, start) <= SPUR
             {
                 found = Some((k + 1, None));
@@ -956,10 +981,37 @@ fn without_spurs(mut chain: Vec<Piece>) -> Vec<Piece> {
                 // `b`; the stretch of it past `b` and the run go.
                 let tail = h.sub(t, 1.0, b - start, Vec2::ZERO);
                 let (fa, fl) = (area + tail.area_term(), length + (start - b).length());
-                if fa.abs() <= ROUNDING * fl {
+                if fa.abs() <= SPUR_WIDTH * fl {
                     found = Some((k + 1, Some(h.sub(0.0, t, h.a, b).bulge)));
                 }
             }
+        }
+        // A stub: one piece that the next one runs back over from its tip (or that runs back
+        // over the one before it), lying along it, within 2·`STITCH_EPS` at its quarters and
+        // middle, the whole spike within `SPUR` of its tip. It goes, and the long piece beside it
+        // runs from where it started (or to where it ended) on its own circle: the curve covers
+        // the stub's points already, so it moves by no more than the spike's reach.
+        if found.is_none()
+            && let Some(cut) = stub(&chain, i)
+        {
+            let j = (i + 1) % n;
+            match cut {
+                Stub::First(from) => {
+                    if let Some(x) = chain.get_mut(j) {
+                        x.seg = starting_at(x.seg, from);
+                    }
+                    chain.remove(i);
+                }
+                Stub::Second(to) => {
+                    if let Some(x) = chain.get_mut(i) {
+                        x.seg = ending_at(x.seg, to);
+                    }
+                    chain.remove(j);
+                }
+            }
+            i = i.min(chain.len().saturating_sub(1));
+            steady = 0;
+            continue;
         }
         match found {
             Some((count, cut)) => {
@@ -990,6 +1042,59 @@ fn without_spurs(mut chain: Vec<Piece>) -> Vec<Piece> {
         }
     }
     chain
+}
+
+/// Which piece of a stub ([`stub`]) goes, and where the long one beside it then starts or ends.
+#[derive(Debug, Clone, Copy)]
+enum Stub {
+    /// Piece `i` goes; piece `i + 1` starts at this point.
+    First(Vec2),
+    /// Piece `i + 1` goes; piece `i` ends at this point.
+    Second(Vec2),
+}
+
+/// Whether pieces `i` and `i + 1` of `chain`, taken as the curve will have them, meet at the tip
+/// of a stub: nearly opposite (within 10°), the shorter at most [`SPUR`] long and lying on the
+/// longer at its far end, quarters and middle (within 2·`STITCH_EPS`), and the whole spike out
+/// from the tip ([`spike_reach`]) within `SPUR`.
+fn stub(chain: &[Piece], i: usize) -> Option<Stub> {
+    let n = chain.len();
+    if n < 4 {
+        return None;
+    }
+    let eff = |k: usize| -> Option<Segment> {
+        let (p, q) = (chain.get(k % n)?, chain.get((k + 1) % n)?);
+        Some(Segment {
+            a: p.seg.a,
+            b: q.seg.a,
+            bulge: p.seg.bulge,
+        })
+    };
+    let (p, q) = (eff(i)?, eff(i + 1)?);
+    let (lp, lq) = ((p.b - p.a).length(), (q.b - q.a).length());
+    if lp == 0.0 || lq == 0.0 || lp.min(lq) > SPUR {
+        return None;
+    }
+    let (sp, sq) = (Seg::new(p), Seg::new(q));
+    let (_, t_in) = sp.tangents();
+    let (t_out, _) = sq.tangents();
+    if t_in.dot(t_out) > -NEEDLE_COS {
+        return None;
+    }
+    let along = |stub: &Seg, other: &Seg, far: Vec2| {
+        other.distance(far) <= 2.0 * STITCH_EPS
+            && [0.25, 0.5, 0.75]
+                .into_iter()
+                .all(|t| other.distance(stub.at(t)) <= 2.0 * STITCH_EPS)
+    };
+    let cut = if lp <= lq && along(&sp, &sq, p.a) {
+        Stub::First(p.a)
+    } else if lq < lp && along(&sq, &sp, q.b) {
+        Stub::Second(q.b)
+    } else {
+        return None;
+    };
+    (spike_reach(chain, (i + 1) % n, 0, q.a) <= SPUR).then_some(cut)
 }
 
 /// How far from where it is rooted the spike a run of `count` pieces from `i` (leaving `start`
@@ -1056,9 +1161,10 @@ fn spike_reach(chain: &[Piece], i: usize, count: usize, start: Vec2) -> f64 {
 /// Where `chain`, a closed curve, still runs back along itself once needles and spurs are
 /// dropped: a tip where a piece turns back on its neighbour as a needle does
 /// ([`without_needles`]: nearly opposite, within 10°, the far end of the shorter lying on the
-/// longer), from which the two sides run along each other further than [`SPUR`], the most
-/// [`without_spurs`] drops. Pieces are taken as the curve will have them; the walk out from a
-/// tip takes at most `n` steps.
+/// longer). Whatever is left there (a spike longer than [`SPUR`], or a shorter one that
+/// encloses more than [`SPUR_WIDTH`] per mm) makes the curve no region boundary, so the offset
+/// is an error at that point, never a curve that crosses itself. Pieces are taken as the curve
+/// will have them.
 fn spike_tip(chain: &[Piece]) -> Option<Vec2> {
     let n = chain.len();
     if n < 4 {
@@ -1085,42 +1191,10 @@ fn spike_tip(chain: &[Piece]) -> Option<Vec2> {
         let tip = t_in.dot(t_out) <= -NEEDLE_COS
             && ((lq <= lp && sp.distance(q.b) <= 2.0 * STITCH_EPS)
                 || (lp <= lq && sq.distance(p.a) <= 2.0 * STITCH_EPS));
-        if !tip {
-            return None;
-        }
-        // Out from the tip, both sides at once: each point of one side lies on the other.
-        let at = q.a;
-        let (mut back, mut on) = (i, i + 1);
-        let mut depth: f64 = 0.0;
-        for _ in 0..n {
-            let (Some(x), Some(y)) = (eff(back), eff(on)) else {
-                break;
-            };
-            let (sx, sy) = (Seg::new(x), Seg::new(y));
-            let (x_far, y_far) = (x.a, y.b);
-            let x_on = sy.distance(x_far) <= 2.0 * STITCH_EPS;
-            let y_on = sx.distance(y_far) <= 2.0 * STITCH_EPS;
-            // Only a far end lying on the other side is part of the spike.
-            if x_on {
-                depth = depth.max((x_far - at).length());
-            }
-            if y_on {
-                depth = depth.max((y_far - at).length());
-            }
-            if depth > SPUR {
-                return Some(at);
-            }
-            match (x_on, y_on) {
-                (true, true) => {
-                    back = (back + n - 1) % n;
-                    on += 1;
-                }
-                (true, false) => back = (back + n - 1) % n,
-                (false, true) => on += 1,
-                (false, false) => break,
-            }
-        }
-        None
+        // Any tip left is an error, whatever its reach: the curve runs back along itself and
+        // is no region boundary (one inside `SPUR` that `without_spurs` did not drop, because
+        // it encloses more than `SPUR_WIDTH` allows, crosses itself as surely as a long one).
+        tip.then_some(q.a)
     })
 }
 
@@ -1276,21 +1350,43 @@ fn back_step(chain: &[Piece], k: usize) -> bool {
         && [0.25, 0.5, 0.75].into_iter().all(on_path)
 }
 
+/// `s` starting at `from`, a point on it (or within rounding of it), on its own circle
+/// ([`ending_at`] run the other way).
+fn starting_at(s: Segment, from: Vec2) -> Segment {
+    let back = ending_at(
+        Segment {
+            a: s.b,
+            b: s.a,
+            bulge: -s.bulge,
+        },
+        from,
+    );
+    Segment {
+        a: from,
+        b: s.b,
+        bulge: -back.bulge,
+    }
+}
+
 /// `s` ending at `to`, a point on it (or within rounding of it): a line to `to`, or the arc of
-/// `s`'s circle from its start to `to`, turning the way `s` turns; a line where `to` lies within
-/// rounding before the start.
+/// `s`'s circle from its start to `to`, turning the way `s` turns (also where `to` lies within
+/// rounding past its end); a line where `to` lies within rounding before the start.
 fn ending_at(s: Segment, to: Vec2) -> Segment {
     let bulge = match Seg::new(s).arc {
         None => 0.0,
         Some((c, _, _, sweep)) => {
             let (u, w) = (s.a - c, to - c);
+            // The angle to `to` is taken a whole turn either way as needed to lie nearest the
+            // arc's own sweep: past a half turn on an arc that long, or just past the end of a
+            // half circle, where the angle itself flips sign.
             let ang = m::atan2(u.cross(w), u.dot(w));
-            let wrapped = ang + 2.0 * m::PI * sweep.signum();
-            if ang * sweep >= 0.0 {
-                m::tan(ang / 4.0)
-            } else if wrapped.abs() <= sweep.abs() {
-                // Past a half turn on an arc that long.
-                m::tan(wrapped / 4.0)
+            let turn = 2.0 * m::PI;
+            let near = [ang - turn, ang, ang + turn]
+                .into_iter()
+                .min_by(|x, y| (x - sweep).abs().total_cmp(&(y - sweep).abs()))
+                .unwrap_or(ang);
+            if near * sweep > 0.0 {
+                m::tan(near / 4.0)
             } else {
                 // Within rounding before its start: what is left is that short, a line.
                 0.0

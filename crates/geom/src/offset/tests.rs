@@ -1983,4 +1983,76 @@ fn a_piece_cut_short_keeps_its_circle() {
     // 1e-9 before the quarter's start.
     let cut = ending_at(quarter, v(1.0, -1e-9));
     assert_eq!(cut.bulge, 0.0);
+    // A half circle, counter-clockwise, run on 1e-9 rad past its end (where the angle to the
+    // point flips sign): still a half circle, not a line.
+    let half = Segment {
+        a: v(1.0, 0.0),
+        b: v(-1.0, 0.0),
+        bulge: 1.0,
+    };
+    let past = m::PI + 1e-9;
+    let cut = ending_at(half, v(m::cos(past), m::sin(past)));
+    assert!(close(cut.bulge, m::tan(past / 4.0), 1e-12), "{cut:?}");
+}
+
+/// A differential check against main of shrinking by 4 and growing back, reduced to the vertices
+/// that still failed: a run of two arcs 6e-6 mm long at a corner. Shrunk, the corner's join to
+/// the crossing of their end circles ended 9.6e-8 mm short of where the next piece started (a
+/// bridge left out between them), and kept its bulge on the longer chord: its radius came out
+/// 1.5e-5 under the distance, and growing back by 4 took it for an arc inverted past its
+/// centre and failed to close the curve near (-7.29, 3.63). The join runs to the next piece on
+/// its own circle; the areas are main's.
+#[test]
+fn an_arc_cut_short_by_a_bridge_keeps_its_radius() {
+    let pts = [
+        (0.7255555204755806, 12.003000429705413, 0.0),
+        (-5.240573592074243, 9.631789495460266, 0.0),
+        (-7.293875873385344, 3.631626392293674, 4.031358830864006e-7),
+        (
+            -7.293877815012347,
+            3.6316208322526773,
+            1.3861558489722592e-7,
+        ),
+        (-7.293878482625772, 3.631618920468937, 0.0),
+        (-8.718588935325545, 1.1898806481447204, 0.0),
+        (3.6130234171625335, -8.783905645021555, 0.0),
+    ];
+    let (shrunk, grown) = opening(&pts, 4.0);
+    assert!(close(shrunk, 3.925098004134971, 1e-9), "{shrunk}");
+    assert!(close(grown, 97.395361032, 1e-6), "{grown}");
+    // Every arc of the shrunk region has the radius its piece had: the joins about the
+    // corner are circles of the distance.
+    let outer = Polyline::new(
+        pts.iter()
+            .map(|&(x, y, b)| Vertex::arc(v(x, y), b))
+            .collect(),
+        true,
+    )
+    .unwrap();
+    for r in off(&region(outer, vec![]), -4.0) {
+        for s in r.outer().segments() {
+            if let Some(g) = s.arc() {
+                assert!(
+                    (g.radius - 4.0).abs() <= 1e-9 || (g.radius - 4.0).abs() > 1e-3,
+                    "{s:?}: radius {}",
+                    g.radius
+                );
+            }
+        }
+    }
+}
+
+/// Comparison case pinched 407, grown back by 4 after shrinking by 4: the grown curve kept a
+/// spur 2.3e-4 mm long enclosing 2.4e-13 mm² (its sides part by rounding), past the old area
+/// rule of ROUNDING per mm, and crossed itself near (-4.7967, -22.7377); it came back as a
+/// region without an error. Within `SPUR_WIDTH` it goes, and the result is a valid region; a
+/// spike that stays is an error (`spike_tip`).
+#[test]
+fn a_spur_whose_sides_part_by_rounding_goes() {
+    let (loops, dls) = pinched_cases().into_iter().nth(407).unwrap();
+    let mut cur = loops;
+    for &dl in &dls[..2] {
+        cur = offset_loops(&cur, dl, OffsetLimits::default()).unwrap();
+        assert!(regions_from_loops(&cur).is_ok(), "{dl}");
+    }
 }
