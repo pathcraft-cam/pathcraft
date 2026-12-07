@@ -135,9 +135,10 @@ pub const ACTIONS: &[Action] = &[
     op_apply("Add the operation", &["job.validate", "op.add"]),
     op_apply("Apply operation", &["job.validate", "op.update"]),
     act("Apply part", &["job.validate", "job.edit"]),
-    // The part's placement presets (M2b.16): each one `job.edit` of its transform. The picker
-    // (M2c.8) draws the nine places in X and Y and the three levels in Z; *Centre on the stock
-    // top* and *Part zero on the origin* are buttons beside it.
+    // The Geometry tab's *Place* group (M2b.16, M2g.14): the selected part's placement
+    // presets, each one `job.edit` of its transform. The picker (M2c.8) draws the nine places
+    // in X and Y and the three levels in Z; *Centre on the stock top* and *Part zero on the
+    // origin* are buttons beside it.
     act(crate::placement::BACK_LEFT, &["job.edit"]),
     act(crate::placement::BACK, &["job.edit"]),
     act(crate::placement::BACK_RIGHT, &["job.edit"]),
@@ -809,7 +810,11 @@ pub fn home(label: &str) -> Option<Area> {
     {
         return Some(Area::Tree);
     }
-    if crate::ribbon::action_icon(label).is_some() || label == "Open recent" {
+    // The placement picker's cells are drawn, not icon buttons (M2g.14).
+    if crate::ribbon::action_icon(label).is_some()
+        || label == "Open recent"
+        || crate::placement::Preset::all().any(|p| p.label() == label)
+    {
         return Some(Area::Ribbon);
     }
     None

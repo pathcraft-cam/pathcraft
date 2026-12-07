@@ -155,6 +155,11 @@ fn the_placed_actions_have_their_homes() {
         "Add pocket",
         "Import part…",
         crate::tool_library::OPEN,
+        // The Place group (M2g.14): the picker's cells and its two buttons.
+        crate::placement::CENTRE_ON_TOP,
+        crate::placement::ORIGIN,
+        crate::placement::BACK_RIGHT,
+        crate::placement::MIDDLE,
     ] {
         assert_eq!(home(label), Some(Area::Ribbon), "{label}");
     }

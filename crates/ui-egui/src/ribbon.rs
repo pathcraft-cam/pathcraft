@@ -38,11 +38,13 @@
 //!   bin on its row in the job tree, D62), Tools
 //!   (Add tool, Tool library…: the window of [`crate::tool_library`], M2d.8), Preferences (Preferences…, the dialog of [`crate::prefs`]);
 //! * Geometry: Import (Import part… with the file dialog; the formats it reads in its
-//!   tooltip), Arrange (Lay flat, Move / turn, then Turn 90° about X, Y and Z, Mirror in X and
+//!   tooltip), Place (the placement picker, Centre on the stock top and Part zero on the
+//!   origin: the selected part on the selected setup's stock, each one `job.edit`,
+//!   [`crate::placement`]), Arrange (Lay flat, Move / turn, then Turn 90° about X, Y and Z, Mirror in X and
 //!   Y: the part selected in the job tree or the 3D view, each one `part.transform`,
 //!   [`crate::arrange`]), Nest (Nest parts…: the nesting editor of the active setup in the
 //!   inspector, whose *Nest* runs `job.nest`, [`crate::nest`]).
-//!   A part is placed on the stock, moved and scaled in its inspector;
+//!   A part's position and rotation are typed in its inspector, which holds its pose only;
 //! * Toolpaths: Add 2D, Add 3D and Add laser (one button per operation kind). The run order is
 //!   the job tree's (M2c.7: an operation's row dragged, its bin, *Alt+Up*, *Alt+Down* and
 //!   *Delete*), so the ribbon has no buttons for it.
@@ -115,7 +117,7 @@ pub fn entry_point(tab: RibbonTab) -> &'static str {
 pub fn groups(tab: RibbonTab) -> Vec<&'static str> {
     match tab {
         RibbonTab::Job => vec!["New", "File", "History", "Setups", "Tools", "Preferences"],
-        RibbonTab::Geometry => vec!["Import", "Arrange", "Nest"],
+        RibbonTab::Geometry => vec!["Import", crate::placement::PLACE_GROUP, "Arrange", "Nest"],
         RibbonTab::Toolpaths => {
             let mut g = vec!["Add 2D"];
             if OP_KINDS.iter().any(|(k, _)| KINDS_3D.contains(k)) {
@@ -143,6 +145,8 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         crate::tool_library::OPEN => Icon::Library,
         crate::prefs::PREFERENCES => Icon::Preferences,
         "Import part…" => Icon::Import,
+        crate::placement::CENTRE_ON_TOP => Icon::Stock,
+        crate::placement::ORIGIN => Icon::Origin,
         crate::arrange::TURN_X => Icon::TurnX,
         crate::arrange::TURN_Y => Icon::TurnY,
         crate::arrange::TURN_Z => Icon::TurnZ,
@@ -174,7 +178,10 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
 /// What a ribbon or program bar button does, in plain words, for its tooltip (the start
 /// screen's buttons too).
 pub fn what(label: &str) -> Option<&'static str> {
-    if let Some(w) = crate::arrange::what(label).or_else(|| crate::nest::what(label)) {
+    if let Some(w) = crate::arrange::what(label)
+        .or_else(|| crate::nest::what(label))
+        .or_else(|| crate::placement::what(label))
+    {
         return Some(w);
     }
     Some(match label {
@@ -205,8 +212,8 @@ pub fn what(label: &str) -> Option<&'static str> {
         }
         "Import part…" => {
             "Reads a part file chosen in the file dialog (STL, 3MF, STEP, DXF or SVG), in the \
-             units the file states (STL in mm), and adds it to the job; a part's units, and \
-             where it sits, are changed in its inspector"
+             units the file states (STL in mm), and adds it to the job; a part's units are \
+             changed in its inspector, and the Place group puts it on the stock"
         }
         "Add facing" => "Opens the editor of a new facing operation: flattens the stock's top",
         "Add profile" => {
@@ -381,7 +388,7 @@ pub(crate) fn ribbon_button_tone(
 /// [`ribbon_button_tone`] with `note` in its tooltip after what it does ([`hover_ui_note`]).
 /// What it does and the note are its accessibility description, so that a screen reader
 /// reaches what the tooltip says (M2d.3).
-fn ribbon_button_note(
+pub(crate) fn ribbon_button_note(
     ui: &mut Ui,
     label: &str,
     size: Size,
@@ -637,6 +644,8 @@ impl Shell {
                 self.import_dialog();
             }
         });
+        // The selected part placed on the stock (M2g.14, `crate::placement`).
+        self.place_group(ui);
         // The selected part turned, mirrored or laid flat (M2e.6, `crate::arrange`).
         theme::ribbon_group(ui, "Arrange", |ui| {
             use crate::arrange::*;
