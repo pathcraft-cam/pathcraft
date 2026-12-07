@@ -98,6 +98,38 @@ pub fn disc(radius: f64, cell: f64) -> Vec<(i64, i64)> {
     out
 }
 
+/// How close (relative) `radius / cell` must be to a whole number for [`allowance_disc`] to
+/// decide membership in whole cells (owner decision D84).
+pub const WHOLE_CELLS_REL_EPS: f64 = 1e-9;
+
+/// The disc of the comparison's allowance dilation (oracle.md §2 step 4, D84): when
+/// `radius / cell` is within [`WHOLE_CELLS_REL_EPS`] (relative) of a whole number `k`, the
+/// offsets with `di² + dj² ≤ k²`, decided in whole cells, so a cell exactly `radius` away
+/// belongs to it (in floating point `6 · 0.05` exceeds `0.3`, and [`disc`] leaves it out);
+/// otherwise exactly [`disc`]. Spans as [`disc`] gives them.
+pub fn allowance_disc(radius: f64, cell: f64) -> Vec<(i64, i64)> {
+    if !(radius.is_finite() && radius >= 0.0 && cell.is_finite() && cell > 0.0) {
+        return Vec::new();
+    }
+    let q = radius / cell;
+    let k = q.round();
+    if !(q.is_finite() && (q - k).abs() <= WHOLE_CELLS_REL_EPS * q && k < 1e6) {
+        return disc(radius, cell);
+    }
+    let k = k as i64;
+    let k2 = k.saturating_mul(k);
+    let mut out = Vec::new();
+    for dj in -k..=k {
+        let rest = k2.saturating_sub(dj.saturating_mul(dj));
+        let mut w = 0i64;
+        while (w + 1).saturating_mul(w + 1) <= rest {
+            w += 1;
+        }
+        out.push((dj, w));
+    }
+    out
+}
+
 /// The disc's reach in cells (largest `|dj|` or `w`).
 pub fn reach(d: &[(i64, i64)]) -> usize {
     d.iter()
