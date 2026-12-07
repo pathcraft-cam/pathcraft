@@ -662,6 +662,13 @@ its step-down (a flat or bull-nose end mill's straight side leaves none). Z-leve
 declares none. Slopes leave more (the effective stepover `s / cos θ`), which is what the
 coverage metric measures.
 
+**The allowance a setup is judged with** (D82). The oracle's `allowance_xy` and `allowance_z`
+(the part + allowance its leftover and coverage compare with) are, for the setup, the smallest
+of its enabled operations, an operation without one counting as 0 (a setup without enabled
+operations: 0; `pipeline::final_allowance`). A roughing or clearing allowance is left for a
+later pass, so it must not dilate the part the whole program is judged against and hide the
+leftover that finishing leaves; a disabled operation cuts nothing.
+
 **Feeds of 3D chains.** A steep 3D move can ask an axis for more than its `max_feed`, or a
 descent for more than `max_plunge`, which the oracle and the post refuse. A controller would
 only run slower, so `linking::limit_feeds` lowers such feeds explicitly to the most the limits
@@ -1703,8 +1710,8 @@ operations whose lines hold its blocking findings; the setup's others read "not 
 **The inspector** (`editors.rs`, `editors/`) shows the selected element and changes it, and nothing
 else: no state of the job as a whole, of another element, or a list of what the job tree lists. Its
 actions are those that change the selected element: its form with *Apply* and *Cancel*, its modes
-(*Select geometry*), what fills its fields (a part's placement presets, the library's feeds for an
-operation, *Reset from library* for a tool), and the selected element's own entry in the user's tool
+(*Select geometry*), what fills its fields (the library's feeds for an operation, *Reset from
+library* for a tool), and the selected element's own entry in the user's tool
 library, which is the same tool or preset kept outside the job (*Update library tool*, *Save feeds
 to library*, after a prompt and outside the job's undo; the library as a whole is managed in its own
 window). It runs no tool of the ribbon (no Calculate, no Export), deletes nothing (the tree does)
@@ -1712,7 +1719,12 @@ and creates nothing but the new element whose editor it is. It may point to wher
 element is shown at length (a program's G-code and Verify tabs), running no command. A collection's
 heading (Tools, Parts, a setup's Operations) shows its name and count, since its rows are the list;
 a Program's inspector shows its state, its files and, while export is locked, why: a program is a
-result of its setup, so its inspector changes nothing (`editors/nodes.rs`, `export_tests.rs`). What
+result of its setup, so its inspector changes nothing (`editors/nodes.rs`, `export_tests.rs`). A
+part's inspector holds what describes the part, its pose typed (position and rotation) and the
+anchor they are typed for (D87, §3): its *Position* is the anchor's, its rotation turns about it, and
+a new anchor, one `job.edit`, never moves the part (`anchor.rs`). The tools that place it act on the
+selected part from the Geometry tab (*Place* on the stock, *Arrange*, *Lay flat*, *Move / turn*),
+disabled with the reason without one (`placement.rs`, `arrange.rs`); they leave the anchor alone. What
 a field, a heading or a group is for is in its tooltip and description (a field's hint first in its
 label's tooltip), and only errors, warnings and states (out of date, switched off, linked or
 changed, unsaved) are lines of their own (`form.rs`, `ribbon_tests.rs`).

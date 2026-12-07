@@ -70,8 +70,8 @@ fn the_hemisphere_roughs_at_the_stepover_that_failed() {
 
 /// The settings around the one that failed, over the whole hemisphere (each takes one to three
 /// minutes): `cargo test --release -p pathcraft-engine hemisphere_settings -- --ignored`.
-/// Step-down 0.5 at stepover 0.15 is left out: a boolean operation of the adaptive Z-level
-/// strategy fails there (docs/roadmap.md, Open). Stepovers 0.2 and 0.25 need the boolean fix
+/// Step-down 0.5 at stepover 0.15 is left out: growing back a level's material that the
+/// offset left touching itself fails there (docs/roadmap.md, Open). Stepovers 0.2 and 0.25 need the boolean fix
 /// of the `chore-adaptive-level-boolean` branch.
 #[test]
 #[ignore = "slow: five whole-hemisphere plans"]

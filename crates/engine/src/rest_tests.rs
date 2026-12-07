@@ -184,8 +184,10 @@ fn without_f(text: &str) -> String {
 /// A rest pocket with feed modulation, after a rough that left the corners (and, the second
 /// time, 0.3 mm on the walls): the program verifies with no finding and no gouge, its moves are
 /// the plain rest pocket's and it removes the same volume; only the 2 mm tool's feeds differ,
-/// slower than its cut feed (600) in the leftover and three times it in the air. (A pocket
-/// declares no engagement target, so the oracle does not judge the engagement itself.)
+/// slower than its cut feed (600) in the leftover and never more than three times it. The
+/// passes are opened in air (`pocket::leftover::open`), so little or no air is left to cross at
+/// the highest scale. (A pocket declares no engagement target, so the oracle does not judge
+/// the engagement itself.)
 #[test]
 fn a_modulated_rest_pass_verifies() {
     for allowance in [0.0, 0.3] {
@@ -211,12 +213,11 @@ fn a_modulated_rest_pass_verifies() {
         let mut feeds: Vec<f64> = b.lines().filter_map(f_word).collect();
         feeds.sort_by(f64::total_cmp);
         feeds.dedup();
-        // Slower than the cut feed where the leftover engages, three times it in the air.
+        // Slower than the cut feed where the leftover engages, at most three times it.
         assert!(
             feeds.iter().any(|&f| f < 600.0 && f != 200.0),
             "allowance {allowance}: {feeds:?}"
         );
-        assert!(feeds.contains(&1800.0), "allowance {allowance}: {feeds:?}");
         assert!(
             feeds
                 .iter()

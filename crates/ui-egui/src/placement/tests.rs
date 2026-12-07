@@ -316,7 +316,8 @@ fn at_part_corner(s: &mut Script<'_, '_>) {
 
 /// A new job with the part at `path` imported where its file puts it, and setup `top`: a box
 /// stock of size `max` with the part on its left, front and bottom sides, the origin on its
-/// top front left corner. The part is selected in the inspector.
+/// top front left corner. The part is selected, and the Geometry tab, whose *Place* group
+/// places it (M2g.14), is open.
 fn job_with(path: &str, max: [u32; 3]) -> Harness<'static, Shell> {
     let mut h = harness_sized(shell_with(host()), TALL);
     let mut s = Script::new(&mut h);
@@ -330,6 +331,7 @@ fn job_with(path: &str, max: [u32; 3]) -> Harness<'static, Shell> {
     s.click(crate::editors::ADD_PROPERTIES);
     assert_eq!(s.shell().selected_setup(), Some("top"));
     select_part(&mut s);
+    s.click("Geometry");
     h
 }
 
@@ -362,13 +364,11 @@ fn presets_place_a_drawing_each_in_one_undo_step() {
     let mut h = job_with(PART_PATH, [80, 60, 15]);
     let mut s = Script::new(&mut h);
     assert_eq!(moved(transform(s.shell())), [0.0, 0.0, 0.0]);
-    // A drawing's flatness is said in the presets' title tooltip (M2d.3), not under it.
+    // A drawing's flatness is said in the buttons' tooltips, not beside them (the ribbon
+    // holds no notes, M2d.3).
     assert!(s.h.query_by_label_contains("A drawing is flat").is_none());
-    let title =
-        s.h.query_all_by_label_contains("Place on the stock")
-            .find_map(|n| n.accesskit_node().description())
-            .unwrap_or_default();
-    assert!(title.contains("A drawing is flat"), "{title}");
+    let about = description(s.h, CENTRE_ON_TOP);
+    assert!(about.contains("A drawing is flat"), "{about}");
     let cases = [
         (CENTRE_ON_TOP, [10.0, 10.0, 15.0]),
         (BOTTOM, [10.0, 10.0, 0.0]),
@@ -398,11 +398,13 @@ fn presets_place_a_drawing_each_in_one_undo_step() {
             "{label}"
         );
         // One undo step: an undo puts it back; a redo places it again.
+        s.click("Job");
         s.click("Undo");
         assert_eq!(transform(s.shell()), before.0, "{label}");
         s.click("Redo");
         assert_eq!(moved(transform(s.shell())), at, "{label}");
         select_part(&mut s);
+        s.click("Geometry");
     }
     // Already there: nothing is sent, and the Messages tab says so.
     s.click(ORIGIN);
@@ -426,6 +428,14 @@ fn presets_place_a_drawing_each_in_one_undo_step() {
         panic!("no scene")
     };
     assert_eq!(l.parts[0].bounds, b([10.0, 10.0, 0.0], [70.0, 50.0, 0.0]));
+}
+
+/// The accessibility description of the button labelled `label`: what its tooltip says.
+fn description(h: &Harness<'_, Shell>, label: &str) -> String {
+    h.get_by_label(label)
+        .accesskit_node()
+        .description()
+        .unwrap_or_default()
 }
 
 /// The labels of the picker's cells shown selected (toggled on).
@@ -546,9 +556,13 @@ fn presets_act_for_the_selected_setup_and_say_why_not() {
     s.click("New job");
     s.click("Geometry");
     s.pick_file("Import part…", PART_PATH);
-    // No setup yet.
+    // No setup yet: the Place group is disabled and says why.
     assert!(s.h.get_by_label(CENTRE).accesskit_node().is_disabled());
-    s.h.get_by_label_contains("Choose the stock and origin first");
+    let why = s.shell().place_target().err().unwrap_or_default();
+    assert!(
+        why.starts_with("Choose the stock and origin first"),
+        "{why}"
+    );
     s.click("Job");
     s.click("Add setup");
     crate::harness::fill_new_setup(&mut s, "top", [80, 60, 15]);
@@ -560,8 +574,12 @@ fn presets_act_for_the_selected_setup_and_say_why_not() {
     s.click("Add the setup");
     assert_eq!(s.shell().selected_setup(), Some("big"));
     select_part(&mut s);
-    s.h.get_by_label("Place on the stock of big");
-    s.h.get_by_label_contains("the part moves for every setup");
+    s.click("Geometry");
+    let setup = |s: &Script<'_, '_>| s.shell().place_target().map(|(_, _, p)| p.setup);
+    assert_eq!(setup(&s).as_deref(), Ok("big"));
+    let about = description(s.h, ORIGIN);
+    assert!(about.contains("On the stock of setup big"), "{about}");
+    assert!(about.contains("the part moves for every setup"), "{about}");
     s.click(CENTRE);
     assert_eq!(moved(transform(s.shell())), [70.0, 30.0, 0.0]);
     // The setup's node in the job tree makes it the active setup (M2b.17).
@@ -569,7 +587,7 @@ fn presets_act_for_the_selected_setup_and_say_why_not() {
     assert_eq!(s.shell().selected_setup(), Some("top"));
     select_part(&mut s);
     assert_eq!(s.shell().selected_setup(), Some("top"));
-    s.h.get_by_label("Place on the stock of top");
+    assert_eq!(setup(&s).as_deref(), Ok("top"));
     s.click(CENTRE);
     assert_eq!(moved(transform(s.shell())), [10.0, 10.0, 0.0]);
 }

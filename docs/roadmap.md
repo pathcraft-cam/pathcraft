@@ -375,7 +375,7 @@ Exit criteria:
 - [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id`, M2f.6's area check and the byte-identical pocket script pass.
 - [ ] The owner's walkthrough of the areas, signed off in the pull request that closes M2f.
 
-## M2g — UI review 4 (≈ 90 h)
+## M2g — UI review 4 (≈ 94 h)
 
 Blocked by: —
 
@@ -425,6 +425,7 @@ open M5 packages.
 | M2g.11 | The view cube and its clicks (the owner, 2026-12-06: merged with the triad in the canvas's top-left corner, Z always up, no perspective): a cube drawn in code in the workpiece frame's axes (rule 7), the triad's X, Y and Z arrows from its centre under it, its faces named Top, Bottom, Front, Rear, Left and Right, hidden while turned away. Each of its 6 faces, 12 edges and 8 corners looks from there and fits, corners over edges over faces; the one under the pointer is highlighted and its tooltip names the view and its axes. Each is an AccessKit button by its name (*Top front*, *Bottom rear left*); *Top*, *Front*, *Right* and *Iso* (the top front right corner) keep their names and keys, and their buttons leave the row. `triad_rect` grows to the cube's square. Tests: each target's direction and hit point, harness clicks asserting the camera's `eye_dir` | 6 | |
 | M2g.12 | The cube's arrows and menu (after M2g.11): four arrows turn the view 90° about the frame's Z or tilt it 90° to the top or bottom (no roll arrows: Z stays up, the owner); a move eases over about 150 ms on egui's input time; a menu beside the cube offers *Isometric* (4), *Fit all* (F) and *Fit selection* (the selected part's box or operation's toolpath, disabled with the reason without one; no perspective entry, the owner), and the row's *Fit* goes. Tests: Front then *Turn right* looks from the right, *Tilt up* from the front from the top, a move ends at its target, the fitted boxes, keys F and 1–4 unchanged | 5 | |
 | M2g.13 | The view's row without its buttons (after M2g.12): the row keeps its heading and *Part* and *Stock*; below a canvas 480 pt wide the cube's arrows and menu show only while the pointer is over its square; the banners keep out of the grown corner at 800 × 600 to 1920 × 1080; `actions.rs`' homes, the area and layout tests, a snapshot screen and the user guide follow, and architecture §9.1's 3D view paragraph says the cube | 3 | |
+| M2g.14 | The part inspector holds the pose only (the owner, 2026-12-07): position and rotation (the anchor follows in M2g.15, D87), with the part's name and its file's units; the Place group (the picker, *Centre on the stock top*, *Part zero on the origin*) moves to the Geometry ribbon tab, which already holds *Lay flat*, and acts on the selected part, disabled with the reason without one | 4 | |
 | M2g.15 | A part's pose has an anchor (D87, the owner, 2026-12-07): `parts[].anchor`, additive with the default file zero, a point of the part's own frame (file zero or one of the 27 points of its box in file coordinates); its position is the anchor's place in the job frame and the rotation turns about it; changing the anchor never moves the part. `part.transform` gains `about: "anchor"` and the step `place`, a read-only `part.pose` shows it; the inspector types the position of the anchor and chooses it. The program is built from `transform` alone: a test proves the G-code byte-identical for every anchor, and an anchor change leaves the program verified | 10 | |
 
 Exit criteria:
@@ -923,11 +924,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Oracle run time for rounded cutters (oracle path): one waterline loop of about 200 moves takes
   about 90 s with a bull-nose in the test build; the waterline tests are the suite's slowest.
 - Adaptive Z-level roughing of `17-hemisphere-r25` (8 mm flat, allowances 0.4, from the corpus
-  stock to the block) fails at stepover 0.15 and step-down 0.5: "the material the levels left: a
-  boolean operation failed to close a boundary near (49.38, 26.08)", after every `OFF_TRIES`
-  retry of `zlevel::adaptive::off`. Its kept pieces are grown one by one and the grown pieces
-  overlap (two come within about 0.07 mm of each other beside the face's hole edge), which the
-  difference with the face does not take; uniting them before the difference is the fix to try.
+  stock to the block) fails at stepover 0.15 and step-down 0.5: "the level at z = -15:
+  offsetting failed to close a curve near (0.28, 35.01)". The spur that stopped z = -14.5 goes
+  under the offset's spur rule (runs of zero area within 5e-4 mm); the cause at z = -15 is not
+  chased yet. The other stepovers (0.2, 0.25) and step-down 1.0 plan.
 - An offset can still come back as a curve that crosses itself at a point between its vertices,
   without an error: `pinched_cases()` case 358 of `crates/geom/src/offset/tests.rs` (a run of
   short arcs of about the tool's radius, shrunk by 4), the one invalid offset the test
@@ -953,7 +953,18 @@ Items that belong to no work package yet. Remove an item when a package takes it
   its levels before the next (`pocket::order`), but linking still retracts to `safe_z` after
   every chain, so a piece's levels cost one retract each. Staying down from a piece's level to
   the next (as M2g.1's keep-down links do for drop-cutter and waterline) needs the depth-first
-  order and would save most of the remaining retracts.
+  order and would save most of the remaining retracts. A pass opened in air
+  (`pocket::leftover::open`) ends away from where the next level's starts, so `keep_down`'s
+  stay-down between the levels of a closed loop (a descent onto the leftover) does not apply
+  to it: on `27-rest-notch` under `keep_down` the rest takes 59.5 s against 50.9 s with closed
+  rings (66.0 s and 59.5 s with full retracts). A link along the dropped air stretch and down at
+  the next level's start, both in air, would win that back.
+- A rest pass is opened in air only at a closed ring's longest air stretch and at an open
+  pass's ends (`pocket::leftover::open`). Offset rings linked outwards start on the innermost
+  ring, in material, and the air on their outer ring (a corner's arc) is still cut through, as
+  is air inside a zigzag; opening those needs a split chain or another ring order. On the corpus
+  that is the notch of `27-rest-notch` and the four multi-ring pieces of `32-vcarve-flat-drawing`
+  (4 and 16 of 20 and 36 entries still from above).
 - A plain pocket skips only its top levels that hold no material within its tool's reach
   (`pocket::Cleared`). A level the earlier operations cleared in part is cut whole: dropping
   the passes whose sweep meets no material is safe by the same argument but needs a test of a
