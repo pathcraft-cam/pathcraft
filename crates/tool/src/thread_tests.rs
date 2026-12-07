@@ -68,11 +68,11 @@ fn brute_radius(c: &Cutter, h: f64) -> Option<f64> {
         return None;
     };
     let (big_r, rn) = (d / 2.0, neck_d / 2.0);
-    let t = (form_angle / 2.0).to_radians().tan();
-    let beta = (form_angle / 2.0).to_radians();
+    let t = m::tan(m::deg_to_rad(form_angle / 2.0));
+    let beta = m::deg_to_rad(form_angle / 2.0);
     let (rc, e, half) = match (crest_flat, crest_r) {
         (Some(w), None) => (0.0, w / 2.0, w / 2.0),
-        (None, Some(r)) => (r, r * (1.0 / beta.cos() - t), r * beta.cos()),
+        (None, Some(r)) => (r, r * (1.0 / m::cos(beta) - t), r * m::cos(beta)),
         _ => return None,
     };
     let p = pitch.unwrap_or(0.0);
@@ -208,8 +208,8 @@ fn multi_form_teeth_stand_a_pitch_apart_with_v_roots_between() {
         assert!((gap - 1.5).abs() < 1e-12);
     }
     // Midway between two crests the flanks meet: R − (p/2 − e)/t, outside the core here.
-    let beta = 30f64.to_radians();
-    let e = 0.1 * (1.0 / beta.cos() - T30);
+    let beta = m::deg_to_rad(30.0);
+    let e = 0.1 * (1.0 / m::cos(beta) - T30);
     let root = 4.5 - (0.75 - e) / T30;
     assert!(root > 3.0);
     let mid = (f.crest_height(1) + f.crest_height(2)) / 2.0;
@@ -255,10 +255,10 @@ fn a_rounded_crest_meets_its_flanks_tangentially() {
     };
     let f = c.thread_form().unwrap();
     let c0 = f.crest_height(0);
-    let beta = 30f64.to_radians();
+    let beta = m::deg_to_rad(30.0);
     // Where the arc meets the flank: s = r cos β, ρ = R − r (1 − sin β); continuous there.
-    let s = r * beta.cos();
-    let at = 4.5 - r * (1.0 - beta.sin());
+    let s = r * m::cos(beta);
+    let at = 4.5 - r * (1.0 - m::sin(beta));
     for h in [c0 + s, c0 - s] {
         assert!((c.section_radius(h).unwrap() - at).abs() < 1e-12);
         let near = c.section_radius(h + 1e-9).unwrap();
