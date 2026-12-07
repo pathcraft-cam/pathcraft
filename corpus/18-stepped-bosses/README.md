@@ -11,8 +11,6 @@ keep 0.3 mm. The M3 exit criterion's test
 `zlevel_roughing_leaves_0_3_mm_allowance_on_every_corpus_3d_part_with_no_gouge`
 (`crates/engine/src/corpus_3d_tests.rs`) measures the allowance exactly against the mesh.
 
-The oracle reports leftover along the bosses' walls up to their height: the 0.3 mm the job
-leaves beside a wall is part of the target only where a cell centre lies within 0.3 mm of a
-*part cell's centre*, and a wall on a cell boundary puts the outermost strip of the allowance
-just past that (the target's half-cell blind spot, `blind_spot` in the report). The floors hold
-these warnings as measured.
+The 0.3 mm the job leaves beside the bosses' walls is part of the target: the allowance, a whole
+number of cells, is dilated in whole cells, so the cells exactly 0.3 mm from a part cell's centre
+belong to it (D84). The floors hold the run at no leftover and full coverage.

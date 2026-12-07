@@ -2139,7 +2139,7 @@ impl<'a> Run<'a> {
         // (on several cores, `par`), so its table is read where it exists. A maximum of the
         // same numbers is the same number in any order, except that of +0 and −0 the order
         // decides the sign: a part with a height of −0.0 keeps the plain loop.
-        let allow_disc = achievable::disc(e.allowance_xy, g.cell);
+        let allow_disc = achievable::allowance_disc(e.allowance_xy, g.cell);
         let mut dilation: Vec<f64> = Vec::new();
         if e.allowance_xy > 0.0 && !part_h.iter().any(|&p| p == 0.0 && p.is_sign_negative()) {
             let whole = achievable::Window {

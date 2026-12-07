@@ -437,6 +437,14 @@ pub trait HeightField: StockModel {
      leftover test against the target alone (see the cost note in §3). This is how the oracle tells
      "the tool physically cannot reach" from "the strategy missed it" without trusting the
      strategy's warnings.
+   * **The part dilated by `allowance_xy`** is, per cell, the part's highest height over the
+     cells whose centres lie within `allowance_xy` of its centre. When `allowance_xy / cell` is
+     within a relative 1e−9 of a whole number `k`, the oracle decides membership in whole cells,
+     `di² + dj² ≤ k²`, so a cell exactly `allowance_xy` away belongs to the dilation (in floating
+     point 6 · 0.05 exceeds 0.3). Any other allowance keeps the plain floating-point test (D84,
+     issue #190; `achievable::allowance_disc`). An allowance that isn't a whole number of cells
+     can still under-reach by up to a cell; that is open (D84). The achievable surface's discs keep
+     the plain test.
    * **Gouge**: a cell some move cut with `stock_h[q] < part_h[q] − tol.gouge`, unless the cut
      point (the cell centre at `stock_h[q]`) and the point halfway up to `part_h[q]` both lie
      within `tol.gouge` of the part surface:

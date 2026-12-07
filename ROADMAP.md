@@ -82,8 +82,6 @@ Agent time is not what limits progress; these items are (D39). In order:
    - the T number a library tool gets in a job where its own is taken: the next after the job's
      highest (as built) or the lowest free one.
 8. M3's exit criteria; all its packages are in:
-   - #190: beside a wall the oracle reads a 0.05 mm strip of the allowance as leftover, up to the
-     wall's height (floors of 5.0 and 16.0 mm on 18-stepped-bosses and 19-thin-wall);
    - a read-only credential for `p3rd1x/pathcraft-corpus` as a repository secret, so CI runs
      `step-corpus` (it reads "not run" without one);
    - oracle.md §5 lists the hemisphere, stepped bosses and thin wall as planned, leaves out

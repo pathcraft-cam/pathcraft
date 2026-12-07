@@ -881,10 +881,8 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Constant-scallop waterline levels are a generator option D54 left open: at step-down 1.0 mm
   the waterline leaves normal cusps above scallop_max + tol between 45° and about 51° (the
   corpus job of `17-hemisphere-r25`, the D53 job, steps down 0.8 mm).
-- The oracle's target beside a wall (oracle path): the allowance is dilated from part cell
-  centres, so on a wall along a cell boundary the outermost 0.05 mm strip of the allowance a
-  roughing leaves reads as leftover up to the wall's height (`18-stepped-bosses`,
-  `19-thin-wall`; warnings, held by their floors).
+- The oracle's allowance dilation when `allowance_xy` is not a whole number of cells (oracle
+  path, D84): dilated from part cell centres, it can under-reach by up to a cell.
 - `dropcutter` is bounded by the stock (the strategy takes regions too, architecture §3); a
   boundary from a drawing's regions waits for a user.
 - Drop-cutter finishing certifies moves exactly where the widened cutter's bound holds, else by
