@@ -55,6 +55,10 @@ git clone git@github.com:p3rd1x/pathcraft-research.git local/research
 - Without access, an agent writes the facts and their sources into the commit message of the
   PathCraft change, and says in the pull request that they still have to be copied into the
   research repository.
+- The black-box comparisons with other programs (D81, D85) live there as well: the harness
+  that runs them, on demand and never on a schedule or in this repository's CI, and the findings
+  written in our own words. No other program's output is committed, there or here. The
+  repository stays private, because the harness drives copyleft programs.
 
 ### Corpus files (D50)
 
