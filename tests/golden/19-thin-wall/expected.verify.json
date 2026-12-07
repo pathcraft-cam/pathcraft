@@ -18,7 +18,7 @@
           "column": 1,
           "deg": 180.0,
           "file": 0,
-          "line": 907,
+          "line": 909,
           "mean_axial_depth_mm": 1.6743121590708046
         },
         "name": "rough"
@@ -30,7 +30,7 @@
       "counts": {
         "unexpected_leftover": 4
       },
-      "moves": 940,
+      "moves": 942,
       "name": "T1",
       "pass": true,
       "removed_volume_mm3": 39438.23859559556

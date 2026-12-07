@@ -444,12 +444,12 @@ fn corners_of(warnings: &[(f64, (f64, f64))]) -> Vec<usize> {
 
 /// M5.8's exit criterion on the sharp-cornered drawing with a flat bottom: the three
 /// operations verify against the analytic model (no gouge, nothing left beyond what the tools
-/// can reach, the walls and the floor within the oracle's tolerances), and every place of the
-/// floor that neither end mill reached is a warning of the carving with its location: the
-/// acute corners (the star's points, the arrow's tip and barbs), not the square ones the 1 mm
-/// tool cleans to less than is reported.
+/// can reach, the walls and the floor within the oracle's tolerances). What the 1 mm end mill
+/// leaves in the floor's corners, the acute ones too, the bit carves with its tip on the
+/// floor (`strategy::vcarve::flat`, "The floor's corners"): no place is left that no tool
+/// reached, so the carving warns of none.
 #[test]
-fn a_flat_carving_verifies_and_warns_where_no_tool_reached() {
+fn a_flat_carving_verifies_and_carves_the_floors_corners() {
     let v = run_flat_drawing(|_| {}).unwrap_or_else(|e| panic!("{e}\n{:#?}", e.diagnostics));
     let r = &v["value"]["report"];
     assert_eq!(r["pass"], json!(true), "{r:#}");
@@ -457,8 +457,7 @@ fn a_flat_carving_verifies_and_warns_where_no_tool_reached() {
     assert_eq!(r["metrics"]["max_leftover_mm"], json!(0.0), "{r:#}");
     assert_eq!(r["metrics"]["coverage_pct"], json!(100.0), "{r:#}");
     let w = floor_warnings(&v);
-    assert_eq!(corners_of(&w), vec![0, 1, 2, 3, 4, 5, 6], "{w:?}");
-    assert!(w.iter().all(|&(a, _)| a > 0.1 && a < 0.5), "{w:?}");
+    assert_eq!(w, vec![], "{w:?}");
 }
 
 /// Passes (the engrave review of #334): every operation of the flat carving in several levels,
@@ -467,7 +466,13 @@ fn a_flat_carving_verifies_and_warns_where_no_tool_reached() {
 /// must clear the material that stands.
 #[test]
 fn a_flat_carving_in_several_passes_verifies() {
-    for (pockets, bit) in [(0.5, 0.5), (0.4, 0.7), (1.0, 0.3)] {
+    // The bit carves the floor's corners only as far in as a step of it reaches (step · tan 45°):
+    // at 0.3 mm the star's points, where the 1 mm tool leaves more, stay.
+    for (pockets, bit, left) in [
+        (0.5, 0.5, vec![]),
+        (0.4, 0.7, vec![]),
+        (1.0, 0.3, vec![0, 1, 2, 3]),
+    ] {
         let v = run_flat_drawing(|job| {
             for (o, step) in [(0, pockets), (1, pockets), (2, bit)] {
                 job["setups"][0]["operations"][o]["heights"]["step_down"] = json!(step);
@@ -480,17 +485,18 @@ fn a_flat_carving_in_several_passes_verifies() {
         assert_eq!(r["metrics"]["max_leftover_mm"], json!(0.0), "{r:#}");
         assert_eq!(r["metrics"]["coverage_pct"], json!(100.0), "{r:#}");
         let w = floor_warnings(&v);
-        assert_eq!(corners_of(&w), vec![0, 1, 2, 3, 4, 5, 6], "{w:?}");
+        assert_eq!(corners_of(&w), left, "{pockets} {bit}: {w:?}");
     }
 }
 
-/// The exit criterion's test: without the corner cleanup the warnings appear. The clearing
-/// end mill alone leaves every corner of the floor, the square ones too, and more in each:
-/// the carving names all nine places, and the program still verifies (the walls do not depend
+/// The exit criterion's test: without the corner cleanup's end mill the warnings appear. The
+/// clearing end mill alone leaves every corner of the floor; the bit carves the square ones
+/// (the 3 mm tool leaves 1.5·(1 − sin 45°) ≈ 0.44 mm there, within `flat::CORNER`), not the
+/// acute ones it leaves more than that in: the carving names those seven places (the star's
+/// points, the arrow's tip and barbs), and the program still verifies (the walls do not depend
 /// on the floor).
 #[test]
 fn a_flat_carving_without_its_corner_cleanup_warns_where() {
-    let with = floor_warnings(&run_flat_drawing(|_| {}).unwrap());
     let v = run_flat_drawing(|j| j["setups"][0]["operations"][1]["enabled"] = json!(false))
         .unwrap_or_else(|e| panic!("{e}\n{:#?}", e.diagnostics));
     assert_eq!(v["value"]["report"]["pass"], json!(true));
@@ -498,26 +504,10 @@ fn a_flat_carving_without_its_corner_cleanup_warns_where() {
     let without = floor_warnings(&v);
     assert_eq!(
         corners_of(&without),
-        vec![0, 1, 2, 3, 4, 5, 6, 7, 8],
+        vec![0, 1, 2, 3, 4, 5, 6],
         "{without:?}"
     );
-    // The square corners: r²·(1 − π/4) of the 3 mm tool; the acute ones several times what
-    // the 1 mm tool leaves.
-    let area = |ws: &[(f64, (f64, f64))], k: usize| -> f64 {
-        ws.iter()
-            .filter(|w| corners_of(std::slice::from_ref(w)) == vec![k])
-            .map(|w| w.0)
-            .sum()
-    };
-    for k in [7, 8] {
-        assert!((area(&without, k) - 0.48).abs() < 0.03, "{without:?}");
-    }
-    for k in 0..7 {
-        assert!(
-            area(&without, k) > 4.0 * area(&with, k),
-            "{k}: {without:?} {with:?}"
-        );
-    }
+    assert!(without.iter().all(|&(a, _)| a > 0.1), "{without:?}");
 }
 
 /// A flat-bottom carving alone clears no floor: the whole floor of each region is a warning

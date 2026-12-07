@@ -678,6 +678,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Check the location; use a finer step or a finishing pass if the feature matters.",
     ),
     e(
+        "edge_pass_reduced",
+        "Stock-edge pass shortened",
+        "A Z-level pockets each level up to the stock's outline, so its outermost pass runs along \
+         the stock edge; where the pass inside it already reaches the edge, the edge pass is left \
+         out, or cut only at the stock's corners, where the pass inside leaves a sliver.",
+        "Nothing to do; the stock is cleared to its edge and corners as before.",
+    ),
+    e(
         "small_leftover",
         "Leftover crumbs left",
         "A rest operation clears what earlier operations left, but leaves pieces smaller than \
@@ -738,6 +746,21 @@ pub const EXPLANATIONS: &[Explanation] = &[
          edge; the place, the wall's width and the drop are given.",
         "Use a narrower bevel, leave the thin wall out of the selection, or accept the lower \
          top.",
+    ),
+    e(
+        "fill_gaps",
+        "Raster lines further apart than the spot",
+        "A laser fill's lines lie further apart than the laser's spot is wide, so strips between \
+         them stay unburnt; their width is given.",
+        "Set `spacing` to at most the spot diameter, or leave it unset: the default, half the \
+         spot, burns the whole region.",
+    ),
+    e(
+        "not_filled",
+        "Open curves are not filled",
+        "A laser fill of the whole drawing fills its closed regions; the drawing's open curves \
+         enclose nothing and are not filled. The count and the first curve are given.",
+        "Burn the open curves with a `laser_line` operation, or close them in the drawing.",
     ),
     e(
         "off_part",
@@ -1010,6 +1033,15 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "The part's mesh is not closed, so inside and outside cannot be told apart and gouges \
          cannot be checked.",
         "Repair the mesh (close its holes) in the program that made it and import it again.",
+    ),
+    e(
+        "part_not_held",
+        "Part cut free despite tabs",
+        "A part beside a profile tab is no longer joined to the stock at the tab's top when the \
+         program ends: the tabs leave no bridge, so the part comes loose and can be thrown at the \
+         tool.",
+        "Make the tabs wider than the tool, move them off corners, or add tabs, and check that no \
+         other cut runs through them.",
     ),
     e(
         "unexpected_leftover",

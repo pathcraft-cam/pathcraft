@@ -629,12 +629,14 @@ fn tooltips_name_the_shortcuts() {
         f.h.run();
         f.h.get_by_label(&format!("Shortcut: {keys}"));
     }
+    // Apply shows once the editor holds a change.
+    Script::new(&mut f.h).type_into("Cut feed (mm/min)", "1234");
     f.h.get_by_label("Apply operation").hover();
     f.h.run();
     f.h.get_by_label_contains("Shortcut: Enter in one of its fields");
-    f.h.get_by_label("Fit").hover();
+    f.h.get_by_label("Top").hover();
     f.h.run();
-    f.h.get_by_label_contains("Shortcut: F");
+    f.h.get_by_label_contains("Shortcut: 1");
     f.h.get_by_label("Iso").hover();
     f.h.run();
     f.h.get_by_label_contains("Shortcut: 4");

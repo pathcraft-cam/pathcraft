@@ -18,6 +18,7 @@ mod docs;
 mod fuzz;
 mod layers;
 mod package;
+mod queue;
 mod roadmap;
 mod site;
 // The app's icon drawn in code, rendered at every size for the packages (M5.29).
@@ -103,7 +104,17 @@ commands:
                    minutes unless given), --jobs of them at once (one per core unless given);
                    lists every crash, out-of-memory input and timeout and fails on one. Needs
                    a nightly toolchain with cargo-fuzz; not part of `ci` (docs/workflow.md,
-                   \"Fuzzing\")";
+                   \"Fuzzing\")
+  queue select | gated --head <sha> | plan --batch <f> --merge <f>
+        --result <r> --run-id <id> --run-url <url> | requeue --batch <f> --merge <f>
+        (--main-moved <sha> | --tree <sha> | --push-refused <text>) --run-id <id>
+        --run-url <url>
+        [--repo <owner/name>]
+                   the merge queue's decisions (D80, D83; docs/workflow.md, \"Merge queue\"),
+                   read through `gh api` and printed as JSON: `select` the next batch of
+                   labelled pull requests, `plan` the landing, statuses, comments and labels
+                   after its gate, `requeue` the comments after a landing that did not
+                   happen, `gated` whether a push to main was already gated by one batch";
 
 /// The gates `ci` cannot run yet; it names them so a green run is not mistaken for a full one.
 const PENDING_GATES: &[&str] = &[];
@@ -143,6 +154,7 @@ fn main() -> ExitCode {
         Some("fuzz") => {
             workspace_root().and_then(|root| fuzz::run(&root, args.get(1..).unwrap_or_default()))
         }
+        Some("queue") => queue::run(args.get(1..).unwrap_or_default()),
         Some("floors") => workspace_root()
             .and_then(|root| floors(&root, has(&args, "--check"), has(&args, "--raise"))),
         Some("-h" | "--help" | "help") => {
@@ -959,18 +971,20 @@ fn floors_at(
     corpus::floor_sets(&serde_json::from_str(&text).ok()?).ok()
 }
 
-/// Floors weaker than on `main` or `HEAD`, for every corpus part and every dialect.
+/// Floors weaker than on `main` or `HEAD`, for every corpus part and every dialect, except a
+/// lowering the part's `expect.json` `lowered` records exactly (D86).
 fn check_floors_not_lowered(root: &Path) -> Result<Vec<String>, String> {
     let mut errs = Vec::new();
     for name in corpus_dirs(root)? {
-        let now = corpus::floor_sets(&read_json(
-            &root.join("corpus").join(&name).join("expect.json"),
-        )?)
-        .map_err(|e| format!("corpus/{name}/expect.json: {e}"))?;
+        let expect = read_json(&root.join("corpus").join(&name).join("expect.json"))?;
+        let now =
+            corpus::floor_sets(&expect).map_err(|e| format!("corpus/{name}/expect.json: {e}"))?;
+        let allowed =
+            corpus::lowerings(&expect).map_err(|e| format!("corpus/{name}/expect.json: {e}"))?;
         for rev in ["main", "HEAD"] {
             if let Some(before) = floors_at(root, rev, &name) {
                 errs.extend(
-                    corpus::check_sets_not_lowered(&now, &before, rev)
+                    corpus::check_sets_not_lowered(&now, &before, rev, &allowed)
                         .into_iter()
                         .map(|e| format!("corpus/{name}: {e}")),
                 );
@@ -1007,14 +1021,14 @@ fn verify_corpus(root: &Path) -> Result<(), String> {
             part_errs.push(format!("{errors} error diagnostic(s)"));
         }
         let floors = r.floors()?;
-        let missing = corpus::missing_metrics(&floors);
+        let measured = corpus::measure(&r.result).unwrap_or_default();
+        let missing = corpus::missing_metrics(&floors, &measured);
         if !missing.is_empty() {
             part_errs.push(format!(
                 "no floor for {}; `cargo xtask floors --raise` sets it to the measured value",
                 missing.join(", ")
             ));
         }
-        let measured = corpus::measure(&r.result).unwrap_or_default();
         part_errs.extend(corpus::check_metrics(&floors, &measured));
         println!(
             "verify-corpus: {:<18} {:<16} {:>8.0} ms  {}",
@@ -1121,7 +1135,7 @@ fn floors(root: &Path, check_only: bool, raise: bool) -> Result<(), String> {
                 m.map_or("-".to_owned(), |m| m.to_string())
             );
         }
-        for metric in corpus::missing_metrics(&floors) {
+        for metric in corpus::missing_metrics(&floors, &measured) {
             println!(
                 "floors: {:<18} {on:<16} {metric:<18} no floor   measured {}",
                 r.name,

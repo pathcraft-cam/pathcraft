@@ -49,7 +49,7 @@ pathcraft-cli call machine.list
 | [generic-linuxcnc-vfd-600x900](../../machines/generic-linuxcnc-vfd-600x900.json) | LinuxCNC | 600 × 900 × 150 | 1.5 kW on a VFD, 6000 to 24000 rpm |
 
 Each machine's page gives all its values and notes. The laser modules are described in the
-definitions, but this version has no laser operation.
+definitions; [Laser engraving and cutting](laser.md) burns with them.
 
 **In the app,** select *Machine* in the job tree. Its editor, *Machine and controller*, lists
 the library; the status bar at the bottom always shows the job's machine and dialect.
