@@ -40,30 +40,17 @@
       },
       {
         "cutting_moves": 528,
-        "descending_max": {
-          "at": [
-            3.006,
-            18.0,
-            0.0
-          ],
-          "axial_depth_mm": 0.0,
-          "column": 1,
-          "deg": 0.0,
-          "file": 2,
-          "line": 14,
-          "mean_axial_depth_mm": 0.0
-        },
         "max": {
           "at": [
-            16.0,
-            6.435,
+            14.467,
+            25.463,
             -0.5
           ],
           "axial_depth_mm": 0.0,
           "column": 1,
           "deg": 0.0,
           "file": 2,
-          "line": 20,
+          "line": 14,
           "mean_axial_depth_mm": 0.0
         },
         "name": "carve"
@@ -87,10 +74,10 @@
     },
     {
       "counts": {},
-      "moves": 1101,
+      "moves": 976,
       "name": "T1",
       "pass": true,
-      "removed_volume_mm3": 274.96281660818363
+      "removed_volume_mm3": 274.96281660818335
     }
   ],
   "findings": [],

@@ -200,9 +200,28 @@ fn flat_walls_are_the_analytic_v_down_to_the_floor() {
     }
 }
 
-/// A rectangle 20 × 8 with a 90° bit and a floor 2 mm down: a branch from each corner down to
-/// the floor's corner, and the floor's edge once around, 2 mm (and the wall margin) inside
-/// the outline with the tip on the floor.
+/// The runs of `pts` above `z` (the excursions up the centre line from a loop at `z`), each
+/// with the point before and after it (the centre line's end on the level).
+fn excursions(pts: &[Vec3], z: f64) -> Vec<&[Vec3]> {
+    let mut out = Vec::new();
+    let mut k = 0;
+    while k < pts.len() {
+        if pts[k].z > z + 1e-9 {
+            let start = k.saturating_sub(1);
+            while k < pts.len() && pts[k].z > z + 1e-9 {
+                k += 1;
+            }
+            out.push(&pts[start..(k + 1).min(pts.len())]);
+        }
+        k += 1;
+    }
+    out
+}
+
+/// A rectangle 20 × 8 with a 90° bit and a floor 2 mm down: the floor's edge once around, 2 mm
+/// (and the wall margin) inside the outline with the tip on the floor, and at each of its
+/// corners the branch up into the outline's corner and back down the same path, in the one
+/// chain.
 #[test]
 fn a_rectangle_is_four_corner_branches_and_the_floors_edge() {
     let c = flat_ctx(
@@ -214,36 +233,43 @@ fn a_rectangle_is_four_corner_branches_and_the_floors_edge() {
     let p = carve_flat(&c).unwrap();
     let chains = &p.toolpath.chains;
     let inset = 2.0 + margin(1.0);
-    let (branches, loops): (Vec<&Chain>, Vec<&Chain>) = chains
-        .iter()
-        .partition(|ch| cut(ch).iter().any(|q| q.z > -2.0 + 1e-9));
-    assert_eq!((branches.len(), loops.len()), (4, 1), "{chains:#?}");
+    assert_eq!(chains.len(), 1, "{chains:#?}");
+    let pts = cut(&chains[0]);
+    assert_eq!(pts.first(), pts.last());
+    let branches = excursions(pts, -2.0);
+    assert_eq!(branches.len(), 4, "{pts:?}");
     for b in &branches {
-        let pts = cut(b);
-        let (top, low) = if pts[0].z > pts[pts.len() - 1].z {
-            (pts[0], pts[pts.len() - 1])
-        } else {
-            (pts[pts.len() - 1], pts[0])
-        };
-        // From the corner's margin point (no depth) to the floor's corner.
-        assert!(top.z.abs() < 1e-9 && (low.z + 2.0).abs() < 1e-9, "{pts:?}");
+        // From the floor's corner up to the corner's margin point (no depth), and back down
+        // the same path.
+        let n = b.len();
+        assert!(n >= 3 && n % 2 == 1, "{b:?}");
+        for k in 0..n / 2 {
+            assert_eq!(b[k], b[n - 1 - k], "{b:?}");
+        }
+        let (low, top) = (b[0], b[n / 2]);
+        assert!(top.z.abs() < 1e-9 && (low.z + 2.0).abs() < 1e-9, "{b:?}");
         let corner = v(
             if low.x < 10.0 { inset } else { 20.0 - inset },
             if low.y < 4.0 { inset } else { 8.0 - inset },
         );
-        // At most `FIT` further on, on the floor (where the region is that little wider than
-        // the bit cuts, the centre line carves it).
+        // At most `FIT` beyond the floor's corner, the loop's vertex, on the floor (where the
+        // region is that little wider than the bit cuts, the centre line carves it).
         assert!(
             (low.xy() - corner).length() < 2.0 * super::super::flat::FIT,
-            "{low} {corner} {pts:?}"
+            "{low} {corner} {b:?}"
         );
     }
-    let ring = cut(loops[0]);
-    assert_eq!(ring.first(), ring.last());
-    for q in ring {
-        assert_eq!(q.z, -2.0);
+    // The ring: the points on the floor's edge, without the branches' ends beside its corners.
+    let mut ring: Vec<Vec3> = Vec::new();
+    for &q in pts.iter().filter(|q| q.z == -2.0) {
         let d = q.x.min(20.0 - q.x).min(q.y).min(8.0 - q.y);
-        assert!((d - inset).abs() < 1e-9, "{q}");
+        if (d - inset).abs() < 1e-9 {
+            if ring.last() != Some(&q) {
+                ring.push(q);
+            }
+        } else {
+            assert!((d - inset).abs() < 2.0 * super::super::flat::FIT, "{q}");
+        }
     }
     let len: f64 = ring.windows(2).map(|w| (w[1] - w[0]).length()).sum();
     assert!(
@@ -308,11 +334,18 @@ fn a_step_down_cuts_the_walls_level_by_level() {
     assert_eq!(loops.len(), 6);
     for (k, ch) in loops.iter().enumerate() {
         let level = (k + 1) as f64 * 0.5;
+        // On the level, less the corner branches cut from the loop's corners (above it, and
+        // their ends at most `FIT` further from the walls).
+        let fit = super::super::flat::FIT;
         for q in cut(ch) {
-            assert!((q.z + level).abs() < 1e-9, "{q}");
-            let r = clearance(&walls, q.xy());
-            assert!((r - (level * t + margin(t))).abs() < 1e-9, "{q}: {r}");
+            assert!(q.z >= -level - 1e-9, "{q}");
+            if q.z > -level + 1e-9 {
+                continue;
+            }
+            let r = clearance(&walls, q.xy()) - (level * t + margin(t));
+            assert!((-1e-9..fit + 1e-9).contains(&r), "{q}: {r}");
         }
+        assert_eq!(excursions(cut(ch), -level).len(), 4, "{ch:?}");
     }
     // Chains never get deeper again along the order they are cut in.
     let deepest: Vec<f64> = stepped
@@ -832,4 +865,181 @@ fn what_both_passes_miss_is_a_warning_with_its_place() {
         "{}",
         warned[0].message
     );
+}
+
+/// The owner's testing of corpus 30: each corner branch was a chain of its own, entered from
+/// the clearance height and left back up to it. An L (five convex corners, one reflex) with a
+/// 60° bit, in one pass and in four: the corner branches are cut from the loop of their level,
+/// so the carving is one chain per level (one entry, one retract), and on the first level the
+/// tool climbs into each of the five corners and back down the same path.
+#[test]
+fn the_corner_branches_add_no_retract() {
+    let l = poly(&[
+        (0.0, 0.0),
+        (20.0, 0.0),
+        (20.0, 8.0),
+        (8.0, 8.0),
+        (8.0, 20.0),
+        (0.0, 20.0),
+    ]);
+    for (step, levels) in [(None, 1), (Some(1.0), 4)] {
+        let mut c = flat_ctx(vec![l.clone()], vbit(60.0, 0.0), 2.0, vec![]);
+        c.heights.step_down = step;
+        let p = carve_flat(&c).unwrap();
+        let chains = &p.toolpath.chains;
+        assert_eq!(chains.len(), levels, "step {step:?}: {chains:#?}");
+        for (k, ch) in chains.iter().enumerate() {
+            let level = 2.0 * (k + 1) as f64 / levels as f64;
+            let pts = cut(ch);
+            assert_eq!(pts.first(), pts.last(), "a loop");
+            let ups = excursions(pts, -level);
+            assert_eq!(ups.len(), 5, "step {step:?}, level {level}: {pts:?}");
+            for b in ups {
+                let n = b.len();
+                assert!(
+                    (0..n / 2).all(|i| b[i] == b[n - 1 - i]),
+                    "the same way back"
+                );
+                // Up to the outline's corner on the first level, to the level before after.
+                let top = level - 2.0 / levels as f64;
+                assert!((b[n / 2].z + top).abs() < 1e-9, "{b:?}");
+            }
+        }
+        // Nothing of the centre line left (the floor itself is the end mills', none here).
+        assert!(
+            p.diagnostics
+                .iter()
+                .all(|d| !d.message.contains("centre line")),
+            "{:#?}",
+            p.diagnostics
+        );
+    }
+}
+
+/// `splice` cuts a piece of the centre line from the loop only where its end on the level is
+/// within `JOIN` of a vertex that lies on its last move, and the way back may descend; every other piece comes back to be
+/// cut alone (rule 2), and a spliced piece is cut up and back down the same path.
+#[test]
+fn splice_keeps_what_it_cannot_join() {
+    use super::super::flat::JOIN;
+    use super::super::flat::Loop;
+    use super::super::flat::splice;
+    let z = -1.0;
+    let square = || Loop {
+        points: [
+            (0.0, 0.0),
+            (10.0, 0.0),
+            (10.0, 10.0),
+            (0.0, 10.0),
+            (0.0, 0.0),
+        ]
+        .iter()
+        .map(|&(x, y)| Vec3::new(x, y, z))
+        .collect(),
+        bends: Vec::new(),
+    };
+    let p = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+    // From the outline's corner at (11, 11) through the loop's corner at (10, 10) to the deep
+    // end just past it, deep end last.
+    let joins = vec![
+        p(11.0, 11.0, 0.0),
+        p(10.0 - 0.4 * JOIN, 10.0 - 0.4 * JOIN, z),
+    ];
+    let far = vec![p(-1.0, -1.0, 0.0), p(-1.1 * JOIN, 0.0, z)];
+    // Within JOIN of the corner at (10, 0), but the vertex is not on its last move.
+    let off = vec![p(10.0 + 0.5 * JOIN, 5.0, 0.0), p(10.0 + 0.5 * JOIN, 0.0, z)];
+    let level = vec![p(5.0, 5.0, -0.5), p(6.0, 6.0, -0.5)];
+    let single = vec![p(10.0, 0.0, z)];
+    let strokes = vec![
+        joins.clone(),
+        far.clone(),
+        off.clone(),
+        level.clone(),
+        single.clone(),
+    ];
+    let mut budget = 100;
+    let (loops, alone) = splice(vec![square()], strokes.clone(), z, &mut budget, |_| true).unwrap();
+    assert_eq!(alone, vec![far, off, level, single]);
+    assert_eq!(budget, 98);
+    let pts = &loops[0].points;
+    let corner = p(10.0, 10.0, z);
+    let k = pts.iter().position(|&q| q == corner).unwrap();
+    assert_eq!(
+        &pts[k..k + 5],
+        &[corner, joins[1], joins[0], joins[1], corner],
+        "{pts:?}"
+    );
+    assert_eq!(pts.len(), 9);
+    assert_eq!(loops[0].bends, vec![Bend::Straight; 8]);
+    // A way back steeper than the tool may ramp: nothing is spliced, nothing lost.
+    let (loops, alone) =
+        splice(vec![square()], strokes.clone(), z, &mut budget, |_| false).unwrap();
+    assert_eq!(alone, strokes);
+    assert_eq!(loops[0].points, square().points);
+    // Out of budget: `None`, never a partial splice.
+    let mut none = 1;
+    assert!(splice(vec![square()], strokes, z, &mut none, |_| true).is_none());
+}
+
+/// The review of #385: the move from the loop's corner to the branch's end at the level costs
+/// no clearance, down to the sharpest corner `splice` joins. A wedge with a 12° point (its
+/// branch ends FIT / sin 6° ≈ 9.6e-4 mm past the loop's corner, just within `JOIN`) and one
+/// with a 10° point (beyond it): every move at the floor keeps the bit at least the wall
+/// margin (less the offset's tolerance) from the outline; the 12° point is cut from the loop,
+/// the 10° point's branch alone, and none is lost.
+#[test]
+fn joining_a_branch_costs_no_clearance_at_the_sharpest_corner() {
+    const F: f64 = 1.0;
+    let fit = super::super::flat::FIT;
+    let join = super::super::flat::JOIN;
+    let on = super::super::flat::ON_BRANCH;
+    for (apex, chains) in [(12.0_f64, 1), (10.0, 2)] {
+        let half = (apex / 2.0).to_radians();
+        assert_eq!(
+            fit / m::sin(half) <= join,
+            chains == 1,
+            "the wedge tests the limit"
+        );
+        let w = 40.0 * m::tan(half);
+        let ctx = flat_ctx(
+            vec![poly(&[(0.0, 0.0), (40.0, -w), (40.0, w)])],
+            vbit(60.0, 0.0),
+            F,
+            vec![],
+        );
+        let p = carve_flat(&ctx).unwrap();
+        assert_eq!(
+            p.toolpath.chains.len(),
+            chains,
+            "{apex}°: {:#?}",
+            p.toolpath.chains
+        );
+        let (t, a) = cone(&ctx);
+        let walls = walls(&ctx);
+        let c = a + F * t + margin(t);
+        let mut least = f64::INFINITY;
+        for ch in &p.toolpath.chains {
+            for (k, s) in ch.points.windows(2).enumerate() {
+                if s[0].z != -F || s[1].z != -F {
+                    continue;
+                }
+                if matches!(ch.bends.get(k), Some(Bend::Arc { .. })) {
+                    continue;
+                }
+                for i in 0..=100 {
+                    let q = s[0].xy() + (s[1].xy() - s[0].xy()) * (i as f64 / 100.0);
+                    least = least.min(clearance(&walls, q) - c);
+                }
+            }
+        }
+        assert!(least.is_finite(), "{apex}°: moves at the floor");
+        assert!(
+            least >= -on,
+            "{apex}°: {least} short of the clearance the cone needs"
+        );
+        // The point is carved: some tip reaches its branch.
+        let tips = positions_on_arcs(&p, 0.01);
+        let at = v(c / m::sin(half) + 0.5, 0.0);
+        assert!(carved(&tips, t, a, at) > 0.0, "{apex}°");
+    }
 }

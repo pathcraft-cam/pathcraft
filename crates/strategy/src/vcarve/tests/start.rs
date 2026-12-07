@@ -439,10 +439,16 @@ fn a_flat_floor_stays_put_and_its_walls_move_with_the_start_depth() {
         .filter(|ch| cut(ch).len() > 2 && cut(ch).first() == cut(ch).last())
         .collect();
     assert_eq!(loops.len(), 1);
+    // On the floor, less the corner branches cut from the loop's corners (`flat::splice`):
+    // above it, and their ends at most `FIT` further from the walls.
+    let fit = super::super::flat::FIT;
     for q in cut(loops[0]) {
-        assert_eq!(q.z, -F);
-        let r = clearance(&walls, q.xy());
-        assert!((r - inset - margin(t)).abs() < 1e-9, "{q:?}: {r}");
+        assert!(q.z >= -F - 1e-9, "{q:?}");
+        if q.z > -F + 1e-9 {
+            continue;
+        }
+        let r = clearance(&walls, q.xy()) - inset - margin(t);
+        assert!((-1e-9..fit + 1e-9).contains(&r), "{q:?}: {r}");
     }
     let area = (30.0 - 2.0 * inset) * (16.0 - 2.0 * inset);
     // In passes half a step apart, the levels above S run outside the outline, as far out as
@@ -456,10 +462,10 @@ fn a_flat_floor_stays_put_and_its_walls_move_with_the_start_depth() {
         let pts = cut(ch);
         assert!(pts.iter().all(|q| q.z >= -F - 1e-9));
         if pts.len() > 2 && pts.first() == pts.last() && pts[0].z == -0.5 {
-            for q in pts {
+            for q in pts.iter().filter(|q| q.z == -0.5) {
                 assert!(!regions[0].contains(q.xy()), "{q:?}");
-                let e = clearance(&walls, q.xy());
-                assert!((e - (0.5 * t - margin(t))).abs() < 1e-9, "{q:?}: {e}");
+                let e = clearance(&walls, q.xy()) - (0.5 * t - margin(t));
+                assert!((-1e-9..fit + 1e-9).contains(&e.abs()), "{q:?}: {e}");
                 outside += 1;
             }
         }
