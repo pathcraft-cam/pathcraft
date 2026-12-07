@@ -215,7 +215,7 @@ mod tests {
     #[test]
     fn every_cell_has_its_own_place_on_its_stock() {
         let o = pos2(0.0, 0.0);
-        assert!(SIZE.y <= theme::size::RIBBON);
+        const { assert!(SIZE.y <= theme::size::RIBBON) };
         let (top, side) = stocks(o);
         let canvas = Rect::from_min_size(o, SIZE);
         assert!(canvas.contains_rect(top) && canvas.contains_rect(side));

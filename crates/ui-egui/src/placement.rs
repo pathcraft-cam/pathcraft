@@ -130,20 +130,20 @@ pub fn what(label: &str) -> Option<&'static str> {
     let p = Preset::all().find(|p| p.label() == label)?;
     Some(match p {
         Preset::Xy { .. } => {
-            "Moves the selected part in X and Y to this place on the selected setup's stock, \
-             seen from above; its height stays"
+            "Moves the selected part in X and Y to this place on the stock, seen from \
+             above; its height stays"
         }
         Preset::Z(_) => {
-            "Moves the selected part in Z to this level of the selected setup's stock, seen \
-             from the front; X and Y stay"
+            "Moves the selected part in Z to this level of the stock, seen from the \
+             front; X and Y stay"
         }
         Preset::CentreOnTop => {
-            "Centres the selected part on the selected setup's stock in X and Y, its top on \
+            "Centres the selected part on the stock in X and Y, its top on \
              the stock's top"
         }
         Preset::Origin => {
-            "Puts the selected part's own zero (0, 0, 0 in its file) on the selected setup's \
-             coordinate origin"
+            "Puts the selected part's own zero (0, 0, 0 in its file) on the coordinate \
+             origin"
         }
     })
 }
@@ -713,14 +713,8 @@ impl Shell {
             clicked = picker::picker(ui, id, &look, &at, &tip);
             theme::ribbon_stack(ui, |ui| {
                 for preset in Preset::BUTTONS {
-                    // After what it does ([`what`]): the work offset the origin is, which
-                    // stock, a drawing's flatness.
-                    let mut note = match preset {
-                        Preset::Origin => format!("The coordinate origin is {register}."),
-                        _ => String::new(),
-                    };
-                    note.push_str(&about);
-                    let note = note.trim_start().to_owned();
+                    // After what it does ([`what`]): which stock, a drawing's flatness.
+                    let note = about.trim_start().to_owned();
                     if crate::ribbon::ribbon_button_note(
                         ui,
                         preset.label(),
