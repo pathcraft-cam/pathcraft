@@ -57,14 +57,20 @@
 //! (step: the operation's `step_down`, else F): there the cone on the offset curve left at
 //! most a step standing, (d − a) / tan θ at a distance d, and so no plunge onto a level and no
 //! pass along one cuts deeper than a step; and [`CORNER`] is what end mills leave in corners.
-//! A piece of material reaching further (floor an end mill can clear) is not carved, and [`floor_left`] reports every piece of the material outside the
-//! carved ones: the places no tool reached. The stretches of successive levels are joined by
-//! straight moves where those stay inside the region (their points every s lie s/2 inside
-//! it) and within R of the offset curve (a move of length L to level k reaches at most
-//! k·s + L/2 in), else a path starts anew. Every point of the material lies within s/2 of a
-//! level curve, or within s of the last one, where the cone stands at most (s − a) / tan θ
-//! above its tip: with s = a + [`RIDGE`]·tan θ the material left on the floor stands at most
-//! [`RIDGE`] high.
+//! A piece of material reaching further (floor an end mill can clear) is not carved, nor is
+//! any material deeper in than the first level that comes near none (the foot of an island in
+//! mid-floor); [`floor_left`] reports every piece of the material outside what the levels
+//! swept: the places no tool reached. A tip flat cuts its first level's ring s / tan θ deep,
+//! so with a step below that the floor's corners are reported, not carved.
+//!
+//! The stretches of successive levels are joined by straight moves where those stay inside
+//! the region (their points every s lie s/2 inside it) and within R of the offset curve (a
+//! move of length L to level k reaches at most k·s + L/2 in), else a path starts anew. Every
+//! point of the material lies within s/2 of a level curve, or within s of the last one, where
+//! the cone stands at most (s − a) / tan θ above its tip: with s = a + [`RIDGE`]·tan θ the
+//! material left on the floor stands at most [`RIDGE`] high, plus what the level curves'
+//! linearisation (`track::LINEARIZE_TOL`, 0.002 mm) adds, 0.002 / tan θ: at most 0.0135 mm
+//! for a 60° bit, below the oracle's 0.02 mm.
 
 use super::Bit;
 use super::EPS;
@@ -339,7 +345,8 @@ pub(super) fn cleanup(
     // How far in from the offset curve the bit carves: where the cone on it left at most a
     // step standing, and no further than a corner's leftover.
     let reach = bit.a + (floor.step.min(floor.depth) * bit.t).min(CORNER);
-    if !(s.is_finite() && s > EPS && reach.is_finite()) {
+    // A tip flat cuts its first level's ring s / tan θ deep: no more than a step.
+    if !(s.is_finite() && s > EPS && reach.is_finite()) || s / bit.t > floor.step + EPS {
         return Ok((Vec::new(), Vec::new()));
     }
     let last = ((reach / s).floor().max(0.0) as usize).min(MAX_LEVELS);
@@ -352,10 +359,12 @@ pub(super) fn cleanup(
     let boxes: Vec<Aabb2> = near.iter().map(Region::bbox).collect();
     // A joining move is kept when its points every s lie s/2 inside (`Join::onto`).
     let guard = pathcraft_geom::offset_regions(&inner, -s / 2.0, lim()).map_err(geo)?;
-    // Every level's stretches with the piece of `near` each lies in, and whether a piece has
-    // material beyond the last level (then it is not carved).
-    let mut levels: Vec<Vec<(usize, Vec<Vec2>)>> = Vec::new();
+    // Every level's stretches with the pieces of `near` each runs through, whether a piece
+    // has material beyond the last level (then it is not carved), and the first level that
+    // comes near no piece (nothing that deep in is carved).
+    let mut levels: Vec<Vec<(Vec<usize>, Vec<Vec2>)>> = Vec::new();
     let mut deep = vec![false; near.len()];
+    let mut stop = last + 1;
     let mut spent = 0usize;
     for k in 1..=last + 1 {
         ctx.checkpoint()?;
@@ -363,23 +372,31 @@ pub(super) fn cleanup(
         let mut stretches = Vec::new();
         for z in &level {
             for curve in std::iter::once(z.outer()).chain(z.holes()) {
-                let mut left = budget.saturating_sub(spent);
+                let before = budget.saturating_sub(spent);
+                let mut left = before;
                 let traced =
                     Traced::new(curve, Some(Side::Right), true, &mut left).map_err(|e| {
+                        let code = if left == 0 {
+                            code::TOO_LARGE
+                        } else {
+                            code::INVALID_VALUE
+                        };
                         StrategyError::new(
-                            code::TOO_LARGE,
+                            code,
                             at.clone(),
                             format!("region {ri}: the floor's corners: {e}"),
                         )
                     })?;
+                spent = spent.saturating_add(before.saturating_sub(left));
                 near_stretches(&traced, &near, &boxes, s, &mut stretches);
             }
         }
         if stretches.is_empty() {
+            stop = k;
             break;
         }
         if k > last {
-            for (j, _) in &stretches {
+            for j in stretches.iter().flat_map(|(js, _)| js) {
                 if let Some(d) = deep.get_mut(*j) {
                     *d = true;
                 }
@@ -402,8 +419,8 @@ pub(super) fn cleanup(
     // The paths, level by level, each with the level of its last stretch.
     let mut paths: Vec<(Track, usize)> = Vec::new();
     for (k, stretches) in (1..).zip(levels) {
-        for (j, st) in stretches {
-            if deep.get(j).copied().unwrap_or(true) {
+        for (js, st) in stretches {
+            if js.iter().any(|&j| deep.get(j).copied().unwrap_or(true)) {
                 continue;
             }
             // The path of a level above whose end is nearest to an end of the stretch.
@@ -433,12 +450,16 @@ pub(super) fn cleanup(
             }
         }
     }
-    let carved: Vec<Region> = near
+    // Carved: the pieces no deep material makes the levels give up, but only as far in as the
+    // levels went (a piece deeper in, an island's foot in mid-floor, no level comes near).
+    let shallow: Vec<Region> = near
         .into_iter()
         .zip(&deep)
         .filter(|(_, d)| !**d)
         .map(|(r, _)| r)
         .collect();
+    let core = pathcraft_geom::offset_regions(&inner, -(stop as f64) * s, lim()).map_err(geo)?;
+    let carved = difference(&shallow, &core, lim()).map_err(geo)?;
     let loops = paths
         .into_iter()
         .filter_map(|(path, _)| {
@@ -500,7 +521,7 @@ impl Join<'_> {
 }
 
 /// The stretches of the linearised curve `traced` within the pieces `near` (with their boxes
-/// `boxes`), each with the piece it starts in, to about s/2: each straight piece is split at
+/// `boxes`), each with the pieces it runs through, to about s/2: each straight piece is split at
 /// most s/2 long and kept where its middle is near. Where a stretch ends exactly does not
 /// matter for safety: the whole curve lies where the bit may carve.
 fn near_stretches(
@@ -508,17 +529,19 @@ fn near_stretches(
     near: &[Region],
     boxes: &[Aabb2],
     s: f64,
-    out: &mut Vec<(usize, Vec<Vec2>)>,
+    out: &mut Vec<(Vec<usize>, Vec<Vec2>)>,
 ) {
     let mut cur: Vec<Vec2> = Vec::new();
-    let mut piece = 0usize;
-    let flush = |cur: &mut Vec<Vec2>, piece: usize, out: &mut Vec<(usize, Vec<Vec2>)>| {
-        if cur.len() >= 2 {
-            out.push((piece, std::mem::take(cur)));
-        } else {
-            cur.clear();
-        }
-    };
+    let mut pieces: Vec<usize> = Vec::new();
+    let flush =
+        |cur: &mut Vec<Vec2>, pieces: &mut Vec<usize>, out: &mut Vec<(Vec<usize>, Vec<Vec2>)>| {
+            if cur.len() >= 2 {
+                out.push((std::mem::take(pieces), std::mem::take(cur)));
+            } else {
+                cur.clear();
+                pieces.clear();
+            }
+        };
     let step = s / 2.0;
     for (a, b) in traced.edges() {
         // Edges far from every piece are skipped whole.
@@ -528,7 +551,7 @@ fn near_stretches(
             .iter()
             .any(|bb| lo.x <= bb.max.x && hi.x >= bb.min.x && lo.y <= bb.max.y && hi.y >= bb.min.y);
         if !close {
-            flush(&mut cur, piece, out);
+            flush(&mut cur, &mut pieces, out);
             continue;
         }
         let len = (b - a).length();
@@ -542,7 +565,9 @@ fn near_stretches(
                 Some(j) => {
                     if cur.is_empty() {
                         cur.push(p0);
-                        piece = j;
+                    }
+                    if !pieces.contains(&j) {
+                        pieces.push(j);
                     }
                     run_end = Some(p1);
                 }
@@ -550,7 +575,7 @@ fn near_stretches(
                     if let Some(e) = run_end.take() {
                         cur.push(e);
                     }
-                    flush(&mut cur, piece, out);
+                    flush(&mut cur, &mut pieces, out);
                 }
             }
         }
@@ -558,7 +583,7 @@ fn near_stretches(
             cur.push(e);
         }
     }
-    flush(&mut cur, piece, out);
+    flush(&mut cur, &mut pieces, out);
 }
 /// A geometry failure of the flat floor of region `ri`.
 fn geo_error(at: &str, ri: usize, e: GeomError) -> StrategyError {

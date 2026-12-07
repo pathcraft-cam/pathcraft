@@ -401,6 +401,54 @@ fn floor_material_no_tool_reached_is_a_warning_with_its_location() {
     assert_eq!(unreachable(vec![clear, cleanup]), vec![]);
 }
 
+/// The review of #418: material no level of the corner passes comes near is no carved floor.
+/// A pocket that leaves an island's foot standing in mid-floor (its curves have the island, the
+/// carving's do not): the bit carves the floor's corners, and the island's foot, far from the
+/// offset curve, is a warning with its place, as before the corner passes.
+#[test]
+fn floor_material_no_level_comes_near_is_still_reported() {
+    const F: f64 = 2.0;
+    let outer = rect(0.0, 0.0, 30.0, 16.0);
+    let island = rect(12.0, 5.0, 18.0, 11.0);
+    for (angle, tip_d) in [(60.0, 0.0), (90.0, 0.4)] {
+        let probe = flat_ctx(vec![outer.clone()], vbit(angle, tip_d), F, vec![]);
+        let (t, a) = cone(&probe);
+        let clear = pocket_cut(&[outer.clone(), island.clone()], 1.0, F, F * t + a, &[]);
+        let p = carve_flat(&flat_ctx(
+            vec![outer.clone()],
+            vbit(angle, tip_d),
+            F,
+            vec![clear],
+        ))
+        .unwrap();
+        let floor: Vec<&Diagnostic> = p
+            .diagnostics
+            .iter()
+            .filter(|d| d.message.contains("flat floor"))
+            .collect();
+        assert_eq!(floor.len(), 1, "{angle}/{tip_d}: {:#?}", p.diagnostics);
+        let m = &floor[0].message;
+        let area: f64 = m
+            .strip_prefix("about ")
+            .and_then(|s| s.split(' ').next())
+            .and_then(|s| s.parse().ok())
+            .unwrap();
+        assert!(area > 36.0, "{angle}/{tip_d}: {m}");
+        let xy: Vec<f64> = m
+            .rsplit("near ")
+            .next()
+            .unwrap()
+            .trim_matches(|ch| ch == '(' || ch == ')')
+            .split(", ")
+            .map(|s| s.parse().unwrap())
+            .collect();
+        assert!(
+            (v(xy[0], xy[1]) - v(15.0, 8.0)).length() < 1.0,
+            "{angle}/{tip_d}: {m}"
+        );
+    }
+}
+
 /// The bit carves the corners of the floor its clearing pocket left (`flat` module docs, "The
 /// floor's corners"): after a 3 mm pocket alone nothing is reported, and every point of the
 /// corners' material is cut to within [`crate::vcarve::flat::RIDGE`] of the floor, by tips that stay where the
