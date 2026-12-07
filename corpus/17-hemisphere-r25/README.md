@@ -12,7 +12,11 @@ the dome and the stock's sides from outside the stock; offset passes stay inside
 there what the ball cannot reach. A 6 mm ball then finishes by raster (`dropcutter`) at stepover
 1.0 mm where the part is shallower than 45° and waterline at step-down 0.8 mm where it is
 steeper, down to the block top, so that it removes the allowance and the rough's terraces (at
-most 2.4 mm normal to the dome, near its top) instead of the 26 mm of stock. Both finishing
+most 2.4 mm normal to the dome, near its top) instead of the 26 mm of stock. Between them the
+8 mm end mill finishes the dome's foot by waterline (`foot`, step-down 0.15 mm, from the block
+top to 2.7 mm above it): in the corner between the dome and the block top the ball leaves its
+own fillet, up to 2 mm high, which the end mill's flat bottom and straight side reach, and at
+that step its terraces stand less than 0.02 mm off the sphere. Both finishing
 operations link with keep-down moves (`retract: keep_down`, D77): the raster stays down across
 the steep ring it leaves out, and the waterline from each level to the next. Its floors hold the
 coverage within scallop_max + tol and the leftover as measured.
