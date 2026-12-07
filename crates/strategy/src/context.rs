@@ -77,8 +77,9 @@ pub struct Context {
     /// The highest factor on the operation's cut feed at which the machine runs a cutting
     /// move: its `max_cut` over the cut feed. A strategy that weighs its moves by their feed
     /// (`adaptive::cost`) counts a move's feed scale no higher than this, as the machine runs
-    /// it. A path feed, the same for any tool axis. `None` where the caller knows no machine;
-    /// set by the caller after `from_job`, like `planar`.
+    /// it. A path feed, the same for any tool axis. `None` where the caller knows no machine,
+    /// and for an operation that does not read it (`reads_feed_cap`); set by the caller after
+    /// `from_job`, like `planar`.
     pub feed_cap: Option<f64>,
 }
 

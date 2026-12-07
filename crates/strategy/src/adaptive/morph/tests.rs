@@ -224,3 +224,25 @@ fn a_traced_circle_and_square_are_fitted_with_few_moves() {
     assert_eq!(fit.len(), 4, "{fit:?}");
     assert!(fit.iter().all(|x| x.bulge == 0.0));
 }
+
+#[test]
+fn slivers_are_merged_into_their_neighbours() {
+    // A square whose corner at (10, 0) carries an arc 0.6 um long.
+    let pl = Polyline::new(
+        vec![
+            Vertex::line(v(0.0, 0.0)),
+            Vertex::arc(v(10.0, 0.0), 0.01),
+            Vertex::line(v(10.0, 0.0006)),
+            Vertex::line(v(10.0, 10.0)),
+            Vertex::line(v(0.0, 10.0)),
+        ],
+        true,
+    )
+    .unwrap();
+    let out = without_slivers(&pl).unwrap();
+    assert_eq!(out.vertices().len(), 4);
+    assert!(out.segments().all(|s| (s.b - s.a).length() >= MIN_MOVE));
+    // The square itself is kept as it was.
+    let sq = square(0.0, 0.0, 10.0, 10.0);
+    assert_eq!(without_slivers(sq.outer()).unwrap().vertices().len(), 4);
+}

@@ -78,6 +78,9 @@ const GAP_SLACK: f64 = 1e-6;
 /// The spacing of the samples of a curve whose distance to its neighbour is measured, as a
 /// share of the grid's cell.
 const GAP_SAMPLE: f64 = 0.25;
+/// The shortest move (mm) of a morphed pass: shorter ones are merged into their neighbours
+/// (`without_slivers`); a program writes coordinates to a thousandth of a millimetre.
+const MIN_MOVE: f64 = 0.01;
 /// How far (mm) a level curve keeps off the walls: the reduction's chords and the sampling
 /// between the points of `room` stay within this.
 const WALL_KEEP: f64 = 4.0 * SIMPLIFY_TOL;
@@ -647,11 +650,42 @@ impl Grid {
         Ok(Some(
             rounded
                 .iter()
-                .map(|g| Route::of(g.outer(), !reverse))
+                .filter_map(|g| without_slivers(g.outer()))
+                .map(|pl| Route::of(&pl, !reverse))
                 .filter(|r| !r.is_empty())
                 .collect(),
         ))
     }
+}
+
+/// The closed curve `pl` without its moves shorter than [`MIN_MOVE`]: each such move's end is
+/// merged into its start, which takes the next move's shape (the closing move's start is
+/// dropped, the move before it then closing the curve). The rounding of a corner that is
+/// almost straight leaves such slivers of arc, whose ends a program writes as the same point.
+/// `None` where less than a curve is left.
+fn without_slivers(pl: &Polyline) -> Option<Polyline> {
+    let mut kept: Vec<Vertex> = Vec::with_capacity(pl.vertices().len());
+    for v in pl.vertices() {
+        match kept.last_mut() {
+            Some(last) if (v.p - last.p).length() < MIN_MOVE => last.bulge = v.bulge,
+            _ => kept.push(*v),
+        }
+    }
+    // The closing move, from the last point back to the first.
+    while kept.len() > 2 {
+        let (Some(first), Some(last)) = (kept.first().copied(), kept.last().copied()) else {
+            break;
+        };
+        if (first.p - last.p).length() >= MIN_MOVE {
+            break;
+        }
+        // The move before the last now closes the curve, with its own shape.
+        kept.pop();
+    }
+    if kept.len() < 2 {
+        return None;
+    }
+    Polyline::new(kept, true).ok()
 }
 
 /// `pts`, the points of a closed curve, as lines and arcs within `tol` of every point: from

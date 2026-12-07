@@ -438,9 +438,14 @@ pub(crate) fn generate(
 }
 
 /// The highest factor on `op`'s cut feed at which `machine` runs a cutting move: its `max_cut`
-/// over the cut feed (`pathcraft_strategy::Context::feed_cap`). `None` without a machine or
-/// for a cut feed that gives no finite positive factor.
+/// over the cut feed (`pathcraft_strategy::Context::feed_cap`). `None` for an operation whose
+/// strategy does not read it (`pathcraft_strategy::reads_feed_cap`), so that its plan is kept
+/// across an edit of the feeds; without a machine; or for a cut feed that gives no finite
+/// positive factor.
 pub(crate) fn feed_cap(machine: Option<&Machine>, op: &pathcraft_job::Operation) -> Option<f64> {
+    if !pathcraft_strategy::reads_feed_cap(&op.kind) {
+        return None;
+    }
     let cap = machine?.feeds.max_cut / op.feeds.cut;
     (cap.is_finite() && cap > 0.0).then_some(cap)
 }
