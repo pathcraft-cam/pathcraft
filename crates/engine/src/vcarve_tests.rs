@@ -467,7 +467,8 @@ fn a_flat_carving_verifies_and_carves_the_floors_corners() {
 #[test]
 fn a_flat_carving_in_several_passes_verifies() {
     // The bit carves the floor's corners only as far in as a step of it reaches (step · tan 45°):
-    // at 0.3 mm the star's points, where the 1 mm tool leaves more, stay.
+    // at 0.3 mm the star's points, where the 1 mm tool leaves more, stay, a warning of the
+    // carving and the oracle's leftover.
     for (pockets, bit, left) in [
         (0.5, 0.5, vec![]),
         (0.4, 0.7, vec![]),
@@ -482,10 +483,28 @@ fn a_flat_carving_in_several_passes_verifies() {
         let r = &v["value"]["report"];
         assert_eq!(r["pass"], json!(true), "{pockets} {bit}: {r:#}");
         assert_eq!(r["metrics"]["max_gouge_mm"], json!(0.0), "{r:#}");
-        assert_eq!(r["metrics"]["max_leftover_mm"], json!(0.0), "{r:#}");
-        assert_eq!(r["metrics"]["coverage_pct"], json!(100.0), "{r:#}");
         let w = floor_warnings(&v);
         assert_eq!(corners_of(&w), left, "{pockets} {bit}: {w:?}");
+        // The oracle judges the final stock at the finishing allowance (D82): the material the
+        // carving warns of is leftover there, at the same places, and none elsewhere.
+        let leftover: Vec<(f64, (f64, f64))> = r["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["code"] == json!("unexpected_leftover"))
+            .map(|f| {
+                let at = f["at"].as_array().unwrap();
+                (
+                    f["value"].as_f64().unwrap(),
+                    (at[0].as_f64().unwrap(), at[1].as_f64().unwrap()),
+                )
+            })
+            .collect();
+        assert_eq!(corners_of(&leftover), left, "{pockets} {bit}: {r:#}");
+        if left.is_empty() {
+            assert_eq!(r["metrics"]["max_leftover_mm"], json!(0.0), "{r:#}");
+            assert_eq!(r["metrics"]["coverage_pct"], json!(100.0), "{r:#}");
+        }
     }
 }
 
