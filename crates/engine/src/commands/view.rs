@@ -24,6 +24,7 @@ use crate::preview;
 use crate::preview::MoveClass;
 use crate::preview::Span;
 use pathcraft_geom::Aabb3;
+use pathcraft_geom::Polyline;
 use pathcraft_geom::Vec3;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -120,6 +121,12 @@ pub struct PartView {
     /// and so on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub curve_lines: Option<Vec<usize>>,
+    /// The curves of a drawing that are full circles, ascending (indices as `curve_lines`):
+    /// closed, every segment an arc on one centre and radius, one full turn. Drill drills
+    /// these (`pathcraft_strategy::planar::circle`); the 3D view picks them as their own kind
+    /// while an operation that can use them chooses its geometry (M2c.12).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub curve_circles: Option<Vec<usize>>,
     /// The part's instances in the setup (`setups[].nesting.instances`, M5.20), in the order
     /// their triangles or curves follow each other in this part: instance `k` is the run of
     /// `triangles` (a solid) or `curves` (a drawing, counted as `curve_lines` counts them)
@@ -286,6 +293,7 @@ fn part_view(id: &str, part: &PartGeom, origin: Vec3, tol: f64) -> Result<PartVi
                 lines_f32: None,
                 lines: None,
                 curve_lines: None,
+                curve_circles: None,
                 instances: None,
             })
         }
@@ -318,10 +326,21 @@ fn part_view(id: &str, part: &PartGeom, origin: Vec3, tol: f64) -> Result<PartVi
                 lines_f32: Some(base64::encode(&f32_le(values.into_iter()))),
                 lines: Some(lines),
                 curve_lines: Some(curve_lines),
+                curve_circles: Some(circles_of(curves)),
                 instances: None,
             })
         }
     }
+}
+
+/// The indices of the full circles among `curves` (`PartView::curve_circles`).
+pub(crate) fn circles_of(curves: &[Polyline]) -> Vec<usize> {
+    curves
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| pathcraft_strategy::planar::circle(c).is_some())
+        .map(|(i, _)| i)
+        .collect()
 }
 
 impl Command for Scene {
@@ -636,3 +655,7 @@ impl Command for Scene {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "view_tests.rs"]
+mod tests;

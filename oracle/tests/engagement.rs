@@ -566,7 +566,13 @@ fn the_measurement_is_cancellable_and_a_token_never_set_changes_nothing() {
 #[allow(clippy::disallowed_methods)]
 fn engagement_of_the_corpus_programs() {
     use std::time::Instant;
-    for (name, files, inp) in corpus_jobs() {
+    for CorpusJob {
+        name,
+        files,
+        input: inp,
+        ..
+    } in corpus_jobs()
+    {
         let t = Instant::now();
         let plain = verify_sequence(&files, &inp);
         let t_plain = t.elapsed();

@@ -1,12 +1,12 @@
 //! `17-hemisphere-r25` links with keep-down moves (M2g.1, D77): the M2g exit criterion, counted
-//! on its golden program, which `corpus_tests::goldens_match` keeps equal to what `job.run`
+//! on the finishing file of its golden program (the ball's, after the end mill's rough), which `corpus_tests::goldens_match` keeps equal to what `job.run`
 //! writes. Raster finishing (slopes up to 45°) crosses the steep ring between the cap and the
 //! block top, and waterline (45° and steeper) steps from level to level; neither retracts there.
 
 use serde_json::Value;
 
 const JOB: &str = "corpus/17-hemisphere-r25/job.json";
-const GOLDEN: &str = "tests/golden/17-hemisphere-r25/expected.nc";
+const GOLDEN: &str = "tests/golden/17-hemisphere-r25/expected.T2.nc";
 
 /// The retracts of a program (rapids straight up along Z after the first feed move), each with
 /// the distance in the plane to where the tool feeds again (`None` after the last one).
@@ -54,10 +54,15 @@ fn hemisphere_raster_and_waterline_stay_down_within_the_keep_down_budget() {
     let job: Value =
         serde_json::from_str(&std::fs::read_to_string(root.join(JOB)).unwrap()).unwrap();
     let ops = job["setups"][0]["operations"].as_array().unwrap();
-    assert_eq!(ops.len(), 2);
-    for op in ops {
+    let ids: Vec<&str> = ops.iter().map(|o| o["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["rough", "shallow", "steep"]);
+    // The rough (adaptive passes, which enter on their own) has its own file, T1; the two
+    // finishing operations are the ball's file, T2.
+    for op in &ops[1..] {
+        assert_eq!(op["tool"], "ball6", "{}", op["id"]);
         assert_eq!(op["linking"]["retract"], "keep_down", "{}", op["id"]);
     }
+    assert_eq!(job["tools"][1]["tool"]["number"], 2);
     let program = std::fs::read_to_string(root.join(GOLDEN)).unwrap();
     // The 6 mm ball's budget: 18 mm.
     let budget = pathcraft_linking::keep_down_budget(3.0);

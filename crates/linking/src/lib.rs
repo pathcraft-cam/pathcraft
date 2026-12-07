@@ -12,7 +12,9 @@
 //! takes the link in place of the chain's exit, the retract, the rapids and the next chain's
 //! entry when all of these hold, and retracts fully otherwise:
 //!
-//! * the chains keep their order (`reorder` off), the operation has no leads and the first
+//! * its two chains stay next to each other: the chains keep their order (`reorder` off), or
+//!   the link joins two chains of one group, which linking moves whole and keeps in order
+//!   (`reorder` on; a link across groups is refused); the operation has no leads and the first
 //!   chain no dwell, and the moves the link replaces go straight up;
 //! * its ends lie at most [`keep_down_budget`] apart in the plane: [`KEEP_DOWN_DIAMETERS`] tool
 //!   diameters (the diameter the strategy measures with: the engine passes the effective radius,
@@ -49,6 +51,7 @@
 
 mod entry;
 pub mod feed;
+pub mod laser;
 pub mod order;
 
 use pathcraft_geom::Pose;
@@ -78,6 +81,9 @@ use pathcraft_strategy::code;
 pub use feed::FeedLimits;
 pub use feed::Limited;
 pub use feed::limit_feeds;
+pub use laser::LaserLinkParams;
+pub use laser::beam_over_limit;
+pub use laser::link_laser;
 
 /// A rapid descent stops this far above the remaining material (oracle.md §3, rapid clearance).
 pub const RAPID_STANDOFF: f64 = 1.0;
@@ -115,7 +121,7 @@ pub struct Linked {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-fn mv(kind: MoveKind, p: Vec3) -> Item {
+pub(crate) fn mv(kind: MoveKind, p: Vec3) -> Item {
     shaped(kind, Shape::Line, p)
 }
 
@@ -223,11 +229,15 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
         f: p.feeds.lead.unwrap_or(p.feeds.cut),
         class: FeedClass::LeadIn,
     };
-    let chains = ordered(toolpath, from.p);
+    let order = ordered(toolpath, from.p);
+    let chains: Vec<&Chain> = order
+        .iter()
+        .filter_map(|&i| toolpath.chains.get(i))
+        .collect();
     // Where the tool stays down from one level of a loop to the next (keep-down only).
     let stays = level_stays(&chains, p);
     // The link taken after each chain, in linking order (keep-down only).
-    let (taken, diagnostics) = taken_links(toolpath, &chains, p, &stays);
+    let (taken, diagnostics) = taken_links(toolpath, &order, p, &stays);
     // Whether the chain being linked was reached by a keep-down link (it is then entered there).
     let mut linked_in = false;
     // Whether the tool stayed down above the chain's first point (its entry starts there).
@@ -258,14 +268,14 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
                 ),
             ));
         }
-        // Entries, leads and plunges are a cutter's; a beam's links are not written yet, and
-        // its power is never dropped to link it as a cutter's chain (AGENTS.md rule 2).
+        // Entries, leads and plunges are a cutter's; a beam's chains are `link_laser`'s, and
+        // their power is never dropped to link them as a cutter's (AGENTS.md rule 2).
         if chain.is_laser() {
             return Err(StrategyError::new(
                 code::UNSUPPORTED,
                 op,
-                "linking a laser's chains (moves with a beam power) is not implemented yet \
-                 (roadmap M5.13)",
+                "a laser's chains (moves with a beam power) are linked by `link_laser`, not as \
+                 a cutter's",
             ));
         }
         if !chain.feed_scale_fits() {
@@ -489,6 +499,9 @@ pub const KEEP_DOWN_RETRACTS: &str = "keep_down_retracts";
 struct Refused {
     /// Gaps between chains the strategy offered no link for.
     unoffered: usize,
+    /// Links between chains of two groups, which linking reorders (counted where the two chains
+    /// still come one after the other; elsewhere a link is `other`).
+    across: usize,
     /// Links whose ends lie beyond the budget, or that do not end on the next chain.
     budget: usize,
     /// Links that dip below the lower of their ends.
@@ -511,20 +524,23 @@ fn descent(p: &LinkParams) -> (f64, f64) {
     }
 }
 
-/// The keep-down link taken after each of `chains` (in linking order), `None` where the chain
-/// retracts: every link the strategy offers that meets the conditions of the module note; and
-/// the info on the moves between chains that still retract.
+/// The keep-down link taken after each chain in linking order (`order`: the toolpath's chain
+/// indices in that order), `None` where the chain retracts: every link the strategy offers that
+/// meets the conditions of the module note; and the info on the moves between chains that still
+/// retract.
 fn taken_links<'a>(
     toolpath: &'a Toolpath,
-    chains: &[&Chain],
+    order: &[usize],
     p: &LinkParams,
     stays: &[bool],
 ) -> (Vec<Option<&'a Link>>, Vec<Diagnostic>) {
-    let mut out: Vec<Option<&Link>> = vec![None; chains.len()];
+    let all = &toolpath.chains;
+    let mut out: Vec<Option<&Link>> = vec![None; order.len()];
+    let chains = order.len();
     if p.linking.retract != Retract::KeepDown {
         return (out, vec![]);
     }
-    let gaps = chains.len().saturating_sub(1);
+    let gaps = chains.saturating_sub(1);
     let stayed = stays.iter().take(gaps).filter(|s| **s).count();
     let note = |message: String| Diagnostic {
         severity: Severity::Info,
@@ -532,7 +548,9 @@ fn taken_links<'a>(
         pointer: format!("{}/linking/retract", p.op_pointer),
         message,
     };
-    let why = if toolpath.reorder {
+    // Reordered cuts keep only the links within a group; an operation that offers none is told
+    // so as before.
+    let why = if toolpath.reorder && toolpath.links.is_empty() {
         Some("its cuts are reordered")
     } else if p.linking.lead_in.is_some() || p.linking.lead_out.is_some() {
         Some("it has leads")
@@ -545,8 +563,8 @@ fn taken_links<'a>(
             vec![note(format!(
                 "keep_down: the tool retracts fully between {retracting} of {gaps} pairs of \
                  cuts because {why}; it stays down from one level of a closed loop to the next \
-                 below it, and links stay down between the unreordered cuts of raster \
-                 finishing and waterline without leads"
+                 below it, and along the links of raster finishing and waterline without \
+                 leads (within a group where linking reorders the cuts)"
             ))]
         } else {
             vec![]
@@ -556,15 +574,37 @@ fn taken_links<'a>(
     let budget = keep_down_budget(p.tool_radius);
     let (steepest, _) = descent(p);
     let mut refused = Refused::default();
-    let mut offered = vec![false; chains.len()];
+    // Where each chain of the toolpath comes in linking order.
+    let mut at = vec![usize::MAX; all.len()];
+    for (k, &i) in order.iter().enumerate() {
+        if let Some(slot) = at.get_mut(i) {
+            *slot = k;
+        }
+    }
+    let mut offered = vec![false; chains];
     for l in &toolpath.links {
-        let (Some(chain), Some(next)) = (chains.get(l.after), chains.get(l.after.wrapping_add(1)))
-        else {
+        let (Some(chain), Some(next)) = (all.get(l.after), all.get(l.after.wrapping_add(1))) else {
             refused.other += 1;
             continue;
         };
-        if let Some(o) = offered.get_mut(l.after) {
+        // Its place in linking order: the chain's, and the next chain right after it. Linking
+        // moves groups whole and keeps their order, so a link within a group keeps its two
+        // chains next to each other; a link across groups is refused when the groups move.
+        let Some(&k) = at.get(l.after).filter(|&&k| k != usize::MAX) else {
+            refused.other += 1;
+            continue;
+        };
+        let adjacent = at.get(l.after.wrapping_add(1)) == Some(&k.wrapping_add(1));
+        if !adjacent {
+            refused.other += 1;
+            continue;
+        }
+        if let Some(o) = offered.get_mut(k) {
             *o = true;
+        }
+        if toolpath.reorder && chain.group != next.group {
+            refused.across += 1;
+            continue;
         }
         // The chain's last point the link keeps: at least its first.
         let kept = chain
@@ -607,7 +647,7 @@ fn taken_links<'a>(
             refused.steep += 1;
             continue;
         }
-        if let Some(slot) = out.get_mut(l.after) {
+        if let Some(slot) = out.get_mut(k) {
             *slot = Some(l);
         }
     }
@@ -617,11 +657,13 @@ fn taken_links<'a>(
         .take(gaps)
         .filter(|(o, s)| !**o && !**s)
         .count();
-    let retracting = refused.unoffered + refused.budget + refused.below + refused.steep;
+    let retracting =
+        refused.unoffered + refused.across + refused.budget + refused.below + refused.steep;
     let mut notes = Vec::new();
     if retracting + refused.other > 0 {
         let mut parts = Vec::new();
         for (n, what) in [
+            (refused.across, "the link joins cuts of two groups that linking reorders".to_owned()),
             (refused.unoffered, "the operation offers no link (an operation that cuts along a surface says why in its `keep_down_withheld` note; others offer none)".to_owned()),
             (refused.budget, format!("the cuts lie more than the keep-down budget of {} mm apart", budget)),
             (refused.below, "the link would dip below both of its ends".to_owned()),
@@ -855,47 +897,47 @@ fn line_lead(
     Ok(vec![Vec3::new(p.x + e.x, p.y + e.y, p.z)])
 }
 
-/// The chains in linking order: as given, or with their groups reordered (nearest neighbour and
-/// 2-opt, `order`) when the toolpath allows it. Chains of a group stay together and in order.
-fn ordered(toolpath: &Toolpath, from: Vec3) -> Vec<&Chain> {
+/// The chains' indices in linking order: as given, or with their groups reordered (nearest
+/// neighbour and 2-opt, `order`) when the toolpath allows it. Chains of a group stay together and
+/// in order.
+pub(crate) fn ordered(toolpath: &Toolpath, from: Vec3) -> Vec<usize> {
     let chains = &toolpath.chains;
     if !toolpath.reorder {
-        return chains.iter().collect();
+        return (0..chains.len()).collect();
     }
     // Groups: runs of consecutive chains with the same group id.
-    let mut groups: Vec<&[Chain]> = Vec::new();
+    let mut groups: Vec<std::ops::Range<usize>> = Vec::new();
     let mut start = 0;
     for i in 1..=chains.len() {
         let split = i == chains.len()
             || chains.get(i).map(|c| c.group) != chains.get(i - 1).map(|c| c.group);
         if split {
-            if let Some(g) = chains.get(start..i) {
-                groups.push(g);
-            }
+            groups.push(start..i);
             start = i;
         }
     }
     let xy = |p: Vec3| Vec2::new(p.x, p.y);
-    let entries: Vec<Vec2> = groups
-        .iter()
-        .map(|g| {
-            g.first()
-                .and_then(|c| c.points.first())
-                .map_or(Vec2::ZERO, |p| xy(*p))
-        })
-        .collect();
+    let point = |i: usize, first: bool| {
+        chains
+            .get(i)
+            .and_then(|c| {
+                if first {
+                    c.points.first()
+                } else {
+                    c.points.last()
+                }
+            })
+            .map_or(Vec2::ZERO, |p| xy(*p))
+    };
+    let entries: Vec<Vec2> = groups.iter().map(|g| point(g.start, true)).collect();
     let exits: Vec<Vec2> = groups
         .iter()
-        .map(|g| {
-            g.last()
-                .and_then(|c| c.points.last())
-                .map_or(Vec2::ZERO, |p| xy(*p))
-        })
+        .map(|g| point(g.end.saturating_sub(1), false))
         .collect();
     order::order(xy(from), &entries, &exits)
         .into_iter()
-        .filter_map(|i| groups.get(i))
-        .flat_map(|g| g.iter())
+        .filter_map(|i| groups.get(i).cloned())
+        .flatten()
         .collect()
 }
 

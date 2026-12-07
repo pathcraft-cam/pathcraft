@@ -46,7 +46,7 @@
           "column": 1,
           "deg": 180.0,
           "file": 0,
-          "line": 340,
+          "line": 258,
           "mean_axial_depth_mm": 0.45421199998067
         },
         "max": {
@@ -59,7 +59,7 @@
           "column": 1,
           "deg": 180.0,
           "file": 0,
-          "line": 397,
+          "line": 315,
           "mean_axial_depth_mm": 1.736706584965417
         },
         "name": "inner"
@@ -69,7 +69,7 @@
   "files": [
     {
       "counts": {},
-      "moves": 394,
+      "moves": 312,
       "name": "T1",
       "pass": true,
       "removed_volume_mm3": 8705.529999996093

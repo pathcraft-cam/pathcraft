@@ -16,7 +16,6 @@ use crate::harness::harness_sized;
 use crate::harness::shell_with;
 use crate::selection::CLEAR_PICKS;
 use crate::view3d::ViewState;
-use crate::view3d::filter::PickKind;
 use crate::view3d::pick::Picked;
 use egui::Modifiers;
 use egui::accesskit::Toggled;
@@ -143,31 +142,6 @@ fn a_part_picked_in_the_view_is_selected_in_the_tree_and_the_hovered_one_is_ligh
     assert_eq!(s.shell().selection(), &Selection::None);
     assert!(!row_selected(s.h, "Part block"));
     assert_eq!(s.shell().view().selection().part, None);
-    assert_eq!(s.shell().view().highlight_ranges().0, [0, 0]);
-}
-
-/// The selection filter (M2c.12) governs what a click and the hover pick, not what the job
-/// tree selects: a part selected there is tinted with parts filtered out, and a click on it
-/// then picks nothing.
-#[test]
-fn the_selection_filter_keeps_to_picking() {
-    let mut h = block();
-    let n = mesh_vertices(h.state());
-    h.state_mut()
-        .view_mut()
-        .set_pick_kind(PickKind::Part, false);
-    h.run();
-    let mut s = Script::new(&mut h);
-    let pos = on_block(s.shell());
-    s.hover_at("hover", pos);
-    assert_eq!(s.shell().view().hovered(), None);
-    assert_eq!(s.shell().view().highlight_ranges(), ([0, 0], [0, 0], 0));
-    s.click("Part block");
-    assert_eq!(s.shell().view().highlight_ranges().0, [0, n]);
-    // A click on the block is a click on empty space: nothing is selected.
-    let pos = on_block(s.shell());
-    s.click_at("3D view", pos, Modifiers::NONE);
-    assert_eq!(s.shell().selection(), &Selection::None);
     assert_eq!(s.shell().view().highlight_ranges().0, [0, 0]);
 }
 

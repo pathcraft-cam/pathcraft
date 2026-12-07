@@ -12,7 +12,7 @@ use pathcraft_geom::Vec2;
 use serde_json::Value;
 use serde_json::json;
 
-/// `corpus/15-plate-two-tools` (face, holes, pocket, outline), its part's path made relative to
+/// `corpus/15-plate-two-tools` (face, holes, pocket, outline), its parts' paths made relative to
 /// the repository root, with operation `holes` disabled, the pocket with feed modulation (it
 /// reads the material) and a rest pocket `rest` of the same region last.
 fn job() -> Value {
@@ -25,8 +25,10 @@ fn job() -> Value {
     )
     .unwrap();
     let mut job: Value = serde_json::from_str(&text).unwrap();
-    let source = &mut job["parts"][0]["source"]["path"];
-    *source = json!(format!("corpus/{name}/{}", source.as_str().unwrap()));
+    for part in job["parts"].as_array_mut().unwrap() {
+        let source = &mut part["source"]["path"];
+        *source = json!(format!("corpus/{name}/{}", source.as_str().unwrap()));
+    }
     let ops = job["setups"][0]["operations"].as_array_mut().unwrap();
     assert_eq!(ops[1]["id"], "holes");
     ops[1]["enabled"] = json!(false);

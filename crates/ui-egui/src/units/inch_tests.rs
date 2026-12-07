@@ -163,9 +163,10 @@ fn typing_inches_sends_exact_mm() {
     assert_eq!(op["heights"]["bottom"], json!(-4.0));
 }
 
-/// A form shown in inches and applied untouched sends nothing and marks nothing, in every
-/// editor: the rounded texts stand for the job's exact values. One field changed sends that
-/// field alone; its neighbours keep their exact values.
+/// A form shown in inches untouched holds no change and marks nothing, in every editor: the
+/// rounded texts stand for the job's exact values, so it has no Apply to send them. One field
+/// changed sends that field alone; its neighbours keep
+/// their exact values.
 #[test]
 fn an_untouched_field_sends_nothing_and_is_not_marked() {
     let mut h = pocket_job();
@@ -179,10 +180,7 @@ fn an_untouched_field_sends_nothing_and_is_not_marked() {
     ] {
         click(&mut h, node);
         assert_eq!(changed(&h), Vec::<String>::new(), "{node}");
-        let from = h.state().log().len();
-        click(&mut h, apply);
-        assert_eq!(edits(&h, from), Vec::new(), "{node}");
-        assert_eq!(changed(&h), Vec::<String>::new(), "{node}");
+        assert!(h.query_by_label(apply).is_none(), "{node}");
     }
     assert_eq!(h.state().job().unwrap(), &before);
     // One stock size changed: the other axes keep their numbers exactly.

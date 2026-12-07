@@ -59,6 +59,10 @@ pub enum Icon {
     Engrave,
     // V-carving (M5.8): a V-bit over the V-groove it cuts in the stock's top.
     Vcarve,
+    // Laser operations (M5.13): a laser head and its beam on the curve it burns, and on raster
+    // lines it fills.
+    LaserLine,
+    LaserFill,
     // The 3D operations (M3.10): Z-level roughing, raster finishing, waterline.
     ZLevel,
     Raster,
@@ -115,8 +119,6 @@ pub enum Icon {
     Linked,
     LinkChanged,
     Unlinked,
-    // The 3D view's selection filter (M2c.12): a funnel.
-    Filter,
     // The Geometry tab's Arrange group (M2e.6): a quarter turn about X, Y or Z (an axis with an
     // arrow around it), a mirror in X or Y (a shape and its outline beyond a dashed line), and
     // Lay flat (a tilted block, the face to lay down drawn twice, an arrow down to the table).
@@ -130,10 +132,12 @@ pub enum Icon {
     MoveTurn,
     // Nest parts (M5.20): a sheet with three shapes packed on it, a square, a disc and a bar.
     Nest,
+    // The view cube's options (M2g.12): three dots in a row.
+    Menu,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 78] = [
+    pub const ALL: [Icon; 80] = [
         Icon::NewJob,
         Icon::Open,
         Icon::Save,
@@ -160,6 +164,8 @@ impl Icon {
         Icon::Drill,
         Icon::Engrave,
         Icon::Vcarve,
+        Icon::LaserLine,
+        Icon::LaserFill,
         Icon::ZLevel,
         Icon::Raster,
         Icon::Waterline,
@@ -203,7 +209,6 @@ impl Icon {
         Icon::Linked,
         Icon::LinkChanged,
         Icon::Unlinked,
-        Icon::Filter,
         Icon::TurnX,
         Icon::TurnY,
         Icon::TurnZ,
@@ -212,6 +217,7 @@ impl Icon {
         Icon::LayFlat,
         Icon::MoveTurn,
         Icon::Nest,
+        Icon::Menu,
     ];
 
     /// The shapes of the icon in `rect` (a square is best; a wider or taller one centres the
@@ -451,6 +457,26 @@ impl Icon {
                 ]);
                 g.closed(&[(6.5, 1.0), (9.5, 1.0), (9.5, 3.5), (8.0, 6.5), (6.5, 3.5)]);
             }
+            Icon::LaserLine => {
+                // The head, its beam down to the focus, and the curve it burns there.
+                g.closed(&[(5.5, 1.0), (10.5, 1.0), (10.5, 4.5), (5.5, 4.5)]);
+                g.line((8.0, 4.5), (8.0, 10.5));
+                g.poly(&[
+                    (1.5, 13.5),
+                    (4.5, 11.5),
+                    (8.0, 10.5),
+                    (11.5, 11.5),
+                    (14.5, 13.5),
+                ]);
+            }
+            Icon::LaserFill => {
+                // The head and its beam over three raster lines.
+                g.closed(&[(5.5, 1.0), (10.5, 1.0), (10.5, 4.5), (5.5, 4.5)]);
+                g.line((8.0, 4.5), (8.0, 9.0));
+                g.line((2.0, 9.0), (14.0, 9.0));
+                g.line((2.0, 11.5), (14.0, 11.5));
+                g.line((2.0, 14.0), (14.0, 14.0));
+            }
             Icon::ZLevel => {
                 // Roughing level by level: the stock left as terraces.
                 g.closed(&[
@@ -688,17 +714,6 @@ impl Icon {
                     ]);
                 }
             }
-            Icon::Filter => {
-                // A funnel: wide at the top, its spout narrow below.
-                g.closed(&[
-                    (1.5, 2.5),
-                    (14.5, 2.5),
-                    (9.5, 8.5),
-                    (9.5, 14.0),
-                    (6.5, 12.5),
-                    (6.5, 8.5),
-                ]);
-            }
             // The axes as the 3D view's triad draws them: X across, Y back to the right, Z up.
             Icon::TurnX => g.spin((1.0, 0.0)),
             Icon::TurnY => g.spin((
@@ -757,6 +772,11 @@ impl Icon {
                 g.closed(&[(3.0, 4.0), (7.5, 4.0), (7.5, 8.5), (3.0, 8.5)]);
                 g.circle(11.5, 6.25, 2.25);
                 g.closed(&[(3.0, 10.5), (13.0, 10.5), (13.0, 12.0), (3.0, 12.0)]);
+            }
+            Icon::Menu => {
+                for x in [3.5, 8.0, 12.5] {
+                    g.circle_filled(x, 8.0, 1.6);
+                }
             }
             Icon::Preferences => {
                 // Three sliders, each knob at another place on its track.

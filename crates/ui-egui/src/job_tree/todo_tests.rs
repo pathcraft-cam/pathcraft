@@ -419,14 +419,16 @@ fn a_failed_calculation_marks_the_failing_operation() {
         "{}",
         h.state().job_status()
     );
-    // The inspector says the same, and why the pocket is not verified.
+    // Why the pocket is not verified, in its row's tooltip under the status (M2d.3; the
+    // inspector shows no status, the owner's testing).
+    h.get_by_label("Operation pocket").hover();
+    h.run();
+    h.get_by_label_contains(&format!(
+        "Status: not verified\n{}",
+        crate::job_tree::OP_NOT_VERIFIED
+    ));
     click(&mut h, "Operation pocket");
-    h.get_by_label("Status: not verified");
-    // Why, in the status line's tooltip and description (M2d.3).
-    assert!(
-        crate::harness::description(&h, "Status: not verified")
-            .starts_with("The program failed verification")
-    );
+    assert!(h.query_by_label_contains("Status: ").is_none());
     // The 3D view's empty state still points to the findings.
     assert_eq!(
         h.state().next_step(),

@@ -26,6 +26,7 @@ pub mod facing;
 pub mod feed;
 #[cfg(test)]
 mod kind_tests;
+pub mod laser;
 pub mod material;
 pub mod outline;
 pub mod par;
@@ -41,9 +42,11 @@ pub mod waterline;
 pub mod zlevel;
 
 pub use context::Context;
+pub use context::SetupContext;
 pub use context::SetupFrame;
 pub use context::cancelled;
 pub use context::checkpoint;
+pub use context::setup_context;
 pub use context::setup_frame;
 use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec3;
@@ -78,6 +81,9 @@ pub mod code {
     pub use pathcraft_job::code::*;
     /// The operation leaves nothing to cut.
     pub const NOTHING_TO_CUT: &str = "nothing_to_cut";
+    /// Top levels a plain pocket skips because the setup's earlier operations cleared them
+    /// within its tool's reach, or why it checks none (an info, with the heights).
+    pub const CLEARED_LEVELS: &str = "cleared_levels";
     /// Selected curves a drill operation leaves out (not circles, outside the diameters).
     pub const NOT_DRILLED: &str = "not_drilled";
     /// A drawn hole is smaller than the tool that drills it.
@@ -93,6 +99,9 @@ pub mod code {
     /// Part of the part rises above a level over less than a strategy's sampling resolves; the
     /// levels below cut it (an info, with its location).
     pub const SMALL_FEATURE: &str = "small_feature";
+    /// A Z-level left out its pass along the stock edge, or cut only the stock's corners with
+    /// it, where the passes inside it had cut the rest (an info, with the first level and place).
+    pub const EDGE_PASS_REDUCED: &str = "edge_pass_reduced";
     /// Feed modulation's scale reached a bound: moves that would need less than the smallest
     /// scale (a warning: their chip is above the nominal one), or more than the largest (an
     /// info), with the count and the first move.
@@ -121,6 +130,12 @@ pub mod code {
     /// width meet, so the wall's top is cut away (a warning, with the location, the wall's
     /// width and how far the edge drops).
     pub const BEVELS_MEET: &str = "bevels_meet";
+    /// A laser fill's raster lines lie further apart than the spot, so strips between them stay
+    /// unburnt (a warning, with their width).
+    pub const FILL_GAPS: &str = "fill_gaps";
+    /// Open curves a laser fill of the whole drawing does not fill: a fill needs closed curves
+    /// (a warning, with the count and the first curve).
+    pub const NOT_FILLED: &str = "not_filled";
 }
 
 /// Cutting chains along a fixed tool axis.
@@ -140,7 +155,8 @@ pub struct Toolpath {
 /// A keep-down link a strategy offers from one chain to the next (architecture §3,
 /// `retract: keep_down`): feed moves along the surface the strategy cuts, so that linking can
 /// stay down instead of retracting to `safe_z`. Linking takes it only under `keep_down`, only
-/// when the chains keep their order, and only within its budget and the tool's ramp limit;
+/// when its two chains stay next to each other (the chains keep their order, or both belong to
+/// one group, which linking moves whole), and only within its budget and the tool's ramp limit;
 /// otherwise the chain keeps its exit and the tool retracts as usual.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Link {
@@ -364,6 +380,18 @@ pub trait Strategy {
 /// Plans one operation. A cutter its kind does not take is `unsupported` at the operation's
 /// `tool` before any strategy sees it (`pathcraft_job::cutter_problem`).
 pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
+    // A laser kind is planned by `laser::plan` with a laser's context; a cutter's context
+    // never stands in for it.
+    if kind.head() == pathcraft_job::Head::Laser {
+        return Err(StrategyError::new(
+            code::UNSUPPORTED,
+            format!("{}/kind", ctx.op_pointer),
+            format!(
+                "{} is a laser operation; it is planned with a laser's context",
+                kind.name()
+            ),
+        ));
+    }
     if let Some(message) = pathcraft_job::cutter_problem(
         kind,
         &ctx.tool.cutter,
@@ -388,6 +416,11 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
         OpKind::Engrave(e) => e.plan(ctx),
         OpKind::Vcarve(v) => v.plan(ctx),
         OpKind::Chamfer(c) => c.plan(ctx),
+        OpKind::LaserLine(_) | OpKind::LaserFill(_) => Err(StrategyError::new(
+            code::UNSUPPORTED,
+            format!("{}/kind", ctx.op_pointer),
+            format!("{} is planned by `laser::plan`", kind.name()),
+        )),
     }
 }
 
@@ -407,9 +440,10 @@ pub fn adaptive_params(a: &pathcraft_job::Adaptive, ctx: &Context) -> adaptive::
     }
 }
 
-/// Whether planning `kind` reads the in-process material (`Context::material`): rest machining
-/// (`pocket`, `dropcutter`, `zlevel` with `rest`), the shank and holder of `dropcutter` and of an
-/// `engrave` projected onto a part, a pocket's feed modulation and adaptive
+/// Whether planning `kind` reads the in-process material (`Context::material`): every pocket
+/// (the top levels the earlier operations cleared, which it skips, its rest machining and its
+/// feed modulation), rest machining (`dropcutter`, `zlevel` with `rest`), the shank and holder of
+/// `dropcutter` and of an `engrave` projected onto a part, and adaptive
 /// clearing (the `adaptive` kind and `zlevel` with `adaptive`), whose loops and entries follow
 /// the material it meets. Every other
 /// plan is the same with or without it; the engine gives the material only to these, so a
@@ -420,10 +454,13 @@ pub fn reads_material(kind: &OpKind) -> bool {
         | OpKind::Profile(_)
         | OpKind::Drill(_)
         | OpKind::Waterline(_)
-        | OpKind::Chamfer(_) => false,
+        | OpKind::Chamfer(_)
+        | OpKind::LaserLine(_)
+        | OpKind::LaserFill(_) => false,
         // A flat-bottom carving reports what the earlier operations left on its floor.
         OpKind::Vcarve(v) => v.flat_bottom,
-        OpKind::Pocket(p) => p.rest || p.feed_modulation,
+        // A plain pocket skips the top levels the earlier operations cleared.
+        OpKind::Pocket(_) => true,
         // The shank and the holder clear what the earlier operations left (`dropcutter::body`).
         OpKind::Dropcutter(_) => true,
         // Projected onto a part, the same (`engrave::projected`).

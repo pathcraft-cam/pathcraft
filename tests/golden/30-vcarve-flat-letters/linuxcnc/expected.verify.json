@@ -25,15 +25,15 @@
         "cutting_moves": 88,
         "max": {
           "at": [
-            39.344,
-            6.656,
+            28.656,
+            27.344,
             -2.0
           ],
           "axial_depth_mm": 2.0,
           "column": 1,
           "deg": 137.33333333333334,
           "file": 1,
-          "line": 319,
+          "line": 300,
           "mean_axial_depth_mm": 1.6941747572815533
         },
         "name": "corners"
@@ -67,10 +67,10 @@
     },
     {
       "counts": {},
-      "moves": 706,
+      "moves": 700,
       "name": "T3",
       "pass": true,
-      "removed_volume_mm3": 9.57
+      "removed_volume_mm3": 9.569999999999999
     },
     {
       "counts": {},
