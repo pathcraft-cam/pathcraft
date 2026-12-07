@@ -5,19 +5,19 @@
     "edge_offset_mm": 0.03535533905932738,
     "operations": [
       {
-        "cutting_moves": 12059,
+        "cutting_moves": 12858,
         "limit_deg": 95.0,
         "max": {
           "at": [
-            53.283,
-            30.724,
-            -14.0
+            -2.832615951284625,
+            3.6873437717574675,
+            -12.0
           ],
           "axial_depth_mm": 2.0,
           "column": 1,
-          "deg": 93.10344827586206,
+          "deg": 90.79802955665025,
           "file": 0,
-          "line": 12784,
+          "line": 6841,
           "mean_axial_depth_mm": 2.0
         },
         "name": "rough",
@@ -35,7 +35,7 @@
           "column": 1,
           "deg": 180.0,
           "file": 0,
-          "line": 36090,
+          "line": 25645,
           "mean_axial_depth_mm": 0.19664986145320196
         },
         "name": "foot"
@@ -105,17 +105,17 @@
   "files": [
     {
       "counts": {},
-      "moves": 36650,
+      "moves": 26205,
       "name": "T1",
       "pass": true,
-      "removed_volume_mm3": 39319.01238016591
+      "removed_volume_mm3": 39319.012380167216
     },
     {
       "counts": {},
       "moves": 41403,
       "name": "T2",
       "pass": true,
-      "removed_volume_mm3": 3744.9905232828805
+      "removed_volume_mm3": 3744.990523282879
     }
   ],
   "findings": [],
