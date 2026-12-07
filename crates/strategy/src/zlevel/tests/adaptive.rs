@@ -1395,3 +1395,51 @@ fn pieces_kept_off_that_grow_into_one_another_are_kept_off_as_one() {
         );
     }
 }
+
+/// What stays standing in the pieces a level above left and the parts kept off them share no
+/// area: a spike of a piece thinner than twice COLUMN_TOL is left out of the opened piece the
+/// parts are kept off, so it falls to a part, and it is not counted as staying too. Counted
+/// both ways, the material the levels left overlapped itself, and the next boolean operation
+/// failed to close a boundary (corpus 17 at z = -14 with the closed plan kept there, #437).
+#[test]
+fn what_stays_and_the_parts_kept_off_it_share_no_area() {
+    use crate::zlevel::adaptive::off;
+    use crate::zlevel::adaptive::staying;
+    let face = rect((0.0, 0.0, 20.0, 20.0));
+    // A block with a spike 0.004 mm wide and 3 mm long on its top.
+    let piece = Region::new(
+        Polyline::new(
+            [
+                (5.0, 5.0),
+                (10.0, 5.0),
+                (10.0, 10.0),
+                (7.502, 10.0),
+                (7.502, 13.0),
+                (7.498, 13.0),
+                (7.498, 10.0),
+                (5.0, 10.0),
+            ]
+            .iter()
+            .map(|&(x, y)| Vertex::line(Vec2::new(x, y)))
+            .collect(),
+            true,
+        )
+        .unwrap(),
+        vec![],
+    )
+    .unwrap();
+    let keep = [piece];
+    let stays = staying(std::slice::from_ref(&face), &keep).unwrap();
+    let parts = off(&face, &keep).unwrap();
+    assert!(!stays.is_empty() && !parts.is_empty());
+    let area = |rs: &[Region]| rs.iter().map(Region::area).sum::<f64>();
+    for part in &parts {
+        let outside =
+            pathcraft_geom::difference(&stays, std::slice::from_ref(part), OffsetLimits::default())
+                .unwrap();
+        let shared = area(&stays) - area(&outside);
+        assert!(shared.abs() <= 1e-12, "{shared} mm² shared with a part");
+    }
+    // The block stays, less a band at most COLUMN_TOL deep at its corners; the spike does not.
+    assert!((area(&stays) - 25.0).abs() <= 1e-3, "{}", area(&stays));
+}

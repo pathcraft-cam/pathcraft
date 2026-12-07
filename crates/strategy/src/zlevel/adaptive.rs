@@ -655,7 +655,7 @@ pub(super) fn clear(
                 Some(u) => over_face(&u.2, face).map_err(geo)?,
                 None => Vec::new(),
             };
-            let staying = common(&s.material, &keep).map_err(geo)?;
+            let staying = staying(&s.material, &keep).map_err(geo)?;
             for g in &staying {
                 if let Some(p) = g.outer().vertices().first() {
                     tall.push(Piece {
@@ -977,10 +977,7 @@ fn left_by(material: &[Region], planned: Option<&Planned>) -> Result<Vec<Region>
 /// close to the face's that the boolean operation cannot close a boundary, `keep` is grown by
 /// twice as much, up to [`OFF_TRIES`] times.
 pub(super) fn off(face: &Region, keep: &[Region]) -> Result<Vec<Region>, GeomError> {
-    let mut core = Vec::new();
-    for g in keep {
-        core.extend(g.offset(-COLUMN_TOL, OffsetLimits::default())?);
-    }
+    let core = core(keep)?;
     if core.is_empty() {
         return Ok(vec![face.clone()]);
     }
@@ -1002,6 +999,36 @@ pub(super) fn off(face: &Region, keep: &[Region]) -> Result<Vec<Region>, GeomErr
     Err(last.unwrap_or(GeomError::BooleanFailed {
         at: face.outer().vertices().first().map_or(Vec2::ZERO, |v| v.p),
     }))
+}
+
+/// `keep` shrunk by [`COLUMN_TOL`]: what [`off`] grows back and keeps the parts off.
+fn core(keep: &[Region]) -> Result<Vec<Region>, GeomError> {
+    let mut core = Vec::new();
+    for g in keep {
+        core.extend(g.offset(-COLUMN_TOL, OffsetLimits::default())?);
+    }
+    Ok(core)
+}
+
+/// The part of `material` that stays standing in `keep`, with [`off`]'s parts the rest of the
+/// face: the material in `keep` opened as `off` opens it. A tip of `keep` thinner than twice
+/// [`COLUMN_TOL`] falls to a part, whose plan takes its material; counted here as well, it
+/// overlapped what that part leaves, and the material the levels left was no set of disjoint
+/// regions (corpus 17 at z = -14 with the closed plan kept there, issue #437).
+pub(super) fn staying(material: &[Region], keep: &[Region]) -> Result<Vec<Region>, GeomError> {
+    common(material, &opened(keep)?)
+}
+
+/// `keep` opened by [`COLUMN_TOL`] (shrunk and grown back by as much): the material of it that
+/// [`off`] keeps its parts off, which lies at least `COLUMN_TOL` inside what it takes from the
+/// face. Tips and bands of `keep` thinner than twice the tolerance are left out: they fall to the
+/// parts.
+fn opened(keep: &[Region]) -> Result<Vec<Region>, GeomError> {
+    let core = core(keep)?;
+    if core.is_empty() {
+        return Ok(Vec::new());
+    }
+    offset_regions(&core, COLUMN_TOL, OffsetLimits::default())
 }
 
 /// The pieces of `left` (material a level left) of which a part that counts for a column
