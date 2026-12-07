@@ -16,6 +16,20 @@
     "min_coverage_pct": 55.791666666666664
   },
   "job": "job.json",
+  "lowered": [
+    {
+      "by": "D84",
+      "floor": "floors.max_warnings",
+      "from": 1,
+      "to": 4
+    },
+    {
+      "by": "D84",
+      "floor": "dialects.linuxcnc.floors.max_warnings",
+      "from": 1,
+      "to": 4
+    }
+  ],
   "operations": [
     "zlevel"
   ],
