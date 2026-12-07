@@ -394,14 +394,14 @@ pub fn setup_standing<'p>(
     Ok(out)
 }
 
-/// How far below the stock top a V-carving's walls meet the outline (mm): M5.38 adds the
-/// `vcarve` field `start_depth` (default 0), and this reads it. Until then every carving
-/// starts at the stock top; the derivation takes the value as a parameter
-/// ([`derive::Carve::start_depth`]) and is tested with others.
+/// How far below the stock top a V-carving's walls meet the outline (mm): the `vcarve`'s
+/// `start_depth` (M5.38, default 0), read as written; [`derive::Carve::floor`] and the
+/// derivation refuse a negative or non-finite one. Any other operation has none.
 pub fn start_depth(op: &pathcraft_job::Operation) -> f64 {
-    // M5.38: `OpKind::Vcarve(v) => v.start_depth`.
-    let _ = op;
-    0.0
+    match &op.kind {
+        OpKind::Vcarve(v) => v.start_depth,
+        _ => 0.0,
+    }
 }
 
 /// A V-carving's tool read as data: depth per mm of distance from the outline
