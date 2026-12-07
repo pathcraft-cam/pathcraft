@@ -1332,3 +1332,10 @@ Seen and left out of the five:
 - Machine sender (post-1.0 at the earliest): a separate crate, not reachable from MCP, with its own
   safety review and owner decision (architecture §1).
 - Browser build (wasm UI via eframe web).
+- PCB isolation milling (the owner, 2026-12-07): Gerber (RS-274X/X2, from Ucamco's public
+  specification) and Excellon drill import, isolation passes around the copper for an engraving
+  V-bit's or end mill's width at the cut depth, drilling, the board outline cut with tabs, and
+  alignment holes for two-sided boards. Copper left unisolated is a warning with its location.
+  Height maps from probing need the machine and stay with the sender. A design note and the
+  owner's placement in a milestone come first; pcb2gcode or FlatCAM Evo serve as black-box
+  comparisons under D85.
