@@ -654,6 +654,13 @@ its step-down (a flat or bull-nose end mill's straight side leaves none). Z-leve
 declares none. Slopes leave more (the effective stepover `s / cos θ`), which is what the
 coverage metric measures.
 
+**The allowance a setup is judged with** (D82). The oracle's `allowance_xy` and `allowance_z`
+(the part + allowance its leftover and coverage compare with) are, for the setup, the smallest
+of its enabled operations, an operation without one counting as 0 (a setup without enabled
+operations: 0; `pipeline::final_allowance`). A roughing or clearing allowance is left for a
+later pass, so it must not dilate the part the whole program is judged against and hide the
+leftover that finishing leaves; a disabled operation cuts nothing.
+
 **Feeds of 3D chains.** A steep 3D move can ask an axis for more than its `max_feed`, or a
 descent for more than `max_plunge`, which the oracle and the post refuse. A controller would
 only run slower, so `linking::limit_feeds` lowers such feeds explicitly to the most the limits
