@@ -83,9 +83,8 @@ pub fn limit_feeds(items: &mut [Item], from: Vec3, limits: &FeedLimits) -> Limit
     for item in items.iter_mut() {
         let Item::Move(mv) = item else { continue };
         let to = mv.to.p;
-        // A laser's beam moves are not lowered here: a slower move at the same power burns
-        // deeper, so what a feed limit does to one is laser linking's to decide (roadmap
-        // M5.13); until then `link` returns no beam move (it refuses a laser's chains).
+        // A laser's beam moves are not lowered here: with dynamic power a lower programmed
+        // feed burns more per length (`laser`, module note; `beam_over_limit` finds them).
         let feed = match mv.kind {
             MoveKind::Feed { f, class } => Some((f, class)),
             MoveKind::Rapid | MoveKind::Beam { .. } => None,
@@ -113,7 +112,12 @@ pub fn limit_feeds(items: &mut [Item], from: Vec3, limits: &FeedLimits) -> Limit
 }
 
 /// The fastest feed the move from `a` to `b` may run at, and the limit that sets it; `None`
-/// for a move of no length.
+/// for a move of no length. The limit [`limit_feeds`] lowers a feed to, less its rounding.
+pub fn allowed_feed(a: Vec3, b: Vec3, shape: &Shape, limits: &FeedLimits) -> Option<(f64, String)> {
+    allowed(a, b, shape, limits)
+}
+
+/// See [`allowed_feed`].
 fn allowed(a: Vec3, b: Vec3, shape: &Shape, limits: &FeedLimits) -> Option<(f64, String)> {
     let d = b - a;
     // The move's length and the largest length of each coordinate's part of it, through the

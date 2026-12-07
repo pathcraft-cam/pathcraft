@@ -820,6 +820,13 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Milling files on a GRBL machine with a laser name no `$32=0`, though GRBL's laser mode
   must be off for a spindle ([gcode.md](gcode.md) §1 "Laser"); naming it changes every GRBL
   golden of such machines. Air assist (coolant words in a laser file) is refused, not modelled.
+- Laser work (M5.13) leaves open: spindle and laser operations in one setup, and two lasers in
+  one (each `unsupported`; a setup per head instead); rapids at the focus height instead of up to
+  `safe_z` between curves (the post's rapid policy allows XY rapids only at the clearance
+  height); the desktop UI's way to add a laser to a job or copy one from the tool library (the
+  laser operations' editor chooses among the job's lasers); laser plans in the session's plan
+  cache; and oracle.md §5's list of floor metrics, which does not name the laser report's
+  `laser_coverage_pct` and `laser_off_track_mm` the corpus floors use (an owner path).
 - Owner review of [oracle.md](oracle.md), including the multi-axis changes.
 - Oracle (M0.7) points for the owner, where oracle.md leaves the implementation a choice: the
   per-triangle depth of the exact check (how deep the part surface reaches into the cutter; it
@@ -1204,10 +1211,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 **User guide** (M5.34; [docs/guide/](guide/README.md), architecture §9 "The user guide")
 
-- Four workflow pages of M5.34 wait for their operations and are written with them: engraved
+- Three workflow pages of M5.34 wait for their operations and are written with them: engraved
   text (M5.4, with chamfering M5.5; engraving a drawing's curves, M5.3, is a section of the 2D
-  page), V-carving (M5.7, M5.8), PCB (M5.9) and laser (M5.13). The guide's index says these are
-  missing; each page drops its sentence there.
+  page), V-carving (M5.7, M5.8) and PCB (M5.9); the laser page came with M5.13. The guide's
+  index says these are missing; each page drops its sentence there.
 - The installing page describes the portable zip of `cargo xtask dist`, the only package there
   is. The installers (M5.29) and the releases with their checksums (M5.30) add their sections
   to it: the setup, AppImage, `.deb` and `.dmg`, the download address, updating over an old

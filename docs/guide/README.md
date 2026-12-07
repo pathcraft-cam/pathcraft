@@ -12,6 +12,7 @@ installing it to a verified program, in the desktop app and on the command line.
 | [From a part to a verified program](first-program.md) | The whole path once, in the app and with `pathcraft-cli` |
 | [2.5D machining](2d.md) | Drawings (DXF, SVG): facing, profile, pocket, adaptive clearing, drilling |
 | [3D machining](3d.md) | Solids (STL, 3MF, STEP): Z-level roughing, raster finishing, waterline, rest machining |
+| [Laser engraving and cutting](laser.md) | A laser module: a drawing's curves burnt, its regions filled, its outline cut out |
 | [Nesting](nesting.md) | Copies of several parts packed onto one sheet |
 | [Choosing a machine and controller](machines.md) | The machine library, your own machines, GRBL and LinuxCNC |
 
@@ -78,9 +79,7 @@ pathcraft-cli describe job.run
 
 ## What this version does not do
 
-V-carving, engraved text, chamfering, circuit boards (Gerber and drill files) and laser cutting
-have no operation yet, so they have no page here. Engraving a drawing's curves with a V-bit, an
-engraver or an end mill is in [2D](2d.md#engraving). The tool library already takes chamfer
-mills, and two machines of the library carry a laser module, but every operation refuses
-them. A fourth axis is planned after version 1.0. The plan is the
+V-carving, engraved text, chamfering and circuit boards (Gerber and drill files) have no page
+here yet. Engraving a drawing's curves with a V-bit, an engraver or an end mill is in
+[2D](2d.md#engraving). The tool library already takes chamfer mills. A fourth axis is planned after version 1.0. The plan is the
 [roadmap](../roadmap.md).

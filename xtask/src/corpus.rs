@@ -21,8 +21,26 @@ use std::collections::BTreeMap;
 /// The metrics a floor may name, read from a `job.run` result.
 /// `gouge_mm` and `leftover_mm` are the report's `max_gouge_mm` and `max_leftover_mm`;
 /// `warnings` counts the report's `warn` findings, from its per-code `counts` (the findings
-/// list itself is capped).
-pub const METRICS: &[&str] = &["coverage_pct", "gouge_mm", "leftover_mm", "warnings"];
+/// list itself is capped). A laser program's report (oracle.md §2b) measures the drawing it
+/// burns instead of a stock: `laser_coverage_pct` and `laser_off_track_mm` replace the first
+/// three ([`measure`]).
+pub const METRICS: &[&str] = &[
+    "coverage_pct",
+    "gouge_mm",
+    "leftover_mm",
+    "warnings",
+    "laser_coverage_pct",
+    "laser_off_track_mm",
+];
+
+/// Whether a floor of `metric` is a minimum (coverage) or a maximum (everything else).
+fn bound_of(metric: &str) -> Bound {
+    if metric.ends_with("coverage_pct") {
+        Bound::Min
+    } else {
+        Bound::Max
+    }
+}
 
 /// Measured metrics of one corpus part.
 pub type Measured = BTreeMap<String, f64>;
@@ -140,11 +158,12 @@ pub fn floor_sets(expect: &Value) -> Result<BTreeMap<String, BTreeMap<String, f6
     Ok(out)
 }
 
-/// The metrics a floor set names no floor for.
-pub fn missing_metrics(floors: &BTreeMap<String, f64>) -> Vec<&'static str> {
+/// The metrics a run measured that its floor set names no floor for.
+pub fn missing_metrics(floors: &BTreeMap<String, f64>, measured: &Measured) -> Vec<&'static str> {
     METRICS
         .iter()
         .copied()
+        .filter(|m| measured.contains_key(*m))
         .filter(|m| {
             !floors
                 .keys()
@@ -270,12 +289,12 @@ pub fn raise(
             changed.push(format!("{k}: {floor} -> {m}"));
         }
     }
-    for metric in missing_metrics(&current) {
-        // Coverage is a minimum; gouge, leftover and warnings are maxima.
-        let k = if metric == "coverage_pct" {
-            format!("min_{metric}")
-        } else {
-            format!("max_{metric}")
+    for metric in missing_metrics(&current, measured) {
+        // Coverage is a minimum; gouge, leftover, warnings and the off-track distance are
+        // maxima.
+        let k = match bound_of(metric) {
+            Bound::Min => format!("min_{metric}"),
+            Bound::Max => format!("max_{metric}"),
         };
         if let Some(&m) = measured.get(metric) {
             obj.insert(k.clone(), number(&k, m)?);
@@ -294,11 +313,22 @@ pub fn measure(result: &Value) -> Result<Measured, String> {
             .ok_or_else(|| format!("the report has no number `{name}`"))
     };
     let mut m = Measured::new();
-    for (metric, name) in [
-        ("coverage_pct", "coverage_pct"),
-        ("gouge_mm", "max_gouge_mm"),
-        ("leftover_mm", "max_leftover_mm"),
-    ] {
+    // A laser program's report measures its drawing: it has no stock grid, so its coverage,
+    // gouge and leftover are not measured (they are 0 there).
+    let laser = metrics["laser_coverage_pct"].is_number();
+    let names: &[(&str, &str)] = if laser {
+        &[
+            ("laser_coverage_pct", "laser_coverage_pct"),
+            ("laser_off_track_mm", "laser_off_track_mm"),
+        ]
+    } else {
+        &[
+            ("coverage_pct", "coverage_pct"),
+            ("gouge_mm", "max_gouge_mm"),
+            ("leftover_mm", "max_leftover_mm"),
+        ]
+    };
+    for &(metric, name) in names {
         m.insert(metric.to_owned(), num(&metrics[name], name)?);
     }
     let findings = report["findings"]
@@ -460,14 +490,23 @@ mod tests {
         let mut e = json!({ "floors": {}, "dialects": { "linuxcnc": { "floors": {
             "min_coverage_pct": 98.0
         } } } });
+        let all = Measured::from([
+            ("coverage_pct".into(), 0.0),
+            ("gouge_mm".into(), 0.0),
+            ("leftover_mm".into(), 0.0),
+            ("warnings".into(), 0.0),
+        ]);
         assert_eq!(
-            missing_metrics(&dialects(&e).unwrap().remove("linuxcnc").map_or_else(
-                BTreeMap::new,
-                |d| match d {
-                    OnDialect::Floors(f) => f,
-                    OnDialect::Skip(_) => BTreeMap::new(),
-                }
-            )),
+            missing_metrics(
+                &dialects(&e)
+                    .unwrap()
+                    .remove("linuxcnc")
+                    .map_or_else(BTreeMap::new, |d| match d {
+                        OnDialect::Floors(f) => f,
+                        OnDialect::Skip(_) => BTreeMap::new(),
+                    }),
+                &all
+            ),
             ["gouge_mm", "leftover_mm", "warnings"]
         );
         let m = Measured::from([
@@ -510,5 +549,35 @@ mod tests {
         // The counts, not the (capped) findings list.
         assert_eq!(m["warnings"], 48.0);
         assert!(measure(&json!({})).is_err());
+    }
+
+    /// A laser program's report: its drawing's coverage and off-track distance replace the
+    /// stock's metrics, floors are asked only for what it measures, and a new set gets them.
+    #[test]
+    fn a_laser_report_is_measured_by_its_drawing() {
+        let r = json!({ "value": { "report": {
+            "metrics": { "coverage_pct": 0.0, "max_gouge_mm": 0.0, "max_leftover_mm": 0.0,
+                         "laser_coverage_pct": 99.97, "laser_off_track_mm": 0.0012 },
+            "findings": [{ "code": "unburnt", "severity": "warn" }],
+            "counts": { "unburnt": 1 }
+        } } });
+        let m = measure(&r).unwrap();
+        assert_eq!(
+            m.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["laser_coverage_pct", "laser_off_track_mm", "warnings"]
+        );
+        assert_eq!(m["warnings"], 1.0);
+        assert_eq!(
+            missing_metrics(&BTreeMap::new(), &m),
+            ["warnings", "laser_coverage_pct", "laser_off_track_mm"]
+        );
+        let mut e = json!({ "floors": {} });
+        raise(&mut e, None, &m).unwrap();
+        assert_eq!(
+            e["floors"],
+            json!({ "max_warnings": 1.0, "min_laser_coverage_pct": 99.97,
+                    "max_laser_off_track_mm": 0.0012 })
+        );
+        assert_eq!(parse_floor("min_laser_coverage_pct").unwrap().0, Bound::Min);
     }
 }

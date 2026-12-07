@@ -1,0 +1,33 @@
+{
+  "blind_spot": "Heightmap blind spot: a defect that contains no cell centre is missed by the grid. Gouges are also checked without the grid (exact part check); for leftover and coverage the blind spot remains (up to half a cell wide on walls parallel to the grid), and the achievable surface counts a strip up to half a cell diagonal wide along walls as out of the tool's reach.",
+  "counts": {},
+  "files": [
+    {
+      "counts": {},
+      "moves": 1218,
+      "name": "laser",
+      "pass": true,
+      "removed_volume_mm3": 0.0
+    }
+  ],
+  "findings": [],
+  "metrics": {
+    "achievable_surface": false,
+    "cell_coarsened": false,
+    "cell_mm": 0.05,
+    "coverage_pct": 0.0,
+    "fk_subdivision_mm": 0.0,
+    "grid_cells": 0,
+    "ignored_leftover_area_mm2": 0.0,
+    "laser_coverage_pct": 100.0,
+    "laser_off_track_mm": 0.002293944116364503,
+    "max_gouge_mm": 0.0,
+    "max_leftover_mm": 0.0,
+    "part_closed": true,
+    "removed_volume_mm3": 0.0,
+    "sweep_error_mm": 0.005000000000000001,
+    "tol_gouge_mm": 0.01,
+    "tol_leftover_mm": 0.02
+  },
+  "pass": true
+}
