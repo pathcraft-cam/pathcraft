@@ -11,6 +11,9 @@
 use crate::transform::Affine;
 use crate::transform::Mat3;
 
+/// A box `(min, max)`, mm.
+pub type Box3 = ([f64; 3], [f64; 3]);
+
 /// Where the transform `t` puts the point `a` of the part's own frame: `M a + t`, the position
 /// of a part whose anchor is `a`.
 pub fn position(t: &Affine, a: [f64; 3]) -> [f64; 3] {
@@ -49,10 +52,6 @@ pub fn linear(t: &Affine) -> Mat3 {
 /// place the frame of the anchor's box is chosen (D87): the own frame, so that the anchor is a
 /// point of the part, moving and turning with it, and a change of `t` leaves it the same point.
 /// A flat part's box is flat, so its levels along that axis are one point.
-pub fn anchor_point(
-    anchor: &pathcraft_job::Anchor,
-    own: ([f64; 3], [f64; 3]),
-    _t: &Affine,
-) -> [f64; 3] {
+pub fn anchor_point(anchor: &pathcraft_job::Anchor, own: Box3, _t: &Affine) -> [f64; 3] {
     anchor.point(own.0, own.1)
 }

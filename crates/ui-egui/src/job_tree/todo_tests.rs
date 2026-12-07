@@ -371,7 +371,7 @@ fn a_failed_calculation_marks_the_failing_operation() {
         // profile reaches.
         s.click("Geometry");
         s.pick_file("Import part…", BLOCK_PATH);
-        s.type_into("Move (mm) x", "75");
+        s.type_into("Position (mm) x", "75");
         s.click("Apply part");
         s.click("Properties of top");
         s.click("Advanced setup fields");

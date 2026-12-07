@@ -151,7 +151,7 @@ impl Shell {
             .ws
             .forms
             .get(&format!("part:{id}"))
-            .is_some_and(|f| f.source == *part && f.changed());
+            .is_some_and(|f| f.source == self.part_view(part) && f.changed());
         if dirty {
             return Err("Apply the part's changed fields first (Apply part)".to_owned());
         }

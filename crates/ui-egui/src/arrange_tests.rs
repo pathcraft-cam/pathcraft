@@ -214,7 +214,7 @@ fn the_buttons_say_why_they_are_disabled() {
     h.get_by_label(no_part);
     // The part's editor holding a value not applied: the step would replace it.
     Script::new(&mut h).click("Part block");
-    Script::new(&mut h).type_into("Move (mm) x", "5");
+    Script::new(&mut h).type_into("Position (mm) x", "5");
     assert_eq!(
         h.state().arrange_why_not(TURN_Z).err().as_deref(),
         Some("Apply the part's changed fields first (Apply part)")

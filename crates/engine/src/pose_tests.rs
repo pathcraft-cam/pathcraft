@@ -6,7 +6,6 @@
 
 use crate::Ctx;
 use crate::Registry;
-use crate::code;
 use crate::commands::job::example_job_with;
 use crate::corpus_tests::ctx as repo_ctx;
 use crate::pose;

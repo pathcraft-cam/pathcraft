@@ -1405,6 +1405,9 @@ impl Shell {
         };
         let part = j.job["parts"][i].clone();
         let key = format!("part:{id}");
+        // The form shows the part's pose by its anchor (D87): its Position is the anchor's.
+        self.read_anchor(id, &part);
+        let view = self.part_view(&part);
         editor_heading(ui, Icon::Part, &format!("Part {id}"));
         // The file's name; its whole path on hovering it.
         let path = part["source"]["path"].as_str().unwrap_or_default();
@@ -1428,10 +1431,12 @@ impl Shell {
             .ws
             .forms
             .get(&key)
-            .is_some_and(|f| f.source == part && f.changed());
+            .is_some_and(|f| f.source == view && f.changed());
         self.placement_ui(ui, i, &part, dirty);
-        let built = self.form_ui(ui, &key, &part, &fields, &place, "Apply part");
+        self.anchor_ui(ui, i, &part, dirty);
+        let built = self.form_ui(ui, &key, &view, &fields, &place, "Apply part");
         if let Some(new) = built {
+            let new = self.part_from_view(&part, &new);
             self.patch_checked(&key, &fields, &place, &part, &new, &format!("part {id}"));
         }
     }

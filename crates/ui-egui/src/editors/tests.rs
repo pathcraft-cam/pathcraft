@@ -1091,7 +1091,7 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
         &h,
         "part",
         "Advanced part fields",
-        &["Units in file", "Move (mm) x", "Move (mm) z"],
+        &["Units in file", "Position (mm) x", "Position (mm) z"],
         &["Rotate, scale, mirror row 1 column 1"],
     );
     // The tool.

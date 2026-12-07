@@ -203,7 +203,12 @@ fn the_bin_removes_each_kind_with_its_command_and_undo_restores_it() {
             "job.edit",
             "Stock size (mm) x",
         ),
-        ("Part block", "Remove part block", "job.edit", "Move (mm) x"),
+        (
+            "Part block",
+            "Remove part block",
+            "job.edit",
+            "Position (mm) x",
+        ),
         (
             "Tool spare",
             "Remove tool spare",

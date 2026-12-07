@@ -115,7 +115,7 @@ fn labels_and_values_are_in_inches() {
     assert!(mm.is_empty(), "{mm:?}");
     // The other editors too: the part's move, the tool's sizes, the stock's sizes.
     click(&mut h, "Part plate");
-    assert_eq!(value(&h, "Move (in) x").as_deref(), Some("0.3937"));
+    assert_eq!(value(&h, "Position (in) x").as_deref(), Some("0.3937"));
     click(&mut h, "Tool flat6");
     assert_eq!(value(&h, "Cutter diameter (in)").as_deref(), Some("0.2362"));
     click(&mut h, "Properties of top");
@@ -290,9 +290,9 @@ const POCKET_VALUES: [(&str, &str, &str, &str); 17] = [
     ("Shank diameter (mm)", "", "6.35", "0.25"),
     ("Stickout (mm)", "", "31.75", "1.25"),
     ("Gauge length (mm)", "", "50.8", "2"),
-    ("Move (mm)", "x", "12.7", "0.5"),
-    ("Move (mm)", "y", "12.7", "0.5"),
-    ("Move (mm)", "z", "12.7", "0.5"),
+    ("Position (mm)", "x", "12.7", "0.5"),
+    ("Position (mm)", "y", "12.7", "0.5"),
+    ("Position (mm)", "z", "12.7", "0.5"),
     ("Stock size (mm)", "x", "101.6", "4"),
     ("Stock size (mm)", "y", "50.8", "2"),
     ("Stock size (mm)", "z", "12.7", "0.5"),
@@ -347,7 +347,7 @@ fn build_pocket(h: &mut Harness<'_, Shell>, units: Units) -> Value {
     s.click("Add the tool");
     s.click("Geometry");
     s.pick_file("Import part…", PART_PATH);
-    for l in ["Move (mm) x", "Move (mm) y", "Move (mm) z"] {
+    for l in ["Position (mm) x", "Position (mm) y", "Position (mm) z"] {
         type_value(&mut s, units, l);
     }
     s.click("Apply part");

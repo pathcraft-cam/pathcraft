@@ -128,7 +128,7 @@ fn renaming_a_part_renames_every_reference() {
     click(&mut h, "Part plate");
     let undo = undo_len(&h);
     type_into(&mut h, "Part name", "bracket");
-    type_into(&mut h, "Move (mm) x", "12");
+    type_into(&mut h, "Position (mm) x", "12");
     click(&mut h, "Apply part");
     let job = h.state().job().cloned().unwrap();
     assert_eq!(

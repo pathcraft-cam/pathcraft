@@ -517,7 +517,7 @@ pub(crate) fn own_box(
     loaded: &crate::load::Loaded,
     index: usize,
     part: &pathcraft_job::Part,
-) -> Result<(([f64; 3], [f64; 3]), Vec<crate::Diagnostic>), CommandError> {
+) -> Result<(crate::pose::Box3, Vec<crate::Diagnostic>), CommandError> {
     let mut own = part.clone();
     own.transform = pathcraft_job::IDENTITY;
     let (g, d) = crate::load::load_part(ctx, loaded, index, &own, true)?;

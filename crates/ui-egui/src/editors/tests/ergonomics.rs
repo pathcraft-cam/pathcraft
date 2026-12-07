@@ -323,8 +323,8 @@ fn every_editor_of_the_job_tree_has_the_footer_mark_and_checks() {
         (
             &["Part plate"],
             "Part plate",
-            "Move (mm) x",
-            "Move (mm) y",
+            "Position (mm) x",
+            "Position (mm) y",
             Some("1"),
             "Close part",
             false,
