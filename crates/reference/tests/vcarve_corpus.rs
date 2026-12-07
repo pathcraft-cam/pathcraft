@@ -390,15 +390,16 @@ fn corpus_32_passes_against_the_derived_part() {
     judge(CARVINGS[3]);
 }
 
-/// The program with `line` (1-based) of the file for tool `tool` replaced by `with`.
+/// The program with the first line of the file for tool `tool` that `pick` accepts replaced by
+/// what `pick` returns for it, and that line's 1-based number. The fixture finds its line by
+/// content, so a program the generator writes differently keeps its injection.
 fn inject(
     files: &[ProgramFile],
     tool: Option<u32>,
-    line: usize,
-    was: &str,
-    with: &str,
-) -> Vec<ProgramFile> {
-    files
+    pick: &dyn Fn(&str) -> Option<String>,
+) -> (Vec<ProgramFile>, usize) {
+    let mut at = None;
+    let out = files
         .iter()
         .map(|f| {
             if f.tool != tool {
@@ -406,14 +407,38 @@ fn inject(
             }
             let text = String::from_utf8(f.text.clone()).unwrap();
             let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
-            assert_eq!(lines[line - 1], was, "{}: line {line}", f.name);
-            lines[line - 1] = with.to_owned();
+            let (k, with) = lines
+                .iter()
+                .enumerate()
+                .find_map(|(k, l)| pick(l).map(|w| (k, w)))
+                .unwrap_or_else(|| panic!("{}: no line to inject into", f.name));
+            lines[k] = with;
+            at = Some(k + 1);
             ProgramFile {
                 text: (lines.join("\n") + "\n").into_bytes(),
                 ..f.clone()
             }
         })
-        .collect()
+        .collect();
+    (out, at.unwrap())
+}
+
+/// The Z word of a feed move, and the line with it replaced by `z`.
+fn feed_z(line: &str) -> Option<(f64, Box<dyn Fn(f64) -> String + '_>)> {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    if words.first() != Some(&"G1") {
+        return None;
+    }
+    let k = words.iter().position(|w| w.starts_with('Z'))?;
+    let z: f64 = words[k][1..].parse().ok()?;
+    Some((
+        z,
+        Box::new(move |nz: f64| {
+            let mut w: Vec<String> = words.iter().map(|s| s.to_string()).collect();
+            w[k] = format!("Z{nz:.3}");
+            w.join(" ")
+        }),
+    ))
 }
 
 fn first_gouge(c: &Carving, files: &[ProgramFile]) -> (usize, usize) {
@@ -430,25 +455,24 @@ fn first_gouge(c: &Carving, files: &[ProgramFile]) -> (usize, usize) {
 #[test]
 fn a_wall_cut_past_the_outline_is_a_gouge_at_its_line() {
     // 0.3 mm deeper on the letters' centre line: the 60° bit's flanks cut 0.17 mm past both
-    // walls.
+    // walls. The line is the first feed move across X and Y at least 2.7 mm deep.
     let c = load("22-vcarve-letters");
-    let files = inject(
-        &c.files,
-        None,
-        25,
-        "G1 X5.568 Y9.639 Z-2.713",
-        "G1 X5.568 Y9.639 Z-3.013",
-    );
-    assert_eq!(first_gouge(&c, &files), (0, 25));
+    let (files, line) = inject(&c.files, None, &|l| {
+        let (z, with) = feed_z(l)?;
+        (l.contains('X') && l.contains('Y') && z <= -2.7).then(|| with(z - 0.3))
+    });
+    assert_eq!(first_gouge(&c, &files), (0, line));
 }
 
 #[test]
 fn a_floor_too_deep_is_a_gouge_at_its_line() {
-    // The V-bit 0.2 mm below the flat floor at −2.
+    // The V-bit 0.2 mm below the flat floor at −2: the first plunge to the floor (`G1 Z-2`).
     let c = load("32-vcarve-flat-drawing");
     let file = c.files.iter().position(|f| f.tool == Some(1)).unwrap();
-    let files = inject(&c.files, Some(1), 147, "G1 Z-2", "G1 Z-2.2");
-    assert_eq!(first_gouge(&c, &files), (file, 147));
+    let (files, line) = inject(&c.files, Some(1), &|l| {
+        (l.trim() == "G1 Z-2").then(|| "G1 Z-2.2".to_owned())
+    });
+    assert_eq!(first_gouge(&c, &files), (file, line));
 }
 
 /// The `verify_part` model as a mesh, its corners welded (the STL repeats them bit for bit).
