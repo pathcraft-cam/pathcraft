@@ -757,12 +757,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
   fewer `--jobs`), every finding fixed with its regression test or, in the oracle's paths, filed
   as an `oracle` issue (docs/workflow.md, "Fuzzing"). The targets have run for 15 to 20 minutes
   each.
-- A V-carving has no derived part: `pathcraft-reference` (D36, an owner path) takes every
-  removal straight down to a flat bottom, so a setup with a `vcarve` runs only with a
-  `verify_part`, a 3D model of the carved shape, which a user who starts from a drawing does
-  not have (the corpus builds its own, `carved_plate`). Deriving the carved shape there (the
-  regions' walls at the bit's angle, limited by the depth limits) is oracle-path work the
-  owner assigns; until then `job.run` refuses such a setup at `verify_part`.
 - The reference judges profile isolation bands (oracle session): `pathcraft-reference` (D36, an
   owner path) takes an outside profile to remove everything around its regions, and only for a
   flat end mill, so a setup with a profile's `isolation` passes (M5.9) runs only with a
