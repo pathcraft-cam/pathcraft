@@ -39,31 +39,18 @@
         "name": "corners"
       },
       {
-        "cutting_moves": 39,
-        "descending_max": {
-          "at": [
-            10.998,
-            5.002,
-            0.0
-          ],
-          "axial_depth_mm": 0.0,
-          "column": 1,
-          "deg": 0.0,
-          "file": 2,
-          "line": 15,
-          "mean_axial_depth_mm": 0.0
-        },
+        "cutting_moves": 479,
         "max": {
           "at": [
             6.156,
-            6.156,
+            17.0,
             -2.0
           ],
           "axial_depth_mm": 0.0,
           "column": 1,
           "deg": 0.0,
           "file": 2,
-          "line": 21,
+          "line": 15,
           "mean_axial_depth_mm": 0.0
         },
         "name": "carve"
@@ -87,10 +74,10 @@
     },
     {
       "counts": {},
-      "moves": 107,
+      "moves": 1002,
       "name": "T1",
       "pass": true,
-      "removed_volume_mm3": 215.65400834596971
+      "removed_volume_mm3": 215.7043826488314
     }
   ],
   "findings": [],
@@ -107,7 +94,7 @@
     "max_gouge_mm": 0.0,
     "max_leftover_mm": 0.0,
     "part_closed": true,
-    "removed_volume_mm3": 882.0540083459673,
+    "removed_volume_mm3": 882.1043826488315,
     "sweep_error_mm": 0.0025000000000000005,
     "tol_gouge_mm": 0.01,
     "tol_leftover_mm": 0.02

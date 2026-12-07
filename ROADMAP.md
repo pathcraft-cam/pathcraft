@@ -42,7 +42,7 @@ has every package done.
 | M2g | UI review 4 (D77): the eye only hides, precise out-of-date, bins shown, inspector reset and close, selection on the body, lay flat on hull facets, keep-down links, one program bar | not started | — |
 | M3 | 3D finishing and roughing, STEP and 3MF import | packages done; the exit criteria wait for the full CI (D46) and a corpus credential for CI | — |
 | M4 | Adaptive clearing (Stage A) and rest machining | under way | — |
-| M5 | v1.0 release: v1 controllers, machine library, V-carving and inlays, nesting, laser engraving, unsigned installers | not started | — |
+| M5 | v1.0 release: v1 controllers, machine library, V-carving and inlays, nesting, laser engraving, thread milling, unsigned installers | not started | — |
 | M6 | Indexed 4th axis (3+1) | not started | — |
 | M7 | Wrapped and simultaneous 4th axis, wrapped laser engraving | not started | — |
 
@@ -91,8 +91,8 @@ Agent time is not what limits progress; these items are (D39). In order:
    machines' measured run times for the cycle-time criterion (M4.13).
 10. M5: review its work packages (docs/roadmap.md), then:
     - assign the oracle-only session (D33) for M5.2 (V-bit, chamfer mill and engraver sweep),
-      M5.11 (laser) and M5.22 (reader profiles of the conditional controllers); their tolerance
-      values are yours, and whether the `drill` cutter kind's sweep joins M5.2;
+      M5.11 (laser), M5.22 (reader profiles of the conditional controllers) and M5.42 (thread
+      mill); their tolerance values are yours, and whether the `drill` cutter kind's sweep joins M5.2;
     - which of grblHAL, Mach3/4 and FluidNC are in v1.0 (M5.23–M5.25), and how GRBL 1.1 is
       signed off without hardware (docs/roadmap.md, "Open");
     - whether the machine library (M5.27) may name real products or holds generic machines only

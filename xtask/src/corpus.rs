@@ -6,6 +6,12 @@
 //! with `HEAD`, and none is removed. `floors --raise` writes the measured values where they are
 //! stricter and never writes a weaker one.
 //!
+//! The one exception is a lowering the owner approved (D86): the file's `lowered` list records
+//! it as `{"floor": "<set>.<key>", "from": <old>, "to": <new>, "by": "Dn"}`, and a weaker floor
+//! passes only when an entry names exactly that floor, its value on the revision compared with
+//! and its new value ([`lowerings`]). The entries stay in the file as the record; a removed
+//! floor is never accepted.
+//!
 //! The corpus runs on every dialect of the build (M5.21). `floors` are those of the job's
 //! machine's own dialect; `dialects` holds, for every other dialect, either the floors of the
 //! job on the same machine with that controller (`{ "floors": { ... } }`) or why the job does
@@ -198,24 +204,140 @@ pub fn check_metrics(floors: &BTreeMap<String, f64>, measured: &Measured) -> Vec
     errs
 }
 
-/// Floors that are weaker than (or missing compared with) the same file at `rev`.
+/// The most entries an `expect.json` `lowered` list may hold.
+pub const MAX_LOWERED: usize = 64;
+
+/// One owner-approved lowering of a floor, recorded in `expect.json` `lowered` (D86).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Lowering {
+    /// The floor's path as the floor errors name it: `floors.<key>` or
+    /// `dialects.<id>.floors.<key>`.
+    pub floor: String,
+    /// Its value before the lowering.
+    pub from: f64,
+    /// Its value after the lowering.
+    pub to: f64,
+    /// The decision that approved it, `D<number>`.
+    pub by: String,
+}
+
+/// Whether `by` names a decision: `D` and 1 to 6 digits.
+fn is_decision(by: &str) -> bool {
+    by.strip_prefix('D')
+        .is_some_and(|n| (1..=6).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The bound of the floor at `path` (`floors.<key>` or `dialects.<id>.floors.<key>`).
+fn floor_path_bound(path: &str) -> Result<Bound, String> {
+    let key = match (path.strip_prefix("floors."), path.strip_prefix("dialects.")) {
+        (Some(key), _) => key,
+        (None, Some(rest)) => {
+            let (id, key) = rest
+                .rsplit_once(".floors.")
+                .ok_or_else(|| format!("`{path}` names no floor set"))?;
+            if !is_dialect_id(id) {
+                return Err(format!("`{path}`: `{id}` is not a dialect id"));
+            }
+            key
+        }
+        (None, None) => {
+            return Err(format!(
+                "`{path}` is neither `floors.<key>` nor `dialects.<id>.floors.<key>`"
+            ));
+        }
+    };
+    Ok(parse_floor(key).map_err(|e| format!("`{path}`: {e}"))?.0)
+}
+
+/// The recorded lowerings of an `expect.json` (`lowered`, none when absent). Strict: every
+/// entry holds exactly `floor`, `from`, `to` and `by`, names a floor, lowers it, and is listed
+/// once; the list holds at most [`MAX_LOWERED`] entries.
+pub fn lowerings(expect: &Value) -> Result<Vec<Lowering>, String> {
+    let Some(v) = expect.get("lowered") else {
+        return Ok(Vec::new());
+    };
+    let list = v.as_array().ok_or("`lowered` is not a list")?;
+    if list.len() > MAX_LOWERED {
+        return Err(format!(
+            "`lowered` holds {} entries, at most {MAX_LOWERED}",
+            list.len()
+        ));
+    }
+    let mut out: Vec<Lowering> = Vec::new();
+    for (i, e) in list.iter().enumerate() {
+        let at = |what: String| format!("`lowered[{i}]`: {what}");
+        let obj = e.as_object().ok_or_else(|| at("not an object".into()))?;
+        if let Some(k) = obj
+            .keys()
+            .find(|k| !["floor", "from", "to", "by"].contains(&k.as_str()))
+        {
+            return Err(at(format!("unknown field `{k}`")));
+        }
+        let floor = obj
+            .get("floor")
+            .and_then(Value::as_str)
+            .filter(|f| f.len() <= 128)
+            .ok_or_else(|| at("`floor` must be the floor's path as text".into()))?;
+        let bound = floor_path_bound(floor).map_err(at)?;
+        let number = |name: &str| {
+            obj.get(name)
+                .and_then(Value::as_f64)
+                .filter(|x| x.is_finite())
+                .ok_or_else(|| at(format!("`{name}` must be a finite number")))
+        };
+        let (from, to) = (number("from")?, number("to")?);
+        if as_strict(bound, to, from) {
+            return Err(at(format!("{from} -> {to} does not lower `{floor}`")));
+        }
+        let by = obj
+            .get("by")
+            .and_then(Value::as_str)
+            .filter(|b| is_decision(b))
+            .ok_or_else(|| at("`by` must name the decision that approved it (`Dn`)".into()))?;
+        let entry = Lowering {
+            floor: floor.to_owned(),
+            from,
+            to,
+            by: by.to_owned(),
+        };
+        if out.contains(&entry) {
+            return Err(at("listed twice".into()));
+        }
+        out.push(entry);
+    }
+    Ok(out)
+}
+
+/// Floors of the set `set` that are weaker than (or missing compared with) the same file at
+/// `rev`, except a lowering `allowed` records exactly (D86).
 pub fn check_not_lowered(
+    set: &str,
     now: &BTreeMap<String, f64>,
     before: &BTreeMap<String, f64>,
     rev: &str,
+    allowed: &[Lowering],
 ) -> Vec<String> {
     let mut errs = Vec::new();
     for (k, &old) in before {
         let Ok((bound, _)) = parse_floor(k) else {
             continue;
         };
+        let path = format!("{set}.{k}");
         match now.get(k) {
             None => errs.push(format!(
-                "{k}: removed (it is {old} on {rev}); floors only rise"
+                "{path}: removed (it is {old} on {rev}); floors only rise"
             )),
-            Some(&new) if !as_strict(bound, new, old) => errs.push(format!(
-                "{k}: {new} is weaker than {old} on {rev}; floors only rise"
-            )),
+            Some(&new) if !as_strict(bound, new, old) => {
+                let recorded = allowed
+                    .iter()
+                    .any(|l| l.floor == path && l.from == old && l.to == new);
+                if !recorded {
+                    errs.push(format!(
+                        "{path}: {new} is weaker than {old} on {rev}; floors only rise, unless \
+                         `lowered` records this lowering with the decision that approved it"
+                    ));
+                }
+            }
             Some(_) => {}
         }
     }
@@ -228,16 +350,13 @@ pub fn check_sets_not_lowered(
     now: &BTreeMap<String, BTreeMap<String, f64>>,
     before: &BTreeMap<String, BTreeMap<String, f64>>,
     rev: &str,
+    allowed: &[Lowering],
 ) -> Vec<String> {
     let empty = BTreeMap::new();
     let mut errs = Vec::new();
     for (set, old) in before {
         let new = now.get(set).unwrap_or(&empty);
-        errs.extend(
-            check_not_lowered(new, old, rev)
-                .into_iter()
-                .map(|e| format!("{set}.{e}")),
-        );
+        errs.extend(check_not_lowered(set, new, old, rev, allowed));
     }
     errs
 }
@@ -394,11 +513,17 @@ mod tests {
     fn floors_may_not_be_lowered_or_removed() {
         let main = f(json!({ "min_coverage_pct": 99.0, "max_gouge_mm": 0.0 }));
         let raised = f(json!({ "min_coverage_pct": 100.0, "max_gouge_mm": 0.0 }));
-        assert!(check_not_lowered(&raised, &main, "main").is_empty());
+        assert!(check_not_lowered("floors", &raised, &main, "main", &[]).is_empty());
         let lowered = f(json!({ "min_coverage_pct": 98.0, "max_gouge_mm": 0.01 }));
-        assert_eq!(check_not_lowered(&lowered, &main, "main").len(), 2);
+        assert_eq!(
+            check_not_lowered("floors", &lowered, &main, "main", &[]).len(),
+            2
+        );
         let removed = f(json!({ "min_coverage_pct": 99.0 }));
-        assert_eq!(check_not_lowered(&removed, &main, "main").len(), 1);
+        assert_eq!(
+            check_not_lowered("floors", &removed, &main, "main", &[]).len(),
+            1
+        );
     }
 
     #[test]
@@ -462,14 +587,16 @@ mod tests {
             sets(&main).keys().collect::<Vec<_>>(),
             ["dialects.linuxcnc.floors", "floors"]
         );
-        assert!(check_sets_not_lowered(&sets(&main), &sets(&main), "main").is_empty());
+        assert!(check_sets_not_lowered(&sets(&main), &sets(&main), "main", &[]).is_empty());
         let lowered = json!({ "floors": { "min_coverage_pct": 99.0 }, "dialects": {
             "linuxcnc": { "floors": { "min_coverage_pct": 98.0, "max_gouge_mm": 0.0 } }
         } });
         assert_eq!(
-            check_sets_not_lowered(&sets(&lowered), &sets(&main), "main"),
+            check_sets_not_lowered(&sets(&lowered), &sets(&main), "main", &[]),
             [
-                "dialects.linuxcnc.floors.min_coverage_pct: 98 is weaker than 99 on main; floors only rise"
+                "dialects.linuxcnc.floors.min_coverage_pct: 98 is weaker than 99 on main; floors \
+                 only rise, unless `lowered` records this lowering with the decision that \
+                 approved it"
             ]
         );
         // Replacing a dialect's floors by a skip removes them.
@@ -477,12 +604,135 @@ mod tests {
             "linuxcnc": { "skip": "why" }
         } });
         assert_eq!(
-            check_sets_not_lowered(&sets(&skipped), &sets(&main), "main").len(),
+            check_sets_not_lowered(&sets(&skipped), &sets(&main), "main", &[]).len(),
             2
         );
         // A dialect new to the corpus has nothing to compare with.
         let before = json!({ "floors": { "min_coverage_pct": 99.0 } });
-        assert!(check_sets_not_lowered(&sets(&main), &sets(&before), "main").is_empty());
+        assert!(check_sets_not_lowered(&sets(&main), &sets(&before), "main", &[]).is_empty());
+    }
+
+    /// corpus 20's case (D84): `max_warnings` from 1 to 4 on grbl, linuxcnc unchanged.
+    fn lowering_case() -> (Value, Value) {
+        let main = json!({ "floors": { "max_warnings": 0.0 }, "dialects": {
+            "grbl": { "floors": { "max_warnings": 1.0 } },
+            "linuxcnc": { "floors": { "max_warnings": 1.0 } }
+        } });
+        let now = json!({ "floors": { "max_warnings": 0.0 }, "dialects": {
+            "grbl": { "floors": { "max_warnings": 4.0 } },
+            "linuxcnc": { "floors": { "max_warnings": 1.0 } }
+        } });
+        (main, now)
+    }
+
+    fn lowering_errors(now: &Value, before: &Value, lowered: Value) -> Result<Vec<String>, String> {
+        let mut now = now.clone();
+        now["lowered"] = lowered;
+        let allowed = lowerings(&now)?;
+        Ok(check_sets_not_lowered(
+            &floor_sets(&now)?,
+            &floor_sets(before)?,
+            "main",
+            &allowed,
+        ))
+    }
+
+    #[test]
+    fn a_recorded_lowering_passes_and_nothing_else_does() {
+        let (main, now) = lowering_case();
+        let entry = |floor: &str, from: f64, to: f64, by: &str| json!([{ "floor": floor, "from": from, "to": to, "by": by }]);
+        // Listed exactly: passes.
+        let listed = entry("dialects.grbl.floors.max_warnings", 1.0, 4.0, "D84");
+        assert_eq!(lowering_errors(&now, &main, listed.clone()), Ok(vec![]));
+        // Unlisted: fails, naming the floor as an entry names it.
+        let errs = lowering_errors(&now, &main, json!([])).unwrap();
+        assert_eq!(errs.len(), 1);
+        assert!(
+            errs[0].starts_with("dialects.grbl.floors.max_warnings: 4 is weaker than 1 on main"),
+            "{errs:?}"
+        );
+        // A wrong `from` or `to` does not cover it.
+        for wrong in [
+            entry("dialects.grbl.floors.max_warnings", 2.0, 4.0, "D84"),
+            entry("dialects.grbl.floors.max_warnings", 1.0, 3.0, "D84"),
+            entry("dialects.grbl.floors.max_warnings", 1.0, 5.0, "D84"),
+        ] {
+            assert_eq!(lowering_errors(&now, &main, wrong).unwrap().len(), 1);
+        }
+        // An entry for another dialect's floor, or for the own dialect's, does not cover it.
+        for other in [
+            entry("dialects.linuxcnc.floors.max_warnings", 1.0, 4.0, "D84"),
+            entry("floors.max_warnings", 1.0, 4.0, "D84"),
+        ] {
+            assert_eq!(lowering_errors(&now, &main, other).unwrap().len(), 1);
+        }
+        // A missing or malformed `by` is an error of the file.
+        for by in ["", "D", "d84", "D84a", "84", "D1234567", " D84"] {
+            let bad = entry("dialects.grbl.floors.max_warnings", 1.0, 4.0, by);
+            assert!(lowering_errors(&now, &main, bad).is_err(), "{by:?}");
+        }
+        let no_by = json!([{ "floor": "dialects.grbl.floors.max_warnings", "from": 1, "to": 4 }]);
+        assert!(lowering_errors(&now, &main, no_by).is_err());
+        // An entry that matches no current lowering stays as the record.
+        let mut later = now.clone();
+        later["dialects"]["grbl"]["floors"]["max_warnings"] = json!(2.0);
+        assert_eq!(lowering_errors(&later, &now, listed.clone()), Ok(vec![]));
+        // A recorded lowering does not allow removing the floor.
+        let mut removed = now.clone();
+        removed["dialects"]["grbl"] = json!({ "skip": "why" });
+        assert_eq!(lowering_errors(&removed, &main, listed).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_lowered_list_is_read_strictly() {
+        let ok = json!({ "lowered": [
+            { "floor": "dialects.grbl-1.1.floors.max_warnings", "from": 1, "to": 4, "by": "D84" },
+            { "floor": "floors.min_coverage_pct", "from": 99.5, "to": 99, "by": "D9" }
+        ] });
+        let l = lowerings(&ok).unwrap();
+        assert_eq!(l.len(), 2);
+        assert_eq!(l[0].floor, "dialects.grbl-1.1.floors.max_warnings");
+        assert_eq!((l[1].from, l[1].to), (99.5, 99.0));
+        assert!(lowerings(&json!({})).unwrap().is_empty());
+        let e = |v: Value| json!({ "lowered": [v] });
+        for bad in [
+            json!({ "lowered": {} }),
+            e(json!("floors.max_warnings")),
+            // An unknown field.
+            e(
+                json!({ "floor": "floors.max_warnings", "from": 1, "to": 4, "by": "D84", "why": "x" }),
+            ),
+            // A floor path that names no floor.
+            e(json!({ "floor": "max_warnings", "from": 1, "to": 4, "by": "D84" })),
+            e(json!({ "floor": "floors.max_nonsense", "from": 1, "to": 4, "by": "D84" })),
+            e(
+                json!({ "floor": "dialects.GRBL.floors.max_warnings", "from": 1, "to": 4, "by": "D84" }),
+            ),
+            e(json!({ "floor": "dialects.grbl.max_warnings", "from": 1, "to": 4, "by": "D84" })),
+            e(json!({ "floor": 3, "from": 1, "to": 4, "by": "D84" })),
+            // Numbers that are not numbers, and a "lowering" that raises the floor.
+            e(json!({ "floor": "floors.max_warnings", "from": "1", "to": 4, "by": "D84" })),
+            e(json!({ "floor": "floors.max_warnings", "from": 1, "by": "D84" })),
+            e(json!({ "floor": "floors.max_warnings", "from": 4, "to": 1, "by": "D84" })),
+            e(json!({ "floor": "floors.min_coverage_pct", "from": 99, "to": 100, "by": "D84" })),
+            e(json!({ "floor": "floors.max_warnings", "from": 1, "to": 1, "by": "D84" })),
+        ] {
+            assert!(lowerings(&bad).is_err(), "{bad}");
+        }
+        // Listed twice, and too long a list.
+        let one = json!({ "floor": "floors.max_warnings", "from": 1, "to": 4, "by": "D84" });
+        assert!(lowerings(&json!({ "lowered": [one.clone(), one.clone()] })).is_err());
+        let many: Vec<Value> = (0..=MAX_LOWERED)
+            .map(|i| json!({ "floor": "floors.max_warnings", "from": i, "to": i + 1, "by": "D84" }))
+            .collect();
+        assert!(lowerings(&json!({ "lowered": many })).is_err());
+        let long = format!("dialects.{}.floors.max_warnings", "a".repeat(200));
+        assert!(
+            lowerings(&e(
+                json!({ "floor": long, "from": 1, "to": 4, "by": "D84" })
+            ))
+            .is_err()
+        );
     }
 
     #[test]

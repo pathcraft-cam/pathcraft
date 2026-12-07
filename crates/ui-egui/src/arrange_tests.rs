@@ -375,9 +375,8 @@ fn escape_cancel_and_clicks_off_the_part_change_nothing() {
     Script::new(&mut h).click("Part block");
     Script::new(&mut h).click(LAY_FLAT);
     let top = crate::harness::face_pos(h.state_mut(), "block", [0.0, 0.0, 1.0]).unwrap();
-    h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Part")
-        .click();
-    h.run();
+    // The Parts group's eye hides every part's body.
+    Script::new(&mut h).click(crate::job_tree::HIDE_PARTS);
     Script::new(&mut h).click_at("click the hidden top", top, egui::Modifiers::NONE);
     assert_eq!(ran_since(&h, from), []);
     assert!(

@@ -41,7 +41,7 @@ lower than the floor (the bit's cutting depth, its cone's height at most its flu
 `heights.bottom`, whichever is higher; in flat-bottom mode `heights.bottom`, which may not lie
 below the cutting depth); outside them, with a start depth, `start_depth − dist / tan(angle/2)`
 below the top, no higher than it (the cone cutting above the start plane). The start depth is
-M5.38's `vcarve` field and reads 0 until the job has it. Where the bit cannot reach (a region
+the `vcarve`'s `start_depth` (M5.38). Where the bit cannot reach (a region
 wider than it cuts at the limit, without flat-bottom mode) the derived part is still floored
 there, so what the bit leaves is leftover the oracle reports, like the strategy's
 `depth_limited` warning. The distance comes from the outline's segments and vertices, never

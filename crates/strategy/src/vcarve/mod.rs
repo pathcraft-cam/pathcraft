@@ -93,9 +93,9 @@
 //!   k − 1, so no pass repeats what the one before finished.
 //! - **A flat bottom** (`flat_bottom`): `heights.bottom` is the carving's floor instead of a
 //!   limit. The bit follows the axis only where it fits above the floor, and the outline's
-//!   offset curves (by a + (F − S)·tan θ) with its tip on the floor, which cuts the walls down to it; end mills clear
-//!   the floor in the operations before, and the floor material they left is reported
-//!   (`flat`).
+//!   offset curves (by a + (F − S)·tan θ) with its tip on the floor, which cuts the walls down
+//!   to it; end mills clear the floor in the operations before, the bit's tip carves what they
+//!   left in its corners, and the floor material no tool reached is reported (`flat`).
 //! - **Descent.** A move that descends steeper than the tool's ramp limit is an error naming
 //!   it; the path is never flattened to fit.
 //!
@@ -705,6 +705,9 @@ impl Strategy for Vcarve {
         let mut budget = MAX_POINTS;
         let mut wanted: Vec<Vec<Vec<Want>>> = Vec::with_capacity(regions.len());
         let mut deepest: f64 = 0.0;
+        // With a floor: each region's paths in the floor's corners (`flat::cleanup`).
+        let mut corners: Vec<Vec<flat::Loop>> = Vec::with_capacity(regions.len());
+        let mut clean_budget = MAX_POINTS;
         for (ri, region) in regions.iter().enumerate() {
             ctx.checkpoint()?;
             let medial = medial_axis_cancellable(region, &opts, &ctx.cancel).map_err(|e| {
@@ -767,7 +770,7 @@ impl Strategy for Vcarve {
             report(&mut diagnostics, ctx, ri, &left, &bit, limit, by_bottom);
             wanted.push(of_region);
             if let Some(f) = floor {
-                diagnostics.extend(flat::floor_left(
+                let kept = flat::floor_material(
                     ctx,
                     axis,
                     region,
@@ -775,7 +778,16 @@ impl Strategy for Vcarve {
                     top - f,
                     (f - bit.s) * bit.t,
                     &bit,
-                )?);
+                )?;
+                let at = flat::Floor {
+                    depth: f,
+                    top,
+                    step: h.step_down.unwrap_or(f),
+                };
+                let (rings, carved) =
+                    flat::cleanup(ctx, region, ri, &bit, at, &kept, &mut clean_budget)?;
+                diagnostics.extend(flat::floor_left(ctx, ri, &kept, &carved)?);
+                corners.push(rings);
             }
         }
         let depth = deepest.min(limit);
@@ -864,6 +876,9 @@ impl Strategy for Vcarve {
             let before = chains.len();
             let mut hi = 0.0;
             for &lo in &levels {
+                // The level's pieces of the centre line, cut alone unless spliced into the
+                // level's offset curves below.
+                let mut strokes: Vec<Vec<Vec3>> = Vec::new();
                 for trail in of_region {
                     // With a floor, a level cuts only where the bit fits at that level or
                     // above; the rest of the level is its offset curves (`flat`).
@@ -880,7 +895,7 @@ impl Strategy for Vcarve {
                             .map(|&(p, d)| Vec3::new(p.x, p.y, top - d))
                             .collect();
                         check_descent(ctx, &points, ramp_limit)?;
-                        chains.push(chain(points, Vec::new(), ri));
+                        strokes.push(points);
                     }
                 }
                 if let (Some(_), Some(region)) = (floor, regions.get(ri)) {
@@ -896,6 +911,16 @@ impl Strategy for Vcarve {
                                 )
                             }
                         })?;
+                    // A corner branch ends on its loop's vertex: the loop cuts it on the way
+                    // (`flat::splice`), without a retract of its own.
+                    let (loops, alone) = flat::splice(loops, strokes, top - lo, &mut budget, |p| {
+                        too_steep(p, ramp_limit).is_none()
+                    })
+                    .ok_or_else(|| too_many("passes"))?;
+                    strokes = Vec::new();
+                    for points in alone {
+                        chains.push(chain(points, Vec::new(), ri));
+                    }
                     for l in loops {
                         chains.push(chain(l.points, l.bends, ri));
                     }
@@ -923,7 +948,19 @@ impl Strategy for Vcarve {
                         }
                     }
                 }
+                for points in strokes {
+                    chains.push(chain(points, Vec::new(), ri));
+                }
                 hi = lo;
+            }
+            // Last, with the walls cut down to the floor: the floor's corners.
+            if let Some(rings) = corners.get_mut(ri) {
+                for l in std::mem::take(rings) {
+                    budget = budget
+                        .checked_sub(l.points.len())
+                        .ok_or_else(|| too_many("rings in the floor's corners"))?;
+                    chains.push(chain(l.points, l.bends, ri));
+                }
             }
             // A region without a chain is said so, whatever the reason.
             if chains.len() == before
@@ -964,8 +1001,25 @@ impl Strategy for Vcarve {
 /// An error when a move of `points` descends steeper than the tool may ramp (`limit`, degrees
 /// from the plane normal to the tool axis; 90: it can plunge).
 fn check_descent(ctx: &Context, points: &[Vec3], limit: f64) -> Result<(), StrategyError> {
+    match too_steep(points, limit) {
+        None => Ok(()),
+        Some((angle, at)) => Err(StrategyError::new(
+            code::INVALID_VALUE,
+            format!("{}/tool", ctx.op_pointer),
+            format!(
+                "the centre line descends at {angle:.1}° near {at}, steeper than tool T{} ({}) \
+                 may ramp ({limit}°): V-carving needs a bit that cuts at its centre",
+                ctx.tool.number, ctx.tool.name
+            ),
+        )),
+    }
+}
+
+/// The first move of `points` that descends steeper than `limit` (as [`check_descent`]): its
+/// angle and where it starts.
+fn too_steep(points: &[Vec3], limit: f64) -> Option<(f64, Vec2)> {
     if limit >= 90.0 {
-        return Ok(());
+        return None;
     }
     for w in points.windows(2) {
         let (Some(&a), Some(&b)) = (w.first(), w.get(1)) else {
@@ -977,20 +1031,10 @@ fn check_descent(ctx: &Context, points: &[Vec3], limit: f64) -> Result<(), Strat
         }
         let angle = m::atan2(drop, (b.xy() - a.xy()).length()).to_degrees();
         if angle > limit + 1e-9 {
-            return Err(StrategyError::new(
-                code::INVALID_VALUE,
-                format!("{}/tool", ctx.op_pointer),
-                format!(
-                    "the centre line descends at {angle:.1}° near {}, steeper than tool T{} \
-                     ({}) may ramp ({limit}°): V-carving needs a bit that cuts at its centre",
-                    a.xy(),
-                    ctx.tool.number,
-                    ctx.tool.name
-                ),
-            ));
+            return Some((angle, a.xy()));
         }
     }
-    Ok(())
+    None
 }
 
 /// Region `ri`'s diagnostics for what its trails leave (module docs).

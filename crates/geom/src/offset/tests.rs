@@ -1371,6 +1371,457 @@ fn a_dropped_short_piece_keeps_the_next_pieces_bulge() {
     assert!(close(arc, 100.0, 1e-6), "{arc}");
 }
 
+/// A deterministic stream of numbers in [0, 1).
+fn stream(mut seed: u64) -> impl FnMut() -> f64 {
+    move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    }
+}
+
+/// Inputs that pinch or leave spurs, each with the offsets applied one after another: dumbbells
+/// shrunk to their neck's half-width (a pinch) and just around it; edges made of runs of arcs a
+/// few µm long and of about the tool's radius, shrunk and grown back by it (as the levels of
+/// the corpus hemisphere); and random curves of lines and arcs opened by random distances. Every
+/// input is turned and moved at random, which changes how it rounds.
+fn pinched_cases() -> Vec<(Vec<Polyline>, Vec<f64>)> {
+    let mut rnd = stream(0x5b1e_5b1e_2026_1206);
+    let mut cases = Vec::new();
+    let place = |pts: Vec<Vertex>, rnd: &mut dyn FnMut() -> f64| {
+        let (a, o) = (
+            2.0 * m::PI * rnd(),
+            v(40.0 * rnd() - 20.0, 40.0 * rnd() - 20.0),
+        );
+        let (c, s) = (m::cos(a), m::sin(a));
+        let moved: Vec<Vertex> = pts
+            .into_iter()
+            .map(|x| Vertex::arc(v(c * x.p.x - s * x.p.y, s * x.p.x + c * x.p.y) + o, x.bulge))
+            .collect();
+        Polyline::new(moved, true).ok()
+    };
+    // Dumbbells: two circles of radius r joined by a neck of half-width h.
+    for _ in 0..60 {
+        let (r, h, c) = (2.0 + 3.0 * rnd(), 0.1 + 0.8 * rnd(), 6.0 + 4.0 * rnd());
+        let x = (r * r - h * h).sqrt();
+        let sweep = 2.0 * m::PI - 2.0 * m::atan2(h, x);
+        let pts = vec![
+            Vertex::line(v(-c + x, -h)),
+            Vertex::arc(v(c - x, -h), m::tan(sweep / 4.0)),
+            Vertex::line(v(c - x, h)),
+            Vertex::arc(v(-c + x, h), m::tan(sweep / 4.0)),
+        ];
+        let Some(l) = place(pts, &mut rnd) else {
+            continue;
+        };
+        for d in [h, h * (1.0 + 1e-12), h * (1.0 - 1e-12), h + 1e-7, h - 1e-7] {
+            cases.push((vec![l.clone()], vec![d, -d]));
+        }
+    }
+    // Runs of short arcs of about the tool's radius between two lines, both ways round.
+    for k in 0..80 {
+        let mut pts = vec![Vertex::line(v(-10.0, -10.0))];
+        let mut p = v(-6.0, -10.0);
+        let mut dir = 0.0;
+        for _ in 0..(2 + (rnd() * 12.0) as usize) {
+            let rho = 3.5 + 0.2 * rnd();
+            let scale = [1e-6, 3e-6, 1e-5, 3e-5, 1e-4][(rnd() * 5.0) as usize % 5];
+            let len = scale * (0.5 + rnd());
+            let sweep = if rnd() < 0.7 { 1.0 } else { -1.0 } * len / rho;
+            pts.push(Vertex::arc(p, m::tan(sweep / 4.0)));
+            let mid = dir + sweep / 2.0;
+            let chord = 2.0 * rho * m::sin(sweep.abs() / 2.0);
+            p = p + v(chord * m::cos(mid), chord * m::sin(mid));
+            dir += sweep;
+            if rnd() < 0.3 {
+                pts.push(Vertex::line(p));
+                p = p + v(1e-3 * rnd() * m::cos(dir), 1e-3 * rnd() * m::sin(dir));
+            }
+        }
+        pts.push(Vertex::line(p));
+        pts.push(Vertex::line(v(10.0, -10.0)));
+        pts.push(Vertex::line(v(10.0, 10.0)));
+        pts.push(Vertex::line(v(-10.0, 10.0)));
+        if k % 2 == 1 {
+            pts.reverse();
+            // Reversed, each arc's bulge belongs to the vertex before it.
+            let bulges: Vec<f64> = pts.iter().map(|x| -x.bulge).collect();
+            let n = pts.len();
+            for (i, x) in pts.iter_mut().enumerate() {
+                x.bulge = bulges[(i + n - 1) % n];
+            }
+        }
+        let Some(l) = place(pts, &mut rnd) else {
+            continue;
+        };
+        cases.push((vec![l.clone()], vec![4.0, -4.0]));
+        cases.push((vec![l], vec![-4.0, 4.0]));
+    }
+    // Random curves of lines and arcs, opened and closed by random distances.
+    for _ in 0..80 {
+        let n = 3 + (rnd() * 9.0) as usize;
+        let pts: Vec<Vertex> = (0..n)
+            .map(|i| {
+                let t = 2.0 * m::PI * (i as f64 + 0.4 * rnd()) / n as f64;
+                let r = 4.0 + 8.0 * rnd();
+                Vertex::arc(v(r * m::cos(t), r * m::sin(t)), 0.6 * rnd() - 0.3)
+            })
+            .collect();
+        let Some(l) = place(pts, &mut rnd) else {
+            continue;
+        };
+        let d = 0.2 + 4.0 * rnd();
+        cases.push((vec![l.clone()], vec![d, -d]));
+        cases.push((vec![l], vec![-d, d]));
+    }
+    cases
+}
+
+/// Squares whose bottom side has a run of 4 to 11 arcs of radius 0.5–4, 5 µm each, all turning
+/// one way, with an offset distance of 0.5–6 either way.
+fn arc_run_cases() -> Vec<(Vec<Polyline>, Vec<f64>)> {
+    let mut rnd = stream(0x1234_5678_9abc_def1);
+    let mut cases = Vec::new();
+    for _ in 0..3000 {
+        let mut vs = vec![Vertex::line(v(0.0, 0.0))];
+        let mut p = v(5.0, 0.0);
+        let mut dir = 0.0;
+        let k = 4 + (rnd() * 8.0) as usize;
+        let sgn = if rnd() < 0.5 { -1.0 } else { 1.0 };
+        for _ in 0..k {
+            let r = 0.5 + 3.5 * rnd();
+            let sw = sgn * 5e-6 / r;
+            vs.push(Vertex::arc(p, m::tan(sw / 4.0)));
+            let mid = dir + sw / 2.0;
+            let chord = 2.0 * r * m::sin(sw.abs() / 2.0);
+            p = p + v(chord * m::cos(mid), chord * m::sin(mid));
+            dir += sw;
+        }
+        vs.push(Vertex::line(p));
+        vs.push(Vertex::line(v(10.0, p.y + (10.0 - p.x) * m::tan(dir))));
+        vs.push(Vertex::line(v(10.0, 10.0)));
+        vs.push(Vertex::line(v(0.0, 10.0)));
+        let d = (0.5 + 5.5 * rnd()) * if rnd() < 0.5 { -1.0 } else { 1.0 };
+        if let Ok(l) = Polyline::new(vs, true) {
+            cases.push((vec![l], vec![-d]));
+        }
+    }
+    cases
+}
+
+/// Every case of [`pinched_cases`] and [`arc_run_cases`], one line per offset step: its loops'
+/// areas, or the error. Run it in two checkouts and compare the lines to see where they differ:
+/// `cargo test --release -p pathcraft-geom offset_cases_for_comparison -- --ignored --nocapture`.
+#[test]
+#[ignore = "prints results to compare with another checkout"]
+fn offset_cases_for_comparison() {
+    for (name, cases) in [("pinched", pinched_cases()), ("arc-run", arc_run_cases())] {
+        for (case, (loops, dls)) in cases.into_iter().enumerate() {
+            let mut cur = Some(loops);
+            for (step, &dl) in dls.iter().enumerate() {
+                let Some(l) = cur.take() else { break };
+                match offset_loops(&l, dl, OffsetLimits::default()) {
+                    Ok(r) => {
+                        let mut a: Vec<f64> = r.iter().filter_map(Polyline::signed_area).collect();
+                        a.sort_by(f64::total_cmp);
+                        let valid = crate::regions_from_loops(&r).is_ok();
+                        println!("CMP {name} {case} {step} ok {a:?}");
+                        println!("VAL {name} {case} {step} {valid}");
+                        cur = Some(r);
+                    }
+                    Err(e) => println!("CMP {name} {case} {step} err {e}"),
+                }
+            }
+        }
+    }
+}
+
+/// Every point sampled along `loops` (21 per segment) lies at `d` from the boundary of `r`,
+/// within `tol`.
+fn on_the_offset(r: &Region, loops: &[Polyline], d: f64, tol: f64) {
+    for l in loops {
+        for s in l.segments() {
+            let sg = Seg::new(s);
+            for t in 0..=20 {
+                let p = sg.at(t as f64 / 20.0);
+                let e = boundary_distance(r, p) - d;
+                assert!(e.abs() <= tol, "{p:?}: {e:e}");
+            }
+        }
+    }
+}
+
+/// The material a level of the corpus hemisphere left (stepover 0.15, step-down 0.5), shrunk
+/// by the tool's radius and reduced to the four vertices that still failed to grow back by it:
+/// a triangle whose acute corner carries an arc 3.9e-5 mm long of radius 3.9925, the trace of
+/// the tool's circle. Grown by 4 it is inverted past its centre, at a corner where no cut
+/// applies; the joins about its two ends meet where their circles cross. Main fails here too.
+fn hemisphere_triangle(split: bool) -> Region {
+    let a = v(8.57861124706669, 2.8118526119415566);
+    let b = v(8.578627157327567, 2.8118171687720532);
+    let bulge = -2.4326993732413343e-6;
+    let mut vs = Vec::new();
+    if split {
+        // The same arc as two arcs in a row, meeting at its middle.
+        let mid = Seg::new(Segment { a, b, bulge }).at(0.5);
+        let half = m::tan(4.0 * m::atan(bulge) / 8.0);
+        vs.push(Vertex::arc(a, half));
+        vs.push(Vertex::arc(mid, half));
+    } else {
+        vs.push(Vertex::arc(a, bulge));
+    }
+    vs.push(Vertex::arc(b, -9.75887412130175e-8));
+    vs.push(Vertex::line(v(13.492850328709782, -8.135741788104177)));
+    vs.push(Vertex::line(v(24.440461114750356, -3.2214953528391934)));
+    region(Polyline::new(vs, true).unwrap(), vec![])
+}
+
+/// The hemisphere triangle grows by the tool's radius: every point of the result at the
+/// distance, the same with one inverted arc at the corner or two in a row.
+#[test]
+fn inverted_arcs_at_a_sharp_corner_join_where_their_end_circles_cross() {
+    for split in [false, true] {
+        let r = hemisphere_triangle(split);
+        let grown = off(&r, 4.0);
+        assert_eq!(grown.len(), 1, "split {split}");
+        let loops: Vec<Polyline> = grown.iter().map(|g| g.outer().clone()).collect();
+        // Within `STITCH_EPS`: stitching ends each piece where the next one starts, which may
+        // be that far off, and an arc keeps its bulge (two arcs in a row leave the join about
+        // the corner 7.8e-7 mm out).
+        on_the_offset(&r, &loops, 4.0, STITCH_EPS);
+        // The area the construction gives for the arc in one piece, less the step back it
+        // leaves at the corner's join (a piece 4.45e-6 mm long that the next one runs back over,
+        // `back_step`): dropping it moves the curve by 2e-10 mm on average along its 50 mm, and
+        // the area by 1.07e-8 mm². Split, within what stitching may move the curve
+        // (`STITCH_EPS` along its 50 mm).
+        let tol = if split { 50.0 * STITCH_EPS } else { 2e-8 };
+        let area = total_area(&grown);
+        assert!(
+            close(area, 286.14749828909396, tol),
+            "split {split}: {area}"
+        );
+    }
+}
+
+/// Where the circles of the distance about an inverted arc's ends cross, and an error where
+/// numbers break the reason they always do (a chord of zero length, or one of twice the
+/// distance or more).
+#[test]
+fn end_circles_cross_on_the_offset_side_or_not_at_all() {
+    let (a, b) = (v(0.0, 0.0), v(1.0, 0.0));
+    let h = (16.0f64 - 0.25).sqrt();
+    let x = end_circles_cross(a, b, 4.0).unwrap();
+    assert!((x - v(0.5, h)).length() < 1e-12);
+    let x = end_circles_cross(a, b, -4.0).unwrap();
+    assert!((x - v(0.5, -h)).length() < 1e-12);
+    assert!(end_circles_cross(a, v(8.0, 0.0), 4.0).is_err());
+    assert!(end_circles_cross(a, v(10.0, 0.0), 4.0).is_err());
+    assert!(end_circles_cross(a, a, 4.0).is_err());
+    // A distance whose square overflows still gives the crossing.
+    let x = end_circles_cross(a, b, 1e200).unwrap();
+    assert!((x.x - 0.5).abs() < 1e-12 && close(x.y, 1e200, 1e185));
+}
+
+/// A sliver hole the material of a level of the corpus hemisphere had (stepover 0.15, step-down
+/// 0.5, z = -14.5; reduced to the four vertices that still failed). Grown by the tool's radius,
+/// it kept a spur 1.15e-5 mm long that turned back twice, and shrinking the curve back failed.
+/// Now it shrinks back to the hole it was.
+#[test]
+fn the_hemisphere_sliver_hole_grows_and_shrinks_back() {
+    let hole = Polyline::new(
+        vec![
+            Vertex::line(v(4.33220895451158, 31.383556435611812)),
+            Vertex::arc(
+                v(4.436062839203392, 31.889897698788552),
+                1.4552543773514945e-7,
+            ),
+            Vertex::arc(
+                v(4.436063377230487, 31.889900321971464),
+                2.900515521653175e-7,
+            ),
+            Vertex::arc(
+                v(4.436813736004962, 31.89355876154885),
+                -0.0014875858831980156,
+            ),
+        ],
+        true,
+    )
+    .unwrap();
+    let area = hole.signed_area().unwrap();
+    let grown = offset_loops(&[hole], 4.0, OffsetLimits::default()).unwrap();
+    assert_eq!(grown.len(), 1);
+    let back = offset_loops(&grown, -4.0, OffsetLimits::default()).unwrap();
+    assert_eq!(back.len(), 1);
+    assert!(close(back[0].signed_area().unwrap(), area, 1e-12));
+}
+
+/// The cases of the comparison with main ([`offset_cases_for_comparison`]) that failed with
+/// the offset before this change where main closed them (main, on an invalid curve it left one
+/// step earlier): shrunk and grown back by the tool's radius over runs of short arcs, and one
+/// square with a run of arcs, shrunk. Every step closes, into valid regions.
+#[test]
+fn the_cases_main_closed_close_into_valid_regions() {
+    let pinched = pinched_cases();
+    let runs = arc_run_cases();
+    let picked = [336, 350, 355, 400, 411, 449]
+        .iter()
+        .map(|&k| (format!("pinched {k}"), pinched[k].clone()))
+        .chain(std::iter::once((
+            "arc-run 2978".to_owned(),
+            runs[2978].clone(),
+        )));
+    for (name, (loops, dls)) in picked {
+        let mut cur = loops;
+        for &dl in &dls {
+            cur = offset_loops(&cur, dl, OffsetLimits::default())
+                .unwrap_or_else(|e| panic!("{name}, {dl}: {e}"));
+            assert!(regions_from_loops(&cur).is_ok(), "{name}, {dl}");
+        }
+    }
+}
+
+/// The square (0, 0)–(10, 10) as pieces, with `extra` pieces leaving its bottom side at (5, 0)
+/// and coming back there before the side goes on.
+fn square_with(extra: &[Vec2]) -> Vec<Piece> {
+    let mut chain = vec![piece(v(0.0, 0.0), v(5.0, 0.0), 0)];
+    let mut at = v(5.0, 0.0);
+    for (k, &p) in extra.iter().chain([v(5.0, 0.0)].iter()).enumerate() {
+        chain.push(piece(at, p, 1 + k));
+        at = p;
+    }
+    let n = chain.len();
+    chain.push(piece(v(5.0, 0.0), v(10.0, 0.0), n));
+    chain.push(piece(v(10.0, 0.0), v(10.0, 10.0), n + 1));
+    chain.push(piece(v(10.0, 10.0), v(0.0, 10.0), n + 2));
+    chain.push(piece(v(0.0, 10.0), v(0.0, 0.0), n + 3));
+    chain
+}
+
+/// A spur that turns back more than once is dropped whole when it reaches no further than
+/// `SPUR` (5e-4 mm), and the square keeps its area; one reaching just past it stays. A fold
+/// that comes back onto the side it left is dropped too, and the side ends where it came back.
+#[test]
+fn spurs_within_the_bound_are_dropped_whole() {
+    assert!(close(SPUR, 5e-4, 0.0));
+    for reach in [1e-6, 1e-4, 0.99 * SPUR] {
+        let zig = [v(5.0, reach), v(5.0, reach / 2.0), v(5.0, reach)];
+        let out = without_spurs(square_with(&zig));
+        assert_eq!(out.len(), 5, "{reach}");
+        assert!(close(chain_area(&out), 100.0, 1e-9), "{reach}");
+    }
+    let far = square_with(&[v(5.0, 1.01 * SPUR)]);
+    assert_eq!(without_spurs(far.clone()).len(), far.len());
+    // Along the bottom side: on 1e-4 mm past (5, 0), back to (5 − 1e-4, 0), on again.
+    let fold = vec![
+        piece(v(0.0, 0.0), v(5.0, 0.0), 0),
+        piece(v(5.0, 0.0), v(5.0001, 0.0), 1),
+        piece(v(5.0001, 0.0), v(4.9999, 0.0), 2),
+        piece(v(4.9999, 0.0), v(10.0, 0.0), 3),
+        piece(v(10.0, 0.0), v(10.0, 10.0), 4),
+        piece(v(10.0, 10.0), v(0.0, 10.0), 5),
+        piece(v(0.0, 10.0), v(0.0, 0.0), 6),
+    ];
+    let out = without_spurs(fold);
+    assert_eq!(out.len(), 5);
+    assert!(close(chain_area(&out), 100.0, 1e-9));
+}
+
+/// A thin feature with an area is never a spur: a slot 1e-3 mm wide, and a tooth 8e-4 mm wide
+/// within the reach of the bound.
+#[test]
+fn thin_features_with_an_area_are_kept() {
+    let slot = square_with(&[v(5.0 - 5e-4, 4e-4), v(5.0 + 5e-4, 4e-4)]);
+    assert_eq!(without_spurs(slot.clone()).len(), slot.len());
+    let tooth = square_with(&[v(5.0 - 4e-4, 2e-4), v(5.0 + 4e-4, 2e-4)]);
+    assert_eq!(without_spurs(tooth.clone()).len(), tooth.len());
+}
+
+/// The offsets of the comparison's cases ([`pinched_cases`], [`arc_run_cases`]) are valid
+/// regions (no curve crosses or touches itself or another), step after step, or an error: one
+/// stays known, a curve that crosses itself at a point between vertices. Main gives 1,096
+/// offsets on these cases that are not valid regions, without an error. The list may only
+/// shrink.
+#[test]
+fn offsets_of_the_comparison_cases_are_valid_regions() {
+    let known = [("pinched", 358, 0)];
+    let mut invalid = Vec::new();
+    for (name, cases) in [("pinched", pinched_cases()), ("arc-run", arc_run_cases())] {
+        for (case, (loops, dls)) in cases.into_iter().enumerate() {
+            let mut cur = loops;
+            for (step, &dl) in dls.iter().enumerate() {
+                let Ok(r) = offset_loops(&cur, dl, OffsetLimits::default()) else {
+                    break;
+                };
+                if regions_from_loops(&r).is_err() {
+                    invalid.push((name, case, step));
+                }
+                cur = r;
+            }
+        }
+    }
+    for i in &invalid {
+        assert!(known.contains(i), "{i:?} is not a valid region");
+    }
+}
+
+/// The square (0, 0)–(10, 10) as pieces, with a spike up from (5, 0): `k` pieces up the line
+/// x = 5 − w/2 to `len` mm, and `k` back down x = 5 + w/2 (0 for a spike that runs back on
+/// itself).
+fn square_with_spike(len: f64, k: usize, w: f64) -> Vec<Piece> {
+    let mut chain = vec![piece(v(0.0, 0.0), v(5.0, 0.0), 0)];
+    let up = |j: usize| v(5.0 - w / 2.0, len * j as f64 / k as f64);
+    let down = |j: usize| v(5.0 + w / 2.0, len * j as f64 / k as f64);
+    let mut at = v(5.0, 0.0);
+    for j in 1..=k {
+        chain.push(piece(at, up(j), chain.len()));
+        at = up(j);
+    }
+    for j in (0..k).rev() {
+        let next = if j == 0 { v(5.0, 0.0) } else { down(j) };
+        chain.push(piece(at, next, chain.len()));
+        at = next;
+    }
+    for (a, b) in [
+        (v(5.0, 0.0), v(10.0, 0.0)),
+        (v(10.0, 0.0), v(10.0, 10.0)),
+        (v(10.0, 10.0), v(0.0, 10.0)),
+        (v(0.0, 10.0), v(0.0, 0.0)),
+    ] {
+        chain.push(piece(a, b, chain.len()));
+    }
+    chain
+}
+
+/// Re-review: what spurs drop about one place stays within `SPUR` of one point, run after run.
+/// A zero-area sliver 1 mm long made of 2e-4 mm pieces (1e-12 to 2e-9 mm wide), a spike 0.05 mm
+/// long in 400 pieces, and one just past the bound are not worn away run by run until nothing is
+/// left: a spike goes whole or not at all, and one that stays runs back along itself, so the
+/// curve is an error, never left as it is. A spike within the bound in many pieces still goes,
+/// and the square keeps its area.
+#[test]
+fn spikes_past_the_bound_are_reported_not_worn_away() {
+    for w in [1e-12, 1e-10, 2e-9] {
+        let sliver = square_with_spike(1.0, 5000, w);
+        assert!(
+            matches!(stitch(sliver, &[]), Err(GeomError::OffsetFailed { .. })),
+            "{w}"
+        );
+    }
+    for (len, k) in [(0.05, 400), (1.1 * SPUR, 55)] {
+        assert!(
+            matches!(
+                stitch(square_with_spike(len, k, 0.0), &[]),
+                Err(GeomError::OffsetFailed { .. })
+            ),
+            "{len}"
+        );
+    }
+    let within = stitch(square_with_spike(0.9 * SPUR, 40, 0.0), &[]).unwrap();
+    assert_eq!(within.len(), 1);
+    assert!(close(within[0].signed_area().unwrap(), 100.0, 1e-9));
+}
+
 /// The region of `pts` (x, y, bulge) shrunk by `d` and grown back by `d`: the areas of both.
 fn opening(pts: &[(f64, f64, f64)], d: f64) -> (f64, f64) {
     let outer = Polyline::new(
@@ -1532,4 +1983,76 @@ fn a_piece_cut_short_keeps_its_circle() {
     // 1e-9 before the quarter's start.
     let cut = ending_at(quarter, v(1.0, -1e-9));
     assert_eq!(cut.bulge, 0.0);
+    // A half circle, counter-clockwise, run on 1e-9 rad past its end (where the angle to the
+    // point flips sign): still a half circle, not a line.
+    let half = Segment {
+        a: v(1.0, 0.0),
+        b: v(-1.0, 0.0),
+        bulge: 1.0,
+    };
+    let past = m::PI + 1e-9;
+    let cut = ending_at(half, v(m::cos(past), m::sin(past)));
+    assert!(close(cut.bulge, m::tan(past / 4.0), 1e-12), "{cut:?}");
+}
+
+/// A differential check against main of shrinking by 4 and growing back, reduced to the vertices
+/// that still failed: a run of two arcs 6e-6 mm long at a corner. Shrunk, the corner's join to
+/// the crossing of their end circles ended 9.6e-8 mm short of where the next piece started (a
+/// bridge left out between them), and kept its bulge on the longer chord: its radius came out
+/// 1.5e-5 under the distance, and growing back by 4 took it for an arc inverted past its
+/// centre and failed to close the curve near (-7.29, 3.63). The join runs to the next piece on
+/// its own circle; the areas are main's.
+#[test]
+fn an_arc_cut_short_by_a_bridge_keeps_its_radius() {
+    let pts = [
+        (0.7255555204755806, 12.003000429705413, 0.0),
+        (-5.240573592074243, 9.631789495460266, 0.0),
+        (-7.293875873385344, 3.631626392293674, 4.031358830864006e-7),
+        (
+            -7.293877815012347,
+            3.6316208322526773,
+            1.3861558489722592e-7,
+        ),
+        (-7.293878482625772, 3.631618920468937, 0.0),
+        (-8.718588935325545, 1.1898806481447204, 0.0),
+        (3.6130234171625335, -8.783905645021555, 0.0),
+    ];
+    let (shrunk, grown) = opening(&pts, 4.0);
+    assert!(close(shrunk, 3.925098004134971, 1e-9), "{shrunk}");
+    assert!(close(grown, 97.395361032, 1e-6), "{grown}");
+    // Every arc of the shrunk region has the radius its piece had: the joins about the
+    // corner are circles of the distance.
+    let outer = Polyline::new(
+        pts.iter()
+            .map(|&(x, y, b)| Vertex::arc(v(x, y), b))
+            .collect(),
+        true,
+    )
+    .unwrap();
+    for r in off(&region(outer, vec![]), -4.0) {
+        for s in r.outer().segments() {
+            if let Some(g) = s.arc() {
+                assert!(
+                    (g.radius - 4.0).abs() <= 1e-9 || (g.radius - 4.0).abs() > 1e-3,
+                    "{s:?}: radius {}",
+                    g.radius
+                );
+            }
+        }
+    }
+}
+
+/// Comparison case pinched 407, grown back by 4 after shrinking by 4: the grown curve kept a
+/// spur 2.3e-4 mm long enclosing 2.4e-13 mm² (its sides part by rounding), past the old area
+/// rule of ROUNDING per mm, and crossed itself near (-4.7967, -22.7377); it came back as a
+/// region without an error. Within `SPUR_WIDTH` it goes, and the result is a valid region; a
+/// spike that stays is an error (`spike_tip`).
+#[test]
+fn a_spur_whose_sides_part_by_rounding_goes() {
+    let (loops, dls) = pinched_cases().into_iter().nth(407).unwrap();
+    let mut cur = loops;
+    for &dl in &dls[..2] {
+        cur = offset_loops(&cur, dl, OffsetLimits::default()).unwrap();
+        assert!(regions_from_loops(&cur).is_ok(), "{dl}");
+    }
 }
