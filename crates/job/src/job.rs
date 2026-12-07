@@ -127,12 +127,75 @@ pub struct Part {
     /// Units of the coordinates in the file; STL has none of its own. Default: `mm`.
     #[serde(default)]
     pub units_in_file: Units,
+    /// The point of the part its pose is expressed by (D87, M2g.15): its position is where
+    /// `transform` puts this point, and a turn of its pose turns about it. It is a point of
+    /// the part's own frame (file coordinates after unit conversion), so it moves and turns with
+    /// the part, and changing it never moves the part: `transform` alone places the part.
+    /// Default: `file_zero`.
+    #[serde(default, skip_serializing_if = "Anchor::is_file_zero")]
+    pub anchor: Anchor,
     /// The turns (degrees) nesting may give an instance of this part, such as `[0, 180]` for a
     /// part that must follow the grain: the `placement.rotation_deg` of every instance of the
     /// part (`setups[].nesting.instances`) is one of them, up to full turns. At least one.
     /// Default: any turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nest_rotations: Option<Vec<f64>>,
+}
+
+/// The point of a part its pose is expressed by (D87).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Anchor {
+    /// The file's zero, (0, 0, 0) in the file after unit conversion.
+    #[default]
+    FileZero,
+    /// A point of the part's bounding box in its own frame (file coordinates after unit
+    /// conversion): along each of the file's axes its low side, its middle or its high side.
+    Box(BoxPoint),
+}
+
+impl Anchor {
+    pub fn is_file_zero(&self) -> bool {
+        *self == Anchor::FileZero
+    }
+
+    /// The anchor's point in the part's own frame, for a part whose box there runs from `min`
+    /// to `max` (a flat part's box has `min == max` along its normal, so its levels coincide).
+    pub fn point(&self, min: [f64; 3], max: [f64; 3]) -> [f64; 3] {
+        match self {
+            Anchor::FileZero => [0.0; 3],
+            Anchor::Box(b) => {
+                let at = |a: Along, i: usize| match a {
+                    Along::Min => min[i],
+                    Along::Mid => min[i] + (max[i] - min[i]) / 2.0,
+                    Along::Max => max[i],
+                };
+                [at(b.x, 0), at(b.y, 1), at(b.z, 2)]
+            }
+        }
+    }
+}
+
+/// A point of a box: where along each of its axes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BoxPoint {
+    pub x: Along,
+    pub y: Along,
+    pub z: Along,
+}
+
+/// Where along one axis of a box: its low side, its middle or its high side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Along {
+    Min,
+    Mid,
+    Max,
+}
+
+impl Along {
+    pub const ALL: [Along; 3] = [Along::Min, Along::Mid, Along::Max];
 }
 
 pub const IDENTITY: [[f64; 4]; 3] = [

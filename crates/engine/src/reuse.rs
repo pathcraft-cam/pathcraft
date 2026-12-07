@@ -152,8 +152,13 @@ fn key(ctx: &Ctx, loaded: &Loaded, setup: usize) -> Option<Key> {
     field(&mut s, loaded.path.as_deref().unwrap_or("").as_bytes());
     field(&mut s, job.setups.get(setup)?.id.as_bytes());
     // `Debug` prints every field (JSON leaves defaults out) and every number exactly (`-0.0`
-    // too), so different jobs give different text.
-    field(&mut s, format!("{job:?}").as_bytes());
+    // too), so different jobs give different text. A part's anchor (D87) only says how its
+    // pose is expressed, and no run reads it: it is left out, so a new anchor keeps the run.
+    let mut keyed = job.clone();
+    for p in &mut keyed.parts {
+        p.anchor = pathcraft_job::Anchor::FileZero;
+    }
+    field(&mut s, format!("{keyed:?}").as_bytes());
     let machine = format!("{:?}", job.resolve_machine(&ctx.machines));
     field(&mut s, machine.as_bytes());
     for part in &job.parts {

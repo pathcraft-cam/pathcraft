@@ -240,7 +240,8 @@ impl Axis {
 #[serde(untagged)]
 pub enum Pivot {
     /// `centre`: the centre of the part's bounding box as it is before the step (rounded to
-    /// 0.0001 mm); `origin`: the zero of the frame the steps are given in.
+    /// 0.0001 mm); `origin`: the zero of the frame the steps are given in; `anchor`: the part's
+    /// anchor (its `anchor`, D87) where it is before the step.
     Named(PivotName),
     /// A point `[x, y, z]` of that frame, mm.
     Point([f64; 3]),
@@ -257,6 +258,7 @@ impl Default for Pivot {
 pub enum PivotName {
     Centre,
     Origin,
+    Anchor,
 }
 
 impl Pivot {
@@ -268,6 +270,7 @@ impl Pivot {
         match self {
             Pivot::Named(PivotName::Centre) => "its centre".into(),
             Pivot::Named(PivotName::Origin) => "the origin".into(),
+            Pivot::Named(PivotName::Anchor) => "its anchor".into(),
             Pivot::Point(p) => format!("[{}, {}, {}]", p[0], p[1], p[2]),
         }
     }
@@ -317,12 +320,17 @@ pub enum Step {
         /// The outward normal `[x, y, z]` of the face to lay down; its length does not matter.
         face: [f64; 3],
     },
+    /// Move the part so that its anchor (its `anchor`, D87) lands at `at`: its position set.
+    Place {
+        /// The point `[x, y, z]` of the steps' frame the anchor goes to, mm.
+        at: [f64; 3],
+    },
 }
 
 impl Step {
     fn about(&self) -> Option<Pivot> {
         match self {
-            Step::Move { .. } => None,
+            Step::Move { .. } | Step::Place { .. } => None,
             Step::Turn { about, .. } | Step::Mirror { about, .. } | Step::Scale { about, .. } => {
                 Some(*about)
             }
@@ -351,6 +359,7 @@ impl Step {
             Step::LayFlat { face } => {
                 format!("lay flat on [{}, {}, {}]", face[0], face[1], face[2])
             }
+            Step::Place { at } => format!("anchor at [{}, {}, {}]", at[0], at[1], at[2]),
         }
     }
 }
@@ -428,8 +437,8 @@ fn step_linear(
     use crate::transform as tf;
     let axis = |a: Axis| tf::unit(a.vector()).ok_or("the axis must be a non-zero direction");
     let m = match step {
-        Step::Move { by } => {
-            if !by.iter().all(|x| x.is_finite()) {
+        Step::Move { by: v } | Step::Place { at: v } => {
+            if !v.iter().all(|x| x.is_finite()) {
                 return Err("the move is not finite".into());
             }
             return Ok(tf::MAT_IDENTITY);
@@ -483,6 +492,57 @@ pub fn drawing_refusal(
     })
 }
 
+/// The anchor's point of part `index` in its own frame (D87), and what reading its file said:
+/// file zero without reading it, a point of its box from the part read in its own frame.
+pub(crate) fn anchor_of(
+    ctx: &Ctx,
+    loaded: &crate::load::Loaded,
+    index: usize,
+    part: &pathcraft_job::Part,
+) -> Result<([f64; 3], Vec<crate::Diagnostic>), CommandError> {
+    if part.anchor.is_file_zero() {
+        return Ok(([0.0; 3], Vec::new()));
+    }
+    let (own, d) = own_box(ctx, loaded, index, part)?;
+    Ok((
+        crate::pose::anchor_point(&part.anchor, own, &part.transform),
+        d,
+    ))
+}
+
+/// The box of part `index` in its own frame (file coordinates after unit conversion): the part
+/// read with the identity for its transform.
+pub(crate) fn own_box(
+    ctx: &Ctx,
+    loaded: &crate::load::Loaded,
+    index: usize,
+    part: &pathcraft_job::Part,
+) -> Result<(([f64; 3], [f64; 3]), Vec<crate::Diagnostic>), CommandError> {
+    let mut own = part.clone();
+    own.transform = pathcraft_job::IDENTITY;
+    let (g, d) = crate::load::load_part(ctx, loaded, index, &own, true)?;
+    if let PartGeom::Solid(m) = &g
+        && m.vertices().is_empty()
+    {
+        return Err(CommandError::new(
+            code::INVALID_PARAMS,
+            format!(
+                "part `{}` has no geometry, so it has no box for its anchor",
+                part.id
+            ),
+        ));
+    }
+    let b = g.bbox();
+    let pts = ([b.min.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.max.z]);
+    if !pts.0.iter().chain(&pts.1).all(|v| v.is_finite()) {
+        return Err(CommandError::new(
+            code::INVALID_PARAMS,
+            format!("part `{}` has a box that is not finite", part.id),
+        ));
+    }
+    Ok((pts, d))
+}
+
 impl Command for Transform {
     const ID: &'static str = "part.transform";
     type Params = TransformParams;
@@ -504,10 +564,13 @@ impl Command for Transform {
             body: "Each step is composed onto the part's `transform` in order: `move` by a \
                    vector, `turn` by degrees about an axis (`x`, `y`, `z` or a direction, \
                    counter-clockwise looking against it), `mirror` in the plane normal to an \
-                   axis, `scale` uniformly, and `lay_flat`, which turns a face's outward normal \
-                   to point down. A turn, mirror or scale keeps its `about` point where it is: \
-                   `centre` (the default: the centre of the part's bounding box before the \
-                   step, which reads the part's file), `origin`, or a point. With `setup`, the \
+                   axis, `scale` uniformly, `lay_flat`, which turns a face's outward normal \
+                   to point down, and `place`, which moves the part so that its anchor (its \
+                   `anchor`, D87; `part.pose` shows it) lands at a point. A turn, mirror or scale \
+                   keeps its `about` point where it is: `centre` (the default: the centre of the \
+                   part's bounding box before the step, which reads the part's file), `origin`, \
+                   `anchor` (the part's anchor, which reads the file unless it is `file_zero`), \
+                   or a point. With `setup`, the \
                    steps' axes, vectors and points are in that setup's workpiece frame (as it is \
                    before the steps), otherwise in the job frame. The transform belongs to the \
                    job, so the part moves in every setup. A turn by a multiple of 90° about an \
@@ -540,6 +603,29 @@ impl Command for Transform {
                     before: open(),
                     params: serde_json::json!({ "part": "block", "steps": [
                         { "turn": { "axis": "z", "degrees": 90, "about": "origin" } }
+                    ] }),
+                    expect: Expect::Ok(Some(serde_json::json!({
+                        "changed": ["/parts/0/transform"],
+                        "modified": true, "undo": 1, "redo": 0
+                    }))),
+                },
+                Example {
+                    title: "Put the part's anchor (here its file zero) at a point of the job frame"
+                        .into(),
+                    before: open(),
+                    params: serde_json::json!({ "steps": [
+                        { "place": { "at": [10, 10, 0] } }
+                    ] }),
+                    expect: Expect::Ok(Some(serde_json::json!({
+                        "changed": ["/parts/0/transform"],
+                        "modified": true, "undo": 1, "redo": 0
+                    }))),
+                },
+                Example {
+                    title: "A quarter turn about the part's anchor".into(),
+                    before: open(),
+                    params: serde_json::json!({ "steps": [
+                        { "turn": { "axis": "z", "degrees": 90, "about": "anchor" } }
                     ] }),
                     expect: Expect::Ok(Some(serde_json::json!({
                         "changed": ["/parts/0/transform"],
@@ -633,8 +719,14 @@ impl Command for Transform {
             origin: setup.is_none().then_some([0.0; 3]),
         };
         let needs_origin = p.steps.iter().any(|s| {
-            s.about()
-                .is_some_and(|a| matches!(a, Pivot::Named(PivotName::Origin) | Pivot::Point(_)))
+            matches!(s, Step::Place { .. })
+                || s.about()
+                    .is_some_and(|a| matches!(a, Pivot::Named(PivotName::Origin) | Pivot::Point(_)))
+        });
+        let needs_anchor = p.steps.iter().any(|s| {
+            matches!(s, Step::Place { .. })
+                || s.about()
+                    .is_some_and(|a| matches!(a, Pivot::Named(PivotName::Anchor)))
         });
         let needs_geometry = p
             .steps
@@ -654,6 +746,15 @@ impl Command for Transform {
         } else {
             None
         };
+        // The anchor's point in the part's own frame: it stays the same point of the part
+        // whatever the steps do (D87).
+        let anchor = if needs_anchor {
+            let (a, d) = anchor_of(ctx, &loaded, index, part)?;
+            diagnostics.extend(d);
+            a
+        } else {
+            [0.0; 3]
+        };
 
         let mut t = part.transform;
         // The steps so far in the job frame, before tidying: where the placed part has gone.
@@ -670,6 +771,7 @@ impl Command for Transform {
                         let g = geom.as_ref().ok_or_else(|| bad("the part was not read"))?;
                         centre(g, &delta).map_err(|e| bad(&e))
                     }
+                    Pivot::Named(PivotName::Anchor) => Ok(crate::pose::position(&t, anchor)),
                     Pivot::Named(PivotName::Origin) | Pivot::Point(_) => {
                         let local = match about {
                             Pivot::Point(q) if finite(&q) => q,
@@ -691,6 +793,11 @@ impl Command for Transform {
                 | Step::Mirror { about, .. }
                 | Step::Scale { about, .. } => tf::about(&l, pivot(*about)?),
                 Step::LayFlat { .. } => tf::about(&l, pivot(Pivot::default())?),
+                Step::Place { at } => {
+                    let to = pivot(Pivot::Point(*at))?;
+                    let from = crate::pose::position(&t, anchor);
+                    tf::translation([0, 1, 2].map(|k| to[k] - from[k]))
+                }
             };
             let before = t;
             delta = tf::compose(&s, &delta);
@@ -728,5 +835,179 @@ impl Command for Transform {
         diagnostics.retain(|d| d.severity != crate::Severity::Info);
         out.diagnostics.extend(diagnostics);
         Ok(out)
+    }
+}
+
+pub struct Pose;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PoseParams {
+    /// The part's id. Default: the job's only part.
+    #[serde(default)]
+    pub part: Option<String>,
+    /// The setup whose workpiece frame the position is given in. Default: the job frame.
+    #[serde(default)]
+    pub setup: Option<String>,
+}
+
+/// A part's pose expressed by its anchor (D87).
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PoseResult {
+    pub part: String,
+    /// The part's `anchor`, as the job states it.
+    pub anchor: pathcraft_job::Anchor,
+    /// The anchor's point in the part's own frame (file coordinates after unit conversion), mm.
+    pub point: [f64; 3],
+    /// Where the part's transform puts the anchor: in the job frame, or in `setup`'s workpiece
+    /// frame, mm.
+    pub position: [f64; 3],
+    /// The linear part of the transform (rotation, with any scale and mirror), row-major, in
+    /// the job frame.
+    pub linear: [[f64; 3]; 3],
+    /// The part's box in its own frame, `[min, max]`, mm: given for an anchor on its box (its
+    /// file is read); `null` for `file_zero`, which reads no file.
+    #[serde(rename = "box")]
+    pub own_box: Option<[[f64; 3]; 2]>,
+    /// The frame `position` is in: `job`, or the setup's id.
+    pub frame: String,
+}
+
+impl Command for Pose {
+    const ID: &'static str = "part.pose";
+    type Params = PoseParams;
+    type Output = PoseResult;
+
+    fn docs() -> CommandDocs {
+        let open = crate::commands::edit::open_example;
+        let open_with = |anchor: serde_json::Value| {
+            vec![crate::Call {
+                command: "job.open".into(),
+                params: serde_json::json!({ "job": crate::commands::job::example_job_with(|v| {
+                    v["parts"][0]["transform"] = serde_json::json!(
+                        [[0, -1, 0, 50], [1, 0, 0, 10], [0, 0, 1, 1]]
+                    );
+                    v["parts"][0]["anchor"] = anchor.clone();
+                }) }),
+            }]
+        };
+        CommandDocs {
+            summary: "Show a part's pose: where its anchor is, and its linear map.".into(),
+            body: "A part's `anchor` (D87) is a point of the part in its own frame: \
+                   `file_zero` (the default) or a point of its bounding box there, \
+                   `{\"box\": {\"x\": \"min\" | \"mid\" | \"max\", \"y\": …, \"z\": …}}`. Its \
+                   position is where the part's `transform` puts that point, `M a + t`, in the \
+                   job frame or, with `setup`, in that setup's workpiece frame. The anchor only \
+                   says how the pose is expressed: `transform` alone places the part, so \
+                   changing the anchor (`job.edit` of `/parts/<i>/anchor`) never moves it and \
+                   no program depends on it. `part.transform`'s `place` step sets the position \
+                   and its pivot `anchor` turns about it. A box anchor reads the part's file; \
+                   `file_zero` reads none. Read-only. Distances are in mm.\n\n\
+                   Errors: `invalid_params` for no `part` when the job has several, or a part \
+                   without geometry; `unknown_reference` when `part` or `setup` is not in the \
+                   job (`job.get` lists them); `no_open_job`: call `job.open` or `job.new` first."
+                .into(),
+            read_only: true,
+            examples: vec![
+                Example {
+                    title: "The pose of a part anchored at its file zero".into(),
+                    before: open_with(serde_json::json!("file_zero")),
+                    params: serde_json::json!({}),
+                    expect: Expect::Ok(Some(serde_json::json!({
+                        "part": "block", "anchor": "file_zero", "point": [0.0, 0.0, 0.0],
+                        "position": [50.0, 10.0, 1.0],
+                        "linear": [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+                        "box": null, "frame": "job"
+                    }))),
+                },
+                Example {
+                    title: "An unknown part".into(),
+                    before: open(),
+                    params: serde_json::json!({ "part": "nope" }),
+                    expect: Expect::Error(code::UNKNOWN_REFERENCE.into()),
+                },
+            ],
+        }
+    }
+
+    fn run(ctx: &mut Ctx, p: PoseParams) -> Result<Output<PoseResult>, CommandError> {
+        let param = |pointer: &str| crate::Location::Param {
+            pointer: pointer.to_owned(),
+        };
+        let loaded = crate::load::load_job(
+            ctx,
+            &crate::load::JobSource {
+                session: true,
+                ..Default::default()
+            },
+        )?;
+        let job = &loaded.job;
+        let index = match &p.part {
+            Some(id) => job.parts.iter().position(|q| &q.id == id).ok_or_else(|| {
+                CommandError::new(
+                    code::UNKNOWN_REFERENCE,
+                    format!("no part `{id}` in the job"),
+                )
+                .at(param("/part"))
+            })?,
+            None if job.parts.len() == 1 => 0,
+            None => {
+                return Err(CommandError::new(
+                    code::INVALID_PARAMS,
+                    format!(
+                        "the job has {} parts; name one with `part`",
+                        job.parts.len()
+                    ),
+                )
+                .at(param("/part")));
+            }
+        };
+        let part = job
+            .parts
+            .get(index)
+            .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no part"))?;
+        let mut diagnostics = Vec::new();
+        let own_box = if part.anchor.is_file_zero() {
+            None
+        } else {
+            let (b, d) = own_box(ctx, &loaded, index, part)?;
+            diagnostics.extend(d);
+            Some(b)
+        };
+        let point = match own_box {
+            Some(b) => crate::pose::anchor_point(&part.anchor, b, &part.transform),
+            None => [0.0; 3],
+        };
+        let at_job = crate::pose::position(&part.transform, point);
+        let (position, frame) = match &p.setup {
+            None => (at_job, "job".to_owned()),
+            Some(id) => {
+                let s = crate::pipeline::setup_index(&loaded, Some(id))?;
+                let parts = crate::pipeline::load_parts(ctx, &loaded, &mut diagnostics)?;
+                let f = crate::pipeline::setup_frame(&loaded, s, &parts)?;
+                let o = [f.wcs_origin.x, f.wcs_origin.y, f.wcs_origin.z];
+                let r = job
+                    .setups
+                    .get(s)
+                    .map_or(crate::transform::MAT_IDENTITY, |s| s.wcs.orientation);
+                let d = [0, 1, 2].map(|k| at_job[k] - o[k]);
+                let w = [0, 1, 2].map(|i| (0..3).map(|k| r[i][k] * d[k]).sum::<f64>());
+                (w, id.clone())
+            }
+        };
+        let tidy = |v: [f64; 3]| v.map(|x| if x == 0.0 { 0.0 } else { x });
+        diagnostics.retain(|d| d.severity != crate::Severity::Info);
+        Ok(Output {
+            value: PoseResult {
+                part: part.id.clone(),
+                anchor: part.anchor,
+                point: tidy(point),
+                position: tidy(position),
+                linear: crate::pose::linear(&part.transform),
+                own_box: own_box.map(|(a, b)| [a, b]),
+                frame,
+            },
+            diagnostics,
+        })
     }
 }
