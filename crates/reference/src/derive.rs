@@ -66,8 +66,8 @@ pub struct Carve {
     pub rings: Vec<Vec<Vec2>>,
     /// Depth per mm of distance from the outline: 1 / tan(angle / 2).
     pub depth_per_mm: f64,
-    /// How far below the stock top the walls meet the outline (M5.38's `start_depth`; 0 until
-    /// the job has it). The cone cuts above it, outside the outline.
+    /// How far below the stock top the walls meet the outline: the `vcarve`'s `start_depth`
+    /// (M5.38). The cone cuts above it, outside the outline.
     pub start_depth: f64,
     /// The bit's cutting depth below the stock top: its cone's height, at most its flute
     /// length.
