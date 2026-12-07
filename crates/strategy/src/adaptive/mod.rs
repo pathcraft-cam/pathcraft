@@ -150,6 +150,7 @@
 //! everything that accumulates across them is evaluated afterwards in order.
 
 mod bow;
+mod morph;
 mod path;
 mod rings;
 mod split;
@@ -430,6 +431,10 @@ pub(crate) struct Open {
     pub chain_cost: f64,
     /// Whether a piece no link reaches may be reached over a bridge (`Level::bridge`).
     pub bridges: bool,
+    /// Whether the passes inside the outer curve are the morphed curves of `morph` (one
+    /// family from the stock's outline to the walls) instead of the passes around the
+    /// outline.
+    pub morph: bool,
 }
 
 impl Open {
@@ -1501,6 +1506,23 @@ fn open_passes(
     Ok((air, rings))
 }
 
+/// The `k`-th curve around `open`'s outline of [`open_passes`] as the region it bounds: the
+/// outline grown by `open.reach` less `k` times `over`, its corners rounded with `rho`. `None`
+/// where that leaves no room.
+fn outline_curve(open: &Open, over: f64, rho: f64, k: usize) -> Option<Region> {
+    let d = open.reach - over * k as f64;
+    let g = d.max(rho);
+    let (min, max) = (
+        open.min - Vec2::new(d - g, d - g),
+        open.max + Vec2::new(d - g, d - g),
+    );
+    let (w, h) = (max.x - min.x, max.y - min.y);
+    if !(g > 0.0 && w > 2.0 * path::MIN_PIECE && h > 2.0 * path::MIN_PIECE) {
+        return None;
+    }
+    crate::zlevel::material::grown_rect(min, max, g).ok()
+}
+
 /// The spacing (mm) at which a curve whose radius is at least `rho` (or a line) is checked to
 /// lie in the zone, for a tool of radius `r`. Between two samples s apart it can reach at most
 /// s²/8 · (1/ρ + 1/R) into a rounded corner of the zone's edge (whose radius is at least R:
@@ -1848,6 +1870,37 @@ impl Planner {
                 cancel,
             )?,
             None => (None, Vec::new()),
+        };
+        // The morphed passes in place of the passes around the outline: from the first of those
+        // where it lies whole in the zone, else from the pass in air beside the stock.
+        let open_rings = match open {
+            Some(o) if o.morph => {
+                let rho = self.layout.inner_radius;
+                let k = match open_rings.first().map(Vec::as_slice) {
+                    Some([(_, true)]) => 1,
+                    _ => 0,
+                };
+                if air.is_none() {
+                    return Ok(None);
+                }
+                let Some(outer) = outline_curve(o, self.layout.over, rho, k) else {
+                    return Ok(None);
+                };
+                match morph::passes(
+                    &outer,
+                    zone,
+                    &Zone::new(zone),
+                    self.layout.over,
+                    rho,
+                    fine_step(r, rho),
+                    self.layout.reverse,
+                    cancel,
+                )? {
+                    Some(p) => p,
+                    None => return Ok(None),
+                }
+            }
+            _ => open_rings,
         };
         Ok(Some(Ground {
             passes,

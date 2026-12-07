@@ -165,6 +165,7 @@ pub(super) fn edge(ctx: &Context, radius: f64, over: f64, lowest: f64) -> Option
         slack: EDGE_SLACK,
         chain_cost: 0.0,
         bridges: true,
+        morph: false,
     };
     let blocks = |f: &Aabb3| {
         let finite = [f.min, f.max]
@@ -467,11 +468,40 @@ pub(super) fn clear(
             }
         }
         let closed = (!closed.is_empty()).then_some(closed);
+        // The morphed passes (`adaptive::morph`): one family from the stock's edge to the walls.
+        // Where they do not apply, or a boolean operation fails on what they leave, the face
+        // keeps its other plans.
+        let morph = Open {
+            morph: true,
+            bridges: false,
+            ..edge
+        };
+        let morphed = match planner.ground(face, &s.zone, Some(&morph), &ctx.cancel) {
+            Ok(Some(g)) => match planner.clear(&g, &s.material, &ctx.cancel) {
+                Ok(lp) => Some((g.corners, lp)),
+                Err(Fail::Geom(_) | Fail::TooLarge(_)) => None,
+                Err(e) => return Err(e),
+            },
+            Ok(None) | Err(Fail::Geom(_) | Fail::TooLarge(_)) => None,
+            Err(e) => return Err(e),
+        };
         let cost = |plans: &[(Vec<(Vec2, f64)>, LevelPlan)]| -> f64 {
             plans
                 .iter()
                 .map(|(_, lp)| crate::adaptive::cost(lp, chain_cost))
                 .sum()
+        };
+        // The morphed plan where it costs less than the passes around the outline and the
+        // closed material's plan.
+        let open = match (open, morphed) {
+            (Some(o), Some(m)) => {
+                if cost(std::slice::from_ref(&m)) < cost(std::slice::from_ref(&o)) {
+                    Some(m)
+                } else {
+                    Some(o)
+                }
+            }
+            (o, m) => o.or(m),
         };
         Ok(match (open, closed) {
             (Some(o), Some(c)) => {
