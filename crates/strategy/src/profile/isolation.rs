@@ -90,7 +90,10 @@ impl Passes {
         let cone = match tool.cutter {
             Cutter::Flat { .. } => false,
             Cutter::Vbit { .. } | Cutter::Engraver { .. } => true,
-            Cutter::Ball { .. } | Cutter::Bull { .. } | Cutter::Chamfer { .. } => {
+            Cutter::Ball { .. }
+            | Cutter::Bull { .. }
+            | Cutter::Chamfer { .. }
+            | Cutter::ThreadMill { .. } => {
                 return Err(StrategyError::new(
                     code::UNSUPPORTED,
                     format!("{}/tool", ctx.op_pointer),

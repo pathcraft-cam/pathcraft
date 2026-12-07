@@ -183,7 +183,8 @@ impl Bit {
             | Cutter::Ball { .. }
             | Cutter::Bull { .. }
             | Cutter::Chamfer { .. }
-            | Cutter::Engraver { .. } => {
+            | Cutter::Engraver { .. }
+            | Cutter::ThreadMill { .. } => {
                 return refuse(format!(
                     "vcarve cuts with V-bits only: tool T{} ({}) is a {} (cutter kind `{}`)",
                     tool.number,

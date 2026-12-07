@@ -302,7 +302,10 @@ pub fn plan_with_report(
     }
     match tool.effective_cutter() {
         Cutter::Flat { .. } => {}
-        c @ (Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. }) => {
+        c @ (Cutter::Vbit { .. }
+        | Cutter::Chamfer { .. }
+        | Cutter::Engraver { .. }
+        | Cutter::ThreadMill { .. }) => {
             return err(
                 code::UNSUPPORTED,
                 "/tool",

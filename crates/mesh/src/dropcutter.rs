@@ -108,8 +108,8 @@ pub enum DropError {
     /// its body, a size beyond the index's coordinate range).
     InvalidCutter { message: String },
     /// A cutter kind the drop-cutter does not model (`kind` is the cutter's
-    /// [`Cutter::kind_name`]). It models every kind of this build; the variant stays for the
-    /// kinds to come and for its callers' messages.
+    /// [`Cutter::kind_name`]): the thread mill, whose teeth overhang its neck, so the space
+    /// above its lower envelope is not all tool ([`Cutter::is_undercut`]).
     UnsupportedCutter { kind: &'static str },
     /// Query point `index` (0 for a single query) is NaN, infinite or beyond ±[`MAX_COORD`].
     BadPoint { index: usize },
@@ -201,6 +201,14 @@ impl<'a> DropCutter<'a> {
                 r
             }
             Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. } => 0.0,
+            // A drop along the axis finds where the lower envelope first touches; the thread
+            // mill's neck is narrower than its teeth, so what the envelope clears is not what
+            // the tool clears (the `thread` operation, roadmap M5.44, models it).
+            Cutter::ThreadMill { .. } => {
+                return Err(DropError::UnsupportedCutter {
+                    kind: cutter.kind_name(),
+                });
+            }
         };
         let cone = match (cutter.included_angle(), cutter.tip_diameter()) {
             (Some(angle), Some(tip)) => {
@@ -528,6 +536,8 @@ impl<'a> DropCutter<'a> {
                     kind,
                 })
             }
+            // Refused by `DropCutter::new`; an error, never a contact, should one get here.
+            Cutter::ThreadMill { .. } => return Err(Bad),
         };
         Ok(cand.map(|c| Cand {
             z: c.z.min(top),

@@ -39,13 +39,13 @@ pub use laser::Laser;
 pub use laser::LaserError;
 pub use laser::check_power_range;
 pub use laser::power_in_range;
-pub use thread::ThreadForm;
-use thread::ThreadData;
 use pathcraft_geom::m;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;
 use std::fmt;
+use thread::ThreadData;
+pub use thread::ThreadForm;
 
 /// The cutting shape: the end mills (flat, ball, bull-nose), the cone kinds (V-bit, chamfer
 /// mill, engraver) and the thread mill. A drill follows with the strategy and oracle check that use it (roadmap M5).
