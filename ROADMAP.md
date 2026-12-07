@@ -21,7 +21,7 @@ agent-hours and so far run 5–8× high (D39). What each package changed is in i
 |---|---|
 | Corpus | **20 parts pass** the oracle: 0 gouges, 0 rapid or limit errors. Coverage is 100 % on the 16 2.5D parts (the tabs of 15-plate-two-tools excused, D47). The 4 3D parts are roughed with Z-level at a 0.3 mm allowance, so their coverage of the finished surface is a floor (30–99.9 %), not 100 %. Measured by `cargo xtask verify-corpus`, never estimated |
 | STEP corpus | **32 of 33** NIST files import (floor 32); the other one, a tessellated model without a B-rep solid, fails with an import error. Measured by `cargo xtask step-corpus` (D50) |
-| Owner questions open | **8**: D63, D64, D65, D66, D67, D68, D69 (M6/M7 design), D78 (M5.4 engraving text: font format and text entry) |
+| Owner questions open | **0** |
 
 ## Milestones
 
@@ -42,9 +42,9 @@ has every package done.
 | M2g | UI review 4 (D77): the eye only hides, precise out-of-date, bins shown, inspector reset and close, selection on the body, lay flat on hull facets, keep-down links, one program bar | not started | — |
 | M3 | 3D finishing and roughing, STEP and 3MF import | packages done; the exit criteria wait for the full CI (D46) and a corpus credential for CI | — |
 | M4 | Adaptive clearing (Stage A) and rest machining | under way | — |
-| M5 | v1.0 release: v1 controllers, machine library, V-carving, nesting, laser engraving, unsigned installers | not started | D78 (M5.4 only) |
-| M6 | Indexed 4th axis (3+1) | not started | D63, D64, D65, D66, D67, D68 |
-| M7 | Wrapped and simultaneous 4th axis, wrapped laser engraving | not started | D66, D67, D69 |
+| M5 | v1.0 release: v1 controllers, machine library, V-carving and inlays, nesting, laser engraving, unsigned installers | not started | — |
+| M6 | Indexed 4th axis (3+1) | not started | — |
+| M7 | Wrapped and simultaneous 4th axis, wrapped laser engraving | not started | — |
 
 ## Waiting on the owner
 

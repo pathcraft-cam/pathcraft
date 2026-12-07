@@ -771,6 +771,16 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                         operation, which the buttons below add. What still stands on the floor \
                         when the bit comes is a warning with its place.",
                     ),
+                Field::num("Start depth (mm)", &format!("{k}/start_depth"))
+                    .default_text(&c.units.num(0.0))
+                    .hint("How far below the stock top the walls meet the outline")
+                    .tooltip(
+                        "At least 0 (the default: at the stock top). The walls meet the drawn \
+                         outline this far down and go on at the bit's angle above it, into the \
+                         material beside the outline: the plug of an inlay, whose start depth is \
+                         the pocket's floor depth less the glue gap. Bottom and the bit's cutting \
+                         depth still count from the stock top and must lie below it.",
+                    ),
             ];
             own.extend(c.floor_clearing.clone());
             (own, Vec::new())
@@ -1165,9 +1175,10 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
             .tooltip(
                 "Full: up to the safe height before every move across (the strict rapid \
                  policy). Keep down: raster finishing and waterline feed along the part's \
-                 surface between nearby cuts instead (within three tool diameters); other \
-                 operations retract fully. Minimum is part of the format but not implemented \
-                 yet: Calculate reports it.",
+                 surface between nearby cuts instead (within three tool diameters), and a \
+                 profile goes down from one level of a closed loop to the next without \
+                 lifting; other moves retract fully. Minimum is part of the format but not \
+                 implemented yet: Calculate reports it.",
             ),
     );
     advanced.push(Field::section("Entry and linking", linking));

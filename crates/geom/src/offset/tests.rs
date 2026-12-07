@@ -1590,9 +1590,12 @@ fn inverted_arcs_at_a_sharp_corner_join_where_their_end_circles_cross() {
         // be that far off, and an arc keeps its bulge (two arcs in a row leave the join about
         // the corner 7.8e-7 mm out).
         on_the_offset(&r, &loops, 4.0, STITCH_EPS);
-        // Main's area for the arc in one piece; split, within what stitching may move the
-        // curve (`STITCH_EPS` along its 50 mm).
-        let tol = if split { 50.0 * STITCH_EPS } else { 1e-9 };
+        // The area the construction gives for the arc in one piece, less the step back it
+        // leaves at the corner's join (a piece 4.45e-6 mm long that the next one runs back over,
+        // `back_step`): dropping it moves the curve by 2e-10 mm on average along its 50 mm, and
+        // the area by 1.07e-8 mm². Split, within what stitching may move the curve
+        // (`STITCH_EPS` along its 50 mm).
+        let tol = if split { 50.0 * STITCH_EPS } else { 2e-8 };
         let area = total_area(&grown);
         assert!(
             close(area, 286.14749828909396, tol),
@@ -1817,4 +1820,167 @@ fn spikes_past_the_bound_are_reported_not_worn_away() {
     let within = stitch(square_with_spike(0.9 * SPUR, 40, 0.0), &[]).unwrap();
     assert_eq!(within.len(), 1);
     assert!(close(within[0].signed_area().unwrap(), 100.0, 1e-9));
+}
+
+/// The region of `pts` (x, y, bulge) shrunk by `d` and grown back by `d`: the areas of both.
+fn opening(pts: &[(f64, f64, f64)], d: f64) -> (f64, f64) {
+    let outer = Polyline::new(
+        pts.iter()
+            .map(|&(x, y, b)| Vertex::arc(v(x, y), b))
+            .collect(),
+        true,
+    )
+    .unwrap();
+    let r = region(outer, vec![]);
+    let shrunk = off(&r, -d);
+    assert!(!shrunk.is_empty());
+    let grown: Vec<Region> = shrunk.iter().flat_map(|s| off(s, d)).collect();
+    (total_area(&shrunk), total_area(&grown))
+}
+
+/// A differential check of shrinking then growing back by the tool's radius (about 4), on
+/// polygons whose corners carry runs of arcs of radius 3.5 to 3.7, 1e-6 to 1e-4 mm long (the
+/// pattern of the corpus hemisphere's levels), reduced to the vertices that still failed. Every
+/// arc of the run is inverted past its centre, and the run sits at a corner the offset opens a
+/// gap at, so no corner cut spans it and its raw offsets stay for the distance test. They left a
+/// needle 6.3 µm long; `without_needles` cut its 1.9 µm tip, and the 4.4 µm left (past the
+/// bound) was a step back along the side, which growing the shrunk region could not close
+/// ("offsetting failed to close a curve near (5.49, 7.60)"). Before the needle rules the whole
+/// polygon grew back, through the whole needle (main succeeded where they failed). The step
+/// goes; the areas are those of the region without it.
+#[test]
+fn a_needle_cut_part_of_the_way_leaves_no_step_back() {
+    let pts = [
+        (10.38010893662967, 7.007968768829453, 0.0),
+        (5.491846621794642, 7.6018543557274, 2.370664742046894e-6),
+        (5.491812917649025, 7.60185867330346, 5.29453386783975e-6),
+        (5.491737644208746, 7.60186831482577, 1.017418093849068e-7),
+        (5.491736197723222, 7.601868500085379, 6.285641143465276e-7),
+        (5.491727261288258, 7.601869644612043, 5.941122198305526e-6),
+        (5.491641796091005, 7.601880589344314, 8.944665653523277e-7),
+        (
+            0.27137774725795344,
+            10.80646330253858,
+            1.9023363517350004e-7,
+        ),
+        (0.5708836719515511, -7.197752643194331, 0.0),
+        (9.23257780719102, -6.798080782282988, 0.0),
+    ];
+    let (shrunk, grown) = opening(&pts, 3.7871645248100645);
+    assert!(close(shrunk, 12.588318694449876, 1e-9), "{shrunk}");
+    assert!(close(grown, 124.983745453, 1e-6), "{grown}");
+    // An opening never adds to the region (its area is 143.711).
+    assert!(grown < 143.711);
+}
+
+/// The same check, a case where the shrunk region (before the needle rules: an empty offset,
+/// silently) carried a step back 5.4 µm long after the bounded needle cut, between a side and a
+/// run of inverted arcs ("offsetting failed to close a curve near (2.35, -9.46)").
+#[test]
+fn a_step_back_after_a_run_of_inverted_arcs_goes() {
+    let pts = [
+        (-3.9641800997946492, 6.045074379992266, 0.0),
+        (-3.5977890257637837, -12.231599621147232, 0.0),
+        (2.3535983761831485, -9.455971707005693, 5.392538693956582e-6),
+        (
+            2.3536737070168976,
+            -9.455950477980275,
+            2.1267532002190413e-7,
+        ),
+        (2.353679575199662, -9.455948824190692, 5.527225846354812e-7),
+        (2.353689574746486, -9.455946006062673, 1.5407155104714675e-6),
+        (
+            2.3537110975928464,
+            -9.455939940269301,
+            3.5856548448028393e-6,
+        ),
+        (2.3537611868369677, -9.455925823040989, 2.853296535998342e-7),
+        (2.353765172696206, -9.455924699627083, 0.0),
+        (7.498794783631651, -10.128651320823055, 0.0),
+        (11.118450372186457, -6.174252465046934, 0.0),
+    ];
+    let (shrunk, grown) = opening(&pts, 4.0);
+    assert!(close(shrunk, 5.882026060097153, 1e-9), "{shrunk}");
+    assert!(close(grown, 106.201233151, 1e-6), "{grown}");
+    assert!(grown < 144.584);
+}
+
+/// The 20×10 rectangle as pieces, its bottom side running to (10, 0), back by `back` mm along
+/// itself (`bulge`, its end 1e-9 off the side), and on from there to (20, 0).
+fn rectangle_with_step(back: f64, bulge: f64) -> Vec<Piece> {
+    let end = v(10.0 - back, 1e-9);
+    vec![
+        piece(v(0.0, 0.0), v(10.0, 0.0), 0),
+        Piece {
+            seg: Segment {
+                a: v(10.0, 0.0),
+                b: end,
+                bulge,
+            },
+            seq: 1,
+            certain: true,
+        },
+        piece(end, v(20.0, 0.0), 2),
+        piece(v(20.0, 0.0), v(20.0, 10.0), 3),
+        piece(v(20.0, 10.0), v(0.0, 10.0), 4),
+        piece(v(0.0, 10.0), v(0.0, 0.0), 5),
+    ]
+}
+
+/// A step back goes whatever its length: the side before it ends where the next piece starts,
+/// and the curve covers the same points. One that bulges off the side (its middle more than 2·`STITCH_EPS`
+/// away) stays, and so does a needle past the bound that the next piece does not run over.
+#[test]
+fn a_step_back_goes_whatever_its_length() {
+    for back in [1.5 * NEEDLE, 1e-5, 1e-3, 1.0] {
+        let out = without_needles(rectangle_with_step(back, 0.0));
+        assert_eq!(out.len(), 5, "{back}");
+        assert!(
+            (out[0].seg.b - v(10.0 - back, 1e-9)).length() <= 1e-12,
+            "{back}: {:?}",
+            out[0]
+        );
+        assert!(close(chain_area(&out), 200.0, 1e-6), "{back}");
+    }
+    // The piece after the step starting 5e-7 from where the step ended: the side before it ends
+    // where that piece starts, so the curve keeps its vertex.
+    let mut gap = rectangle_with_step(1e-3, 0.0);
+    let start = v(10.0 - 1e-3 + 5e-7, 0.0);
+    gap[2].seg.a = start;
+    let out = without_needles(gap);
+    assert_eq!(out.len(), 5);
+    assert_eq!(out[0].seg.b, start);
+    // A 1 mm arc whose middle lies 0.01 mm off the side.
+    let bulged = rectangle_with_step(1.0, 0.02);
+    assert_eq!(without_needles(bulged.clone()).len(), bulged.len());
+    let long = square_with_needle(2.0 * NEEDLE);
+    assert_eq!(without_needles(long.clone()).len(), long.len());
+}
+
+/// The piece before a step ends where the step ended, on its own circle: a part of an arc, a
+/// part past a half turn of a longer arc, and a line where the step ended within rounding
+/// before the piece's start (not the rest of the circle).
+#[test]
+fn a_piece_cut_short_keeps_its_circle() {
+    // A quarter circle of radius 1 about the origin, cut at 30°.
+    let quarter = Segment {
+        a: v(1.0, 0.0),
+        b: v(0.0, 1.0),
+        bulge: m::tan(m::PI / 8.0),
+    };
+    let to = v(m::cos(m::PI / 6.0), m::sin(m::PI / 6.0));
+    let cut = ending_at(quarter, to);
+    assert!(close(cut.bulge, m::tan(m::PI / 24.0), 1e-12), "{cut:?}");
+    // Three quarters of the circle, clockwise, cut after 200°.
+    let most = Segment {
+        a: v(1.0, 0.0),
+        b: v(0.0, 1.0),
+        bulge: -m::tan(3.0 * m::PI / 8.0),
+    };
+    let ang = -200f64.to_radians();
+    let cut = ending_at(most, v(m::cos(ang), m::sin(ang)));
+    assert!(close(cut.bulge, m::tan(ang / 4.0), 1e-12), "{cut:?}");
+    // 1e-9 before the quarter's start.
+    let cut = ending_at(quarter, v(1.0, -1e-9));
+    assert_eq!(cut.bulge, 0.0);
 }

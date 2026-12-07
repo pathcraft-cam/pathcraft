@@ -18,8 +18,8 @@
 //! a toolpath an edit made stale dimmed. M2b.21 makes the preview readable: the view buttons
 //! carry their names, one operation can be shown alone, the others hidden
 //! ([`OperationFocus`], a mask like the legend's), and rapids are drawn dashed. The selection
-//! [`filter`] (M2c.12), a button over the canvas's top right corner, chooses which kinds a click
-//! and the hover pick.
+//! [`filter`] (M2c.12) lives in the geometry mode: the kinds its banner's chips leave on are
+//! the ones a click, the hover and the keyboard pick ([`Choosing`]).
 //! While a part is laid flat (M2e.6), [`face`] picks and lights the face of it under the
 //! pointer in place of [`pick`]; while one is moved and turned (M2e.7), [`handles`] draws the
 //! handles and the ghost and reads their drags.
@@ -38,10 +38,10 @@ pub mod playback;
 pub mod region;
 pub mod scene;
 pub mod timeline;
+pub mod view_cube;
 
 use filter::PickKind;
 use filter::PickKinds;
-use filter::SelectionFilter;
 use pick::PickFilter;
 use pick::PickScene;
 use pick::Picked;
@@ -51,7 +51,6 @@ use buffers::OpFocus;
 use buffers::OpSegments;
 use buffers::SceneBuffers;
 use camera::Camera;
-use camera::StandardView;
 use egui::Ui;
 use pathcraft_engine::CommandError;
 use pathcraft_engine::code;
@@ -82,6 +81,9 @@ pub const SHOWN_ELSEWHERE: [&str; 3] = [code::BOUNDING_BOX, "job_frame", "no_too
 /// (M2d.2).
 pub const CUT_REGION_ALPHA: f32 = 0.3;
 
+/// How much of its colour a contour keeps while the chip of its kind is off (M2c.12).
+pub const GREYED: f32 = 0.35;
+
 /// How long the coordinate origin's arrows are on screen, points.
 pub const ORIGIN_ARROW: f32 = 36.0;
 
@@ -91,11 +93,6 @@ pub const ORIGIN_COLORS: [egui::Color32; 3] = [
     egui::Color32::from_rgb(112, 200, 104),
     egui::Color32::from_rgb(96, 150, 240),
 ];
-
-/// The view's buttons with their names shown from this width of the row up, points; below it
-/// they show their icons alone, their names in their tooltips and accessibility labels (as the
-/// ribbon does in a narrow window, M2b.8).
-pub const VIEW_LABELS_MIN: f32 = 560.0;
 
 /// The view's playback button (M2b.22): its one home, since playing a program back is the 3D
 /// view's (D62, M2f.6: the ribbon has no Simulation tab).
@@ -240,7 +237,8 @@ impl ViewSelection {
 
 /// An operation's contours being chosen (M2d.1, `crate::geometry_mode`): while it is set, the
 /// view draws every contour of the drawing, the chosen ones in the accent and the keyboard's
-/// current one with a halo, and the pointer picks only what [`Choosing::pick`] lets it pick. A
+/// current one with a halo (the contours of a kind whose chip is off greyed), and the pointer
+/// picks only what [`Choosing::pick`] lets it pick. A
 /// click there changes nothing in the view (its [`ViewSelection`] stays as it was) and is kept
 /// for the shell, which adds or removes the contour. The shell sets it every frame from its
 /// mode.
@@ -248,9 +246,11 @@ impl ViewSelection {
 pub struct Choosing {
     /// The operation as the banner names it (`pocket`, `the new drill`).
     pub op: String,
-    /// What the operation can use ([`filter::usable_by`]): the selection filter keeps to these
-    /// while it is chosen (M2c.12).
+    /// What the operation can use ([`filter::usable_by`]).
     pub usable: PickKinds,
+    /// The kinds whose chips are on in the banner (M2c.12): a click and the hover pick only
+    /// these (within `usable`).
+    pub kinds: PickKinds,
     /// The drawing whose contours are chosen.
     pub part: String,
     /// The chosen curves (`geometry.select.curves` indices), ascending.
@@ -260,10 +260,10 @@ pub struct Choosing {
 }
 
 impl Choosing {
-    /// What lies under `ndc` that the mode can use: a contour of its drawing, nothing else (no
-    /// part, no toolpath segment, no other drawing's contour), while the selection filter's
-    /// `kinds` (M2c.12, narrowed to what the operation can use) let contours through. This is
-    /// the one place that decides what is pickable while an operation's geometry is chosen.
+    /// What lies under `ndc` that the mode can use: the nearest contour of its drawing of a
+    /// kind whose chip is on, nothing else (no part, no toolpath segment, no other drawing's
+    /// contour; a contour of a kind switched off is passed through). This is the one place
+    /// that decides what is pickable while an operation's geometry is chosen.
     pub fn pick(
         &self,
         scene: &PickScene,
@@ -271,18 +271,38 @@ impl Choosing {
         aspect: f64,
         ndc: [f64; 2],
         tol: f64,
-        kinds: PickKinds,
     ) -> Option<Picked> {
-        if !kinds.and(self.usable).contains(PickKind::Contour) {
-            return None;
+        let d = scene.drawing(&self.part)?;
+        let p = scene.pick_contour(camera, aspect, ndc, tol, &self.part, |curve| {
+            self.allows(self.kind_of(d, curve))
+        })?;
+        self.pickable(scene, &p).then_some(p)
+    }
+
+    /// The kind of curve `curve` of drawing `d` for this operation: a circle where it can use
+    /// circles and the curve is one, a contour otherwise.
+    pub fn kind_of(&self, d: &scene::Drawing, curve: usize) -> PickKind {
+        if self.usable.contains(PickKind::Circle) && d.is_circle(curve) {
+            PickKind::Circle
+        } else {
+            PickKind::Contour
         }
-        let p = scene.pick_contour(camera, aspect, ndc, tol, &self.part)?;
-        self.pickable(&p).then_some(p)
+    }
+
+    /// Whether a click and the hover pick `kind`: the operation can use it and its chip is on.
+    pub fn allows(&self, kind: PickKind) -> bool {
+        self.usable.and(self.kinds).contains(kind)
     }
 
     /// Whether the mode can use `p` (see [`Choosing::pick`]).
-    pub fn pickable(&self, p: &Picked) -> bool {
-        matches!(p, Picked::Contour { part, .. } if *part == self.part)
+    pub fn pickable(&self, scene: &PickScene, p: &Picked) -> bool {
+        let Picked::Contour { part, curve } = p else {
+            return false;
+        };
+        *part == self.part
+            && scene
+                .drawing(part)
+                .is_some_and(|d| *curve < d.curves.len() && self.allows(self.kind_of(d, *curve)))
     }
 }
 
@@ -305,10 +325,9 @@ struct HoverKey {
     show_part: bool,
     upto: Option<usize>,
     focus: OpFocus,
-    /// The drawing whose contours are being chosen (M2d.1): it picks only those.
-    choosing: Option<String>,
-    /// The kinds the selection filter lets through (M2c.12).
-    kinds: PickKinds,
+    /// The drawing whose contours are being chosen (M2d.1), and the kinds whose chips are on
+    /// (M2c.12): it picks only those.
+    choosing: Option<(String, PickKinds)>,
     /// The parts hidden (M2g.2).
     hidden_parts: Vec<String>,
 }
@@ -346,6 +365,13 @@ pub struct View3d {
     /// A point the view was moved to (a located finding, M2.5), marked on the canvas until the
     /// scene reloads.
     marker: Option<[f64; 3]>,
+    /// The view cube's face, edge or corner under the pointer last frame (M2g.11).
+    cube_hover: Option<view_cube::Target>,
+    /// The eased move of the camera under way (M2g.12).
+    cube_move: Option<overlay::CubeMove>,
+    /// The view cube's menu was open last frame, and its arrows and menu were shown (M2g.13).
+    cube_menu_open: bool,
+    cube_controls_shown: bool,
     #[cfg(feature = "wgpu")]
     status: Arc<std::sync::Mutex<gpu::GpuStatus>>,
     /// Simulation playback (M2.6), when loaded.
@@ -397,7 +423,6 @@ pub struct View3d {
     /// The area the operation being chosen for would cut, shaded under its contours (M2d.2).
     cut_region: Option<Arc<region::CutRegion>>,
     /// Which kinds a click and the hover pick (M2c.12).
-    filter: SelectionFilter,
     /// A part being laid flat (M2e.6, [`face`]): the pointer picks its faces.
     laying: Option<face::Laying>,
     /// A part being moved and turned (M2e.7, [`handles`]): the pointer drags its handles.
@@ -440,6 +465,10 @@ impl View3d {
             aspect: 1.5,
             gpu: false,
             marker: None,
+            cube_hover: None,
+            cube_move: None,
+            cube_menu_open: false,
+            cube_controls_shown: false,
             #[cfg(feature = "wgpu")]
             status: Arc::default(),
             playback: None,
@@ -465,7 +494,6 @@ impl View3d {
             fit_next: false,
             choosing: None,
             cut_region: None,
-            filter: SelectionFilter::default(),
             laying: None,
             moving: None,
             selected_op: None,
@@ -806,32 +834,15 @@ impl View3d {
     }
 
     /// The contours being chosen (M2d.1), set by the shell every frame from its mode; `None`
-    /// ends the choosing. The selection filter follows (M2c.12): narrowed to what the
-    /// operation can use when the choosing starts (or what it can use changes), restored to the
-    /// filter from before when it ends, however it ends.
+    /// ends the choosing.
     pub fn set_choosing(&mut self, choosing: Option<Choosing>) {
-        if self.choosing.as_ref().map(|c| &c.part) != choosing.as_ref().map(|c| &c.part) {
+        let rules = |c: &Option<Choosing>| c.as_ref().map(|c| (c.part.clone(), c.kinds));
+        if rules(&self.choosing) != rules(&choosing) {
             // What the pointer is over is picked again under the new rules.
             self.hover = None;
             self.hover_key = None;
         }
-        match (&self.choosing, &choosing) {
-            (_, None) => self.filter.restore(),
-            (Some(old), Some(new)) if old.usable == new.usable => {}
-            (_, Some(new)) => self.filter.narrow(new.usable),
-        }
         self.choosing = choosing;
-    }
-
-    /// The selection filter (M2c.12).
-    pub fn selection_filter(&self) -> &SelectionFilter {
-        &self.filter
-    }
-
-    /// Switches a kind of the selection filter on or off, as its checkbox does; switching on a
-    /// kind the operation whose geometry is chosen cannot use is refused (`false`).
-    pub fn set_pick_kind(&mut self, kind: PickKind, on: bool) -> bool {
-        self.filter.set(kind, on)
     }
 
     /// The contours being chosen, while an operation's geometry is chosen (M2d.1).
@@ -856,16 +867,8 @@ impl View3d {
     /// run so far); while an operation's contours are chosen, only what [`Choosing::pick`]
     /// lets it pick.
     pub fn pick(&mut self, ndc: [f64; 2], tol: f64) -> Option<Picked> {
-        let kinds = self.filter.kinds();
         if let Some(c) = &self.choosing {
-            return c.pick(
-                self.pick.as_ref()?,
-                &self.camera,
-                self.aspect,
-                ndc,
-                tol,
-                kinds,
-            );
+            return c.pick(self.pick.as_ref()?, &self.camera, self.aspect, ndc, tol);
         }
         let focus = self.op_focus();
         let only = match (&self.focus, focus.slot != 0) {
@@ -874,7 +877,8 @@ impl View3d {
         };
         let filter = PickFilter {
             solids: self.show_part,
-            kinds,
+            // No filter outside the geometry mode (M2c.12): the pick rules decide.
+            kinds: PickKinds::all(),
             hidden: &self.hidden,
             only_op: only,
             off_ops: &self.off,
@@ -1064,6 +1068,12 @@ impl View3d {
         true
     }
 
+    /// Whether the view cube's arrows and menu were drawn last frame (M2g.13: on a narrow
+    /// canvas only while the pointer is over the cube).
+    pub fn cube_controls_shown(&self) -> bool {
+        self.cube_controls_shown
+    }
+
     /// The point marked by [`View3d::look_at`].
     pub fn marker(&self) -> Option<[f64; 3]> {
         self.marker
@@ -1136,53 +1146,12 @@ impl View3d {
         let mut action = None;
         use crate::icons::Icon;
         use crate::theme::ActionButton;
-        // The view's buttons carry their names where the row has room for them (M2b.21, review
-        // V1), else their icons alone with the names in their tooltips.
-        let labelled = ui.available_width() >= VIEW_LABELS_MIN;
+        // The view's orientation and fitting are the view cube's (M2g.11, M2g.12): the row
+        // keeps its heading, what is shown and Simulate.
         ui.horizontal_wrapped(|ui| {
             crate::theme::heading(ui, "3D view");
             crate::theme::divider(ui);
             let ready = matches!(self.state, ViewState::Ready(_));
-            let button = |icon: Icon, label: &'static str| {
-                if labelled {
-                    ActionButton::new(label).icon(icon)
-                } else {
-                    ActionButton::icon_only(icon, label)
-                }
-            };
-            if ui
-                .add_enabled(ready, button(Icon::Fit, "Fit"))
-                .on_hover_text(crate::actions::with_shortcut(
-                    ui.ctx(),
-                    "Fit: the part, the stock and the toolpath fill the view (or double-click \
-                     the view)",
-                    "Fit",
-                ))
-                .clicked()
-            {
-                self.fit();
-            }
-            for v in StandardView::ALL {
-                let icon = match v {
-                    StandardView::Top => Icon::ViewTop,
-                    StandardView::Front => Icon::ViewFront,
-                    StandardView::Right => Icon::ViewRight,
-                    StandardView::Iso => Icon::ViewIso,
-                };
-                if ui
-                    .add_enabled(ready, button(icon, v.label()))
-                    .on_hover_text(crate::actions::with_shortcut(
-                        ui.ctx(),
-                        v.tooltip(),
-                        v.label(),
-                    ))
-                    .clicked()
-                {
-                    self.camera.set_view(v);
-                    self.fit();
-                }
-            }
-            crate::theme::divider(ui);
             ui.add_enabled(ready, egui::Checkbox::new(&mut self.show_part, "Part"));
             ui.add_enabled(ready, egui::Checkbox::new(&mut self.show_stock, "Stock"));
             crate::theme::divider(ui);
@@ -1325,6 +1294,7 @@ impl View3d {
             self.aspect = aspect;
         }
         self.rect = Some(rect);
+        self.step_cube_move(ui.ctx());
         // A handle held (M2e.7) takes the drag: the camera stays.
         let held = self.moving_input(ui, &response, rect);
         self.handle_input(ui, &response, rect, held);
@@ -1337,8 +1307,8 @@ impl View3d {
         self.paint_marks(ui, rect);
         self.paint_marker(ui, rect);
         self.paint_picks(ui, rect);
+        self.cube_ui(ui, rect);
         self.paint_overlay(ui, rect);
-        self.filter_ui(ui, rect);
         self.playback_bar(ui, rect);
         if !self.gpu {
             #[cfg(not(feature = "wgpu"))]
@@ -1446,8 +1416,7 @@ impl View3d {
                     show_part: self.show_part,
                     upto: self.playback.as_deref().map(|p| p.segments_shown()),
                     focus: self.op_focus(),
-                    choosing: self.choosing.as_ref().map(|c| c.part.clone()),
-                    kinds: self.filter.kinds(),
+                    choosing: self.choosing.as_ref().map(|c| (c.part.clone(), c.kinds)),
                     hidden_parts: self.hidden_parts.clone(),
                 };
                 if self.hover_key.as_ref() != Some(&key) {
@@ -1555,7 +1524,7 @@ impl View3d {
     }
 
     /// The contours being chosen (M2d.1): every contour of the drawing thin, the chosen ones in
-    /// the accent, the keyboard's current one with a blue halo, the hovered one with a wide
+    /// the accent, those of a kind whose chip is off greyed (M2c.12), the keyboard's current one with a blue halo, the hovered one with a wide
     /// edge in the warning colour and a label at the pointer that says what a click does. The view's own picks
     /// are not drawn meanwhile.
     fn paint_choosing(
@@ -1599,9 +1568,18 @@ impl View3d {
         }
         let chosen = egui::Stroke::new(3.0, crate::theme::color::ACCENT_HIGHLIGHT);
         let thin = egui::Stroke::new(1.5, crate::theme::color::LABEL);
+        // A contour of a kind whose chip is off (M2c.12) is greyed: dimmer, chosen or not.
+        let drawing = scene.drawing(&c.part);
         for curve in 0..n {
             let on = c.chosen.binary_search(&curve).is_ok();
-            draw(curve, if on { chosen } else { thin });
+            let live = drawing.is_none_or(|d| c.allows(c.kind_of(d, curve)));
+            let stroke = match (on, live) {
+                (true, true) => chosen,
+                (false, true) => thin,
+                (true, false) => egui::Stroke::new(2.0, chosen.color.gamma_multiply(GREYED)),
+                (false, false) => egui::Stroke::new(1.0, thin.color.gamma_multiply(GREYED)),
+            };
+            draw(curve, stroke);
         }
         let Some((h, curve)) = hovered else {
             return;
@@ -1764,6 +1742,7 @@ impl View3d {
         if held {
             // The handle's drag: no orbit, no pan.
         } else if response.dragged_by(egui::PointerButton::Primary) && !shift {
+            self.cube_move = None;
             self.camera.orbit(dx, dy);
         } else if response.dragged_by(egui::PointerButton::Secondary)
             || response.dragged_by(egui::PointerButton::Middle)
@@ -1820,11 +1799,20 @@ fn line_sample(ui: &mut Ui, color: egui::Color32, dashed: bool) {
     }
 }
 
-mod filter_button;
 mod overlay;
-pub use filter_button::FILTER;
-pub use filter_button::filter_rect;
+pub use overlay::BANNER_MIN;
+pub use overlay::COMPACT_WIDTH;
+pub use overlay::FIT_ALL;
+pub use overlay::FIT_SELECTION;
+pub use overlay::ISOMETRIC;
+pub use overlay::TILT_DOWN;
+pub use overlay::TILT_UP;
+pub use overlay::TURN_LEFT;
+pub use overlay::TURN_RIGHT;
+pub use overlay::VIEW_CUBE;
+pub use overlay::VIEW_OPTIONS;
 pub use overlay::ViewNotice;
+pub use overlay::banner_rect;
 pub use overlay::triad_rect;
 
 #[cfg(test)]
@@ -1835,6 +1823,9 @@ pub(crate) mod playback_tests;
 
 #[cfg(test)]
 mod pick_tests;
+
+#[cfg(test)]
+mod cube_tests;
 
 #[cfg(test)]
 mod filter_tests;

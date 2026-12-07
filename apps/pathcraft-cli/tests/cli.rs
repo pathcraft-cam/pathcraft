@@ -888,6 +888,37 @@ fn cli_and_mcp_run_vcarve_alike() {
         }),
         "{v}"
     );
+    // The start depth (M5.38) through both: a negative one is the validator's error at the
+    // field; one at the bit's cutting depth (its 6.35 mm cone) the planner's, with nothing
+    // left to carve; one above it plans.
+    let start = |s: f64| {
+        let mut j = job.clone();
+        j["setups"][0]["operations"][0]["kind"] = json!({ "vcarve": { "start_depth": s } });
+        j
+    };
+    let field = "/setups/0/operations/0/kind/vcarve/start_depth";
+    std::fs::write(d.join("negative.json"), start(-1.0).to_string()).unwrap();
+    let (code, v) = run(&d, &["validate", "negative.json"]);
+    assert_eq!(code, 1, "{v}");
+    assert_eq!(
+        v["error"]["diagnostics"][0]["location"]["pointer"],
+        json!(field),
+        "{v}"
+    );
+    let (code, r) = mcp(
+        &["--root", d.to_str().unwrap()],
+        &[
+            call_tool(1, "toolpath_generate", json!({ "job": start(6.35) })),
+            call_tool(2, "toolpath_generate", json!({ "job": start(1.0) })),
+        ],
+    );
+    assert_eq!(code, 0);
+    let (err, v) = tool_result(&r[0]);
+    assert!(err, "{v}");
+    assert!(v.to_string().contains(field), "{v}");
+    assert!(v.to_string().contains("nothing is left to carve"), "{v}");
+    let (err, v) = tool_result(&r[1]);
+    assert!(!err, "{v}");
     std::fs::remove_dir_all(&d).unwrap();
 }
 

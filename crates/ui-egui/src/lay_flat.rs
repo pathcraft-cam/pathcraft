@@ -209,21 +209,9 @@ impl Shell {
         let note = m.note.clone();
         let problem = self.view.laying_problem();
         let estimate = self.view.laying_estimate();
-        // Along the top, between the corner triad and the selection filter's button, as the
-        // geometry selection's banner (M2d.1).
-        let inner = canvas.shrink(theme::space::M);
-        let triad = crate::view3d::triad_rect(canvas);
-        let filter = crate::view3d::filter_rect(canvas);
-        let left = inner.left().max(triad.right() + theme::space::M);
-        let right = inner.right().min(filter.left() - theme::space::M);
-        let room = (right - left).max(0.0);
-        let width = room.min(560.0);
-        let x = left + (room - width) / 2.0;
+        // Where the geometry selection's banner goes (M2d.1, M2g.11).
         let builder = egui::UiBuilder::new()
-            .max_rect(egui::Rect::from_min_max(
-                egui::pos2(x, inner.top()),
-                egui::pos2(x + width, inner.bottom()),
-            ))
+            .max_rect(crate::view3d::banner_rect(canvas, 560.0))
             .layout(egui::Layout::top_down(egui::Align::Min));
         let mut cancel = false;
         ui.scope_builder(builder, |ui| {

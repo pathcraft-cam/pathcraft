@@ -84,10 +84,12 @@ pub(crate) fn new_kind(kind: &str) -> Value {
 }
 
 /// The linking a new operation of `kind` starts from where it differs from the format's
-/// default: drop-cutter and waterline finishing stay down between nearby cuts (`keep_down`,
-/// D77), while the format's default stays `full`.
+/// default: drop-cutter and waterline finishing stay down between nearby cuts, and a profile
+/// between the levels of a closed loop (`keep_down`, D77), while the format's default stays
+/// `full`: an operation that states no retract, in a job or added by `op.add`, keeps it.
 pub(crate) fn new_linking(kind: &str) -> Option<Value> {
-    matches!(kind, "dropcutter" | "waterline").then(|| json!({ "retract": "keep_down" }))
+    matches!(kind, "dropcutter" | "waterline" | "profile")
+        .then(|| json!({ "retract": "keep_down" }))
 }
 
 /// The icon of an operation kind.
@@ -942,26 +944,8 @@ impl Shell {
             kind_icon(&kind),
             &format!("Operation {}", crate::labels::op_name(id, &kind)),
         );
-        // The *In program* switch (M2g.2), as on the operation's row: one `op.update` of its
-        // `enabled`, at once, after the form is drawn (the form takes the new `enabled` into
-        // what it edits then, so its unapplied edits stay).
-        let on = op["enabled"] != false;
-        let switched = in_program_switch(ui, on);
-        if let Some(st) = self.op_status_view(id) {
-            // The status stays in view; what it means, in its tooltip (M2d.3).
-            let what = match self.op_status(id) {
-                Some(crate::OpStatus::Disabled) => Some(OP_DISABLED),
-                Some(crate::OpStatus::NotVerified(_)) => Some(
-                    "The program failed verification; no blocking finding listed is in this \
-                     operation's lines. The Verify tab lists them by operation.",
-                ),
-                _ => None,
-            };
-            let r = theme::icon_text(ui, st.icon, st.color, format!("Status: {}", st.text));
-            if let Some(w) = what {
-                r.on_hover_text(w);
-            }
-        }
+        // The *In program* switch and the status are on the operation's row in the job tree,
+        // which is always in view (the owner's testing), not here.
         // In words, display only (rule 7: the value is the operation's, never assumed).
         theme::hint(
             ui,
@@ -1005,10 +989,6 @@ impl Shell {
         let fields = op_fields(&kind, &ctx);
         let place = Place::At(format!("/setups/{s}/operations/{o}"));
         let built = self.form_ui(ui, &key, &op, &fields, &place, "Apply operation");
-        if switched {
-            self.switch_operation(id);
-            return;
-        }
         let pressed = self.ws.forms.get_mut(&key).and_then(|f| f.pressed.take());
         match (pressed.as_deref(), &floor) {
             (Some(p @ (floor_clearing::CLEARING | floor_clearing::CORNERS)), Some(Ok(f))) => {
@@ -1909,55 +1889,6 @@ fn close_prompt_ui(ctx: &egui::Context, apply: &str, close: &str) -> Option<Clos
     answer
 }
 
-/// What a switched-off operation's status means (M2d.4), in the tooltip of its editor's status
-/// line (M2d.3) and as its accessibility description.
-pub(crate) const OP_DISABLED: &str = "Not calculated and not in the program; its stock is left \
-     to the next operation uncut. The In program switch, here or on its row in the job tree, \
-     puts it in again.";
-
-/// An operation's *In program* switch in its inspector (M2g.2, [`crate::job_tree::IN_PROGRAM`]):
-/// a switch and its name, toggled while `on`; whether it was clicked. Its tooltip names its key.
-fn in_program_switch(ui: &mut Ui, on: bool) -> bool {
-    let label = crate::job_tree::IN_PROGRAM;
-    let font = egui::FontId::proportional(theme::size::BODY);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), font, theme::color::TEXT);
-    let track = egui::vec2(22.0, 12.0);
-    let size = egui::vec2(
-        track.x + theme::space::S + galley.size().x,
-        galley.size().y.max(track.y),
-    );
-    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
-    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, label));
-    if ui.is_rect_visible(rect) {
-        let t = egui::Rect::from_min_size(
-            egui::pos2(rect.left(), rect.center().y - track.y / 2.0),
-            track,
-        );
-        crate::job_tree::paint_switch(ui.painter(), t, on, r.hovered());
-        let at = egui::pos2(
-            t.right() + theme::space::S,
-            rect.center().y - galley.size().y / 2.0,
-        );
-        ui.painter().galley(at, galley, theme::color::TEXT);
-    }
-    let what = if on {
-        "In program: the next calculation includes this operation. Switch it off to keep it in \
-         the job without cutting it"
-    } else {
-        "Not in program: the next calculation leaves it out. Switch it on to cut it again"
-    };
-    let start = if on {
-        crate::job_tree::SWITCH_OFF_OP
-    } else {
-        crate::job_tree::SWITCH_ON_OP
-    };
-    let what = crate::actions::with_shortcut(ui.ctx(), what, start);
-    let runs = crate::actions::tooltip(label).unwrap_or_default();
-    r.on_hover_text(format!("{what}\n{runs}")).clicked()
-}
-
 /// How an operation's inspector starts the line of the slope range it finishes (M2g.8):
 /// "Slopes: steeper than 45°".
 pub(crate) const SLOPES: &str = "Slopes";
@@ -1968,9 +1899,10 @@ pub(crate) const UNSAVED: &str = "Unsaved changes";
 pub(crate) const SAVED: &str = "No unsaved changes";
 
 /// An editor's footer (M2b.20, review E3, M2g.5): whether the form has unsaved changes, then
-/// its apply button, *Reset all* (enabled while there are changes) and *Close* (not in the
-/// job's own editor, [`FooterButtons::closable`]); while *Close*'s prompt is open the prompt
-/// holds the buttons and the footer shows its line alone. An existing item is deleted by the
+/// its apply button and *Reset all*, each shown only while the form has unsaved changes (a new
+/// item's *Add* always; *Reset all* also while the geometry is being chosen), and *Close* (not
+/// in the job's own editor, [`FooterButtons::closable`]). The job's own editor unchanged shows
+/// its line alone, as the footer does while *Close*'s prompt holds the buttons. An existing item is deleted by the
 /// bin on its row in the job tree (D62, M2f.2), not here. The buttons show one word each
 /// ("Apply", "Add", "Close", [`short_text`]; "Reset all") and keep their specific names as
 /// accessibility labels. Its
@@ -1992,21 +1924,29 @@ fn footer_ui(
         new,
     } = buttons;
     let (apply, close, closable, new) = (*apply, *close, *closable, *new);
+    // Apply and Reset all show only while they have something to do: Apply while the form
+    // holds unsaved changes (a new item's Add always, it adds the item), Reset all while there
+    // are changes or the geometry is being chosen (it ends that).
+    let show_apply = new || state.changed;
+    let show_reset = state.changed || state.choosing;
     let id = egui::Id::unique(("editor-footer", key));
     let gap = theme::space::S;
     let guess = 2.0 * ui.spacing().interact_size.y + 3.0 * gap;
     let height: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(guess);
     ui.add_space(theme::space::XS);
     let width = ui.available_width();
-    let (natural, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
-    ui.add_space(theme::space::M);
+    // The room holds the footer and the gap under it, so that the footer pinned to the
+    // view's bottom (gap included) lies exactly where it lies unpinned once the panel is
+    // scrolled to its end: it does not move up by the gap there.
+    let tail = theme::space::M;
+    let (room, _) = ui.allocate_exact_size(egui::vec2(width, height + tail), egui::Sense::hover());
     let view = ui.clip_rect();
-    let y = natural
+    let y = room
         .top()
-        .min(view.bottom() - height)
-        .max(form_top.min(natural.top()));
-    let rect = egui::Rect::from_min_size(egui::pos2(natural.left(), y), natural.size());
-    let stuck = y < natural.top() - 0.5;
+        .min(view.bottom() - height - tail)
+        .max(form_top.min(room.top()));
+    let rect = egui::Rect::from_min_size(egui::pos2(room.left(), y), egui::vec2(width, height));
+    let stuck = y < room.top() - 0.5;
     let mut child = ui.new_child(
         egui::UiBuilder::new()
             .id_salt(("editor-footer", key))
@@ -2015,7 +1955,11 @@ fn footer_ui(
     );
     // Over the fields it covers: their colour, a line along its top, a shadow while it sits
     // over them, and no click through it.
-    child.interact(rect, id.with("under"), egui::Sense::click());
+    child.interact(
+        rect.with_max_y(rect.bottom() + tail),
+        id.with("under"),
+        egui::Sense::click(),
+    );
     if stuck {
         let shadow =
             egui::Rect::from_min_max(rect.left_top() - egui::vec2(0.0, 6.0), rect.right_top());
@@ -2023,7 +1967,12 @@ fn footer_ui(
             .painter()
             .rect_filled(shadow, 0.0, theme::color::SHADOW.gamma_multiply(0.4));
     }
-    child.painter().rect_filled(rect, 0.0, theme::color::PANEL);
+    // The gap under it too, so that no field shows through below a pinned footer.
+    child.painter().rect_filled(
+        rect.with_max_y(rect.bottom() + tail),
+        0.0,
+        theme::color::PANEL,
+    );
     child.painter().line_segment(
         [rect.left_top(), rect.right_top()],
         egui::Stroke::new(1.0, theme::color::GROUP_STROKE),
@@ -2042,32 +1991,37 @@ fn footer_ui(
         theme::status(
             &mut child,
             theme::Severity::Warning,
-            match state.elsewhere {
-                1 => "1 problem elsewhere in the job: Apply lists it".to_owned(),
-                n => format!("{n} problems elsewhere in the job: Apply lists them"),
+            match (state.elsewhere, show_apply) {
+                (1, true) => "1 problem elsewhere in the job: Apply lists it".to_owned(),
+                (1, false) => "1 problem elsewhere in the job".to_owned(),
+                (n, true) => format!("{n} problems elsewhere in the job: Apply lists them"),
+                (n, false) => format!("{n} problems elsewhere in the job"),
             },
         );
     }
     child.add_space(theme::space::XS);
     let mut clicked = FooterClicks::default();
     let narrow = width < 290.0;
-    // The prompt holds the buttons while it is open (its Apply is named as this one).
-    if !state.prompting {
+    // The prompt holds the buttons while it is open (its Apply is named as this one); a
+    // footer with no button to show (the job's own editor, unchanged) shows its line alone.
+    if !state.prompting && (show_apply || show_reset || closable) {
         child.horizontal(|ui| {
-            let hover = crate::actions::with_shortcut(
-                ui.ctx(),
-                &format!("{apply}: applies the editor"),
-                apply,
-            );
-            clicked.apply = ui
-                .add(
-                    ActionButton::new(short_text(apply))
-                        .named(apply)
-                        .icon(Icon::Verified)
-                        .primary(),
-                )
-                .on_hover_text(hover)
-                .clicked();
+            if show_apply {
+                let hover = crate::actions::with_shortcut(
+                    ui.ctx(),
+                    &format!("{apply}: applies the editor"),
+                    apply,
+                );
+                clicked.apply = ui
+                    .add(
+                        ActionButton::new(short_text(apply))
+                            .named(apply)
+                            .icon(Icon::Verified)
+                            .primary(),
+                    )
+                    .on_hover_text(hover)
+                    .clicked();
+            }
             // Icons alone where a panel is too narrow for the buttons on one line; each label
             // stays its accessibility label and heads its tooltip.
             let reset = reset_label(close);
@@ -2081,14 +2035,15 @@ fn footer_ui(
             } else {
                 "their last applied values, as they are in the job"
             };
-            clicked.reset = ui
-                .add_enabled(state.changed || state.choosing, button)
-                .on_hover_text(format!(
-                    "{reset}: puts every field back to {back}; the editor stays open (runs no \
-                     command)"
-                ))
-                .on_disabled_hover_text(format!("{reset}: nothing to reset, no field was changed"))
-                .clicked();
+            if show_reset {
+                clicked.reset = ui
+                    .add(button)
+                    .on_hover_text(format!(
+                        "{reset}: puts every field back to {back}; the editor stays open (runs \
+                         no command)"
+                    ))
+                    .clicked();
+            }
             if closable {
                 let button = if narrow {
                     ActionButton::icon_only(Icon::Close, close)

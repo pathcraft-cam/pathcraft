@@ -133,7 +133,7 @@ fn feeds_above_max_cut_are_capped_with_a_note() {
     let program = text(&out);
     assert_f_only_on_change(&program);
     assert!(program.lines().filter_map(f_word).all(|f| f <= 4000.0));
-    assert!(program.contains(" F3999.9\n"), "{program}");
+    assert!(program.contains(" F4000\n"), "{program}");
     let limited = codes(&out, "feed_limited");
     assert_eq!(limited.len(), 1, "{:#}", out["diagnostics"]);
     let msg = limited[0]["message"].as_str().unwrap();

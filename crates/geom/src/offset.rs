@@ -25,12 +25,15 @@
 //! pieces. What is left of such an overlap is dropped, within stated bounds, and only where it
 //! encloses no area, so the region the curve bounds stays as it is: needles, pieces that run back
 //! along their neighbour (within 10°), all lying within 4·STITCH_EPS (4e-6 mm) of where the curve
-//! goes on, which moves it by at most twice that; spurs, runs of at most 64 pieces that leave a
-//! point of the curve and come back to it (or onto the piece they left, a fold), whose whole spike
-//! reaches no further than 5e-4 mm from where it is rooted (2× under LINEAR_TOL and 20× under the
-//! verifier's gouge tolerance) and encloses no area within ROUNDING per mm; a curve still running
-//! back along itself after that is an error; tips totalling 4·STITCH_EPS at the dead ends of one
-//! curve; and an open chain at most twice that long. The curve moves by at most these bounds, and
+//! goes on, which moves it by at most twice that; a step back that this bound leaves where a
+//! longer needle was cut part of the way (a piece that runs back along the one before it, and the
+//! next runs on over it again), whatever its length, as the three run along one path; spurs,
+//! runs of at most 64 pieces that leave a point of the curve and come back to it (or onto the
+//! piece they left, a fold), whose whole spike reaches no further than 5e-4 mm from where it is
+//! rooted (2× under LINEAR_TOL and 20× under the verifier's gouge tolerance) and encloses no area
+//! within ROUNDING per mm; a curve still running back along itself after that is an error; tips
+//! totalling 4·STITCH_EPS at the dead ends of one curve; and an open chain at most twice that
+//! long. The curve moves by at most these bounds, and
 //! the area it bounds not at all. A closed curve that bounds no area (within 1e-9 mm²) is left out;
 //! one that bounds an area is never left out: a piece shorter than a segment can be goes from it,
 //! and if it still cannot be built the offset is an error. Regions from loops use the even-odd
@@ -1135,6 +1138,8 @@ const NEEDLE_COS: f64 = 0.984_807_753_012_208;
 /// point the curve goes on from when the first one goes, so an acute corner made of short pieces
 /// is never worn away; as the junction moves along, the curve moves by at most 2·`NEEDLE` (a tip
 /// of a 0.57° wedge of 3.9e-6 mm pieces moves 7.8e-6 mm).
+/// A step back ([`back_step`]), which a needle cut part of the way leaves, goes whatever its
+/// length: the curve covers the same points without it.
 fn without_needles(mut chain: Vec<Piece>) -> Vec<Piece> {
     let mut i = 0;
     let mut steady = 0;
@@ -1178,16 +1183,20 @@ fn without_needles(mut chain: Vec<Piece>) -> Vec<Piece> {
         let back = t_in.dot(t_out) <= -NEEDLE_COS;
         let q_on_p = sp.distance(q.b) <= 2.0 * STITCH_EPS;
         let p_on_q = sq.distance(p.a) <= 2.0 * STITCH_EPS;
-        // What goes, and the point the curve goes on from: the tip's base, the end a short
-        // piece runs back to, or the start of a short piece the next one runs back over.
+        // What goes (both pieces, `None`, or one), the point the curve goes on from (the tip's
+        // base, the end a short piece runs back to, or the start of a short piece the next one
+        // runs back over), and whether it is a step back (`back_step`), which moves the curve by
+        // no more than rounding, whatever its length, and is not held to `NEEDLE`.
         let drop = if !back {
             None
         } else if lp.max(lq) <= NEEDLE && (q_on_p || p_on_q) {
-            Some((true, p.a, [p.a, p.b, q.a, q.b]))
+            Some((None, p.a, [p.a, p.b, q.a, q.b], false))
         } else if lq <= lp && lq <= NEEDLE && q_on_p {
-            Some((false, q.b, [q.a, q.b, q.a, q.b]))
+            Some((Some(j), q.b, [q.a, q.b, q.a, q.b], false))
         } else if lp < lq && lp <= NEEDLE && p_on_q {
-            Some((false, p.a, [p.a, p.b, p.a, p.b]))
+            Some((Some(i), p.a, [p.a, p.b, p.a, p.b], false))
+        } else if q_on_p && back_step(&chain, j) {
+            Some((Some(j), q.b, [q.b; 4], true))
         } else {
             None
         };
@@ -1196,19 +1205,28 @@ fn without_needles(mut chain: Vec<Piece>) -> Vec<Piece> {
             pts.iter().all(|x| (*x - at).length() <= NEEDLE)
         };
         match drop {
-            Some((both, base, pts)) if within(base, &pts) => {
+            Some((which, base, pts, step)) if step || within(base, &pts) => {
+                // The piece before a step ends, on its own circle, where the piece after it starts
+                // (where the step ended, within `STITCH_EPS`), so the curve keeps its vertex.
+                if step && let Some(p) = chain.get_mut(i) {
+                    p.seg = ending_at(p.seg, q.b);
+                }
                 // The first index left is the piece before them.
-                let first = if both {
-                    let (lo, hi) = (i.min(j), i.max(j));
-                    chain.remove(hi);
-                    chain.remove(lo);
-                    lo
-                } else {
-                    let k = if lq <= lp { j } else { i };
-                    chain.remove(k);
-                    k
+                let first = match which {
+                    None => {
+                        let (lo, hi) = (i.min(j), i.max(j));
+                        chain.remove(hi);
+                        chain.remove(lo);
+                        lo
+                    }
+                    Some(k) => {
+                        chain.remove(k);
+                        k
+                    }
                 };
-                anchor = Some(anchor.unwrap_or(base));
+                if !step {
+                    anchor = Some(anchor.unwrap_or(base));
+                }
                 steady = 0;
                 // Check the junction the drop made.
                 i = (first + chain.len() - 1) % chain.len().max(1);
@@ -1221,6 +1239,69 @@ fn without_needles(mut chain: Vec<Piece>) -> Vec<Piece> {
         }
     }
     chain
+}
+
+/// Whether piece `k` of `chain`, a closed curve, is a step back: it runs back along the piece
+/// before it, ending on it, and the piece after it runs back along it again from a point of it,
+/// its quarter points and middle on one of them (all within 2·`STITCH_EPS`; the caller checks
+/// the first two). The three run along one path, so without the step the curve covers the same
+/// points: the piece before it ends where the step ended, and the piece after it goes on from
+/// there. A step goes whatever its length, so it must lie on the path along its whole length,
+/// not only at its ends: an arc or line through five points spread evenly along it, each within
+/// 2·`STITCH_EPS` of a line or arc of a neighbour, cannot bow away from it between them by more
+/// than a small multiple of that (two circles that meet at three points coincide), whereas an
+/// arc of another radius between the same ends, its middle off by its sagitta difference, is
+/// kept. A needle cut part of the way ([`without_needles`]) leaves such a step.
+fn back_step(chain: &[Piece], k: usize) -> bool {
+    let n = chain.len();
+    if n < 4 {
+        return false;
+    }
+    let (Some(x), Some(y), Some(z)) = (
+        chain.get((k + n - 1) % n),
+        chain.get(k),
+        chain.get((k + 1) % n),
+    ) else {
+        return false;
+    };
+    let (sx, sy, sz) = (Seg::new(x.seg), Seg::new(y.seg), Seg::new(z.seg));
+    let (_, t_y) = sy.tangents();
+    let (t_z, _) = sz.tangents();
+    let on_path = |t: f64| {
+        let q = sy.at(t);
+        sx.distance(q).min(sz.distance(q)) <= 2.0 * STITCH_EPS
+    };
+    t_y.dot(t_z) <= -NEEDLE_COS
+        && sz.distance(y.seg.a) <= 2.0 * STITCH_EPS
+        && [0.25, 0.5, 0.75].into_iter().all(on_path)
+}
+
+/// `s` ending at `to`, a point on it (or within rounding of it): a line to `to`, or the arc of
+/// `s`'s circle from its start to `to`, turning the way `s` turns; a line where `to` lies within
+/// rounding before the start.
+fn ending_at(s: Segment, to: Vec2) -> Segment {
+    let bulge = match Seg::new(s).arc {
+        None => 0.0,
+        Some((c, _, _, sweep)) => {
+            let (u, w) = (s.a - c, to - c);
+            let ang = m::atan2(u.cross(w), u.dot(w));
+            let wrapped = ang + 2.0 * m::PI * sweep.signum();
+            if ang * sweep >= 0.0 {
+                m::tan(ang / 4.0)
+            } else if wrapped.abs() <= sweep.abs() {
+                // Past a half turn on an arc that long.
+                m::tan(wrapped / 4.0)
+            } else {
+                // Within rounding before its start: what is left is that short, a line.
+                0.0
+            }
+        }
+    };
+    Segment {
+        a: s.a,
+        b: to,
+        bulge,
+    }
 }
 
 /// Groups closed curves into regions: counter-clockwise curves are outer boundaries,

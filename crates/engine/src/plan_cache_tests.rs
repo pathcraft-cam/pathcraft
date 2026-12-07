@@ -90,10 +90,11 @@ fn an_edit_of_the_last_operation_plans_only_it_again() {
     assert!(texts(&fed).contains("F900"));
     assert_eq!(fed, fresh(std::slice::from_ref(&feed)));
 
-    // Its tabs: the strategy reads them.
+    // Its direction: the strategy reads it. (Not its tabs: the setup's `verify_part`, the finished
+    // plate with its two tabs, holds the job to them; a conventional cut sweeps the same band.)
     let tabs = (
         "outline",
-        json!({ "kind": { "profile": { "tabs": { "count": 3 } } } }),
+        json!({ "kind": { "profile": { "direction": "conventional" } } }),
     );
     ok(
         &mut ctx,
@@ -577,10 +578,11 @@ fn the_bounds_drop_the_least_recently_used_plan() {
     assert_eq!(session.len(), MAX_PLANS);
 }
 
-/// Rest machining, a pocket's feed modulation and drop-cutter finishing read the material;
-/// nothing else does.
+/// Pockets (which skip the levels the earlier operations cleared), Z-level rest machining and
+/// drop-cutter finishing read the material; facing, profile, drill, waterline and a plain
+/// Z-level do not.
 #[test]
-fn only_rest_machining_feed_modulation_and_dropcutter_read_the_material() {
+fn only_pockets_rest_machining_and_dropcutter_read_the_material() {
     let reads = |v: Value| {
         let kind: OpKind = serde_json::from_value(v.clone()).unwrap();
         (v, pathcraft_strategy::reads_material(&kind))
@@ -590,7 +592,7 @@ fn only_rest_machining_feed_modulation_and_dropcutter_read_the_material() {
         (json!({ "profile": {} }), false),
         (json!({ "drill": {} }), false),
         (json!({ "waterline": {} }), false),
-        (json!({ "pocket": {} }), false),
+        (json!({ "pocket": {} }), true),
         (json!({ "pocket": { "rest": true } }), true),
         (json!({ "pocket": { "feed_modulation": true } }), true),
         // The shank and the holder clear the material (`dropcutter::body`).
