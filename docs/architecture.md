@@ -1694,8 +1694,8 @@ operations whose lines hold its blocking findings; the setup's others read "not 
 **The inspector** (`editors.rs`, `editors/`) shows the selected element and changes it, and nothing
 else: no state of the job as a whole, of another element, or a list of what the job tree lists. Its
 actions are those that change the selected element: its form with *Apply* and *Cancel*, its modes
-(*Select geometry*), what fills its fields (a part's placement presets, the library's feeds for an
-operation, *Reset from library* for a tool), and the selected element's own entry in the user's tool
+(*Select geometry*), what fills its fields (the library's feeds for an operation, *Reset from
+library* for a tool), and the selected element's own entry in the user's tool
 library, which is the same tool or preset kept outside the job (*Update library tool*, *Save feeds
 to library*, after a prompt and outside the job's undo; the library as a whole is managed in its own
 window). It runs no tool of the ribbon (no Calculate, no Export), deletes nothing (the tree does)
@@ -1703,7 +1703,10 @@ and creates nothing but the new element whose editor it is. It may point to wher
 element is shown at length (a program's G-code and Verify tabs), running no command. A collection's
 heading (Tools, Parts, a setup's Operations) shows its name and count, since its rows are the list;
 a Program's inspector shows its state, its files and, while export is locked, why: a program is a
-result of its setup, so its inspector changes nothing (`editors/nodes.rs`, `export_tests.rs`). What
+result of its setup, so its inspector changes nothing (`editors/nodes.rs`, `export_tests.rs`). A
+part's inspector holds what describes the part, its pose typed (position and rotation); the tools
+that place it act on the selected part from the Geometry tab (*Place* on the stock, *Arrange*,
+*Lay flat*, *Move / turn*), disabled with the reason without one (`placement.rs`, `arrange.rs`). What
 a field, a heading or a group is for is in its tooltip and description (a field's hint first in its
 label's tooltip), and only errors, warnings and states (out of date, switched off, linked or
 changed, unsaved) are lines of their own (`form.rs`, `ribbon_tests.rs`).

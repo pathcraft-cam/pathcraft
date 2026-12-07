@@ -1,5 +1,7 @@
-//! Placement (M2b.16, UX-9 of the UI review, D59): the part inspector's presets that place a
-//! part on the selected setup's stock, drawn as a picker (M2c.8, `placement/picker.rs`), and
+//! Placement (M2b.16, UX-9 of the UI review, D59): the presets of the Geometry tab's *Place*
+//! group (M2g.14) that place the selected part on the selected setup's stock, drawn as a picker
+//! (M2c.8, `placement/picker.rs`) with *Centre on the stock top* and *Part zero on the origin*
+//! beside it, and
 //! the notices for a part outside its setup's stock and a stock larger than the machine's
 //! travel.
 //!
@@ -21,10 +23,8 @@
 //! coordinate of the transform is rounded to 0.0001 mm, so the job file reads as typed.
 
 use crate::Shell;
-use crate::icons::Icon;
 use crate::messages::code;
 use crate::theme;
-use crate::theme::ActionButton;
 use crate::units::Units;
 use crate::view3d::ViewState;
 use crate::view3d::scene::Bounds;
@@ -93,10 +93,13 @@ pub enum Preset {
     Origin,
 }
 
-/// How the placement picker is used: the tooltip of its group's title (M2d.3; a note under the
-/// picker before).
-pub const PICKER_ABOUT: &str = "Click a spot for X and Y, a level for Z: each moves the part \
-     along those axes only. A filled one is where the part sits now.";
+/// The Geometry tab's group of the presets (M2g.14).
+pub const PLACE_GROUP: &str = "Place";
+
+/// How the placement picker is used, in each cell's tooltip.
+pub const PICKER_ABOUT: &str = "Seen from above on the left (the back at the top) for X and Y, \
+     from the front on the right for Z: each spot moves the selected part along those axes only. \
+     A filled one is where the part sits now.";
 
 pub const BACK_LEFT: &str = "Place: back left corner";
 pub const BACK: &str = "Place: middle of the back";
@@ -119,6 +122,31 @@ const GRID_LABELS: [[&str; 3]; 3] = [
     [LEFT, CENTRE, RIGHT],
     [BACK_LEFT, BACK, BACK_RIGHT],
 ];
+
+/// What a preset of the *Place* group does, in a sentence that holds for any part: the start
+/// of its tooltip on the ribbon (`crate::ribbon::what`); [`Preset::what`] says it for the
+/// selected part.
+pub fn what(label: &str) -> Option<&'static str> {
+    let p = Preset::all().find(|p| p.label() == label)?;
+    Some(match p {
+        Preset::Xy { .. } => {
+            "Moves the selected part in X and Y to this place on the selected setup's stock, \
+             seen from above; its height stays"
+        }
+        Preset::Z(_) => {
+            "Moves the selected part in Z to this level of the selected setup's stock, seen \
+             from the front; X and Y stay"
+        }
+        Preset::CentreOnTop => {
+            "Centres the selected part on the selected setup's stock in X and Y, its top on \
+             the stock's top"
+        }
+        Preset::Origin => {
+            "Puts the selected part's own zero (0, 0, 0 in its file) on the selected setup's \
+             coordinate origin"
+        }
+    })
+}
 
 /// The prefix of the picker's labels, which the words of a summary leave out.
 const PLACE: &str = "Place: ";
@@ -605,19 +633,38 @@ impl Shell {
         })
     }
 
-    /// The part inspector's presets (above its editor), the picker and its two buttons: each
-    /// one `job.edit` of the part's transform. `dirty` says the part's editor holds values not
-    /// applied yet: a preset would replace them, so it waits.
-    pub(crate) fn placement_ui(&mut self, ui: &mut Ui, index: usize, part: &Value, dirty: bool) {
-        let id = part["id"].as_str().unwrap_or_default().to_owned();
-        let placing = self.placing(&id).and_then(|p| {
-            if dirty {
-                Err("Apply the part's changed fields first (Apply part)".to_owned())
-            } else {
-                Ok(p)
-            }
+    /// What the Geometry tab's *Place* group acts on (M2g.14): the selected part (its index
+    /// in the job and its value) and what its presets need, or why they cannot run. The
+    /// reasons are the Arrange group's (`Shell::arrange_target`: no job, no part selected,
+    /// its fields changed and not applied), then *Move / turn* on, then [`Shell::placing`]'s.
+    pub(crate) fn place_target(&self) -> Result<(usize, Value, Placing), String> {
+        let t = self.arrange_target()?;
+        if self.move_turn_mode().is_some() {
+            return Err(
+                "Moving now: Done or Cancel in the 3D view first (the move was worked out from \
+                 where the part is)"
+                    .to_owned(),
+            );
+        }
+        let j = self.ws.job.as_ref().ok_or("Open a job first")?;
+        let i = j
+            .position("parts", &t.part)
+            .ok_or("Select a part first, in the job tree or the 3D view")?;
+        let part = j.job["parts"][i].clone();
+        Ok((i, part, self.placing(&t.part)?))
+    }
+
+    /// The Geometry tab's *Place* group (M2g.14): the picker and its two buttons, acting on
+    /// the selected part, each one `job.edit` of its transform. Without a part they can place,
+    /// they are disabled with the reason in their tooltips (D62).
+    pub(crate) fn place_group(&mut self, ui: &mut Ui) {
+        let target = self.place_target();
+        let part = target.as_ref().ok().map(|(_, p, _)| p);
+        let drawing = part.is_some_and(|p| {
+            p["source"]["format"]
+                .as_str()
+                .is_some_and(|f| matches!(f, "dxf" | "svg"))
         });
-        let several = self.setups.len() > 1;
         let register = self
             .ws
             .job
@@ -626,76 +673,69 @@ impl Shell {
             .and_then(|(j, i)| j.setups().get(i)?["wcs"]["register"].as_str())
             .unwrap_or("the work offset")
             .to_owned();
-        let drawing = part["source"]["format"]
-            .as_str()
-            .is_some_and(|f| matches!(f, "dxf" | "svg"));
-        let title = match &placing {
-            Ok(p) => format!("Place on the stock of {}", p.setup),
-            Err(_) => "Place on the stock".to_owned(),
-        };
-        let mut clicked = None;
-        // How the picker is used, and a drawing's flatness, in the title's tooltip (M2d.3); that
-        // the part moves for every setup, and why the presets cannot be used, stay in view.
-        let mut about = PICKER_ABOUT.to_owned();
+        // Which stock, once there are two setups; a drawing's flatness.
+        let mut about = String::new();
+        if let Ok((_, _, p)) = &target
+            && self.setups.len() > 1
+        {
+            about.push_str(&format!(
+                "\nOn the stock of setup {}, the selected one; the part moves for every setup.",
+                p.setup
+            ));
+        }
         if drawing {
             about.push_str(
-                "\n\nA drawing is flat: its top and bottom are its plane; its depth comes from \
-                 its operations.",
+                "\nA drawing is flat: its top and bottom are its plane; its depth comes from its \
+                 operations.",
             );
         }
-        theme::group_about(ui, Some(Icon::Part), &title, Some(&about), |ui| {
-            match &placing {
-                Ok(_) if several => {
-                    theme::hint(
-                        ui,
-                        "The selected setup's stock; the part moves for every setup.",
-                    );
-                }
-                Ok(_) => {}
-                Err(why) => {
-                    theme::hint(ui, why.clone());
-                }
-            }
-            let enabled = placing.is_ok();
-            let why = placing.as_ref().err();
+        let why = target.as_ref().err().map(String::as_str);
+        let mut clicked = None;
+        theme::ribbon_group(ui, PLACE_GROUP, |ui| {
             let tip = |preset: Preset| {
                 format!(
-                    "{}\n{}",
+                    "{}\n{PICKER_ABOUT}{about}\n{}",
                     preset.what(drawing, &register),
                     crate::actions::tooltip(preset.label()).unwrap_or_default()
                 )
             };
             let at = |preset: Preset| {
-                placing
+                target
                     .as_ref()
-                    .is_ok_and(|p| sits(preset, &p.part.bounds, &p.stock))
+                    .is_ok_and(|(_, _, p)| sits(preset, &p.part.bounds, &p.stock))
             };
             let look = picker::Look {
-                enabled,
+                enabled: target.is_ok(),
                 drawing,
-                why: why.map(String::as_str),
+                why,
             };
-            let id = egui::Id::unique(("placement picker", index));
+            let id = egui::Id::unique("pathcraft_place_picker");
             clicked = picker::picker(ui, id, &look, &at, &tip);
-            ui.horizontal_wrapped(|ui| {
+            theme::ribbon_stack(ui, |ui| {
                 for preset in Preset::BUTTONS {
-                    let mut b = ActionButton::new(preset.label()).small();
-                    if preset == Preset::CentreOnTop {
-                        b = b.primary();
-                    }
-                    let r = ui.add_enabled(enabled, b);
-                    let r = match why {
-                        None => r.on_hover_text(tip(preset)),
-                        Some(why) => r.on_disabled_hover_text(format!("{}\n{why}", tip(preset))),
+                    // After what it does ([`what`]): the work offset the origin is, which
+                    // stock, a drawing's flatness.
+                    let mut note = match preset {
+                        Preset::Origin => format!("The coordinate origin is {register}."),
+                        _ => String::new(),
                     };
-                    if r.clicked() {
+                    note.push_str(&about);
+                    let note = note.trim_start().to_owned();
+                    if crate::ribbon::ribbon_button_note(
+                        ui,
+                        preset.label(),
+                        crate::ribbon::Size::Small,
+                        theme::Tone::Normal,
+                        why.map_or(Ok(()), Err),
+                        (!note.is_empty()).then_some(note.as_str()),
+                    ) {
                         clicked = Some(preset);
                     }
                 }
             });
         });
-        if let (Some(preset), Ok(p)) = (clicked, placing) {
-            self.place(index, part, preset, &p);
+        if let (Some(preset), Ok((i, part, p))) = (clicked, &target) {
+            self.place(*i, part, preset, p);
         }
     }
 

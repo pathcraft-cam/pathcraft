@@ -1421,15 +1421,6 @@ impl Shell {
         ui.add_space(theme::space::XS);
         let fields = part_fields();
         let place = Place::At(format!("/parts/{i}"));
-        // The presets (M2b.16) first: placing the part on the stock is what most imports need.
-        // They wait while the editor holds values not applied, the unsaved changes its footer
-        // states (a preset would replace them).
-        let dirty = self
-            .ws
-            .forms
-            .get(&key)
-            .is_some_and(|f| f.source == part && f.changed());
-        self.placement_ui(ui, i, &part, dirty);
         let built = self.form_ui(ui, &key, &part, &fields, &place, "Apply part");
         if let Some(new) = built {
             self.patch_checked(&key, &fields, &place, &part, &new, &format!("part {id}"));
