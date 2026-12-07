@@ -787,5 +787,6 @@ The parts: 01-block, 02-wide-plate, 03-inch-block, 04-offset-wcs and 05-two-tool
 oracle report does not pass (any `block` finding); any diagnostic is an error; any metric is
 worse than its floor; or any floor of a part in the tree is weaker than on `main` or `HEAD`, or
 removed (floors only rise; checked against `git show
-main:corpus/...` and `git show HEAD:corpus/...`). `cargo xtask floors --check` runs the last
-check alone.
+main:corpus/...` and `git show HEAD:corpus/...`), unless the part's `lowered` list records that
+lowering with the decision that approved it (D86; corpus/README.md). `cargo xtask floors --check`
+runs the last check alone.
