@@ -926,6 +926,54 @@ fn merging_pieces_keep_every_higher_sweep_first() {
     );
 }
 
+/// Under `keep_down` a rest pocket links the levels of a piece where its way across stays in
+/// what is cut: for every link, the material left at the level's depth by the rough and the rest
+/// pass's chains up to the link's own stays a tool radius off its way across (read on the
+/// in-process material, not on the areas the pocket keeps), and the link goes down a level.
+#[test]
+fn rest_keep_down_links_run_only_through_what_is_cut() {
+    let (rough, mut c) = after_rough(vec![square()], 6.0, 2.0);
+    c.keep_down = true;
+    let p = plan(&pocket(true, PocketPattern::Offset), &c).unwrap();
+    assert!(!p.toolpath.links.is_empty());
+    for l in &p.toolpath.links {
+        let chain = &p.toolpath.chains[l.after];
+        let end = *chain.points.last().unwrap();
+        let next = p.toolpath.chains[l.after + 1].points[0];
+        assert!(next.z < end.z - 1e-9);
+        let upto = Toolpath {
+            chains: p.toolpath.chains[..=l.after].to_vec(),
+            links: Vec::new(),
+            ..p.toolpath.clone()
+        };
+        let section = InProcess::new(
+            OP,
+            stock(),
+            vec![cut(0, 6.0, &rough.toolpath), cut(1, 2.0, &upto)],
+        )
+        .regions_at(UnitVec3::Z, end.z + 0.01, 1e-3)
+        .unwrap();
+        let (from, to) = (Vec2::new(end.x, end.y), Vec2::new(next.x, next.y));
+        for k in 0..=40 {
+            let q = from + (to - from) * (k as f64 / 40.0);
+            for r in &section {
+                assert!(!r.contains(q), "{q:?} in material");
+                let near = std::iter::once(r.outer())
+                    .chain(r.holes())
+                    .flat_map(|b| {
+                        let mut pts = b.linearize(1e-4, 1_000_000).unwrap();
+                        pts.push(pts[0]);
+                        pts.windows(2)
+                            .map(|w| seg_dist(q, w[0], w[1]))
+                            .collect::<Vec<_>>()
+                    })
+                    .fold(f64::INFINITY, f64::min);
+                assert!(near >= 1.0 - 2e-3, "{q:?}: material {near} away");
+            }
+        }
+    }
+}
+
 /// The leftover pieces K a rest pass at `z` clears in `region` after `cuts` (the opening of the
 /// leftover by `leftover::TOL`, crumbs left out), as a set to measure distances to.
 fn kept_at(region: &Region, cuts: Vec<Arc<Cut>>, z: f64) -> leftover::Near {
