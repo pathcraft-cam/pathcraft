@@ -153,6 +153,10 @@ const SCREENS: &[&str] = &[
     // Preview readability (M2b.21): the same two operations calculated, the profile alone
     // (chosen from its row's menu in the job tree).
     "operation-alone",
+    // The view cube (M2g.11 to M2g.13): the calculated pocket job, the pointer on the cube's
+    // top front edge with its tooltip; and the cube's menu open.
+    "view-cube",
+    "view-cube-menu",
     // Collapsible panels (M2b.9): the calculated job with the bottom panel collapsed to its
     // tabs, and with every panel collapsed.
     "bottom-collapsed",
@@ -407,6 +411,11 @@ fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.h.get_by_label("Stepover (× Ø)").scroll_to_me();
             s.h.run();
         }
+        "view-cube" => {
+            s.h.get_by_label("Top front").hover();
+            s.h.run();
+        }
+        "view-cube-menu" => s.click(pathcraft_ui_egui::view3d::VIEW_OPTIONS),
         // Playback at a step of the second operation, at the drawing size.
         "playback" => {
             s.click("Simulate");
@@ -639,9 +648,8 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Calculate all");
             s.click("Program of top");
         }
-        "calculated" | "picked-segment" | "job-overview" | "selection-filter" => {
-            s.click("Calculate all")
-        }
+        "calculated" | "picked-segment" | "job-overview" | "selection-filter" | "view-cube"
+        | "view-cube-menu" => s.click("Calculate all"),
         "bottom-collapsed" | "panels-collapsed" => {
             use pathcraft_ui_egui::panels;
             s.click("Calculate all");

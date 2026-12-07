@@ -1776,13 +1776,15 @@ tree (*Top*, *Top front*, *Iso* for the top front right corner), the triad's arr
 centre, and the banners over the canvas keep out of its square (`triad_rect`, `banner_rect`). Its
 arrows turn the view 90° about Z or tilt it 90° (no roll), and its menu (*View options*) holds
 *Isometric*, *Fit all* and *Fit selection* (M2g.12); a move eases over a fraction of a second where
-egui animates, at once where it does not. The keys F and 1 to 4 stay. Picking runs no command; a
-click runs one only in *Lay flat* (below). Outside the geometry mode nothing filters what a click
-and the hover pick: the pick rules decide. The selection filter (owner, 2026-12-06) lives in the
-geometry mode: its banner shows one chip per kind of `view3d::filter::PickKind` the operation can
-use (a drill's circles and contours; circles are the drawing's full circles as `view.scene`'s
-`curve_circles` marks them, the ones drill drills), all on at the start of each choosing, none with
-one usable kind; a chip switched off leaves its kind out of the click, the hover and the keyboard
+egui animates, at once where it does not. On a canvas narrower than 480 points its arrows and
+menu show only while the pointer is over it, and stay buttons in the accessibility tree (M2g.13).
+The keys F and 1 to 4 stay. Picking runs no command; a click runs one only in *Lay flat* (below).
+Outside the geometry mode nothing filters what a click and the hover pick: the pick rules decide.
+The selection filter (owner, 2026-12-06) lives in the geometry mode: its banner shows one chip per
+kind of `view3d::filter::PickKind` the operation can use (a drill's circles and contours; circles
+are the drawing's full circles as `view.scene`'s `curve_circles` marks them, the ones drill
+drills), all on at the start of each choosing, none with one usable kind; a chip switched off
+leaves its kind out of the click, the hover and the keyboard
 (`view3d/filter.rs`). An operation's geometry is never typed: *Select geometry* in its editor starts
 a selection mode in which a click on a contour of its part adds or removes it, and the mode's *Done*
 puts the choice into the editor's form, which the editor's *Apply* sends as one edit, one undo step;
