@@ -922,6 +922,11 @@ Items that belong to no work package yet. Remove an item when a package takes it
   (`MAX_FEED_SAMPLES` caps feed modulation with `too_large`).
 - A Z-level rest's time is dominated by the section (`regions_at`) when the earlier cuts are
   rounded, which gets no reuse.
+- Keep-down links for pocket levels and rest pieces: a rest pocket cuts each piece down through
+  its levels before the next (`pocket::order`), but linking still retracts to `safe_z` after
+  every chain, so a piece's levels cost one retract each. Staying down from a piece's level to
+  the next (as M2g.1's keep-down links do for drop-cutter and waterline) needs the depth-first
+  order and would save most of the remaining retracts.
 - A plain pocket skips only its top levels that hold no material within its tool's reach
   (`pocket::Cleared`). A level the earlier operations cleared in part is cut whole: dropping
   the passes whose sweep meets no material is safe by the same argument but needs a test of a
