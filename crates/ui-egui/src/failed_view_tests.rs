@@ -8,7 +8,6 @@ use crate::bottom_tests::block_job;
 use crate::bottom_tests::click;
 use crate::bottom_tests::open;
 use crate::bottom_tests::ui;
-use crate::empty_state::Next;
 use crate::findings::Finding;
 use crate::findings::Level;
 use crate::harness::Harness;
@@ -116,9 +115,9 @@ fn a_failing_calculation_is_drawn_dimmed_with_its_findings_marked() {
     let marks = expected_marks(&h);
     assert!(marks.iter().any(|m| m.blocking));
     assert_eq!(h.state().view().marks(), marks.as_slice());
-    // The canvas says what it is and what to do.
-    assert_eq!(h.state().next_step(), Some(Next::Findings));
-    h.get_by_label("The program did not pass verification");
+    // The canvas says what it is; the program bar says the verdict (M2g.10).
+    assert_eq!(h.state().next_step(), None);
+    h.get_by_label_contains(crate::program_bar::VERIFICATION_FAILED);
     h.get_by_label_contains("Program that failed verification, drawn dimmed: ");
     // The strip names the operation failed, not out of date (M4).
     h.get_by_label_contains(
@@ -311,8 +310,8 @@ fn an_edit_dims_the_path_until_it_is_calculated_again() {
     assert!(v.out_of_date() && v.dimmed());
     let cut = usize::from(MoveClass::Cut.id());
     assert_eq!(v.line_palette()[cut], dim(buffers::palette()[cut]));
-    assert_eq!(h.state().next_step(), Some(Next::OutOfDate));
-    h.get_by_label("Out of date: the job changed since this calculation");
+    // The program bar says it (M2g.10); a feed changes no plan (M2g.3).
+    h.get_by_label("To verify: post and verify it again");
 
     // Undone, the job is the calculated one again.
     click(&mut h, "Job");
@@ -333,12 +332,12 @@ fn an_edit_dims_the_path_until_it_is_calculated_again() {
     let v = h.state().view();
     assert!(v.failed().is_some() && v.out_of_date() && v.dimmed());
     assert!(v.marks().is_empty());
-    assert_eq!(h.state().next_step(), Some(Next::OutOfDate));
-    // The note's button calculates the setup, as the ribbon's Calculate setup does.
-    click(&mut h, crate::empty_state::CALCULATE);
+    h.get_by_label("To verify: post and verify it again");
+    // The program bar's Calculate calculates the setup (M2g.10).
+    click(&mut h, "Calculate all");
     let v = h.state().view();
     assert!(!v.out_of_date());
     assert!(v.failed().is_some(), "it still fails: the clamp is there");
     assert!(!v.marks().is_empty());
-    assert_eq!(h.state().next_step(), Some(Next::Findings));
+    h.get_by_label_contains(crate::program_bar::VERIFICATION_FAILED);
 }

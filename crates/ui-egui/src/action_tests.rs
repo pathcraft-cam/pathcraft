@@ -376,7 +376,7 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Apply operation");
     s.click("Geometry");
     s.pick_file("Import part…", BLOCK_PATH);
-    // A second setup with a facing pass: the Toolpaths tab's Calculate setup shows only while
+    // A second setup with a facing pass: the program bar's Calculate setup shows only while
     // the job has more than one setup (M2b.19; with one, Calculate all is the same action).
     s.click("Job");
     s.click("Add setup");
@@ -405,26 +405,27 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Setup top");
     s.choose("Verify against part", "block");
     s.click("Apply setup");
-    // Nothing calculated yet: the Toolpaths tab's Calculate setup (the status bar has no
-    // button, D62).
-    s.click("Toolpaths");
+    // Nothing calculated yet: the program bar's Calculate setup (the status bar has no
+    // button, D62; M2g.10).
     s.click("Calculate setup");
-    // An edit leaves the failing program out of date: the 3D view's empty state calculates
-    // the setup again (M2b.10), then points to the findings.
+    // An edit leaves the failing program out of date: the bar calculates the setup again,
+    // and its verdict points to the findings (no command).
     edit_feed(s, "990");
-    s.click(crate::empty_state::CALCULATE);
-    s.click(crate::empty_state::FINDINGS);
-    // Out of date again: the strip's Calculate all.
+    s.click("Calculate setup");
+    let verdict = s.shell().program_bar().map(|b| b.state).unwrap_or_default();
+    assert!(
+        verdict.starts_with(crate::program_bar::VERIFICATION_FAILED),
+        "{verdict}"
+    );
+    s.click(&verdict);
+    // Out of date again: the bar's Calculate all.
     edit_feed(s, "980");
     s.click("Calculate all");
     // Out of date again: Export asks first (D61); *Recalculate* fails verification and exports
     // nothing.
     edit_feed(s, "970");
-    s.click("Export");
     s.click("Export G-code…");
     s.click(crate::export::RECALCULATE);
-    s.click("Toolpaths");
-    s.click("Calculate setup");
     s.click("Calculate all");
     // Locate on a finding opens playback of the failing program at its step (M2b.13), with
     // the oracle's stocks there; the same from a message at a finding's point.
@@ -525,7 +526,7 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click(crate::editors::SHOW_GCODE);
     s.click(crate::editors::SHOW_REPORT);
 
-    // Simulate, the 3D view's (D62, M2f.6).
+    // Simulate, the program bar's (M2g.10).
     s.click(crate::view3d::SIMULATE);
     s.click("Close playback");
     s.click("Job");
@@ -545,7 +546,6 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Simulated stock");
     s.click("Close playback");
 
-    s.click("Export");
     dialog.pick("/w/out.nc");
     s.click("Export G-code…");
     // The toast names the file written; *Show folder* asks the file manager (M2b.23).

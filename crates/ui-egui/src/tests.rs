@@ -12,7 +12,6 @@ fn the_shell_shows_every_region_of_the_layout() {
     for tab in RibbonTab::ALL {
         h.get_by_label(tab.label());
     }
-    h.get_by_label("Calculate all");
     h.get_by_label("Job status: no job open");
     // The left panel is the job tree (M2b.17); the strip has no setup selector any more.
     h.get_by_label("Job tree");
@@ -29,10 +28,11 @@ fn the_shell_shows_every_region_of_the_layout() {
         "Machine: none",
         "Dialect: none",
         "Axes: none",
-        "Export locked: no job open",
     ] {
         h.get_by_label(item);
     }
+    // The export state is the program bar's (M2g.10), which shows while a job has a setup.
+    assert!(h.query_by_label("Export locked: no job open").is_none());
 
     // Ribbon above the 3D view, the bottom panel below it, the status bar at the bottom; left
     // panel, 3D view and inspector from left to right.
@@ -63,15 +63,15 @@ fn the_theme_is_dark() {
 }
 
 #[test]
-fn tabs_switch_and_the_strip_stays() {
+fn tabs_switch() {
     let mut h = harness(shell());
     assert_eq!(h.state().ribbon_tab(), RibbonTab::Job);
     for tab in RibbonTab::ALL {
         h.get_by_label(tab.label()).click();
         h.run();
         assert_eq!(h.state().ribbon_tab(), tab);
-        // The strip beside the tabs is visible on every tab.
-        h.get_by_label("Calculate all");
+        // No strip beside the tabs: calculating is the program bar's (M2g.10).
+        assert!(h.query_by_label("Calculate all").is_none());
     }
     h.get_by_label("No job open: create or open one in the Job tab");
     h.get_by_label("G-code").click();
@@ -80,14 +80,13 @@ fn tabs_switch_and_the_strip_stays() {
     h.get_by_label("No program yet: open a job with a setup and Calculate it");
 }
 
+/// Without a job there is no program and no program bar (M2g.10).
 #[test]
-fn calculate_all_is_disabled_without_a_job() {
+fn no_program_bar_without_a_job() {
     let h = harness(shell());
-    assert!(
-        h.get_by_label("Calculate all")
-            .accesskit_node()
-            .is_disabled()
-    );
+    assert!(h.state().program_bar().is_none());
+    assert_eq!(h.state().regions().program_bar, egui::Rect::NOTHING);
+    assert!(h.query_by_label("Calculate all").is_none());
 }
 
 /// The shell reaches the engine only through its dispatch, and the Commands tab shows each

@@ -19,9 +19,10 @@
 //! **While one runs** ([`Shell::busy`]) no other command runs, since the dispatcher would make
 //! the window wait for the long one:
 //! - the regions with actions are disabled, with the running command as the reason in their
-//!   tooltips ([`Shell::busy_region`], [`reason`]): the ribbon's groups and the strip's
-//!   *Calculate all*, the job tree, the inspector, the Verify and Messages tabs, the canvas's
-//!   buttons and *Simulate*. The status bar shows what runs and for how long ([`Shell::busy_status`]).
+//!   tooltips ([`Shell::busy_region`], [`reason`]): the ribbon's groups, the program bar's
+//!   buttons, the job tree, the inspector, the Verify and Messages tabs and the canvas's
+//!   buttons. The status bar and the program bar show what runs and for how long
+//!   ([`Shell::busy_status`]).
 //! - Frames keep drawing; the camera, the tabs, the panels, the G-code and the Commands stay
 //!   live. Playback's clock waits, and the 3D view reloads once the command is done.
 //! - A shortcut that would run a command says why it did not (`command_running`); files

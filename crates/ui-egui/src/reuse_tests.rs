@@ -42,7 +42,6 @@ fn a_calculation_runs_the_pipeline_once_for_its_view_and_its_export() {
     click(&mut h, "Calculate all");
     assert!(h.state().verdict("top").unwrap().passed());
     assert_eq!(runs(), 1);
-    click(&mut h, "Export");
     let from = h.state().log().len();
     pick_file(&mut h, "Export G-code…", "/out/block.nc");
     assert!(h.state().log()[from..].iter().any(|r| r.id == "job.run"));

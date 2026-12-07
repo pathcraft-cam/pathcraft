@@ -62,15 +62,6 @@ use scene::Scene;
 use serde_json::Value;
 use std::sync::Arc;
 
-/// What the user asked the view for that needs a command. The view never asks to be reloaded:
-/// the shell runs `view.scene` again whenever the job, a calculation or the selected setup
-/// changed (M2b.21 removed *Reload view*).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ViewAction {
-    /// Start playback: `sim.stock` with the path.
-    Simulate,
-}
-
 /// The codes of `view.scene` diagnostics the view does not list above the canvas: the part's
 /// size is in the status bar, and that the job has no setup (`job_frame`) or the setup no
 /// toolpath (`no_toolpath`) is what the shell's empty state on the canvas says, with what to
@@ -94,13 +85,13 @@ pub const ORIGIN_COLORS: [egui::Color32; 3] = [
     egui::Color32::from_rgb(96, 150, 240),
 ];
 
-/// The view's playback button (M2b.22): its one home, since playing a program back is the 3D
-/// view's (D62, M2f.6: the ribbon has no Simulation tab).
+/// The playback's button (M2b.22): its home is the program bar (M2g.10), the playback itself
+/// the 3D view's (D62).
 pub const SIMULATE: &str = "Simulate";
 /// What *Simulate* does, its tooltip's first line.
-pub const SIMULATE_ABOUT: &str = "Plays the program the 3D view shows back, cutting the stock \
-    as the verifier does; the bar at the foot of the 3D view holds the program by operation, \
-    play, step, speed and the simulated stock";
+pub const SIMULATE_ABOUT: &str = "Plays the program the bar shows back in the 3D view, \
+    cutting the stock as the verifier does; the playback bar over the canvas holds the program \
+    by operation, play, step, speed and the simulated stock";
 
 /// The legend's choice of the operations shown (M2b.21), and its first entry.
 pub const OPERATIONS: &str = "Operations shown";
@@ -1108,11 +1099,12 @@ impl View3d {
         (mask & !preview) | sim
     }
 
-    /// Draws the view into `ui`; returns what needs a command. The rows above the canvas (the
-    /// view's buttons, playback, the legend, notes) get the height the canvas's least size
+    /// Draws the view into `ui`. It never asks to be reloaded: the shell runs `view.scene` again
+    /// whenever the job, a calculation or the selected setup changed. The rows above the canvas
+    /// (the view's heading, the playback's error, the legend, notes) get the height the canvas's least size
     /// leaves (`theme::size::canvas_min`) and scroll beyond it, so the canvas keeps its size
     /// (M2b.8).
-    pub fn ui(&mut self, ui: &mut Ui) -> Option<ViewAction> {
+    pub fn ui(&mut self, ui: &mut Ui) {
         let least = crate::theme::size::canvas_min(ui.ctx().content_rect().size()).y;
         let rows = match self.state {
             // An empty canvas keeps its least size too: the shell's empty state is drawn on it.
@@ -1121,25 +1113,16 @@ impl View3d {
             }
             _ => ui.available_height(),
         };
-        let (loaded, action) = egui::ScrollArea::vertical()
+        let loaded = egui::ScrollArea::vertical()
             .id_salt("view_rows")
             .max_height(rows)
             .auto_shrink([false, true])
             .show(ui, |ui| self.rows_ui(ui))
             .inner;
         match loaded {
-            Some(l) => {
-                self.canvas_ui(ui, &l);
-                action
-            }
-            None if matches!(self.state, ViewState::Empty) => {
-                self.empty_canvas_ui(ui);
-                action
-            }
-            None => {
-                self.rect = None;
-                action
-            }
+            Some(l) => self.canvas_ui(ui, &l),
+            None if matches!(self.state, ViewState::Empty) => self.empty_canvas_ui(ui),
+            None => self.rect = None,
         }
     }
 
@@ -1155,48 +1138,30 @@ impl View3d {
     }
 
     /// The rows above the canvas; the scene to draw when there is one.
-    fn rows_ui(&mut self, ui: &mut Ui) -> (Option<Box<Loaded>>, Option<ViewAction>) {
-        let mut action = None;
-        use crate::icons::Icon;
-        use crate::theme::ActionButton;
-        // The view's orientation and fitting are the view cube's (M2g.11, M2g.12), and what is
-        // shown the job tree's eyes (M2g.2): the row keeps its heading and Simulate.
+    fn rows_ui(&mut self, ui: &mut Ui) -> Option<Box<Loaded>> {
+        // The view's orientation and fitting are the view cube's (M2g.11, M2g.12), what is
+        // shown the job tree's eyes (M2g.2), and *Simulate* the program bar's (M2g.10): the row
+        // keeps its heading.
         ui.horizontal_wrapped(|ui| {
             crate::theme::heading(ui, "3D view");
-            crate::theme::divider(ui);
-            let has_path = self.has_path();
-            // While a long command runs, Simulate waits for it (M2e.8).
-            let busy = crate::busy::reason(ui.ctx());
-            let enabled = has_path && busy.is_none();
-            let r = ui.add_enabled(enabled, ActionButton::new(SIMULATE).icon(Icon::Simulate));
-            r.ctx
-                .accesskit_node_builder(r.id, |node| node.set_description(SIMULATE_ABOUT));
-            let r = match busy {
-                _ if enabled => r.on_hover_text(format!("{SIMULATE_ABOUT}\nRuns sim.stock")),
-                Some(why) => r.on_disabled_hover_text(why),
-                None => r.on_disabled_hover_text("Calculate the program first"),
-            };
-            if r.clicked() {
-                action = Some(ViewAction::Simulate);
-            }
         });
         // The playback's bar is drawn over the canvas (M2b.22); why it did not open is said here.
         self.playback_error_ui(ui);
         let loaded = match &self.state {
             ViewState::NoJob => {
                 ui.weak("No job open");
-                return (None, action);
+                return None;
             }
             ViewState::Empty => {
                 for n in &self.notes {
                     ui.weak(n);
                 }
                 // The canvas, empty, is drawn below the rows (`empty_canvas_ui`).
-                return (None, action);
+                return None;
             }
             ViewState::Failed(e) => {
                 ui.colored_label(ui.visuals().error_fg_color, e.clone());
-                return (None, action);
+                return None;
             }
             ViewState::Ready(l) => l.clone(),
         };
@@ -1219,7 +1184,7 @@ impl View3d {
                 "The 3D view needs the GPU renderer",
             );
         }
-        (Some(loaded), action)
+        Some(loaded)
     }
 
     fn legend_ui(&mut self, ui: &mut Ui, l: &Loaded) {

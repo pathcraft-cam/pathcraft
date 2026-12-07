@@ -7,12 +7,17 @@
 //! (in its workpiece frame), so over a scene the empty state is a strip along the canvas's
 //! bottom edge, and a card in its middle only while the canvas is empty.
 //!
-//! Each button is an action of the shell's table (`crate::actions`), and runs what its ribbon
-//! counterpart runs, through the same code: *Import the part…* is the Geometry tab's *Import
-//! part…*, *Choose the stock and origin* the Job tab's *Add setup* (a job's first setup is its
-//! stock and origin, M2c.10), *Calculate the program* the Toolpaths tab's *Calculate setup*
-//! (with one setup, the strip's *Calculate all*); *Choose an operation* opens the Toolpaths tab, *Show the findings* the
-//! Verify tab and *Show the error* the Messages tab, which run nothing.
+//! It names the missing steps (a part, the stock and origin, an operation) and a calculation
+//! that failed before the verifier judged a program. A program not calculated, out of date or
+//! failing verification is the program bar's to say, right below the canvas, with its
+//! *Calculate* (M2g.10, [`crate::program_bar`]); a setup always has a stock to draw, so the
+//! canvas is never empty then.
+//!
+//! Each button is an action of the shell's table (`crate::actions`), and runs what its
+//! counterpart in its home runs, through the same code: *Import the part…* is the Geometry tab's
+//! *Import part…*, *Choose the stock and origin* the Job tab's *Add setup* (a job's first setup
+//! is its stock and origin, M2c.10); *Choose an operation* opens the Toolpaths tab and *Show the
+//! error* the Messages tab, which run nothing.
 
 use crate::BottomTab;
 use crate::RibbonTab;
@@ -30,10 +35,6 @@ pub const IMPORT: &str = "Import the part…";
 pub const ADD_SETUP: &str = "Choose the stock and origin";
 /// Shows the Toolpaths tab, where the operations are added.
 pub const CHOOSE_OPERATION: &str = "Choose an operation";
-/// Calculates the selected setup's program (the Toolpaths tab's *Calculate setup*).
-pub const CALCULATE: &str = "Calculate the program";
-/// Shows the Verify tab.
-pub const FINDINGS: &str = "Show the findings";
 /// Shows the Messages tab.
 pub const ERROR: &str = "Show the error";
 
@@ -49,15 +50,8 @@ pub enum Next {
     AddSetup,
     /// The selected setup has its stock and origin but no operation.
     AddOperation,
-    /// The setup's operations have no toolpath yet, or changed since.
-    Calculate,
-    /// The last calculation failed verification and nothing changed since.
-    Findings,
-    /// The last calculation failed otherwise and nothing changed since.
+    /// The last calculation failed before the verifier judged a program, nothing changed since.
     Error,
-    /// The toolpath drawn (a failing program's too) is out of date: the job changed since it
-    /// was calculated. It is drawn dimmed (M2b.13).
-    OutOfDate,
 }
 
 impl Next {
@@ -66,10 +60,7 @@ impl Next {
             Next::ImportPart => "Import the part to machine",
             Next::AddSetup => "Choose the stock and origin for the part",
             Next::AddOperation => "Add an operation",
-            Next::Calculate => "Calculate the toolpath",
-            Next::Findings => "The program did not pass verification",
             Next::Error => "The calculation failed",
-            Next::OutOfDate => "Out of date: the job changed since this calculation",
         }
     }
 
@@ -87,17 +78,7 @@ impl Next {
                 "The stock and its origin are set. Choose what to cut in the Toolpaths tab: \
                  facing, profile, pocket, drill, or the 3D roughing and finishing."
             }
-            Next::Calculate => {
-                "Calculate generates the toolpath, posts it and verifies it; the toolpath \
-                 shows here."
-            }
-            Next::Findings => {
-                "Nothing was written. The Verify tab lists what the verifier found and where; \
-                 Locate plays the program back to a finding. Change what it points to and \
-                 calculate again."
-            }
             Next::Error => "The Messages tab says what went wrong and what to do about it.",
-            Next::OutOfDate => "The toolpath is drawn dimmed until it is calculated again.",
         }
     }
 
@@ -106,10 +87,7 @@ impl Next {
             Next::ImportPart => IMPORT,
             Next::AddSetup => ADD_SETUP,
             Next::AddOperation => CHOOSE_OPERATION,
-            Next::Calculate => CALCULATE,
-            Next::Findings => FINDINGS,
             Next::Error => ERROR,
-            Next::OutOfDate => CALCULATE,
         }
     }
 
@@ -118,34 +96,23 @@ impl Next {
             Next::ImportPart => Icon::Import,
             Next::AddSetup => Icon::AddSetup,
             Next::AddOperation => Icon::Operation,
-            Next::Calculate => Icon::Calculate,
-            Next::Findings => Icon::Report,
             Next::Error => Icon::Error,
-            Next::OutOfDate => Icon::OutOfDate,
         }
     }
 }
 
 impl Shell {
     /// What the canvas asks for next: `None` without a job, while the view has no scene (it
-    /// shows why), while it plays back, or while it shows a toolpath that is the job's. Over
-    /// a toolpath it says that the toolpath is out of date, or that the program it draws
-    /// failed verification (M2b.13).
+    /// shows why), while it plays back, while it shows a toolpath (the program bar says whether
+    /// it is out of date or failed verification, M2g.10), and while the selected setup's
+    /// program is only to be calculated (the program bar's *Calculate*).
     pub fn next_step(&self) -> Option<Next> {
         let j = self.ws.job.as_ref()?;
         if self.view.playback().is_some() {
             return None;
         }
         match self.view.state() {
-            ViewState::Ready(_) if self.view.has_path() => {
-                return if self.view.out_of_date() {
-                    Some(Next::OutOfDate)
-                } else if self.view.failed().is_some() {
-                    Some(Next::Findings)
-                } else {
-                    None
-                };
-            }
+            ViewState::Ready(_) if self.view.has_path() => return None,
             ViewState::Ready(_) | ViewState::Empty => {}
             _ => return None,
         }
@@ -159,18 +126,18 @@ impl Shell {
         if ops.is_empty() {
             return Some(Next::AddOperation);
         }
-        // A failed calculation of the job as it is now (an operation's status says so).
+        // A calculation of the job as it is now that failed before the verifier judged it (an
+        // operation's status says so).
         let failed = ops
             .iter()
             .find_map(|op| match self.op_status(op["id"].as_str()?) {
                 Some(OpStatus::Failed(code) | OpStatus::NotVerified(code)) => Some(code),
                 _ => None,
             });
-        Some(match failed {
-            Some(code) if code == VERIFICATION_FAILED => Next::Findings,
-            Some(_) => Next::Error,
-            None => Next::Calculate,
-        })
+        match failed {
+            Some(code) if code != VERIFICATION_FAILED => Some(Next::Error),
+            _ => None,
+        }
     }
 
     /// Draws the empty state on the canvas and runs its button. On an empty canvas it is a
@@ -285,7 +252,7 @@ impl Shell {
         }
     }
 
-    /// The button of empty state `next`: what its ribbon counterpart does.
+    /// The button of empty state `next`: what its counterpart in its home does.
     fn empty_state_action(&mut self, next: Next) {
         match next {
             Next::ImportPart => self.import_dialog(),
@@ -294,12 +261,6 @@ impl Shell {
                 self.select(crate::Selection::NewSetup);
             }
             Next::AddOperation => self.ribbon = RibbonTab::Toolpaths,
-            Next::Calculate | Next::OutOfDate => {
-                if let Some(id) = self.setup.clone() {
-                    self.calculate(vec![id]);
-                }
-            }
-            Next::Findings => self.show_tab(BottomTab::Verify),
             Next::Error => self.show_tab(BottomTab::Messages),
         }
     }

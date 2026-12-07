@@ -114,7 +114,7 @@ impl ExportToast {
 /// Where the program goes once the recalculation passed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Via {
-    /// The Export tab's path, picked before ([`Shell::export`]).
+    /// The path the save dialog picked before ([`Shell::export`]).
     Path(String),
     /// The save dialog picks it (*Export G-code…*).
     Dialog,
@@ -176,7 +176,7 @@ impl Shell {
     }
 
     /// *Recalculate*: calculates the setup, then exports what the oracle passed; a program
-    /// that did not pass exports nothing, and the Messages and Export tabs say why.
+    /// that did not pass exports nothing, and the Messages tab and the program bar say why.
     pub(crate) fn recalculate_and_export(&mut self, ask: Ask) {
         if self.setup.as_deref() != Some(ask.setup.as_str()) {
             // The active setup changed under the prompt (a control request): ask again.
@@ -199,7 +199,7 @@ impl Shell {
     }
 
     /// The export *Recalculate* asked for, once the calculation is done: what the oracle passed
-    /// is exported; otherwise the Messages and Export tabs say why nothing was.
+    /// is exported; otherwise the Messages tab and the program bar say why nothing was.
     pub(crate) fn after_recalculate(&mut self, ask: Ask) {
         self.begin(Scope::Export(ask.setup.clone()));
         match self.export_block() {

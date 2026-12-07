@@ -88,14 +88,17 @@ const SCREENS: &[&str] = &[
     "part-editor",
     "pocket-advanced",
     "invalid-values",
-    // The ribbon's tabs over the calculated job (M2b.2).
+    // The ribbon's tabs over the calculated job (M2b.2), and the program bar under the 3D view
+    // (M2g.10) with its verdict, Simulate and Export G-code…. The bar's other states are on
+    // `setup-no-ops` (no operation), `pocket-editor` (not calculated), `out-of-date` (to verify),
+    // `verification-failed` (Export locked) and `tree-two-setups` (Calculate setup and
+    // Calculate all).
     "job-tab",
     "geometry-tab",
-    "export-tab",
     "picked-contour",
     "picked-segment",
     // The layout's guard rails (M2b.8): the state of review C28 (an 800 × 450 mm STEP part, a
-    // setup without operations) and the Export tab after an export.
+    // setup without operations) and the program bar after an export.
     "step-setup",
     "exported",
     // Messages in plain words (M2b.11): a part that cannot be read, dropped on the start
@@ -140,12 +143,13 @@ const SCREENS: &[&str] = &[
     "keyboard-tree",
     "keyboard-ribbon",
     // Export feedback (M2b.23; `exported` shows the toast): the uncalculated job with
-    // the lock reason in the status bar and in the program node (D62: no Calculate beside it),
+    // the lock reason in the program node (D62: no Calculate beside it; the program bar's
+    // Calculate all below the 3D view, M2g.10),
     // and the "Program out of date – recalculate?" prompt (D61).
     "export-locked",
     "recalculate",
-    // The slim ribbon (M2b.19): the Toolpaths tab of the calculated job (no Calculate group
-    // with one setup). Its buttons are all it holds (M2c.9).
+    // The slim ribbon (M2b.19): the Toolpaths tab of the calculated job (no Calculate group:
+    // calculating is the program bar's, M2g.10). Its buttons are all it holds (M2c.9).
     "toolpaths-tab",
     // The simulation bar (M2b.22): the pocket and a profile around the plate, played back to a
     // step of the profile, the timeline split by the two operations.
@@ -667,33 +671,22 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         }
         "exported" => {
             s.click("Calculate all");
-            s.click("Export");
             s.pick_file("Export G-code…", "/w/out/07-pocket-rect.nc");
         }
-        "export-locked" => {
-            s.click("Export");
-            s.click("Program of top");
-        }
+        "export-locked" => s.click("Program of top"),
         "recalculate" => {
             s.click("Calculate all");
             s.type_into("Cut feed (mm/min)", "1100");
             s.click("Apply operation");
-            s.click("Export");
             s.pick_file("Export G-code…", "/w/out/07-pocket-rect.nc");
         }
         // Each ribbon tab of the calculated job.
-        "job-tab"
-        | "geometry-tab"
-        | "toolpaths-tab"
-        | "export-tab"
-        | "ribbon-quiet"
-        | "ribbon-quiet-geometry" => {
+        "job-tab" | "geometry-tab" | "toolpaths-tab" | "ribbon-quiet" | "ribbon-quiet-geometry" => {
             s.click("Calculate all");
             let tab = match name {
                 "job-tab" | "ribbon-quiet" => "Job",
                 "geometry-tab" | "ribbon-quiet-geometry" => "Geometry",
-                "toolpaths-tab" => "Toolpaths",
-                _ => "Export",
+                _ => "Toolpaths",
             };
             s.click(tab);
         }

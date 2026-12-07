@@ -16,7 +16,6 @@ use crate::busy::Next;
 use crate::busy::Run;
 use crate::busy::Task;
 use crate::findings::Level;
-use crate::view3d::ViewAction;
 use crate::view3d::playback::MAX_CALLS;
 use crate::view3d::playback::PlaybackLine;
 use crate::view3d::playback::STOCK_BUDGET;
@@ -63,14 +62,6 @@ impl Shell {
                 self.set_gcode_line(file, line);
             }
             self.followed = now;
-        }
-    }
-
-    /// Runs what the 3D view asked for.
-    pub(crate) fn view_action(&mut self, action: Option<ViewAction>) {
-        match action {
-            Some(ViewAction::Simulate) => self.start_playback(),
-            None => {}
         }
     }
 

@@ -151,8 +151,8 @@ fn warning_rows(h: &Harness<'_, Shell>) -> usize {
 }
 
 /// The exit criterion "export is disabled while verification fails": a facing pass runs into
-/// a clamp, the oracle blocks the program, export stays locked with the reason in the status
-/// bar and the Export tab, nothing is written, and the blocking findings are listed and can be
+/// a clamp, the oracle blocks the program, export stays locked with the reason in the program
+/// bar's Export G-code… (M2g.10), nothing is written, and the blocking findings are listed and can be
 /// located. Removing the clamp leaves the setup out of date: Export asks to recalculate first
 /// (D61, M2b.23), and nothing of the failed calculation is written.
 #[test]
@@ -160,7 +160,6 @@ fn export_is_disabled_while_verification_fails() {
     let files = block_files();
     let mut h = ui(&files);
     open(&mut h, block_job(100.0, true));
-    click(&mut h, "Export");
     // The path the save dialog picked last (the export below runs without the dialog).
     h.state_mut().panel.export_path = "/out/block.nc".into();
     let export = |h: &mut Harness<'_, Shell>| {
@@ -168,19 +167,20 @@ fn export_is_disabled_while_verification_fails() {
             .accesskit_node()
             .is_disabled()
     };
-    assert!(export(&mut h), "locked before the first calculation");
-    // In the status bar; the Export tab shows no state (D62), its button's tooltip says why.
+    // Before the first calculation the program bar offers Calculate only (M2g.10).
+    assert!(h.query_by_label("Export G-code…").is_none());
     assert_eq!(
-        h.get_all_by_label("Export locked: the program is not calculated yet")
-            .count(),
-        1
+        h.state().export_lock().as_deref(),
+        Some("the program is not calculated yet")
     );
 
     click(&mut h, "Calculate all");
     let lock = h.state().export_lock().unwrap();
     assert!(lock.starts_with("the program failed with "), "{lock}");
     assert!(export(&mut h));
-    // The reason is in the status bar.
+    // The reason is in the button's tooltip, the verdict beside it (M2g.10).
+    h.get_by_label("Export G-code…").hover();
+    h.run();
     assert_eq!(
         h.get_all_by_label(&format!("Export locked: {lock}"))
             .count(),
@@ -271,8 +271,12 @@ fn export_is_disabled_while_verification_fails() {
     assert_eq!(h.state().export_lock(), None);
     let verdict = h.state().verdict("top").unwrap();
     assert!(verdict.passed(), "{verdict:?}");
-    h.get_by_label(&format!("Export: the program {}", verdict.words()));
-    assert_eq!(h.state().export_severity(), verdict.severity());
+    // The program bar says the verdict (M2g.10), in its colour.
+    h.get_by_label(&format!("Verified: {}", verdict.words()));
+    assert_eq!(
+        h.state().program_bar().map(|b| b.color),
+        Some(verdict.severity().color())
+    );
     assert!(!export(&mut h));
 }
 
@@ -296,7 +300,7 @@ fn a_warning_stays_visible_until_the_job_changes() {
     assert!(warnings > 0);
     assert_eq!(warning_rows(&h), warnings);
     // D57: a leftover is a warning; the verdict says so in the warning colour, the same words
-    // in the Verify tab, the strip and the status bar, and export needs no acknowledgement.
+    // in the Verify tab, the job tree and the program bar, and export needs no acknowledgement.
     let total = h.state().verify_report().unwrap().total(Level::Warning);
     h.get_by_label(&format!("Warnings ({total})"));
     let words = format!("passed with {}", count_of(total, "warning"));
@@ -305,10 +309,10 @@ fn a_warning_stays_visible_until_the_job_changes() {
     assert_eq!(verdict.severity(), crate::theme::Severity::Warning);
     h.get_by_label(&format!("Verification: {words}"));
     h.get_by_label_contains(&format!("last result: the program {words}"));
-    h.get_by_label(&format!("Export: the program {words}"));
+    h.get_by_label(&format!("Verified: {words}"));
     assert_eq!(
-        h.state().export_severity(),
-        crate::theme::Severity::Warning,
+        h.state().program_bar().map(|b| b.color),
+        Some(crate::theme::color::WARNING),
         "never a clean pass while warnings stand"
     );
     // The cycle-time estimate beside the report (M4.10).
@@ -325,7 +329,7 @@ fn a_warning_stays_visible_until_the_job_changes() {
     h.get_by_label("acknowledged");
 
     // Other tabs, other commands, and back: still there.
-    for tab in ["G-code", "Commands", "Verify", "Toolpaths", "Export", "Job"] {
+    for tab in ["G-code", "Commands", "Verify", "Toolpaths", "Job"] {
         click(&mut h, tab);
     }
     h.state_mut().refresh_view();
@@ -370,20 +374,20 @@ fn units_bounding_box_machine_and_dialect_are_shown() {
         "Machine: generic-grbl-300x300 (Generic GRBL router 300x300)",
         "Dialect: grbl-1.1",
         "Axes: X Y Z",
-        "Export locked: the program is not calculated yet",
     ] {
         h.get_by_label(item);
     }
     // The items (as `ui.state` lists them): units first, then the boxes, the machine, its
     // dialect and axes, the export state, the job's status (M2f.1). On the bar (M2b.8) the
-    // job's status and the export state come first, then the machine, its dialect and axes,
-    // the units, the stock and the part, on one line.
+    // job's status comes first, then the machine, its dialect and axes, the units, the stock
+    // and the part, on one line; the export state is the program bar's (M2g.10).
     let items = h.state().status_items();
     assert_eq!(items.len(), 8);
     assert_eq!(items[0], "Units: mm");
-    assert!(items[6].starts_with("Export"), "{items:?}");
+    assert_eq!(items[6], "Export locked: the program is not calculated yet");
     assert!(items[7].starts_with("Job status: "), "{items:?}");
-    let shown: Vec<egui::Rect> = [7, 6, 3, 4, 5, 0, 2, 1]
+    assert!(h.query_by_label(&items[6]).is_none(), "{items:?}");
+    let shown: Vec<egui::Rect> = [7, 3, 4, 5, 0, 2, 1]
         .iter()
         .map(|&i| h.get_by_label(&items[i]).rect())
         .collect();
@@ -427,7 +431,6 @@ fn export_writes_exactly_the_verified_program() {
     let mut h = ui(&files);
     open(&mut h, block_job(100.0, false));
     click(&mut h, "Calculate all");
-    click(&mut h, "Export");
     assert!(
         !h.get_by_label("Export G-code…")
             .accesskit_node()
@@ -445,7 +448,7 @@ fn export_writes_exactly_the_verified_program() {
         "{:?}",
         h.state().panel.last_export
     );
-    // What it wrote: the export's toast (the Export tab shows no state, D62).
+    // What it wrote: the export's toast (D62).
     assert!(h.state().export_toast().is_some());
     h.get_by_label_contains("block.nc: T1, ");
     let written = files.get("/out/block.nc").unwrap();
@@ -638,7 +641,6 @@ fn bad_input_never_panics() {
     assert!(!h.state_mut().view_mut().look_at([f64::NAN, 0.0, 0.0]));
     assert!(matches!(h.state().view().state(), ViewState::Ready(_)));
     // An export without a path is an error, and nothing is written.
-    click(&mut h, "Export");
     h.state_mut().panel.export_path = "   ".into();
     h.state_mut().export();
     assert!(matches!(&h.state().panel.last_export, Some(Err(e)) if e.contains("output file")));
