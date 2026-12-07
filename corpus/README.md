@@ -31,7 +31,12 @@ repository, with its source and licence (golden rule 8).
   the job's machine's own dialect, and in
   `dialects`, for every other dialect of the build, either the floors of the same job on the
   same machine with that controller (`{ "floors": { ... } }`) or why it does not apply there
-  (`{ "skip": "<reason>" }`).
+  (`{ "skip": "<reason>" }`). An optional `lowered` list records each floor lowering the owner
+  approved (D86), for example
+  `{ "floor": "dialects.grbl.floors.max_warnings", "from": 1, "to": 4, "by": "D84" }`: the floor's
+  path as the floor check names it (`floors.<key>` or `dialects.<id>.floors.<key>`), its old and
+  new value, and the decision. Each entry holds exactly these four fields; the list holds at most
+  64. The entries stay in the file as the record.
 - `README.md`: what the part tests.
 
 The posted G-code and verify report of each job are its golden in `tests/golden/<part>/`, and
@@ -51,7 +56,10 @@ cargo xtask floors --raise    # raise each floor to its measured value where tha
 Add its generator entry in `corpus_tests.rs`, write `job.json`, `expect.json` and `README.md`
 in a new `corpus/NN-name/`, run `cargo xtask golden --bless`, review the generated part and
 golden, and raise its floors to what it measures. Floors only ever rise; lowering one needs the
-owner's approval (AGENTS.md, "Parallel agents").
+owner's approval (AGENTS.md, "Parallel agents"), recorded as a `lowered` entry in the same pull
+request. `cargo xtask floors --check` accepts a floor weaker than on `main` or `HEAD` only when an
+entry names that floor with exactly its value there and its new value; a removed floor is always
+an error (D86).
 
 ## Adding a dialect
 
