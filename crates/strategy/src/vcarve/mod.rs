@@ -20,6 +20,38 @@
 //! outline down, meeting along the axis. In a convex corner r falls to 0 and the tool rises to
 //! the top, which is what keeps the corner sharp.
 //!
+//! # The start depth
+//!
+//! With a start depth S (`Vcarve::start_depth`) the walls meet the outline S below the top:
+//!
+//! ```text
+//! h(r) = S + (r − a) / tan θ
+//! ```
+//!
+//! The cone with its tip there is r + (S − z)·tan θ wide at a depth z above its tip. Each
+//! maximal disc of the region is grown by the same (S − z)·tan θ, and the union of the discs
+//! grown by δ is the region grown by δ (a dilation distributes over the union), so the carving
+//! at z < S is the region grown by (S − z)·tan θ and at z > S the region shrunk by
+//! (z − S)·tan θ: its depth at a point at the signed distance d from the outline (negative
+//! outside) is S + d / tan θ, down to the limits. The limits and a flat floor stay where they
+//! are, measured from the stock top. In a convex corner of the region the tool no longer rises
+//! to the top but to S − a / tan θ, and the grown region's corner is rounded with the radius
+//! (S − z)·tan θ about the drawn corner; a reflex corner of the region stays sharp as it grows.
+//!
+//! An inlay's plug (D79) is such a carving of the background around the mirrored design, the
+//! design's shapes its islands: the material standing at z < S is the design shrunk by
+//! ρ = (S − z)·tan θ, which is the pocket (the design carved from the top) at the depth S − z.
+//! Shrinking keeps a convex corner sharp (a corner rounded with a radius below ρ, too, comes
+//! out sharp: its rounding offsets to nothing) and rounds a concave one with ρ about the drawn
+//! corner, on the plug as in the pocket at the matching depth: turned over with its face S
+//! deep, the plug meets the pocket's walls and corners everywhere, the glue gap stays under its
+//! face. The wall margin keeps each part on its own side of the drawing, so with both the plug
+//! stands up to 2·[`margin`] / tan θ higher. A tip flat of radius a cuts a grown disc only
+//! down to where it is a wide, so where r < a the walls do not reach the outline at S (an
+//! `unreachable` warning): the pocket's convex corners are rounded with a at every depth
+//! while the plug's stay sharp, and the plug's concave corners keep material where ρ < a, so
+//! the two meet at the corners first.
+//!
 //! # The path
 //!
 //! Each selected region's axis is a graph of edges whose points carry r, with r linear between
@@ -37,8 +69,8 @@
 //!   the axis in position and in clearance, so a flank may pass a wall by up to about
 //!   2·[`AXIS_TOL`] less the margin there: a bound of 0.002 mm, a fifth of the oracle's gouge
 //!   tolerance. Branches between two lines are straight and exact.
-//! - **The top.** The carving starts at the stock top. A `heights.top` anywhere else is
-//!   `unsupported`: below it the bit would be buried in material this plan cannot know to be
+//! - **The top.** The carving counts from the stock top (the start depth moves only its
+//!   walls). A `heights.top` anywhere else is `unsupported`: below it the bit would be buried in material this plan cannot know to be
 //!   gone (the depth limits and the cut's width count from the surface that stands), above it
 //!   the walls would be narrower than drawn.
 //! - **Corner branches of a nearly straight vertex.** A polyline that stands for a curve has a
@@ -53,16 +85,17 @@
 //!   bit is then narrower than the region, the strips along both walls stay uncut: an
 //!   `unreachable` warning with the widest strip and the wall point beside it.
 //! - **A tip flat** wider than the region (r < a, every sharp corner of a region when a > 0)
-//!   cuts nothing there: an `unreachable` warning with the length of axis and the first place.
+//!   cuts nothing there, or with a start depth nothing down to the outline: an `unreachable`
+//!   warning with the length of axis and the first place.
 //!   A region that gets no chain at all is an `unreachable` warning of its own.
 //! - **Passes.** With `heights.step_down` the carving is cut in levels spread evenly down to
 //!   its deepest point: pass k follows the axis at min(h, level k) wherever h is below level
 //!   k − 1, so no pass repeats what the one before finished.
 //! - **A flat bottom** (`flat_bottom`): `heights.bottom` is the carving's floor instead of a
 //!   limit. The bit follows the axis only where it fits above the floor, and the outline's
-//!   offset curves with its tip on the floor, which cuts the walls down to it; end mills clear
-//!   the floor in the operations before, the bit's tip carves what they left in its corners,
-//!   and the floor material no tool reached is reported (`flat`).
+//!   offset curves (by a + (F − S)·tan θ) with its tip on the floor, which cuts the walls down
+//!   to it; end mills clear the floor in the operations before, the bit's tip carves what they
+//!   left in its corners, and the floor material no tool reached is reported (`flat`).
 //! - **Descent.** A move that descends steeper than the tool's ramp limit is an error naming
 //!   it; the path is never flattened to fit.
 //!
@@ -70,8 +103,8 @@
 //!
 //! The oracle sweeps a rapid as the cylinder of the bit's body from its tip (oracle.md §2), and
 //! that cylinder does not fit the groove the cone cut. So every chain is entered by a plunge
-//! onto its first point (no depth at a corner) with the stock top as the material under the
-//! tool, and a chain that ends below the stock top ends with a move straight up to it, which
+//! onto its first point (no depth at a corner unless there is a start depth) with the stock
+//! top as the material under the tool, and a chain that ends below the stock top ends with a move straight up to it, which
 //! linking feeds like a plunge: no rapid starts or ends inside a groove.
 
 mod flat;
@@ -135,6 +168,8 @@ struct Bit {
     reach: f64,
     /// Whether `reach` is the flute length (else the cone's height).
     by_flutes: bool,
+    /// The start depth (mm below the stock top) where the walls meet the outline.
+    s: f64,
 }
 
 impl Bit {
@@ -187,13 +222,14 @@ impl Bit {
             t,
             reach: cone.min(tool.flute_length),
             by_flutes,
+            s: 0.0,
         })
     }
 
-    /// The depth h(r) at which the bit is as wide as a disc of clearance `r` (module docs),
-    /// with the wall margin; at most 0 where the tip flat does not fit.
+    /// The depth h(r) at which the bit is as wide as a disc of clearance `r` at the start
+    /// depth (module docs), with the wall margin; at most 0 where it cuts nothing.
     fn depth(&self, r: f64) -> f64 {
-        (r - margin(self.t) - self.a) / self.t
+        self.s + (r - margin(self.t) - self.a) / self.t
     }
 }
 
@@ -610,6 +646,45 @@ impl Strategy for Vcarve {
         }
         let by_bottom = own.is_some_and(|o| o < bit.reach);
         let limit = own.map_or(bit.reach, |o| o.min(bit.reach));
+        // The start depth moves the walls only: the floor and the limits stay where they are,
+        // measured from the stock top, and the outline must lie above them.
+        let start = self.start_depth;
+        let at_start = "/kind/vcarve/start_depth";
+        if !(start.is_finite() && start >= 0.0) {
+            return err(
+                code::INVALID_VALUE,
+                at_start,
+                format!("must not be negative, is {start}"),
+            );
+        }
+        if start >= limit - EPS {
+            let what = if floor.is_some() {
+                "the flat floor (`heights.bottom`)".to_owned()
+            } else if by_bottom {
+                "the operation's maximum depth (`heights.bottom`)".to_owned()
+            } else {
+                format!(
+                    "the cutting depth of tool T{} ({}, {})",
+                    ctx.tool.number,
+                    ctx.tool.name,
+                    if bit.by_flutes {
+                        "its flute length"
+                    } else {
+                        "the height of its cone"
+                    }
+                )
+            };
+            return err(
+                code::INVALID_VALUE,
+                at_start,
+                format!(
+                    "the walls would meet the outline {start} mm below the stock top, at or below \
+                     {what}, {limit:.3} mm below it: nothing is left to carve; make \
+                     `start_depth` smaller or the limit deeper"
+                ),
+            );
+        }
+        let bit = Bit { s: start, ..bit };
         if let Some(s) = h.step_down
             && !(s.is_finite() && s > 0.0)
         {
@@ -695,7 +770,15 @@ impl Strategy for Vcarve {
             report(&mut diagnostics, ctx, ri, &left, &bit, limit, by_bottom);
             wanted.push(of_region);
             if let Some(f) = floor {
-                let kept = flat::floor_material(ctx, axis, region, ri, top - f, f * bit.t, &bit)?;
+                let kept = flat::floor_material(
+                    ctx,
+                    axis,
+                    region,
+                    ri,
+                    top - f,
+                    (f - bit.s) * bit.t,
+                    &bit,
+                )?;
                 let at = flat::Floor {
                     depth: f,
                     top,
@@ -996,7 +1079,16 @@ fn report(
             severity: Severity::Warning,
             code: code::UNREACHABLE,
             pointer,
-            message: if left.flat > EPS {
+            message: if left.flat > EPS && bit.s > 0.0 {
+                // With a start depth the bit still cuts there, above the start depth.
+                format!(
+                    "region {ri}: narrower than the bit's tip flat ({} mm) along {:.3} mm of \
+                     its centre lines, first near {p}; the walls do not reach the outline at the \
+                     start depth there (a tip flat leaves every sharp corner so)",
+                    2.0 * bit.a,
+                    left.flat
+                )
+            } else if left.flat > EPS {
                 format!(
                     "region {ri}: narrower than the bit's tip flat ({} mm) along {:.3} mm of \
                      its centre lines, first near {p}; it is not carved there (a tip flat \
@@ -1008,8 +1100,13 @@ fn report(
                 // A single plunge (a disc, or a polygon that stands for one) has no length.
                 format!(
                     "region {ri}: narrower than the bit's tip flat ({} mm) at the plunge in \
-                     its centre, {p}; it is not carved there",
-                    2.0 * bit.a
+                     its centre, {p}; {}",
+                    2.0 * bit.a,
+                    if bit.s > 0.0 {
+                        "the walls do not reach the outline at the start depth there"
+                    } else {
+                        "it is not carved there"
+                    }
                 )
             },
         });

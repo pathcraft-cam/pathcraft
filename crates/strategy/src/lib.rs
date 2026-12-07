@@ -26,6 +26,7 @@ pub mod facing;
 pub mod feed;
 #[cfg(test)]
 mod kind_tests;
+pub mod laser;
 pub mod material;
 pub mod outline;
 pub mod par;
@@ -41,9 +42,11 @@ pub mod waterline;
 pub mod zlevel;
 
 pub use context::Context;
+pub use context::SetupContext;
 pub use context::SetupFrame;
 pub use context::cancelled;
 pub use context::checkpoint;
+pub use context::setup_context;
 pub use context::setup_frame;
 use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec3;
@@ -127,6 +130,12 @@ pub mod code {
     /// width meet, so the wall's top is cut away (a warning, with the location, the wall's
     /// width and how far the edge drops).
     pub const BEVELS_MEET: &str = "bevels_meet";
+    /// A laser fill's raster lines lie further apart than the spot, so strips between them stay
+    /// unburnt (a warning, with their width).
+    pub const FILL_GAPS: &str = "fill_gaps";
+    /// Open curves a laser fill of the whole drawing does not fill: a fill needs closed curves
+    /// (a warning, with the count and the first curve).
+    pub const NOT_FILLED: &str = "not_filled";
 }
 
 /// Cutting chains along a fixed tool axis.
@@ -371,6 +380,18 @@ pub trait Strategy {
 /// Plans one operation. A cutter its kind does not take is `unsupported` at the operation's
 /// `tool` before any strategy sees it (`pathcraft_job::cutter_problem`).
 pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
+    // A laser kind is planned by `laser::plan` with a laser's context; a cutter's context
+    // never stands in for it.
+    if kind.head() == pathcraft_job::Head::Laser {
+        return Err(StrategyError::new(
+            code::UNSUPPORTED,
+            format!("{}/kind", ctx.op_pointer),
+            format!(
+                "{} is a laser operation; it is planned with a laser's context",
+                kind.name()
+            ),
+        ));
+    }
     if let Some(message) = pathcraft_job::cutter_problem(
         kind,
         &ctx.tool.cutter,
@@ -395,6 +416,11 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
         OpKind::Engrave(e) => e.plan(ctx),
         OpKind::Vcarve(v) => v.plan(ctx),
         OpKind::Chamfer(c) => c.plan(ctx),
+        OpKind::LaserLine(_) | OpKind::LaserFill(_) => Err(StrategyError::new(
+            code::UNSUPPORTED,
+            format!("{}/kind", ctx.op_pointer),
+            format!("{} is planned by `laser::plan`", kind.name()),
+        )),
     }
 }
 
@@ -428,7 +454,9 @@ pub fn reads_material(kind: &OpKind) -> bool {
         | OpKind::Profile(_)
         | OpKind::Drill(_)
         | OpKind::Waterline(_)
-        | OpKind::Chamfer(_) => false,
+        | OpKind::Chamfer(_)
+        | OpKind::LaserLine(_)
+        | OpKind::LaserFill(_) => false,
         // A flat-bottom carving reports what the earlier operations left on its floor.
         OpKind::Vcarve(v) => v.flat_bottom,
         // A plain pocket skips the top levels the earlier operations cleared.

@@ -70,6 +70,19 @@ fn the_floor_is_worked_out_from_the_saved_carving_or_says_why_not() {
     let mut top = op.clone();
     top["heights"]["top"] = json!(1.0);
     assert_eq!(floor_of(&job, &top, None).map(|f| f.allowance), Ok(3.0));
+    // A start depth (M5.38) moves the walls: the allowance is the floor's depth less it.
+    let mut started = op.clone();
+    started["kind"]["vcarve"]["start_depth"] = json!(0.5);
+    assert_eq!(
+        floor_of(&job, &started, Some(0.0)),
+        Ok(Floor {
+            bottom: -2.0,
+            depth: 2.0,
+            allowance: 1.5,
+        })
+    );
+    started["kind"]["vcarve"]["start_depth"] = json!(2.0);
+    assert!(why(&started, Some(0.0)).contains("not below the Start depth"));
 }
 
 /// The corner pocket's end mill for the carving (operation 2) of `job`.

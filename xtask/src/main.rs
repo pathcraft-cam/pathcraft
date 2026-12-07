@@ -106,11 +106,15 @@ commands:
                    a nightly toolchain with cargo-fuzz; not part of `ci` (docs/workflow.md,
                    \"Fuzzing\")
   queue select | gated --head <sha> | plan --batch <f> --merge <f>
-        --result <r> --run-id <id> --run-url <url>      [--repo <owner/name>]
-                   the merge queue's decisions (D80; docs/workflow.md, \"Merge queue\"),
+        --result <r> --run-id <id> --run-url <url> | requeue --batch <f> --merge <f>
+        (--main-moved <sha> | --tree <sha> | --push-refused <text>) --run-id <id>
+        --run-url <url>
+        [--repo <owner/name>]
+                   the merge queue's decisions (D80, D83; docs/workflow.md, \"Merge queue\"),
                    read through `gh api` and printed as JSON: `select` the next batch of
-                   labelled pull requests, `plan` the statuses, comments and labels after its
-                   gate, `gated` whether a push to main was already gated by one batch";
+                   labelled pull requests, `plan` the landing, statuses, comments and labels
+                   after its gate, `requeue` the comments after a landing that did not
+                   happen, `gated` whether a push to main was already gated by one batch";
 
 /// The gates `ci` cannot run yet; it names them so a green run is not mistaken for a full one.
 const PENDING_GATES: &[&str] = &[];
@@ -1015,14 +1019,14 @@ fn verify_corpus(root: &Path) -> Result<(), String> {
             part_errs.push(format!("{errors} error diagnostic(s)"));
         }
         let floors = r.floors()?;
-        let missing = corpus::missing_metrics(&floors);
+        let measured = corpus::measure(&r.result).unwrap_or_default();
+        let missing = corpus::missing_metrics(&floors, &measured);
         if !missing.is_empty() {
             part_errs.push(format!(
                 "no floor for {}; `cargo xtask floors --raise` sets it to the measured value",
                 missing.join(", ")
             ));
         }
-        let measured = corpus::measure(&r.result).unwrap_or_default();
         part_errs.extend(corpus::check_metrics(&floors, &measured));
         println!(
             "verify-corpus: {:<18} {:<16} {:>8.0} ms  {}",
@@ -1129,7 +1133,7 @@ fn floors(root: &Path, check_only: bool, raise: bool) -> Result<(), String> {
                 m.map_or("-".to_owned(), |m| m.to_string())
             );
         }
-        for metric in corpus::missing_metrics(&floors) {
+        for metric in corpus::missing_metrics(&floors, &measured) {
             println!(
                 "floors: {:<18} {on:<16} {metric:<18} no floor   measured {}",
                 r.name,

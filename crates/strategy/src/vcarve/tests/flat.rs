@@ -34,7 +34,13 @@ fn flat_ctx(curves: Vec<Polyline>, tool: Tool, depth: f64, cuts: Vec<Arc<Cut>>) 
 }
 
 fn carve_flat(c: &Context) -> Result<Plan, StrategyError> {
-    plan(&OpKind::Vcarve(Vcarve { flat_bottom: true }), c)
+    plan(
+        &OpKind::Vcarve(Vcarve {
+            flat_bottom: true,
+            ..Vcarve::default()
+        }),
+        c,
+    )
 }
 
 /// The cut of a pocket (`rest` or not) of the curves with an end mill of diameter `d`, down to
@@ -67,7 +73,7 @@ fn pocket_cut(
 
 /// Tool positions along the plan's chains, at most `step` apart, on the arcs where a move is
 /// one.
-fn positions_on_arcs(p: &Plan, step: f64) -> Vec<Vec3> {
+pub(super) fn positions_on_arcs(p: &Plan, step: f64) -> Vec<Vec3> {
     let mut out = Vec::new();
     for ch in &p.toolpath.chains {
         out.push(ch.points[0]);
@@ -458,27 +464,44 @@ fn floor_material_no_level_comes_near_is_still_reported() {
 fn a_flat_carving_carves_the_corners_its_pocket_left() {
     const F: f64 = 2.0;
     let curves = vec![rect(0.0, 0.0, 30.0, 16.0)];
-    for (angle, tip_d) in [(60.0, 0.0), (90.0, 0.0), (90.0, 0.4)] {
+    // (angle, tip diameter, start depth S): the walls start S down, so the floor's edge and
+    // the offset curve lie (F − S)·tan θ in.
+    for (angle, tip_d, start) in [
+        (60.0, 0.0, 0.0),
+        (90.0, 0.0, 0.0),
+        (90.0, 0.4, 0.0),
+        (60.0, 0.0, 0.5),
+    ] {
         let probe = flat_ctx(curves.clone(), vbit(angle, tip_d), F, vec![]);
         let (t, a) = cone(&probe);
         let walls = walls(&probe);
-        let clear = pocket_cut(&curves, 3.0, F, F * t + a, &[]);
+        let w = (F - start) * t;
+        let clear = pocket_cut(&curves, 3.0, F, w + a, &[]);
         let c = flat_ctx(curves.clone(), vbit(angle, tip_d), F, vec![clear]);
-        let p = carve_flat(&c).unwrap();
+        let p = plan(
+            &OpKind::Vcarve(Vcarve {
+                flat_bottom: true,
+                start_depth: start,
+                ..Vcarve::default()
+            }),
+            &c,
+        )
+        .unwrap();
+        let case = format!("{angle}/{tip_d}/S {start}");
         // (A tip flat also leaves the outline's sharp corners: a warning of its own.)
         assert!(
             !p.diagnostics
                 .iter()
                 .any(|d| d.message.contains("flat floor")),
-            "{angle}/{tip_d}: {:#?}",
+            "{case}: {:#?}",
             p.diagnostics
         );
         let tips = positions(&p, 0.001);
-        let keep = a + F * t + margin(t);
+        let keep = a + w + margin(t);
         for q in &tips {
             assert!(
                 clearance(&walls, q.xy()) >= keep - 1e-6 || q.z > -F + 1e-9,
-                "{angle}/{tip_d}: a tip on the floor at {q}, nearer the outline than {keep}"
+                "{case}: a tip on the floor at {q}, nearer the outline than {keep}"
             );
         }
         // The 3 mm tool's leftover in the floor's corner at (keep, keep): out to
@@ -493,7 +516,7 @@ fn a_flat_carving_carves_the_corners_its_pocket_left() {
             let got = carved(&tips, t, a, q);
             assert!(
                 got >= F - crate::vcarve::flat::RIDGE - 1e-6,
-                "{angle}/{tip_d}: at {q} the floor's corner is cut to {got}, not {F}"
+                "{case}: at {q} the floor's corner is cut to {got}, not {F}"
             );
         }
     }
@@ -555,7 +578,8 @@ fn flat_bottom_errors_name_their_field() {
     );
     // The mode reads the material; the plain carving does not.
     assert!(crate::reads_material(&OpKind::Vcarve(Vcarve {
-        flat_bottom: true
+        flat_bottom: true,
+        ..Vcarve::default()
     })));
 }
 

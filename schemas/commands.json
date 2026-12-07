@@ -8191,6 +8191,320 @@
         },
         {
           "expect": {
+            "ok": null
+          },
+          "params": {
+            "job": {
+              "lasers": [
+                {
+                  "id": "diode",
+                  "laser": {
+                    "focus_distance": 20,
+                    "name": "5 W diode",
+                    "spot_d": 0.2
+                  }
+                }
+              ],
+              "machine": {
+                "inline": {
+                  "$schema": "../schemas/pathcraft.machine-1.json",
+                  "axes": [
+                    {
+                      "dir": [
+                        1,
+                        0,
+                        0
+                      ],
+                      "kind": "linear",
+                      "max": 400,
+                      "max_accel": 300,
+                      "max_feed": 3000,
+                      "min": 0,
+                      "name": "X"
+                    },
+                    {
+                      "dir": [
+                        0,
+                        1,
+                        0
+                      ],
+                      "kind": "linear",
+                      "max": 400,
+                      "max_accel": 300,
+                      "max_feed": 3000,
+                      "min": 0,
+                      "name": "Y"
+                    },
+                    {
+                      "dir": [
+                        0,
+                        0,
+                        1
+                      ],
+                      "kind": "linear",
+                      "max": 0,
+                      "max_accel": 150,
+                      "max_feed": 800,
+                      "min": -60,
+                      "name": "Z"
+                    }
+                  ],
+                  "controller": {
+                    "dialect": "grbl-1.1",
+                    "overrides": {}
+                  },
+                  "feeds": {
+                    "max_cut": 2500,
+                    "max_plunge": 500,
+                    "rapid_estimate": 3000
+                  },
+                  "id": "generic-grbl-dc-laser-400x400",
+                  "kinematics": {
+                    "part_side": [],
+                    "tool_side": [
+                      "X",
+                      "Y",
+                      "Z"
+                    ]
+                  },
+                  "laser": {
+                    "s_full": 12000
+                  },
+                  "name": "Generic GRBL router 400x400, DC spindle and laser module",
+                  "notes": "A generic mid-size desktop router with a DC spindle of up to 12000 rpm and a diode laser module on the same PWM output, run by GRBL 1.1; not a product. GRBL has one S scale ($30) for both heads: $30=12000 commands the spindle's top speed and the laser's full power. Laser mode ($32=1) only while the laser is fitted, never with the spindle. Limits are typical values, check your machine.",
+                  "schema": "pathcraft.machine/1",
+                  "spindle": {
+                    "control": "pwm",
+                    "directions": [
+                      "cw"
+                    ],
+                    "max_rpm": 12000,
+                    "min_rpm": 1000,
+                    "spinup_s": 2.0
+                  },
+                  "tool_change": {
+                    "procedure": "split_files",
+                    "type": "manual"
+                  },
+                  "wcs_hint": {
+                    "G54": [
+                      200,
+                      200,
+                      -30
+                    ]
+                  }
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
+                  "id": "plate",
+                  "source": {
+                    "format": "dxf",
+                    "path": "plate.dxf",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1500,
+                        "plunge": 300,
+                        "rpm": 0
+                      },
+                      "id": "lines",
+                      "kind": {
+                        "laser_line": {
+                          "power": 0.6
+                        }
+                      },
+                      "tool": "diode"
+                    },
+                    {
+                      "feeds": {
+                        "cut": 2500,
+                        "plunge": 300,
+                        "rpm": 0
+                      },
+                      "id": "fill",
+                      "kind": {
+                        "laser_fill": {
+                          "angle": 45,
+                          "power": 0.35
+                        }
+                      },
+                      "tool": "diode"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            }
+          },
+          "title": "Laser work on a router with a laser module: a drawing's curves burnt at 60 % power and its regions filled at 35 %, at the focus height on the stock top"
+        },
+        {
+          "expect": {
+            "error": "invalid_job"
+          },
+          "params": {
+            "job": {
+              "lasers": [
+                {
+                  "id": "diode",
+                  "laser": {
+                    "focus_distance": 20,
+                    "name": "5 W diode",
+                    "spot_d": 0.2
+                  }
+                }
+              ],
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
+                  "id": "plate",
+                  "source": {
+                    "format": "dxf",
+                    "path": "plate.dxf",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1500,
+                        "plunge": 300,
+                        "rpm": 0
+                      },
+                      "id": "lines",
+                      "kind": {
+                        "laser_line": {
+                          "focus_step": 0.5,
+                          "passes": 3,
+                          "power": 0.6
+                        }
+                      },
+                      "tool": "diode"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            }
+          },
+          "title": "A laser operation on a machine without a laser is refused at its tool"
+        },
+        {
+          "expect": {
             "error": "invalid_job"
           },
           "params": {
@@ -11636,6 +11950,241 @@
             "id": "op-1"
           },
           "title": "A slower cutting feed"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "sign",
+                      "source": {
+                        "format": "dxf",
+                        "path": "sign.dxf",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 600,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "geometry": {
+                            "part": "sign"
+                          },
+                          "id": "carve",
+                          "kind": {
+                            "vcarve": {}
+                          },
+                          "tool": "v90"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "v90",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "angle": 90,
+                          "d": 12.7,
+                          "kind": "vbit",
+                          "tip_d": 0
+                        },
+                        "flute_length": 12,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "90 degree V-bit",
+                        "number": 2,
+                        "shank_d": 6.35,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "ok": {
+              "changed": [
+                "/setups/0/operations/0/kind/vcarve/start_depth"
+              ],
+              "modified": true,
+              "redo": 0,
+              "undo": 1
+            }
+          },
+          "params": {
+            "changes": {
+              "kind": {
+                "vcarve": {
+                  "start_depth": 1.5
+                }
+              }
+            },
+            "id": "carve"
+          },
+          "title": "A V-carving whose walls meet the outline 1.5 mm below the stock top (an inlay's plug)"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "sign",
+                      "source": {
+                        "format": "dxf",
+                        "path": "sign.dxf",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 600,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "geometry": {
+                            "part": "sign"
+                          },
+                          "id": "carve",
+                          "kind": {
+                            "vcarve": {}
+                          },
+                          "tool": "v90"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "v90",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "angle": 90,
+                          "d": 12.7,
+                          "kind": "vbit",
+                          "tip_d": 0
+                        },
+                        "flute_length": 12,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "90 degree V-bit",
+                        "number": 2,
+                        "shank_d": 6.35,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "error": "invalid_job"
+          },
+          "params": {
+            "changes": {
+              "kind": {
+                "vcarve": {
+                  "start_depth": -1
+                }
+              }
+            },
+            "id": "carve"
+          },
+          "title": "A negative start depth is rejected"
         },
         {
           "before": [
@@ -19487,6 +20036,18 @@
           "properties": {
             "bbox": {
               "$ref": "#/$defs/Box3"
+            },
+            "curve_circles": {
+              "description": "The curves of a drawing that are full circles, ascending (indices as `curve_lines`):\nclosed, every segment an arc on one centre and radius, one full turn. Drill drills\nthese (`pathcraft_strategy::planar::circle`); the 3D view picks them as their own kind\nwhile an operation that can use them chooses its geometry (M2c.12).",
+              "items": {
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
             },
             "curve_lines": {
               "description": "The chords of each curve of a drawing, in curve order (the indices of\n`geometry.select.curves`): curve 0 is the first `curve_lines[0]` chords of `lines_f32`,\nand so on.",

@@ -7,7 +7,10 @@
 //!
 //! A carving with a flat floor F below the top has the depth min(F, (d − a) / tan θ) at a point
 //! d from the outline (a: the radius of the bit's tip flat, θ its half angle). Its floor is the
-//! region eroded by F·tan θ; the walls rise from the floor's edge to the outline.
+//! region eroded by F·tan θ; the walls rise from the floor's edge to the outline. A start depth
+//! S (module docs of [`super`]) moves the walls by S down and the floor's edge by S·tan θ out:
+//! read F − S for F below wherever the walls are concerned (the offset curves by
+//! a + (F − S)·tan θ, the floor region eroded by (F − S)·tan θ); the floor stays F deep.
 //!
 //! # The walls
 //!
@@ -44,7 +47,7 @@
 //! # The floor's corners
 //!
 //! The bit itself reaches every point of the floor. A point p that the offset curve bounds is
-//! at least c = a + F·tan θ from the outline, and the cone with its tip F deep there is the
+//! at least c = a + (F − S)·tan θ from the outline, and the cone with its tip F deep there is the
 //! deeper the closer to its axis. At a point q, d(q) from the outline, |pq| ≥ d(p) − d(q) ≥
 //! c − d(q) (triangle inequality), so the cone at p is no deeper at q than the cone on the
 //! offset curve at the point d(q) from the outline on its normal, which cuts no wall and no
@@ -219,7 +222,7 @@ pub(super) struct Loop {
 }
 
 /// The offset curves of `region` for a floor `depth` below `top` (module docs): the boundaries
-/// of the region shrunk by a + depth·tan θ and the wall margin, each a closed path at
+/// of the region shrunk by a + (depth − S)·tan θ and the wall margin, each a closed path at
 /// `top − depth` with its arcs, linearised away from the walls where an arc cannot be written.
 /// None where the region is no wider than the bit cuts at that depth. `budget` counts points.
 /// Also the shrunk region, inside which the curves are.
@@ -230,7 +233,7 @@ pub(super) fn contours(
     top: f64,
     budget: &mut usize,
 ) -> Result<(Vec<Loop>, Vec<Region>), String> {
-    let c = bit.a + depth * bit.t + margin(bit.t);
+    let c = bit.a + (depth - bit.s) * bit.t + margin(bit.t);
     let inner = region
         .offset(-c, OffsetLimits::default())
         .map_err(|e| e.to_string())?;
@@ -352,7 +355,10 @@ pub(super) fn cleanup(
     let last = ((reach / s).floor().max(0.0) as usize).min(MAX_LEVELS);
     // Where the tip may be: the region the offset curve bounds (`contours`).
     let inner = region
-        .offset(-(bit.a + floor.depth * bit.t + margin(bit.t)), lim())
+        .offset(
+            -(bit.a + (floor.depth - bit.s) * bit.t + margin(bit.t)),
+            lim(),
+        )
         .map_err(geo)?;
     // Near the material: within the band and one spacing of it.
     let near = rest::grow(kept, BAND + s).map_err(geo)?;

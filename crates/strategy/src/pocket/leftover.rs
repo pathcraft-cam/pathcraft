@@ -113,7 +113,7 @@ pub(super) fn intersect(a: &[Region], b: &[Region]) -> Result<Vec<Region>, GeomE
 }
 
 /// The regions `set` grown by `r` (mm), merged where they meet.
-fn grow(set: &[Region], r: f64) -> Result<Vec<Region>, GeomError> {
+pub(super) fn grow(set: &[Region], r: f64) -> Result<Vec<Region>, GeomError> {
     let boundaries: Vec<Polyline> = set
         .iter()
         .flat_map(|z| std::iter::once(z.outer()).chain(z.holes()).cloned())

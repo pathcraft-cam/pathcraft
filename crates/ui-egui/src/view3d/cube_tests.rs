@@ -221,3 +221,39 @@ fn a_move_eases_to_its_target() {
     assert_eq!(view.camera().yaw, yaw);
     assert_eq!(view.cube_move, None);
 }
+
+/// M2g.13: on a canvas narrower than `COMPACT_WIDTH` the arrows and the menu show only while
+/// the pointer is over the cube; hidden, they are still buttons a screen reader can press.
+#[test]
+fn a_narrow_canvas_shows_the_arrows_on_hover() {
+    let stl = crate::tests::box_stl();
+    let mut host = MemHost::default();
+    host.files.insert("part.stl".into(), stl.clone());
+    let shell = Shell::new(Box::new(EngineDispatch::new(host)));
+    let mut h = crate::harness::harness_sized(shell, [800.0, 600.0]);
+    h.state_mut()
+        .call("job.open", json!({ "job": crate::tests::facing_job(&stl) }))
+        .unwrap();
+    h.state_mut().refresh();
+    h.run();
+    h.run();
+    let canvas = h.state().view().canvas().unwrap();
+    assert!(canvas.width() < super::COMPACT_WIDTH, "{canvas:?}");
+    h.hover_at(canvas.right_bottom() - egui::vec2(10.0, 10.0));
+    h.run();
+    assert!(!h.state().view().cube_controls_shown());
+    // Pressed by the accessibility tree while hidden: it turns all the same.
+    h.get_by_label("Front").click_accesskit();
+    h.run();
+    h.get_by_label(super::TURN_RIGHT).click_accesskit();
+    h.run();
+    assert!(looks_from(&h, [1.0, 0.0, 0.0]));
+    h.get_by_label("Right").hover();
+    h.run();
+    assert!(h.state().view().cube_controls_shown());
+    // A wide canvas shows them always.
+    let mut wide = loaded();
+    wide.hover_at(egui::pos2(1.0, 1.0));
+    wide.run();
+    assert!(wide.state().view().cube_controls_shown());
+}

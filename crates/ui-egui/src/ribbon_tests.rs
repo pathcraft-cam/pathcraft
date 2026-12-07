@@ -349,10 +349,12 @@ fn the_ribbon_keeps_its_height_and_shows_icons_alone_below_1100_px() {
     // Whether the buttons show their texts: none below 1100 px, every tab's from 1250 px. The
     // Job tab, with its Preferences group (M2c.4), may need either in between (it fits without
     // a job, not with a calculated one), and so may the Toolpaths tab with its operation kinds
-    // (engraving, chamfer and V-carving among them): `None`, either way.
+    // (engraving, chamfer and V-carving among them), up to 1600 px since the Add laser group
+    // (M5.13): `None`, either way.
     let texts_at = |size: [f32; 2], tab: RibbonTab| match size[0] {
         w if w < theme::size::RIBBON_COMPACT => Some(false),
-        w if w < 1250.0 && matches!(tab, RibbonTab::Job | RibbonTab::Toolpaths) => None,
+        w if w < 1250.0 && tab == RibbonTab::Job => None,
+        w if w < 1600.0 && tab == RibbonTab::Toolpaths => None,
         _ => Some(true),
     };
     for size in [

@@ -133,9 +133,6 @@ pub const ACTIONS: &[Action] = &[
     ),
     op_apply("Add the operation", &["job.validate", "op.add"]),
     op_apply("Apply operation", &["job.validate", "op.update"]),
-    // The operation's *In program* switch in its inspector (M2g.2), as the one on its row: one
-    // `op.update` of its `enabled`.
-    act(crate::job_tree::IN_PROGRAM, &["op.update"]),
     act("Apply part", &["job.validate", "job.edit"]),
     // The part's placement presets (M2b.16): each one `job.edit` of its transform. The picker
     // (M2c.8) draws the nine places in X and Y and the three levels in Z; *Centre on the stock
@@ -292,6 +289,8 @@ pub const OPENERS: &[(&str, &str)] = &[
     ("Add Z-level roughing", "Add the operation"),
     ("Add raster finishing", "Add the operation"),
     ("Add waterline", "Add the operation"),
+    ("Add laser line", "Add the operation"),
+    ("Add laser fill", "Add the operation"),
     // The Job tab's Tools group (M2b.17): the new tool's editor in the inspector.
     ("Add tool", "Add the tool"),
     // The Arrange group's *Lay flat* (M2e.6): the mode in the 3D view; a click on a face of
@@ -359,9 +358,10 @@ pub const LOCAL: &[&str] = &[
     "Front",
     "Right",
     "Iso",
-    // The 3D view's selection filter (M2c.12): the button opens its popover, whose checkboxes
-    // (no buttons) choose which kinds a click and the hover pick; view state, no command.
-    crate::view3d::FILTER,
+    // The geometry mode's chips (M2c.12, `crate::geometry_mode`): which kinds a click and the
+    // hover pick while an operation's geometry is chosen; the mode's state, no command.
+    crate::view3d::filter::PickKind::Circle.name(),
+    crate::view3d::filter::PickKind::Contour.name(),
     // The 3D view's Operations shown in a menu (M2b.21, M2f.5): that operation alone, or all;
     // a mask in the view, no command. (The legend's choice of the same is a combo box, no
     // button.)

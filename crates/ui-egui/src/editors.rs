@@ -79,6 +79,8 @@ pub(crate) fn new_kind(kind: &str) -> Value {
     match kind {
         "waterline" => json!({ "flat_levels": true }),
         "adaptive" => json!({ "feed_modulation": true }),
+        // A laser's power has no format default; half power is a starting value to adjust.
+        "laser_line" | "laser_fill" => json!({ "power": 0.5 }),
         _ => json!({}),
     }
 }
@@ -90,6 +92,11 @@ pub(crate) fn new_kind(kind: &str) -> Value {
 pub(crate) fn new_linking(kind: &str) -> Option<Value> {
     matches!(kind, "dropcutter" | "waterline" | "profile")
         .then(|| json!({ "retract": "keep_down" }))
+}
+
+/// Whether an operation kind burns with a laser (`laser_line`, `laser_fill`, M5.13).
+pub(crate) fn is_laser_kind(kind: &str) -> bool {
+    matches!(kind, "laser_line" | "laser_fill")
 }
 
 /// The icon of an operation kind.
@@ -106,6 +113,8 @@ pub(crate) fn kind_icon(kind: &str) -> Icon {
         "dropcutter" => Icon::Raster,
         "waterline" => Icon::Waterline,
         "vcarve" => Icon::Vcarve,
+        "laser_line" => Icon::LaserLine,
+        "laser_fill" => Icon::LaserFill,
         _ => Icon::Operation,
     }
 }
@@ -881,6 +890,7 @@ impl Shell {
         OpContext {
             tools,
             tool_texts,
+            lasers: j.ids("lasers"),
             parts: j.ids("parts"),
             tool_d,
             stock_top,
@@ -944,26 +954,8 @@ impl Shell {
             kind_icon(&kind),
             &format!("Operation {}", crate::labels::op_name(id, &kind)),
         );
-        // The *In program* switch (M2g.2), as on the operation's row: one `op.update` of its
-        // `enabled`, at once, after the form is drawn (the form takes the new `enabled` into
-        // what it edits then, so its unapplied edits stay).
-        let on = op["enabled"] != false;
-        let switched = in_program_switch(ui, on);
-        if let Some(st) = self.op_status_view(id) {
-            // The status stays in view; what it means, in its tooltip (M2d.3).
-            let what = match self.op_status(id) {
-                Some(crate::OpStatus::Disabled) => Some(OP_DISABLED),
-                Some(crate::OpStatus::NotVerified(_)) => Some(
-                    "The program failed verification; no blocking finding listed is in this \
-                     operation's lines. The Verify tab lists them by operation.",
-                ),
-                _ => None,
-            };
-            let r = theme::icon_text(ui, st.icon, st.color, format!("Status: {}", st.text));
-            if let Some(w) = what {
-                r.on_hover_text(w);
-            }
-        }
+        // The *In program* switch and the status are on the operation's row in the job tree,
+        // which is always in view (the owner's testing), not here.
         // In words, display only (rule 7: the value is the operation's, never assumed).
         theme::hint(
             ui,
@@ -1007,10 +999,6 @@ impl Shell {
         let fields = op_fields(&kind, &ctx);
         let place = Place::At(format!("/setups/{s}/operations/{o}"));
         let built = self.form_ui(ui, &key, &op, &fields, &place, "Apply operation");
-        if switched {
-            self.switch_operation(id);
-            return;
-        }
         let pressed = self.ws.forms.get_mut(&key).and_then(|f| f.pressed.take());
         match (pressed.as_deref(), &floor) {
             (Some(p @ (floor_clearing::CLEARING | floor_clearing::CORNERS)), Some(Ok(f))) => {
@@ -1171,8 +1159,14 @@ impl Shell {
         };
         let setup_id = self.setup.clone().unwrap_or_default();
         let job = j.job.clone();
-        // A tool comes from the job or from the user's library (M2b.18).
-        let no_tools = j.ids("tools").is_empty() && self.library.tools.is_empty();
+        // A tool comes from the job or from the user's library (M2b.18); a laser operation's
+        // from the job's lasers (M5.13).
+        let laser = is_laser_kind(kind);
+        let no_tools = if laser {
+            j.ids("lasers").is_empty()
+        } else {
+            j.ids("tools").is_empty() && self.library.tools.is_empty()
+        };
         // A preset's operation (M5.8, `floor_clearing`) starts from its own value and goes
         // before the operation it was made for.
         let preset = self
@@ -1182,7 +1176,9 @@ impl Shell {
             .filter(|p| p.kind == kind && j.find_op(&p.before).is_some());
         let tool = match &preset {
             Some(p) => p.template["tool"].clone(),
-            None => job["tools"].get(0).map_or(Value::Null, |t| t["id"].clone()),
+            None => job[if laser { "lasers" } else { "tools" }]
+                .get(0)
+                .map_or(Value::Null, |t| t["id"].clone()),
         };
         // The stock top in the setup's workpiece frame (for a new isolation's depth, M5.9),
         // from the job, not the 3D view's scene, which may still show an earlier stock.
@@ -1196,7 +1192,8 @@ impl Shell {
                     "enabled": true,
                     "tool": tool,
                     "kind": { kind: new_kind(kind) },
-                    "feeds": {},
+                    // A laser has no spindle speed: `rpm` 0, which its form does not show.
+                    "feeds": if laser { json!({ "rpm": 0 }) } else { json!({}) },
                 });
                 if let Some(linking) = new_linking(kind) {
                     t["linking"] = linking;
@@ -1254,7 +1251,15 @@ impl Shell {
                 ),
             );
         }
-        if no_tools {
+        if no_tools && laser {
+            theme::status(
+                ui,
+                theme::Severity::Warning,
+                "No laser to choose: the job has none. Add the laser to the job file's `lasers` \
+                 (its spot diameter and focus distance), on a machine whose definition has a \
+                 `laser`.",
+            );
+        } else if no_tools {
             theme::status(
                 ui,
                 theme::Severity::Warning,
@@ -1909,55 +1914,6 @@ fn close_prompt_ui(ctx: &egui::Context, apply: &str, close: &str) -> Option<Clos
         answer = Some(CloseAnswer::Keep);
     }
     answer
-}
-
-/// What a switched-off operation's status means (M2d.4), in the tooltip of its editor's status
-/// line (M2d.3) and as its accessibility description.
-pub(crate) const OP_DISABLED: &str = "Not calculated and not in the program; its stock is left \
-     to the next operation uncut. The In program switch, here or on its row in the job tree, \
-     puts it in again.";
-
-/// An operation's *In program* switch in its inspector (M2g.2, [`crate::job_tree::IN_PROGRAM`]):
-/// a switch and its name, toggled while `on`; whether it was clicked. Its tooltip names its key.
-fn in_program_switch(ui: &mut Ui, on: bool) -> bool {
-    let label = crate::job_tree::IN_PROGRAM;
-    let font = egui::FontId::proportional(theme::size::BODY);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), font, theme::color::TEXT);
-    let track = egui::vec2(22.0, 12.0);
-    let size = egui::vec2(
-        track.x + theme::space::S + galley.size().x,
-        galley.size().y.max(track.y),
-    );
-    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
-    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, label));
-    if ui.is_rect_visible(rect) {
-        let t = egui::Rect::from_min_size(
-            egui::pos2(rect.left(), rect.center().y - track.y / 2.0),
-            track,
-        );
-        crate::job_tree::paint_switch(ui.painter(), t, on, r.hovered());
-        let at = egui::pos2(
-            t.right() + theme::space::S,
-            rect.center().y - galley.size().y / 2.0,
-        );
-        ui.painter().galley(at, galley, theme::color::TEXT);
-    }
-    let what = if on {
-        "In program: the next calculation includes this operation. Switch it off to keep it in \
-         the job without cutting it"
-    } else {
-        "Not in program: the next calculation leaves it out. Switch it on to cut it again"
-    };
-    let start = if on {
-        crate::job_tree::SWITCH_OFF_OP
-    } else {
-        crate::job_tree::SWITCH_ON_OP
-    };
-    let what = crate::actions::with_shortcut(ui.ctx(), what, start);
-    let runs = crate::actions::tooltip(label).unwrap_or_default();
-    r.on_hover_text(format!("{what}\n{runs}")).clicked()
 }
 
 /// How an operation's inspector starts the line of the slope range it finishes (M2g.8):
