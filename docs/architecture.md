@@ -457,7 +457,7 @@ source, in the strategy module's `//!` docs:
 | `chamfer` | a drawing | `strategy::chamfer` | Bevels the top edges (at the stock top; a `heights.top` other than it is `unsupported`) of the regions `width` wide with the flank of a chamfer mill or V-bit, the tip `tip_offset` below the bevel; `side` `outside` (default: the regions remain) or `inside` (the material around them); one pass, or passes of at most `step_down`; `heights.bottom` is not a depth but the floor the tip must clear, as is the stock's bottom; where the cone does not fit beside an edge, an `unreachable` warning with the place; where a wall is narrower than the bevels cut into it, a `bevels_meet` warning with the place and the edge's drop (the module's docs have the proof that the cone never enters the bevelled part) |
 | `drill` | a drawing | `strategy::drill` | Full circles; G81/G82/G83 semantics as plain moves, each peck its own chain retracting to `safe_z` |
 | `engrave` | a drawing | `strategy::engrave` | The tool's tip on the selected curves at `heights.bottom`, open curves as drawn and closed ones as loops, with an end mill, a V-bit or an engraver; cut into the stock top (a `heights.top` other than it is `unsupported`), the depth at most the flute length; one pass unless `step_down` is set, the points of all passes bounded (`too_large`); the allowances, the leads and a helix entry are `unsupported`; reports the line's width at the top (`cut_width`); every pass of a cutter narrower at its tip than its body ends with a feed straight up to the stock top, and the next comes down above the stock top (the oracle sweeps a rapid as the body's cylinder from the tip). With `onto` (a 3D part and a depth, M5.14, `engrave::projected`) the curves are projected along the tool axis (+Z only) onto that part: the tool rides on the part's drop-cutter surface (every cutter `engrave` takes: end mills, V-bits, engravers), lowered by the depth, so no point of it cuts deeper than the depth below the surface along the axis (with a cone the depth also sets the line's width, reported as `cut_width`); the shank and holder clear the part and the in-process material with the tool lowered; stretches without the part in reach, where the curve leaves the part (`off_part`) and where a wall holds the lowered tip above the surface under the curve (`unreachable`) are warnings with their places |
-| `vcarve` | a drawing | `strategy::vcarve` | A V-bit follows the regions' medial axes (`geom::medial_axis`) at the depth where it is as wide as the region, `(r − tip_d/2) / tan(angle/2)` for the clearance r, so its flanks cut the outline at the stock top and sloped walls below it; a `heights.top` other than the stock top is `unsupported` (the depth limits and the width cut at the surface count from the material that stands). The depth is limited by the bit's cutting depth (its cone's height, at most the flute length) and by `heights.bottom` when given: where the walls ask for more the tool follows the axis at the limit (`depth_limited`, an info) and the strips it leaves along the walls are an `unreachable` warning, as is every place narrower than a tip flat. `heights.step_down` cuts in passes (default: one). Allowances, a `linking.entry` other than `plunge` and leads are `unsupported`. With `flat_bottom`, `heights.bottom` is required and is the carving's flat floor at the depth F below the stock top, which the bit must reach: the bit follows the axis only where it fits above the floor and the outline's offset curves by `tip_d/2 + F·tan(angle/2)` with its tip on the floor (with a step-down, each level as a floor of its own, the levels half a step apart: an outline pass's tip lands where the level before left the material its spacing higher, so it cuts twice the spacing), so its flanks cut the walls down to the floor. The floor is cleared by the setup's operations before it: a `pocket` with the same `bottom` and an `allowance_xy` of `F·tan(angle/2)`, and a `pocket` with `rest` and a smaller end mill for its corners. One operation has one tool, so the clearing is no option of `vcarve`; instead the carving reads the in-process material and reports each piece of the floor that still stands as an `unreachable` warning with its location (`strategy::vcarve::flat`). Every chain ends with a feed move up to the stock top: the oracle sweeps a rapid as the bit's body cylinder, which does not fit the groove. A setup with a `vcarve` needs `verify_part` (below) |
+| `vcarve` | a drawing | `strategy::vcarve` | A V-bit follows the regions' medial axes (`geom::medial_axis`) at the depth where it is as wide as the region, `start_depth + (r − tip_d/2) / tan(angle/2)` for the clearance r, so its flanks cut the outline `start_depth` below the stock top (default 0) and sloped walls below it; above the start depth the cone cuts on at the bit's angle into the material beside the outline, which is an inlay plug's carving (D79), and the depth limits and the floor below stay measured from the stock top; a `heights.top` other than the stock top is `unsupported` (the depth limits and the width cut at the surface count from the material that stands). The depth is limited by the bit's cutting depth (its cone's height, at most the flute length) and by `heights.bottom` when given: where the walls ask for more the tool follows the axis at the limit (`depth_limited`, an info) and the strips it leaves along the walls are an `unreachable` warning, as is every place narrower than a tip flat. `heights.step_down` cuts in passes (default: one). Allowances, a `linking.entry` other than `plunge` and leads are `unsupported`. With `flat_bottom`, `heights.bottom` is required and is the carving's flat floor at the depth F below the stock top, which the bit must reach: the bit follows the axis only where it fits above the floor and the outline's offset curves by `tip_d/2 + (F − start_depth)·tan(angle/2)` with its tip on the floor (with a step-down, each level as a floor of its own, the levels half a step apart: an outline pass's tip lands where the level before left the material its spacing higher, so it cuts twice the spacing), so its flanks cut the walls down to the floor. The floor is cleared by the setup's operations before it: a `pocket` with the same `bottom` and an `allowance_xy` of `(F − start_depth)·tan(angle/2)`, and a `pocket` with `rest` and a smaller end mill for its corners. One operation has one tool, so the clearing is no option of `vcarve`; instead the carving reads the in-process material and reports each piece of the floor that still stands as an `unreachable` warning with its location (`strategy::vcarve::flat`). Every chain ends with a feed move up to the stock top: the oracle sweeps a rapid as the bit's body cylinder, which does not fit the groove. A setup with a `vcarve` needs `verify_part` (below) |
 | `zlevel` | a 3D part | `strategy::zlevel` | Roughing level by level, never under an overhang; `rest` clears only what the earlier operations left (below); with `adaptive` (the `adaptive` kind's parameters) each level is cleared with adaptive passes on the in-process material of its layer, within `adaptive.target_engagement_deg` and entered as `adaptive` enters (D71), with a flat end mill; the offset passes' `stepover`, `pattern`, `angle` and `direction` changed from their defaults, `rest`, and a `linking.entry` other than `plunge` are then `unsupported` |
 | `waterline` | a 3D part | `strategy::waterline` | Closed loops of the cutter-location surface per level |
 | `dropcutter` | a 3D part | `strategy::dropcutter` | Raster on the cutter-location surface; `heights.top` and `step_down` are errors; `rest` as for `zlevel` |
@@ -764,8 +764,28 @@ limit, and a cutter has no beam. A job and the tool library list lasers in `lase
 * **One head per operation.** Every operation kind works with the spindle or with the laser
   (`OpKind::head`). A spindle operation given a laser, and a laser operation given a cutter,
   are `unsupported` at the operation's `tool`, from `Job::validate` and from the strategies'
-  `Context::from_job` (`crates/job/src/head.rs`). Every operation kind there is works with the
-  spindle.
+  `Context::from_job` (`crates/job/src/head.rs`). `laser_line` and `laser_fill` work with the
+  laser; every other kind with the spindle.
+* **Laser operations** (M5.13; `crates/strategy/src/laser/`, module docs). At a fixed focus
+  height (`heights.top`, default the stock top): `laser_line` burns a drawing's curves on
+  centre at `power` and the cut feed, in `passes` with the focus lowered `focus_step` after
+  each (engraving: one pass; cutting: several); `laser_fill` fills its closed regions with
+  raster lines `spacing` apart (default half the spot, so every point lies within half a spot
+  of a line) at `angle`, back and forth with `overscan` at power 0 beyond each line. Their
+  `feeds.rpm` is 0 and `feeds.plunge` is the focus steps' feed; a cutter's fields (a bottom,
+  a step down, allowances, leads, a ramp or helix entry, keep-down links) are `unsupported`,
+  never dropped. A laser operation is planned with its own context (`LaserContext`, no cutter
+  stands in for the laser) and linked by `link_laser`: up to `safe_z`, across and down to the
+  focus by rapids, the beam off; beam feeds are never lowered to the machine's limits (with
+  dynamic power a lower programmed feed burns more), and one above them is an error.
+* **One head per setup.** A setup's operations all work with the spindle, or all with one
+  laser: its program runs on the controller in one mode (GRBL's laser mode is off for a
+  spindle and on for a laser), and the oracle judges it as a cutter's or as a laser's. A setup
+  that mixes them, or two lasers, is `unsupported` (`Job::validate`). A laser setup's program
+  is verified by `verify_laser` (oracle.md §2b): the reader's laser mode, the machine's power
+  range and `s_full`, the head against the stock (a laser removes nothing the oracle models),
+  and the drawing the operations select, read from the job and the drawing, never from the
+  toolpaths (`crates/engine/src/laser.rs`).
 
 `measured_d` is PathCraft's answer to controller wear compensation. To hold a dimension as the
 tool wears, the operator measures the cutter, enters the value and re-posts. Strategies, post
@@ -831,7 +851,7 @@ binds is the diagnostic `feed_scale_bound`. It changes no path, only feeds.
 
 A laser's chain gives a `power` for each of its moves (0: the beam off, as on a raster line's
 overscan), and its points are the beam's focus (§3 "Tool"). Linking never drops a power: it
-returns `unsupported` for a chain that has one until it links laser work (M5.13).
+links a laser's chains only with `link_laser` (§3 "Laser operations"), never as a cutter's.
 
 The strategy measures, linking decides: a strategy reports the room it knows about
 (`entry_room`, `lead_room`, `line_room`, `waste`), and linking chooses the entry, leads and order
@@ -1565,8 +1585,9 @@ shown or done in the area whose role it is:
 | 3D view | the job's geometry, the active setup's program, and in its empty state why the canvas shows what it shows | selects by picking, plays a program back |
 | Bottom panel | the active setup's reports (Verify, G-code) and the app's log (Commands, Messages) | goes where a line points |
 
-Each fact has one home. An element's state is on its row in the job tree and, while it is selected,
-in the inspector; the job-wide state is in the status bar; nothing is shown twice beyond that but
+Each fact has one home. An element's state is on its row in the job tree, which is always in view
+(a status as a badge on the row's icon, its words in the tooltip and the accessible value); an
+operation's inspector repeats neither its status nor its *In program* switch; the job-wide state is in the status bar; nothing is shown twice beyond that but
 the 3D view's empty state, which says why the canvas shows what it shows (no part, no stock, no
 operation, nothing calculated, out of date, failed verification, a failed calculation), since that
 is where the user looks for the toolpath. Each action has one **home**, the area its kind belongs to
@@ -1645,7 +1666,7 @@ placeholder have no bin: a job has one machine, a program is a result, and a qui
 job's stock and origin. A removal the validator rejects changes nothing and its error is in the
 Messages tab. *The run order*: an operation's row dragged within its setup, or Alt+Up and Alt+Down
 (`op.move`, `job_tree/order_tests.rs`). *Switching an operation on and off*: the *In program*
-switch on its row, also in its inspector, or the P key (`op.update` of `enabled`, no calculation).
+switch on its row, or the P key (`op.update` of `enabled`, no calculation).
 A switched-off operation's toolpath is hidden in the view at once by a mask, and its setup is out
 of date, so an export recalculates first (D61) and never drops an operation from a verified program
 without the oracle verifying the result (`job_tree/switch_tests.rs`). The eye on an operation's, a
@@ -1777,12 +1798,18 @@ own axis (rule 7). The camera is orthographic, the frame's Z up, with no roll (t
 (`view3d/view_cube.rs`, M2g.11): each of its 6 faces, 12 edges and 8 corners looks from there in the
 workpiece frame, never the machine's, and fits; each is a button by its name in the accessibility
 tree (*Top*, *Top front*, *Iso* for the top front right corner), the triad's arrows start at its
-centre, and the banners over the canvas keep out of its square (`triad_rect`, `banner_rect`). The
-keys F and 1 to 4 stay. Picking runs no command; a click runs one only in *Lay flat* (below). What a
-click and the hover pick is narrowed by the
-view's selection filter (the kinds of `view3d::filter::PickKind`: parts, contours, toolpath
-segments), view state that runs no command; while an operation's geometry is chosen it keeps to the
-kinds the operation can use and the filter from before comes back when the choosing ends
+centre, and the banners over the canvas keep out of its square (`triad_rect`, `banner_rect`). Its
+arrows turn the view 90° about Z or tilt it 90° (no roll), and its menu (*View options*) holds
+*Isometric*, *Fit all* and *Fit selection* (M2g.12); a move eases over a fraction of a second where
+egui animates, at once where it does not. On a canvas narrower than 480 points its arrows and
+menu show only while the pointer is over it, and stay buttons in the accessibility tree (M2g.13).
+The keys F and 1 to 4 stay. Picking runs no command; a click runs one only in *Lay flat* (below).
+Outside the geometry mode nothing filters what a click and the hover pick: the pick rules decide.
+The selection filter (owner, 2026-12-06) lives in the geometry mode: its banner shows one chip per
+kind of `view3d::filter::PickKind` the operation can use (a drill's circles and contours; circles
+are the drawing's full circles as `view.scene`'s `curve_circles` marks them, the ones drill
+drills), all on at the start of each choosing, none with one usable kind; a chip switched off
+leaves its kind out of the click, the hover and the keyboard
 (`view3d/filter.rs`). An operation's geometry is never typed: *Select geometry* in its editor starts
 a selection mode in which a click on a contour of its part adds or removes it, and the mode's *Done*
 puts the choice into the editor's form, which the editor's *Apply* sends as one edit, one undo step;

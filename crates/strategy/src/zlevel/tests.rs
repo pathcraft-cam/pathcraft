@@ -521,6 +521,90 @@ fn levels_clear_the_stock_up_to_its_edges_and_measure_the_material_above_each_en
     }
 }
 
+/// Review B6: the pass along the stock edge cut nothing the ring inside it had not, except a
+/// sliver at each stock corner. It is left out; the corners are still cut, on every level (no
+/// column of stock stands at a corner): every point of the band within the radius inside the
+/// stock outline, sampled every 0.05 mm along it and at its corners, lies within the radius of a
+/// move of that level. Hardly any path runs along the outline, and an info says so.
+#[test]
+fn the_stock_edge_pass_is_left_out_but_the_corners_are_cut() {
+    let part = cuboid(v3(0.0, 0.0, 0.0), v3(20.0, 10.0, 7.0));
+    let stock = Aabb3 {
+        min: v3(-10.0, -10.0, 0.0),
+        max: v3(30.0, 20.0, 10.0),
+    };
+    let c = ctx(stock, heights(0.3));
+    let p = plan(&ZLevel::default(), &c, &part).unwrap();
+    let mut levels: Vec<f64> = p.toolpath.chains.iter().map(|c| c.points[0].z).collect();
+    levels.dedup();
+    assert!(levels.len() >= 4, "{levels:?}");
+    let seg_dist = |q: Vec2, a: Vec2, b: Vec2| {
+        let d = b - a;
+        let t = if d.dot(d) > 0.0 {
+            ((q - a).dot(d) / d.dot(d)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (q - (a + d * t)).length()
+    };
+    let on_edge = |q: Vec2| {
+        (q.x - -10.0).abs() < 1e-3
+            || (q.x - 30.0).abs() < 1e-3
+            || (q.y - -10.0).abs() < 1e-3
+            || (q.y - 20.0).abs() < 1e-3
+    };
+    for &z in &levels {
+        let mut segs = Vec::new();
+        for ch in p.toolpath.chains.iter().filter(|ch| ch.points[0].z == z) {
+            for w in ch.points.windows(2) {
+                segs.push((w[0].xy(), w[1].xy()));
+            }
+        }
+        let reached = |q: Vec2| {
+            segs.iter()
+                .map(|&(a, b)| seg_dist(q, a, b))
+                .fold(f64::INFINITY, f64::min)
+        };
+        // The corners, and the band along every edge, at its outer and inner rim.
+        let mut samples = vec![
+            Vec2::new(-10.0, -10.0),
+            Vec2::new(30.0, -10.0),
+            Vec2::new(30.0, 20.0),
+            Vec2::new(-10.0, 20.0),
+        ];
+        for k in 0..=800 {
+            let x = -10.0 + 40.0 * k as f64 / 800.0;
+            samples.extend([Vec2::new(x, -10.0), Vec2::new(x, 20.0)]);
+            let y = -10.0 + 30.0 * k as f64 / 800.0;
+            samples.extend([Vec2::new(-10.0, y), Vec2::new(30.0, y)]);
+        }
+        for q in samples {
+            let d = reached(q);
+            assert!(
+                d <= 3.0 + 1e-9,
+                "z = {z}: ({}, {}) is {d} from the moves",
+                q.x,
+                q.y
+            );
+        }
+        // No pass runs along the outline any more: what lies on it is the corner detours.
+        let along: f64 = segs
+            .iter()
+            .filter(|(a, b)| on_edge(*a) && on_edge(*b))
+            .map(|(a, b)| (*b - *a).length())
+            .sum();
+        assert!(along < 1.0, "z = {z}: {along} mm along the outline");
+    }
+    let notes: Vec<&Diagnostic> = p
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == code::EDGE_PASS_REDUCED)
+        .collect();
+    assert_eq!(notes.len(), 1, "{:?}", p.diagnostics);
+    assert_eq!(notes[0].severity, Severity::Info);
+    assert!(notes[0].message.contains("from ("), "{}", notes[0].message);
+}
+
 #[test]
 fn material_left_above_an_entry_raises_it() {
     // A level whose path covers only the left half: an entry on the right sees the stock top.

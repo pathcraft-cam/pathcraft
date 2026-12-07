@@ -34,7 +34,13 @@ fn flat_ctx(curves: Vec<Polyline>, tool: Tool, depth: f64, cuts: Vec<Arc<Cut>>) 
 }
 
 fn carve_flat(c: &Context) -> Result<Plan, StrategyError> {
-    plan(&OpKind::Vcarve(Vcarve { flat_bottom: true }), c)
+    plan(
+        &OpKind::Vcarve(Vcarve {
+            flat_bottom: true,
+            ..Vcarve::default()
+        }),
+        c,
+    )
 }
 
 /// The cut of a pocket (`rest` or not) of the curves with an end mill of diameter `d`, down to
@@ -67,7 +73,7 @@ fn pocket_cut(
 
 /// Tool positions along the plan's chains, at most `step` apart, on the arcs where a move is
 /// one.
-fn positions_on_arcs(p: &Plan, step: f64) -> Vec<Vec3> {
+pub(super) fn positions_on_arcs(p: &Plan, step: f64) -> Vec<Vec3> {
     let mut out = Vec::new();
     for ch in &p.toolpath.chains {
         out.push(ch.points[0]);
@@ -455,7 +461,8 @@ fn flat_bottom_errors_name_their_field() {
     );
     // The mode reads the material; the plain carving does not.
     assert!(crate::reads_material(&OpKind::Vcarve(Vcarve {
-        flat_bottom: true
+        flat_bottom: true,
+        ..Vcarve::default()
     })));
 }
 

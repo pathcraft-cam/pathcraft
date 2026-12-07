@@ -117,6 +117,10 @@ fn every_kind() -> Vec<(&'static str, Value)> {
             OpKind::Engrave(_) => "engrave",
             OpKind::Vcarve(_) => "vcarve",
             OpKind::Chamfer(_) => "chamfer",
+            // A laser kind takes no cutter: it is the head check's (tests/laser_ops.rs), and
+            // is left out of the list.
+            OpKind::LaserLine(_) => "laser_line",
+            OpKind::LaserFill(_) => "laser_fill",
         };
         assert_eq!(listed, *name);
     }

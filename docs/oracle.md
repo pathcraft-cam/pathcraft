@@ -33,6 +33,30 @@ them); a mesh or STEP part's silhouette comes from the caller, and without it th
 `unsupported`, never a part dropped silently. Test:
 `the_oracle_reports_a_cut_into_a_neighbouring_instance` (`crates/reference`).
 
+**V-carvings (M5.37, D79).** For a `vcarve`
+the reference derives the carved shape from the job alone (`reference::carve`,
+`reference::sloped`, `reference::terrain`): inside the regions the surface lies
+`start_depth + ρ / tan(angle/2)` below the stock top, `ρ` the distance to the drawn outline, no
+lower than the floor (the bit's cutting depth, its cone's height at most its flute length, and
+`heights.bottom`, whichever is higher; in flat-bottom mode `heights.bottom`, which may not lie
+below the cutting depth); outside them, with a start depth, `start_depth − dist / tan(angle/2)`
+below the top, no higher than it (the cone cutting above the start plane). The start depth is
+M5.38's `vcarve` field and reads 0 until the job has it. Where the bit cannot reach (a region
+wider than it cuts at the limit, without flat-bottom mode) the derived part is still floored
+there, so what the bit leaves is leftover the oracle reports, like the strategy's
+`depth_limited` warning. The distance comes from the outline's segments and vertices, never
+from the medial axis the strategy follows (`medial_axis` is on the crate's `deny_calls`); each
+vertex's cone is modelled by planar facets that stray at most `CONE_FACET_TOL` from it
+(0.001 mm, the owner's value, issue #397, 2026-12-06: the reference's `LINEAR_TOL` for arcs), always towards removing more, so the derived part is never larger than the
+carving. A `pocket` or `adaptive` on a carving's curves with `heights.allowance_xy` clears for
+it (the job's flat-bottom recipe): its removal is the regions at least the allowance from the
+outline, measured with the carving's own distance field. Only sharp V-bits (`tip_d` 0) are
+derived; a flat tip is `unsupported`. Tests: `crates/reference/src/carve/tests.rs` (the analytic
+surface, never exceeded), `crates/reference/tests/vcarve_corpus.rs` (the corpus V-carvings judged
+against the derived part exactly as against their `carved_plate` models, which the derived part
+must match within 0.002 mm, the owner's bound (issue #397, 2026-12-06: twice the facet
+tolerance; measured at most 0.000975 mm); a wall cut past the outline and a floor too deep caught at their lines).
+
 The oracle uses `pathcraft-mesh` for the mesh type only. That crate also holds
 generator code: its BVH queries and drop-cutter (`for_each_in_xy`, `triangles_in_xy`,
 `ray_hit`, `drop_at`, `drop_many`), which the oracle may never call: they are on its
@@ -560,7 +584,9 @@ material are not used; its part is what the head must not enter.
    length and area). More than 2²⁶ samples is `unsupported`, never a coarser judgement.
 
 Tests: `oracle/tests/laser.rs` (every check with an injected fault; a burn 0.06 mm off the
-drawing is reported, 0.04 mm is not) and the reader's laser mode in `crates/gcode`.
+drawing is reported, 0.04 mm is not), the reader's laser mode in `crates/gcode`, and
+`oracle/tests/playback.rs`: simulation playback (`StockPlayer`, `stock_snapshots`) of a laser
+program leaves the stock bit for bit as it was at every line, the corpus's laser parts included.
 
 ## 3. Tolerances (`oracle/tolerances.json`) **[ORACLE]**
 
@@ -724,7 +750,11 @@ files are not committed here: the NIST STEP corpus lives in `p3rd1x/pathcraft-co
 checksums and imports it; [workflow.md](workflow.md#corpus-files-d50)), `expect.json` and `README.md` (what it tests). `expect.json` names the job
 and the applicable operations (descriptive; no code reads them), and holds the part's **floors**: `min_coverage_pct`,
 `max_gouge_mm`, `max_leftover_mm` (the largest height of unexpected leftover above its target,
-not an area) and `max_warnings` (the report's `warn` findings). Planned, not built yet: a
+not an area) and `max_warnings` (the report's `warn` findings). A laser part (§2b) has no
+stock grid to measure; its floors measure the drawing it burns instead of the first three:
+`min_laser_coverage_pct` (the report's `laser_coverage_pct`, the drawing's burnt share by length
+and area) and `max_laser_off_track_mm` (`laser_off_track_mm`, the farthest any burning sample lies
+from the drawing), with `max_warnings` as for every part. Planned, not built yet: a
 runtime floor (max runtime ×) and a floor on the area of declared `ignore_regions`.
 
 The corpus runs on every dialect of the build (M5.21), today GRBL 1.1 and LinuxCNC. `floors`

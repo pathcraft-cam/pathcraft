@@ -1,7 +1,8 @@
 //! M2b.8: the layout guard rails (UX-1 of the UI/UX review). In windows of 800 × 600 (the
 //! least the app allows), 1280 × 800 and 1920 × 1080, scripted the way a user works, the 3D
 //! view keeps at least its least size after every step, the ribbon and the status bar keep
-//! their fixed heights, and the status bar stays one line. The same holds with the panels
+//! their fixed heights, the status bar stays one line, and the view cube's square stays in the
+//! canvas (M2g.13). The same holds with the panels
 //! collapsed (M2b.9), each at its collapsed size.
 
 use crate::Shell;
@@ -68,6 +69,16 @@ fn guard(h: &Harness<'_, Shell>, step: &str) -> Result<(), String> {
         let least = crate::theme::size::canvas_min(window);
         if c.width() < least.x || c.height() < least.y {
             problems.push(format!("the canvas is {:?}, less than {least:?}", c.size()));
+        }
+    }
+    // The view cube's square inside the canvas, at most two fifths of its smaller side
+    // (M2g.11, M2g.13).
+    if let (Some(c), Some(_)) = (canvas, h.state().view().corner_triad()) {
+        let cube = crate::view3d::triad_rect(c);
+        if !c.contains_rect(cube) || cube.width() > crate::view3d::view_cube::SQUARE {
+            problems.push(format!(
+                "the view cube's square {cube:?} in the canvas {c:?}"
+            ));
         }
     }
     let ribbon = crate::theme::size::RIBBON_PANEL;
