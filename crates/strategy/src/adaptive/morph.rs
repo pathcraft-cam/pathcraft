@@ -11,17 +11,17 @@
 //! function is the ratio of distances f = d_o / (d_o + d_w), d_o the distance to the outer
 //! curve and d_w the distance to the walls: it is 0 on the one and 1 on the other, and between
 //! them its level curves lie the local width (d_o + d_w) over n apart where the two nearest
-//! points lie opposite each other, as the curves of the papers do. The levels are spaced so that
-//! no two neighbouring curves (nor the outermost and the outer curve, nor the innermost and the
-//! walls) are farther apart than the stepover, the constraint the papers keep with their
-//! number of curves, and halved where they are (M. Held, C. Spielberger, "A smooth spiral tool
+//! points lie opposite each other, as the curves of the papers do. The levels are chosen one
+//! after the other, each the farthest towards the walls that keeps every point of it and of the
+//! one before within the stepover of the other (and the last the walls), the constraint the
+//! papers keep with their number of curves (M. Held, C. Spielberger, "A smooth spiral tool
 //! path for high speed machining of 2D pockets", Computer-Aided Design 41 (2009) 539–550,
 //! bound the distance between neighbouring loops the same way). The curves are traced with
 //! marching squares (W. E. Lorensen, H. E. Cline, "Marching cubes", SIGGRAPH 1987, in its 2D
-//! form), every crossing found by bisection on the exact distances, reduced with D. Douglas
-//! and T. Peucker, "Algorithms for the reduction of the number of points required to represent
-//! a digitized line or its caricature", Cartographica 10(2) 1973, and their corners rounded
-//! with the morphological opening `rings` uses (Pateloup, Duc and Ray 2004).
+//! form), every crossing found by bisection on the exact distances, fitted with lines and
+//! circular arcs within a tolerance (each arc the circle through three of the points,
+//! elementary geometry), and their corners rounded with the morphological opening `rings` uses
+//! (Pateloup, Duc and Ray 2004).
 //!
 //! **What they replace.** On a level open beside the stock the passes around the stock's
 //! outline are offsets of the outline, cut apart where the part stands, and the band they leave
@@ -57,6 +57,7 @@ use pathcraft_geom::Polyline;
 use pathcraft_geom::Region;
 use pathcraft_geom::Vec2;
 use pathcraft_geom::Vertex;
+use pathcraft_geom::m;
 use std::collections::BTreeMap;
 
 /// The grid's spacing as a share of the stepover.
@@ -69,7 +70,7 @@ const MAX_LOOP_POINTS: usize = 1_000_000;
 const CROSS_TOL: f64 = 1e-9;
 /// Most bisection steps for a crossing.
 const CROSS_STEPS: usize = 64;
-/// The tolerance (mm) of the Douglas–Peucker reduction of a traced curve.
+/// How far (mm) the lines and arcs fitted to a traced curve may pass from its points.
 const SIMPLIFY_TOL: f64 = 0.01;
 /// Two neighbouring curves may lie this share of the stepover farther apart than the
 /// stepover: the rounding of the distances.
@@ -225,15 +226,26 @@ impl Buckets {
     }
 }
 
-/// A box around a move (an arc's whole circle).
+/// The box around a move: its ends, and an arc's points farthest along the axes where they lie
+/// on it.
 fn piece_box(p: &Piece) -> (Vec2, Vec2) {
-    match p.seg.arc() {
-        Some(g) => {
-            let d = Vec2::new(g.radius, g.radius);
-            (g.center - d, g.center + d)
+    let (mut lo, mut hi) = (p.seg.a.min(p.seg.b), p.seg.a.max(p.seg.b));
+    if let Some(g) = p.seg.arc() {
+        let r = g.radius;
+        for d in [
+            Vec2::new(r, 0.0),
+            Vec2::new(-r, 0.0),
+            Vec2::new(0.0, r),
+            Vec2::new(0.0, -r),
+        ] {
+            let q = g.center + d;
+            if p.nearest(q).0 <= 1e-9 * r.max(1.0) {
+                lo = lo.min(q);
+                hi = hi.max(q);
+            }
         }
-        None => (p.seg.a.min(p.seg.b), p.seg.a.max(p.seg.b)),
     }
+    (lo, hi)
 }
 
 /// The morphed passes (see the module note): the outer curve and then the level curves from
@@ -590,7 +602,7 @@ impl Grid {
         rho: f64,
         reverse: bool,
     ) -> Result<Option<Vec<Route>>, Fail> {
-        let mut pts = simplify_closed(pts, SIMPLIFY_TOL);
+        let mut pts = pts.to_vec();
         if pts.len() < 3 {
             return Ok(None);
         }
@@ -615,7 +627,13 @@ impl Grid {
         if field.value(probe) <= t {
             return Ok(None);
         }
-        let poly = Polyline::new(pts.into_iter().map(Vertex::line).collect(), true)?;
+        let vertices = fit_closed(&pts, SIMPLIFY_TOL);
+        if vertices.len() < 2 {
+            return Ok(None);
+        }
+        let Ok(poly) = Polyline::new(vertices, true) else {
+            return Ok(None);
+        };
         let region = Region::new(poly, Vec::new())?;
         let rounded = if rho > 0.0 {
             let mut out = Vec::new();
@@ -636,64 +654,103 @@ impl Grid {
     }
 }
 
-/// `pts`, a closed curve, with the points dropped that lie within `tol` of the chord between
-/// the points kept around them (Douglas and Peucker).
-fn simplify_closed(pts: &[Vec2], tol: f64) -> Vec<Vec2> {
+/// `pts`, the points of a closed curve, as lines and arcs within `tol` of every point: from
+/// each point the longest run of points that a line or the circle through its ends and its
+/// middle point holds within `tol` (found by doubling, then bisection) becomes one move.
+fn fit_closed(pts: &[Vec2], tol: f64) -> Vec<Vertex> {
     let n = pts.len();
-    if n < 4 {
-        return pts.to_vec();
-    }
-    // Split at the first point and the point farthest from it.
-    let Some(&p0) = pts.first() else {
-        return Vec::new();
-    };
-    let far = pts
-        .iter()
-        .enumerate()
-        .map(|(i, p)| ((*p - p0).length(), i))
-        .fold((0.0, 0), |a, b| if b.0 > a.0 { b } else { a })
-        .1;
-    let mut keep = vec![false; n];
-    if let Some(k) = keep.get_mut(0) {
-        *k = true;
-    }
-    if let Some(k) = keep.get_mut(far) {
-        *k = true;
-    }
-    let mut todo = vec![(0usize, far), (far, n)];
-    while let Some((i, j)) = todo.pop() {
-        if j <= i + 1 {
-            continue;
+    let at = |k: usize| pts.get(k % n.max(1)).copied().unwrap_or(Vec2::ZERO);
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < n {
+        // The run from i to j fits; j = i + 1 always does (a line between two points).
+        let fits = |j: usize| move_of(&at, i, j, tol).is_some();
+        let mut good = i + 1;
+        let mut step = 2;
+        // Every move ends at a point of the curve up to its start again (index n).
+        while good + step <= n && fits(good + step) {
+            good += step;
+            step *= 2;
         }
-        let (Some(&a), Some(&b)) = (pts.get(i), pts.get(j % n)) else {
-            continue;
-        };
-        let ab = b - a;
-        let l = ab.length();
-        let mut best = (0.0, i);
-        for k in i + 1..j {
-            let Some(&p) = pts.get(k) else { continue };
-            let d = if l > 0.0 {
-                (ab.cross(p - a) / l).abs()
+        let (mut lo, mut hi) = (good, (good + step).min(n + 1));
+        while hi > lo + 1 {
+            let mid = (lo + hi) / 2;
+            if fits(mid) {
+                lo = mid;
             } else {
-                (p - a).length()
-            };
-            if d > best.0 {
-                best = (d, k);
+                hi = mid;
             }
         }
-        if best.0 > tol {
-            if let Some(k) = keep.get_mut(best.1) {
-                *k = true;
-            }
-            todo.push((i, best.1));
-            todo.push((best.1, j));
-        }
+        let bulge = move_of(&at, i, lo, tol).unwrap_or(0.0);
+        out.push(if bulge == 0.0 {
+            Vertex::line(at(i))
+        } else {
+            Vertex::arc(at(i), bulge)
+        });
+        i = lo;
     }
-    pts.iter()
-        .zip(keep)
-        .filter_map(|(p, k)| k.then_some(*p))
-        .collect()
+    out
+}
+
+/// The bulge of one move from point `i` to point `j` of `at` (indices past the end wrap round)
+/// that holds every point between within `tol`: 0 for a line, else the arc through the middle
+/// point. `None` when neither does.
+fn move_of(at: &impl Fn(usize) -> Vec2, i: usize, j: usize, tol: f64) -> Option<f64> {
+    let (a, b) = (at(i), at(j));
+    let chord = b - a;
+    let l = chord.length();
+    if !(l.is_finite() && l > 0.0) {
+        return None;
+    }
+    let line_ok = (i + 1..j).all(|k| {
+        let p = at(k) - a;
+        let along = p.dot(chord) / (l * l);
+        (chord.cross(p) / l).abs() <= tol && (-1e-9..=1.0 + 1e-9).contains(&along)
+    });
+    if line_ok {
+        return Some(0.0);
+    }
+    if j < i + 2 {
+        return None;
+    }
+    let m = at((i + j) / 2);
+    // The circle through a, m and b.
+    let (u, w) = (m - a, b - a);
+    let den = 2.0 * u.cross(w);
+    if !(den.is_finite() && den.abs() > 1e-12) {
+        return None;
+    }
+    let c = a + (u.perp() * w.dot(w) - w.perp() * u.dot(u)) * (1.0 / den);
+    let r = (a - c).length();
+    if !(r.is_finite() && r > 0.0) {
+        return None;
+    }
+    let ccw = u.cross(w) > 0.0;
+    let ang = |p: Vec2| {
+        let q = p - c;
+        m::atan2(q.y, q.x)
+    };
+    let a0 = ang(a);
+    let turn = |p: Vec2| {
+        let d = ang(p) - a0;
+        let d = if ccw { d } else { -d };
+        d.rem_euclid(2.0 * m::PI)
+    };
+    let sweep = turn(b);
+    if !(sweep > 0.0 && sweep < 1.5 * m::PI) {
+        return None;
+    }
+    let mut last = 0.0;
+    for k in i + 1..j {
+        let p = at(k);
+        let tk = turn(p);
+        if ((p - c).length() - r).abs() > tol || tk < last || tk > sweep {
+            return None;
+        }
+        last = tk;
+    }
+    let signed = if ccw { sweep } else { -sweep };
+    Some(m::tan(signed / 4.0))
 }
 
 #[cfg(test)]

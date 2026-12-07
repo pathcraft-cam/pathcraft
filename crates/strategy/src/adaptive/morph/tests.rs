@@ -198,13 +198,29 @@ fn two_islands_are_morphed_around_together() {
 }
 
 #[test]
-fn simplify_keeps_corners_and_drops_points_on_a_line() {
-    let pts: Vec<Vec2> = (0..10)
-        .map(|i| v(i as f64, 0.0))
-        .chain((0..10).map(|i| v(10.0, i as f64)))
-        .chain((0..10).map(|i| v(10.0 - i as f64, 10.0)))
-        .chain((0..10).map(|i| v(0.0, 10.0 - i as f64)))
+fn a_traced_circle_and_square_are_fitted_with_few_moves() {
+    // 400 points of a circle of radius 10: a few arcs, every point within the tolerance.
+    let pts: Vec<Vec2> = (0..400)
+        .map(|k| {
+            let a = 2.0 * m::PI * k as f64 / 400.0;
+            v(10.0 * m::cos(a), 10.0 * m::sin(a))
+        })
         .collect();
-    let s = simplify_closed(&pts, 1e-6);
-    assert_eq!(s.len(), 4, "{s:?}");
+    let fit = fit_closed(&pts, 1e-3);
+    assert!(fit.len() <= 4, "{} moves", fit.len());
+    let pl = Polyline::new(fit, true).unwrap();
+    let route = Route::of(&pl, false);
+    for p in &pts {
+        assert!(route.nearest(*p).unwrap().0 <= 1e-3 + 1e-9);
+    }
+    // A square traced 0.5 mm apart: its four sides as lines.
+    let sq: Vec<Vec2> = (0..20)
+        .map(|i| v(0.5 * i as f64, 0.0))
+        .chain((0..20).map(|i| v(10.0, 0.5 * i as f64)))
+        .chain((0..20).map(|i| v(10.0 - 0.5 * i as f64, 10.0)))
+        .chain((0..20).map(|i| v(0.0, 10.0 - 0.5 * i as f64)))
+        .collect();
+    let fit = fit_closed(&sq, 1e-6);
+    assert_eq!(fit.len(), 4, "{fit:?}");
+    assert!(fit.iter().all(|x| x.bulge == 0.0));
 }
