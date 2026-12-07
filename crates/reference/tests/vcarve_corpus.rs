@@ -423,8 +423,11 @@ fn inject(
     (out, at.unwrap())
 }
 
+/// A feed move's line with its Z word replaced.
+type WithZ<'a> = Box<dyn Fn(f64) -> String + 'a>;
+
 /// The Z word of a feed move, and the line with it replaced by `z`.
-fn feed_z(line: &str) -> Option<(f64, Box<dyn Fn(f64) -> String + '_>)> {
+fn feed_z(line: &str) -> Option<(f64, WithZ<'_>)> {
     let words: Vec<&str> = line.split_whitespace().collect();
     if words.first() != Some(&"G1") {
         return None;
