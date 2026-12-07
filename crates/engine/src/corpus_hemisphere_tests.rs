@@ -55,10 +55,11 @@ fn hemisphere_raster_and_waterline_stay_down_within_the_keep_down_budget() {
         serde_json::from_str(&std::fs::read_to_string(root.join(JOB)).unwrap()).unwrap();
     let ops = job["setups"][0]["operations"].as_array().unwrap();
     let ids: Vec<&str> = ops.iter().map(|o| o["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, ["rough", "shallow", "steep"]);
-    // The rough (adaptive passes, which enter on their own) has its own file, T1; the two
-    // finishing operations are the ball's file, T2.
-    for op in &ops[1..] {
+    assert_eq!(ids, ["rough", "foot", "shallow", "steep"]);
+    // The 8 mm end mill's rough (adaptive passes, which enter on their own) and its finish of
+    // the dome's foot have their own file, T1; the two finishing operations are the ball's
+    // file, T2.
+    for op in &ops[2..] {
         assert_eq!(op["tool"], "ball6", "{}", op["id"]);
         assert_eq!(op["linking"]["retract"], "keep_down", "{}", op["id"]);
     }

@@ -1,7 +1,7 @@
 {
   "$schema": "../../schemas/pathcraft.job-1.json",
   "schema": "pathcraft.job/1",
-  "meta": { "name": "17-hemisphere-r25", "notes": "A hemisphere R25 on a 54 x 54 x 10 mm block, from 36 mm stock: roughed level by level with an 8 mm end mill in adaptive passes (step-down 2 mm, leaving 0.4 mm), then finished with a 6 mm ball (the steep-and-shallow job of D53): raster finishing at stepover 1.0 mm where the part is shallower than 45 degrees, waterline at step-down 0.8 mm where it is steeper, down to the block top; both stay down between nearby cuts (keep_down)." },
+  "meta": { "name": "17-hemisphere-r25", "notes": "A hemisphere R25 on a 54 x 54 x 10 mm block, from 36 mm stock: roughed level by level with an 8 mm end mill in adaptive passes (step-down 2 mm, leaving 0.4 mm), then finished with a 6 mm ball (the steep-and-shallow job of D53): raster finishing at stepover 1.0 mm where the part is shallower than 45 degrees, waterline at step-down 0.8 mm where it is steeper, down to the block top; both stay down between nearby cuts (keep_down). Before them the 8 mm end mill finishes the dome's foot, which the ball cannot reach, by waterline at step-down 0.15 mm from the block top to 2.7 mm above it." },
   "machine": { "ref": { "id": "generic-grbl-300x300" } },
   "tools": [
     {
@@ -35,6 +35,12 @@
           "kind": { "zlevel": { "adaptive": { "stepover": 0.3 } } },
           "feeds": { "rpm": 18000, "cut": 2700, "plunge": 600 },
           "heights": { "step_down": 2, "allowance_xy": 0.4, "allowance_z": 0.4 }
+        },
+        {
+          "id": "foot", "tool": "flat8",
+          "kind": { "waterline": {} },
+          "feeds": { "rpm": 18000, "cut": 2700, "plunge": 600 },
+          "heights": { "top": -23.3, "bottom": -26, "step_down": 0.15 }
         },
         {
           "id": "shallow", "tool": "ball6",
