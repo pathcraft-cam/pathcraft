@@ -49,7 +49,10 @@ fn shows_job(h: &Harness<'_, Shell>) {
     let rows = h.state().tree_rows();
     assert_eq!(rows.first().map(|r| r.label.as_str()), Some(JOB));
     h.get_by_label("Job name");
-    h.get_by_label(crate::editors::APPLY_JOB);
+    // Nothing to apply or reset: its footer shows its line alone (no Close either).
+    h.get_by_label(crate::editors::SAVED);
+    assert!(h.query_by_label(crate::editors::APPLY_JOB).is_none());
+    assert!(h.query_by_label("Reset all: job").is_none());
     let inspector = h.state().regions().inspector;
     for gone in [
         "Machine: ",

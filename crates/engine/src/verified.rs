@@ -94,6 +94,45 @@ pub(crate) fn judge(
     })
 }
 
+/// [`judge`] for a laser setup's files (`laser`, oracle.md §2b): the oracle's laser checks,
+/// with no stock model (a laser removes nothing the oracle models). A laser file carries no T
+/// number: its name is `laser`, or `<k>.laser` in a sequence of several.
+pub(crate) fn judge_laser(
+    files: Vec<(u32, String)>,
+    input: &VerifyInput,
+    laser: &pathcraft_oracle::LaserInput,
+    cancel: &Cancel,
+) -> Result<Judged, CommandError> {
+    let names: Vec<String> = if files.len() == 1 {
+        vec!["laser".to_owned()]
+    } else {
+        let width = files.len().to_string().len();
+        (1..=files.len())
+            .map(|i| format!("{i:0width$}.laser"))
+            .collect()
+    };
+    let program_files: Vec<ProgramFile> = files
+        .iter()
+        .zip(&names)
+        .map(|((_, text), name)| ProgramFile {
+            name: name.clone(),
+            text: text.clone().into_bytes(),
+            tool: None,
+        })
+        .collect();
+    let report = pathcraft_oracle::verify_laser_cancellable(&program_files, input, laser, cancel)
+        .map_err(|_| crate::cancelled())?;
+    #[cfg(test)]
+    probe::judged();
+    Ok(Judged {
+        names,
+        files,
+        report,
+        stock: None,
+        program_files: program_files.into(),
+    })
+}
+
 impl Judged {
     pub(crate) fn names(&self) -> &[String] {
         &self.names

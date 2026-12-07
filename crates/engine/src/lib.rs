@@ -21,6 +21,7 @@ pub mod commands;
 pub mod cycle_time;
 pub mod edit;
 pub mod explain;
+mod laser;
 mod load;
 pub mod nesting;
 pub use load::PartGeom;
@@ -493,6 +494,9 @@ mod explain_tests;
 mod laser_post_tests;
 
 #[cfg(test)]
+mod laser_ops_tests;
+
+#[cfg(test)]
 mod part_transform_tests;
 
 #[cfg(test)]
@@ -523,6 +527,8 @@ mod feed_tests;
 mod adaptive_tests;
 #[cfg(test)]
 mod chamfer_tests;
+#[cfg(test)]
+mod cleared_tests;
 #[cfg(test)]
 mod rest_tests;
 

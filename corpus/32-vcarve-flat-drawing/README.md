@@ -15,7 +15,7 @@ The sharp-cornered drawing of `31-vcarve-sharp-drawing` V-carved with a flat bot
 
 What it checks: the corner cleanup and its limits. The floor has the drawing's acute corners,
 which no round tool enters: what the 1 mm end mill leaves in the star's four points and the
-arrow's head is more than the smallest piece a plan reports, so `carve` names each place in an
-`unreachable` warning with its location, and the oracle measures the material left there
-against the model. `a_flat_carving_without_its_corner_cleanup_warns_where` (engine) takes the
-cleanup out and finds the warnings of every corner the 3 mm tool left.
+arrow's head, `carve` carves with the V-bit's tip on the floor, and the oracle measures the
+material left there against the model. `a_flat_carving_without_its_corner_cleanup_warns_where`
+(engine) takes the 1 mm tool out and finds the warnings of the acute corners the 3 mm tool
+leaves more in than the bit carves.

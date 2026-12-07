@@ -883,9 +883,15 @@ impl Emit<'_, '_> {
                     .filter(|s| s.distance(first).is_some_and(|d| d <= ON_PATH))
                     .map(|s| s.z)
                     .fold(f64::INFINITY, f64::min);
-                let top = material_top(&self.swept, l.start_top, first, l.radius, &|rho| {
-                    ctx.tool.profile(rho + super::CHORD_TOL)
-                })
+                // Beside the stock is handled below (`beside`), with the edge's clearance.
+                let top = material_top(
+                    &self.swept,
+                    l.start_top,
+                    first,
+                    l.radius,
+                    &|rho| ctx.tool.profile(rho + super::CHORD_TOL),
+                    None,
+                )
                 .min(stood)
                 .max(z);
                 // Beside the stock no material stands over the footprint at any height: the
