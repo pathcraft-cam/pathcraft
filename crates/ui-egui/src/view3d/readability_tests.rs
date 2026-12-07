@@ -410,9 +410,10 @@ fn the_view_fits_once_after_the_first_calculation() {
     assert_eq!(after.half_height, fitted.half_height);
     assert_eq!((after.yaw, after.pitch), (before.yaw, before.pitch));
 
-    // Calculated again: the camera stays.
+    // Calculated again: the camera stays. A verified program's bar offers no Calculate
+    // (M2g.10), so the shell calculates it as the button would.
     let before = moved(&mut h);
-    h.get_by_label("Calculate all").click();
+    h.state_mut().calculate(vec!["top".to_owned()]);
     h.run();
     let after = *h.state().view().camera();
     assert_eq!(

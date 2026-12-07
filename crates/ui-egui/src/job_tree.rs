@@ -443,8 +443,9 @@ impl Todo {
     pub fn tab(&self) -> Option<crate::RibbonTab> {
         match self {
             Todo::Part => Some(crate::RibbonTab::Geometry),
-            Todo::Operation(_) | Todo::Calculate(_) => Some(crate::RibbonTab::Toolpaths),
-            Todo::Machine | Todo::Setup => None,
+            Todo::Operation(_) => Some(crate::RibbonTab::Toolpaths),
+            // The program bar calculates it (M2g.10), always in view.
+            Todo::Machine | Todo::Setup | Todo::Calculate(_) => None,
         }
     }
 
@@ -1004,11 +1005,18 @@ impl Shell {
                 ProgramState::ToVerify => "post and verify it again",
                 ProgramState::NoOperations | ProgramState::Judged(_) => continue,
             };
+            // The program bar's Calculate (M2g.10), under its name.
             out.push(item(
                 Todo::Calculate(id),
                 "calculate",
                 why.to_owned(),
-                "Calculate all beside the tabs generates, posts and verifies the program.",
+                if quiet {
+                    "Calculate all in the program bar under the 3D view generates, posts and \
+                     verifies the program."
+                } else {
+                    "Calculate setup in the program bar under the 3D view generates, posts and \
+                     verifies its program."
+                },
             ));
         }
         out

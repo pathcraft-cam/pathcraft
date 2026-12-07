@@ -2,7 +2,7 @@
 //! links, posts and verifies it against the setup's `verify_part`, a model of the carved shape
 //! built here from the closed form of a V-groove's roof, never from the strategy; a wrong bit
 //! angle is a gouge there; a depth limit comes with its located diagnostics; a setup without
-//! `verify_part` names what it needs, and nothing is written unverified.
+//! `verify_part` verifies against the part derived from the drawing, start depth included.
 
 use crate::tests::ctx_with;
 use crate::*;
@@ -300,38 +300,59 @@ fn a_tip_flat_and_a_lowered_top_through_the_engine() {
     );
 }
 
-/// A drawing has no finished shape of its own, and the part derived from the job
-/// (`pathcraft-reference`) knows no V-carving: without `verify_part` the run names what it
-/// needs and writes nothing, never an unverified program.
+/// Without `verify_part` the run verifies against the part derived from the drawing and the
+/// operations (`pathcraft-reference`), which carves the V-groove with its sloped walls: from
+/// the stock top and with a start depth, which sinks the whole groove, ridge and walls, that
+/// far. The deepest Z word is the ridge, `start_depth` deeper than from the top.
 #[test]
-fn without_verify_part_the_run_names_what_it_needs() {
-    let e = run(&job(90.0, None, |_| {})).unwrap_err();
+fn without_verify_part_a_carving_verifies_against_the_derived_part() {
+    let t = pathcraft_geom::m::tan(pathcraft_geom::m::deg_to_rad(45.0));
+    let margin = pathcraft_strategy::vcarve::margin(t);
+    for start in [0.0, 1.0] {
+        let j = job(90.0, None, |op| {
+            op["kind"]["vcarve"]["start_depth"] = json!(start)
+        });
+        let v = run(&j).unwrap_or_else(|e| panic!("start {start}: {e}\n{:#?}", e.diagnostics));
+        let r = &v["value"]["report"];
+        assert_eq!(r["pass"], json!(true), "start {start}: {r:#}");
+        assert_eq!(
+            r["metrics"]["max_gouge_mm"],
+            json!(0.0),
+            "start {start}: {r:#}"
+        );
+        let diags = v["diagnostics"].as_array().unwrap();
+        assert!(
+            diags.iter().any(|d| d["code"] == json!("verify_part")
+                && d["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("part derived from the drawing")),
+            "start {start}: {diags:#?}"
+        );
+        assert!(
+            diags.iter().all(|d| d["severity"] != json!("error")),
+            "start {start}: {diags:#?}"
+        );
+        let text = v["value"]["files"][0]["text"].as_str().unwrap();
+        let deepest = z_words(text).into_iter().fold(0.0, f64::min);
+        let ridge = start + H / 2.0 / t - margin / t;
+        assert!(
+            (deepest + ridge).abs() <= 0.0006,
+            "start {start}: the deepest Z word is {deepest}, the ridge {}",
+            -ridge
+        );
+    }
+    // The derived part models a sharp V-bit only: with a tip flat the run asks for
+    // `verify_part` and writes nothing.
+    let mut j = job(90.0, None, |_| {});
+    for t in j.0["tools"].as_array_mut().unwrap() {
+        if t["id"] == json!("vbit") {
+            t["tool"]["cutter"]["tip_d"] = json!(0.5);
+        }
+    }
+    let e = run(&j).unwrap_err();
     assert_eq!(e.code, code::UNSUPPORTED, "{e}");
-    assert!(
-        e.message.contains("set the setup's `verify_part`"),
-        "{}",
-        e.message
-    );
-    assert_eq!(
-        e.location,
-        Some(Location::File {
-            path: "j/job.json".into(),
-            pointer: Some("/setups/0/verify_part".into()),
-            line: None,
-            column: None,
-        })
-    );
-    // Planning needs no finished shape: the toolpath is there to look at.
-    let (j, stl) = job(90.0, None, |_| {});
-    let mut ctx = ctx_with(&files(&j, &stl));
-    let v = Registry::new()
-        .invoke(
-            &mut ctx,
-            "toolpath.generate",
-            json!({ "path": "j/job.json" }),
-        )
-        .unwrap();
-    assert!(v["value"]["operations"][0]["feed_length"].as_f64().unwrap() > 30.0);
+    assert!(e.message.contains("verify_part"), "{}", e.message);
 }
 
 /// An end mill, a chamfer mill or an engraver given to `vcarve` is refused by the job's

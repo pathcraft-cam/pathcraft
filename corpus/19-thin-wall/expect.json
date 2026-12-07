@@ -3,17 +3,17 @@
     "linuxcnc": {
       "floors": {
         "max_gouge_mm": 0.0,
-        "max_leftover_mm": 16.000999999046325,
+        "max_leftover_mm": 0.0,
         "max_warnings": 4.0,
-        "min_coverage_pct": 99.87833333333333
+        "min_coverage_pct": 100.0
       }
     }
   },
   "floors": {
     "max_gouge_mm": 0.0,
-    "max_leftover_mm": 16.000999999046325,
+    "max_leftover_mm": 0.0,
     "max_warnings": 4.0,
-    "min_coverage_pct": 99.87833333333333
+    "min_coverage_pct": 100.0
   },
   "job": "job.json",
   "operations": [

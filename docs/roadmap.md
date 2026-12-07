@@ -758,12 +758,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
   fewer `--jobs`), every finding fixed with its regression test or, in the oracle's paths, filed
   as an `oracle` issue (docs/workflow.md, "Fuzzing"). The targets have run for 15 to 20 minutes
   each.
-- A V-carving has no derived part: `pathcraft-reference` (D36, an owner path) takes every
-  removal straight down to a flat bottom, so a setup with a `vcarve` runs only with a
-  `verify_part`, a 3D model of the carved shape, which a user who starts from a drawing does
-  not have (the corpus builds its own, `carved_plate`). Deriving the carved shape there (the
-  regions' walls at the bit's angle, limited by the depth limits) is oracle-path work the
-  owner assigns; until then `job.run` refuses such a setup at `verify_part`.
 - The reference judges profile isolation bands (oracle session): `pathcraft-reference` (D36, an
   owner path) takes an outside profile to remove everything around its regions, and only for a
   flat end mill, so a setup with a profile's `isolation` passes (M5.9) runs only with a
@@ -897,10 +891,8 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Constant-scallop waterline levels are a generator option D54 left open: at step-down 1.0 mm
   the waterline leaves normal cusps above scallop_max + tol between 45° and about 51° (the
   corpus job of `17-hemisphere-r25`, the D53 job, steps down 0.8 mm).
-- The oracle's target beside a wall (oracle path): the allowance is dilated from part cell
-  centres, so on a wall along a cell boundary the outermost 0.05 mm strip of the allowance a
-  roughing leaves reads as leftover up to the wall's height (`18-stepped-bosses`,
-  `19-thin-wall`; warnings, held by their floors).
+- The oracle's allowance dilation when `allowance_xy` is not a whole number of cells (oracle
+  path, D84): dilated from part cell centres, it can under-reach by up to a cell.
 - `dropcutter` is bounded by the stock (the strategy takes regions too, architecture §3); a
   boundary from a drawing's regions waits for a user.
 - Drop-cutter finishing certifies moves exactly where the widened cutter's bound holds, else by

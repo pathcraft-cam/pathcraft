@@ -98,13 +98,14 @@ pub const ACTIONS: &[Action] = &[
     // The Nest group (M5.20): the nesting editor's *Nest* packs copies of the parts onto the
     // active setup's stock and stores their placements, one `job.nest`, one undo step.
     act(crate::nest::APPLY, &["job.nest"]),
-    // Ribbon, Toolpaths tab. The run order is the job tree's (M2c.7): [`ROWS`], [`GESTURES`].
-    calculate("Calculate setup"),
-    // The strip beside the ribbon tabs.
-    calculate("Calculate all"),
-    // Ribbon, Export tab. A program out of date asks first (D61, M2b.23): the click runs
-    // nothing, the prompt's *Recalculate* runs the calculation and the export.
-    act("Export G-code…", &["job.run"]),
+    // The program bar (M2g.10): the selected setup's program calculated (with two or more
+    // setups; with one, *Calculate all* is its Calculate), every setup's, and exported. A
+    // program out of date asks first (D61, M2b.23): the click runs nothing, the prompt's
+    // *Recalculate* runs the calculation and the export. The run order is the job tree's
+    // (M2c.7): [`ROWS`], [`GESTURES`].
+    calculate(crate::program_bar::CALCULATE_SETUP),
+    calculate(crate::program_bar::CALCULATE_ALL),
+    act(crate::program_bar::EXPORT, &["job.run"]),
     // The "Program out of date – recalculate?" prompt (D61): `job.run` calculates the setup,
     // then `job.run` with the output file exports what the oracle passed; a calculation that
     // fails verification exports nothing and reads its findings as Calculate does.
@@ -195,7 +196,7 @@ pub const ACTIONS: &[Action] = &[
     act(crate::tool_library::KEEP_BOTH, &["tools.check"]),
     act(crate::tool_library::EXPORT, &["tools.save"]),
     act(crate::tool_library::APPLY_NUMBER, &["tools.check"]),
-    // 3D view, and its playback bar (M2.6). Simulate is the 3D view's alone (D62, M2f.6).
+    // The program bar's Simulate opens the 3D view's playback (M2.6, M2g.10).
     act(crate::view3d::SIMULATE, &["sim.stock"]),
     // Locate on an oracle finding, in the Verify tab or as a message's *Show in 3D view*:
     // playback paused at the finding's step (M2b.13), started as Simulate starts it for a
@@ -214,10 +215,8 @@ pub const ACTIONS: &[Action] = &[
         crate::basics::DONT_SAVE,
         &["job.new", "job.open", "part.import", "job.edit"],
     ),
-    // The 3D view's empty states (M2b.10): the same as the ribbon's Import part… and
-    // Calculate setup.
+    // The 3D view's empty states (M2b.10): the same as the ribbon's Import part….
     act(crate::empty_state::IMPORT, &["part.import", "job.edit"]),
-    calculate(crate::empty_state::CALCULATE),
 ];
 
 /// Buttons whose label ends in data, by the prefix of their label: the rows of the start
@@ -457,10 +456,8 @@ pub const LOCAL: &[&str] = &[
     // *Dismiss* closes the toast.
     crate::export::SHOW_FOLDER,
     crate::export::DISMISS,
-    // The 3D view's empty states (M2b.10): they show the Toolpaths tab, the Verify tab or the
-    // Messages tab.
+    // The 3D view's empty states (M2b.10): they show the Toolpaths tab or the Messages tab.
     crate::empty_state::CHOOSE_OPERATION,
-    crate::empty_state::FINDINGS,
     crate::empty_state::ERROR,
     // The panels' collapse and expand buttons, and the strips of the collapsed side panels
     // (M2b.9): they change the layout and the settings store only.
@@ -510,6 +507,11 @@ pub const LOCAL_PREFIXES: &[&str] = &[
     // ("Reset Step down", M2g.5): the form's fields back to their last applied values.
     "Reset ",
     crate::job_tree::TODO,
+    // The program bar's state (M2g.10): a verdict shows the Verify tab, a failed calculation
+    // the Messages tab.
+    crate::program_bar::VERIFIED,
+    crate::program_bar::VERIFICATION_FAILED,
+    crate::program_bar::CALCULATION_FAILED,
     crate::tool_library::TOOL_ROW,
 ];
 
@@ -778,19 +780,25 @@ pub fn action(label: &str) -> Option<&'static Action> {
 }
 
 /// The areas of the window an action's button may have as its home (D62, architecture §9.1,
-/// "One role per area"): the ribbon holds the tools, the job tree the structure edits.
+/// "One role per area"): the ribbon holds the tools, the job tree the structure edits, the
+/// program bar the selected setup's program's calculation, playback and export (M2g.10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Area {
     Ribbon,
     Tree,
+    ProgramBar,
 }
 
-/// The home of the action labelled `label`, for the actions D62 places (M2f.6): the job tree's
-/// structure edits (a row's bin, eye and switch, the run order) and the ribbon's tools (its buttons and
-/// the strip's). `None` for the rest: an editor's own buttons, the 3D view's and the bottom
-/// panel's controls, windows and prompts. A button of a placed action stands in its home only;
-/// its secondary routes (keys, context menus) are no buttons of an area.
+/// The home of the action labelled `label`, for the actions D62 places (M2f.6, M2g.10): the
+/// job tree's structure edits (a row's bin, eye and switch, the run order), the program bar's
+/// *Calculate setup*, *Calculate all*, *Simulate* and *Export G-code…*, and the ribbon's tools.
+/// `None` for the rest: an editor's own buttons, the 3D view's and the bottom panel's controls,
+/// windows and prompts. A button of a placed action stands in its home only; its secondary
+/// routes (keys, context menus) are no buttons of an area.
 pub fn home(label: &str) -> Option<Area> {
+    if crate::program_bar::ACTIONS.contains(&label) {
+        return Some(Area::ProgramBar);
+    }
     let tree = [
         crate::job_tree::REMOVE_OP,
         crate::job_tree::REMOVE_TOOL,

@@ -144,7 +144,7 @@ pub mod size {
     pub const RIBBON_BUTTON: f32 = 58.0;
     /// The least room a text wraps in; in less it is cut instead ([`super::icon_text`]).
     pub const WRAP_MIN: f32 = 120.0;
-    /// The ribbon's row of tabs (and the strip beside them).
+    /// The ribbon's row of tabs.
     pub const TAB_ROW: f32 = 30.0;
     /// The ribbon's height, its frame included: the row of tabs and one row of groups with
     /// their names. Fixed: nothing in the ribbon makes it taller (M2b.8).
