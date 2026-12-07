@@ -19,24 +19,42 @@ use pathcraft_job::Selection;
 /// Arcs whose centres and radii agree this closely (mm) belong to one circle.
 const CIRCLE_TOL: f64 = 1e-6;
 
+/// What reads an operation's drawing: a cutter's [`Context`], or a laser's
+/// (`laser::LaserContext`).
+pub trait Drawing {
+    /// The curves of the drawing in the workpiece frame's XY plane, `None` without one.
+    fn planar(&self) -> Option<&[Polyline]>;
+    /// JSON pointer of the operation.
+    fn op_pointer(&self) -> &str;
+}
+
+impl Drawing for Context {
+    fn planar(&self) -> Option<&[Polyline]> {
+        self.planar.as_deref()
+    }
+    fn op_pointer(&self) -> &str {
+        &self.op_pointer
+    }
+}
+
 /// The curves of the operation's drawing; an error when the operation has none.
-pub fn curves(ctx: &Context) -> Result<&[Polyline], StrategyError> {
-    ctx.planar.as_deref().ok_or_else(|| {
+pub fn curves<D: Drawing + ?Sized>(ctx: &D) -> Result<&[Polyline], StrategyError> {
+    ctx.planar().ok_or_else(|| {
         StrategyError::new(
             code::INVALID_VALUE,
-            format!("{}/geometry/part", ctx.op_pointer),
+            format!("{}/geometry/part", ctx.op_pointer()),
             "this operation reads the curves of a 2D drawing (DXF or SVG)",
         )
     })
 }
 
 /// The selected curves with their indices.
-pub fn selected_curves<'a>(
-    ctx: &'a Context,
+pub fn selected_curves<'a, D: Drawing + ?Sized>(
+    ctx: &'a D,
     select: &Selection,
 ) -> Result<Vec<(usize, &'a Polyline)>, StrategyError> {
     let all = curves(ctx)?;
-    let at = format!("{}/geometry/select", ctx.op_pointer);
+    let at = format!("{}/geometry/select", ctx.op_pointer());
     match select {
         Selection::All => Ok(all.iter().enumerate().collect()),
         Selection::Curves(ids) => ids
@@ -87,9 +105,12 @@ fn same_curve(a: &Polyline, b: &Polyline) -> bool {
 
 /// The selected regions: the even-odd regions of all closed curves (`all`), of the selected
 /// closed curves (`curves`), or the ones picked by index (`regions`).
-pub fn selected_regions(ctx: &Context, select: &Selection) -> Result<Vec<Region>, StrategyError> {
+pub fn selected_regions<D: Drawing + ?Sized>(
+    ctx: &D,
+    select: &Selection,
+) -> Result<Vec<Region>, StrategyError> {
     let all = curves(ctx)?;
-    let at = format!("{}/geometry/select", ctx.op_pointer);
+    let at = format!("{}/geometry/select", ctx.op_pointer());
     let closed_of =
         |list: Vec<(usize, &Polyline)>| -> Result<(Vec<usize>, Vec<Polyline>), StrategyError> {
             let mut idx = Vec::new();
@@ -106,7 +127,7 @@ pub fn selected_regions(ctx: &Context, select: &Selection) -> Result<Vec<Region>
         regions_from_loops(loops).map_err(|e| {
             StrategyError::new(
                 code::INVALID_VALUE,
-                format!("{}/geometry", ctx.op_pointer),
+                format!("{}/geometry", ctx.op_pointer()),
                 loops_error(e, idx),
             )
         })

@@ -2,10 +2,12 @@
 # quick check (`cargo xtask ci --no-deny --quick`: every gate but the full `cargo test` and the
 # STEP corpus; the golden and corpus gates still run the corpus). The full gate (the full
 # `cargo xtask ci --no-deny` with the STEP corpus, plus cargo deny) runs once per batch in the
-# merge queue (.github/workflows/queue.yml), whose green `merge-queue` status is what lets a pull
-# request merge. A push to main runs the full check and cargo deny again as the fail-safe, unless
-# the `gated` job finds that every merge since a batch's base came from that one tested batch
-# (`cargo xtask queue gated`); its decision and reason are in the run summary. Contributors run
+# merge queue (.github/workflows/queue.yml), which lands a green batch itself (D83). Its push
+# uses the workflow's token and starts no push run here, and needs none: main's tree is then
+# exactly the tree the full gate passed. A push to main from a hand merge runs the full check and
+# cargo deny again as the fail-safe, unless the `gated` job finds that every merge since a batch's base
+# came from that one tested batch (`cargo xtask queue gated`); its decision and reason are in the
+# run summary. Contributors run
 # `cargo xtask ci --quick` and the tests of the crates they changed locally before marking a pull
 # request ready; a red main is fixed before anything else. The corpus (p3rd1x/pathcraft-corpus,
 # private) is read with the read-only deploy key in the CORPUS_DEPLOY_KEY secret; without it a

@@ -196,7 +196,7 @@ impl Segment {
 
     /// This segment's term of the signed area of a closed curve: the shoelace term of the chord
     /// plus the signed area between chord and arc.
-    fn area_term(&self) -> f64 {
+    pub(crate) fn area_term(&self) -> f64 {
         let chord = 0.5 * self.a.cross(self.b);
         let Some(g) = self.arc() else {
             return chord;

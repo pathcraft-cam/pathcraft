@@ -10,6 +10,11 @@
 //! agree on the corpus. [`tabs::setup_tabs`] rebuilds each profile tab, which the engine hands
 //! the oracle as intended leftover (D47).
 //!
+//! A V-carving (`vcarve`) is read as a [`derive::Carve`]: its regions, the bit's angle and cutting
+//! depth, the depth limits and the start depth; its sloped surface comes from the distance to the
+//! outline ([`carve`]), never from the medial axis the strategy follows, and setups with one mesh
+//! through [`terrain`].
+//!
 //! Like the oracle, this crate is an owner path (AGENTS.md, "Parallel agents"; docs/oracle.md,
 //! "Enforcement"), at L4½ with an allow-list of dependencies.
 #![forbid(unsafe_code)]
@@ -22,9 +27,12 @@
     clippy::unimplemented
 )]
 
+pub mod carve;
 pub mod derive;
 pub mod select;
+mod sloped;
 pub mod tabs;
+pub mod terrain;
 
 use derive::Cut;
 use derive::Removal;
@@ -94,6 +102,14 @@ pub fn setup_cuts<'p>(
         return Ok(Vec::new());
     };
     let mut cuts = Vec::new();
+    // The curves each enabled V-carving works on: a pocket on the same curves with an
+    // allowance clears for it (crates/job's `Vcarve`, flat-bottom mode).
+    let carved: Vec<(Option<&str>, &pathcraft_job::Selection)> = s
+        .operations
+        .iter()
+        .filter(|o| o.enabled && matches!(o.kind, OpKind::Vcarve(_)))
+        .map(|o| (op_part(job, o), &o.geometry.select))
+        .collect();
     for (j, op) in s.operations.iter().enumerate() {
         if !op.enabled {
             continue;
@@ -167,11 +183,71 @@ pub fn setup_cuts<'p>(
             // Its engagement target, step-over, radii, direction and feed modulation shape the
             // path, not the part. What it leaves in the walls' corners makes the cut part smaller
             // than this one (a leftover warning), never larger.
-            OpKind::Pocket(_) | OpKind::Adaptive(_) => cuts.push(Cut {
-                removal: Removal::Inside(region_rings(Side::Left)?),
-                bottom: need_bottom()?,
-                part: own.clone(),
-            }),
+            //
+            // A pocket that clears for a V-carving on the same curves keeps its
+            // `allowance_xy` off the carving's walls: its removal is the regions at least that
+            // far from the outline (M5.37). Elsewhere the allowance leaves stock for a later
+            // operation, and the part is the drawn one.
+            OpKind::Pocket(_) | OpKind::Adaptive(_) => {
+                let rings = region_rings(Side::Left)?;
+                let serves = carved
+                    .iter()
+                    .any(|&(p, sel)| p == op_part(job, op) && *sel == op.geometry.select);
+                let removal = match op.heights.allowance_xy {
+                    Some(a) if serves && a > 0.0 => {
+                        if !a.is_finite() {
+                            return Err(Error::new(
+                                code::INVALID_VALUE,
+                                format!("{at}/heights/allowance_xy"),
+                                "the allowance must be finite",
+                            ));
+                        }
+                        Removal::Inset {
+                            rings,
+                            allowance: a,
+                        }
+                    }
+                    _ => Removal::Inside(rings),
+                };
+                cuts.push(Cut {
+                    removal,
+                    bottom: need_bottom()?,
+                    part: own.clone(),
+                })
+            }
+            OpKind::Vcarve(v) => {
+                let (depth_per_mm, cutting_depth) = vbit(job, op, &at)?;
+                let bottom = op.heights.bottom;
+                if let Some(b) = bottom
+                    && !b.is_finite()
+                {
+                    return Err(Error::new(
+                        code::INVALID_VALUE,
+                        format!("{at}/heights/bottom"),
+                        "heights.bottom must be finite",
+                    ));
+                }
+                if v.flat_bottom && bottom.is_none() {
+                    return Err(Error::new(
+                        code::INVALID_JOB,
+                        format!("{at}/heights/bottom"),
+                        "flat-bottom mode needs heights.bottom: the carving's floor",
+                    ));
+                }
+                cuts.push(Cut {
+                    removal: Removal::Carve(derive::Carve {
+                        rings: region_rings(Side::Left)?,
+                        depth_per_mm,
+                        start_depth: start_depth(op),
+                        cutting_depth,
+                        bottom,
+                        flat_bottom: v.flat_bottom,
+                        top: op.heights.top,
+                    }),
+                    bottom: bottom.unwrap_or(f64::NEG_INFINITY),
+                    part: own.clone(),
+                });
+            }
             OpKind::Profile(p) => match p.side {
                 ProfileSide::Outside => cuts.push(Cut {
                     removal: Removal::Outside(region_rings(Side::Right)?),
@@ -316,6 +392,84 @@ pub fn setup_standing<'p>(
         });
     }
     Ok(out)
+}
+
+/// How far below the stock top a V-carving's walls meet the outline (mm): M5.38 adds the
+/// `vcarve` field `start_depth` (default 0), and this reads it. Until then every carving
+/// starts at the stock top; the derivation takes the value as a parameter
+/// ([`derive::Carve::start_depth`]) and is tested with others.
+pub fn start_depth(op: &pathcraft_job::Operation) -> f64 {
+    // M5.38: `OpKind::Vcarve(v) => v.start_depth`.
+    let _ = op;
+    0.0
+}
+
+/// A V-carving's tool read as data: depth per mm of distance from the outline
+/// (1 / tan(angle / 2)) and its cutting depth (its cone's height, at most its flute length).
+/// Only a sharp V-bit (`tip_d` 0) is modelled: a flat tip leaves a floor along the centre
+/// lines that the distance to the outline alone does not describe.
+fn vbit(job: &Job, op: &pathcraft_job::Operation, at: &str) -> Result<(f64, f64), Error> {
+    let t = job.tools.iter().find(|t| t.id == op.tool).ok_or_else(|| {
+        Error::new(
+            code::UNKNOWN_REFERENCE,
+            format!("{at}/tool"),
+            format!("no tool `{}`", op.tool),
+        )
+    })?;
+    let Cutter::Vbit { d, angle, tip_d } = t.tool.cutter else {
+        return Err(Error::new(
+            code::UNSUPPORTED,
+            format!("{at}/tool"),
+            format!(
+                "tool `{}`: a V-carving is derived for a V-bit only",
+                op.tool
+            ),
+        ));
+    };
+    if t.tool.measured_d.is_some() {
+        return Err(Error::new(
+            code::UNSUPPORTED,
+            format!("{at}/tool"),
+            format!(
+                "tool `{}`: a V-bit's measured diameter does not say whether its angle or its tip changed",
+                op.tool
+            ),
+        ));
+    }
+    if tip_d != 0.0 {
+        return Err(Error::new(
+            code::UNSUPPORTED,
+            format!("{at}/tool"),
+            format!(
+                "tool `{}`: the derived part models sharp V-bits (tip_d 0) only, this one has a \
+                 {tip_d} mm flat; set the setup's `verify_part` to a model of the carved shape",
+                op.tool
+            ),
+        ));
+    }
+    if !(angle.is_finite() && angle > 0.0 && angle < 180.0 && d.is_finite() && d > 0.0) {
+        return Err(Error::new(
+            code::INVALID_JOB,
+            format!("{at}/tool"),
+            format!("tool `{}`: no usable V-bit (d {d}, angle {angle})", op.tool),
+        ));
+    }
+    let tan = pathcraft_geom::m::tan(pathcraft_geom::m::deg_to_rad(angle / 2.0));
+    let cone = d / 2.0 / tan;
+    let flute = t.tool.flute_length;
+    let cutting = if flute.is_finite() && flute > 0.0 {
+        cone.min(flute)
+    } else {
+        cone
+    };
+    if !(tan.is_finite() && tan > 0.0 && cutting.is_finite() && cutting > 0.0) {
+        return Err(Error::new(
+            code::INVALID_JOB,
+            format!("{at}/tool"),
+            format!("tool `{}`: no usable cutting depth", op.tool),
+        ));
+    }
+    Ok((1.0 / tan, cutting))
 }
 
 /// The diameter the operation's tool cuts: its measured diameter, else the nominal one.

@@ -133,9 +133,6 @@ pub const ACTIONS: &[Action] = &[
     ),
     op_apply("Add the operation", &["job.validate", "op.add"]),
     op_apply("Apply operation", &["job.validate", "op.update"]),
-    // The operation's *In program* switch in its inspector (M2g.2), as the one on its row: one
-    // `op.update` of its `enabled`.
-    act(crate::job_tree::IN_PROGRAM, &["op.update"]),
     act("Apply part", &["job.validate", "job.edit"]),
     // The part's placement presets (M2b.16): each one `job.edit` of its transform. The picker
     // (M2c.8) draws the nine places in X and Y and the three levels in Z; *Centre on the stock
@@ -292,6 +289,8 @@ pub const OPENERS: &[(&str, &str)] = &[
     ("Add Z-level roughing", "Add the operation"),
     ("Add raster finishing", "Add the operation"),
     ("Add waterline", "Add the operation"),
+    ("Add laser line", "Add the operation"),
+    ("Add laser fill", "Add the operation"),
     // The Job tab's Tools group (M2b.17): the new tool's editor in the inspector.
     ("Add tool", "Add the tool"),
     // The Arrange group's *Lay flat* (M2e.6): the mode in the 3D view; a click on a face of
@@ -359,9 +358,10 @@ pub const LOCAL: &[&str] = &[
     "Front",
     "Right",
     "Iso",
-    // The 3D view's selection filter (M2c.12): the button opens its popover, whose checkboxes
-    // (no buttons) choose which kinds a click and the hover pick; view state, no command.
-    crate::view3d::FILTER,
+    // The geometry mode's chips (M2c.12, `crate::geometry_mode`): which kinds a click and the
+    // hover pick while an operation's geometry is chosen; the mode's state, no command.
+    crate::view3d::filter::PickKind::Circle.name(),
+    crate::view3d::filter::PickKind::Contour.name(),
     // The 3D view's Operations shown in a menu (M2b.21, M2f.5): that operation alone, or all;
     // a mask in the view, no command. (The legend's choice of the same is a combo box, no
     // button.)
@@ -472,12 +472,22 @@ pub const LOCAL: &[&str] = &[
 /// inspector, a ribbon tab) and run nothing; and a row of the tool library window (M2d.8,
 /// `Library tool flat6.35`), which shows that tool beside the list.
 pub const LOCAL_PREFIXES: &[&str] = &[
-    // The eye on an operation's and a part's row in the job tree (M2g.2): it hides its
-    // toolpath or the part in the 3D view, view state with no command and no undo step.
+    // The eye on a row of the job tree (M2g.2): it hides an operation's toolpath, a part, the
+    // stock or a group in the 3D view, view state with no command and no undo step.
     crate::job_tree::HIDE_OP,
     crate::job_tree::SHOW_OP,
     crate::job_tree::HIDE_PART,
     crate::job_tree::SHOW_PART,
+    crate::job_tree::HIDE_STOCK,
+    crate::job_tree::SHOW_STOCK,
+    crate::job_tree::HIDE_PARTS,
+    crate::job_tree::SHOW_PARTS,
+    crate::job_tree::HIDE_OPERATIONS,
+    crate::job_tree::SHOW_OPERATIONS,
+    crate::job_tree::HIDE_PROPERTIES,
+    crate::job_tree::SHOW_PROPERTIES,
+    crate::job_tree::HIDE_SETUP,
+    crate::job_tree::SHOW_SETUP,
     "Remove preset ",
     // An editor's *Reset all* ("Reset all: operation") and the reset arrow of a changed field
     // ("Reset Step down", M2g.5): the form's fields back to their last applied values.
@@ -612,7 +622,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         ],
         When::UnfocusedOrTree,
     ),
-    // The selected operation or part hidden or shown in the 3D view (M2g.2), as its eye does.
+    // The selected node hidden or shown in the 3D view (M2g.2), as its eye does.
     key(
         PLAIN,
         egui::Key::H,
@@ -621,6 +631,16 @@ pub const SHORTCUTS: &[Shortcut] = &[
             crate::job_tree::SHOW_OP,
             crate::job_tree::HIDE_PART,
             crate::job_tree::SHOW_PART,
+            crate::job_tree::HIDE_STOCK,
+            crate::job_tree::SHOW_STOCK,
+            crate::job_tree::HIDE_PARTS,
+            crate::job_tree::SHOW_PARTS,
+            crate::job_tree::HIDE_OPERATIONS,
+            crate::job_tree::SHOW_OPERATIONS,
+            crate::job_tree::HIDE_PROPERTIES,
+            crate::job_tree::SHOW_PROPERTIES,
+            crate::job_tree::HIDE_SETUP,
+            crate::job_tree::SHOW_SETUP,
         ],
         When::UnfocusedOrTree,
     ),
@@ -765,6 +785,16 @@ pub fn home(label: &str) -> Option<Area> {
         crate::job_tree::SHOW_OP,
         crate::job_tree::HIDE_PART,
         crate::job_tree::SHOW_PART,
+        crate::job_tree::HIDE_STOCK,
+        crate::job_tree::SHOW_STOCK,
+        crate::job_tree::HIDE_PARTS,
+        crate::job_tree::SHOW_PARTS,
+        crate::job_tree::HIDE_OPERATIONS,
+        crate::job_tree::SHOW_OPERATIONS,
+        crate::job_tree::HIDE_PROPERTIES,
+        crate::job_tree::SHOW_PROPERTIES,
+        crate::job_tree::HIDE_SETUP,
+        crate::job_tree::SHOW_SETUP,
     ];
     if tree.iter().any(|p| label.starts_with(p))
         || [crate::job_tree::MOVE_UP, crate::job_tree::MOVE_DOWN].contains(&label)
@@ -892,12 +922,7 @@ mod tests {
         );
         assert_eq!(text(crate::job_tree::REMOVE_OP).as_deref(), Some("Delete"));
         // The eye's key (M2g.2), for each of its labels, and the In program switch's.
-        for eye in [
-            crate::job_tree::HIDE_OP,
-            crate::job_tree::SHOW_OP,
-            crate::job_tree::HIDE_PART,
-            crate::job_tree::SHOW_PART,
-        ] {
+        for &eye in crate::job_tree::EYES {
             assert_eq!(text(eye).as_deref(), Some("H"));
             assert_eq!(tooltip(&format!("{eye}pocket")), None);
         }

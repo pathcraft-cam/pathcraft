@@ -69,6 +69,7 @@ pub(super) fn scene() -> Scene {
             id: "outline".into(),
             lines,
             curves: vec![4, 1],
+            circles: vec![],
         }],
         toolpath: Some(Toolpath {
             points,

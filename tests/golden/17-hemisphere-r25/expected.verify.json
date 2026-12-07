@@ -24,7 +24,24 @@
         "target_deg": 90.0
       },
       {
-        "cutting_moves": 18899,
+        "cutting_moves": 11758,
+        "max": {
+          "at": [
+            9.729444444444445,
+            3.7022222222222223,
+            -26.0
+          ],
+          "axial_depth_mm": 1.9500007629394531,
+          "column": 1,
+          "deg": 180.0,
+          "file": 0,
+          "line": 36089,
+          "mean_axial_depth_mm": 0.19664986145320196
+        },
+        "name": "foot"
+      },
+      {
+        "cutting_moves": 17036,
         "descending_max": {
           "at": [
             27.262800000000002,
@@ -40,21 +57,21 @@
         },
         "max": {
           "at": [
-            18.515,
+            20.321,
             53.0,
-            -23.007
+            -21.045
           ],
-          "axial_depth_mm": 1.5671711273193374,
+          "axial_depth_mm": 0.7870253753662126,
           "column": 1,
           "deg": 59.21363040629096,
           "file": 1,
-          "line": 23757,
-          "mean_axial_depth_mm": 0.8260135195910733
+          "line": 23774,
+          "mean_axial_depth_mm": 0.4035836174953523
         },
         "name": "shallow"
       },
       {
-        "cutting_moves": 16059,
+        "cutting_moves": 15979,
         "descending_max": {
           "at": [
             22.94,
@@ -88,17 +105,17 @@
   "files": [
     {
       "counts": {},
-      "moves": 24774,
+      "moves": 36650,
       "name": "T1",
       "pass": true,
-      "removed_volume_mm3": 38640.76775503098
+      "removed_volume_mm3": 39319.01238016591
     },
     {
       "counts": {},
       "moves": 41403,
       "name": "T2",
       "pass": true,
-      "removed_volume_mm3": 4216.285541955878
+      "removed_volume_mm3": 3744.9905232828805
     }
   ],
   "findings": [],
@@ -113,8 +130,8 @@
     "max_gouge_mm": 0.0,
     "max_leftover_mm": 0.0,
     "part_closed": true,
-    "removed_volume_mm3": 42857.05329699219,
-    "scallop_mm": 0.057017898559571734,
+    "removed_volume_mm3": 43064.002903453715,
+    "scallop_mm": 0.0,
     "sweep_error_mm": 0.0025000000000000005,
     "tol_gouge_mm": 0.01,
     "tol_leftover_mm": 0.02
