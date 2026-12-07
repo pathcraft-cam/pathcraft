@@ -500,9 +500,9 @@ Exit criteria:
 - [ ] Rest machining after a 6 mm rough with a 2 mm tool: coverage ≥ 99.5 % and removed volume = the analytic remaining volume ±2 %.
 - [ ] Cycle-time estimate within ±10 % of the times measured on two real machines (owner-provided logs).
 
-## M5 — v1.0 release (≈ 273 h)
+## M5 — v1.0 release (≈ 307 h)
 
-Blocked by: — (packages: M5.2, M5.11 and M5.22 wait for the oracle-only
+Blocked by: — (packages: M5.2, M5.11, M5.22 and M5.42 wait for the oracle-only
 session the owner assigns and for its tolerance values; M5.23, M5.24 and M5.25 each for the
 owner's sign-off of that controller; M5.29's macOS package for the owner's licence review of the
 objc2 crates and `dispatch`; the Smoothieware column of M5.21 and M5.26 for M1.18)
@@ -553,6 +553,13 @@ the owner (2026-11-02):
   check compares the two carvings depth by depth, reports the smallest gap and refuses
   interference. The oracle's reference derives the V-carved shape first (D33: oracle packages
   land before the generators they judge).
+
+* **Thread milling** (≈ 34 h; added by the owner, 2026-12-07): internal and external threads
+  cut by a single- or multi-form thread mill on a helix of one pitch per turn, entered and left
+  on arcs, in radial passes. The thread's profile is the ISO 68-1 basic profile computed from
+  the major diameter and pitch (no thread tables). A thread mill's tooth sits on a narrower neck,
+  so the oracle sweeps a profile whose radius is not monotonic in height and checks the neck
+  against the wall; that oracle package lands first (D33).
 
 * **Release packaging** (≈ 26 h; added by the owner, 2026-11-03). The two executables
   (`pathcraft`, and `pathcraft-cli`, also the MCP server) find the machine library and the
@@ -625,6 +632,11 @@ M5.25, 20 h together) leave the total.
 | M5.39 | Inlays in the job and engine (D79): the plug's `inlay` link (additive, D27), its derived regions, V-bit and start depth, the clearing pockets' derived allowance, validation (another bit, `glue_gap` above `Df`, a plug floor too close to `S`), the fit check; CLI and MCP (after M5.38) | 8 | |
 | M5.40 | Inlays in the app: an *Inlay* action on a V-carving that adds the plug setup, the mirrored placement, the plug and its pockets; the plug's inspector shows the shared values read-only, set on the pocket (after M5.39) | 6 | |
 | M5.41 | Inlay corpus pair: a design with sharp corners and an island letter, pocket and plug in one job, both verified, and a fit test (after M5.39) | 3 | |
+| M5.42 | Oracle (oracle-only session, D33; assigned by the owner): the thread mill's sweep, a form tooth (single-form, or a row of teeth for multi-form) on a neck narrower than the tooth, so the profile's radius is not monotonic in height; the neck's and holder's collisions with the wall above the cut; helical G2/G3 moves with a pitch per turn swept exactly; injected faults (a flank gouge, a tooth below the thread's depth, a neck touching the wall) caught at their line; the tolerance values the owner's | 10 | |
+| M5.43 | Thread-mill cutter kind (additive, D27): the tooth's form angle, its flat or radius at the crest, the tooth count and pitch for multi-form tools, the neck diameter and length; `Cutter::profile` and validation (a neck wider than the tooth is an error) | 3 | |
+| M5.44 | Thread milling (`thread` op, additive, D27): internal and external threads from the major diameter, pitch, hand, length and the ISO 68-1 basic profile (formulas, no thread tables); one helix turn per pitch in G17 with arc lead-in and lead-out, radial passes, climb or conventional, a multi-form tool's shorter climb; a hole too small for the tool, a pitch the tool's teeth don't match or a tool axis other than +Z is an error; engine command, CLI and MCP (after M5.43; merges after M5.42) | 14 | |
+| M5.45 | Thread milling in the app: the operation's inspector, the hole or boss it picks from a drawing's circles or a part's cylindrical faces, the thread's preview (after M5.44) | 4 | |
+| M5.46 | Thread corpus part: a block with internal threads (metric coarse and fine, right- and left-hand, one blind) and a stud with an external thread, verified, the thread's flanks checked against the reference profile (after M5.44) | 3 | |
 
 Exit criteria:
 - [ ] Every corpus part × every applicable op × every v1 dialect: 0 errors (`cargo xtask verify-corpus`, M5.21); the floors in `corpus/` are all at or above M4 values.
