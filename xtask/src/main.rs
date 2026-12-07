@@ -971,18 +971,20 @@ fn floors_at(
     corpus::floor_sets(&serde_json::from_str(&text).ok()?).ok()
 }
 
-/// Floors weaker than on `main` or `HEAD`, for every corpus part and every dialect.
+/// Floors weaker than on `main` or `HEAD`, for every corpus part and every dialect, except a
+/// lowering the part's `expect.json` `lowered` records exactly (D86).
 fn check_floors_not_lowered(root: &Path) -> Result<Vec<String>, String> {
     let mut errs = Vec::new();
     for name in corpus_dirs(root)? {
-        let now = corpus::floor_sets(&read_json(
-            &root.join("corpus").join(&name).join("expect.json"),
-        )?)
-        .map_err(|e| format!("corpus/{name}/expect.json: {e}"))?;
+        let expect = read_json(&root.join("corpus").join(&name).join("expect.json"))?;
+        let now =
+            corpus::floor_sets(&expect).map_err(|e| format!("corpus/{name}/expect.json: {e}"))?;
+        let allowed =
+            corpus::lowerings(&expect).map_err(|e| format!("corpus/{name}/expect.json: {e}"))?;
         for rev in ["main", "HEAD"] {
             if let Some(before) = floors_at(root, rev, &name) {
                 errs.extend(
-                    corpus::check_sets_not_lowered(&now, &before, rev)
+                    corpus::check_sets_not_lowered(&now, &before, rev, &allowed)
                         .into_iter()
                         .map(|e| format!("corpus/{name}: {e}")),
                 );
