@@ -33,7 +33,7 @@
           "column": 1,
           "deg": 180.0,
           "file": 1,
-          "line": 698,
+          "line": 203,
           "mean_axial_depth_mm": 0.6666666666666666
         },
         "name": "corners"
@@ -67,7 +67,7 @@
     },
     {
       "counts": {},
-      "moves": 2611,
+      "moves": 1946,
       "name": "T3",
       "pass": true,
       "removed_volume_mm3": 33.0599999999998
