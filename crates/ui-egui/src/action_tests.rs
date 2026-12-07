@@ -133,9 +133,11 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         assert!(crate::harness::Queryable::query_by_label(&*s.h, "Apply operation").is_none());
     }
 
-    // The part's placement presets (M2b.16), on the picker (M2c.8): each moves the drawing on
-    // the 80 × 60 × 15 mm stock, the last back to (10, 10, 15) where the pocket job has it.
+    // The part's placement presets (M2b.16), on the picker (M2c.8) of the Geometry tab's Place
+    // group (M2g.14): each moves the drawing on the 80 × 60 × 15 mm stock, the last back to
+    // (10, 10, 15) where the pocket job has it.
     s.click("Part plate");
+    s.click("Geometry");
     {
         use crate::placement::*;
         for label in [
@@ -352,8 +354,6 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         egui::Modifiers::NONE,
         egui::Key::P,
     );
-    s.click(crate::job_tree::IN_PROGRAM);
-    s.click(crate::job_tree::IN_PROGRAM);
     s.click("Hide operation op-1");
     s.key(
         crate::job_tree::SHOW_OP,

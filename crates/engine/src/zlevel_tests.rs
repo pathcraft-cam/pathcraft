@@ -400,9 +400,10 @@ fn zlevel_with_adaptive_passes_runs_within_its_engagement_target() {
     let offset_cycle = cycle(&v);
     eprintln!("offset levels: cycle time {offset_cycle:.0} s");
     // The pieces of the passes around the stock go on round the bosses' walls without a
-    // retract: the adaptive levels' cycle is 350 s against the offset levels' 161 s.
+    // retract: the adaptive levels' cycle is 350 s against the offset levels' 144 s (161 s
+    // before the offset levels left out their pass along the stock edge, `zlevel::edge`).
     assert!(
-        adaptive_cycle < 2.3 * offset_cycle,
+        adaptive_cycle < 2.5 * offset_cycle,
         "{adaptive_cycle:.0} s against {offset_cycle:.0} s"
     );
     let o = &v["value"]["report"]["engagement"]["operations"][0];

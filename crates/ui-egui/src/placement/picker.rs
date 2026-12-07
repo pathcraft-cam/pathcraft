@@ -1,6 +1,8 @@
-//! The placement picker (M2c.8, owner's UI review 2, point 9): the part inspector's placement
-//! presets as a drawing, in place of nine text buttons, like the origin corner picker of M2b.15
-//! ([`crate::corner_picker`]).
+//! The placement picker (M2c.8, owner's UI review 2, point 9): the placement presets of the
+//! Geometry tab's *Place* group (M2g.14; the part inspector's before) as a drawing, in place of
+//! nine text buttons, like the origin corner picker of M2b.15 ([`crate::corner_picker`]). It is
+//! a ribbon row high ([`theme::size::RIBBON`]), so it draws no axes or captions: each cell's
+//! tooltip says which side of the stock it is.
 //!
 //! On the left the stock seen from above, the back at the top, with the part's footprint in
 //! each of the 3 × 3 places it can take in X and Y ([`Preset::GRID`]: the four corners, the
@@ -19,7 +21,6 @@
 use super::Pos;
 use super::Preset;
 use crate::theme;
-use egui::Align2;
 use egui::Color32;
 use egui::Pos2;
 use egui::Rect;
@@ -41,25 +42,21 @@ pub(crate) struct Look<'a> {
     pub why: Option<&'a str>,
 }
 
-/// The picture's size with the two views side by side, and stacked (the front view under the
-/// top view) where the inspector is narrower.
-const SIZE: Vec2 = vec2(250.0, 120.0);
-const STACKED: Vec2 = vec2(176.0, 238.0);
-/// The stock seen from above: its place in the picture and its size.
-const TOP_AT: Vec2 = vec2(18.0, 8.0);
-const TOP_SIZE: Vec2 = vec2(132.0, 84.0);
+/// The picture's size: the two views side by side, as high as a ribbon group's row
+/// ([`theme::size::RIBBON`]).
+const SIZE: Vec2 = vec2(146.0, 58.0);
+/// The stock seen from above: its size (it starts at the picture's top left corner).
+const TOP_SIZE: Vec2 = vec2(96.0, 58.0);
 /// A footprint in the top view, and its gap to the stock's edges.
-const FOOT: Vec2 = vec2(34.0, 20.0);
-const INSET: f32 = 5.0;
-/// The stock seen from the front: its gap to the top view (beside it, or under it when
-/// stacked), and its size.
-const SIDE_GAP: f32 = 30.0;
-const STACK_GAP: f32 = 34.0;
-const SIDE_SIZE: Vec2 = vec2(48.0, 84.0);
+const FOOT: Vec2 = vec2(26.0, 14.0);
+const INSET: f32 = 2.0;
+/// The stock seen from the front: its gap to the top view beside it, and its size.
+const SIDE_GAP: f32 = 14.0;
+const SIDE_SIZE: Vec2 = vec2(36.0, 58.0);
 /// The part seen from the front: its width and height (a drawing's is a line).
-const BAR: Vec2 = vec2(30.0, 14.0);
+const BAR: Vec2 = vec2(24.0, 14.0);
 const LINE: f32 = 3.0;
-/// The least height of a level's click area, points.
+/// The least height of a cell's click area, points.
 const HIT: f32 = 18.0;
 
 /// Where `p` (`Min`, `Mid` or `Max`) puts a length `size` in `lo..hi`, inset by `inset`.
@@ -81,35 +78,40 @@ fn down(p: Pos) -> Pos {
 }
 
 /// The stock's rectangles in the picture whose top left corner is `o`: seen from above, and
-/// seen from the front, beside it or `stacked` under it.
-fn stocks(o: Pos2, stacked: bool) -> (Rect, Rect) {
-    let top = Rect::from_min_size(o + TOP_AT, TOP_SIZE);
-    let side_at = if stacked {
-        pos2(top.center().x - SIDE_SIZE.x / 2.0, top.bottom() + STACK_GAP)
-    } else {
-        pos2(top.right() + SIDE_GAP, top.top())
-    };
-    (top, Rect::from_min_size(side_at, SIDE_SIZE))
+/// seen from the front beside it.
+fn stocks(o: Pos2) -> (Rect, Rect) {
+    let top = Rect::from_min_size(o, TOP_SIZE);
+    let side = Rect::from_min_size(pos2(top.right() + SIDE_GAP, top.top()), SIDE_SIZE);
+    (top, side)
+}
+
+/// `shape` grown to [`HIT`] high about its middle, kept within `within`'s height: the area a
+/// click on it takes.
+fn hit_of(shape: Rect, within: Rect) -> Rect {
+    let grow = ((HIT - shape.height()) / 2.0).max(0.0);
+    let r = shape.expand2(vec2(0.0, grow));
+    let down = (within.top() - r.top()).max(0.0);
+    let up = (r.bottom() - within.bottom()).max(0.0);
+    r.translate(vec2(0.0, down - up))
 }
 
 /// Where `preset` is drawn (its footprint or its level) and the area a click on it takes;
 /// `None` for the presets the picker does not draw.
-fn cell(o: Pos2, stacked: bool, preset: Preset, drawing: bool) -> Option<(Rect, Rect)> {
-    let (top, side) = stocks(o, stacked);
+fn cell(o: Pos2, preset: Preset, drawing: bool) -> Option<(Rect, Rect)> {
+    let (top, side) = stocks(o);
     match preset {
         Preset::Xy { x, y } => {
             let left = place(top.left(), top.right(), FOOT.x, INSET, x);
             // Seen from above the back (Y max) is at the top of the picture.
             let upper = place(top.top(), top.bottom(), FOOT.y, INSET, down(y));
             let r = Rect::from_min_size(pos2(left, upper), FOOT);
-            Some((r, r))
+            Some((r, hit_of(r, top)))
         }
         Preset::Z(z) => {
             let h = if drawing { LINE } else { BAR.y };
-            let upper = place(side.top(), side.bottom(), h, 0.0, down(z));
+            let upper = place(side.top(), side.bottom(), h, INSET, down(z));
             let r = Rect::from_min_size(pos2(side.center().x - BAR.x / 2.0, upper), vec2(BAR.x, h));
-            let hit = r.expand2(vec2(0.0, ((HIT - h) / 2.0).max(0.0)));
-            Some((r, hit))
+            Some((r, hit_of(r, side)))
         }
         Preset::CentreOnTop | Preset::Origin => None,
     }
@@ -130,13 +132,11 @@ pub(crate) fn picker(
     at: &dyn Fn(Preset) -> bool,
     tip: &dyn Fn(Preset) -> String,
 ) -> Option<Preset> {
-    let stacked = ui.available_width() < SIZE.x;
-    let size = if stacked { STACKED } else { SIZE };
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(SIZE, Sense::hover());
     let o = rect.min;
     let painter = ui.painter_at(rect.expand(2.0));
     let on = look.enabled;
-    let (top, side) = stocks(o, stacked);
+    let (top, side) = stocks(o);
 
     // The stock, seen from above and from the front; its top tinted, as the origin picker's.
     for r in [top, side] {
@@ -159,53 +159,10 @@ pub(crate) fn picker(
         3.0,
     ));
 
-    // The axes: X and Y beside the top view, Z beside the front view, and the views' names.
-    let small = egui::FontId::proportional(theme::size::SMALL);
-    let hint = dim(theme::color::HINT, on);
-    let axis_stroke = Stroke::new(1.2, hint);
-    let axis = |from: Pos2, to: Pos2, name: &str, align: Align2, gap: Vec2| {
-        painter.arrow(from, to - from, axis_stroke);
-        painter.text(to + gap, align, name, small.clone(), hint);
-    };
-    let x0 = pos2(top.left(), top.bottom() + 8.0);
-    axis(
-        x0,
-        x0 + vec2(TOP_SIZE.x * 0.3, 0.0),
-        "X",
-        Align2::LEFT_CENTER,
-        vec2(3.0, 0.0),
-    );
-    let y0 = pos2(top.left() - 9.0, top.bottom());
-    axis(
-        y0,
-        y0 - vec2(0.0, TOP_SIZE.y * 0.4),
-        "Y",
-        Align2::CENTER_BOTTOM,
-        vec2(0.0, -1.0),
-    );
-    let z0 = pos2(side.right() + 9.0, side.bottom());
-    axis(
-        z0,
-        z0 - vec2(0.0, SIDE_SIZE.y * 0.4),
-        "Z",
-        Align2::CENTER_BOTTOM,
-        vec2(0.0, -1.0),
-    );
-    for (view, words) in [(top, "Seen from above"), (side, "From the front")] {
-        let (x, caption) = (view.center().x, view.bottom() + 27.0);
-        painter.text(
-            pos2(x, caption),
-            Align2::CENTER_BOTTOM,
-            words,
-            small.clone(),
-            hint,
-        );
-    }
-
     // The footprints and levels, clickable.
     let mut clicked = None;
     for preset in Preset::GRID.into_iter().chain(Preset::LEVELS) {
-        let Some((shape, hit)) = cell(o, stacked, preset, look.drawing) else {
+        let Some((shape, hit)) = cell(o, preset, look.drawing) else {
             continue;
         };
         let label = preset.label();
@@ -253,44 +210,45 @@ mod tests {
     use super::*;
 
     /// Every cell is drawn in its own place inside its stock, its click area apart from the
-    /// others' and at least the click size, side by side and stacked; the buttons have no cell.
+    /// others', at least the click size and inside the picture, which is a ribbon row high;
+    /// the buttons have no cell.
     #[test]
     fn every_cell_has_its_own_place_on_its_stock() {
         let o = pos2(0.0, 0.0);
-        for (stacked, size) in [(false, SIZE), (true, STACKED)] {
-            let (top, side) = stocks(o, stacked);
-            let canvas = Rect::from_min_size(o, size);
-            assert!(canvas.contains_rect(top) && canvas.contains_rect(side));
-            assert!(!top.intersects(side));
-            for drawing in [false, true] {
-                let cells: Vec<(Preset, Rect, Rect)> = Preset::GRID
-                    .into_iter()
-                    .chain(Preset::LEVELS)
-                    .filter_map(|p| cell(o, stacked, p, drawing).map(|(s, h)| (p, s, h)))
-                    .collect();
-                assert_eq!(cells.len(), 12);
-                for (i, (a, shape, hit)) in cells.iter().enumerate() {
-                    let stock = if matches!(a, Preset::Z(_)) { side } else { top };
-                    assert!(stock.expand(0.01).contains_rect(*shape), "{a:?}");
-                    assert!(canvas.contains_rect(*hit), "{a:?}");
-                    assert!(hit.height() >= HIT - 0.01 && hit.width() >= HIT, "{a:?}");
-                    for (b, _, other) in cells.iter().skip(i + 1) {
-                        assert!(!hit.intersects(*other), "{a:?} and {b:?} overlap");
-                    }
+        const { assert!(SIZE.y <= theme::size::RIBBON) };
+        let (top, side) = stocks(o);
+        let canvas = Rect::from_min_size(o, SIZE);
+        assert!(canvas.contains_rect(top) && canvas.contains_rect(side));
+        assert!(!top.intersects(side));
+        for drawing in [false, true] {
+            let cells: Vec<(Preset, Rect, Rect)> = Preset::GRID
+                .into_iter()
+                .chain(Preset::LEVELS)
+                .filter_map(|p| cell(o, p, drawing).map(|(s, h)| (p, s, h)))
+                .collect();
+            assert_eq!(cells.len(), 12);
+            for (i, (a, shape, hit)) in cells.iter().enumerate() {
+                let stock = if matches!(a, Preset::Z(_)) { side } else { top };
+                assert!(stock.expand(0.01).contains_rect(*shape), "{a:?}");
+                assert!(hit.contains_rect(*shape), "{a:?}");
+                assert!(canvas.expand(0.01).contains_rect(*hit), "{a:?}: {hit:?}");
+                assert!(hit.height() >= HIT - 0.01 && hit.width() >= HIT, "{a:?}");
+                for (b, _, other) in cells.iter().skip(i + 1) {
+                    assert!(!hit.intersects(*other), "{a:?} and {b:?} overlap");
                 }
             }
-            for p in Preset::BUTTONS {
-                assert_eq!(cell(o, stacked, p, false), None);
-            }
-            // Seen from above, the back left corner is at the top left; from the front, the
-            // top level at the top.
-            let none = (Rect::NOTHING, Rect::NOTHING);
-            let (bl, _) = cell(o, stacked, Preset::GRID[0], false).unwrap_or(none);
-            assert_eq!(Preset::GRID[0].label(), super::super::BACK_LEFT);
-            assert_eq!(bl.min, top.min + vec2(INSET, INSET));
-            let (t, _) = cell(o, stacked, Preset::LEVELS[0], false).unwrap_or(none);
-            assert_eq!(Preset::LEVELS[0].label(), super::super::TOP);
-            assert_eq!(t.top(), side.top());
         }
+        for p in Preset::BUTTONS {
+            assert_eq!(cell(o, p, false), None);
+        }
+        // Seen from above, the back left corner is at the top left; from the front, the top
+        // level at the top.
+        let none = (Rect::NOTHING, Rect::NOTHING);
+        let (bl, _) = cell(o, Preset::GRID[0], false).unwrap_or(none);
+        assert_eq!(Preset::GRID[0].label(), super::super::BACK_LEFT);
+        assert_eq!(bl.min, top.min + vec2(INSET, INSET));
+        let (t, _) = cell(o, Preset::LEVELS[0], false).unwrap_or(none);
+        assert_eq!(Preset::LEVELS[0].label(), super::super::TOP);
+        assert_eq!(t.top(), side.top() + INSET);
     }
 }

@@ -43,7 +43,10 @@
 //! through what was cleared already runs at the most feed modulation allows.
 //!
 //! With `rest`, each level clears only what the setup's earlier operations left inside the
-//! regions, with the same passes over the tool-centre area that reaches it (`leftover`). Each
+//! regions, with the same passes over the tool-centre area that reaches it (`leftover`). A pass
+//! is opened where its tool misses the material: it starts and ends in air beside the leftover
+//! and drops the stretch that cuts nothing, such as the arc that closes a corner's ring
+//! (`leftover::open`). A helix entry is added only to the passes still entering from above. Each
 //! piece of that area is cut down through its levels before the next wherever every piece meets
 //! the material level order would leave it (`order`); feed modulation then measures each level's
 //! chains on that level's own material, in the order they are cut.
@@ -113,6 +116,7 @@ use pathcraft_geom::m;
 use pathcraft_job::CutDirection;
 use pathcraft_job::Pocket;
 use pathcraft_job::PocketPattern;
+use std::rc::Rc;
 
 /// Caps on input-sized work (AGENTS.md rule 3).
 pub const MAX_LEVELS: usize = 10_000;
@@ -313,6 +317,13 @@ impl Strategy for Pocket {
         } else {
             None
         };
+        // The model takes every earlier cutter's full radius above its tip, which a necked
+        // tool's shank does not cut: its sections could miss material, so no air is claimed.
+        let open_in_air = ctx.material.as_deref().is_some_and(|m| {
+            m.cuts()
+                .iter()
+                .all(|c| c.tool.shank_d >= c.tool.effective_diameter())
+        });
 
         let regions = planar::selected_regions(ctx, &ctx.select)?;
         let mut diagnostics = Vec::new();
@@ -388,6 +399,7 @@ impl Strategy for Pocket {
                         overlap: leftover::overlap(d),
                         top: ctx.stock.max.z.max(top),
                         clearing,
+                        open: open_in_air,
                         cancel: &ctx.cancel,
                     },
                     &levels,
@@ -533,8 +545,14 @@ impl Strategy for Pocket {
 type Cuts = Option<(usize, bool)>;
 
 /// An area a level leaves cut, for keep-down links: the edges of its boundaries traced inside it
-/// (chords of arcs that never leave it, as the rings are traced).
-struct Area(Edges);
+/// (chords of arcs that never leave it, as the rings are traced). A rest pocket's piece also
+/// carries the material's section at its level and the tool radius (`air`): its passes start and
+/// end in cleared space beside the piece (`leftover::open`), and a link may cross that space where
+/// the tool keeps its radius clear of the material there.
+struct Area {
+    edges: Edges,
+    air: Option<(Rc<leftover::Near>, f64)>,
+}
 
 impl Area {
     fn new(regions: &[Region], budget: &mut usize) -> Result<Area, String> {
@@ -544,19 +562,17 @@ impl Area {
                 edges.extend(ring(b, false, budget)?.edges());
             }
         }
-        Ok(Area(Edges(edges)))
+        Ok(Area {
+            edges: Edges(edges),
+            air: None,
+        })
     }
 
-    /// Whether the segment `a`–`b` stays inside: it crosses no edge (touching one at an end, or
-    /// running along one, is inside) and its midpoint lies inside the traced boundaries (an
-    /// even number of them to its right on a ray to +x is outside).
-    fn holds(&self, a: Vec2, b: Vec2) -> bool {
-        if self.0.blocks(a, b) {
-            return false;
-        }
-        let m = (a + b) * 0.5;
+    /// Whether `m` lies inside the traced boundaries (an even number of them to its right on a
+    /// ray to +x is outside).
+    fn inside(&self, m: Vec2) -> bool {
         let mut inside = false;
-        for &(p, q) in &self.0.0 {
+        for &(p, q) in &self.edges.0 {
             if (p.y > m.y) != (q.y > m.y) {
                 let x = p.x + (m.y - p.y) / (q.y - p.y) * (q.x - p.x);
                 if x > m.x {
@@ -566,12 +582,46 @@ impl Area {
         }
         inside
     }
+
+    /// Whether the segment `a`–`b` stays in what is cut: inside the area (it crosses no edge,
+    /// touching one at an end or running along one counts as inside, and its midpoint lies
+    /// inside), or, with `air`, split where it crosses the area's edges, every stretch either
+    /// inside the area or a move the tool makes in air (no material of the level's section
+    /// within the tool radius of it, `leftover::Near::move_clear_of`). The section is the
+    /// material before the level's rest passes, so material they remove still counts: a stretch
+    /// is in air only where it would be before them.
+    fn holds(&self, a: Vec2, b: Vec2) -> bool {
+        if !self.edges.blocks(a, b) && self.inside((a + b) * 0.5) {
+            return true;
+        }
+        let Some((air, r)) = &self.air else {
+            return false;
+        };
+        let mut ts = vec![0.0, 1.0];
+        let d = b - a;
+        for &(c, e) in &self.edges.0 {
+            let s = e - c;
+            let den = d.cross(s);
+            if den.abs() <= EPS * d.length() * s.length() {
+                continue;
+            }
+            let t = (c - a).cross(s) / den;
+            let u = (c - a).cross(d) / den;
+            if t > 0.0 && t < 1.0 && (0.0..=1.0).contains(&u) {
+                ts.push(t);
+            }
+        }
+        ts.sort_by(f64::total_cmp);
+        ts.windows(2).all(|w| {
+            let (Some(&t0), Some(&t1)) = (w.first(), w.get(1)) else {
+                return true;
+            };
+            let (p, q) = (a + d * t0, a + d * t1);
+            (t1 - t0 > 1e-9 && self.inside((p + q) * 0.5)) || air.move_clear_of(p, q, *r)
+        })
+    }
 }
 
-/// The keep-down links a pocket offers (module note): after the last chain that cuts an area at
-/// its level, onto the next chain of the same group when that one starts lower and the way across
-/// at the level's depth stays inside the area. The link runs across at that depth to above the
-/// next chain's first point, then down to it.
 fn pocket_links(chains: &[Chain], cuts: &[Cuts], areas: &[Area]) -> Vec<Link> {
     let mut links = Vec::new();
     for (i, pair) in chains.windows(2).enumerate() {
@@ -1088,6 +1138,9 @@ struct RestRegion<'a> {
     /// The highest material before the first level: the stock top or the operation's top.
     top: f64,
     clearing: Clearing,
+    /// Whether passes may be opened in air: the earlier tools' sweeps are those the material
+    /// model takes (no shank narrower than its cutter, see `Cleared::new`).
+    open: bool,
     /// The operation's cancellation token.
     cancel: &'a pathcraft_geom::Cancel,
 }
@@ -1102,7 +1155,10 @@ enum RestError {
 /// cut down through its levels before the next where that meets the same material (`order`).
 /// Returns each chain's level, in order.
 ///
-/// Each chain enters from above, into material. Its `material_top` is the lowest earlier level
+/// Each pass is first opened where its tool misses the material (`leftover::open`). A chain that
+/// starts in air enters through air: `enters_material` false and `material_top` its own level
+/// (no material stands within the tool's radius from there up, `leftover` module note). Every
+/// other chain enters from above, into material. Its `material_top` is the lowest earlier level
 /// z_j whose leftover-left-behind (D of `leftover`) keeps clear of the tool at the chain's
 /// start, else the top: the material only shrinks upwards, so whatever stands above z_j stood
 /// in the section at z_j, and level j's passes cleared all of that at z_j and above except D
@@ -1121,12 +1177,17 @@ fn rest_chains(
     mut links: Option<(&mut Vec<Area>, &mut Vec<Cuts>)>,
 ) -> Result<Vec<usize>, RestError> {
     let mut done: Vec<(f64, leftover::Level)> = Vec::new();
+    // Helix entries are added once the passes are opened, to those still entering from above.
     let clearing = Clearing {
         base: 0.0,
+        helix_r: None,
         ..rr.clearing
     };
+    let zigzag = rr.clearing.pattern == PocketPattern::Zigzag;
     // Every piece of every level, in level order: its level, area and chains.
     let mut pieces: Vec<(usize, Region, Vec<Chain>)> = Vec::new();
+    // Under `keep_down`: each level's material section, for links across cleared space.
+    let mut airs: Vec<Rc<leftover::Near>> = Vec::new();
     for (k, (&z, section)) in levels.iter().zip(sections).enumerate() {
         rr.cancel
             .check()
@@ -1134,6 +1195,9 @@ fn rest_chains(
         let lv = leftover::level(rr.target, rr.zone, section, rr.r, rr.overlap)
             .map_err(RestError::Geom)?;
         crumbs.extend(lv.crumbs.iter().map(|&(p, a)| (z, p, a)));
+        if links.is_some() {
+            airs.push(Rc::new(lv.air.clone()));
+        }
         for piece in &lv.pieces {
             let paths = clear(
                 piece,
@@ -1143,22 +1207,64 @@ fn rest_chains(
                 rr.cancel,
             )
             .map_err(RestError::Clear)?;
-            let mut own = Vec::with_capacity(paths.len());
-            for (path, room) in paths {
+            let mut edges = Vec::new();
+            for b in std::iter::once(piece.outer()).chain(piece.holes()) {
+                let ring = ring(b, clearing.reverse, budget)
+                    .map_err(|e| RestError::Clear(ClearError::TooLarge(e)))?;
+                edges.extend(ring.edges());
+            }
+            let edges = Edges(edges);
+            // Each pass opened where its tool misses the material (module note of `leftover`).
+            let mut tracks = Vec::with_capacity(paths.len());
+            let mut from_air = Vec::with_capacity(paths.len());
+            for (path, _) in paths {
+                let opened = if rr.open {
+                    leftover::open(&path, &lv.air, rr.r, rr.overlap, zigzag)
+                } else {
+                    leftover::Opened::Kept
+                };
+                match opened {
+                    leftover::Opened::Kept => {
+                        tracks.push(path);
+                        from_air.push(false);
+                    }
+                    leftover::Opened::Open { track, from_air: a } => {
+                        tracks.push(track);
+                        from_air.push(a);
+                    }
+                    leftover::Opened::Gone => {}
+                }
+            }
+            if let Some(r) = rr.clearing.helix_r {
+                helix_entries(
+                    &mut tracks,
+                    std::slice::from_ref(piece),
+                    &edges,
+                    r,
+                    &from_air,
+                );
+            }
+            let mut own = Vec::with_capacity(tracks.len());
+            for (path, air) in tracks.into_iter().zip(from_air) {
                 let Some(start) = path.first() else {
                     continue;
                 };
-                let material_top = done
-                    .iter()
-                    .rev()
-                    .find(|(_, l)| l.clear_of(start, rr.r - leftover::TOL))
-                    .map_or(rr.top, |(zj, _)| *zj);
+                let room = edges.room(start);
+                // From air: nothing stands under the tool from the level up (module note).
+                let material_top = if air {
+                    z
+                } else {
+                    done.iter()
+                        .rev()
+                        .find(|(_, l)| l.clear_of(start, rr.r - leftover::TOL))
+                        .map_or(rr.top, |(zj, _)| *zj)
+                };
                 let (points, bends) = path.lift(z);
                 own.push(Chain {
                     points,
                     bends,
                     material_top,
-                    enters_material: true,
+                    enters_material: !air,
                     dwell: None,
                     group: rr.ri,
                     entry_room: if room.is_finite() { room } else { 0.0 },
@@ -1230,8 +1336,9 @@ fn rest_chains(
             level_of.extend(std::iter::repeat_n(k, own.len()));
             // Under `keep_down`: the piece's centre area is what its chains leave cut.
             if let Some((areas, cuts)) = links.as_mut() {
-                let area = Area::new(std::slice::from_ref(&piece), budget)
+                let mut area = Area::new(std::slice::from_ref(&piece), budget)
                     .map_err(|e| RestError::Clear(ClearError::TooLarge(e)))?;
+                area.air = airs.get(k).map(|air| (Rc::clone(air), rr.r));
                 areas.push(area);
                 let a = areas.len() - 1;
                 cuts.extend((0..own.len()).map(|j| Some((a, j + 1 == own.len()))));
@@ -1446,42 +1553,8 @@ pub(crate) fn clear(
     };
     cancel.check().map_err(stop)?;
     let mut paths = paths;
-    // A helix entry needs room at the start; zigzag passes start on the zone's edge.
-    // Such a path gets an entry point in front: the nearest point of the zone with the
-    // room, joined to the start by a move inside the zone.
-    if let Some(r) = c.helix_r
-        && r > 0.0
-    {
-        let need = 2.0 * r;
-        let roomy = roomy_points(zone, &edges, need);
-        for p in &mut paths {
-            let Some(s) = p.first() else { continue };
-            if edges.room(s) >= need {
-                continue;
-            }
-            // A closed ring may start anywhere along it: try a few starts.
-            let tries: Vec<usize> = if p.is_closed() {
-                let n = p.pts.len() - 1;
-                let k = n.min(64);
-                (0..k).map(|i| i * n / k).collect()
-            } else {
-                vec![0]
-            };
-            let best = tries
-                .iter()
-                .filter_map(|&i| {
-                    let start = *p.pts.get(i)?;
-                    let (d, q) = entry_point(&roomy, &edges, start)?;
-                    Some((d, i, q))
-                })
-                .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-            if let Some((_, i, q)) = best {
-                if i > 0 {
-                    *p = p.rotated(i);
-                }
-                *p = p.entered_from(q);
-            }
-        }
+    if let Some(r) = c.helix_r {
+        helix_entries(&mut paths, zone, &edges, r, &[]);
     }
     // Room for a helix at each path's start: its distance to the zone's edges.
     let rooms: Vec<f64> = paths
@@ -1489,6 +1562,49 @@ pub(crate) fn clear(
         .map(|p| p.first().map_or(0.0, |s| edges.room(s)))
         .collect();
     Ok(paths.into_iter().zip(rooms).collect())
+}
+
+/// A helix entry of radius `r` needs room at the start; zigzag passes start on the zone's
+/// edge. Such a path gets an entry point in front: the nearest point of the zone with the
+/// room, joined to the start by a move inside the zone. A closed ring is first turned to start
+/// where that point is nearest. Paths `k` with `skip[k]` keep their start.
+fn helix_entries(paths: &mut [Track], zone: &[Region], edges: &Edges, r: f64, skip: &[bool]) {
+    if r.is_nan() || r <= 0.0 {
+        return;
+    }
+    let need = 2.0 * r;
+    let roomy = roomy_points(zone, edges, need);
+    for (k, p) in paths.iter_mut().enumerate() {
+        if skip.get(k).copied().unwrap_or(false) {
+            continue;
+        }
+        let Some(s) = p.first() else { continue };
+        if edges.room(s) >= need {
+            continue;
+        }
+        // A closed ring may start anywhere along it: try a few starts.
+        let tries: Vec<usize> = if p.is_closed() {
+            let n = p.pts.len() - 1;
+            let k = n.min(64);
+            (0..k).map(|i| i * n / k).collect()
+        } else {
+            vec![0]
+        };
+        let best = tries
+            .iter()
+            .filter_map(|&i| {
+                let start = *p.pts.get(i)?;
+                let (d, q) = entry_point(&roomy, edges, start)?;
+                Some((d, i, q))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        if let Some((_, i, q)) = best {
+            if i > 0 {
+                *p = p.rotated(i);
+            }
+            *p = p.entered_from(q);
+        }
+    }
 }
 
 /// Offset rings into chains: from each deepest uncut ring outwards, every ring linked to the

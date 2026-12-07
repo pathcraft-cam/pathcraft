@@ -76,13 +76,13 @@
           1,
           0,
           0,
-          1.5
+          10
         ],
         [
           0,
           1,
           0,
-          1.5
+          10
         ],
         [
           0,
@@ -91,6 +91,14 @@
           11.5
         ]
       ]
+    },
+    {
+      "id": "finished",
+      "source": {
+        "path": "part.stl",
+        "sha256": "12fc3f1cb6619a0607f567c1ac2db4a6bde448b156454b3d2c4e922bdb210cfb",
+        "format": "stl"
+      }
     }
   ],
   "setups": [
@@ -105,8 +113,8 @@
               0
             ],
             "max": [
-              93,
-              63,
+              110,
+              80,
               12
             ]
           }
@@ -123,6 +131,7 @@
           }
         }
       },
+      "verify_part": "finished",
       "operations": [
         {
           "id": "face",
@@ -135,7 +144,9 @@
             "cut": 1500,
             "plunge": 300
           },
-          "heights": {}
+          "heights": {
+            "bottom": -0.5
+          }
         },
         {
           "id": "holes",
@@ -152,6 +163,7 @@
             "bottom": -8
           },
           "geometry": {
+            "part": "plate",
             "select": {
               "curves": [
                 2,
@@ -185,6 +197,7 @@
             }
           },
           "geometry": {
+            "part": "plate",
             "select": {
               "curves": [
                 1
@@ -199,7 +212,7 @@
             "profile": {
               "tabs": {
                 "count": 2,
-                "width": 6,
+                "width": 12,
                 "height": 2
               }
             }
@@ -214,6 +227,7 @@
             "step_down": 2
           },
           "geometry": {
+            "part": "plate",
             "select": {
               "curves": [
                 0

@@ -116,6 +116,36 @@ impl Command for Validate {
                     expect: Expect::Error(code::INVALID_JOB.into()),
                 },
                 Example { before: vec![],
+                    title: "Laser work on a router with a laser module: a drawing's curves burnt at 60 % power and its regions filled at 35 %, at the focus height on the stock top".into(),
+                    params: serde_json::json!({ "job": example_job_with(|v| {
+                        v["machine"] = serde_json::json!({ "inline": laser_machine() });
+                        v["lasers"] = serde_json::json!([{ "id": "diode",
+                            "laser": { "name": "5 W diode", "spot_d": 0.2, "focus_distance": 20 } }]);
+                        v["parts"][0] = serde_json::json!({ "id": "plate",
+                            "source": { "path": "plate.dxf", "sha256": "0".repeat(64), "format": "dxf" } });
+                        v["setups"][0]["operations"] = serde_json::json!([
+                            { "id": "lines", "tool": "diode", "kind": { "laser_line": { "power": 0.6 } },
+                              "feeds": { "rpm": 0, "cut": 1500, "plunge": 300 } },
+                            { "id": "fill", "tool": "diode", "kind": { "laser_fill": { "power": 0.35, "angle": 45 } },
+                              "feeds": { "rpm": 0, "cut": 2500, "plunge": 300 } }
+                        ]);
+                    }) }),
+                    expect: Expect::Ok(None),
+                },
+                Example { before: vec![],
+                    title: "A laser operation on a machine without a laser is refused at its tool".into(),
+                    params: serde_json::json!({ "job": example_job_with(|v| {
+                        v["lasers"] = serde_json::json!([{ "id": "diode",
+                            "laser": { "name": "5 W diode", "spot_d": 0.2, "focus_distance": 20 } }]);
+                        v["parts"][0] = serde_json::json!({ "id": "plate",
+                            "source": { "path": "plate.dxf", "sha256": "0".repeat(64), "format": "dxf" } });
+                        v["setups"][0]["operations"][0] = serde_json::json!({ "id": "lines", "tool": "diode",
+                            "kind": { "laser_line": { "power": 0.6, "passes": 3, "focus_step": 0.5 } },
+                            "feeds": { "rpm": 0, "cut": 1500, "plunge": 300 } });
+                    }) }),
+                    expect: Expect::Error(code::INVALID_JOB.into()),
+                },
+                Example { before: vec![],
                     title: "A chamfer cuts with a chamfer mill or a V-bit: a flat end mill is refused at the operation's tool".into(),
                     params: serde_json::json!({ "job": example_job_with(|v| {
                         v["parts"][0] = serde_json::json!({ "id": "plate",
@@ -179,6 +209,14 @@ impl Command for Validate {
 }
 
 /// The example job of the docs: a 100 x 60 x 21 mm block faced 1 mm down with a 6 mm end mill.
+/// The library's GRBL router with a laser module, for the laser examples.
+fn laser_machine() -> serde_json::Value {
+    serde_json::from_str(include_str!(
+        "../../../../machines/generic-grbl-dc-laser-400x400.json"
+    ))
+    .unwrap_or(serde_json::Value::Null)
+}
+
 pub fn example_job() -> serde_json::Value {
     example_job_with(|_| {})
 }

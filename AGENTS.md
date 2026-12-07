@@ -41,7 +41,14 @@ binaries, files, schema ids).
      `//! Source:` note naming what it implements (paper, book chapter, spec section).
    - Never read the source code of copyleft CAM or firmware projects (e.g. FreeCAD CAM,
      OpenCAMLib, hronn, GRBL, grblHAL, FluidNC, LinuxCNC, Marlin, PyCAM, CAMotics, Kiri:Moto,
-     libactp). Reading controller *documentation* for dialect behaviour is fine.
+     libactp). Reading controller *documentation* for dialect behaviour is fine, and so is the
+     public user documentation of any CAM program. Software under an OSI-approved licence,
+     copyleft included, may be run as a black box to compare its output with ours on our own
+     parts (D81, D85): it runs as a separate program, no PathCraft crate depends on it, and its
+     source is never read, not even the files its installation puts on disk. Commercial, trial
+     and source-available programs only through the owner, one program at a time, after a check
+     of its licence. Nothing of another program (output, screenshots, text, tables, defaults) is
+     committed; findings are written in our own words.
    - Every crate is `MIT OR Apache-2.0`. Contributions come under the same terms with the
      clean-room statement of [CONTRIBUTING.md](CONTRIBUTING.md); no CLA, no sign-off (D31).
    - Only permissive dependencies (MIT, Apache-2.0, BSD, ISC, Zlib, BSL-1.0, Unicode-3.0; no
@@ -108,9 +115,13 @@ binaries, files, schema ids).
    and a package (`Mn.k`) nobody has claimed: no open pull request has the ID in its title and no
    branch carries it (`git branch -a --list '*<ID>*'`). Claim it with a **draft pull request**
    titled `<ID>: <summary>` on your first commit (without GitHub: your branch `<ID>-<slug>`).
-   Drafts run no CI; mark the pull request ready for review once local `cargo xtask ci` passes.
-   CI on a pull request is only the quick check (no full `cargo test`), so the full local run is
-   the gate for tests; `main` runs the full set after every merge. **A red `main` comes first:**
+   Drafts run no CI; mark the pull request ready for review once `cargo xtask ci --quick` and
+   the tests of the crates you changed pass locally. CI on a ready pull request runs the quick
+   check, which must be green. The full gate (the full `cargo xtask ci` with the STEP corpus,
+   and cargo deny) runs once in the merge queue, which merges a green batch itself once the owner
+   has approved each pull request with the `merge-queue` label (D80, D83;
+   [docs/workflow.md](docs/workflow.md#merge-queue)). `main` runs the full set again after a
+   hand merge the queue did not gate. **A red `main` comes first:**
    while CI on `main` fails, the next work is the fix (a `chore:` pull request), and no package
    starts from the red commit.
    When every open package of a milestone waits on the owner, a package of the next milestone
@@ -160,10 +171,12 @@ No `Signed-off-by:` (D31); an agent adds its `Co-Authored-By:` trailer.
 
 ## Before you finish
 
-- [ ] `cargo xtask ci` passes. It runs fmt, clippy, tests, `layers`, `wasm-check`, `assets`,
-      `docs`, `golden`, the floors and `verify-corpus`, and `cargo deny` unless `--no-deny`; it
-      names any gate it skipped. Bless golden diffs only after reviewing them; raise the floors
-      you improved (`cargo xtask floors --raise`).
+- [ ] `cargo xtask ci --quick` and the tests of the crates you changed pass locally, and the
+      ready pull request's quick check is green. The full gate, the full `cargo xtask ci` (fmt,
+      clippy, tests, `layers`, `wasm-check`, `assets`, `docs`, `golden`, the floors,
+      `verify-corpus`, `step-corpus`) and cargo deny, runs once in the merge queue, which merges
+      the pull request when its batch passes (D80, D83). Bless golden diffs only
+      after reviewing them; raise the floors you improved (`cargo xtask floors --raise`).
 - [ ] New behaviour has tests; a crash fix has a regression test.
 - [ ] A new dependency: licence file read and recorded in `ATTRIBUTION.md`; if it influences
       output, audited for `std` transcendental calls (architecture §10).

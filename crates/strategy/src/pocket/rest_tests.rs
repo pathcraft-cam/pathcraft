@@ -6,6 +6,7 @@ use super::*;
 use crate::material::Cut;
 use crate::material::InProcess;
 use crate::plan;
+use crate::track::Track;
 use pathcraft_geom::Aabb3;
 use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec3;
@@ -234,14 +235,35 @@ fn a_rest_pass_shrinks_the_corner_fillets_to_its_own_radius() {
     }
 }
 
-/// Every chain enters from above the material: its `material_top` is at least the highest
-/// material under the tool at its start, after the rough and the chains of the rest pass's own
-/// earlier levels cut before it in its order (sampled on a 0.05 mm heightfield, as the oracle
-/// samples), and below the stock top where the level above cleared the corner (rapids stop 1 mm
-/// above the remaining material).
+/// The context `c` with its rough cut by a tool whose shank is narrower than its cutter: the
+/// material model is the same (it takes the cutter's radius above the tip), but no pass is
+/// opened in air, so every pass is the closed ring entered from above.
+fn necked(c: Context, rough: &Plan, rough_d: f64) -> Context {
+    let mut t = tool(rough_d);
+    t.shank_d = rough_d / 2.0;
+    Context {
+        material: Some(Arc::new(InProcess::new(
+            OP,
+            stock(),
+            vec![Arc::new(Cut {
+                op_pointer: "/setups/0/operations/0".into(),
+                tool: t,
+                toolpath: rough.toolpath.clone(),
+            })],
+        ))),
+        ..c
+    }
+}
+
+/// With no pass opened in air (a necked rough tool), every chain enters from above the
+/// material: its `material_top` is at least the highest material under the tool at its start,
+/// after the rough and the chains of the rest pass's own earlier levels cut before it in its
+/// order (sampled on a 0.05 mm heightfield, as the oracle samples), and below the stock top
+/// where the level above cleared the corner (rapids stop 1 mm above the remaining material).
 #[test]
 fn rest_entries_stop_above_the_remaining_material() {
     let (rough, c) = after_rough(vec![square()], 6.0, 2.0);
+    let c = necked(c, &rough, 6.0);
     let mut heights = c.heights;
     heights.step_down = Some(1.0);
     let c = Context { heights, ..c };
@@ -950,4 +972,291 @@ fn rest_keep_down_links_run_only_through_what_is_cut() {
             }
         }
     }
+}
+
+/// The leftover pieces K a rest pass at `z` clears in `region` after `cuts` (the opening of the
+/// leftover by `leftover::TOL`, crumbs left out), as a set to measure distances to.
+fn kept_at(region: &Region, cuts: Vec<Arc<Cut>>, z: f64) -> leftover::Near {
+    let section = InProcess::new(OP, stock(), cuts)
+        .regions_at(UnitVec3::Z, z, leftover::TOL)
+        .unwrap();
+    let left = intersect(std::slice::from_ref(region), &section).unwrap();
+    let k: Vec<Region> = rest::opening(&left, leftover::TOL)
+        .unwrap()
+        .into_iter()
+        .filter(|p| p.area() >= rest::MIN_AREA)
+        .collect();
+    assert!(!k.is_empty());
+    leftover::Near::new(k, &mut 1_000_000).unwrap()
+}
+
+/// The highest material within `r` of `p` on `hf`, the stock bottom where there is none.
+fn top_near(hf: &crate::material::Heightfield, p: Vec2, r: f64) -> f64 {
+    let (nx, ny) = hf.dims();
+    let mut top = f64::NEG_INFINITY;
+    for i in 0..nx {
+        for j in 0..ny {
+            let q = hf.centre(i, j).unwrap();
+            if (q - p).length() <= r {
+                top = top.max(hf.top(i, j).unwrap());
+            }
+        }
+    }
+    top
+}
+
+/// Each corner's pass starts in air: no material of the rough stands within the tool's radius
+/// of its start from its level up (sampled on a 0.05 mm heightfield, as the oracle samples), so
+/// it enters with a feed down through air (`enters_material` false, `material_top` its level).
+/// Between its first and its last move that touch the corner's leftover K, every move does: the
+/// arc of the tool-centre area's edge, o off K, is gone; only the stretch from the start to the
+/// first contact and from the last contact to the end stays off K. A zigzag rest pass starts in
+/// air too wherever its passes have air to start in.
+#[test]
+fn corner_passes_start_in_air_and_cut_k_in_between() {
+    let region = &regions_from_loops(&[square()]).unwrap()[0];
+    let (rough, mut c) = after_rough(vec![square()], 6.0, 2.0);
+    c.heights.step_down = Some(1.0);
+    let hf = InProcess::new(OP, stock(), vec![cut(0, 6.0, &rough.toolpath)])
+        .heightfield(UnitVec3::Z, 0.05, 1e-3)
+        .unwrap();
+    for pattern in [PocketPattern::Offset, PocketPattern::Zigzag] {
+        let p = plan(&pocket(true, pattern), &c).unwrap();
+        let chains = &p.toolpath.chains;
+        let mut from_air = 0;
+        for ch in chains {
+            let z = ch.points[0].z;
+            if ch.enters_material {
+                continue;
+            }
+            from_air += 1;
+            assert_eq!(ch.material_top, z, "{pattern:?}");
+            let top = top_near(&hf, ch.points[0].xy(), 1.0);
+            assert!(top <= z + 1e-9, "{pattern:?}: {top} above the level {z}");
+        }
+        if pattern == PocketPattern::Zigzag {
+            assert!(from_air > 0, "no zigzag pass starts in air");
+            continue;
+        }
+        // The offset pass of each corner is one closed ring, now opened in air.
+        assert_eq!(from_air, chains.len(), "every corner pass starts in air");
+        assert_eq!(chains.len(), 4 * 3);
+        for ch in chains {
+            let z = ch.points[0].z;
+            let k = kept_at(region, vec![cut(0, 6.0, &rough.toolpath)], z);
+            // Whether each move's disc stays off K (sampled 0.01 mm apart, with that margin).
+            let off: Vec<bool> = (0..ch.points.len() - 1)
+                .map(|i| {
+                    let one = Chain {
+                        points: ch.points[i..=i + 1].to_vec(),
+                        bends: ch.bends.get(i..=i).map(<[_]>::to_vec).unwrap_or_default(),
+                        ..ch.clone()
+                    };
+                    samples(&one, 0.01)
+                        .iter()
+                        .all(|&q| k.clear_of(q, 1.0 + 0.01))
+                })
+                .collect();
+            let first = off.iter().position(|o| !o).unwrap();
+            let last = off.iter().rposition(|o| !o).unwrap();
+            assert!(
+                off[first..=last].iter().all(|o| !o),
+                "a move off K between two that cut it: {off:?}"
+            );
+            // The start and the end are off K: in air beside it.
+            assert!(off[0] && off[off.len() - 1], "{off:?}");
+            assert!(ch.points.first() != ch.points.last(), "still closed");
+        }
+    }
+}
+
+/// Opening a pass in air drops only moves that cut nothing: the material after the rest pass is
+/// the same, at every level and between levels, as after the closed rings it opened (a necked
+/// rough tool, for which no air is claimed), with less path.
+#[test]
+fn opened_passes_remove_what_the_closed_rings_remove() {
+    let region = &regions_from_loops(&[square()]).unwrap()[0];
+    let (rough, mut c) = after_rough(vec![square()], 6.0, 2.0);
+    c.heights.step_down = Some(1.0);
+    for pattern in [PocketPattern::Offset, PocketPattern::Zigzag] {
+        let open = plan(&pocket(true, pattern), &c).unwrap();
+        let closed = plan(&pocket(true, pattern), &necked(c.clone(), &rough, 6.0)).unwrap();
+        assert!(closed.toolpath.chains.iter().all(|ch| ch.enters_material));
+        let (lo, lc) = (length(&open), length(&closed));
+        assert!(lo < lc, "{pattern:?}: {lo} vs {lc}");
+        for z in [-3.0, -2.5, -2.0, -1.5, -1.0, -0.5] {
+            let after = |p: &Plan| {
+                left_in(
+                    region,
+                    vec![cut(0, 6.0, &rough.toolpath), cut(1, 2.0, &p.toolpath)],
+                    z,
+                )
+            };
+            let (a, b) = (after(&open), after(&closed));
+            assert!((a - b).abs() < 1e-6, "{pattern:?} z = {z}: {a} vs {b}");
+        }
+    }
+}
+
+/// A leftover with no cleared floor beside it (the rough cut elsewhere, so the whole pocket is
+/// leftover) has no air to start in: every pass enters from above, from the stock top at the
+/// first level, with the passes of a plan that claims no air.
+#[test]
+fn a_leftover_with_no_cleared_floor_enters_from_above() {
+    let far = poly(&[(52.0, 42.0), (58.0, 42.0), (58.0, 48.0), (52.0, 48.0)]);
+    let rough = plan(
+        &pocket(false, PocketPattern::Offset),
+        &ctx(vec![far], 2.0, "/setups/0/operations/0"),
+    )
+    .unwrap();
+    let mut c = ctx(vec![square()], 6.0, OP);
+    c.material = Some(Arc::new(InProcess::new(
+        OP,
+        stock(),
+        vec![cut(0, 2.0, &rough.toolpath)],
+    )));
+    let p = plan(&pocket(true, PocketPattern::Offset), &c).unwrap();
+    let chains = &p.toolpath.chains;
+    assert!(!chains.is_empty());
+    for ch in chains {
+        assert!(ch.enters_material);
+        if ch.points[0].z == -1.5 {
+            assert_eq!(ch.material_top, 0.0);
+        }
+    }
+    // Nothing was dropped: the passes are those of a plan that claims no air.
+    let closed = plan(
+        &pocket(true, PocketPattern::Offset),
+        &necked(c.clone(), &rough, 2.0),
+    )
+    .unwrap();
+    assert_eq!(chains, &closed.toolpath.chains);
+}
+
+/// The claim of air is measured against the whole section, crumbs included: a crumb (0.04 mm²,
+/// far below the area a rest pass clears) standing next to where a ring would start in air
+/// moves the start away, out of the crumb's reach.
+#[test]
+fn a_crumb_beside_the_start_keeps_the_start_away() {
+    // A square ring of 1 mm moves round (0, 0)–(10, 10), counter-clockwise from the origin; the
+    // material is a block below it, within the radius of its bottom side.
+    let mut pts = Vec::new();
+    for i in 0..10 {
+        pts.push(Vec2::new(i as f64, 0.0));
+    }
+    for i in 0..10 {
+        pts.push(Vec2::new(10.0, i as f64));
+    }
+    for i in 0..10 {
+        pts.push(Vec2::new(10.0 - i as f64, 10.0));
+    }
+    for i in 0..=10 {
+        pts.push(Vec2::new(0.0, 10.0 - i as f64));
+    }
+    let ring = Track::lines(pts);
+    assert!(ring.is_closed());
+    let block = || {
+        regions_from_loops(&[poly(&[
+            (-5.0, -5.0),
+            (15.0, -5.0),
+            (15.0, -0.5),
+            (-5.0, -0.5),
+        ])])
+        .unwrap()
+    };
+    let r = 1.0;
+    let start = |material: Vec<Region>| match leftover::open(
+        &ring,
+        &leftover::Near::new(material, &mut 100_000).unwrap(),
+        r,
+        0.2,
+        false,
+    ) {
+        leftover::Opened::Open { track, from_air } => {
+            assert!(from_air);
+            track.pts[0]
+        }
+        other => panic!("{other:?}"),
+    };
+    // Without the crumb the ring starts on its left side, a little above the block's reach.
+    let s0 = start(block());
+    assert!(s0.x == 0.0 && s0.y > 0.5 && s0.y < 2.0, "{s0}");
+    // A crumb right beside that start.
+    let at = s0 + Vec2::new(-0.5, 0.0);
+    let crumb = poly(&[
+        (at.x - 0.1, at.y - 0.1),
+        (at.x + 0.1, at.y - 0.1),
+        (at.x + 0.1, at.y + 0.1),
+        (at.x - 0.1, at.y + 0.1),
+    ]);
+    let mut material = block();
+    material.extend(regions_from_loops(&[crumb]).unwrap());
+    let s1 = start(material);
+    let to_crumb = (s1 - at).length() - 0.1 * std::f64::consts::SQRT_2;
+    assert!(
+        to_crumb >= r,
+        "the start {s1} is {to_crumb} mm from the crumb"
+    );
+    assert!(s1.x == 0.0 && s1.y > s0.y, "{s1}");
+}
+
+/// An open pass loses the air it starts and ends with, but for the lead next to its first and
+/// last move in material; a zigzag may be turned round to start in air; a pass wholly in air
+/// goes; an arc move is measured along its circle.
+#[test]
+fn open_passes_lose_their_air_ends() {
+    let line = Track::lines((0..=10).map(|i| Vec2::new(i as f64, 0.0)).collect());
+    let block = |x0: f64, x1: f64, y0: f64, y1: f64| {
+        leftover::Near::new(
+            regions_from_loops(&[poly(&[(x0, y0), (x1, y0), (x1, y1), (x0, y1)])]).unwrap(),
+            &mut 100_000,
+        )
+        .unwrap()
+    };
+    let opened =
+        |t: &Track, air: &leftover::Near, rev: bool| match leftover::open(t, air, 1.0, 0.2, rev) {
+            leftover::Opened::Open { track, from_air } => (track, from_air),
+            other => panic!("{other:?}"),
+        };
+    // Material under the middle: air at both ends.
+    let (t, from_air) = opened(&line, &block(4.0, 6.0, -5.0, -0.5), false);
+    assert!(from_air);
+    assert_eq!(t.pts.first(), Some(&Vec2::new(2.8, 0.0)));
+    assert_eq!(t.pts.last(), Some(&Vec2::new(7.2, 0.0)));
+    // Material under the start: air only at the end; a zigzag is turned round.
+    let start = block(-1.0, 2.0, -5.0, -0.5);
+    let (t, from_air) = opened(&line, &start, false);
+    assert!(!from_air);
+    assert_eq!(t.pts.first(), Some(&Vec2::new(0.0, 0.0)));
+    assert!((t.pts.last().unwrap().x - 3.2).abs() < 1e-12);
+    let (t, from_air) = opened(&line, &start, true);
+    assert!(from_air);
+    assert!((t.pts.first().unwrap().x - 3.2).abs() < 1e-12);
+    assert_eq!(t.pts.last(), Some(&Vec2::new(0.0, 0.0)));
+    // Nothing within reach: the pass goes; material all along: it stays.
+    assert_eq!(
+        leftover::open(&line, &block(20.0, 30.0, 0.0, 1.0), 1.0, 0.2, false),
+        leftover::Opened::Gone
+    );
+    assert_eq!(
+        leftover::open(&line, &block(-1.0, 11.0, -5.0, -0.5), 1.0, 0.2, false),
+        leftover::Opened::Kept
+    );
+    // A half circle of radius 5 over the origin: material 1.5 mm above its top misses the
+    // tool; 0.9 mm above it does not.
+    let arc = Track {
+        pts: vec![Vec2::new(5.0, 0.0), Vec2::new(-5.0, 0.0)],
+        bends: vec![crate::track::Bend2::Arc {
+            center: Vec2::ZERO,
+            ccw: true,
+        }],
+    };
+    assert_eq!(
+        leftover::open(&arc, &block(-1.0, 1.0, 6.5, 8.0), 1.0, 0.2, false),
+        leftover::Opened::Gone
+    );
+    assert_eq!(
+        leftover::open(&arc, &block(-1.0, 1.0, 5.9, 8.0), 1.0, 0.2, false),
+        leftover::Opened::Kept
+    );
 }

@@ -133,13 +133,11 @@ pub const ACTIONS: &[Action] = &[
     ),
     op_apply("Add the operation", &["job.validate", "op.add"]),
     op_apply("Apply operation", &["job.validate", "op.update"]),
-    // The operation's *In program* switch in its inspector (M2g.2), as the one on its row: one
-    // `op.update` of its `enabled`.
-    act(crate::job_tree::IN_PROGRAM, &["op.update"]),
     act("Apply part", &["job.validate", "job.edit"]),
-    // The part's placement presets (M2b.16): each one `job.edit` of its transform. The picker
-    // (M2c.8) draws the nine places in X and Y and the three levels in Z; *Centre on the stock
-    // top* and *Part zero on the origin* are buttons beside it.
+    // The Geometry tab's *Place* group (M2b.16, M2g.14): the selected part's placement
+    // presets, each one `job.edit` of its transform. The picker (M2c.8) draws the nine places
+    // in X and Y and the three levels in Z; *Centre on the stock top* and *Part zero on the
+    // origin* are buttons beside it.
     act(crate::placement::BACK_LEFT, &["job.edit"]),
     act(crate::placement::BACK, &["job.edit"]),
     act(crate::placement::BACK_RIGHT, &["job.edit"]),
@@ -292,6 +290,8 @@ pub const OPENERS: &[(&str, &str)] = &[
     ("Add Z-level roughing", "Add the operation"),
     ("Add raster finishing", "Add the operation"),
     ("Add waterline", "Add the operation"),
+    ("Add laser line", "Add the operation"),
+    ("Add laser fill", "Add the operation"),
     // The Job tab's Tools group (M2b.17): the new tool's editor in the inspector.
     ("Add tool", "Add the tool"),
     // The Arrange group's *Lay flat* (M2e.6): the mode in the 3D view; a click on a face of
@@ -342,16 +342,27 @@ pub const LOCAL: &[&str] = &[
     // *Use PCB board*, which fills the stock's fields; the editor's Apply sends them.
     crate::pcb::PCB_BOARD,
     crate::pcb::USE_PCB_BOARD,
-    "Fit",
+    // The view cube's menu (M2g.12): the isometric view, the whole scene fitted (its key F,
+    // or a double-click on the canvas), the selection fitted; it opens with *View options*.
+    crate::view3d::VIEW_OPTIONS,
+    crate::view3d::ISOMETRIC,
+    crate::view3d::FIT_ALL,
+    crate::view3d::FIT_SELECTION,
+    // The view cube's arrows (M2g.12): 90° turns about Z and tilts.
+    crate::view3d::TURN_LEFT,
+    crate::view3d::TURN_RIGHT,
+    crate::view3d::TILT_UP,
+    crate::view3d::TILT_DOWN,
     // The view cube's faces and its top front right corner (M2g.11): the names and keys of the
     // standard views before it; its other faces, edges and corners are [`VIEW_CUBE`].
     "Top",
     "Front",
     "Right",
     "Iso",
-    // The 3D view's selection filter (M2c.12): the button opens its popover, whose checkboxes
-    // (no buttons) choose which kinds a click and the hover pick; view state, no command.
-    crate::view3d::FILTER,
+    // The geometry mode's chips (M2c.12, `crate::geometry_mode`): which kinds a click and the
+    // hover pick while an operation's geometry is chosen; the mode's state, no command.
+    crate::view3d::filter::PickKind::Circle.name(),
+    crate::view3d::filter::PickKind::Contour.name(),
     // The 3D view's Operations shown in a menu (M2b.21, M2f.5): that operation alone, or all;
     // a mask in the view, no command. (The legend's choice of the same is a combo box, no
     // button.)
@@ -462,12 +473,22 @@ pub const LOCAL: &[&str] = &[
 /// inspector, a ribbon tab) and run nothing; and a row of the tool library window (M2d.8,
 /// `Library tool flat6.35`), which shows that tool beside the list.
 pub const LOCAL_PREFIXES: &[&str] = &[
-    // The eye on an operation's and a part's row in the job tree (M2g.2): it hides its
-    // toolpath or the part in the 3D view, view state with no command and no undo step.
+    // The eye on a row of the job tree (M2g.2): it hides an operation's toolpath, a part, the
+    // stock or a group in the 3D view, view state with no command and no undo step.
     crate::job_tree::HIDE_OP,
     crate::job_tree::SHOW_OP,
     crate::job_tree::HIDE_PART,
     crate::job_tree::SHOW_PART,
+    crate::job_tree::HIDE_STOCK,
+    crate::job_tree::SHOW_STOCK,
+    crate::job_tree::HIDE_PARTS,
+    crate::job_tree::SHOW_PARTS,
+    crate::job_tree::HIDE_OPERATIONS,
+    crate::job_tree::SHOW_OPERATIONS,
+    crate::job_tree::HIDE_PROPERTIES,
+    crate::job_tree::SHOW_PROPERTIES,
+    crate::job_tree::HIDE_SETUP,
+    crate::job_tree::SHOW_SETUP,
     "Remove preset ",
     // An editor's *Reset all* ("Reset all: operation") and the reset arrow of a changed field
     // ("Reset Step down", M2g.5): the form's fields back to their last applied values.
@@ -602,7 +623,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         ],
         When::UnfocusedOrTree,
     ),
-    // The selected operation or part hidden or shown in the 3D view (M2g.2), as its eye does.
+    // The selected node hidden or shown in the 3D view (M2g.2), as its eye does.
     key(
         PLAIN,
         egui::Key::H,
@@ -611,6 +632,16 @@ pub const SHORTCUTS: &[Shortcut] = &[
             crate::job_tree::SHOW_OP,
             crate::job_tree::HIDE_PART,
             crate::job_tree::SHOW_PART,
+            crate::job_tree::HIDE_STOCK,
+            crate::job_tree::SHOW_STOCK,
+            crate::job_tree::HIDE_PARTS,
+            crate::job_tree::SHOW_PARTS,
+            crate::job_tree::HIDE_OPERATIONS,
+            crate::job_tree::SHOW_OPERATIONS,
+            crate::job_tree::HIDE_PROPERTIES,
+            crate::job_tree::SHOW_PROPERTIES,
+            crate::job_tree::HIDE_SETUP,
+            crate::job_tree::SHOW_SETUP,
         ],
         When::UnfocusedOrTree,
     ),
@@ -641,7 +672,12 @@ pub const SHORTCUTS: &[Shortcut] = &[
         ],
         When::InEditorField,
     ),
-    key(PLAIN, egui::Key::F, &["Fit"], When::Unfocused),
+    key(
+        PLAIN,
+        egui::Key::F,
+        &[crate::view3d::FIT_ALL],
+        When::Unfocused,
+    ),
     key(PLAIN, egui::Key::Num1, &["Top"], When::Unfocused),
     key(PLAIN, egui::Key::Num2, &["Front"], When::Unfocused),
     key(PLAIN, egui::Key::Num3, &["Right"], When::Unfocused),
@@ -750,13 +786,27 @@ pub fn home(label: &str) -> Option<Area> {
         crate::job_tree::SHOW_OP,
         crate::job_tree::HIDE_PART,
         crate::job_tree::SHOW_PART,
+        crate::job_tree::HIDE_STOCK,
+        crate::job_tree::SHOW_STOCK,
+        crate::job_tree::HIDE_PARTS,
+        crate::job_tree::SHOW_PARTS,
+        crate::job_tree::HIDE_OPERATIONS,
+        crate::job_tree::SHOW_OPERATIONS,
+        crate::job_tree::HIDE_PROPERTIES,
+        crate::job_tree::SHOW_PROPERTIES,
+        crate::job_tree::HIDE_SETUP,
+        crate::job_tree::SHOW_SETUP,
     ];
     if tree.iter().any(|p| label.starts_with(p))
         || [crate::job_tree::MOVE_UP, crate::job_tree::MOVE_DOWN].contains(&label)
     {
         return Some(Area::Tree);
     }
-    if crate::ribbon::action_icon(label).is_some() || label == "Open recent" {
+    // The placement picker's cells are drawn, not icon buttons (M2g.14).
+    if crate::ribbon::action_icon(label).is_some()
+        || label == "Open recent"
+        || crate::placement::Preset::all().any(|p| p.label() == label)
+    {
         return Some(Area::Ribbon);
     }
     None
@@ -877,12 +927,7 @@ mod tests {
         );
         assert_eq!(text(crate::job_tree::REMOVE_OP).as_deref(), Some("Delete"));
         // The eye's key (M2g.2), for each of its labels, and the In program switch's.
-        for eye in [
-            crate::job_tree::HIDE_OP,
-            crate::job_tree::SHOW_OP,
-            crate::job_tree::HIDE_PART,
-            crate::job_tree::SHOW_PART,
-        ] {
+        for &eye in crate::job_tree::EYES {
             assert_eq!(text(eye).as_deref(), Some("H"));
             assert_eq!(tooltip(&format!("{eye}pocket")), None);
         }
@@ -905,7 +950,7 @@ mod tests {
         );
         assert_eq!(text("Open"), None);
         assert_eq!(
-            with_shortcut(&ctx, "Fit the view", "Fit"),
+            with_shortcut(&ctx, "Fit the view", crate::view3d::FIT_ALL),
             "Fit the view\nShortcut: F"
         );
         // The panels' keys (M2b.9) name both of their buttons.

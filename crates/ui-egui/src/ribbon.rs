@@ -37,11 +37,13 @@
 //!   bin on its row in the job tree, D62), Tools
 //!   (Add tool, Tool library…: the window of [`crate::tool_library`], M2d.8), Preferences (Preferences…, the dialog of [`crate::prefs`]);
 //! * Geometry: Import (Import part… with the file dialog; the formats it reads in its
-//!   tooltip), Arrange (Lay flat, Move / turn, then Turn 90° about X, Y and Z, Mirror in X and
+//!   tooltip), Place (the placement picker, Centre on the stock top and Part zero on the
+//!   origin: the selected part on the selected setup's stock, each one `job.edit`,
+//!   [`crate::placement`]), Arrange (Lay flat, Move / turn, then Turn 90° about X, Y and Z, Mirror in X and
 //!   Y: the part selected in the job tree or the 3D view, each one `part.transform`,
 //!   [`crate::arrange`]), Nest (Nest parts…: the nesting editor of the active setup in the
 //!   inspector, whose *Nest* runs `job.nest`, [`crate::nest`]).
-//!   A part is placed on the stock, moved and scaled in its inspector;
+//!   A part's position and rotation are typed in its inspector, which holds its pose only;
 //! * Toolpaths: Add 2D, and Add 3D once the job format has 3D operations (one button per
 //!   operation kind), and Calculate (Calculate setup) while the job has more than one setup:
 //!   with one, the strip's Calculate all is the same action. The run order is the job tree's
@@ -64,7 +66,7 @@ use serde_json::Value;
 use serde_json::json;
 
 /// The operation kinds the Toolpaths tab adds, as the job format names them.
-pub const OP_KINDS: [(&str, &str); 11] = [
+pub const OP_KINDS: [(&str, &str); 13] = [
     ("facing", "Add facing"),
     ("profile", "Add profile"),
     ("pocket", "Add pocket"),
@@ -76,10 +78,26 @@ pub const OP_KINDS: [(&str, &str); 11] = [
     ("zlevel", "Add Z-level roughing"),
     ("dropcutter", "Add raster finishing"),
     ("waterline", "Add waterline"),
+    ("laser_line", "Add laser line"),
+    ("laser_fill", "Add laser fill"),
 ];
 
 /// The operation kinds of the Add 3D group (M3.10); the others are in Add 2D.
 pub const KINDS_3D: [&str; 3] = ["zlevel", "dropcutter", "waterline"];
+
+/// The operation kinds of the Add laser group (M5.13): they burn with a laser.
+pub const KINDS_LASER: [&str; 2] = ["laser_line", "laser_fill"];
+
+/// Which Add group a kind's button is in.
+fn add_group(kind: &str) -> &'static str {
+    if KINDS_3D.contains(&kind) {
+        "Add 3D"
+    } else if KINDS_LASER.contains(&kind) {
+        "Add laser"
+    } else {
+        "Add 2D"
+    }
+}
 
 /// The start of *New job*'s note in its tooltip and description: "For generic-grbl-300x300"
 /// (M2d.3; a line beside the button before).
@@ -97,17 +115,20 @@ pub fn entry_point(tab: RibbonTab) -> &'static str {
     }
 }
 
-/// The names of a tab's groups, left to right, for a job of `setups` setups: Add 3D only
-/// while there are 3D kinds, Calculate only with more than one setup (with one, the strip's
-/// Calculate all calculates it: one action, one name).
+/// The names of a tab's groups, left to right, for a job of `setups` setups: Add 3D and Add
+/// laser only while there are such kinds, Calculate only with more than one setup (with one,
+/// the strip's Calculate all calculates it: one action, one name).
 pub fn groups(tab: RibbonTab, setups: usize) -> Vec<&'static str> {
     match tab {
         RibbonTab::Job => vec!["New", "File", "History", "Setups", "Tools", "Preferences"],
-        RibbonTab::Geometry => vec!["Import", "Arrange", "Nest"],
+        RibbonTab::Geometry => vec!["Import", crate::placement::PLACE_GROUP, "Arrange", "Nest"],
         RibbonTab::Toolpaths => {
             let mut g = vec!["Add 2D"];
             if OP_KINDS.iter().any(|(k, _)| KINDS_3D.contains(k)) {
                 g.push("Add 3D");
+            }
+            if OP_KINDS.iter().any(|(k, _)| KINDS_LASER.contains(k)) {
+                g.push("Add laser");
             }
             if setups > 1 {
                 g.push("Calculate");
@@ -132,6 +153,8 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         crate::tool_library::OPEN => Icon::Library,
         crate::prefs::PREFERENCES => Icon::Preferences,
         "Import part…" => Icon::Import,
+        crate::placement::CENTRE_ON_TOP => Icon::Stock,
+        crate::placement::ORIGIN => Icon::Origin,
         crate::arrange::TURN_X => Icon::TurnX,
         crate::arrange::TURN_Y => Icon::TurnY,
         crate::arrange::TURN_Z => Icon::TurnZ,
@@ -151,6 +174,8 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         "Add Z-level roughing" => Icon::ZLevel,
         "Add raster finishing" => Icon::Raster,
         "Add waterline" => Icon::Waterline,
+        "Add laser line" => Icon::LaserLine,
+        "Add laser fill" => Icon::LaserFill,
         "Calculate setup" | "Calculate all" => Icon::Calculate,
         "Export G-code…" => Icon::Export,
         _ => return None,
@@ -160,7 +185,10 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
 /// What a ribbon or strip button does, in plain words, for its tooltip (the start screen's
 /// buttons too).
 pub fn what(label: &str) -> Option<&'static str> {
-    if let Some(w) = crate::arrange::what(label).or_else(|| crate::nest::what(label)) {
+    if let Some(w) = crate::arrange::what(label)
+        .or_else(|| crate::nest::what(label))
+        .or_else(|| crate::placement::what(label))
+    {
         return Some(w);
     }
     Some(match label {
@@ -191,8 +219,8 @@ pub fn what(label: &str) -> Option<&'static str> {
         }
         "Import part…" => {
             "Reads a part file chosen in the file dialog (STL, 3MF, STEP, DXF or SVG), in the \
-             units the file states (STL in mm), and adds it to the job; a part's units, and \
-             where it sits, are changed in its inspector"
+             units the file states (STL in mm), and adds it to the job; a part's units are \
+             changed in its inspector, and the Place group puts it on the stock"
         }
         "Add facing" => "Opens the editor of a new facing operation: flattens the stock's top",
         "Add profile" => {
@@ -227,6 +255,14 @@ pub fn what(label: &str) -> Option<&'static str> {
         }
         "Add waterline" => {
             "Opens the editor of a new waterline: passes along the level contours of a 3D part"
+        }
+        "Add laser line" => {
+            "Opens the editor of a new laser line: a laser burns a drawing's curves, once to \
+             engrave or in passes to cut"
+        }
+        "Add laser fill" => {
+            "Opens the editor of a new laser fill: a laser fills a drawing's closed regions with \
+             raster lines"
         }
         "Calculate setup" => {
             "Makes the active setup's toolpaths and G-code and checks them in the verifier"
@@ -354,7 +390,7 @@ pub(crate) fn ribbon_button_tone(
 /// [`ribbon_button_tone`] with `note` in its tooltip after what it does ([`hover_ui_note`]).
 /// What it does and the note are its accessibility description, so that a screen reader
 /// reaches what the tooltip says (M2d.3).
-fn ribbon_button_note(
+pub(crate) fn ribbon_button_note(
     ui: &mut Ui,
     label: &str,
     size: Size,
@@ -635,6 +671,7 @@ impl Shell {
         self.ws.fit_pending.clear();
         self.ws.hidden_ops.clear();
         self.ws.hidden_parts.clear();
+        self.ws.hidden_rows.clear();
         self.sync_hidden();
         self.ws.last_result = None;
         self.ws.selection = Selection::None;
@@ -658,6 +695,8 @@ impl Shell {
                 self.import_dialog();
             }
         });
+        // The selected part placed on the stock (M2g.14, `crate::placement`).
+        self.place_group(ui);
         // The selected part turned, mirrored or laid flat (M2e.6, `crate::arrange`).
         theme::ribbon_group(ui, "Arrange", |ui| {
             use crate::arrange::*;
@@ -775,9 +814,9 @@ impl Shell {
             (_, None) => Err("Choose the stock and origin first"),
             _ => Ok(()),
         };
-        let add = |ui: &mut Ui, shell: &mut Shell, three_d: bool| {
+        let add = |ui: &mut Ui, shell: &mut Shell, group: &str| {
             for (kind, label) in OP_KINDS {
-                if KINDS_3D.contains(&kind) != three_d {
+                if add_group(kind) != group {
                     continue;
                 }
                 if ribbon_button(ui, label, Size::Large, setup) {
@@ -786,10 +825,12 @@ impl Shell {
                 }
             }
         };
-        theme::ribbon_group(ui, "Add 2D", |ui| add(ui, self, false));
+        theme::ribbon_group(ui, "Add 2D", |ui| add(ui, self, "Add 2D"));
         let setups = self.setups.len();
-        if groups(RibbonTab::Toolpaths, setups).contains(&"Add 3D") {
-            theme::ribbon_group(ui, "Add 3D", |ui| add(ui, self, true));
+        for group in ["Add 3D", "Add laser"] {
+            if groups(RibbonTab::Toolpaths, setups).contains(&group) {
+                theme::ribbon_group(ui, group, |ui| add(ui, self, group));
+            }
         }
         // With one setup the strip's Calculate all is this action: one name for it (M2b.19).
         if groups(RibbonTab::Toolpaths, setups).contains(&"Calculate") {

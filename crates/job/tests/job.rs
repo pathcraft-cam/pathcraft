@@ -636,7 +636,10 @@ fn vcarve_parses_and_is_validated_at_its_fields() {
     let job_flat = parse(&flat).unwrap();
     assert_eq!(
         job_flat.setups[0].operations[0].kind,
-        OpKind::Vcarve(Vcarve { flat_bottom: true })
+        OpKind::Vcarve(Vcarve {
+            flat_bottom: true,
+            ..Vcarve::default()
+        })
     );
     let written: Value = serde_json::from_str(&job_flat.to_json()).unwrap();
     assert_eq!(
@@ -647,6 +650,33 @@ fn vcarve_parses_and_is_validated_at_its_fields() {
         codes(&carve(&|v| v["setups"][0]["operations"][0]["kind"] =
             json!({ "vcarve": { "flat_bottom": true } }))),
         one("invalid_value", &format!("{op}/heights/bottom"))
+    );
+    // The start depth (M5.38): written only when set, never negative.
+    let started = parse(&carve(&|v| {
+        v["setups"][0]["operations"][0]["kind"] = json!({ "vcarve": { "start_depth": 1.25 } })
+    }))
+    .unwrap();
+    assert_eq!(
+        started.setups[0].operations[0].kind,
+        OpKind::Vcarve(Vcarve {
+            start_depth: 1.25,
+            ..Vcarve::default()
+        })
+    );
+    let written: Value = serde_json::from_str(&started.to_json()).unwrap();
+    assert_eq!(
+        written["setups"][0]["operations"][0]["kind"],
+        json!({ "vcarve": { "start_depth": 1.25 } })
+    );
+    let zero = parse(&carve(&|v| {
+        v["setups"][0]["operations"][0]["kind"] = json!({ "vcarve": { "start_depth": 0 } })
+    }))
+    .unwrap();
+    assert_eq!(zero, job);
+    assert_eq!(
+        codes(&carve(&|v| v["setups"][0]["operations"][0]["kind"] =
+            json!({ "vcarve": { "start_depth": -0.5 } }))),
+        one("invalid_value", &format!("{op}/kind/vcarve/start_depth"))
     );
     // A misspelt or foreign parameter is a parse error, never dropped.
     let e = codes(&carve(&|v| {

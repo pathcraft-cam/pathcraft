@@ -376,6 +376,11 @@ pub(crate) struct Workspace {
     /// opened starts with everything shown.
     pub hidden_ops: std::collections::BTreeSet<String>,
     pub hidden_parts: std::collections::BTreeSet<String>,
+    /// The other rows hidden with their eye: a setup's stock and the groups (the parts, a
+    /// setup, its properties, its operations), by row label ("Stock of top", "Parts of the
+    /// job"). The same view state: a group hidden hides what is under it in the view, and
+    /// each row under it keeps its own eye.
+    pub hidden_rows: std::collections::BTreeSet<String>,
     /// What `toolpath.plans` said of each setup whose program is not current (M2g.3), by setup
     /// id ([`Shell::ask_plans`]).
     pub plans: BTreeMap<String, Plans>,

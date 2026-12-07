@@ -94,6 +94,8 @@ fn every_kind() -> Vec<Value> {
             OpKind::Engrave(_) => 8,
             OpKind::Vcarve(_) => 9,
             OpKind::Chamfer(_) => 10,
+            // A laser kind takes no cutter: it is left out of the list (laser_ops_tests.rs).
+            OpKind::LaserLine(_) | OpKind::LaserFill(_) => 11,
         });
     }
     assert_eq!(seen, (0..11).collect::<Vec<_>>());

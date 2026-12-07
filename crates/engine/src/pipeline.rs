@@ -29,6 +29,7 @@ use pathcraft_job::Machine;
 use pathcraft_linking::LinkParams;
 use pathcraft_mesh::Mesh;
 use pathcraft_strategy::Context;
+use pathcraft_strategy::SetupContext;
 use pathcraft_strategy::StrategyError;
 use pathcraft_strategy::material::Cut;
 use pathcraft_strategy::material::InProcess;
@@ -55,8 +56,8 @@ pub(crate) struct Generated {
     pub setup_id: String,
     pub program: Program,
     pub start: Pose,
-    /// The first operation's context: stock, WCS origin and safe_z of the setup.
-    pub context: Context,
+    /// The setup's stock, WCS origin, safe_z and fixtures.
+    pub context: SetupContext,
     /// Parts in the job frame, by id.
     pub parts: BTreeMap<String, PartGeom>,
     pub summaries: Vec<OpSummary>,
@@ -123,12 +124,13 @@ pub(crate) fn setup_parts(
     Ok(placed)
 }
 
-/// The context of a setup's first operation (stock, WCS origin and safe_z are per setup).
+/// A setup's stock, WCS origin, safe_z and fixtures, which its operations share whichever head
+/// they work with; a setup without operations is an error.
 pub(crate) fn setup_context(
     loaded: &Loaded,
     setup: usize,
     parts: &BTreeMap<String, PartGeom>,
-) -> Result<Context, CommandError> {
+) -> Result<SetupContext, CommandError> {
     let bbox = |id: &str| -> Option<Aabb3> { parts.get(id).map(PartGeom::bbox) };
     let has_ops = loaded
         .job
@@ -141,7 +143,8 @@ pub(crate) fn setup_context(
                 .at(loaded.locate(&format!("/setups/{setup}/operations"))),
         );
     }
-    Context::from_job(&loaded.job, setup, 0, &bbox).map_err(|e| strategy_error(loaded, e))
+    pathcraft_strategy::setup_context(&loaded.job, setup, &bbox)
+        .map_err(|e| strategy_error(loaded, e))
 }
 
 /// A setup's stock and WCS origin, which need no operation (`view.scene`, M2b.10).
@@ -156,7 +159,7 @@ pub(crate) fn setup_frame(
 }
 
 /// The program starts on the clearance surface above the WCS origin (architecture §4).
-pub(crate) fn start_pose(first: &Context) -> Pose {
+pub(crate) fn start_pose(first: &SetupContext) -> Pose {
     Pose::new(Vec3::new(0.0, 0.0, first.safe_z), UnitVec3::Z)
 }
 
@@ -199,7 +202,25 @@ pub(crate) fn generate(
         .any(|o| o.enabled && pathcraft_strategy::reads_material(&o.kind));
     // The plan keys of the enabled operations so far (`plan_cache`): the material's.
     let mut keys: Vec<plan_cache::Key> = Vec::new();
+    // A laser setup's operations are planned, linked and armed by `laser` (one head per setup).
+    let laser = crate::laser::is_laser_setup(setup);
+    if laser {
+        let l = crate::laser::blocks(
+            ctx,
+            loaded,
+            setup_index,
+            &parts,
+            start,
+            feed_limits.as_ref(),
+            &mut diagnostics,
+        )?;
+        blocks = l.blocks;
+        summaries = l.summaries;
+    }
     for (j, op) in setup.operations.iter().enumerate() {
+        if laser {
+            break;
+        }
         if !op.enabled {
             diagnostics.push(Diagnostic::new(
                 Severity::Info,
@@ -370,7 +391,10 @@ pub(crate) fn generate(
             items,
         });
     }
-    if let Some(last) = blocks.last_mut() {
+    // A laser block disarms its laser itself; a spindle program ends with the spindle off.
+    if let Some(last) = blocks.last_mut()
+        && !laser
+    {
         last.items.push(Item::Spindle {
             rpm: 0.0,
             dir: SpindleDir::Off,
@@ -413,7 +437,9 @@ pub(crate) fn generate(
 }
 
 /// The machine's feed limits in the workpiece frame: its linear axes (v1 has no rotated
-/// workpiece frame, so their directions are the machine's), `max_plunge` and `max_cut`.
+/// workpiece frame, so their directions are the machine's), `max_plunge` and `max_cut`, and
+/// the feed resolution of its dialect's post (a feed lowered to a limit is one it writes
+/// exactly).
 fn feed_limits(m: &Machine) -> pathcraft_linking::FeedLimits {
     pathcraft_linking::FeedLimits {
         axes: m
@@ -431,7 +457,18 @@ fn feed_limits(m: &Machine) -> pathcraft_linking::FeedLimits {
             .collect(),
         max_plunge: m.feeds.max_plunge,
         max_cut: m.feeds.max_cut,
+        feed_steps: pathcraft_post::dialects::by_id(&m.controller.dialect).map_or(1.0, |d| match d
+            .units
+        {
+            pathcraft_post::dialects::Units::Mm => pow10(d.decimals.feed_mm),
+            pathcraft_post::dialects::Units::Inch => pow10(d.decimals.feed_inch) / 25.4,
+        }),
     }
+}
+
+/// 10 to the `n` (at most 9; `f64::powi` is not used for output, architecture §10).
+fn pow10(n: usize) -> f64 {
+    (0..n.min(9)).fold(1.0, |a, _| a * 10.0)
 }
 
 /// The info that linking lowered feeds to the machine's limits (golden rule 2: nothing is
@@ -562,7 +599,7 @@ fn move_length(from: Vec3, m: &pathcraft_ir::Move) -> f64 {
     }
 }
 
-fn summarize(op: &str, chains: usize, from: Pose, items: &[Item]) -> OpSummary {
+pub(crate) fn summarize(op: &str, chains: usize, from: Pose, items: &[Item]) -> OpSummary {
     let mut s = OpSummary {
         op: op.to_owned(),
         chains,
@@ -749,6 +786,11 @@ pub(crate) fn plan_states(
             continue;
         }
         ctx.checkpoint()?;
+        // A laser plan is not kept in the plan cache (`laser`): it is planned every time.
+        if op.kind.head() == pathcraft_job::Head::Laser {
+            out.push((op.id.clone(), PlanState::ToPlan));
+            continue;
+        }
         let c =
             Context::from_job(job, setup_index, j, &bbox).map_err(|e| strategy_error(loaded, e))?;
         let key = op_key(loaded, setup, op, &c, &parts, &keys);
@@ -776,7 +818,10 @@ pub enum PlanState {
 }
 
 /// The id of an operation's part: its own, or the job's only part (as `Context::from_job`).
-fn op_part<'a>(job: &'a pathcraft_job::Job, op: &'a pathcraft_job::Operation) -> Option<&'a str> {
+pub(crate) fn op_part<'a>(
+    job: &'a pathcraft_job::Job,
+    op: &'a pathcraft_job::Operation,
+) -> Option<&'a str> {
     match (&op.geometry.part, job.parts.as_slice()) {
         (Some(id), _) => Some(id.as_str()),
         (None, [only]) => Some(only.id.as_str()),
@@ -808,7 +853,7 @@ pub(crate) fn planar_in_workpiece(
 fn verification_part(
     loaded: &Loaded,
     setup: usize,
-    context: &Context,
+    context: &SetupContext,
     parts: &BTreeMap<String, PartGeom>,
 ) -> Result<(Mesh, Diagnostic, Option<String>), CommandError> {
     let job = &loaded.job;
@@ -982,7 +1027,7 @@ fn drawings(
 fn setup_cuts(
     loaded: &Loaded,
     setup: usize,
-    context: &Context,
+    context: &SetupContext,
     parts: &BTreeMap<String, PartGeom>,
 ) -> Result<Vec<pathcraft_reference::derive::Cut>, CommandError> {
     let origin = context.wcs_origin;
@@ -1004,7 +1049,7 @@ fn setup_cuts(
 pub(crate) fn tab_regions(
     loaded: &Loaded,
     setup: usize,
-    context: &Context,
+    context: &SetupContext,
     parts: &BTreeMap<String, PartGeom>,
 ) -> Result<Vec<pathcraft_oracle::IgnoreRegion>, CommandError> {
     let origin = context.wcs_origin;
@@ -1030,12 +1075,28 @@ pub(crate) fn tab_regions(
         .collect())
 }
 
+/// The allowance a setup's final stock is judged with (D82): the smallest one of its enabled
+/// operations, an operation without one counting as 0; a setup without enabled operations
+/// keeps 0. A roughing allowance is left for a later finishing pass, so it must not dilate the
+/// part the whole program is judged against; a disabled operation cuts nothing.
+pub(crate) fn final_allowance(
+    operations: &[pathcraft_job::Operation],
+    f: fn(&pathcraft_job::Heights) -> Option<f64>,
+) -> f64 {
+    operations
+        .iter()
+        .filter(|o| o.enabled)
+        .map(|o| f(&o.heights).unwrap_or(0.0))
+        .reduce(f64::min)
+        .unwrap_or(0.0)
+}
+
 /// The oracle's plain inputs for one setup (oracle.md §1: the oracle never sees the job).
 pub(crate) fn verify_input(
     loaded: &Loaded,
     machine: &Machine,
     setup: usize,
-    context: &Context,
+    context: &SetupContext,
     parts: &BTreeMap<String, PartGeom>,
     start: Pose,
 ) -> Result<(pathcraft_oracle::VerifyInput, Diagnostic), CommandError> {
@@ -1044,17 +1105,36 @@ pub(crate) fn verify_input(
         .setups
         .get(setup)
         .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no setup"))?;
-    let (part, note, part_id) = verification_part(loaded, setup, context, parts)?;
+    // A laser setup: the head against the stock, and the burns against the drawing
+    // (`laser::laser_input`), never a part derived from cuts.
+    let laser = crate::laser::is_laser_setup(s);
+    let (part, note, part_id) = if laser {
+        let (mesh, note) = crate::laser::verification_part(context)?;
+        (mesh, note, None)
+    } else {
+        verification_part(loaded, setup, context, parts)?
+    };
     // A STEP part is a tessellation; the oracle's report states its tolerance (oracle.md §1).
     let tessellation_tol = part_id
         .and_then(|id| job.parts.iter().find(|p| p.id == id))
         .and_then(|p| crate::load::tessellation_tolerance(p.source.format));
 
     let profile = match machine.controller.dialect.as_str() {
+        // GRBL's laser mode reads S as power and M4 as dynamic power (oracle.md §2b).
+        "grbl-1.1" if laser => pathcraft_gcode::Profile::grbl_1_1().laser_mode(),
         "grbl-1.1" => pathcraft_gcode::Profile::grbl_1_1(),
         // RS274NGC with the LinuxCNC additions (gcode.md §4): G61 is exact path, and its arc
         // tolerance (0.002 mm) is stricter than LinuxCNC's own (gcode.md §5 item 6).
-        "linuxcnc" => pathcraft_gcode::Profile::rs274ngc(),
+        "linuxcnc" if !laser => pathcraft_gcode::Profile::rs274ngc(),
+        other if laser => {
+            return Err(CommandError::new(
+                code::UNSUPPORTED,
+                format!(
+                    "controller dialect `{other}` has no laser mode to verify a laser setup in"
+                ),
+            )
+            .at(loaded.locate("/machine")));
+        }
         other => {
             return Err(CommandError::new(
                 code::UNSUPPORTED,
@@ -1101,12 +1181,8 @@ pub(crate) fn verify_input(
             }),
         })
         .collect();
-    let allowance = |f: fn(&pathcraft_job::Heights) -> Option<f64>| {
-        s.operations
-            .iter()
-            .filter_map(|o| f(&o.heights))
-            .fold(0.0, f64::max)
-    };
+    let allowance =
+        |f: fn(&pathcraft_job::Heights) -> Option<f64>| final_allowance(&s.operations, f);
     let tolerances = pathcraft_oracle::Tolerances::owner().map_err(|e| {
         CommandError::new(code::INVALID_TOOLPATH, format!("oracle tolerances: {e}"))
     })?;
@@ -1147,7 +1223,11 @@ pub(crate) fn verify_input(
                 .fold(tolerances.scallop_max_default_mm, f64::max),
             clearance: pathcraft_oracle::Clearance::Plane { z: context.safe_z },
             rapid_policy: pathcraft_oracle::RapidPolicy::Retract,
-            ignore_regions: tab_regions(loaded, setup, context, parts)?,
+            ignore_regions: if laser {
+                Vec::new()
+            } else {
+                tab_regions(loaded, setup, context, parts)?
+            },
         },
         resolution: pathcraft_oracle::Resolution::owner(&tolerances),
         start: start.p,
@@ -1272,7 +1352,9 @@ pub(crate) fn engagement_target(kind: &pathcraft_job::OpKind) -> Option<f64> {
         | OpKind::Waterline(_)
         | OpKind::Engrave(_)
         | OpKind::Vcarve(_)
-        | OpKind::Chamfer(_) => None,
+        | OpKind::Chamfer(_)
+        | OpKind::LaserLine(_)
+        | OpKind::LaserFill(_) => None,
         OpKind::Zlevel(z) => z.adaptive.as_ref().map(|a| a.target_engagement_deg),
     }
 }
@@ -1375,12 +1457,11 @@ pub(crate) fn check_setup(
     );
     // The oracle checks the token itself (docs/oracle.md §2 step 3): a cancel during the
     // verification returns `cancelled` and no report, so nothing of it is kept.
-    let judged = crate::verified::judge(
-        posted.into_iter().map(|f| (f.tool, f.text)).collect(),
-        &input,
-        &spans,
-        &ctx.cancel,
-    )?;
+    let files: Vec<(u32, String)> = posted.into_iter().map(|f| (f.tool, f.text)).collect();
+    let judged = match crate::laser::laser_input(loaded, machine, g.setup_index, &g.parts)? {
+        Some(laser) => crate::verified::judge_laser(files, &input, &laser, &ctx.cancel)?,
+        None => crate::verified::judge(files, &input, &spans, &ctx.cancel)?,
+    };
     ctx.checkpoint()?;
     g.diagnostics.push(note);
     Ok(Checked {
@@ -1520,8 +1601,15 @@ pub(crate) fn check_files(
     };
     let spans = op_spans(&ops, setup_operations(loaded, setup));
     // A cancelled verification is no report (docs/oracle.md §2 step 3, "Cancellation").
-    let (report, stock) = pathcraft_oracle::verify_operations(&files, &input, &spans, &ctx.cancel)
-        .map_err(|_| crate::cancelled())?;
+    let (report, stock) = match crate::laser::laser_input(loaded, machine, setup, &parts)? {
+        Some(laser) => (
+            pathcraft_oracle::verify_laser_cancellable(&files, &input, &laser, &ctx.cancel)
+                .map_err(|_| crate::cancelled())?,
+            None,
+        ),
+        None => pathcraft_oracle::verify_operations(&files, &input, &spans, &ctx.cancel)
+            .map_err(|_| crate::cancelled())?,
+    };
     ctx.checkpoint()?;
     diagnostics.extend(report_diagnostics(&report, gcode));
     Ok(CheckedFiles {
