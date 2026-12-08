@@ -110,6 +110,9 @@ pub const ACTIONS: &[Action] = &[
     // then `job.run` with the output file exports what the oracle passed; a calculation that
     // fails verification exports nothing and reads its findings as Calculate does.
     calculate(crate::export::RECALCULATE),
+    // The prompt for an operation's outer contours in place of its regions, offered with
+    // `crossing_curves` (issue 467, `crate::crossings`): one `job.edit` of its selection.
+    act(crate::crossings::CHANGE, &["job.edit"]),
     // The start screen, while no job is open (M2b.5): an imported part starts a new job.
     act("Start a new job", &["job.new"]),
     act("Open a job…", &["job.open"]),
@@ -404,6 +407,10 @@ pub const LOCAL: &[&str] = &[
     crate::messages::SHOW_FINDINGS,
     crate::messages::COPY_DETAILS,
     crate::messages::DETAILS,
+    // A `select_outer_curves` message's button opens the prompt that shows the change; the
+    // prompt's *Keep the selection* closes it. Neither sends anything (`crate::crossings`).
+    crate::crossings::SELECT_OUTER,
+    crate::crossings::KEEP,
     // A click into the job tree's empty space selects the Job, and the inspector shows the
     // job's own editor (M2c.11, M2f.3); so does a click on the 3D view's canvas that picks
     // nothing, which is no button.

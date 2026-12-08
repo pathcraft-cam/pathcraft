@@ -377,6 +377,13 @@ into, even-odd, in the order of their outer curves). The strategies (`strategy::
 verification reference (`reference::select`) implement these rules independently (see "What a
 2D job is verified against").
 
+Closed curves that cross or touch (each other or themselves) bound no regions: every selection
+that reads them as regions is refused with `crossing_curves`. The error's diagnostics list the
+places (the first 20), each at a `curves` location: the curves' indices and the point in the
+workpiece frame. With a `regions` selection whose numbering does not depend on the crossing
+curves, the diagnostic `select_outer_curves` names the outer curves of the selected regions; a
+front end may offer them, and nothing selects them for the user.
+
 **Engraved text (D78, M5.4).** An `engrave` operation's geometry may be a `text` selection
 instead of a drawing's curves (additive, D27): its content, `font`, `size` (the cap height in
 mm), spacing, alignment and position in the setup's workpiece frame. The text is laid out into

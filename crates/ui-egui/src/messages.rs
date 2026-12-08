@@ -540,7 +540,12 @@ impl Message {
     /// Why, in plain words: the message itself when it is plain, rounded for display, else
     /// the meaning of its code ([`pathcraft_engine::explain::cause`]).
     pub fn cause(&self) -> String {
-        pathcraft_engine::explain::cause(self.explanation(), &self.text)
+        let cause = pathcraft_engine::explain::cause(self.explanation(), &self.text);
+        // Curves and regions as the app numbers them ([`crate::crossings`]).
+        if crate::crossings::is_about_curves(self) {
+            return crate::crossings::in_app_numbers(&cause);
+        }
+        cause
     }
 
     /// The folded details: everything the headline and cause leave out, so nothing is lost
@@ -615,6 +620,11 @@ pub enum Target {
     Point([f64; 3]),
     /// The findings of a setup's calculation in the Verify tab.
     Verify(String),
+    /// Curves of a drawing and places on them, in the 3D view ([`crate::crossings`]).
+    Curves(crate::view3d::shown::ShownCurves),
+    /// An operation's outer contours offered in place of its regions: the prompt that shows
+    /// the change first ([`crate::crossings`]).
+    Reselect(crate::crossings::Reselect),
 }
 
 /// Every message of the session: the current ones and the earlier ones.
@@ -965,6 +975,11 @@ impl Messages {
         self.current.iter().filter(|m| m.severity != Severity::Info)
     }
 
+    /// Every message kept, the current ones first.
+    pub fn all(&self) -> impl Iterator<Item = &Message> {
+        self.current.iter().chain(&self.earlier)
+    }
+
     pub fn find(&self, seq: u64) -> Option<&Message> {
         self.current
             .iter()
@@ -1113,6 +1128,14 @@ impl Shell {
         {
             return Some(Target::Verify(s.clone()));
         }
+        // Curves that cross are shown in the 3D view, before the field their error is at;
+        // the other selection offered with them opens its prompt.
+        if let Some(curves) = self.curves_of_message(m) {
+            return Some(Target::Curves(curves));
+        }
+        if m.code == pathcraft_engine::code::SELECT_OUTER_CURVES {
+            return self.reselect_of_message(m).map(Target::Reselect);
+        }
         let job = self.ws.job.as_ref();
         match m.location.as_ref()? {
             Location::Job { pointer } => job_target(&job?.job, pointer, &m.scope),
@@ -1139,7 +1162,7 @@ impl Shell {
                 file: 0,
                 line: usize::try_from(*line).ok()?,
             }),
-            Location::Param { .. } | Location::Point { .. } => None,
+            Location::Param { .. } | Location::Point { .. } | Location::Curves { .. } => None,
         }
     }
 
@@ -1190,6 +1213,20 @@ impl Shell {
                 }
                 self.view.look_at(p)
             }
+            Target::Curves(curves) => {
+                // The curves' numbers are those of the setup the message is about: its scene.
+                let of = self.msgs.find(seq).map(|m| m.scope.clone());
+                if let Some(Scope::Calc(s) | Scope::Export(s)) = of
+                    && self.setup.as_deref() != Some(s.as_str())
+                {
+                    if !self.setups.contains(&s) {
+                        return false;
+                    }
+                    self.select(Selection::Program(s));
+                }
+                self.show_curves(curves)
+            }
+            Target::Reselect(change) => self.ask_reselect(change),
             Target::Verify(s) => {
                 if !self.setups.contains(&s) {
                     return false;
@@ -1634,6 +1671,17 @@ pub fn button_for(target: Option<&Target>) -> (&'static str, Icon, &'static str)
         ),
         Some(Target::Gcode { .. }) => (SHOW_LINE, Icon::Locate, "Show its line in the G-code tab"),
         Some(Target::Point(_)) => (SHOW_PLACE, Icon::Locate, "Centre the 3D view on its place"),
+        Some(Target::Curves(_)) => (
+            SHOW_PLACE,
+            Icon::Locate,
+            "Show the contours in the 3D view, with a mark at every place where they cross",
+        ),
+        Some(Target::Reselect(_)) => (
+            crate::crossings::SELECT_OUTER,
+            Icon::Operation,
+            "Shows the change to the operation's geometry first; nothing changes until you \
+             confirm it",
+        ),
         Some(Target::Verify(_)) => (
             SHOW_FINDINGS,
             Icon::Locate,
