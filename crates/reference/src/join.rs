@@ -981,7 +981,7 @@ pub(crate) fn join(
     for (k, r) in rings.iter().enumerate() {
         if crosses_itself(r).map_err(|m| Error::new(code::TOO_LARGE, geometry.clone(), m))? {
             return Err(Error::new(
-                code::INVALID_VALUE,
+                code::CROSSING_CURVES,
                 geometry,
                 format!(
                     "curve {} crosses or touches itself; `overlaps: join` joins different curves only",
@@ -1017,7 +1017,7 @@ pub(crate) fn join(
             let (hole, other) = if pa == Some(&1) { (a, b) } else { (b, a) };
             let name = |k: usize| idx.get(k).copied().unwrap_or(k);
             return Err(Error::new(
-                code::INVALID_VALUE,
+                code::CROSSING_CURVES,
                 geometry,
                 format!(
                     "curve {}, a hole of the drawing, crosses or touches curve {} at ({}, {}); `overlaps: join` cannot tell whether the hole stays open",
@@ -1197,7 +1197,7 @@ mod tests {
         ]);
         let curves = vec![rect(-20.0, -20.0, -10.0, -10.0), crossed];
         let e = join_all(&curves).expect_err("refused");
-        assert_eq!(e.code, code::INVALID_VALUE);
+        assert_eq!(e.code, code::CROSSING_CURVES);
         assert!(e.message.contains("curve 1 crosses"), "{}", e.message);
         assert!(regions_with(&curves, &Selection::All, Overlaps::Refuse, "/op").is_ok());
     }
@@ -1268,7 +1268,7 @@ mod tests {
             rect(5.0, -2.0, 6.0, 12.0), // 2: a stroke through outline and counter
         ];
         let e = join_all(&crossed).expect_err("refused");
-        assert_eq!(e.code, code::INVALID_VALUE);
+        assert_eq!(e.code, code::CROSSING_CURVES);
         assert_eq!(e.pointer, "/op/geometry");
         assert!(
             e.message
@@ -1335,7 +1335,7 @@ mod tests {
             let regions = match join_all(&curves) {
                 Ok(r) => r,
                 Err(e) => {
-                    assert_eq!(e.code, code::INVALID_VALUE, "{}", e.message);
+                    assert_eq!(e.code, code::CROSSING_CURVES, "{}", e.message);
                     refused += 1;
                     continue;
                 }

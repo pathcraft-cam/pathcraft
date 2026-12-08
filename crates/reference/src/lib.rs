@@ -53,6 +53,10 @@ pub mod code {
     pub const UNSUPPORTED: &str = "unsupported";
     pub const UNKNOWN_REFERENCE: &str = "unknown_reference";
     pub const TOO_LARGE: &str = "too_large";
+    /// Closed curves that cross or touch where they must not; the strategies' code of the same
+    /// name (`pathcraft_strategy::code::CROSSING_CURVES`, #470), written here as a literal
+    /// since the reference does not depend on the strategies.
+    pub const CROSSING_CURVES: &str = "crossing_curves";
 }
 
 /// Why no reference could be built, located by a JSON pointer into the job.
