@@ -1,0 +1,1409 @@
+//! The reference's own reading of `geometry.overlaps: "join"` (D97): different closed curves of
+//! a drawing that cross, overlap or touch are read as their union before the regions nest. It is
+//! written apart from the strategies' union in `geom` (D36), so that a mistake in either shows
+//! as a disagreement.
+//!
+//! - Curves are grouped transitively: two curves belong together when they cross, overlap, or
+//!   come within [`CURVE_TOUCH_MM`] of each other. A curve alone in its group is returned
+//!   unchanged, so a counter (the inside of an `o`) still nests as a hole.
+//! - A group becomes the union of its curves' interiors, whatever the curves' directions: the
+//!   area SVG paints for separate overlapping shapes.
+//! - Touching is made exact first. Every curve, in file order, snaps its vertices onto the
+//!   earlier curves of its group (onto a vertex, else onto a segment) when they lie within the
+//!   tolerance; an earlier curve's vertex within the tolerance of a later curve's segment is
+//!   inserted into it there; and two segments whose closest interior points lie within the
+//!   tolerance meet at the earlier one's point. So a gap narrower than the tolerance closes, and
+//!   the geometry moves by at most the tolerance.
+//! - The arrangement: the segments (lines and arcs) are split at their crossings, found in
+//!   closed form; points closer than [`NODE_EPS`] are one node; coincident pieces are one edge.
+//!   An edge bounds the union when exactly one side of it is covered (a probe just off its
+//!   middle on each side, tested exactly against every curve of the group with
+//!   [`crate::select`]'s ray test). The boundary edges, the covered side on their left, are
+//!   linked into loops, at each node turning as far left as possible, so regions that touch
+//!   only at a point stay separate.
+//! - A group must not mix holes and solids. Each curve's even-odd depth is counted among the
+//!   curves it neither crosses nor touches; two curves in contact whose depths differ in
+//!   parity (a counter crossed by another letter's stroke) are refused, naming the hole's
+//!   curve, the other and a point of contact, since the union could not tell whether the
+//!   counter stays open. Overlapping holes join as one hole.
+//! - A curve that crosses or touches itself is refused.
+//! - Nesting outlines are read without `join` (architecture §3).
+//!
+//! Source: the arrangement of line segments and its overlay (M. de Berg, O. Cheong,
+//! M. van Kreveld, M. Overmars, *Computational Geometry: Algorithms and Applications*, 3rd ed.,
+//! 2008, ch. 2, "Line Segment Intersection", §2.3 the doubly-connected edge list and the
+//! overlay, with faces classified by a point in them), extended to circular arcs by their
+//! closed-form intersections with lines and circles; snap rounding of near-coincident features
+//! to a tolerance (J. D. Hobby, "Practical segment intersection with finite precision output",
+//! Computational Geometry 13, 1999), applied here to vertices and segments within the touch
+//! tolerance.
+
+use crate::Error;
+use crate::code;
+use crate::select::arc_of;
+use crate::select::inside;
+use pathcraft_geom::Polyline;
+use pathcraft_geom::Vec2;
+use pathcraft_geom::Vertex;
+use pathcraft_geom::m;
+use std::collections::BTreeMap;
+
+/// Curves closer than this (mm) touch (D97; the owner's value is `curve_touch_mm` in
+/// `oracle/tolerances.json`, which a test holds this constant to).
+pub const CURVE_TOUCH_MM: f64 = 0.002;
+
+/// Points closer than this (mm) are one node of the arrangement: far below the touch tolerance,
+/// far above the rounding of the closed-form crossings.
+const NODE_EPS: f64 = 1e-9;
+
+/// Most segments `join` reads in one selection; more is `too_large`, never a partial reading.
+const MAX_SEGMENTS: usize = 200_000;
+
+/// Most segment pairs whose boxes overlap; more is `too_large`.
+const MAX_PAIRS: usize = 20_000_000;
+
+/// Most vertex–segment and segment–segment comparisons the snapping of one group makes (it
+/// compares every pair of its curves); more is `too_large`, never a partial snapping.
+const MAX_SNAP_WORK: usize = 50_000_000;
+
+/// One segment: start, end and bulge (`tan(θ/4)`, counter-clockwise positive).
+#[derive(Debug, Clone, Copy)]
+struct Seg {
+    a: Vec2,
+    b: Vec2,
+    bulge: f64,
+}
+
+/// The circle of an arc segment: centre, radius, start angle and signed sweep.
+#[derive(Debug, Clone, Copy)]
+struct Arc {
+    c: Vec2,
+    r: f64,
+    start: f64,
+    sweep: f64,
+}
+
+impl Seg {
+    fn arc(&self) -> Option<Arc> {
+        let (c, r, sweep) = arc_of(self.a, self.b, self.bulge)?;
+        Some(Arc {
+            c,
+            r,
+            start: m::atan2(self.a.y - c.y, self.a.x - c.x),
+            sweep,
+        })
+    }
+
+    /// A box holding the segment: an arc's whole circle, which is enough to prune pairs.
+    fn bbox(&self, grow: f64) -> [f64; 4] {
+        let (lo, hi) = match self.arc() {
+            Some(a) => {
+                let e = Vec2::new(a.r, a.r);
+                (a.c - e, a.c + e)
+            }
+            None => (self.a.min(self.b), self.a.max(self.b)),
+        };
+        [lo.x - grow, lo.y - grow, hi.x + grow, hi.y + grow]
+    }
+}
+
+/// The angle `t` measured from the arc's start in the direction of its sweep, in `[0, 2π)`.
+fn along(a: &Arc, t: f64) -> f64 {
+    let d = if a.sweep >= 0.0 {
+        t - a.start
+    } else {
+        a.start - t
+    };
+    let tau = 2.0 * m::PI;
+    let r = d - tau * (d / tau).floor();
+    if r >= tau { 0.0 } else { r }
+}
+
+/// Whether the angle `t` lies on the arc's sweep (within `eps` radians).
+fn on_sweep(a: &Arc, t: f64, eps: f64) -> bool {
+    let s = along(a, t);
+    s <= a.sweep.abs() + eps || s >= 2.0 * m::PI - eps
+}
+
+fn point_at(a: &Arc, t: f64) -> Vec2 {
+    a.c + Vec2::new(m::cos(t), m::sin(t)) * a.r
+}
+
+/// The point of `s` nearest to `p`.
+fn foot(s: &Seg, p: Vec2) -> Vec2 {
+    match s.arc() {
+        None => {
+            let d = s.b - s.a;
+            let dd = d.dot(d);
+            if dd <= 0.0 {
+                return s.a;
+            }
+            let t = ((p - s.a).dot(d) / dd).clamp(0.0, 1.0);
+            s.a + d * t
+        }
+        Some(a) => {
+            let v = p - a.c;
+            if v.length() > 0.0 {
+                let t = m::atan2(v.y, v.x);
+                if on_sweep(&a, t, 0.0) {
+                    return point_at(&a, t);
+                }
+            }
+            if (p - s.a).length() <= (p - s.b).length() {
+                s.a
+            } else {
+                s.b
+            }
+        }
+    }
+}
+
+/// The crossings of two segments, and for collinear or co-circular overlaps the ends of the
+/// overlap. Points are found in closed form; ends within [`NODE_EPS`] count.
+fn crossings(s: &Seg, t: &Seg) -> Vec<Vec2> {
+    let eps = NODE_EPS;
+    let mut out = Vec::new();
+    match (s.arc(), t.arc()) {
+        (None, None) => {
+            let (d, e) = (s.b - s.a, t.b - t.a);
+            let den = d.cross(e);
+            let scale = d.length() * e.length();
+            if den.abs() > 1e-12 * scale {
+                let w = t.a - s.a;
+                let u = w.cross(e) / den;
+                let v = w.cross(d) / den;
+                let (ul, vl) = (eps / d.length(), eps / e.length());
+                if (-ul..=1.0 + ul).contains(&u) && (-vl..=1.0 + vl).contains(&v) {
+                    out.push(s.a + d * u.clamp(0.0, 1.0));
+                }
+            } else {
+                // Parallel: the ends of each lying on the other.
+                for p in [t.a, t.b] {
+                    if (foot(s, p) - p).length() <= eps {
+                        out.push(p);
+                    }
+                }
+                for p in [s.a, s.b] {
+                    if (foot(t, p) - p).length() <= eps {
+                        out.push(p);
+                    }
+                }
+            }
+        }
+        (None, Some(a)) | (Some(a), None) => {
+            let line = if s.arc().is_none() { s } else { t };
+            let d = line.b - line.a;
+            let dd = d.dot(d);
+            if dd > 0.0 {
+                // |line.a + d·u − c|² = r²
+                let f = line.a - a.c;
+                let bq = 2.0 * f.dot(d);
+                let cq = f.dot(f) - a.r * a.r;
+                let disc = bq * bq - 4.0 * dd * cq;
+                let ul = eps / dd.sqrt();
+                let mut us = Vec::new();
+                if disc >= 0.0 {
+                    let sq = disc.sqrt();
+                    us.push((-bq - sq) / (2.0 * dd));
+                    us.push((-bq + sq) / (2.0 * dd));
+                } else {
+                    // A near-tangent line misses by rounding: its closest point, if close.
+                    let u = -bq / (2.0 * dd);
+                    let p = line.a + d * u;
+                    if ((p - a.c).length() - a.r).abs() <= eps {
+                        us.push(u);
+                    }
+                }
+                for u in us {
+                    if (-ul..=1.0 + ul).contains(&u) {
+                        let p = line.a + d * u.clamp(0.0, 1.0);
+                        let q = p - a.c;
+                        if on_sweep(&a, m::atan2(q.y, q.x), eps / a.r) {
+                            out.push(p);
+                        }
+                    }
+                }
+            }
+        }
+        (Some(a1), Some(a2)) => {
+            let w = a2.c - a1.c;
+            let dist = w.length();
+            if dist <= eps && (a1.r - a2.r).abs() <= eps {
+                // One circle: the ends of each lying on the other.
+                for (p, arc) in [(t.a, a1), (t.b, a1), (s.a, a2), (s.b, a2)] {
+                    let q = p - arc.c;
+                    if on_sweep(&arc, m::atan2(q.y, q.x), eps / arc.r) {
+                        out.push(p);
+                    }
+                }
+            } else if dist > 0.0 {
+                // The chord of the two circles' crossings, from the first centre.
+                let x = (dist * dist + a1.r * a1.r - a2.r * a2.r) / (2.0 * dist);
+                let h2 = a1.r * a1.r - x * x;
+                let u = w * (1.0 / dist);
+                let mut ps = Vec::new();
+                if h2 >= 0.0 {
+                    let h = h2.sqrt();
+                    let base = a1.c + u * x;
+                    ps.push(base + u.perp() * h);
+                    if h > 0.0 {
+                        ps.push(base - u.perp() * h);
+                    }
+                } else if h2 > -2.0 * eps * a1.r.max(a2.r) {
+                    // Tangent but for rounding.
+                    ps.push(a1.c + u * x);
+                }
+                for p in ps {
+                    let (q1, q2) = (p - a1.c, p - a2.c);
+                    if on_sweep(&a1, m::atan2(q1.y, q1.x), eps / a1.r)
+                        && on_sweep(&a2, m::atan2(q2.y, q2.x), eps / a2.r)
+                    {
+                        out.push(p);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The closest pair of interior points of two segments that do not cross (an arc against a
+/// line or an arc, along the perpendicular through a centre); `None` where the nearest points
+/// are ends, which the vertex snapping covers.
+fn closest_interior(s: &Seg, t: &Seg) -> Option<(Vec2, Vec2)> {
+    let pairs: Vec<(Vec2, Vec2)> = match (s.arc(), t.arc()) {
+        (None, None) => Vec::new(),
+        (Some(a), None) => {
+            let f = foot(t, a.c);
+            let v = f - a.c;
+            (v.length() > 0.0)
+                .then(|| (a.c + v * (a.r / v.length()), f))
+                .into_iter()
+                .collect()
+        }
+        (None, Some(a)) => {
+            let f = foot(s, a.c);
+            let v = f - a.c;
+            (v.length() > 0.0)
+                .then(|| (f, a.c + v * (a.r / v.length())))
+                .into_iter()
+                .collect()
+        }
+        (Some(a1), Some(a2)) => {
+            let w = a2.c - a1.c;
+            let d = w.length();
+            if d <= 0.0 {
+                Vec::new()
+            } else {
+                let u = w * (1.0 / d);
+                let mut v = Vec::new();
+                for s1 in [1.0, -1.0] {
+                    for s2 in [1.0, -1.0] {
+                        v.push((a1.c + u * (s1 * a1.r), a2.c + u * (s2 * a2.r)));
+                    }
+                }
+                v
+            }
+        }
+    };
+    pairs
+        .into_iter()
+        .filter(|&(p, q)| {
+            let ok = |seg: &Seg, x: Vec2| match seg.arc() {
+                Some(a) => {
+                    let r = x - a.c;
+                    on_sweep(&a, m::atan2(r.y, r.x), 0.0)
+                }
+                None => (foot(seg, x) - x).length() <= NODE_EPS,
+            };
+            ok(s, p) && ok(t, q)
+        })
+        .min_by(|x, y| (x.0 - x.1).length().total_cmp(&(y.0 - y.1).length()))
+}
+
+/// A point where two segments cross, or the middle of their closest points when those lie
+/// within [`CURVE_TOUCH_MM`]; `None` when they are farther apart.
+fn contact(s: &Seg, t: &Seg) -> Option<Vec2> {
+    if let Some(p) = crossings(s, t).first() {
+        return Some(*p);
+    }
+    let mut best: Option<(f64, Vec2)> = None;
+    let mut take = |p: Vec2, q: Vec2| {
+        let d = (p - q).length();
+        if d <= CURVE_TOUCH_MM && best.is_none_or(|b| d < b.0) {
+            best = Some((d, (p + q) * 0.5));
+        }
+    };
+    for p in [s.a, s.b] {
+        take(p, foot(t, p));
+    }
+    for p in [t.a, t.b] {
+        take(p, foot(s, p));
+    }
+    if let Some((p, q)) = closest_interior(s, t) {
+        take(p, q);
+    }
+    best.map(|b| b.1)
+}
+
+/// Where a vertex snaps: its distance, the point, and the earlier curve's segment it lies on
+/// (none when it is that curve's vertex).
+type Snap = (f64, Vec2, Option<(usize, usize)>);
+
+/// A closed curve as vertices and the bulge of the segment leaving each.
+type Ring = Vec<(Vec2, f64)>;
+
+fn ring_of(c: &Polyline) -> Ring {
+    c.vertices().iter().map(|v| (v.p, v.bulge)).collect()
+}
+
+fn segs(r: &Ring) -> Vec<Seg> {
+    let n = r.len();
+    (0..n)
+        .filter_map(|i| {
+            let (a, bulge) = *r.get(i)?;
+            let (b, _) = *r.get((i + 1) % n)?;
+            Some(Seg { a, b, bulge })
+        })
+        .collect()
+}
+
+/// Pairs `(i, j)`, `i < j`, of boxes that overlap, by a sweep over their left edges.
+fn box_pairs(boxes: &[[f64; 4]]) -> Result<Vec<(usize, usize)>, String> {
+    let mut order: Vec<usize> = (0..boxes.len()).collect();
+    order.sort_by(|&i, &j| {
+        let (a, b) = (
+            boxes.get(i).map_or(0.0, |b| b[0]),
+            boxes.get(j).map_or(0.0, |b| b[0]),
+        );
+        a.total_cmp(&b).then(i.cmp(&j))
+    });
+    let mut active: Vec<usize> = Vec::new();
+    let mut out = Vec::new();
+    for &i in &order {
+        let Some(bi) = boxes.get(i) else { continue };
+        active.retain(|&j| boxes.get(j).is_some_and(|bj| bj[2] >= bi[0]));
+        for &j in &active {
+            if let Some(bj) = boxes.get(j)
+                && bj[1] <= bi[3]
+                && bi[1] <= bj[3]
+            {
+                out.push((i.min(j), i.max(j)));
+                if out.len() > MAX_PAIRS {
+                    return Err(format!("more than {MAX_PAIRS} pairs of nearby segments"));
+                }
+            }
+        }
+        active.push(i);
+    }
+    out.sort_unstable();
+    Ok(out)
+}
+
+/// Whether the closed curve crosses or touches itself: two of its segments meet anywhere but
+/// at the vertices they share.
+fn crosses_itself(r: &Ring) -> Result<bool, String> {
+    let s = segs(r);
+    let n = s.len();
+    let boxes: Vec<[f64; 4]> = s.iter().map(|x| x.bbox(NODE_EPS)).collect();
+    for (i, j) in box_pairs(&boxes)? {
+        let (Some(si), Some(sj)) = (s.get(i), s.get(j)) else {
+            continue;
+        };
+        // The vertices the two share: j follows i, or i follows j around the ring.
+        let mut shared = Vec::new();
+        if (i + 1) % n == j {
+            shared.push(si.b);
+        }
+        if (j + 1) % n == i {
+            shared.push(sj.b);
+        }
+        // Two segments meeting at a shared vertex double back on each other only when they
+        // overlap beyond it, which `crossings` reports as ends other than that vertex.
+        let mut pts = crossings(si, sj);
+        pts.retain(|p| shared.iter().all(|q| (*p - *q).length() > NODE_EPS));
+        if !pts.is_empty() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Inserts `p` into the segment `k` of the ring (between its vertex `k` and the next), keeping
+/// an arc's circle: each part takes the share of the sweep up to or past `p`'s angle. A point
+/// within [`NODE_EPS`] of an end is not inserted.
+fn insert(r: &mut Ring, k: usize, p: Vec2) {
+    let n = r.len();
+    let (Some(&(a, bulge)), Some(&(b, _))) = (r.get(k), r.get((k + 1) % n)) else {
+        return;
+    };
+    if (p - a).length() <= NODE_EPS || (p - b).length() <= NODE_EPS {
+        return;
+    }
+    let s = Seg { a, b, bulge };
+    let (b1, b2) = match s.arc() {
+        None => (0.0, 0.0),
+        Some(arc) => {
+            let q = p - arc.c;
+            let s1 = along(&arc, m::atan2(q.y, q.x)).min(arc.sweep.abs());
+            let s2 = arc.sweep.abs() - s1;
+            let sign = arc.sweep.signum();
+            (sign * m::tan(s1 / 4.0), sign * m::tan(s2 / 4.0))
+        }
+    };
+    if let Some(v) = r.get_mut(k) {
+        v.1 = b1;
+    }
+    r.insert(k + 1, (p, b2));
+}
+
+/// Where along segment `k` of the ring `p` lies (for ordering insertions).
+fn param(r: &Ring, k: usize, p: Vec2) -> f64 {
+    let n = r.len();
+    let (Some(&(a, bulge)), Some(&(b, _))) = (r.get(k), r.get((k + 1) % n)) else {
+        return 0.0;
+    };
+    let s = Seg { a, b, bulge };
+    match s.arc() {
+        None => (p - a).length(),
+        Some(arc) => {
+            let q = p - arc.c;
+            along(&arc, m::atan2(q.y, q.x))
+        }
+    }
+}
+
+/// Inserts every point of `adds` (segment index, point) into the ring, later segments first and
+/// along each segment from its far end, so indices stay valid.
+fn insert_all(r: &mut Ring, mut adds: Vec<(usize, Vec2)>) {
+    let mut keyed: Vec<(usize, f64, Vec2)> = adds
+        .drain(..)
+        .map(|(k, p)| (k, param(r, k, p), p))
+        .collect();
+    keyed.sort_by(|x, y| y.0.cmp(&x.0).then(y.1.total_cmp(&x.1)));
+    for (k, _, p) in keyed {
+        insert(r, k, p);
+    }
+}
+
+/// An edge of the arrangement: its two nodes, bulge, and the lowest curve index it came from.
+#[derive(Debug, Clone, Copy)]
+struct Edge {
+    a: usize,
+    b: usize,
+    bulge: f64,
+    curve: usize,
+}
+
+/// The nodes: points closer than [`NODE_EPS`] are one, found through a grid of that size.
+#[derive(Default)]
+struct Nodes {
+    pts: Vec<Vec2>,
+    grid: BTreeMap<(i64, i64), Vec<usize>>,
+}
+
+impl Nodes {
+    fn id(&mut self, p: Vec2) -> usize {
+        let key = |v: f64| (v / NODE_EPS).floor() as i64;
+        let (kx, ky) = (key(p.x), key(p.y));
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                if let Some(ids) = self
+                    .grid
+                    .get(&(kx.saturating_add(dx), ky.saturating_add(dy)))
+                {
+                    for &i in ids {
+                        if self
+                            .pts
+                            .get(i)
+                            .is_some_and(|q| (*q - p).length() <= NODE_EPS)
+                        {
+                            return i;
+                        }
+                    }
+                }
+            }
+        }
+        let i = self.pts.len();
+        self.pts.push(p);
+        self.grid.entry((kx, ky)).or_default().push(i);
+        i
+    }
+
+    fn at(&self, i: usize) -> Vec2 {
+        self.pts.get(i).copied().unwrap_or(Vec2::new(0.0, 0.0))
+    }
+}
+
+/// The unit tangent of an edge's segment at its start (`end` false) or end, in its direction.
+fn tangent(s: &Seg, end: bool) -> Vec2 {
+    match s.arc() {
+        None => {
+            let d = s.b - s.a;
+            d * (1.0 / d.length().max(f64::MIN_POSITIVE))
+        }
+        Some(a) => {
+            let p = if end { s.b } else { s.a };
+            let rv = (p - a.c) * (1.0 / a.r);
+            if a.sweep >= 0.0 {
+                rv.perp()
+            } else {
+                -rv.perp()
+            }
+        }
+    }
+}
+
+/// The middle of a segment and the unit normal on its left.
+fn middle(s: &Seg) -> (Vec2, Vec2) {
+    match s.arc() {
+        None => {
+            let d = s.b - s.a;
+            let l = d.length().max(f64::MIN_POSITIVE);
+            ((s.a + s.b) * 0.5, d.perp() * (1.0 / l))
+        }
+        Some(a) => {
+            let t = a.start + a.sweep / 2.0;
+            let rv = Vec2::new(m::cos(t), m::sin(t));
+            // Turning counter-clockwise the left is the centre's side.
+            let left = if a.sweep >= 0.0 { -rv } else { rv };
+            (point_at(&a, t), left)
+        }
+    }
+}
+
+fn seg_len(s: &Seg) -> f64 {
+    match s.arc() {
+        None => (s.b - s.a).length(),
+        Some(a) => a.r * a.sweep.abs(),
+    }
+}
+
+/// The union of one group of curves (indices `idx` into `rings`), as loops with the lowest
+/// curve index of each.
+fn union_group(rings: &[Ring], idx: &[usize], at: &str) -> Result<Vec<(usize, Polyline)>, Error> {
+    let too_large = |m: String| Error::new(code::TOO_LARGE, format!("{at}/geometry"), m);
+    // Snap and split, curve by curve in file order.
+    let mut rs: Vec<Ring> = rings.to_vec();
+    let n = rs.len();
+    // The snapping compares the vertices and segments of every pair of the group's curves:
+    // bounded before it starts by the square of the group's segment count.
+    let total: usize = rs.iter().map(Vec::len).sum();
+    if total.saturating_mul(total) > MAX_SNAP_WORK {
+        return Err(too_large(format!(
+            "joining curves {} compares more than {MAX_SNAP_WORK} pairs of segments",
+            list(idx)
+        )));
+    }
+    // 1. Each curve's vertices onto the earlier curves.
+    for y in 1..n {
+        let mut adds: Vec<Vec<(usize, Vec2)>> = vec![Vec::new(); y];
+        let Some(ry) = rs.get(y).cloned() else {
+            continue;
+        };
+        let mut moved = ry.clone();
+        for (vi, &(v, _)) in ry.iter().enumerate() {
+            // An earlier vertex within the tolerance, else the nearest point of an earlier
+            // segment within it.
+            let mut best: Option<Snap> = None;
+            for rx in rs.iter().take(y) {
+                for &(q, _) in rx {
+                    let d = (q - v).length();
+                    if d <= CURVE_TOUCH_MM && best.is_none_or(|b| d < b.0) {
+                        best = Some((d, q, None));
+                    }
+                }
+            }
+            if best.is_none() {
+                for (x, rx) in rs.iter().enumerate().take(y) {
+                    for (k, s) in segs(rx).iter().enumerate() {
+                        let f = foot(s, v);
+                        let d = (f - v).length();
+                        if d <= CURVE_TOUCH_MM && best.is_none_or(|b| d < b.0) {
+                            best = Some((d, f, Some((x, k))));
+                        }
+                    }
+                }
+            }
+            if let Some((_, q, on)) = best {
+                if let Some(slot) = moved.get_mut(vi) {
+                    slot.0 = q;
+                }
+                if let Some((x, k)) = on
+                    && let Some(list) = adds.get_mut(x)
+                {
+                    list.push((k, q));
+                }
+            }
+        }
+        // Moving vertices onto one point can leave a segment of no length: drop its start.
+        let mut kept: Ring = Vec::with_capacity(moved.len());
+        let m_len = moved.len();
+        for i in 0..m_len {
+            let (Some(&cur), Some(&next)) = (moved.get(i), moved.get((i + 1) % m_len)) else {
+                continue;
+            };
+            if (next.0 - cur.0).length() > NODE_EPS {
+                kept.push(cur);
+            }
+        }
+        if let Some(slot) = rs.get_mut(y) {
+            *slot = kept;
+        }
+        for (x, list) in adds.into_iter().enumerate() {
+            if let Some(rx) = rs.get_mut(x) {
+                insert_all(rx, list);
+            }
+        }
+    }
+    // 2. Earlier vertices into later segments, and close interior approaches.
+    for x in 0..n {
+        for y in (x + 1)..n {
+            let (Some(rx), Some(ry)) = (rs.get(x).cloned(), rs.get(y).cloned()) else {
+                continue;
+            };
+            let (sx, sy) = (segs(&rx), segs(&ry));
+            let mut add_x = Vec::new();
+            let mut add_y = Vec::new();
+            for &(v, _) in &rx {
+                for (k, t) in sy.iter().enumerate() {
+                    let d = (foot(t, v) - v).length();
+                    if d <= CURVE_TOUCH_MM && d > NODE_EPS {
+                        add_y.push((k, v));
+                    }
+                }
+            }
+            for (i, s) in sx.iter().enumerate() {
+                for (k, t) in sy.iter().enumerate() {
+                    if !crossings(s, t).is_empty() {
+                        continue;
+                    }
+                    if let Some((p, q)) = closest_interior(s, t) {
+                        let d = (p - q).length();
+                        let far = |x: Vec2, s: &Seg| {
+                            (x - s.a).length() > CURVE_TOUCH_MM
+                                && (x - s.b).length() > CURVE_TOUCH_MM
+                        };
+                        if d <= CURVE_TOUCH_MM && far(p, s) && far(q, t) {
+                            add_x.push((i, p));
+                            add_y.push((k, p));
+                        }
+                    }
+                }
+            }
+            if let Some(r) = rs.get_mut(x) {
+                insert_all(r, add_x);
+            }
+            if let Some(r) = rs.get_mut(y) {
+                insert_all(r, add_y);
+            }
+        }
+    }
+    // 3. Crossings between different curves.
+    let mut all: Vec<(usize, usize, Seg)> = Vec::new();
+    for (ci, r) in rs.iter().enumerate() {
+        for (k, s) in segs(r).into_iter().enumerate() {
+            all.push((ci, k, s));
+        }
+    }
+    if all.len() > MAX_SEGMENTS {
+        return Err(too_large(format!(
+            "joining the curves needs more than {MAX_SEGMENTS} segments"
+        )));
+    }
+    let boxes: Vec<[f64; 4]> = all.iter().map(|(_, _, s)| s.bbox(NODE_EPS)).collect();
+    let mut adds: Vec<Vec<(usize, Vec2)>> = vec![Vec::new(); n];
+    for (i, j) in box_pairs(&boxes).map_err(too_large)? {
+        let (Some(&(ci, ki, si)), Some(&(cj, kj, sj))) = (all.get(i), all.get(j)) else {
+            continue;
+        };
+        if ci == cj {
+            continue;
+        }
+        for p in crossings(&si, &sj) {
+            if let Some(l) = adds.get_mut(ci) {
+                l.push((ki, p));
+            }
+            if let Some(l) = adds.get_mut(cj) {
+                l.push((kj, p));
+            }
+        }
+    }
+    for (ci, list) in adds.into_iter().enumerate() {
+        if let Some(r) = rs.get_mut(ci) {
+            insert_all(r, list);
+        }
+    }
+    // The arrangement: nodes and edges, coincident edges once.
+    let mut nodes = Nodes::default();
+    let mut edges: Vec<Edge> = Vec::new();
+    let mut seen: BTreeMap<(usize, usize, i64), usize> = BTreeMap::new();
+    for (ci, r) in rs.iter().enumerate() {
+        let curve = idx.get(ci).copied().unwrap_or(ci);
+        for s in segs(r) {
+            let (a, b) = (nodes.id(s.a), nodes.id(s.b));
+            if a == b {
+                continue;
+            }
+            // The same piece either way round: the bulge seen from the lower node.
+            let (lo, hi, bl) = if a < b {
+                (a, b, s.bulge)
+            } else {
+                (b, a, -s.bulge)
+            };
+            let key = (lo, hi, (bl * 1e9).round() as i64);
+            match seen.get(&key).and_then(|&e| edges.get_mut(e)) {
+                Some(e) => e.curve = e.curve.min(curve),
+                None => {
+                    seen.insert(key, edges.len());
+                    edges.push(Edge {
+                        a,
+                        b,
+                        bulge: s.bulge,
+                        curve,
+                    });
+                }
+            }
+        }
+    }
+    // Which edges bound the union, its side on their left.
+    let polys: Vec<Polyline> = rs
+        .iter()
+        .filter_map(|r| {
+            Polyline::new(r.iter().map(|&(p, b)| Vertex::arc(p, b)).collect(), true).ok()
+        })
+        .collect();
+    let covered = |p: Vec2| polys.iter().any(|c| inside(c, p));
+    let mut bound: Vec<Edge> = Vec::new();
+    for e in &edges {
+        let s = Seg {
+            a: nodes.at(e.a),
+            b: nodes.at(e.b),
+            bulge: e.bulge,
+        };
+        let (mid, left) = middle(&s);
+        let delta = (seg_len(&s) * 1e-3).clamp(1e-8, 1e-6);
+        match (covered(mid + left * delta), covered(mid - left * delta)) {
+            (true, false) => bound.push(*e),
+            (false, true) => bound.push(Edge {
+                a: e.b,
+                b: e.a,
+                bulge: -e.bulge,
+                curve: e.curve,
+            }),
+            _ => {}
+        }
+    }
+    // Loops: from each node, the unused edge turning furthest left.
+    let mut from: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (i, e) in bound.iter().enumerate() {
+        from.entry(e.a).or_default().push(i);
+    }
+    let seg_of = |e: &Edge| Seg {
+        a: nodes.at(e.a),
+        b: nodes.at(e.b),
+        bulge: e.bulge,
+    };
+    let mut used = vec![false; bound.len()];
+    let mut loops = Vec::new();
+    for start in 0..bound.len() {
+        if used.get(start).copied().unwrap_or(true) {
+            continue;
+        }
+        let mut chain = vec![start];
+        if let Some(u) = used.get_mut(start) {
+            *u = true;
+        }
+        let mut cur = start;
+        let mut closed = false;
+        for _ in 0..=bound.len() {
+            let Some(e) = bound.get(cur) else { break };
+            let din = tangent(&seg_of(e), true);
+            let cands = from.get(&e.b).cloned().unwrap_or_default();
+            let next = cands
+                .into_iter()
+                .filter(|&k| k == start || !used.get(k).copied().unwrap_or(true))
+                .max_by(|&p, &q| {
+                    let turn = |k: usize| {
+                        let d = bound.get(k).map_or(din, |x| tangent(&seg_of(x), false));
+                        m::atan2(din.cross(d), din.dot(d))
+                    };
+                    turn(p).total_cmp(&turn(q)).then(q.cmp(&p))
+                });
+            match next {
+                Some(k) if k == start => {
+                    closed = true;
+                    break;
+                }
+                Some(k) => {
+                    if let Some(u) = used.get_mut(k) {
+                        *u = true;
+                    }
+                    chain.push(k);
+                    cur = k;
+                }
+                None => break,
+            }
+        }
+        if !closed {
+            return Err(Error::new(
+                code::UNSUPPORTED,
+                format!("{at}/geometry"),
+                format!(
+                    "the union of curves {} does not close into loops",
+                    list(idx)
+                ),
+            ));
+        }
+        let verts: Vec<Vertex> = chain
+            .iter()
+            .filter_map(|&k| bound.get(k))
+            .map(|e| Vertex::arc(nodes.at(e.a), e.bulge))
+            .collect();
+        let low = chain
+            .iter()
+            .filter_map(|&k| bound.get(k).map(|e| e.curve))
+            .min()
+            .unwrap_or(0);
+        let p = Polyline::new(verts, true).map_err(|e| {
+            Error::new(
+                code::UNSUPPORTED,
+                format!("{at}/geometry"),
+                format!("the union of curves {}: {e}", list(idx)),
+            )
+        })?;
+        loops.push((low, p));
+    }
+    Ok(loops)
+}
+
+fn list(idx: &[usize]) -> String {
+    idx.iter()
+        .map(|i| i.to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The groups of curves that cross, overlap or touch (within [`CURVE_TOUCH_MM`]),
+/// transitively, each in curve order and the groups in the order of their first curve; and for
+/// every pair of curves in direct contact (lower index first) a point of contact.
+#[allow(clippy::type_complexity)]
+fn groups(
+    rings: &[Ring],
+    at: &str,
+) -> Result<(Vec<Vec<usize>>, BTreeMap<(usize, usize), Vec2>), Error> {
+    let geometry = format!("{at}/geometry");
+    let mut all: Vec<(usize, Seg)> = Vec::new();
+    for (ci, r) in rings.iter().enumerate() {
+        for s in segs(r) {
+            all.push((ci, s));
+        }
+    }
+    if all.len() > MAX_SEGMENTS {
+        return Err(Error::new(
+            code::TOO_LARGE,
+            geometry,
+            format!("joining the curves needs more than {MAX_SEGMENTS} segments"),
+        ));
+    }
+    let boxes: Vec<[f64; 4]> = all.iter().map(|(_, s)| s.bbox(CURVE_TOUCH_MM)).collect();
+    let mut contacts: BTreeMap<(usize, usize), Vec2> = BTreeMap::new();
+    for (i, j) in box_pairs(&boxes).map_err(|m| Error::new(code::TOO_LARGE, geometry.clone(), m))? {
+        let (Some(&(ci, si)), Some(&(cj, sj))) = (all.get(i), all.get(j)) else {
+            continue;
+        };
+        let key = (ci.min(cj), ci.max(cj));
+        if ci == cj || contacts.contains_key(&key) {
+            continue;
+        }
+        if let Some(p) = contact(&si, &sj) {
+            contacts.insert(key, p);
+        }
+    }
+    let mut parent: Vec<usize> = (0..rings.len()).collect();
+    fn root(p: &[usize], mut i: usize) -> usize {
+        for _ in 0..p.len() {
+            let up = p.get(i).copied().unwrap_or(i);
+            if up == i {
+                break;
+            }
+            i = up;
+        }
+        i
+    }
+    for &(a, b) in contacts.keys() {
+        let (ra, rb) = (root(&parent, a), root(&parent, b));
+        if ra != rb
+            && let Some(p) = parent.get_mut(ra.max(rb))
+        {
+            *p = ra.min(rb);
+        }
+    }
+    let mut by_root: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for k in 0..rings.len() {
+        by_root.entry(root(&parent, k)).or_default().push(k);
+    }
+    Ok((by_root.into_values().collect(), contacts))
+}
+
+/// The groups of more than one curve that `join` reads as one (curve indices `idx`), in the
+/// order of their lowest index: what the `curves_joined` diagnostic names.
+pub(crate) fn joined(
+    loops: &[&Polyline],
+    idx: &[usize],
+    at: &str,
+) -> Result<Vec<Vec<usize>>, Error> {
+    let rings: Vec<Ring> = loops.iter().map(|c| ring_of(c)).collect();
+    let (groups, _) = groups(&rings, at)?;
+    let mut out: Vec<Vec<usize>> = groups
+        .into_iter()
+        .filter(|g| g.len() > 1)
+        .map(|g| {
+            let mut v: Vec<usize> = g.into_iter().filter_map(|k| idx.get(k).copied()).collect();
+            v.sort_unstable();
+            v
+        })
+        .collect();
+    out.sort();
+    Ok(out)
+}
+
+/// The closed curves `loops` (curve indices `idx`) with the groups that cross, overlap or touch
+/// replaced by their unions, each loop with the lowest curve index it holds, in that order.
+pub(crate) fn join(
+    loops: &[&Polyline],
+    idx: &[usize],
+    at: &str,
+) -> Result<Vec<(usize, Polyline)>, Error> {
+    let geometry = format!("{at}/geometry");
+    let rings: Vec<Ring> = loops.iter().map(|c| ring_of(c)).collect();
+    // A curve that crosses itself is refused, even under `join`.
+    for (k, r) in rings.iter().enumerate() {
+        if crosses_itself(r).map_err(|m| Error::new(code::TOO_LARGE, geometry.clone(), m))? {
+            return Err(Error::new(
+                code::INVALID_VALUE,
+                geometry,
+                format!(
+                    "curve {} crosses or touches itself; `overlaps: join` joins different curves only",
+                    idx.get(k).copied().unwrap_or(k)
+                ),
+            ));
+        }
+    }
+    let (groups, contacts) = groups(&rings, at)?;
+    // A group must not mix holes and solids: each curve's even-odd depth among the curves it
+    // neither crosses nor touches, compared along every contact.
+    let depth = |k: usize| -> usize {
+        let Some(probe) = rings.get(k).and_then(|r| r.first()).map(|v| v.0) else {
+            return 0;
+        };
+        loops
+            .iter()
+            .enumerate()
+            .filter(|&(j, c)| {
+                j != k && !contacts.contains_key(&(k.min(j), k.max(j))) && inside(c, probe)
+            })
+            .count()
+    };
+    let mut parity: BTreeMap<usize, usize> = BTreeMap::new();
+    for members in groups.iter().filter(|g| g.len() > 1) {
+        for &k in members {
+            parity.insert(k, depth(k) % 2);
+        }
+    }
+    for (&(a, b), p) in &contacts {
+        let (pa, pb) = (parity.get(&a), parity.get(&b));
+        if pa != pb {
+            let (hole, other) = if pa == Some(&1) { (a, b) } else { (b, a) };
+            let name = |k: usize| idx.get(k).copied().unwrap_or(k);
+            return Err(Error::new(
+                code::INVALID_VALUE,
+                geometry,
+                format!(
+                    "curve {}, a hole of the drawing, crosses or touches curve {} at ({}, {}); `overlaps: join` cannot tell whether the hole stays open",
+                    name(hole),
+                    name(other),
+                    p.x,
+                    p.y
+                ),
+            ));
+        }
+    }
+    let mut out: Vec<(usize, Polyline)> = Vec::new();
+    for members in &groups {
+        if let [k] = members.as_slice() {
+            if let (Some(c), Some(&i)) = (loops.get(*k), idx.get(*k)) {
+                out.push((i, (*c).clone()));
+            }
+            continue;
+        }
+        let rs: Vec<Ring> = members
+            .iter()
+            .filter_map(|&k| rings.get(k).cloned())
+            .collect();
+        let ids: Vec<usize> = members
+            .iter()
+            .filter_map(|&k| idx.get(k).copied())
+            .collect();
+        out.extend(union_group(&rs, &ids, at)?);
+    }
+    out.sort_by_key(|(i, _)| *i);
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::select::RegionRef;
+    use crate::select::regions_with;
+    use pathcraft_job::Overlaps;
+    use pathcraft_job::Selection;
+
+    fn poly(pts: &[(f64, f64, f64)]) -> Polyline {
+        Polyline::new(
+            pts.iter()
+                .map(|&(x, y, b)| Vertex::arc(Vec2::new(x, y), b))
+                .collect(),
+            true,
+        )
+        .expect("a valid curve")
+    }
+
+    fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Polyline {
+        poly(&[(x0, y0, 0.0), (x1, y0, 0.0), (x1, y1, 0.0), (x0, y1, 0.0)])
+    }
+
+    /// A circle of radius `r` about `(cx, cy)` as two half arcs.
+    fn round(cx: f64, cy: f64, r: f64) -> Polyline {
+        poly(&[(cx - r, cy, 1.0), (cx + r, cy, 1.0)])
+    }
+
+    fn join_all(curves: &[Polyline]) -> Result<Vec<RegionRef>, Error> {
+        regions_with(curves, &Selection::All, Overlaps::Join, "/op")
+    }
+
+    fn area(c: &Polyline) -> f64 {
+        c.signed_area().expect("an area")
+    }
+
+    /// A region's area: its outer boundary less its holes.
+    fn region_area(r: &RegionRef) -> f64 {
+        area(&r.outer) + r.holes.iter().map(area).sum::<f64>()
+    }
+
+    /// The constant is the owner's value in `oracle/tolerances.json`.
+    #[test]
+    fn the_touch_tolerance_is_the_owners() {
+        let t = pathcraft_oracle::Tolerances::owner().expect("the owner's tolerances");
+        assert_eq!(t.curve_touch_mm, CURVE_TOUCH_MM);
+    }
+
+    /// The shape of #467: an outer rectangle with two overlapping rectangles inside. Under
+    /// `join` the two read as one hole, their union (2000 mm²), in the outer one; under
+    /// `refuse` the reading is the even-odd one of today.
+    #[test]
+    fn two_overlapping_rectangles_in_an_outline_are_one_hole() {
+        let curves = vec![
+            rect(0.0, 0.0, 100.0, 60.0),
+            rect(10.0, 10.0, 50.0, 40.0),
+            rect(30.0, 20.0, 70.0, 50.0),
+        ];
+        let r = join_all(&curves).expect("joined");
+        assert_eq!(r.len(), 1, "{r:?}");
+        let r0 = r.first().expect("a region");
+        assert_eq!(r0.outer, curves[0]);
+        assert_eq!(r0.holes.len(), 1);
+        assert!(
+            (area(&r0.holes[0]) + 2000.0).abs() < 1e-9,
+            "{}",
+            area(&r0.holes[0])
+        );
+        assert!((region_area(r0) - 4000.0).abs() < 1e-9);
+        // Refuse reads every curve by even-odd nesting, as before.
+        let before = regions_with(&curves, &Selection::All, Overlaps::Refuse, "/op").expect("read");
+        assert_eq!(
+            before,
+            crate::select::regions(&curves, &Selection::All, "/op").expect("read")
+        );
+    }
+
+    /// Two squares side by side: a gap just under the touch tolerance closes (one region, the
+    /// gap's area included), one just over it stays (two regions), and a shared edge joins.
+    #[test]
+    fn a_gap_under_the_touch_tolerance_closes_and_one_over_it_stays() {
+        for (gap, want) in [(0.0, 1), (0.0019, 1), (0.0021, 2), (0.01, 2)] {
+            let curves = vec![
+                rect(0.0, 0.0, 10.0, 10.0),
+                rect(10.0 + gap, 0.0, 20.0 + gap, 10.0),
+            ];
+            let r = join_all(&curves).expect("joined");
+            assert_eq!(r.len(), want, "gap {gap}: {r:?}");
+            let total: f64 = r.iter().map(region_area).sum();
+            let expect = if want == 1 { 200.0 + 10.0 * gap } else { 200.0 };
+            assert!(
+                (total - expect).abs() < 1e-6,
+                "gap {gap}: {total} against {expect}"
+            );
+        }
+    }
+
+    /// Overlapping circles join into one region with the lens counted once; circles that touch
+    /// at a point (within the tolerance) stay two regions meeting there.
+    #[test]
+    fn circles_join_by_their_overlap_and_touch_at_a_point() {
+        let r = join_all(&[round(0.0, 0.0, 5.0), round(8.0, 0.0, 5.0)]).expect("joined");
+        assert_eq!(r.len(), 1, "{r:?}");
+        // Two discs less their lens: d = 8, r = 5.
+        let (d, rr) = (8.0_f64, 5.0_f64);
+        let lens =
+            2.0 * rr * rr * m::acos(d / (2.0 * rr)) - 0.5 * d * (4.0 * rr * rr - d * d).sqrt();
+        let want = 2.0 * m::PI * rr * rr - lens;
+        assert!(
+            (region_area(&r[0]) - want).abs() < 1e-9,
+            "{}",
+            region_area(&r[0])
+        );
+        for gap in [0.0, 0.001] {
+            let r = join_all(&[round(0.0, 0.0, 5.0), round(10.0 + gap, 0.0, 5.0)]).expect("read");
+            assert_eq!(r.len(), 2, "gap {gap}: {r:?}");
+            // Snapping moves the second circle's end onto the first's by the gap, which scales
+            // its half arcs: the area changes by at most the perimeter times the tolerance.
+            let slack = if gap == 0.0 {
+                1e-9
+            } else {
+                10.0 * m::PI * CURVE_TOUCH_MM
+            };
+            for x in &r {
+                assert!(
+                    (region_area(x) - 25.0 * m::PI).abs() < slack,
+                    "{}",
+                    region_area(x)
+                );
+            }
+        }
+    }
+
+    /// A curve that crosses itself is refused under `join`, located at the operation's
+    /// geometry and naming the curve; `refuse` reads it by even-odd crossing as before.
+    #[test]
+    fn a_curve_that_crosses_itself_is_refused_under_join() {
+        // A pentagon whose third edge runs back across its first (area 35 mm²).
+        let crossed = poly(&[
+            (0.0, 0.0, 0.0),
+            (10.0, 0.0, 0.0),
+            (10.0, 10.0, 0.0),
+            (4.0, -3.0, 0.0),
+            (0.0, 10.0, 0.0),
+        ]);
+        let curves = vec![rect(-20.0, -20.0, -10.0, -10.0), crossed];
+        let e = join_all(&curves).expect_err("refused");
+        assert_eq!(e.code, code::INVALID_VALUE);
+        assert!(e.message.contains("curve 1 crosses"), "{}", e.message);
+        assert!(regions_with(&curves, &Selection::All, Overlaps::Refuse, "/op").is_ok());
+    }
+
+    /// A counter that touches nothing stays a hole: the `o` of a word whose letters overlap.
+    /// The outline crossing a neighbour joins it; the counter inside nests as before.
+    #[test]
+    fn a_counter_that_touches_nothing_stays_a_hole() {
+        let curves = vec![
+            rect(0.0, 0.0, 10.0, 10.0), // the `o`'s outline
+            rect(3.0, 3.0, 7.0, 7.0),   // its counter
+            rect(9.0, 0.0, 15.0, 10.0), // the next letter, overlapping the outline
+        ];
+        let r = join_all(&curves).expect("joined");
+        assert_eq!(r.len(), 1, "{r:?}");
+        assert_eq!(r[0].holes.len(), 1);
+        assert_eq!(r[0].holes[0], curves[1].reversed());
+        assert!((region_area(&r[0]) - (150.0 - 16.0)).abs() < 1e-9);
+    }
+
+    /// A curve inside another, touching it from inside, is absorbed by the union (the hole it
+    /// would make under `refuse` is gone); a curve inside without touching stays a hole.
+    #[test]
+    fn a_curve_touching_its_outline_from_inside_is_absorbed() {
+        let touching = vec![rect(0.0, 0.0, 10.0, 10.0), rect(0.0, 2.0, 4.0, 6.0)];
+        let r = join_all(&touching).expect("joined");
+        assert_eq!(r.len(), 1);
+        assert!(r[0].holes.is_empty(), "{r:?}");
+        assert!((region_area(&r[0]) - 100.0).abs() < 1e-9);
+        let apart = vec![rect(0.0, 0.0, 10.0, 10.0), rect(0.01, 2.0, 4.0, 6.0)];
+        let r = join_all(&apart).expect("read");
+        assert_eq!(r[0].holes.len(), 1);
+    }
+
+    /// A group too large to snap is `too_large`, never a partial reading: two overlapping
+    /// circles of 4000 chords each compare 64 M pairs, past the 50 M bound.
+    #[test]
+    fn a_group_too_large_to_snap_is_refused() {
+        let ngon = |cx: f64, k: usize| {
+            poly(
+                &(0..k)
+                    .map(|i| {
+                        let t = 2.0 * m::PI * i as f64 / k as f64;
+                        (cx + 10.0 * m::cos(t), 10.0 * m::sin(t), 0.0)
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let e = join_all(&[ngon(0.0, 4000), ngon(5.0, 4000)]).expect_err("too large");
+        assert_eq!(e.code, code::TOO_LARGE);
+        // A smaller pair joins.
+        assert_eq!(
+            join_all(&[ngon(0.0, 400), ngon(5.0, 400)])
+                .expect("joined")
+                .len(),
+            1
+        );
+    }
+
+    /// An `o` whose counter a stroke crosses (the stroke crossing the outline too) mixes a hole
+    /// and a solid: refused, naming the counter, the stroke and a point of contact. A stroke
+    /// overlapping only the outline joins it, and the counter stays open.
+    #[test]
+    fn a_counter_crossed_by_a_stroke_is_refused_and_one_left_alone_stays_open() {
+        let crossed = vec![
+            rect(0.0, 0.0, 10.0, 10.0), // 0: the `o`'s outline
+            rect(3.0, 3.0, 7.0, 7.0),   // 1: its counter
+            rect(5.0, -2.0, 6.0, 12.0), // 2: a stroke through outline and counter
+        ];
+        let e = join_all(&crossed).expect_err("refused");
+        assert_eq!(e.code, code::INVALID_VALUE);
+        assert_eq!(e.pointer, "/op/geometry");
+        assert!(
+            e.message
+                .starts_with("curve 1, a hole of the drawing, crosses or touches curve 2 at ("),
+            "{}",
+            e.message
+        );
+        // The same stroke beside the counter, crossing only the outline.
+        let beside = vec![
+            rect(0.0, 0.0, 10.0, 10.0),
+            rect(3.0, 3.0, 7.0, 7.0),
+            rect(8.0, -2.0, 9.0, 12.0),
+        ];
+        let r = join_all(&beside).expect("joined");
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].holes, vec![beside[1].reversed()]);
+        // 100 + the stroke's two ends outside (2 × 1 × 2), less the counter.
+        assert!((region_area(&r[0]) - (104.0 - 16.0)).abs() < 1e-9);
+    }
+
+    /// The groups `curves_joined` names: groups of more than one curve, by their lowest index;
+    /// the selection by curves reads only the chosen ones.
+    #[test]
+    fn joined_groups_name_the_curves_read_as_one() {
+        let curves = vec![
+            rect(50.0, 0.0, 60.0, 10.0), // 0: alone
+            rect(0.0, 0.0, 10.0, 10.0),  // 1
+            rect(20.0, 0.0, 30.0, 10.0), // 2
+            rect(5.0, 5.0, 15.0, 15.0),  // 3: joins 1
+            rect(25.0, 5.0, 35.0, 15.0), // 4: joins 2
+        ];
+        let g = crate::select::joined_groups(&curves, &Selection::All, "/op").expect("read");
+        assert_eq!(g, vec![vec![1, 3], vec![2, 4]]);
+        let g = crate::select::joined_groups(&curves, &Selection::Curves(vec![4, 1, 2]), "/op")
+            .expect("read");
+        assert_eq!(g, vec![vec![2, 4]]);
+    }
+
+    /// Random rectangles and circles: the regions' area agrees with a count on a fine grid of
+    /// the points that an odd number of groups cover (each group the union of its curves, the
+    /// groups nested even-odd). A layout that mixes a hole and a solid is refused instead.
+    #[test]
+    fn random_overlaps_agree_with_a_grid_count() {
+        let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let (mut joined, mut refused) = (0, 0);
+        for _ in 0..40 {
+            let curves: Vec<Polyline> = (0..4)
+                .map(|_| {
+                    let (x, y) = (2.0 + 16.0 * next(), 2.0 + 16.0 * next());
+                    let (w, h) = (1.0 + 7.0 * next(), 1.0 + 7.0 * next());
+                    if next() < 0.5 {
+                        rect(x - w / 2.0, y - h / 2.0, x + w / 2.0, y + h / 2.0)
+                    } else {
+                        round(x, y, w / 2.0)
+                    }
+                })
+                .collect();
+            let regions = match join_all(&curves) {
+                Ok(r) => r,
+                Err(e) => {
+                    assert_eq!(e.code, code::INVALID_VALUE, "{}", e.message);
+                    refused += 1;
+                    continue;
+                }
+            };
+            joined += 1;
+            let area: f64 = regions.iter().map(region_area).sum();
+            let refs: Vec<&Polyline> = curves.iter().collect();
+            let groups = joined_of(&refs);
+            let (n, cell) = (300usize, 24.0 / 300.0);
+            let mut count = 0usize;
+            for i in 0..n {
+                for j in 0..n {
+                    let p = Vec2::new((i as f64 + 0.5) * cell - 2.0, (j as f64 + 0.5) * cell - 2.0);
+                    let covering = groups
+                        .iter()
+                        .filter(|g| {
+                            g.iter()
+                                .any(|&k| curves.get(k).is_some_and(|c| inside(c, p)))
+                        })
+                        .count();
+                    count += covering % 2;
+                }
+            }
+            let grid = count as f64 * cell * cell;
+            // Only cells the curves pass through can count wrong, each by at most its area:
+            // fewer than twice the perimeter over the cell.
+            let perimeter: f64 = curves
+                .iter()
+                .flat_map(|c| segs(&ring_of(c)))
+                .map(|s| seg_len(&s))
+                .sum();
+            assert!(
+                (area - grid).abs() < 2.0 * perimeter * cell,
+                "{area} against {grid}: {curves:?}"
+            );
+        }
+        assert!(
+            joined > 20 && refused < 20,
+            "{joined} joined, {refused} refused"
+        );
+    }
+
+    /// Every group, singletons included, by curve index.
+    fn joined_of(loops: &[&Polyline]) -> Vec<Vec<usize>> {
+        let rings: Vec<Ring> = loops.iter().map(|c| ring_of(c)).collect();
+        groups(&rings, "/op").expect("groups").0
+    }
+
+    /// Regions come in the order of the lowest curve index in their outer boundary, and the
+    /// selection by curves joins only the chosen curves.
+    #[test]
+    fn regions_are_ordered_by_their_lowest_curve() {
+        let curves = vec![
+            rect(50.0, 0.0, 60.0, 10.0), // 0: alone
+            rect(0.0, 0.0, 10.0, 10.0),  // 1
+            rect(5.0, 5.0, 15.0, 15.0),  // 2: joins 1
+        ];
+        let r = join_all(&curves).expect("joined");
+        assert_eq!(r.len(), 2);
+        assert_eq!(r[0].outer, curves[0]);
+        assert!((region_area(&r[1]) - 175.0).abs() < 1e-9);
+        let only = regions_with(
+            &curves,
+            &Selection::Curves(vec![2, 0]),
+            Overlaps::Join,
+            "/op",
+        )
+        .expect("read");
+        assert_eq!(only.len(), 2);
+    }
+}

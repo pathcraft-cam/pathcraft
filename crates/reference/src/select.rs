@@ -28,6 +28,7 @@ use crate::code;
 use pathcraft_geom::Polyline;
 use pathcraft_geom::Vec2;
 use pathcraft_geom::m;
+use pathcraft_job::Overlaps;
 use pathcraft_job::Selection;
 
 /// Arcs whose centres and radii agree this closely (mm) belong to one circle.
@@ -42,7 +43,7 @@ pub struct RegionRef {
 
 /// One segment's circle: centre, radius and signed sweep (rad, counter-clockwise positive),
 /// from the bulge `b = tan(θ/4)` of the chord `a → c`.
-fn arc_of(a: Vec2, c: Vec2, bulge: f64) -> Option<(Vec2, f64, f64)> {
+pub(crate) fn arc_of(a: Vec2, c: Vec2, bulge: f64) -> Option<(Vec2, f64, f64)> {
     if bulge == 0.0 {
         return None;
     }
@@ -141,7 +142,7 @@ fn crossings(p: Vec2, a: Vec2, b: Vec2, bulge: f64) -> usize {
 }
 
 /// Is `p` inside the closed curve `c` (even-odd)? `p` must not lie on it.
-fn inside(c: &Polyline, p: Vec2) -> bool {
+pub(crate) fn inside(c: &Polyline, p: Vec2) -> bool {
     let n: usize = segments(c)
         .into_iter()
         .map(|(a, b, bulge)| crossings(p, a, b, bulge))
@@ -162,7 +163,7 @@ fn oriented(c: &Polyline, ccw: bool) -> Polyline {
 }
 
 /// Regions of the closed curves `loops` (with their curve indices `idx`) by even-odd nesting.
-fn nest(loops: &[&Polyline], idx: &[usize], at: &str) -> Result<Vec<RegionRef>, Error> {
+pub(crate) fn nest(loops: &[&Polyline], idx: &[usize], at: &str) -> Result<Vec<RegionRef>, Error> {
     let areas: Vec<f64> = loops.iter().map(|l| signed_area(l).abs()).collect();
     if let Some(k) = areas.iter().position(|a| !(a.is_finite() && *a > 0.0)) {
         return Err(Error::new(
@@ -270,16 +271,39 @@ pub fn curves<'a>(
     }
 }
 
-/// The selected regions; `at` is the operation's JSON pointer.
+/// The selected regions; `at` is the operation's JSON pointer. Closed curves that cross or touch
+/// are read by even-odd nesting (`overlaps` `refuse`, the default).
 pub fn regions(all: &[Polyline], select: &Selection, at: &str) -> Result<Vec<RegionRef>, Error> {
+    regions_with(all, select, Overlaps::Refuse, at)
+}
+
+/// The selected regions under `overlaps`: with `join` (D97), closed curves that cross, overlap
+/// or touch are read as their union first (module `join`).
+pub fn regions_with(
+    all: &[Polyline],
+    select: &Selection,
+    overlaps: Overlaps,
+    at: &str,
+) -> Result<Vec<RegionRef>, Error> {
     let sel = format!("{at}/geometry/select");
     fn closed(list: Vec<(usize, &Polyline)>) -> (Vec<usize>, Vec<&Polyline>) {
         list.into_iter().filter(|(_, c)| c.is_closed()).unzip()
     }
+    let nest = |loops: &[&Polyline], idx: &[usize]| -> Result<Vec<RegionRef>, Error> {
+        match overlaps {
+            Overlaps::Refuse => nest(loops, idx, at),
+            Overlaps::Join => {
+                let joined = crate::join::join(loops, idx, at)?;
+                let (idx, loops): (Vec<usize>, Vec<&Polyline>) =
+                    joined.iter().map(|(i, c)| (*i, c)).unzip();
+                nest(&loops, &idx, at)
+            }
+        }
+    };
     match select {
         Selection::All => {
             let (idx, loops) = closed(all.iter().enumerate().collect());
-            nest(&loops, &idx, at)
+            nest(&loops, &idx)
         }
         Selection::Curves(_) => {
             let chosen = curves(all, select, at)?;
@@ -292,11 +316,11 @@ pub fn regions(all: &[Polyline], select: &Selection, at: &str) -> Result<Vec<Reg
                 ));
             }
             let (idx, loops) = closed(chosen);
-            nest(&loops, &idx, at)
+            nest(&loops, &idx)
         }
         Selection::Regions(ids) => {
             let (idx, loops) = closed(all.iter().enumerate().collect());
-            let every = nest(&loops, &idx, at)?;
+            let every = nest(&loops, &idx)?;
             let mut out = Vec::with_capacity(ids.len());
             for (k, &i) in ids.iter().enumerate() {
                 let r = every.get(i as usize).cloned().ok_or_else(|| {
@@ -316,6 +340,35 @@ pub fn regions(all: &[Polyline], select: &Selection, at: &str) -> Result<Vec<Reg
             "faces and edges select 3D parts",
         )),
     }
+}
+
+/// The groups of curves that `overlaps: join` reads as one outline (D97), each in curve order
+/// and the groups in the order of their lowest index: what the `curves_joined` diagnostic names.
+/// The closed curves read are those [`regions_with`] reads.
+pub fn joined_groups(
+    all: &[Polyline],
+    select: &Selection,
+    at: &str,
+) -> Result<Vec<Vec<usize>>, Error> {
+    let (idx, loops): (Vec<usize>, Vec<&Polyline>) = match select {
+        Selection::Curves(_) => curves(all, select, at)?
+            .into_iter()
+            .filter(|(_, c)| c.is_closed())
+            .unzip(),
+        Selection::Faces(_) | Selection::Edges(_) => {
+            return Err(Error::new(
+                code::UNSUPPORTED,
+                format!("{at}/geometry/select"),
+                "faces and edges select 3D parts",
+            ));
+        }
+        Selection::All | Selection::Regions(_) => all
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.is_closed())
+            .unzip(),
+    };
+    crate::join::joined(&loops, &idx, at)
 }
 
 /// Centre and diameter when `c` is a full circle: closed, every segment an arc on one centre and

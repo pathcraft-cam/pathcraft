@@ -15,8 +15,9 @@ sees. The parser is therefore part of the oracle's trust boundary, and owned lik
 verification reference, `pathcraft-reference` (`crates/reference/`, L4½, D36): a 2D job without a
 `verify_part` is judged against the part it derives from the job (architecture §3), so a bug there
 can make a wrong program pass. It reads the job, not the strategies, with its own reading of the
-selection rules (even-odd nesting, circles), and a test checks that both readings agree on every
-corpus drawing; `cargo xtask layers` keeps it, like the oracle, off the generator crates. It also
+selection rules (even-odd nesting, circles, and under `geometry.overlaps` `join` the union of
+curves that cross, overlap or touch, D97, built without `geom`'s boolean operations), and a test
+checks that both readings agree on every corpus drawing; `cargo xtask layers` keeps it, like the oracle, off the generator crates. It also
 rebuilds each profile tab, which the oracle excuses as intended leftover (§2 step 4); for that
 alone it may call `geom`'s offsetting (D47), so a shared offsetting bug could at worst excuse
 leftover inside a tab-sized band, or change which parts the tab hold check judges (§2 step 4b,
@@ -919,13 +920,15 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 | `tol.gouge` and `tol.leftover` in the thread region | **0.01 mm** and **0.02 mm**, unchanged (D89, D91) | The thread is analytic (§2c item 4), so no mesh error needs room. The pitch-diameter tolerance of the common classes (6H, 6g) is about 0.1 mm wide for M3–M12, so 0.01 mm is an order of magnitude stricter. One value everywhere keeps the rule simple. The lead-angle factor is applied to the measurement, not the tolerance. |
 | Neck contact | **0** (D89, D91): stock above `height_noise_mm` in the neck's or shank's swept interval is `shank_contact` | The neck does not cut, so any contact rubs. It is the shank rule (§2 step 3) applied to a lower piece of the tool. |
 | Slack of the region's distance searches (`DIST_EPS` in `thread_region.rs`) | **1e-4 mm**, plus 1 % of how far a value already passed the limit (D95) | The thread check's resolution: a search stops once no point can pass its threshold by more than this, so a gouge between `tol.gouge` and `tol.gouge + 1e-4` can go unreported (0.0100 to 0.0101 mm). |
+| Curves that touch (`curve_touch_mm`) | **0.002 mm** (D97): closed curves of a drawing closer than this touch, so under `geometry.overlaps` `join` they are joined and the gap between them closes (`reference::select`) | Import replaces curved drawing segments by lines within 0.001 mm, so curves that touch in the file can lie up to 2 × 0.001 mm apart after import. A gap closed this way is narrower than a fifth of `tol.gouge`, so joining cannot hide a defect the oracle would report. |
 | Analytic: hole position | centroid of removed cells within **0.25 × cell** of nominal (planned with the hole-position test, §4; not applied yet) | Digitised-disk centroid error is a small fraction of a cell. |
 
 The oracle reads `cell_mm`, the cap and coarsening, the arc chord fraction, `gouge_mm`,
 `leftover_mm`, the scallop default, the rapid values, `height_noise_mm`,
 `engagement_over_target_deg`, `feed_relative`, `cell_vbit_engraver_mm`, `laser_track_mm`,
 `volume_relative_max`, `cell_thread_mm`, and for `stock_agreement` and the thread region `tridexel_rays_max` and `dexel_intervals_max`
-from the file. The search accuracy (1e-7 mm) is a constant in the code;
+from the file. The reference holds `curve_touch_mm` as a constant that a test keeps equal to the
+file's. The search accuracy (1e-7 mm) is a constant in the code;
 the ramp, rpm and envelope checks are exact comparisons; `scallop_abs_mm` is used by the
 analytic tests. The file's fields for these, and for the post arc rounding and
 the hole centroid, record the decided values and are not read.

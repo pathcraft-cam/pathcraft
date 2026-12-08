@@ -29,6 +29,7 @@
 
 pub mod carve;
 pub mod derive;
+mod join;
 pub mod select;
 mod sloped;
 pub mod tabs;
@@ -147,7 +148,9 @@ pub fn setup_cuts<'p>(
         // A region lies left of all its boundaries.
         let region_rings = |removed: Side| -> Result<Vec<Vec<Vec2>>, Error> {
             let mut out = Vec::new();
-            for r in select::regions(curves()?, &op.geometry.select, &at)? {
+            for r in
+                select::regions_with(curves()?, &op.geometry.select, op.geometry.overlaps, &at)?
+            {
                 for b in std::iter::once(&r.outer).chain(&r.holes) {
                     out.push(ring(b, removed)?);
                 }
