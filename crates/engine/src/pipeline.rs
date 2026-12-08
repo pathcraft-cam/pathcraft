@@ -1110,6 +1110,31 @@ pub(crate) fn verify_input(
         .setups
         .get(setup)
         .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no setup"))?;
+    // A tool the verifier is not given (`some_operation_takes`: the thread mill, until the
+    // oracle sweeps it, roadmap M5.42) would block the program as an unknown tool; say why
+    // instead, at the operation that calls it (golden rule 2).
+    for (j, op) in s.operations.iter().enumerate().filter(|(_, o)| o.enabled) {
+        if let Some(t) = job.tool(&op.tool)
+            && !pathcraft_job::some_operation_takes(&t.tool.cutter)
+        {
+            return Err(CommandError::new(
+                code::UNSUPPORTED,
+                format!(
+                    "operation `{}` ({}) cuts with tool `{}` (T{}), a {}, and the verifier does \
+                     not judge a {} yet (its sweep comes with roadmap M5.42): the program is not \
+                     verified, so it is not written. `toolpath.generate` plans and checks the \
+                     toolpath without it",
+                    op.id,
+                    op.kind.name(),
+                    op.tool,
+                    t.tool.number,
+                    t.tool.cutter.kind_name(),
+                    t.tool.cutter.kind_name()
+                ),
+            )
+            .at(loaded.locate(&format!("/setups/{setup}/operations/{j}/tool"))));
+        }
+    }
     // A laser setup: the head against the stock, and the burns against the drawing
     // (`laser::laser_input`), never a part derived from cuts.
     let laser = crate::laser::is_laser_setup(s);

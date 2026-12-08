@@ -1,8 +1,8 @@
 //! The `thread` kind (M5.44) through the engine: a plate whose holes are drilled and then
 //! threaded M6 × 1 plans, links and passes `ir::validate` (`toolpath.generate`); its posted
 //! program cuts each hole on helical G2/G3 moves one pitch per turn, never below
-//! `heights.bottom`. Until the verifier models a thread mill (M5.42) it is not given one, so
-//! `job.run` blocks the program as calling an unknown tool and writes nothing. The strategy's
+//! `heights.bottom`. Until the verifier models a thread mill (M5.42) it is not given one, and
+//! `job.run` says so at the operation that calls it and writes nothing. The strategy's
 //! errors arrive located at their fields.
 
 use crate::tests::ctx_with;
@@ -189,24 +189,31 @@ fn the_program_cuts_each_hole_on_a_rising_helix() {
     assert_eq!(exits, 2, "{text}");
 }
 
-/// The part derived from a drawing has no thread to judge one against, and the verifier does
-/// not model a thread mill yet (M5.42, which is not given one): the run says what it needs at
-/// the setup's `verify_part`, and nothing is written.
+/// The verifier does not judge a thread mill yet (roadmap M5.42) and is not given one: the run
+/// says so at the operation that calls it, rather than blocking on an unknown tool, and writes
+/// nothing; the check comes before the choice of the part it would verify against.
 #[test]
-fn until_the_verifier_judges_threads_the_run_blocks() {
-    let e = call(&files(|_| {}), "job.run").unwrap_err();
-    assert_eq!(e.code, "unsupported", "{e}");
-    assert!(e.message.contains("threaded part"), "{e}");
-    assert_eq!(
-        e.location,
-        Some(Location::File {
-            path: "j/job.json".into(),
-            pointer: Some("/setups/0/verify_part".into()),
-            line: None,
-            column: None
-        }),
-        "{e}"
-    );
+fn until_the_verifier_judges_thread_mills_the_run_says_so() {
+    {
+        let f = files(|_| {});
+        let e = call(&f, "job.run").unwrap_err();
+        assert_eq!(e.code, "unsupported", "{e}");
+        assert!(
+            e.message
+                .contains("the verifier does not judge a thread mill yet"),
+            "{e}"
+        );
+        assert_eq!(
+            e.location,
+            Some(Location::File {
+                path: "j/job.json".into(),
+                pointer: Some("/setups/0/operations/1/tool".into()),
+                line: None,
+                column: None
+            }),
+            "{e}"
+        );
+    }
 }
 
 #[test]
