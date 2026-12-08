@@ -40,7 +40,7 @@ pub const COARSE: f64 = 1.0e-4;
 /// Stretches examined per ray and path before the sweep gives up with an error.
 pub const MAX_STRETCHES: usize = 200_000;
 /// Points of the path evaluated before the branch and bound starts.
-const SEED: usize = 64;
+const SEED: usize = 16;
 
 /// A path of the tool's tip with the axis +Z, as a function of `φ ∈ [0, end]`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -139,8 +139,54 @@ fn cos_bounds(lo: f64, hi: f64) -> [f64; 2] {
 }
 
 /// The piece's section radius at height `h` above the tip, `None` where the piece has no
-/// section there. Concave in `h` on its support.
+/// section there: the largest `ρ` with `bot(ρ) ≤ h ≤ top(ρ)`, in closed form on the chains'
+/// segments and the crest arc. Concave in `h` on its support.
 pub fn section(piece: &Piece, h: f64) -> Option<f64> {
+    if h.is_nan() || piece.bot_at(0.0) > h || piece.top_at(0.0) < h {
+        return None;
+    }
+    Some(reach(piece, h, true).min(reach(piece, h, false)))
+}
+
+/// The largest `ρ` with `bot(ρ) ≤ h` (`lower`) or `top(ρ) ≥ h`, given that `ρ = 0` qualifies.
+fn reach(piece: &Piece, h: f64, lower: bool) -> f64 {
+    let chain = if lower { &piece.bot } else { &piece.top };
+    let r = piece.radius();
+    let ok = |v: f64| if lower { v <= h } else { v >= h };
+    let at = |rho: f64| {
+        if lower {
+            piece.bot_at(rho)
+        } else {
+            piece.top_at(rho)
+        }
+    };
+    if ok(at(r)) {
+        return r;
+    }
+    for w in chain.windows(2) {
+        let [(ra, va), (rb, vb)] = [w[0], w[1]];
+        if let Some(c) = piece.crest
+            && ra >= c.rho0
+        {
+            // The crest arc: |h − h_c| = √(r² − (ρ − ρ_c)²), ρ ≥ ρ_c.
+            let dh = (h - c.h_c).abs();
+            return (c.rho_c + (c.r * c.r - dh * dh).max(0.0).sqrt()).clamp(ra, rb);
+        }
+        if ok(vb) {
+            continue;
+        }
+        // The chain passes `h` on this segment (it holds at `ra`).
+        if (vb - va).abs() <= 0.0 {
+            return ra;
+        }
+        return (ra + (h - va) * (rb - ra) / (vb - va)).clamp(ra, rb);
+    }
+    r
+}
+
+/// The section radius by bisection on the chains' monotone conditions: the reference
+/// [`section`] is held to in the tests.
+pub fn section_reference(piece: &Piece, h: f64) -> Option<f64> {
     let r = piece.radius();
     let below = |rho: f64| piece.bot_at(rho) <= h;
     let above = |rho: f64| piece.top_at(rho) >= h;
@@ -150,17 +196,13 @@ pub fn section(piece: &Piece, h: f64) -> Option<f64> {
     if below(r) && above(r) {
         return Some(r);
     }
-    // Both conditions hold on [0, ρ*] (bot nondecreasing, top nonincreasing).
     let (mut lo, mut hi) = (0.0f64, r);
-    for _ in 0..80 {
+    for _ in 0..200 {
         let mid = 0.5 * (lo + hi);
         if below(mid) && above(mid) {
             lo = mid;
         } else {
             hi = mid;
-        }
-        if hi - lo < 1e-13 {
-            break;
         }
     }
     Some(lo)
@@ -268,6 +310,20 @@ pub fn x_ray_intervals(
     y0: f64,
     z0: f64,
 ) -> Result<Vec<(f64, f64)>, String> {
+    x_ray_intervals_in(piece, path, y0, z0, &[(f64::NEG_INFINITY, f64::INFINITY)])
+}
+
+/// [`x_ray_intervals`] where it meets `clip` (sorted disjoint intervals, the ray's stock): the
+/// swept set's parts that meet `clip` are found, with their ends; stretches whose bound misses
+/// `clip` are dropped at once, which is what makes a ray of a small tile cheap.
+pub fn x_ray_intervals_in(
+    piece: &Piece,
+    path: &TipPath,
+    y0: f64,
+    z0: f64,
+    clip: &[(f64, f64)],
+) -> Result<Vec<(f64, f64)>, String> {
+    let meets = |o: (f64, f64)| clip.iter().any(|&(a, b)| o.0 <= b && a <= o.1);
     let end = path.end();
     let fin = |p: [f64; 3]| p.iter().all(|v| v.is_finite());
     if !(end.is_finite() && y0.is_finite() && z0.is_finite())
@@ -280,7 +336,7 @@ pub fn x_ray_intervals(
     // The exact chords alone, for the refinement.
     let mut inner: Vec<(f64, f64)> = Vec::new();
     // Quick rejection of the whole path.
-    if outer(piece, path, 0.0, end, y0, z0).is_none() {
+    if !outer(piece, path, 0.0, end, y0, z0).is_some_and(meets) {
         return Ok(u);
     }
     let mut stack: Vec<(f64, f64)> = Vec::new();
@@ -310,7 +366,7 @@ pub fn x_ray_intervals(
         let Some(o) = outer(piece, path, a, b, y0, z0) else {
             continue;
         };
-        if inside(&u, o) {
+        if !meets(o) || inside(&u, o) {
             continue;
         }
         let mid = 0.5 * (a + b);

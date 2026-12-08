@@ -6,7 +6,10 @@
 //! error of 1e-7 mm moves the end along the ray by far more.
 
 use pathcraft_oracle::ray_sweep::TipPath;
+use pathcraft_oracle::ray_sweep::section;
+use pathcraft_oracle::ray_sweep::section_reference;
 use pathcraft_oracle::ray_sweep::x_ray_intervals;
+use pathcraft_oracle::ray_sweep::x_ray_intervals_in;
 use pathcraft_oracle::ray_sweep::y_ray_intervals;
 use pathcraft_oracle::thread::ARC_EPS;
 use pathcraft_oracle::thread::Helix;
@@ -137,6 +140,20 @@ fn x_and_y_rays_match_the_z_columns() {
     assert!(ends > 1000, "{ends} interval ends checked");
 }
 
+/// The closed-form section radius equals the bisection's on every piece at every height.
+#[test]
+fn the_section_radius_matches_its_reference() {
+    for p in pieces() {
+        for i in 0..=2000 {
+            let h = -0.5 + 8.0 * i as f64 / 2000.0;
+            match (section(&p, h), section_reference(&p, h)) {
+                (Some(a), Some(b)) => assert!((a - b).abs() < 1e-12, "{p:?} h {h}: {a} {b}"),
+                (a, b) => assert_eq!(a.is_some(), b.is_some(), "{p:?} h {h}"),
+            }
+        }
+    }
+}
+
 #[test]
 fn hostile_paths_are_errors() {
     let p = pieces().remove(0);
@@ -152,4 +169,34 @@ fn hostile_paths_are_errors() {
         k: 0.0,
     });
     assert!(x_ray_intervals(&p, &h, 0.0, 0.0).is_err());
+}
+
+#[test]
+#[ignore]
+#[allow(clippy::disallowed_methods)]
+fn zz_timing() {
+    let p = mill(Some(0.125), None).shape().unwrap().teeth[0].clone();
+    let path = TipPath::Helix(Helix {
+        cx: 0.0,
+        cy: 0.0,
+        e: 1.4,
+        alpha0: 0.0,
+        sweep: 2.0 * PI,
+        z0: -0.909,
+        k: 1.0 / (2.0 * PI),
+    });
+    let t = std::time::Instant::now();
+    let mut n = 0;
+    let mut ivs = 0;
+    for yi in 0..300 {
+        let y0 = -3.0 + 0.02 * yi as f64;
+        for zi in 0..90 {
+            let z0 = -0.9 + 0.02 * zi as f64;
+            ivs += x_ray_intervals_in(&p, &path, y0, z0, &[(2.0, 3.28)])
+                .unwrap()
+                .len();
+            n += 1;
+        }
+    }
+    eprintln!("{n} rays, {ivs} intervals, {:?} per ray", t.elapsed() / n);
 }
