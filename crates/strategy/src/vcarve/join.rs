@@ -20,6 +20,18 @@
 //! there. So the joins re-cut air, the oracle judges them as cuts, and the carving is exactly the
 //! carving of the pieces alone.
 //!
+//! # When a join beats a retract
+//!
+//! A join of length L along the grooves is taken when L ≤ [`JOIN_PER_DEPTH`] · (d_out + 1 +
+//! d_in): d_out the depth the tool would lift from, d_in the depth cut where the walk goes on,
+//! 1 mm the rapid standoff linking plunges from. These are the moves a retract makes at the
+//! plunge feed; the join runs at the cut feed, so the ratio is cut feed over plunge feed. The
+//! strategy does not see the operation's feeds: 3 is the ratio of the corpus' jobs (600 and
+//! 200 mm/min). Measured on corpus 22 and 31 (31 in one pass and in four): ratio 2 is fastest on
+//! 31 in one pass, 4 on 31 in passes, 3 within 1.5 s of the best on each; without a bound, long
+//! joins make 31 in one pass slower than without joins. Rapids are not counted: they favour no
+//! join.
+//!
 //! A join may travel along pieces an earlier chain of the region cut: linking keeps a group's
 //! chains in a row and in order (`pathcraft_linking`, `ordered`), and every chain of a region
 //! has the region's group.
