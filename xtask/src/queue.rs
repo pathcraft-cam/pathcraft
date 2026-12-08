@@ -6,8 +6,9 @@
 //!   (the earliest labelled one, alone), or else up to [`MAX_BATCH`] labelled `merge-queue`, in
 //!   the order the label was added. A pull request is taken only when the latest [`CHECK`] and
 //!   [`OWNER_PATHS`] checks of its head passed.
-//! - `plan` turns the gate's outcome into the statuses, comments, label changes and the landing
-//!   the report job writes. A green batch lands whole, in one push: the report job re-creates the
+//! - `plan` turns the merge job's outcome and the gate jobs' results (one verdict,
+//!   [`gate_result`]: green only when every gate job passed on the merged tree) into the
+//!   statuses, comments, label changes and the landing the report job writes. A green batch lands whole, in one push: the report job re-creates the
 //!   gate's merges of the same heads in the same order onto the batch's base, checks that the
 //!   tree is the one the gate tested, and pushes it to `main` without force, so `main` gets
 //!   exactly the tested tree or nothing. A batch whose base is no longer `main`, or with a pull
@@ -102,7 +103,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
             let batch = Batch::from_json(&read_json(opts.need("--batch")?)?)?;
             let merge = read_merge(opts.need("--merge")?)?;
             let run = run_info(&opts)?;
-            plan(&api, &batch, merge.as_ref(), opts.need("--result")?, &run)?.to_json()
+            let result = match (opts.value("--result"), opts.value("--gates")) {
+                (Some(r), None) => r.to_owned(),
+                (None, Some(path)) => gate_result(&read_json(path)?, merge.as_ref())?,
+                _ => return Err("queue plan: one of --result or --gates".to_owned()),
+            };
+            plan(&api, &batch, merge.as_ref(), &result, &run)?.to_json()
         }
         "requeue" => {
             let batch = Batch::from_json(&read_json(opts.need("--batch")?)?)?;
@@ -491,7 +497,7 @@ fn label_time(api: &dyn Api, number: u64, label: &str) -> Result<Option<String>,
 // ---------------------------------------------------------------------------------------------
 // plan
 
-/// What the gate job's merge step did, written before any pull request code ran: merged in
+/// What the merge job did, written before any pull request code ran: merged in
 /// order, with the heads it merged and the resulting tree, and dropped with a reason.
 #[derive(Debug, PartialEq, Eq)]
 pub struct MergeOutcome {
@@ -564,6 +570,63 @@ impl MergeOutcome {
 pub struct RunInfo {
     pub id: u64,
     pub url: String,
+}
+
+/// The jobs of queue.yml that gate a batch in parallel (D96), each on its own re-creation of the
+/// merged tree: `cargo xtask ci --part` `checks`, `test` and `corpus`, and cargo deny.
+pub const GATE_JOBS: &[&str] = &["checks", "test", "corpus", "deny"];
+
+/// One result for [`plan`] from the gate jobs' results (`{"<job>": {"result": .., "tree": ..}}`,
+/// from the workflow's `needs`): `tree` is the tree the job re-created, written before any pull
+/// request code ran in it.
+///
+/// - `success` only when every one of [`GATE_JOBS`] succeeded on the merge job's tree; a job that
+///   passed on another tree is an error.
+/// - `failure` when a job failed on that tree: the batch is red.
+/// - Otherwise the first result that says why there is no verdict (`cancelled`, `skipped`, or a
+///   failure before the job had the tree), which [`plan`] reports without changing labels.
+pub fn gate_result(gates: &Value, merge: Option<&MergeOutcome>) -> Result<String, String> {
+    const WHAT: &str = "gate results";
+    let map = gates
+        .as_object()
+        .ok_or_else(|| format!("{WHAT}: not an object"))?;
+    if let Some(extra) = map.keys().find(|k| !GATE_JOBS.contains(&k.as_str())) {
+        return Err(format!("{WHAT}: unknown job {extra:?}"));
+    }
+    let tree = merge.and_then(|m| m.tree.as_deref());
+    let mut failed = false;
+    let mut no_verdict: Option<String> = None;
+    for job in GATE_JOBS {
+        let entry = map
+            .get(*job)
+            .ok_or_else(|| format!("{WHAT}: no job {job:?}"))?;
+        let result = str_at(entry, &["result"], WHAT)?;
+        let on_tree = match entry.get("tree") {
+            None | Some(Value::Null) => false,
+            Some(Value::String(t)) if t.is_empty() => false,
+            Some(Value::String(t)) if is_sha(t) => Some(t.as_str()) == tree,
+            Some(t) => return Err(format!("{WHAT}: {job}: tree {t} is no SHA")),
+        };
+        match result {
+            "success" if on_tree => {}
+            "success" => {
+                return Err(format!("{WHAT}: {job} passed, but not on the merged tree"));
+            }
+            "failure" if on_tree => failed = true,
+            "failure" => {
+                no_verdict.get_or_insert(format!("failure of {job} before it had the merged tree"));
+            }
+            "cancelled" | "skipped" => {
+                no_verdict.get_or_insert(result.to_owned());
+            }
+            other => return Err(format!("{WHAT}: {job}: result {other:?}")),
+        }
+    }
+    Ok(if failed {
+        "failure".to_owned()
+    } else {
+        no_verdict.unwrap_or_else(|| "success".to_owned())
+    })
 }
 
 /// One write of the report job.
@@ -663,7 +726,7 @@ fn pr_list(prs: &[u64]) -> String {
     list.join(", ")
 }
 
-/// The writes for a batch whose gate job ended with `result` (`needs.gate.result`).
+/// The writes for a batch whose gate ended with `result` (the verdict of [`gate_result`]).
 pub fn plan(
     api: &dyn Api,
     batch: &Batch,
@@ -2274,6 +2337,141 @@ mod tests {
             let Ok(p) = p else { panic!("{p:?}") };
             assert!(p.actions.is_empty(), "{p:?}");
             assert!(p.fail.is_some());
+        }
+    }
+
+    fn gates(entries: &[(&str, &str, Option<&str>)]) -> Value {
+        let mut map = serde_json::Map::new();
+        for (job, result, tree) in entries {
+            map.insert((*job).to_owned(), json!({"result": result, "tree": tree}));
+        }
+        Value::Object(map)
+    }
+
+    #[test]
+    fn the_batch_is_green_only_when_every_gate_job_passed_on_the_merged_tree() {
+        let merge = outcome(&[1, 2], &[]);
+        let tree = merge.tree.clone().unwrap();
+        let t = Some(tree.as_str());
+        // Every job green, but `corpus` with the given result.
+        let all = |corpus: &'static str| -> Vec<(&str, &str, Option<&str>)> {
+            GATE_JOBS
+                .iter()
+                .map(|j| (*j, if *j == "corpus" { corpus } else { "success" }, t))
+                .collect()
+        };
+        let verdict = |g: &Value| gate_result(g, Some(&merge));
+        assert_eq!(verdict(&gates(&all("success"))).unwrap(), "success");
+        assert_eq!(verdict(&gates(&all("failure"))).unwrap(), "failure");
+        assert_eq!(verdict(&gates(&all("cancelled"))).unwrap(), "cancelled");
+        assert_eq!(verdict(&gates(&all("skipped"))).unwrap(), "skipped");
+        // Every job alone can make the batch red, and none can be left out.
+        for job in GATE_JOBS {
+            let mut g = all("success");
+            for e in &mut g {
+                if e.0 == *job {
+                    e.1 = "failure";
+                }
+            }
+            assert_eq!(verdict(&gates(&g)).unwrap(), "failure", "{job}");
+            let without: Vec<_> = all("success").into_iter().filter(|e| e.0 != *job).collect();
+            assert!(verdict(&gates(&without)).is_err(), "{job}");
+        }
+        // A failure on the tree outweighs a job without a verdict.
+        let mut g = all("cancelled");
+        g[0].1 = "failure";
+        assert_eq!(verdict(&gates(&g)).unwrap(), "failure");
+    }
+
+    #[test]
+    fn a_gate_job_on_another_tree_gives_no_verdict() {
+        let merge = outcome(&[1], &[]);
+        let tree = merge.tree.clone().unwrap();
+        let other = sha('9');
+        assert_ne!(tree, other);
+        let other = other.as_str();
+        let with = |job: &str, result: &'static str, tree_of: Option<&str>| {
+            let entries: Vec<(&str, &str, Option<&str>)> = GATE_JOBS
+                .iter()
+                .map(|j| {
+                    if *j == job {
+                        (*j, result, tree_of)
+                    } else {
+                        (*j, "success", Some(tree.as_str()))
+                    }
+                })
+                .collect();
+            gate_result(&gates(&entries), Some(&merge))
+        };
+        // Passed on another tree, or without one: never green.
+        assert!(with("test", "success", Some(other)).is_err());
+        assert!(with("test", "success", None).is_err());
+        assert!(with("deny", "success", Some("")).is_err());
+        // Failed before it had the tree: not the pull requests' failure.
+        for t in [None, Some(""), Some(other)] {
+            let v = with("test", "failure", t).unwrap();
+            assert!(v != "success" && v != "failure", "{v}");
+        }
+        // The plan then changes no labels and fails the report.
+        let prs = [(1, '1')];
+        let v = with("checks", "failure", None).unwrap();
+        let p = plan(
+            &heads(&prs),
+            &batch(&prs, LABEL_QUEUE),
+            Some(&merge),
+            &v,
+            &run_info(),
+        );
+        let Ok(p) = p else { panic!("{p:?}") };
+        assert!(p.actions.is_empty() && p.fail.is_some(), "{p:?}");
+        // No merge outcome: no job can have passed.
+        let entries: Vec<(&str, &str, Option<&str>)> =
+            GATE_JOBS.iter().map(|j| (*j, "skipped", None)).collect();
+        assert_eq!(gate_result(&gates(&entries), None).unwrap(), "skipped");
+        let entries: Vec<(&str, &str, Option<&str>)> =
+            GATE_JOBS.iter().map(|j| (*j, "success", None)).collect();
+        assert!(gate_result(&gates(&entries), None).is_err());
+    }
+
+    #[test]
+    fn hostile_gate_results_are_an_error() {
+        let merge = outcome(&[1], &[]);
+        let tree = merge.tree.clone().unwrap();
+        let good = || -> serde_json::Map<String, Value> {
+            GATE_JOBS
+                .iter()
+                .map(|j| ((*j).to_owned(), json!({"result": "success", "tree": tree})))
+                .collect()
+        };
+        assert_eq!(
+            gate_result(&Value::Object(good()), Some(&merge)).unwrap(),
+            "success"
+        );
+        for bad in [json!(null), json!([]), json!("success"), json!({})] {
+            assert!(gate_result(&bad, Some(&merge)).is_err(), "{bad}");
+        }
+        let mut extra = good();
+        extra.insert(
+            "report".to_owned(),
+            json!({"result": "success", "tree": tree}),
+        );
+        assert!(gate_result(&Value::Object(extra), Some(&merge)).is_err());
+        for entry in [
+            json!(null),
+            json!("success"),
+            json!({"tree": tree}),
+            json!({"result": 1, "tree": tree}),
+            json!({"result": "neutral", "tree": tree}),
+            json!({"result": "success", "tree": 7}),
+            json!({"result": "success", "tree": "zz"}),
+            json!({"result": "failure", "tree": ["x"]}),
+        ] {
+            let mut g = good();
+            g.insert("test".to_owned(), entry.clone());
+            assert!(
+                gate_result(&Value::Object(g), Some(&merge)).is_err(),
+                "{entry}"
+            );
         }
     }
 

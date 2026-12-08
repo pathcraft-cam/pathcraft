@@ -18,7 +18,7 @@ every corpus job; `.github/workflows/ci.yml`). The **full gate**, the full `carg
 the STEP corpus (read with a read-only deploy key; the run fails when that gate cannot run) and
 cargo deny, runs once per batch in the label-driven **merge queue**
 (`.github/workflows/queue.yml`, [workflow.md](workflow.md#merge-queue)) on the batch merged onto
-`main` in the runner, and lands a green batch itself, in one push of the re-created merges
+`main` in the runner, as parallel jobs on one merged tree (D96), and lands a green batch itself, in one push of the re-created merges
 onto the batch's base, without force and only with the tested tree, so that `main` gets exactly
 the tested tree or nothing (owner, 2026-12-06, D83: the owner's `merge-queue` label is the approval, because GitHub's merge
 queue, auto-merge and approving reviews are not available here). The queue's push starts no
@@ -33,8 +33,8 @@ available for a user account's private repository. The owner accepts that a part
 leaves intermediate states of `main` untested. A red `main` is fixed before any other work. `owner-paths` refuses a pull request that
 mixes the oracle's paths with other files (D35). While the repository is private, pull requests
 run Linux x86_64, Windows x86_64 and wasm, and `main` plus a nightly run cover the full Tier 1
-and Tier 2 matrix. The Linux jobs run on Ubicloud's runners (4 vCPU, through the Ubicloud GitHub
-app), the Windows and macOS jobs on GitHub's; the check names stay those of GitHub's images.
+and Tier 2 matrix. The Linux jobs run on Ubicloud's runners (4 vCPU; 8 for the merge queue's `test` job, D96;
+through the Ubicloud GitHub app), the Windows and macOS jobs on GitHub's; the check names stay those of GitHub's images.
 
 **Reduced CI (D46, temporary).** Until Actions minutes are available again, CI runs only the
 `gates` job on Linux x86_64 plus `owner-paths`; the repository variable `FULL_CI` set to `true`
