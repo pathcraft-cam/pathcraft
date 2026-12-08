@@ -15,7 +15,9 @@ use crate::fixture::ToolColumn;
 use crate::fk;
 use crate::fk::PoseSegment;
 use crate::heightmap::CellRect;
+use crate::heightmap::FeedContact;
 use crate::heightmap::Heightmap;
+use crate::heightmap::RapidContact;
 use crate::heightmap::StockModel;
 use crate::heightmap::Unsupported;
 use crate::heightmap::part_surface;
@@ -23,6 +25,7 @@ use crate::heightmap::union_rect;
 use crate::input::Clearance;
 use crate::input::ProgramFile;
 use crate::input::RapidPolicy;
+use crate::input::Resolution;
 use crate::input::StockShape;
 use crate::input::VerifyInput;
 use crate::laser::BurnPiece;
@@ -39,6 +42,7 @@ use crate::report::Severity;
 use crate::report::code;
 use crate::solid::first_open_edge;
 use crate::tolerances::Tolerances;
+use crate::tridexel::TriDexel;
 use pathcraft_gcode as gcode;
 use pathcraft_gcode::EventKind;
 use pathcraft_gcode::FeedMode;
@@ -231,6 +235,234 @@ fn verify_run(
     let mut report = finish(col, file_reports, metrics);
     report.engagement = engagement;
     Ok((report, run.hm))
+}
+
+/// How the tri-dexel stock agreed with the heightmap over one run (oracle.md §3, M5.47).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct StockAgreement {
+    /// Cell size of both models (mm) and the tri-dexel's rays.
+    pub cell: f64,
+    pub rays: u64,
+    /// Feed moves and rapids compared.
+    pub feeds: u64,
+    pub rapids: u64,
+    /// Feed moves whose observations (contact, deepest, start height, shank, changed cells)
+    /// differ, rapids whose contact differs, and the first difference.
+    pub feed_mismatches: u64,
+    pub rapid_mismatches: u64,
+    pub first_mismatch: Option<String>,
+    /// Cells whose final Z-ray top differs from the heightmap's height.
+    pub top_mismatches: u64,
+    /// Lattice points `(xᵢ, yⱼ, zₖ)` inside the stock box compared, and those whose X, Y and Z
+    /// rays disagree about material there; the largest distance from such a point to the
+    /// nearest end of a disagreeing ray (mm).
+    pub lattice_points: u64,
+    pub lattice_disagree: u64,
+    pub lattice_worst_mm: f64,
+    /// Removed volume as the heightmap counts it (the Z rays count the same), and along the X
+    /// and Y rays (mm³).
+    pub heightmap_mm3: f64,
+    pub x_mm3: f64,
+    pub y_mm3: f64,
+    /// Set when the tri-dexel stock could not follow the run (its error).
+    pub error: Option<String>,
+}
+
+/// The tri-dexel stock and its agreement so far.
+#[derive(Clone)]
+pub(crate) struct TriRun {
+    model: TriDexel,
+    agree: StockAgreement,
+}
+
+impl TriRun {
+    fn mismatch(&mut self, what: String) {
+        if self.agree.first_mismatch.is_none() {
+            self.agree.first_mismatch = Some(what);
+        }
+    }
+
+    fn feed(&mut self, cutter: &CutterShape, s: &PoseSegment, grow: f64, c: &FeedContact) {
+        if self.agree.error.is_some() {
+            return;
+        }
+        self.agree.feeds += 1;
+        self.agree.heightmap_mm3 += c.contact.removed_volume;
+        match self.model.cut(cutter, s, grow) {
+            Ok(t) => {
+                if t != *c {
+                    self.agree.feed_mismatches += 1;
+                    self.mismatch(format!(
+                        "feed {} -> {}: heightmap {c:?}, tri-dexel {t:?}",
+                        s.from.p, s.to.p
+                    ));
+                }
+            }
+            Err(u) => self.agree.error = Some(u.message),
+        }
+    }
+
+    fn rapid(&mut self, cutter: &CutterShape, s: &PoseSegment, noise: f64, r: &RapidContact) {
+        if self.agree.error.is_some() {
+            return;
+        }
+        self.agree.rapids += 1;
+        match self.model.rapid_contact(cutter, s, noise) {
+            Ok(t) => {
+                if t != *r {
+                    self.agree.rapid_mismatches += 1;
+                    self.mismatch(format!(
+                        "rapid {} -> {}: heightmap {r:?}, tri-dexel {t:?}",
+                        s.from.p, s.to.p
+                    ));
+                }
+            }
+            Err(u) => self.agree.error = Some(u.message),
+        }
+    }
+
+    /// The final comparison: Z tops against the heightmap's cells, and the three directions at
+    /// every lattice point inside the stock box (a point within 1e-4 mm of an end of each
+    /// disagreeing ray is rounding: f32 ends, the searches' 1e-7 mm).
+    fn finish(mut self, hm: &Heightmap, stock: &StockShape) -> StockAgreement {
+        let t = &self.model;
+        let g = t.grid;
+        self.agree.cell = g.cell;
+        self.agree.rays = t.rays() as u64;
+        self.agree.x_mm3 = t.side.x_mm3;
+        self.agree.y_mm3 = t.side.y_mm3;
+        if self.agree.error.is_some() {
+            return self.agree;
+        }
+        for j in 0..g.ny {
+            for i in 0..g.nx {
+                let h = hm
+                    .cell(i, j)
+                    .map(|c| c.0)
+                    .filter(|h| f64::from(*h) > hm.bottom());
+                if t.z_top(i, j) != h {
+                    self.agree.top_mismatches += 1;
+                }
+            }
+        }
+        let StockShape::Box { min, max } = *stock else {
+            return self.agree;
+        };
+        let holds = |iv: &[[f32; 2]], q: f64| {
+            iv.iter()
+                .any(|&[a, b]| f64::from(a) <= q && q <= f64::from(b))
+        };
+        let gap = |iv: &[[f32; 2]], q: f64| {
+            iv.iter()
+                .flat_map(|&[a, b]| [a, b])
+                .map(|e| (f64::from(e) - q).abs())
+                .fold(f64::INFINITY, f64::min)
+        };
+        for j in 0..g.ny {
+            let y = g.cy(j);
+            if !(min.y..=max.y).contains(&y) {
+                continue;
+            }
+            let xs: Vec<Vec<[f32; 2]>> = (0..t.zl.nz).map(|k| t.x_ray(j, k)).collect();
+            for i in 0..g.nx {
+                let x = g.cx(i);
+                if !(min.x..=max.x).contains(&x) {
+                    continue;
+                }
+                let zr = t.z_ray(i, j);
+                for (k, xr) in xs.iter().enumerate() {
+                    let z = t.cz(k);
+                    if !(min.z..=max.z).contains(&z) {
+                        continue;
+                    }
+                    let yr = t.y_ray(i, k);
+                    self.agree.lattice_points += 1;
+                    let (a, b, c) = (holds(xr, x), holds(&yr, y), holds(&zr, z));
+                    if a == b && b == c {
+                        continue;
+                    }
+                    self.agree.lattice_disagree += 1;
+                    // The distance to the nearest end among the rays on the minority side.
+                    let mut d = f64::INFINITY;
+                    let maj = (a as u8 + b as u8 + c as u8) >= 2;
+                    if a != maj {
+                        d = d.min(gap(xr, x));
+                    }
+                    if b != maj {
+                        d = d.min(gap(&yr, y));
+                    }
+                    if c != maj {
+                        d = d.min(gap(&zr, z));
+                    }
+                    self.agree.lattice_worst_mm = self.agree.lattice_worst_mm.max(d);
+                }
+            }
+        }
+        self.agree
+    }
+}
+
+/// Runs a verification with the tri-dexel stock beside the heightmap (oracle.md §3, M5.47):
+/// every feed move and rapid goes to both, and their observations are compared move by move;
+/// at the end the Z tops, the three directions at every lattice point and the volumes. The
+/// tri-dexel takes the heightmap's cell, at most `tridexel_rays_max` rays and
+/// `dexel_intervals_max` intervals a ray. `None` when the run has no heightmap.
+pub fn stock_agreement(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    cancel: &Cancel,
+) -> Result<(Report, Option<StockAgreement>), Cancelled> {
+    cancel.check()?;
+    let mut col = Collector::default();
+    let tol = match Tolerances::owner() {
+        Ok(t) => t,
+        Err(e) => {
+            col.push(Finding::new(code::INVALID_INPUT, Severity::Block, e));
+            return Ok((finish(col, Vec::new(), empty_metrics(0.0)), None));
+        }
+    };
+    let mut run = Run::new(InputRef::Borrowed(input), &tol, &mut col, true, cancel);
+    if let Some(hm) = &run.hm {
+        let margin = run
+            .tools
+            .values()
+            .map(|t| t.shape.radius().max(t.shape.shank_radius()))
+            .fold(0.0f64, f64::max);
+        let res = Resolution { cell: hm.grid.cell };
+        let mut agree = StockAgreement::default();
+        match TriDexel::from_stock_capped(
+            &input.stock,
+            &res,
+            margin,
+            tol.tridexel_rays_max,
+            &[],
+            tol.dexel_intervals_max,
+        ) {
+            Ok(model) => {
+                if model.grid != hm.grid {
+                    agree.error = Some("the tri-dexel grid differs from the heightmap's".into());
+                }
+                run.tri = Some(TriRun { model, agree });
+            }
+            Err(u) => {
+                agree.error = Some(u.message);
+                return Ok((finish(col, Vec::new(), empty_metrics(0.0)), Some(agree)));
+            }
+        }
+    }
+    run.go()?;
+    let mut file_reports = Vec::new();
+    for (fi, file) in files.iter().enumerate() {
+        let (removed, moves) = run.file(fi, file, &mut col);
+        run.go()?;
+        file_reports.push((file.name.clone(), removed, moves));
+    }
+    let agree = match (run.tri.take(), &run.hm) {
+        (Some(t), Some(hm)) => Some(t.finish(hm, &input.stock)),
+        _ => None,
+    };
+    let metrics = run.compare(&mut col, achievable::PROFILE_WORK_CAP)?;
+    Ok((finish(col, file_reports, metrics), agree))
 }
 
 /// Verifies a laser program (oracle.md §2b): the files in order, read in laser mode, with the
@@ -604,6 +836,8 @@ pub(crate) struct Run<'a> {
     tol: Tolerances,
     tools: BTreeMap<u32, ToolModel>,
     hm: Option<Heightmap>,
+    /// The tri-dexel stock beside the heightmap, for [`stock_agreement`] only.
+    tri: Option<TriRun>,
     exact: Option<ExactPart>,
     part_closed: bool,
     /// (file, line, column) of every feed move, by blame tag − 1 (with `checks` only).
@@ -952,6 +1186,7 @@ impl<'a> Run<'a> {
             stopped: false,
             meter: None,
             fine,
+            tri: None,
             laser,
         }
     }
@@ -1876,7 +2111,11 @@ impl<'a> Run<'a> {
             return false; // rapids never change the stock
         }
         let Some(hm) = &self.hm else { return false };
-        match hm.rapid_contact(&tool.shape, s, self.tol.height_noise_mm) {
+        let rc = hm.rapid_contact(&tool.shape, s, self.tol.height_noise_mm);
+        if let (Some(t), Ok(r)) = (&mut self.tri, &rc) {
+            t.rapid(&tool.shape, s, self.tol.height_noise_mm, r);
+        }
+        match rc {
             Err(u) => {
                 out.push(Finding::new(u.code, Severity::Block, u.message));
                 return true;
@@ -2028,6 +2267,9 @@ impl<'a> Run<'a> {
                 return true;
             }
         };
+        if let Some(t) = &mut self.tri {
+            t.feed(&tool.shape, s, grow, &c);
+        }
         st.removed += c.contact.removed_volume;
         self.changed = union_rect(self.changed, c.changed);
         if let Some(fine) = &mut self.fine {

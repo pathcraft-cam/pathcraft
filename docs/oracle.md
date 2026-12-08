@@ -230,9 +230,28 @@ pub trait HeightField: StockModel {
 
    v1 implements **`Heightmap`**, a regular XY grid over the stock bbox plus the largest tool
    or shank radius. It stores one `f32` top-of-material per cell, sampled at the **cell centre**. It
-   returns `Unsupported` for any segment whose tool axis is not +Z. M6 adds `TriDexel` (dexels in
-   three directions, after Van Hook and Benouamer & Michelucci) behind the same trait; voxel
-   models may follow for 5-axis.
+   returns `Unsupported` for any segment whose tool axis is not +Z.
+
+   **`TriDexel`** (M5.47, D90) is the second model behind the same trait: material as sorted
+   intervals (dexels) along rays in three directions, after Benouamer & Michelucci's triple ray
+   representation (the dexel is Van Hook's). The Z rays stand at the heightmap's cell centres,
+   the X and Y rays at the same lattice in XY and at `(k + ½)·cell` in Z, each storing `f32`
+   interval ends. M5.47 covers box stock and the +Z tool axis; cylinder stock and other fixed
+   axes follow in M6.7, tool axes that turn in M7.6.
+   * Every cutter the heightmap sweeps is convex, and reaches upward without end as the
+     heightmap takes it, so a straight move sweeps a convex solid that meets every ray in one
+     interval. A Z ray loses `[h, ∞)` with the heightmap's own `h`, so the Z rays hold the
+     heightmap's heights exactly. An X or Y ray meets the cutter's section at its height, a
+     disc whose radius is concave in the height above the tip, so the chord's ends are concave
+     and convex along the move and are found exactly (closed forms for horizontal moves and
+     plunges, golden section and bisection to 1e-7 mm of tip travel otherwise).
+   * The order-dependent observations of a move (shank, start height, deepest, changed cells,
+     contact) and the rapid contact are the heightmap's, taken on the Z rays.
+   * A ray of more than `dexel_intervals_max` intervals is `unsupported`, never truncated; more
+     than `tridexel_rays_max` rays coarsens the cell along the heightmap's ladder.
+   * `stock_agreement` runs a verification with both models and compares them move by move,
+     then the final tops, every lattice point in all three directions, and the volumes (§3).
+   Voxel models may follow for 5-axis.
 
    Sweep algorithm, deliberately simple and **exact at cell centres**:
    * Arcs and helices (any plane, extra turns, the small start/end radius mismatch the parser
@@ -648,12 +667,16 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 | Analytic: volume | `|V_sim − V_true| ≤ √2·P·cell·d` (P = boundary length, d = depth) and ≤ 1 % | Derived from boundary-cell count. Typical observed error is far smaller. |
 | Analytic: scallop | `h_true − m·cell/2 − e − 1e-4 ≤ h_meas ≤ h_true + 1e-4` (`m` = slope of the stock above the surface at the cusp; `e` = how far the program's chords sag below its curved passes, 0 for straight passes; the `e` term is proposed to the owner) | A cusp between samples is under-measured by at most slope × half cell. Chords lie inside a convex pass, so they cut lower and under-measure the cusp by at most their sag. Hemisphere R25, ball R3, stepover 1.0: `h_true` = 0.0376 mm at the top (test `ball_raster_on_the_hemisphere_matches_the_closed_form_cell_by_cell`). Measured normal to the surface (D54) the band is the same, scaled by `cos θ`; a raster at 0°, 30°, 60° and 75° with the passes 1.0 mm apart along the surface measures the same normal cusp, 0.0420 mm, within it (test `a_ball_raster_leaves_the_same_normal_cusp_on_every_slope_and_covers_it`). |
 | Laser track (`laser_track_mm`) | **0.05 mm** (proposed in M5.11, open for the owner): how far the centre of a burning move may stray from the drawing (§2b) | About a quarter of a diode laser's spot (0.1–0.3 mm) and within desktop-machine repeatability; the sampling adds at most 0.0025 mm. |
+| Tri-dexel cell and ray cap (`tridexel_rays_max`) | the heightmap's cell (**0.05 mm**), at most **16 M rays** in all three directions; above it the cell becomes 0.1 then 0.2 mm (proposed in M5.47, open for the owner: D91) | The Z rays then sit on the heightmap's cell centres, so the two models can agree exactly. 12 B a ray plus the pool of further intervals: a 100 × 100 × 50 mm stock is 8.7 M rays (≈ 104 MB) at 0.05 mm; 300 × 300 × 50 mm needs 0.1 mm (12.4 M rays, ≈ 149 MB). |
+| Intervals per dexel (`dexel_intervals_max`) | **256** (proposed in M5.47, open for the owner: D91) | Far above what a 3-axis program leaves on one ray; past it the run is `unsupported`, never truncated. |
+| Tri-dexel against the heightmap | on every M0–M3 corpus program: the same observations on every feed move and rapid, the same final heights (bit for bit), the three directions agreeing at every lattice point except within **1e-4 mm** of a ray's end, and each direction's removed volume within **2 %** of the heightmap's (proposed in M5.47, open for the owner: D91) | Both models are exact at their sample points, so any difference beyond f32 ends and the 1e-7 mm searches is a defect. The X and Y volumes sample the same solid on other rays, so they differ from the Z volume by their own boundary cells. |
 | Analytic: hole position | centroid of removed cells within **0.25 × cell** of nominal (planned with the hole-position test, §4; not applied yet) | Digitised-disk centroid error is a small fraction of a cell. |
 
 The oracle reads `cell_mm`, the cap and coarsening, the arc chord fraction, `gouge_mm`,
 `leftover_mm`, the scallop default, the rapid values, `height_noise_mm`,
-`engagement_over_target_deg`, `feed_relative`, `cell_vbit_engraver_mm`, `laser_track_mm` and
-`volume_relative_max` from the file. The search accuracy (1e-7 mm) is a constant in the code;
+`engagement_over_target_deg`, `feed_relative`, `cell_vbit_engraver_mm`, `laser_track_mm`,
+`volume_relative_max`, and for `stock_agreement` `tridexel_rays_max` and `dexel_intervals_max`
+from the file. The search accuracy (1e-7 mm) is a constant in the code;
 the ramp, rpm and envelope checks are exact comparisons; `scallop_abs_mm` is used by the
 analytic tests. The file's fields for these, and for the post arc rounding and
 the hole centroid, record the decided values and are not read.
