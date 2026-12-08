@@ -75,6 +75,9 @@ const TILE: usize = 64;
 /// Most logged moves; past it the region is `unsupported`.
 pub const MAX_ENTRIES: usize = 4_000_000;
 
+/// Most (move, tile) pairs the region keeps for [`RegionLog::contains`]; more is `unsupported`.
+pub const MAX_TILE_REFS: usize = 1 << 24;
+
 /// Most distance evaluations one judgement may spend; past it the region is `unsupported`, so
 /// a faulty program ends with findings in bounded time.
 pub const MAX_EVALS: u64 = 50_000_000;
@@ -132,6 +135,10 @@ pub struct RegionLog {
     /// The thread-mill moves that reach each tile (indices into `entries`), so that
     /// [`RegionLog::contains`] looks at those alone.
     by_tile: BTreeMap<(i64, i64), Vec<usize>>,
+    /// The entries of `by_tile`, all tiles together; past `tile_cap` ([`MAX_TILE_REFS`]) the
+    /// region is `unsupported`.
+    tile_refs: usize,
+    tile_cap: usize,
     overflow: Option<String>,
     drift: f64,
 }
@@ -175,6 +182,8 @@ impl RegionLog {
             entries: Vec::new(),
             region: BTreeSet::new(),
             by_tile: BTreeMap::new(),
+            tile_refs: 0,
+            tile_cap: MAX_TILE_REFS,
             overflow,
             drift: 0.0,
         }
@@ -271,6 +280,16 @@ impl RegionLog {
             self.overflow = Some("a thread mill's move spans too many tiles".to_string());
             return;
         }
+        self.tile_refs = self.tile_refs.saturating_add(n as usize);
+        if self.tile_refs > self.tile_cap {
+            self.overflow = Some(format!(
+                "the thread mill's moves reach tiles more than {} times in all",
+                self.tile_cap
+            ));
+            self.region = BTreeSet::new();
+            self.by_tile = BTreeMap::new();
+            return;
+        }
         let index = self.entries.len().saturating_sub(1);
         for ty in ty0 as i64..=ty1 as i64 {
             for tx in tx0 as i64..=tx1 as i64 {
@@ -285,6 +304,7 @@ impl RegionLog {
                 self.cap, self.cell
             ));
             self.region = BTreeSet::new();
+            self.by_tile = BTreeMap::new();
         }
     }
 
@@ -345,8 +365,41 @@ impl RegionLog {
         let z = UnitVec3::Z;
         let s = self.side();
         let c = self.cell;
-        // The covered columns, by global index: neither leftover nor gouged (on any ray).
-        let mut good: BTreeSet<(i64, i64)> = BTreeSet::new();
+        // The region's X and Y rays first (oracle.md §2c item 2): they name the columns a gouge
+        // seen only sideways uncovers, which the Z loop below then does not count.
+        let mut uncovered = Uncovered::default();
+        if let (Some(&(tx0, _)), Some(&(tx1, _))) = (
+            self.region.iter().min_by_key(|t| t.0),
+            self.region.iter().max_by_key(|t| t.0),
+        ) && let (Some(ty0), Some(ty1)) = (
+            self.region.iter().map(|t| t.1).min(),
+            self.region.iter().map(|t| t.1).max(),
+        ) {
+            let span =
+                |a: i64, b: i64| usize::try_from(b - a + 1).unwrap_or(0).saturating_mul(TILE);
+            match self.horizontal(
+                (
+                    tx0 as f64 * s,
+                    ty0 as f64 * s,
+                    span(tx0, tx1),
+                    span(ty0, ty1),
+                ),
+                stock,
+                bvh,
+                threads,
+                (gouge_tol, noise),
+                &mut out,
+                cancel,
+            ) {
+                Ok(u) => uncovered = u,
+                Err(m) => {
+                    out.unsupported = Some(m);
+                    return Ok(out);
+                }
+            }
+        }
+        // The covered columns: neither leftover nor gouged (on any ray).
+        let mut good: u64 = 0;
         for &(tx, ty) in &self.region {
             cancel.check()?;
             if budget.get() == 0 {
@@ -449,16 +502,22 @@ impl RegionLog {
                                 if !column_near(&path, reach + grow, x, y) {
                                     continue;
                                 }
-                                let part = cached_part(
+                                let part = match cached_part(
                                     &mut parts,
                                     k,
                                     threads,
                                     bvh,
                                     x,
                                     y,
-                                    stock_bottom,
-                                    stock_top,
-                                );
+                                    (stock_bottom, stock_top),
+                                    self.max_intervals as usize,
+                                ) {
+                                    Ok(p) => p,
+                                    Err(m) => {
+                                        out.unsupported = Some(m);
+                                        return Ok(out);
+                                    }
+                                };
                                 if let Some((h, htag)) = hm.cell(i, j) {
                                     let (len, g) = cap_checked(
                                         col,
@@ -596,8 +655,22 @@ impl RegionLog {
                         continue;
                     };
                     let (x, y) = (grid.cx(i), grid.cy(j));
-                    let part =
-                        cached_part(&mut parts, k, threads, bvh, x, y, stock_bottom, stock_top);
+                    let part = match cached_part(
+                        &mut parts,
+                        k,
+                        threads,
+                        bvh,
+                        x,
+                        y,
+                        (stock_bottom, stock_top),
+                        self.max_intervals as usize,
+                    ) {
+                        Ok(p) => p,
+                        Err(m) => {
+                            out.unsupported = Some(m);
+                            return Ok(out);
+                        }
+                    };
                     if let Some((h, htag)) = hm.cell(i, j) {
                         let (len, g) = cap_checked(
                             col,
@@ -647,53 +720,15 @@ impl RegionLog {
                         if out.leftover.is_none_or(|(w, _)| excess > w) {
                             out.leftover = Some((excess, at));
                         }
-                    } else if !gouged.get(k).copied().unwrap_or(false) {
-                        good.insert((grid.i0 + i as i64, grid.j0 + j as i64));
+                    } else if !gouged.get(k).copied().unwrap_or(false)
+                        && !uncovered.holds(grid.i0 + i as i64, grid.j0 + j as i64)
+                    {
+                        good += 1;
                     }
                 }
             }
         }
-        // The region's X and Y rays (oracle.md §2c item 2).
-        if let (Some(&(tx0, _)), Some(&(tx1, _))) = (
-            self.region.iter().min_by_key(|t| t.0),
-            self.region.iter().max_by_key(|t| t.0),
-        ) && let (Some(ty0), Some(ty1)) = (
-            self.region.iter().map(|t| t.1).min(),
-            self.region.iter().map(|t| t.1).max(),
-        ) {
-            let s = self.side();
-            let span =
-                |a: i64, b: i64| usize::try_from(b - a + 1).unwrap_or(0).saturating_mul(TILE);
-            match self.horizontal(
-                (
-                    tx0 as f64 * s,
-                    ty0 as f64 * s,
-                    span(tx0, tx1),
-                    span(ty0, ty1),
-                ),
-                stock,
-                bvh,
-                threads,
-                (gouge_tol, noise),
-                &mut out,
-                cancel,
-            ) {
-                Ok(points) => {
-                    for p in points {
-                        let key = (
-                            (p[0] / c - 0.5).round() as i64,
-                            (p[1] / c - 0.5).round() as i64,
-                        );
-                        good.remove(&key);
-                    }
-                }
-                Err(m) => {
-                    out.unsupported = Some(m);
-                    return Ok(out);
-                }
-            }
-        }
-        out.good_columns = good.len() as u64;
+        out.good_columns = good;
         if budget.get() == 0 {
             out.unsupported = Some(format!(
                 "the thread region's distance searches passed their budget of {MAX_EVALS} evaluations"
@@ -719,10 +754,10 @@ impl RegionLog {
         (gouge_tol, noise): (f64, f64),
         out: &mut RegionResult,
         cancel: &pathcraft_geom::Cancel,
-    ) -> Result<Vec<[f64; 3]>, String> {
-        let mut points = Vec::new();
+    ) -> Result<Uncovered, String> {
+        let mut uncovered = Uncovered::default();
         let StockShape::Box { min, max } = *stock else {
-            return Ok(points);
+            return Ok(uncovered);
         };
         let c = self.cell;
         let k_lo = ((min.z / c - 0.5).ceil() as i64).max(i64::MIN / 4);
@@ -773,7 +808,7 @@ impl RegionLog {
                 }
             })
             .collect();
-        let ray = |ri: usize| -> RayOut {
+        let ray = |ri: usize| -> (usize, i64, RayOut) {
             let (axis, j, k) = if ri < nyc * nz {
                 (0usize, ri / nz, ri % nz)
             } else {
@@ -792,7 +827,8 @@ impl RegionLog {
                 (min.x, max.x)
             };
             let budget = Cell::new(RAY_EVALS);
-            ray_judge(
+            let row = (across / c).floor() as i64;
+            let r = ray_judge(
                 self,
                 &boxes,
                 (axis, across, z),
@@ -803,7 +839,8 @@ impl RegionLog {
                 threads,
                 (gouge_tol, noise),
                 &budget,
-            )
+            );
+            (axis, row, r)
         };
         // In chunks, with the token checked between them on this thread.
         const CHUNK: usize = 8192;
@@ -812,7 +849,7 @@ impl RegionLog {
             cancel.check().map_err(|_| "cancelled".to_string())?;
             let len = CHUNK.min(n - done);
             let results = crate::par::map(len, 64, |i| ray(done + i));
-            for r in results {
+            for (axis, row, r) in results {
                 if let Some(m) = r.error {
                     return Err(m);
                 }
@@ -821,8 +858,8 @@ impl RegionLog {
                         "a horizontal ray's distance searches passed their budget of {RAY_EVALS} evaluations"
                     ));
                 }
+                uncovered.add(axis, row, &r.uncovered)?;
                 for (tag, d, at) in r.gouges {
-                    points.push(at);
                     let g = out.gouges.entry(tag).or_insert((0.0, at));
                     if d > g.0 {
                         *g = (d, at);
@@ -838,7 +875,7 @@ impl RegionLog {
             }
             done += len;
         }
-        Ok(points)
+        Ok(uncovered)
     }
 }
 
@@ -926,7 +963,9 @@ fn difference(a: &[(f64, f64)], b: &[(f64, f64)]) -> Vec<(f64, f64)> {
     out
 }
 
-/// The part's material along the column, within `[z0, z1]`.
+/// The part's material along the column, within `[z0, z1]`; an error where a thread's wall
+/// crosses the column more than `max` times.
+#[allow(clippy::too_many_arguments)]
 fn part_material(
     threads: &[ThreadSpec],
     bvh: &Bvh,
@@ -934,7 +973,8 @@ fn part_material(
     y: f64,
     z0: f64,
     z1: f64,
-) -> Vec<(f64, f64)> {
+    max: usize,
+) -> Result<Vec<(f64, f64)>, String> {
     let mesh = bvh.column_material(x, y, z0, z1);
     let mut out = mesh;
     for t in threads {
@@ -950,11 +990,11 @@ fn part_material(
         let mut keep = Column { iv: out };
         keep.cut(lo, hi);
         let mut iv = keep.iv;
-        iv.extend(thread_material(t, x, y, lo, hi));
+        iv.extend(thread_material(t, x, y, lo, hi, max)?);
         iv.sort_by(|a, b| a.0.total_cmp(&b.0));
         out = iv;
     }
-    out
+    Ok(out)
 }
 
 /// The distance from a removed point inside the part to the part's surface, as the gouge rule
@@ -1124,14 +1164,17 @@ fn cached_part(
     bvh: &Bvh,
     x: f64,
     y: f64,
-    z0: f64,
-    z1: f64,
-) -> Vec<(f64, f64)> {
+    (z0, z1): (f64, f64),
+    max: usize,
+) -> Result<Vec<(f64, f64)>, String> {
     match parts.get_mut(k) {
-        Some(slot) => slot
-            .get_or_insert_with(|| part_material(threads, bvh, x, y, z0, z1))
-            .clone(),
-        None => part_material(threads, bvh, x, y, z0, z1),
+        Some(Some(v)) => Ok(v.clone()),
+        Some(slot) => {
+            let v = part_material(threads, bvh, x, y, z0, z1, max)?;
+            *slot = Some(v.clone());
+            Ok(v)
+        }
+        None => part_material(threads, bvh, x, y, z0, z1, max),
     }
 }
 
@@ -1255,12 +1298,87 @@ fn merge(mut v: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
     out
 }
 
+/// `[u, v]` split at the cut points inside it.
+fn split_at(u: f64, v: f64, cuts: &[f64]) -> Vec<(f64, f64)> {
+    let mut at: Vec<f64> = cuts.iter().copied().filter(|&t| u < t && t < v).collect();
+    at.sort_by(f64::total_cmp);
+    let mut out = Vec::with_capacity(at.len() + 1);
+    let mut from = u;
+    for t in at {
+        out.push((from, t));
+        from = t;
+    }
+    out.push((from, v));
+    out
+}
+
+/// More runs of uncovered cells than this make the region `unsupported`.
+const MAX_UNCOVERED_RUNS: usize = 1 << 22;
+
+/// The columns the X and Y rays found gouged, as runs of cell indices per ray row: X rays by
+/// their row `j` (runs of `i`), Y rays by their column `i` (runs of `j`); each run is kept as
+/// its first index mapped to its last.
+#[derive(Debug, Default)]
+struct Uncovered {
+    rows: [BTreeMap<i64, BTreeMap<i64, i64>>; 2],
+    runs: usize,
+}
+
+impl Uncovered {
+    /// Adds a ray's cells.
+    fn add(&mut self, axis: usize, row: i64, cells: &[i64]) -> Result<(), String> {
+        let Some(rows) = self.rows.get_mut(axis) else {
+            return Ok(());
+        };
+        for &i in cells {
+            let runs = rows.entry(row).or_default();
+            let before = runs.range(..=i).next_back().map(|(&lo, &hi)| (lo, hi));
+            if before.is_some_and(|(_, hi)| hi >= i) {
+                continue;
+            }
+            let after = runs.remove(&(i.saturating_add(1)));
+            let (lo, hi) = match before {
+                Some((lo, hi)) if hi.saturating_add(1) == i => (lo, after.unwrap_or(i)),
+                _ => {
+                    self.runs += 1;
+                    (i, after.unwrap_or(i))
+                }
+            };
+            if after.is_some() {
+                self.runs = self.runs.saturating_sub(1);
+            }
+            runs.insert(lo, hi);
+            if self.runs > MAX_UNCOVERED_RUNS {
+                return Err(format!(
+                    "the thread region's horizontal rays found more than {MAX_UNCOVERED_RUNS} runs of gouged columns"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether a ray found the column `(i, j)` gouged.
+    fn holds(&self, i: i64, j: i64) -> bool {
+        let has = |axis: usize, row: i64, k: i64| {
+            self.rows
+                .get(axis)
+                .and_then(|r| r.get(&row))
+                .and_then(|runs| runs.range(..=k).next_back())
+                .is_some_and(|(_, &hi)| hi >= k)
+        };
+        has(0, j, i) || has(1, i, j)
+    }
+}
+
 /// What one horizontal ray found, merged in ray order by [`RegionLog::horizontal`].
 #[derive(Debug, Default)]
 struct RayOut {
     gouges: Vec<(u32, f64, [f64; 3])>,
     ramps: Vec<(u32, f64, f64, [f64; 3])>,
     spindle_off: Vec<(u32, f64, [f64; 3])>,
+    /// The cells along the ray (by index `⌊t / cell⌋`) where a removed stretch lies deeper
+    /// than the gouge limit: their columns are not covered.
+    uncovered: Vec<i64>,
     error: Option<String>,
     exhausted: bool,
 }
@@ -1317,7 +1435,13 @@ fn ray_judge(
         let q = th.pitch / (TAU * d);
         l.max((1.0 + q * q).sqrt())
     });
-    let mut deepest: BTreeMap<u32, f64> = BTreeMap::new();
+    // The ring radii along the ray: the part's material changes its source there (thread or
+    // mesh), so a search never spans one.
+    let edges: Vec<f64> = ring_spans(threads, axis, a, z, None)
+        .into_iter()
+        .flat_map(|(u, v)| [u, v])
+        .collect();
+    let c = log.cell;
     for (e, b) in log.entries.iter().zip(boxes) {
         if ray.is_empty() {
             break;
@@ -1397,20 +1521,35 @@ fn ray_judge(
                                 out.spindle_off.push((tag, ov, at));
                             }
                         }
+                        let depth = |t: f64| {
+                            let p = point(t);
+                            if is_part(threads, &part, p, t) {
+                                gouge_distance(threads, bvh, p)
+                            } else {
+                                0.0
+                            }
+                        };
                         for &(ru, rv) in &removed {
-                            let thr = deepest.get(&tag).map_or(gouge_tol, |d| d.max(gouge_tol));
-                            let (d, t) = max_distance(ru, rv, thr, lip, budget, &|t| {
-                                let p = point(t);
-                                if is_part(threads, &part, p, t) {
-                                    gouge_distance(threads, bvh, p)
-                                } else {
-                                    0.0
+                            // Each side of a ring edge is decided against the limit itself, as
+                            // the Z columns are; a gouge then uncovers every cell in which it
+                            // passes the limit.
+                            for (su, sv) in split_at(ru, rv, &edges) {
+                                let (d, t) = max_distance(su, sv, gouge_tol, lip, budget, &depth);
+                                if d <= gouge_tol {
+                                    continue;
                                 }
-                            });
-                            if d > gouge_tol {
-                                let e = deepest.entry(tag).or_insert(0.0);
-                                *e = e.max(d);
                                 out.gouges.push((tag, d, point(t)));
+                                let (i0, i1) = ((su / c).floor() as i64, (sv / c).floor() as i64);
+                                for i in i0..=i1 {
+                                    let (u, v) = (su.max(i as f64 * c), sv.min((i + 1) as f64 * c));
+                                    if v >= u
+                                        && out.uncovered.last() != Some(&i)
+                                        && max_distance(u, v, gouge_tol, lip, budget, &depth).0
+                                            > gouge_tol
+                                    {
+                                        out.uncovered.push(i);
+                                    }
+                                }
                             }
                         }
                     }
@@ -1429,6 +1568,145 @@ mod tests {
     /// A search that needs more than `MAX_STEPS` bisections does not return its best value as
     /// an answer: it empties the budget, which the region reports as `unsupported`. Here the
     /// function is 0 over a stretch so long that the 1-Lipschitz bound cannot settle it.
+    /// One X ray through a gouge that runs along it over several cells (review of #459): a
+    /// tooth of crest radius 1.6 on an arc of radius 1.45 reaches x = 13.05, 0.05 mm into a slab
+    /// from x = 13. The ray at the crest's height finds the gouge and names every cell along it
+    /// in which the gouge passes the limit (x from 13.00 to 13.06: cells 650 to 652), not only
+    /// the cell of its deepest point.
+    #[test]
+    fn a_ray_uncovers_every_cell_its_gouge_passes_the_limit_in() {
+        let mill = crate::thread::MillData {
+            d: 3.2,
+            form_angle: 60.0,
+            crest_flat: Some(0.125),
+            crest_r: None,
+            teeth: 1,
+            pitch: None,
+            neck_d: 2.0,
+            neck_len: 15.0,
+            shank_d: 4.0,
+        };
+        let mut log = RegionLog::new(
+            0.02,
+            u64::MAX,
+            256,
+            BTreeMap::from([(2, mill.shape().expect("a valid mill"))]),
+        );
+        let h = Helix {
+            cx: 10.0,
+            cy: 10.0,
+            e: 1.45,
+            alpha0: -0.3,
+            sweep: 0.6,
+            z0: -2.0,
+            k: 0.0,
+        };
+        log.record_mill(2, MillPath::Helix(h, 0.0), 1, true, 90.0);
+        // The slab x ∈ [13, 20], y ∈ [0, 20], z ∈ [−5, 0].
+        let v = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+        let verts = vec![
+            v(13.0, 0.0, -5.0),
+            v(20.0, 0.0, -5.0),
+            v(20.0, 20.0, -5.0),
+            v(13.0, 20.0, -5.0),
+            v(13.0, 0.0, 0.0),
+            v(20.0, 0.0, 0.0),
+            v(20.0, 20.0, 0.0),
+            v(13.0, 20.0, 0.0),
+        ];
+        let tris = vec![
+            [0, 2, 1],
+            [0, 3, 2],
+            [4, 5, 6],
+            [4, 6, 7],
+            [0, 1, 5],
+            [0, 5, 4],
+            [1, 2, 6],
+            [1, 6, 5],
+            [2, 3, 7],
+            [2, 7, 6],
+            [3, 0, 4],
+            [3, 4, 7],
+        ];
+        let bvh = Bvh::new(&pathcraft_mesh::Mesh::new(verts, tris).expect("a valid mesh"));
+        let all = f64::INFINITY;
+        let boxes = [Some([-all, all, -all, all, -all, all])];
+        let budget = Cell::new(RAY_EVALS);
+        // The crest's middle lies 0.0625 + 0.6·tan 30° ≈ 0.409 mm above the tip.
+        let out = ray_judge(
+            &log,
+            &boxes,
+            (0, 10.01, -1.6),
+            (0.0, 20.0),
+            true,
+            (Vec3::new(0.0, 0.0, -5.0), Vec3::new(20.0, 20.0, 0.0)),
+            &bvh,
+            &[],
+            (0.01, 0.001),
+            &budget,
+        );
+        assert!(out.error.is_none() && !out.exhausted, "{out:?}");
+        assert_eq!(out.gouges.len(), 1, "{out:?}");
+        assert!((0.045..=0.05).contains(&out.gouges[0].1), "{out:?}");
+        assert_eq!(out.uncovered, vec![650, 651, 652], "{out:?}");
+    }
+
+    /// The (move, tile) pairs are capped: a log past its cap ([`MAX_TILE_REFS`], here 144) is
+    /// `unsupported` and keeps no tile lists (review of #459). A circle of radius 5, grown by the
+    /// shank's 2 mm, reaches 12 × 12 tiles of 1.28 mm, so the second passes the cap.
+    #[test]
+    fn the_tile_lists_are_capped() {
+        let mill = crate::thread::MillData {
+            d: 3.2,
+            form_angle: 60.0,
+            crest_flat: Some(0.125),
+            crest_r: None,
+            teeth: 1,
+            pitch: None,
+            neck_d: 2.0,
+            neck_len: 15.0,
+            shank_d: 4.0,
+        };
+        let mut log = RegionLog::new(
+            0.02,
+            u64::MAX,
+            256,
+            BTreeMap::from([(2, mill.shape().expect("a valid mill"))]),
+        );
+        let h = Helix {
+            cx: 0.0,
+            cy: 0.0,
+            e: 5.0,
+            alpha0: 0.0,
+            sweep: 1.0,
+            z0: 0.0,
+            k: 0.0,
+        };
+        log.tile_cap = 144;
+        log.record_mill(2, MillPath::Helix(h, 0.0), 1, true, 90.0);
+        assert!(log.overflow.is_none() && log.tile_refs == 144);
+        log.record_mill(2, MillPath::Helix(h, 0.0), 2, true, 90.0);
+        let why = log.overflow.clone().expect("an overflow");
+        assert!(why.contains("more than 144 times"), "{why}");
+        assert!(log.by_tile.is_empty() && log.region.is_empty());
+        assert!(log.active());
+    }
+
+    /// Runs of uncovered cells merge when they touch, and a lookup finds every cell of a run
+    /// and no other.
+    #[test]
+    fn uncovered_runs_merge_and_answer_lookups() {
+        let mut u = Uncovered::default();
+        u.add(0, 7, &[3, 5, 4, 9, 4]).expect("within the cap");
+        u.add(1, 2, &[-1]).expect("within the cap");
+        assert_eq!(u.runs, 3);
+        for i in 0..12 {
+            assert_eq!(u.holds(i, 7), (3..=5).contains(&i) || i == 9, "{i}");
+            assert!(!u.holds(i, 8));
+        }
+        assert!(u.holds(2, -1) && !u.holds(2, 0) && !u.holds(3, -1));
+    }
+
     #[test]
     fn a_search_past_its_step_cap_empties_the_budget() {
         let budget = Cell::new(u64::MAX);

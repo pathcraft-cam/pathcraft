@@ -50,7 +50,7 @@ fn a_threads_material_along_a_column_is_exact() {
             {
                 let th = 0.7 + i as f64;
                 let (x, y) = (1.0 + r * m::cos(th), -2.0 + r * m::sin(th));
-                let iv = thread_material(&t, x, y, -8.0, 0.0);
+                let iv = thread_material(&t, x, y, -8.0, 0.0, 256).unwrap();
                 let n = 80_000;
                 for j in 0..n {
                     let z = -8.0 + 8.0 * (j as f64 + 0.5) / n as f64;
@@ -75,7 +75,33 @@ fn a_threads_material_along_a_column_is_exact() {
                 }
             }
             // Outside the ring the wall decides nothing.
-            assert!(thread_material(&t, 1.0 + r1 - 0.01, -2.0, -8.0, 0.0).is_empty());
+            assert!(
+                thread_material(&t, 1.0 + r1 - 0.01, -2.0, -8.0, 0.0, 256)
+                    .unwrap()
+                    .is_empty()
+            );
         }
     }
+}
+
+/// A column crossing more turns than its cap is an error, never a shortened list (review of
+/// #459): 8 turns of an M6×1 against a cap of 4 is refused; against 8 it is answered whole,
+/// nine stretches with the two cut by the ends.
+#[test]
+fn a_column_past_its_turn_cap_is_an_error() {
+    let t = ThreadSpec {
+        axis_point: [0.0, 0.0, 0.0],
+        axis_dir: [0.0, 0.0, 1.0],
+        major_d: 6.0,
+        pitch: 1.0,
+        hand: Hand::Right,
+        kind: ThreadKind::Internal,
+        z_lo: -8.0,
+        z_hi: 0.0,
+        phase_z: 0.0,
+    };
+    let x = 0.5 * (0.5 * t.minor_d() + 3.0);
+    let err = thread_material(&t, x, 0.0, -8.0, 0.0, 4).unwrap_err();
+    assert!(err.contains("more than 4 turns"), "{err}");
+    assert_eq!(thread_material(&t, x, 0.0, -8.0, 0.0, 8).unwrap().len(), 9);
 }

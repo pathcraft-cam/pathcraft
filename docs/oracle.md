@@ -809,26 +809,30 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
      `L = √(1 + (P / 2πd)²)`, `d` the ray's distance from the thread's axis (taken as at least
      1e-3 mm: a ray that close to the axis meets no thread wall, whose radii start at `D₁/2`).
      Where the thread stops deciding (the ring's radii) the part's material switches from the
-     thread to the mesh, and the depth can jump there; the search's Lipschitz bound does not hold
-     across such a jump, so a gouge confined to a sliver at a ring's edge could be measured
-     short. The rays are
-     judged one by one, each with its own evaluation budget, in parallel and merged in ray
-     order, so the report does not depend on the threads.
+     thread to the mesh and the depth can jump, so a removed stretch is split there and each
+     side searched on its own. Each piece is decided against `tol.gouge` itself; a gouge
+     uncovers every column in whose cell it passes the limit. The rays are judged one by one,
+     each with its own evaluation budget, in parallel and merged in ray order, so the report
+     does not depend on the threads.
    - **Leftover** (Z rays). Stock outside the part, beyond the allowance, is leftover when it
      lies more than `tol.leftover` from the surface, measured as the axial distance times
      `cos λ`, never overstated.
    - **Not yet excused.** The achievable surface of `W` closed by the tooth's section is not
      applied until M5.42b: a tooth whose crest does not fill the ISO root leaves its corners as
      reported leftover (a warning).
-   - **Coverage** counts the region's columns, by area, with the main grid's cells. The removed
-     volume is the Z rays'.
+   - **Coverage** counts the region's columns inside the stock, by area, with the main grid's
+     cells; a column is covered when no ray finds it gouged and it holds no leftover. The
+     removed volume is the Z rays'.
    - **Spindle and ramp** (all three directions). A thread mill's move whose teeth remove
      material with the spindle off is `spindle_off_cut`. One that descends steeper than the
      tool's `max_ramp_angle` (§2 step 3; 0° for a tool that does not cut at its centre) while
      its teeth remove material is `ramp_angle`, so a thread mill program needs
      `max_ramp_angle` at or above its helices' angle.
    - **Bounds.** A judgement past its evaluation budget is `unsupported`, so a faulty program
-     ends with findings in bounded time.
+     ends with findings in bounded time. Memory is bounded the same way: a column whose thread
+     wall crosses it more than `dexel_intervals_max` times, more (move, tile) pairs than the
+     region keeps, or more runs of ray-gouged columns than it keeps, is `unsupported`, never a
+     shortened answer.
 
 6. **Neck and holder** (Z rays). The neck and the shank do not cut. Any stock interval that
    meets their swept interval, as the stock stood before the move, by more than

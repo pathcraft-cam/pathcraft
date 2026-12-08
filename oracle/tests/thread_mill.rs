@@ -878,38 +878,10 @@ fn the_report_is_the_same_on_one_thread_and_on_four() {
 /// X and Y rays cross it and report the gouge at the step's line.
 #[test]
 fn a_sideways_nick_between_the_z_columns_is_reported_by_the_horizontal_rays() {
-    // A crest 0.10 mm wide, narrower than the root's 0.125 mm: its flanks stand about 0.011 mm
-    // off the thread's, so the step reaches past `tol.gouge` at the root alone.
-    let mut inp = setup();
-    inp.tools.insert(2, mill(3.2, 0.10, 2.0, 4.0));
-    let e = 1.4;
-    let z0 = 0.5 - (0.05 + 0.6 * m::tan(PI / 6.0)) - (depth() + 1.0);
-    let (c45, s45) = (m::cos(PI / 4.0), m::sin(PI / 4.0));
-    let delta = 0.0108;
-    let mut prog = thread_program(e, 1.0, z0, 2, &[]);
-    // Before the program's exit: the partial turn and the nick.
-    let exit = prog
-        .iter()
-        .position(|l| *l == format!("G1 X{}", f(CX)))
-        .unwrap();
-    let z1 = z0 + 2.0 + 0.125;
-    let at = |r: f64| (f(CX + r * c45), f(CY + r * s45));
-    let (ax, ay) = at(e);
-    let (nx, ny) = at(e + delta);
-    let nick = format!("G1 X{nx} Y{ny}");
-    prog.splice(
-        exit..exit,
-        [
-            format!("G3 X{ax} Y{ay} Z{} I{} J0", f(z1), f(-e)),
-            nick.clone(),
-            format!("G1 X{ax} Y{ay}"),
-            format!("G1 Y{}", f(CY)),
-        ],
-    );
+    let (prog, inp, nick, (cx, cy)) = nick_program(true);
     // No column centre lies where the nick is deeper than `tol.gouge`: inside the tooth's crest
     // disc at the stepped-out position and more than 0.01 mm beyond r₂ (the crescent's shallow
     // ends along the cylinder hold columns, but not deep enough to be a gouge).
-    let (cx, cy) = (nx.parse::<f64>().unwrap(), ny.parse::<f64>().unwrap());
     let c = 0.02;
     for i in 590..630 {
         for j in 590..630 {
@@ -932,6 +904,93 @@ fn a_sideways_nick_between_the_z_columns_is_reported_by_the_horizontal_rays() {
     );
     let d = deepest(&r);
     assert!((0.0104..=0.0109).contains(&d), "{d}");
+}
+
+/// The program of the sideways nick: two turns, the tooth (its crest 0.10 mm wide, narrower than
+/// the root's 0.125 mm, so its flanks stand about 0.011 mm off the thread's) then follows the
+/// helix a further 45° and, with `nick`, steps 0.0108 mm out along that direction and back.
+/// Returns the program, the input, the nick's line and the stepped-out position.
+fn nick_program(nick: bool) -> (Vec<String>, VerifyInput, String, (f64, f64)) {
+    let mut inp = setup();
+    inp.tools.insert(2, mill(3.2, 0.10, 2.0, 4.0));
+    let e = 1.4;
+    let z0 = 0.5 - (0.05 + 0.6 * m::tan(PI / 6.0)) - (depth() + 1.0);
+    let (c45, s45) = (m::cos(PI / 4.0), m::sin(PI / 4.0));
+    let delta = 0.0108;
+    let mut prog = thread_program(e, 1.0, z0, 2, &[]);
+    // Before the program's exit: the partial turn and the nick.
+    let exit = prog
+        .iter()
+        .position(|l| *l == format!("G1 X{}", f(CX)))
+        .unwrap();
+    let z1 = z0 + 2.0 + 0.125;
+    let at = |r: f64| (f(CX + r * c45), f(CY + r * s45));
+    let (ax, ay) = at(e);
+    let (nx, ny) = at(e + delta);
+    let step = format!("G1 X{nx} Y{ny}");
+    let mut moves = vec![format!("G3 X{ax} Y{ay} Z{} I{} J0", f(z1), f(-e))];
+    if nick {
+        moves.push(step.clone());
+        moves.push(format!("G1 X{ax} Y{ay}"));
+    }
+    moves.push(format!("G1 Y{}", f(CY)));
+    prog.splice(exit..exit, moves);
+    let p = (nx.parse::<f64>().unwrap(), ny.parse::<f64>().unwrap());
+    (prog, inp, step, p)
+}
+
+/// A gouge at a ring's edge, seen only by the X and Y rays (review of #459): the nick's
+/// crescent lies just past r₂, and the rays' removed stretches run from the root inside the ring
+/// into the mesh's material outside it; each side of the edge is decided on its own. The nick is
+/// reported, and the columns in which it passes `tol.gouge` are uncovered: coverage drops by
+/// five columns against the same program without the nick. (The unit test
+/// `a_ray_uncovers_every_cell_its_gouge_passes_the_limit_in` checks one ray's cells.)
+#[test]
+fn a_gouge_at_a_ring_edge_uncovers_every_column_it_reaches() {
+    let (prog, inp, nick, _) = nick_program(true);
+    let with = run(&prog, &inp);
+    assert_eq!(lines_of(&with, code::GOUGE), vec![line_of(&prog, &nick)]);
+    let (prog, inp, _, _) = nick_program(false);
+    let without = run(&prog, &inp);
+    assert_eq!(without.count(code::GOUGE), 0, "{:?}", blocks(&without));
+    // The stock is 20 × 20 mm; a column is 0.02 × 0.02 mm.
+    let drop = (without.metrics.coverage_pct - with.metrics.coverage_pct) / 100.0 * 400.0 / 4e-4;
+    eprintln!("columns uncovered by the nick: {drop}");
+    assert!((4.5..60.0).contains(&drop), "{drop}");
+}
+
+/// Cells of the thread region outside the stock's XY are no columns (review of #459, B3c):
+/// coverage counts the stock alone. An external thread 0.05 mm shallow leaves leftover over the
+/// ring; the coverage is then the stock's area less the leftover area, within the cells along
+/// the stock's edge, where the main grid and the region meet.
+#[test]
+fn coverage_counts_no_region_cell_outside_the_stock() {
+    let r = thread_case(
+        6.0,
+        1.0,
+        ThreadKind::External,
+        mill(3.2, 0.25, 2.0, 4.0),
+        -0.05,
+    );
+    assert_eq!(r.count(code::GOUGE), 0, "{:?}", blocks(&r));
+    let area: f64 = r
+        .findings
+        .iter()
+        .filter(|f| f.code == code::UNEXPECTED_LEFTOVER)
+        .filter_map(|f| {
+            let m = f.message.split(": ").nth(1)?;
+            m.split(" mm²").next()?.trim().parse::<f64>().ok()
+        })
+        .sum();
+    assert!(area > 1.0, "{area}: {:?}", blocks(&r));
+    // The stock is the stud's bounding square, 6 × 6 mm.
+    let expect = 100.0 * (1.0 - area / 36.0);
+    eprintln!("coverage {} %, expected {expect} %", r.metrics.coverage_pct);
+    assert!(
+        (r.metrics.coverage_pct - expect).abs() < 0.5,
+        "{} against {expect}",
+        r.metrics.coverage_pct
+    );
 }
 
 /// Coverage and leftover count every column (review of #459): a gouged column is not

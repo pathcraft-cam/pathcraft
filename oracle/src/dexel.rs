@@ -83,14 +83,21 @@ impl Column {
 
 /// The intervals of `[z0, z1]` where the thread's wall makes the column at `(x, y)` part
 /// material, exactly. The column must lie in the thread's ring (the caller restricts `[z0, z1]`
-/// to the thread's Z range), and the thread must have passed [`ThreadSpec::check`], which
-/// bounds its turns; the loop is capped at that bound besides. For a column outside the ring
-/// the wall decides nothing and the result is empty.
-pub fn thread_material(spec: &ThreadSpec, x: f64, y: f64, z0: f64, z1: f64) -> Vec<(f64, f64)> {
+/// to the thread's Z range). A stretch that crosses more than `max` turns is an error (the
+/// region's `unsupported`), never a shortened answer. For a column outside the ring the wall
+/// decides nothing and the result is empty.
+pub fn thread_material(
+    spec: &ThreadSpec,
+    x: f64,
+    y: f64,
+    z0: f64,
+    z1: f64,
+    max: usize,
+) -> Result<Vec<(f64, f64)>, String> {
     let (r, th, _) = spec.cylindrical([x, y, 0.0]);
     let (r1, r2) = (0.5 * spec.minor_d(), 0.5 * spec.major_d);
     if z1.is_nan() || z0.is_nan() || z1 <= z0 || r < r1 || r > r2 {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let p = spec.pitch;
     // Within one period centred on a minor flat (s′ in [−P/2, P/2)), the set where W(s′) ≤ r is
@@ -108,8 +115,13 @@ pub fn thread_material(spec: &ThreadSpec, x: f64, y: f64, z0: f64, z1: f64) -> V
     let (s0, s1) = (z0 + offset, z1 + offset);
     let mut inside_w: Vec<(f64, f64)> = Vec::new();
     let k0 = ((s0 - a) / p).floor() as i64 - 1;
-    let k1 = (((s1 + a) / p).ceil() as i64 + 1)
-        .min(k0.saturating_add(crate::thread::MAX_TURNS as i64 + 4));
+    let k1 = ((s1 + a) / p).ceil() as i64 + 1;
+    // Four more than the turns inside: one period of slack at each end, each widened by one.
+    if usize::try_from(k1.saturating_sub(k0)).map_or(true, |n| n > max.saturating_add(4)) {
+        return Err(format!(
+            "a thread-region column crosses more than {max} turns of the thread"
+        ));
+    }
     let mut k = k0;
     while k <= k1 {
         let c = k as f64 * p;
@@ -121,7 +133,7 @@ pub fn thread_material(spec: &ThreadSpec, x: f64, y: f64, z0: f64, z1: f64) -> V
     }
     match spec.kind {
         // Internal: material where W ≤ r.
-        ThreadKind::Internal => inside_w,
+        ThreadKind::Internal => Ok(inside_w),
         // External: material where W ≥ r, the complement within [z0, z1].
         ThreadKind::External => {
             let mut out = Vec::new();
@@ -135,7 +147,7 @@ pub fn thread_material(spec: &ThreadSpec, x: f64, y: f64, z0: f64, z1: f64) -> V
             if z1 > at {
                 out.push((at, z1));
             }
-            out
+            Ok(out)
         }
     }
 }
