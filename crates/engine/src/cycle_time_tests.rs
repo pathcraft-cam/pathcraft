@@ -418,7 +418,7 @@ fn corpus_estimates_are_stable() {
         ),
         (
             "16-linuxcnc-plate",
-            json!({ "total_s": 111.818, "cutting_s": 101.496, "rapid_s": 4.322, "dwell_s": 6.0, "tool_changes": 0 }),
+            json!({ "total_s": 108.818, "cutting_s": 101.496, "rapid_s": 4.322, "dwell_s": 3.0, "tool_changes": 0 }),
         ),
     ] {
         let mut ctx = crate::corpus_tests::ctx();

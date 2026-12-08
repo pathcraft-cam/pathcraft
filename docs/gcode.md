@@ -129,7 +129,8 @@ is a documented divergence between controllers; a post that ignores one can cras
    smoothing [V]. GRBL rejects G64 (not supported, error 20) [V] GR-CMD, GR-IF. **Never emit
    G64; emit G61 only where documented as exact path (LinuxCNC, Mach3/4; §1, D29).**
 5. **Arc IJK mode.** Mach3 and Mach4 may be configured absolute [V]. GRBL, grblHAL and FluidNC
-   support only G91.1 [V]. Centroid, UCCNC and MASSO have no G90.1/G91.1 words [V, absence], so
+   support only G91.1 [V] (FluidNC: ESP32 lists G91.1 alone; FNC-G names the modal group
+   without its members). Centroid, UCCNC and MASSO have no G90.1/G91.1 words [V, absence], so
    emitting G91.1 there may error [U]. **Emit G91.1 only where it is listed.**
 6. **Canned cycles.**
    - GRBL 1.1 rejects them with error 20 [V] GR-WIKI, GR-IF.
@@ -142,8 +143,8 @@ is a documented divergence between controllers; a post that ignores one can cras
 
    | Syntax | Where it works |
    |---|---|
-   | `( )` | NIST, LinuxCNC, Mach3, grblHAL, UCCNC, MASSO, ESP32 [V] |
-   | `;` | LinuxCNC, grblHAL, Centroid, Smoothie, ESP32 [V] |
+   | `( )` | NIST, LinuxCNC, Mach3, grblHAL, UCCNC, MASSO, ESP32, FluidNC [V] FNC-G |
+   | `;` | LinuxCNC, grblHAL, Centroid, Smoothie, ESP32, FluidNC [V] FNC-G |
    | `//` | Mach3 [V] |
 
    Centroid does not document `( )`, and UCCNC uses `;` as a function argument separator.
@@ -158,6 +159,39 @@ is a documented divergence between controllers; a post that ignores one can cras
 10. **G0 is not always rapid.** Marlin aliases G0 to G1 [V].
 11. **M30 side effects.** It may return to machine origin in Carbide Motion [V]. Use a safe Z
     before M30 [J].
+12. **M6 on FluidNC sets S to 0.** When M6 changes T within the spindle's range of tool
+    numbers, "the S value is set to 0" and the spindle's enable signal stays on; a T in another
+    spindle's range stops the old spindle, and the new one "waits for an M3 or M4 and an S
+    value"; with the same T "nothing happens" [V] FNC-SP. M6 may also run a macro (`m6_macro`)
+    or a tool changer (`atc`) from the machine's configuration [V] FNC-SP, FNC-ATC. **After M6,
+    write M3/M4 with an S word again.** M61 sets the tool number without a change [V] FNC-G.
+13. **FluidNC facts the FluidNC profile rests on** (`Profile::fluidnc` in `crates/gcode`;
+    [oracle.md](oracle.md) §2 step 1).
+    - It starts in millimetres, in G54; its documented modal line is `G0 G54 G17 G21 G90 G94`
+      [V] FNC-G.
+    - Centre-format arcs take a P word for the number of turns; an arc that cannot be fitted to
+      its points is error 33, with no tolerance given [V] FNC-G. `arc_tolerance_mm` (0.001 to
+      1.0, default 0.002) is how closely the line segments FluidNC cuts an arc into follow it,
+      not a check of the radius [V] FNC-CFG. The page has a heading for radius-format arcs and
+      no text under it.
+    - `(MSG text)` echoes the text: `MSG` and the character after it are stripped [V] FNC-G
+      (Grbl_Esp32 documents `(MSG, text)` [V] ESP32).
+    - Listed: G0–G4, G10 L2/L20, G17–G21, G28, G28.1, G30, G38.2–G38.9, G40, G43.1, G49, G53,
+      G54–G59.3, G90, G91, G92, G92.1, G93, G94, M0, M2, M30, M3–M9, M7.1, M8.1, M61–M67,
+      M70–M73 [V] FNC-G; M56 [V] FNC-CFG. Not listed: G61, G61.1, G64, G80, G90.1, G91.1, G95,
+      G98, G99, M1, M60 [V, absence] FNC-G. ESP32 lists G61 ("Path Control Modes", no meaning
+      given), G80 and G91.1; FNC-EXP names G80 as the motion mode "None".
+    - `G53 X20` is described as a "G0 move" [V] FNC-G; what a G53 block without G0/G1 does while
+      G1 is modal is not stated [U].
+    - F is 0 at startup and a feed move without a feed is an error; G93 needs an F on every
+      G1/G2/G3 line [V] FNC-G.
+    - Parameters (`#1`, `#<name>`), expressions (`[ ]`) and O-word flow control are supported
+      [V] FNC-EXP; lines starting with `$` are commands, `&` separates commands in a config
+      macro [V] FNC-MAC; an S word may be a `:`-separated sequence [V] FNC-G.
+    - `%` at the start and the end does nothing; one in between ends the file [V] FNC-G.
+    - A laser is a spindle type: M3 is constant power, M4 dynamic power, and it is off when
+      idle or in a rapid [V] FNC-SP.
+    - The longest accepted line is not stated [U].
 
 ## 3. Lexical layer
 
@@ -185,7 +219,8 @@ is a documented divergence between controllers; a post that ignores one can cras
   - `( … )`: an unclosed `(` at end of line is an error, and a `(` nested inside a comment is an
     error [V] NIST §3.3.4.
   - `;` runs to the end of the line [V] LC-OV, except inside parentheses [V] LC-OV.
-  - `(MSG, …)` is surfaced as a message [V] NIST.
+  - `(MSG, …)` is surfaced as a message [V] NIST. The FluidNC profile also reads `(MSG …)`,
+    `MSG` and one character of any kind, in parentheses only [V] FNC-G.
   - Optional dialects: `//` (Mach3 [V]) and `:` (Centroid visible comment [V]).
   - Comments are preserved in the AST for round-tripping.
 - **Numbers.** `[+-]? digits* ('.' digits*)?` with at least one digit. No exponent [V] NIST
@@ -262,7 +297,7 @@ profile can mark a code "unsupported", which gives an error.
    [V] LC-G, NIST.
 4. **Group 0 plus group 1** on one line, both using axis words, is an error [V] NIST §3.4.
 5. **G53** applies to its line only, needs G0 or G1, and is an error with G41/G42 active [V]
-   LC-G.
+   LC-G. The FluidNC profile needs the G0 or G1 in the G53 block itself (§2 item 13).
 6. **G2/G3.**
    - The plane determines the axis and offset pairs: G17 → X Y with I J; G18 → X Z with I K;
      G19 → Y Z with J K [V] NIST.
@@ -276,7 +311,10 @@ profile can mark a code "unsupported", which gives an error.
    - Also error if G90.1 is active and an offset is missing [V] LC-G.
    - R format errors: both plane axes omitted, or end point equal to start point [V] NIST. Warn
      when the sweep is within 165–195° or above 345° [V] NIST.
-   - P word: integer turns. GRBL profile gives an error [V] GR-WIKI.
+   - P word: integer turns. GRBL profile gives an error [V] GR-WIKI; the FluidNC profile reads
+     it [V] FNC-G.
+   - The FluidNC profile uses the NIST tolerance, because FluidNC documents none (§2 item 13),
+     and gives an error for G90.1.
    - Zero radius is an error [J].
 7. **G93** with G1/G2/G3 and no F is an error [V] LC-G. A switch to G94 without F is an error
    per LinuxCNC [V] LC-G (lenient mode: warning).
@@ -315,7 +353,7 @@ The codes are defined in `crates/gcode/src/diag.rs`.
 | E-ARC-R | R arc with no in-plane end point, or end = start | NIST §3.5.3.1 |
 | E-ARC-P | P word on G2/G3 under the GRBL profile | GR-WIKI |
 | E-INVTIME-F | G93 motion without F | LC-G |
-| E-G53 | G53 without G0/G1, or with comp on | LC-G |
+| E-G53 | G53 without G0/G1, or with comp on; on the FluidNC profile, without G0/G1 in its own block | LC-G; FNC-G |
 | E-COMP | G41/G42 or G41.1/G42.1 present | architecture §7 |
 | E-UNITS-MID | G20/G21 changed after motion (configurable), or changed while an F is stored, on every profile: controllers differ on whether F converts at the word or at the move | [J]; oracle.md §2 |
 | E-CONSTRUCT | `#`, `[ ]`, O-words, `*` checksums in v1 | [J] |
@@ -380,6 +418,12 @@ Sources were last checked on 2026-10-22.
 | GR-CONF | GRBL v1.1 Configuration (wiki), `$30`–`$32`: https://github.com/gnea/grbl/wiki/Grbl-v1.1-Configuration |
 | GH-REF | grblHAL G-code & M-code reference: https://grblhal.org/docs/reference/gcode/ |
 | ESP32 | Grbl_Esp32 wiki, Supported GCodes (FluidNC predecessor): https://github.com/bdring/Grbl_Esp32/wiki/Supported-GCodes |
+| FNC-G | FluidNC wiki, Supported Gcodes (checked 2026-12-08, as are the other FNC keys): http://wiki.fluidnc.com/en/features/supported_gcodes |
+| FNC-CFG | FluidNC wiki, Top Level Keys: http://wiki.fluidnc.com/en/config/top_level_config_items |
+| FNC-SP | FluidNC wiki, Spindles: http://wiki.fluidnc.com/en/config/config_spindles |
+| FNC-ATC | FluidNC wiki, Using ATCs with FluidNC: http://wiki.fluidnc.com/en/features/atc |
+| FNC-MAC | FluidNC wiki, Macros: http://wiki.fluidnc.com/en/config/macros |
+| FNC-EXP | FluidNC wiki, GCode Parameters and Expressions: http://wiki.fluidnc.com/en/features/gcode_parameters_expressions |
 | M3-MAN | *Using Mach3Mill*, Rev 1.84: https://www.machsupport.com/wp-content/uploads/2013/02/Mach3Mill_1.84.pdf |
 | M4-MAN | *Mach4 CNC Controller Mill Programming Guide* v1.1 build 3775 (2014): http://www.machsupport.com/wp-content/uploads/2014/05/Mill%20GCode%20Programming.pdf |
 | UC-MAN | UCCNC users manual, manual 1.0047 for software 1.2113: https://www.cncdrive.com/UCCNC/UCCNC_usersmanual.pdf |

@@ -147,6 +147,31 @@ on fresh stock would let a rapid through remaining material pass as a move throu
    RS274NGC, so LinuxCNC; D29), G61 makes the programmed path the cut path, which is the path
    this oracle checks, so the parser does not warn and the oracle accepts it. `W-LIMIT` (warnings
    past the parser's cap) blocks too, because the warnings it hides could be any of these.
+
+   **The FluidNC profile** (`gcode::Profile::fluidnc`; its values are the owner's, D94). It
+   holds what FluidNC's documentation states ([gcode.md](gcode.md) §2 items 12
+   and 13) and gives an error for everything else; the tests are `fluidnc_*` in
+   `crates/gcode/src/tests.rs` and `oracle/tests/fluidnc.rs`.
+
+   | Value | Set to | Source and reason |
+   |---|---|---|
+   | Arc radius tolerance | **0.002 mm**, 0.0002 in | The NIST value, as on the other profiles. FluidNC documents no limit: `arc_tolerance_mm` is the accuracy of its arc segments, and error 33 has no number. The posts guarantee 0.001 mm (§3), so the margin is the same as on GRBL. |
+   | I/J mode | incremental only: G91.1 read, G90.1 an error | Grbl_Esp32 lists G91.1 alone; FluidNC's page names the group and no member. |
+   | Arc P word (turns) | read | Documented. |
+   | R-format arcs | read as on every profile (`W-RARC` near 180° and 360°) | The page has the heading and no text; the meaning is taken from RS274NGC, which FluidNC says it follows closely. |
+   | Comments | `( )` and `;`; `(MSG text)` and `(MSG, text)` are messages | Documented. |
+   | M6 | read as a tool change that sets S to 0; the reader zeroes S at every M6, also an S of the M6 block | Documented: S is set to 0 when T changes within the spindle's range. Whether T changed depends on the tool in the spindle at the start, and the order of S and M6 in one block is not stated, so both read as the worse case. A macro or tool changer that M6 runs from the machine's configuration is not seen, as on RS274NGC. |
+   | G53 | needs G0 or G1 in its block | `G53 X20` is documented as a "G0 move"; under modal G1 the reader would otherwise have to guess. |
+   | Units before G20/G21 | mm, with `W-NOUNITS` (a block finding) | Documented start-up state. |
+   | Line length warning | 70 characters | Not documented; PathCraft's limit for the GRBL family. |
+   | G93, M7 | read | Documented. |
+   | G80 | read | Grbl_Esp32 lists it; FluidNC's parameter page names it as the motion mode "None". |
+   | G61, G61.1, G64, G95, G98/G99, M1, M60 | error | Not listed by FluidNC. Grbl_Esp32 lists G61 without a meaning. |
+   | M7.1, M8.1, M61–M67, M70–M73, M56, G38.x, G43.1, G10, G92; parameters, expressions, O-words, `$` lines, S sequences | error | Documented, but controller state, inputs or program flow the reader cannot judge. |
+
+   Two things the profile cannot see are assumptions about the machine: `arc_tolerance_mm`
+   lets the cut arc lie inside the programmed one by up to that value (0.002 mm by default, at
+   most 1 mm), and an `m6_macro` or `atc` moves the machine during M6.
 1b. **Forward kinematics** (`oracle::fk`, the oracle's own implementation). Every joint-space
    event becomes a `PoseSegment` (tool tip and axis in the workpiece frame). In v1 a move in
    which a rotary joint changes is the `block` finding `unsupported_axis_mode` (step 3), so this
@@ -642,9 +667,9 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 | Analytic: volume | `|V_sim − V_true| ≤ √2·P·cell·d` (P = boundary length, d = depth) and ≤ 1 % | Derived from boundary-cell count. Typical observed error is far smaller. |
 | Analytic: scallop | `h_true − m·cell/2 − e − 1e-4 ≤ h_meas ≤ h_true + 1e-4` (`m` = slope of the stock above the surface at the cusp; `e` = how far the program's chords sag below its curved passes, 0 for straight passes; the `e` term is proposed to the owner) | A cusp between samples is under-measured by at most slope × half cell. Chords lie inside a convex pass, so they cut lower and under-measure the cusp by at most their sag. Hemisphere R25, ball R3, stepover 1.0: `h_true` = 0.0376 mm at the top (test `ball_raster_on_the_hemisphere_matches_the_closed_form_cell_by_cell`). Measured normal to the surface (D54) the band is the same, scaled by `cos θ`; a raster at 0°, 30°, 60° and 75° with the passes 1.0 mm apart along the surface measures the same normal cusp, 0.0420 mm, within it (test `a_ball_raster_leaves_the_same_normal_cusp_on_every_slope_and_covers_it`). |
 | Laser track (`laser_track_mm`) | **0.05 mm** (proposed in M5.11, open for the owner): how far the centre of a burning move may stray from the drawing (§2b) | About a quarter of a diode laser's spot (0.1–0.3 mm) and within desktop-machine repeatability; the sampling adds at most 0.0025 mm. |
-| Tri-dexel cell and ray cap (`tridexel_rays_max`) | the heightmap's cell (**0.05 mm**), at most **16 M rays** in all three directions; above it the cell becomes 0.1 then 0.2 mm (proposed in M5.47, open for the owner: D91) | The Z rays then sit on the heightmap's cell centres, so the two models can agree exactly. 12 B a ray plus the pool of further intervals: a 100 × 100 × 50 mm stock is 8.7 M rays (≈ 104 MB) at 0.05 mm; 300 × 300 × 50 mm needs 0.1 mm (12.4 M rays, ≈ 149 MB). |
-| Intervals per dexel (`dexel_intervals_max`) | **256** (proposed in M5.47, open for the owner: D91) | Far above what a 3-axis program leaves on one ray; past it the run is `unsupported`, never truncated. |
-| Tri-dexel against the heightmap | on every M0–M3 corpus program: the same observations on every feed move and rapid, the same final heights (bit for bit), the three directions agreeing at every lattice point except within **1e-4 mm** of a ray's end, and each direction's removed volume within **2 %** of the heightmap's (proposed in M5.47, open for the owner: D91) | Both models are exact at their sample points, so any difference beyond f32 ends and the 1e-7 mm searches is a defect. The X and Y volumes sample the same solid on other rays, so they differ from the Z volume by their own boundary cells. |
+| Tri-dexel cell and ray cap (`tridexel_rays_max`) | the heightmap's cell (**0.05 mm**), at most **16 M rays** in all three directions; above it the cell becomes 0.1 then 0.2 mm (D91) | The Z rays then sit on the heightmap's cell centres, so the two models can agree exactly. 12 B a ray plus the pool of further intervals: a 100 × 100 × 50 mm stock is 8.7 M rays (≈ 104 MB) at 0.05 mm; 300 × 300 × 50 mm needs 0.1 mm (12.4 M rays, ≈ 149 MB). |
+| Intervals per dexel (`dexel_intervals_max`) | **256** (D91) | Far above what a 3-axis program leaves on one ray; past it the run is `unsupported`, never truncated. |
+| Tri-dexel against the heightmap | on every M0–M3 corpus program: the same observations on every feed move and rapid, the same final heights (bit for bit), the three directions agreeing at every lattice point except within **1e-4 mm** of a ray's end, and each direction's removed volume within **2 %** of the heightmap's (D91) | Both models are exact at their sample points, so any difference beyond f32 ends and the 1e-7 mm searches is a defect. The X and Y volumes sample the same solid on other rays, so they differ from the Z volume by their own boundary cells. |
 | Analytic: hole position | centroid of removed cells within **0.25 × cell** of nominal (planned with the hole-position test, §4; not applied yet) | Digitised-disk centroid error is a small fraction of a cell. |
 
 The oracle reads `cell_mm`, the cap and coarsening, the arc chord fraction, `gouge_mm`,

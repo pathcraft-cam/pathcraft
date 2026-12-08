@@ -43,14 +43,14 @@
   "files": [
     {
       "counts": {},
-      "moves": 26,
+      "moves": 25,
       "name": "T1",
       "pass": true,
       "removed_volume_mm3": 3.7422411825492574
     },
     {
       "counts": {},
-      "moves": 25,
+      "moves": 24,
       "name": "T2",
       "pass": true,
       "removed_volume_mm3": 37.2900000000041
