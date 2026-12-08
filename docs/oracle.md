@@ -808,9 +808,11 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
      bound inside the part and 0 outside it, Lipschitz along the ray with
      `L = √(1 + (P / 2πd)²)`, `d` the ray's distance from the thread's axis (taken as at least
      1e-3 mm: a ray that close to the axis meets no thread wall, whose radii start at `D₁/2`).
-     Where the thread stops deciding (the ring's radii) the part's material switches from the
-     thread to the mesh and the depth can jump, so a removed stretch is split there and each
-     side searched on its own. Each piece is decided against `tol.gouge` itself; a gouge
+     The depth can jump at a thread's ring radii: within its Z range the part's material
+     switches there from the thread to the mesh, and above or below it the wall bound changes
+     form (whether the range's end point is air in the ring). So a removed stretch is split at
+     the radii at every height and each side searched on its own, its end taken on its own
+     side. Each piece is decided against `tol.gouge` itself; a gouge
      uncovers every column in whose cell it passes the limit. The rays are judged one by one,
      each with its own evaluation budget, in parallel and merged in ray order, so the report
      does not depend on the threads.

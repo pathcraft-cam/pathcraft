@@ -392,7 +392,8 @@ impl RegionLog {
                 cancel,
             ) {
                 Ok(u) => uncovered = u,
-                Err(m) => {
+                Err(RayStop::Cancelled(c)) => return Err(c),
+                Err(RayStop::Unsupported(m)) => {
                     out.unsupported = Some(m);
                     return Ok(out);
                 }
@@ -754,7 +755,7 @@ impl RegionLog {
         (gouge_tol, noise): (f64, f64),
         out: &mut RegionResult,
         cancel: &pathcraft_geom::Cancel,
-    ) -> Result<Uncovered, String> {
+    ) -> Result<Uncovered, RayStop> {
         let mut uncovered = Uncovered::default();
         let StockShape::Box { min, max } = *stock else {
             return Ok(uncovered);
@@ -763,18 +764,18 @@ impl RegionLog {
         let k_lo = ((min.z / c - 0.5).ceil() as i64).max(i64::MIN / 4);
         let k_hi = (max.z / c - 0.5).floor() as i64;
         if k_hi < k_lo || k_hi - k_lo > 1_000_000 {
-            return Err(format!(
+            return Err(RayStop::Unsupported(format!(
                 "the stock from z = {} to {} holds no row of horizontal rays at {c} mm, or too many",
                 min.z, max.z
-            ));
+            )));
         }
         let nz = (k_hi - k_lo + 1) as usize;
         let n = (nxc + nyc).saturating_mul(nz);
         if n > self.cap as usize {
-            return Err(format!(
+            return Err(RayStop::Unsupported(format!(
                 "the thread region needs more than {} horizontal rays",
                 self.cap
-            ));
+            )));
         }
         // Each entry's box: XY reach and the tip heights it can cut at (cutters reach up
         // without end; a thread mill's teeth reach `teeth_top` above the tip).
@@ -846,19 +847,21 @@ impl RegionLog {
         const CHUNK: usize = 8192;
         let mut done = 0usize;
         while done < n {
-            cancel.check().map_err(|_| "cancelled".to_string())?;
+            cancel.check().map_err(RayStop::Cancelled)?;
             let len = CHUNK.min(n - done);
             let results = crate::par::map(len, 64, |i| ray(done + i));
             for (axis, row, r) in results {
                 if let Some(m) = r.error {
-                    return Err(m);
+                    return Err(RayStop::Unsupported(m));
                 }
                 if r.exhausted {
-                    return Err(format!(
+                    return Err(RayStop::Unsupported(format!(
                         "a horizontal ray's distance searches passed their budget of {RAY_EVALS} evaluations"
-                    ));
+                    )));
                 }
-                uncovered.add(axis, row, &r.uncovered)?;
+                uncovered
+                    .add(axis, row, &r.uncovered)
+                    .map_err(RayStop::Unsupported)?;
                 for (tag, d, at) in r.gouges {
                     let g = out.gouges.entry(tag).or_insert((0.0, at));
                     if d > g.0 {
@@ -1298,17 +1301,38 @@ fn merge(mut v: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
     out
 }
 
-/// `[u, v]` split at the cut points inside it.
+/// How a horizontal ray stage ends early: cancelled (passed on as such) or unable to judge (the
+/// region's `unsupported`).
+enum RayStop {
+    Cancelled(pathcraft_geom::Cancelled),
+    Unsupported(String),
+}
+
+/// How far a piece split at a ring edge ends short of it, so that each piece's end is
+/// evaluated on its own side of the edge (where `decides` would put the edge point itself on
+/// one side only). The depth is Lipschitz within a piece, so the `2·EDGE_GAP` left out changes
+/// a depth by at most `L·EDGE_GAP`, far inside `DIST_EPS`.
+const EDGE_GAP: f64 = 1e-9;
+
+/// `[u, v]` split at the cut points inside it, each piece ending [`EDGE_GAP`] short of a cut.
 fn split_at(u: f64, v: f64, cuts: &[f64]) -> Vec<(f64, f64)> {
-    let mut at: Vec<f64> = cuts.iter().copied().filter(|&t| u < t && t < v).collect();
+    let mut at: Vec<f64> = cuts
+        .iter()
+        .copied()
+        .filter(|&t| u + EDGE_GAP < t && t < v - EDGE_GAP)
+        .collect();
     at.sort_by(f64::total_cmp);
     let mut out = Vec::with_capacity(at.len() + 1);
     let mut from = u;
     for t in at {
-        out.push((from, t));
-        from = t;
+        if t - EDGE_GAP > from {
+            out.push((from, t - EDGE_GAP));
+        }
+        from = t + EDGE_GAP;
     }
-    out.push((from, v));
+    if v >= from {
+        out.push((from, v));
+    }
     out
 }
 
@@ -1437,8 +1461,11 @@ fn ray_judge(
     });
     // The ring radii along the ray: the part's material changes its source there (thread or
     // mesh), so a search never spans one.
-    let edges: Vec<f64> = ring_spans(threads, axis, a, z, None)
-        .into_iter()
+    // At every height: beyond the thread's Z range the wall bound of `gouge_distance` still
+    // changes form at the radii (whether the range's end point is air in the ring).
+    let edges: Vec<f64> = threads
+        .iter()
+        .flat_map(|th| ring_spans(std::slice::from_ref(th), axis, a, th.z_lo, None))
         .flat_map(|(u, v)| [u, v])
         .collect();
     let c = log.cell;
@@ -1690,6 +1717,84 @@ mod tests {
         assert!(why.contains("more than 144 times"), "{why}");
         assert!(log.by_tile.is_empty() && log.region.is_empty());
         assert!(log.active());
+    }
+
+    /// A stretch split at ring edges ends short of each edge on both sides, so each piece is
+    /// evaluated on its own side; cuts outside the stretch or at its ends change nothing.
+    #[test]
+    fn a_split_at_an_edge_keeps_each_piece_on_its_side() {
+        assert_eq!(split_at(0.0, 1.0, &[]), vec![(0.0, 1.0)]);
+        assert_eq!(split_at(0.0, 1.0, &[-1.0, 0.0, 1.0, 2.0]), vec![(0.0, 1.0)]);
+        let p = split_at(0.0, 1.0, &[0.7, 0.25]);
+        assert_eq!(
+            p,
+            vec![
+                (0.0, 0.25 - EDGE_GAP),
+                (0.25 + EDGE_GAP, 0.7 - EDGE_GAP),
+                (0.7 + EDGE_GAP, 1.0)
+            ]
+        );
+    }
+
+    /// A cancel during the ray stage, which runs first in the judgement, is returned as
+    /// `Cancelled`, never as an `unsupported` result (review of #459).
+    #[test]
+    fn a_cancel_in_the_ray_stage_is_a_cancel() {
+        let mill = crate::thread::MillData {
+            d: 3.2,
+            form_angle: 60.0,
+            crest_flat: Some(0.125),
+            crest_r: None,
+            teeth: 1,
+            pitch: None,
+            neck_d: 2.0,
+            neck_len: 15.0,
+            shank_d: 4.0,
+        };
+        let mut log = RegionLog::new(
+            0.02,
+            u64::MAX,
+            256,
+            BTreeMap::from([(2, mill.shape().expect("a valid mill"))]),
+        );
+        let h = Helix {
+            cx: 10.0,
+            cy: 10.0,
+            e: 1.4,
+            alpha0: 0.0,
+            sweep: 1.0,
+            z0: -2.0,
+            k: 0.0,
+        };
+        log.record_mill(2, MillPath::Helix(h, 0.0), 1, true, 90.0);
+        let v = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+        let verts = vec![
+            v(0.0, 0.0, -5.0),
+            v(1.0, 0.0, -5.0),
+            v(0.0, 1.0, -5.0),
+            v(0.0, 0.0, -4.0),
+        ];
+        let tris = vec![[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]];
+        let bvh = Bvh::new(&pathcraft_mesh::Mesh::new(verts, tris).expect("a valid mesh"));
+        let stock = StockShape::Box {
+            min: Vec3::new(0.0, 0.0, -5.0),
+            max: Vec3::new(20.0, 20.0, 0.0),
+        };
+        let r = log.judge(
+            &stock,
+            &bvh,
+            &[],
+            0.01,
+            0.01,
+            0.0,
+            0.001,
+            &pathcraft_geom::Cancel::after(0),
+        );
+        assert!(
+            matches!(r, Err(pathcraft_geom::Cancelled)),
+            "{:?}",
+            r.map(|o| o.unsupported)
+        );
     }
 
     /// Runs of uncovered cells merge when they touch, and a lookup finds every cell of a run
