@@ -870,3 +870,68 @@ fn the_report_is_the_same_on_one_thread_and_on_four() {
     assert!(!one.pass);
     assert_eq!(format!("{one:?}"), format!("{four:?}"));
 }
+
+/// A sideways gouge the Z columns cannot see (oracle.md §2c item 5): after two turns the tooth
+/// (its crest narrower than the root) follows the helix a further 45° and steps 0.0108 mm out
+/// along that direction and back. The
+/// nick past the root cylinder (r₂ = 3 mm) is a thin crescent whose part deeper than
+/// `tol.gouge`, around its deepest point 0.0108 mm past r₂ at 45°, holds no column centre
+/// (checked below on the program's own rounded coordinates), so no Z column sees a gouge; the
+/// X and Y rays cross it and report the gouge at the step's line.
+#[test]
+fn a_sideways_nick_between_the_z_columns_is_reported_by_the_horizontal_rays() {
+    // A crest 0.10 mm wide, narrower than the root's 0.125 mm: its flanks stand about 0.011 mm
+    // off the thread's, so the step reaches past `tol.gouge` at the root alone.
+    let mut inp = setup();
+    inp.tools.insert(2, mill(3.2, 0.10, 2.0, 4.0));
+    let e = 1.4;
+    let z0 = 0.5 - (0.05 + 0.6 * m::tan(PI / 6.0)) - (depth() + 1.0);
+    let (c45, s45) = (m::cos(PI / 4.0), m::sin(PI / 4.0));
+    let delta = 0.0108;
+    let mut prog = thread_program(e, 1.0, z0, 2, &[]);
+    // Before the program's exit: the partial turn and the nick.
+    let exit = prog
+        .iter()
+        .position(|l| *l == format!("G1 X{}", f(CX)))
+        .unwrap();
+    let z1 = z0 + 2.0 + 0.125;
+    let at = |r: f64| (f(CX + r * c45), f(CY + r * s45));
+    let (ax, ay) = at(e);
+    let (nx, ny) = at(e + delta);
+    let nick = format!("G1 X{nx} Y{ny}");
+    prog.splice(
+        exit..exit,
+        [
+            format!("G3 X{ax} Y{ay} Z{} I{} J0", f(z1), f(-e)),
+            nick.clone(),
+            format!("G1 X{ax} Y{ay}"),
+            format!("G1 Y{}", f(CY)),
+        ],
+    );
+    // No column centre lies where the nick is deeper than `tol.gouge`: inside the tooth's crest
+    // disc at the stepped-out position and more than 0.01 mm beyond r₂ (the crescent's shallow
+    // ends along the cylinder hold columns, but not deep enough to be a gouge).
+    let (cx, cy) = (nx.parse::<f64>().unwrap(), ny.parse::<f64>().unwrap());
+    let c = 0.02;
+    for i in 590..630 {
+        for j in 590..630 {
+            let (x, y) = ((i as f64 + 0.5) * c, (j as f64 + 0.5) * c);
+            let in_disc = (x - cx).hypot(y - cy) <= 1.6;
+            let past = (x - CX).hypot(y - CY) > 3.0 + 0.01;
+            assert!(
+                !(in_disc && past),
+                "column ({x}, {y}) lies in the nick's gouge"
+            );
+        }
+    }
+    let r = run(&prog, &inp);
+    assert!(!r.pass);
+    assert_eq!(
+        lines_of(&r, code::GOUGE),
+        vec![line_of(&prog, &nick)],
+        "{:?}",
+        blocks(&r)
+    );
+    let d = deepest(&r);
+    assert!((0.0104..=0.0109).contains(&d), "{d}");
+}
