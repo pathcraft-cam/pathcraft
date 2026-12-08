@@ -1,35 +1,131 @@
-//! The thread mill (M5.43's `Cutter::ThreadMill`) before M5.42: the oracle does not sweep a
-//! tooth on a narrower neck yet (oracle.md §2c, proposed), so it refuses the tool by name and a
-//! program that loads one blocks instead of being judged with the wrong shape.
+//! A thread mill in the verifier (oracle.md §2c): an M6×1 internal thread bored by a flat end
+//! mill (T1's file) and cut by a single-form thread mill (T2's file), helix by helix, judged in the thread region
+//! against the analytic thread, with each injected fault reported at its line and a defect just
+//! under each limit not reported.
 
 mod common;
 use common::*;
+use pathcraft_geom::Cancel;
+use pathcraft_geom::Vec3;
+use pathcraft_geom::m;
+use pathcraft_mesh::Mesh;
+use pathcraft_oracle::ProgramFile;
+use pathcraft_oracle::Report;
+use pathcraft_oracle::VerifyInput;
 use pathcraft_oracle::code;
-use pathcraft_oracle::profile::ToolModel;
-use pathcraft_oracle::verify;
+use pathcraft_oracle::thread::Hand;
+use pathcraft_oracle::thread::ThreadKind;
+use pathcraft_oracle::thread::ThreadSpec;
+use pathcraft_oracle::verify_threads;
 use pathcraft_tool::Cutter;
 use pathcraft_tool::Tool;
+use std::f64::consts::PI;
 
-/// A single-form M6×1 internal thread mill: a 60° tooth of 4.8 mm crest on a 3.2 mm neck.
+const CX: f64 = 10.0;
+const CY: f64 = 10.0;
+
+/// A 20 × 20 × `depth` block (top at z = 0) with a hole of radius `r` through it at (CX, CY),
+/// the hole a circumscribed 256-gon so the mesh's bore holds the true circle.
+fn block_with_hole(r: f64, depth: f64) -> Mesh {
+    let n = 256usize;
+    let rc = r / m::cos(PI / n as f64);
+    let mut verts = Vec::new();
+    for z in [0.0, -depth] {
+        for k in 0..n {
+            let th = 2.0 * PI * k as f64 / n as f64;
+            verts.push(Vec3::new(CX + rc * m::cos(th), CY + rc * m::sin(th), z));
+        }
+        for k in 0..n {
+            let th = 2.0 * PI * k as f64 / n as f64;
+            let (c, s) = (m::cos(th), m::sin(th));
+            let t = 10.0 / c.abs().max(s.abs());
+            verts.push(Vec3::new(CX + t * c, CY + t * s, z));
+        }
+    }
+    let (ti, to, bi, bo) = (0, n, 2 * n, 3 * n);
+    let mut tris: Vec<[u32; 3]> = Vec::new();
+    let q = |a: usize| a as u32;
+    for k in 0..n {
+        let k1 = (k + 1) % n;
+        // Top (+z) and bottom (−z) annuli.
+        tris.push([q(ti + k), q(to + k), q(to + k1)]);
+        tris.push([q(ti + k), q(to + k1), q(ti + k1)]);
+        tris.push([q(bi + k), q(bo + k1), q(bo + k)]);
+        tris.push([q(bi + k), q(bi + k1), q(bo + k1)]);
+        // Outer walls (outward) and the bore (toward the axis).
+        tris.push([q(bo + k), q(bo + k1), q(to + k1)]);
+        tris.push([q(bo + k), q(to + k1), q(to + k)]);
+        tris.push([q(bi + k), q(ti + k1), q(bi + k1)]);
+        tris.push([q(bi + k), q(ti + k), q(ti + k1)]);
+    }
+    Mesh::new(verts, tris).unwrap()
+}
+
+/// A 20 × 20 × 10 block (top at z = 0) with a blind hole of radius `r` and depth `hd` at
+/// (CX, CY), the hole a circumscribed 256-gon with a flat floor.
+fn block_with_blind_hole(r: f64, hd: f64) -> Mesh {
+    let n = 256usize;
+    let rc = r / m::cos(PI / n as f64);
+    let mut verts = Vec::new();
+    for z in [0.0, -hd] {
+        for k in 0..n {
+            let th = 2.0 * PI * k as f64 / n as f64;
+            verts.push(Vec3::new(CX + rc * m::cos(th), CY + rc * m::sin(th), z));
+        }
+    }
+    for z in [0.0, -10.0] {
+        for k in 0..n {
+            let th = 2.0 * PI * k as f64 / n as f64;
+            let (c, s) = (m::cos(th), m::sin(th));
+            let t = 10.0 / c.abs().max(s.abs());
+            verts.push(Vec3::new(CX + t * c, CY + t * s, z));
+        }
+    }
+    verts.push(Vec3::new(CX, CY, -hd));
+    verts.push(Vec3::new(CX, CY, -10.0));
+    let (ti, bi, to, bo, fc, bc) = (0, n, 2 * n, 3 * n, 4 * n, 4 * n + 1);
+    let mut tris: Vec<[u32; 3]> = Vec::new();
+    let q = |a: usize| a as u32;
+    for k in 0..n {
+        let k1 = (k + 1) % n;
+        tris.push([q(ti + k), q(to + k), q(to + k1)]);
+        tris.push([q(ti + k), q(to + k1), q(ti + k1)]);
+        tris.push([q(bo + k), q(bo + k1), q(to + k1)]);
+        tris.push([q(bo + k), q(to + k1), q(to + k)]);
+        tris.push([q(bi + k), q(ti + k1), q(bi + k1)]);
+        tris.push([q(bi + k), q(ti + k), q(ti + k1)]);
+        // The hole's floor (+z) and the block's bottom (−z).
+        tris.push([q(fc), q(bi + k), q(bi + k1)]);
+        tris.push([q(bc), q(bo + k1), q(bo + k)]);
+    }
+    Mesh::new(verts, tris).unwrap()
+}
+
 fn thread_mill(number: u32) -> Tool {
+    thread_mill_neck(number, 2.0)
+}
+
+/// The thread mill above with a neck of diameter `neck_d`: the tooth's flanks run from the
+/// crest down to the neck, so the tooth stands out `1.6 − neck_d/2` and its centre plane moves.
+fn thread_mill_neck(number: u32, neck_d: f64) -> Tool {
     Tool {
         number,
         name: format!("thread mill T{number}"),
         cutter: Cutter::ThreadMill {
-            d: 4.8,
+            d: 3.2,
             form_angle: 60.0,
             crest_flat: Some(0.125),
             crest_r: None,
             teeth: 1,
             pitch: None,
-            neck_d: 3.2,
-            neck_len: 12.0,
+            neck_d,
+            neck_len: 15.0,
         },
         measured_d: None,
         flute_length: 1.0,
-        shank_d: 6.0,
-        stickout: 20.0,
-        gauge_length: 40.0,
+        shank_d: 4.0,
+        stickout: 30.0,
+        gauge_length: 50.0,
         flutes: 3,
         center_cutting: false,
         max_ramp_angle: None,
@@ -37,40 +133,694 @@ fn thread_mill(number: u32) -> Tool {
     }
 }
 
-#[test]
-fn the_oracle_refuses_a_thread_mill_by_name() {
-    let e = ToolModel::from_tool(&thread_mill(1)).unwrap_err();
-    assert!(e.contains("thread mill"), "{e}");
-    assert!(e.contains("not supported"), "{e}");
+fn m6() -> ThreadSpec {
+    ThreadSpec {
+        axis_point: [CX, CY, 0.0],
+        axis_dir: [0.0, 0.0, 1.0],
+        major_d: 6.0,
+        pitch: 1.0,
+        hand: Hand::Right,
+        kind: ThreadKind::Internal,
+        z_lo: -10.0,
+        z_hi: 0.0,
+        phase_z: 0.0,
+    }
+}
+
+/// The tooth's centre plane above the tip: `w₀ + (R − rₙ)·tan 30°` for the tool above.
+fn c0() -> f64 {
+    c0_neck(2.0)
+}
+
+fn c0_neck(neck_d: f64) -> f64 {
+    0.0625 + (1.6 - 0.5 * neck_d) * m::tan(PI / 6.0)
+}
+
+fn setup() -> VerifyInput {
+    let t = m6();
+    let mut inp = input(
+        block_with_hole(0.5 * t.minor_d(), 10.0),
+        Vec3::new(0.0, 0.0, -10.0),
+        Vec3::new(20.0, 20.0, 0.0),
+    );
+    let mut t1 = flat_tool(1, 2.0);
+    t1.flute_length = 15.0;
+    t1.shank_d = 2.0;
+    inp.tools.insert(1, t1);
+    inp.tools.insert(2, thread_mill(2));
+    inp
+}
+
+fn f(x: f64) -> String {
+    format!("{x:.4}")
+}
+
+/// The bore, T1's file: a plunge at the centre and one full circle at the bottom.
+fn bore() -> Vec<String> {
+    let r1 = 0.5 * m6().minor_d() - 1.0;
+    program(&[
+        format!("G0 X{} Y{}", f(CX), f(CY)),
+        "G0 Z1".to_string(),
+        "G1 Z-10.5 F300".to_string(),
+        format!("G1 X{} F300", f(CX + r1)),
+        format!("G3 X{} Y{} I{} J0", f(CX + r1), f(CY), f(-r1)),
+        format!("G1 X{}", f(CX)),
+        "G0 Z5".to_string(),
+    ])
+}
+
+/// The thread, T2's file: in at the tip height `z0` to the helix radius `e`, `turns` turns of
+/// lead `lead` up (G3), then `exit` (by default out to the centre).
+fn thread_program(e: f64, lead: f64, z0: f64, turns: u32, exit: &[String]) -> Vec<String> {
+    let mut b = vec![
+        format!("G0 X{} Y{}", f(CX), f(CY)),
+        format!("G0 Z{}", f(z0 + 1.0)),
+        format!("G1 Z{} F300", f(z0)),
+        format!("G1 X{} F300", f(CX + e)),
+    ];
+    let mut z = z0;
+    for _ in 0..turns {
+        z += lead;
+        b.push(format!(
+            "G3 X{} Y{} Z{} I{} J0",
+            f(CX + e),
+            f(CY),
+            f(z),
+            f(-e)
+        ));
+    }
+    if exit.is_empty() {
+        b.push(format!("G1 X{}", f(CX)));
+    } else {
+        b.extend(exit.iter().cloned());
+    }
+    b.push("G0 Z5".to_string());
+    program(&b)
+}
+
+/// The correct helix: radius `D/2 − R`, the tip so that the tooth's centre meets the middle of
+/// the root flat (phase P/2) at angle 0, from below the part to above it.
+fn correct_start() -> (f64, f64, u32) {
+    let e = 3.0 - 1.6;
+    let z0 = 0.5 - c0() - 11.0;
+    (e, z0, 11)
+}
+
+/// Verifies the bore (T1) and the thread program (T2) as one sequence against the M6 thread.
+fn run(thread: &[String], inp: &VerifyInput) -> Report {
+    run_files(&bore(), thread, inp, m6())
+}
+
+fn run_files(bore: &[String], thread: &[String], inp: &VerifyInput, spec: ThreadSpec) -> Report {
+    let files = [
+        ProgramFile {
+            name: "bore".into(),
+            text: text(bore),
+            tool: Some(1),
+        },
+        ProgramFile {
+            name: "thread".into(),
+            text: text(thread),
+            tool: Some(2),
+        },
+    ];
+    verify_threads(&files, inp, None, &[spec], &Cancel::never())
+        .unwrap()
+        .0
+}
+
+/// The 1-based lines of the thread program's helices.
+fn helix_lines(prog: &[String]) -> Vec<usize> {
+    (1..=prog.len())
+        .filter(|&n| {
+            prog.get(n - 1)
+                .is_some_and(|l| l.starts_with("G3 ") || l.starts_with("G2 "))
+        })
+        .collect()
+}
+
+/// The thread file's findings of `code`, by line.
+fn lines_of(r: &Report, code: &str) -> Vec<usize> {
+    let mut v: Vec<usize> = r
+        .findings
+        .iter()
+        .filter(|f| f.code == code && f.file == 1)
+        .map(|f| f.line)
+        .collect();
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+fn deepest(r: &Report) -> f64 {
+    r.findings
+        .iter()
+        .filter(|f| f.code == code::GOUGE)
+        .filter_map(|f| f.value)
+        .fold(0.0, f64::max)
+}
+
+/// The axial length of the groove one turn of the correct helix cuts at radius `r` from the
+/// hole's axis, as a share of the pitch, from the tooth's own geometry (not the oracle's
+/// sweep). The tooth is the disc of crest radius `R = 1.6`, crest half-width `w₀ = 0.0625` and
+/// 30° flanks, so a point at distance `ρ ≤ R` from the tool's axis lies within
+/// `w₀ + (R − ρ)/√3` of the tooth's centre plane. At helix angle `ψ` from the point the centre
+/// plane stands `ψ/2π` pitches higher and `ρ² = r² + e² − 2re·cos ψ`. The groove is the union of
+/// those intervals over the `ψ` where `ρ ≤ R`: one interval, whose ends are the extremes of
+/// `ψ/2π ± (w₀ + (R − ρ)/√3)`. `ρ` is convex in `ψ` there, so a ternary search finds them.
+fn swept_share(r: f64) -> f64 {
+    let (e, big_r, w0) = (1.4, 1.6, 0.0625);
+    let q = (r * r + e * e - big_r * big_r) / (2.0 * r * e);
+    if q >= 1.0 {
+        return 0.0;
+    }
+    let lim = m::acos(q.max(-1.0));
+    let half = |psi: f64| {
+        let rho = (r * r + e * e - 2.0 * r * e * m::cos(psi)).max(0.0).sqrt();
+        w0 + (big_r - rho) / 3f64.sqrt()
+    };
+    let top = |psi: f64| psi / (2.0 * PI) + half(psi);
+    let bottom = |psi: f64| half(psi) - psi / (2.0 * PI);
+    let peak = |g: &dyn Fn(f64) -> f64| {
+        let (mut a, mut b) = (-lim, lim);
+        for _ in 0..200 {
+            let (u, v) = (a + (b - a) / 3.0, b - (b - a) / 3.0);
+            if g(u) < g(v) {
+                a = u;
+            } else {
+                b = v;
+            }
+        }
+        g(0.5 * (a + b))
+    };
+    (peak(&top) + peak(&bottom)).min(1.0)
+}
+
+/// The volume the bore and the thread remove, as the region's grid holds it, for a bore of
+/// radius `rb`: every 0.02 mm cell whose centre lies in the region contributes its area times
+/// the length removed along its column. That is the stock's 10 mm inside the bore and 10 swept
+/// shares (the column spans ten whole pitches, all cut) in the ring out to the crest's reach.
+fn swept_removed(rb: f64) -> f64 {
+    let c = 0.02;
+    let (lo, hi) = (((CX - 3.2) / c) as i64, ((CX + 3.2) / c) as i64);
+    let mut v = 0.0;
+    for i in lo..=hi {
+        for j in lo..=hi {
+            let (x, y) = ((i as f64 + 0.5) * c, (j as f64 + 0.5) * c);
+            let r = ((x - CX) * (x - CX) + (y - CY) * (y - CY)).sqrt();
+            let share = if r < rb { 1.0 } else { swept_share(r) };
+            v += c * c * 10.0 * share;
+        }
+    }
+    v
+}
+
+/// The bore and the ISO groove, `π r₁² L + ∫ 2πr · L · (1 − 2a(r)/P) dr` over the ring, with
+/// `a(r)` the half-width of the wall's material at radius `r` (Simpson's rule is exact, the
+/// integrand being quadratic).
+fn iso_removed() -> f64 {
+    let t = m6();
+    let (r1, r2, p, l) = (0.5 * t.minor_d(), 3.0, t.pitch, 10.0);
+    let g = |r: f64| {
+        let a = p / 8.0 + (r - r1) * (5.0 * p / 16.0) / (r2 - r1);
+        2.0 * PI * r * l * (1.0 - 2.0 * a / p)
+    };
+    PI * r1 * r1 * l + (r2 - r1) / 6.0 * (g(r1) + 4.0 * g(0.5 * (r1 + r2)) + g(r2))
 }
 
 #[test]
-fn a_program_with_a_thread_mill_blocks() {
-    let mut inp = input(
-        box_mesh(v(0.0, 0.0, -10.0), v(20.0, 20.0, -5.0)),
-        v(0.0, 0.0, -10.0),
-        v(20.0, 20.0, 0.0),
-    );
-    inp.tools.insert(1, thread_mill(1));
-    // A helix of one 1 mm pitch in a hole at (10, 10), as a thread would be cut.
-    let body: Vec<String> = [
-        "G0 X10 Y10",
-        "G0 Z1",
-        "G1 Z-3 F300",
-        "G1 X10.6 F300",
-        "G3 X10.6 Y10 Z-2 I-0.6 J0 F300",
-        "G1 X10",
-        "G0 Z5",
-    ]
-    .iter()
-    .map(|s| s.to_string())
-    .collect();
-    let r = verify(&text(&program(&body)), &inp);
-    assert!(!r.pass);
-    assert!(r.count(code::INVALID_INPUT) > 0, "{:?}", blocks(&r));
+fn a_correct_internal_thread_passes() {
+    let (e, z0, turns) = correct_start();
+    let r = run(&thread_program(e, 1.0, z0, turns, &[]), &setup());
+    assert!(r.pass, "{:?}", blocks(&r));
+    assert_eq!(r.count(code::GOUGE), 0, "{:?}", blocks(&r));
+    assert_eq!(r.count(code::SHANK_CONTACT), 0, "{:?}", blocks(&r));
+    assert_eq!(r.count(code::UNEXPECTED_LEFTOVER), 0, "{:?}", r.findings);
+    assert_eq!(r.metrics.coverage_pct, 100.0);
+    // The region's columns are exact along Z, so the report is the grid sum of the
+    // independent sweep, up to two things. The bore's circle is cut as chords, whose sagitta
+    // is at most the chord tolerance (`arc_chord_cell_fraction` × `cell_mm` = 0.0025 mm), so
+    // the bore's radius lies between the program's (the rounded centre X, 2.4588 mm) less that
+    // and the program's. The heights are f32: 1e-5 mm per column over the (6.4 mm / 0.02 mm)²
+    // cells.
+    let t = tolerances();
+    let rb1 = 1.0 + f(0.5 * m6().minor_d() - 1.0 + CX).parse::<f64>().unwrap() - CX;
+    let rb0 = rb1 - t.arc_chord_cell_fraction * t.cell_mm;
+    let f32_bound = 1e-5 * 0.02 * 0.02 * 320.0 * 320.0;
+    let v = r.metrics.removed_volume_mm3;
+    let (lo, hi) = (swept_removed(rb0), swept_removed(rb1));
     assert!(
-        blocks(&r).iter().any(|b| b.contains("thread mill")),
+        lo - f32_bound <= v && v <= hi + f32_bound,
+        "removed {v} mm³, the grid holds {lo} to {hi} mm³"
+    );
+    let grid = hi;
+    // A disc tooth in a helical groove cuts past its own section on the flanks (the lead
+    // angle), here 0.0072 mm deep, under `tol.gouge`: 1.42 mm³ more than the ISO groove.
+    let excess = grid - iso_removed();
+    assert!(
+        (1.3..1.5).contains(&excess),
+        "{excess} mm³ over the ISO groove"
+    );
+}
+
+/// A helix 0.0068 mm wider than the correct one pushes the tooth past `tol.gouge` at every
+/// turn; 0.0045 mm wider stays under it. The disc tooth already cuts 0.0072 mm into the flanks
+/// on the correct helix (the lead angle), and the depth grows by about half the widening. An
+/// independent sweep of the tooth's section in the axial half-plane gives 0.01059 mm and
+/// 0.00946 mm; the region measures 0.01060 mm for the first.
+#[test]
+fn a_flank_gouge_past_the_limit_is_reported_at_each_turn() {
+    let (e, z0, turns) = correct_start();
+    let prog = thread_program(e + 0.0068, 1.0, z0, turns, &[]);
+    let r = run(&prog, &setup());
+    assert!(!r.pass);
+    assert_eq!(
+        lines_of(&r, code::GOUGE),
+        helix_lines(&prog),
         "{:?}",
         blocks(&r)
     );
+    let d = deepest(&r);
+    assert!((0.0104..0.0108).contains(&d), "{d}");
+    let r = run(&thread_program(e + 0.0045, 1.0, z0, turns, &[]), &setup());
+    assert!(r.pass, "{:?}", blocks(&r));
+}
+
+/// A lead of 1.001 mm instead of 1 mm drifts the tooth along the flank by 0.001 mm a turn: the
+/// gouge passes the limit in the later turns and is reported at those; a lead of 1.0002 mm
+/// keeps it under the limit to the end.
+#[test]
+fn a_wrong_pitch_is_reported_where_the_drift_passes_the_limit() {
+    let (e, z0, turns) = correct_start();
+    let prog = thread_program(e, 1.001, z0, turns, &[]);
+    let r = run(&prog, &setup());
+    assert!(!r.pass);
+    let found = lines_of(&r, code::GOUGE);
+    let helices = helix_lines(&prog);
+    assert!(found.contains(helices.last().unwrap()), "{found:?}");
+    assert!(!found.contains(&helices[0]), "{found:?}");
+    assert!(found.iter().all(|l| helices.contains(l)), "{found:?}");
+    let r = run(&thread_program(e, 1.0002, z0, turns, &[]), &setup());
+    assert!(r.pass, "{:?}", blocks(&r));
+}
+
+/// Five turns, then straight up at the helix radius: the tooth drags through the crests above
+/// it, at the retract's line. Backing off to the centre first passes (with the uncut upper
+/// thread as leftover, a warning).
+#[test]
+fn a_tooth_retracted_into_the_wall_above_is_reported_at_the_retract() {
+    let (e, z0, _) = correct_start();
+    let prog = thread_program(e, 1.0, z0, 5, &["G1 Z2".to_string()]);
+    let r = run(&prog, &setup());
+    assert!(!r.pass);
+    assert_eq!(lines_of(&r, code::GOUGE), vec![line_of(&prog, "G1 Z2")]);
+    assert!(deepest(&r) > 0.3, "{}", deepest(&r));
+    let r = run(&thread_program(e, 1.0, z0, 5, &[]), &setup());
+    assert!(r.pass, "{:?}", blocks(&r));
+    assert_eq!(r.count(code::UNEXPECTED_LEFTOVER), 1);
+}
+
+/// A tooth that stands out from its neck by 0.9 of the thread depth (`5H/8`) puts the neck
+/// 0.054 mm into the crests: the neck meets the wall as the tool moves in and on every turn
+/// (`shank_contact`, neck), and it lies inside the part (a gouge). Standing out by 1.02 of
+/// the depth clears it.
+#[test]
+fn a_neck_touching_the_wall_is_reported() {
+    let depth = 5.0 / 8.0 * m6().h_fund();
+    for (k, fails) in [(0.9, true), (1.02, false)] {
+        let neck_d = 2.0 * (1.6 - k * depth);
+        let mut inp = setup();
+        inp.tools.insert(2, thread_mill_neck(2, neck_d));
+        let (e, _, turns) = correct_start();
+        let z0 = 0.5 - c0_neck(neck_d) - 11.0;
+        let prog = thread_program(e, 1.0, z0, turns, &[]);
+        let r = run(&prog, &inp);
+        assert_eq!(!r.pass, fails, "{k}: {:?}", blocks(&r));
+        if fails {
+            let entry = line_of(&prog, &format!("G1 X{} F300", f(CX + e)));
+            let mut expect = vec![entry];
+            expect.extend(helix_lines(&prog));
+            assert_eq!(
+                lines_of(&r, code::SHANK_CONTACT),
+                expect,
+                "{:?}",
+                blocks(&r)
+            );
+            assert!(
+                r.findings
+                    .iter()
+                    .any(|f| f.code == code::SHANK_CONTACT && f.message.contains("neck")),
+                "{:?}",
+                blocks(&r)
+            );
+            assert!(r.count(code::GOUGE) > 0, "{:?}", blocks(&r));
+        }
+    }
+}
+
+/// The bore of a blind hole, T1's file: as [`bore`] to the floor at `-hd`.
+fn blind_bore(hd: f64) -> Vec<String> {
+    let r1 = 0.5 * m6().minor_d() - 1.0;
+    program(&[
+        format!("G0 X{} Y{}", f(CX), f(CY)),
+        "G0 Z1".to_string(),
+        format!("G1 Z{} F300", f(-hd)),
+        format!("G1 X{} F300", f(CX + r1)),
+        format!("G3 X{} Y{} I{} J0", f(CX + r1), f(CY), f(-r1)),
+        format!("G1 X{}", f(CX)),
+        "G0 Z5".to_string(),
+    ])
+}
+
+/// A blind M6 thread to −6 in a hole drilled to −8. Starting the tooth's centre at −5.5 (one
+/// turn's runout above the thread's end) passes, the groove's uncut start being leftover (a
+/// warning). Starting it two turns lower runs the helix past the thread's depth: the tooth
+/// cuts the plain bore below −6, a gouge at the move in and the helices that go there, none
+/// later.
+#[test]
+fn a_helix_over_running_a_blind_thread_is_reported() {
+    let spec = ThreadSpec { z_lo: -6.0, ..m6() };
+    let mut inp = setup();
+    inp.part = block_with_blind_hole(0.5 * m6().minor_d(), 8.0);
+    let e = 1.4;
+    let ok = thread_program(e, 1.0, -5.5 - c0(), 6, &[]);
+    let r = run_files(&blind_bore(8.0), &ok, &inp, spec);
+    assert!(r.pass, "{:?}", blocks(&r));
+    let over = thread_program(e, 1.0, -7.5 - c0(), 8, &[]);
+    let r = run_files(&blind_bore(8.0), &over, &inp, spec);
+    assert!(!r.pass);
+    let found = lines_of(&r, code::GOUGE);
+    let helices = helix_lines(&over);
+    let entry = line_of(&over, &format!("G1 X{} F300", f(CX + e)));
+    assert_eq!(found[..2], [entry, helices[0]], "{:?}", blocks(&r));
+    assert!(
+        found
+            .iter()
+            .all(|l| *l == entry || helices[..3].contains(l)),
+        "{:?}",
+        blocks(&r)
+    );
+}
+
+/// The thread from the top down, climbing (G2): in above the part with the tooth's centre on
+/// the root at +0.5, `turns` turns of lead 1 down, out to the centre.
+fn thread_program_down(e: f64, turns: u32) -> Vec<String> {
+    let z0 = 0.5 - c0();
+    let mut b = vec![
+        format!("G0 X{} Y{}", f(CX), f(CY)),
+        format!("G0 Z{}", f(z0 + 1.0)),
+        format!("G1 Z{} F300", f(z0)),
+        format!("G1 X{} F300", f(CX + e)),
+    ];
+    for k in 1..=turns {
+        b.push(format!(
+            "G2 X{} Y{} Z{} I{} J0",
+            f(CX + e),
+            f(CY),
+            f(z0 - k as f64),
+            f(-e)
+        ));
+    }
+    b.push(format!("G1 X{}", f(CX)));
+    b.push("G0 Z5".to_string());
+    program(&b)
+}
+
+/// A descending helix is a ramp: the thread mill needs a `max_ramp_angle` at or above the
+/// helix's angle, `atan(P / 2πe)` = 6.49° here. Without one every helix is `ramp_angle`; at
+/// 6.5° the program passes, at 6.4° it does not. The ascending program never descends.
+#[test]
+fn a_descending_thread_needs_the_ramp_angle() {
+    let prog = thread_program_down(1.4, 11);
+    let helix = m::atan(1.0 / (2.0 * PI * 1.4)) * 180.0 / PI;
+    assert!((6.48..6.5).contains(&helix));
+    for (limit, passes) in [(None, false), (Some(6.4), false), (Some(6.5), true)] {
+        let mut inp = setup();
+        let mut t = thread_mill(2);
+        t.max_ramp_angle = limit;
+        inp.tools.insert(2, t);
+        let r = run(&prog, &inp);
+        assert_eq!(r.pass, passes, "{limit:?}: {:?}", blocks(&r));
+        assert_eq!(r.count(code::GOUGE), 0, "{:?}", blocks(&r));
+        if !passes {
+            assert_eq!(
+                lines_of(&r, code::RAMP_ANGLE),
+                helix_lines(&prog),
+                "{:?}",
+                blocks(&r)
+            );
+        }
+    }
+}
+
+/// The heightmap is not cut by a thread mill (oracle.md §2c): it keeps the groove's columns at
+/// the crest material above them. A rapid of the bore's end mill at −5, 1.6 mm out from the
+/// axis after the thread is cut, passes over the groove but through the crests above it, and
+/// is reported, as is the rapid up from there; the same rapids at the axis are not.
+#[test]
+fn a_rapid_over_an_undercut_groove_meets_the_crests_above() {
+    let (e, z0, turns) = correct_start();
+    let thread = thread_program(e, 1.0, z0, turns, &[]);
+    let inp = setup();
+    for (dx, hits) in [(1.6, true), (0.0, false)] {
+        let after = program(&[
+            format!("G0 X{} Y{}", f(CX), f(CY)),
+            "G0 Z-5".to_string(),
+            format!("G0 X{}", f(CX + dx)),
+            "G0 Z5".to_string(),
+        ]);
+        let files = [
+            ProgramFile {
+                name: "bore".into(),
+                text: text(&bore()),
+                tool: Some(1),
+            },
+            ProgramFile {
+                name: "thread".into(),
+                text: text(&thread),
+                tool: Some(2),
+            },
+            ProgramFile {
+                name: "after".into(),
+                text: text(&after),
+                tool: Some(1),
+            },
+        ];
+        let r = verify_threads(&files, &inp, None, &[m6()], &Cancel::never())
+            .unwrap()
+            .0;
+        let at: Vec<usize> = r
+            .findings
+            .iter()
+            .filter(|f| f.code == code::RAPID_CONTACT && f.file == 2)
+            .map(|f| f.line)
+            .collect();
+        if hits {
+            let out = line_of(&after, &format!("G0 X{}", f(CX + dx)));
+            assert_eq!(at, vec![out, out + 1], "{:?}", blocks(&r));
+        } else {
+            assert!(at.is_empty(), "{:?}", blocks(&r));
+        }
+    }
+}
+
+/// A stud of radius `r` from z = −10 to 0 at (CX, CY): an inscribed 256-gon prism, so that the
+/// mesh never claims material outside the true cylinder.
+fn stud(r: f64) -> Mesh {
+    let n = 256usize;
+    let mut verts = Vec::new();
+    for z in [0.0, -10.0] {
+        for k in 0..n {
+            let th = 2.0 * PI * k as f64 / n as f64;
+            verts.push(Vec3::new(CX + r * m::cos(th), CY + r * m::sin(th), z));
+        }
+    }
+    verts.push(Vec3::new(CX, CY, 0.0));
+    verts.push(Vec3::new(CX, CY, -10.0));
+    let (t, b, tc, bc) = (0, n, 2 * n, 2 * n + 1);
+    let q = |a: usize| a as u32;
+    let mut tris: Vec<[u32; 3]> = Vec::new();
+    for k in 0..n {
+        let k1 = (k + 1) % n;
+        tris.push([q(tc), q(t + k), q(t + k1)]);
+        tris.push([q(bc), q(b + k1), q(b + k)]);
+        tris.push([q(b + k), q(b + k1), q(t + k1)]);
+        tris.push([q(b + k), q(t + k1), q(t + k)]);
+    }
+    Mesh::new(verts, tris).unwrap()
+}
+
+/// A single-form thread mill of crest diameter `d`, crest flat `flat`, neck `neck_d` and shank
+/// `shank_d`, ramping at up to `ramp` degrees.
+fn mill(d: f64, flat: f64, neck_d: f64, shank_d: f64) -> Tool {
+    let mut t = thread_mill(2);
+    t.cutter = Cutter::ThreadMill {
+        d,
+        form_angle: 60.0,
+        crest_flat: Some(flat),
+        crest_r: None,
+        teeth: 1,
+        pitch: None,
+        neck_d,
+        neck_len: 15.0,
+    };
+    t.shank_d = shank_d;
+    t
+}
+
+/// An ISO thread of major diameter `major` and pitch `p`, internal (in a through hole bored by
+/// T1, a 2 mm end mill) or external (on a stud in a box of stock that T1 clears on a circle just
+/// outside the major diameter), cut by `tool` from below the stock to above it, ascending. The
+/// helix is the correct one: radius `D/2 − R` inside or `D₁/2 + R` outside, the tooth's centre
+/// on the root's middle (phase `P/2` inside, 0 outside) at angle 0, moved `deeper` mm into the
+/// wall.
+fn thread_case(major: f64, p: f64, kind: ThreadKind, tool: Tool, deeper: f64) -> Report {
+    let spec = ThreadSpec {
+        major_d: major,
+        pitch: p,
+        kind,
+        ..m6()
+    };
+    let (r1, r2) = (0.5 * spec.minor_d(), 0.5 * major);
+    let Cutter::ThreadMill {
+        d,
+        crest_flat,
+        neck_d,
+        ..
+    } = tool.cutter
+    else {
+        unreachable!()
+    };
+    let big_r = 0.5 * d;
+    let c0 = 0.5 * crest_flat.unwrap() + (big_r - 0.5 * neck_d) * m::tan(PI / 6.0);
+    let (part, smin, smax, t1_prog, e, phase) = match kind {
+        ThreadKind::Internal => (
+            block_with_hole(r1, 10.0),
+            Vec3::new(0.0, 0.0, -10.0),
+            Vec3::new(20.0, 20.0, 0.0),
+            program(&[
+                format!("G0 X{} Y{}", f(CX), f(CY)),
+                "G0 Z1".to_string(),
+                "G1 Z-10.5 F300".to_string(),
+                format!("G1 X{} F300", f(CX + r1 - 1.0)),
+                format!("G3 X{} Y{} I{} J0", f(CX + r1 - 1.0), f(CY), f(1.0 - r1)),
+                format!("G1 X{}", f(CX)),
+                "G0 Z5".to_string(),
+            ]),
+            r2 - big_r + deeper,
+            0.5 * p,
+        ),
+        ThreadKind::External => {
+            let rc = r2 + 1.003;
+            (
+                stud(r2),
+                Vec3::new(CX - r2, CY - r2, -10.0),
+                Vec3::new(CX + r2, CY + r2, 0.0),
+                program(&[
+                    format!("G0 X{} Y{}", f(CX + rc), f(CY)),
+                    "G1 Z-10.5 F300".to_string(),
+                    format!("G3 X{} Y{} I{} J0", f(CX + rc), f(CY), f(-rc)),
+                    "G0 Z5".to_string(),
+                ]),
+                r1 + big_r - deeper,
+                0.0,
+            )
+        }
+    };
+    // From one pitch below the stock to one above it, in whole turns.
+    let start = phase - p * ((10.0 + p + phase) / p).ceil();
+    let turns = ((p - start) / p).ceil() as u32 + 1;
+    let tip = start - c0;
+    let away = match kind {
+        ThreadKind::Internal => CX,
+        ThreadKind::External => CX + e + 2.0,
+    };
+    let mut b = vec![
+        format!("G0 X{} Y{}", f(away), f(CY)),
+        "G0 Z1".to_string(),
+        format!("G1 Z{} F300", f(tip)),
+        format!("G1 X{} F300", f(CX + e)),
+    ];
+    for k in 1..=turns {
+        b.push(format!(
+            "G3 X{} Y{} Z{} I{} J0",
+            f(CX + e),
+            f(CY),
+            f(tip + k as f64 * p),
+            f(-e)
+        ));
+    }
+    b.push(format!("G1 X{}", f(away)));
+    b.push("G0 Z5".to_string());
+    let thread = program(&b);
+    let mut inp = input(part, smin, smax);
+    let mut t1 = flat_tool(1, 2.0);
+    t1.flute_length = 15.0;
+    t1.shank_d = 2.0;
+    inp.tools.insert(1, t1);
+    inp.tools.insert(2, tool);
+    run_files(&t1_prog, &thread, &inp, spec)
+}
+
+/// The correct M6×1 and M3×0.5 threads, internal and external, pass: no gouge, no contact, no
+/// leftover, the region covering every column. Each tool's own lead-angle interference stays
+/// under `tol.gouge` (an independent sweep gives 0.0072, 0.0064, 0.0030 and 0.0022 mm).
+#[test]
+fn correct_m6_and_m3_threads_pass_inside_and_out() {
+    let cases = [
+        (6.0, 1.0, ThreadKind::Internal, mill(3.2, 0.125, 2.0, 4.0)),
+        (3.0, 0.5, ThreadKind::Internal, mill(2.0, 0.0625, 1.4, 3.0)),
+        (6.0, 1.0, ThreadKind::External, mill(3.2, 0.25, 2.0, 4.0)),
+        (3.0, 0.5, ThreadKind::External, mill(3.2, 0.125, 2.0, 4.0)),
+    ];
+    for (major, p, kind, tool) in cases {
+        let r = thread_case(major, p, kind, tool, 0.0);
+        let name = format!("M{major}×{p} {kind:?}");
+        assert!(r.pass, "{name}: {:?}", blocks(&r));
+        assert_eq!(r.count(code::GOUGE), 0, "{name}");
+        assert_eq!(r.count(code::SHANK_CONTACT), 0, "{name}");
+        assert_eq!(
+            r.count(code::UNEXPECTED_LEFTOVER),
+            0,
+            "{name}: {:?}",
+            r.findings
+        );
+        assert_eq!(r.metrics.coverage_pct, 100.0, "{name}");
+    }
+}
+
+/// The external case is judged too: its helix 0.02 mm too close to the axis is a gouge.
+#[test]
+fn an_external_thread_cut_too_deep_is_a_gouge() {
+    let r = thread_case(
+        6.0,
+        1.0,
+        ThreadKind::External,
+        mill(3.2, 0.25, 2.0, 4.0),
+        0.02,
+    );
+    assert!(!r.pass);
+    let d = deepest(&r);
+    assert!((0.01..0.03).contains(&d), "{d}: {:?}", blocks(&r));
+}
+
+/// A faulty program ends with its findings in bounded time: the tooth half a pitch off cuts
+/// the crests on the way in and on every turn, and the distance searches stop as soon as each move's deepest
+/// gouge is settled (within a fixed evaluation budget, never passed here). Two minutes is far
+/// above what it takes in a debug build.
+#[test]
+#[allow(clippy::disallowed_methods)]
+fn a_thread_half_a_pitch_off_ends_in_bounded_time() {
+    let (e, z0, turns) = correct_start();
+    let prog = thread_program(e, 1.0, z0 + 0.5, turns, &[]);
+    let t = std::time::Instant::now();
+    let r = run(&prog, &setup());
+    let took = t.elapsed();
+    assert!(took.as_secs() < 120, "{took:?}");
+    let mut expect = vec![line_of(&prog, &format!("G1 X{} F300", f(CX + e)))];
+    expect.extend(helix_lines(&prog));
+    assert_eq!(lines_of(&r, code::GOUGE), expect, "{:?}", blocks(&r));
+    assert_eq!(r.count(code::UNSUPPORTED), 0, "{:?}", blocks(&r));
+    assert!(deepest(&r) > 0.3, "{}", deepest(&r));
+    eprintln!("half a pitch off: {took:?}");
 }
