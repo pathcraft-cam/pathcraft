@@ -147,6 +147,31 @@ on fresh stock would let a rapid through remaining material pass as a move throu
    RS274NGC, so LinuxCNC; D29), G61 makes the programmed path the cut path, which is the path
    this oracle checks, so the parser does not warn and the oracle accepts it. `W-LIMIT` (warnings
    past the parser's cap) blocks too, because the warnings it hides could be any of these.
+
+   **The FluidNC profile** (`gcode::Profile::fluidnc`; its values are the owner's, D94). It
+   holds what FluidNC's documentation states ([gcode.md](gcode.md) §2 items 12
+   and 13) and gives an error for everything else; the tests are `fluidnc_*` in
+   `crates/gcode/src/tests.rs` and `oracle/tests/fluidnc.rs`.
+
+   | Value | Set to | Source and reason |
+   |---|---|---|
+   | Arc radius tolerance | **0.002 mm**, 0.0002 in | The NIST value, as on the other profiles. FluidNC documents no limit: `arc_tolerance_mm` is the accuracy of its arc segments, and error 33 has no number. The posts guarantee 0.001 mm (§3), so the margin is the same as on GRBL. |
+   | I/J mode | incremental only: G91.1 read, G90.1 an error | Grbl_Esp32 lists G91.1 alone; FluidNC's page names the group and no member. |
+   | Arc P word (turns) | read | Documented. |
+   | R-format arcs | read as on every profile (`W-RARC` near 180° and 360°) | The page has the heading and no text; the meaning is taken from RS274NGC, which FluidNC says it follows closely. |
+   | Comments | `( )` and `;`; `(MSG text)` and `(MSG, text)` are messages | Documented. |
+   | M6 | read as a tool change that sets S to 0; the reader zeroes S at every M6, also an S of the M6 block | Documented: S is set to 0 when T changes within the spindle's range. Whether T changed depends on the tool in the spindle at the start, and the order of S and M6 in one block is not stated, so both read as the worse case. A macro or tool changer that M6 runs from the machine's configuration is not seen, as on RS274NGC. |
+   | G53 | needs G0 or G1 in its block | `G53 X20` is documented as a "G0 move"; under modal G1 the reader would otherwise have to guess. |
+   | Units before G20/G21 | mm, with `W-NOUNITS` (a block finding) | Documented start-up state. |
+   | Line length warning | 70 characters | Not documented; PathCraft's limit for the GRBL family. |
+   | G93, M7 | read | Documented. |
+   | G80 | read | Grbl_Esp32 lists it; FluidNC's parameter page names it as the motion mode "None". |
+   | G61, G61.1, G64, G95, G98/G99, M1, M60 | error | Not listed by FluidNC. Grbl_Esp32 lists G61 without a meaning. |
+   | M7.1, M8.1, M61–M67, M70–M73, M56, G38.x, G43.1, G10, G92; parameters, expressions, O-words, `$` lines, S sequences | error | Documented, but controller state, inputs or program flow the reader cannot judge. |
+
+   Two things the profile cannot see are assumptions about the machine: `arc_tolerance_mm`
+   lets the cut arc lie inside the programmed one by up to that value (0.002 mm by default, at
+   most 1 mm), and an `m6_macro` or `atc` moves the machine during M6.
 1b. **Forward kinematics** (`oracle::fk`, the oracle's own implementation). Every joint-space
    event becomes a `PoseSegment` (tool tip and axis in the workpiece frame). In v1 a move in
    which a rotary joint changes is the `block` finding `unsupported_axis_mode` (step 3), so this
