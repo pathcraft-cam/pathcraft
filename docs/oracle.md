@@ -148,12 +148,12 @@ on fresh stock would let a rapid through remaining material pass as a move throu
    this oracle checks, so the parser does not warn and the oracle accepts it. `W-LIMIT` (warnings
    past the parser's cap) blocks too, because the warnings it hides could be any of these.
 
-   **The FluidNC profile** (`gcode::Profile::fluidnc`; proposed in M5.22, open for the owner:
-   D94). It holds what FluidNC's documentation states ([gcode.md](gcode.md) §2 items 12
+   **The FluidNC profile** (`gcode::Profile::fluidnc`; its values are the owner's, D94). It
+   holds what FluidNC's documentation states ([gcode.md](gcode.md) §2 items 12
    and 13) and gives an error for everything else; the tests are `fluidnc_*` in
    `crates/gcode/src/tests.rs` and `oracle/tests/fluidnc.rs`.
 
-   | Value | Proposed | Source and reason |
+   | Value | Set to | Source and reason |
    |---|---|---|
    | Arc radius tolerance | **0.002 mm**, 0.0002 in | The NIST value, as on the other profiles. FluidNC documents no limit: `arc_tolerance_mm` is the accuracy of its arc segments, and error 33 has no number. The posts guarantee 0.001 mm (§3), so the margin is the same as on GRBL. |
    | I/J mode | incremental only: G91.1 read, G90.1 an error | Grbl_Esp32 lists G91.1 alone; FluidNC's page names the group and no member. |
