@@ -400,8 +400,9 @@ fn a_drawing_without_closed_curves_is_an_error() {
 fn crossing_curves_are_named() {
     let curves = [square(0.0, 0.0, 10.0, 10.0), square(5.0, 5.0, 15.0, 15.0)];
     let e = of(Part::Drawing(&curves), 1.0).unwrap_err();
-    assert_eq!(e.code, code::INVALID_VALUE);
+    assert_eq!(e.code, code::CROSSING_CURVES);
     assert!(e.message.starts_with("curves 0 and 1 cross"), "{e}");
+    assert_eq!(e.details.len(), 2, "{e:?}");
 }
 
 #[test]

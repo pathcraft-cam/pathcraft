@@ -296,6 +296,56 @@ fn regions_from_nested_loops() {
 }
 
 #[test]
+fn loop_crossings_lists_every_place_once() {
+    // Two rectangles inside a third: the two cross at (45, 20) and (45, 30).
+    let loops = [
+        rect(2.0, 2.0, 98.0, 48.0),
+        rect(20.0, 15.0, 45.0, 35.0),
+        rect(40.0, 20.0, 70.0, 30.0),
+    ];
+    let c = loop_crossings(&loops, 20).unwrap();
+    assert_eq!((c.total, c.more), (2, false));
+    let at: Vec<_> = c.list.iter().map(|x| (x.first, x.second, x.at)).collect();
+    assert_eq!(at, [(1, 2, v(45.0, 20.0)), (1, 2, v(45.0, 30.0))]);
+    // The same first place as `regions_from_loops` refuses, whichever it finds first.
+    assert!(matches!(
+        regions_from_loops(&loops),
+        Err(GeomError::Crossing {
+            first: 1,
+            second: 2,
+            ..
+        })
+    ));
+    // A corner on an edge is found by two neighbouring segments and counts once; the limit
+    // cuts the list, not the count.
+    let corner = [
+        rect(0.0, 0.0, 10.0, 10.0),
+        poly(&[(10.0, 5.0), (15.0, 0.0), (15.0, 10.0)]),
+        poly(&[(0.0, 0.0), (10.0, 10.0), (10.0, 0.0), (0.0, 10.0)])
+            .translated(v(30.0, 0.0))
+            .unwrap(),
+    ];
+    let c = loop_crossings(&corner, 1).unwrap();
+    assert_eq!(c.total, 2);
+    assert_eq!(c.list.len(), 1);
+    assert_eq!((c.list[0].first, c.list[0].second), (0, 1));
+    assert_eq!(c.list[0].at, v(10.0, 5.0));
+    let all = loop_crossings(&corner, 20).unwrap();
+    assert_eq!((all.list[1].first, all.list[1].second), (2, 2));
+    // Curves that keep apart have none, and an open curve is refused.
+    let apart = [rect(0.0, 0.0, 10.0, 10.0), rect(2.0, 2.0, 8.0, 8.0)];
+    assert_eq!(
+        loop_crossings(&apart, 20).unwrap(),
+        LoopCrossings::default()
+    );
+    let open = Polyline::new(
+        vec![Vertex::line(v(0.0, 0.0)), Vertex::line(v(1.0, 0.0))],
+        false,
+    );
+    assert!(open.is_ok_and(|o| loop_crossings(&[o], 20) == Err(GeomError::NotClosed)));
+}
+
+#[test]
 fn limits_and_bad_input() {
     let sq = region(rect(0.0, 0.0, 10.0, 10.0), vec![]);
     let tiny = OffsetLimits {
