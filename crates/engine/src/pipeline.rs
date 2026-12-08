@@ -923,6 +923,25 @@ fn verification_part(
                 )
                 .at(at("/verify_part")));
             }
+            // Nor has it a thread to judge a thread against (M5.44; the reference profile comes
+            // with the thread's verification, roadmap M5.42 and M5.46).
+            if let Some(o) = s
+                .operations
+                .iter()
+                .find(|o| o.enabled && matches!(o.kind, pathcraft_job::OpKind::Thread(_)))
+            {
+                return Err(CommandError::new(
+                    code::UNSUPPORTED,
+                    format!(
+                        "operation `{}` (thread) cuts a thread, and the part derived from a \
+                         drawing has none (vertical walls and flat floors only); set the setup's \
+                         `verify_part` to an STL, STEP or 3MF model of the finished, threaded \
+                         part",
+                        o.id
+                    ),
+                )
+                .at(at("/verify_part")));
+            }
             // The reference derives no part for an engraving (owner question D75): its own
             // error would speak of 3D operations, so the engine says what is missing.
             if let Some((j, op)) = s

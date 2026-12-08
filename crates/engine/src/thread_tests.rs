@@ -1,0 +1,267 @@
+//! The `thread` kind (M5.44) through the engine: a plate whose holes are drilled and then
+//! threaded M6 × 1 plans, links and passes `ir::validate` (`toolpath.generate`); its posted
+//! program cuts each hole on helical G2/G3 moves one pitch per turn, never below
+//! `heights.bottom`. Until the verifier models a thread mill (M5.42) it is not given one, so
+//! `job.run` blocks the program as calling an unknown tool and writes nothing. The strategy's
+//! errors arrive located at their fields.
+
+use crate::tests::ctx_with;
+use crate::*;
+use serde_json::json;
+
+/// The plate's drawing: its outline and holes of diameter 5 at (20, 20) and (40, 20).
+fn dxf() -> Vec<u8> {
+    crate::corpus_tests::dxf(
+        4,
+        &[vec![
+            (0.0, 0.0, 0.0),
+            (60.0, 0.0, 0.0),
+            (60.0, 40.0, 0.0),
+            (0.0, 40.0, 0.0),
+        ]],
+        &[(20.0, 20.0, 2.5), (40.0, 20.0, 2.5)],
+    )
+    .into_bytes()
+}
+
+/// The plate job: holes drilled to −12 with a 5 mm drill (pecks of 3), then threaded
+/// M6 × 1 right-hand down to −10 (`edit` applied last).
+fn files(edit: impl Fn(&mut Value)) -> Vec<(&'static str, Vec<u8>)> {
+    let dxf = dxf();
+    let mut job = json!({
+        "schema": "pathcraft.job/1",
+        "meta": { "name": "threaded plate" },
+        "machine": { "ref": { "id": "generic-grbl-300x300" } },
+        "tools": [
+            {
+                "id": "drill5",
+                "tool": {
+                    "number": 1, "name": "5 mm flat (drill size)",
+                    "cutter": { "kind": "flat", "d": 5 },
+                    "flute_length": 20, "shank_d": 5, "stickout": 30, "gauge_length": 70,
+                    "flutes": 2, "center_cutting": true
+                }
+            },
+            crate::commands::job::thread_tool_example()
+        ],
+        "parts": [{
+            "id": "plate",
+            "source": { "path": "part.dxf", "sha256": sha256::hex(&dxf), "format": "dxf" },
+            "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 15]]
+        }],
+        "setups": [{
+            "id": "top",
+            "stock": {
+                "shape": { "box": { "min": [0, 0, 0], "max": [60, 40, 15] } },
+                "material": "aluminium"
+            },
+            "wcs": {
+                "register": "G54",
+                "origin": { "stock_corner": { "x": "min", "y": "min", "z": "top" } }
+            },
+            "operations": [
+                {
+                    "id": "drill", "tool": "drill5",
+                    "kind": { "drill": { "cycle": { "peck": { "depth": 3 } } } },
+                    "feeds": { "rpm": 18000, "cut": 1000, "plunge": 300 },
+                    "heights": { "bottom": -12 }
+                },
+                {
+                    "id": "thread", "tool": "thread-m6",
+                    "kind": { "thread": { "major_d": 6, "pitch": 1 } },
+                    "feeds": { "rpm": 12000, "cut": 600, "plunge": 300 },
+                    "heights": { "bottom": -10 }
+                }
+            ]
+        }]
+    });
+    edit(&mut job);
+    vec![
+        ("j/part.dxf", dxf),
+        ("j/job.json", serde_json::to_vec_pretty(&job).unwrap()),
+    ]
+}
+
+fn call(files: &[(&'static str, Vec<u8>)], id: &str) -> Result<Value, CommandError> {
+    let mut ctx = ctx_with(files);
+    Registry::new().invoke(&mut ctx, id, json!({ "path": "j/job.json" }))
+}
+
+/// The posted file of tool `t`.
+fn posted(files: &[(&'static str, Vec<u8>)], t: u32) -> String {
+    let ctx = ctx_with(files);
+    let source = crate::load::JobSource {
+        path: Some("j/job.json".into()),
+        job: None,
+        session: false,
+    };
+    let loaded = crate::load::load_job(&ctx, &source).unwrap();
+    let g = pipeline::generate(&ctx, &loaded, None).unwrap();
+    let machine = pipeline::machine(&ctx, &loaded).unwrap();
+    let (files, _) = pipeline::post(&loaded, machine, &g).unwrap();
+    files
+        .into_iter()
+        .find(|f| f.tool == t)
+        .map(|f| f.text)
+        .unwrap()
+}
+
+/// The value of `word` (`Z`, `I`, …) on a G-code line.
+fn word(line: &str, w: char) -> Option<f64> {
+    line.split_whitespace()
+        .find(|t| t.starts_with(w))
+        .and_then(|t| t[1..].parse().ok())
+}
+
+#[test]
+fn a_threaded_plate_plans_and_links() {
+    let files = files(|_| {});
+    let v = call(&files, "job.validate").unwrap();
+    assert_eq!(v["value"]["operations"], json!(2), "{v:#}");
+    let v = call(&files, "toolpath.generate").unwrap_or_else(|e| panic!("{e}\n{e:#?}"));
+    let ops = v["value"]["operations"].as_array().unwrap();
+    let thread = ops.iter().find(|o| o["op"] == json!("thread")).unwrap();
+    assert_eq!(thread["chains"], json!(2), "{thread:#}");
+    assert!(
+        v["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["code"] == json!("thread_profile")),
+        "{:#}",
+        v["diagnostics"]
+    );
+}
+
+/// Each hole is one helix, counter-clockwise (G3) and rising for a right-hand thread cut
+/// climbing, one pitch per turn, never below the bottom; each pass leaves the hole straight up
+/// at feed before the retract.
+#[test]
+fn the_program_cuts_each_hole_on_a_rising_helix() {
+    let text = posted(&files(|_| {}), 2);
+    let lines: Vec<&str> = text.lines().collect();
+    let arcs: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|l| l.starts_with("G3 ") || l.starts_with("G2 "))
+        .collect();
+    assert!(!arcs.is_empty(), "{text}");
+    assert!(arcs.iter().all(|l| l.starts_with("G3 ")), "{text}");
+    // The helix's arcs about the hole's axis (radius 0.6) rise one pitch per turn: track the
+    // modal position to measure each arc's angle.
+    let (mut x, mut y, mut z) = (0.0, 0.0, 0.0);
+    let mut helical = 0;
+    for l in &lines {
+        let (nx, ny, nz) = (
+            word(l, 'X').unwrap_or(x),
+            word(l, 'Y').unwrap_or(y),
+            word(l, 'Z').unwrap_or(z),
+        );
+        if l.starts_with("G3") {
+            let (i, j) = (word(l, 'I').unwrap_or(0.0), word(l, 'J').unwrap_or(0.0));
+            if ((i * i + j * j).sqrt() - 0.6).abs() < 2e-3 {
+                let (cx, cy) = (x + i, y + j);
+                let a0 = pathcraft_geom::m::atan2(y - cy, x - cx);
+                let a1 = pathcraft_geom::m::atan2(ny - cy, nx - cx);
+                let mut da = a1 - a0;
+                if da <= 0.0 {
+                    da += 2.0 * std::f64::consts::PI;
+                }
+                let per_turn = (nz - z) / da * 2.0 * std::f64::consts::PI;
+                // Within the rounding of three decimals over a quarter turn.
+                assert!((per_turn - 1.0).abs() < 0.02, "{per_turn}: {l}");
+                helical += 1;
+            }
+        }
+        (x, y, z) = (nx, ny, nz);
+    }
+    assert!(helical >= 8, "{text}");
+    // Nothing below the bottom.
+    let lowest = lines
+        .iter()
+        .filter_map(|l| word(l, 'Z'))
+        .fold(f64::INFINITY, f64::min);
+    assert!(lowest >= -10.0 - 1e-6, "{lowest}\n{text}");
+    // Two holes, each left at feed to the stock top before the rapid up.
+    let exits = (0..lines.len().saturating_sub(1))
+        .filter(|&i| lines[i].starts_with("G1 Z0") && lines[i + 1].starts_with("G0 Z"))
+        .count();
+    assert_eq!(exits, 2, "{text}");
+}
+
+/// The part derived from a drawing has no thread to judge one against, and the verifier does
+/// not model a thread mill yet (M5.42, which is not given one): the run says what it needs at
+/// the setup's `verify_part`, and nothing is written.
+#[test]
+fn until_the_verifier_judges_threads_the_run_blocks() {
+    let e = call(&files(|_| {}), "job.run").unwrap_err();
+    assert_eq!(e.code, "unsupported", "{e}");
+    assert!(e.message.contains("threaded part"), "{e}");
+    assert_eq!(
+        e.location,
+        Some(Location::File {
+            path: "j/job.json".into(),
+            pointer: Some("/setups/0/verify_part".into()),
+            line: None,
+            column: None
+        }),
+        "{e}"
+    );
+}
+
+#[test]
+fn the_strategys_errors_arrive_at_their_fields() {
+    // A hole narrower than the minor diameter.
+    let f = files(|j| j["setups"][0]["operations"][1]["kind"]["thread"]["major_d"] = json!(6.5));
+    let e = call(&f, "toolpath.generate").unwrap_err();
+    assert_eq!(e.code, "invalid_value", "{e}");
+    assert_eq!(
+        e.location,
+        Some(Location::File {
+            path: "j/job.json".into(),
+            pointer: Some("/setups/0/operations/1/geometry/select".into()),
+            line: None,
+            column: None
+        }),
+        "{e}"
+    );
+    // A ramp limit below the helix's lead angle.
+    let f = files(|j| j["tools"][1]["tool"]["max_ramp_angle"] = json!(5));
+    let e = call(&f, "toolpath.generate").unwrap_err();
+    assert_eq!(e.code, "invalid_value");
+    assert!(e.message.contains("lead angle"), "{e}");
+    // A pitch the multi-form tool's teeth do not match.
+    let f = files(|j| {
+        let c = &mut j["tools"][1]["tool"]["cutter"];
+        c["teeth"] = json!(3);
+        c["pitch"] = json!(1.25);
+        j["tools"][1]["tool"]["flute_length"] = json!(5);
+    });
+    let e = call(&f, "toolpath.generate").unwrap_err();
+    assert!(e.message.contains("stand 1.25 mm apart"), "{e}");
+    // A tool axis other than +Z.
+    let f = files(|j| {
+        j["setups"][0]["operations"][1]["tool_axis"] = json!({ "fixed": [1, 0, 0] });
+    });
+    let e = call(&f, "job.validate").unwrap_err();
+    assert!(
+        e.diagnostics
+            .iter()
+            .any(|d| d.code == "unsupported_axis_mode"),
+        "{:#?}",
+        e.diagnostics
+    );
+    // The linking's leads are the operation's own.
+    let f = files(|j| {
+        j["setups"][0]["operations"][1]["linking"] = json!({ "lead_in": { "arc": { "r": 1 } } });
+    });
+    let e = call(&f, "job.validate").unwrap_err();
+    assert_eq!(e.code, "invalid_job");
+    assert!(
+        e.diagnostics
+            .iter()
+            .any(|d| d.code == "unsupported" && d.message.contains("own arcs")),
+        "{:#?}",
+        e.diagnostics
+    );
+}
