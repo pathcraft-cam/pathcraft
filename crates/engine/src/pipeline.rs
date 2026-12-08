@@ -68,7 +68,117 @@ pub(crate) fn strategy_error(loaded: &Loaded, e: StrategyError) -> CommandError 
     if e.code == code::CANCELLED {
         return crate::cancelled();
     }
-    CommandError::new(e.code, e.message).at(loaded.locate(&e.pointer))
+    let mut err = CommandError::new(e.code, e.message).at(loaded.locate(&e.pointer));
+    // The particulars as diagnostics: the curves as data, the place in the message only (its
+    // frame is the caller's; `drawing_error` knows the workpiece frame's).
+    err.diagnostics = e
+        .details
+        .iter()
+        .map(|d| detail(d, d.message.clone(), None, None))
+        .collect();
+    err
+}
+
+/// A strategy error's detail as a diagnostic at its curves.
+fn detail(
+    d: &pathcraft_strategy::ErrorDetail,
+    message: String,
+    part: Option<&str>,
+    at: Option<[f64; 3]>,
+) -> Diagnostic {
+    let severity = if d.code == code::SELECT_OUTER_CURVES {
+        Severity::Info
+    } else {
+        Severity::Error
+    };
+    let curves = d
+        .curves
+        .iter()
+        .map(|&c| u32::try_from(c).unwrap_or(u32::MAX))
+        .collect();
+    Diagnostic::new(
+        severity,
+        d.code,
+        message,
+        Some(Location::Curves {
+            part: part.map(str::to_owned),
+            curves,
+            at,
+        }),
+    )
+}
+
+/// [`strategy_error`] for an error of operation `op` planned on its drawing in the workpiece
+/// frame (`planar_in_workpiece` with `origin`): each detail's place becomes a point of the
+/// workpiece frame at its curves, and the messages also give it where the drawing lies in the
+/// job, which is where the drawing program shows it when the part is not moved (Y up, as an
+/// SVG is read). A part the setup machines as nested instances has no one such place, so only
+/// the workpiece frame's is given.
+pub(crate) fn drawing_error(
+    loaded: &Loaded,
+    setup: usize,
+    op: &pathcraft_job::Operation,
+    parts: &BTreeMap<String, PartGeom>,
+    origin: Vec3,
+    e: StrategyError,
+) -> CommandError {
+    let job = &loaded.job;
+    let id = op_part(job, op);
+    let Some(PartGeom::Drawing { z, .. }) = id.and_then(|id| parts.get(id)) else {
+        return strategy_error(loaded, e);
+    };
+    if e.details.is_empty() {
+        return strategy_error(loaded, e);
+    }
+    let nested = job
+        .setups
+        .get(setup)
+        .and_then(|s| s.nesting.as_ref())
+        .is_some_and(|n| n.instances.iter().any(|i| Some(i.part.as_str()) == id));
+    const UNMOVED: [[f64; 4]; 3] = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ];
+    let unmoved = job
+        .parts
+        .iter()
+        .find(|p| Some(p.id.as_str()) == id)
+        .is_some_and(|p| p.transform == UNMOVED);
+    // The place of a detail as the messages give it beside the workpiece frame's.
+    let elsewhere = |at: pathcraft_geom::Vec2| -> Option<String> {
+        if nested {
+            return None;
+        }
+        let p = pathcraft_geom::Vec2::new(at.x + origin.x, at.y + origin.y);
+        Some(if unmoved {
+            format!("{p} in the drawing (Y up)")
+        } else {
+            format!("{p} in the job's coordinates")
+        })
+    };
+    let worded = |d: &pathcraft_strategy::ErrorDetail| -> String {
+        match d.at.and_then(elsewhere) {
+            Some(place) => format!("{} in the program's coordinates, {place}", d.message),
+            None => d.message.clone(),
+        }
+    };
+    let mut message = e.message.clone();
+    if let Some(first) = e.details.first()
+        && let Some(rest) = e.message.strip_prefix(&first.message)
+    {
+        message = format!("{}{rest}", worded(first));
+    }
+    let mut err = CommandError::new(e.code, message).at(loaded.locate(&e.pointer));
+    err.diagnostics = e
+        .details
+        .iter()
+        .map(|d| {
+            let at = d.at.map(|p| [p.x, p.y, z - origin.z]);
+            detail(d, worded(d), id, at)
+        })
+        .collect();
+    err
 }
 
 pub(crate) fn setup_index(loaded: &Loaded, setup: Option<&str>) -> Result<usize, CommandError> {
@@ -308,7 +418,9 @@ pub(crate) fn generate(
                 }
                 #[cfg(test)]
                 tests_hook::record(&op.id, &c);
-                let plan = Arc::new(pathcraft_strategy::plan(&op.kind, &c).map_err(fail)?);
+                let plan = Arc::new(pathcraft_strategy::plan(&op.kind, &c).map_err(|e| {
+                    drawing_error(loaded, setup_index, op, &parts, c.wcs_origin, e)
+                })?);
                 // A plan is kept only when it ran to its end before any cancel.
                 ctx.checkpoint()?;
                 ctx.session.plan_cache.insert(key, &plan);
