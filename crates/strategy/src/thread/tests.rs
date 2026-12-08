@@ -18,6 +18,10 @@ use std::f64::consts::PI;
 
 const TOL: f64 = 1e-9;
 
+fn sq(x: f64) -> f64 {
+    x * x
+}
+
 /// A single-form thread mill for M6 × 1: crest Ø 4.8 with a flat of P/8, neck Ø 3.4 × 12, ramp
 /// limit 20° (the helix's lead angle is under 15°).
 fn mill() -> Tool {
@@ -127,7 +131,7 @@ fn angle(p: Vec3) -> f64 {
 }
 
 fn dist(p: Vec3) -> f64 {
-    ((p.x - 20.0).powi(2) + (p.y - 20.0).powi(2)).sqrt()
+    (sq(p.x - 20.0) + sq(p.y - 20.0)).sqrt()
 }
 
 #[test]
@@ -182,7 +186,7 @@ fn check_chain(ch: &Chain, bottom: f64) {
     assert!(!ch.enters_material);
     for (k, b) in ch.bends.iter().enumerate() {
         if let Bend::Arc { center, .. } = b {
-            let r = |p: Vec3| ((p.x - center.x).powi(2) + (p.y - center.y).powi(2)).sqrt();
+            let r = |p: Vec3| (sq(p.x - center.x) + sq(p.y - center.y)).sqrt();
             let (a, z) = (ch.points[k], ch.points[k + 1]);
             assert!((r(a) - r(z)).abs() < 1e-9, "move {k}: {} vs {}", r(a), r(z));
         }
@@ -316,7 +320,7 @@ fn every_side_hand_and_direction_turns_and_climbs_as_it_should() {
                 for (k, b) in ch.bends.iter().enumerate() {
                     let (p, q) = (ch.points[k], ch.points[k + 1]);
                     if let Bend::Arc { center, .. } = b {
-                        let r = ((p.x - center.x).powi(2) + (p.y - center.y).powi(2)).sqrt();
+                        let r = (sq(p.x - center.x) + sq(p.y - center.y)).sqrt();
                         let mut da = (m::atan2(q.y - center.y, q.x - center.x)
                             - m::atan2(p.y - center.y, p.x - center.x))
                         .abs();

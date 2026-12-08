@@ -229,7 +229,6 @@ struct Mill {
     tip_beyond: f64,
     /// The radius between the tool's teeth (its core's for a single-form tool).
     root_r: f64,
-    neck_r: f64,
     shank_r: f64,
 }
 
@@ -303,7 +302,6 @@ impl Mill {
             crest_r,
             tip_beyond,
             root_r,
-            neck_r: form.neck_radius(),
             shank_r: tool.shank_d / 2.0,
         })
     }
