@@ -1349,3 +1349,50 @@ fn join_cuts_every_piece_whatever_the_joins() {
         }
     }
 }
+
+/// The review of #461: whatever a level's rounds leave is cut, each piece as a chain of its
+/// own at min(h, level), never dropped (rule 2). With the rounds limited to one per level (a
+/// test hook), the walk cuts a single stretch per level and the rest comes from the fallback:
+/// the same moves as the unlimited walk, every depth within the wanted one.
+#[test]
+fn what_the_rounds_leave_is_cut_alone() {
+    let w = |x: f64, y: f64, h: f64| Want {
+        p: v(x, y),
+        h,
+        r: 0.0,
+        wall: v(x, y),
+    };
+    let trails = vec![
+        vec![w(-6.0, 0.0, 0.0), w(0.0, 0.0, 3.0), w(6.0, 0.0, 0.0)],
+        vec![w(0.0, 6.0, 0.0), w(0.0, 0.0, 3.0)],
+    ];
+    let levels = [1.5, 3.0];
+    let moves = |chains: &[Vec<Vec3>]| {
+        let mut all = std::collections::BTreeSet::new();
+        for ch in chains {
+            for p in ch.windows(2) {
+                if p[0].xy() != p[1].xy() {
+                    all.insert(move_key(p[0], p[1]));
+                }
+            }
+        }
+        all
+    };
+    let whole = super::join::chains(&trails, &levels, 0.0, &|_, _| true);
+    super::join::ROUNDS.with(|r| r.set(Some(1)));
+    let limited = super::join::chains(&trails, &levels, 0.0, &|_, _| true);
+    super::join::ROUNDS.with(|r| r.set(Some(0)));
+    let none = super::join::chains(&trails, &levels, 0.0, &|_, _| true);
+    super::join::ROUNDS.with(|r| r.set(None));
+    assert!(limited.len() > whole.len(), "{limited:?}");
+    assert_eq!(moves(&limited), moves(&whole));
+    // No rounds at all: every piece of every level alone, two points each.
+    assert_eq!(moves(&none), moves(&whole));
+    assert!(none.iter().all(|ch| ch.len() == 2), "{none:?}");
+    for ch in limited.iter().chain(&none) {
+        for q in ch {
+            let h = 3.0 * (1.0 - q.x.abs().max(q.y.abs()) / 6.0);
+            assert!(-q.z <= h + 1e-9, "{q:?}");
+        }
+    }
+}

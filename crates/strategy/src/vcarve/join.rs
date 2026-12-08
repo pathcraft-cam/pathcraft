@@ -465,8 +465,8 @@ pub(super) fn chains(
     for j in 0..levels.len() {
         w.left = (0..g.pieces.len()).filter(|&k| w.wants(k, j)).count();
         // Every piece is cut once per level that wants it; each round cuts one or ends the
-        // chain, so the rounds are bounded.
-        let mut rounds = g.pieces.len().saturating_mul(2).saturating_add(2);
+        // chain, so the rounds are bounded. Whatever the rounds leave is cut below.
+        let mut rounds = round_limit(g.pieces.len());
         while rounds > 0 {
             rounds -= 1;
             if w.left == 0 {
@@ -545,7 +545,40 @@ pub(super) fn chains(
                 w.close();
             }
         }
+        // Never expected (each round makes progress), but nothing is dropped (rule 2): a piece
+        // the rounds left is cut as a chain of its own, at min(h, level) as without joins.
+        if w.left > 0 {
+            w.close();
+            let level = w.level(j);
+            for k in 0..g.pieces.len() {
+                if !w.wants(k, j) {
+                    continue;
+                }
+                let Some(p) = g.pieces.get(k).copied() else {
+                    continue;
+                };
+                w.chain.push(w.tip(p.a, p.ha.min(level)));
+                w.here = Some((p.a, p.ha.min(level)));
+                w.cut_piece(k, j);
+                w.close();
+            }
+        }
     }
     w.close();
     w.out
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: a smaller bound on the rounds of a level, to show that what they leave is cut.
+    pub(super) static ROUNDS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// The rounds a level's walk may take over `pieces` pieces.
+fn round_limit(pieces: usize) -> usize {
+    #[cfg(test)]
+    if let Some(n) = ROUNDS.with(std::cell::Cell::get) {
+        return n;
+    }
+    pieces.saturating_mul(2).saturating_add(2)
 }
