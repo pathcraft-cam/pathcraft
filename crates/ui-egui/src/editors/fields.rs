@@ -1662,11 +1662,12 @@ pub(crate) fn part_fields() -> Vec<Field> {
         Field::section(
             "Placement",
             vec![
-                matrix("Move (mm)", 3..4)
-                    .hint("Where the part's origin goes in the job frame")
+                matrix("Position (mm)", 3..4)
+                    .hint("Where the part's anchor is in the job frame")
                     .tooltip(
-                        "x, y and z added to every point of the part (the last column of its \
-                         transform); the stock is given in the same frame.",
+                        "Where the part's anchor (chosen above; its file zero by default) is in \
+                         the job frame, the stock's frame too. A new position moves the part so \
+                         that its anchor lands there.",
                     ),
             ],
         ),
@@ -1676,7 +1677,7 @@ pub(crate) fn part_fields() -> Vec<Field> {
                 matrix("Rotate, scale, mirror", 0..3)
                     .hint("The linear part of the transform, rows of 3; identity keeps the part as drawn (no unit)")
                     .tooltip(
-                        "Row-major 3 × 3 matrix applied before the move. Its determinant must \
+                        "Row-major 3 × 3 matrix, about the part's anchor. Its determinant must \
                          not be 0; a negative one mirrors the part. A drawing may only turn \
                          about Z, mirror in its plane and scale evenly.",
                     ),

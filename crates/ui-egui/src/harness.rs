@@ -1003,9 +1003,9 @@ pub fn build_pocket_job_to(
         return Err(format!("Import part: no part selected: {}", message(s)));
     }
     for (label, text) in [
-        ("Move (mm) x", "10"),
-        ("Move (mm) y", "10"),
-        ("Move (mm) z", "15"),
+        ("Position (mm) x", "10"),
+        ("Position (mm) y", "10"),
+        ("Position (mm) z", "15"),
     ] {
         s.type_into(label, text);
     }

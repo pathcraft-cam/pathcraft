@@ -164,7 +164,7 @@ fn matrix_fields_edit_their_own_columns() {
             },
         )
     };
-    let f = vec![m("Move (mm)", 3..4), m("Turn", 0..3)];
+    let f = vec![m("Position (mm)", 3..4), m("Turn", 0..3)];
     let mut form = Form::load(&f, &json!({}));
     assert_eq!(form.values["/t/0/0"], "1");
     assert_eq!(form.values["/t/2/3"], "0");

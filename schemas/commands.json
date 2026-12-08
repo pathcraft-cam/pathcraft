@@ -13045,7 +13045,624 @@
   },
   {
     "docs": {
-      "body": "Each step is composed onto the part's `transform` in order: `move` by a vector, `turn` by degrees about an axis (`x`, `y`, `z` or a direction, counter-clockwise looking against it), `mirror` in the plane normal to an axis, `scale` uniformly, and `lay_flat`, which turns a face's outward normal to point down. A turn, mirror or scale keeps its `about` point where it is: `centre` (the default: the centre of the part's bounding box before the step, which reads the part's file), `origin`, or a point. With `setup`, the steps' axes, vectors and points are in that setup's workpiece frame (as it is before the steps), otherwise in the job frame. The transform belongs to the job, so the part moves in every setup. A turn by a multiple of 90° about an axis and a mirror in an axis plane give exact matrices; linear entries within 1e-12 of an integer become it and the moved column is rounded to 0.0001 mm, so a step and its opposite return the transform as it was. A drawing only turns about Z, mirrors in its plane, scales and moves: any other step is `unsupported`, located at it. The job is validated as a whole; an error changes nothing. Call it to place a part on the stock, or to turn a model so the face to machine points up; `view.scene` shows the result. Distances are in mm, angles in degrees.\n\nErrors: `unsupported` for a step a drawing cannot take (at the step); `invalid_params` for a step out of range (a zero direction, a scale outside 0.001 to 1000), or no `part` when the job has several; `unknown_reference` when `part` or `setup` is not in the job (`job.get` lists them); `no_open_job`: call `job.open` or `job.new` first.",
+      "body": "A part's `anchor` (D87) is a point of the part in its own frame: `file_zero` (the default) or a point of its bounding box there, `{\"box\": {\"x\": \"min\" | \"mid\" | \"max\", \"y\": …, \"z\": …}}`. Its position is where the part's `transform` puts that point, `M a + t`, in the job frame or, with `setup`, in that setup's workpiece frame. The anchor only says how the pose is expressed: `transform` alone places the part, so changing the anchor (`job.edit` of `/parts/<i>/anchor`) never moves it and no program depends on it. `part.transform`'s `place` step sets the position and its pivot `anchor` turns about it. A box anchor reads the part's file; `file_zero` reads none. Read-only. Distances are in mm.\n\nErrors: `invalid_params` for no `part` when the job has several, or a part without geometry; `unknown_reference` when `part` or `setup` is not in the job (`job.get` lists them); `no_open_job`: call `job.open` or `job.new` first.",
+      "examples": [
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "anchor": "file_zero",
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      },
+                      "transform": [
+                        [
+                          0,
+                          -1,
+                          0,
+                          50
+                        ],
+                        [
+                          1,
+                          0,
+                          0,
+                          10
+                        ],
+                        [
+                          0,
+                          0,
+                          1,
+                          1
+                        ]
+                      ]
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "ok": {
+              "anchor": "file_zero",
+              "box": null,
+              "frame": "job",
+              "linear": [
+                [
+                  0.0,
+                  -1.0,
+                  0.0
+                ],
+                [
+                  1.0,
+                  0.0,
+                  0.0
+                ],
+                [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              ],
+              "part": "block",
+              "point": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "position": [
+                50.0,
+                10.0,
+                1.0
+              ]
+            }
+          },
+          "params": {},
+          "title": "The pose of a part anchored at its file zero"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "error": "unknown_reference"
+          },
+          "params": {
+            "part": "nope"
+          },
+          "title": "An unknown part"
+        }
+      ],
+      "read_only": true,
+      "summary": "Show a part's pose: where its anchor is, and its linear map."
+    },
+    "id": "part.pose",
+    "output_schema": {
+      "$defs": {
+        "Along": {
+          "description": "Where along one axis of a box: its low side, its middle or its high side.",
+          "enum": [
+            "min",
+            "mid",
+            "max"
+          ],
+          "type": "string"
+        },
+        "Anchor": {
+          "description": "The point of a part its pose is expressed by (D87).",
+          "oneOf": [
+            {
+              "const": "file_zero",
+              "description": "The file's zero, (0, 0, 0) in the file after unit conversion.",
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "description": "A point of the part's bounding box in its own frame (file coordinates after unit\nconversion): along each of the file's axes its low side, its middle or its high side.",
+              "properties": {
+                "box": {
+                  "$ref": "#/$defs/BoxPoint"
+                }
+              },
+              "required": [
+                "box"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "BoxPoint": {
+          "additionalProperties": false,
+          "description": "A point of a box: where along each of its axes.",
+          "properties": {
+            "x": {
+              "$ref": "#/$defs/Along"
+            },
+            "y": {
+              "$ref": "#/$defs/Along"
+            },
+            "z": {
+              "$ref": "#/$defs/Along"
+            }
+          },
+          "required": [
+            "x",
+            "y",
+            "z"
+          ],
+          "type": "object"
+        },
+        "Diagnostic": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Location"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            }
+          },
+          "required": [
+            "severity",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "Location": {
+          "description": "Where a diagnostic points.",
+          "oneOf": [
+            {
+              "description": "A JSON pointer into the command's params.",
+              "properties": {
+                "kind": {
+                  "const": "param",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A place in a file: a JSON pointer, or a line and column.",
+              "properties": {
+                "column": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "file",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An operation by id.",
+              "properties": {
+                "kind": {
+                  "const": "op",
+                  "type": "string"
+                },
+                "op_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "op_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A point in the workpiece frame (mm).",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "point",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A line of a G-code program (1-based).",
+              "properties": {
+                "kind": {
+                  "const": "gcode_line",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "line"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "PoseResult": {
+          "description": "A part's pose expressed by its anchor (D87).",
+          "properties": {
+            "anchor": {
+              "$ref": "#/$defs/Anchor",
+              "description": "The part's `anchor`, as the job states it."
+            },
+            "box": {
+              "description": "The part's box in its own frame, `[min, max]`, mm: given for an anchor on its box (its\nfile is read); `null` for `file_zero`, which reads no file.",
+              "items": {
+                "items": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "frame": {
+              "description": "The frame `position` is in: `job`, or the setup's id.",
+              "type": "string"
+            },
+            "linear": {
+              "description": "The linear part of the transform (rotation, with any scale and mirror), row-major, in\nthe job frame.",
+              "items": {
+                "items": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "part": {
+              "type": "string"
+            },
+            "point": {
+              "description": "The anchor's point in the part's own frame (file coordinates after unit conversion), mm.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "position": {
+              "description": "Where the part's transform puts the anchor: in the job frame, or in `setup`'s workpiece\nframe, mm.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            }
+          },
+          "required": [
+            "part",
+            "anchor",
+            "point",
+            "position",
+            "linear",
+            "frame"
+          ],
+          "type": "object"
+        },
+        "Severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A command's result: the value plus every warning (warnings never vanish).",
+      "properties": {
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "type": "array"
+        },
+        "value": {
+          "$ref": "#/$defs/PoseResult"
+        }
+      },
+      "required": [
+        "value",
+        "diagnostics"
+      ],
+      "title": "Output",
+      "type": "object"
+    },
+    "params_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "part": {
+          "default": null,
+          "description": "The part's id. Default: the job's only part.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "setup": {
+          "default": null,
+          "description": "The setup whose workpiece frame the position is given in. Default: the job frame.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "PoseParams",
+      "type": "object"
+    }
+  },
+  {
+    "docs": {
+      "body": "Each step is composed onto the part's `transform` in order: `move` by a vector, `turn` by degrees about an axis (`x`, `y`, `z` or a direction, counter-clockwise looking against it), `mirror` in the plane normal to an axis, `scale` uniformly, `lay_flat`, which turns a face's outward normal to point down, and `place`, which moves the part so that its anchor (its `anchor`, D87; `part.pose` shows it) lands at a point. A turn, mirror or scale keeps its `about` point where it is: `centre` (the default: the centre of the part's bounding box before the step, which reads the part's file), `origin`, `anchor` (the part's anchor, which reads the file unless it is `file_zero`), or a point. With `setup`, the steps' axes, vectors and points are in that setup's workpiece frame (as it is before the steps), otherwise in the job frame. The transform belongs to the job, so the part moves in every setup. A turn by a multiple of 90° about an axis and a mirror in an axis plane give exact matrices; linear entries within 1e-12 of an integer become it and the moved column is rounded to 0.0001 mm, so a step and its opposite return the transform as it was. A drawing only turns about Z, mirrors in its plane, scales and moves: any other step is `unsupported`, located at it. The job is validated as a whole; an error changes nothing. Call it to place a part on the stock, or to turn a model so the face to machine points up; `view.scene` shows the result. Distances are in mm, angles in degrees.\n\nErrors: `unsupported` for a step a drawing cannot take (at the step); `invalid_params` for a step out of range (a zero direction, a scale outside 0.001 to 1000), or no `part` when the job has several; `unknown_reference` when `part` or `setup` is not in the job (`job.get` lists them); `no_open_job`: call `job.open` or `job.new` first.",
       "examples": [
         {
           "before": [
@@ -13283,6 +13900,242 @@
             ]
           },
           "title": "A quarter turn about Z through the job frame's zero"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "ok": {
+              "changed": [
+                "/parts/0/transform"
+              ],
+              "modified": true,
+              "redo": 0,
+              "undo": 1
+            }
+          },
+          "params": {
+            "steps": [
+              {
+                "place": {
+                  "at": [
+                    10,
+                    10,
+                    0
+                  ]
+                }
+              }
+            ]
+          },
+          "title": "Put the part's anchor (here its file zero) at a point of the job frame"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "ok": {
+              "changed": [
+                "/parts/0/transform"
+              ],
+              "modified": true,
+              "redo": 0,
+              "undo": 1
+            }
+          },
+          "params": {
+            "steps": [
+              {
+                "turn": {
+                  "about": "anchor",
+                  "axis": "z",
+                  "degrees": 90
+                }
+              }
+            ]
+          },
+          "title": "A quarter turn about the part's anchor"
         },
         {
           "before": [
@@ -13892,7 +14745,7 @@
           "anyOf": [
             {
               "$ref": "#/$defs/PivotName",
-              "description": "`centre`: the centre of the part's bounding box as it is before the step (rounded to\n0.0001 mm); `origin`: the zero of the frame the steps are given in."
+              "description": "`centre`: the centre of the part's bounding box as it is before the step (rounded to\n0.0001 mm); `origin`: the zero of the frame the steps are given in; `anchor`: the part's\nanchor (its `anchor`, D87) where it is before the step."
             },
             {
               "description": "A point `[x, y, z]` of that frame, mm.",
@@ -13910,7 +14763,8 @@
         "PivotName": {
           "enum": [
             "centre",
-            "origin"
+            "origin",
+            "anchor"
           ],
           "type": "string"
         },
@@ -14060,6 +14914,35 @@
               },
               "required": [
                 "lay_flat"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Move the part so that its anchor (its `anchor`, D87) lands at `at`: its position set.",
+              "properties": {
+                "place": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "at": {
+                      "description": "The point `[x, y, z]` of the steps' frame the anchor goes to, mm.",
+                      "items": {
+                        "format": "double",
+                        "type": "number"
+                      },
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "at"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "place"
               ],
               "type": "object"
             }

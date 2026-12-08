@@ -644,7 +644,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Add the operation");
             s.click("Geometry");
             s.pick_file("Import part…", BLOCK_PATH);
-            s.type_into("Move (mm) x", "75");
+            s.type_into("Position (mm) x", "75");
             s.click("Apply part");
             s.click("Properties of top");
             s.click("Advanced setup fields");
@@ -708,7 +708,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             }
             if name == "verified-with-warnings" {
                 s.click("Part block");
-                s.type_into("Move (mm) z", "-10");
+                s.type_into("Position (mm) z", "-10");
                 s.click("Apply part");
             }
             s.click("Properties of top");
@@ -776,7 +776,11 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Part plate");
             let x = if name == "part-outside" { "50" } else { "0" };
             let z = if name == "part-outside" { "15" } else { "0" };
-            for (label, text) in [("Move (mm) x", x), ("Move (mm) y", "0"), ("Move (mm) z", z)] {
+            for (label, text) in [
+                ("Position (mm) x", x),
+                ("Position (mm) y", "0"),
+                ("Position (mm) z", z),
+            ] {
                 s.type_into(label, text);
             }
             s.click("Apply part");

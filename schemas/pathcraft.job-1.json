@@ -113,6 +113,38 @@
       },
       "additionalProperties": false
     },
+    "Along": {
+      "description": "Where along one axis of a box: its low side, its middle or its high side.",
+      "type": "string",
+      "enum": [
+        "min",
+        "mid",
+        "max"
+      ]
+    },
+    "Anchor": {
+      "description": "The point of a part its pose is expressed by (D87).",
+      "oneOf": [
+        {
+          "description": "The file's zero, (0, 0, 0) in the file after unit conversion.",
+          "type": "string",
+          "const": "file_zero"
+        },
+        {
+          "description": "A point of the part's bounding box in its own frame (file coordinates after unit\nconversion): along each of the file's axes its low side, its middle or its high side.",
+          "type": "object",
+          "properties": {
+            "box": {
+              "$ref": "#/$defs/BoxPoint"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "box"
+          ]
+        }
+      ]
+    },
     "Axis": {
       "description": "One machine axis (a joint of the kinematic chain).",
       "oneOf": [
@@ -222,6 +254,27 @@
             "max_accel"
           ]
         }
+      ]
+    },
+    "BoxPoint": {
+      "description": "A point of a box: where along each of its axes.",
+      "type": "object",
+      "properties": {
+        "x": {
+          "$ref": "#/$defs/Along"
+        },
+        "y": {
+          "$ref": "#/$defs/Along"
+        },
+        "z": {
+          "$ref": "#/$defs/Along"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "x",
+        "y",
+        "z"
       ]
     },
     "Chamfer": {
@@ -1920,6 +1973,10 @@
     "Part": {
       "type": "object",
       "properties": {
+        "anchor": {
+          "description": "The point of the part its pose is expressed by (D87, M2g.15): its position is where\n`transform` puts this point, and a turn of its pose turns about it. It is a point of\nthe part's own frame (file coordinates after unit conversion), so it moves and turns with\nthe part, and changing it never moves the part: `transform` alone places the part.\nDefault: `file_zero`.",
+          "$ref": "#/$defs/Anchor"
+        },
         "id": {
           "type": "string"
         },

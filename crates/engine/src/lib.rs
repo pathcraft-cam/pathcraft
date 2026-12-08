@@ -29,6 +29,7 @@ pub mod parts_cache;
 mod pipeline;
 pub mod plan_cache;
 pub mod play;
+pub mod pose;
 pub mod preview;
 pub mod reuse;
 pub mod sha256;
@@ -498,6 +499,8 @@ mod laser_ops_tests;
 
 #[cfg(test)]
 mod part_transform_tests;
+#[cfg(test)]
+mod pose_tests;
 
 #[cfg(test)]
 mod step_tests;

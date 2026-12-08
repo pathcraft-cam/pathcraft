@@ -153,6 +153,22 @@ pub const ACTIONS: &[Action] = &[
     act(crate::placement::BOTTOM, &["job.edit"]),
     act(crate::placement::CENTRE_ON_TOP, &["job.edit"]),
     act(crate::placement::ORIGIN, &["job.edit"]),
+    // The part's anchor (D87, M2g.15): the point its Position is typed for, one `job.edit` of
+    // the part's `anchor`; it never moves the part. Reading where it is runs
+    // [`crate::anchor::POSE`].
+    act(crate::anchor::GRID[0][0], &["job.edit"]),
+    act(crate::anchor::GRID[0][1], &["job.edit"]),
+    act(crate::anchor::GRID[0][2], &["job.edit"]),
+    act(crate::anchor::GRID[1][0], &["job.edit"]),
+    act(crate::anchor::GRID[1][1], &["job.edit"]),
+    act(crate::anchor::GRID[1][2], &["job.edit"]),
+    act(crate::anchor::GRID[2][0], &["job.edit"]),
+    act(crate::anchor::GRID[2][1], &["job.edit"]),
+    act(crate::anchor::GRID[2][2], &["job.edit"]),
+    act(crate::anchor::LEVELS[0], &["job.edit"]),
+    act(crate::anchor::LEVELS[1], &["job.edit"]),
+    act(crate::anchor::LEVELS[2], &["job.edit"]),
+    act(crate::anchor::FILE_ZERO, &["job.edit"]),
     // A tool of the job.
     act("Add the tool", &["job.validate", "job.edit"]),
     act("Apply tool", &["job.validate", "job.edit"]),

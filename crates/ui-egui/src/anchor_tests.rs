@@ -1,0 +1,147 @@
+//! M2g.15 (D87): the part's anchor in its inspector. The picker changes the anchor in one
+//! `job.edit` without moving the part; *Position* reads and types the anchor's place; *Rotate,
+//! scale, mirror* turns the part about it; a drawing has no levels; the picker waits for
+//! unapplied fields.
+
+use crate::Shell;
+use crate::anchor::FILE_ZERO;
+use crate::anchor::GRID;
+use crate::anchor::LEVELS;
+use crate::harness::Harness;
+use crate::harness::MemHost;
+use crate::harness::NodeT;
+use crate::harness::Queryable;
+use crate::harness::Script;
+use crate::harness::TALL;
+use crate::harness::harness_sized;
+use crate::harness::shell_with;
+use serde_json::json;
+
+const BLOCK_STL: &[u8] = include_bytes!("../../../corpus/01-block/part.stl");
+const PLATE_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
+
+/// A new job with the 100 × 60 × 20 mm block (or the 60 × 40 plate drawing) imported, selected.
+fn job_with(path: &str) -> Harness<'static, Shell> {
+    let mut host = MemHost::default();
+    host.files.insert("/w/block.stl".into(), BLOCK_STL.to_vec());
+    host.files.insert("/w/plate.dxf".into(), PLATE_DXF.to_vec());
+    let mut h = harness_sized(shell_with(host), TALL);
+    let mut s = Script::new(&mut h);
+    s.click("New job");
+    s.click("Geometry");
+    s.pick_file("Import part…", path);
+    let id = s.shell().job().unwrap()["parts"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    s.click(&format!("Part {id}"));
+    h
+}
+
+fn part(h: &Harness<'_, Shell>) -> serde_json::Value {
+    h.state().job().unwrap()["parts"][0].clone()
+}
+
+fn transform(h: &Harness<'_, Shell>) -> [[f64; 4]; 3] {
+    crate::placement::transform_of(&part(h)).unwrap()
+}
+
+fn position(h: &Harness<'_, Shell>) -> [String; 3] {
+    ["x", "y", "z"].map(|a| {
+        h.get_by_label(&format!("Position (mm) {a}"))
+            .value()
+            .unwrap_or_default()
+    })
+}
+
+fn toggled(h: &Harness<'_, Shell>, label: &str) -> bool {
+    h.get_by_label(label).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+}
+
+/// The picker sets the anchor in one undo step and never moves the part; *Position* then reads
+/// where the anchor is.
+#[test]
+fn the_anchor_changes_how_the_position_reads_not_the_part() {
+    let mut h = job_with("/w/block.stl");
+    assert!(toggled(&h, FILE_ZERO));
+    assert_eq!(position(&h), ["0", "0", "0"]);
+    let before = transform(&h);
+    let mut s = Script::new(&mut h);
+    s.click(LEVELS[2]);
+    // From file zero, a level takes the centre of the grid.
+    assert_eq!(
+        part(s.h)["anchor"],
+        json!({ "box": { "x": "mid", "y": "mid", "z": "max" } })
+    );
+    assert_eq!(transform(s.h), before);
+    let ran: Vec<String> = s.shell().log()[s.steps.last().unwrap().log.clone()]
+        .iter()
+        .map(|r| r.id.clone())
+        .collect();
+    assert_eq!(ran.first().map(String::as_str), Some("job.edit"), "{ran:?}");
+    assert!(toggled(s.h, LEVELS[2]) && toggled(s.h, GRID[1][1]));
+    assert_eq!(position(s.h), ["50", "30", "20"]);
+    // The 3D view marks the anchor of the selected part.
+    assert!(s.shell().view.anchor_mark_at().is_some());
+    // A grid cell keeps the level.
+    s.click(GRID[0][2]);
+    assert_eq!(
+        part(s.h)["anchor"],
+        json!({ "box": { "x": "max", "y": "min", "z": "max" } })
+    );
+    assert_eq!(position(s.h), ["100", "0", "20"]);
+    // An undo takes the anchor back; File zero clears it.
+    s.click("Job");
+    s.click("Undo");
+    assert_eq!(position(s.h), ["50", "30", "20"]);
+    s.click(FILE_ZERO);
+    assert!(part(s.h).get("anchor").is_none());
+    assert_eq!(transform(s.h), before);
+}
+
+/// A typed position puts the anchor there; a typed rotation turns the part about it.
+#[test]
+fn position_and_rotation_are_about_the_anchor() {
+    let mut h = job_with("/w/block.stl");
+    let mut s = Script::new(&mut h);
+    s.click(LEVELS[2]);
+    for (a, v) in [("x", "10"), ("y", "20"), ("z", "0")] {
+        s.type_into(&format!("Position (mm) {a}"), v);
+    }
+    s.click("Apply part");
+    // The top centre at (10, 20, 0): the file zero at (−40, −10, −20).
+    let t = transform(s.h);
+    assert_eq!([t[0][3], t[1][3], t[2][3]], [-40.0, -10.0, -20.0]);
+    assert_eq!(position(s.h), ["10", "20", "0"]);
+    // A quarter turn about Z typed in: the anchor stays at (10, 20, 0).
+    s.click("Advanced part fields");
+    for (cell, v) in [
+        ("1 column 1", "0"),
+        ("1 column 2", "-1"),
+        ("2 column 1", "1"),
+        ("2 column 2", "0"),
+    ] {
+        s.type_into(&format!("Rotate, scale, mirror row {cell}"), v);
+    }
+    // While the fields wait to be applied, the picker waits too.
+    assert!(s.h.get_by_label(LEVELS[0]).accesskit_node().is_disabled());
+    s.click("Apply part");
+    assert_eq!(position(s.h), ["10", "20", "0"]);
+    let t = transform(s.h);
+    // M a + t = (10, 20, 0) for a = (50, 30, 20) and M the quarter turn.
+    assert_eq!([t[0][3], t[1][3], t[2][3]], [40.0, -30.0, -20.0]);
+}
+
+/// A drawing is flat: the picker has no levels, and a cell anchors it in its plane.
+#[test]
+fn a_drawing_has_no_levels() {
+    let mut h = job_with("/w/plate.dxf");
+    assert!(h.query_by_label(LEVELS[0]).is_none());
+    let mut s = Script::new(&mut h);
+    s.click(GRID[2][2]);
+    assert_eq!(
+        part(s.h)["anchor"],
+        json!({ "box": { "x": "max", "y": "max", "z": "min" } })
+    );
+    assert!(toggled(s.h, GRID[2][2]));
+}

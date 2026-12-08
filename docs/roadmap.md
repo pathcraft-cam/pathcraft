@@ -375,7 +375,7 @@ Exit criteria:
 - [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id`, M2f.6's area check and the byte-identical pocket script pass.
 - [ ] The owner's walkthrough of the areas, signed off in the pull request that closes M2f.
 
-## M2g — UI review 4 (≈ 84 h)
+## M2g — UI review 4 (≈ 94 h)
 
 Blocked by: —
 
@@ -426,6 +426,7 @@ open M5 packages.
 | M2g.12 | The cube's arrows and menu (after M2g.11): four arrows turn the view 90° about the frame's Z or tilt it 90° to the top or bottom (no roll arrows: Z stays up, the owner); a move eases over about 150 ms on egui's input time; a menu beside the cube offers *Isometric* (4), *Fit all* (F) and *Fit selection* (the selected part's box or operation's toolpath, disabled with the reason without one; no perspective entry, the owner), and the row's *Fit* goes. Tests: Front then *Turn right* looks from the right, *Tilt up* from the front from the top, a move ends at its target, the fitted boxes, keys F and 1–4 unchanged | 5 | |
 | M2g.13 | The view's row without its buttons (after M2g.12): the row keeps its heading and *Part* and *Stock*; below a canvas 480 pt wide the cube's arrows and menu show only while the pointer is over its square; the banners keep out of the grown corner at 800 × 600 to 1920 × 1080; `actions.rs`' homes, the area and layout tests, a snapshot screen and the user guide follow, and architecture §9.1's 3D view paragraph says the cube | 3 | |
 | M2g.14 | The part inspector holds the pose only (the owner, 2026-12-07): position and rotation (the anchor follows in M2g.15, D87), with the part's name and its file's units; the Place group (the picker, *Centre on the stock top*, *Part zero on the origin*) moves to the Geometry ribbon tab, which already holds *Lay flat*, and acts on the selected part, disabled with the reason without one | 4 | |
+| M2g.15 | A part's pose has an anchor (D87, the owner, 2026-12-07): `parts[].anchor`, additive with the default file zero, a point of the part's own frame (file zero or one of the 27 points of its box in file coordinates); its position is the anchor's place in the job frame and the rotation turns about it; changing the anchor never moves the part. `part.transform` gains `about: "anchor"` and the step `place`, a read-only `part.pose` shows it; the inspector types the position of the anchor and chooses it. The program is built from `transform` alone: a test proves the G-code byte-identical for every anchor, and an anchor change leaves the program verified | 10 | |
 
 Exit criteria:
 - [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id`, M2f.6's area check and the byte-identical pocket script pass.

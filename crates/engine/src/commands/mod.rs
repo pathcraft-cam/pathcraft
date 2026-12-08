@@ -42,6 +42,7 @@ pub fn register(r: &mut Registry) {
     r.add::<tools::Save>();
     r.add::<part::Import>();
     r.add::<part::Transform>();
+    r.add::<part::Pose>();
     r.add::<toolpath::Generate>();
     r.add::<toolpath::Plans>();
     r.add::<run::Run>();
