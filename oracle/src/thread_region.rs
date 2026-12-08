@@ -349,8 +349,12 @@ impl RegionLog {
                 nx: TILE,
                 ny: TILE,
             };
-            let Ok(mut hm) = Heightmap::tile(stock, grid) else {
-                continue;
+            let mut hm = match Heightmap::tile(stock, grid) {
+                Ok(h) => h,
+                Err(u) => {
+                    out.unsupported = Some(u.message);
+                    return Ok(out);
+                }
             };
             let (x0, y0) = (tx as f64 * s, ty as f64 * s);
             // The columns, from the stock: its bottom up to the tile's top.
@@ -385,7 +389,10 @@ impl RegionLog {
                             from: Pose::new(Vec3::new(a[0], a[1], a[2]), z),
                             to: Pose::new(Vec3::new(b[0], b[1], b[2]), z),
                         };
-                        let _ = hm.cut(&shape, &seg, tag, 0.0);
+                        if let Err(u) = hm.cut(&shape, &seg, tag, 0.0) {
+                            out.unsupported = Some(u.message);
+                            return Ok(out);
+                        }
                     }
                     Entry::Mill {
                         tool,
@@ -453,16 +460,21 @@ impl RegionLog {
                                         gouged.get(k).copied().unwrap_or(false),
                                     );
                                     out.removed_mm3 += c * c * len;
-                                    if g {
-                                        if let Some(f) = gouged.get_mut(k) {
-                                            *f = true;
-                                        }
+                                    if g && let Some(f) = gouged.get_mut(k) {
+                                        *f = true;
                                     }
                                 }
                                 // Neck and shank, against the column as it stands: contact
                                 // with stock, and the part's material inside them.
                                 for (name, piece) in [("neck", &neck), ("shank", &shank)] {
-                                    for (lo, hi) in sweep(piece, &path, x, y) {
+                                    let swept = match sweep(piece, &path, x, y) {
+                                        Ok(v) => v,
+                                        Err(m) => {
+                                            out.unsupported = Some(m);
+                                            return Ok(out);
+                                        }
+                                    };
+                                    for (lo, hi) in swept {
                                         let met = intersect(&col.iv, lo, hi);
                                         if gouge_check(
                                             &met,
@@ -480,10 +492,9 @@ impl RegionLog {
                                             },
                                             &budget,
                                             gouged.get(k).copied().unwrap_or(false),
-                                        ) {
-                                            if let Some(g) = gouged.get_mut(k) {
-                                                *g = true;
-                                            }
+                                        ) && let Some(g) = gouged.get_mut(k)
+                                        {
+                                            *g = true;
                                         }
                                         let ov = col.overlap(lo, hi);
                                         if ov > noise {
@@ -499,7 +510,14 @@ impl RegionLog {
                                     }
                                 }
                                 for tooth in &teeth {
-                                    for (lo, hi) in sweep(tooth, &path, x, y) {
+                                    let swept = match sweep(tooth, &path, x, y) {
+                                        Ok(v) => v,
+                                        Err(m) => {
+                                            out.unsupported = Some(m);
+                                            return Ok(out);
+                                        }
+                                    };
+                                    for (lo, hi) in swept {
                                         let ov = col.overlap(lo, hi);
                                         // Every removal counts toward the volume and is
                                         // judged for a gouge; the ramp and spindle findings
@@ -537,10 +555,9 @@ impl RegionLog {
                                             &mut out.gouges,
                                             &budget,
                                             gouged.get(k).copied().unwrap_or(false),
-                                        ) {
-                                            if let Some(g) = gouged.get_mut(k) {
-                                                *g = true;
-                                            }
+                                        ) && let Some(g) = gouged.get_mut(k)
+                                        {
+                                            *g = true;
                                         }
                                     }
                                 }
@@ -582,10 +599,8 @@ impl RegionLog {
                             gouged.get(k).copied().unwrap_or(false),
                         );
                         out.removed_mm3 += c * c * len;
-                        if g {
-                            if let Some(f) = gouged.get_mut(k) {
-                                *f = true;
-                            }
+                        if g && let Some(f) = gouged.get_mut(k) {
+                            *f = true;
                         }
                     }
                     out.columns += 1;
@@ -812,11 +827,12 @@ impl RegionLog {
     }
 }
 
-/// The intervals a piece on `path` removes from the column at `(x, y)`.
-fn sweep(piece: &Piece, path: &MillPath, x: f64, y: f64) -> Vec<(f64, f64)> {
+/// The intervals a piece on `path` removes from the column at `(x, y)`; an error is the
+/// region's `unsupported`, never "nothing removed".
+fn sweep(piece: &Piece, path: &MillPath, x: f64, y: f64) -> Result<Vec<(f64, f64)>, String> {
     match *path {
-        MillPath::Line(a, b) => line_intervals(piece, a, b, x, y).unwrap_or_default(),
-        MillPath::Helix(h, _) => helix_intervals(piece, &h, x, y).unwrap_or_default(),
+        MillPath::Line(a, b) => line_intervals(piece, a, b, x, y),
+        MillPath::Helix(h, _) => helix_intervals(piece, &h, x, y),
     }
 }
 

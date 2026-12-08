@@ -124,6 +124,22 @@ fn x_and_y_rays_match_the_z_columns() {
                             );
                         }
                     }
+                    // Nothing swept lies just beyond an end (review of #459, B5): a swept piece
+                    // up to the coarse stage's reach from an end, not joined to it, would show
+                    // here.
+                    for &(a, b) in &iv {
+                        for n in 1..=30 {
+                            for q in [a - 1e-5 * n as f64, b + 1e-5 * n as f64] {
+                                if holds(&iv, q, 0.0) {
+                                    continue;
+                                }
+                                assert!(
+                                    !holds(&col(q), z0, -ARC_EPS),
+                                    "{path:?} y {y0} z {z0} swap {swap}: {q} beside {iv:?} swept"
+                                );
+                            }
+                        }
+                    }
                     for qi in 0..=300 {
                         let q = -3.2 + 0.0213 * qi as f64;
                         if holds(&col(q), z0, -1e-6) {

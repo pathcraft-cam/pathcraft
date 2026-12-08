@@ -14,15 +14,16 @@
 //! The union is found by branch and bound over `φ`, certified as interval analysis is (the
 //! authors' §7 bound a curve inside a pixel the same way): on a stretch, bounds of `cos` and
 //! `sin` over its angles and of `σ` over its heights bound every chord from outside, and the
-//! chord at a point is exact. A stretch whose outer bound lies inside the union found so far
-//! adds nothing and is dropped; one whose outer bound exceeds the chord at its midpoint by at
-//! most `COARSE` adds its outer bound; the others are halved. First-order bounds make the
-//! last digits slow, so each end of the union is then moved in to the exact set by bisection
-//! between a chord's point and the outer end, on the Z columns' exact sweep (a point lies on
-//! the swept set when its column's swept heights hold the ray's height). The result holds the
-//! swept set, each end within `EPS`; a gap narrower than `COARSE` inside one move's sweep may be
-//! closed (taken as swept). A ray that needs more than `MAX_STRETCHES` stretches is an error,
-//! never a guess.
+//! chord at a point is exact. A stretch whose outer bound lies inside the exact chords found so
+//! far adds nothing and is dropped (only exact chords may prune, so nothing swept is dropped on
+//! a bound); one whose outer bound exceeds the chord at its midpoint by at most `COARSE` is a
+//! leaf; the others are halved. A leaf's own swept set is one interval that holds its midpoint's
+//! chord and lies inside its bound, so on each side of that chord the leaf's sweep, by the Z
+//! columns' exact test on the leaf's piece of the path alone (a point is swept when its column's
+//! swept heights hold the ray's height), changes from outside to swept once, and bisection finds
+//! the end to `EPS`. The result is the swept set, each end within `EPS` and never short; no gap
+//! is closed, and `COARSE` changes the speed, not the result. A ray that needs more than
+//! `MAX_STRETCHES` stretches is an error, never a guess.
 
 use crate::thread::Helix;
 use crate::thread::Piece;
@@ -33,9 +34,9 @@ use std::f64::consts::TAU;
 
 /// Accuracy of the swept set's ends (mm), as the heightmap's sweep (oracle.md §3).
 pub const EPS: f64 = 1.0e-7;
-/// How far the branch and bound's outer bounds may exceed the chords before the ends are
-/// refined by bisection on the exact Z-column test (mm). A gap in one move's sweep narrower
-/// than this may be taken as swept. 1e-4 mm (proposed in M5.42, open for the owner: D95).
+/// How far a stretch's outer bound may exceed its midpoint's chord before the stretch is a leaf
+/// whose ends are found exactly (mm). It changes the speed, not the result (module docs).
+/// 1e-4 mm (proposed in M5.42, open for the owner: D95).
 pub const COARSE: f64 = 1.0e-4;
 /// Stretches examined per ray and path before the sweep gives up with an error.
 pub const MAX_STRETCHES: usize = 200_000;
@@ -101,6 +102,22 @@ impl TipPath {
                     [p[2].min(q[2]), p[2].max(q[2])],
                 ]
             }
+        }
+    }
+
+    /// The piece of the path over `φ ∈ [a, b]`, as a path of its own.
+    pub fn part(&self, a: f64, b: f64) -> TipPath {
+        match *self {
+            TipPath::Helix(h) => {
+                let s = if h.sweep < 0.0 { -1.0 } else { 1.0 };
+                TipPath::Helix(Helix {
+                    alpha0: h.alpha0 + s * a,
+                    sweep: s * (b - a),
+                    z0: h.z0 + h.k * a,
+                    ..h
+                })
+            }
+            TipPath::Line(..) => TipPath::Line(self.at(a), self.at(b)),
         }
     }
 
@@ -304,9 +321,8 @@ fn inside(u: &[(f64, f64)], iv: (f64, f64)) -> bool {
 }
 
 /// The intervals of `x` that `piece`, carried along `path` with the axis +Z, sweeps on the ray
-/// `y = y0, z = z0` (module docs): sorted and disjoint, holding the swept set, each end within
-/// [`EPS`] of the truth after the refinement; a gap narrower than [`COARSE`] inside one move's
-/// sweep may be closed.
+/// `y = y0, z = z0` (module docs): sorted and disjoint, each end within [`EPS`] of the truth and
+/// never short of it.
 pub fn x_ray_intervals(
     piece: &Piece,
     path: &TipPath,
@@ -335,12 +351,15 @@ pub fn x_ray_intervals_in(
     {
         return Err("the path and the ray must be finite".to_string());
     }
-    let mut u: Vec<(f64, f64)> = Vec::new();
-    // The exact chords alone, for the refinement.
-    let mut inner: Vec<(f64, f64)> = Vec::new();
+    // The exact chords found so far: the only set a stretch may be pruned against, so no
+    // swept piece is dropped on a bound.
+    let mut exact: Vec<(f64, f64)> = Vec::new();
+    // Leaves of the search: stretches whose bound came within `COARSE` of their midpoint's
+    // chord (or that became too short), each resolved exactly below.
+    let mut leaves: Vec<(f64, f64, (f64, f64))> = Vec::new();
     // Quick rejection of the whole path.
     if !outer(piece, path, 0.0, end, y0, z0).is_some_and(meets) {
-        return Ok(u);
+        return Ok(exact);
     }
     let mut stack: Vec<(f64, f64)> = Vec::new();
     for i in 0..SEED {
@@ -349,14 +368,12 @@ pub fn x_ray_intervals_in(
             end * (i + 1) as f64 / SEED as f64,
         );
         if let Some(c) = chord(piece, path, a, y0, z0) {
-            add(&mut u, c);
-            add(&mut inner, c);
+            add(&mut exact, c);
         }
         stack.push((a, b));
     }
     if let Some(c) = chord(piece, path, end, y0, z0) {
-        add(&mut u, c);
-        add(&mut inner, c);
+        add(&mut exact, c);
     }
     let mut seen = 0usize;
     while let Some((a, b)) = stack.pop() {
@@ -369,93 +386,97 @@ pub fn x_ray_intervals_in(
         let Some(o) = outer(piece, path, a, b, y0, z0) else {
             continue;
         };
-        if !meets(o) || inside(&u, o) {
+        if !meets(o) || inside(&exact, o) {
             continue;
         }
         let mid = 0.5 * (a + b);
         let c = chord(piece, path, mid, y0, z0);
         if let Some(c) = c {
-            add(&mut u, c);
-            add(&mut inner, c);
+            add(&mut exact, c);
         }
-        let tight = match c {
-            Some(c) => c.0 - o.0 <= COARSE && o.1 - c.1 <= COARSE,
-            None => false,
-        };
+        let tight = c.is_some_and(|c| c.0 - o.0 <= COARSE && o.1 - c.1 <= COARSE);
         if tight || b - a <= 1e-14 * end.max(1.0) {
-            add(&mut u, o);
-            continue;
-        }
-        if inside(&u, o) {
+            leaves.push((a, b, o));
             continue;
         }
         stack.push((a, mid));
         stack.push((mid, b));
     }
-    Ok(refine(piece, path, y0, z0, &u, &inner))
-}
-
-/// Whether the point at `x` on the ray lies in the swept set, by the exact Z-column sweep.
-fn swept_at(piece: &Piece, path: &TipPath, x: f64, y0: f64, z0: f64) -> bool {
-    let col = match path {
-        TipPath::Helix(h) => crate::thread::helix_intervals(piece, h, x, y0),
-        TipPath::Line(a, b) => crate::thread::line_intervals(piece, *a, *b, x, y0),
+    // Each leaf's own swept set is one interval (a continuous family of chords) that holds its
+    // midpoint's chord and lies inside its bound, so on each side of that chord the leaf's
+    // sweep, by the Z columns' exact test on the leaf's piece of the path alone, changes from
+    // outside to swept once: bisection finds its ends.
+    let mut out = exact.clone();
+    // The leaves that stand out furthest first: those resolved cover most of the rest.
+    let stand_out = |o: (f64, f64), u: &[(f64, f64)]| {
+        let covered = |x: f64| u.iter().any(|&(p, q)| p <= x && x <= q);
+        let l = if covered(o.0) { 0.0 } else { COARSE };
+        let r = if covered(o.1) { 0.0 } else { COARSE };
+        (o.1 - o.0) + l + r
     };
-    col.is_ok_and(|iv| iv.iter().any(|&(a, b)| a <= z0 && z0 <= b))
-}
-
-/// Moves each end of the coarse union `u` in to the exact set's end, by bisection between the
-/// nearest exactly swept point (a chord's, from `inner`) and the outer end. An end with no
-/// swept point to bracket it stays where the outer bound put it (never short).
-fn refine(
-    piece: &Piece,
-    path: &TipPath,
-    y0: f64,
-    z0: f64,
-    u: &[(f64, f64)],
-    inner: &[(f64, f64)],
-) -> Vec<(f64, f64)> {
-    let mut out = Vec::with_capacity(u.len());
-    for &(a, b) in u {
-        let held: Vec<(f64, f64)> = inner
-            .iter()
-            .copied()
-            .filter(|&(p, q)| a <= p && q <= b)
-            .collect();
-        let (Some(lo_in), Some(hi_in)) = (
-            held.iter().map(|v| v.0).reduce(f64::min),
-            held.iter().map(|v| v.1).reduce(f64::max),
-        ) else {
-            out.push((a, b));
+    leaves.sort_by(|p, q| stand_out(q.2, &exact).total_cmp(&stand_out(p.2, &exact)));
+    for (a, b, o) in leaves {
+        if inside(&out, o) {
+            continue;
+        }
+        let Some(c) = chord(piece, path, 0.5 * (a + b), y0, z0) else {
+            // A stretch too short to split whose midpoint misses the ray: its bound, which
+            // holds its sweep, is taken whole (never short).
+            add(&mut out, o);
             continue;
         };
-        let bisect = |mut outside: f64, mut swept: f64| {
-            for _ in 0..80 {
-                if (outside - swept).abs() <= 0.5 * EPS {
-                    break;
-                }
-                let m = 0.5 * (outside + swept);
-                if swept_at(piece, path, m, y0, z0) {
-                    swept = m;
-                } else {
-                    outside = m;
-                }
-            }
-            outside
-        };
-        let lo = if swept_at(piece, path, a, y0, z0) {
-            a
+        let sub = path.part(a, b);
+        // Only a side that stands out of what is known needs its end.
+        let lo = if inside(&out, (o.0, c.0)) {
+            c.0
         } else {
-            bisect(a, lo_in)
+            end_of(piece, &sub, o.0, c.0, y0, z0)?
         };
-        let hi = if swept_at(piece, path, b, y0, z0) {
-            b
+        let hi = if inside(&out, (c.1, o.1)) {
+            c.1
         } else {
-            bisect(b, hi_in)
+            end_of(piece, &sub, o.1, c.1, y0, z0)?
         };
-        out.push((lo, hi));
+        add(&mut out, (lo, hi));
     }
-    out
+    Ok(out)
+}
+
+/// Whether the point at `x` on the ray lies in `path`'s sweep, by the exact Z-column sweep.
+fn swept_at(piece: &Piece, path: &TipPath, x: f64, y0: f64, z0: f64) -> Result<bool, String> {
+    let col = match path {
+        TipPath::Helix(h) => crate::thread::helix_intervals(piece, h, x, y0)?,
+        TipPath::Line(a, b) => crate::thread::line_intervals(piece, *a, *b, x, y0)?,
+    };
+    Ok(col.iter().any(|&(a, b)| a <= z0 && z0 <= b))
+}
+
+/// The end of a connected swept set between `bound` (on or beyond it) and `inside` (swept), by
+/// bisection on the exact test, to `EPS`: the outer end of the last bracket, never short.
+fn end_of(
+    piece: &Piece,
+    path: &TipPath,
+    bound: f64,
+    inside: f64,
+    y0: f64,
+    z0: f64,
+) -> Result<f64, String> {
+    if swept_at(piece, path, bound, y0, z0)? {
+        return Ok(bound);
+    }
+    let (mut outside, mut swept) = (bound, inside);
+    for _ in 0..80 {
+        if (outside - swept).abs() <= 0.5 * EPS {
+            break;
+        }
+        let m = 0.5 * (outside + swept);
+        if swept_at(piece, path, m, y0, z0)? {
+            swept = m;
+        } else {
+            outside = m;
+        }
+    }
+    Ok(outside)
 }
 
 /// The intervals of `y` that `piece`, carried along `path`, sweeps on the ray `x = x0, z = z0`.
