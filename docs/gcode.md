@@ -207,6 +207,10 @@ is a documented divergence between controllers; a post that ignores one can cras
       FluidNC machine without it, or with a value outside the documented 0.001 to 1.0, is an
       error of the post, and each file's header comment names the value the program relies
       on.
+      The engine posts nothing for a stated value above the oracle's gouge tolerance
+      (`gouge_mm` of `oracle/tolerances.json`): the verifier does not take the value, so
+      such a program could pass while the controller cuts inside the part
+      (`pipeline::arc_tolerance_within_gouge`).
     - Split files only, so no `T` and no M6: every file starts its spindle with `M3 S…`
       itself, and item 12 cannot leave a spindle at S0. M4 only where the machine's spindle
       turns counter-clockwise; FluidNC accepts it only with a direction pin [V] FNC-SP.

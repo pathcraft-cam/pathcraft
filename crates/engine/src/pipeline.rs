@@ -663,6 +663,32 @@ pub(crate) fn machine<'a>(ctx: &'a Ctx, loaded: &'a Loaded) -> Result<&'a Machin
     })
 }
 
+/// Refuses a machine whose controller cuts arcs within a configured tolerance
+/// (`Dialect::arc_segments`, D94) when the stated `controller.arc_tolerance_mm` is above the
+/// oracle's gouge tolerance `gouge_mm`: the cut arc may lie inside the programmed one by up to
+/// that value, and the verifier does not know it, so the program could pass while the
+/// controller gouges (golden rule 1). Nothing is posted for such a machine. A machine that
+/// states no value is the post's error. The oracle's own refusal is the follow-up of D94.
+pub(crate) fn arc_tolerance_within_gouge(
+    dialect: &pathcraft_post::Dialect,
+    machine: &Machine,
+    gouge_mm: f64,
+) -> Result<(), String> {
+    let (Some(a), Some(t)) = (dialect.arc_segments, machine.controller.arc_tolerance_mm) else {
+        return Ok(());
+    };
+    if t <= gouge_mm {
+        return Ok(());
+    }
+    Err(format!(
+        "the machine's `controller.arc_tolerance_mm` {t} is above the verifier's gouge \
+         tolerance {gouge_mm} mm: {} may cut an arc that far inside the programmed one, which \
+         the verification does not see yet, so no program is posted; set `{}` to {gouge_mm} or \
+         smaller in the controller's configuration and in the machine definition",
+        dialect.id, a.setting
+    ))
+}
+
 /// The posted files of a setup, with the dialect they were written for (the engine's tests;
 /// the commands use [`post_mapped`]).
 #[cfg(test)]
@@ -691,6 +717,11 @@ pub(crate) fn post_mapped(
             )
             .at(loaded.locate("/machine"))
         })?;
+    let tolerances = pathcraft_oracle::Tolerances::owner().map_err(|e| {
+        CommandError::new(code::INVALID_TOOLPATH, format!("oracle tolerances: {e}"))
+    })?;
+    arc_tolerance_within_gouge(&dialect, machine, tolerances.gouge_mm)
+        .map_err(|m| CommandError::new(code::UNSUPPORTED, m).at(loaded.locate("/machine")))?;
     let setup = loaded
         .job
         .setups
