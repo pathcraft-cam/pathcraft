@@ -11,7 +11,7 @@
 #   TOKEN          a read-only token, used for the fetches only
 #   GITHUB_OUTPUT  gets `tree=<the tree re-created>`, before it is compared
 #
-# This step is the last one before pull request code is on disk. The workflow runs a copy of
+# This step is the last one before pull request code runs. The workflow runs a copy of
 # this file taken from the base before the merge, never the checkout's file, which the merge may
 # rewrite; and all of it is one function, read completely before it runs.
 set -euo pipefail

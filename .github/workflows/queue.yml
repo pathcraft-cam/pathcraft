@@ -46,7 +46,7 @@
 # Security: `pull_request_target` runs with secrets, so only the four gate jobs run pull request
 # code, each with a read-only token (`contents: read`), and `corpus` alone with the read-only
 # corpus deploy key. What they pass on is their result and the tree they re-created, a step
-# output written before that code is on disk; the merge outcome itself comes from the merge job,
+# output written before that code runs; the merge outcome itself comes from the merge job,
 # which runs none (`git merge` runs no repository code). `select` and `merge` have read-only
 # tokens. `report`, the only job that can write (the push to main with `contents: write`,
 # statuses, comments and labels, and `actions: write` to start the next run), builds xtask from

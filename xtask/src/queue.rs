@@ -8,11 +8,13 @@
 //!   [`OWNER_PATHS`] checks of its head passed.
 //! - `plan` turns the merge job's outcome and the gate jobs' results (one verdict,
 //!   [`gate_result`]: green only when every gate job passed on the merged tree) into the
-//!   statuses, comments, label changes and the landing the report job writes. A green batch lands whole, in one push: the report job re-creates the
-//!   gate's merges of the same heads in the same order onto the batch's base, checks that the
-//!   tree is the one the gate tested, and pushes it to `main` without force, so `main` gets
-//!   exactly the tested tree or nothing. A batch whose base is no longer `main`, or with a pull
-//!   request closed or pushed to after testing, does not land.
+//!   statuses, comments, label changes and the landing the report job writes. A green batch
+//!   lands whole, in one push: the report job re-creates the merges of the same heads in the
+//!   same order onto the batch's base, checks that the tree is the one the gate tested, and
+//!   pushes it to `main` without force, so `main` gets exactly the tested tree or nothing. A
+//!   batch whose base is no longer `main`, or with a pull request closed or pushed to after
+//!   testing, does not land. Without a verdict nothing changes and the report fails, except
+//!   that a pull request closed or pushed to meanwhile leaves the queue and the series goes on.
 //! - `requeue` answers a landing that did not happen (main moved, so the push was rejected; the
 //!   re-created tree differs from the gate's; the push was refused otherwise): nothing landed,
 //!   and the batch's pull requests are commented and stay in the queue.
@@ -1070,12 +1072,47 @@ pub fn plan(
                 fail: None,
             })
         }
-        other => Ok(Plan {
-            actions,
-            fail: Some(format!(
-                "the gate job ended {other:?}; labels of the merged pull requests unchanged, run the queue again"
-            )),
-        }),
+        // No verdict. A head pushed over or a pull request closed since the merge job explains
+        // it (a gate job could not fetch the head and stopped before it had the tree): that one
+        // leaves the queue and the next run tests the rest, so the series goes on. Otherwise
+        // the report fails and the queue waits.
+        other => {
+            let mut gone = Vec::new();
+            for p in &merged {
+                let pr = api.get(&format!("pulls/{}", p.number))?;
+                let head = sha_at(&pr, &["head", "sha"], "pull request")?;
+                let open = pr.get("state").and_then(Value::as_str) == Some("open");
+                if !open || head != p.head {
+                    gone.push(p.number);
+                    let what = if open {
+                        format!(
+                            "its head is now {}, not the {} the batch merged. Add `{LABEL_QUEUE}` again once its checks are green",
+                            short(&head),
+                            short(&p.head)
+                        )
+                    } else {
+                        "it was closed meanwhile".to_owned()
+                    };
+                    actions.push(Action::Comment {
+                        pr: p.number,
+                        body: format!(
+                            "Batch {} ended without a verdict ({other}), and this pull request leaves the queue: {what}: {}",
+                            run.id, run.url
+                        ),
+                    });
+                    actions.push(Action::RemoveLabel {
+                        pr: p.number,
+                        label: p.label.clone(),
+                    });
+                }
+            }
+            let fail = gone.is_empty().then(|| {
+                format!(
+                    "the gate ended {other:?}; labels of the merged pull requests unchanged, run the queue again"
+                )
+            });
+            Ok(Plan { actions, fail })
+        }
     }
 }
 
@@ -2473,6 +2510,66 @@ mod tests {
                 "{entry}"
             );
         }
+    }
+
+    /// A head pushed over between the merge job and a gate job's fetch: the gate job stops
+    /// before it has the tree, and the queue must not wait for the owner over it.
+    #[test]
+    fn no_verdict_with_a_moved_or_closed_head_drops_it_and_the_series_goes_on() {
+        let prs = [(1, '1'), (2, '2'), (3, '3')];
+        let mut now = heads(&prs);
+        now.set(
+            "pulls/2",
+            json!({"number": 2, "state": "open", "head": {"sha": sha('9')}}),
+        );
+        now.set(
+            "pulls/3",
+            json!({"number": 3, "state": "closed", "head": {"sha": sha('3')}}),
+        );
+        let merge = outcome(&[1, 2, 3], &[]);
+        let tree = merge.tree.clone().unwrap();
+        let entries: Vec<(&str, &str, Option<&str>)> = GATE_JOBS
+            .iter()
+            .map(|j| match *j {
+                "test" => (*j, "failure", None),
+                _ => (*j, "success", Some(tree.as_str())),
+            })
+            .collect();
+        let verdict = gate_result(&gates(&entries), Some(&merge)).unwrap();
+        assert!(verdict.starts_with("failure of test before"), "{verdict}");
+        for result in [verdict.as_str(), "cancelled", "skipped"] {
+            let p = plan(
+                &now,
+                &batch(&prs, LABEL_QUEUE),
+                Some(&merge),
+                result,
+                &run_info(),
+            );
+            let Ok(p) = p else { panic!("{p:?}") };
+            // The next run starts: no failure of the report.
+            assert_eq!(p.fail, None);
+            assert!(landing(&p).is_none() && statuses(&p).is_empty());
+            assert_eq!(removes(&p, 2), vec![LABEL_QUEUE]);
+            assert!(comments(&p, 2)[0].contains("9999999"));
+            assert_eq!(removes(&p, 3), vec![LABEL_QUEUE]);
+            assert!(comments(&p, 3)[0].contains("closed"));
+            // #1 stays in the queue untouched.
+            assert!(removes(&p, 1).is_empty() && adds(&p, 1).is_empty());
+            assert!(comments(&p, 1).is_empty());
+            for n in [2, 3] {
+                assert!(adds(&p, n).is_empty());
+            }
+        }
+        // With every head as merged, no verdict still fails the report and changes nothing.
+        let p = plan(
+            &heads(&prs),
+            &batch(&prs, LABEL_QUEUE),
+            Some(&merge),
+            &verdict,
+            &run_info(),
+        );
+        let Ok(p) = p else { panic!("{p:?}") };
+        assert!(p.actions.is_empty() && p.fail.is_some(), "{p:?}");
     }
 
     #[test]
