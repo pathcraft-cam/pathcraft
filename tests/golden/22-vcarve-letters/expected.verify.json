@@ -8,8 +8,8 @@
         "cutting_moves": 370,
         "descending_max": {
           "at": [
-            6.998,
-            4.002,
+            12.998,
+            9.002,
             0.0
           ],
           "axial_depth_mm": 0.0,
@@ -21,9 +21,9 @@
         },
         "max": {
           "at": [
-            5.5,
-            5.5,
-            -2.595
+            11.243,
+            10.757,
+            -3.041
           ],
           "axial_depth_mm": 0.0,
           "column": 1,
@@ -39,10 +39,10 @@
   "files": [
     {
       "counts": {},
-      "moves": 432,
+      "moves": 477,
       "name": "T1",
       "pass": true,
-      "removed_volume_mm3": 263.3196794842835
+      "removed_volume_mm3": 263.31967948428246
     }
   ],
   "findings": [],
