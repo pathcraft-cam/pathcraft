@@ -226,7 +226,13 @@ pub fn height(c: &CutterShape, r: f64) -> Option<f64> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ToolModel {
     pub number: u32,
+    /// The tool's shape for the checks that take one convex cutter. A thread mill's is a
+    /// cylinder of its crest radius up to the neck's top, which holds the whole tool, for the
+    /// rapid, fixture and envelope checks; its cut is [`ToolModel::thread`]'s (oracle.md §2c).
     pub shape: CutterShape,
+    /// Whether the tool is a thread mill, whose pieces [`thread_mill_shape`] gives (oracle.md
+    /// §2c item 1).
+    pub thread: bool,
     /// Steepest allowed descent into material, degrees from the plane normal to the tool axis.
     pub max_ramp_deg: f64,
 }
@@ -256,13 +262,26 @@ impl ToolModel {
             None if t.center_cutting => 90.0,
             None => 0.0,
         };
-        if let Cutter::ThreadMill { .. } = t.cutter {
-            // M5.42 sweeps a thread mill (a tooth on a narrower neck, oracle.md §2c, proposed);
-            // until then the oracle cannot judge one, so the program blocks.
-            return Err(format!(
-                "a {} is not supported: the oracle does not sweep its tooth and neck yet (M5.42)",
-                t.cutter.kind_name()
-            ));
+        if let Some(data) = thread_mill_data(t) {
+            if let Some(m) = t.measured_d {
+                return Err(format!(
+                    "a measured diameter ({m} mm) on a thread mill is not supported: its teeth are ground to their form"
+                ));
+            }
+            let shape = data.shape()?;
+            // For the checks that take one convex cutter (rapids, fixtures, envelope): a
+            // cylinder of the crest radius up to the neck's top holds the whole tool. Its cut
+            // is the thread region's (oracle.md §2c).
+            return Ok(ToolModel {
+                number: t.number,
+                shape: CutterShape::Flat {
+                    radius: shape.crest_radius,
+                    flute_length: shape.neck_top.max(1e-9),
+                    shank_radius: shank_d / 2.0,
+                },
+                thread: true,
+                max_ramp_deg: ramp,
+            });
         }
         let cone = match t.cutter {
             Cutter::Vbit { d, angle, tip_d } | Cutter::Chamfer { d, angle, tip_d } => {
@@ -285,6 +304,7 @@ impl ToolModel {
             return Ok(ToolModel {
                 number: t.number,
                 shape,
+                thread: false,
                 max_ramp_deg: ramp,
             });
         }
@@ -330,6 +350,7 @@ impl ToolModel {
         Ok(ToolModel {
             number: t.number,
             shape,
+            thread: false,
             max_ramp_deg: ramp,
         })
     }
@@ -377,4 +398,37 @@ pub fn cone_shape(
         flute_length,
         shank_radius,
     })
+}
+
+/// A thread mill's data as the oracle reads it (oracle.md §2c item 1), `None` for any other
+/// tool.
+pub fn thread_mill_data(t: &Tool) -> Option<crate::thread::MillData> {
+    match t.cutter {
+        Cutter::ThreadMill {
+            d,
+            form_angle,
+            crest_flat,
+            crest_r,
+            teeth,
+            pitch,
+            neck_d,
+            neck_len,
+        } => Some(crate::thread::MillData {
+            d,
+            form_angle,
+            crest_flat,
+            crest_r,
+            teeth,
+            pitch,
+            neck_d,
+            neck_len,
+            shank_d: t.shank_d,
+        }),
+        Cutter::Flat { .. }
+        | Cutter::Ball { .. }
+        | Cutter::Bull { .. }
+        | Cutter::Vbit { .. }
+        | Cutter::Chamfer { .. }
+        | Cutter::Engraver { .. } => None,
+    }
 }

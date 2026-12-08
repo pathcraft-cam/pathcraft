@@ -30,6 +30,7 @@
 
 pub mod achievable;
 pub mod arc;
+pub mod dexel;
 pub mod engagement;
 pub mod exact;
 pub mod fine;
@@ -42,8 +43,11 @@ pub mod laser;
 pub mod par;
 mod play;
 pub mod profile;
+pub mod ray_sweep;
 mod report;
 pub mod solid;
+pub mod thread;
+pub mod thread_region;
 mod tolerances;
 pub mod tridexel;
 mod verify;
@@ -91,3 +95,4 @@ pub use verify::verify_sequence;
 pub use verify::verify_sequence_cancellable;
 pub use verify::verify_sequence_with_profile_work;
 pub use verify::verify_sequence_with_stock;
+pub use verify::verify_threads;

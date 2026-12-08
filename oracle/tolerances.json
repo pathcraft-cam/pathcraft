@@ -25,5 +25,6 @@
   "hole_centroid_cells": 0.25,
   "laser_track_mm": 0.05,
   "tridexel_rays_max": 16000000,
+  "cell_thread_mm": 0.02,
   "dexel_intervals_max": 256
 }
