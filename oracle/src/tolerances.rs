@@ -50,6 +50,13 @@ pub struct Tolerances {
     /// Laser programs (oracle.md §2b, §3): how far the centre of a burning move may stray from
     /// the drawing (mm). Proposed in M5.11, open for the owner.
     pub laser_track_mm: f64,
+    /// Largest number of rays of the tri-dexel stock, all three directions together; above it
+    /// the cell coarsens along `cell_coarsening_mm` (oracle.md §3). Proposed in M5.47, open for
+    /// the owner (D91).
+    pub tridexel_rays_max: u64,
+    /// Largest number of material intervals on one dexel; more is an `unsupported` finding,
+    /// never a truncation (oracle.md §3). Proposed in M5.47, open for the owner (D91).
+    pub dexel_intervals_max: u32,
 }
 
 impl Tolerances {

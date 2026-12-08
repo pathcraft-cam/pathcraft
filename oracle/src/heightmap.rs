@@ -233,7 +233,7 @@ fn xy_distance(x: f64, y: f64, a: Vec3, b: Vec3) -> f64 {
 }
 
 /// Distance in XY from `(x, y)` to the box `[x0, x1] × [y0, y1]`.
-fn box_dist(x: f64, y: f64, x0: f64, x1: f64, y0: f64, y1: f64) -> f64 {
+pub(crate) fn box_dist(x: f64, y: f64, x0: f64, x1: f64, y0: f64, y1: f64) -> f64 {
     let dx = (x0 - x).max(x - x1).max(0.0);
     let dy = (y0 - y).max(y - y1).max(0.0);
     (dx * dx + dy * dy).sqrt()
@@ -362,7 +362,7 @@ pub struct Heightmap {
     pub coarsened: bool,
 }
 
-fn rows(shape: &StockShape) -> Result<(Vec3, Vec3), Unsupported> {
+pub(crate) fn rows(shape: &StockShape) -> Result<(Vec3, Vec3), Unsupported> {
     match *shape {
         StockShape::Box { min, max } => {
             if !(min.is_finite() && max.is_finite())

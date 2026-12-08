@@ -45,6 +45,7 @@ pub mod profile;
 mod report;
 pub mod solid;
 mod tolerances;
+pub mod tridexel;
 mod verify;
 
 pub use engagement::EngagementAt;
@@ -76,8 +77,10 @@ pub use report::code;
 pub use tolerances::Tolerances;
 pub use verify::MAX_SNAPSHOT_CELLS;
 pub use verify::SnapshotAt;
+pub use verify::StockAgreement;
 pub use verify::first_lines;
 pub use verify::prefix_files;
+pub use verify::stock_agreement;
 pub use verify::stock_snapshots;
 pub use verify::stock_snapshots_cancellable;
 pub use verify::verify;
