@@ -77,7 +77,7 @@ pub const MAX_ENTRIES: usize = 4_000_000;
 
 /// Most distance evaluations one judgement may spend; past it the region is `unsupported`, so
 /// a faulty program ends with findings in bounded time.
-pub const MAX_EVALS: u64 = 5_000_000;
+pub const MAX_EVALS: u64 = 50_000_000;
 
 /// Most distance evaluations one horizontal ray may spend; past it the region is
 /// `unsupported`. A fixed budget per ray keeps the result independent of the threads.
@@ -332,6 +332,8 @@ impl RegionLog {
         let z = UnitVec3::Z;
         let s = self.side();
         let c = self.cell;
+        // The covered columns, by global index: neither leftover nor gouged (on any ray).
+        let mut good: BTreeSet<(i64, i64)> = BTreeSet::new();
         for &(tx, ty) in &self.region {
             cancel.check()?;
             if budget.get() == 0 {
@@ -358,12 +360,17 @@ impl RegionLog {
                     if !self.contains(grid.cx(i), grid.cy(j)) {
                         return None;
                     }
+                    // A cell outside the stock's XY is no column (the main grid skips it too).
                     hm.cell(i, j)
-                        .map(|(h, _)| Column::full(stock_bottom, f64::from(h)))
+                        .map(|(h, _)| f64::from(h))
+                        .filter(|h| h.is_finite())
+                        .map(|h| Column::full(stock_bottom, h))
                 })
                 .collect();
             // Per column, the part's material along it, computed once when first needed.
             let mut parts: Vec<Option<Vec<(f64, f64)>>> = vec![None; TILE * TILE];
+            // Per column, whether a gouge was found in it (it is then not covered).
+            let mut gouged = vec![false; TILE * TILE];
             for (n, e) in self.entries.iter().enumerate() {
                 if n % 4096 == 4095 {
                     cancel.check()?;
@@ -431,28 +438,33 @@ impl RegionLog {
                                     stock_top,
                                 );
                                 if let Some((h, htag)) = hm.cell(i, j) {
-                                    out.removed_mm3 += c
-                                        * c
-                                        * cap_checked(
-                                            col,
-                                            f64::from(h),
-                                            htag,
-                                            x,
-                                            y,
-                                            &part,
-                                            threads,
-                                            bvh,
-                                            gouge_tol,
-                                            &mut out.gouges,
-                                            &budget,
-                                        );
+                                    let (len, g) = cap_checked(
+                                        col,
+                                        f64::from(h),
+                                        htag,
+                                        x,
+                                        y,
+                                        &part,
+                                        threads,
+                                        bvh,
+                                        gouge_tol,
+                                        &mut out.gouges,
+                                        &budget,
+                                        gouged.get(k).copied().unwrap_or(false),
+                                    );
+                                    out.removed_mm3 += c * c * len;
+                                    if g {
+                                        if let Some(f) = gouged.get_mut(k) {
+                                            *f = true;
+                                        }
+                                    }
                                 }
                                 // Neck and shank, against the column as it stands: contact
                                 // with stock, and the part's material inside them.
                                 for (name, piece) in [("neck", &neck), ("shank", &shank)] {
                                     for (lo, hi) in sweep(piece, &path, x, y) {
                                         let met = intersect(&col.iv, lo, hi);
-                                        gouge_check(
+                                        if gouge_check(
                                             &met,
                                             x,
                                             y,
@@ -467,7 +479,12 @@ impl RegionLog {
                                                 &mut out.shank_gouges
                                             },
                                             &budget,
-                                        );
+                                            gouged.get(k).copied().unwrap_or(false),
+                                        ) {
+                                            if let Some(g) = gouged.get_mut(k) {
+                                                *g = true;
+                                            }
+                                        }
                                         let ov = col.overlap(lo, hi);
                                         if ov > noise {
                                             let e = out.contacts.entry(tag).or_insert((
@@ -508,7 +525,7 @@ impl RegionLog {
                                         // A gouge this move made: removed part material.
                                         let removed = intersect(&col.iv, lo, hi);
                                         col.cut(lo, hi);
-                                        gouge_check(
+                                        if gouge_check(
                                             &removed,
                                             x,
                                             y,
@@ -519,7 +536,12 @@ impl RegionLog {
                                             tag,
                                             &mut out.gouges,
                                             &budget,
-                                        );
+                                            gouged.get(k).copied().unwrap_or(false),
+                                        ) {
+                                            if let Some(g) = gouged.get_mut(k) {
+                                                *g = true;
+                                            }
+                                        }
                                     }
                                 }
                                 if col.len() > self.max_intervals as usize {
@@ -545,35 +567,42 @@ impl RegionLog {
                     let part =
                         cached_part(&mut parts, k, threads, bvh, x, y, stock_bottom, stock_top);
                     if let Some((h, htag)) = hm.cell(i, j) {
-                        out.removed_mm3 += c
-                            * c
-                            * cap_checked(
-                                col,
-                                f64::from(h),
-                                htag,
-                                x,
-                                y,
-                                &part,
-                                threads,
-                                bvh,
-                                gouge_tol,
-                                &mut out.gouges,
-                                &budget,
-                            );
+                        let (len, g) = cap_checked(
+                            col,
+                            f64::from(h),
+                            htag,
+                            x,
+                            y,
+                            &part,
+                            threads,
+                            bvh,
+                            gouge_tol,
+                            &mut out.gouges,
+                            &budget,
+                            gouged.get(k).copied().unwrap_or(false),
+                        );
+                        out.removed_mm3 += c * c * len;
+                        if g {
+                            if let Some(f) = gouged.get_mut(k) {
+                                *f = true;
+                            }
+                        }
                     }
                     out.columns += 1;
                     let zt = col.iv.last().map_or(stock_bottom, |v| v.1);
                     let outside = difference(&col.iv, &part);
                     let mut worst: f64 = 0.0;
                     let mut at = [x, y, zt];
-                    // The column is judged against the leftover limit; its worst value only
-                    // matters past the worst found so far, or past this column's own.
-                    let floor = out
-                        .leftover
-                        .map_or(0.0, |(w, _)| w + allowance)
-                        .max(allowance + leftover_tol);
+                    // Each column is decided against the leftover limit itself (its area
+                    // counts); past it, only a worse value within the column matters.
+                    let floor = allowance + leftover_tol;
+                    let global = out.leftover.map_or(0.0, |(w, _)| w + allowance);
                     for &(lo, hi) in &outside {
-                        let thr = floor.max(worst);
+                        let thr = if worst > floor {
+                            worst.max(global)
+                        } else {
+                            floor
+                        };
                         let (d, zz) = max_distance(lo, hi, thr, 1.0, &budget, &|zz| {
                             leftover_distance(threads, bvh, [x, y, zz])
                         });
@@ -588,8 +617,8 @@ impl RegionLog {
                         if out.leftover.is_none_or(|(w, _)| excess > w) {
                             out.leftover = Some((excess, at));
                         }
-                    } else {
-                        out.good_columns += 1;
+                    } else if !gouged.get(k).copied().unwrap_or(false) {
+                        good.insert((grid.i0 + i as i64, grid.j0 + j as i64));
                     }
                 }
             }
@@ -605,7 +634,7 @@ impl RegionLog {
             let s = self.side();
             let span =
                 |a: i64, b: i64| usize::try_from(b - a + 1).unwrap_or(0).saturating_mul(TILE);
-            if let Err(m) = self.horizontal(
+            match self.horizontal(
                 (
                     tx0 as f64 * s,
                     ty0 as f64 * s,
@@ -619,10 +648,22 @@ impl RegionLog {
                 &mut out,
                 cancel,
             ) {
-                out.unsupported = Some(m);
-                return Ok(out);
+                Ok(points) => {
+                    for p in points {
+                        let key = (
+                            (p[0] / c - 0.5).round() as i64,
+                            (p[1] / c - 0.5).round() as i64,
+                        );
+                        good.remove(&key);
+                    }
+                }
+                Err(m) => {
+                    out.unsupported = Some(m);
+                    return Ok(out);
+                }
             }
         }
+        out.good_columns = good.len() as u64;
         if budget.get() == 0 {
             out.unsupported = Some(format!(
                 "the thread region's distance searches passed their budget of {MAX_EVALS} evaluations"
@@ -648,15 +689,19 @@ impl RegionLog {
         (gouge_tol, noise): (f64, f64),
         out: &mut RegionResult,
         cancel: &pathcraft_geom::Cancel,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<[f64; 3]>, String> {
+        let mut points = Vec::new();
         let StockShape::Box { min, max } = *stock else {
-            return Ok(());
+            return Ok(points);
         };
         let c = self.cell;
         let k_lo = ((min.z / c - 0.5).ceil() as i64).max(i64::MIN / 4);
         let k_hi = (max.z / c - 0.5).floor() as i64;
         if k_hi < k_lo || k_hi - k_lo > 1_000_000 {
-            return Ok(());
+            return Err(format!(
+                "the stock from z = {} to {} holds no row of horizontal rays at {c} mm, or too many",
+                min.z, max.z
+            ));
         }
         let nz = (k_hi - k_lo + 1) as usize;
         let n = (nxc + nyc).saturating_mul(nz);
@@ -747,6 +792,7 @@ impl RegionLog {
                     ));
                 }
                 for (tag, d, at) in r.gouges {
+                    points.push(at);
                     let g = out.gouges.entry(tag).or_insert((0.0, at));
                     if d > g.0 {
                         *g = (d, at);
@@ -762,7 +808,7 @@ impl RegionLog {
             }
             done += len;
         }
-        Ok(())
+        Ok(points)
     }
 }
 
@@ -981,15 +1027,24 @@ fn gouge_check(
     tag: u32,
     gouges: &mut BTreeMap<u32, (f64, [f64; 3])>,
     budget: &Cell<u64>,
-) {
+    already: bool,
+) -> bool {
+    let mut found = false;
     for &(lo, hi) in removed {
         for (a, b) in intersect(part, lo, hi) {
-            // Only a deeper gouge than this move's deepest so far changes the report.
-            let thr = gouges.get(&tag).map_or(tol, |g| g.0.max(tol));
+            // A column not yet known to be gouged is decided against `tol` itself, so the
+            // coverage counts it; past that, only a deeper gouge than the move's deepest so far
+            // changes the report.
+            let thr = if already || found {
+                gouges.get(&tag).map_or(tol, |g| g.0.max(tol))
+            } else {
+                tol
+            };
             let (d, zz) = max_distance(a, b, thr, 1.0, budget, &|zz| {
                 gouge_distance(threads, bvh, [x, y, zz])
             });
             if d > tol {
+                found = true;
                 let e = gouges.entry(tag).or_insert((0.0, [x, y, zz]));
                 if d > e.0 {
                     *e = (d, [x, y, zz]);
@@ -997,11 +1052,13 @@ fn gouge_check(
             }
         }
     }
+    found
 }
 
 /// Caps the column at the convex tools' height `h` and judges what that removed as a gouge of
 /// the move `tag` (the earliest move that left the cell there): the main grid leaves the
-/// region's cells, so a convex tool's gouge there is judged here. Returns the length removed.
+/// region's cells, so a convex tool's gouge there is judged here. Returns the length removed and
+/// whether it was a gouge.
 #[allow(clippy::too_many_arguments)]
 fn cap_checked(
     col: &mut Column,
@@ -1015,13 +1072,16 @@ fn cap_checked(
     tol: f64,
     gouges: &mut BTreeMap<u32, (f64, [f64; 3])>,
     budget: &Cell<u64>,
-) -> f64 {
+    already: bool,
+) -> (f64, bool) {
     let removed = intersect(&col.iv, h, f64::INFINITY);
     col.cap(h);
-    if tag != 0 && !removed.is_empty() {
-        gouge_check(&removed, x, y, part, threads, bvh, tol, tag, gouges, budget);
-    }
-    removed.iter().map(|(a, b)| b - a).sum()
+    let gouged = tag != 0
+        && !removed.is_empty()
+        && gouge_check(
+            &removed, x, y, part, threads, bvh, tol, tag, gouges, budget, already,
+        );
+    (removed.iter().map(|(a, b)| b - a).sum(), gouged)
 }
 
 /// The part's material along column `k`, computed on first use and kept.

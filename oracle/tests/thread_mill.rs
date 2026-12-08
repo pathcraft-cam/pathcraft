@@ -935,3 +935,37 @@ fn a_sideways_nick_between_the_z_columns_is_reported_by_the_horizontal_rays() {
     let d = deepest(&r);
     assert!((0.0104..=0.0109).contains(&d), "{d}");
 }
+
+/// Coverage and leftover count every column (review of #459): a gouged column is not
+/// covered, and every column with leftover past the limit counts toward the leftover area,
+/// not only those past the worst found before it (a stretch of leftover ends on the part's
+/// surface, where its distance is 0, so only its interior passes the limit). Two turns leave
+/// the upper part of the groove uncut over the whole ring, so the leftover area is nearly the
+/// ring's.
+#[test]
+fn coverage_and_leftover_area_count_every_column() {
+    let (e, z0, turns) = correct_start();
+    let r = run(&thread_program(e + 0.0068, 1.0, z0, turns, &[]), &setup());
+    assert!(r.count(code::GOUGE) > 0);
+    assert!(r.metrics.coverage_pct < 100.0, "{}", r.metrics.coverage_pct);
+    let r = run(&thread_program(e, 1.0, z0, 2, &[]), &setup());
+    assert!(r.pass, "{:?}", blocks(&r));
+    let r1 = 0.5 * m6().minor_d();
+    let ring = PI * (9.0 - r1 * r1);
+    let area: f64 = r
+        .findings
+        .iter()
+        .filter(|f| f.code == code::UNEXPECTED_LEFTOVER)
+        .filter_map(|f| {
+            let m = f.message.split(": ").nth(1)?;
+            m.split(" mm²").next()?.trim().parse::<f64>().ok()
+        })
+        .sum();
+    // Leftover is never overstated: the smaller of the axial distance and the mesh distance,
+    // whose bore at r₁ is not the part's surface, so a band just outside r₁ measures under the
+    // limit. Every other column of the ring counts.
+    assert!(
+        area >= 0.9 * ring,
+        "{area} mm² of leftover against a ring of {ring} mm²"
+    );
+}
