@@ -60,21 +60,21 @@
   "files": [
     {
       "counts": {},
-      "moves": 73,
+      "moves": 72,
       "name": "T2",
       "pass": true,
       "removed_volume_mm3": 656.8300000000525
     },
     {
       "counts": {},
-      "moves": 430,
+      "moves": 429,
       "name": "T3",
       "pass": true,
       "removed_volume_mm3": 9.570000000000002
     },
     {
       "counts": {},
-      "moves": 1002,
+      "moves": 1001,
       "name": "T1",
       "pass": true,
       "removed_volume_mm3": 215.7043826488314
