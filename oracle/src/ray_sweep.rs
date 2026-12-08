@@ -37,8 +37,11 @@ pub const EPS: f64 = 1.0e-7;
 /// How far a stretch's outer bound may exceed its midpoint's chord before the stretch is a leaf
 /// whose ends are found exactly (mm). It sets the speed only: pruning uses exact chords alone,
 /// and every leaf's ends are found on the lattice `k · EPS/2` by the exact test, so the result
-/// is the same for any value (test `the_result_does_not_depend_on_the_coarse_stage`). 0.05 mm
-/// is the fastest measured (24 µs a ray in release, against 250 µs at 1e-4).
+/// is the same for any value (test `the_result_does_not_depend_on_the_coarse_stage`), with one
+/// exception: a stretch split down to 1e-14 of the path whose midpoint misses the ray (a
+/// tangency) adds its outer bound, a float that may differ with the splitting, by at most the
+/// chord of such a sliver. 0.05 mm is the fastest measured (24 µs a ray in release, against
+/// 250 µs at 1e-4).
 pub const COARSE: f64 = 5.0e-2;
 /// Stretches examined per ray and path before the sweep gives up with an error.
 pub const MAX_STRETCHES: usize = 200_000;
@@ -409,7 +412,18 @@ pub fn x_ray_intervals_coarse(
         if let Some(c) = c {
             add(&mut exact, c);
         }
-        let tight = c.is_some_and(|c| c.0 - o.0 <= coarse && o.1 - c.1 <= coarse);
+        // A leaf's swept set must be one interval: its section reaches the ray all along the
+        // stretch (the lower section bound at least the farthest the path's Y gets from the
+        // ray), so its chords form one continuous family; else the chord can vanish inside the
+        // stretch and come back, and the stretch is split.
+        let reaches = {
+            let [_, by, bz] = path.bounds(a, b);
+            let dmax = (y0 - by[0]).abs().max((y0 - by[1]).abs());
+            section_bounds(piece, z0 - bz[1], z0 - bz[0])
+                .0
+                .is_some_and(|smin| smin >= dmax)
+        };
+        let tight = reaches && c.is_some_and(|c| c.0 - o.0 <= coarse && o.1 - c.1 <= coarse);
         if tight || b - a <= 1e-14 * end.max(1.0) {
             leaves.push((a, b, o));
             continue;

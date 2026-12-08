@@ -263,3 +263,44 @@ fn the_result_does_not_depend_on_the_coarse_stage() {
         "{narrow} narrow of {compared} intervals"
     );
 }
+
+/// A stretch whose chord vanishes inside it and comes back (review of #459): an arc of radius 5
+/// (wider than the tooth's 1.6) around ψ = π/2, at the crest's height, against a ray 3e-7 mm
+/// beyond the tooth's reach there. Where |ψ − π/2| < 3.5e-4 the section misses the ray, and the
+/// path moves sideways faster than the chord widens, so the sweep is two pieces about 0.0015 mm
+/// apart. The arc is placed so that one seed stretch holds the whole gap and its midpoint still
+/// has a chord: calling that stretch tight from its chord and outer bound alone fills the gap. At
+/// both coarse stages every point of a dense sample agrees with the exact Z test, and the two
+/// results are equal.
+#[test]
+fn a_stretch_whose_chord_vanishes_inside_keeps_both_pieces() {
+    let tooth = mill(Some(0.125), None).shape().unwrap().teeth[0].clone();
+    let path = TipPath::Helix(Helix {
+        cx: 0.0,
+        cy: 0.0,
+        e: 5.0,
+        alpha0: 0.5 * PI - 8.0 * 0.005 - 0.0035,
+        sweep: 0.08,
+        z0: 0.0,
+        k: 0.0,
+    });
+    let (y0, z0) = (5.0 - 1.6 - 3e-7, 0.4);
+    let all = [(f64::NEG_INFINITY, f64::INFINITY)];
+    let fine = x_ray_intervals_coarse(&tooth, &path, y0, z0, &all, 1e-4).unwrap();
+    let coarse = x_ray_intervals_coarse(&tooth, &path, y0, z0, &all, 5e-2).unwrap();
+    assert_eq!(fine, coarse);
+    assert!(fine.len() >= 2, "{fine:?}");
+    let mut gap = 0;
+    for qi in 0..=80_000 {
+        let q = -0.4 + 1e-5 * qi as f64;
+        let col = column(&tooth, &path, q, y0);
+        if holds(&col, z0, -ARC_EPS) {
+            assert!(holds(&fine, q, 1e-6), "{q} swept, not in {fine:?}");
+        }
+        if !holds(&col, z0, ARC_EPS) {
+            assert!(!holds(&fine, q, -1e-6), "{q} not swept, in {fine:?}");
+            gap += usize::from(q.abs() < 1e-3);
+        }
+    }
+    assert!(gap > 50, "{gap}");
+}
