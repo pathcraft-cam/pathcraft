@@ -584,7 +584,9 @@ pub const GATE_JOBS: &[&str] = &["checks", "test", "corpus", "deny"];
 ///
 /// - `success` only when every one of [`GATE_JOBS`] succeeded on the merge job's tree; a job that
 ///   passed on another tree is an error.
-/// - `failure` when a job failed on that tree: the batch is red.
+/// - `failure` when a job failed on that tree: the batch is red, whatever the other jobs say.
+///   The workflow cancels the run on the first failed gate job (fail fast), so the others are
+///   then `cancelled`, with or without a tree.
 /// - Otherwise the first result that says why there is no verdict (`cancelled`, `skipped`, or a
 ///   failure before the job had the tree), which [`plan`] reports without changing labels.
 pub fn gate_result(gates: &Value, merge: Option<&MergeOutcome>) -> Result<String, String> {
@@ -2468,6 +2470,111 @@ mod tests {
         let entries: Vec<(&str, &str, Option<&str>)> =
             GATE_JOBS.iter().map(|j| (*j, "success", None)).collect();
         assert!(gate_result(&gates(&entries), None).is_err());
+    }
+
+    /// Fail fast: the first failed gate job cancels the run, and the report must not wait for
+    /// or depend on the others.
+    #[test]
+    fn one_failure_on_the_tree_is_a_red_batch_when_the_run_was_cancelled() {
+        let merge = outcome(&[1, 2], &[]);
+        let tree = merge.tree.clone().unwrap();
+        let t = Some(tree.as_str());
+        // Each job as the one that failed; the others cancelled while running (they had the
+        // tree), cancelled before they started (no tree), or already through.
+        for failed in GATE_JOBS {
+            for others in [("cancelled", t), ("cancelled", None), ("success", t)] {
+                let entries: Vec<(&str, &str, Option<&str>)> = GATE_JOBS
+                    .iter()
+                    .map(|j| {
+                        if j == failed {
+                            (*j, "failure", t)
+                        } else {
+                            (*j, others.0, others.1)
+                        }
+                    })
+                    .collect();
+                let v = gate_result(&gates(&entries), Some(&merge)).unwrap();
+                assert_eq!(v, "failure", "{failed} {others:?}");
+            }
+        }
+        // The plan of such a batch: each pull request is tested alone next, the report passes.
+        let prs = [(1, '1'), (2, '2')];
+        let p = plan(
+            &heads(&prs),
+            &batch(&prs, LABEL_QUEUE),
+            Some(&merge),
+            "failure",
+            &run_info(),
+        );
+        let Ok(p) = p else { panic!("{p:?}") };
+        assert_eq!(p.fail, None);
+        for n in [1, 2] {
+            assert_eq!(adds(&p, n), vec![LABEL_SINGLE]);
+        }
+    }
+
+    /// A run cancelled by hand, or one whose failed job never had the merged tree, is no red
+    /// batch: no verdict, labels unchanged.
+    #[test]
+    fn a_cancelled_run_without_a_failure_on_the_tree_gives_no_verdict() {
+        let merge = outcome(&[1], &[]);
+        let tree = merge.tree.clone().unwrap();
+        let t = Some(tree.as_str());
+        let verdict = |entries: &[(&str, &str, Option<&str>)]| {
+            gate_result(&gates(entries), Some(&merge)).unwrap()
+        };
+        // Cancelled by hand: some jobs through, the rest cancelled.
+        let by_hand = [
+            ("checks", "success", t),
+            ("test", "cancelled", t),
+            ("corpus", "cancelled", None),
+            ("deny", "success", t),
+        ];
+        assert_eq!(verdict(&by_hand), "cancelled");
+        // The failed job stopped before it had the tree; the run was cancelled after it.
+        let early = [
+            ("checks", "cancelled", t),
+            ("test", "cancelled", t),
+            ("corpus", "cancelled", None),
+            ("deny", "failure", None),
+        ];
+        let v = verdict(&early);
+        assert!(v != "failure" && v != "success", "{v}");
+        let prs = [(1, '1')];
+        for v in ["cancelled", v.as_str()] {
+            let p = plan(
+                &heads(&prs),
+                &batch(&prs, LABEL_QUEUE),
+                Some(&merge),
+                v,
+                &run_info(),
+            );
+            let Ok(p) = p else { panic!("{p:?}") };
+            assert!(p.actions.is_empty() && p.fail.is_some(), "{p:?}");
+        }
+    }
+
+    /// Every gate job of [`GATE_JOBS`] has its job in queue.yml, is needed by `report`, and has
+    /// the job that cancels the run when it fails.
+    #[test]
+    fn the_workflow_has_every_gate_job_and_stops_after_each() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../.github/workflows/queue.yml"
+        );
+        let queue = std::fs::read_to_string(path).unwrap();
+        for job in GATE_JOBS {
+            assert!(queue.contains(&format!("\n  {job}:\n")), "{job}");
+            let stop = format!(
+                "\n  stop-after-{job}:\n    needs: {job}\n    if: ${{{{ failure() && needs.{job}.result == 'failure' }}}}\n"
+            );
+            assert!(queue.contains(&stop), "no stop job after {job}");
+        }
+        assert_eq!(queue.matches("\n  stop-after-").count(), GATE_JOBS.len());
+        let needs = format!("needs: [select, merge, {}]", GATE_JOBS.join(", "));
+        assert!(queue.contains(&needs), "report needs {needs}");
+        // Only the stop jobs cancel, and only this run.
+        assert_eq!(queue.matches("/cancel").count(), GATE_JOBS.len());
     }
 
     #[test]

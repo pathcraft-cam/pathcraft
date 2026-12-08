@@ -22,6 +22,11 @@
 # green only when all four passed on that tree (`cargo xtask queue plan --gates`). The gate jobs
 # push nothing.
 #
+# A batch is red as soon as one gate job fails (fail fast): that failure cancels the run
+# (`stop-after-*`), the other gate jobs stop, and the report job runs at once and reads one
+# failure on the merged tree as a red batch, whatever the cancelled jobs would have said. A run
+# cancelled without a failed gate job (by hand) gives no verdict and changes no labels.
+#
 # The report job (`cargo xtask queue plan`): a green batch lands whole, in one push. The job
 # re-creates the merge job's `--no-ff` merges of the same heads, in the same order, onto the
 # batch's base, checks that the tree is the one recorded before any pull request code ran, and
@@ -65,9 +70,11 @@
 # the read-only corpus deploy key. What they pass on is their result and the tree they
 # re-created, a step output written before that code runs; the merge outcome itself comes from
 # the merge job, which runs none (`git merge` runs no repository code). `select` and `merge` have
-# read-only tokens. `report`, the only job that can write (the push to main with
-# `contents: write`, statuses, comments and labels, and `actions: write` to start the next run),
-# builds xtask from the batch's base only and runs no pull request code: it re-creates the merges
+# read-only tokens. The `stop-after-*` jobs have `actions: write` and nothing else; they check
+# out and build nothing and only cancel this run. `report`, the only job that can write to the
+# repository (the push to main with `contents: write`, statuses, comments and labels, and
+# `actions: write` to start the next run), builds xtask from the batch's base only and runs no
+# pull request code: it re-creates the merges
 # with `git merge` in a worktree outside its checkout, and its token reaches git only on the
 # fetch and push command lines. `select`, `merge` and `report` do not build with rust-cache,
 # which pull request code in a gate job could have written.
@@ -421,6 +428,79 @@ jobs:
         with:
           command: check
           arguments: --locked
+  # Fail fast: a batch is red as soon as one gate job failed, so the rest need not finish. One
+  # job per gate job, started only by that job's failure (`failure()` is false once the run is
+  # cancelled, so a run a person cancels starts none), which cancels this run: the other gate
+  # jobs stop, and `report` (`always()`) runs at once with one `failure` and the rest
+  # `cancelled`, which `cargo xtask queue plan --gates` reads as a red batch when the failed job
+  # had the merged tree. No checkout, no pull request code; the token can only act on Actions,
+  # and the one thing done with it is this run's cancellation. They share a group, so a second
+  # failure waits for the first cancellation and is cancelled with the run, and no later
+  # request can reach the run while `report` writes.
+  stop-after-checks:
+    needs: checks
+    if: ${{ failure() && needs.checks.result == 'failure' }}
+    runs-on: ubicloud-standard-2-ubuntu-2404
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    concurrency:
+      group: queue-stop-${{ github.run_id }}
+      cancel-in-progress: false
+    steps:
+      - name: cancel the rest of the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"
+
+  stop-after-test:
+    needs: test
+    if: ${{ failure() && needs.test.result == 'failure' }}
+    runs-on: ubicloud-standard-2-ubuntu-2404
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    concurrency:
+      group: queue-stop-${{ github.run_id }}
+      cancel-in-progress: false
+    steps:
+      - name: cancel the rest of the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"
+
+  stop-after-corpus:
+    needs: corpus
+    if: ${{ failure() && needs.corpus.result == 'failure' }}
+    runs-on: ubicloud-standard-2-ubuntu-2404
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    concurrency:
+      group: queue-stop-${{ github.run_id }}
+      cancel-in-progress: false
+    steps:
+      - name: cancel the rest of the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"
+
+  stop-after-deny:
+    needs: deny
+    if: ${{ failure() && needs.deny.result == 'failure' }}
+    runs-on: ubicloud-standard-2-ubuntu-2404
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    concurrency:
+      group: queue-stop-${{ github.run_id }}
+      cancel-in-progress: false
+    steps:
+      - name: cancel the rest of the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"
+
   # The landing, statuses, comments and labels (`cargo xtask queue plan`, `requeue`). Builds
   # main's xtask only, from the batch's base; reads the merge job's outcome, which `plan` checks
   # against the batch, and the gate jobs' results and trees, of which `plan` makes one verdict:
