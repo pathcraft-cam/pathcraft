@@ -1346,7 +1346,8 @@ pub enum Overlaps {
     /// Different closed curves that cross, overlap or touch are read as their union (nonzero,
     /// as SVG paints them) before the regions are nested; a curve that crosses itself is still
     /// an error. Only operations that read regions take it: profile `inside` and `outside`,
-    /// pocket, adaptive, chamfer and laser_fill.
+    /// pocket, adaptive, chamfer and laser_fill. Not yet implemented: every operation refuses
+    /// it as `unsupported` until the strategies read it.
     Join,
 }
 

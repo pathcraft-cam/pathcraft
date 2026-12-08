@@ -2060,7 +2060,7 @@
           "const": "refuse"
         },
         {
-          "description": "Different closed curves that cross, overlap or touch are read as their union (nonzero,\nas SVG paints them) before the regions are nested; a curve that crosses itself is still\nan error. Only operations that read regions take it: profile `inside` and `outside`,\npocket, adaptive, chamfer and laser_fill.",
+          "description": "Different closed curves that cross, overlap or touch are read as their union (nonzero,\nas SVG paints them) before the regions are nested; a curve that crosses itself is still\nan error. Only operations that read regions take it: profile `inside` and `outside`,\npocket, adaptive, chamfer and laser_fill. Not yet implemented: every operation refuses\nit as `unsupported` until the strategies read it.",
           "type": "string",
           "const": "join"
         }
