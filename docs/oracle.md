@@ -149,7 +149,7 @@ on fresh stock would let a rapid through remaining material pass as a move throu
    past the parser's cap) blocks too, because the warnings it hides could be any of these.
 
    **The FluidNC profile** (`gcode::Profile::fluidnc`; proposed in M5.22, open for the owner:
-   D-M5.22). It holds what FluidNC's documentation states ([gcode.md](gcode.md) §2 items 12
+   D94). It holds what FluidNC's documentation states ([gcode.md](gcode.md) §2 items 12
    and 13) and gives an error for everything else; the tests are `fluidnc_*` in
    `crates/gcode/src/tests.rs` and `oracle/tests/fluidnc.rs`.
 
