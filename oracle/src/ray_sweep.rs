@@ -35,7 +35,7 @@ use std::f64::consts::TAU;
 pub const EPS: f64 = 1.0e-7;
 /// How far the branch and bound's outer bounds may exceed the chords before the ends are
 /// refined by bisection on the exact Z-column test (mm). A gap in one move's sweep narrower
-/// than this may be taken as swept.
+/// than this may be taken as swept. 1e-4 mm (proposed in M5.42, open for the owner: D95).
 pub const COARSE: f64 = 1.0e-4;
 /// Stretches examined per ray and path before the sweep gives up with an error.
 pub const MAX_STRETCHES: usize = 200_000;

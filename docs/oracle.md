@@ -615,6 +615,236 @@ drawing is reported, 0.04 mm is not), the reader's laser mode in `crates/gcode`,
 `oracle/tests/playback.rs`: simulation playback (`StockPlayer`, `stock_snapshots`) of a laser
 program leaves the stock bit for bit as it was at every line, the corpus's laser parts included.
 
+## 2c. Thread mills (M5.42; D89, D90, D91)
+
+A thread mill is a form tooth (a row of teeth on a multi-form tool) on a neck narrower than the
+tooth, then the shank. Its radius is not monotonic in height, and it cuts under material it
+leaves standing: the groove of an internal thread lies below the crest of the next turn. Three
+parts of §2 assume otherwise. The heightmap keeps one top of material per column, so it would
+wipe the crests above the tooth. The sweep's convex minimisation needs a profile that is
+nondecreasing in `r`. And the exact check needs a convex cutter. This section replaces those
+three assumptions for thread mills only. Every other tool keeps §2 unchanged. The cutter's data
+come from M5.43's thread-mill kind, read as data and checked by the oracle itself, as in §1.
+The oracle builds its pieces from the raw fields, never from `Cutter::profile` or
+`ThreadForm`.
+
+**The entry point.** A program that cuts threads is verified by
+`verify_threads(files, input, operations, threads, cancel)`, as §2b's laser entry is, so
+`VerifyInput` keeps its form. `threads` is each thread as data (item 4, D89): until M5.44 the
+tests construct it, and M5.44 fills it from the job's `thread` operation. A thread mill
+verified without threads is judged against the mesh alone, so a thread cut into a part that
+has none is a gouge.
+
+**The heightmap invariant.** A thread mill never cuts the heightmap (nor the main tri-dexel). A tooth undercuts, so
+lowering a column to it would invent a hole above the crest it leaves. The heightmap therefore
+stays at or above the true top of the material, and every check that reads it after a thread
+mill is conservative: rapids, the clearance standoff, other tools' shank checks and engagement.
+For the rapid, fixture and envelope checks the thread mill is a cylinder of its crest radius
+up to the neck's top, which holds the whole tool.
+
+**What the rays see.** The region is a tri-dexel stock (item 2): Z rays at every cell centre
+and X and Y rays at the same lattice, every `cell_thread_mm` in Z. A sideways defect on the crest
+and root cylinders, which the Z rays run along, is crossed by the X and Y rays wherever the
+cylinder is not tangent to them (test `a_sideways_nick_between_the_z_columns_is_reported_by_the_horizontal_rays`).
+What remains is a defect thinner than a cell in two directions, which no ray meets. M5.42b adds
+the exact check of item 4 as a smaller gate and a cross-check (D91).
+
+1. **The cutter as convex pieces.** The oracle splits the tool into convex solids of
+   revolution about its axis:
+   - each tooth, a convex section with two flanks at the form angle and a flat or a radius at
+     the crest;
+   - the neck, a cylinder of the neck radius from the tip up to the shank;
+   - the shank, a cylinder of the shank radius that reaches up without end (the holder is not
+     modelled, as for fixtures, §2 step 3).
+
+   The neck cylinder runs down through the teeth to the tip. A tooth is wider than the neck at
+   every height (M5.43 refuses a neck wider than the tooth), so the pieces overlap and their
+   union is the tool. The teeth are cutting pieces; the neck and the shank are not. A piece's
+   radius is monotonic only within that piece, never across pieces.
+
+
+2. **The thread region and its stock.** The thread region is the set of columns, on
+   `cell_thread_mm` cells in tiles of 64, that lie within reach of a thread mill's feed move:
+   its crest or shank radius, whichever is wider, grown by a spiral's drift. Its stock is a
+   tri-dexel (§2 step 3), local to the region:
+   - **Z rays** at each column centre, a sorted list of material intervals along Z, starting as
+     the stock box;
+   - **X and Y rays** at the same lattice in XY and at `(k + ½)·cell_thread_mm` in Z, spanning
+     the region's extent.
+
+   The run's feed moves are logged in program order: a convex tool's as the pieces the main
+   stock swept, a thread mill's as its exact lines and helices.
+   - **Z rays, per tile.** A heightmap tile takes the convex pieces in order, as the main grid
+     did. Before each thread-mill move the columns it reaches are capped at the tile's height
+     there (a convex cut removes everything above its lowest point). Then the move's neck and
+     shank are checked (item 6) and its teeth cut, each convex piece one interval per window
+     (item 3).
+   - **X and Y rays.** Every move in order on the rays its box reaches: a convex tool by its
+     exact chord (§2 step 3), a thread mill's teeth by item 3b.
+
+   Removal is a union, so the final stock does not depend on the order. Only the checks that
+   ask how a ray stood before a move depend on it. The main grid does not judge its cells in
+   the region; the rays judge them (item 5). A ray that would need more than
+   `dexel_intervals_max` intervals is `unsupported`, never a coarser judgement.
+
+     nondecreasing in `ρ`. The upper end is `max_t z(t) + top(ρ_q(t))`, where `top` (the upper
+     surface) is concave and nonincreasing, so it is a 1-D concave maximisation. Both use golden
+     section to 1e-7 mm. A cylinder (neck, shank) is closed form: clip the segment to the disc,
+     then take the end heights.
+   - **Arcs and helices.** These are not chorded in the region. Take the helix about a centre `c`
+     at radius `e`, lead `k` per radian (`k = p / 2π` for one pitch `p` per turn, 0 for a plain
+     arc). For a column at distance `d` from `c`, write `ψ` for the angle from the column's
+     direction. Then `ρ(ψ)² = A − B cos ψ`, with `A = e² + d²` and `B = 2ed`.
+     - **Windows.** The piece reaches the column where `ρ(ψ) ≤ R_piece`. That is a window per
+       turn, with ends at `cos ψ = (A − R²) / B` (closed form). Each window cuts one interval,
+       so a helix of n turns leaves n grooves, as on the machine.
+     - **Flank pieces.** On a piece where `bot` (or `top`) is linear in `ρ`, `f(ψ) = kψ + a +
+       bρ(ψ)`. Its stationary points solve `b²B² cos²ψ − 4k²B cos ψ + 4k²A − b²B² = 0`, a
+       quadratic in `cos ψ`. The interval end is the extreme of `f` over the window's ends, the
+       breakpoints of `bot` (closed form in `cos ψ`) and these roots.
+     - **A crest radius.** Its arc is not linear, and its slope turns vertical at the tip, so
+       no Lipschitz constant in `ρ` holds there. But `ρ` is monotone between candidates, so on
+       each stretch both `z(φ)` and the arc's height are monotone.
+       - On a sub-interval `I`, `min z + min arc` is a lower bound off by at most `|k|·|I|`.
+       - Bisecting the intervals that could still hold a smaller value certifies the extreme
+         to 1e-7 mm, the golden section's accuracy, however steep the arc.
+       - The value is taken on the safe side: the lower end no higher than the truth, and the
+         upper end no lower.
+
+     No chord error enters the region: flank pieces are exact, and a crest arc is certified
+     to 1e-7 mm, as the golden section is elsewhere. So the region adds nothing to
+     `sweep_error_mm`. An arc outside the region is chorded as in §2.
+
+   **3b. The sweep on an X or Y ray.** At each parameter `φ` of the path, the piece's section
+   at the ray's height is a disc of radius `σ(h)`, `h` the height above the tip, about the
+   tool's axis; it cuts the ray in a chord `x(φ) ± √(σ² − (y₀ − y(φ))²)`. A convex piece's `σ`
+   is concave in `h` and has a closed form on its chains and crest arc. On a stretch of `φ`
+   where the disc reaches the ray throughout, the chords form a continuous family, so their
+   union is one interval. A branch and bound over `φ` finds the union: bounds of `cos` and
+   `sin` over a stretch's angles and of `σ` over its heights bound every chord from outside,
+   the chord at a point is exact, and a stretch whose bound lies inside the union found so far
+   is dropped. It stops at `COARSE` (§3), and each end is then moved in to 1e-7 mm by bisection
+   on the Z rays' exact sweep (a point is swept when its column's swept heights hold the ray's
+   height). The set found holds the swept set, each end within 1e-7 mm; a gap narrower than
+   `COARSE` inside one move's sweep may be closed. Only the ray's stock is searched, and more
+   than 200 000 stretches is `unsupported`.
+
+4. **The exact check, against an analytic thread (M5.42b).** The reference (`pathcraft-reference`) gives
+   the oracle each thread as data:
+   - the axis, which must be parallel to +Z, else `unsupported_axis_mode`;
+   - the major diameter, the pitch and the hand;
+   - the Z range, internal or external;
+   - the ISO 68-1 basic profile, from the formulas (`H = √3/2 · P`).
+
+   It does not tessellate the thread. The thread region's part is that analytic solid: in
+   cylindrical coordinates about the axis, the thread wall is `r = W(s)`, where
+   `s = (z − hand · p·θ/2π) mod p` and `W` is the profile's polyline. The mesh supplies the plain
+   bore (or stud) at the minor (or major) diameter, and the thread grooves it within the thread's
+   Z range.
+
+   **Why this is exact.** The thread surface is invariant under the screw motion of lead `p`
+   about its axis. So a tooth on a helix coaxial with the thread, at the thread's lead, stands
+   still relative to the surface. Its depth into the part is the same all along the move, and
+   computing it at one point gives it exactly.
+   - **A different lead `p'`.** The relative motion is a pure axial shift of `(p' − p)·ψ/2π`.
+     The depth is 1-Lipschitz in that shift, so a Lipschitz search over the shift's range is
+     exact to 1e-7 mm.
+   - **A helix off the thread's axis, an arc lead-in, or a line.** These use the same search,
+     with `L` the tool point's speed.
+   - **Depth of a point in the tool.** The tool is a solid of revolution, so a point's depth is
+     its 2-D distance to the boundary of the tool's section in the meridian plane through it.
+     Per convex piece, the depth is the smallest distance to its section's edge lines, as for a
+     cone (§2 step 3b).
+
+   **Where the pieces are not enough.** The largest depth over the pieces can understate the
+   tool's depth. Take an inside corner where a tooth's top face (height `top`) meets the neck
+   (radius `r_n`). The point `(r_n − 0.5d, top − 0.9d)` is 0.9d deep in the tooth and 0.5d deep
+   in the neck, but ≈1.03d deep in the tool. This happens only near such corners.
+   - **The rule.** If the tool's depth `d` at a point exceeds its depth in every piece, the
+     point lies within `d / sin(α/2)` of an inside corner of the section, where `α` is the
+     angle of the outside wedge there. That is √2·d at a 90° tooth-to-neck corner, and 2·d
+     where two 60° flanks of touching teeth meet.
+   - **Why, at the 90° corner.** A disc inside the tool that lies in no single piece reaches
+     past the neck below `top` and past the tooth above it, while avoiding the outside corner
+     region. That forces its centre into the box `[r_n − d, r_n] × [top − d, top]`.
+   - **The general angle.** `oracle/tests/thread_sweep.rs` checks the bound against a
+     brute-force depth on one tooth, several teeth (with neck between, and touching) and
+     rounded crests.
+   - **How the oracle uses it.**
+     - The per-piece concave searches run at `tol.gouge`.
+     - Triangles that come within `tol.gouge / sin(α/2)` of an inside corner's swept circle
+       additionally get the tool's exact depth. It is maximised by a
+       certified Lipschitz branch-and-bound over (position, point): depth is 1-Lipschitz in the
+       point and tool-speed-Lipschitz in the position.
+
+   Distance from a point to the thread surface is measured in the axial plane, against the
+   profile `W`. That axial distance `δ_ax` is a minimum over part of the surface, so the true 3-D
+   distance `δ` is at most `δ_ax`. It is also at least `δ_ax · cos λ`, where `λ = atan(p / πd)` is
+   the lead angle (2°–4° for metric coarse threads); the PR proves this bound for the helicoid.
+   - A **gouge** is `δ_ax > tol.gouge`. This never misses a true gouge, and it over-reports by
+     at most `tol.gouge · (1/cos λ − 1)`, which is 2.4e-5 mm at 4°.
+   - A **leftover** is measured as `δ_ax · cos λ`, so it is never overstated.
+
+
+5. **Judgement in the region.** The part's material comes from the thread inside its ring and
+   Z range (item 4) and from the mesh elsewhere (`Bvh::column_material` along Z,
+   `Bvh::line_material` along X and Y).
+   - **Gouge on the Z rays.** A removed stretch inside the part is a `gouge` when some point of
+     it lies deeper than `tol.gouge`. The depth is the smaller of the mesh distance and a bound
+     of the distance to each thread's wall: within the thread's Z range the axial distance (an
+     upper bound, item 4); beyond it the axial offset to the range's end, plus the axial
+     distance there unless that point is air in the ring (the end face lies between). The
+     mesh's surface inside the ring is not the part's, but it lies in air beyond the wall, so it
+     is never nearer than the wall, and material past the root measures from the root. The
+     search bisects on `max(f(u), f(v)) + L·(v − u)/2` (`L = 1` along Z) and stops once the
+     decision against `tol.gouge` is certain. The gouge is blamed on the move that removed the
+     stretch.
+   - **Gouge on the X and Y rays,** where the Z rays are blind: the mesh's material outside the
+     rings, and bands two cells wide on the minor and major cylinders. The depth is the same
+     bound inside the part and 0 outside it, Lipschitz along the ray with
+     `L = √(1 + (P / 2πd)²)`, `d` the ray's distance from the thread's axis. The rays are
+     judged one by one, each with its own evaluation budget, in parallel and merged in ray
+     order, so the report does not depend on the threads.
+   - **Leftover** (Z rays). Stock outside the part, beyond the allowance, is leftover when it
+     lies more than `tol.leftover` from the surface, measured as the axial distance times
+     `cos λ`, never overstated.
+   - **Not yet excused.** The achievable surface of `W` closed by the tooth's section is not
+     applied until M5.42b: a tooth whose crest does not fill the ISO root leaves its corners as
+     reported leftover (a warning).
+   - **Coverage** counts the region's columns, by area, with the main grid's cells. The removed
+     volume is the Z rays'.
+   - **Spindle and ramp** (all three directions). A thread mill's move whose teeth remove
+     material with the spindle off is `spindle_off_cut`. One that descends steeper than the
+     tool's `max_ramp_angle` (§2 step 3; 0° for a tool that does not cut at its centre) while
+     its teeth remove material is `ramp_angle`, so a thread mill program needs
+     `max_ramp_angle` at or above its helices' angle.
+   - **Bounds.** A judgement past its evaluation budget is `unsupported`, so a faulty program
+     ends with findings in bounded time.
+
+6. **Neck and holder** (Z rays). The neck and the shank do not cut. Any stock interval that
+   meets their swept interval, as the stock stood before the move, by more than
+   `height_noise_mm` is `shank_contact`, with `detail` naming `neck` or `shank`, as §2 step 3.
+   It catches a neck that rubs the crests, which happens when a tooth stands out from its neck
+   by less than the thread depth. Part material inside them is a `gouge` too.
+
+**Injected faults** (`oracle/tests/thread_mill.rs`). Each is reported at its own line, and a
+variant under the limit passes (AGENTS.md, "Parallel agents"):
+- **A flank gouge**: the helix 0.0068 mm wider than the correct one (0.0045 mm passes). The disc
+  tooth already cuts 0.0072 mm into the flanks on the correct helix (the lead angle); an
+  independent sweep of its section gives 0.01059 and 0.00946 mm.
+- **A wrong pitch**: a lead off by 0.1 % is reported where the drift passes the limit.
+- **A tooth into the wall above**: a retract straight up before backing off.
+- **A neck touching the wall**: a tooth standing out 0.9 × the thread depth (`shank_contact`
+  at the move in and every turn, and a `gouge`); 1.02 × passes.
+- **A helix over-running a blind thread**: the move in and the turns below the thread's end.
+- **A sideways nick** between the Z columns, which only the X and Y rays see.
+
+Other tests: the correct M6×1 and M3×0.5, internal and external, pass; the removed volume equals
+the grid sum of an independent sweep of the tooth; the ramp both ways; a rapid over the
+undercut groove meets the crests above; a program half a pitch off ends in bounded time; the
+report is the same on one thread and on four; the full-length M6×1 internal thread passes in
+bounded time.
+
 ## 3. Tolerances (`oracle/tolerances.json`) **[ORACLE]**
 
 Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the owner changes them.
@@ -645,12 +875,16 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 | Tri-dexel cell and ray cap (`tridexel_rays_max`) | the heightmap's cell (**0.05 mm**), at most **16 M rays** in all three directions; above it the cell becomes 0.1 then 0.2 mm (D91) | The Z rays then sit on the heightmap's cell centres, so the two models can agree exactly. 12 B a ray plus the pool of further intervals: a 100 × 100 × 50 mm stock is 8.7 M rays (≈ 104 MB) at 0.05 mm; 300 × 300 × 50 mm needs 0.1 mm (12.4 M rays, ≈ 149 MB). |
 | Intervals per dexel (`dexel_intervals_max`) | **256** (D91) | Far above what a 3-axis program leaves on one ray; past it the run is `unsupported`, never truncated. |
 | Tri-dexel against the heightmap | on every M0–M3 corpus program: the same observations on every feed move and rapid, the same final heights (bit for bit), the three directions agreeing at every lattice point except within **1e-4 mm** of a ray's end, and each direction's removed volume within **2 %** of the heightmap's (D91) | Both models are exact at their sample points, so any difference beyond f32 ends and the 1e-7 mm searches is a defect. The X and Y volumes sample the same solid on other rays, so they differ from the Z volume by their own boundary cells. |
+| Cell size in the thread region (`cell_thread_mm`) | **0.02 mm** (D89, D91): the tri-dexel tiles where a thread mill's tooth reaches (§2c) | A defect between column centres on a flank 30° from the horizontal stands at most `c/√2 · tan 30° · cos 30° ≈ 0.35 c` proud: 0.007 mm at 0.02, below `tol.leftover`, against 0.018 mm at 0.05. Memory for an M10×1.5 thread 20 mm deep: about 64 k columns of about 15 intervals (16 B each), 15 MB; at 0.01 mm it would be 4 × that. Gouges do not depend on it (§2c item 4). |
+| `tol.gouge` and `tol.leftover` in the thread region | **0.01 mm** and **0.02 mm**, unchanged (D89, D91) | The thread is analytic (§2c item 4), so no mesh error needs room. The pitch-diameter tolerance of the common classes (6H, 6g) is about 0.1 mm wide for M3–M12, so 0.01 mm is an order of magnitude stricter. One value everywhere keeps the rule simple. The lead-angle factor is applied to the measurement, not the tolerance. |
+| Neck contact | **0** (D89, D91): stock above `height_noise_mm` in the neck's or shank's swept interval is `shank_contact` | The neck does not cut, so any contact rubs. It is the shank rule (§2 step 3) applied to a lower piece of the tool. |
+| Coarse stage of the X and Y ray sweep (`COARSE` in `ray_sweep.rs`) | **1e-4 mm** (proposed in M5.42, open for the owner: D95) | The branch and bound stops there and each end is refined to 1e-7 mm; a gap narrower than it inside one move's sweep may be closed, which removes more and is 100× below `tol.gouge`. At 1e-3 mm a ray costs 19 µs instead of 32 µs in release. |
 | Analytic: hole position | centroid of removed cells within **0.25 × cell** of nominal (planned with the hole-position test, §4; not applied yet) | Digitised-disk centroid error is a small fraction of a cell. |
 
 The oracle reads `cell_mm`, the cap and coarsening, the arc chord fraction, `gouge_mm`,
 `leftover_mm`, the scallop default, the rapid values, `height_noise_mm`,
 `engagement_over_target_deg`, `feed_relative`, `cell_vbit_engraver_mm`, `laser_track_mm`,
-`volume_relative_max`, and for `stock_agreement` `tridexel_rays_max` and `dexel_intervals_max`
+`volume_relative_max`, `cell_thread_mm`, and for `stock_agreement` and the thread region `tridexel_rays_max` and `dexel_intervals_max`
 from the file. The search accuracy (1e-7 mm) is a constant in the code;
 the ramp, rpm and envelope checks are exact comparisons; `scallop_abs_mm` is used by the
 analytic tests. The file's fields for these, and for the post arc rounding and
