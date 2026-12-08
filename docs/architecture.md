@@ -377,6 +377,15 @@ into, even-odd, in the order of their outer curves). The strategies (`strategy::
 verification reference (`reference::select`) implement these rules independently (see "What a
 2D job is verified against").
 
+**Overlapping curves (D97).** Closed curves that cross, overlap or touch are an error by default
+(`geometry.overlaps` `refuse`). With `overlaps: "join"` (additive, D27) an operation that reads
+regions (profile `inside` or `outside`, pocket, adaptive, chamfer, laser_fill) reads different
+closed curves that cross, overlap or touch as their union, nonzero as SVG paints it, before the
+regions nest; curves closer than the oracle's touch tolerance count as touching. A curve that
+crosses itself stays an error. Every other operation returns `unsupported` for `join`. Curve
+indices stay in file order; regions are ordered by the lowest curve index in their outer
+boundary.
+
 **Engraved text (D78, M5.4).** An `engrave` operation's geometry may be a `text` selection
 instead of a drawing's curves (additive, D27): its content, `font`, `size` (the cap height in
 mm), spacing, alignment and position in the setup's workpiece frame. The text is laid out into

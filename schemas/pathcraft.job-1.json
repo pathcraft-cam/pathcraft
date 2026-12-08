@@ -1088,6 +1088,10 @@
     "GeometrySel": {
       "type": "object",
       "properties": {
+        "overlaps": {
+          "description": "How closed curves that cross, overlap or touch are read where the operation reads\nregions (D97). Default: `refuse`.",
+          "$ref": "#/$defs/Overlaps"
+        },
         "part": {
           "description": "A `parts[].id`. Default: the setup's only part.",
           "type": [
@@ -2045,6 +2049,21 @@
         "tool",
         "kind",
         "feeds"
+      ]
+    },
+    "Overlaps": {
+      "description": "How an operation reads closed curves of a drawing that cross, overlap or touch (D97).",
+      "oneOf": [
+        {
+          "description": "Such curves are an error, located at the curves (architecture §3).",
+          "type": "string",
+          "const": "refuse"
+        },
+        {
+          "description": "Different closed curves that cross, overlap or touch are read as their union (nonzero,\nas SVG paints them) before the regions are nested; a curve that crosses itself is still\nan error. Only operations that read regions take it: profile `inside` and `outside`,\npocket, adaptive, chamfer and laser_fill.",
+          "type": "string",
+          "const": "join"
+        }
       ]
     },
     "Part": {

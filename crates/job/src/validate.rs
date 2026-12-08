@@ -931,6 +931,31 @@ impl Job {
         if let Some(m) = self.operation_cutter_problem(op) {
             e.push(code::UNSUPPORTED, ptr(at, "tool"), m);
         }
+        // `overlaps: join` changes how regions are read (D97); an operation that follows curves
+        // or reads no drawing cannot take it, and says so rather than ignoring it.
+        if op.geometry.overlaps == Overlaps::Join {
+            let reads_regions = match &op.kind {
+                OpKind::Profile(p) => p.side != ProfileSide::On,
+                OpKind::Pocket(_)
+                | OpKind::Adaptive(_)
+                | OpKind::Chamfer(_)
+                | OpKind::LaserFill(_) => true,
+                _ => false,
+            };
+            if !reads_regions {
+                e.push(
+                    code::UNSUPPORTED,
+                    ptr(&ptr(at, "geometry"), "overlaps"),
+                    format!(
+                        "`join` applies where regions are read (profile inside or outside, pocket, adaptive, chamfer, laser_fill), not to {}",
+                        match &op.kind {
+                            OpKind::Profile(_) => "profile `on`",
+                            k => k.name(),
+                        }
+                    ),
+                );
+            }
+        }
 
         let axis = ptr(at, "tool_axis");
         match &op.tool_axis {
