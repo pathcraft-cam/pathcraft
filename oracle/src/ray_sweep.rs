@@ -164,7 +164,10 @@ fn reach(piece: &Piece, h: f64, lower: bool) -> f64 {
         return r;
     }
     for w in chain.windows(2) {
-        let [(ra, va), (rb, vb)] = [w[0], w[1]];
+        let [(ra, va), (rb, vb)] = match w {
+            [p, q] => [*p, *q],
+            _ => continue,
+        };
         if let Some(c) = piece.crest
             && ra >= c.rho0
         {
