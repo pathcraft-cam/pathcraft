@@ -1,0 +1,125 @@
+//! The FluidNC reader profile under the oracle (M5.22, oracle.md §2 step 1): hand-written
+//! FluidNC programs, accepted and rejected, each finding at its line.
+
+mod common;
+use common::*;
+use pathcraft_gcode::Profile;
+use pathcraft_oracle::code;
+use pathcraft_oracle::verify;
+
+/// A 20 × 20 plate faced 5 mm down, read with the FluidNC profile; T1 is the 6 mm flat cutter.
+fn plate() -> pathcraft_oracle::VerifyInput {
+    let mut inp = input(
+        box_mesh(v(0.0, 0.0, -10.0), v(20.0, 20.0, -5.0)),
+        v(0.0, 0.0, -10.0),
+        v(20.0, 20.0, 0.0),
+    );
+    inp.resolution.cell = 0.25;
+    inp.dialect = Profile::fluidnc();
+    inp
+}
+
+/// The test preamble with `head` lines put after the spindle start, then a move over the
+/// plate, then the test postamble.
+fn with(head: &[&str], body: &[&str]) -> Vec<String> {
+    let mut l: Vec<String> = PREAMBLE.iter().map(|s| s.to_string()).collect();
+    l.extend(head.iter().map(|s| s.to_string()));
+    l.push("G0 X5 Y5".to_owned());
+    l.extend(body.iter().map(|s| s.to_string()));
+    l.extend(POSTAMBLE.iter().map(|s| s.to_string()));
+    l
+}
+
+#[test]
+fn a_fluidnc_program_passes_the_reader() {
+    let l = with(
+        &[
+            "; a comment to the end of the line",
+            "(MSG plate, 6 mm cutter)",
+        ],
+        &[],
+    );
+    let r = verify(&text(&l), &plate());
+    assert!(r.pass, "{:?}", blocks(&r));
+    assert_eq!(r.count(code::PARSE_ERROR), 0);
+    assert_eq!(r.count(code::UNSUPPORTED_CONSTRUCT), 0);
+}
+
+/// S is 0 after M6: a spindle that runs on through the tool change, or is restarted without
+/// an S word, is below the machine's lowest speed, and the finding is at that line.
+#[test]
+fn a_spindle_without_a_new_s_after_m6_is_blocked_at_its_line() {
+    // Running through the change.
+    let l = with(&["T1 M6"], &[]);
+    let r = verify(&text(&l), &plate());
+    assert!(!r.pass);
+    let f: Vec<_> = r.with_code(code::RPM_LIMIT).collect();
+    assert_eq!(f.len(), 1, "{:?}", blocks(&r));
+    assert_eq!(f[0].line, line_of(&l, "T1 M6"));
+    // Stopped, changed, restarted with a bare M3.
+    let l = with(&["M5", "T1 M6", "M3"], &[]);
+    let r = verify(&text(&l), &plate());
+    assert!(!r.pass);
+    let f: Vec<_> = r.with_code(code::RPM_LIMIT).collect();
+    assert_eq!(f.len(), 1, "{:?}", blocks(&r));
+    assert_eq!(f[0].line, line_of(&l, "M3"));
+    // Restarted with its S: passes.
+    let l = with(&["M5", "T1 M6", "M3 S12000"], &[]);
+    let r = verify(&text(&l), &plate());
+    assert!(r.pass, "{:?}", blocks(&r));
+    // The same lines keep their S on RS274NGC.
+    let mut ngc = plate();
+    ngc.dialect = Profile::rs274ngc();
+    let l = with(&["M5", "T1 M6", "M3"], &[]);
+    let r = verify(&text(&l), &ngc);
+    assert_eq!(r.count(code::RPM_LIMIT), 0, "{:?}", blocks(&r));
+}
+
+/// What the profile cannot judge fails the program at its line: nothing is skipped.
+#[test]
+fn what_the_reader_cannot_judge_fails_the_program_at_its_line() {
+    for bad in [
+        "G90.1",
+        "G61",
+        "G64",
+        "M1",
+        "M7.1",
+        "M61 Q1",
+        "M62 P0",
+        "M73",
+        "G43.1 Z0.25",
+        "G38.6 Z-20 F80",
+        "#<depth>=5",
+        "G0 X[2+3]",
+        "o100 if [#5399]",
+        "$H",
+        "G53 Z-1",
+    ] {
+        let l = with(&[], &[bad]);
+        let r = verify(&text(&l), &plate());
+        assert!(!r.pass, "{bad}");
+        let f: Vec<_> = r.with_code(code::PARSE_ERROR).collect();
+        assert_eq!(f.len(), 1, "{bad}: {:?}", blocks(&r));
+        assert_eq!(f[0].line, line_of(&l, bad), "{bad}");
+    }
+}
+
+/// An arc whose radii differ by more than the profile's tolerance fails at its line; one
+/// within it reads.
+#[test]
+fn an_arc_past_the_radius_tolerance_fails_at_its_line() {
+    let arc = |y: &str| format!("G3 X5 Y{y} Z5 I-10 J0 F600");
+    let run = |y: &str| {
+        let a = arc(y);
+        let l = with(&[], &["G0 X15 Y5", &a]);
+        (verify(&text(&l), &plate()), line_of(&l, &a))
+    };
+    let (r, _) = run("15.0019");
+    assert_eq!(r.count(code::PARSE_ERROR), 0, "{:?}", blocks(&r));
+    let (r, line) = run("15.0021");
+    assert!(!r.pass);
+    let f: Vec<_> = r.with_code(code::PARSE_ERROR).collect();
+    assert_eq!(f.len(), 1, "{:?}", blocks(&r));
+    assert_eq!(f[0].line, line);
+    assert_eq!(f[0].detail.as_deref(), Some("E-ARC-RADIUS"));
+}

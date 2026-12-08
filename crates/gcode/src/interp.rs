@@ -20,6 +20,7 @@ use crate::event::Plane;
 use crate::event::SpindleDir;
 use crate::event::StopKind;
 use crate::lexer::Block;
+use crate::lexer::CommentKind;
 use crate::lexer::Lines;
 use crate::lexer::Percent;
 use crate::lexer::has_code;
@@ -604,8 +605,20 @@ impl<'a> Interp<'a> {
         // 1. Comments: (MSG, …) becomes a message.
         for c in &b.comments {
             let t = c.text.trim_start();
-            if t.len() >= 4 && t.get(..4).is_some_and(|s| s.eq_ignore_ascii_case("MSG,")) {
-                let msg = t.get(4..).unwrap_or_default().trim().to_owned();
+            let rest = if self.profile.msg_any_separator && c.kind == CommentKind::Paren {
+                // FluidNC: `MSG` and the character after it, whatever it is, in a comment in
+                // parentheses (FNC-G).
+                t.get(..3)
+                    .filter(|s| s.eq_ignore_ascii_case("MSG"))
+                    .and_then(|_| t.get(3..))
+                    .and_then(|r| r.chars().next().and_then(|c| r.get(c.len_utf8()..)))
+            } else {
+                t.get(..4)
+                    .filter(|s| s.eq_ignore_ascii_case("MSG,"))
+                    .and_then(|_| t.get(4..))
+            };
+            if let Some(rest) = rest {
+                let msg = rest.trim().to_owned();
                 self.emit(EventKind::Message(msg), line, c.column)?;
             }
         }
@@ -662,6 +675,13 @@ impl<'a> Interp<'a> {
                 )
             })?;
             self.emit(EventKind::ToolChange { t }, line, col)?;
+            if self.profile.m6_clears_speed {
+                self.speed = 0.0;
+                if self.spindle != SpindleDir::Off {
+                    let dir = self.spindle;
+                    self.emit(EventKind::Spindle { rpm: 0.0, dir }, line, col)?;
+                }
+            }
         }
         // 7. Spindle.
         if let Some((t, col)) = cls.m[M_SPINDLE] {
@@ -975,6 +995,17 @@ impl<'a> Interp<'a> {
             ));
         };
         if let Some(c) = g53 {
+            if self.profile.g53_explicit_motion && motion_col.is_none() {
+                return Err(err(
+                    code::E_G53,
+                    c,
+                    format!(
+                        "G53 without G0 or G1 in its block: which one it runs as is not \
+                         documented ({})",
+                        self.profile.id
+                    ),
+                ));
+            }
             if !matches!(motion, Motion::Rapid | Motion::Linear) {
                 return Err(err(code::E_G53, c, "G53 needs G0 or G1".to_owned()));
             }

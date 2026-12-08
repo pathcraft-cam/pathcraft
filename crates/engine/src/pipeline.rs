@@ -191,6 +191,10 @@ pub(crate) fn generate(
     let mut blocks = Vec::new();
     let mut summaries = Vec::new();
     let mut current_tool: Option<String> = None;
+    // The speed and direction the spindle turns at, if it runs: an operation with the same tool,
+    // speed and direction as the one before it keeps it running, with no restart and no
+    // spin-up dwell. A tool change stops it (a new file starts with the spindle off).
+    let mut spindle: Option<(f64, SpindleDir)> = None;
     // What the enabled operations before the current one cut, in order: the in-process
     // material each strategy that reads it gets (architecture §3), shared by them; kept only
     // when an operation of the setup reads it (a cut copies its plan's chains, which the plan
@@ -360,13 +364,18 @@ pub(crate) fn generate(
                 number: c.tool.number,
             });
             current_tool = Some(op.tool.clone());
+            spindle = None;
         }
-        items.push(Item::Spindle {
-            rpm: op.feeds.rpm,
-            dir: SpindleDir::Cw,
-        });
-        if spinup > 0.0 {
-            items.push(Item::Dwell { seconds: spinup });
+        let want = (op.feeds.rpm, SpindleDir::Cw);
+        if spindle != Some(want) {
+            items.push(Item::Spindle {
+                rpm: want.0,
+                dir: want.1,
+            });
+            if spinup > 0.0 {
+                items.push(Item::Dwell { seconds: spinup });
+            }
+            spindle = Some(want);
         }
         summaries.push(summarize(
             &op.id,

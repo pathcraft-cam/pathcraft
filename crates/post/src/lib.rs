@@ -3,7 +3,9 @@
 //! One generic RS-274 writer, configured by a `Dialect` value. Positions go through the machine's
 //! kinematic chain (`kin::ik`) to joint values before they become words. The writer always emits
 //! the mandatory preamble, starts with a retract along Z, writes one motion word per line, and
-//! ends with the postamble (spindle off, coolant off, `G0 Z<safe_z>` in the WCS, `M30`; D26).
+//! ends with the postamble (spindle off, coolant off, `G0 Z<safe_z>` in the WCS, `M30`; D26). In
+//! a cutting tool's file the postamble skips the `M5` when the spindle is off already and the
+//! retract when Z is at `safe_z` already; a laser file always writes both.
 //! Anything it cannot express is an error with the operation and IR index, never an omission.
 //!
 //! **Rapids (gcode.md §1).** A file knows nothing about where the machine stands in XY when it
@@ -171,6 +173,8 @@ struct Writer<'a> {
     /// The last value written per axis letter and for F, as formatted.
     last: BTreeMap<char, String>,
     feed: Option<String>,
+    /// Whether this file has started the spindle and not stopped it since.
+    spindle_on: bool,
     /// The beam of a laser file; `None` in a cutting tool's file.
     beam: Option<Beam>,
 }
@@ -182,6 +186,7 @@ impl Writer<'_> {
             lines: vec![],
             last: BTreeMap::new(),
             feed: None,
+            spindle_on: false,
             beam: None,
         }
     }
@@ -607,13 +612,25 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
     let mut w: Option<(Head, Writer)> = None;
     let finish =
         |(head, mut w): (Head, Writer), files: &mut Vec<PostedFile>| -> Result<(), PostError> {
-            // A laser file turns the beam off (M5); it has no coolant words.
-            w.line("M5".to_owned())?;
             if matches!(head, Head::Tool(_)) {
+                // Each once: the program's own spindle stop and its last retract to the
+                // clearance height already count.
+                if w.spindle_on {
+                    w.line("M5".to_owned())?;
+                    w.spindle_on = false;
+                }
                 w.line("M9".to_owned())?;
+                let z = w.axes(&[('Z', input.safe_z)], false)?;
+                if !z.is_empty() {
+                    w.line(format!("G0{z}"))?;
+                }
+            } else {
+                // A laser file always turns the beam off (M5) and retracts; it has no coolant
+                // words.
+                w.line("M5".to_owned())?;
+                let z = w.axes(&[('Z', input.safe_z)], true)?;
+                w.line(format!("G0{z}"))?;
             }
-            let z = w.axes(&[('Z', input.safe_z)], true)?;
-            w.line(format!("G0{z}"))?;
             w.line("M30".to_owned())?;
             let mut text = w.lines.join("\n");
             text.push('\n');
@@ -694,7 +711,10 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
                 match item {
                     Item::ToolChange { .. } => Ok(()),
                     Item::Spindle { rpm, dir } => match dir {
-                        SpindleDir::Off => out.line("M5".to_owned()),
+                        SpindleDir::Off => {
+                            out.spindle_on = false;
+                            out.line("M5".to_owned())
+                        }
                         SpindleDir::Cw | SpindleDir::Ccw => {
                             let want = if *dir == SpindleDir::Cw {
                                 MachineSpindleDir::Cw
@@ -719,6 +739,7 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
                                     ),
                                 ));
                             }
+                            out.spindle_on = true;
                             out.line(format!(
                                 "{} S{s}",
                                 if *dir == SpindleDir::Cw { "M3" } else { "M4" }

@@ -1140,7 +1140,9 @@ Dialect {
   WCS select (`G54`…). A post cannot turn these off. The oracle independently
   checks that units, plane and distance mode are set explicitly before the first motion.
 * **Postamble**: spindle off, coolant off, retract to `safe_z` with `G0` in the WCS on every
-  controller (never `G28`, and no `G53` in v1), `M30` (or `M2`). Reason (D26): the oracle can
+  controller (never `G28`, and no `G53` in v1), `M30` (or `M2`). A cutting tool's file writes
+  `M5` only while the spindle runs and the `G0 Z<safe_z>` only when Z is not at `safe_z` already,
+  so neither appears twice; a laser file always writes both. Reason (D26): the oracle can
   verify a retract in the workpiece frame without the machine's `wcs_hint`, and a per-machine
   `G53` height could drive into a limit switch if wrong. A `G53 G0 Z<machine_safe>` after the
   WCS retract is a possible later opt-in per machine (a format change, owner decision).

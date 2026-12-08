@@ -35,7 +35,7 @@
           "column": 1,
           "deg": 180.0,
           "file": 0,
-          "line": 25622,
+          "line": 25620,
           "mean_axial_depth_mm": 0.19664986145320196
         },
         "name": "foot"
@@ -82,7 +82,7 @@
           "column": 1,
           "deg": 0.0,
           "file": 1,
-          "line": 25134,
+          "line": 25132,
           "mean_axial_depth_mm": 0.0
         },
         "max": {
@@ -95,7 +95,7 @@
           "column": 1,
           "deg": 16.041939711664483,
           "file": 1,
-          "line": 40627,
+          "line": 40625,
           "mean_axial_depth_mm": 0.12775398703182445
         },
         "name": "steep"
@@ -105,14 +105,14 @@
   "files": [
     {
       "counts": {},
-      "moves": 26183,
+      "moves": 26182,
       "name": "T1",
       "pass": true,
       "removed_volume_mm3": 39319.012380167245
     },
     {
       "counts": {},
-      "moves": 41403,
+      "moves": 41402,
       "name": "T2",
       "pass": true,
       "removed_volume_mm3": 3744.990523282879

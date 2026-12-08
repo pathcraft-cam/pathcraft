@@ -137,12 +137,23 @@ G1 Y6.6
 G1 X-4
 G0 Z5
 M5
-M5
 M9
-G0 Z5
 M30
 ";
     assert_eq!(files[0].text, want);
+}
+
+/// The postamble stops a running spindle and retracts from below the clearance height when
+/// the program did not (a program from elsewhere than the pipeline), and writes neither twice.
+#[test]
+fn the_postamble_stops_and_retracts_once() {
+    let mut items = head(1);
+    items.extend([rapid(0.0, 0.0, 5.0), rapid(0.0, 0.0, 1.0)]);
+    let text = &run(&program(items), &machine(), &grbl()).unwrap()[0].text;
+    assert!(text.ends_with("G0 Z1\nM5\nM9\nG0 Z5\nM30\n"), "{text}");
+    let text = &run(&small(), &machine(), &grbl()).unwrap()[0].text;
+    assert_eq!(text.matches("M5").count(), 1, "{text}");
+    assert_eq!(text.matches("G0 Z5").count(), 2, "{text}");
 }
 
 #[test]
@@ -297,12 +308,15 @@ fn split_files_give_one_file_per_tool() {
     ]);
     let files = run(&program(items), &machine(), &grbl()).unwrap();
     assert_eq!(files.iter().map(|f| f.tool).collect::<Vec<_>>(), [1, 2]);
-    for f in &files {
+    // Each file stops its spindle and ends at the clearance height, each once: the tool is
+    // already there, so no second retract.
+    for (f, last) in files.iter().zip(["G0 X10 Y0", "G0 X20 Y0"]) {
         assert!(
-            f.text.contains("G21\n") && f.text.ends_with("G0 Z5\nM30\n"),
+            f.text.contains("G21\n") && f.text.ends_with(&format!("{last}\nM5\nM9\nM30\n")),
             "{}",
             f.text
         );
+        assert_eq!(f.text.matches("M5").count(), 1, "{}", f.text);
     }
     assert!(files[1].text.contains("(Tool T2: 3 mm flat)"));
     // The second file starts at the clearance surface and writes every axis it moves.
