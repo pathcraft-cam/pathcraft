@@ -725,7 +725,10 @@ mod tests {
         let huge = stated.replace("0.002", "1e999");
         assert!(Machine::from_json(&huge).is_err());
         assert_eq!(
-            codes(&with(|v| v["controller"]["arc_tolerance_mm"] = "fine".into()))[0].0,
+            codes(&with(
+                |v| v["controller"]["arc_tolerance_mm"] = "fine".into()
+            ))[0]
+                .0,
             "parse"
         );
         // NaN and infinity cannot come from JSON, but a `Machine` built in code is checked too.
