@@ -91,8 +91,8 @@ pub const RAY_EVALS: u64 = 200_000;
 const MAX_STEPS: usize = 100_000;
 
 /// Slack of the certified distance searches (mm), plus 1 % of how far a value already passed
-/// the threshold: a gouge between `tol.gouge` and `tol.gouge + DIST_EPS` can pass (oracle.md §3;
-/// proposed in M5.42, open for the owner: D95).
+/// the threshold, the thread check's resolution: a gouge between `tol.gouge` and
+/// `tol.gouge + DIST_EPS` can go unreported (oracle.md §3, D95).
 const DIST_EPS: f64 = 1e-4;
 
 /// A thread mill move's path.

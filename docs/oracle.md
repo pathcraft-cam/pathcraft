@@ -615,7 +615,7 @@ drawing is reported, 0.04 mm is not), the reader's laser mode in `crates/gcode`,
 `oracle/tests/playback.rs`: simulation playback (`StockPlayer`, `stock_snapshots`) of a laser
 program leaves the stock bit for bit as it was at every line, the corpus's laser parts included.
 
-## 2c. Thread mills (M5.42; D89, D90, D91)
+## 2c. Thread mills (M5.42; D89, D90, D91, D95)
 
 A thread mill is a form tooth (a row of teeth on a multi-form tool) on a neck narrower than the
 tooth, then the shank. Its radius is not monotonic in height, and it cuts under material it
@@ -893,7 +893,7 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 | Cell size in the thread region (`cell_thread_mm`) | **0.02 mm** (D89, D91): the tri-dexel tiles where a thread mill's tooth reaches (§2c) | A defect between column centres on a flank 30° from the horizontal stands at most `c/√2 · tan 30° · cos 30° ≈ 0.35 c` proud: 0.007 mm at 0.02, below `tol.leftover`, against 0.018 mm at 0.05. Memory for an M10×1.5 thread 20 mm deep: about 64 k columns of about 15 intervals (16 B each), 15 MB; at 0.01 mm it would be 4 × that. Gouges do not depend on it (§2c item 4). |
 | `tol.gouge` and `tol.leftover` in the thread region | **0.01 mm** and **0.02 mm**, unchanged (D89, D91) | The thread is analytic (§2c item 4), so no mesh error needs room. The pitch-diameter tolerance of the common classes (6H, 6g) is about 0.1 mm wide for M3–M12, so 0.01 mm is an order of magnitude stricter. One value everywhere keeps the rule simple. The lead-angle factor is applied to the measurement, not the tolerance. |
 | Neck contact | **0** (D89, D91): stock above `height_noise_mm` in the neck's or shank's swept interval is `shank_contact` | The neck does not cut, so any contact rubs. It is the shank rule (§2 step 3) applied to a lower piece of the tool. |
-| Slack of the region's distance searches (`DIST_EPS` in `thread_region.rs`) | **1e-4 mm**, plus 1 % of how far a value already passed the limit (proposed in M5.42, open for the owner: D95) | A search stops once no point can pass its threshold by more than this, so a gouge between `tol.gouge` and `tol.gouge + 1e-4` can pass (0.0100 to 0.0101 mm). |
+| Slack of the region's distance searches (`DIST_EPS` in `thread_region.rs`) | **1e-4 mm**, plus 1 % of how far a value already passed the limit (D95) | The thread check's resolution: a search stops once no point can pass its threshold by more than this, so a gouge between `tol.gouge` and `tol.gouge + 1e-4` can go unreported (0.0100 to 0.0101 mm). |
 | Analytic: hole position | centroid of removed cells within **0.25 × cell** of nominal (planned with the hole-position test, §4; not applied yet) | Digitised-disk centroid error is a small fraction of a cell. |
 
 The oracle reads `cell_mm`, the cap and coarsening, the arc chord fraction, `gouge_mm`,
