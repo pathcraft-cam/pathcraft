@@ -916,8 +916,8 @@ fn a_sideways_nick_between_the_z_columns_is_reported_by_the_horizontal_rays() {
     for i in 590..630 {
         for j in 590..630 {
             let (x, y) = ((i as f64 + 0.5) * c, (j as f64 + 0.5) * c);
-            let in_disc = (x - cx).hypot(y - cy) <= 1.6;
-            let past = (x - CX).hypot(y - CY) > 3.0 + 0.01;
+            let in_disc = ((x - cx) * (x - cx) + (y - cy) * (y - cy)).sqrt() <= 1.6;
+            let past = ((x - CX) * (x - CX) + (y - CY) * (y - CY)).sqrt() > 3.0 + 0.01;
             assert!(
                 !(in_disc && past),
                 "column ({x}, {y}) lies in the nick's gouge"
