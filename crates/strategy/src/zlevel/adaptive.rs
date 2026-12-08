@@ -38,7 +38,8 @@
 //! stock's first stepover. Each face is then planned both ways: from the stock's edge inwards,
 //! entered from beside the stock (`adaptive`'s module note), and as closed material on its part
 //! within the stock's outline grown by `base` (as without the reach); the plan that costs less
-//! (`adaptive::cost`: each move's length over its feed scale, and each chain about its retract
+//! (`adaptive::cost`: each move's length over its feed scale, at most the machine's cutting
+//! limit over the cut feed, and each chain about its retract
 //! and way down) is kept. The part cuts the passes around the stock into pieces. The tool goes
 //! on from one to the next round the part's walls in the same chain where a link through what
 //! the level has cut, or through the air beside the stock, costs less than a new chain on that
@@ -166,6 +167,7 @@ pub(super) fn edge(ctx: &Context, radius: f64, over: f64, lowest: f64) -> Option
         slack: EDGE_SLACK,
         chain_cost: 0.0,
         bridges: true,
+        morph: false,
     };
     let blocks = |f: &Aabb3| {
         let finite = [f.min, f.max]
@@ -402,6 +404,8 @@ pub(super) fn clear(
         // A chain costs about its retract to the safe height and the way back down, as if
         // cut: the rapids are faster than the cut feed, the last step down slower.
         let chain_cost = (2.0 * (ctx.safe_z - z)).max(0.0);
+        // Moves count at the feed the machine runs them at (`adaptive::scale_cap`).
+        let cap = crate::adaptive::scale_cap(ctx);
         let Some(edge) = l.edge.as_ref() else {
             return Ok(closed_plan(face, &s.zone)?.map(|x| (false, vec![x])));
         };
@@ -442,8 +446,8 @@ pub(super) fn clear(
                 };
                 let lp = match (bridged, plain) {
                     (Some(b), Some(p)) => {
-                        if crate::adaptive::cost(&p, chain_cost)
-                            < crate::adaptive::cost(&b, chain_cost)
+                        if crate::adaptive::cost(&p, chain_cost, cap)
+                            < crate::adaptive::cost(&b, chain_cost, cap)
                         {
                             Some(p)
                         } else {
@@ -468,11 +472,40 @@ pub(super) fn clear(
             }
         }
         let closed = (!closed.is_empty()).then_some(closed);
+        // The morphed passes (`adaptive::morph`): one family from the stock's edge to the walls.
+        // Where they do not apply, or a boolean operation fails on what they leave, the face
+        // keeps its other plans.
+        let morph = Open {
+            morph: true,
+            bridges: false,
+            ..edge
+        };
+        let morphed = match planner.ground(face, &s.zone, Some(&morph), &ctx.cancel) {
+            Ok(Some(g)) => match planner.clear(&g, &s.material, &ctx.cancel) {
+                Ok(lp) => Some((g.corners, lp)),
+                Err(Fail::Geom(_) | Fail::TooLarge(_)) => None,
+                Err(e) => return Err(e),
+            },
+            Ok(None) | Err(Fail::Geom(_) | Fail::TooLarge(_)) => None,
+            Err(e) => return Err(e),
+        };
         let cost = |plans: &[(Vec<(Vec2, f64)>, LevelPlan)]| -> f64 {
             plans
                 .iter()
-                .map(|(_, lp)| crate::adaptive::cost(lp, chain_cost))
+                .map(|(_, lp)| crate::adaptive::cost(lp, chain_cost, cap))
                 .sum()
+        };
+        // The morphed plan where it costs less than the passes around the outline and the
+        // closed material's plan.
+        let open = match (open, morphed) {
+            (Some(o), Some(m)) => {
+                if cost(std::slice::from_ref(&m)) < cost(std::slice::from_ref(&o)) {
+                    Some(m)
+                } else {
+                    Some(o)
+                }
+            }
+            (o, m) => o.or(m),
         };
         Ok(match (open, closed) {
             (Some(o), Some(c)) => {

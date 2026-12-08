@@ -316,7 +316,7 @@ fn the_export_reason_is_said_where_its_state_lives() {
     assert_eq!(h.state().export_block(), None);
     h.get_by_label("Ready: verified");
     h.get_by_label("Verified: passed");
-    // A feed changes no plan (M2g.3): the program is to verify.
+    // A feed changes no facing pass's plan (M2g.3): the program is to verify.
     change_feed(&mut h, 1000);
     let why = "the job changed since the program was calculated";
     assert_eq!(

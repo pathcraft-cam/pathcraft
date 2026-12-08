@@ -394,8 +394,9 @@ fn the_key_covers_every_input_of_a_strategy() {
         material: _,
         cancel: _,
         fixtures: _,
+        feed_cap: _,
     } = &c;
-    let resolved: [(&str, &Edit); 14] = [
+    let resolved: [(&str, &Edit); 15] = [
         ("op_pointer", &|c| c.op_pointer.push('1')),
         ("setup_pointer", &|c| c.setup_pointer.push('1')),
         ("tool", &|c| c.tool.flutes += 1),
@@ -419,6 +420,7 @@ fn the_key_covers_every_input_of_a_strategy() {
                 max: Vec3::new(1.0, 1.0, 1.0),
             });
         }),
+        ("feed_cap", &|c| c.feed_cap = Some(1.5)),
     ];
     for (name, f) in resolved {
         assert_ne!(changed(f), base, "{name}");
@@ -788,4 +790,42 @@ fn plans_names_what_the_next_run_plans() {
             { "id": "outline", "state": "disabled" }
         ])
     );
+}
+
+/// The one strategy that reads the feeds (`pathcraft_strategy::reads_feed_cap`): adaptive
+/// Z-level counts each move at the feed the machine runs it, the machine's `max_cut` over the
+/// cut feed, so an edit of its cut feed plans it again; an edit of another operation's feed
+/// plans nothing (corpus 17's rough and its foot, a waterline; the plate's pocket in
+/// `plans_names_what_the_next_run_plans`).
+#[test]
+fn a_feed_edit_plans_adaptive_z_level_again_and_nothing_else() {
+    let mut ctx = crate::corpus_tests::ctx();
+    ok(
+        &mut ctx,
+        "job.open",
+        json!({ "path": "corpus/17-hemisphere-r25/job.json" }),
+    );
+    for id in ["shallow", "steep"] {
+        ok(&mut ctx, "op.remove", json!({ "id": id }));
+    }
+    tests_hook::take();
+    run(&mut ctx).unwrap();
+    assert_eq!(planned(), ["rough", "foot"]);
+    assert_eq!(to_plan(&mut ctx), Vec::<String>::new());
+    // The waterline's feed: no plan changes.
+    ok(
+        &mut ctx,
+        "op.update",
+        json!({ "id": "foot", "changes": { "feeds": { "cut": 2500 } } }),
+    );
+    assert_eq!(to_plan(&mut ctx), Vec::<String>::new());
+    // The adaptive rough's feed: its plan changes.
+    ok(
+        &mut ctx,
+        "op.update",
+        json!({ "id": "rough", "changes": { "feeds": { "cut": 2500 } } }),
+    );
+    assert_eq!(to_plan(&mut ctx), ["rough"]);
+    run(&mut ctx).unwrap();
+    assert_eq!(planned(), ["rough"]);
 }

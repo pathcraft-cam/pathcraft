@@ -384,6 +384,7 @@ impl Command for Region {
         let bbox = |id: &str| -> Option<Aabb3> { parts.get(id).map(PartGeom::bbox) };
         let fail = |e: pathcraft_strategy::StrategyError| pipeline::strategy_error(&candidate, e);
         let mut c = pathcraft_strategy::Context::from_job(job, si, oi, &bbox).map_err(fail)?;
+        c.feed_cap = pipeline::feed_cap(job.resolve_machine(&ctx.machines), o);
         let part = o
             .geometry
             .part

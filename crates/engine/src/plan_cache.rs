@@ -109,6 +109,7 @@ pub(crate) fn key(
         helix_r,
         keep_down,
         fixtures,
+        feed_cap,
     } = c;
     let mut s = Vec::new();
     field(&mut s, b"pathcraft.plan/1");
@@ -128,6 +129,7 @@ pub(crate) fn key(
     field(&mut s, format!("{helix_r:?}").as_bytes());
     field(&mut s, format!("{keep_down:?}").as_bytes());
     field(&mut s, format!("{fixtures:?}").as_bytes());
+    field(&mut s, format!("{feed_cap:?}").as_bytes());
     match part {
         Some(p) => {
             field(&mut s, b"part");
