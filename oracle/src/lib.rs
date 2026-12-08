@@ -30,6 +30,7 @@
 
 pub mod achievable;
 pub mod arc;
+pub mod dexel;
 pub mod engagement;
 pub mod exact;
 pub mod fine;
@@ -44,6 +45,7 @@ mod play;
 pub mod profile;
 mod report;
 pub mod solid;
+pub mod thread;
 mod tolerances;
 pub mod tridexel;
 mod verify;

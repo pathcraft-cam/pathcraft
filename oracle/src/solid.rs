@@ -214,7 +214,12 @@ impl Bvh {
 
     /// Distance from `p` to the nearest triangle.
     pub fn distance(&self, p: Vec3) -> f64 {
-        let mut best2 = f64::INFINITY;
+        self.distance_within(p, f64::INFINITY)
+    }
+
+    /// `min(distance(p), limit)`: the search skips every node at least `limit` away.
+    pub fn distance_within(&self, p: Vec3, limit: f64) -> f64 {
+        let mut best2 = limit * limit;
         let mut stack = vec![0usize];
         while let Some(i) = stack.pop() {
             let Some(n) = self.nodes.get(i) else { continue };
@@ -268,6 +273,51 @@ impl Bvh {
             Vec3::new(0.258, -0.861, 0.437),
         ];
         DIRS.iter().filter(|&&d| self.parity(p, d)).count() >= 2
+    }
+
+    /// The part's material along the vertical line through `(x, y)` within `[z0, z1]`: the
+    /// stretches between consecutive heights where the line meets a triangle, each kept when
+    /// its midpoint lies [`Bvh::inside`]. The midpoint test is what decides, so a line through an
+    /// edge or a vertex (a doubled or missed crossing) cannot invert a stretch.
+    pub fn column_material(&self, x: f64, y: f64, z0: f64, z1: f64) -> Vec<(f64, f64)> {
+        let mut zs = vec![z0, z1];
+        self.for_each_overlapping(
+            Vec3::new(x, y, f64::NEG_INFINITY),
+            Vec3::new(x, y, f64::INFINITY),
+            |t| {
+                // Barycentric coordinates of (x, y) in the triangle's XY projection.
+                let (a, b, c) = (t[0], t[1], t[2]);
+                let det = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+                if det == 0.0 || !det.is_finite() {
+                    return;
+                }
+                let l1 = ((x - a.x) * (c.y - a.y) - (c.x - a.x) * (y - a.y)) / det;
+                let l2 = ((b.x - a.x) * (y - a.y) - (x - a.x) * (b.y - a.y)) / det;
+                let l0 = 1.0 - l1 - l2;
+                let eps = 1e-12;
+                if l0 >= -eps && l1 >= -eps && l2 >= -eps {
+                    let z = l0 * a.z + l1 * b.z + l2 * c.z;
+                    if z > z0 && z < z1 {
+                        zs.push(z);
+                    }
+                }
+            },
+        );
+        zs.sort_by(f64::total_cmp);
+        zs.dedup();
+        let mut out: Vec<(f64, f64)> = Vec::new();
+        for w in zs.windows(2) {
+            if let [lo, hi] = *w
+                && hi > lo
+                && self.inside(Vec3::new(x, y, 0.5 * (lo + hi)))
+            {
+                match out.last_mut() {
+                    Some(last) if last.1 == lo => last.1 = hi,
+                    _ => out.push((lo, hi)),
+                }
+            }
+        }
+        out
     }
 
     pub fn triangle_count(&self) -> usize {

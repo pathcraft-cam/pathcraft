@@ -104,6 +104,30 @@ impl ArcPath {
         })
     }
 
+    /// The arc as a circular helix about an axis parallel to Z (a G17 arc), for the thread
+    /// mill's exact sweep (oracle.md §2c item 3). It returns the helix at the mean radius and
+    /// the radius drift `|r₁ − r₀|` the parser accepts as a spiral. `None` when the arc's plane
+    /// is not normal to Z.
+    pub fn z_helix(&self) -> Option<(crate::thread::Helix, f64)> {
+        let nz = self.n.z;
+        if (nz.abs() - 1.0).abs() > 1e-12 || self.n.x.abs() > 1e-12 || self.n.y.abs() > 1e-12 {
+            return None;
+        }
+        let sign = nz.signum();
+        Some((
+            crate::thread::Helix {
+                cx: self.center.x,
+                cy: self.center.y,
+                e: 0.5 * (self.r0 + self.r1),
+                alpha0: m::atan2(self.u.y, self.u.x),
+                sweep: sign * self.s * self.total,
+                z0: self.from.z,
+                k: sign * self.h / self.total,
+            },
+            (self.r1 - self.r0).abs(),
+        ))
+    }
+
     /// Total sweep (rad).
     pub fn sweep(&self) -> f64 {
         self.total

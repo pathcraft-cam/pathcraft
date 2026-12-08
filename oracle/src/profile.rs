@@ -378,3 +378,36 @@ pub fn cone_shape(
         shank_radius,
     })
 }
+
+/// A thread mill's data as the oracle reads it (oracle.md §2c item 1), `None` for any other
+/// tool.
+pub fn thread_mill_data(t: &Tool) -> Option<crate::thread::MillData> {
+    match t.cutter {
+        Cutter::ThreadMill {
+            d,
+            form_angle,
+            crest_flat,
+            crest_r,
+            teeth,
+            pitch,
+            neck_d,
+            neck_len,
+        } => Some(crate::thread::MillData {
+            d,
+            form_angle,
+            crest_flat,
+            crest_r,
+            teeth,
+            pitch,
+            neck_d,
+            neck_len,
+            shank_d: t.shank_d,
+        }),
+        Cutter::Flat { .. }
+        | Cutter::Ball { .. }
+        | Cutter::Bull { .. }
+        | Cutter::Vbit { .. }
+        | Cutter::Chamfer { .. }
+        | Cutter::Engraver { .. } => None,
+    }
+}
