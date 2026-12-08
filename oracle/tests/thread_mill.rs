@@ -24,6 +24,16 @@ use std::f64::consts::PI;
 const CX: f64 = 10.0;
 const CY: f64 = 10.0;
 
+thread_local! {
+    /// The thread's length and the plate's thickness (mm): 3 mm keeps the suite short; the
+    /// full-length test sets 10 mm on its own thread.
+    static DEPTH: std::cell::Cell<f64> = const { std::cell::Cell::new(3.0) };
+}
+
+fn depth() -> f64 {
+    DEPTH.with(|d| d.get())
+}
+
 /// A 20 × 20 × `depth` block (top at z = 0) with a hole of radius `r` through it at (CX, CY),
 /// the hole a circumscribed 256-gon so the mesh's bore holds the true circle.
 fn block_with_hole(r: f64, depth: f64) -> Mesh {
@@ -141,7 +151,7 @@ fn m6() -> ThreadSpec {
         pitch: 1.0,
         hand: Hand::Right,
         kind: ThreadKind::Internal,
-        z_lo: -10.0,
+        z_lo: -depth(),
         z_hi: 0.0,
         phase_z: 0.0,
     }
@@ -159,8 +169,8 @@ fn c0_neck(neck_d: f64) -> f64 {
 fn setup() -> VerifyInput {
     let t = m6();
     let mut inp = input(
-        block_with_hole(0.5 * t.minor_d(), 10.0),
-        Vec3::new(0.0, 0.0, -10.0),
+        block_with_hole(0.5 * t.minor_d(), depth()),
+        Vec3::new(0.0, 0.0, -depth()),
         Vec3::new(20.0, 20.0, 0.0),
     );
     let mut t1 = flat_tool(1, 2.0);
@@ -181,7 +191,7 @@ fn bore() -> Vec<String> {
     program(&[
         format!("G0 X{} Y{}", f(CX), f(CY)),
         "G0 Z1".to_string(),
-        "G1 Z-10.5 F300".to_string(),
+        format!("G1 Z{} F300", f(-depth() - 0.5)),
         format!("G1 X{} F300", f(CX + r1)),
         format!("G3 X{} Y{} I{} J0", f(CX + r1), f(CY), f(-r1)),
         format!("G1 X{}", f(CX)),
@@ -222,8 +232,8 @@ fn thread_program(e: f64, lead: f64, z0: f64, turns: u32, exit: &[String]) -> Ve
 /// the root flat (phase P/2) at angle 0, from below the part to above it.
 fn correct_start() -> (f64, f64, u32) {
     let e = 3.0 - 1.6;
-    let z0 = 0.5 - c0() - 11.0;
-    (e, z0, 11)
+    let z0 = 0.5 - c0() - (depth() + 1.0);
+    (e, z0, depth() as u32 + 1)
 }
 
 /// Verifies the bore (T1) and the thread program (T2) as one sequence against the M6 thread.
@@ -329,7 +339,7 @@ fn swept_removed(rb: f64) -> f64 {
             let (x, y) = ((i as f64 + 0.5) * c, (j as f64 + 0.5) * c);
             let r = ((x - CX) * (x - CX) + (y - CY) * (y - CY)).sqrt();
             let share = if r < rb { 1.0 } else { swept_share(r) };
-            v += c * c * 10.0 * share;
+            v += c * c * depth() * share;
         }
     }
     v
@@ -340,7 +350,7 @@ fn swept_removed(rb: f64) -> f64 {
 /// integrand being quadratic).
 fn iso_removed() -> f64 {
     let t = m6();
-    let (r1, r2, p, l) = (0.5 * t.minor_d(), 3.0, t.pitch, 10.0);
+    let (r1, r2, p, l) = (0.5 * t.minor_d(), 3.0, t.pitch, depth());
     let g = |r: f64| {
         let a = p / 8.0 + (r - r1) * (5.0 * p / 16.0) / (r2 - r1);
         2.0 * PI * r * l * (1.0 - 2.0 * a / p)
@@ -350,6 +360,23 @@ fn iso_removed() -> f64 {
 
 #[test]
 fn a_correct_internal_thread_passes() {
+    correct_internal_thread_passes();
+}
+
+/// The full-length case, a 10 mm M6×1 internal thread of 11 turns, in bounded time: about
+/// 18 s in release on four threads (the oracle crate is optimised in test builds too).
+#[test]
+#[allow(clippy::disallowed_methods)]
+fn the_full_length_m6_internal_thread_passes_in_bounded_time() {
+    DEPTH.with(|d| d.set(10.0));
+    let t = std::time::Instant::now();
+    correct_internal_thread_passes();
+    let took = t.elapsed();
+    eprintln!("full-length M6x1 internal: {took:?}");
+    assert!(took.as_secs() < 300, "{took:?}");
+}
+
+fn correct_internal_thread_passes() {
     let (e, z0, turns) = correct_start();
     let r = run(&thread_program(e, 1.0, z0, turns, &[]), &setup());
     assert!(r.pass, "{:?}", blocks(&r));
@@ -375,10 +402,11 @@ fn a_correct_internal_thread_passes() {
     );
     let grid = hi;
     // A disc tooth in a helical groove cuts past its own section on the flanks (the lead
-    // angle), here 0.0072 mm deep, under `tol.gouge`: 1.42 mm³ more than the ISO groove.
+    // angle), here 0.0072 mm deep, under `tol.gouge`: 0.142 mm³ a millimetre of thread more than
+    // the ISO groove.
     let excess = grid - iso_removed();
     assert!(
-        (1.3..1.5).contains(&excess),
+        (0.13 * depth()..0.15 * depth()).contains(&excess),
         "{excess} mm³ over the ISO groove"
     );
 }
@@ -430,12 +458,12 @@ fn a_wrong_pitch_is_reported_where_the_drift_passes_the_limit() {
 #[test]
 fn a_tooth_retracted_into_the_wall_above_is_reported_at_the_retract() {
     let (e, z0, _) = correct_start();
-    let prog = thread_program(e, 1.0, z0, 5, &["G1 Z2".to_string()]);
+    let prog = thread_program(e, 1.0, z0, 2, &["G1 Z2".to_string()]);
     let r = run(&prog, &setup());
     assert!(!r.pass);
     assert_eq!(lines_of(&r, code::GOUGE), vec![line_of(&prog, "G1 Z2")]);
     assert!(deepest(&r) > 0.3, "{}", deepest(&r));
-    let r = run(&thread_program(e, 1.0, z0, 5, &[]), &setup());
+    let r = run(&thread_program(e, 1.0, z0, 2, &[]), &setup());
     assert!(r.pass, "{:?}", blocks(&r));
     assert_eq!(r.count(code::UNEXPECTED_LEFTOVER), 1);
 }
@@ -446,13 +474,13 @@ fn a_tooth_retracted_into_the_wall_above_is_reported_at_the_retract() {
 /// the depth clears it.
 #[test]
 fn a_neck_touching_the_wall_is_reported() {
-    let depth = 5.0 / 8.0 * m6().h_fund();
+    let thread_depth = 5.0 / 8.0 * m6().h_fund();
     for (k, fails) in [(0.9, true), (1.02, false)] {
-        let neck_d = 2.0 * (1.6 - k * depth);
+        let neck_d = 2.0 * (1.6 - k * thread_depth);
         let mut inp = setup();
         inp.tools.insert(2, thread_mill_neck(2, neck_d));
         let (e, _, turns) = correct_start();
-        let z0 = 0.5 - c0_neck(neck_d) - 11.0;
+        let z0 = 0.5 - c0_neck(neck_d) - (depth() + 1.0);
         let prog = thread_program(e, 1.0, z0, turns, &[]);
         let r = run(&prog, &inp);
         assert_eq!(!r.pass, fails, "{k}: {:?}", blocks(&r));
@@ -492,22 +520,27 @@ fn blind_bore(hd: f64) -> Vec<String> {
     ])
 }
 
-/// A blind M6 thread to −6 in a hole drilled to −8. Starting the tooth's centre at −5.5 (one
+/// A blind M6 thread to −2 in a hole drilled to −4. Starting the tooth's centre at −1.5 (one
 /// turn's runout above the thread's end) passes, the groove's uncut start being leftover (a
 /// warning). Starting it two turns lower runs the helix past the thread's depth: the tooth
-/// cuts the plain bore below −6, a gouge at the move in and the helices that go there, none
+/// cuts the plain bore below −2, a gouge at the move in and the helices that go there, none
 /// later.
 #[test]
 fn a_helix_over_running_a_blind_thread_is_reported() {
-    let spec = ThreadSpec { z_lo: -6.0, ..m6() };
+    let spec = ThreadSpec { z_lo: -2.0, ..m6() };
     let mut inp = setup();
-    inp.part = block_with_blind_hole(0.5 * m6().minor_d(), 8.0);
+    inp.part = block_with_blind_hole(0.5 * m6().minor_d(), 4.0);
+    // The block is 10 mm thick whatever the suite's plate.
+    inp.stock = pathcraft_oracle::StockShape::Box {
+        min: Vec3::new(0.0, 0.0, -10.0),
+        max: Vec3::new(20.0, 20.0, 0.0),
+    };
     let e = 1.4;
-    let ok = thread_program(e, 1.0, -5.5 - c0(), 6, &[]);
-    let r = run_files(&blind_bore(8.0), &ok, &inp, spec);
+    let ok = thread_program(e, 1.0, -1.5 - c0(), 2, &[]);
+    let r = run_files(&blind_bore(4.0), &ok, &inp, spec);
     assert!(r.pass, "{:?}", blocks(&r));
-    let over = thread_program(e, 1.0, -7.5 - c0(), 8, &[]);
-    let r = run_files(&blind_bore(8.0), &over, &inp, spec);
+    let over = thread_program(e, 1.0, -3.5 - c0(), 4, &[]);
+    let r = run_files(&blind_bore(4.0), &over, &inp, spec);
     assert!(!r.pass);
     let found = lines_of(&r, code::GOUGE);
     let helices = helix_lines(&over);
@@ -551,7 +584,7 @@ fn thread_program_down(e: f64, turns: u32) -> Vec<String> {
 /// 6.5° the program passes, at 6.4° it does not. The ascending program never descends.
 #[test]
 fn a_descending_thread_needs_the_ramp_angle() {
-    let prog = thread_program_down(1.4, 11);
+    let prog = thread_program_down(1.4, depth() as u32 + 1);
     let helix = m::atan(1.0 / (2.0 * PI * 1.4)) * 180.0 / PI;
     assert!((6.48..6.5).contains(&helix));
     for (limit, passes) in [(None, false), (Some(6.4), false), (Some(6.5), true)] {
@@ -585,7 +618,7 @@ fn a_rapid_over_an_undercut_groove_meets_the_crests_above() {
     for (dx, hits) in [(1.6, true), (0.0, false)] {
         let after = program(&[
             format!("G0 X{} Y{}", f(CX), f(CY)),
-            "G0 Z-5".to_string(),
+            format!("G0 Z{}", f(-0.5 * depth())),
             format!("G0 X{}", f(CX + dx)),
             "G0 Z5".to_string(),
         ]);
@@ -629,14 +662,14 @@ fn a_rapid_over_an_undercut_groove_meets_the_crests_above() {
 fn stud(r: f64) -> Mesh {
     let n = 256usize;
     let mut verts = Vec::new();
-    for z in [0.0, -10.0] {
+    for z in [0.0, -depth()] {
         for k in 0..n {
             let th = 2.0 * PI * k as f64 / n as f64;
             verts.push(Vec3::new(CX + r * m::cos(th), CY + r * m::sin(th), z));
         }
     }
     verts.push(Vec3::new(CX, CY, 0.0));
-    verts.push(Vec3::new(CX, CY, -10.0));
+    verts.push(Vec3::new(CX, CY, -depth()));
     let (t, b, tc, bc) = (0, n, 2 * n, 2 * n + 1);
     let q = |a: usize| a as u32;
     let mut tris: Vec<[u32; 3]> = Vec::new();
@@ -695,13 +728,13 @@ fn thread_case(major: f64, p: f64, kind: ThreadKind, tool: Tool, deeper: f64) ->
     let c0 = 0.5 * crest_flat.unwrap() + (big_r - 0.5 * neck_d) * m::tan(PI / 6.0);
     let (part, smin, smax, t1_prog, e, phase) = match kind {
         ThreadKind::Internal => (
-            block_with_hole(r1, 10.0),
-            Vec3::new(0.0, 0.0, -10.0),
+            block_with_hole(r1, depth()),
+            Vec3::new(0.0, 0.0, -depth()),
             Vec3::new(20.0, 20.0, 0.0),
             program(&[
                 format!("G0 X{} Y{}", f(CX), f(CY)),
                 "G0 Z1".to_string(),
-                "G1 Z-10.5 F300".to_string(),
+                format!("G1 Z{} F300", f(-depth() - 0.5)),
                 format!("G1 X{} F300", f(CX + r1 - 1.0)),
                 format!("G3 X{} Y{} I{} J0", f(CX + r1 - 1.0), f(CY), f(1.0 - r1)),
                 format!("G1 X{}", f(CX)),
@@ -714,11 +747,11 @@ fn thread_case(major: f64, p: f64, kind: ThreadKind, tool: Tool, deeper: f64) ->
             let rc = r2 + 1.003;
             (
                 stud(r2),
-                Vec3::new(CX - r2, CY - r2, -10.0),
+                Vec3::new(CX - r2, CY - r2, -depth()),
                 Vec3::new(CX + r2, CY + r2, 0.0),
                 program(&[
                     format!("G0 X{} Y{}", f(CX + rc), f(CY)),
-                    "G1 Z-10.5 F300".to_string(),
+                    format!("G1 Z{} F300", f(-depth() - 0.5)),
                     format!("G3 X{} Y{} I{} J0", f(CX + rc), f(CY), f(-rc)),
                     "G0 Z5".to_string(),
                 ]),
@@ -728,7 +761,7 @@ fn thread_case(major: f64, p: f64, kind: ThreadKind, tool: Tool, deeper: f64) ->
         }
     };
     // From one pitch below the stock to one above it, in whole turns.
-    let start = phase - p * ((10.0 + p + phase) / p).ceil();
+    let start = phase - p * ((depth() + p + phase) / p).ceil();
     let turns = ((p - start) / p).ceil() as u32 + 1;
     let tip = start - c0;
     let away = match kind {
@@ -823,4 +856,17 @@ fn a_thread_half_a_pitch_off_ends_in_bounded_time() {
     assert_eq!(r.count(code::UNSUPPORTED), 0, "{:?}", blocks(&r));
     assert!(deepest(&r) > 0.3, "{}", deepest(&r));
     eprintln!("half a pitch off: {took:?}");
+}
+
+/// The thread region's rays run in parallel (oracle.md §2c item 2), and the report is the same
+/// on one thread and on four, finding for finding and metric for metric, for a program with
+/// gouges at every turn.
+#[test]
+fn the_report_is_the_same_on_one_thread_and_on_four() {
+    let (e, z0, turns) = correct_start();
+    let prog = thread_program(e + 0.0068, 1.0, z0, turns, &[]);
+    let one = pathcraft_oracle::par::with_threads(1, || run(&prog, &setup())).unwrap();
+    let four = pathcraft_oracle::par::with_threads(4, || run(&prog, &setup())).unwrap();
+    assert!(!one.pass);
+    assert_eq!(format!("{one:?}"), format!("{four:?}"));
 }
