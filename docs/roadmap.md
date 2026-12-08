@@ -504,9 +504,9 @@ Exit criteria:
 - [ ] Rest machining after a 6 mm rough with a 2 mm tool: coverage ≥ 99.5 % and removed volume = the analytic remaining volume ±2 %.
 - [ ] Cycle-time estimate within ±10 % of the times measured on two real machines (owner-provided logs).
 
-## M5 — v1.0 release (≈ 307 h)
+## M5 — v1.0 release (≈ 321 h)
 
-Blocked by: — (packages: M5.2, M5.11, M5.22 and M5.42 wait for the oracle-only
+Blocked by: — (packages: M5.2, M5.11, M5.22, M5.42 and M5.47 wait for the oracle-only
 session the owner assigns and for its tolerance values; M5.23, M5.24 and M5.25 each for the
 owner's sign-off of that controller; M5.29's macOS package for the owner's licence review of the
 objc2 crates and `dispatch`; the Smoothieware column of M5.21 and M5.26 for M1.18)
@@ -516,7 +516,8 @@ conditional one (grblHAL, Mach3/4, FluidNC) the owner signs off; a machine libra
 machines); single-line engraving (font from the `PATHCRAFT_FONTS_DIR` build input); a PCB stock
 workflow (isolation and engraving from SVG or DXF; Gerber in v1.x); a docs site; installers for
 Windows, macOS and Linux (release packaging, below); MCP tool docs and an agent tutorial. The oracle
-(owner approval) gains the V-bit, chamfer and engraver sweep ([oracle.md](oracle.md) §3). Added by
+(owner approval) gains the V-bit, chamfer and engraver sweep ([oracle.md](oracle.md) §3), and the
+tri-dexel stock for +Z tools, so the thread mill is verified on it (D90). Added by
 the owner (2026-11-02):
 
 * **V-carving** (≈ 24 h, after M4's rest machining): V-bit walls from the region's medial axis
@@ -636,11 +637,12 @@ M5.25, 20 h together) leave the total.
 | M5.39 | Inlays in the job and engine (D79): the plug's `inlay` link (additive, D27), its derived regions, V-bit and start depth, the clearing pockets' derived allowance, validation (another bit, `glue_gap` above `Df`, a plug floor too close to `S`), the fit check; CLI and MCP (after M5.38) | 8 | |
 | M5.40 | Inlays in the app: an *Inlay* action on a V-carving that adds the plug setup, the mirrored placement, the plug and its pockets; the plug's inspector shows the shared values read-only, set on the pocket (after M5.39) | 6 | |
 | M5.41 | Inlay corpus pair: a design with sharp corners and an island letter, pocket and plug in one job, both verified, and a fit test (after M5.39) | 3 | |
-| M5.42 | Oracle (oracle-only session, D33; assigned by the owner): the thread mill's sweep, a form tooth (single-form, or a row of teeth for multi-form) on a neck narrower than the tooth, so the profile's radius is not monotonic in height; the neck's and holder's collisions with the wall above the cut; helical G2/G3 moves with a pitch per turn swept exactly; injected faults (a flank gouge, a tooth below the thread's depth, a neck touching the wall) caught at their line; the tolerance values the owner's | 10 | |
+| M5.42 | Oracle (oracle-only session, D33; assigned by the owner; after M5.47): the thread mill's sweep into the tri-dexel stock (D90), a form tooth (single-form, or a row of teeth for multi-form) on a neck narrower than the tooth, so the profile's radius is not monotonic in height; the neck's and holder's collisions with the wall above the cut; helical G2/G3 moves with a pitch per turn swept exactly; injected faults (a flank gouge, a tooth below the thread's depth, a neck touching the wall) caught at their line; the tolerance values the owner's | 10 | |
 | M5.43 | Thread-mill cutter kind (additive, D27): the tooth's form angle, its flat or radius at the crest, the tooth count and pitch for multi-form tools, the neck diameter and length; `Cutter::profile` and validation (a neck wider than the tooth is an error) | 3 | |
 | M5.44 | Thread milling (`thread` op, additive, D27): internal and external threads from the major diameter, pitch, hand, length and the ISO 68-1 basic profile (formulas, no thread tables); one helix turn per pitch in G17 with arc lead-in and lead-out, radial passes, climb or conventional, a multi-form tool's shorter climb; a hole too small for the tool, a pitch the tool's teeth don't match or a tool axis other than +Z is an error; engine command, CLI and MCP (after M5.43; merges after M5.42) | 14 | |
 | M5.45 | Thread milling in the app: the operation's inspector, the hole or boss it picks from a drawing's circles or a part's cylindrical faces, the thread's preview (after M5.44) | 4 | |
 | M5.46 | Thread corpus part: a block with internal threads (metric coarse and fine, right- and left-hand, one blind) and a stud with an external thread, verified, the thread's flanks checked against the reference profile (after M5.44) | 3 | |
+| M5.47 | Oracle (oracle-only session, D33; assigned by the owner; before M5.42, D90): the `TriDexel` stock model behind `StockModel` for box stock and the +Z tool axis, the sweep of every cutter the heightmap sweeps, the order-dependent checks on it (rapid contact, shank, ramp, spindle off); it agrees with the heightmap within the owner's bounds on every M0–M3 corpus case; its sources read and named (values (cell size, caps, the bounds of agreement with the heightmap): owner decides in this package) | 14 | |
 
 Exit criteria:
 - [ ] Every corpus part × every applicable op × every v1 dialect: 0 errors (`cargo xtask verify-corpus`, M5.21); the floors in `corpus/` are all at or above M4 values.
@@ -657,8 +659,9 @@ Exit criteria:
 - [ ] Inlays: the corpus pair's pocket and plug both pass the oracle with 0 gouges against the derived V-carved shapes; the plug's walls match the pocket's, depth by depth, within `tol.gouge` once mirrored and lowered by `S`, with no interference; a plug whose pocket changes depth or bit plans again without an edit of its own.
 - [ ] Nesting a corpus sheet of mixed DXF, SVG and mesh parts: the oracle finds 0 gouges in any neighbouring part, every gap is at least the set separation, and the same stored job gives byte-identical G-code on every platform.
 - [ ] Laser: injected faults (beam on during a rapid, power above the machine's range, a program ending with the beam on) are each caught at their line; the laser corpus part passes the oracle.
+- [ ] Tri-dexel and heightmap results agree within the [oracle.md](oracle.md) §3 bounds on every M0–M3 corpus case (the 3-axis corpus serves as known answers) (M5.47's test over the corpus).
 
-## M6 — Indexed 4th axis, 3+1 (≈ 198 h, ±100 %)
+## M6 — Indexed 4th axis, 3+1 (≈ 190 h, ±100 %)
 
 Blocked by: —
 
@@ -666,8 +669,9 @@ Goal: rotary workholding (chuck, tailstock as workpiece-frame fixtures), removab
 (D44: `removable` and `body` on the machine's rotary axis, `rotary_mounted` on the setup, the
 mounted unit a keep-out in 3-axis setups), cylindrical clearance, the `Indexed` tool-axis policy
 (the 2.5D and 3D strategies run in the rotated workpiece frame), `kin::ik` for one part-side
-rotary joint, rotary post output for the v1 dialects that drive a 4th axis, a tri-dexel stock
-model and holder/shank collision in the oracle (owner approval), rotary corpus parts. Needs
+rotary joint, rotary post output for the v1 dialects that drive a 4th axis, the tri-dexel stock
+for cylinder stock and any fixed axis and holder/shank collision in the oracle (owner approval),
+rotary corpus parts. Needs
 multi-axis research first (`local/research/controller-dialects.md`).
 
 The design is [architecture §12.1](architecture.md#121-the-4th-axis-m6-m7). A package that
@@ -678,13 +682,13 @@ numbered when they are added.
 
 | ID | Work package | h | Done |
 |---|---|---|---|
-| M6.1 | Research, no code: from controller documentation only, the rotary facts of LinuxCNC, Smoothieware and grblHAL (axis words, units, wrap and rollover, how a rapid moves a rotary axis, feed units of moves with rotary motion, `G93`, rotary soft limits) into `controller-dialects.md` with source keys and tags; the sources for one-rotary inverse kinematics, the tri-dexel stock and the swept volume of a turned cutter, each read and marked verified; what the design relies on into gcode.md | 8 | |
+| M6.1 | Research, no code: from controller documentation only, the rotary facts of LinuxCNC, Smoothieware and grblHAL (axis words, units, wrap and rollover, how a rapid moves a rotary axis, feed units of moves with rotary motion, `G93`, rotary soft limits) into `controller-dialects.md` with source keys and tags; the sources for one-rotary inverse kinematics and the swept volume of a turned cutter, each read and marked verified; what the design relies on into gcode.md | 8 | |
 | M6.2 | Owner hardware check: Smoothieware's rotary behaviour on the owner's machine with its A axis (axis word, wrap and rollover, feed units for rotary moves, how `G0` moves A), from a test program M6.1 writes down; recorded in gcode.md and `controller-dialects.md` (waits on the owner; after M6.1, before M6.15) | 2 | |
 | M6.3 | Shared change (`job`): D44's `removable` and `body` on a rotary axis and `rotary_mounted` on a setup; optional `clearance_r` and `safe_r` with their defaults; validation of rotary setups (the joint exists, is part-side and mounted; cylinder clearance with rotary workholding, plane with table; stock and workpiece-frame fixtures inside `safe_r`; the origin on the axis); `Machine::chain` for a rotary setup; schemas regenerated (additive, D27); generation still answers `unsupported_axis_mode` | 10 | |
 | M6.4 | Shared change (`kin`): `ik` for one part-side rotary joint in closed form (`Unreachable`, the range, hints, least travel, the fixed tie-breaks, the singular case), `part_motion` for the operation frame, `unwrap` under hints; `fk`∘`ik` round trips over a grid of poses and the hand-computed 4-axis poses | 10 | |
 | M6.5 | Shared change (`geom`, `ir`): the clearance surface as a type (plane, cylinder) with its tangent height for a tool axis; `ir::validate` accepts `Indexed` blocks and `Reorient` (the axis constant between reorientations, arcs normal to it, hints for known joints only) and still refuses `Simultaneous`; a program moved between frames | 8 | |
 | M6.6 | Oracle: its own forward kinematics for one rotary joint and rotary moves subdivided in joint space (oracle.md §2 step 1b); the rotary range in `envelope`; cylinder clearance and the rapid rule on it (a rotary or crossing rapid with any point of the tool inside the cylinder blocks at its line); injected faults for each (D33; before M6.11–M6.14) | 14 | |
-| M6.7 | Oracle: the `TriDexel` stock model behind `StockModel` for box and cylinder stock, the sweep of flat, ball and bull-nose cutters along any fixed tool axis, the order-dependent checks on it (rapid contact, shank, ramp, spindle off); it agrees with the heightmap within the owner's bounds on every M0–M3 corpus case (D33; after M6.6; values (cell size, caps, the bounds of agreement with the heightmap): owner decides in this package) | 16 | |
+| M6.7 | Oracle: M5.47's `TriDexel` stock extended to cylinder stock and the sweep of flat, ball and bull-nose cutters along any fixed tool axis, the order-dependent checks on them; it still agrees with the heightmap on every M0–M3 corpus case (D33; after M6.6; values for cylinder stock and a tilted axis: owner decides in this package) | 8 | |
 | M6.8 | Oracle: judging on the tri-dexel stock: the exact part and fixture checks at any pose (workpiece-frame fixtures turn with the part, machine-frame ones and a unit's `body` do not), target, leftover and coverage per face of an indexed part, the report (D33; after M6.7; values (comparison tolerances): owner decides in this package) | 14 | |
 | M6.9 | Oracle: shank and holder collision: the tool's holder stack as a solid of revolution above the stickout against stock, part and fixtures at every pose, with injected faults (D33; after M6.7; values (severity of a holder or shank finding): owner decides in this package) | 12 | |
 | M6.10 | Oracle: snapshots and playback of the tri-dexel stock (`stock_snapshots`, `StockPlayer`), bit for bit the stock of a full run (D33; after M6.7, before M6.17) | 8 | |
@@ -700,7 +704,7 @@ numbered when they are added.
 
 Exit criteria:
 - [ ] Hex bar from round stock (6 faces at 60° indices): 0 errors; coverage ≥ 99.5 % on every face (M6.18's corpus part, judged by M6.8's per-face coverage; its floor in `expect.json`).
-- [ ] Tri-dexel and heightmap results agree within the [oracle.md](oracle.md) §3 bounds on every M0–M3 corpus case (the 3-axis corpus serves as known answers) (M6.7's test over the corpus).
+- [ ] Tri-dexel results on cylinder stock and along a fixed axis other than +Z agree with the closed forms within the [oracle.md](oracle.md) §3 bounds, and M5.47's agreement with the heightmap still holds on every M0–M3 corpus case (M6.7's tests).
 - [ ] Injected faults: an index rotation below the clearance cylinder gives an error at the right line; A outside its range gives `envelope` (M6.6's tests on hand-written programs; M6.18's on the corpus programs with the fault injected).
 - [ ] Round trip: IR pose → post (`ik`) → parser → `oracle::fk` reproduces every pose within 1e-6 mm (M6.14's engine test over every rotary corpus program, against the pose of the joint values as written; M6.4's `fk`∘`ik` tests).
 - [ ] Owner hardware sign-off on the owner's Smoothieware machine with its rotary A axis. Before its rotary post is written, Smoothieware's rotary behaviour is verified on that machine (axis word, wrap and rollover, feed units for rotary moves) and recorded in gcode.md. LinuxCNC's simulator serves as the second reference (M6.2 before M6.15; M6.19).
