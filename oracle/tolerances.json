@@ -23,5 +23,7 @@
   "volume_relative_max": 0.01,
   "scallop_abs_mm": 1e-4,
   "hole_centroid_cells": 0.25,
-  "laser_track_mm": 0.05
+  "laser_track_mm": 0.05,
+  "tridexel_rays_max": 16000000,
+  "dexel_intervals_max": 256
 }
