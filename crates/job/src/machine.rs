@@ -218,11 +218,17 @@ pub enum ToolChangeProcedure {
     PauseM0,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Controller {
     /// Dialect id, such as `grbl-1.1`; the engine checks it against the posts it has.
     pub dialect: String,
+    /// How closely the line segments the controller cuts an arc into follow the arc, in mm, as
+    /// the controller is set up (FluidNC's `arc_tolerance_mm`): the cut arc may lie inside the
+    /// programmed one by up to this value, which no program can see. A dialect whose controller
+    /// has such a setting needs it stated (D94). Default: not stated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arc_tolerance_mm: Option<f64>,
     /// Per-machine changes to the dialect. None are defined yet. Default: empty.
     #[serde(default)]
     pub overrides: DialectOverrides,
@@ -440,6 +446,14 @@ impl Machine {
             e.push(invalid(
                 ptr(&ptr(base, "controller"), "dialect"),
                 "empty".to_owned(),
+            ));
+        }
+        if let Some(t) = self.controller.arc_tolerance_mm
+            && !(t.is_finite() && t > 0.0)
+        {
+            e.push(invalid(
+                ptr(&ptr(base, "controller"), "arc_tolerance_mm"),
+                format!("must be a finite number above 0 (mm), is {t}"),
             ));
         }
         e
@@ -687,6 +701,42 @@ mod tests {
             codes(&with(|v| v["controller"]["overrides"]["feed"] = 1.into()))[0].0,
             "parse"
         );
+    }
+
+    /// `controller.arc_tolerance_mm` (D94) is optional; a stated value is a length above 0.
+    #[test]
+    fn the_arc_tolerance_is_optional_and_above_zero() {
+        let m = Machine::from_json(ROUTER).unwrap();
+        assert_eq!(m.controller.arc_tolerance_mm, None);
+        assert!(!m.to_json().contains("arc_tolerance_mm"));
+        let stated = with(|v| v["controller"]["arc_tolerance_mm"] = 0.002.into());
+        let m = Machine::from_json(&stated).unwrap();
+        assert_eq!(m.controller.arc_tolerance_mm, Some(0.002));
+        let again = Machine::from_json(&m.to_json()).unwrap();
+        assert_eq!(again, m);
+        for bad in [0.0, -0.002] {
+            assert_eq!(
+                codes(&with(|v| v["controller"]["arc_tolerance_mm"] = bad.into())),
+                vec![("invalid_value", "/controller/arc_tolerance_mm".to_owned())],
+                "{bad}"
+            );
+        }
+        // A number JSON cannot hold as a finite one is no tolerance either.
+        let huge = stated.replace("0.002", "1e999");
+        assert!(Machine::from_json(&huge).is_err());
+        assert_eq!(
+            codes(&with(|v| v["controller"]["arc_tolerance_mm"] = "fine".into()))[0].0,
+            "parse"
+        );
+        // NaN and infinity cannot come from JSON, but a `Machine` built in code is checked too.
+        for bad in [f64::NAN, f64::INFINITY, -1.0] {
+            let mut m = Machine::from_json(ROUTER).unwrap();
+            m.controller.arc_tolerance_mm = Some(bad);
+            assert!(
+                m.validate("").iter().any(|e| e.code == "invalid_value"),
+                "{bad}"
+            );
+        }
     }
 
     #[test]
