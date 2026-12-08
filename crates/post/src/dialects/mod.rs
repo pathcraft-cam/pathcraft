@@ -1,8 +1,10 @@
 //! Controller dialects as data (architecture §6). One value per controller; the writer is generic.
 
+mod fluidnc;
 mod grbl;
 mod linuxcnc;
 
+pub use fluidnc::fluidnc;
 pub use grbl::grbl_1_1;
 pub use linuxcnc::linuxcnc;
 
@@ -60,12 +62,32 @@ pub struct Dialect {
     /// Whether the controller's arc semantics are verified (architecture §6): IR arcs are then
     /// written as G2/G3 in the G17 plane with incremental I/J, otherwise as chords.
     pub arcs: bool,
+    /// The controller setting for how closely it cuts an arc, if it has one the machine
+    /// definition must state: `None` asks nothing of the machine.
+    pub arc_segments: Option<ArcSegments>,
     pub comments: Comments,
     pub max_line_len: usize,
     pub tool_change: ToolChange,
     pub supports: Supports,
     /// How the controller runs a laser, if it does: `None` refuses laser work as `unsupported`.
     pub laser: Option<LaserOutput>,
+}
+
+/// A controller that cuts an arc as line segments within a tolerance of its configuration
+/// (D94): the cut arc may lie inside the programmed one by up to that value, and the program
+/// text does not show it. The machine definition states the value
+/// (`controller.arc_tolerance_mm`); the post refuses a machine without one or with one the
+/// controller cannot hold, and names the value in each file's header.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ArcSegments {
+    /// The controller's name of the setting, for the header and the error messages.
+    pub setting: &'static str,
+    /// The range the controller documents for it (mm).
+    pub min_mm: f64,
+    pub max_mm: f64,
+    /// The value of a controller whose configuration does not set it (mm): what the corpus
+    /// states for its machines on this dialect.
+    pub default_mm: f64,
 }
 
 /// A controller's laser mode (architecture §6): the spindle words drive the beam. A laser file
@@ -84,7 +106,7 @@ pub struct LaserOutput {
 
 /// Every dialect of this build.
 pub fn all() -> Vec<Dialect> {
-    vec![grbl_1_1(), linuxcnc()]
+    vec![grbl_1_1(), linuxcnc(), fluidnc()]
 }
 
 pub fn by_id(id: &str) -> Option<Dialect> {

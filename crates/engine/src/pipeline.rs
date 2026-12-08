@@ -1136,6 +1136,9 @@ pub(crate) fn verify_input(
         // RS274NGC with the LinuxCNC additions (gcode.md §4): G61 is exact path, and its arc
         // tolerance (0.002 mm) is stricter than LinuxCNC's own (gcode.md §5 item 6).
         "linuxcnc" if !laser => pathcraft_gcode::Profile::rs274ngc(),
+        // FluidNC as its documentation gives it (gcode.md §2 items 12 and 13; the values are the
+        // owner's, D94). Its post writes no laser work, so there is no laser mode to read.
+        "fluidnc" if !laser => pathcraft_gcode::Profile::fluidnc(),
         other if laser => {
             return Err(CommandError::new(
                 code::UNSUPPORTED,

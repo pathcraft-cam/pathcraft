@@ -2250,7 +2250,9 @@ fn dialect_entry_problems() -> Vec<String> {
 /// The problems of one part's `expect.json` `dialects`, whose machine posts for `own`, in a
 /// build with the dialects `all`.
 fn dialect_entries_wrong(name: &str, own: &str, all: &[&str], expect: &Value) -> Vec<String> {
-    let want: Vec<&str> = all.iter().copied().filter(|d| *d != own).collect();
+    // In the order of the file's keys (sorted), whatever order the build lists its dialects in.
+    let mut want: Vec<&str> = all.iter().copied().filter(|d| *d != own).collect();
+    want.sort_unstable();
     let entries = expect.get("dialects").and_then(Value::as_object);
     let got: Vec<&str> = entries
         .map(|d| d.keys().map(String::as_str).collect())
@@ -2306,8 +2308,14 @@ fn a_dialect_left_out_of_the_corpus_is_named() {
 fn ctx_on(dialect: Option<&str>) -> Ctx {
     let mut ctx = ctx();
     if let Some(d) = dialect {
+        // A controller that cuts arcs within a configured tolerance has it stated (D94): the
+        // corpus machines get the controller's default where they state none.
+        let arc = pathcraft_post::dialects::by_id(d).and_then(|d| d.arc_segments);
         for m in ctx.machines.values_mut() {
             m.controller.dialect = d.to_owned();
+            if let Some(a) = arc {
+                m.controller.arc_tolerance_mm.get_or_insert(a.default_mm);
+            }
         }
     }
     ctx
