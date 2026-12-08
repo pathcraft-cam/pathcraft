@@ -2041,7 +2041,8 @@ Linux x86_64 run is on.
 
 PathCraft targets 3-, 4- and 5-axis milling; v1.0 machines in 3 axes, the 4th axis follows
 (M6 indexed, M7 wrapped and simultaneous), then 5-axis (3+2, then simultaneous). A released,
-proven 3-axis core comes before the tri-dexel oracle and rotary posts, and formats that are
+proven 3-axis core comes before the rotary oracle and rotary posts (the tri-dexel stock comes in
+v1, for +Z tools, so the thread mill is verified on it, D90), and formats that are
 multi-axis from M0 need no migration later. The rule
 for v1: **every format and interface already has its multi-axis shape. The 3-axis
 implementation fills in one case and rejects the others with `unsupported_axis_mode`.** Later
@@ -2056,7 +2057,7 @@ milestones add implementations, not file-format migrations.
 | `pathcraft-kin` (§5.1) | `Chain`, `fk`, `ik`, `unwrap` | full `fk`; `ik` without rotary motion | M6: one-rotary `ik`. Later: two rotaries, singularity handling |
 | Post (§6) | `rotary` dialect table, `deg` decimals, feed conversion | no rotary words | M6: rotary output, joint-space subdivision. M7: inverse-time feed |
 | G-code parser (§7) | joint-space events with A/B/C, `G93` | parsed; the oracle rejects axes the machine lacks | — |
-| Oracle (§8) | `kinematics` input, own FK, pose-based `StockModel::sweep` | FK runs (identity); `Heightmap` rejects axis ≠ +Z | M6: `TriDexel`, rotary rapid envelope, holder and shank collision |
+| Oracle (§8) | `kinematics` input, own FK, pose-based `StockModel::sweep` | FK runs (identity); `Heightmap` and v1's `TriDexel` (box stock, D90) reject axis ≠ +Z | M6: `TriDexel` for cylinder stock and any fixed axis, rotary rapid envelope, holder and shank collision |
 | Tool (§3) | holder stack, `gauge_length` | clearance warnings only | holder collision checks once the axis tilts |
 | Strategy trait | matches the operation's whole `ToolAxis` (`strategy::fixed_axis`), works in the workpiece frame | `Fixed(+Z)` | M6: indexed = the 3-axis strategies in a rotated frame. M7: wrapped strategies on an unrolled cylinder |
 | Strategy output (§3) | `Toolpath { axis, chains }`, one fixed axis per toolpath | axis +Z | M6: one `Toolpath` per index position. M7: a `Pose`-based chain type for simultaneous work |
@@ -2189,11 +2190,11 @@ generator it judges (D33):
   engine tests compare with the IR (the oracle never reads the IR).
 
 **Which model judges (D68).** A setup with table workholding is judged on the heightmap as in
-v1, a rotary setup on the tri-dexel stock. The owner's direction: every setup, whatever its
-workholding, moves to the tri-dexel stock once that stock is verified against the heightmap and
-performs comparably. The tri-dexel cell size, its caps, the severity of a holder or shank
+v1 (a thread mill's moves on the tri-dexel stock, D90), a rotary setup on the tri-dexel stock.
+The owner's direction: every setup, whatever its workholding, moves to the tri-dexel stock once
+that stock is verified against the heightmap and performs comparably. The tri-dexel cell size, its caps, the severity of a holder or shank
 finding and the tolerances of the comparison are the owner's, decided in the oracle packages
-M6.7–M6.10 as every tolerance is (D33); those packages do not land without them.
+M5.47 and M6.7–M6.10 as every tolerance is (D33); those packages do not land without them.
 
 **Wrapped 2.5D (M7, D69).** `tool_axis: { "wrapped": { "joint": "A" } }`
 lays the drawing on the cylinder of the wrap radius `r_w` about the joint's axis (the stock
