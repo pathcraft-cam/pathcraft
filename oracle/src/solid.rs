@@ -320,6 +320,58 @@ impl Bvh {
         out
     }
 
+    /// The part's material along the horizontal line along X (`axis` 0) or Y (`axis` 1) through
+    /// `p` (its coordinate along the line ignored), within `[lo, hi]` along it: as
+    /// [`Bvh::column_material`], crossings in the projection normal to the line, each stretch
+    /// decided by its midpoint.
+    pub fn line_material(&self, axis: usize, p: [f64; 3], lo: f64, hi: f64) -> Vec<(f64, f64)> {
+        // (along, across, up): the line runs along `along` at fixed `across` and `up = z`.
+        let along = |v: Vec3| if axis == 0 { v.x } else { v.y };
+        let across = |v: Vec3| if axis == 0 { v.y } else { v.x };
+        let (q, zq) = (if axis == 0 { p[1] } else { p[0] }, p[2]);
+        let point = |t: f64| {
+            if axis == 0 {
+                Vec3::new(t, q, zq)
+            } else {
+                Vec3::new(q, t, zq)
+            }
+        };
+        let mut ts = vec![lo, hi];
+        self.for_each_overlapping(point(f64::NEG_INFINITY), point(f64::INFINITY), |t| {
+            let (a, b, c) = (t[0], t[1], t[2]);
+            let (ax, ay, bx, by, cx, cy) = (across(a), a.z, across(b), b.z, across(c), c.z);
+            let det = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
+            if det == 0.0 || !det.is_finite() {
+                return;
+            }
+            let l1 = ((q - ax) * (cy - ay) - (cx - ax) * (zq - ay)) / det;
+            let l2 = ((bx - ax) * (zq - ay) - (q - ax) * (by - ay)) / det;
+            let l0 = 1.0 - l1 - l2;
+            let eps = 1e-12;
+            if l0 >= -eps && l1 >= -eps && l2 >= -eps {
+                let v = l0 * along(a) + l1 * along(b) + l2 * along(c);
+                if v > lo && v < hi {
+                    ts.push(v);
+                }
+            }
+        });
+        ts.sort_by(f64::total_cmp);
+        ts.dedup();
+        let mut out: Vec<(f64, f64)> = Vec::new();
+        for w in ts.windows(2) {
+            if let [a, b] = *w
+                && b > a
+                && self.inside(point(0.5 * (a + b)))
+            {
+                match out.last_mut() {
+                    Some(last) if last.1 == a => last.1 = b,
+                    _ => out.push((a, b)),
+                }
+            }
+        }
+        out
+    }
+
     pub fn triangle_count(&self) -> usize {
         self.tris.len()
     }

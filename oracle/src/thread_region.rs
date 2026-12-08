@@ -50,6 +50,8 @@ use crate::fk::PoseSegment;
 use crate::heightmap::Grid;
 use crate::heightmap::Heightmap;
 use crate::profile::CutterShape;
+use crate::ray_sweep::TipPath;
+use crate::ray_sweep::x_ray_intervals_in;
 use crate::solid::Bvh;
 use crate::thread::Helix;
 use crate::thread::MillShape;
@@ -57,6 +59,7 @@ use crate::thread::Piece;
 use crate::thread::ThreadSpec;
 use crate::thread::helix_intervals;
 use crate::thread::line_intervals;
+use crate::tridexel::line_chord;
 use pathcraft_geom::Pose;
 use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec3;
@@ -64,6 +67,7 @@ use pathcraft_geom::m;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
+use std::f64::consts::TAU;
 
 /// The side of a region tile in cells.
 const TILE: usize = 64;
@@ -562,7 +566,7 @@ impl RegionLog {
                         .max(allowance + leftover_tol);
                     for &(lo, hi) in &outside {
                         let thr = floor.max(worst);
-                        let (d, zz) = max_distance(lo, hi, thr, &budget, &|zz| {
+                        let (d, zz) = max_distance(lo, hi, thr, 1.0, &budget, &|zz| {
                             leftover_distance(threads, bvh, [x, y, zz])
                         });
                         if d > worst {
@@ -582,12 +586,313 @@ impl RegionLog {
                 }
             }
         }
+        // The region's X and Y rays (oracle.md §2c item 2).
+        if let (Some(&(tx0, _)), Some(&(tx1, _))) = (
+            self.region.iter().min_by_key(|t| t.0),
+            self.region.iter().max_by_key(|t| t.0),
+        ) && let (Some(ty0), Some(ty1)) = (
+            self.region.iter().map(|t| t.1).min(),
+            self.region.iter().map(|t| t.1).max(),
+        ) {
+            let s = self.side();
+            let span =
+                |a: i64, b: i64| usize::try_from(b - a + 1).unwrap_or(0).saturating_mul(TILE);
+            if let Err(m) = self.horizontal(
+                (
+                    tx0 as f64 * s,
+                    ty0 as f64 * s,
+                    span(tx0, tx1),
+                    span(ty0, ty1),
+                ),
+                stock,
+                bvh,
+                threads,
+                (gouge_tol, noise),
+                &mut out,
+                &budget,
+                cancel,
+            ) {
+                out.unsupported = Some(m);
+                return Ok(out);
+            }
+        }
         if budget.get() == 0 {
             out.unsupported = Some(format!(
                 "the thread region's distance searches passed their budget of {MAX_EVALS} evaluations"
             ));
         }
         Ok(out)
+    }
+    /// The X and Y rays of tile `(tx, ty)`: every move in order on the rays its box reaches
+    /// (convex tools by their exact chord, a thread mill's teeth by [`x_ray_intervals_in`]), with
+    /// the ramp and spindle checks of the Z rays and the gouge check where the Z columns are
+    /// blind (the mesh's material outside the rings, bands on the minor and major cylinders).
+    /// Leftover, the volume, the neck and the shank are the Z rays'.
+    #[allow(clippy::too_many_arguments)]
+    fn horizontal(
+        &self,
+        (x0, y0, nxc, nyc): (f64, f64, usize, usize),
+        stock: &StockShape,
+        bvh: &Bvh,
+        threads: &[ThreadSpec],
+        (gouge_tol, noise): (f64, f64),
+        out: &mut RegionResult,
+        budget: &Cell<u64>,
+        cancel: &pathcraft_geom::Cancel,
+    ) -> Result<(), String> {
+        let StockShape::Box { min, max } = *stock else {
+            return Ok(());
+        };
+        let c = self.cell;
+        let k_lo = ((min.z / c - 0.5).ceil() as i64).max(i64::MIN / 4);
+        let k_hi = (max.z / c - 0.5).floor() as i64;
+        if k_hi < k_lo || k_hi - k_lo > 1_000_000 {
+            return Ok(());
+        }
+        let nz = (k_hi - k_lo + 1) as usize;
+        if (nxc + nyc).saturating_mul(nz) > self.cap as usize {
+            return Err(format!(
+                "the thread region needs more than {} horizontal rays",
+                self.cap
+            ));
+        }
+        let zk = |k: usize| ((k_lo + k as i64) as f64 + 0.5) * c;
+        // Rays by (axis, lane, k): X rays in lanes along Y, Y rays in lanes along X, lane j at
+        // across = origin + (j + ½)·c, spanning the region's extent along.
+        let lanes = |axis: usize| if axis == 0 { nyc } else { nxc };
+        let idx = |axis: usize, j: usize, k: usize| {
+            if axis == 0 {
+                j * nz + k
+            } else {
+                (nyc + j) * nz + k
+            }
+        };
+        let n = (nxc + nyc) * nz;
+        let mut rays: Vec<Vec<(f64, f64)>> = vec![Vec::new(); n];
+        let mut parts: Vec<Option<Vec<(f64, f64)>>> = vec![None; n];
+        let extent = [nxc as f64 * c, nyc as f64 * c];
+        for axis in 0..2 {
+            let across_base = if axis == 0 { y0 } else { x0 };
+            let (lo, hi) = if axis == 0 {
+                (x0.max(min.x), (x0 + extent[0]).min(max.x))
+            } else {
+                (y0.max(min.y), (y0 + extent[1]).min(max.y))
+            };
+            let (amin, amax) = if axis == 0 {
+                (min.y, max.y)
+            } else {
+                (min.x, max.x)
+            };
+            if hi <= lo {
+                continue;
+            }
+            for j in 0..lanes(axis) {
+                let a = across_base + (j as f64 + 0.5) * c;
+                if !(amin..=amax).contains(&a) {
+                    continue;
+                }
+                for k in 0..nz {
+                    if k % 64 == 0 {
+                        cancel.check().map_err(|_| "cancelled".to_string())?;
+                    }
+                    let z = zk(k);
+                    let ri = idx(axis, j, k);
+                    // Only where the X and Y rays see what the Z columns cannot (oracle.md
+                    // §2c item 5): the mesh's material outside the rings, and bands two cells
+                    // wide on the minor and major cylinders, the flats the columns run along.
+                    let mut may = ray_part(&mut parts, ri, bvh, axis, a, z, min, max);
+                    for (u, v) in ring_spans(threads, axis, a, z, None) {
+                        cut_ray(&mut may, u, v);
+                    }
+                    may.extend(ring_spans(threads, axis, a, z, Some(2.0 * c)));
+                    let may = merge(may);
+                    if let Some(r) = rays.get_mut(ri) {
+                        *r = may
+                            .iter()
+                            .flat_map(|&(u, v)| intersect(&[(lo, hi)], u, v))
+                            .collect();
+                    }
+                }
+            }
+        }
+        let point = |axis: usize, across: f64, z: f64, t: f64| {
+            if axis == 0 {
+                [t, across, z]
+            } else {
+                [across, t, z]
+            }
+        };
+        let lip = |axis: usize, across: f64| {
+            threads.iter().fold(1.0f64, |l, th| {
+                let d = (across
+                    - if axis == 0 {
+                        th.axis_point[1]
+                    } else {
+                        th.axis_point[0]
+                    })
+                .abs()
+                .max(1e-3);
+                let q = th.pitch / (TAU * d);
+                l.max((1.0 + q * q).sqrt())
+            })
+        };
+        for (n, e) in self.entries.iter().enumerate() {
+            if n % 256 == 255 {
+                cancel.check().map_err(|_| "cancelled".to_string())?;
+            }
+            // The entry's box: XY reach and lowest tip height (cutters reach up without end).
+            let (bx0, bx1, by0, by1, bz0, bz1) = match *e {
+                Entry::Convex { shape, a, b, .. } => {
+                    let r = shape.radius();
+                    (
+                        a[0].min(b[0]) - r,
+                        a[0].max(b[0]) + r,
+                        a[1].min(b[1]) - r,
+                        a[1].max(b[1]) + r,
+                        a[2].min(b[2]),
+                        f64::INFINITY,
+                    )
+                }
+                Entry::Mill { tool, path, .. } => {
+                    let Some(sh) = self.mills.get(&tool) else {
+                        continue;
+                    };
+                    let (lo, hi, zlo, zhi) = path_box(&path);
+                    let r = sh.crest_radius + path_drift(&path);
+                    (
+                        lo[0] - r,
+                        hi[0] + r,
+                        lo[1] - r,
+                        hi[1] + r,
+                        zlo,
+                        zhi + sh.teeth_top,
+                    )
+                }
+            };
+            if bx1 < x0 || bx0 > x0 + extent[0] || by1 < y0 || by0 > y0 + extent[1] {
+                continue;
+            }
+            for axis in 0..2 {
+                let (alo, ahi) = if axis == 0 { (by0, by1) } else { (bx0, bx1) };
+                let across_base = if axis == 0 { y0 } else { x0 };
+                for j in 0..lanes(axis) {
+                    let a = across_base + (j as f64 + 0.5) * c;
+                    if a < alo || a > ahi {
+                        continue;
+                    }
+                    for k in 0..nz {
+                        let z = zk(k);
+                        if z < bz0 || z > bz1 {
+                            continue;
+                        }
+                        let ri = idx(axis, j, k);
+                        let Some(ray) = rays.get(ri) else { continue };
+                        if ray.is_empty() {
+                            continue;
+                        }
+                        match *e {
+                            Entry::Convex {
+                                shape,
+                                a: pa,
+                                b: pb,
+                                ..
+                            } => {
+                                let (va, vb) = if axis == 0 {
+                                    (
+                                        Vec3::new(pa[0], pa[1], pa[2]),
+                                        Vec3::new(pb[0], pb[1], pb[2]),
+                                    )
+                                } else {
+                                    (
+                                        Vec3::new(pa[1], pa[0], pa[2]),
+                                        Vec3::new(pb[1], pb[0], pb[2]),
+                                    )
+                                };
+                                if let Some((lo, hi)) = line_chord(&shape, va, vb, a, z)
+                                    && let Some(r) = rays.get_mut(ri)
+                                {
+                                    cut_ray(r, lo, hi);
+                                }
+                            }
+                            Entry::Mill {
+                                tool,
+                                path,
+                                tag,
+                                spindle_on,
+                                descent,
+                                max_ramp,
+                            } => {
+                                let Some(sh) = self.mills.get(&tool) else {
+                                    continue;
+                                };
+                                let grow = path_drift(&path);
+                                let tp = match path {
+                                    MillPath::Helix(h, _) => TipPath::Helix(h),
+                                    MillPath::Line(p, q) => TipPath::Line(p, q),
+                                };
+                                let tp = if axis == 0 { tp } else { tp.swapped() };
+                                for tooth in &sh.teeth {
+                                    let tooth = tooth.grown_radial(grow);
+                                    let Some(ray) = rays.get(ri) else { break };
+                                    let swept = x_ray_intervals_in(&tooth, &tp, a, z, ray)?;
+                                    for (lo, hi) in swept {
+                                        let Some(ray) = rays.get_mut(ri) else { break };
+                                        let removed = intersect(ray, lo, hi);
+                                        if removed.is_empty() {
+                                            continue;
+                                        }
+                                        cut_ray(ray, lo, hi);
+                                        let ov =
+                                            removed.iter().map(|v| v.1 - v.0).fold(0.0, f64::max);
+                                        let at =
+                                            point(axis, a, z, removed.first().map_or(lo, |r| r.0));
+                                        if ov > noise {
+                                            if descent > 0.0 && descent > max_ramp {
+                                                out.ramps
+                                                    .entry(tag)
+                                                    .or_insert((descent, max_ramp, at));
+                                            }
+                                            if !spindle_on {
+                                                let e =
+                                                    out.spindle_off.entry(tag).or_insert((0.0, at));
+                                                e.0 = e.0.max(ov);
+                                            }
+                                        }
+                                        let part =
+                                            ray_part(&mut parts, ri, bvh, axis, a, z, min, max);
+                                        let l = lip(axis, a);
+                                        for &(u, v) in &removed {
+                                            let thr = out
+                                                .gouges
+                                                .get(&tag)
+                                                .map_or(gouge_tol, |g| g.0.max(gouge_tol));
+                                            let (d, t) = max_distance(u, v, thr, l, budget, &|t| {
+                                                let p = point(axis, a, z, t);
+                                                if is_part(threads, &part, p, t) {
+                                                    gouge_distance(threads, bvh, p)
+                                                } else {
+                                                    0.0
+                                                }
+                                            });
+                                            if d > gouge_tol {
+                                                let g = out
+                                                    .gouges
+                                                    .entry(tag)
+                                                    .or_insert((0.0, point(axis, a, z, t)));
+                                                if d > g.0 {
+                                                    *g = (d, point(axis, a, z, t));
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -754,6 +1059,7 @@ fn max_distance(
     a: f64,
     b: f64,
     threshold: f64,
+    lip: f64,
     budget: &Cell<u64>,
     f: &dyn Fn(f64) -> f64,
 ) -> (f64, f64) {
@@ -767,7 +1073,7 @@ fn max_distance(
     let mut steps = 0usize;
     while let Some((u, fu, v, fv)) = stack.pop() {
         let eps = DIST_EPS + 0.01 * (best.0 - threshold).max(0.0);
-        if fu.max(fv) + 0.5 * (v - u) <= best.0.max(threshold) + eps {
+        if fu.max(fv) + 0.5 * lip * (v - u) <= best.0.max(threshold) + eps {
             continue;
         }
         steps += 1;
@@ -803,7 +1109,7 @@ fn gouge_check(
         for (a, b) in intersect(part, lo, hi) {
             // Only a deeper gouge than this move's deepest so far changes the report.
             let thr = gouges.get(&tag).map_or(tol, |g| g.0.max(tol));
-            let (d, zz) = max_distance(a, b, thr, budget, &|zz| {
+            let (d, zz) = max_distance(a, b, thr, 1.0, budget, &|zz| {
                 gouge_distance(threads, bvh, [x, y, zz])
             });
             if d > tol {
@@ -867,4 +1173,148 @@ fn stock_top(stock: &StockShape) -> f64 {
         StockShape::Box { max, .. } => max.z,
         StockShape::Cylinder { base, radius, .. } => base.z + radius,
     }
+}
+
+/// The tip's box over a path (XY low and high corners, lowest and highest tip).
+fn path_box(path: &MillPath) -> ([f64; 2], [f64; 2], f64, f64) {
+    match *path {
+        MillPath::Line(a, b) => (
+            [a[0].min(b[0]), a[1].min(b[1])],
+            [a[0].max(b[0]), a[1].max(b[1])],
+            a[2].min(b[2]),
+            a[2].max(b[2]),
+        ),
+        MillPath::Helix(h, _) => {
+            let z1 = h.z0 + h.k * h.sweep.abs();
+            (
+                [h.cx - h.e, h.cy - h.e],
+                [h.cx + h.e, h.cy + h.e],
+                h.z0.min(z1),
+                h.z0.max(z1),
+            )
+        }
+    }
+}
+
+/// The radial growth a path's pieces take for a spiral's drift.
+fn path_drift(path: &MillPath) -> f64 {
+    match *path {
+        MillPath::Helix(_, d) => 0.5 * d,
+        MillPath::Line(..) => 0.0,
+    }
+}
+
+/// Removes `[lo, hi]` from sorted disjoint intervals.
+fn cut_ray(iv: &mut Vec<(f64, f64)>, lo: f64, hi: f64) {
+    let mut out = Vec::with_capacity(iv.len() + 1);
+    for &(a, b) in iv.iter() {
+        if b <= lo || a >= hi {
+            out.push((a, b));
+            continue;
+        }
+        if a < lo {
+            out.push((a, lo));
+        }
+        if b > hi {
+            out.push((hi, b));
+        }
+    }
+    *iv = out;
+}
+
+/// The mesh's material along a horizontal ray of the tile, computed once.
+#[allow(clippy::too_many_arguments)]
+fn ray_part(
+    parts: &mut [Option<Vec<(f64, f64)>>],
+    ri: usize,
+    bvh: &Bvh,
+    axis: usize,
+    across: f64,
+    z: f64,
+    min: Vec3,
+    max: Vec3,
+) -> Vec<(f64, f64)> {
+    if let Some(Some(p)) = parts.get(ri) {
+        return p.clone();
+    }
+    let (lo, hi) = if axis == 0 {
+        (min.x, max.x)
+    } else {
+        (min.y, max.y)
+    };
+    let p = if axis == 0 {
+        [0.0, across, z]
+    } else {
+        [across, 0.0, z]
+    };
+    let v = bvh.line_material(axis, p, lo - 1.0, hi + 1.0);
+    if let Some(slot) = parts.get_mut(ri) {
+        *slot = Some(v.clone());
+    }
+    v
+}
+
+/// Whether the point (at `t` along its ray) is part material: the thread decides in its ring
+/// and Z range, the mesh's material along the ray elsewhere.
+fn is_part(threads: &[ThreadSpec], mesh: &[(f64, f64)], p: [f64; 3], t: f64) -> bool {
+    match threads.iter().find(|th| th.decides(p)) {
+        Some(th) => th.is_material(p),
+        None => mesh.iter().any(|&(a, b)| a <= t && t <= b),
+    }
+}
+
+/// Where a horizontal ray at `across` and height `z` crosses each thread's ring (the radii from
+/// its minor to its major diameter, within its Z range), or with `band = Some(w)` the two
+/// annuli of width `w` inside the ring at its minor and its major radius.
+fn ring_spans(
+    threads: &[ThreadSpec],
+    axis: usize,
+    across: f64,
+    z: f64,
+    band: Option<f64>,
+) -> Vec<(f64, f64)> {
+    let mut out = Vec::new();
+    for th in threads {
+        if !(th.z_lo..=th.z_hi).contains(&z) {
+            continue;
+        }
+        let (c_along, c_across) = if axis == 0 {
+            (th.axis_point[0], th.axis_point[1])
+        } else {
+            (th.axis_point[1], th.axis_point[0])
+        };
+        let d = across - c_across;
+        let (r1, r2) = (0.5 * th.minor_d(), 0.5 * th.major_d);
+        let annuli = match band {
+            None => vec![(r1, r2)],
+            Some(w) => vec![(r1, (r1 + w).min(r2)), ((r2 - w).max(r1), r2)],
+        };
+        for (ri, ro) in annuli {
+            if d.abs() > ro {
+                continue;
+            }
+            let wo = (ro * ro - d * d).max(0.0).sqrt();
+            if d.abs() >= ri {
+                out.push((c_along - wo, c_along + wo));
+            } else {
+                let wi = (ri * ri - d * d).max(0.0).sqrt();
+                out.push((c_along - wo, c_along - wi));
+                out.push((c_along + wi, c_along + wo));
+            }
+        }
+    }
+    out
+}
+
+/// Sorts and merges intervals.
+fn merge(mut v: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
+    v.sort_by(|p, q| p.0.total_cmp(&q.0));
+    let mut out: Vec<(f64, f64)> = Vec::with_capacity(v.len());
+    for (a, b) in v {
+        match out.last_mut() {
+            Some(l) if a <= l.1 => l.1 = l.1.max(b),
+            _ => out.push((a, b)),
+        }
+    }
+    out
 }
