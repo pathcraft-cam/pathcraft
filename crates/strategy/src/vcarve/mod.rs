@@ -108,6 +108,7 @@
 //! linking feeds like a plunge: no rapid starts or ends inside a groove.
 
 mod flat;
+mod join;
 #[cfg(test)]
 mod tests;
 
@@ -875,6 +876,28 @@ impl Strategy for Vcarve {
         for (ri, of_region) in wanted.iter().enumerate() {
             ctx.checkpoint()?;
             let before = chains.len();
+            // A region the bit fits whole above the floor is carved as without the mode (`flat`
+            // module docs): its centre line reaches the floor nowhere, no offset curve has room.
+            let floor = floor.filter(|&f| {
+                of_region
+                    .iter()
+                    .flatten()
+                    .any(|w| w.h > f + flat::slack(bit.t) + EPS)
+            });
+            // Without a floor, the centre line's pieces of every level are joined through the
+            // grooves already cut (`join`); a trail of one point stays a plunge of its own.
+            if floor.is_none() {
+                let lines: Vec<Vec<Want>> =
+                    of_region.iter().filter(|t| t.len() >= 2).cloned().collect();
+                let may_descend = |a: Vec3, b: Vec3| too_steep(&[a, b], ramp_limit).is_none();
+                for points in join::chains(&lines, &levels, top, &may_descend) {
+                    budget = budget
+                        .checked_sub(points.len())
+                        .ok_or_else(|| too_many("passes"))?;
+                    check_descent(ctx, &points, ramp_limit)?;
+                    chains.push(chain(points, Vec::new(), ri));
+                }
+            }
             let mut hi = 0.0;
             for &lo in &levels {
                 // The level's pieces of the centre line, cut alone unless spliced into the
@@ -885,6 +908,7 @@ impl Strategy for Vcarve {
                     // above; the rest of the level is its offset curves (`flat`).
                     let parts = match floor {
                         Some(_) => flat::shallow(trail, lo, flat::slack(bit.t)),
+                        None if trail.len() >= 2 => Vec::new(),
                         None => vec![trail.clone()],
                     };
                     for piece in parts.iter().flat_map(|part| pass(part, hi, lo)) {
