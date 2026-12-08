@@ -138,7 +138,8 @@ fn cone(ctx: &Context) -> Result<Cone, StrategyError> {
         Cutter::Flat { .. }
         | Cutter::Ball { .. }
         | Cutter::Bull { .. }
-        | Cutter::Engraver { .. } => {
+        | Cutter::Engraver { .. }
+        | Cutter::ThreadMill { .. } => {
             return Err(StrategyError::new(
                 code::UNSUPPORTED,
                 at,

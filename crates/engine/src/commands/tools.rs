@@ -147,6 +147,27 @@ fn example_library() -> Value {
     })
 }
 
+/// The example library with a single-form thread mill for M6 × 1 (T2) after its end mill;
+/// `neck_d` is its neck's diameter.
+fn thread_mill_library(neck_d: f64) -> Value {
+    let mut lib = example_library();
+    if let Some(tools) = lib["tools"].as_array_mut() {
+        tools.push(json!({
+            "id": "thread-m6",
+            "tool": {
+                "number": 2, "name": "M6 x 1 thread mill",
+                "cutter": {
+                    "kind": "thread_mill", "d": 4.8, "form_angle": 60, "crest_flat": 0.125,
+                    "teeth": 1, "neck_d": neck_d, "neck_len": 12
+                },
+                "flute_length": 2, "shank_d": 6, "stickout": 25, "gauge_length": 65,
+                "flutes": 3, "center_cutting": false
+            }
+        }));
+    }
+    lib
+}
+
 impl Command for Load {
     const ID: &'static str = "tools.load";
     type Params = LoadParams;
@@ -166,7 +187,11 @@ impl Command for Load {
                    cutting. A file that is not a library (not JSON, another schema, larger \
                    than 1 MiB, a bad tool) is `invalid_tool_library` with every problem at its \
                    place. Add a tool to a job with `job.edit`, its entry being the library \
-                   tool's `id`, `tool` and `presets`. Call it to find a tool and its feeds for a \
+                   tool's `id`, `tool` and `presets`. A thread mill (cutter kind \
+                   `thread_mill`: crest diameter `d`, the tooth's included `form_angle`, a \
+                   `crest_flat` or `crest_r`, `teeth` and for more than one their `pitch`, the \
+                   neck's `neck_d` and `neck_len`) may be listed, but no operation of this \
+                   build cuts with one. Call it to find a tool and its feeds for a \
                    job; diameters and lengths are in mm, feeds in mm/min, speeds in rpm.\n\n\
                    Errors: `invalid_tool_library` with every problem at its place; \
                    `invalid_params` when both `text` and `path` are given; `io` when `path` \
@@ -185,6 +210,22 @@ impl Command for Load {
                     before: vec![],
                     params: json!({ "text": example_library().to_string(), "name": "tools.json" }),
                     expect: Expect::Ok(None),
+                },
+                Example {
+                    title: "A library with a thread mill".into(),
+                    before: vec![],
+                    params: json!({
+                        "text": thread_mill_library(3.4).to_string(), "name": "tools.json"
+                    }),
+                    expect: Expect::Ok(None),
+                },
+                Example {
+                    title: "A thread mill whose neck is wider than its teeth".into(),
+                    before: vec![],
+                    params: json!({
+                        "text": thread_mill_library(5.0).to_string(), "name": "tools.json"
+                    }),
+                    expect: Expect::Error(code::INVALID_TOOL_LIBRARY.into()),
                 },
                 Example {
                     title: "A file of another format".into(),

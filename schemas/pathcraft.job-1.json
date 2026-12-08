@@ -425,7 +425,7 @@
       ]
     },
     "Cutter": {
-      "description": "The cutting shape: the end mills (flat, ball, bull-nose) and the cone kinds (V-bit, chamfer\nmill, engraver). A drill follows with the strategy and oracle check that use it (roadmap M5).\nWhich operations accept which shape is each operation's decision (architecture §3, \"Tool\").\n`d` is every kind's largest cutting diameter (an end mill's `measured_d` replaces it).\n\nThe cone kinds share one shape (module docs): a flat tip, a straight flank at half the\nincluded `angle` from the axis, and a cylindrical body of diameter `d` above it. They are\nkinds of their own because operations take them for different work: a V-bit carves and\nengraves, a chamfer mill bevels edges with its flank, an engraver (a single-flute ground\ntool) engraves fine lines with its tip flat.",
+      "description": "The cutting shape: the end mills (flat, ball, bull-nose), the cone kinds (V-bit, chamfer\nmill, engraver) and the thread mill. A drill follows with the strategy and oracle check that use it (roadmap M5).\nWhich operations accept which shape is each operation's decision (architecture §3, \"Tool\").\n`d` is every kind's largest cutting diameter (an end mill's `measured_d` replaces it).\n\nThe cone kinds share one shape (module docs): a flat tip, a straight flank at half the\nincluded `angle` from the axis, and a cylindrical body of diameter `d` above it. They are\nkinds of their own because operations take them for different work: a V-bit carves and\nengraves, a chamfer mill bevels edges with its flank, an engraver (a single-flute ground\ntool) engraves fine lines with its tip flat.\n\nThe thread mill is no end mill and no cone: a form tooth (or a row of them) on a neck\nnarrower than the teeth ([`ThreadForm`]), whose section is wider at each crest than above\nit. No operation cuts with it yet (the `thread` operation, roadmap M5.44).",
       "oneOf": [
         {
           "description": "Flat end mill of diameter `d` (mm).",
@@ -584,6 +584,75 @@
             "d",
             "angle",
             "tip_flat"
+          ]
+        },
+        {
+          "description": "Thread mill: `teeth` form teeth of crest diameter `d` (mm), `pitch` apart, on a neck of\ndiameter `neck_d` and length `neck_len` above them ([`ThreadForm`] has the shape). Each\ntooth's flanks stand at half the included `form_angle` from the plane normal to the axis;\nits crest is a flat (`crest_flat`) or rounded (`crest_r`), one of the two.",
+          "type": "object",
+          "properties": {
+            "crest_flat": {
+              "description": "Axial width (mm) of the flat at a tooth's crest, at least 0 (a sharp crest); give\nthis or `crest_r`.",
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "crest_r": {
+              "description": "Radius (mm) of a rounded crest, above 0 and shallower than the tooth; give this or\n`crest_flat`.",
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "d": {
+              "description": "Crest diameter (mm): the teeth's largest cutting diameter; above 0.",
+              "type": "number",
+              "format": "double"
+            },
+            "form_angle": {
+              "description": "Included angle (degrees) between a tooth's flanks, above 0 and below 180: 60 for\nISO metric threads.",
+              "type": "number",
+              "format": "double"
+            },
+            "kind": {
+              "type": "string",
+              "const": "thread_mill"
+            },
+            "neck_d": {
+              "description": "Neck diameter (mm), above 0 and below `d`: the neck is narrower than the teeth.",
+              "type": "number",
+              "format": "double"
+            },
+            "neck_len": {
+              "description": "Length of the neck (mm) from the top of the teeth to the shank, at least 0.",
+              "type": "number",
+              "format": "double"
+            },
+            "pitch": {
+              "description": "Axial distance (mm) between neighbouring teeth, above 0 and wider than a crest; a\nmulti-form tool's only (a single-form tool has none).",
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "teeth": {
+              "description": "Number of teeth, at least 1: 1 for a single-form tool, more for a multi-form one.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "d",
+            "form_angle",
+            "teeth",
+            "neck_d",
+            "neck_len"
           ]
         }
       ]

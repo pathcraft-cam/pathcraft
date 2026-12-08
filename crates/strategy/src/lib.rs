@@ -524,6 +524,16 @@ pub fn flat_end_mill(ctx: &Context, operation: &str) -> Result<f64, StrategyErro
                 tool.cutter.kind_name()
             ),
         )),
+        pathcraft_tool::Cutter::ThreadMill { .. } => Err(StrategyError::new(
+            code::UNSUPPORTED,
+            format!("{}/tool", ctx.op_pointer),
+            format!(
+                "{operation} cuts with a flat end mill only: tool T{} ({}) is a thread mill \
+                 (cutter kind `thread_mill`), whose teeth cut a thread's form, not a flat floor \
+                 and a vertical wall",
+                tool.number, tool.name
+            ),
+        )),
     }
 }
 

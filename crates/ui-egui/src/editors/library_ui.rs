@@ -266,6 +266,21 @@ impl Shell {
                     l(&cutter[tip])
                 )
             }
+            Some("thread_mill") => {
+                let teeth = cutter["teeth"].as_u64().unwrap_or(0);
+                let form = if teeth > 1 {
+                    format!("{teeth} teeth, pitch {}", l(&cutter["pitch"]))
+                } else {
+                    "single-form".to_owned()
+                };
+                format!(
+                    "{} thread mill Ø {}, {form}, neck Ø {} × {}",
+                    crate::form::number_text(&cutter["form_angle"]) + "°",
+                    l(&cutter["d"]),
+                    l(&cutter["neck_d"]),
+                    l(&cutter["neck_len"])
+                )
+            }
             _ => cutter.to_string(),
         };
         let centre = if tool["center_cutting"] == json!(true) {

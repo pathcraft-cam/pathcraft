@@ -739,8 +739,14 @@ diameter `d`, with a cylinder above: `{"kind": "vbit", "d": 6.35, "angle": 90, "
 `{"kind": "engraver", "d": 3.175, "angle": 30, "tip_flat": 0.2}`. Every `angle` is the
 **included angle**, between opposite flanks (above 0, below 180), as the tools are sold; the
 tip is at least 0 and below `d`. `d` is every kind's largest cutting diameter; a measured
-diameter applies to end mills only, since a cone's cut width comes from its angle and tip. A
-drill comes with the strategy and oracle check that use it (M5).
+diameter applies to end mills only, since a cone's cut width comes from its angle and tip. The
+thread mill is a row of form teeth on a neck narrower than them:
+`{"kind": "thread_mill", "d": 4.8, "form_angle": 60, "crest_flat": 0.125, "teeth": 1,
+"neck_d": 3.4, "neck_len": 12}`, with `d` the crest diameter, `form_angle` the tooth's included
+angle (60 for ISO metric threads), a crest that is flat (`crest_flat`, 0 for sharp) or rounded
+(`crest_r`), one of the two, `teeth` (1 for single-form) and, for more than one, their `pitch`;
+`neck_d` is below `d`, the flute length covers the teeth and the stickout the teeth and the
+neck. A drill comes with the strategy and oracle check that use it (M5).
 
 `Cutter::profile(ρ) -> Option<z>` gives the height of the cutter's lower envelope above the tip
 at radial distance ρ, `None` beyond the radius; `Cutter::radius_at(h)` is its inverse, the
@@ -748,6 +754,15 @@ radius at height h, and `Tool::cutting_radius(h)` ends it at the flute length. F
 radius a, half angle θ and body radius R: z = 0 to ρ = a, then z = (ρ − a) / tan θ up to R
 (`crates/tool/src/lib.rs`, `Source:` note). Every strategy and the simulator reason with this
 one function (the oracle re-implements its own copy, §2).
+
+These functions rest on one invariant of every kind but the thread mill: the section only
+widens upwards, so the tool is everything above its lower envelope within its radius. The
+thread mill breaks it (`Cutter::is_undercut`): its section is R at each crest and narrower
+between the teeth and on the neck. Its `profile` is still its lower envelope, the lowest
+tooth's lower flank; `radius_at` and `cutting_radius` are `None` for it, and its exact radius
+at a height is `Cutter::section_radius`, from `ThreadForm` (`crates/tool/src/thread.rs`,
+`Source:` ISO 68-1). Every consumer that assumes the invariant refuses the kind with
+`unsupported`: the drop-cutter, the in-process material, and every operation until `thread`.
 
 Each operation decides which cutters it takes and refuses the others with `unsupported` at its
 `tool` (golden rule 2). `OpKind::takes_cutter` lists every operation and cutter kind;
@@ -761,9 +776,9 @@ V-bits only: its walls are the bit's flanks. `chamfer` takes a chamfer mill or a
 flank cuts the bevel. `engrave` takes the end mills, V-bits and engravers: the line it cuts is
 as wide as the cutter is at the depth (`Tool::cutting_radius`), which the run reports
 (`cut_width`). The oracle is given the job's tools a program can call
-(`pathcraft_job::some_operation_takes`, every cutter kind today), so a job that lists a tool
-of a kind no operation cuts with would be verified as without it, and a program that calls one
-blocked as `unknown_tool`.
+(`pathcraft_job::some_operation_takes`, every cutter kind but the thread mill today), so a job
+that lists a tool of a kind no operation cuts with is verified as without it, and a program that
+calls one is blocked as `unknown_tool`.
 
 **Lasers.** A laser head is a kind of tool of its own, `pathcraft_tool::Laser`
 (`crates/tool/src/laser.rs`), not a cutter kind: it has no flutes, shank, T number or ramp

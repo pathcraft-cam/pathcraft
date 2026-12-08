@@ -550,7 +550,8 @@ pub(crate) fn declared_scallop(op: &pathcraft_job::Operation, tool: &pathcraft_t
             // Refused before planning (`pathcraft_job::cutter_problem`): nothing to declare.
             pathcraft_tool::Cutter::Vbit { .. }
             | pathcraft_tool::Cutter::Chamfer { .. }
-            | pathcraft_tool::Cutter::Engraver { .. } => 0.0,
+            | pathcraft_tool::Cutter::Engraver { .. }
+            | pathcraft_tool::Cutter::ThreadMill { .. } => 0.0,
         },
         pathcraft_job::OpKind::Waterline(_) => match cutter {
             pathcraft_tool::Cutter::Ball { .. } => {
@@ -563,7 +564,8 @@ pub(crate) fn declared_scallop(op: &pathcraft_job::Operation, tool: &pathcraft_t
             pathcraft_tool::Cutter::Bull { .. } | pathcraft_tool::Cutter::Flat { .. } => 0.0,
             pathcraft_tool::Cutter::Vbit { .. }
             | pathcraft_tool::Cutter::Chamfer { .. }
-            | pathcraft_tool::Cutter::Engraver { .. } => 0.0,
+            | pathcraft_tool::Cutter::Engraver { .. }
+            | pathcraft_tool::Cutter::ThreadMill { .. } => 0.0,
         },
         _ => 0.0,
     }

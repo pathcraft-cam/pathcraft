@@ -1807,6 +1807,7 @@ pub(crate) fn tool_fields_in(units: Units) -> Vec<Field> {
                     Variant::with("vbit", vec![body_d(), angle(), tip("/tip_d")]),
                     Variant::with("chamfer", vec![body_d(), angle(), tip("/tip_d")]),
                     Variant::with("engraver", vec![body_d(), angle(), tip("/tip_flat")]),
+                    Variant::with("thread_mill", thread_mill_fields()),
                 ],
             },
         )
@@ -1818,7 +1819,8 @@ pub(crate) fn tool_fields_in(units: Units) -> Vec<Field> {
              and bull-nose cut the 3D operations. V-bit, chamfer mill and engraver: a cone from \
              a tip flat to the body. Engraving takes V-bits and engravers (and end mills); \
              chamfering and V-carving are not in this version, and no operation takes a \
-             chamfer mill yet.",
+             chamfer mill yet. Thread mill: form teeth on a neck narrower than them; no \
+             operation of this version cuts threads.",
         ),
     ];
     let lengths = vec![
@@ -1891,5 +1893,41 @@ pub(crate) fn tool_fields_in(units: Units) -> Vec<Field> {
         Field::section("Lengths", lengths),
         Field::section("Cutting", cutting),
         Field::advanced_for("Advanced tool fields", advanced),
+    ]
+}
+
+/// The thread mill's fields (M5.43): the crest diameter shares the other kinds' `/d`, so it
+/// stays across kinds; the crest is a flat or a rounding, one of the two; a multi-form tool
+/// gives its teeth's pitch.
+fn thread_mill_fields() -> Vec<Field> {
+    vec![
+        Field::req("Cutter diameter (mm)", "/d")
+            .hint("Crest diameter, across the teeth")
+            .tooltip("Above 0; the widest the teeth cut."),
+        Field::req("Form angle (deg)", "/form_angle")
+            .hint("The full angle between a tooth's flanks: 60 for metric threads")
+            .tooltip("Above 0 and below 180 degrees, the included angle of the thread's form."),
+        Field::num("Crest flat (mm)", "/crest_flat")
+            .hint("Width of the flat at a tooth's crest; 0 for a sharp crest")
+            .tooltip("At least 0. Give this or the crest radius, not both."),
+        Field::num("Crest radius (mm)", "/crest_r")
+            .hint("Radius of a rounded crest")
+            .tooltip(
+                "Above 0 and shallower than the tooth. Give this or the crest flat, not both.",
+            ),
+        Field::new("Teeth", "/teeth", Kind::Int { required: true })
+            .hint("1 for a single-form tool, more for a multi-form one")
+            .tooltip("At least 1."),
+        Field::num("Pitch (mm)", "/pitch")
+            .hint("Distance between neighbouring teeth; multi-form tools only")
+            .tooltip(
+                "Above 0 and wider than a tooth's crest. Leave it empty for a single-form tool.",
+            ),
+        Field::req("Neck diameter (mm)", "/neck_d")
+            .hint("Diameter of the neck above the teeth")
+            .tooltip("Above 0 and below the cutter diameter: the neck is narrower than the teeth."),
+        Field::req("Neck length (mm)", "/neck_len")
+            .hint("From the top of the teeth to the shank")
+            .tooltip("At least 0."),
     ]
 }

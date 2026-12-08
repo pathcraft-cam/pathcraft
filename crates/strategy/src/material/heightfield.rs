@@ -293,6 +293,7 @@ pub(super) fn build(
     ip.check_axis(axis)?;
     ip.check_tol("heightfield tolerance", tol)?;
     ip.check_stock()?;
+    ip.check_cuts()?;
     if !(cell.is_finite() && cell > 0.0) {
         return Err(ip.err(
             code::INVALID_VALUE,
