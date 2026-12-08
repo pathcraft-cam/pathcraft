@@ -174,7 +174,10 @@ How the owner uses it:
    starts again when the pull request's CI run ends, and takes it once `gates (ubuntu-24.04)`
    is green (D96).
 2. Nothing else. The queue merges up to 5 labelled pull requests, in the order they were
-   labelled, onto `main` in the runner and runs the full gate on the result. A green batch lands
+   labelled, onto `main` in the runner and runs the full gate on the result, as four jobs side
+   by side that each re-create that merged tree and check it is the same one (D96): the three
+   parts of `cargo xtask ci` (`--part checks`, `test`, `corpus`) and cargo deny. The batch is
+   green only when all four passed. A green batch lands
    whole, in one push: the queue re-creates the same merges of the same heads onto the batch's
    base, checks that the tree is the one it tested, and pushes it to `main` without force, so
    `main` gets exactly the tested tree or nothing; GitHub then shows each pull request merged.

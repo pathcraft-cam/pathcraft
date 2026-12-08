@@ -8,14 +8,23 @@
 # ready pull request into main labelled `queue-single`, alone, or else up to 5 labelled
 # `merge-queue`, in the order the label was added; each one only when the latest
 # `gates (ubuntu-24.04)` and `owner-paths` checks of its head passed (`cargo xtask queue
-# select`). Starting from main as it was when the batch was picked, the gate job merges each head
-# by SHA (`git merge --no-ff`) in the runner, drops one that conflicts, and runs the full
-# `cargo xtask ci --no-deny` with the STEP corpus plus cargo deny on the merged tree. The gate
-# job pushes nothing.
+# select`). Starting from main as it was when the batch was picked, the merge job merges each
+# head by SHA (`git merge --no-ff`) in the runner, drops one that conflicts, and records the
+# merged heads, their order and the resulting tree. It runs no pull request code and pushes
+# nothing.
+#
+# The full gate on that tree is four jobs side by side (D96), so a batch takes as long as its
+# slowest part, not their sum: `checks`, `test` and `corpus` run the three parts of
+# `cargo xtask ci --no-deny` (`--part`; together every gate, the STEP corpus in `corpus`), and
+# `deny` runs cargo deny. Each job has its own runner, so each re-creates the merge job's merges
+# of the same heads in the same order (.github/queue/recreate-merge.sh, taken from the batch's
+# base) and stops unless its tree is the recorded one; it reports the tree it built. The batch is
+# green only when all four passed on that tree (`cargo xtask queue plan --gates`). The gate jobs
+# push nothing.
 #
 # The report job (`cargo xtask queue plan`): a green batch lands whole, in one push. The job
-# re-creates the gate's `--no-ff` merges of the same heads, in the same order, onto the batch's
-# base, checks that the tree is the one the gate wrote before any pull request code ran, and
+# re-creates the merge job's `--no-ff` merges of the same heads, in the same order, onto the
+# batch's base, checks that the tree is the one recorded before any pull request code ran, and
 # pushes it to main without force; GitHub then marks each pull request merged. Each one gets the
 # commit status `merge-queue` (success, `batch <run> base <main> prs <numbers>`, linking the
 # run), a comment, and `queue-passed` for `merge-queue`. Nothing lands, and the batch stays in
@@ -51,24 +60,26 @@
 # when it starts, not from the event that started it; `select` does, and the first step's
 # exception above keeps it true for a run started after CI.
 #
-# Security: `pull_request_target` and `workflow_run` run with secrets, so only the gate job runs
-# pull request code, with a read-only token (`contents: read`) and the read-only corpus deploy
-# key, and passes on only its merge outcome, written before that code runs. `select` has a
-# read-only token. `report`, the only job that can write (the push to main with
+# Security: `pull_request_target` and `workflow_run` run with secrets, so only the four gate jobs
+# run pull request code, each with a read-only token (`contents: read`), and `corpus` alone with
+# the read-only corpus deploy key. What they pass on is their result and the tree they
+# re-created, a step output written before that code runs; the merge outcome itself comes from
+# the merge job, which runs none (`git merge` runs no repository code). `select` and `merge` have
+# read-only tokens. `report`, the only job that can write (the push to main with
 # `contents: write`, statuses, comments and labels, and `actions: write` to start the next run),
 # builds xtask from the batch's base only and runs no pull request code: it re-creates the merges
-# with `git merge`, which runs no repository code, in a worktree outside its checkout, and its
-# token reaches git only on the fetch and push command lines. Neither builds with rust-cache,
-# which pull request code in the gate job could have written.
+# with `git merge` in a worktree outside its checkout, and its token reaches git only on the
+# fetch and push command lines. `select`, `merge` and `report` do not build with rust-cache,
+# which pull request code in a gate job could have written.
 #
 # A `workflow_run` event comes from a run of pull request code, so its payload is untrusted. It
 # decides only whether this run goes on to `select`, never what is tested or merged: `select`
 # reads the labels, heads and checks from the API again. Of the payload, the triggering event and
 # conclusion are read in expressions only, and the head SHA reaches the first step through the
 # environment, where it is used only if it is 40 hex digits, and only to be compared with the
-# API's answer; the pull request is found from the API by that head, not taken from the payload. Nothing of the
-# payload is written into a script, checked out or built. Both event kinds run this file from
-# main, and `select` and `report` check out main and the batch's base.
+# API's answer; the pull request is found from the API by that head, not taken from the payload.
+# Nothing of the payload is written into a script, checked out or built. Both event kinds run
+# this file from main; `select` checks out main, and `merge` and `report` the batch's base.
 name: queue
 
 on:
@@ -105,7 +116,7 @@ env:
 jobs:
   # The next batch, as JSON (`cargo xtask queue select`). After a `workflow_run` event the first
   # step decides, from the API alone, whether there is anything to select; when not, the job ends
-  # there without a checkout or a build, and `gate` and `report` are skipped (no `count`).
+  # there without a checkout or a build, and every later job is skipped (no `count`).
   select:
     if: >-
       ${{ github.ref == 'refs/heads/main'
@@ -192,29 +203,28 @@ jobs:
             jq -r '.skipped[] | "- #\(.number) left out: \(.reason)"' batch.json
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # The batch merged onto main and the full gate on the result. Runs the pull requests' code:
-  # read-only token, no write permission, and the corpus key only in the corpus checkout.
-  gate:
+  # The batch merged onto main as it was when the batch was picked. Runs `git merge` only, no
+  # pull request code: read-only token, which reaches git only through the step's command line.
+  # Its outcome (merged numbers, their heads in order, and the merged tree) is what every gate
+  # job re-creates and the report job lands.
+  merge:
     needs: select
     if: ${{ needs.select.outputs.count != '' && needs.select.outputs.count != '0' }}
-    runs-on: ubicloud-standard-4-ubuntu-2404
-    timeout-minutes: 150
+    runs-on: ubicloud-standard-2-ubuntu-2404
+    timeout-minutes: 15
     permissions:
       contents: read
     outputs:
       merge: ${{ steps.merge.outputs.merge }}
+      any: ${{ steps.merge.outputs.any }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ fromJSON(needs.select.outputs.batch).base }}
-          # `xtask docs` reads the `Dn:` commits of the whole history.
           fetch-depth: 0
           persist-credentials: false
-      # Each head by its SHA, in the batch's order. The token reaches git only through this
-      # step's command line; it is not left in the checkout for the pull requests' code. The
-      # outcome (merged numbers, their heads and the merged tree) is this step's output, written
-      # before any pull request code runs, which cannot change it afterwards; the report job
-      # lands exactly this tree.
+      # Each head by its SHA, in the batch's order. A head that cannot be fetched or does not
+      # merge is dropped, and the rest of the batch goes on.
       - name: merge the batch
         id: merge
         env:
@@ -249,19 +259,114 @@ jobs:
             echo
             git log --oneline --first-parent -n 7 | sed 's/^/    /'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # The full gate, as four jobs side by side on the merged tree (D96). They run the pull
+  # requests' code: read-only token, no write permission. Each first re-creates the merge job's
+  # tree from the batch's base and stops unless it is the recorded one; the script is a copy
+  # taken before the merge, and the token is not left in the checkout.
+  #
+  # Runners (Ubicloud bills per core-minute): `test` is the longest part and gets 8 vCPU, because
+  # its time is test binaries whose tests fill every core; a few long tests bound the gain of
+  # still more cores. `checks` and `corpus` are shorter and their long steps do not spread (the
+  # goldens are one test at a time), so they keep 4 vCPU; `merge` and `deny` take 2.
+  checks:
+    needs: [select, merge]
+    if: ${{ needs.merge.outputs.any == 'true' }}
+    runs-on: ubicloud-standard-4-ubuntu-2404
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      tree: ${{ steps.tree.outputs.tree }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ fromJSON(needs.select.outputs.batch).base }}
+          # `git merge` needs the history; `xtask docs` reads the `Dn:` commits of all of it.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: re-create the merged tree
+        id: tree
+        env:
+          MERGE: ${{ needs.merge.outputs.merge }}
+          TOKEN: ${{ github.token }}
+        run: |
+          cp .github/queue/recreate-merge.sh "$RUNNER_TEMP/recreate-merge.sh"
+          bash "$RUNNER_TEMP/recreate-merge.sh"
+      - run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+      - name: fmt, clippy, layers, wasm-check, assets, attribution, docs, site
+        run: cargo xtask ci --no-deny --part checks
+  test:
+    needs: [select, merge]
+    if: ${{ needs.merge.outputs.any == 'true' }}
+    runs-on: ubicloud-standard-8-ubuntu-2404
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    outputs:
+      tree: ${{ steps.tree.outputs.tree }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ fromJSON(needs.select.outputs.batch).base }}
+          # `git merge` needs the history; `xtask docs` reads the `Dn:` commits of all of it.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: re-create the merged tree
+        id: tree
+        env:
+          MERGE: ${{ needs.merge.outputs.merge }}
+          TOKEN: ${{ github.token }}
+        run: |
+          cp .github/queue/recreate-merge.sh "$RUNNER_TEMP/recreate-merge.sh"
+          bash "$RUNNER_TEMP/recreate-merge.sh"
       # As in ci.yml: the full check's target directory outgrows a hosted runner's free disk.
       - name: free disk space
-        if: ${{ steps.merge.outputs.any == 'true' }}
         run: |
           df -h /
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
-      - if: ${{ steps.merge.outputs.any == 'true' }}
-        run: rustup show active-toolchain
+      - run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@v2
-        if: ${{ steps.merge.outputs.any == 'true' }}
+      - name: cargo test
+        run: cargo xtask ci --no-deny --part test
+      - name: disk after the tests
+        if: ${{ always() }}
+        run: df -h / && du -sh target
+  corpus:
+    needs: [select, merge]
+    if: ${{ needs.merge.outputs.any == 'true' }}
+    runs-on: ubicloud-standard-4-ubuntu-2404
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      tree: ${{ steps.tree.outputs.tree }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ fromJSON(needs.select.outputs.batch).base }}
+          # `git merge` needs the history; `xtask docs` reads the `Dn:` commits of all of it.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: re-create the merged tree
+        id: tree
+        env:
+          MERGE: ${{ needs.merge.outputs.merge }}
+          TOKEN: ${{ github.token }}
+        run: |
+          cp .github/queue/recreate-merge.sh "$RUNNER_TEMP/recreate-merge.sh"
+          bash "$RUNNER_TEMP/recreate-merge.sh"
+      # As in ci.yml: the full check's target directory outgrows a hosted runner's free disk.
+      - name: free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
       - name: corpus deploy key present?
-        if: ${{ steps.merge.outputs.any == 'true' }}
         env:
           KEY: ${{ secrets.CORPUS_DEPLOY_KEY }}
         run: |
@@ -270,39 +375,60 @@ jobs:
             exit 1
           fi
       - uses: actions/checkout@v7
-        if: ${{ steps.merge.outputs.any == 'true' }}
         with:
           repository: p3rd1x/pathcraft-corpus
           ssh-key: ${{ secrets.CORPUS_DEPLOY_KEY }}
           persist-credentials: false
           fetch-depth: 0
           path: local/corpus
-      - uses: EmbarkStudios/cargo-deny-action@v2
-        if: ${{ steps.merge.outputs.any == 'true' }}
-        with:
-          command: check
-          arguments: --locked
-      # The full check must not skip the STEP corpus; a skipped gate is named in the output.
-      - name: full check
-        if: ${{ steps.merge.outputs.any == 'true' }}
+      # The full gate must not skip the STEP corpus; a skipped gate is named in the output.
+      - name: golden, floors, verify-corpus, step-corpus
         shell: bash
         run: |
-          cargo xtask ci --no-deny 2>&1 | tee ci.log
+          cargo xtask ci --no-deny --part corpus 2>&1 | tee ci.log
           if grep -q '^step-corpus: not run' ci.log; then
             echo "::error::step-corpus did not run (see the log above)"
             exit 1
           fi
       - name: disk after the checks
-        if: ${{ always() && steps.merge.outputs.any == 'true' }}
+        if: ${{ always() }}
         run: df -h / && du -sh target
-
+  deny:
+    needs: [select, merge]
+    if: ${{ needs.merge.outputs.any == 'true' }}
+    runs-on: ubicloud-standard-2-ubuntu-2404
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      tree: ${{ steps.tree.outputs.tree }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ fromJSON(needs.select.outputs.batch).base }}
+          # `git merge` needs the history; `xtask docs` reads the `Dn:` commits of all of it.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: re-create the merged tree
+        id: tree
+        env:
+          MERGE: ${{ needs.merge.outputs.merge }}
+          TOKEN: ${{ github.token }}
+        run: |
+          cp .github/queue/recreate-merge.sh "$RUNNER_TEMP/recreate-merge.sh"
+          bash "$RUNNER_TEMP/recreate-merge.sh"
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+          arguments: --locked
   # The landing, statuses, comments and labels (`cargo xtask queue plan`, `requeue`). Builds
-  # main's xtask only, from the batch's base; reads the gate's result and outcome, which `plan`
-  # checks against the batch. The landing re-creates the gate's merges in a separate worktree
-  # outside this checkout (`git merge` runs no repository code), so xtask is never built from
-  # pull request code here.
+  # main's xtask only, from the batch's base; reads the merge job's outcome, which `plan` checks
+  # against the batch, and the gate jobs' results and trees, of which `plan` makes one verdict:
+  # green only when all four passed on the merge job's tree. The landing re-creates the merges
+  # in a separate worktree outside this checkout (`git merge` runs no repository code), so xtask
+  # is never built from pull request code here.
   report:
-    needs: [select, gate]
+    needs: [select, merge, checks, test, corpus, deny]
     if: ${{ always() && needs.select.result == 'success' && needs.select.outputs.count != '' && needs.select.outputs.count != '0' }}
     runs-on: ubicloud-standard-2-ubuntu-2404
     permissions:
@@ -322,14 +448,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BATCH: ${{ needs.select.outputs.batch }}
-          MERGE: ${{ needs.gate.outputs.merge }}
-          RESULT: ${{ needs.gate.result }}
+          MERGE: ${{ needs.merge.outputs.merge }}
+          NEEDS: ${{ toJSON(needs) }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           printf '%s' "$BATCH" > "$RUNNER_TEMP/batch.json"
           printf '%s' "$MERGE" > "$RUNNER_TEMP/merge.json"
+          jq '{checks, test, corpus, deny} | map_values({result: .result, tree: .outputs.tree})' \
+            <<<"$NEEDS" > "$RUNNER_TEMP/gates.json"
           cargo xtask queue plan --repo "$GITHUB_REPOSITORY" --batch "$RUNNER_TEMP/batch.json" \
-            --merge "$RUNNER_TEMP/merge.json" --result "$RESULT" --run-id "$GITHUB_RUN_ID" \
+            --merge "$RUNNER_TEMP/merge.json" --gates "$RUNNER_TEMP/gates.json" --run-id "$GITHUB_RUN_ID" \
             --run-url "$RUN_URL" > "$RUNNER_TEMP/plan.json"
       # In the plan's order; the landing is its first action. When the landing does not happen,
       # nothing more of the plan is written and `requeue` says what follows. The token reaches
