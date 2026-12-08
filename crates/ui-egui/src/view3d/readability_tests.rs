@@ -352,11 +352,11 @@ fn an_operation_is_shown_alone_from_the_legend_and_the_tree() {
     assert_eq!(hits, std::collections::BTreeSet::from(["op-1".to_owned()]));
 }
 
-/// M2b.21 (V1): the standard views and Fit carry their names where the view has room, and at
-/// the least window show their icons alone, their names still their accessibility labels.
+/// M2b.21 (V1), M2g.11, M2g.12: the view's orientation and fitting are the view cube's, buttons
+/// by their names at every window size; the row holds no view buttons.
 #[test]
 fn the_view_buttons_carry_their_names() {
-    for (size, labelled) in [([1280.0, 800.0], true), ([800.0, 600.0], false)] {
+    for size in [[1280.0, 800.0], [800.0, 600.0]] {
         let stl = crate::tests::box_stl();
         let mut host = MemHost::default();
         host.files.insert("part.stl".into(), stl.clone());
@@ -368,18 +368,19 @@ fn the_view_buttons_carry_their_names() {
         h.state_mut().refresh();
         h.run();
         h.run();
-        for name in ["Fit", "Top", "Front", "Right", "Iso"] {
+        for name in [
+            "Top",
+            "Front",
+            "Right",
+            "Iso",
+            crate::view3d::TURN_LEFT,
+            crate::view3d::TILT_UP,
+            crate::view3d::VIEW_OPTIONS,
+        ] {
             let b = h.get_by_role_and_label(Role::Button, name);
-            assert!(!b.accesskit_node().is_disabled(), "{name}");
-            let r = b.rect();
-            // A name beside the icon makes the button more than twice as wide as it is high;
-            // an icon alone keeps it under 1.7 times its height.
-            if labelled {
-                assert!(r.width() > r.height() * 2.0, "{name} at {size:?}: {r:?}");
-            } else {
-                assert!(r.width() < r.height() * 1.7, "{name} at {size:?}: {r:?}");
-            }
+            assert!(!b.accesskit_node().is_disabled(), "{name} at {size:?}");
         }
+        assert!(h.query_by_label("Fit").is_none(), "{size:?}");
         assert!(h.query_by_label("Reload view").is_none());
     }
 }
@@ -409,9 +410,10 @@ fn the_view_fits_once_after_the_first_calculation() {
     assert_eq!(after.half_height, fitted.half_height);
     assert_eq!((after.yaw, after.pitch), (before.yaw, before.pitch));
 
-    // Calculated again: the camera stays.
+    // Calculated again: the camera stays. A verified program's bar offers no Calculate
+    // (M2g.10), so the shell calculates it as the button would.
     let before = moved(&mut h);
-    h.get_by_label("Calculate all").click();
+    h.state_mut().calculate(vec!["top".to_owned()]);
     h.run();
     let after = *h.state().view().camera();
     assert_eq!(

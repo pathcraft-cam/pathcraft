@@ -868,6 +868,7 @@ fn a_planned_pocket_leaves_its_island_and_its_surroundings() {
         material: None,
         cancel: Default::default(),
         fixtures: Vec::new(),
+        feed_cap: None,
     };
     for pattern in [PocketPattern::Offset, PocketPattern::Zigzag] {
         let kind = OpKind::Pocket(Pocket {
@@ -1074,5 +1075,35 @@ fn a_trochoidal_pass_is_read_within_the_tolerance() {
             }
         }
         assert!(checked.0 > 5_000 && checked.1 > 10_000, "{checked:?}");
+    }
+}
+
+/// A thread mill's teeth are wider than its neck (M5.43): neither view takes the space above its
+/// lower envelope for cut, both refuse it at the cut's tool, and its swept radius is none.
+#[test]
+fn a_cut_with_a_thread_mill_is_unsupported_in_both_views() {
+    let mill = tool(Cutter::ThreadMill {
+        d: 4.8,
+        form_angle: 60.0,
+        crest_flat: Some(0.125),
+        crest_r: None,
+        teeth: 1,
+        pitch: None,
+        neck_d: 3.4,
+        neck_len: 12.0,
+    });
+    assert_eq!(swept_radius(&mill, 0.2), None);
+    let ip = material(vec![
+        slot(flat(6.0), -1.0),
+        cut(1, mill, slot(flat(6.0), -5.0).toolpath.chains.clone()),
+    ]);
+    for e in [
+        ip.regions_at(UnitVec3::Z, -2.0, TOL).unwrap_err(),
+        ip.heightfield(UnitVec3::Z, 1.0, TOL).unwrap_err(),
+        ip.heightfield_bounded(UnitVec3::Z, 1.0, TOL).unwrap_err(),
+    ] {
+        assert_eq!(e.code, code::UNSUPPORTED);
+        assert_eq!(e.pointer, "/setups/0/operations/1/tool");
+        assert!(e.message.contains("thread mill"), "{}", e.message);
     }
 }

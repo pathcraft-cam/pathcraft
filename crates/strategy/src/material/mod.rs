@@ -162,6 +162,29 @@ impl InProcess {
         ))
     }
 
+    /// `unsupported` at the cut's tool when an earlier cut was made with a cutter whose section
+    /// narrows above its lower envelope (the thread mill, `Cutter::is_undercut`): both views
+    /// remove everything above the envelope within the radius, which would call the material
+    /// above its teeth cut where its neck never reached.
+    fn check_cuts(&self) -> Result<(), StrategyError> {
+        for cut in &self.cuts {
+            if cut.tool.cutter.is_undercut() {
+                return Err(StrategyError::new(
+                    code::UNSUPPORTED,
+                    format!("{}/tool", cut.op_pointer),
+                    format!(
+                        "the in-process material does not model a {} (cutter kind `{}`): its \
+                         teeth are wider than its neck, so it does not cut everything above \
+                         them",
+                        cut.tool.cutter.kind_name(),
+                        cut.tool.cutter.kind()
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn check_stock(&self) -> Result<(), StrategyError> {
         let s = self.stock;
         let ok = s.min.is_finite()
@@ -196,10 +219,11 @@ const MAX_PIECES: usize = 1 << 16;
 
 /// The radius of `tool`'s cross-section at height `h` above its tip: the largest ρ up to the
 /// cutting radius whose profile height is at most `h` (bisection on the monotone profile, never
-/// above the true radius); `None` below the tip or for a tool without a finite radius.
+/// above the true radius); `None` below the tip or for a tool without a finite radius, and for
+/// a thread mill, whose section is not that inverse (`Cutter::is_undercut`).
 pub fn swept_radius(tool: &Tool, h: f64) -> Option<f64> {
     let big_r = tool.effective_diameter() / 2.0;
-    if !(h >= 0.0 && big_r.is_finite() && big_r > 0.0) {
+    if !(h >= 0.0 && big_r.is_finite() && big_r > 0.0) || tool.cutter.is_undercut() {
         return None;
     }
     let fits = |rho: f64| tool.profile(rho).is_some_and(|z| z <= h);

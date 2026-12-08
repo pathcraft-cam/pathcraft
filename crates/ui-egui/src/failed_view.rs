@@ -19,6 +19,8 @@ use crate::Shell;
 use crate::findings::Finding;
 use crate::findings::Level;
 use crate::view3d::failed::FindingMark;
+use crate::workspace::Selection;
+use crate::workspace::SetupItem;
 use pathcraft_engine::CommandError;
 use serde_json::Value;
 
@@ -93,7 +95,9 @@ impl Shell {
     }
 
     /// Hands the view what it hides (M2g.2), by a mask: the operations hidden with the eye on
-    /// their row and those not in the program (M2d.4), and the parts hidden with theirs.
+    /// their row or a group's above it and those not in the program (M2d.4), the parts hidden
+    /// with theirs (all of them with the Parts group's), and the active setup's stock with its
+    /// own or a group's.
     pub(crate) fn sync_hidden(&mut self) {
         let mut off: Vec<String> = self
             .ws
@@ -107,14 +111,31 @@ impl Shell {
                     .collect()
             })
             .unwrap_or_default();
-        let eye: Vec<String> = (self.ws.hidden_ops.iter())
-            .filter(|o| !off.contains(o))
-            .cloned()
+        let ops: Vec<String> = self
+            .ws
+            .job
+            .as_ref()
+            .map(|j| {
+                (0..j.setups().len())
+                    .flat_map(|s| j.ops(s))
+                    .filter_map(|o| o["id"].as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let eye: Vec<String> = ops
+            .into_iter()
+            .filter(|o| !off.contains(o) && !self.eye_shows(&Selection::Op(o.clone())))
             .collect();
         off.extend(eye);
         self.view.set_ops_hidden(off);
         self.view
             .set_parts_hidden(self.ws.hidden_parts.iter().cloned().collect());
+        let parts = self.eye_shows(&Selection::Parts);
+        let stock = self
+            .setup
+            .as_ref()
+            .is_none_or(|s| self.eye_shows(&Selection::SetupItem(s.clone(), SetupItem::Stock)));
+        self.view.set_shown(parts, stock);
     }
 
     /// *Locate* into playback: opens the selected setup's program paused at the step of oracle

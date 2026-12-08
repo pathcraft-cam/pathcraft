@@ -205,7 +205,7 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
         code::NO_OUTPUT_PATH,
         "No output file",
         "Export needs the path of the file to write.",
-        "Choose the output file with Export G-code… in the Export tab.",
+        "Choose the output file with Export G-code… in the program bar under the 3D view.",
     ),
     ui(
         code::EXPORT_MISMATCH,
@@ -343,7 +343,7 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
         "The part, as it is placed, does not lie wholly inside the stock of the selected setup, \
          so the program cuts air or the part is not where the material is. This is a notice: \
          the job stays valid, and verification still judges what the program does.",
-        "Place the part on the stock: select it and use a preset (Centre on the stock top, a \
+        "Place the part on the stock: select it and use the Geometry tab's Place group (Centre on the stock top, a \
          corner), or check its move and the stock's size.",
     ),
     ui(

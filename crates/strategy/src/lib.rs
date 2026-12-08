@@ -26,6 +26,7 @@ pub mod facing;
 pub mod feed;
 #[cfg(test)]
 mod kind_tests;
+pub mod laser;
 pub mod material;
 pub mod outline;
 pub mod par;
@@ -41,9 +42,11 @@ pub mod waterline;
 pub mod zlevel;
 
 pub use context::Context;
+pub use context::SetupContext;
 pub use context::SetupFrame;
 pub use context::cancelled;
 pub use context::checkpoint;
+pub use context::setup_context;
 pub use context::setup_frame;
 use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec3;
@@ -96,6 +99,9 @@ pub mod code {
     /// Part of the part rises above a level over less than a strategy's sampling resolves; the
     /// levels below cut it (an info, with its location).
     pub const SMALL_FEATURE: &str = "small_feature";
+    /// A Z-level left out its pass along the stock edge, or cut only the stock's corners with
+    /// it, where the passes inside it had cut the rest (an info, with the first level and place).
+    pub const EDGE_PASS_REDUCED: &str = "edge_pass_reduced";
     /// Feed modulation's scale reached a bound: moves that would need less than the smallest
     /// scale (a warning: their chip is above the nominal one), or more than the largest (an
     /// info), with the count and the first move.
@@ -124,6 +130,12 @@ pub mod code {
     /// width meet, so the wall's top is cut away (a warning, with the location, the wall's
     /// width and how far the edge drops).
     pub const BEVELS_MEET: &str = "bevels_meet";
+    /// A laser fill's raster lines lie further apart than the spot, so strips between them stay
+    /// unburnt (a warning, with their width).
+    pub const FILL_GAPS: &str = "fill_gaps";
+    /// Open curves a laser fill of the whole drawing does not fill: a fill needs closed curves
+    /// (a warning, with the count and the first curve).
+    pub const NOT_FILLED: &str = "not_filled";
 }
 
 /// Cutting chains along a fixed tool axis.
@@ -368,6 +380,18 @@ pub trait Strategy {
 /// Plans one operation. A cutter its kind does not take is `unsupported` at the operation's
 /// `tool` before any strategy sees it (`pathcraft_job::cutter_problem`).
 pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
+    // A laser kind is planned by `laser::plan` with a laser's context; a cutter's context
+    // never stands in for it.
+    if kind.head() == pathcraft_job::Head::Laser {
+        return Err(StrategyError::new(
+            code::UNSUPPORTED,
+            format!("{}/kind", ctx.op_pointer),
+            format!(
+                "{} is a laser operation; it is planned with a laser's context",
+                kind.name()
+            ),
+        ));
+    }
     if let Some(message) = pathcraft_job::cutter_problem(
         kind,
         &ctx.tool.cutter,
@@ -392,6 +416,11 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
         OpKind::Engrave(e) => e.plan(ctx),
         OpKind::Vcarve(v) => v.plan(ctx),
         OpKind::Chamfer(c) => c.plan(ctx),
+        OpKind::LaserLine(_) | OpKind::LaserFill(_) => Err(StrategyError::new(
+            code::UNSUPPORTED,
+            format!("{}/kind", ctx.op_pointer),
+            format!("{} is planned by `laser::plan`", kind.name()),
+        )),
     }
 }
 
@@ -425,7 +454,9 @@ pub fn reads_material(kind: &OpKind) -> bool {
         | OpKind::Profile(_)
         | OpKind::Drill(_)
         | OpKind::Waterline(_)
-        | OpKind::Chamfer(_) => false,
+        | OpKind::Chamfer(_)
+        | OpKind::LaserLine(_)
+        | OpKind::LaserFill(_) => false,
         // A flat-bottom carving reports what the earlier operations left on its floor.
         OpKind::Vcarve(v) => v.flat_bottom,
         // A plain pocket skips the top levels the earlier operations cleared.
@@ -436,6 +467,29 @@ pub fn reads_material(kind: &OpKind) -> bool {
         OpKind::Engrave(e) => e.onto.is_some(),
         OpKind::Zlevel(z) => z.rest || z.adaptive.is_some(),
         OpKind::Adaptive(_) => true,
+    }
+}
+
+/// Whether an operation of `kind` plans with `Context::feed_cap`: Z-level roughing with adaptive
+/// passes, whose gate between a level's plans counts each move at the feed the machine runs it
+/// (`adaptive::cost`). Every other plan is the same whatever the machine's cutting limit and the
+/// cut feed; the engine sets the cap only for these, so an edit of the feeds plans no other
+/// operation again (architecture §9 "Reuse").
+pub fn reads_feed_cap(kind: &OpKind) -> bool {
+    match kind {
+        OpKind::Zlevel(z) => z.adaptive.is_some(),
+        OpKind::Facing(_)
+        | OpKind::Profile(_)
+        | OpKind::Drill(_)
+        | OpKind::Waterline(_)
+        | OpKind::Chamfer(_)
+        | OpKind::LaserLine(_)
+        | OpKind::LaserFill(_)
+        | OpKind::Vcarve(_)
+        | OpKind::Pocket(_)
+        | OpKind::Dropcutter(_)
+        | OpKind::Engrave(_)
+        | OpKind::Adaptive(_) => false,
     }
 }
 
@@ -491,6 +545,16 @@ pub fn flat_end_mill(ctx: &Context, operation: &str) -> Result<f64, StrategyErro
                 tool.name,
                 tool.cutter.kind(),
                 tool.cutter.kind_name()
+            ),
+        )),
+        pathcraft_tool::Cutter::ThreadMill { .. } => Err(StrategyError::new(
+            code::UNSUPPORTED,
+            format!("{}/tool", ctx.op_pointer),
+            format!(
+                "{operation} cuts with a flat end mill only: tool T{} ({}) is a thread mill \
+                 (cutter kind `thread_mill`), whose teeth cut a thread's form, not a flat floor \
+                 and a vertical wall",
+                tool.number, tool.name
             ),
         )),
     }

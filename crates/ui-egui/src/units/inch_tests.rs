@@ -115,7 +115,7 @@ fn labels_and_values_are_in_inches() {
     assert!(mm.is_empty(), "{mm:?}");
     // The other editors too: the part's move, the tool's sizes, the stock's sizes.
     click(&mut h, "Part plate");
-    assert_eq!(value(&h, "Move (in) x").as_deref(), Some("0.3937"));
+    assert_eq!(value(&h, "Position (in) x").as_deref(), Some("0.3937"));
     click(&mut h, "Tool flat6");
     assert_eq!(value(&h, "Cutter diameter (in)").as_deref(), Some("0.2362"));
     click(&mut h, "Properties of top");
@@ -163,9 +163,10 @@ fn typing_inches_sends_exact_mm() {
     assert_eq!(op["heights"]["bottom"], json!(-4.0));
 }
 
-/// A form shown in inches and applied untouched sends nothing and marks nothing, in every
-/// editor: the rounded texts stand for the job's exact values. One field changed sends that
-/// field alone; its neighbours keep their exact values.
+/// A form shown in inches untouched holds no change and marks nothing, in every editor: the
+/// rounded texts stand for the job's exact values, so it has no Apply to send them. One field
+/// changed sends that field alone; its neighbours keep
+/// their exact values.
 #[test]
 fn an_untouched_field_sends_nothing_and_is_not_marked() {
     let mut h = pocket_job();
@@ -179,10 +180,7 @@ fn an_untouched_field_sends_nothing_and_is_not_marked() {
     ] {
         click(&mut h, node);
         assert_eq!(changed(&h), Vec::<String>::new(), "{node}");
-        let from = h.state().log().len();
-        click(&mut h, apply);
-        assert_eq!(edits(&h, from), Vec::new(), "{node}");
-        assert_eq!(changed(&h), Vec::<String>::new(), "{node}");
+        assert!(h.query_by_label(apply).is_none(), "{node}");
     }
     assert_eq!(h.state().job().unwrap(), &before);
     // One stock size changed: the other axes keep their numbers exactly.
@@ -292,9 +290,9 @@ const POCKET_VALUES: [(&str, &str, &str, &str); 17] = [
     ("Shank diameter (mm)", "", "6.35", "0.25"),
     ("Stickout (mm)", "", "31.75", "1.25"),
     ("Gauge length (mm)", "", "50.8", "2"),
-    ("Move (mm)", "x", "12.7", "0.5"),
-    ("Move (mm)", "y", "12.7", "0.5"),
-    ("Move (mm)", "z", "12.7", "0.5"),
+    ("Position (mm)", "x", "12.7", "0.5"),
+    ("Position (mm)", "y", "12.7", "0.5"),
+    ("Position (mm)", "z", "12.7", "0.5"),
     ("Stock size (mm)", "x", "101.6", "4"),
     ("Stock size (mm)", "y", "50.8", "2"),
     ("Stock size (mm)", "z", "12.7", "0.5"),
@@ -349,7 +347,7 @@ fn build_pocket(h: &mut Harness<'_, Shell>, units: Units) -> Value {
     s.click("Add the tool");
     s.click("Geometry");
     s.pick_file("Import part…", PART_PATH);
-    for l in ["Move (mm) x", "Move (mm) y", "Move (mm) z"] {
+    for l in ["Position (mm) x", "Position (mm) y", "Position (mm) z"] {
         type_value(&mut s, units, l);
     }
     s.click("Apply part");

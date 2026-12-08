@@ -127,12 +127,75 @@ pub struct Part {
     /// Units of the coordinates in the file; STL has none of its own. Default: `mm`.
     #[serde(default)]
     pub units_in_file: Units,
+    /// The point of the part its pose is expressed by (D87, M2g.15): its position is where
+    /// `transform` puts this point, and a turn of its pose turns about it. It is a point of
+    /// the part's own frame (file coordinates after unit conversion), so it moves and turns with
+    /// the part, and changing it never moves the part: `transform` alone places the part.
+    /// Default: `file_zero`.
+    #[serde(default, skip_serializing_if = "Anchor::is_file_zero")]
+    pub anchor: Anchor,
     /// The turns (degrees) nesting may give an instance of this part, such as `[0, 180]` for a
     /// part that must follow the grain: the `placement.rotation_deg` of every instance of the
     /// part (`setups[].nesting.instances`) is one of them, up to full turns. At least one.
     /// Default: any turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nest_rotations: Option<Vec<f64>>,
+}
+
+/// The point of a part its pose is expressed by (D87).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Anchor {
+    /// The file's zero, (0, 0, 0) in the file after unit conversion.
+    #[default]
+    FileZero,
+    /// A point of the part's bounding box in its own frame (file coordinates after unit
+    /// conversion): along each of the file's axes its low side, its middle or its high side.
+    Box(BoxPoint),
+}
+
+impl Anchor {
+    pub fn is_file_zero(&self) -> bool {
+        *self == Anchor::FileZero
+    }
+
+    /// The anchor's point in the part's own frame, for a part whose box there runs from `min`
+    /// to `max` (a flat part's box has `min == max` along its normal, so its levels coincide).
+    pub fn point(&self, min: [f64; 3], max: [f64; 3]) -> [f64; 3] {
+        match self {
+            Anchor::FileZero => [0.0; 3],
+            Anchor::Box(b) => {
+                let at = |a: Along, i: usize| match a {
+                    Along::Min => min[i],
+                    Along::Mid => min[i] + (max[i] - min[i]) / 2.0,
+                    Along::Max => max[i],
+                };
+                [at(b.x, 0), at(b.y, 1), at(b.z, 2)]
+            }
+        }
+    }
+}
+
+/// A point of a box: where along each of its axes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BoxPoint {
+    pub x: Along,
+    pub y: Along,
+    pub z: Along,
+}
+
+/// Where along one axis of a box: its low side, its middle or its high side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Along {
+    Min,
+    Mid,
+    Max,
+}
+
+impl Along {
+    pub const ALL: [Along; 3] = [Along::Min, Along::Mid, Along::Max];
 }
 
 pub const IDENTITY: [[f64; 4]; 3] = [
@@ -580,6 +643,8 @@ pub enum OpKind {
     Engrave(Engrave),
     Vcarve(Vcarve),
     Chamfer(Chamfer),
+    LaserLine(LaserLine),
+    LaserFill(LaserFill),
 }
 
 impl OpKind {
@@ -597,6 +662,8 @@ impl OpKind {
             OpKind::Engrave(_) => "engrave",
             OpKind::Vcarve(_) => "vcarve",
             OpKind::Chamfer(_) => "chamfer",
+            OpKind::LaserLine(_) => "laser_line",
+            OpKind::LaserFill(_) => "laser_fill",
         }
     }
 
@@ -800,6 +867,69 @@ pub enum ChamferSide {
     Inside,
 }
 
+/// A laser follows the selected curves of a drawing on centre, at a fixed focus height
+/// (`heights.top`, default the stock top), at `power` and the operation's cut feed: engraving
+/// in one pass, cutting in several, with the focus lowered by `focus_step` after each. Open
+/// curves run in the direction they are drawn, closed ones as loops from their first vertex.
+/// The operation's tool is a laser of the job's `lasers`; `feeds.rpm` is 0 (a laser has no
+/// spindle speed) and `feeds.plunge` is the feed of the focus steps.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LaserLine {
+    /// The beam's power while it burns, a fraction of the machine's full power, above 0 and at
+    /// most 1, within the laser's and the machine's power range.
+    pub power: f64,
+    /// How many times each curve is burnt; at least 1. Default: 1.
+    #[serde(default = "one_pass")]
+    pub passes: u32,
+    /// How far (mm) the focus is lowered after each pass, to follow a cut into the material;
+    /// at least 0. Default: 0 (every pass at the focus height).
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub focus_step: f64,
+}
+
+fn one_pass() -> u32 {
+    1
+}
+
+// Exact comparison: the field is left out of a file only when it holds the default itself.
+fn is_zero_f64(x: &f64) -> bool {
+    *x == 0.0
+}
+
+/// A laser fills the selected closed regions of a drawing with parallel raster lines at a fixed
+/// focus height (`heights.top`, default the stock top), back and forth, at `power` and the
+/// operation's cut feed. Each line runs `overscan` past the region at both ends with the beam
+/// off, so the head is at speed where it burns, and steps over to the next line there, with the
+/// beam off. The operation's tool is a laser of the job's `lasers`; `feeds.rpm` is 0.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LaserFill {
+    /// The beam's power while it burns, a fraction of the machine's full power, above 0 and at
+    /// most 1, within the laser's and the machine's power range.
+    pub power: f64,
+    /// Distance (mm) between raster lines; above 0. Default: half the laser's spot diameter,
+    /// so every point of the region, also where its boundary runs nearly along the lines, lies
+    /// within half a spot of a burnt line. Lines further apart than the spot leave unburnt
+    /// strips between them (a warning).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<f64>,
+    /// Line direction in degrees from +X, counter-clockwise seen from +Z. Default: 0.
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub angle: f64,
+    /// How far (mm) each line runs past the region at both ends with the beam off; at least 0.
+    /// Default: 2.
+    #[serde(default = "laser_overscan")]
+    pub overscan: f64,
+}
+
+/// The default `overscan` of `laser_fill` (mm).
+pub const LASER_OVERSCAN: f64 = 2.0;
+
+fn laser_overscan() -> f64 {
+    LASER_OVERSCAN
+}
+
 /// Clears the inside of the selected regions of a 2D part down to `heights.bottom`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -943,32 +1073,32 @@ impl Adaptive {
 
 /// V-carving of the selected regions of a 2D part with a V-bit: the tool follows each region's
 /// medial axis (its centre lines) at the depth where the bit is as wide as the region, so its
-/// flanks cut the drawn outline at the stock top and sloped walls below it, and sharp corners
-/// stay sharp. The depth at a place where the region is `w` wide is `(w − tip_d) / 2 /
-/// tan(angle / 2)` below the stock top. The carving starts at the stock top: a `heights.top`
-/// other than it is `unsupported`.
+/// flanks cut the drawn outline `start_depth` below the stock top (default: at the top) and
+/// sloped walls below it, and sharp corners stay sharp. The depth at a place where the region
+/// is `w` wide is `start_depth + (w − tip_d) / 2 / tan(angle / 2)` below the stock top. The
+/// carving counts from the stock top: a `heights.top` other than it is `unsupported`.
 ///
 /// The depth is limited by the bit's cutting depth (the height of its cone, at most its flute
-/// length) and by `heights.bottom` when given (the operation's maximum depth; default: none).
-/// Where the region is wider than the bit cuts at the limit, the tool follows the centre line at
-/// the limit and the walls beside it are not cut: each such place is a warning
-/// (`depth_limited`, `unreachable`). `heights.step_down` cuts in passes that far apart
-/// (default: one pass at full depth). The allowances do not apply, and the tool enters by
-/// plunging: a ramp or helix entry and leads are `unsupported`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+/// length) and by `heights.bottom` when given (the operation's maximum depth; default: none),
+/// both measured from the stock top. Where the region is wider than the bit cuts at the limit,
+/// the tool follows the centre line at the limit and the walls beside it are not cut: each such
+/// place is a warning (`depth_limited`, `unreachable`). `heights.step_down` cuts in passes that
+/// far apart (default: one pass at full depth). The allowances do not apply, and the tool
+/// enters by plunging: a ramp or helix entry and leads are `unsupported`.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Vcarve {
     /// Flat-bottom mode: `heights.bottom` (then required) is the carving's flat floor instead
     /// of a depth limit. Where a region is wider than the bit cuts at the floor's depth `F`
     /// (the stock top less `heights.bottom`), the bit follows the outline at the distance
-    /// `tip_d / 2 + F · tan(angle / 2)` with its tip on the floor, so its flank cuts the wall
-    /// from the outline down to the floor; where the region is narrower (and into every sharp
-    /// corner) it follows the centre line at the depth it fits, as without the mode. The bit
-    /// does not clear the floor. That is the work of the setup's operations before this one,
-    /// with end mills on the same curves:
+    /// `tip_d / 2 + (F − start_depth) · tan(angle / 2)` with its tip on the floor, so its flank
+    /// cuts the wall from the outline down to the floor; where the region is narrower (and into
+    /// every sharp corner) it follows the centre line at the depth it fits, as without the
+    /// mode. The bit does not clear the floor. That is the work of the setup's operations
+    /// before this one, with end mills on the same curves:
     ///
     /// - a `pocket` with the same `heights.bottom` and `heights.allowance_xy` of
-    ///   `F · tan(angle / 2)`, which keeps the end mill off the sloped walls;
+    ///   `(F − start_depth) · tan(angle / 2)`, which keeps the end mill off the sloped walls;
     /// - for the corners that end mill cannot enter, a `pocket` with `rest` and a smaller end
     ///   mill, with the same bottom and allowance.
     ///
@@ -980,6 +1110,37 @@ pub struct Vcarve {
     /// cuts deeper than the step. Default: false.
     #[serde(default, skip_serializing_if = "is_false")]
     pub flat_bottom: bool,
+    /// How far below the stock top (mm, at least 0) the walls meet the regions' outlines; the
+    /// cone cuts above that depth too, into the material beside the outline, up to the stock
+    /// top. With a start depth `S` the tip runs `S + (r − tip_d / 2) / tan(angle / 2)` deep
+    /// where the region's clearance (the distance from the centre line to the outline) is `r`,
+    /// and the carving at a depth `z` above `S` is the region grown by `(S − z) · tan(angle / 2)`:
+    /// the walls go on at the bit's angle past the outline up to the stock top. Below `S` it is
+    /// the region shrunk by `(z − S) · tan(angle / 2)`, as a carving from the top is. The depth
+    /// limits and the flat floor are measured from the stock top, so the start depth moves only
+    /// the walls; it must lie above both, else nothing is left to carve.
+    ///
+    /// This is the plug of an inlay (D79): carved around the mirrored design (the design's
+    /// shapes are islands of the region), the material that stands at the depth `z < S` is the
+    /// design shrunk by `(S − z) · tan(angle / 2)`, which is the pocket's (a carving from the
+    /// top of the design, with a floor `Df` deep) at the depth `S − z`. With the plug's start
+    /// depth `S = Df − glue_gap` and the plug turned over into the pocket, the walls meet and
+    /// the plug's face stays `glue_gap` above the pocket's floor. Corners, for a sharp bit:
+    ///
+    /// - a sharp convex corner of the design stays sharp on the plug at every depth: the
+    ///   region's reflex corner there stays sharp as the region grows (equally, a corner of the
+    ///   design rounded with a radius below the shrinking comes out sharp), as the pocket's
+    ///   convex corner stays sharp as it shrinks;
+    /// - a concave corner of the design is rounded on the plug with the radius `(S − z) ·
+    ///   tan(angle / 2)` about the drawn corner, the radius of the pocket's corner at the depth
+    ///   `S − z`: the two meet as the walls do.
+    ///
+    /// A tip flat of radius `a` leaves material on the plug's concave corners where that radius
+    /// is below `a`, and rounds the pocket's convex corners with `a` at every depth while the
+    /// plug's stay sharp: a pocket and plug cut with a flat-tipped bit meet at the corners
+    /// before the walls do. Default: 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub start_depth: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]

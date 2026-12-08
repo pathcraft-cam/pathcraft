@@ -88,14 +88,17 @@ const SCREENS: &[&str] = &[
     "part-editor",
     "pocket-advanced",
     "invalid-values",
-    // The ribbon's tabs over the calculated job (M2b.2).
+    // The ribbon's tabs over the calculated job (M2b.2), and the program bar under the 3D view
+    // (M2g.10) with its verdict, Simulate and Export G-code…. The bar's other states are on
+    // `setup-no-ops` (no operation), `pocket-editor` (not calculated), `out-of-date` (to verify),
+    // `verification-failed` (Export locked) and `tree-two-setups` (Calculate setup and
+    // Calculate all).
     "job-tab",
     "geometry-tab",
-    "export-tab",
     "picked-contour",
     "picked-segment",
     // The layout's guard rails (M2b.8): the state of review C28 (an 800 × 450 mm STEP part, a
-    // setup without operations) and the Export tab after an export.
+    // setup without operations) and the program bar after an export.
     "step-setup",
     "exported",
     // Messages in plain words (M2b.11): a part that cannot be read, dropped on the start
@@ -118,7 +121,7 @@ const SCREENS: &[&str] = &[
     "unsaved-prompt",
     "undone",
     // Placement (M2b.16): the drawing where its file puts it (on the stock's bottom corner)
-    // with the part's presets, the same after "Centre on the stock top", a part sticking out of
+    // with the Geometry tab's Place group, the same after "Centre on the stock top", a part sticking out of
     // its stock, and the C28 stock larger than the machine's travel, with their notices.
     "placement",
     "placed",
@@ -140,12 +143,13 @@ const SCREENS: &[&str] = &[
     "keyboard-tree",
     "keyboard-ribbon",
     // Export feedback (M2b.23; `exported` shows the toast): the uncalculated job with
-    // the lock reason in the status bar and in the program node (D62: no Calculate beside it),
+    // the lock reason in the program node (D62: no Calculate beside it; the program bar's
+    // Calculate all below the 3D view, M2g.10),
     // and the "Program out of date – recalculate?" prompt (D61).
     "export-locked",
     "recalculate",
-    // The slim ribbon (M2b.19): the Toolpaths tab of the calculated job (no Calculate group
-    // with one setup). Its buttons are all it holds (M2c.9).
+    // The slim ribbon (M2b.19): the Toolpaths tab of the calculated job (no Calculate group:
+    // calculating is the program bar's, M2g.10). Its buttons are all it holds (M2c.9).
     "toolpaths-tab",
     // The simulation bar (M2b.22): the pocket and a profile around the plate, played back to a
     // step of the profile, the timeline split by the two operations.
@@ -153,6 +157,10 @@ const SCREENS: &[&str] = &[
     // Preview readability (M2b.21): the same two operations calculated, the profile alone
     // (chosen from its row's menu in the job tree).
     "operation-alone",
+    // The view cube (M2g.11 to M2g.13): the calculated pocket job, the pointer on the cube's
+    // top front edge with its tooltip; and the cube's menu open.
+    "view-cube",
+    "view-cube-menu",
     // Collapsible panels (M2b.9): the calculated job with the bottom panel collapsed to its
     // tabs, and with every panel collapsed.
     "bottom-collapsed",
@@ -248,10 +256,9 @@ const SCREENS: &[&str] = &[
     "ribbon-quiet",
     "ribbon-quiet-geometry",
     "inspector-quiet",
-    // The selection filter (M2c.12): the calculated pocket job with the filter's popover open
-    // over the 3D view, toolpath segments switched off and the button marked; the outer pocket
-    // of the nested job while its contours are chosen, the popover open with parts and
-    // segments greyed out, the pointer on Parts with its tooltip saying why.
+    // The selection filter in the geometry mode (M2c.12, the owner's chips of 2026-12-06): a new
+    // drill on the nested job choosing its geometry, the banner's Circles chip switched off;
+    // and both chips on, the pointer on Circles with its tooltip.
     "selection-filter",
     "selection-filter-choosing",
     // Inch display (M2c.5): the Preferences dialog with Inches chosen for the display units,
@@ -368,14 +375,12 @@ fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.h.get_by_label("Load feeds from library").scroll_to_me();
             s.h.run();
         }
-        // The filter's popover open over the canvas where the window has drawn it (M2c.12).
+        // The drill's banner chips where the window has drawn them.
         "selection-filter" => {
-            s.click(pathcraft_ui_egui::view3d::FILTER);
-            s.click(pathcraft_ui_egui::view3d::filter::PickKind::Segment.name());
+            s.click(pathcraft_ui_egui::view3d::filter::PickKind::Circle.name());
         }
         "selection-filter-choosing" => {
-            s.click(pathcraft_ui_egui::view3d::FILTER);
-            s.h.get_by_label(pathcraft_ui_egui::view3d::filter::PickKind::Part.name())
+            s.h.get_by_label(pathcraft_ui_egui::view3d::filter::PickKind::Circle.name())
                 .hover();
             s.h.run();
         }
@@ -407,6 +412,11 @@ fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.h.get_by_label("Stepover (× Ø)").scroll_to_me();
             s.h.run();
         }
+        "view-cube" => {
+            s.h.get_by_label("Top front").hover();
+            s.h.run();
+        }
+        "view-cube-menu" => s.click(pathcraft_ui_egui::view3d::VIEW_OPTIONS),
         // Playback at a step of the second operation, at the drawing size.
         "playback" => {
             s.click("Simulate");
@@ -497,7 +507,15 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click(pathcraft_ui_egui::geometry_mode::SELECT_GEOMETRY);
             return Ok(());
         }
-        "geometry-summary" | "geometry-mode" | "geometry-region" | "selection-filter-choosing" => {
+        // A new drill uses circles and contours, so its banner has a chip for each.
+        "selection-filter" | "selection-filter-choosing" => {
+            s.pick_file("Open…", NESTED_PATH);
+            s.click("Toolpaths");
+            s.click("Add drill");
+            s.click(pathcraft_ui_egui::geometry_mode::SELECT_GEOMETRY);
+            return Ok(());
+        }
+        "geometry-summary" | "geometry-mode" | "geometry-region" => {
             s.pick_file("Open…", NESTED_PATH);
             s.click("Operation outer");
             if name != "geometry-summary" {
@@ -626,7 +644,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Add the operation");
             s.click("Geometry");
             s.pick_file("Import part…", BLOCK_PATH);
-            s.type_into("Move (mm) x", "75");
+            s.type_into("Position (mm) x", "75");
             s.click("Apply part");
             s.click("Properties of top");
             s.click("Advanced setup fields");
@@ -639,7 +657,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Calculate all");
             s.click("Program of top");
         }
-        "calculated" | "picked-segment" | "job-overview" | "selection-filter" => {
+        "calculated" | "picked-segment" | "job-overview" | "view-cube" | "view-cube-menu" => {
             s.click("Calculate all")
         }
         "bottom-collapsed" | "panels-collapsed" => {
@@ -653,33 +671,22 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         }
         "exported" => {
             s.click("Calculate all");
-            s.click("Export");
             s.pick_file("Export G-code…", "/w/out/07-pocket-rect.nc");
         }
-        "export-locked" => {
-            s.click("Export");
-            s.click("Program of top");
-        }
+        "export-locked" => s.click("Program of top"),
         "recalculate" => {
             s.click("Calculate all");
             s.type_into("Cut feed (mm/min)", "1100");
             s.click("Apply operation");
-            s.click("Export");
             s.pick_file("Export G-code…", "/w/out/07-pocket-rect.nc");
         }
         // Each ribbon tab of the calculated job.
-        "job-tab"
-        | "geometry-tab"
-        | "toolpaths-tab"
-        | "export-tab"
-        | "ribbon-quiet"
-        | "ribbon-quiet-geometry" => {
+        "job-tab" | "geometry-tab" | "toolpaths-tab" | "ribbon-quiet" | "ribbon-quiet-geometry" => {
             s.click("Calculate all");
             let tab = match name {
                 "job-tab" | "ribbon-quiet" => "Job",
                 "geometry-tab" | "ribbon-quiet-geometry" => "Geometry",
-                "toolpaths-tab" => "Toolpaths",
-                _ => "Export",
+                _ => "Toolpaths",
             };
             s.click(tab);
         }
@@ -701,7 +708,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             }
             if name == "verified-with-warnings" {
                 s.click("Part block");
-                s.type_into("Move (mm) z", "-10");
+                s.type_into("Position (mm) z", "-10");
                 s.click("Apply part");
             }
             s.click("Properties of top");
@@ -769,10 +776,16 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Part plate");
             let x = if name == "part-outside" { "50" } else { "0" };
             let z = if name == "part-outside" { "15" } else { "0" };
-            for (label, text) in [("Move (mm) x", x), ("Move (mm) y", "0"), ("Move (mm) z", z)] {
+            for (label, text) in [
+                ("Position (mm) x", x),
+                ("Position (mm) y", "0"),
+                ("Position (mm) z", z),
+            ] {
                 s.type_into(label, text);
             }
             s.click("Apply part");
+            // The presets are the Geometry tab's Place group (M2g.14).
+            s.click("Geometry");
             match name {
                 "placed" => s.click(pathcraft_ui_egui::placement::CENTRE_ON_TOP),
                 "placement-picker" => {

@@ -162,20 +162,22 @@ fn a_setup_shows_its_stock_and_origin_before_any_operation() {
     s.h.get_by_label("Add pocket");
 }
 
-/// With an operation not calculated the view asks for a calculation (in place of "No
-/// toolpath"); its button is the Toolpaths tab's Calculate setup. A calculation that fails
-/// verification points to the findings; an undo asks to calculate again.
+/// With an operation not calculated the canvas shows the stock and no strip: the program bar
+/// below it says the program is not calculated, with its Calculate (M2g.10). A calculation that
+/// fails verification and the dimmed program an undo leaves are the bar's to say too; the
+/// canvas asks for nothing.
 #[test]
-fn the_view_asks_for_a_calculation_and_shows_a_failed_one() {
+fn the_program_bar_says_what_the_canvas_does_not() {
     let mut h = harness_sized(shell_with(host()), TALL);
     let mut s = Script::new(&mut h);
     build_pocket_job_to(&mut s, PART_PATH, PocketStage::Operation).unwrap();
-    assert_eq!(s.shell().next_step(), Some(Next::Calculate));
+    assert_eq!(s.shell().next_step(), None);
     assert!(s.h.query_by_label("No toolpath").is_none());
-    s.h.get_by_label("Calculate the toolpath");
+    assert!(s.h.query_by_label("Calculate the toolpath").is_none());
+    s.h.get_by_label("Not calculated: 1 operation");
 
-    // Verified against the block it cuts into, the pocket fails verification: no preview, the
-    // failing program drawn dimmed (M2b.13), and the empty state points to the findings.
+    // Verified against the block it cuts into, the pocket fails verification: the failing
+    // program drawn dimmed (M2b.13), and the bar's verdict points to the findings.
     s.choose("Geometry part", "plate");
     s.click("Apply operation");
     s.click("Geometry");
@@ -184,30 +186,37 @@ fn the_view_asks_for_a_calculation_and_shows_a_failed_one() {
     s.click("Advanced setup fields");
     s.choose("Verify against part", "block");
     s.click(crate::editors::APPLY_PROPERTIES);
-    assert_eq!(s.shell().next_step(), Some(Next::Calculate));
-    s.click("Calculate the program");
-    // What the ribbon's Calculate setup runs, the findings' points after the failure.
+    s.click("Calculate all");
     assert_eq!(
         ran(&s),
         ["job.run", "sim.render_png", "sim.stock", "view.scene"]
     );
-    assert_eq!(s.shell().next_step(), Some(Next::Findings));
-    s.h.get_by_label("The program did not pass verification");
+    assert_eq!(s.shell().next_step(), None);
+    assert!(
+        s.h.query_by_label("The program did not pass verification")
+            .is_none()
+    );
+    let verdict = s.shell().program_bar().map(|b| b.state).unwrap_or_default();
+    assert!(
+        verdict.starts_with(crate::program_bar::VERIFICATION_FAILED),
+        "{verdict}"
+    );
     s.click("Messages");
-    s.click("Show the findings");
+    s.click(&verdict);
     assert!(ran(&s).is_empty());
     assert_eq!(s.shell().bottom_tab(), BottomTab::Verify);
 
     // Undone, the job is no longer the one that failed: its program stays drawn, dimmed, and
-    // the view asks to calculate again (M2b.13); calculated, it passes.
+    // the bar asks to calculate again (M2b.13); calculated, it passes.
     s.click("Job");
     s.click("Undo");
-    assert_eq!(s.shell().next_step(), Some(Next::OutOfDate));
-    s.click("Calculate the program");
+    assert_eq!(s.shell().next_step(), None);
+    // Which part the setup is verified against changes no plan (M2g.3): to verify.
+    s.h.get_by_label("To verify: post and verify it again");
+    s.click("Calculate all");
     assert_eq!(ran(&s), ["job.run", "view.scene"]);
     assert!(loaded(s.shell()).segments > 0);
-    assert_eq!(s.shell().next_step(), None);
-    assert!(s.h.query_by_label("Calculate the program").is_none());
+    s.h.get_by_label("Verified: passed");
 }
 
 /// The view's notes leave out what the empty states say, and keep the rest.

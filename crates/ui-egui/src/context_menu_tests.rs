@@ -139,8 +139,8 @@ fn an_operations_menu_runs_the_trees_actions() {
     assert!(h.state().tree_row(row).is_none());
 }
 
-/// The creators of the ribbon on the rows they create in, and the ribbon's calculation and
-/// export on a program: each does what its button does.
+/// The creators of the ribbon on the rows they create in, and the program bar's actions on a
+/// program (M2g.10): each does what its button does.
 #[test]
 fn headings_and_programs_offer_the_ribbons_tools() {
     let mut h = pocket();
@@ -159,16 +159,38 @@ fn headings_and_programs_offer_the_ribbons_tools() {
     choose(&mut h, "Add setup");
     assert_eq!(h.state().selection(), &Selection::NewSetup);
     Script::new(&mut h).click("Close new setup");
-    // The program: Calculate all (one setup), then Export G-code… is offered.
-    let entries = h.state().menu_entries(&Selection::Program("top".into()));
-    assert_eq!(entries[0].label, "Calculate all");
-    assert!(entries[1].disabled.is_some(), "export before a calculation");
+    // The program: the program bar's actions in its state, under their names. Calculate all
+    // (one setup) before a calculation; then Simulate and Export G-code….
+    let labels = |h: &Harness<'_, Shell>| -> Vec<String> {
+        let entries = h.state().menu_entries(&Selection::Program("top".into()));
+        entries.into_iter().map(|e| e.label).collect()
+    };
+    assert_eq!(
+        labels(&h),
+        [
+            "Calculate all",
+            crate::editors::SHOW_GCODE,
+            crate::editors::SHOW_REPORT
+        ]
+    );
     open_menu(&mut h, "Program of top");
     let n = h.state().log().len();
     choose(&mut h, "Calculate all");
     assert!(ran_since(&h, n).contains(&"job.run".to_owned()));
-    let entries = h.state().menu_entries(&Selection::Program("top".into()));
-    assert_eq!(entries[1].label, "Export G-code…");
+    assert_eq!(
+        labels(&h),
+        [
+            crate::view3d::SIMULATE,
+            "Export G-code…",
+            crate::editors::SHOW_GCODE,
+            crate::editors::SHOW_REPORT
+        ]
+    );
+    open_menu(&mut h, "Program of top");
+    let n = h.state().log().len();
+    choose(&mut h, crate::view3d::SIMULATE);
+    assert_eq!(ran_since(&h, n), ["sim.stock"]);
+    assert!(h.state().view().playback().is_some());
 }
 
 /// A right click in the 3D view's empty space selects the Job, as a click does, and opens its

@@ -72,6 +72,8 @@ fn prof(c: &Cutter, rho: f64) -> f64 {
         Cutter::Engraver {
             angle, tip_flat, ..
         } => cone_prof(rho, tip_flat / 2.0, angle),
+        // The drop-cutter refuses it; never dropped in these tests.
+        Cutter::ThreadMill { .. } => f64::NAN,
     }
 }
 
@@ -988,6 +990,25 @@ fn invalid_cutters_are_errors() {
     for c in CONES {
         DropCutter::new(&bvh, &c, UnitVec3::Z).unwrap();
     }
+    // A thread mill's neck is narrower than its teeth (M5.43): no drop models it.
+    let mill = Cutter::ThreadMill {
+        d: 4.8,
+        form_angle: 60.0,
+        crest_flat: Some(0.125),
+        crest_r: None,
+        teeth: 1,
+        pitch: None,
+        neck_d: 3.4,
+        neck_len: 12.0,
+    };
+    let e = DropCutter::new(&bvh, &mill, UnitVec3::Z).unwrap_err();
+    assert_eq!(
+        e,
+        DropError::UnsupportedCutter {
+            kind: "thread mill"
+        }
+    );
+    assert_eq!(e.code(), "unsupported");
 }
 
 #[test]

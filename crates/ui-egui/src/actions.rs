@@ -98,13 +98,14 @@ pub const ACTIONS: &[Action] = &[
     // The Nest group (M5.20): the nesting editor's *Nest* packs copies of the parts onto the
     // active setup's stock and stores their placements, one `job.nest`, one undo step.
     act(crate::nest::APPLY, &["job.nest"]),
-    // Ribbon, Toolpaths tab. The run order is the job tree's (M2c.7): [`ROWS`], [`GESTURES`].
-    calculate("Calculate setup"),
-    // The strip beside the ribbon tabs.
-    calculate("Calculate all"),
-    // Ribbon, Export tab. A program out of date asks first (D61, M2b.23): the click runs
-    // nothing, the prompt's *Recalculate* runs the calculation and the export.
-    act("Export G-code…", &["job.run"]),
+    // The program bar (M2g.10): the selected setup's program calculated (with two or more
+    // setups; with one, *Calculate all* is its Calculate), every setup's, and exported. A
+    // program out of date asks first (D61, M2b.23): the click runs nothing, the prompt's
+    // *Recalculate* runs the calculation and the export. The run order is the job tree's
+    // (M2c.7): [`ROWS`], [`GESTURES`].
+    calculate(crate::program_bar::CALCULATE_SETUP),
+    calculate(crate::program_bar::CALCULATE_ALL),
+    act(crate::program_bar::EXPORT, &["job.run"]),
     // The "Program out of date – recalculate?" prompt (D61): `job.run` calculates the setup,
     // then `job.run` with the output file exports what the oracle passed; a calculation that
     // fails verification exports nothing and reads its findings as Calculate does.
@@ -133,13 +134,11 @@ pub const ACTIONS: &[Action] = &[
     ),
     op_apply("Add the operation", &["job.validate", "op.add"]),
     op_apply("Apply operation", &["job.validate", "op.update"]),
-    // The operation's *In program* switch in its inspector (M2g.2), as the one on its row: one
-    // `op.update` of its `enabled`.
-    act(crate::job_tree::IN_PROGRAM, &["op.update"]),
     act("Apply part", &["job.validate", "job.edit"]),
-    // The part's placement presets (M2b.16): each one `job.edit` of its transform. The picker
-    // (M2c.8) draws the nine places in X and Y and the three levels in Z; *Centre on the stock
-    // top* and *Part zero on the origin* are buttons beside it.
+    // The Geometry tab's *Place* group (M2b.16, M2g.14): the selected part's placement
+    // presets, each one `job.edit` of its transform. The picker (M2c.8) draws the nine places
+    // in X and Y and the three levels in Z; *Centre on the stock top* and *Part zero on the
+    // origin* are buttons beside it.
     act(crate::placement::BACK_LEFT, &["job.edit"]),
     act(crate::placement::BACK, &["job.edit"]),
     act(crate::placement::BACK_RIGHT, &["job.edit"]),
@@ -154,6 +153,22 @@ pub const ACTIONS: &[Action] = &[
     act(crate::placement::BOTTOM, &["job.edit"]),
     act(crate::placement::CENTRE_ON_TOP, &["job.edit"]),
     act(crate::placement::ORIGIN, &["job.edit"]),
+    // The part's anchor (D87, M2g.15): the point its Position is typed for, one `job.edit` of
+    // the part's `anchor`; it never moves the part. Reading where it is runs
+    // [`crate::anchor::POSE`].
+    act(crate::anchor::GRID[0][0], &["job.edit"]),
+    act(crate::anchor::GRID[0][1], &["job.edit"]),
+    act(crate::anchor::GRID[0][2], &["job.edit"]),
+    act(crate::anchor::GRID[1][0], &["job.edit"]),
+    act(crate::anchor::GRID[1][1], &["job.edit"]),
+    act(crate::anchor::GRID[1][2], &["job.edit"]),
+    act(crate::anchor::GRID[2][0], &["job.edit"]),
+    act(crate::anchor::GRID[2][1], &["job.edit"]),
+    act(crate::anchor::GRID[2][2], &["job.edit"]),
+    act(crate::anchor::LEVELS[0], &["job.edit"]),
+    act(crate::anchor::LEVELS[1], &["job.edit"]),
+    act(crate::anchor::LEVELS[2], &["job.edit"]),
+    act(crate::anchor::FILE_ZERO, &["job.edit"]),
     // A tool of the job.
     act("Add the tool", &["job.validate", "job.edit"]),
     act("Apply tool", &["job.validate", "job.edit"]),
@@ -181,7 +196,7 @@ pub const ACTIONS: &[Action] = &[
     act(crate::tool_library::KEEP_BOTH, &["tools.check"]),
     act(crate::tool_library::EXPORT, &["tools.save"]),
     act(crate::tool_library::APPLY_NUMBER, &["tools.check"]),
-    // 3D view, and its playback bar (M2.6). Simulate is the 3D view's alone (D62, M2f.6).
+    // The program bar's Simulate opens the 3D view's playback (M2.6, M2g.10).
     act(crate::view3d::SIMULATE, &["sim.stock"]),
     // Locate on an oracle finding, in the Verify tab or as a message's *Show in 3D view*:
     // playback paused at the finding's step (M2b.13), started as Simulate starts it for a
@@ -200,10 +215,8 @@ pub const ACTIONS: &[Action] = &[
         crate::basics::DONT_SAVE,
         &["job.new", "job.open", "part.import", "job.edit"],
     ),
-    // The 3D view's empty states (M2b.10): the same as the ribbon's Import part… and
-    // Calculate setup.
+    // The 3D view's empty states (M2b.10): the same as the ribbon's Import part….
     act(crate::empty_state::IMPORT, &["part.import", "job.edit"]),
-    calculate(crate::empty_state::CALCULATE),
 ];
 
 /// Buttons whose label ends in data, by the prefix of their label: the rows of the start
@@ -292,6 +305,8 @@ pub const OPENERS: &[(&str, &str)] = &[
     ("Add Z-level roughing", "Add the operation"),
     ("Add raster finishing", "Add the operation"),
     ("Add waterline", "Add the operation"),
+    ("Add laser line", "Add the operation"),
+    ("Add laser fill", "Add the operation"),
     // The Job tab's Tools group (M2b.17): the new tool's editor in the inspector.
     ("Add tool", "Add the tool"),
     // The Arrange group's *Lay flat* (M2e.6): the mode in the 3D view; a click on a face of
@@ -342,14 +357,27 @@ pub const LOCAL: &[&str] = &[
     // *Use PCB board*, which fills the stock's fields; the editor's Apply sends them.
     crate::pcb::PCB_BOARD,
     crate::pcb::USE_PCB_BOARD,
-    "Fit",
+    // The view cube's menu (M2g.12): the isometric view, the whole scene fitted (its key F,
+    // or a double-click on the canvas), the selection fitted; it opens with *View options*.
+    crate::view3d::VIEW_OPTIONS,
+    crate::view3d::ISOMETRIC,
+    crate::view3d::FIT_ALL,
+    crate::view3d::FIT_SELECTION,
+    // The view cube's arrows (M2g.12): 90° turns about Z and tilts.
+    crate::view3d::TURN_LEFT,
+    crate::view3d::TURN_RIGHT,
+    crate::view3d::TILT_UP,
+    crate::view3d::TILT_DOWN,
+    // The view cube's faces and its top front right corner (M2g.11): the names and keys of the
+    // standard views before it; its other faces, edges and corners are [`VIEW_CUBE`].
     "Top",
     "Front",
     "Right",
     "Iso",
-    // The 3D view's selection filter (M2c.12): the button opens its popover, whose checkboxes
-    // (no buttons) choose which kinds a click and the hover pick; view state, no command.
-    crate::view3d::FILTER,
+    // The geometry mode's chips (M2c.12, `crate::geometry_mode`): which kinds a click and the
+    // hover pick while an operation's geometry is chosen; the mode's state, no command.
+    crate::view3d::filter::PickKind::Circle.name(),
+    crate::view3d::filter::PickKind::Contour.name(),
     // The 3D view's Operations shown in a menu (M2b.21, M2f.5): that operation alone, or all;
     // a mask in the view, no command. (The legend's choice of the same is a combo box, no
     // button.)
@@ -428,10 +456,8 @@ pub const LOCAL: &[&str] = &[
     // *Dismiss* closes the toast.
     crate::export::SHOW_FOLDER,
     crate::export::DISMISS,
-    // The 3D view's empty states (M2b.10): they show the Toolpaths tab, the Verify tab or the
-    // Messages tab.
+    // The 3D view's empty states (M2b.10): they show the Toolpaths tab or the Messages tab.
     crate::empty_state::CHOOSE_OPERATION,
-    crate::empty_state::FINDINGS,
     crate::empty_state::ERROR,
     // The panels' collapse and expand buttons, and the strips of the collapsed side panels
     // (M2b.9): they change the layout and the settings store only.
@@ -460,17 +486,32 @@ pub const LOCAL: &[&str] = &[
 /// inspector, a ribbon tab) and run nothing; and a row of the tool library window (M2d.8,
 /// `Library tool flat6.35`), which shows that tool beside the list.
 pub const LOCAL_PREFIXES: &[&str] = &[
-    // The eye on an operation's and a part's row in the job tree (M2g.2): it hides its
-    // toolpath or the part in the 3D view, view state with no command and no undo step.
+    // The eye on a row of the job tree (M2g.2): it hides an operation's toolpath, a part, the
+    // stock or a group in the 3D view, view state with no command and no undo step.
     crate::job_tree::HIDE_OP,
     crate::job_tree::SHOW_OP,
     crate::job_tree::HIDE_PART,
     crate::job_tree::SHOW_PART,
+    crate::job_tree::HIDE_STOCK,
+    crate::job_tree::SHOW_STOCK,
+    crate::job_tree::HIDE_PARTS,
+    crate::job_tree::SHOW_PARTS,
+    crate::job_tree::HIDE_OPERATIONS,
+    crate::job_tree::SHOW_OPERATIONS,
+    crate::job_tree::HIDE_PROPERTIES,
+    crate::job_tree::SHOW_PROPERTIES,
+    crate::job_tree::HIDE_SETUP,
+    crate::job_tree::SHOW_SETUP,
     "Remove preset ",
     // An editor's *Reset all* ("Reset all: operation") and the reset arrow of a changed field
     // ("Reset Step down", M2g.5): the form's fields back to their last applied values.
     "Reset ",
     crate::job_tree::TODO,
+    // The program bar's state (M2g.10): a verdict shows the Verify tab, a failed calculation
+    // the Messages tab.
+    crate::program_bar::VERIFIED,
+    crate::program_bar::VERIFICATION_FAILED,
+    crate::program_bar::CALCULATION_FAILED,
     crate::tool_library::TOOL_ROW,
 ];
 
@@ -600,7 +641,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         ],
         When::UnfocusedOrTree,
     ),
-    // The selected operation or part hidden or shown in the 3D view (M2g.2), as its eye does.
+    // The selected node hidden or shown in the 3D view (M2g.2), as its eye does.
     key(
         PLAIN,
         egui::Key::H,
@@ -609,6 +650,16 @@ pub const SHORTCUTS: &[Shortcut] = &[
             crate::job_tree::SHOW_OP,
             crate::job_tree::HIDE_PART,
             crate::job_tree::SHOW_PART,
+            crate::job_tree::HIDE_STOCK,
+            crate::job_tree::SHOW_STOCK,
+            crate::job_tree::HIDE_PARTS,
+            crate::job_tree::SHOW_PARTS,
+            crate::job_tree::HIDE_OPERATIONS,
+            crate::job_tree::SHOW_OPERATIONS,
+            crate::job_tree::HIDE_PROPERTIES,
+            crate::job_tree::SHOW_PROPERTIES,
+            crate::job_tree::HIDE_SETUP,
+            crate::job_tree::SHOW_SETUP,
         ],
         When::UnfocusedOrTree,
     ),
@@ -639,7 +690,12 @@ pub const SHORTCUTS: &[Shortcut] = &[
         ],
         When::InEditorField,
     ),
-    key(PLAIN, egui::Key::F, &["Fit"], When::Unfocused),
+    key(
+        PLAIN,
+        egui::Key::F,
+        &[crate::view3d::FIT_ALL],
+        When::Unfocused,
+    ),
     key(PLAIN, egui::Key::Num1, &["Top"], When::Unfocused),
     key(PLAIN, egui::Key::Num2, &["Front"], When::Unfocused),
     key(PLAIN, egui::Key::Num3, &["Right"], When::Unfocused),
@@ -724,19 +780,25 @@ pub fn action(label: &str) -> Option<&'static Action> {
 }
 
 /// The areas of the window an action's button may have as its home (D62, architecture §9.1,
-/// "One role per area"): the ribbon holds the tools, the job tree the structure edits.
+/// "One role per area"): the ribbon holds the tools, the job tree the structure edits, the
+/// program bar the selected setup's program's calculation, playback and export (M2g.10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Area {
     Ribbon,
     Tree,
+    ProgramBar,
 }
 
-/// The home of the action labelled `label`, for the actions D62 places (M2f.6): the job tree's
-/// structure edits (a row's bin, eye and switch, the run order) and the ribbon's tools (its buttons and
-/// the strip's). `None` for the rest: an editor's own buttons, the 3D view's and the bottom
-/// panel's controls, windows and prompts. A button of a placed action stands in its home only;
-/// its secondary routes (keys, context menus) are no buttons of an area.
+/// The home of the action labelled `label`, for the actions D62 places (M2f.6, M2g.10): the
+/// job tree's structure edits (a row's bin, eye and switch, the run order), the program bar's
+/// *Calculate setup*, *Calculate all*, *Simulate* and *Export G-code…*, and the ribbon's tools.
+/// `None` for the rest: an editor's own buttons, the 3D view's and the bottom panel's controls,
+/// windows and prompts. A button of a placed action stands in its home only; its secondary
+/// routes (keys, context menus) are no buttons of an area.
 pub fn home(label: &str) -> Option<Area> {
+    if crate::program_bar::ACTIONS.contains(&label) {
+        return Some(Area::ProgramBar);
+    }
     let tree = [
         crate::job_tree::REMOVE_OP,
         crate::job_tree::REMOVE_TOOL,
@@ -748,17 +810,35 @@ pub fn home(label: &str) -> Option<Area> {
         crate::job_tree::SHOW_OP,
         crate::job_tree::HIDE_PART,
         crate::job_tree::SHOW_PART,
+        crate::job_tree::HIDE_STOCK,
+        crate::job_tree::SHOW_STOCK,
+        crate::job_tree::HIDE_PARTS,
+        crate::job_tree::SHOW_PARTS,
+        crate::job_tree::HIDE_OPERATIONS,
+        crate::job_tree::SHOW_OPERATIONS,
+        crate::job_tree::HIDE_PROPERTIES,
+        crate::job_tree::SHOW_PROPERTIES,
+        crate::job_tree::HIDE_SETUP,
+        crate::job_tree::SHOW_SETUP,
     ];
     if tree.iter().any(|p| label.starts_with(p))
         || [crate::job_tree::MOVE_UP, crate::job_tree::MOVE_DOWN].contains(&label)
     {
         return Some(Area::Tree);
     }
-    if crate::ribbon::action_icon(label).is_some() || label == "Open recent" {
+    // The placement picker's cells are drawn, not icon buttons (M2g.14).
+    if crate::ribbon::action_icon(label).is_some()
+        || label == "Open recent"
+        || crate::placement::Preset::all().any(|p| p.label() == label)
+    {
         return Some(Area::Ribbon);
     }
     None
 }
+
+/// The view cube's faces, edges and corners beyond *Top*, *Front*, *Right* and *Iso* (M2g.11,
+/// [`LOCAL`]): each turns the camera and fits, and runs no command.
+pub const VIEW_CUBE: &[&str] = &crate::view3d::view_cube::NEW_NAMES;
 
 /// Whether the button labelled `label` is an action of the table: one that runs commands (a
 /// button, a row, a drop, a gesture), plays back, opens an editor, or is host-local. Every
@@ -768,6 +848,7 @@ pub fn classified(label: &str) -> bool {
         || PLAYBACK.contains(&label)
         || OPENERS.iter().any(|(l, _)| *l == label)
         || LOCAL.contains(&label)
+        || VIEW_CUBE.contains(&label)
         || LOCAL_PREFIXES.iter().any(|p| label.starts_with(p))
 }
 
@@ -804,6 +885,7 @@ mod tests {
         let mut labels: Vec<&str> = ACTIONS.iter().map(|a| a.label).collect();
         labels.extend(OPENERS.iter().map(|(o, _)| *o));
         labels.extend(LOCAL);
+        labels.extend(VIEW_CUBE);
         labels.extend(PLAYBACK);
         labels.extend(ROWS.iter().chain(DROPS).chain(GESTURES).map(|a| a.label));
         let n = labels.len();
@@ -869,12 +951,7 @@ mod tests {
         );
         assert_eq!(text(crate::job_tree::REMOVE_OP).as_deref(), Some("Delete"));
         // The eye's key (M2g.2), for each of its labels, and the In program switch's.
-        for eye in [
-            crate::job_tree::HIDE_OP,
-            crate::job_tree::SHOW_OP,
-            crate::job_tree::HIDE_PART,
-            crate::job_tree::SHOW_PART,
-        ] {
+        for &eye in crate::job_tree::EYES {
             assert_eq!(text(eye).as_deref(), Some("H"));
             assert_eq!(tooltip(&format!("{eye}pocket")), None);
         }
@@ -897,7 +974,7 @@ mod tests {
         );
         assert_eq!(text("Open"), None);
         assert_eq!(
-            with_shortcut(&ctx, "Fit the view", "Fit"),
+            with_shortcut(&ctx, "Fit the view", crate::view3d::FIT_ALL),
             "Fit the view\nShortcut: F"
         );
         // The panels' keys (M2b.9) name both of their buttons.

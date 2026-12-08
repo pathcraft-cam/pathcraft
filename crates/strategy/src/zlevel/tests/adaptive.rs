@@ -429,9 +429,11 @@ fn every_level_of_a_stepped_part_is_cut_within_the_target() {
         offset.toolpath.chains.len()
     );
     // Offset passes slot: that is what the adaptive passes are for. Cut from the stock's edge
-    // inwards at half offset's stepover, the adaptive passes are about twice as long.
+    // inwards at half offset's stepover, the adaptive passes are about three times as long
+    // (offset leaves out its pass along the stock edge, `edge`, and cuts only the corners: 2247
+    // mm against 2593 with it; adaptive 7030).
     assert!(om > 170.0 && am <= target);
-    assert!(al < 3.0 * ol && at < 2.5 * ot);
+    assert!(al < 3.2 * ol && at < 2.5 * ot);
 }
 
 /// Pieces of the passes around the stock that open towards a boss end on one side of its band
@@ -1352,18 +1354,97 @@ fn material_a_level_above_left_uncut_is_kept_off_and_reported() {
         .iter()
         .filter(|d| d.message.contains("more than one step"))
         .collect();
-    assert_eq!(kept.len(), 1, "{:?}", plan.diagnostics);
-    let d = kept[0];
-    eprintln!("{}", d.message);
-    assert_eq!(
-        (d.severity, d.code),
-        (Severity::Warning, code::ENGAGEMENT_LIMITED)
-    );
+    // The strip, and on its own a corner piece that joins it by a band thinner than twice
+    // COLUMN_TOL (it does not count as one column with it, `staying`).
     assert!(
-        d.message.contains("on the levels from z = 4.4 to 3.001"),
-        "{}",
-        d.message
+        kept.iter()
+            .all(|d| (d.severity, d.code) == (Severity::Warning, code::ENGAGEMENT_LIMITED)),
+        "{:?}",
+        plan.diagnostics
     );
+    assert_eq!(
+        kept.iter()
+            .filter(|d| d.message.contains("on the levels from z = 4.4 to 3.001"))
+            .count(),
+        1,
+        "{:?}",
+        plan.diagnostics
+    );
+    assert!(kept.len() <= 2, "{:?}", plan.diagnostics);
     let (most, _, _) = engagement_in_order(&c, &plan, &lv, &|z| layer(&c, &STRIP, z));
     assert!(most <= pathcraft_job::ADAPTIVE_TARGET_DEG);
+}
+
+/// Two pieces a level left that lie closer than twice their growth are kept off as one: grown
+/// one by one they overlapped, and the difference with the face could not close a boundary
+/// (corpus 17 at stepover 0.15 and step-down 0.5). Pieces further apart stay apart.
+#[test]
+fn pieces_kept_off_that_grow_into_one_another_are_kept_off_as_one() {
+    use crate::zlevel::adaptive::off;
+    let face = rect((0.0, 0.0, 20.0, 20.0));
+    for (gap, holes) in [(0.004, 1), (0.03, 2), (2.0, 2)] {
+        let keep = [
+            rect((5.0, 5.0, 10.0 - gap / 2.0, 15.0)),
+            rect((10.0 + gap / 2.0, 5.0, 15.0, 15.0)),
+        ];
+        let parts = off(&face, &keep).unwrap();
+        assert_eq!(parts.len(), 1, "gap {gap}");
+        assert_eq!(parts[0].holes().len(), holes, "gap {gap}");
+        // The face less the pieces and a band at most twice COLUMN_TOL wide round them.
+        let kept = 400.0 - parts[0].area();
+        let pieces = 2.0 * 10.0 * (5.0 - gap / 2.0);
+        assert!(kept >= pieces - 1e-9, "gap {gap}: {kept} < {pieces}");
+        assert!(
+            kept <= pieces + 2.0 * 40.0 * 0.01 + 0.2,
+            "gap {gap}: {kept}"
+        );
+    }
+}
+
+/// What stays standing in the pieces a level above left and the parts kept off them share no
+/// area: a spike of a piece thinner than twice COLUMN_TOL is left out of the opened piece the
+/// parts are kept off, so it falls to a part, and it is not counted as staying too. Counted
+/// both ways, the material the levels left overlapped itself, and the next boolean operation
+/// failed to close a boundary (corpus 17 at z = -14 with the closed plan kept there, #437).
+#[test]
+fn what_stays_and_the_parts_kept_off_it_share_no_area() {
+    use crate::zlevel::adaptive::off;
+    use crate::zlevel::adaptive::staying;
+    let face = rect((0.0, 0.0, 20.0, 20.0));
+    // A block with a spike 0.004 mm wide and 3 mm long on its top.
+    let piece = Region::new(
+        Polyline::new(
+            [
+                (5.0, 5.0),
+                (10.0, 5.0),
+                (10.0, 10.0),
+                (7.502, 10.0),
+                (7.502, 13.0),
+                (7.498, 13.0),
+                (7.498, 10.0),
+                (5.0, 10.0),
+            ]
+            .iter()
+            .map(|&(x, y)| Vertex::line(Vec2::new(x, y)))
+            .collect(),
+            true,
+        )
+        .unwrap(),
+        vec![],
+    )
+    .unwrap();
+    let keep = [piece];
+    let stays = staying(std::slice::from_ref(&face), &keep).unwrap();
+    let parts = off(&face, &keep).unwrap();
+    assert!(!stays.is_empty() && !parts.is_empty());
+    let area = |rs: &[Region]| rs.iter().map(Region::area).sum::<f64>();
+    for part in &parts {
+        let outside =
+            pathcraft_geom::difference(&stays, std::slice::from_ref(part), OffsetLimits::default())
+                .unwrap();
+        let shared = area(&stays) - area(&outside);
+        assert!(shared.abs() <= 1e-12, "{shared} mm² shared with a part");
+    }
+    // The block stays, less a band at most COLUMN_TOL deep at its corners; the spike does not.
+    assert!((area(&stays) - 25.0).abs() <= 1e-3, "{}", area(&stays));
 }

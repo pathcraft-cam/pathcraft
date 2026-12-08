@@ -8,7 +8,8 @@
 //! M2c.9: it holds buttons only, no field, drop-down or checkbox; the machine of a new job is
 //! changed on the Machine node, a part's units in its inspector, and no path is typed.
 //! M2d.3: no notes under or beside its buttons (what they said is in the tooltips), and no
-//! button that only selects a node of the job tree.
+//! button that only selects a node of the job tree. M2g.10: no strip, no Export tab and no
+//! Calculate group; the program's actions are the program bar's (`program_bar_tests.rs`).
 
 use crate::RibbonTab;
 use crate::Shell;
@@ -106,7 +107,7 @@ fn check_groups(h: &mut Harness<'_, Shell>) {
     for tab in RibbonTab::ALL {
         open_tab(h, tab);
         let band = band(h);
-        let names = groups(tab, setups(h));
+        let names = groups(tab);
         let rects: Vec<Rect> = names
             .iter()
             .map(|name| {
@@ -154,20 +155,20 @@ fn each_tab_shows_its_groups_with_its_entry_point_first() {
     check_groups(&mut h);
     // Add 3D is there exactly when the job format has 3D operation kinds.
     let three_d = OP_KINDS.iter().any(|(k, _)| KINDS_3D.contains(k));
-    assert_eq!(groups(RibbonTab::Toolpaths, 2).contains(&"Add 3D"), three_d);
+    assert_eq!(groups(RibbonTab::Toolpaths).contains(&"Add 3D"), three_d);
     // The run order is the job tree's (M2c.7): no Order group, no buttons for it, with an
-    // operation selected too.
-    for setups in [1, 2] {
-        assert!(!groups(RibbonTab::Toolpaths, setups).contains(&"Order"));
-    }
+    // operation selected too. Calculating is the program bar's (M2g.10): no Calculate group.
+    assert!(!groups(RibbonTab::Toolpaths).contains(&"Order"));
+    assert!(!groups(RibbonTab::Toolpaths).contains(&"Calculate"));
     Script::new(&mut h).click("Operation pocket");
     open_tab(&mut h, RibbonTab::Toolpaths);
     for label in ["Order", "Move up", "Move down", "Remove operation"] {
         assert!(h.query_by_label(label).is_none(), "{label}");
     }
-    // Verifying a file from elsewhere is a CLI command until the app has it (M2b.19).
-    assert_eq!(groups(RibbonTab::Export, 1), ["Output"]);
-    open_tab(&mut h, RibbonTab::Export);
+    // The tabs are Job, Geometry and Toolpaths: exporting is the program bar's (M2g.10), and
+    // verifying a file from elsewhere a CLI command until the app has it (M2b.19).
+    let tabs: Vec<&str> = RibbonTab::ALL.iter().map(|t| t.label()).collect();
+    assert_eq!(tabs, ["Job", "Geometry", "Toolpaths"]);
     assert!(h.query_by_label("Verify a file").is_none());
     assert!(h.query_by_label_contains("pathcraft-cli verify").is_none());
 }
@@ -203,9 +204,8 @@ fn every_ribbon_button_says_what_it_does_and_which_commands_it_runs() {
     let mut seen = std::collections::BTreeSet::new();
     check_help(&mut harness(shell()), &mut seen);
     check_help(&mut calculated(), &mut seen);
-    // The ribbon's buttons, all of them seen: the strip and every group.
+    // The ribbon's buttons, all of them seen: every group.
     for label in [
-        "Calculate all",
         "New job",
         "Open…",
         "Open recent",
@@ -221,9 +221,12 @@ fn every_ribbon_button_says_what_it_does_and_which_commands_it_runs() {
         "Add profile",
         "Add pocket",
         "Add drill",
-        "Export G-code…",
     ] {
         assert!(seen.contains(label), "{label}: {seen:?}");
+    }
+    // The program's actions are the program bar's (M2g.10).
+    for label in crate::program_bar::ACTIONS {
+        assert!(!seen.contains(label), "{label}: {seen:?}");
     }
     // Only opening a tab of the bottom panel is no tool (D62, M2f.1): the Program node links
     // to its Verify tab, the ribbon does not.
@@ -291,7 +294,7 @@ fn in_ribbon<'a>(
 
 /// The buttons that run no command open a window (the tool library's, the preferences'): none
 /// only selects a node of the job tree (M2d.3) or only opens a tab of the bottom panel (D62,
-/// M2f.1); Simulate is the 3D view's, under its name.
+/// M2f.1); Simulate is the program bar's, under its name (M2g.10).
 #[test]
 fn the_ribbon_opens_the_library_and_plays_back() {
     let mut h = calculated();
@@ -310,12 +313,12 @@ fn the_ribbon_opens_the_library_and_plays_back() {
     assert!(!h.state().library_window_open());
 
     assert_eq!(h.state().log().len(), before, "a button ran a command");
-    // Simulate is the 3D view's alone (D62, M2f.6): no ribbon tab plays back.
+    // Simulate is the program bar's alone (D62, M2g.10): no ribbon tab plays back.
     assert!(
-        h.query_all_by_label(crate::view3d::SIMULATE).all(|n| !h
+        h.query_all_by_label(crate::view3d::SIMULATE).all(|n| h
             .state()
             .regions()
-            .ribbon
+            .program_bar
             .contains_rect(n.rect()))
     );
     assert!(h.state().view().playback().is_none());
@@ -349,10 +352,12 @@ fn the_ribbon_keeps_its_height_and_shows_icons_alone_below_1100_px() {
     // Whether the buttons show their texts: none below 1100 px, every tab's from 1250 px. The
     // Job tab, with its Preferences group (M2c.4), may need either in between (it fits without
     // a job, not with a calculated one), and so may the Toolpaths tab with its operation kinds
-    // (engraving, chamfer and V-carving among them): `None`, either way.
+    // (engraving, chamfer and V-carving among them), up to 1600 px since the Add laser group
+    // (M5.13): `None`, either way.
     let texts_at = |size: [f32; 2], tab: RibbonTab| match size[0] {
         w if w < theme::size::RIBBON_COMPACT => Some(false),
-        w if w < 1250.0 && matches!(tab, RibbonTab::Job | RibbonTab::Toolpaths) => None,
+        w if w < 1250.0 && tab == RibbonTab::Job => None,
+        w if w < 1600.0 && tab == RibbonTab::Toolpaths => None,
         _ => Some(true),
     };
     for size in [
@@ -372,7 +377,7 @@ fn the_ribbon_keeps_its_height_and_shows_icons_alone_below_1100_px() {
                     (ribbon.height() - theme::size::RIBBON_PANEL).abs() < 0.5,
                     "{at}: {ribbon:?}"
                 );
-                let names: Vec<Rect> = groups(tab, setups(&h))
+                let names: Vec<Rect> = groups(tab)
                     .iter()
                     .map(|name| {
                         h.query_all_by_label(name)
@@ -436,7 +441,6 @@ fn the_job_status_is_in_the_status_bar_not_the_ribbon() {
         regions.status_bar
     );
     assert!(!regions.ribbon.intersects(node.rect()), "{:?}", node.rect());
-    open_tab(&mut h, RibbonTab::Export);
     let wrote = "Wrote the program: /a/very/long/path/to/the/workshop/share/for/the/small/router/\
                  in/the/back/room/07-pocket-rect.nc (T1, 169 lines)";
     h.state_mut().panel.last_export = Some(Ok(wrote.to_owned()));
@@ -453,19 +457,8 @@ fn the_job_status_is_in_the_status_bar_not_the_ribbon() {
     );
 }
 
-/// Before a calculation there is nothing to play back, and the 3D view's Simulate says so.
-#[test]
-fn simulate_waits_for_a_calculation() {
-    let mut h = harness(shell());
-    let node = h.get_by_label(crate::view3d::SIMULATE);
-    assert!(node.accesskit_node().is_disabled());
-    node.hover();
-    h.run();
-    h.get_by_label("Calculate the program first");
-}
-
 /// M2b.19 (review R4): one button in the accent per state, the state's next step, on the tab
-/// it is on (the strip's Calculate all on every tab), none on the others: New job while no job
+/// it is on (the program bar's on every tab, M2g.10), none on the others: New job while no job
 /// is open, Import part… while the job has no part, Calculate all while something is out of
 /// date, Export G-code… once the program is verified. A disabled button is never the accent.
 #[test]
@@ -481,7 +474,7 @@ fn one_primary_button_per_state() {
                 vec![]
             };
             assert_eq!(drawn, want, "{tab:?}");
-            assert_eq!(h.state().ribbon_primary(), Some(primary), "{tab:?}");
+            assert_eq!(h.state().primary(), Some(primary), "{tab:?}");
         }
     };
     // With a file dialog, so that the dialog buttons are enabled.
@@ -506,7 +499,7 @@ fn one_primary_button_per_state() {
 
     let mut s = Script::new(&mut h);
     s.click("Calculate all");
-    check(&mut h, "Export G-code…", Some(RibbonTab::Export));
+    check(&mut h, "Export G-code…", None);
 
     // An edit makes the program out of date: Calculate all again.
     let mut s = Script::new(&mut h);
@@ -517,7 +510,7 @@ fn one_primary_button_per_state() {
 
     // Without a machine library New job is disabled, and no button is in the accent.
     let mut h = harness(shell());
-    assert_eq!(h.state().ribbon_primary(), Some("New job"));
+    assert_eq!(h.state().primary(), Some("New job"));
     assert!(h.get_by_label("New job").accesskit_node().is_disabled());
     for tab in RibbonTab::ALL {
         open_tab(&mut h, tab);
@@ -537,8 +530,7 @@ const INPUTS: [Role; 7] = [
     Role::SpinButton,
 ];
 
-/// The input widgets in the ribbon's region (its tabs, the strip and the selected tab's
-/// groups) on every tab, by role and label, in the state `h` is in.
+/// The input widgets in the ribbon's region (its tabs and the selected tab's groups) on every tab, by role and label, in the state `h` is in.
 fn ribbon_inputs(h: &mut Harness<'_, Shell>) -> Vec<String> {
     // Nothing selected: a long editor scrolled down in the inspector keeps the accessibility
     // nodes of its fields above the panel, over the ribbon's region.
@@ -746,26 +738,6 @@ fn a_part_comes_in_its_files_units_and_its_inspector_changes_them() {
     assert_eq!(units(&s, 1).as_deref(), Some("inch"));
 }
 
-/// M2b.19 (review R3): with one setup the strip's Calculate all is the Toolpaths tab's
-/// Calculate setup, so the tab has no Calculate group; with two it has, for the active setup.
-#[test]
-fn calculate_setup_shows_with_more_than_one_setup() {
-    let mut h = calculated();
-    open_tab(&mut h, RibbonTab::Toolpaths);
-    assert!(h.query_by_label("Calculate setup").is_none());
-    assert!(!groups(RibbonTab::Toolpaths, 1).contains(&"Calculate"));
-    let mut s = Script::new(&mut h);
-    s.click("Job");
-    s.click("Add setup");
-    crate::harness::fill_new_setup(&mut s, "second", [10, 10, 10]);
-    s.click("Add the setup");
-    s.click("Toolpaths");
-    assert_eq!(setups(&h), 2);
-    let node = h.get_by_label("Calculate setup");
-    assert!(!node.accesskit_node().is_disabled());
-    check_groups(&mut h);
-}
-
 /// The texts that stood under or beside ribbon buttons before M2d.3, now in their tooltips.
 const OLD_NOTES: [&str; 11] = [
     "(change it on the Machine node)",
@@ -802,7 +774,7 @@ fn the_ribbon_holds_no_notes() {
     for (job, mut h) in [("no job", harness(shell())), ("calculated", calculated())] {
         for tab in RibbonTab::ALL {
             open_tab(&mut h, tab);
-            let names = groups(tab, setups(&h));
+            let names = groups(tab);
             let states: Vec<String> = band_texts(&h)
                 .into_iter()
                 .filter(|t| !names.contains(&t.as_str()))
@@ -835,7 +807,7 @@ fn the_ribbon_holds_no_notes() {
     }
     let simulate = crate::harness::description(&h2, crate::view3d::SIMULATE);
     assert!(
-        simulate.contains("the bar at the foot of the 3D view"),
+        simulate.contains("the playback bar over the canvas"),
         "{simulate}"
     );
     assert!(

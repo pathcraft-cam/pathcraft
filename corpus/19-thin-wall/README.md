@@ -9,6 +9,5 @@ The M3 exit criterion's test
 `zlevel_roughing_leaves_0_3_mm_allowance_on_every_corpus_3d_part_with_no_gouge`
 (`crates/engine/src/corpus_3d_tests.rs`) measures the allowance exactly against the mesh.
 
-As on `18-stepped-bosses`, the oracle reports the outermost 0.05 mm strip of the allowance
-beside the wall as leftover up to the wall's height (the target's half-cell blind spot); the
-floors hold these warnings as measured.
+As on `18-stepped-bosses`, the 0.3 mm left beside the wall is part of the target (D84), and the
+floors hold the run at no leftover and full coverage.

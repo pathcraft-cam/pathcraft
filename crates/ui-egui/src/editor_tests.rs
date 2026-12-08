@@ -793,6 +793,63 @@ fn an_engraving_is_added_from_the_ribbon() {
     assert!(h.state().tree_row("Operation lettering").is_some());
 }
 
+/// The Toolpaths tab adds a laser line (M5.13) to a job with a laser on a machine with one: its
+/// editor chooses among the job's lasers and shows the power, the passes and the focus step,
+/// the burn and focus feeds and the focus height, and none of a cutter's fields (a spindle
+/// speed, a bottom, a step down, an entry, leads); the operation it adds burns with the laser,
+/// with `rpm` 0.
+#[test]
+fn a_laser_line_is_added_from_the_ribbon() {
+    let mut h = ui(shell_with(files()));
+    let mut job = expected_pocket_job();
+    job["machine"] = json!({ "inline": serde_json::from_str::<Value>(include_str!(
+        "../../../machines/generic-grbl-dc-laser-400x400.json"
+    ))
+    .unwrap() });
+    job["lasers"] = json!([{ "id": "diode",
+        "laser": { "name": "5 W diode", "spot_d": 0.2, "focus_distance": 20 } }]);
+    job["setups"][0]["operations"] = json!([]);
+    let opened = h.state_mut().edit("job.open", json!({ "job": job }));
+    assert!(opened.is_some(), "{:?}", h.state().problem_lines());
+    h.run();
+    click(&mut h, "Toolpaths");
+    click(&mut h, "Add laser line");
+    for (label, text) in [
+        ("Operation name", "outline"),
+        ("Power (× full)", "0.9"),
+        ("Passes", "3"),
+        ("Focus step (mm)", "1"),
+        ("Burn feed (mm/min)", "300"),
+        ("Focus feed (mm/min)", "300"),
+    ] {
+        type_into(&mut h, label, text);
+    }
+    if h.query_by_label("Focus height (mm)").is_none() {
+        click(&mut h, "Advanced operation fields");
+    }
+    assert!(h.query_by_label("Focus height (mm)").is_some());
+    for absent in [
+        "Spindle (rpm)",
+        "Bottom (mm)",
+        "Step down (mm)",
+        "Entry",
+        "Lead-in",
+        "Retract",
+    ] {
+        assert!(h.query_by_label(absent).is_none(), "{absent}");
+    }
+    click(&mut h, "Add the operation");
+    let op = &h.state().job().unwrap()["setups"][0]["operations"][0];
+    assert_eq!(op["id"], "outline", "{:?}", h.state().problem_lines());
+    assert_eq!(op["tool"], "diode");
+    assert_eq!(
+        op["kind"],
+        json!({ "laser_line": { "power": 0.9, "passes": 3, "focus_step": 1.0 } })
+    );
+    assert_eq!(op["feeds"]["rpm"].as_f64(), Some(0.0));
+    assert!(h.state().tree_row("Operation outline").is_some());
+}
+
 // --- Forms without a window ---------------------------------------------------------------
 
 fn entry_field() -> Vec<Field> {

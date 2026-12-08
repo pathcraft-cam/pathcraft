@@ -225,6 +225,35 @@ pub(crate) fn open_example() -> Vec<Call> {
     vec![open_call()]
 }
 
+/// The docs' job with a V-carving (`carve`, a 90° V-bit on a drawing) in place of the facing,
+/// opened inline.
+fn open_vcarve_example() -> Vec<Call> {
+    let job = crate::commands::job::example_job_with(|j| {
+        j["tools"][0] = json!({
+            "id": "v90",
+            "tool": {
+                "number": 2, "name": "90 degree V-bit",
+                "cutter": { "kind": "vbit", "d": 12.7, "angle": 90, "tip_d": 0 },
+                "flute_length": 12, "shank_d": 6.35, "stickout": 30, "gauge_length": 70,
+                "flutes": 2, "center_cutting": true
+            }
+        });
+        j["parts"][0] = json!({
+            "id": "sign",
+            "source": { "path": "sign.dxf", "sha256": "0".repeat(64), "format": "dxf" }
+        });
+        j["setups"][0]["operations"][0] = json!({
+            "id": "carve", "tool": "v90", "geometry": { "part": "sign" },
+            "kind": { "vcarve": {} },
+            "feeds": { "rpm": 18000, "cut": 600, "plunge": 300 }
+        });
+    });
+    vec![Call {
+        command: "job.open".into(),
+        params: json!({ "job": job }),
+    }]
+}
+
 pub struct New;
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -860,6 +889,29 @@ impl Command for OpUpdate {
                         "changed": ["/setups/0/operations/0/feeds/cut"],
                         "modified": true, "undo": 1, "redo": 0
                     }))),
+                },
+                Example {
+                    title: "A V-carving whose walls meet the outline 1.5 mm below the stock \
+                            top (an inlay's plug)"
+                        .into(),
+                    before: open_vcarve_example(),
+                    params: json!({
+                        "id": "carve",
+                        "changes": { "kind": { "vcarve": { "start_depth": 1.5 } } }
+                    }),
+                    expect: Expect::Ok(Some(json!({
+                        "changed": ["/setups/0/operations/0/kind/vcarve/start_depth"],
+                        "modified": true, "undo": 1, "redo": 0
+                    }))),
+                },
+                Example {
+                    title: "A negative start depth is rejected".into(),
+                    before: open_vcarve_example(),
+                    params: json!({
+                        "id": "carve",
+                        "changes": { "kind": { "vcarve": { "start_depth": -1 } } }
+                    }),
+                    expect: Expect::Error(code::INVALID_JOB.into()),
                 },
                 Example {
                     title: "A negative stepover is rejected".into(),

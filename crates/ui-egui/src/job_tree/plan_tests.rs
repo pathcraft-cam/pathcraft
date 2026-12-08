@@ -44,8 +44,9 @@ fn status(h: &Harness<'_, Shell>, op: &str) -> Option<OpStatus> {
     h.state().op_status(op)
 }
 
-/// A feed changes no plan: both operations stay verified, the program is to verify, and the
-/// job's status, the ribbon and the program's row say so.
+/// A feed changes no facing pass's plan (only adaptive Z-level reads the feeds,
+/// `strategy::reads_feed_cap`): both operations stay verified, the program is to verify, and
+/// the job's status, the ribbon and the program's row say so.
 #[test]
 fn a_feed_change_leaves_the_operations_and_makes_the_program_to_verify() {
     let mut h = calculated();
@@ -75,7 +76,7 @@ fn a_feed_change_leaves_the_operations_and_makes_the_program_to_verify() {
         "{}",
         h.state().job_status()
     );
-    assert_eq!(h.state().ribbon_primary(), Some("Calculate all"));
+    assert_eq!(h.state().primary(), Some("Calculate all"));
     // Export still recalculates first (D61).
     assert!(matches!(
         h.state().export_block(),

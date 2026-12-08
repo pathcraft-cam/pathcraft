@@ -329,6 +329,10 @@ pub const PART_EFFECTS: &[(&str, &str)] = &[
     ),
     // The oracle's warnings: the program is written.
     (
+        "part_not_held",
+        "The part would come loose during cutting and can be thrown at the tool.",
+    ),
+    (
         "engagement_over_target",
         "The tool cuts with more of its edge in the material than the operation planned, which \
          loads the tool more than its feed was chosen for.",

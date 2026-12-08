@@ -140,7 +140,8 @@ struct Section<'a> {
 /// The cutter grown by `a` in every direction (its Minkowski sum with a ball of radius `a`): a
 /// ball stays a ball, a bull-nose keeps its flat and grows its corner, a flat end mill becomes a
 /// bull-nose with corner `a`. Its lowest point lies `a` below the tip of the cutter it grows.
-/// `None` for a cone kind grown by more than 0: a cone rounded at its tip edge is no cutter kind.
+/// `None` for a cone kind grown by more than 0: a cone rounded at its tip edge is no cutter kind;
+/// and for a thread mill, which the drop-cutter refuses anyway (`Cutter::is_undercut`).
 pub fn grow(c: Cutter, a: f64) -> Option<Cutter> {
     if a <= 0.0 {
         return Some(c);
@@ -155,7 +156,10 @@ pub fn grow(c: Cutter, a: f64) -> Option<Cutter> {
             d: d + 2.0 * a,
             r: r + a,
         }),
-        Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. } => None,
+        Cutter::Vbit { .. }
+        | Cutter::Chamfer { .. }
+        | Cutter::Engraver { .. }
+        | Cutter::ThreadMill { .. } => None,
     }
 }
 
@@ -185,6 +189,26 @@ pub fn widen(c: Cutter, h: f64) -> Cutter {
             d: d + 2.0 * h,
             angle,
             tip_flat: tip_flat + 2.0 * h,
+        },
+        // Teeth and neck move out by h together; the form, crest and pitch stay.
+        Cutter::ThreadMill {
+            d,
+            form_angle,
+            crest_flat,
+            crest_r,
+            teeth,
+            pitch,
+            neck_d,
+            neck_len,
+        } => Cutter::ThreadMill {
+            d: d + 2.0 * h,
+            form_angle,
+            crest_flat,
+            crest_r,
+            teeth,
+            pitch,
+            neck_d: neck_d + 2.0 * h,
+            neck_len,
         },
     }
 }

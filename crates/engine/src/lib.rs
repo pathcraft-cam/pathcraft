@@ -21,6 +21,7 @@ pub mod commands;
 pub mod cycle_time;
 pub mod edit;
 pub mod explain;
+mod laser;
 mod load;
 pub mod nesting;
 pub use load::PartGeom;
@@ -28,6 +29,7 @@ pub mod parts_cache;
 mod pipeline;
 pub mod plan_cache;
 pub mod play;
+pub mod pose;
 pub mod preview;
 pub mod reuse;
 pub mod sha256;
@@ -493,7 +495,12 @@ mod explain_tests;
 mod laser_post_tests;
 
 #[cfg(test)]
+mod laser_ops_tests;
+
+#[cfg(test)]
 mod part_transform_tests;
+#[cfg(test)]
+mod pose_tests;
 
 #[cfg(test)]
 mod step_tests;
@@ -539,6 +546,8 @@ mod engagement_tests;
 #[cfg(test)]
 mod engrave_tests;
 #[cfg(test)]
+mod hemisphere_offset_tests;
+#[cfg(test)]
 mod isolation_tests;
 #[cfg(test)]
 mod laser_tests;
@@ -550,3 +559,5 @@ mod projected_tests;
 mod reuse_tests;
 #[cfg(test)]
 mod vcarve_tests;
+#[cfg(test)]
+mod zlevel_morph_tests;

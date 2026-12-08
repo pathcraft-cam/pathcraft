@@ -157,6 +157,9 @@
             "bottom": -2,
             "allowance_xy": 1.1547005383792515,
             "step_down": 1
+          },
+          "linking": {
+            "retract": "keep_down"
           }
         },
         {
@@ -172,13 +175,16 @@
           },
           "feeds": {
             "rpm": 24000,
-            "cut": 200,
-            "plunge": 80
+            "cut": 576,
+            "plunge": 172
           },
           "heights": {
             "bottom": -2,
             "allowance_xy": 1.1547005383792515,
             "step_down": 0.5
+          },
+          "linking": {
+            "retract": "keep_down"
           }
         },
         {

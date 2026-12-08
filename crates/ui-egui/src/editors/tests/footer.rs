@@ -1,7 +1,9 @@
 //! M2d.6, short editor buttons (UI review 3): the footer shows *Apply*, *Reset all* and
 //! *Close* (M2g.5; a new item's *Add* in place of *Apply*) while their accessibility names stay
 //! specific ("Apply operation", "Reset all: setup", "Close setup"), so that editors drawn
-//! together and the tests keep them apart.
+//! together and the tests keep them apart. *Apply* and *Reset all* show only while the form
+//! holds unsaved changes (a new item's *Add* always, *Reset all* also while the geometry is
+//! chosen); the job's own editor unchanged shows no button.
 //! An item is deleted by the bin on its row in the job tree, never in its editor (D62, M2f.2).
 
 use super::*;
@@ -46,10 +48,11 @@ fn ran(h: &Harness<'_, Shell>, from: usize) -> Vec<(String, Value)> {
         .collect()
 }
 
-/// Every editor's footer shows one word per button ("Reset all" two) and names each button
-/// specifically: an existing item's *Apply*, *Reset all* and *Close*, a new item's *Add*,
-/// *Reset all* and *Close*, the job's own editor *Apply* and *Reset all* (nothing to close to);
-/// none has *Delete* (D62, M2f.2: the job tree deletes).
+/// Every editor's footer shows one word per button and names each button specifically.
+/// Unchanged, an existing item's shows *Close* alone, a new item's *Add* and *Close*, the job's
+/// own editor no button (nothing to apply, reset or close to); none has *Delete* (D62, M2f.2:
+/// the job tree deletes). The texts of *Apply* and *Reset all* are checked where they show,
+/// in [`two_editors_side_by_side_keep_distinct_names`].
 #[test]
 fn the_footer_shows_short_texts_under_specific_names() {
     let mut h = pocket_job();
@@ -94,10 +97,20 @@ fn the_footer_shows_short_texts_under_specific_names() {
             click(&mut h, label);
         }
         let first = |name: &str| short_text(name).to_owned();
-        assert_eq!(shown_text(&h, apply), [first(apply)], "{apply}");
+        if new {
+            assert_eq!(shown_text(&h, apply), [first(apply)], "{apply}");
+        } else {
+            assert!(
+                h.query_by_label(apply).is_none(),
+                "{apply} with nothing to apply"
+            );
+        }
         assert_eq!(shown_text(&h, close), ["Close"], "{close}");
         let reset = reset_label(close);
-        assert_eq!(shown_text(&h, &reset), [RESET_ALL], "{reset}");
+        assert!(
+            h.query_by_label(&reset).is_none(),
+            "{reset} with nothing to reset"
+        );
         assert!(
             h.query_by_label_contains("Delete").is_none(),
             "an editor has no Delete ({apply})"
@@ -110,13 +123,20 @@ fn the_footer_shows_short_texts_under_specific_names() {
     assert_eq!(short_text("Apply operation"), "Apply");
     assert_eq!(short_text("Add the operation"), "Add");
     assert_eq!(short_text("Close new tool"), "Close");
-    // The job's own editor (nothing selected, M2c.9): no Close.
+    // The job's own editor (nothing selected, M2c.9): no Close, and unchanged no Apply or
+    // Reset all (the owner's testing); a change brings them.
     let mut s = Script::new(&mut h);
     crate::harness::click_tree_space(&mut s);
-    assert_eq!(shown_text(&h, crate::editors::APPLY_JOB), ["Apply"]);
-    assert_eq!(shown_text(&h, "Reset all: job"), [RESET_ALL]);
+    h.get_by_label(SAVED);
+    assert!(h.query_by_label(crate::editors::APPLY_JOB).is_none());
+    assert!(h.query_by_label("Reset all: job").is_none());
     assert!(h.query_by_label("Close job").is_none());
     assert!(h.query_by_label_contains("Delete").is_none());
+    type_into(&mut h, "Job name", "renamed");
+    assert_eq!(shown_text(&h, crate::editors::APPLY_JOB), ["Apply"]);
+    assert_eq!(shown_text(&h, "Reset all: job"), [RESET_ALL]);
+    click(&mut h, "Reset all: job");
+    assert!(h.query_by_label(crate::editors::APPLY_JOB).is_none());
 }
 
 const BLOCK_STL: &[u8] = include_bytes!("../../../../../corpus/01-block/part.stl");
@@ -183,7 +203,12 @@ fn the_bin_removes_each_kind_with_its_command_and_undo_restores_it() {
             "job.edit",
             "Stock size (mm) x",
         ),
-        ("Part block", "Remove part block", "job.edit", "Move (mm) x"),
+        (
+            "Part block",
+            "Remove part block",
+            "job.edit",
+            "Position (mm) x",
+        ),
         (
             "Tool spare",
             "Remove tool spare",
@@ -335,4 +360,108 @@ fn two_editors_side_by_side_keep_distinct_names() {
     let left = h.get_by_label("Close operation").rect();
     let right = h.get_by_label("Apply setup").rect();
     assert!(left.right() < right.left(), "{left:?} {right:?}");
+}
+
+/// The footer pinned to the bottom of a long editor stays exactly in place as the inspector
+/// scrolls, its end included: before, it moved up by the gap under it once the panel was
+/// scrolled all the way down (the owner's testing).
+#[test]
+fn the_pinned_footer_stays_in_place_when_scrolled_to_the_end() {
+    let mut h = pocket_job();
+    click(&mut h, "Operation pocket");
+    h.set_size(egui::vec2(1400.0, 500.0));
+    h.run_steps(10);
+    let name_at_top = h.get_by_label("Operation name").rect().top();
+    let close = |h: &Harness<'_, Shell>| h.get_by_label("Close operation").rect();
+    let at_top = close(&h);
+    let wheel = || egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -200.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: egui::Modifiers::NONE,
+    };
+    // Over the inspector's fields, above the footer.
+    let anchor = at_top.center() - egui::vec2(0.0, 120.0);
+    let mut seen = vec![at_top.top()];
+    for _ in 0..30 {
+        h.hover_at(anchor);
+        h.event(wheel());
+        h.step();
+        seen.push(close(&h).top());
+    }
+    h.run_steps(10);
+    seen.push(close(&h).top());
+    assert!(
+        seen.iter().all(|y| (y - at_top.top()).abs() < 0.5),
+        "the footer moved while scrolling: {seen:?}"
+    );
+    // It was pinned: the inspector scrolled (its first field went out of view).
+    let name = h.get_by_label("Operation name").rect().top();
+    assert!(
+        name < name_at_top - 100.0,
+        "the inspector did not scroll: {name_at_top} → {name}"
+    );
+}
+
+/// Which buttons a footer shows (the owner's testing): *Apply* while the form holds unsaved
+/// changes, a new item's *Add* always; *Reset all* while there are changes or the geometry is
+/// being chosen (it ends that); *Close* wherever the editor has one; while *Close*'s prompt is
+/// open, none.
+#[test]
+fn the_footer_shows_apply_and_reset_all_only_with_something_to_do() {
+    // (changed, choosing, prompting, new, closable) → (apply, reset, close)
+    type Case = ((bool, bool, bool, bool, bool), (bool, bool, bool));
+    let cases: [Case; 9] = [
+        // An existing item's editor.
+        ((false, false, false, false, true), (false, false, true)),
+        ((true, false, false, false, true), (true, true, true)),
+        ((false, true, false, false, true), (false, true, true)),
+        ((true, false, true, false, true), (false, false, false)),
+        // A new item's.
+        ((false, false, false, true, true), (true, false, true)),
+        ((true, false, false, true, true), (true, true, true)),
+        // The job's own editor: nothing to close to.
+        ((false, false, false, false, false), (false, false, false)),
+        ((true, false, false, false, false), (true, true, false)),
+        ((false, true, false, false, false), (false, true, false)),
+    ];
+    for ((changed, choosing, prompting, new, closable), want) in cases {
+        let state = FooterState {
+            changed,
+            elsewhere: 0,
+            locating: false,
+            choosing,
+            prompting,
+        };
+        let buttons = FooterButtons {
+            apply: if new {
+                "Add the operation"
+            } else {
+                "Apply operation"
+            },
+            close: if new {
+                "Close new operation"
+            } else {
+                "Close operation"
+            },
+            closable,
+            new,
+        };
+        let drawn = buttons.clone();
+        let mut h = crate::harness::egui_kittest::Harness::builder()
+            .with_size(egui::vec2(600.0, 200.0))
+            .build_ui(move |ui| {
+                crate::theme::apply(ui.ctx());
+                let top = ui.cursor().top();
+                footer_ui(ui, "op:a", top, state, &drawn);
+            });
+        h.run();
+        let got = (
+            h.query_by_label(buttons.apply).is_some(),
+            h.query_by_label(&reset_label(buttons.close)).is_some(),
+            h.query_by_label(buttons.close).is_some(),
+        );
+        assert_eq!(got, want, "{state:?} {buttons:?}");
+    }
 }

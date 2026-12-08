@@ -214,7 +214,7 @@ fn the_buttons_say_why_they_are_disabled() {
     h.get_by_label(no_part);
     // The part's editor holding a value not applied: the step would replace it.
     Script::new(&mut h).click("Part block");
-    Script::new(&mut h).type_into("Move (mm) x", "5");
+    Script::new(&mut h).type_into("Position (mm) x", "5");
     assert_eq!(
         h.state().arrange_why_not(TURN_Z).err().as_deref(),
         Some("Apply the part's changed fields first (Apply part)")
@@ -375,9 +375,8 @@ fn escape_cancel_and_clicks_off_the_part_change_nothing() {
     Script::new(&mut h).click("Part block");
     Script::new(&mut h).click(LAY_FLAT);
     let top = crate::harness::face_pos(h.state_mut(), "block", [0.0, 0.0, 1.0]).unwrap();
-    h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Part")
-        .click();
-    h.run();
+    // The Parts group's eye hides every part's body.
+    Script::new(&mut h).click(crate::job_tree::HIDE_PARTS);
     Script::new(&mut h).click_at("click the hidden top", top, egui::Modifiers::NONE);
     assert_eq!(ran_since(&h, from), []);
     assert!(

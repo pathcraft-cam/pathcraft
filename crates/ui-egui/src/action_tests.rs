@@ -129,12 +129,15 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         s.click_at("click a contour in the 3D view", pos, egui::Modifiers::NONE);
         s.click(DONE);
         assert!(s.shell().geometry_mode().is_none());
-        s.click("Apply operation");
+        // The contour chosen is the one it had: nothing to apply, so no Apply.
+        assert!(crate::harness::Queryable::query_by_label(&*s.h, "Apply operation").is_none());
     }
 
-    // The part's placement presets (M2b.16), on the picker (M2c.8): each moves the drawing on
-    // the 80 × 60 × 15 mm stock, the last back to (10, 10, 15) where the pocket job has it.
+    // The part's placement presets (M2b.16), on the picker (M2c.8) of the Geometry tab's Place
+    // group (M2g.14): each moves the drawing on the 80 × 60 × 15 mm stock, the last back to
+    // (10, 10, 15) where the pocket job has it.
     s.click("Part plate");
+    s.click("Geometry");
     {
         use crate::placement::*;
         for label in [
@@ -351,8 +354,6 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         egui::Modifiers::NONE,
         egui::Key::P,
     );
-    s.click(crate::job_tree::IN_PROGRAM);
-    s.click(crate::job_tree::IN_PROGRAM);
     s.click("Hide operation op-1");
     s.key(
         crate::job_tree::SHOW_OP,
@@ -377,7 +378,7 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Apply operation");
     s.click("Geometry");
     s.pick_file("Import part…", BLOCK_PATH);
-    // A second setup with a facing pass: the Toolpaths tab's Calculate setup shows only while
+    // A second setup with a facing pass: the program bar's Calculate setup shows only while
     // the job has more than one setup (M2b.19; with one, Calculate all is the same action).
     s.click("Job");
     s.click("Add setup");
@@ -406,26 +407,27 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Setup top");
     s.choose("Verify against part", "block");
     s.click("Apply setup");
-    // Nothing calculated yet: the Toolpaths tab's Calculate setup (the status bar has no
-    // button, D62).
-    s.click("Toolpaths");
+    // Nothing calculated yet: the program bar's Calculate setup (the status bar has no
+    // button, D62; M2g.10).
     s.click("Calculate setup");
-    // An edit leaves the failing program out of date: the 3D view's empty state calculates
-    // the setup again (M2b.10), then points to the findings.
+    // An edit leaves the failing program out of date: the bar calculates the setup again,
+    // and its verdict points to the findings (no command).
     edit_feed(s, "990");
-    s.click(crate::empty_state::CALCULATE);
-    s.click(crate::empty_state::FINDINGS);
-    // Out of date again: the strip's Calculate all.
+    s.click("Calculate setup");
+    let verdict = s.shell().program_bar().map(|b| b.state).unwrap_or_default();
+    assert!(
+        verdict.starts_with(crate::program_bar::VERIFICATION_FAILED),
+        "{verdict}"
+    );
+    s.click(&verdict);
+    // Out of date again: the bar's Calculate all.
     edit_feed(s, "980");
     s.click("Calculate all");
     // Out of date again: Export asks first (D61); *Recalculate* fails verification and exports
     // nothing.
     edit_feed(s, "970");
-    s.click("Export");
     s.click("Export G-code…");
     s.click(crate::export::RECALCULATE);
-    s.click("Toolpaths");
-    s.click("Calculate setup");
     s.click("Calculate all");
     // Locate on a finding opens playback of the failing program at its step (M2b.13), with
     // the oracle's stocks there; the same from a message at a finding's point.
@@ -465,6 +467,14 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     // flat's mode, a click beside the block that runs nothing, Escape, Cancel, and a click on a
     // face that turns it down; Move / turn's (M2e.7). The block is deleted after.
     s.click("Part block");
+    // The block's anchor (D87, M2g.15): each cell, level and File zero one `job.edit`; the
+    // part's editor reads where the anchor is with `part.pose`.
+    // The levels from the top down first, so each one changes the anchor.
+    let levels = crate::anchor::LEVELS.into_iter().rev();
+    for label in levels.chain(crate::anchor::GRID.into_iter().flatten()) {
+        s.click(label);
+    }
+    s.click(crate::anchor::FILE_ZERO);
     s.click("Geometry");
     for label in crate::arrange::STEPS {
         s.click(label);
@@ -526,7 +536,7 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click(crate::editors::SHOW_GCODE);
     s.click(crate::editors::SHOW_REPORT);
 
-    // Simulate, the 3D view's (D62, M2f.6).
+    // Simulate, the program bar's (M2g.10).
     s.click(crate::view3d::SIMULATE);
     s.click("Close playback");
     s.click("Job");
@@ -546,7 +556,6 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Simulated stock");
     s.click("Close playback");
 
-    s.click("Export");
     dialog.pick("/w/out.nc");
     s.click("Export G-code…");
     // The toast names the file written; *Show folder* asks the file manager (M2b.23).
@@ -805,6 +814,7 @@ fn every_ui_action_maps_to_a_registry_id() {
         let known = crate::actions::action(b).is_some()
             || OPENERS.iter().any(|(o, _)| o == b)
             || LOCAL.contains(&b.as_str())
+            || crate::actions::VIEW_CUBE.contains(&b.as_str())
             || LOCAL_PREFIXES.iter().any(|p| b.starts_with(p))
             || PLAYBACK.contains(&b.as_str())
             || tabs.contains(&b.as_str())
@@ -940,11 +950,11 @@ fn check_session<'a>(
             );
         }
     }
-    for id in READS
-        .iter()
-        .chain(START.iter())
-        .chain([&crate::actions::REFERENCES, &crate::actions::CUT_REGION])
-    {
+    for id in READS.iter().chain(START.iter()).chain([
+        &crate::actions::REFERENCES,
+        &crate::actions::CUT_REGION,
+        &crate::anchor::POSE,
+    ]) {
         assert!(registry.contains(*id), "{id}");
     }
 
@@ -983,8 +993,16 @@ fn check_session<'a>(
             // Choosing an operation's contours reads the area it would cut (M2d.2), changing
             // nothing.
             let cut_region = id == crate::actions::CUT_REGION;
+            // A part's editor reads where its anchor is (M2g.15), changing nothing.
+            let pose = id == crate::anchor::POSE;
             assert!(
-                READS.contains(&id) || named || follow || on_leave || references || cut_region,
+                READS.contains(&id)
+                    || named
+                    || follow
+                    || on_leave
+                    || references
+                    || cut_region
+                    || pose,
                 "step {:?} ran {id}",
                 step.label
             );

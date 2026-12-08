@@ -66,6 +66,7 @@ pub(super) fn regions_at(
     ip.check_axis(axis)?;
     ip.check_tol("section tolerance", tol)?;
     ip.check_stock()?;
+    ip.check_cuts()?;
     if !z.is_finite() {
         return Err(ip.err(
             code::INVALID_VALUE,

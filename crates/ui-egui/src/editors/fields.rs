@@ -52,6 +52,8 @@ pub(crate) struct OpContext {
     pub floor_clearing: Option<Field>,
     /// The display units the defaults and examples are written in (M2c.5).
     pub units: Units,
+    /// The Laser choice's values: the job's laser ids (a laser operation's `tool`, M5.13).
+    pub lasers: Vec<String>,
 }
 
 /// The format's default step down: a quarter of the effective diameter (architecture §3).
@@ -59,6 +61,10 @@ pub(crate) const STEP_DOWN_OF_D: f64 = 0.25;
 /// The format's default distance of a chamfer's tip below the bevel, mm
 /// (`pathcraft_job::CHAMFER_TIP_OFFSET`; the tests compare them).
 pub(crate) const CHAMFER_TIP_OFFSET: f64 = 0.5;
+
+/// The format's default overscan of a laser fill (mm), as `default_text` shows it
+/// (`pathcraft_job::LASER_OVERSCAN`; a test compares them).
+pub(crate) const LASER_OVERSCAN: f64 = 2.0;
 /// The format's default facing overrun beyond the tool radius, mm (architecture §3).
 pub(crate) const OVERRUN_PAST_RADIUS: f64 = 1.0;
 
@@ -287,6 +293,11 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
              the curves of a 2D drawing (DXF or SVG); Z-level roughing, raster finishing and \
              waterline machine a 3D part (STL, STEP or 3MF).",
     );
+
+    // A laser operation (M5.13) has its own form: a laser, no cutter's fields.
+    if matches!(kind, "laser_line" | "laser_fill") {
+        return laser_fields(kind, c, part, selection, select_geometry);
+    }
 
     // The kind's own fields: (essential, advanced).
     let dir_at = |at: &str| {
@@ -771,6 +782,16 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                         operation, which the buttons below add. What still stands on the floor \
                         when the bit comes is a warning with its place.",
                     ),
+                Field::num("Start depth (mm)", &format!("{k}/start_depth"))
+                    .default_text(&c.units.num(0.0))
+                    .hint("How far below the stock top the walls meet the outline")
+                    .tooltip(
+                        "At least 0 (the default: at the stock top). The walls meet the drawn \
+                         outline this far down and go on at the bit's angle above it, into the \
+                         material beside the outline: the plug of an inlay, whose start depth is \
+                         the pocket's floor depth less the glue gap. Bottom and the bit's cutting \
+                         depth still count from the stock top and must lie below it.",
+                    ),
             ];
             own.extend(c.floor_clearing.clone());
             (own, Vec::new())
@@ -1165,14 +1186,119 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
             .tooltip(
                 "Full: up to the safe height before every move across (the strict rapid \
                  policy). Keep down: raster finishing and waterline feed along the part's \
-                 surface between nearby cuts instead (within three tool diameters); other \
-                 operations retract fully. Minimum is part of the format but not implemented \
-                 yet: Calculate reports it.",
+                 surface between nearby cuts instead (within three tool diameters), and a \
+                 profile goes down from one level of a closed loop to the next without \
+                 lifting; other moves retract fully. Minimum is part of the format but not \
+                 implemented yet: Calculate reports it.",
             ),
     );
     advanced.push(Field::section("Entry and linking", linking));
     out.push(Field::advanced_for("Advanced operation fields", advanced));
     out
+}
+
+/// The form of a laser operation (`laser_line`, `laser_fill`, M5.13): the laser, the drawing's
+/// curves or regions, the kind's power and its own fields, the feeds without a spindle speed (a
+/// new laser operation starts with `rpm` 0, which the form leaves as it is), and the focus
+/// height. A laser has no depth, allowance, entry, lead or keep-down link (the validator refuses
+/// them), so the form has none.
+fn laser_fields(
+    kind: &str,
+    c: &OpContext,
+    part: Field,
+    selection: Field,
+    select_geometry: Field,
+) -> Vec<Field> {
+    let k = format!("/kind/{kind}");
+    let laser = Field::new("Laser", "/tool", Kind::Choice(c.lasers.clone()))
+        .hint("A laser of the job")
+        .tooltip(
+            "The laser this operation burns with, one of the job's lasers (its spot diameter, \
+             focus distance and power range). A setup works with one head: its operations are \
+             all laser operations with one laser, or all spindle operations.",
+        );
+    let operation = Field::section("Operation", vec![op_name_field(false), laser]);
+    let power = Field::req("Power (× full)", &format!("{k}/power"))
+        .hint("Beam power while burning, a fraction of full power")
+        .tooltip(
+            "A fraction of full power, above 0 and at most 1 (0.5 is half power), within the \
+             laser's and the machine's power range. The post \
+             writes it as S = power × the machine's full-power S value (GRBL's $30), with \
+             dynamic power (M4).",
+        );
+    let own =
+        match kind {
+            "laser_line" => {
+                vec![
+            power,
+            Field::new("Passes", &format!("{k}/passes"), Kind::Int { required: false })
+                .default_text("1")
+                .hint("How often each curve is burnt")
+                .tooltip(
+                    "At least 1. Engraving burns once; cutting through thicker material burns \
+                     several passes, the focus lowered by the focus step after each.",
+                ),
+            Field::num("Focus step (mm)", &format!("{k}/focus_step"))
+                .default_text(&c.units.num(0.0))
+                .hint("How far the focus goes down after each pass")
+                .tooltip(
+                    "At least 0, so the focus follows the cut into the material. The lowest \
+                     focus stays above the stock's bottom.",
+                ),
+        ]
+            }
+            _ => vec![
+                power,
+                Field::num("Line spacing (mm)", &format!("{k}/spacing"))
+                    .default_text("half the spot")
+                    .hint("Distance between the raster lines")
+                    .tooltip(
+                        "Above 0. The default, half the laser's spot, burns every point of the \
+                     region, also where its edge runs nearly along the lines. Lines further \
+                     apart than the spot leave unburnt strips (a warning).",
+                    ),
+                Field::num("Raster angle (deg)", &format!("{k}/angle"))
+                    .default_text("0")
+                    .hint("Direction of the raster lines")
+                    .tooltip("Degrees from +X, counter-clockwise seen from above."),
+                Field::num("Overscan (mm)", &format!("{k}/overscan"))
+                    .default_text(&c.units.num(LASER_OVERSCAN))
+                    .hint("How far each line runs past the region, the beam off")
+                    .tooltip(
+                        "At least 0. The head reaches its speed before it burns, and steps over to \
+                     the next line there.",
+                    ),
+            ],
+        };
+    let feeds = vec![
+        Field::req("Burn feed (mm/min)", "/feeds/cut")
+            .hint("Speed while burning")
+            .tooltip(
+                "At most the machine's max_cut feed. With dynamic power the controller scales \
+                 the power with the actual speed; a feed above the machine's limits is an error, \
+                 never lowered (it would burn more).",
+            ),
+        Field::req("Focus feed (mm/min)", "/feeds/plunge")
+            .hint("Speed of the focus steps between passes")
+            .tooltip("At most the machine's max_plunge feed."),
+    ];
+    let focus = Field::num("Focus height (mm)", "/heights/top")
+        .default_text("the stock top")
+        .hint("Where the beam is focused")
+        .tooltip(
+            "In the setup's workpiece frame, below the clearance height and above the stock's \
+             bottom. Set Z zero with the laser's focus there before running.",
+        );
+    vec![
+        operation,
+        Field::section("Geometry selection", vec![part, selection, select_geometry]),
+        Field::section(&super::kind_title(kind), own),
+        Field::section("Feeds", feeds),
+        Field::advanced_for(
+            "Advanced operation fields",
+            vec![Field::section("Focus", vec![focus])],
+        ),
+    ]
 }
 
 /// The material of a stock or a feed preset (no default in the format: it is chosen).
@@ -1536,11 +1662,12 @@ pub(crate) fn part_fields() -> Vec<Field> {
         Field::section(
             "Placement",
             vec![
-                matrix("Move (mm)", 3..4)
-                    .hint("Where the part's origin goes in the job frame")
+                matrix("Position (mm)", 3..4)
+                    .hint("Where the part's anchor is in the job frame")
                     .tooltip(
-                        "x, y and z added to every point of the part (the last column of its \
-                         transform); the stock is given in the same frame.",
+                        "Where the part's anchor (chosen above; its file zero by default) is in \
+                         the job frame, the stock's frame too. A new position moves the part so \
+                         that its anchor lands there.",
                     ),
             ],
         ),
@@ -1550,7 +1677,7 @@ pub(crate) fn part_fields() -> Vec<Field> {
                 matrix("Rotate, scale, mirror", 0..3)
                     .hint("The linear part of the transform, rows of 3; identity keeps the part as drawn (no unit)")
                     .tooltip(
-                        "Row-major 3 × 3 matrix applied before the move. Its determinant must \
+                        "Row-major 3 × 3 matrix, about the part's anchor. Its determinant must \
                          not be 0; a negative one mirrors the part. A drawing may only turn \
                          about Z, mirror in its plane and scale evenly.",
                     ),
@@ -1680,6 +1807,7 @@ pub(crate) fn tool_fields_in(units: Units) -> Vec<Field> {
                     Variant::with("vbit", vec![body_d(), angle(), tip("/tip_d")]),
                     Variant::with("chamfer", vec![body_d(), angle(), tip("/tip_d")]),
                     Variant::with("engraver", vec![body_d(), angle(), tip("/tip_flat")]),
+                    Variant::with("thread_mill", thread_mill_fields()),
                 ],
             },
         )
@@ -1691,7 +1819,8 @@ pub(crate) fn tool_fields_in(units: Units) -> Vec<Field> {
              and bull-nose cut the 3D operations. V-bit, chamfer mill and engraver: a cone from \
              a tip flat to the body. Engraving takes V-bits and engravers (and end mills); \
              chamfering and V-carving are not in this version, and no operation takes a \
-             chamfer mill yet.",
+             chamfer mill yet. Thread mill: form teeth on a neck narrower than them; no \
+             operation of this version cuts threads.",
         ),
     ];
     let lengths = vec![
@@ -1764,5 +1893,41 @@ pub(crate) fn tool_fields_in(units: Units) -> Vec<Field> {
         Field::section("Lengths", lengths),
         Field::section("Cutting", cutting),
         Field::advanced_for("Advanced tool fields", advanced),
+    ]
+}
+
+/// The thread mill's fields (M5.43): the crest diameter shares the other kinds' `/d`, so it
+/// stays across kinds; the crest is a flat or a rounding, one of the two; a multi-form tool
+/// gives its teeth's pitch.
+fn thread_mill_fields() -> Vec<Field> {
+    vec![
+        Field::req("Cutter diameter (mm)", "/d")
+            .hint("Crest diameter, across the teeth")
+            .tooltip("Above 0; the widest the teeth cut."),
+        Field::req("Form angle (deg)", "/form_angle")
+            .hint("The full angle between a tooth's flanks: 60 for metric threads")
+            .tooltip("Above 0 and below 180 degrees, the included angle of the thread's form."),
+        Field::num("Crest flat (mm)", "/crest_flat")
+            .hint("Width of the flat at a tooth's crest; 0 for a sharp crest")
+            .tooltip("At least 0. Give this or the crest radius, not both."),
+        Field::num("Crest radius (mm)", "/crest_r")
+            .hint("Radius of a rounded crest")
+            .tooltip(
+                "Above 0 and shallower than the tooth. Give this or the crest flat, not both.",
+            ),
+        Field::new("Teeth", "/teeth", Kind::Int { required: true })
+            .hint("1 for a single-form tool, more for a multi-form one")
+            .tooltip("At least 1."),
+        Field::num("Pitch (mm)", "/pitch")
+            .hint("Distance between neighbouring teeth; multi-form tools only")
+            .tooltip(
+                "Above 0 and wider than a tooth's crest. Leave it empty for a single-form tool.",
+            ),
+        Field::req("Neck diameter (mm)", "/neck_d")
+            .hint("Diameter of the neck above the teeth")
+            .tooltip("Above 0 and below the cutter diameter: the neck is narrower than the teeth."),
+        Field::req("Neck length (mm)", "/neck_len")
+            .hint("From the top of the teeth to the shank")
+            .tooltip("At least 0."),
     ]
 }

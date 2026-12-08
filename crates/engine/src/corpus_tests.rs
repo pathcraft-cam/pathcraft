@@ -334,22 +334,10 @@ const ENTRIES_2D: &[Entry] = &[
         part: Source::Dxf(|| dxf(4, &[star(30.0, 30.0, 5, 25.0, 12.0)], &[])),
     },
     Entry {
+        // The drawing, and the finished plate with its frame and tabs (`tabbed_plate`), the
+        // setup's `verify_part`.
         name: "15-plate-two-tools",
-        part: Source::Dxf(|| {
-            dxf(
-                4,
-                &[
-                    rounded_rect(0.0, 0.0, 90.0, 60.0, 6.0),
-                    rounded_rect(20.0, 15.0, 50.0, 30.0, 5.0),
-                ],
-                &[
-                    (8.0, 8.0, 3.5),
-                    (82.0, 8.0, 3.5),
-                    (8.0, 52.0, 3.5),
-                    (82.0, 52.0, 3.5),
-                ],
-            )
-        }),
+        part: Source::Sheet(&[Source::Dxf(plate_two_tools), Source::Stl(tabbed_plate)]),
     },
     Entry {
         // On the LinuxCNC mill (M1.13): helix and lead arcs as G2/G3, G61 preamble.
@@ -846,6 +834,34 @@ fn isolated_board() -> Mesh {
 /// A curve of a drawing: whether it is closed, and its `(x, y, bulge)` vertices.
 type Curve = (bool, Vec<(f64, f64, f64)>);
 
+/// The laser corpus part (M5.13): a plywood tag burnt with a diode laser.
+const ENTRIES_LASER: &[Entry] = &[Entry {
+    name: "35-laser-tag",
+    part: Source::Dxf(|| dxf_curves(4, &laser_tag_curves())),
+}];
+
+/// The drawing of `35-laser-tag` on its 80 × 50 mm sheet (mm): the tag's outline with 4 mm
+/// corners (curve 0) and a hanging hole of radius 3 (curve 1), cut out; a ring of radii 12 and 5
+/// (curves 2 and 3), filled; an open wave of two half arcs and a line (curve 4), engraved.
+fn laser_tag_curves() -> Vec<Curve> {
+    let circle = |x: f64, y: f64, r: f64| (true, vec![(x + r, y, 1.0), (x - r, y, 1.0)]);
+    vec![
+        (true, rounded_rect(2.0, 2.0, 76.0, 46.0, 4.0)),
+        circle(10.0, 40.0, 3.0),
+        circle(56.0, 25.0, 12.0),
+        circle(56.0, 25.0, 5.0),
+        (
+            false,
+            vec![
+                (10.0, 16.0, 1.0),
+                (18.0, 16.0, -1.0),
+                (26.0, 16.0, 0.0),
+                (36.0, 16.0, 0.0),
+            ],
+        ),
+    ]
+}
+
 /// The drawing of `29-engrave-plate` on its 60 × 40 mm plate (mm): an open zigzag, an open
 /// quarter arc of radius 12 running on into a line, a circle of 8 mm and a closed frame of
 /// 30 × 9 mm with 2 mm corners.
@@ -966,6 +982,139 @@ fn engraved_plate() -> Mesh {
     pathcraft_reference::derive::derived_part(stock, &cuts).unwrap()
 }
 
+/// The drawing of `15-plate-two-tools` (mm): the 90 × 60 mm outline with 6 mm corners, the
+/// 50 × 30 mm pocket with 5 mm corners and four 7 mm holes.
+fn plate_two_tools() -> String {
+    dxf(
+        4,
+        &[
+            rounded_rect(0.0, 0.0, 90.0, 60.0, 6.0),
+            rounded_rect(20.0, 15.0, 50.0, 30.0, 5.0),
+        ],
+        &[
+            (8.0, 8.0, 3.5),
+            (82.0, 8.0, 3.5),
+            (8.0, 52.0, 3.5),
+            (82.0, 52.0, 3.5),
+        ],
+    )
+}
+
+/// The finished plate of `15-plate-two-tools`, its setup's `verify_part`, modelled from the
+/// job's numbers without the strategy, in the stock's frame (110 × 80 × 12 mm, the drawing
+/// placed 10 mm in from its corner, on the faced top at 11.5 mm):
+///
+/// - the face 0.5 mm down everywhere;
+/// - the pocket (curve 1) 4 mm below the stock top, and the four holes (the 7 mm tool drills
+///   its own diameter) 8 mm below it;
+/// - the outline (curve 0) profiled outside by the 6 mm end mill 8 mm deep with two tabs
+///   12 mm wide and 2 mm high: the tool's centre runs on the outline grown by its radius and
+///   the 0.001 mm wall margin. It sweeps the band of its radius around that loop down to the
+///   tabs' top, and below them the bands around the two stretches between the tabs, whose
+///   round ends are the tool at a tab's ends. The tabs are what the bands leave, and the stock
+///   outside the band stands as a frame 7 mm wide that the tabs hold the plate to.
+///
+/// The tabs lie where architecture §3's placement rule puts them: from the middle of the loop's
+/// longest straight edge, centred at a quarter and three quarters of the loop's length, which on
+/// this symmetric loop are the middles of its two short sides.
+///
+/// Arcs are chords within [`TABBED_MODEL_TOL`], and every band is grown by that much, with its
+/// round ends' points 2° apart (they hold the circle of radius `0.99985 r`), so the model never
+/// stands inside a cut by more than that.
+fn tabbed_plate() -> Mesh {
+    use pathcraft_geom::Polyline;
+    use pathcraft_geom::Vec2;
+    use pathcraft_geom::Vertex;
+    use pathcraft_reference::derive::Cut;
+    use pathcraft_reference::derive::Removal;
+    let tol = TABBED_MODEL_TOL;
+    let top = 12.0;
+    let stock = pathcraft_geom::Aabb3 {
+        min: Vec3::ZERO,
+        max: Vec3::new(110.0, 80.0, top),
+    };
+    let at = 10.0; // the drawing's corner in the stock (the part's transform)
+    let r = 3.0; // the 6 mm end mill
+    let d = r + 0.001; // the tool-centre loop: the outline grown by the radius and the margin
+    let bottom = top - 8.0;
+    let tab = (12.0, 2.0); // width along the loop, height above the bottom
+    let shape = |vs: Vec<(f64, f64, f64)>, closed: bool| {
+        Polyline::new(
+            vs.into_iter()
+                .map(|(x, y, b)| Vertex {
+                    p: Vec2::new(x + at, y + at),
+                    bulge: b,
+                })
+                .collect(),
+            closed,
+        )
+        .unwrap()
+        .linearize(tol, 100_000)
+        .unwrap()
+    };
+    let mut cuts = vec![Cut {
+        removal: Removal::Everywhere,
+        bottom: top - 0.5,
+        part: None,
+    }];
+    cuts.push(Cut {
+        removal: Removal::Inside(vec![shape(rounded_rect(20.0, 15.0, 50.0, 30.0, 5.0), true)]),
+        bottom: top - 4.0,
+        part: None,
+    });
+    for (x, y) in [(8.0, 8.0), (82.0, 8.0), (8.0, 52.0), (82.0, 52.0)] {
+        let circle = vec![(x + 3.5, y, 1.0), (x - 3.5, y, 1.0)];
+        cuts.push(Cut {
+            removal: Removal::Inside(vec![shape(circle, true)]),
+            bottom,
+            part: None,
+        });
+    }
+    // The tool-centre loop, and the two stretches between the tabs at the middles of its short
+    // sides (x = −d and 90 + d, the tabs from 30 − 6 to 30 + 6), counter-clockwise like
+    // `rounded_rect`.
+    let rc = 6.0 + d;
+    let q = quarter();
+    let loop_pts = shape(
+        rounded_rect(-d, -d, 90.0 + 2.0 * d, 60.0 + 2.0 * d, rc),
+        true,
+    );
+    let (lo, hi) = (30.0 - tab.0 / 2.0, 30.0 + tab.0 / 2.0);
+    let upper = vec![
+        (90.0 + d, hi, 0.0),
+        (90.0 + d, 60.0 - 6.0, q),
+        (84.0, 60.0 + d, 0.0),
+        (6.0, 60.0 + d, q),
+        (-d, 60.0 - 6.0, 0.0),
+        (-d, hi, 0.0),
+    ];
+    let lower = vec![
+        (-d, lo, 0.0),
+        (-d, 6.0, q),
+        (6.0, -d, 0.0),
+        (84.0, -d, q),
+        (90.0 + d, 6.0, 0.0),
+        (90.0 + d, lo, 0.0),
+    ];
+    cuts.push(Cut {
+        removal: Removal::Inside(band_outline_by(&loop_pts, true, r + tol, 2.0)),
+        bottom: bottom + tab.1,
+        part: None,
+    });
+    for stretch in [upper, lower] {
+        cuts.push(Cut {
+            removal: Removal::Inside(band_outline_by(&shape(stretch, false), false, r + tol, 2.0)),
+            bottom,
+            part: None,
+        });
+    }
+    pathcraft_reference::derive::derived_part(stock, &cuts).unwrap()
+}
+
+/// How far (mm) the model of `15-plate-two-tools` may stray from the drawing's arcs and the
+/// tool's round ends, always away from the material that stays.
+const TABBED_MODEL_TOL: f64 = 0.002;
+
 /// The outline of the band of radius `r` around the polyline `pts` (closed back to its first
 /// point when `closed`), as rings for an even-odd fill: one ring around an open curve, with
 /// round ends; the outer and the inner ring of a closed one. On the outside of a turn the
@@ -979,6 +1128,17 @@ fn band_outline(
     closed: bool,
     r: f64,
 ) -> Vec<Vec<pathcraft_geom::Vec2>> {
+    band_outline_by(pts, closed, r, 10.0)
+}
+
+/// [`band_outline`] with its arcs' points at most `step_deg` apart: they hold the circle of
+/// radius `r · cos(step_deg / 2)`.
+fn band_outline_by(
+    pts: &[pathcraft_geom::Vec2],
+    closed: bool,
+    r: f64,
+    step_deg: f64,
+) -> Vec<Vec<pathcraft_geom::Vec2>> {
     use pathcraft_geom::Vec2;
     use pathcraft_geom::m;
     let n = pts.len();
@@ -991,7 +1151,7 @@ fn band_outline(
     // An arc about `c` from the direction `from`, turning by `sweep` radians (counter-clockwise
     // when positive), without its first point.
     let arc = |out: &mut Vec<Vec2>, c: Vec2, from: Vec2, sweep: f64| {
-        let steps = (sweep.abs() / m::deg_to_rad(10.0)).ceil().max(1.0) as usize;
+        let steps = (sweep.abs() / m::deg_to_rad(step_deg)).ceil().max(1.0) as usize;
         let a0 = m::atan2(from.y, from.x);
         for k in 1..=steps {
             let a = a0 + sweep * k as f64 / steps as f64;
@@ -1622,6 +1782,7 @@ fn all_entries() -> impl Iterator<Item = &'static Entry> {
         .chain(ENTRIES_M4)
         .chain(ENTRIES_CONE)
         .chain(ENTRIES_ENGRAVE)
+        .chain(ENTRIES_LASER)
         .chain(ENTRIES_PROJECTED)
         .chain(ENTRIES_PCB)
 }
@@ -3314,10 +3475,13 @@ fn posted_programs_read_back_as_their_ir() {
         for item in g.program.blocks.iter().flat_map(|b| &b.items) {
             let Item::Move(mv) = item else { continue };
             let from = std::mem::replace(&mut ir_at, mv.to.p);
-            // A written piece of an IR arc: a feed at its feed, ending on its circle.
+            // A written piece of an IR arc: a feed (or a beam move) at its feed, ending on its
+            // circle.
             let piece = |rapid: bool, to: Vec3, f: f64| -> bool {
-                let (Shape::Arc { center, normal, .. }, MoveKind::Feed { f: fi, .. }) =
-                    (mv.shape, mv.kind)
+                let (
+                    Shape::Arc { center, normal, .. },
+                    MoveKind::Feed { f: fi, .. } | MoveKind::Beam { f: fi, .. },
+                ) = (mv.shape, mv.kind)
                 else {
                     return false;
                 };
@@ -3349,7 +3513,7 @@ fn posted_programs_read_back_as_their_ir() {
                 if close(*to, want) {
                     match mv.kind {
                         MoveKind::Rapid => assert!(rapid, "{}: {at}: rapid read as a feed", e.name),
-                        MoveKind::Feed { f: fi, .. } => {
+                        MoveKind::Feed { f: fi, .. } | MoveKind::Beam { f: fi, .. } => {
                             assert!(!rapid, "{}: {at}: feed move read as a rapid", e.name);
                             let fw = written(fi, feed_dec);
                             assert!(
@@ -3357,9 +3521,6 @@ fn posted_programs_read_back_as_their_ir() {
                                 "{}: {at}: feed {f} read back, {fw} intended",
                                 e.name
                             );
-                        }
-                        MoveKind::Beam { .. } => {
-                            panic!("{}: {at}: a beam move in a spindle job", e.name)
                         }
                     }
                     matched += 1;
@@ -3398,6 +3559,53 @@ fn posted_programs_read_back_as_their_ir() {
 /// (architecture §3); the strategy skips the same spans. Below the tab top every stretch between
 /// tabs is a chain of its own, so each tab runs from one stretch's last point to the next one's
 /// first point.
+/// Corpus 15's tabs hold the plate to the frame of stock around the cut: the run has no
+/// `tab_not_bridged` warning, and the oracle passes it against the finished plate with its frame
+/// and tabs (`tabbed_plate`) with nothing left and nothing gouged. Tabs as wide as the tool, which
+/// the tool's ends cut down to a point, are refused against the same model: the tool reaches
+/// 2 mm into the tabs.
+#[test]
+fn corpus_15_tabs_hold_the_plate_to_its_frame() {
+    let e = all_entries()
+        .find(|e| e.name == "15-plate-two-tools")
+        .unwrap();
+    let mut ctx = ctx();
+    let v = Registry::new()
+        .invoke(&mut ctx, "job.run", json!({ "path": job_path(e) }))
+        .unwrap();
+    let codes: Vec<&str> = v["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|d| d["code"].as_str())
+        .collect();
+    assert!(!codes.contains(&"tab_not_bridged"), "{codes:?}");
+    assert!(codes.contains(&"verify_part"), "{codes:?}");
+    let report = &v["value"]["report"];
+    assert_eq!(report["pass"], json!(true));
+    assert_eq!(report["findings"], json!([]));
+    assert_eq!(report["metrics"]["coverage_pct"], json!(100.0));
+    assert_eq!(report["metrics"]["max_leftover_mm"], json!(0.0));
+    assert_eq!(report["metrics"]["max_gouge_mm"], json!(0.0));
+
+    // The same job with tabs as wide as the tool.
+    let dir = root().join("corpus").join(e.name);
+    let mut job: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("job.json")).unwrap()).unwrap();
+    for p in job["parts"].as_array_mut().unwrap() {
+        let file = p["source"]["path"].as_str().unwrap().to_owned();
+        p["source"]["path"] = json!(dir.join(file).to_string_lossy());
+    }
+    let ops = job["setups"][0]["operations"].as_array_mut().unwrap();
+    let outline = ops.iter_mut().find(|o| o["id"] == "outline").unwrap();
+    outline["kind"]["profile"]["tabs"]["width"] = json!(6.0);
+    let err = Registry::new()
+        .invoke(&mut ctx, "job.run", json!({ "job": job }))
+        .unwrap_err();
+    let text = serde_json::to_string(&err.diagnostics).unwrap();
+    assert!(text.contains("gouge"), "{err}: {text}");
+}
+
 #[test]
 fn the_reference_and_the_strategies_place_every_corpus_tab_alike() {
     let ctx = ctx();
@@ -3416,8 +3624,9 @@ fn the_reference_and_the_strategies_place_every_corpus_tab_alike() {
         let parts = pipeline::load_parts(&ctx, &loaded, &mut d).unwrap();
         let bbox = |id: &str| parts.get(id).map(PartGeom::bbox);
         for (si, s) in loaded.job.setups.iter().enumerate() {
-            let c0 = pathcraft_strategy::Context::from_job(&loaded.job, si, 0, &bbox).unwrap();
-            let origin = c0.wcs_origin;
+            let origin = pathcraft_strategy::setup_context(&loaded.job, si, &bbox)
+                .unwrap()
+                .wcs_origin;
             let drawings: BTreeMap<&str, Vec<pathcraft_geom::Polyline>> = parts
                 .iter()
                 .filter_map(|(id, p)| {
@@ -3512,6 +3721,11 @@ fn the_reference_and_the_strategies_read_every_corpus_selection_alike() {
         let bbox = |id: &str| parts.get(id).map(PartGeom::bbox);
         for (si, s) in loaded.job.setups.iter().enumerate() {
             for (oi, op) in s.operations.iter().enumerate() {
+                // A laser burns with its own context, and the reference derives no part for
+                // it: the oracle reads its drawing with the strategies' selection (M5.13).
+                if op.kind.head() == pathcraft_job::Head::Laser {
+                    continue;
+                }
                 let mut c =
                     pathcraft_strategy::Context::from_job(&loaded.job, si, oi, &bbox).unwrap();
                 let Some(part) = op

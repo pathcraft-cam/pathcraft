@@ -24,6 +24,7 @@
 #![allow(clippy::result_large_err)]
 
 pub mod actions;
+pub mod anchor;
 pub mod arrange;
 pub mod basics;
 mod bottom_panel;
@@ -53,6 +54,7 @@ pub mod panels;
 pub mod pcb;
 pub mod placement;
 pub mod prefs;
+pub mod program_bar;
 mod ribbon;
 pub mod selection;
 mod shortcuts;
@@ -145,23 +147,16 @@ pub enum RibbonTab {
     Job,
     Geometry,
     Toolpaths,
-    Export,
 }
 
 impl RibbonTab {
-    pub const ALL: [RibbonTab; 4] = [
-        RibbonTab::Job,
-        RibbonTab::Geometry,
-        RibbonTab::Toolpaths,
-        RibbonTab::Export,
-    ];
+    pub const ALL: [RibbonTab; 3] = [RibbonTab::Job, RibbonTab::Geometry, RibbonTab::Toolpaths];
 
     pub fn label(self) -> &'static str {
         match self {
             RibbonTab::Job => "Job",
             RibbonTab::Geometry => "Geometry",
             RibbonTab::Toolpaths => "Toolpaths",
-            RibbonTab::Export => "Export",
         }
     }
 }
@@ -277,6 +272,8 @@ pub struct Shell {
     geometry_mode: Option<geometry_mode::GeometryMode>,
     /// A part being laid flat by a click on one of its faces (M2e.6).
     lay_flat: Option<lay_flat::LayFlatMode>,
+    /// The anchor points of parts' poses read so far (D87, M2g.15).
+    anchors: anchor::Anchors,
     /// A part being moved and turned with the 3D view's handles (M2e.7).
     move_turn: Option<move_turn::MoveTurnMode>,
     /// The long command under way, and what applies its result (M2e.8, [`busy`]).
@@ -300,6 +297,9 @@ pub struct Regions {
     pub inspector: egui::Rect,
     /// The 3D view's panel (its canvas is [`view3d::View3d::canvas`]).
     pub view: egui::Rect,
+    /// The program bar at the foot of the 3D view's column (M2g.10); nothing while it is
+    /// hidden (no job or no setup).
+    pub program_bar: egui::Rect,
 }
 
 impl Default for Regions {
@@ -312,6 +312,7 @@ impl Default for Regions {
             left: r,
             inspector: r,
             view: r,
+            program_bar: r,
         }
     }
 }
@@ -350,6 +351,7 @@ impl Shell {
             prefs: prefs::PrefsState::default(),
             geometry_mode: None,
             lay_flat: None,
+            anchors: anchor::Anchors::default(),
             move_turn: None,
             long: None,
             now: 0.0,
@@ -674,6 +676,23 @@ impl Shell {
                 .response
                 .rect
         };
+        // The program bar (M2g.10): the selected setup's program, at the foot of the 3D view's
+        // column, between the canvas and the bottom panel, while the job has a setup.
+        let program_bar = if self.program_bar().is_some() {
+            egui::Panel::bottom("program_bar")
+                .frame(
+                    panel_frame(color::GROUP)
+                        .stroke(egui::Stroke::new(1.0, color::GROUP_STROKE))
+                        .inner_margin(egui::Margin::symmetric(theme::space::M as i8, 4)),
+                )
+                .resizable(false)
+                .exact_size(program_bar::HEIGHT)
+                .show(ui, |ui| self.program_bar_ui(ui))
+                .response
+                .rect
+        } else {
+            egui::Rect::NOTHING
+        };
         let central = egui::CentralPanel::default()
             .frame(panel_frame(color::APP))
             .show(ui, |ui| {
@@ -704,7 +723,9 @@ impl Shell {
                 self.sync_move_turn();
                 // One selection state (M2g.6): the job tree's selection is the view's.
                 self.sync_view_selection();
-                let action = self.view.ui(ui);
+                // The selected part's anchor (D87, M2g.15): the view marks it.
+                self.sync_anchor_mark();
+                self.view.ui(ui);
                 // The selected node's menu on a right click in the view (M2f.5), which first
                 // selected what it was on; none while an operation's contours are chosen.
                 if self.geometry_mode.is_none()
@@ -739,7 +760,6 @@ impl Shell {
                         self.start_screen(ui);
                     }
                 });
-                action
             });
         self.regions = Regions {
             ribbon,
@@ -748,9 +768,8 @@ impl Shell {
             left,
             inspector,
             view: central.response.rect,
+            program_bar,
         };
-        let action = central.inner;
-        self.view_action(action);
         // A control of the bar moved the step: its stock at once (after a long command).
         if !self.busy() {
             self.follow_stock(ui.ctx());
@@ -804,7 +823,12 @@ pub struct PanelSizes {
 impl PanelSizes {
     pub fn of(window: egui::Vec2) -> Self {
         let view = theme::size::view_min(window);
-        let height = window.y - theme::size::RIBBON_PANEL - theme::size::STATUS_BAR - view.y;
+        // The program bar (M2g.10) is taken from the 3D view's column too.
+        let height = window.y
+            - theme::size::RIBBON_PANEL
+            - theme::size::STATUS_BAR
+            - program_bar::HEIGHT
+            - view.y;
         let bottom_max = height.max(BOTTOM_MIN);
         let bottom = (200.0f32.min(window.y / 4.0)).clamp(BOTTOM_MIN, bottom_max);
         let sides = (window.x - view.x).max(2.0 * SIDE_MIN);
@@ -830,6 +854,8 @@ pub fn apply_style(ctx: &egui::Context) {
 mod a11y_tests;
 #[cfg(test)]
 mod action_tests;
+#[cfg(test)]
+mod anchor_tests;
 #[cfg(test)]
 mod area_tests;
 #[cfg(test)]
@@ -860,6 +886,8 @@ mod geometry_mode_tests;
 mod move_turn_tests;
 #[cfg(test)]
 mod pcb_tests;
+#[cfg(test)]
+mod program_bar_tests;
 
 #[cfg(test)]
 mod cut_region_tests;

@@ -2139,7 +2139,7 @@ impl<'a> Run<'a> {
         // (on several cores, `par`), so its table is read where it exists. A maximum of the
         // same numbers is the same number in any order, except that of +0 and −0 the order
         // decides the sign: a part with a height of −0.0 keeps the plain loop.
-        let allow_disc = achievable::disc(e.allowance_xy, g.cell);
+        let allow_disc = achievable::allowance_disc(e.allowance_xy, g.cell);
         let mut dilation: Vec<f64> = Vec::new();
         if e.allowance_xy > 0.0 && !part_h.iter().any(|&p| p == 0.0 && p.is_sign_negative()) {
             let whole = achievable::Window {
@@ -2587,6 +2587,45 @@ impl<'a> Run<'a> {
                 .value(worst.0)
                 .detail(format!("area_mm2={region_area}")),
             );
+        }
+        // Parts the declared tabs should hold (step 4b, #335; owner decision 2026-12-06):
+        // material at a tab's top joined to the stock's edge, at most `tol.gouge` below it.
+        match crate::hold::unheld_parts(hm, &part_h, &e.ignore_regions, self.tol.gouge_mm, cancel) {
+            Ok(free) => {
+                for u in free {
+                    let (fi, line, column) = u
+                        .cut_tag
+                        .checked_sub(1)
+                        .and_then(|t| self.moves.get(t as usize))
+                        .copied()
+                        .unwrap_or((0, 0, 0));
+                    col.push(
+                        Finding::new(
+                            code::PART_NOT_HELD,
+                            Severity::Warn,
+                            format!(
+                                "a part beside a tab is cut free: its material at the tab's top \
+                                 (z = {} mm) does not reach the stock's edge ({} mm² free)",
+                                u.level, u.area_mm2
+                            ),
+                        )
+                        .at_line(fi, line, column)
+                        .point(u.at[0], u.at[1], u.at[2])
+                        .value(u.area_mm2)
+                        .limit(u.level)
+                        .detail(format!("area_mm2={}", u.area_mm2)),
+                    );
+                }
+            }
+            Err(crate::hold::HoldError::Cancelled) => return Err(Cancelled),
+            Err(crate::hold::HoldError::TooLarge(n)) => col.push(
+                Finding::new(
+                    code::UNSUPPORTED,
+                    Severity::Block,
+                    format!("the tab hold check cannot index {n} cells"),
+                )
+                .value(n as f64),
+            ),
         }
         Ok(met)
     }

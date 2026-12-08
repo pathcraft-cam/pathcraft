@@ -282,6 +282,7 @@ fn command_list_and_describe() {
             "op.remove",
             "op.update",
             "part.import",
+            "part.pose",
             "part.transform",
             "sim.advance",
             "sim.render_png",
@@ -2091,4 +2092,71 @@ fn the_files_of_a_two_tool_job_keep_their_names() {
     assert_eq!(paths, ["c/out.T1.nc", "c/out.T2.nc"]);
     let names: Vec<&str> = files.iter().map(|f| f["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["T1", "T2"]);
+}
+
+/// An operation with the given allowances for the D82 tests.
+fn op_with_allowance(
+    id: &str,
+    enabled: bool,
+    xy: Option<f64>,
+    z: Option<f64>,
+) -> pathcraft_job::Operation {
+    let mut heights = json!({ "bottom": -2.0 });
+    if let Some(xy) = xy {
+        heights["allowance_xy"] = json!(xy);
+    }
+    if let Some(z) = z {
+        heights["allowance_z"] = json!(z);
+    }
+    serde_json::from_value(json!({
+        "id": id,
+        "enabled": enabled,
+        "tool": "t1",
+        "kind": { "pocket": {} },
+        "feeds": { "rpm": 18000, "cut": 500, "plunge": 150 },
+        "heights": heights,
+    }))
+    .unwrap()
+}
+
+#[test]
+fn a_setup_with_a_finishing_pass_is_judged_at_the_finishing_allowance() {
+    // D82: a roughing allowance is for the finish that follows, so the final stock is judged
+    // with the smallest allowance of the enabled operations; none given counts as 0.
+    let ops = [
+        op_with_allowance("rough", true, Some(2.0), Some(0.5)),
+        op_with_allowance("finish", true, None, None),
+    ];
+    assert_eq!(pipeline::final_allowance(&ops, |h| h.allowance_xy), 0.0);
+    assert_eq!(pipeline::final_allowance(&ops, |h| h.allowance_z), 0.0);
+    let ops = [
+        op_with_allowance("rough", true, Some(2.0), Some(0.5)),
+        op_with_allowance("semi", true, Some(0.3), Some(0.2)),
+    ];
+    assert_eq!(pipeline::final_allowance(&ops, |h| h.allowance_xy), 0.3);
+    assert_eq!(pipeline::final_allowance(&ops, |h| h.allowance_z), 0.2);
+}
+
+#[test]
+fn a_disabled_operations_allowance_is_ignored() {
+    let ops = [
+        op_with_allowance("rough", true, Some(2.0), Some(0.5)),
+        op_with_allowance("finish", false, Some(0.0), Some(0.0)),
+    ];
+    assert_eq!(pipeline::final_allowance(&ops, |h| h.allowance_xy), 2.0);
+    assert_eq!(pipeline::final_allowance(&ops, |h| h.allowance_z), 0.5);
+    // Nothing enabled: 0.
+    let ops = [op_with_allowance("rough", false, Some(2.0), Some(0.5))];
+    assert_eq!(pipeline::final_allowance(&ops, |h| h.allowance_xy), 0.0);
+    assert_eq!(pipeline::final_allowance(&[], |h| h.allowance_z), 0.0);
+}
+
+#[test]
+fn a_roughing_only_setup_keeps_its_allowance() {
+    let ops = [
+        op_with_allowance("rough", true, Some(0.4), Some(0.4)),
+        op_with_allowance("rough2", true, Some(0.4), Some(0.25)),
+    ];
+    assert_eq!(pipeline::final_allowance(&ops, |h| h.allowance_xy), 0.4);
+    assert_eq!(pipeline::final_allowance(&ops, |h| h.allowance_z), 0.25);
 }

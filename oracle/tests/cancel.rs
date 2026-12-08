@@ -382,7 +382,13 @@ fn a_set_token_leaves_the_player_unchanged_and_errors_come_first() {
 #[test]
 fn cancelling_the_oracle_on_every_corpus_program() {
     let mut done = 0;
-    for (name, files, mut inp) in corpus_jobs() {
+    for CorpusJob {
+        name,
+        files,
+        input: mut inp,
+        ..
+    } in corpus_jobs()
+    {
         // 0.25 mm cells: where a run stops does not depend on the cell size.
         inp.resolution.cell = 0.25;
         let n = verify_checkpoints(&name, &files, &inp);
@@ -422,7 +428,13 @@ fn cancel_latency_on_the_corpus() {
     use std::sync::Mutex;
     use std::time::Duration;
     use std::time::Instant;
-    for (name, files, inp) in corpus_jobs() {
+    for CorpusJob {
+        name,
+        files,
+        input: inp,
+        ..
+    } in corpus_jobs()
+    {
         // (last checkpoint time, longest gap, where it ended)
         let state: Arc<Mutex<(Instant, Duration, String)>> =
             Arc::new(Mutex::new((Instant::now(), Duration::ZERO, String::new())));

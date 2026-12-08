@@ -129,6 +129,7 @@ fn ctx(curves: Vec<Polyline>, tool: Tool) -> Context {
         material: None,
         cancel: Default::default(),
         fixtures: Vec::new(),
+        feed_cap: None,
     }
 }
 
@@ -1221,3 +1222,4 @@ fn a_disc_narrower_than_the_tip_flat_names_its_plunge() {
 }
 
 mod flat;
+mod start;

@@ -45,6 +45,71 @@ pub enum Removal {
     Outside(Vec<Vec<Vec2>>),
     /// The whole stock.
     Everywhere,
+    /// A V-carving of the regions the rings bound (M5.37): sloped walls, not a flat bottom.
+    /// `Cut::bottom` is the operation's `heights.bottom`, or −∞ without one; the carving's own
+    /// floor comes from the stock top ([`Carve::floor`]).
+    Carve(Carve),
+    /// Inside the rings (even-odd), at least `allowance` from them: a pocket that clears for a
+    /// V-carving on the same curves, its `heights.allowance_xy` keeping it off the carving's
+    /// walls (crates/job's `Vcarve`, flat-bottom mode). A carving with the same rings must be
+    /// among the cuts: the inset is measured with its distance field.
+    Inset {
+        rings: Vec<Vec<Vec2>>,
+        allowance: f64,
+    },
+}
+
+/// What a `vcarve` asks for, read from the job (crates/job's `Vcarve`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Carve {
+    /// The regions' boundaries (even-odd), arcs as polygons outside the regions.
+    pub rings: Vec<Vec<Vec2>>,
+    /// Depth per mm of distance from the outline: 1 / tan(angle / 2).
+    pub depth_per_mm: f64,
+    /// How far below the stock top the walls meet the outline: the `vcarve`'s `start_depth`
+    /// (M5.38). The cone cuts above it, outside the outline.
+    pub start_depth: f64,
+    /// The bit's cutting depth below the stock top: its cone's height, at most its flute
+    /// length.
+    pub cutting_depth: f64,
+    /// `heights.bottom`: the depth limit, or in flat-bottom mode the floor.
+    pub bottom: Option<f64>,
+    pub flat_bottom: bool,
+    /// `heights.top`, which must be the stock top.
+    pub top: Option<f64>,
+}
+
+impl Carve {
+    /// The height of the carving's floor for the stock top `top`: the bit's cutting depth and
+    /// `heights.bottom`, whichever is higher; in flat-bottom mode `heights.bottom`, which may
+    /// not lie below the cutting depth. Errors in words.
+    pub fn floor(&self, top: f64) -> Result<f64, String> {
+        if let Some(t) = self.top
+            && (t - top).abs() > 1e-9
+        {
+            return Err(format!(
+                "a V-carving starts at the stock top ({top}), not at heights.top {t}"
+            ));
+        }
+        let reach = top - self.cutting_depth;
+        let floor = match (self.flat_bottom, self.bottom) {
+            (true, None) => return Err("flat-bottom mode needs heights.bottom".to_owned()),
+            (true, Some(b)) if b < reach - 1e-9 => {
+                return Err(format!(
+                    "the flat floor at {b} lies below the bit's cutting depth ({reach})"
+                ));
+            }
+            (true, Some(b)) => b,
+            (false, b) => b.map_or(reach, |b| b.max(reach)),
+        };
+        if floor > top - self.start_depth + 1e-9 {
+            return Err(format!(
+                "the carving's floor at {floor} lies above its start depth ({})",
+                top - self.start_depth
+            ));
+        }
+        Ok(floor)
+    }
 }
 
 /// One operation's removal and the height it leaves (`bottom`, workpiece frame).
@@ -66,7 +131,7 @@ pub struct Standing {
     pub rings: Vec<Vec<Vec2>>,
 }
 
-fn even_odd(rings: &[Vec<Vec2>], p: Vec2) -> bool {
+pub(crate) fn even_odd(rings: &[Vec<Vec2>], p: Vec2) -> bool {
     let mut inside = false;
     for ring in rings {
         let n = ring.len();
@@ -96,11 +161,20 @@ impl Cut {
             })
     }
 
+    /// Whether another part's standing outline holds `p` against this cut (issue #305).
+    pub(crate) fn stopped(&self, p: Vec2, standing: &[Standing]) -> bool {
+        standing
+            .iter()
+            .any(|s| self.part.as_ref().is_some_and(|own| *own != s.part) && even_odd(&s.rings, p))
+    }
+
     fn removes(&self, p: Vec2) -> bool {
         match &self.removal {
             Removal::Inside(r) => even_odd(r, p),
             Removal::Outside(r) => !even_odd(r, p),
             Removal::Everywhere => true,
+            // Sloped: the terrain path takes them (`carve_cells`).
+            Removal::Carve(_) | Removal::Inset { .. } => false,
         }
     }
 }
@@ -347,8 +421,12 @@ pub fn derived_part_standing(
         Vec2::new(x0, y1),
     ]];
     for c in cuts {
-        if let Removal::Inside(r) | Removal::Outside(r) = &c.removal {
-            rings.extend(r.iter().cloned());
+        match &c.removal {
+            Removal::Inside(r) | Removal::Outside(r) | Removal::Inset { rings: r, .. } => {
+                rings.extend(r.iter().cloned())
+            }
+            Removal::Carve(k) => rings.extend(k.rings.iter().cloned()),
+            Removal::Everywhere => {}
         }
     }
     for s in standing {
@@ -388,6 +466,8 @@ pub fn derived_part_standing(
     // Faces: triangles, area and the height each is left at (`None`: nothing left).
     let mut tris: Vec<Vec<[u32; 3]>> = Vec::with_capacity(arr.faces.len());
     let mut height: Vec<Option<f64>> = Vec::with_capacity(arr.faces.len());
+    // A point inside each face within the stock (`None`: outside it).
+    let mut samples: Vec<Option<Vec2>> = Vec::with_capacity(arr.faces.len());
     let mut stock_area = 0.0;
     for f in &arr.faces {
         let t = triangulate(pts, &f.outer, &f.holes)
@@ -416,6 +496,7 @@ pub fn derived_part_standing(
             }
             _ => None,
         };
+        samples.push(sample.filter(|&p| inside_stock(p)));
         tris.push(t);
         height.push(h);
     }
@@ -425,6 +506,14 @@ pub fn derived_part_standing(
         return Err(format!(
             "the faces cover {stock_area} mm² of the {want} mm² stock"
         ));
+    }
+
+    if cuts
+        .iter()
+        .any(|c| matches!(c.removal, Removal::Carve(_) | Removal::Inset { .. }))
+    {
+        let cells = crate::sloped::cells(stock, cuts, standing, pts, &tris, &height, &samples)?;
+        return crate::terrain::terrain(stock, &cells);
     }
 
     // Heights meeting at each 2D vertex.
@@ -543,7 +632,12 @@ pub fn derived_part_standing(
         }
     }
 
-    // Every edge exactly twice, once each way: closed, edge-manifold and consistently oriented.
+    closed_mesh(verts, out)
+}
+
+/// The mesh of `verts` and `out` after checking that every edge is used exactly twice, once
+/// each way: closed, edge-manifold and consistently oriented.
+pub(crate) fn closed_mesh(verts: Vec<Vec3>, out: Vec<[u32; 3]>) -> Result<Mesh, String> {
     let mut directed: Vec<(u32, u32)> = out
         .iter()
         .flat_map(|&[a, b, c]| [(a, b), (b, c), (c, a)])

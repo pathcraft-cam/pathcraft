@@ -121,6 +121,9 @@
           "heights": {
             "bottom": -4,
             "step_down": 2
+          },
+          "linking": {
+            "retract": "keep_down"
           }
         },
         {
@@ -139,6 +142,9 @@
           "heights": {
             "bottom": -4,
             "step_down": 1
+          },
+          "linking": {
+            "retract": "keep_down"
           }
         }
       ]

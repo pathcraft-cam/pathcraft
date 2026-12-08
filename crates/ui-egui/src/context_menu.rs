@@ -15,8 +15,9 @@
 //! * the Tools heading: *Add tool* and *Tool library…*; the Parts heading: *Import part…*; a
 //!   setup's Operations: the Toolpaths tab's *Add …* buttons; the Job: *Add setup* (the ribbon's
 //!   creators, which create in them);
-//! * a Program: the ribbon's calculation (*Calculate setup*, or *Calculate all* with one setup)
-//!   and *Export G-code…*, and its inspector's links to the G-code and Verify tabs.
+//! * a Program: the program bar's actions in its state (*Calculate setup* or, with one setup,
+//!   *Calculate all*; *Simulate* and *Export G-code…*; M2g.10), and its inspector's links to
+//!   the G-code and Verify tabs.
 //!
 //! The machine, a setup's properties and items, a new item and a placeholder have no menu. A
 //! right click in the 3D view first selects what it is on, as a left click does, so the menu
@@ -72,7 +73,8 @@ impl Shell {
         };
         // The eye (M2g.2): view state, so it works while a command runs too.
         let eye = |node: &Selection| {
-            job_tree::eye_of(node, &self.ws.hidden_ops, &self.ws.hidden_parts)
+            let hidden = self.eye_hidden(node)?;
+            job_tree::eye_label(node, hidden)
                 .map(|(start, id, _)| Entry::on(format!("{start}{id}")))
         };
         let mut out = Vec::new();
@@ -121,8 +123,12 @@ impl Shell {
                 out.extend(bin(node));
                 out.extend(eye(node));
             }
-            Selection::Tool(_) | Selection::Setup(_) => {
+            Selection::Tool(_) => {
                 out.extend(bin(node));
+            }
+            Selection::Setup(_) => {
+                out.extend(bin(node));
+                out.extend(eye(node));
             }
             Selection::Tools => {
                 out.push(Entry::when("Add tool", ready(has_job())));
@@ -131,6 +137,7 @@ impl Shell {
             Selection::Parts => {
                 let dialog = has_job().and(self.dialog_ready().map_err(str::to_owned));
                 out.push(Entry::when("Import part…", ready(dialog)));
+                out.extend(eye(node));
             }
             Selection::Group(setup, crate::workspace::SetupGroup::Operations) => {
                 let ok = ready(has_job()).and(
@@ -144,24 +151,16 @@ impl Shell {
                 for (_, label) in crate::ribbon::OP_KINDS {
                     out.push(Entry::when(label, ok.clone()));
                 }
+                out.extend(eye(node));
             }
-            Selection::Program(_) => {
-                let (_, all) = self.out_of_date();
-                let calc = match all {
-                    0 => Err("The job has no enabled operations".to_owned()),
-                    _ => Ok(()),
-                };
-                let label = if self.setups.len() > 1 {
-                    "Calculate setup"
-                } else {
-                    "Calculate all"
-                };
-                out.push(Entry::when(label, ready(calc)));
-                let export = match self.export_lock() {
-                    Some(why) => Err(format!("Export locked: {why}")),
-                    None => self.dialog_ready().map_err(str::to_owned),
-                };
-                out.push(Entry::when("Export G-code…", ready(export)));
+            Selection::Program(s) => {
+                for (label, why) in self
+                    .program_bar_of(s)
+                    .map(|b| b.actions)
+                    .unwrap_or_default()
+                {
+                    out.push(Entry::when(label, ready(why)));
+                }
                 out.push(Entry::on(crate::editors::SHOW_GCODE));
                 out.push(Entry::on(crate::editors::SHOW_REPORT));
             }
@@ -211,15 +210,7 @@ impl Shell {
             self.remove_node(node);
             return;
         }
-        if [
-            job_tree::HIDE_OP,
-            job_tree::SHOW_OP,
-            job_tree::HIDE_PART,
-            job_tree::SHOW_PART,
-        ]
-        .iter()
-        .any(|p| label.starts_with(p))
-        {
+        if job_tree::EYES.iter().any(|p| label.starts_with(p)) {
             self.hide_node(node);
             return;
         }
@@ -274,6 +265,7 @@ impl Shell {
                 }
             }
             "Export G-code…" => self.export_dialog(),
+            crate::view3d::SIMULATE => self.start_playback(),
             crate::editors::SHOW_GCODE => self.show_tab(crate::BottomTab::Gcode),
             crate::editors::SHOW_REPORT => self.show_tab(crate::BottomTab::Verify),
             l if l == crate::tool_library::OPEN => self.open_library_window(),

@@ -52,7 +52,7 @@
 //! **Deleting** (M2f.2, D62: the job tree deletes, nothing else does): every row of a tool, a
 //! part, a setup (shown with two or more) or an operation has a bin at its right end
 //! ([`bin_of`]: "Remove part plate"), drawn dimmed until its row is hovered or selected
-//! (M2g.4, the owner's review 4, [`bin_look`]), hidden while something is dragged, its place
+//! (M2g.4, the owner's review 4, [`bin_look`]), hidden while a row is dragged, its place
 //! kept so the status never moves, with room ([`BIN_GAP`]) between it and the eye before it; *Delete* on the selected or focused row does the same
 //! ([`Shell::remove_node`]). Each is one command (`op.remove`, else one `job.edit`; a setup
 //! goes with its operations), one undo step, no question; the item's editor's edits go with
@@ -99,12 +99,22 @@
 //! no operation (findings of the whole program, an error with no operation) stays on all of
 //! them. A folded setup's row shows its program's status.
 //!
+//! **A status is a badge, its words are read** (the owner's testing): it is drawn as a small
+//! badge over the bottom right corner of the row's icon, each status with a glyph of its own
+//! in its colour (verified a check, out of date and to verify a clock, switched off a slashed
+//! circle, failed a cross, not verified and not calculated an i, warnings a triangle), so that
+//! the shape tells it without the colour (WCAG 1.4.1). The row draws no status words, which
+//! leaves its name and value the room up to its controls; the words are the tooltip's first
+//! status line ("Status: out of date") and part of the row's accessible value ([`Row::text`]).
+//!
 //! **Out of date, precisely** (M2g.3, the owner's review 4, D77): after an edit, the shell asks
 //! the engine which operations of each setup whose program is no longer current the next
 //! calculation plans again (`toolpath.plans`, keyed by the session's plan cache, once per
 //! version of the job; [`Shell::ask_plans`]). Only those read *out of date*; the rest keep their
 //! status. An edit no strategy reads (an operation's feeds, the machine, the order of
-//! operations that do not read the material) leaves every plan held: the program then reads
+//! operations that do not read the material) leaves every plan held; adaptive Z-level alone
+//! reads the feeds and the machine (`strategy::reads_feed_cap`), so such an edit puts it out of
+//! date. With every plan held the program reads
 //! *to verify* ([`ProgramState::ToVerify`]), Calculate posts and verifies it again without
 //! planning, and export still recalculates first (D61). Switching an operation off leaves those
 //! before it and those that do not read the material as they were. When the engine cannot say
@@ -123,21 +133,32 @@
 //! **Hidden and switched off** (M2g.2, the owner's review 4, D77; M2d.4 before it): hiding is
 //! the view's, switching off the job's.
 //!
-//! * **The eye** on every operation's and every part's row, left of the bin's place and always
-//!   shown since it shows a state: open while the toolpath or the part is shown in the 3D view
-//!   ([`HIDE_OP`], "Hide operation pocket", [`HIDE_PART`], toggled), struck while it is hidden
-//!   ([`SHOW_OP`], [`SHOW_PART`], not toggled; [`eye_of`]). *H* on the selected operation or
-//!   part, with the tree's row or nothing focused, does the same, and so does its menu's entry.
-//!   It is view state only (the workspace's `hidden_ops` and `hidden_parts`, cleared when a job
-//!   is opened): no command, no undo step, no change of the job, of a status or of the export.
-//!   The view hides it at once by a mask ([`crate::view3d::View3d::set_ops_hidden`],
-//!   [`crate::view3d::View3d::set_parts_hidden`]): a hidden part is neither drawn nor picked.
-//! * **The *In program* switch** ([`IN_PROGRAM`]) on every operation's row, left of the eye, and
-//!   in its inspector: on while the operation is in the program ([`SWITCH_OFF_OP`], "Switch off
+//! * **The eye** on every operation's, every part's and each setup's stock row, left of the
+//!   bin's place and always shown since it shows a state: open while the toolpath, the part or
+//!   the stock is shown in the 3D view ([`HIDE_OP`], "Hide operation pocket", [`HIDE_PART`],
+//!   [`HIDE_STOCK`], toggled), struck while it is hidden ([`SHOW_OP`], [`SHOW_PART`],
+//!   [`SHOW_STOCK`], not toggled; [`eye_label`]). *H* on the selected node, with the tree's row
+//!   or nothing focused, does the same, and so does its menu's entry. It is view state only
+//!   (the workspace's `hidden_ops`, `hidden_parts` and `hidden_rows`, cleared when a job is
+//!   opened, never saved): no command, no undo step, no change of the job, of a status or of
+//!   the export. The view hides it at once by a mask ([`crate::view3d::View3d::set_ops_hidden`],
+//!   [`crate::view3d::View3d::set_parts_hidden`], [`crate::view3d::View3d::set_shown`]): a
+//!   hidden part is neither drawn nor picked. The 3D view's header has no *Part* and *Stock*
+//!   checkboxes: these eyes are where the parts and the stock are hidden.
+//! * **A group's eye**: the Parts, each setup (shown with two or more), its Properties and its
+//!   Operations have one ("Hide Parts", "Hide Operations of top"; the Tools have none, nothing
+//!   of them is drawn). Struck, it hides everything under it in the view whatever their own
+//!   eyes say ([`Shell::hidden_by`]); each row under it keeps its own eye, so showing the group
+//!   again shows exactly what was shown before. A row hidden by its group is drawn muted, its
+//!   own eye still readable, and says "Hidden by Operations" on hovering it ([`Row::hidden_by`]).
+//!   Tests: `job_tree/eye_tests.rs`.
+//! * **The *In program* switch** on every operation's row, left of the eye (not in its
+//!   inspector: the tree, always in view, holds it and the status): on while the operation is in
+//!   the program ([`SWITCH_OFF_OP`], "Switch off
 //!   operation pocket", toggled), off while it is not ([`SWITCH_ON_OP`], not toggled); *P* on
 //!   the selected operation does the same, and so does its menu's entry. Each runs one
 //!   `op.update` of the operation's `enabled`, one undo step, and nothing else: no
-//!   calculation. A switched-off operation's row is dimmed and reads "switched off"; the 3D
+//!   calculation. A switched-off operation's row is dimmed, its status "switched off"; the 3D
 //!   view hides its toolpath at once by the same mask; its setup is out of date, so export
 //!   asks "Program out of date – recalculate?" (D61) and writes only a program the oracle
 //!   verified without it. Unapplied edits in the operation's editor stay when either switch
@@ -263,28 +284,93 @@ pub const HIDE_OP: &str = "Hide operation ";
 pub const SHOW_OP: &str = "Show operation ";
 pub const HIDE_PART: &str = "Hide part ";
 pub const SHOW_PART: &str = "Show part ";
-/// The name of the operation's switch (M2g.2), on its row and in its inspector.
-pub const IN_PROGRAM: &str = "In program";
+/// The eye on a setup's stock row: "Hide stock of top", "Show stock of top".
+pub const HIDE_STOCK: &str = "Hide stock of ";
+pub const SHOW_STOCK: &str = "Show stock of ";
+/// The eyes on the group rows, which hide everything under them in the view: "Hide Parts",
+/// "Hide Operations of top", "Hide Properties of top", "Hide Setup second".
+pub const HIDE_PARTS: &str = "Hide Parts";
+pub const SHOW_PARTS: &str = "Show Parts";
+pub const HIDE_OPERATIONS: &str = "Hide Operations of ";
+pub const SHOW_OPERATIONS: &str = "Show Operations of ";
+pub const HIDE_PROPERTIES: &str = "Hide Properties of ";
+pub const SHOW_PROPERTIES: &str = "Show Properties of ";
+pub const HIDE_SETUP: &str = "Hide Setup ";
+pub const SHOW_SETUP: &str = "Show Setup ";
+/// Every eye's label start, hiding and showing: view state, no command.
+pub const EYES: &[&str] = &[
+    HIDE_OP,
+    SHOW_OP,
+    HIDE_PART,
+    SHOW_PART,
+    HIDE_STOCK,
+    SHOW_STOCK,
+    HIDE_PARTS,
+    SHOW_PARTS,
+    HIDE_OPERATIONS,
+    SHOW_OPERATIONS,
+    HIDE_PROPERTIES,
+    SHOW_PROPERTIES,
+    HIDE_SETUP,
+    SHOW_SETUP,
+];
+/// What a switched-off operation's status means (M2d.4), in its row's tooltip.
+pub(crate) const OP_DISABLED: &str = "Not calculated and not in the program; its stock is left \
+     to the next operation uncut. The In program switch on its row puts it in again.";
+/// What an operation's "not verified" means (M2b.18), in its row's tooltip.
+pub(crate) const OP_NOT_VERIFIED: &str = "The program failed verification; no blocking finding \
+     listed is in this operation's lines. The Verify tab lists them by operation.";
 
-/// The eye of `node`'s row (M2g.2): the start of its label by what a click does, the id, and
-/// whether the node is hidden; `None` for a node without one (all but an operation and a part).
-pub fn eye_of<'a>(
-    node: &'a Selection,
-    hidden_ops: &std::collections::BTreeSet<String>,
-    hidden_parts: &std::collections::BTreeSet<String>,
-) -> Option<(&'static str, &'a str, bool)> {
-    match node {
-        Selection::Op(id) => Some(match hidden_ops.contains(id) {
-            true => (SHOW_OP, id, true),
-            false => (HIDE_OP, id, false),
-        }),
-        Selection::Part(id) => Some(match hidden_parts.contains(id) {
-            true => (SHOW_PART, id, true),
-            false => (HIDE_PART, id, false),
-        }),
-        _ => None,
-    }
+/// What a node's eye stands for: one item, or a group of rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EyeKind {
+    Op,
+    Part,
+    Stock,
+    Group,
 }
+
+/// The eye of `node`'s row while it is `hidden` by its own eye: the start of its label by what
+/// a click does, the rest of the label, and what it stands for. `None` for a node without one:
+/// the job, the machine, the tools (nothing of them is drawn), a setup's other items, a
+/// program, a new item and a placeholder.
+pub fn eye_label(node: &Selection, hidden: bool) -> Option<(&'static str, String, EyeKind)> {
+    let (hide, show, name, kind) = match node {
+        Selection::Op(id) => (HIDE_OP, SHOW_OP, id.clone(), EyeKind::Op),
+        Selection::Part(id) => (HIDE_PART, SHOW_PART, id.clone(), EyeKind::Part),
+        Selection::SetupItem(s, SetupItem::Stock) => {
+            (HIDE_STOCK, SHOW_STOCK, s.clone(), EyeKind::Stock)
+        }
+        Selection::Parts => (HIDE_PARTS, SHOW_PARTS, String::new(), EyeKind::Group),
+        Selection::Group(s, SetupGroup::Operations) => {
+            (HIDE_OPERATIONS, SHOW_OPERATIONS, s.clone(), EyeKind::Group)
+        }
+        Selection::Group(s, SetupGroup::Properties) => {
+            (HIDE_PROPERTIES, SHOW_PROPERTIES, s.clone(), EyeKind::Group)
+        }
+        Selection::Setup(s) => (HIDE_SETUP, SHOW_SETUP, s.clone(), EyeKind::Group),
+        _ => return None,
+    };
+    Some((if hidden { show } else { hide }, name, kind))
+}
+
+/// A group's name as its row shows it, from its row label: "Parts", "Operations",
+/// "Properties", "Setup second" ("Hidden by Operations").
+pub fn group_name(label: &str) -> &str {
+    if label == PARTS {
+        return "Parts";
+    }
+    for g in [SetupGroup::Operations, SetupGroup::Properties] {
+        if label
+            .strip_prefix(g.label())
+            .is_some_and(|r| r.starts_with(" of "))
+        {
+            return g.label();
+        }
+    }
+    label
+}
+
 /// The keys' actions (M2c.7, no button): the selected operation one place earlier or later in
 /// its setup's run order, *Alt+Up* and *Alt+Down*.
 pub const MOVE_UP: &str = "Move operation up";
@@ -359,8 +445,9 @@ impl Todo {
     pub fn tab(&self) -> Option<crate::RibbonTab> {
         match self {
             Todo::Part => Some(crate::RibbonTab::Geometry),
-            Todo::Operation(_) | Todo::Calculate(_) => Some(crate::RibbonTab::Toolpaths),
-            Todo::Machine | Todo::Setup => None,
+            Todo::Operation(_) => Some(crate::RibbonTab::Toolpaths),
+            // The program bar calculates it (M2g.10), always in view.
+            Todo::Machine | Todo::Setup | Todo::Calculate(_) => None,
         }
     }
 
@@ -519,8 +606,12 @@ pub struct Row {
     pub active: bool,
     /// An operation not in the program (M2d.4, M2g.2): its row is dimmed and its switch off.
     pub off: bool,
-    /// An operation or a part hidden in the 3D view (M2g.2): its eye struck.
+    /// A row with an eye (an operation, a part, the stock, a group) hidden in the 3D view by
+    /// it (M2g.2): its eye struck.
     pub hidden: bool,
+    /// The group whose eye hides this row in the view though its own eye is open or struck
+    /// ("Operations"): the row is drawn muted, and says so on hovering it.
+    pub hidden_by: Option<String>,
     /// The whole text and more, on hovering it.
     pub tooltip: Option<String>,
     /// What the 3D view picked of it (M2b.6), shown under the row.
@@ -545,6 +636,7 @@ impl Row {
             active: false,
             off: false,
             hidden: false,
+            hidden_by: None,
             tooltip: None,
             picked: None,
             next: None,
@@ -623,7 +715,8 @@ pub enum ProgramState {
     /// Calculated, and an operation's plan changed since (M2g.3).
     OutOfDate,
     /// Calculated, every operation's plan as it was, but the job changed since (an operation's
-    /// feeds, the machine, the run order of operations that do not read the material): the
+    /// feeds or the machine, where no adaptive Z-level reads them; the run order of operations
+    /// that do not read the material): the
     /// program needs posting and verifying again (M2g.3).
     ToVerify,
     /// Calculated, and judged: the verdict in the same words as the Verify tab and the status
@@ -915,11 +1008,18 @@ impl Shell {
                 ProgramState::ToVerify => "post and verify it again",
                 ProgramState::NoOperations | ProgramState::Judged(_) => continue,
             };
+            // The program bar's Calculate (M2g.10), under its name.
             out.push(item(
                 Todo::Calculate(id),
                 "calculate",
                 why.to_owned(),
-                "Calculate all beside the tabs generates, posts and verifies the program.",
+                if quiet {
+                    "Calculate all in the program bar under the 3D view generates, posts and \
+                     verifies the program."
+                } else {
+                    "Calculate setup in the program bar under the 3D view generates, posts and \
+                     verifies its program."
+                },
             ));
         }
         out
@@ -1009,6 +1109,33 @@ impl Shell {
             | Selection::Nest(_)
             | Selection::Todo(Todo::Machine | Todo::Part | Todo::Setup) => Vec::new(),
         }
+    }
+
+    /// Whether `node`'s own eye hides it in the 3D view (M2g.2); `None` for a node without
+    /// an eye ([`eye_label`]).
+    pub fn eye_hidden(&self, node: &Selection) -> Option<bool> {
+        eye_label(node, false)?;
+        Some(match node {
+            Selection::Op(id) => self.ws.hidden_ops.contains(id),
+            Selection::Part(id) => self.ws.hidden_parts.contains(id),
+            _ => label(node).is_some_and(|l| self.ws.hidden_rows.contains(&l)),
+        })
+    }
+
+    /// The name of the outermost group whose eye hides `node` in the view, whatever its own
+    /// eye says ("Parts", "Operations"); `None` while no row above it is hidden. A quiet
+    /// setup (M2c.10) has no row, so its eye hides nothing.
+    pub fn hidden_by(&self, node: &Selection) -> Option<String> {
+        self.tree_ancestors(node)
+            .into_iter()
+            .find(|l| self.ws.hidden_rows.contains(l))
+            .map(|l| group_name(&l).to_owned())
+    }
+
+    /// Whether `node` is drawn in the 3D view as far as the eyes go: its own open and no group
+    /// above it hidden.
+    pub fn eye_shows(&self, node: &Selection) -> bool {
+        self.eye_hidden(node) != Some(true) && self.hidden_by(node).is_none()
     }
 
     /// The rows above `node` unfolded, so that its row shows.
@@ -1142,7 +1269,6 @@ impl Shell {
                     "{}\n{path}\nRight-click: its menu (remove, or hide it in the 3D view)",
                     labels::file_name(path)
                 ));
-                r.hidden = self.ws.hidden_parts.contains(id);
                 r.picked = self.picked_note_for_part(id);
                 rows.push(r);
             }
@@ -1239,10 +1365,17 @@ impl Shell {
                 .value(op_value(job, op, op_id, &kind, self.units()));
                 r.status = self.op_status_view(op_id);
                 r.off = op["enabled"] == false;
-                r.hidden = self.ws.hidden_ops.contains(op_id);
+                // What a status means where its word does not say it (M2d.3), under the status
+                // line of the tooltip; the inspector shows no status (the owner's testing).
+                let meaning = match self.op_status(op_id) {
+                    Some(OpStatus::Disabled) => Some(OP_DISABLED),
+                    Some(OpStatus::NotVerified(_)) => Some(OP_NOT_VERIFIED),
+                    _ => None,
+                };
                 r.tooltip = Some(format!(
-                    "{}\nRight-click: its menu (remove, hide, switch, move, or show it alone in \
-                     the 3D view)",
+                    "{}{}\nRight-click: its menu (remove, hide, switch, move, or show it alone \
+                     in the 3D view)",
+                    meaning.map(|m| format!("{m}\n")).unwrap_or_default(),
                     labels::op_name(op_id, &kind)
                 ));
                 r.picked = self.picked_note_for_op(op_id);
@@ -1322,6 +1455,13 @@ impl Shell {
         if let Some(i) = todo(&|t| *t == Todo::Setup) {
             rows.push(Row::todo(0, i));
         }
+        // The eyes (M2g.2): each row's own, and the group above it that hides it in the view.
+        for r in &mut rows {
+            if let Some(hidden) = self.eye_hidden(&r.node) {
+                r.hidden = hidden;
+                r.hidden_by = self.hidden_by(&r.node);
+            }
+        }
         // The next step: its placeholder, or the row standing for it (M2b.18).
         if let Some(first) = todos.first() {
             let stand_in = |r: &Row| {
@@ -1379,7 +1519,14 @@ impl Shell {
         let mut switch = None;
         let mut hide = None;
         let mut drop = None;
-        let dragging = ui.ctx().dragged_id().is_some();
+        // An operation's row dragged to a new place hides the bins (M2c.7); a drag anywhere
+        // else (orbiting or panning the 3D view, a scroll bar, a splitter) leaves them. Any
+        // drag at all hid them before, so they vanished while the view moved (the owner's
+        // testing).
+        let dragging = ui
+            .ctx()
+            .dragged_id()
+            .is_some_and(|d| rows.iter().any(|r| row_id(&r.label) == d));
         let order = order_hint(ui.ctx());
         // The empty space (M2c.11): the whole panel under the rows, registered before them so
         // that a row, its chevron and the scroll bar take the clicks on them. Not a Tab stop.
@@ -1777,7 +1924,8 @@ struct RowEvents {
 
 /// Draws one row: the fold chevron, the icon, the name and value cut to the room left, the
 /// status at the right end; on an operation's row its *In program* switch, its eye and its bin
-/// after them, on a part's its eye and its bin (M2g.2: the switch and the eye always), the bin
+/// after them, on a part's its eye and its bin, on the stock's and a group's its eye (M2g.2:
+/// the switch and the eye always; a row hidden by its group muted), the bin
 /// always but during a drag, dimmed until the row is hovered or selected (M2g.4; its place is
 /// kept, so the eye never moves under the pointer). A switched-off operation's row is dimmed.
 /// Only the row that takes the keyboard focus (`focusable`) is in the Tab order; its chevron,
@@ -1855,35 +2003,40 @@ fn row_ui(ui: &mut Ui, row: &Row, look: &RowLook<'_>) -> RowEvents {
         ),
         egui::vec2(SWITCH_W, SWITCH_H),
     );
-    let eye = match &row.node {
-        Selection::Op(id) | Selection::Part(id) => Some((id.as_str(), op.is_some())),
-        _ => None,
-    };
+    let eye = eye_label(&row.node, row.hidden);
     let mut hide = false;
     let mut eye_hovered = false;
-    if let Some((id, is_op)) = eye {
+    if let Some((start, name, kind)) = &eye {
         let r = ui.interact(eye_rect, response.id.with("eye"), egui::Sense::CLICK);
-        let start = match (is_op, row.hidden) {
-            (true, false) => HIDE_OP,
-            (true, true) => SHOW_OP,
-            (false, false) => HIDE_PART,
-            (false, true) => SHOW_PART,
-        };
-        let text = format!("{start}{id}");
+        let text = format!("{start}{name}");
         let shown = !row.hidden;
         r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, shown, &text));
         hide = r.clicked();
         eye_hovered = r.hovered();
-        let what = match (is_op, row.hidden) {
-            (true, false) => {
+        let what = match (kind, row.hidden) {
+            (EyeKind::Op, false) => {
                 "Hides its toolpath in the 3D view; the job and its program stay as they are"
             }
-            (true, true) => "Hidden in the 3D view: click to show its toolpath again",
-            (false, false) => "Hides the part in the 3D view; the job stays as it is",
-            (false, true) => "Hidden in the 3D view: click to show the part again",
+            (EyeKind::Op, true) => "Hidden in the 3D view: click to show its toolpath again",
+            (EyeKind::Part, false) => "Hides the part in the 3D view; the job stays as it is",
+            (EyeKind::Part, true) => "Hidden in the 3D view: click to show the part again",
+            (EyeKind::Stock, false) => "Hides the stock in the 3D view; the job stays as it is",
+            (EyeKind::Stock, true) => "Hidden in the 3D view: click to show the stock again",
+            (EyeKind::Group, false) => {
+                "Hides everything under it in the 3D view; each row keeps its own eye, and \
+                 showing the group again shows what was shown before"
+            }
+            (EyeKind::Group, true) => {
+                "Hidden in the 3D view with everything under it: click to show again what \
+                 their own eyes show"
+            }
         };
         let what = crate::actions::with_shortcut(ui.ctx(), what, start);
-        r.on_hover_text(format!("{text}\n{what}\nView only: no undo step"));
+        let by = match &row.hidden_by {
+            Some(g) => format!("\nHidden by {g}"),
+            None => String::new(),
+        };
+        r.on_hover_text(format!("{text}{by}\n{what}\nView only: no undo step"));
     }
     let mut switch = false;
     let mut switch_hovered = false;
@@ -1981,8 +2134,8 @@ fn row_ui(ui: &mut Ui, row: &Row, look: &RowLook<'_>) -> RowEvents {
     );
     // A placeholder is quieter than a node, the next one in the accent (M2b.18).
     let todo = row.is_todo();
-    let icon_color = if row.off {
-        // Switched off (M2d.4): dimmed.
+    let icon_color = if row.off || row.hidden_by.is_some() {
+        // Switched off (M2d.4), or hidden by a group's eye: dimmed.
         theme::color::HINT
     } else if row.active || selected || (todo && row.next.is_some()) {
         theme::color::ACCENT_HIGHLIGHT
@@ -1992,6 +2145,13 @@ fn row_ui(ui: &mut Ui, row: &Row, look: &RowLook<'_>) -> RowEvents {
         theme::color::LABEL
     };
     row.icon.paint(painter, icon_rect, icon_color);
+    // The status as a badge on the row's icon (the owner's testing): its own glyph (a check,
+    // a clock, a slashed circle, a cross, an i, a triangle) in its colour, so that the shape
+    // tells it without the colour (WCAG 1.4.1). Its words are in the tooltip and the row's
+    // accessible value ([`Row::text`]), not in the row.
+    if let Some(st) = &row.status {
+        paint_badge(painter, icon_rect, st);
+    }
     let text_left = icon_rect.right() + theme::space::S;
     let mut right = rect.right() - theme::space::XS;
     if eye.is_some() {
@@ -2005,6 +2165,9 @@ fn row_ui(ui: &mut Ui, row: &Row, look: &RowLook<'_>) -> RowEvents {
         }
         let color = if eye_hovered {
             theme::color::TEXT
+        } else if row.hidden_by.is_some() {
+            // Hidden by its group: its own state still shown, muted.
+            theme::color::HINT.gamma_multiply(BIN_DIM)
         } else if row.hidden {
             theme::color::HINT
         } else {
@@ -2050,30 +2213,11 @@ fn row_ui(ui: &mut Ui, row: &Row, look: &RowLook<'_>) -> RowEvents {
         );
         Icon::Remove.paint(painter, icon, color);
     }
-    // The status at the right end: the room the name leaves, and at least two fifths of the
-    // row (the value is cut first).
-    let mut text_right = right;
-    if let Some(st) = &row.status {
-        let name_w = line_galley(ui, &row.name, theme::color::TEXT, f32::INFINITY)
-            .size()
-            .x;
-        let room = (right - text_left - name_w - theme::space::L)
-            .max((right - text_left) * 0.4)
-            .max(0.0);
-        let galley = line_galley(ui, &st.text, st.color, room - theme::size::ICON - 4.0);
-        let w = galley.size().x;
-        let x = right - w;
-        let pos = egui::pos2(x, rect.center().y - galley.size().y / 2.0);
-        painter.galley(pos, galley, st.color);
-        let icon = egui::Rect::from_center_size(
-            egui::pos2(x - 4.0 - theme::size::ICON / 2.0, rect.center().y),
-            egui::Vec2::splat(theme::size::ICON - 2.0),
-        );
-        st.icon.paint(painter, icon, st.color);
-        text_right = icon.left() - theme::space::S;
-    }
+    // The name and the value take the row up to its controls: the status is a badge on the
+    // icon.
+    let text_right = right;
     // The name, then the value in the hint colour, cut together to the room left.
-    let name_color = if row.off {
+    let name_color = if row.off || row.hidden_by.is_some() {
         theme::color::HINT
     } else if todo && row.next.is_some() {
         theme::color::ACCENT_HIGHLIGHT
@@ -2116,6 +2260,9 @@ fn row_ui(ui: &mut Ui, row: &Row, look: &RowLook<'_>) -> RowEvents {
     ui.painter().galley(pos, galley, name_color);
     // On hovering it: the whole text where it was cut, and what the row tells besides.
     let mut tip = Vec::new();
+    if let Some(g) = &row.hidden_by {
+        tip.push(format!("Hidden by {g}"));
+    }
     if elided {
         tip.push(format!("{} {}", row.name, row.value));
     }
@@ -2137,6 +2284,19 @@ fn row_ui(ui: &mut Ui, row: &Row, look: &RowLook<'_>) -> RowEvents {
         response.on_hover_text(tip.join("\n"))
     };
     events(response)
+}
+
+/// The side of a status badge on a row's icon (points).
+pub(crate) const BADGE: f32 = 10.0;
+
+/// Status `st` as a badge over the bottom right corner of a row's icon at `icon`: its glyph in
+/// its colour on a disc of the panel's colour, which parts it from the icon under it in the
+/// light and the dark theme alike.
+fn paint_badge(painter: &egui::Painter, icon: egui::Rect, st: &Status) {
+    let center = icon.right_bottom() - egui::vec2(BADGE / 2.0 - 2.0, BADGE / 2.0 - 2.0);
+    painter.circle_filled(center, BADGE / 2.0 + 1.0, theme::color::PANEL);
+    let glyph = egui::Rect::from_center_size(center, egui::Vec2::splat(BADGE));
+    st.icon.paint(painter, glyph, st.color);
 }
 
 /// An *In program* switch (M2g.2) in `rect`: a rounded track, filled in the accent while `on`
@@ -2183,19 +2343,6 @@ fn heading_gap(ui: &mut Ui) {
     }
 }
 
-/// One line of text in `color`, cut to `width` with an ellipsis.
-fn line_galley(ui: &Ui, text: &str, color: Color32, width: f32) -> std::sync::Arc<egui::Galley> {
-    let mut job = egui::text::LayoutJob::simple_singleline(
-        text.to_owned(),
-        egui::FontId::proportional(theme::size::SMALL + 1.0),
-        color,
-    );
-    job.wrap.max_width = width.max(1.0);
-    job.wrap.max_rows = 1;
-    job.wrap.break_anywhere = true;
-    ui.painter().layout_job(job)
-}
-
 /// What the 3D view picked of a row's item (M2b.6), under the row in the accent colour.
 fn picked_note(ui: &mut Ui, depth: u8, note: &str) {
     ui.horizontal(|ui| {
@@ -2204,6 +2351,8 @@ fn picked_note(ui: &mut Ui, depth: u8, note: &str) {
     });
 }
 
+#[cfg(test)]
+mod eye_tests;
 #[cfg(test)]
 mod group_tests;
 #[cfg(test)]

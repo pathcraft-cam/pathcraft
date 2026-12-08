@@ -38,7 +38,8 @@
 //! stock's first stepover. Each face is then planned both ways: from the stock's edge inwards,
 //! entered from beside the stock (`adaptive`'s module note), and as closed material on its part
 //! within the stock's outline grown by `base` (as without the reach); the plan that costs less
-//! (`adaptive::cost`: each move's length over its feed scale, and each chain about its retract
+//! (`adaptive::cost`: each move's length over its feed scale, at most the machine's cutting
+//! limit over the cut feed, and each chain about its retract
 //! and way down) is kept. The part cuts the passes around the stock into pieces. The tool goes
 //! on from one to the next round the part's walls in the same chain where a link through what
 //! the level has cut, or through the air beside the stock, costs less than a new chain on that
@@ -116,6 +117,7 @@ use pathcraft_geom::Region;
 use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec2;
 use pathcraft_geom::Vec3;
+use pathcraft_geom::offset_regions;
 use std::borrow::Cow;
 
 /// What the walls' corner radius leaves is a part too narrow for a pass, not a corner's
@@ -165,6 +167,7 @@ pub(super) fn edge(ctx: &Context, radius: f64, over: f64, lowest: f64) -> Option
         slack: EDGE_SLACK,
         chain_cost: 0.0,
         bridges: true,
+        morph: false,
     };
     let blocks = |f: &Aabb3| {
         let finite = [f.min, f.max]
@@ -401,6 +404,8 @@ pub(super) fn clear(
         // A chain costs about its retract to the safe height and the way back down, as if
         // cut: the rapids are faster than the cut feed, the last step down slower.
         let chain_cost = (2.0 * (ctx.safe_z - z)).max(0.0);
+        // Moves count at the feed the machine runs them at (`adaptive::scale_cap`).
+        let cap = crate::adaptive::scale_cap(ctx);
         let Some(edge) = l.edge.as_ref() else {
             return Ok(closed_plan(face, &s.zone)?.map(|x| (false, vec![x])));
         };
@@ -441,8 +446,8 @@ pub(super) fn clear(
                 };
                 let lp = match (bridged, plain) {
                     (Some(b), Some(p)) => {
-                        if crate::adaptive::cost(&p, chain_cost)
-                            < crate::adaptive::cost(&b, chain_cost)
+                        if crate::adaptive::cost(&p, chain_cost, cap)
+                            < crate::adaptive::cost(&b, chain_cost, cap)
                         {
                             Some(p)
                         } else {
@@ -467,11 +472,40 @@ pub(super) fn clear(
             }
         }
         let closed = (!closed.is_empty()).then_some(closed);
+        // The morphed passes (`adaptive::morph`): one family from the stock's edge to the walls.
+        // Where they do not apply, or a boolean operation fails on what they leave, the face
+        // keeps its other plans.
+        let morph = Open {
+            morph: true,
+            bridges: false,
+            ..edge
+        };
+        let morphed = match planner.ground(face, &s.zone, Some(&morph), &ctx.cancel) {
+            Ok(Some(g)) => match planner.clear(&g, &s.material, &ctx.cancel) {
+                Ok(lp) => Some((g.corners, lp)),
+                Err(Fail::Geom(_) | Fail::TooLarge(_)) => None,
+                Err(e) => return Err(e),
+            },
+            Ok(None) | Err(Fail::Geom(_) | Fail::TooLarge(_)) => None,
+            Err(e) => return Err(e),
+        };
         let cost = |plans: &[(Vec<(Vec2, f64)>, LevelPlan)]| -> f64 {
             plans
                 .iter()
-                .map(|(_, lp)| crate::adaptive::cost(lp, chain_cost))
+                .map(|(_, lp)| crate::adaptive::cost(lp, chain_cost, cap))
                 .sum()
+        };
+        // The morphed plan where it costs less than the passes around the outline and the
+        // closed material's plan.
+        let open = match (open, morphed) {
+            (Some(o), Some(m)) => {
+                if cost(std::slice::from_ref(&m)) < cost(std::slice::from_ref(&o)) {
+                    Some(m)
+                } else {
+                    Some(o)
+                }
+            }
+            (o, m) => o.or(m),
         };
         Ok(match (open, closed) {
             (Some(o), Some(c)) => {
@@ -654,7 +688,7 @@ pub(super) fn clear(
                 Some(u) => over_face(&u.2, face).map_err(geo)?,
                 None => Vec::new(),
             };
-            let staying = common(&s.material, &keep).map_err(geo)?;
+            let staying = staying(&s.material, &keep).map_err(geo)?;
             for g in &staying {
                 if let Some(p) = g.outer().vertices().first() {
                     tall.push(Piece {
@@ -882,9 +916,15 @@ impl Emit<'_, '_> {
                     .filter(|s| s.distance(first).is_some_and(|d| d <= ON_PATH))
                     .map(|s| s.z)
                     .fold(f64::INFINITY, f64::min);
-                let top = material_top(&self.swept, l.start_top, first, l.radius, &|rho| {
-                    ctx.tool.profile(rho + super::CHORD_TOL)
-                })
+                // Beside the stock is handled below (`beside`), with the edge's clearance.
+                let top = material_top(
+                    &self.swept,
+                    l.start_top,
+                    first,
+                    l.radius,
+                    &|rho| ctx.tool.profile(rho + super::CHORD_TOL),
+                    None,
+                )
                 .min(stood)
                 .max(z);
                 // Beside the stock no material stands over the footprint at any height: the
@@ -964,24 +1004,20 @@ fn left_by(material: &[Region], planned: Option<&Planned>) -> Result<Vec<Region>
 /// `face` less `keep` opened by [`COLUMN_TOL`] and grown by as much again, so that no boundary
 /// of the two coincides: what the levels above left often lies along the part's walls, which
 /// bound the face, and a band no wider than twice the tolerance along them (the wall margin)
-/// does not count for a column. Where its edges still come so close to the face's that the
-/// boolean operation cannot close a boundary, `keep` is grown by twice as much, up to
-/// [`OFF_TRIES`] times.
-fn off(face: &Region, keep: &[Region]) -> Result<Vec<Region>, GeomError> {
-    let mut core = Vec::new();
-    for g in keep {
-        core.extend(g.offset(-COLUMN_TOL, OffsetLimits::default())?);
-    }
+/// does not count for a column. The opened pieces are grown together ([`offset_regions`]): two
+/// pieces closer than twice the growth merge into one region, where grown apart they would
+/// overlap, and the difference takes only regions that do not. Where its edges still come so
+/// close to the face's that the boolean operation cannot close a boundary, `keep` is grown by
+/// twice as much, up to [`OFF_TRIES`] times.
+pub(super) fn off(face: &Region, keep: &[Region]) -> Result<Vec<Region>, GeomError> {
+    let core = core(keep)?;
     if core.is_empty() {
         return Ok(vec![face.clone()]);
     }
     let mut by = COLUMN_TOL;
     let mut last = None;
     for _ in 0..OFF_TRIES {
-        let mut grown = Vec::new();
-        for g in &core {
-            grown.extend(g.offset(COLUMN_TOL + by, OffsetLimits::default())?);
-        }
+        let grown = offset_regions(&core, COLUMN_TOL + by, OffsetLimits::default())?;
         match pathcraft_geom::difference(
             std::slice::from_ref(face),
             &grown,
@@ -996,6 +1032,36 @@ fn off(face: &Region, keep: &[Region]) -> Result<Vec<Region>, GeomError> {
     Err(last.unwrap_or(GeomError::BooleanFailed {
         at: face.outer().vertices().first().map_or(Vec2::ZERO, |v| v.p),
     }))
+}
+
+/// `keep` shrunk by [`COLUMN_TOL`]: what [`off`] grows back and keeps the parts off.
+fn core(keep: &[Region]) -> Result<Vec<Region>, GeomError> {
+    let mut core = Vec::new();
+    for g in keep {
+        core.extend(g.offset(-COLUMN_TOL, OffsetLimits::default())?);
+    }
+    Ok(core)
+}
+
+/// The part of `material` that stays standing in `keep`, with [`off`]'s parts the rest of the
+/// face: the material in `keep` opened as `off` opens it. A tip of `keep` thinner than twice
+/// [`COLUMN_TOL`] falls to a part, whose plan takes its material; counted here as well, it
+/// overlapped what that part leaves, and the material the levels left was no set of disjoint
+/// regions (corpus 17 at z = -14 with the closed plan kept there, issue #437).
+pub(super) fn staying(material: &[Region], keep: &[Region]) -> Result<Vec<Region>, GeomError> {
+    common(material, &opened(keep)?)
+}
+
+/// `keep` opened by [`COLUMN_TOL`] (shrunk and grown back by as much): the material of it that
+/// [`off`] keeps its parts off, which lies at least `COLUMN_TOL` inside what it takes from the
+/// face. Tips and bands of `keep` thinner than twice the tolerance are left out: they fall to the
+/// parts.
+fn opened(keep: &[Region]) -> Result<Vec<Region>, GeomError> {
+    let core = core(keep)?;
+    if core.is_empty() {
+        return Ok(Vec::new());
+    }
+    offset_regions(&core, COLUMN_TOL, OffsetLimits::default())
 }
 
 /// The pieces of `left` (material a level left) of which a part that counts for a column

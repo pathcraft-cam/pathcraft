@@ -77,6 +77,7 @@ fn ctx(curves: Vec<Polyline>) -> Context {
         material: None,
         cancel: Default::default(),
         fixtures: Vec::new(),
+        feed_cap: None,
     }
 }
 
@@ -834,3 +835,102 @@ fn zigzag_never_joins_across_a_gap_by_a_long_way_round() {
 }
 
 mod cleared;
+
+/// The point a link leaves its chain at and the points of its way across at the level's depth,
+/// with that depth and the next chain's first point.
+fn link_across(p: &Plan, l: &Link) -> (f64, Vec2, Vec2, Vec3) {
+    let c = &p.toolpath.chains[l.after];
+    let end = *c.points.last().unwrap();
+    let next = p.toolpath.chains[l.after + 1].points[0];
+    (end.z, v(end.x, end.y), v(next.x, next.y), next)
+}
+
+/// Under `keep_down` a pocket links the levels of a region: after each level's last chain, across
+/// at that level's depth inside the zone, then down onto the next level's first point. Without
+/// it, none.
+#[test]
+fn keep_down_links_join_the_levels_of_a_region() {
+    let curves = vec![rect(0.0, 0.0, 40.0, 30.0)];
+    let mut c = ctx(curves.clone());
+    c.heights.bottom = Some(-6.0);
+    c.heights.step_down = Some(2.0);
+    assert!(
+        plan(&pocket(PocketPattern::Offset, 0.4), &c)
+            .unwrap()
+            .toolpath
+            .links
+            .is_empty()
+    );
+    c.keep_down = true;
+    let p = plan(&pocket(PocketPattern::Offset, 0.4), &c).unwrap();
+    assert_eq!(p.toolpath.links.len(), 2);
+    let walls = edges(&regions_from_loops(&curves).unwrap()[0]);
+    for l in &p.toolpath.links {
+        let (z, from, to, next) = link_across(&p, l);
+        assert!(next.z < z - 1.0);
+        assert_eq!(*l.points.last().unwrap(), next);
+        assert!(
+            l.points
+                .iter()
+                .rev()
+                .skip(1)
+                .all(|q| (q.z - z).abs() < 1e-12)
+        );
+        for k in 0..=50 {
+            let q = from + (to - from) * (k as f64 / 50.0);
+            assert!(dist(&walls, q) >= 3.0 - 1e-6, "{q:?}");
+        }
+    }
+}
+
+/// The links of pockets with islands, narrow necks and several zones, offset and zigzag: every
+/// one goes down a level (none joins two chains of one level, between which a zigzag leaves a
+/// strip uncut) and keeps the tool a radius off every wall and island on its way across.
+#[test]
+fn keep_down_links_stay_off_islands_and_out_of_uncut_strips() {
+    let mut linked = 0;
+    for curves in shapes() {
+        let walls: Vec<(Vec2, Vec2)> = regions_from_loops(&curves)
+            .unwrap()
+            .iter()
+            .flat_map(edges)
+            .collect();
+        for kind in [pocket(PocketPattern::Offset, 0.4), zigzag(30.0, 0.4)] {
+            let mut c = ctx(curves.clone());
+            c.heights.bottom = Some(-6.0);
+            c.heights.step_down = Some(2.0);
+            c.keep_down = true;
+            let Ok(p) = plan(&kind, &c) else { continue };
+            for l in &p.toolpath.links {
+                let (z, from, to, next) = link_across(&p, l);
+                assert!(next.z < z - 1e-9);
+                for k in 0..=50 {
+                    let q = from + (to - from) * (k as f64 / 50.0);
+                    assert!(dist(&walls, q) >= 3.0 - 1e-6, "{q:?}");
+                }
+                linked += 1;
+            }
+        }
+    }
+    assert!(linked > 0);
+}
+
+/// The way across must stay in the area a level left cut: not across an island, not out past a
+/// wall.
+#[test]
+fn a_keep_down_link_never_crosses_an_island_or_a_wall() {
+    let zone =
+        regions_from_loops(&[rect(0.0, 0.0, 40.0, 30.0), rect(15.0, 10.0, 25.0, 20.0)]).unwrap();
+    let mut budget = MAX_POINTS;
+    let area = Area::new(&zone, &mut budget).unwrap();
+    assert!(area.holds(v(2.0, 2.0), v(38.0, 5.0)));
+    assert!(
+        !area.holds(v(10.0, 15.0), v(30.0, 15.0)),
+        "across the island"
+    );
+    assert!(!area.holds(v(2.0, 2.0), v(45.0, 5.0)), "out past a wall");
+    assert!(
+        !area.holds(v(17.0, 12.0), v(23.0, 18.0)),
+        "inside the island"
+    );
+}

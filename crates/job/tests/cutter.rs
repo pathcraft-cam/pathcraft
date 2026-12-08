@@ -117,6 +117,10 @@ fn every_kind() -> Vec<(&'static str, Value)> {
             OpKind::Engrave(_) => "engrave",
             OpKind::Vcarve(_) => "vcarve",
             OpKind::Chamfer(_) => "chamfer",
+            // A laser kind takes no cutter: it is the head check's (tests/laser_ops.rs), and
+            // is left out of the list.
+            OpKind::LaserLine(_) => "laser_line",
+            OpKind::LaserFill(_) => "laser_fill",
         };
         assert_eq!(listed, *name);
     }
@@ -379,4 +383,119 @@ fn files_from_before_the_cone_kinds_read_unchanged() {
         .map(|t| t.id.as_str())
         .collect();
     assert_eq!(ends, ["flat3", "flat6.35", "ball6.35", "bull6.35r1"]);
+}
+
+/// A single-form thread mill for M6 × 1 (M5.43).
+fn thread_mill() -> Value {
+    json!({
+        "kind": "thread_mill", "d": 4.8, "form_angle": 60, "crest_flat": 0.125, "teeth": 1,
+        "neck_d": 3.4, "neck_len": 12
+    })
+}
+
+/// The job with a thread mill `thread` as its fifth tool (T6), edited by `edit`.
+fn thread_job_errors(edit: impl Fn(&mut Value)) -> Vec<DataError> {
+    job_errors(|v| {
+        v["tools"]
+            .as_array_mut()
+            .unwrap()
+            .push(tool("thread", 6, thread_mill()));
+        edit(v);
+    })
+}
+
+/// No operation cuts with a thread mill yet (the `thread` operation is M5.44): every kind
+/// refuses it at its `tool`, with the reason, and a job that only lists one is valid.
+#[test]
+fn every_operation_kind_refuses_a_thread_mill_with_the_reason() {
+    let c: Cutter = serde_json::from_value(thread_mill()).unwrap();
+    assert!(!some_operation_takes(&c));
+    assert!(thread_job_errors(|_| {}).is_empty());
+    let j = {
+        let mut v = job();
+        v["tools"]
+            .as_array_mut()
+            .unwrap()
+            .push(tool("thread", 6, thread_mill()));
+        Job::from_json(&v.to_string(), &machines()).unwrap()
+    };
+    assert_eq!(j.tool("thread").unwrap().tool.cutter, c);
+    let again = Job::from_json(&j.to_json(), &machines()).unwrap();
+    assert_eq!(again, j);
+    let mut kinds = every_kind();
+    kinds.push((
+        "profile",
+        json!({ "profile": { "isolation": { "passes": 1 } } }),
+    ));
+    kinds.push(("zlevel", json!({ "zlevel": { "adaptive": {} } })));
+    for (name, kind) in kinds {
+        let k: OpKind = serde_json::from_value(kind.clone()).unwrap();
+        assert!(!k.takes_cutter(&c), "{name}");
+        let errs = thread_job_errors(|v| {
+            let op = &mut v["setups"][0]["operations"][0];
+            op["tool"] = json!("thread");
+            op["kind"] = kind.clone();
+        });
+        let refusals: Vec<&DataError> = errs
+            .iter()
+            .filter(|e| e.location.to_string() == "/setups/0/operations/0/tool")
+            .collect();
+        assert_eq!(refusals.len(), 1, "{name}: {errs:?}");
+        assert_eq!(refusals[0].code, code::UNSUPPORTED, "{name}");
+        assert_eq!(
+            refusals[0].message,
+            format!(
+                "operation `op-1` ({name}) does not cut with thread mills, and tool `thread` is \
+                 one (cutter kind `thread_mill`); {name} cuts with {}; a thread mill cuts \
+                 threads, and no operation of this build cuts threads: its teeth are wider than \
+                 its neck, which no other operation models",
+                k.cutters_taken()
+            )
+        );
+    }
+}
+
+#[test]
+fn a_thread_mill_is_validated_at_its_field() {
+    let at = |f: &str| format!("/tools/4/tool/{f}");
+    for (field, value, want) in [
+        // A neck as wide as the teeth, or wider.
+        ("neck_d", json!(4.8), at("cutter/neck_d")),
+        ("neck_d", json!(6), at("cutter/neck_d")),
+        ("form_angle", json!(0), at("cutter/form_angle")),
+        ("form_angle", json!(180), at("cutter/form_angle")),
+        ("teeth", json!(0), at("cutter/teeth")),
+        ("pitch", json!(1), at("cutter/pitch")),
+        ("crest_r", json!(0.1), at("cutter/crest_r")),
+        ("neck_len", json!(-1), at("cutter/neck_len")),
+        ("d", json!(0), at("cutter/d")),
+    ] {
+        let errs = thread_job_errors(|v| v["tools"][4]["tool"]["cutter"][field] = value.clone());
+        assert_eq!(
+            located(&errs),
+            vec![(code::INVALID_VALUE, want.clone())],
+            "{field} {value}"
+        );
+    }
+    // A multi-form tool's pitch must be above 0.
+    for p in [json!(0), json!(-1.5)] {
+        let errs = thread_job_errors(|v| {
+            let c = &mut v["tools"][4]["tool"]["cutter"];
+            c["teeth"] = json!(4);
+            c["pitch"] = p.clone();
+        });
+        assert_eq!(
+            located(&errs),
+            vec![(code::INVALID_VALUE, at("cutter/pitch"))]
+        );
+    }
+    let errs = thread_job_errors(|v| v["tools"][4]["tool"]["measured_d"] = json!(4.79));
+    assert_eq!(
+        located(&errs),
+        vec![(code::INVALID_VALUE, at("measured_d"))]
+    );
+    // A cone's field on a thread mill is a parse error, never dropped.
+    let errs = thread_job_errors(|v| v["tools"][4]["tool"]["cutter"]["angle"] = json!(60));
+    assert_eq!(errs.len(), 1);
+    assert_eq!(errs[0].code, code::PARSE);
 }

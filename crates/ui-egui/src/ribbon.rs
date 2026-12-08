@@ -1,5 +1,6 @@
-//! The ribbon (architecture §9.1, D42, D62): tabs, the strip beside them that stays visible on
-//! every tab (Calculate all) and each tab's tools in labelled groups.
+//! The ribbon (architecture §9.1, D42, D62): tabs (Job, Geometry, Toolpaths) and each tab's
+//! tools in labelled groups. Calculating, simulating and exporting the selected setup's program
+//! are the program bar's ([`crate::program_bar`], M2g.10).
 //! What the actions report goes to the Messages tab ([`crate::messages`]).
 //!
 //! Each tab is a row of groups ([`theme::ribbon_group`]): a group's main action is a large
@@ -15,20 +16,20 @@
 //! note said is in the button's tooltip: *New job*'s machine, *Import part…*'s formats and
 //! units.
 //! The ribbon holds tools and shows no state of the job (D62, M2f.1): no status line, verdict,
-//! export state or last result in a group or in the strip. The job's state only enables a tool
-//! (the reason in its tooltip) and picks the one button in the accent. The job's status is the
-//! status bar's, the export state the status bar's and the Program row's
-//! ([`crate::status_bar`]). No ribbon button only selects a node of the job tree (M2d.3: the
+//! export state or last result in a group. The job's state only enables a tool (the reason in
+//! its tooltip) and picks the one button in the accent. The job's status is the status bar's
+//! ([`crate::status_bar`]), the program's state the program bar's and the Program row's. No ribbon button only selects a node of the job tree (M2d.3: the
 //! tree does that) or only opens a tab of the bottom panel (the Program node links to its
 //! G-code and Verify tabs): each runs commands or opens an editor, a window or a dialog.
 //! What a button would need typed or chosen is in the inspector: a new job is for the
 //! Preferences' default machine, else the library's first, changed on the job tree's Machine
 //! node, and is named in the Job's inspector (M2f.3); a part is read in the units its file states (STL in mm) and
 //! its units are changed in the part's inspector; a file is chosen in the file dialog (Open…,
-//! Save as…, Import part…, Export G-code…), dropped onto the window or opened from the recent
-//! files, never typed (the UI tests answer a fake dialog, `harness::FakeDialog`). One action
-//! has one name, and one button is in the accent at a time, the next step of the job's state
-//! ([`Shell::ribbon_primary`], M2b.19).
+//! Save as…, Import part…), dropped onto the window or opened from the recent files, never typed
+//! (the UI tests answer a fake dialog, `harness::FakeDialog`). One action has one name, and one
+//! button of the window is in the accent at a time, the next step of the job's state
+//! ([`Shell::primary`], M2b.19: *New job* and *Import part…* here, the rest in the program
+//! bar).
 //!
 //! The groups ([`groups`]; each name is a label of its own):
 //!
@@ -37,19 +38,18 @@
 //!   bin on its row in the job tree, D62), Tools
 //!   (Add tool, Tool library…: the window of [`crate::tool_library`], M2d.8), Preferences (Preferences…, the dialog of [`crate::prefs`]);
 //! * Geometry: Import (Import part… with the file dialog; the formats it reads in its
-//!   tooltip), Arrange (Lay flat, Move / turn, then Turn 90° about X, Y and Z, Mirror in X and
+//!   tooltip), Place (the placement picker, Centre on the stock top and Part zero on the
+//!   origin: the selected part on the selected setup's stock, each one `job.edit`,
+//!   [`crate::placement`]), Arrange (Lay flat, Move / turn, then Turn 90° about X, Y and Z, Mirror in X and
 //!   Y: the part selected in the job tree or the 3D view, each one `part.transform`,
 //!   [`crate::arrange`]), Nest (Nest parts…: the nesting editor of the active setup in the
 //!   inspector, whose *Nest* runs `job.nest`, [`crate::nest`]).
-//!   A part is placed on the stock, moved and scaled in its inspector;
-//! * Toolpaths: Add 2D, and Add 3D once the job format has 3D operations (one button per
-//!   operation kind), and Calculate (Calculate setup) while the job has more than one setup:
-//!   with one, the strip's Calculate all is the same action. The run order is the job tree's
-//!   (M2c.7: an operation's row dragged, its bin, *Alt+Up*, *Alt+Down* and *Delete*), so the
-//!   ribbon has no buttons for it;
-//! * Export: Output (Export G-code… with the file dialog). Verifying a program from elsewhere is
-//!   a CLI command
-//!   (`pathcraft-cli verify`); the ribbon offers it once the app has it.
+//!   A part's position and rotation are typed in its inspector, which holds its pose only;
+//! * Toolpaths: Add 2D, Add 3D and Add laser (one button per operation kind). The run order is
+//!   the job tree's (M2c.7: an operation's row dragged, its bin, *Alt+Up*, *Alt+Down* and
+//!   *Delete*), so the ribbon has no buttons for it.
+//!
+//! Verifying a program from elsewhere is a CLI command (`pathcraft-cli verify`).
 
 use crate::RibbonTab;
 use crate::Shell;
@@ -64,7 +64,7 @@ use serde_json::Value;
 use serde_json::json;
 
 /// The operation kinds the Toolpaths tab adds, as the job format names them.
-pub const OP_KINDS: [(&str, &str); 11] = [
+pub const OP_KINDS: [(&str, &str); 13] = [
     ("facing", "Add facing"),
     ("profile", "Add profile"),
     ("pocket", "Add pocket"),
@@ -76,10 +76,26 @@ pub const OP_KINDS: [(&str, &str); 11] = [
     ("zlevel", "Add Z-level roughing"),
     ("dropcutter", "Add raster finishing"),
     ("waterline", "Add waterline"),
+    ("laser_line", "Add laser line"),
+    ("laser_fill", "Add laser fill"),
 ];
 
 /// The operation kinds of the Add 3D group (M3.10); the others are in Add 2D.
 pub const KINDS_3D: [&str; 3] = ["zlevel", "dropcutter", "waterline"];
+
+/// The operation kinds of the Add laser group (M5.13): they burn with a laser.
+pub const KINDS_LASER: [&str; 2] = ["laser_line", "laser_fill"];
+
+/// Which Add group a kind's button is in.
+fn add_group(kind: &str) -> &'static str {
+    if KINDS_3D.contains(&kind) {
+        "Add 3D"
+    } else if KINDS_LASER.contains(&kind) {
+        "Add laser"
+    } else {
+        "Add 2D"
+    }
+}
 
 /// The start of *New job*'s note in its tooltip and description: "For generic-grbl-300x300"
 /// (M2d.3; a line beside the button before).
@@ -93,32 +109,29 @@ pub fn entry_point(tab: RibbonTab) -> &'static str {
         RibbonTab::Job => "New job",
         RibbonTab::Geometry => "Import part…",
         RibbonTab::Toolpaths => "Add facing",
-        RibbonTab::Export => "Export G-code…",
     }
 }
 
-/// The names of a tab's groups, left to right, for a job of `setups` setups: Add 3D only
-/// while there are 3D kinds, Calculate only with more than one setup (with one, the strip's
-/// Calculate all calculates it: one action, one name).
-pub fn groups(tab: RibbonTab, setups: usize) -> Vec<&'static str> {
+/// The names of a tab's groups, left to right: Add 3D and Add laser only while there are such
+/// kinds.
+pub fn groups(tab: RibbonTab) -> Vec<&'static str> {
     match tab {
         RibbonTab::Job => vec!["New", "File", "History", "Setups", "Tools", "Preferences"],
-        RibbonTab::Geometry => vec!["Import", "Arrange", "Nest"],
+        RibbonTab::Geometry => vec!["Import", crate::placement::PLACE_GROUP, "Arrange", "Nest"],
         RibbonTab::Toolpaths => {
             let mut g = vec!["Add 2D"];
             if OP_KINDS.iter().any(|(k, _)| KINDS_3D.contains(k)) {
                 g.push("Add 3D");
             }
-            if setups > 1 {
-                g.push("Calculate");
+            if OP_KINDS.iter().any(|(k, _)| KINDS_LASER.contains(k)) {
+                g.push("Add laser");
             }
             g
         }
-        RibbonTab::Export => vec!["Output"],
     }
 }
 
-/// The icon of a ribbon or strip button, by its label.
+/// The icon of a ribbon or program bar button, by its label.
 pub(crate) fn action_icon(label: &str) -> Option<Icon> {
     Some(match label {
         "New job" => Icon::NewJob,
@@ -132,6 +145,8 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         crate::tool_library::OPEN => Icon::Library,
         crate::prefs::PREFERENCES => Icon::Preferences,
         "Import part…" => Icon::Import,
+        crate::placement::CENTRE_ON_TOP => Icon::Stock,
+        crate::placement::ORIGIN => Icon::Origin,
         crate::arrange::TURN_X => Icon::TurnX,
         crate::arrange::TURN_Y => Icon::TurnY,
         crate::arrange::TURN_Z => Icon::TurnZ,
@@ -151,16 +166,22 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         "Add Z-level roughing" => Icon::ZLevel,
         "Add raster finishing" => Icon::Raster,
         "Add waterline" => Icon::Waterline,
+        "Add laser line" => Icon::LaserLine,
+        "Add laser fill" => Icon::LaserFill,
         "Calculate setup" | "Calculate all" => Icon::Calculate,
         "Export G-code…" => Icon::Export,
+        crate::view3d::SIMULATE => Icon::Simulate,
         _ => return None,
     })
 }
 
-/// What a ribbon or strip button does, in plain words, for its tooltip (the start screen's
-/// buttons too).
+/// What a ribbon or program bar button does, in plain words, for its tooltip (the start
+/// screen's buttons too).
 pub fn what(label: &str) -> Option<&'static str> {
-    if let Some(w) = crate::arrange::what(label).or_else(|| crate::nest::what(label)) {
+    if let Some(w) = crate::arrange::what(label)
+        .or_else(|| crate::nest::what(label))
+        .or_else(|| crate::placement::what(label))
+    {
         return Some(w);
     }
     Some(match label {
@@ -191,8 +212,8 @@ pub fn what(label: &str) -> Option<&'static str> {
         }
         "Import part…" => {
             "Reads a part file chosen in the file dialog (STL, 3MF, STEP, DXF or SVG), in the \
-             units the file states (STL in mm), and adds it to the job; a part's units, and \
-             where it sits, are changed in its inspector"
+             units the file states (STL in mm), and adds it to the job; a part's units are \
+             changed in its inspector, and the Place group puts it on the stock"
         }
         "Add facing" => "Opens the editor of a new facing operation: flattens the stock's top",
         "Add profile" => {
@@ -228,15 +249,24 @@ pub fn what(label: &str) -> Option<&'static str> {
         "Add waterline" => {
             "Opens the editor of a new waterline: passes along the level contours of a 3D part"
         }
+        "Add laser line" => {
+            "Opens the editor of a new laser line: a laser burns a drawing's curves, once to \
+             engrave or in passes to cut"
+        }
+        "Add laser fill" => {
+            "Opens the editor of a new laser fill: a laser fills a drawing's closed regions with \
+             raster lines"
+        }
         "Calculate setup" => {
-            "Makes the active setup's toolpaths and G-code and checks them in the verifier"
+            "Makes the selected setup's toolpaths and G-code and checks them in the verifier"
         }
         "Calculate all" => {
             "Makes the job's toolpaths and G-code, every program of it, and checks them in the \
              verifier"
         }
+        crate::view3d::SIMULATE => crate::view3d::SIMULATE_ABOUT,
         "Export G-code…" => {
-            "Writes the G-code of the program the 3D view shows to a file chosen in the file \
+            "Writes the G-code of the program the bar shows to a file chosen in the file \
              dialog, only if the verifier passes it"
         }
         // The start screen (M2b.5).
@@ -250,7 +280,7 @@ pub fn what(label: &str) -> Option<&'static str> {
     })
 }
 
-/// Where the ribbon keeps the accent button of this frame's state ([`Shell::ribbon_primary`]).
+/// Where the ribbon keeps the accent button of this frame's state ([`Shell::primary`]).
 fn primary_id() -> egui::Id {
     egui::Id::unique("pathcraft_ribbon_primary")
 }
@@ -260,8 +290,8 @@ fn drawn_primary_id() -> egui::Id {
     egui::Id::unique("pathcraft_ribbon_drawn_primary")
 }
 
-/// The buttons the ribbon and the strip drew in the accent in the last frame, by label: at
-/// most one (M2b.19; the UI tests check it).
+/// The buttons the ribbon and the program bar drew in the accent in the last frame, by label:
+/// at most one (M2b.19; the UI tests check it).
 #[cfg(test)]
 pub fn drawn_primaries(ctx: &egui::Context) -> Vec<String> {
     ctx.data(|d| d.get_temp(drawn_primary_id()))
@@ -269,7 +299,7 @@ pub fn drawn_primaries(ctx: &egui::Context) -> Vec<String> {
 }
 
 /// The tone of the ribbon button `label` this frame: the accent for the state's next step
-/// ([`Shell::ribbon_primary`]).
+/// ([`Shell::primary`]).
 fn tone(ui: &Ui, label: &str) -> Tone {
     let primary: Option<&'static str> = ui.data(|d| d.get_temp(primary_id())).flatten();
     if primary == Some(label) {
@@ -279,7 +309,7 @@ fn tone(ui: &Ui, label: &str) -> Tone {
     }
 }
 
-/// The button of a ribbon or strip action, with its icon.
+/// The button of a ribbon or program bar action, with its icon.
 pub(crate) fn action_button(label: &str) -> ActionButton<'_> {
     let b = ActionButton::new(label);
     match action_icon(label) {
@@ -295,8 +325,12 @@ pub(crate) enum Size {
     Large,
     /// The rest: the icon before the text, stacked in a column of the group.
     Small,
-    /// A button of the strip: the icon before the text, at the size of the tabs beside it.
-    Strip,
+    /// A button of the program bar: the icon before the text, one row high, whatever the
+    /// ribbon shows.
+    Bar,
+    /// A button of a program bar too narrow for the names: the icon alone, the name in its
+    /// tooltip and accessibility label.
+    BarIcon,
 }
 
 /// The tooltip of a ribbon button: the action's name, what it does in plain words, why it is
@@ -354,7 +388,7 @@ pub(crate) fn ribbon_button_tone(
 /// [`ribbon_button_tone`] with `note` in its tooltip after what it does ([`hover_ui_note`]).
 /// What it does and the note are its accessibility description, so that a screen reader
 /// reaches what the tooltip says (M2d.3).
-fn ribbon_button_note(
+pub(crate) fn ribbon_button_note(
     ui: &mut Ui,
     label: &str,
     size: Size,
@@ -379,14 +413,18 @@ fn ribbon_button_note(
     }
     // Below 1100 px the ribbon shows icons alone; the tooltip names the action (M2b.8).
     let b = match action_icon(label) {
-        Some(icon) if theme::ribbon_compact(ui.ctx()) => ActionButton::icon_only(icon, label),
+        Some(icon)
+            if size == Size::BarIcon || (size != Size::Bar && theme::ribbon_compact(ui.ctx())) =>
+        {
+            ActionButton::icon_only(icon, label)
+        }
         _ => action_button(label),
     }
     .tone(tone);
     let b = match size {
         Size::Large => b.large().min_height(theme::size::RIBBON),
         Size::Small => b.small(),
-        Size::Strip => b,
+        Size::Bar | Size::BarIcon => b,
     };
     let r = ui.add_enabled(enabled.is_ok(), b);
     let described: Vec<&str> = [what(label), note].into_iter().flatten().collect();
@@ -415,13 +453,13 @@ pub(crate) fn ribbon_button(
 
 impl Shell {
     /// The ribbon, [`theme::size::RIBBON_PANEL`] high whatever it shows (M2b.8): the row of
-    /// tabs with the strip, and the selected tab's groups in one row that never wraps. Below
+    /// tabs, and the selected tab's groups in one row that never wraps. Below
     /// 1100 px the buttons show icons alone; a row still too wide for the window scrolls
     /// sideways rather than growing.
     pub(crate) fn ribbon_ui(&mut self, ui: &mut Ui) {
         // The one button in the accent this frame (M2b.19), and none drawn so far (the frame
         // may draw the ribbon twice, the second time with icons alone).
-        let primary = self.ribbon_primary();
+        let primary = self.primary();
         ui.data_mut(|d| {
             d.insert_temp(primary_id(), primary);
             d.insert_temp(drawn_primary_id(), Vec::<String>::new());
@@ -444,9 +482,6 @@ impl Shell {
             |ui| {
                 ui.set_height(theme::size::TAB_ROW);
                 theme::tabs(ui, &mut self.ribbon, &RibbonTab::ALL, RibbonTab::label);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    self.strip_ui(ui);
-                });
             },
         );
         let (id, natural, compact) = decide(ui, self.ribbon);
@@ -463,7 +498,6 @@ impl Shell {
                         RibbonTab::Job => self.job_tab(ui),
                         RibbonTab::Geometry => self.geometry_tab(ui),
                         RibbonTab::Toolpaths => self.toolpaths_tab(ui),
-                        RibbonTab::Export => self.export_tab(ui),
                     });
                 });
             });
@@ -478,55 +512,6 @@ impl Shell {
                     .request_discard("the ribbon's groups do not fit with their texts");
             }
         }
-    }
-
-    /// The ribbon's one button in the accent (M2b.19, review R4): the next step of the job's
-    /// state. New job while no job is open; Import part… while the job has no part; the
-    /// strip's Calculate all while an enabled operation is out of date (or not calculated) and
-    /// a calculation could change that (not one that failed with nothing changed since);
-    /// Export G-code… once the active setup's program passed verification and nothing is out
-    /// of date. None in between (a job without a setup or an operation: the 3D view's empty
-    /// state names the step). The button is drawn in the accent only while it is enabled.
-    pub fn ribbon_primary(&self) -> Option<&'static str> {
-        let Some(job) = &self.ws.job else {
-            return Some("New job");
-        };
-        if job.ids("parts").is_empty() {
-            return Some("Import part…");
-        }
-        let (stale, _) = self.out_of_date();
-        if stale > self.failed_ops() || self.programs_to_verify() > 0 {
-            return Some("Calculate all");
-        }
-        if stale == 0 && self.export_lock().is_none() {
-            return Some("Export G-code…");
-        }
-        None
-    }
-
-    /// The strip beside the tabs (§9.1), visible on every tab, at the right end of the tab
-    /// row in a frame of its own: *Calculate all*. The job's status is the status bar's (D62,
-    /// M2f.1); the active setup is chosen in the job tree (M2b.17, D56), which marks it.
-    fn strip_ui(&mut self, ui: &mut Ui) {
-        let (_, all) = self.out_of_date();
-        let why = self.busy_reason();
-        egui::Frame::new()
-            .fill(theme::color::PANEL)
-            .stroke(egui::Stroke::new(1.0, theme::color::GROUP_STROKE))
-            .corner_radius(egui::CornerRadius::same(theme::GROUP_RADIUS))
-            .inner_margin(egui::Margin::symmetric(theme::space::M as i8, 2))
-            .show(ui, |ui| {
-                let enabled = match (&self.ws.job, &why) {
-                    (_, Some(why)) => Err(why.as_str()),
-                    (None, _) => Err("Open a job first"),
-                    (Some(_), _) if all == 0 => Err("The job has no enabled operations"),
-                    (Some(_), _) => Ok(()),
-                };
-                if ribbon_button(ui, "Calculate all", Size::Strip, enabled) {
-                    let setups = self.setups.clone();
-                    self.calculate(setups);
-                }
-            });
     }
 
     fn job_tab(&mut self, ui: &mut Ui) {
@@ -635,6 +620,7 @@ impl Shell {
         self.ws.fit_pending.clear();
         self.ws.hidden_ops.clear();
         self.ws.hidden_parts.clear();
+        self.ws.hidden_rows.clear();
         self.sync_hidden();
         self.ws.last_result = None;
         self.ws.selection = Selection::None;
@@ -658,6 +644,8 @@ impl Shell {
                 self.import_dialog();
             }
         });
+        // The selected part placed on the stock (M2g.14, `crate::placement`).
+        self.place_group(ui);
         // The selected part turned, mirrored or laid flat (M2e.6, `crate::arrange`).
         theme::ribbon_group(ui, "Arrange", |ui| {
             use crate::arrange::*;
@@ -775,9 +763,9 @@ impl Shell {
             (_, None) => Err("Choose the stock and origin first"),
             _ => Ok(()),
         };
-        let add = |ui: &mut Ui, shell: &mut Shell, three_d: bool| {
+        let add = |ui: &mut Ui, shell: &mut Shell, group: &str| {
             for (kind, label) in OP_KINDS {
-                if KINDS_3D.contains(&kind) != three_d {
+                if add_group(kind) != group {
                     continue;
                 }
                 if ribbon_button(ui, label, Size::Large, setup) {
@@ -786,20 +774,11 @@ impl Shell {
                 }
             }
         };
-        theme::ribbon_group(ui, "Add 2D", |ui| add(ui, self, false));
-        let setups = self.setups.len();
-        if groups(RibbonTab::Toolpaths, setups).contains(&"Add 3D") {
-            theme::ribbon_group(ui, "Add 3D", |ui| add(ui, self, true));
-        }
-        // With one setup the strip's Calculate all is this action: one name for it (M2b.19).
-        if groups(RibbonTab::Toolpaths, setups).contains(&"Calculate") {
-            theme::ribbon_group(ui, "Calculate", |ui| {
-                if ribbon_button(ui, "Calculate setup", Size::Large, setup)
-                    && let Some(id) = self.setup.clone()
-                {
-                    self.calculate(vec![id]);
-                }
-            });
+        theme::ribbon_group(ui, "Add 2D", |ui| add(ui, self, "Add 2D"));
+        for group in ["Add 3D", "Add laser"] {
+            if groups(RibbonTab::Toolpaths).contains(&group) {
+                theme::ribbon_group(ui, group, |ui| add(ui, self, group));
+            }
         }
     }
 }

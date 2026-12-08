@@ -88,7 +88,8 @@ When a request could not be read far enough to find its `id`, the response's `id
   `bottom_tab`, `selected_node` (the accessibility label of the selected job tree row, `"The job"`
   for the Job node, which is selected while no other node is; `null` with no job open), `panels`
   (each panel's collapsed state and the size the user gave it), `setups`, `selected_setup`,
-  `notices`, `status_bar` (the status bar's items as text, the job's status last),
+  `notices`, `status_bar` (the status bar's items as text, the job's status last, with the selected setup's
+  export state before it, which the window shows in the program bar),
   `messages` (the Messages tab: counts, current and earlier messages, the toast),
   `command_count`, `log` (every command the UI ran, oldest first, with its `cli` line and its
   `count`: a run of playback's `sim.advance` calls is one entry with the last call),

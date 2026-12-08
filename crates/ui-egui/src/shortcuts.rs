@@ -95,7 +95,13 @@ impl Shell {
         // not (M2e.8); the view's, the panels' and playback's own keys work.
         let local = matches!(
             first,
-            "Fit" | "Top" | "Front" | "Right" | "Iso" | "Back" | crate::prefs::PREFERENCES
+            crate::view3d::FIT_ALL
+                | "Top"
+                | "Front"
+                | "Right"
+                | "Iso"
+                | "Back"
+                | crate::prefs::PREFERENCES
         ) || first == crate::view3d::playback::FORWARD
             || crate::panels::Pane::of_label(first).is_some()
             || first == crate::job_tree::HIDE_OP
@@ -123,7 +129,7 @@ impl Shell {
             crate::job_tree::HIDE_OP => self.hide_selected(),
             crate::job_tree::MOVE_UP => self.step_operation(false),
             crate::job_tree::MOVE_DOWN => self.step_operation(true),
-            "Fit" => self.view.fit(),
+            crate::view3d::FIT_ALL => self.view.fit(),
             "Top" => self.standard_view(StandardView::Top),
             "Front" => self.standard_view(StandardView::Front),
             "Right" => self.standard_view(StandardView::Right),
@@ -138,7 +144,9 @@ impl Shell {
             "Play" => {
                 if let Some(p) = self.view.playback_mut() {
                     p.player.toggle();
-                } else if self.view.has_path() {
+                } else if self.simulate_offered() {
+                    // Space opens a playback only while the program bar offers Simulate
+                    // (M2g.10): no action only on a secondary route.
                     self.start_playback();
                 }
             }

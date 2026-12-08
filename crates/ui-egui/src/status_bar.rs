@@ -2,11 +2,13 @@
 //!
 //! The status bar holds the job-wide context and state, and does nothing (D62, M2f.1): it
 //! always shows the job's status (the command running while one runs, else how many operations
-//! are out of date, failed or not verified), whether export is locked and why (the third and
-//! first verification-visibility rules), the display units (mm or in, the preference of M2c.5,
-//! which the boxes are in), the bounding boxes of the part and the stock, the machine, its
-//! controller dialect and its axes. It has no button: what clears a state is the ribbon's (the
-//! strip's *Calculate all*, *Calculate setup*) or the job tree's.
+//! are out of date, failed or not verified), the display units (mm or in, the preference of
+//! M2c.5, which the boxes are in), the bounding boxes of the part and the stock, the machine,
+//! its controller dialect and its axes. It has no button: what clears a state is the program
+//! bar's (*Calculate all*, *Calculate setup*) or the job tree's. The selected setup's program,
+//! and whether export is locked and why (the third and first verification-visibility rules),
+//! are the program bar's ([`crate::program_bar`], M2g.10); [`Shell::status_items`] still lists
+//! the export state for the control channel.
 //!
 //! **Export** writes the selected setup's program with `job.run` and an `output` path, the
 //! engine's one write path for G-code: it generates, posts and verifies again and writes only
@@ -36,25 +38,26 @@ use pathcraft_engine::Severity;
 use serde_json::Value;
 use serde_json::json;
 
-/// The index of the export state in [`Shell::status_items`].
+/// The index of the export state in [`Shell::status_items`] (the control channel's; the
+/// window shows it in the program bar).
+#[cfg(test)]
 const EXPORT: usize = 6;
 
-/// The index of the job's status in [`Shell::status_items`] (M2f.1: the strip's before).
+/// The index of the job's status in [`Shell::status_items`] (M2f.1).
 const JOB: usize = 7;
 
 /// The status bar's slots, left to right: an item of [`Shell::status_items`] and its share of
-/// the bar's width. The job's status and the export state come first, the items that must
-/// always be readable; then the machine, its dialect and axes, the units, the stock and the
-/// part.
-const SLOTS: [(usize, f32); 8] = [
-    (JOB, 0.17),
-    (EXPORT, 0.23),
-    (3, 0.17),
-    (4, 0.08),
-    (5, 0.07),
-    (0, 0.07),
-    (2, 0.105),
-    (1, 0.105),
+/// the bar's width. The job's status comes first, the item that must always be readable; then
+/// the machine, its dialect and axes, the units, the stock and the part. The export state is
+/// the program bar's (M2g.10).
+const SLOTS: [(usize, f32); 7] = [
+    (JOB, 0.22),
+    (3, 0.2),
+    (4, 0.1),
+    (5, 0.09),
+    (0, 0.09),
+    (2, 0.15),
+    (1, 0.15),
 ];
 
 /// Why the selected setup's program is not simply exported (M2b.23).
@@ -93,29 +96,27 @@ impl ExportBlock {
     }
 }
 
-/// The least widths of the job's status and of the export state, in points, each at most the
-/// share of a narrower bar in [`LEAD_CAP`].
-const LEAD_MIN: [f32; 2] = [200.0, 300.0];
+/// The least width of the job's status, in points, at most [`LEAD_CAP`] of a narrower bar.
+const LEAD_MIN: f32 = 260.0;
 
-/// The most of a narrow bar the job's status and the export state each take for their least
-/// width.
-const LEAD_CAP: [f32; 2] = [0.22, 0.30];
+/// The most of a narrow bar the job's status takes for its least width.
+const LEAD_CAP: f32 = 0.34;
 
 /// The width of each of [`SLOTS`] in a bar `width` points wide with `gap` between slots: its
-/// share of what the gaps leave, the job's status and the export state at least their
-/// [`LEAD_MIN`] and the others sharing the rest in their proportions. Fixed by the bar's width
-/// alone, never by the texts, so nothing moves when a text changes.
-pub fn slots(width: f32, gap: f32) -> [f32; 8] {
+/// share of what the gaps leave, the job's status at least its [`LEAD_MIN`] and the others
+/// sharing the rest in their proportions. Fixed by the bar's width alone, never by the texts,
+/// so nothing moves when a text changes.
+pub fn slots(width: f32, gap: f32) -> [f32; 7] {
     let gaps = gap * (SLOTS.len() - 1) as f32;
     let free = (width - gaps).max(0.0);
-    let lead = [0, 1].map(|k| (free * SLOTS[k].1).max(LEAD_MIN[k].min(free * LEAD_CAP[k])));
-    let left = (free - lead[0] - lead[1]).max(0.0);
-    let rest: f32 = SLOTS.iter().skip(2).map(|s| s.1).sum();
-    let mut out = [0.0; 8];
+    let lead = (free * SLOTS[0].1).max(LEAD_MIN.min(free * LEAD_CAP));
+    let left = (free - lead).max(0.0);
+    let rest: f32 = SLOTS.iter().skip(1).map(|s| s.1).sum();
+    let mut out = [0.0; 7];
     for (k, (o, s)) in out.iter_mut().zip(SLOTS).enumerate() {
-        *o = match lead.get(k) {
-            Some(w) => *w,
-            None => (left * s.1 / rest).floor(),
+        *o = match k {
+            0 => lead,
+            _ => (left * s.1 / rest).floor(),
         };
     }
     out
@@ -289,17 +290,8 @@ impl Shell {
         }
     }
 
-    /// The export state's colour: the warning colour while export is locked, otherwise the
-    /// verdict's (a pass with warnings in the warning colour, D57).
-    pub fn export_severity(&self) -> crate::theme::Severity {
-        let verdict = self.setup.as_deref().and_then(|s| self.verdict(s));
-        match (self.export_block(), verdict) {
-            (None, Some(v)) => v.severity(),
-            _ => crate::theme::Severity::Warning,
-        }
-    }
-
-    /// The export state: why export is locked, or the verdict of what it would write.
+    /// The export state: why export is locked, or the verdict of what it would write (the
+    /// control channel's `status_bar` item; the window shows it in the program bar's words).
     fn export_text(&self) -> String {
         let setup = self.setup.as_deref().unwrap_or_default();
         let named = self.setup_words(setup);
@@ -352,7 +344,8 @@ impl Shell {
         })
     }
 
-    /// The status bar's items, in order.
+    /// The status bar's items, in order, and the export state before the job's status, which
+    /// the window shows in the program bar (M2g.10).
     pub fn status_items(&self) -> Vec<String> {
         let u = self.units();
         let mut out = vec![format!("Units: {}", u.length())];
@@ -424,13 +417,11 @@ impl Shell {
         }
     }
 
-    /// The status bar: one line of fixed slots ([`slots`]), the job's status and the export
-    /// state first. A text longer than its slot is cut with an ellipsis, the whole of it in its
+    /// The status bar: one line of fixed slots ([`slots`]), the job's status first. A text longer than its slot is cut with an ellipsis, the whole of it in its
     /// tooltip and its accessibility label; nothing wraps the bar taller (M2b.8, review C28).
     pub(crate) fn status_ui(&mut self, ui: &mut Ui) {
         use crate::theme;
         let items = self.status_items();
-        let export_severity = self.export_severity();
         let (job_icon, job_color) = self.job_look();
         let gap = theme::space::L;
         let widths = slots(ui.available_width(), gap);
@@ -444,10 +435,7 @@ impl Shell {
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
                         ui.set_width(width);
-                        if item == EXPORT {
-                            let severity = export_severity;
-                            theme::status_fit(ui, severity.icon(), severity.color(), text, width);
-                        } else if item == JOB {
+                        if item == JOB {
                             theme::status_fit(ui, job_icon, job_color, text, width);
                         } else {
                             // Below 1100 px the values alone ("grbl-1.1" for "Dialect:
@@ -485,29 +473,7 @@ impl Shell {
         });
     }
 
-    /// The ribbon's Export tab: *Export G-code…*, the save dialog picking the file. It shows
-    /// no state (D62, M2f.1): while export is locked the button is disabled with the reason in
-    /// its tooltip, the status bar and the Program's row say the export state, and the export
-    /// toast and the Messages tab what an export wrote. A program out of date asks first (D61).
-    pub(crate) fn export_tab(&mut self, ui: &mut Ui) {
-        use crate::ribbon::Size;
-        crate::theme::ribbon_group(ui, "Output", |ui| {
-            // The native save dialog picks the output file (M2b.5); a path is never typed
-            // (M2c.9).
-            let picked = match self.export_lock() {
-                Some(why) => Err(format!("Export locked: {why}")),
-                None => self.dialog_ready().map_err(str::to_owned),
-            };
-            let picked = picked.as_ref().map(|_| ()).map_err(String::as_str);
-            if crate::ribbon::ribbon_button(ui, "Export G-code…", Size::Large, picked) {
-                self.export_dialog();
-            }
-        });
-        // Verifying a program from elsewhere is a CLI command (`pathcraft-cli verify`); the tab
-        // offers it once the app has it (M2b.19).
-    }
-
-    /// *Export G-code*: writes the selected setup's verified program to the Export tab's path
+    /// *Export G-code*: writes the selected setup's verified program to the dialog's path
     /// through `job.run` with `output`; the engine writes only files the oracle passed. A
     /// program out of date asks first (D61, [`crate::export`]); a locked one is refused.
     pub fn export(&mut self) {
@@ -667,41 +633,34 @@ mod tests {
         assert_eq!(box_text(&b), "100 × 60 × 21 mm (X 0…100, Y 0…60, Z -21…0)");
     }
 
-    /// M2b.8: the slots fill the bar and no more; the job's status and the export state are the
-    /// widest, each at least its least width (or its share of a narrower bar), and every slot
-    /// has room (M2f.1: the job's status joins the bar).
+    /// M2b.8: the slots fill the bar and no more; the job's status is the widest, at least its
+    /// least width (or its share of a narrower bar), and every slot has room (M2f.1: the job's
+    /// status joins the bar; M2g.10: the export state leaves it for the program bar).
     #[test]
     fn the_status_bar_slots_fill_one_line() {
         let gap = 12.0;
         for width in [784.0f32, 1083.0, 1264.0, 1904.0, 3824.0] {
             let w = slots(width, gap);
-            let free = width - gap * 7.0;
-            let total: f32 = w.iter().sum::<f32>() + gap * 7.0;
+            let free = width - gap * 6.0;
+            let total: f32 = w.iter().sum::<f32>() + gap * 6.0;
             assert!(
                 total <= width + 0.01 && total > width - 8.0,
                 "{width}: {w:?}"
             );
-            for k in 0..2 {
-                assert!(
-                    w[k] >= LEAD_MIN[k].min(free * LEAD_CAP[k]) - 0.01,
-                    "{width}: {w:?}"
-                );
-            }
-            assert!(w[1] > w[0], "{w:?}");
             assert!(
-                w.iter().skip(2).all(|x| *x < w[0] && *x >= 30.0),
+                w[0] >= LEAD_MIN.min(free * LEAD_CAP) - 0.01,
+                "{width}: {w:?}"
+            );
+            assert!(
+                w.iter().skip(1).all(|x| *x < w[0] && *x >= 30.0),
                 "{width}: {w:?}"
             );
         }
         // Fixed by the width alone: the same widths every time.
         assert_eq!(slots(1264.0, gap), slots(1264.0, gap));
-        assert_eq!(SLOTS.iter().filter(|s| s.0 == EXPORT).count(), 1);
+        assert_eq!(SLOTS.iter().filter(|s| s.0 == EXPORT).count(), 0);
         assert_eq!(SLOTS.iter().filter(|s| s.0 == JOB).count(), 1);
-        assert_eq!(
-            [SLOTS[0].0, SLOTS[1].0],
-            [JOB, EXPORT],
-            "the job's status and the export state first"
-        );
+        assert_eq!(SLOTS[0].0, JOB, "the job's status first");
     }
 
     #[test]

@@ -12,7 +12,6 @@ fn the_shell_shows_every_region_of_the_layout() {
     for tab in RibbonTab::ALL {
         h.get_by_label(tab.label());
     }
-    h.get_by_label("Calculate all");
     h.get_by_label("Job status: no job open");
     // The left panel is the job tree (M2b.17); the strip has no setup selector any more.
     h.get_by_label("Job tree");
@@ -29,10 +28,11 @@ fn the_shell_shows_every_region_of_the_layout() {
         "Machine: none",
         "Dialect: none",
         "Axes: none",
-        "Export locked: no job open",
     ] {
         h.get_by_label(item);
     }
+    // The export state is the program bar's (M2g.10), which shows while a job has a setup.
+    assert!(h.query_by_label("Export locked: no job open").is_none());
 
     // Ribbon above the 3D view, the bottom panel below it, the status bar at the bottom; left
     // panel, 3D view and inspector from left to right.
@@ -63,15 +63,15 @@ fn the_theme_is_dark() {
 }
 
 #[test]
-fn tabs_switch_and_the_strip_stays() {
+fn tabs_switch() {
     let mut h = harness(shell());
     assert_eq!(h.state().ribbon_tab(), RibbonTab::Job);
     for tab in RibbonTab::ALL {
         h.get_by_label(tab.label()).click();
         h.run();
         assert_eq!(h.state().ribbon_tab(), tab);
-        // The strip beside the tabs is visible on every tab.
-        h.get_by_label("Calculate all");
+        // No strip beside the tabs: calculating is the program bar's (M2g.10).
+        assert!(h.query_by_label("Calculate all").is_none());
     }
     h.get_by_label("No job open: create or open one in the Job tab");
     h.get_by_label("G-code").click();
@@ -80,14 +80,13 @@ fn tabs_switch_and_the_strip_stays() {
     h.get_by_label("No program yet: open a job with a setup and Calculate it");
 }
 
+/// Without a job there is no program and no program bar (M2g.10).
 #[test]
-fn calculate_all_is_disabled_without_a_job() {
+fn no_program_bar_without_a_job() {
     let h = harness(shell());
-    assert!(
-        h.get_by_label("Calculate all")
-            .accesskit_node()
-            .is_disabled()
-    );
+    assert!(h.state().program_bar().is_none());
+    assert_eq!(h.state().regions().program_bar, egui::Rect::NOTHING);
+    assert!(h.query_by_label("Calculate all").is_none());
 }
 
 /// The shell reaches the engine only through its dispatch, and the Commands tab shows each
@@ -323,7 +322,8 @@ fn the_3d_view_shows_the_job_and_hides_without_one() {
     let mut h = harness(Shell::new(Box::new(EngineDispatch::new(host))));
     h.get_by_label("3D view");
     h.get_by_label("No job open");
-    assert!(h.get_by_label("Fit").accesskit_node().is_disabled());
+    // No scene, no view cube and no menu (M2g.12).
+    assert!(h.query_by_label(crate::view3d::VIEW_OPTIONS).is_none());
     assert!(matches!(h.state().view().state(), ViewState::NoJob));
 
     // Without a job there is nothing to ask the engine for, and no *Reload view* to ask with
@@ -343,7 +343,11 @@ fn the_3d_view_shows_the_job_and_hides_without_one() {
     // No toolpath yet: no legend; the canvas's empty state says so (M2b.10,
     // `empty_state_tests`).
     assert!(h.query_by_label("No toolpath").is_none());
-    assert!(!h.get_by_label("Fit").accesskit_node().is_disabled());
+    assert!(
+        !h.get_by_label(crate::view3d::VIEW_OPTIONS)
+            .accesskit_node()
+            .is_disabled()
+    );
     // The harness installs no GPU renderer, and the view says so instead of a blank canvas.
     h.get_by_label("The 3D view needs the GPU renderer");
 
@@ -368,10 +372,14 @@ fn the_3d_view_shows_the_job_and_hides_without_one() {
     h.get_by_label(&format!("Cut ({cuts})")).click();
     h.run();
     assert!(h.state().view().is_hidden(MoveClass::Cut));
-    for v in ["Top", "Front", "Right", "Iso", "Fit"] {
+    for v in ["Top", "Front", "Right", "Iso"] {
         h.get_by_label(v).click();
         h.run();
     }
+    h.get_by_label(crate::view3d::VIEW_OPTIONS).click();
+    h.run();
+    h.get_by_label(crate::view3d::FIT_ALL).click();
+    h.run();
     // Dragging and scrolling over the view never panics and moves the camera.
     let before = *h.state().view().camera();
     let at = h.get_by_label("3D view").rect().center() + egui::vec2(200.0, 250.0);

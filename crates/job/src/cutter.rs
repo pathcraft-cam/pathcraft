@@ -11,7 +11,9 @@
 //! `chamfer` with a chamfer mill or a V-bit, a profile with `isolation` passes (M5.9) with a
 //! flat end mill, a V-bit or an engraver; every other kind refuses the cone kinds (V-bit,
 //! chamfer mill, engraver). Facing, profile, pocket and drill narrow the check further when
-//! they are planned: they cut with a flat end mill only (`strategy::flat_end_mill`).
+//! they are planned: they cut with a flat end mill only (`strategy::flat_end_mill`). No kind
+//! takes the thread mill (M5.43): it cuts threads, which the `thread` operation (roadmap M5.44)
+//! will plan, and its message says so.
 
 use crate::job::Job;
 use crate::job::OpKind;
@@ -23,8 +25,16 @@ impl OpKind {
     pub fn takes_cutter(&self, c: &Cutter) -> bool {
         let end_mill = match c {
             Cutter::Flat { .. } | Cutter::Ball { .. } | Cutter::Bull { .. } => true,
-            Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. } => false,
+            Cutter::Vbit { .. }
+            | Cutter::Chamfer { .. }
+            | Cutter::Engraver { .. }
+            | Cutter::ThreadMill { .. } => false,
         };
+        // No operation of this build cuts threads: the thread mill's teeth overhang its neck,
+        // which no strategy models (`Cutter::is_undercut`).
+        if matches!(c, Cutter::ThreadMill { .. }) {
+            return false;
+        }
         match self {
             // Isolation (M5.9) cuts as wide as the cutter is at the depth: a V-bit's or an
             // engraver's line around the copper, or a flat end mill's.
@@ -50,7 +60,7 @@ impl OpKind {
                 | Cutter::Bull { .. }
                 | Cutter::Vbit { .. }
                 | Cutter::Engraver { .. } => true,
-                Cutter::Chamfer { .. } => false,
+                Cutter::Chamfer { .. } | Cutter::ThreadMill { .. } => false,
             },
             // The walls come from the bit's angle: an end mill has none, and a chamfer mill or
             // an engraver is ground for other work (`pathcraft_tool::Cutter`).
@@ -61,8 +71,11 @@ impl OpKind {
                 Cutter::Flat { .. }
                 | Cutter::Ball { .. }
                 | Cutter::Bull { .. }
-                | Cutter::Engraver { .. } => false,
+                | Cutter::Engraver { .. }
+                | Cutter::ThreadMill { .. } => false,
             },
+            // A laser kind burns with a laser, never a cutter (`head`).
+            OpKind::LaserLine(_) | OpKind::LaserFill(_) => false,
         }
     }
 
@@ -86,19 +99,21 @@ impl OpKind {
             OpKind::Engrave(_) => "end mills, V-bits and engravers",
             OpKind::Vcarve(_) => "V-bits",
             OpKind::Chamfer(_) => "chamfer mills and V-bits",
+            OpKind::LaserLine(_) | OpKind::LaserFill(_) => "no cutter: it burns with a laser",
         }
     }
 }
 
 /// Whether some operation kind cuts with a cutter of `c`'s shape: the end mills, the V-bit
 /// (`engrave`, `vcarve`, `chamfer`), the chamfer mill (`chamfer`) and the engraver
-/// (`engrave`): every shape. A program PathCraft writes
-/// calls no other tool. Every shape is listed, and a shape some [`OpKind::takes_cutter`] takes
-/// must be true here (the tests check both ways).
+/// (`engrave`): every shape but the thread mill, which no operation cuts with yet. A program
+/// PathCraft writes calls no other tool. Every shape is listed, and a shape some
+/// [`OpKind::takes_cutter`] takes must be true here (the tests check both ways).
 pub fn some_operation_takes(c: &Cutter) -> bool {
     match c {
         Cutter::Flat { .. } | Cutter::Ball { .. } | Cutter::Bull { .. } => true,
         Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. } => true,
+        Cutter::ThreadMill { .. } => false,
     }
 }
 
@@ -107,6 +122,10 @@ impl Job {
     /// cutter, or its `tool` names no cutting tool (a laser is `head`'s concern, an unknown id
     /// an `unknown_reference`, both reported elsewhere).
     pub fn operation_cutter_problem(&self, op: &Operation) -> Option<String> {
+        // A laser kind given a cutter is the head's problem, said once (`head`).
+        if op.kind.head() == crate::Head::Laser {
+            return None;
+        }
         let tool = &self.tool(&op.tool)?.tool;
         cutter_problem(
             &op.kind,
@@ -126,9 +145,15 @@ pub fn cutter_problem(
     tool: &str,
 ) -> Option<String> {
     (!kind.takes_cutter(cutter)).then(|| {
+        let why = if matches!(cutter, Cutter::ThreadMill { .. }) {
+            "; a thread mill cuts threads, and no operation of this build cuts threads: its \
+             teeth are wider than its neck, which no other operation models"
+        } else {
+            ""
+        };
         format!(
             "{operation} does not cut with {}s, and {tool} is one (cutter kind `{}`); {} cuts \
-             with {}",
+             with {}{why}",
             cutter.kind_name(),
             cutter.kind(),
             kind.name(),

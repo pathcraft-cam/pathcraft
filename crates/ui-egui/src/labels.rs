@@ -48,6 +48,8 @@ pub(crate) const OP_KIND: Table = Table {
         ("chamfer", "Chamfer"),
         ("drill", "Drill"),
         ("engrave", "Engraving"),
+        ("laser_line", "Laser line"),
+        ("laser_fill", "Laser fill"),
         ("vcarve", "V-carving"),
         ("zlevel", "Z-level roughing"),
         ("dropcutter", "Raster finishing"),
@@ -223,6 +225,7 @@ pub(crate) const CUTTER: Table = Table {
         ("vbit", "V-bit"),
         ("chamfer", "Chamfer mill"),
         ("engraver", "Engraver"),
+        ("thread_mill", "Thread mill"),
     ],
 };
 

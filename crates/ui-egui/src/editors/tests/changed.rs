@@ -233,28 +233,31 @@ fn the_parts_editor_marks_a_points_part_and_a_matrix_number() {
     click(&mut h, "Part plate");
     heading_unmarked(&h, "Part plate");
     let y = h.state().ws.forms["part:plate"].values["/transform/1/3"].clone();
-    type_into(&mut h, "Move (mm) y", "5");
-    assert_eq!(marked(&h), ["Move (mm) y"]);
+    type_into(&mut h, "Position (mm) y", "5");
+    assert_eq!(marked(&h), ["Position (mm) y"]);
     assert_eq!(
-        note_of(&h, "Move (mm) y"),
+        note_of(&h, "Position (mm) y"),
         Some(format!("Changed: was {y} mm"))
     );
-    assert_eq!(tint_and_dot(&h, "Move (mm) y"), (true, true));
-    assert!(!tint_and_dot(&h, "Move (mm) x").0, "only the part changed");
+    assert_eq!(tint_and_dot(&h, "Position (mm) y"), (true, true));
+    assert!(
+        !tint_and_dot(&h, "Position (mm) x").0,
+        "only the part changed"
+    );
 
     open_advanced(&mut h, "Advanced part fields");
     let cell = "Rotate, scale, mirror row 2 column 2";
     type_into(&mut h, cell, "2");
     // The cell, and the matrix's name with the matrix as saved, row by row.
     let matrix = "Rotate, scale, mirror";
-    assert_eq!(marked(&h), sorted(&["Move (mm) y", cell, matrix]));
+    assert_eq!(marked(&h), sorted(&["Position (mm) y", cell, matrix]));
     assert_eq!(note_of(&h, cell).as_deref(), Some("Changed: was 1"));
     assert_eq!(
         note_of(&h, matrix).as_deref(),
         Some("Changed: was 1 0 0; 0 1 0; 0 0 1")
     );
     type_into(&mut h, cell, "1");
-    type_into(&mut h, "Move (mm) y", &y);
+    type_into(&mut h, "Position (mm) y", &y);
     assert_eq!(marked(&h), Vec::<String>::new());
     h.get_by_label(SAVED);
 }

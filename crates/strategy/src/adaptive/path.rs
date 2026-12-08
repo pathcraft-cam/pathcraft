@@ -304,7 +304,7 @@ pub(super) fn frame(min: Vec2, max: Vec2) -> Result<Region, GeomError> {
 }
 
 /// The boundary moves of `regions`.
-fn boundary(regions: &[Region]) -> Vec<Piece> {
+pub(super) fn boundary(regions: &[Region]) -> Vec<Piece> {
     regions
         .iter()
         .flat_map(|r| std::iter::once(r.outer()).chain(r.holes()))

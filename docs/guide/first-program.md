@@ -19,10 +19,12 @@ the same job file.
 ### Look at the finished example first
 
 On the start screen, the group *Examples* lists the built-in jobs. Open `07-pocket-rect`: the
-3D view shows the plate and the drawing. Press *Calculate all* at the right of the ribbon. The
-toolpath appears, the *Verify* tab at the bottom reports the verification, and *Simulate* in
-the 3D view plays the program back on the verifier's stock. The examples are read-only:
-*Save as…* keeps a copy of your own.
+3D view shows the plate and the drawing. Press *Calculate all* in the program bar under the 3D
+view. The toolpath appears, the bar says the verdict, the *Verify* tab at the bottom reports the
+verification, and *Simulate* in the bar plays the program back on the verifier's stock. Turn the view by dragging it, or
+with the cube in its top left corner: a click on a face, an edge or a corner looks from there,
+its arrows turn the view by 90°, and its *View options* menu fits everything (F) or what you
+selected. The examples are read-only: *Save as…* keeps a copy of your own.
 
 ### Build the job yourself
 
@@ -44,8 +46,9 @@ the 3D view plays the program back on the verifier's stock. The examples are rea
 5. **Operation.** On the *Toolpaths* tab, *Add 2D* and *Add 3D* list the operations. For the
    example choose *Add pocket*, pick the tool, set the depth and the feeds, and confirm with
    *Add the operation*. The [2.5D](2d.md) and [3D](3d.md) pages say what each operation does.
-6. **Calculate.** Press *Calculate all*. This generates the toolpaths, writes the G-code and
-   verifies it, in one step.
+6. **Calculate.** Press *Calculate all* in the program bar under the 3D view (*Calculate setup*
+   calculates the selected setup alone once a job has two). This generates the toolpaths,
+   writes the G-code and verifies it, in one step; the bar then says the verdict.
 7. **Read the verification.** The *Verify* tab lists what the verifier found, in three groups.
    A blocking finding (a gouge into the part, a collision with a clamp) means no program is
    written. *Locate* shows where a finding is. Fix the
@@ -54,8 +57,8 @@ the 3D view plays the program back on the verifier's stock. The examples are rea
    one and *Acknowledge* it when it is what you expect.
 8. **Simulate.** *Simulate* plays the program back step by step; the timeline is split by
    operation. The *G-code* tab shows the program text.
-9. **Export.** On the *Export* tab, press *Export G-code…* and choose a file. The button is
-   locked until the program is calculated and verified. A machine without a tool changer gets
+9. **Export.** In the program bar, press *Export G-code…* and choose a file. The button is
+   offered once the program is calculated, and locked while it failed verification. A machine without a tool changer gets
    one file per tool, named in running order (`plate.T1.nc`, `plate.T2.nc`); load the tool a
    file names, set its Z zero, then run the file.
 10. **Save.** *Save as…* writes the job as a `.pcjob.json` file. It is the same file the
