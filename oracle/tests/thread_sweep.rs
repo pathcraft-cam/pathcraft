@@ -130,7 +130,7 @@ impl Mill {
         }
         out.push(self.neck());
         for p in &out {
-            p.validate().unwrap();
+            p.check().unwrap();
         }
         out
     }
@@ -174,7 +174,7 @@ impl Mill {
                     rho0: tx,
                 }),
             };
-            p.validate().unwrap();
+            p.check().unwrap();
             out.push(p);
         }
         out.push(self.neck());
@@ -719,7 +719,7 @@ fn a_radially_grown_piece_is_the_piece_shifted_out() {
         for p in mill.pieces_exact() {
             let d = 0.0007;
             let g = p.grown_radial(d);
-            g.validate().unwrap();
+            g.check().unwrap();
             assert!((g.radius() - p.radius() - d).abs() < 1e-12);
             for i in 0..=200 {
                 let rho = p.radius() * i as f64 / 200.0;

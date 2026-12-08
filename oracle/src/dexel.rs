@@ -83,8 +83,9 @@ impl Column {
 
 /// The intervals of `[z0, z1]` where the thread's wall makes the column at `(x, y)` part
 /// material, exactly. The column must lie in the thread's ring (the caller restricts `[z0, z1]`
-/// to the thread's Z range). For a column outside the ring the wall decides nothing and the
-/// result is empty.
+/// to the thread's Z range), and the thread must have passed [`ThreadSpec::check`], which
+/// bounds its turns; the loop is capped at that bound besides. For a column outside the ring
+/// the wall decides nothing and the result is empty.
 pub fn thread_material(spec: &ThreadSpec, x: f64, y: f64, z0: f64, z1: f64) -> Vec<(f64, f64)> {
     let (r, th, _) = spec.cylindrical([x, y, 0.0]);
     let (r1, r2) = (0.5 * spec.minor_d(), 0.5 * spec.major_d);
@@ -107,7 +108,8 @@ pub fn thread_material(spec: &ThreadSpec, x: f64, y: f64, z0: f64, z1: f64) -> V
     let (s0, s1) = (z0 + offset, z1 + offset);
     let mut inside_w: Vec<(f64, f64)> = Vec::new();
     let k0 = ((s0 - a) / p).floor() as i64 - 1;
-    let k1 = ((s1 + a) / p).ceil() as i64 + 1;
+    let k1 = (((s1 + a) / p).ceil() as i64 + 1)
+        .min(k0.saturating_add(crate::thread::MAX_TURNS as i64 + 4));
     let mut k = k0;
     while k <= k1 {
         let c = k as f64 * p;

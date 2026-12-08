@@ -722,12 +722,14 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
    where the disc reaches the ray throughout, the chords form a continuous family, so their
    union is one interval. A branch and bound over `φ` finds the union: bounds of `cos` and
    `sin` over a stretch's angles and of `σ` over its heights bound every chord from outside,
-   the chord at a point is exact, and a stretch whose bound lies inside the union found so far
-   is dropped. It stops at `COARSE` (§3), and each end is then moved in to 1e-7 mm by bisection
-   on the Z rays' exact sweep (a point is swept when its column's swept heights hold the ray's
-   height). The set found holds the swept set, each end within 1e-7 mm; a gap narrower than
-   `COARSE` inside one move's sweep may be closed. Only the ray's stock is searched, and more
-   than 200 000 stretches is `unsupported`.
+   the chord at a point is exact, and a stretch whose bound lies inside the exact chords found
+   so far is dropped (only exact chords prune). A stretch whose bound is within `COARSE` (a
+   speed setting) of its midpoint's chord is a leaf: its own swept set is one interval holding
+   that chord, so each of its ends is found by bisection on the Z rays' exact sweep of the
+   leaf's piece of the path (a point is swept when its column's swept heights hold the ray's
+   height), on the lattice `k · 5e-8 mm`. The result is the swept set, each end within 1e-7 mm
+   and never short; no gap is closed, and the result is the same bit for bit for any `COARSE`.
+   Only the ray's stock is searched, and more than 200 000 stretches is `unsupported`.
 
 4. **The exact check, against an analytic thread (M5.42b).** The reference (`pathcraft-reference`) gives
    the oracle each thread as data:
@@ -779,11 +781,13 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
 
    Distance from a point to the thread surface is measured in the axial plane, against the
    profile `W`. That axial distance `δ_ax` is a minimum over part of the surface, so the true 3-D
-   distance `δ` is at most `δ_ax`. It is also at least `δ_ax · cos λ`, where `λ = atan(p / πd)` is
-   the lead angle (2°–4° for metric coarse threads); the PR proves this bound for the helicoid.
-   - A **gouge** is `δ_ax > tol.gouge`. This never misses a true gouge, and it over-reports by
-     at most `tol.gouge · (1/cos λ − 1)`, which is 2.4e-5 mm at 4°.
-   - A **leftover** is measured as `δ_ax · cos λ`, so it is never overstated.
+   distance `δ` is at most `δ_ax`. It is also at least `δ_ax · cos λ₁`: the wall is screw
+   invariant, so its normal leaves the axial plane by at most the lead angle at its radius, and
+   `λ₁ = atan(p / πD₁)` at the minor diameter is the steepest (3.7° for M6×1).
+   - A **gouge** is `δ_ax > tol.gouge`, decided by a search whose slack is `DIST_EPS` (§3), so a
+     true gouge deeper than `tol.gouge + DIST_EPS` is never missed; it over-reports by at most
+     `tol.gouge · (1/cos λ₁ − 1)`, 2.1e-5 mm for M6×1.
+   - A **leftover** is measured as `δ_ax · cos λ₁`, so it is never overstated.
 
 
 5. **Judgement in the region.** The part's material comes from the thread inside its ring and
@@ -802,7 +806,12 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
    - **Gouge on the X and Y rays,** where the Z rays are blind: the mesh's material outside the
      rings, and bands two cells wide on the minor and major cylinders. The depth is the same
      bound inside the part and 0 outside it, Lipschitz along the ray with
-     `L = √(1 + (P / 2πd)²)`, `d` the ray's distance from the thread's axis. The rays are
+     `L = √(1 + (P / 2πd)²)`, `d` the ray's distance from the thread's axis (taken as at least
+     1e-3 mm: a ray that close to the axis meets no thread wall, whose radii start at `D₁/2`).
+     Where the thread stops deciding (the ring's radii) the part's material switches from the
+     thread to the mesh, and the depth can jump there; the search's Lipschitz bound does not hold
+     across such a jump, so a gouge confined to a sliver at a ring's edge could be measured
+     short. The rays are
      judged one by one, each with its own evaluation budget, in parallel and merged in ray
      order, so the report does not depend on the threads.
    - **Leftover** (Z rays). Stock outside the part, beyond the allowance, is leftover when it
@@ -878,7 +887,7 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 | Cell size in the thread region (`cell_thread_mm`) | **0.02 mm** (D89, D91): the tri-dexel tiles where a thread mill's tooth reaches (§2c) | A defect between column centres on a flank 30° from the horizontal stands at most `c/√2 · tan 30° · cos 30° ≈ 0.35 c` proud: 0.007 mm at 0.02, below `tol.leftover`, against 0.018 mm at 0.05. Memory for an M10×1.5 thread 20 mm deep: about 64 k columns of about 15 intervals (16 B each), 15 MB; at 0.01 mm it would be 4 × that. Gouges do not depend on it (§2c item 4). |
 | `tol.gouge` and `tol.leftover` in the thread region | **0.01 mm** and **0.02 mm**, unchanged (D89, D91) | The thread is analytic (§2c item 4), so no mesh error needs room. The pitch-diameter tolerance of the common classes (6H, 6g) is about 0.1 mm wide for M3–M12, so 0.01 mm is an order of magnitude stricter. One value everywhere keeps the rule simple. The lead-angle factor is applied to the measurement, not the tolerance. |
 | Neck contact | **0** (D89, D91): stock above `height_noise_mm` in the neck's or shank's swept interval is `shank_contact` | The neck does not cut, so any contact rubs. It is the shank rule (§2 step 3) applied to a lower piece of the tool. |
-| Coarse stage of the X and Y ray sweep (`COARSE` in `ray_sweep.rs`) | **1e-4 mm** (proposed in M5.42, open for the owner: D95) | The branch and bound stops there and each end is refined to 1e-7 mm; a gap narrower than it inside one move's sweep may be closed, which removes more and is 100× below `tol.gouge`. At 1e-3 mm a ray costs 19 µs instead of 32 µs in release. |
+| Slack of the region's distance searches (`DIST_EPS` in `thread_region.rs`) | **1e-4 mm**, plus 1 % of how far a value already passed the limit (proposed in M5.42, open for the owner: D95) | A search stops once no point can pass its threshold by more than this, so a gouge between `tol.gouge` and `tol.gouge + 1e-4` can pass (0.0100 to 0.0101 mm). |
 | Analytic: hole position | centroid of removed cells within **0.25 × cell** of nominal (planned with the hole-position test, §4; not applied yet) | Digitised-disk centroid error is a small fraction of a cell. |
 
 The oracle reads `cell_mm`, the cap and coarsening, the arc chord fraction, `gouge_mm`,

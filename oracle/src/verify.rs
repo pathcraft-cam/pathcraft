@@ -1246,7 +1246,7 @@ impl<'a> Run<'a> {
     /// `invalid_input`, an axis other than +Z `unsupported_axis_mode`.
     pub(crate) fn set_threads(&mut self, threads: &[ThreadSpec], col: &mut Collector) {
         for (n, t) in threads.iter().enumerate() {
-            match t.validate() {
+            match t.check() {
                 Ok(()) => self.threads.push(*t),
                 Err(ThreadError::Invalid(m)) => {
                     col.push(Finding::new(

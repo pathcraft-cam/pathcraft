@@ -35,9 +35,11 @@ use std::f64::consts::TAU;
 /// Accuracy of the swept set's ends (mm), as the heightmap's sweep (oracle.md §3).
 pub const EPS: f64 = 1.0e-7;
 /// How far a stretch's outer bound may exceed its midpoint's chord before the stretch is a leaf
-/// whose ends are found exactly (mm). It changes the speed, not the result (module docs).
-/// 1e-4 mm (proposed in M5.42, open for the owner: D95).
-pub const COARSE: f64 = 1.0e-4;
+/// whose ends are found exactly (mm). It sets the speed only: pruning uses exact chords alone,
+/// and every leaf's ends are found on the lattice `k · EPS/2` by the exact test, so the result
+/// is the same for any value (test `the_result_does_not_depend_on_the_coarse_stage`). 0.05 mm
+/// is the fastest measured (24 µs a ray in release, against 250 µs at 1e-4).
+pub const COARSE: f64 = 5.0e-2;
 /// Stretches examined per ray and path before the sweep gives up with an error.
 pub const MAX_STRETCHES: usize = 200_000;
 /// Points of the path evaluated before the branch and bound starts.
@@ -342,6 +344,19 @@ pub fn x_ray_intervals_in(
     z0: f64,
     clip: &[(f64, f64)],
 ) -> Result<Vec<(f64, f64)>, String> {
+    x_ray_intervals_coarse(piece, path, y0, z0, clip, COARSE)
+}
+
+/// [`x_ray_intervals_in`] with the leaves' size `coarse` in place of [`COARSE`]: the result is
+/// the same for every `coarse` (module docs), which the tests hold it to bit for bit.
+pub fn x_ray_intervals_coarse(
+    piece: &Piece,
+    path: &TipPath,
+    y0: f64,
+    z0: f64,
+    clip: &[(f64, f64)],
+    coarse: f64,
+) -> Result<Vec<(f64, f64)>, String> {
     let meets = |o: (f64, f64)| clip.iter().any(|&(a, b)| o.0 <= b && a <= o.1);
     let end = path.end();
     let fin = |p: [f64; 3]| p.iter().all(|v| v.is_finite());
@@ -394,7 +409,7 @@ pub fn x_ray_intervals_in(
         if let Some(c) = c {
             add(&mut exact, c);
         }
-        let tight = c.is_some_and(|c| c.0 - o.0 <= COARSE && o.1 - c.1 <= COARSE);
+        let tight = c.is_some_and(|c| c.0 - o.0 <= coarse && o.1 - c.1 <= coarse);
         if tight || b - a <= 1e-14 * end.max(1.0) {
             leaves.push((a, b, o));
             continue;
@@ -410,8 +425,8 @@ pub fn x_ray_intervals_in(
     // The leaves that stand out furthest first: those resolved cover most of the rest.
     let stand_out = |o: (f64, f64), u: &[(f64, f64)]| {
         let covered = |x: f64| u.iter().any(|&(p, q)| p <= x && x <= q);
-        let l = if covered(o.0) { 0.0 } else { COARSE };
-        let r = if covered(o.1) { 0.0 } else { COARSE };
+        let l = if covered(o.0) { 0.0 } else { coarse };
+        let r = if covered(o.1) { 0.0 } else { coarse };
         (o.1 - o.0) + l + r
     };
     leaves.sort_by(|p, q| stand_out(q.2, &exact).total_cmp(&stand_out(p.2, &exact)));
@@ -452,7 +467,9 @@ fn swept_at(piece: &Piece, path: &TipPath, x: f64, y0: f64, z0: f64) -> Result<b
 }
 
 /// The end of a connected swept set between `bound` (on or beyond it) and `inside` (swept), by
-/// bisection on the exact test, to `EPS`: the outer end of the last bracket, never short.
+/// bisection on the exact test over the lattice `k · EPS/2`: the last lattice point outside the
+/// set, so the end does not depend on where the bracket started (never short by more than
+/// nothing: it lies outside or on the set's end, within `EPS/2`).
 fn end_of(
     piece: &Piece,
     path: &TipPath,
@@ -461,22 +478,46 @@ fn end_of(
     y0: f64,
     z0: f64,
 ) -> Result<f64, String> {
-    if swept_at(piece, path, bound, y0, z0)? {
-        return Ok(bound);
+    let step = 0.5 * EPS;
+    // Lattice indices of the bracket: `out` on the bound's side, `inn` on the inside's.
+    let toward = if inside >= bound { 1.0 } else { -1.0 };
+    let k_out = if toward > 0.0 {
+        (bound / step).floor()
+    } else {
+        (bound / step).ceil()
+    };
+    let k_inn = if toward > 0.0 {
+        (inside / step).ceil()
+    } else {
+        (inside / step).floor()
+    };
+    if !(k_out.is_finite() && k_inn.is_finite()) || k_out.abs() > 9.0e15 || k_inn.abs() > 9.0e15 {
+        return Err("a ray's sweep left the lattice's range".to_string());
     }
-    let (mut outside, mut swept) = (bound, inside);
-    for _ in 0..80 {
-        if (outside - swept).abs() <= 0.5 * EPS {
-            break;
-        }
-        let m = 0.5 * (outside + swept);
-        if swept_at(piece, path, m, y0, z0)? {
-            swept = m;
+    let at = |k: f64| k * step;
+    // The inside lattice point must be swept and on the inside's side of the bound; else the
+    // chord is narrower than a lattice step and the bound is taken (never short).
+    if (k_inn - k_out) * toward <= 0.0 || !swept_at(piece, path, at(k_inn), y0, z0)? {
+        return Ok(at(k_out));
+    }
+    if swept_at(piece, path, at(k_out), y0, z0)? {
+        return Ok(at(k_out));
+    }
+    let (mut out, mut inn) = (k_out, k_inn);
+    while (inn - out).abs() > 1.0 {
+        let mid = (0.5 * (out + inn)).floor();
+        let mid = if (mid - out).abs() < 1.0 || (mid - inn).abs() < 1.0 {
+            out + toward
         } else {
-            outside = m;
+            mid
+        };
+        if swept_at(piece, path, at(mid), y0, z0)? {
+            inn = mid;
+        } else {
+            out = mid;
         }
     }
-    Ok(outside)
+    Ok(at(out))
 }
 
 /// The intervals of `y` that `piece`, carried along `path`, sweeps on the ray `x = x0, z = z0`.

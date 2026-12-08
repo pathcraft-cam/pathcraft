@@ -9,6 +9,7 @@ use pathcraft_oracle::ray_sweep::TipPath;
 use pathcraft_oracle::ray_sweep::section;
 use pathcraft_oracle::ray_sweep::section_reference;
 use pathcraft_oracle::ray_sweep::x_ray_intervals;
+use pathcraft_oracle::ray_sweep::x_ray_intervals_coarse;
 use pathcraft_oracle::ray_sweep::x_ray_intervals_in;
 use pathcraft_oracle::ray_sweep::y_ray_intervals;
 use pathcraft_oracle::thread::ARC_EPS;
@@ -215,4 +216,50 @@ fn zz_timing() {
         }
     }
     eprintln!("{n} rays, {ivs} intervals, {:?} per ray", t.elapsed() / n);
+}
+
+/// The ray sweep's result does not depend on its coarse stage (review of #459): the swept
+/// intervals at `COARSE` 1e-4 and 5e-2 are the same bit for bit, on the rays of a correct M6
+/// helix and of one 0.0068 mm too wide (a flank gouge), X and Y, among them swept intervals
+/// narrower than 5e-2 mm.
+#[test]
+fn the_result_does_not_depend_on_the_coarse_stage() {
+    let tooth = mill(Some(0.125), None).shape().unwrap().teeth[0].clone();
+    let mut narrow = 0;
+    let mut compared = 0;
+    for e in [1.4, 1.4068] {
+        let path = TipPath::Helix(Helix {
+            cx: 0.0,
+            cy: 0.0,
+            e,
+            alpha0: 0.0,
+            sweep: 2.0 * PI,
+            z0: -0.909,
+            k: 1.0 / (2.0 * PI),
+        });
+        // A grid of rays, and rays grazing the tooth's outermost reach `e + R`, whose swept
+        // intervals are short.
+        let grazing = [1e-4, 3e-4, 1e-3].map(|d| e + 1.6 - d);
+        let ys: Vec<f64> = (0..40)
+            .map(|yi| -3.05 + 0.1531 * yi as f64)
+            .chain(grazing)
+            .collect();
+        for y0 in ys {
+            for zi in 0..12 {
+                let z0 = -0.9 + 0.147 * zi as f64;
+                for path in [path, path.swapped()] {
+                    let all = [(f64::NEG_INFINITY, f64::INFINITY)];
+                    let fine = x_ray_intervals_coarse(&tooth, &path, y0, z0, &all, 1e-4).unwrap();
+                    let coarse = x_ray_intervals_coarse(&tooth, &path, y0, z0, &all, 5e-2).unwrap();
+                    assert_eq!(fine, coarse, "e {e} y {y0} z {z0}");
+                    narrow += fine.iter().filter(|v| v.1 - v.0 < 5e-2).count();
+                    compared += fine.len();
+                }
+            }
+        }
+    }
+    assert!(
+        narrow > 0 && compared > 500,
+        "{narrow} narrow of {compared} intervals"
+    );
 }

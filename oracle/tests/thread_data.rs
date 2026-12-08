@@ -105,13 +105,13 @@ fn the_lead_angle_bounds_the_axial_distance() {
 #[test]
 fn bad_thread_data_is_refused() {
     let ok = m6(ThreadKind::Internal, Hand::Right);
-    assert_eq!(ok.validate(), Ok(()));
+    assert_eq!(ok.check(), Ok(()));
     let mut tilted = ok;
     tilted.axis_dir = [0.0, 0.1, 1.0];
-    assert!(matches!(tilted.validate(), Err(ThreadError::Axis(_))));
+    assert!(matches!(tilted.check(), Err(ThreadError::Axis(_))));
     let mut down = ok;
     down.axis_dir = [0.0, 0.0, -1.0];
-    assert!(matches!(down.validate(), Err(ThreadError::Axis(_))));
+    assert!(matches!(down.check(), Err(ThreadError::Axis(_))));
     for bad in [
         ThreadSpec { pitch: 0.0, ..ok },
         ThreadSpec { pitch: 7.0, ..ok },
@@ -126,7 +126,7 @@ fn bad_thread_data_is_refused() {
         },
     ] {
         assert!(
-            matches!(bad.validate(), Err(ThreadError::Invalid(_))),
+            matches!(bad.check(), Err(ThreadError::Invalid(_))),
             "{bad:?}"
         );
     }
@@ -265,4 +265,26 @@ fn bad_thread_mill_data_is_refused() {
     ] {
         assert!(bad.shape().is_err(), "{bad:?}");
     }
+}
+
+/// A pitch so fine that the thread has more turns than the sweep's bound is refused at once
+/// (review of #459): before, a column's wall pushed one interval a turn, about 1e10 for a
+/// pitch of 1e-9 mm over 10 mm.
+#[test]
+fn a_thread_of_too_many_turns_is_refused() {
+    use pathcraft_oracle::thread::{Hand, ThreadError, ThreadKind, ThreadSpec};
+    let t = ThreadSpec {
+        axis_point: [0.0, 0.0, 0.0],
+        axis_dir: [0.0, 0.0, 1.0],
+        major_d: 6.0,
+        pitch: 1e-9,
+        hand: Hand::Right,
+        kind: ThreadKind::Internal,
+        z_lo: -10.0,
+        z_hi: 0.0,
+        phase_z: 0.0,
+    };
+    assert!(matches!(t.check(), Err(ThreadError::Invalid(_))));
+    let ok = ThreadSpec { pitch: 1.0, ..t };
+    assert!(ok.check().is_ok());
 }

@@ -1,10 +1,10 @@
-//! The thread mill's sweep, one convex piece at a time (docs/oracle.md §2c, proposed for M5.42,
-//! open for the owner). For a convex solid of revolution carried along a circular helix with its
-//! axis parallel to Z, it computes the exact interval of heights the solid removes from one
-//! vertical column (a Z-dexel). It also gives the depth of a point in the meridian section of a
-//! tool built from such pieces. It is not wired into the verifier yet: the thread mill stays
-//! `invalid_input` until M5.42 lands. The analytic tests in `oracle/tests/thread_sweep.rs` check
-//! it.
+//! The thread mill's sweep, one convex piece at a time (docs/oracle.md §2c, M5.42). For a
+//! convex solid of revolution carried along a circular helix or a line with its axis parallel
+//! to Z, it computes the exact interval of heights the solid removes from one vertical column
+//! (a Z ray of the thread region's tri-dexel; `crate::ray_sweep` takes the X and Y rays). It
+//! also gives the depth of a point in the meridian section of a tool built from such pieces,
+//! the thread as data and the thread mill's pieces. The analytic tests in
+//! `oracle/tests/thread_sweep.rs` and `oracle/tests/thread_data.rs` check it.
 //!
 //! * **A piece** is a convex solid of revolution about the tool axis. Its meridian half-section
 //!   is given by two chains over `ρ ∈ [0, R]`, the distance from the axis:
@@ -136,7 +136,7 @@ impl Piece {
     /// - `ρ` rises from 0 to the same `R > 0` in both;
     /// - `bot` is nondecreasing and convex, `top` nonincreasing and concave;
     /// - `bot ≤ top` at every breakpoint.
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn check(&self) -> Result<(), String> {
         for (name, chain) in [("bot", &self.bot), ("top", &self.top)] {
             if chain.len() < 2 {
                 return Err(format!("{name} needs at least two points"));
@@ -717,7 +717,7 @@ pub enum ThreadError {
 impl ThreadSpec {
     /// Checks the data: finite numbers, a positive diameter and pitch, a pitch below the
     /// diameter, a non-empty Z range, and an axis along +Z.
-    pub fn validate(&self) -> Result<(), ThreadError> {
+    pub fn check(&self) -> Result<(), ThreadError> {
         let nums = [
             self.axis_point[0],
             self.axis_point[1],
@@ -746,6 +746,15 @@ impl ThreadSpec {
             return Err(ThreadError::Invalid(format!(
                 "a thread's Z range must not be empty: {} to {}",
                 self.z_lo, self.z_hi
+            )));
+        }
+        // Bounded work: the wall along a column has one interval a turn (oracle::dexel).
+        let turns = (self.z_hi - self.z_lo) / self.pitch;
+        if turns > MAX_TURNS {
+            return Err(ThreadError::Invalid(format!(
+                "a thread of {turns} turns (pitch {} over {} mm) is more than {MAX_TURNS}",
+                self.pitch,
+                self.z_hi - self.z_lo
             )));
         }
         let [dx, dy, dz] = self.axis_dir;
@@ -857,6 +866,13 @@ impl ThreadSpec {
     pub fn lead_angle(&self) -> f64 {
         let d2 = self.major_d - 0.75 * self.h_fund();
         m::atan(self.pitch / (PI * d2))
+    }
+
+    /// The steepest lead angle on the wall, `atan(P / (π · D₁))` at the minor diameter: the
+    /// wall's normal leaves the axial plane by at most the lead angle at its radius, so the true
+    /// distance is at least `δ_ax · cos` of this (oracle.md §2c item 4).
+    pub fn max_lead_angle(&self) -> f64 {
+        m::atan(self.pitch / (PI * self.minor_d()))
     }
 }
 
@@ -1025,7 +1041,7 @@ impl MillData {
                 top,
                 crest: crest_arc,
             };
-            piece.validate()?;
+            piece.check()?;
             teeth.push(piece);
         }
         let teeth_top = s_max + f64::from(self.teeth - 1) * pitch + s_max;
@@ -1035,7 +1051,7 @@ impl MillData {
             top: vec![(0.0, neck_top), (rn, neck_top)],
             crest: None,
         };
-        neck.validate()?;
+        neck.check()?;
         Ok(MillShape {
             teeth,
             neck,

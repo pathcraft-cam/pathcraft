@@ -87,7 +87,9 @@ pub const RAY_EVALS: u64 = 200_000;
 /// the budget, which the region reports as `unsupported`.
 const MAX_STEPS: usize = 100_000;
 
-/// Accuracy of the certified distance maxima along a column (mm).
+/// Slack of the certified distance searches (mm), plus 1 % of how far a value already passed
+/// the threshold: a gouge between `tol.gouge` and `tol.gouge + DIST_EPS` can pass (oracle.md §3;
+/// proposed in M5.42, open for the owner: D95).
 const DIST_EPS: f64 = 1e-4;
 
 /// A thread mill move's path.
@@ -127,6 +129,9 @@ pub struct RegionLog {
     mills: BTreeMap<u32, MillShape>,
     entries: Vec<Entry>,
     region: BTreeSet<(i64, i64)>,
+    /// The thread-mill moves that reach each tile (indices into `entries`), so that
+    /// [`RegionLog::contains`] looks at those alone.
+    by_tile: BTreeMap<(i64, i64), Vec<usize>>,
     overflow: Option<String>,
     drift: f64,
 }
@@ -169,6 +174,7 @@ impl RegionLog {
             mills,
             entries: Vec::new(),
             region: BTreeSet::new(),
+            by_tile: BTreeMap::new(),
             overflow,
             drift: 0.0,
         }
@@ -265,9 +271,11 @@ impl RegionLog {
             self.overflow = Some("a thread mill's move spans too many tiles".to_string());
             return;
         }
+        let index = self.entries.len().saturating_sub(1);
         for ty in ty0 as i64..=ty1 as i64 {
             for tx in tx0 as i64..=tx1 as i64 {
                 self.region.insert((tx, ty));
+                self.by_tile.entry((tx, ty)).or_default().push(index);
             }
         }
         let cells = (self.region.len() as u64).saturating_mul((TILE * TILE) as u64);
@@ -292,15 +300,20 @@ impl RegionLog {
         if self.overflow.is_some() {
             return false;
         }
-        self.entries.iter().any(|e| match e {
-            Entry::Mill { tool, path, .. } => self.mills.get(tool).is_some_and(|sh| {
+        let s = self.side();
+        let key = ((x / s).floor() as i64, (y / s).floor() as i64);
+        let Some(moves) = self.by_tile.get(&key) else {
+            return false;
+        };
+        moves.iter().any(|&n| match self.entries.get(n) {
+            Some(Entry::Mill { tool, path, .. }) => self.mills.get(tool).is_some_and(|sh| {
                 let grow = match path {
                     MillPath::Helix(_, d) => 0.5 * d,
                     MillPath::Line(..) => 0.0,
                 };
                 column_near(path, sh.crest_radius.max(sh.shank_radius) + grow, x, y)
             }),
-            Entry::Convex { .. } => false,
+            _ => false,
         })
     }
 
@@ -425,6 +438,8 @@ impl RegionLog {
                             crest: None,
                         };
                         for j in 0..TILE {
+                            // A checkpoint a row: a helix of many turns gives a column many candidates.
+                            cancel.check()?;
                             for i in 0..TILE {
                                 let k = j * TILE + i;
                                 let Some(Some(col)) = cols.get_mut(k) else {
@@ -973,7 +988,7 @@ fn gouge_distance(threads: &[ThreadSpec], bvh: &Bvh, p: [f64; 3]) -> f64 {
 fn leftover_distance(threads: &[ThreadSpec], bvh: &Bvh, p: [f64; 3]) -> f64 {
     let mesh = bvh.distance(Vec3::new(p[0], p[1], p[2]));
     match threads.iter().find(|t| t.decides(p)) {
-        Some(t) => (t.axial_distance(p) * m::cos(t.lead_angle())).min(mesh),
+        Some(t) => (t.axial_distance(p) * m::cos(t.max_lead_angle())).min(mesh),
         None => mesh,
     }
 }

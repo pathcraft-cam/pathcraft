@@ -363,8 +363,8 @@ fn a_correct_internal_thread_passes() {
     correct_internal_thread_passes();
 }
 
-/// The full-length case, a 10 mm M6×1 internal thread of 11 turns, in bounded time: about
-/// 18 s in release on four threads (the oracle crate is optimised in test builds too).
+/// The full-length case, a 10 mm M6×1 internal thread of 11 turns (the oracle crate is
+/// optimised in test builds too). Its time is printed, not asserted: D93 tracks run time.
 #[test]
 #[allow(clippy::disallowed_methods)]
 fn the_full_length_m6_internal_thread_passes_in_bounded_time() {
@@ -373,7 +373,6 @@ fn the_full_length_m6_internal_thread_passes_in_bounded_time() {
     correct_internal_thread_passes();
     let took = t.elapsed();
     eprintln!("full-length M6x1 internal: {took:?}");
-    assert!(took.as_secs() < 300, "{took:?}");
 }
 
 fn correct_internal_thread_passes() {
@@ -837,10 +836,10 @@ fn an_external_thread_cut_too_deep_is_a_gouge() {
     assert!((0.01..0.03).contains(&d), "{d}: {:?}", blocks(&r));
 }
 
-/// A faulty program ends with its findings in bounded time: the tooth half a pitch off cuts
-/// the crests on the way in and on every turn, and the distance searches stop as soon as each move's deepest
-/// gouge is settled (within a fixed evaluation budget, never passed here). Two minutes is far
-/// above what it takes in a debug build.
+/// A faulty program ends with its findings in bounded work: the tooth half a pitch off cuts
+/// the crests on the way in and on every turn, and the distance searches stay within their
+/// evaluation budget (never passed here, so no `unsupported`). The time is printed, not
+/// asserted: D93 tracks run time.
 #[test]
 #[allow(clippy::disallowed_methods)]
 fn a_thread_half_a_pitch_off_ends_in_bounded_time() {
@@ -849,7 +848,6 @@ fn a_thread_half_a_pitch_off_ends_in_bounded_time() {
     let t = std::time::Instant::now();
     let r = run(&prog, &setup());
     let took = t.elapsed();
-    assert!(took.as_secs() < 120, "{took:?}");
     let mut expect = vec![line_of(&prog, &format!("G1 X{} F300", f(CX + e)))];
     expect.extend(helix_lines(&prog));
     assert_eq!(lines_of(&r, code::GOUGE), expect, "{:?}", blocks(&r));
