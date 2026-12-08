@@ -378,9 +378,10 @@ verification reference (`reference::select`) implement these rules independently
 2D job is verified against").
 
 **Overlapping curves (D97).** Closed curves that cross, overlap or touch are an error by default
-(`geometry.overlaps` `refuse`). With `overlaps: "join"` (additive, D27) an operation that reads
-regions (profile `inside` or `outside`, pocket, adaptive, chamfer, laser_fill) reads them as
-follows; every other operation returns `unsupported` for `join`.
+(`geometry.overlaps` `refuse`). With `overlaps: "join"` (additive, D27; not yet implemented: the
+job's validation refuses it as `unsupported` until the strategies read it) an operation that
+reads regions (profile `inside` or `outside`, pocket, adaptive, chamfer, laser_fill) reads them
+as follows; every other operation returns `unsupported` for `join`.
 
 * Curves that cross, overlap or touch, transitively, form a group; curves closer than the
   oracle's touch tolerance (`curve_touch_mm`) touch. A curve in no group is read as without
@@ -389,7 +390,7 @@ follows; every other operation returns `unsupported` for `join`.
   SVG paints for separate overlapping shapes. Contact along an edge merges; contact at a point
   only leaves the regions separate.
 * A group must not mix holes and solids. Each curve's even-odd depth is counted among the
-  curves it does not cross or touch; a group whose curves differ in its parity (a counter
+  curves it does not cross or touch; a group whose curves differ in parity (a counter
   crossed by another letter's stroke) is an error naming the hole's curve and a point of
   contact, since the union could not tell whether the counter stays open. Overlapping holes
   join as one hole.

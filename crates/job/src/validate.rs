@@ -942,7 +942,15 @@ impl Job {
                 | OpKind::LaserFill(_) => true,
                 _ => false,
             };
-            if !reads_regions {
+            // The strategies do not read `join` yet: refused everywhere until they do, so a job
+            // never asks for a reading the program silently does not make (golden rule 2).
+            if reads_regions {
+                e.push(
+                    code::UNSUPPORTED,
+                    ptr(&ptr(at, "geometry"), "overlaps"),
+                    "`join` is not implemented yet (D97)",
+                );
+            } else {
                 e.push(
                     code::UNSUPPORTED,
                     ptr(&ptr(at, "geometry"), "overlaps"),

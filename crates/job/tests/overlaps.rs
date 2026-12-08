@@ -1,6 +1,6 @@
-//! `geometry.overlaps` (D97): `refuse` by default and left out of the file then; `join` is taken
-//! by the operations that read regions and refused as `unsupported`, at the field, by those
-//! that follow curves or read no drawing, never ignored.
+//! `geometry.overlaps` (D97): `refuse` by default and left out of the file then; `join` is
+//! refused as `unsupported` at the field by every operation until the strategies read it, and
+//! by those that follow curves or read no drawing for good, never ignored.
 
 use pathcraft_job::*;
 use serde_json::Value;
@@ -87,7 +87,19 @@ fn refuse_is_the_default_and_is_not_written() {
 }
 
 #[test]
-fn join_round_trips_on_the_operations_that_read_regions() {
+fn join_round_trips_in_the_geometry() {
+    let g: GeometrySel =
+        serde_json::from_value(json!({ "part": "drawing", "overlaps": "join" })).unwrap();
+    assert_eq!(g.overlaps, Overlaps::Join);
+    let again: GeometrySel = serde_json::from_value(serde_json::to_value(&g).unwrap()).unwrap();
+    assert_eq!(again, g);
+}
+
+/// Until the strategies read `join` (D97), every operation refuses it, the ones that read
+/// regions included: a job never asks for a reading the program does not make.
+#[test]
+fn join_is_refused_until_the_strategies_read_it() {
+    let at = "/setups/0/operations/0/geometry/overlaps".to_string();
     for (kind, tool) in [
         (json!({ "pocket": {} }), "flat"),
         (json!({ "adaptive": {} }), "flat"),
@@ -95,11 +107,15 @@ fn join_round_trips_on_the_operations_that_read_regions() {
         (json!({ "profile": { "side": "inside" } }), "flat"),
     ] {
         let v = job(kind.clone(), tool, Some("join"));
-        let j =
-            Job::from_json(&v.to_string(), &machines()).unwrap_or_else(|e| panic!("{kind}: {e:?}"));
-        assert_eq!(j.setups[0].operations[0].geometry.overlaps, Overlaps::Join);
-        let again = Job::from_json(&j.to_json(), &machines()).unwrap();
-        assert_eq!(again, j, "{kind}");
+        let e = Job::from_json(&v.to_string(), &machines()).expect_err("refused");
+        assert!(
+            e.iter().any(|d| d.code == code::UNSUPPORTED
+                && d.location.to_string() == at
+                && d.message.contains("not implemented yet")),
+            "{kind}: {e:?}"
+        );
+        // Without `join` the same operation is valid.
+        assert!(errors(&job(kind.clone(), tool, None)).is_empty(), "{kind}");
     }
 }
 
