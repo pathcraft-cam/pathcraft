@@ -1405,8 +1405,11 @@ import is never kept. When the run itself is new, each operation's strategy plan
 every field of the context the pipeline resolves for it (a new `Context` field does not compile
 until the key covers it), its part as the job states it (file hash, format, units, transform)
 and, for an operation that reads the in-process material, the keys of the enabled operations
-before it; the machine, feeds and the rest of linking are not, since no strategy reads them. So
-an edit plans again only the operations it reaches, while linking, the post and the oracle run
+before it. The machine, feeds and the rest of linking are not, since no strategy reads them, with
+one exception: adaptive Z-level weighs its moves at the feed the machine runs them
+(`Context::feed_cap`, the machine's `max_cut` over the cut feed), which the pipeline sets, and the
+key covers, for that operation alone (`strategy::reads_feed_cap`); a feed or machine edit plans
+it again and no other operation. So an edit plans again only the operations it reaches, while linking, the post and the oracle run
 on the whole program (golden rule 1); a plan is the one a fresh planning gives (§10), an error
 or an interrupted plan is never kept, and the cache is bounded in count and bytes. The caches
 belong to the session: the reset after an `internal_panic` (`session_reset`, §13) clears them.

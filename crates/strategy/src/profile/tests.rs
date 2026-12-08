@@ -85,6 +85,7 @@ pub(super) fn ctx(curves: Vec<Polyline>) -> Context {
         material: None,
         cancel: Default::default(),
         fixtures: Vec::new(),
+        feed_cap: None,
     }
 }
 

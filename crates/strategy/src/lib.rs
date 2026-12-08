@@ -478,6 +478,29 @@ pub fn reads_material(kind: &OpKind) -> bool {
     }
 }
 
+/// Whether an operation of `kind` plans with `Context::feed_cap`: Z-level roughing with adaptive
+/// passes, whose gate between a level's plans counts each move at the feed the machine runs it
+/// (`adaptive::cost`). Every other plan is the same whatever the machine's cutting limit and the
+/// cut feed; the engine sets the cap only for these, so an edit of the feeds plans no other
+/// operation again (architecture §9 "Reuse").
+pub fn reads_feed_cap(kind: &OpKind) -> bool {
+    match kind {
+        OpKind::Zlevel(z) => z.adaptive.is_some(),
+        OpKind::Facing(_)
+        | OpKind::Profile(_)
+        | OpKind::Drill(_)
+        | OpKind::Waterline(_)
+        | OpKind::Chamfer(_)
+        | OpKind::LaserLine(_)
+        | OpKind::LaserFill(_)
+        | OpKind::Vcarve(_)
+        | OpKind::Pocket(_)
+        | OpKind::Dropcutter(_)
+        | OpKind::Engrave(_)
+        | OpKind::Adaptive(_) => false,
+    }
+}
+
 /// The operation's 3D part, or an error at its `geometry/part` for a 3D operation without one
 /// (a drawing, or no part).
 fn solid(ctx: &Context) -> Result<&pathcraft_mesh::Mesh, StrategyError> {

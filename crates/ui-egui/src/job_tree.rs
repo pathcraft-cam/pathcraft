@@ -112,7 +112,9 @@
 //! calculation plans again (`toolpath.plans`, keyed by the session's plan cache, once per
 //! version of the job; [`Shell::ask_plans`]). Only those read *out of date*; the rest keep their
 //! status. An edit no strategy reads (an operation's feeds, the machine, the order of
-//! operations that do not read the material) leaves every plan held: the program then reads
+//! operations that do not read the material) leaves every plan held; adaptive Z-level alone
+//! reads the feeds and the machine (`strategy::reads_feed_cap`), so such an edit puts it out of
+//! date. With every plan held the program reads
 //! *to verify* ([`ProgramState::ToVerify`]), Calculate posts and verifies it again without
 //! planning, and export still recalculates first (D61). Switching an operation off leaves those
 //! before it and those that do not read the material as they were. When the engine cannot say
@@ -713,7 +715,8 @@ pub enum ProgramState {
     /// Calculated, and an operation's plan changed since (M2g.3).
     OutOfDate,
     /// Calculated, every operation's plan as it was, but the job changed since (an operation's
-    /// feeds, the machine, the run order of operations that do not read the material): the
+    /// feeds or the machine, where no adaptive Z-level reads them; the run order of operations
+    /// that do not read the material): the
     /// program needs posting and verifying again (M2g.3).
     ToVerify,
     /// Calculated, and judged: the verdict in the same words as the Verify tab and the status
