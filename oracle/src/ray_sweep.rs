@@ -1,0 +1,410 @@
+//! The sweep of a thread mill's convex piece along a helix or a line, on a horizontal ray of the
+//! tri-dexel stock (oracle.md §2c item 2, M5.42; the Z rays take [`crate::thread::helix_intervals`]
+//! and [`crate::thread::line_intervals`]).
+//!
+//! Source: the triple ray representation of M. O. Benouamer and D. Michelucci (1997, §3.1, §3.3
+//! Remark 1; read for M5.47) for what a ray holds; the sweep on it is ours. At each parameter
+//! `φ` of the path the piece's section at the ray's height is a disc of radius `σ(h)`, `h` the
+//! ray's height above the tip, about the tool's axis; it cuts the ray `y = y₀` in the chord
+//! `x(φ) ± √(σ² − (y₀ − y(φ))²)` when it reaches it. On a stretch of `φ` where the disc reaches
+//! the ray throughout, the chords form a continuous family of intervals, so their union is one
+//! interval; the swept set on the ray is the union of these. A convex piece's `σ` is concave in
+//! `h` and is found by bisection on its monotone chains.
+//!
+//! The union is found by branch and bound over `φ`, certified as interval analysis is (the
+//! authors' §7 bound a curve inside a pixel the same way): on a stretch, bounds of `cos` and
+//! `sin` over its angles and of `σ` over its heights bound every chord from outside, and the
+//! chord at a point is exact. A stretch whose outer bound lies inside the union found so far
+//! adds nothing and is dropped; one whose outer bound exceeds the chord at its midpoint by at
+//! most `COARSE` adds its outer bound; the others are halved. First-order bounds make the
+//! last digits slow, so each end of the union is then moved in to the exact set by bisection
+//! between a chord's point and the outer end, on the Z columns' exact sweep (a point lies on
+//! the swept set when its column's swept heights hold the ray's height). The result holds the
+//! swept set, each end within `EPS`; a gap narrower than `COARSE` inside one move's sweep may be
+//! closed (taken as swept). A ray that needs more than `MAX_STRETCHES` stretches is an error,
+//! never a guess.
+
+use crate::thread::Helix;
+use crate::thread::Piece;
+use crate::thread::eval;
+use pathcraft_geom::m;
+use std::f64::consts::PI;
+use std::f64::consts::TAU;
+
+/// Accuracy of the swept set's ends (mm), as the heightmap's sweep (oracle.md §3).
+pub const EPS: f64 = 1.0e-7;
+/// How far the branch and bound's outer bounds may exceed the chords before the ends are
+/// refined by bisection on the exact Z-column test (mm). A gap in one move's sweep narrower
+/// than this may be taken as swept.
+pub const COARSE: f64 = 1.0e-4;
+/// Stretches examined per ray and path before the sweep gives up with an error.
+pub const MAX_STRETCHES: usize = 200_000;
+/// Points of the path evaluated before the branch and bound starts.
+const SEED: usize = 64;
+
+/// A path of the tool's tip with the axis +Z, as a function of `φ ∈ [0, end]`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TipPath {
+    Helix(Helix),
+    Line([f64; 3], [f64; 3]),
+}
+
+impl TipPath {
+    fn end(&self) -> f64 {
+        match self {
+            TipPath::Helix(h) => h.sweep.abs(),
+            TipPath::Line(..) => 1.0,
+        }
+    }
+
+    /// The tip at `φ`.
+    fn at(&self, phi: f64) -> [f64; 3] {
+        match self {
+            TipPath::Helix(h) => {
+                let s = if h.sweep < 0.0 { -1.0 } else { 1.0 };
+                let psi = h.alpha0 + s * phi;
+                [
+                    h.cx + h.e * m::cos(psi),
+                    h.cy + h.e * m::sin(psi),
+                    h.z0 + h.k * phi,
+                ]
+            }
+            TipPath::Line(a, b) => [
+                a[0] + phi * (b[0] - a[0]),
+                a[1] + phi * (b[1] - a[1]),
+                a[2] + phi * (b[2] - a[2]),
+            ],
+        }
+    }
+
+    /// Bounds `[lo, hi]` of the tip's x, y and z over `φ ∈ [a, b]`.
+    fn bounds(&self, a: f64, b: f64) -> [[f64; 2]; 3] {
+        match self {
+            TipPath::Helix(h) => {
+                let s = if h.sweep < 0.0 { -1.0 } else { 1.0 };
+                let (pa, pb) = (h.alpha0 + s * a, h.alpha0 + s * b);
+                let (lo, hi) = (pa.min(pb), pa.max(pb));
+                let c = cos_bounds(lo, hi);
+                let sn = cos_bounds(lo - 0.5 * PI, hi - 0.5 * PI);
+                let (za, zb) = (h.z0 + h.k * a, h.z0 + h.k * b);
+                [
+                    [h.cx + h.e * c[0], h.cx + h.e * c[1]],
+                    [h.cy + h.e * sn[0], h.cy + h.e * sn[1]],
+                    [za.min(zb), za.max(zb)],
+                ]
+            }
+            TipPath::Line(..) => {
+                let (p, q) = (self.at(a), self.at(b));
+                [
+                    [p[0].min(q[0]), p[0].max(q[0])],
+                    [p[1].min(q[1]), p[1].max(q[1])],
+                    [p[2].min(q[2]), p[2].max(q[2])],
+                ]
+            }
+        }
+    }
+
+    /// The path with X and Y exchanged (a Y ray is an X ray of the mirrored path).
+    pub fn swapped(&self) -> TipPath {
+        match *self {
+            TipPath::Helix(h) => TipPath::Helix(Helix {
+                cx: h.cy,
+                cy: h.cx,
+                alpha0: 0.5 * PI - h.alpha0,
+                sweep: -h.sweep,
+                ..h
+            }),
+            TipPath::Line(a, b) => TipPath::Line([a[1], a[0], a[2]], [b[1], b[0], b[2]]),
+        }
+    }
+}
+
+/// Bounds of `cos` over `[lo, hi]` (radians).
+fn cos_bounds(lo: f64, hi: f64) -> [f64; 2] {
+    if (hi - lo).is_nan() || hi - lo >= TAU {
+        return [-1.0, 1.0];
+    }
+    let (ca, cb) = (m::cos(lo), m::cos(hi));
+    let mut out = [ca.min(cb), ca.max(cb)];
+    // A multiple of 2π inside gives the maximum 1, an odd multiple of π the minimum −1.
+    let k = (lo / TAU).ceil();
+    if k * TAU <= hi {
+        out[1] = 1.0;
+    }
+    let k = ((lo - PI) / TAU).ceil();
+    if k * TAU + PI <= hi {
+        out[0] = -1.0;
+    }
+    out
+}
+
+/// The piece's section radius at height `h` above the tip, `None` where the piece has no
+/// section there. Concave in `h` on its support.
+pub fn section(piece: &Piece, h: f64) -> Option<f64> {
+    let r = piece.radius();
+    let below = |rho: f64| piece.bot_at(rho) <= h;
+    let above = |rho: f64| piece.top_at(rho) >= h;
+    if !(below(0.0) && above(0.0)) {
+        return None;
+    }
+    if below(r) && above(r) {
+        return Some(r);
+    }
+    // Both conditions hold on [0, ρ*] (bot nondecreasing, top nonincreasing).
+    let (mut lo, mut hi) = (0.0f64, r);
+    for _ in 0..80 {
+        let mid = 0.5 * (lo + hi);
+        if below(mid) && above(mid) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+        if hi - lo < 1e-13 {
+            break;
+        }
+    }
+    Some(lo)
+}
+
+/// Bounds of the section radius over heights `[ha, hb]`: the lower one `None` when part of the
+/// range has no section.
+fn section_bounds(piece: &Piece, ha: f64, hb: f64) -> (Option<f64>, Option<f64>) {
+    let (sa, sb) = (section(piece, ha), section(piece, hb));
+    let lo = match (sa, sb) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        _ => None,
+    };
+    // Concave: the largest is at an end unless the range holds the heights of the full radius.
+    let r = piece.radius();
+    let (cl, ch) = (eval(&piece.bot, r), eval(&piece.top, r));
+    let (cl, ch) = match piece.crest {
+        Some(c) => (c.h_c, c.h_c),
+        None => (cl, ch),
+    };
+    let full = ha <= ch && hb >= cl;
+    let hi = if full {
+        Some(r)
+    } else {
+        // Outside the support at both ends, but a part of it between: the support is an
+        // interval, so then the range covers it and the full radius too.
+        match (sa, sb) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (Some(a), None) | (None, Some(a)) => Some(a.max(section_peak(piece, ha, hb))),
+            (None, None) => {
+                let (lo_s, hi_s) = (piece.bot_at(0.0), piece.top_at(0.0));
+                (ha <= hi_s && hb >= lo_s).then_some(r)
+            }
+        }
+    };
+    (lo, hi)
+}
+
+/// The largest section radius over `[ha, hb]` when only one end has a section: the section at
+/// the support's end inside the range, which concavity makes the largest there.
+fn section_peak(piece: &Piece, ha: f64, hb: f64) -> f64 {
+    let (lo_s, hi_s) = (piece.bot_at(0.0), piece.top_at(0.0));
+    let ends = [lo_s.max(ha).min(hb), hi_s.max(ha).min(hb)];
+    ends.iter()
+        .filter_map(|&h| section(piece, h))
+        .fold(0.0, f64::max)
+}
+
+/// The chord at `φ` on the ray `y = y0, z = z0`, if the section reaches it.
+fn chord(piece: &Piece, path: &TipPath, phi: f64, y0: f64, z0: f64) -> Option<(f64, f64)> {
+    let p = path.at(phi);
+    let s = section(piece, z0 - p[2])?;
+    let d = y0 - p[1];
+    if s < d.abs() {
+        return None;
+    }
+    let w = (s * s - d * d).sqrt();
+    Some((p[0] - w, p[0] + w))
+}
+
+/// The outer bound of every chord over `φ ∈ [a, b]`, `None` if none can reach the ray.
+fn outer(piece: &Piece, path: &TipPath, a: f64, b: f64, y0: f64, z0: f64) -> Option<(f64, f64)> {
+    let [bx, by, bz] = path.bounds(a, b);
+    let (_, smax) = section_bounds(piece, z0 - bz[1], z0 - bz[0]);
+    let smax = smax?;
+    let dmin = if y0 < by[0] {
+        by[0] - y0
+    } else if y0 > by[1] {
+        y0 - by[1]
+    } else {
+        0.0
+    };
+    if smax < dmin {
+        return None;
+    }
+    let w = (smax * smax - dmin * dmin).sqrt();
+    Some((bx[0] - w, bx[1] + w))
+}
+
+/// Adds `iv` to sorted disjoint intervals, merging.
+fn add(u: &mut Vec<(f64, f64)>, iv: (f64, f64)) {
+    u.push(iv);
+    u.sort_by(|p, q| p.0.total_cmp(&q.0));
+    let mut out: Vec<(f64, f64)> = Vec::with_capacity(u.len());
+    for &(a, b) in u.iter() {
+        match out.last_mut() {
+            Some(l) if a <= l.1 => l.1 = l.1.max(b),
+            _ => out.push((a, b)),
+        }
+    }
+    *u = out;
+}
+
+fn inside(u: &[(f64, f64)], iv: (f64, f64)) -> bool {
+    u.iter().any(|&(a, b)| a <= iv.0 && iv.1 <= b)
+}
+
+/// The intervals of `x` that `piece`, carried along `path` with the axis +Z, sweeps on the ray
+/// `y = y0, z = z0` (module docs): sorted and disjoint, holding the swept set, each end within
+/// [`EPS`] of the truth after the refinement; a gap narrower than [`COARSE`] inside one move's
+/// sweep may be closed.
+pub fn x_ray_intervals(
+    piece: &Piece,
+    path: &TipPath,
+    y0: f64,
+    z0: f64,
+) -> Result<Vec<(f64, f64)>, String> {
+    let end = path.end();
+    let fin = |p: [f64; 3]| p.iter().all(|v| v.is_finite());
+    if !(end.is_finite() && y0.is_finite() && z0.is_finite())
+        || !fin(path.at(0.0))
+        || !fin(path.at(end))
+    {
+        return Err("the path and the ray must be finite".to_string());
+    }
+    let mut u: Vec<(f64, f64)> = Vec::new();
+    // The exact chords alone, for the refinement.
+    let mut inner: Vec<(f64, f64)> = Vec::new();
+    // Quick rejection of the whole path.
+    if outer(piece, path, 0.0, end, y0, z0).is_none() {
+        return Ok(u);
+    }
+    let mut stack: Vec<(f64, f64)> = Vec::new();
+    for i in 0..SEED {
+        let (a, b) = (
+            end * i as f64 / SEED as f64,
+            end * (i + 1) as f64 / SEED as f64,
+        );
+        if let Some(c) = chord(piece, path, a, y0, z0) {
+            add(&mut u, c);
+            add(&mut inner, c);
+        }
+        stack.push((a, b));
+    }
+    if let Some(c) = chord(piece, path, end, y0, z0) {
+        add(&mut u, c);
+        add(&mut inner, c);
+    }
+    let mut seen = 0usize;
+    while let Some((a, b)) = stack.pop() {
+        seen += 1;
+        if seen > MAX_STRETCHES {
+            return Err(format!(
+                "a horizontal ray needs more than {MAX_STRETCHES} stretches of a path"
+            ));
+        }
+        let Some(o) = outer(piece, path, a, b, y0, z0) else {
+            continue;
+        };
+        if inside(&u, o) {
+            continue;
+        }
+        let mid = 0.5 * (a + b);
+        let c = chord(piece, path, mid, y0, z0);
+        if let Some(c) = c {
+            add(&mut u, c);
+            add(&mut inner, c);
+        }
+        let tight = match c {
+            Some(c) => c.0 - o.0 <= COARSE && o.1 - c.1 <= COARSE,
+            None => false,
+        };
+        if tight || b - a <= 1e-14 * end.max(1.0) {
+            add(&mut u, o);
+            continue;
+        }
+        if inside(&u, o) {
+            continue;
+        }
+        stack.push((a, mid));
+        stack.push((mid, b));
+    }
+    Ok(refine(piece, path, y0, z0, &u, &inner))
+}
+
+/// Whether the point at `x` on the ray lies in the swept set, by the exact Z-column sweep.
+fn swept_at(piece: &Piece, path: &TipPath, x: f64, y0: f64, z0: f64) -> bool {
+    let col = match path {
+        TipPath::Helix(h) => crate::thread::helix_intervals(piece, h, x, y0),
+        TipPath::Line(a, b) => crate::thread::line_intervals(piece, *a, *b, x, y0),
+    };
+    col.is_ok_and(|iv| iv.iter().any(|&(a, b)| a <= z0 && z0 <= b))
+}
+
+/// Moves each end of the coarse union `u` in to the exact set's end, by bisection between the
+/// nearest exactly swept point (a chord's, from `inner`) and the outer end. An end with no
+/// swept point to bracket it stays where the outer bound put it (never short).
+fn refine(
+    piece: &Piece,
+    path: &TipPath,
+    y0: f64,
+    z0: f64,
+    u: &[(f64, f64)],
+    inner: &[(f64, f64)],
+) -> Vec<(f64, f64)> {
+    let mut out = Vec::with_capacity(u.len());
+    for &(a, b) in u {
+        let held: Vec<(f64, f64)> = inner
+            .iter()
+            .copied()
+            .filter(|&(p, q)| a <= p && q <= b)
+            .collect();
+        let (Some(lo_in), Some(hi_in)) = (
+            held.iter().map(|v| v.0).reduce(f64::min),
+            held.iter().map(|v| v.1).reduce(f64::max),
+        ) else {
+            out.push((a, b));
+            continue;
+        };
+        let bisect = |mut outside: f64, mut swept: f64| {
+            for _ in 0..80 {
+                if (outside - swept).abs() <= 0.5 * EPS {
+                    break;
+                }
+                let m = 0.5 * (outside + swept);
+                if swept_at(piece, path, m, y0, z0) {
+                    swept = m;
+                } else {
+                    outside = m;
+                }
+            }
+            outside
+        };
+        let lo = if swept_at(piece, path, a, y0, z0) {
+            a
+        } else {
+            bisect(a, lo_in)
+        };
+        let hi = if swept_at(piece, path, b, y0, z0) {
+            b
+        } else {
+            bisect(b, hi_in)
+        };
+        out.push((lo, hi));
+    }
+    out
+}
+
+/// The intervals of `y` that `piece`, carried along `path`, sweeps on the ray `x = x0, z = z0`.
+pub fn y_ray_intervals(
+    piece: &Piece,
+    path: &TipPath,
+    x0: f64,
+    z0: f64,
+) -> Result<Vec<(f64, f64)>, String> {
+    x_ray_intervals(piece, &path.swapped(), x0, z0)
+}

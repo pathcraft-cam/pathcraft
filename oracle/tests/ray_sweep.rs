@@ -1,0 +1,155 @@
+//! The sweep of a thread mill's piece on a horizontal ray (oracle.md §2c item 2) against the Z
+//! columns' exact sweep at the same points: just inside each end the column holds the ray's
+//! height, just outside it does not, and every point of a fine sample that the column finds
+//! swept lies in the ray's intervals. The column is exact to `ARC_EPS` in Z on a crest arc, so
+//! its verdict counts to that slack: where the swept surface runs nearly along the ray, a Z
+//! error of 1e-7 mm moves the end along the ray by far more.
+
+use pathcraft_oracle::ray_sweep::TipPath;
+use pathcraft_oracle::ray_sweep::x_ray_intervals;
+use pathcraft_oracle::ray_sweep::y_ray_intervals;
+use pathcraft_oracle::thread::ARC_EPS;
+use pathcraft_oracle::thread::Helix;
+use pathcraft_oracle::thread::MillData;
+use pathcraft_oracle::thread::Piece;
+use pathcraft_oracle::thread::helix_intervals;
+use pathcraft_oracle::thread::line_intervals;
+use std::f64::consts::PI;
+
+fn mill(flat: Option<f64>, round: Option<f64>) -> MillData {
+    MillData {
+        d: 3.2,
+        form_angle: 60.0,
+        crest_flat: flat,
+        crest_r: round,
+        teeth: 2,
+        pitch: Some(1.0),
+        neck_d: 2.0,
+        neck_len: 6.0,
+        shank_d: 4.0,
+    }
+}
+
+fn pieces() -> Vec<Piece> {
+    let mut v = Vec::new();
+    for m in [mill(Some(0.125), None), mill(None, Some(0.08))] {
+        let s = m.shape().unwrap();
+        v.extend(s.teeth.iter().cloned());
+        v.push(s.neck.clone());
+    }
+    v
+}
+
+fn paths() -> Vec<TipPath> {
+    vec![
+        TipPath::Helix(Helix {
+            cx: 0.0,
+            cy: 0.0,
+            e: 1.4,
+            alpha0: 0.3,
+            sweep: 2.0 * PI,
+            z0: -2.0,
+            k: 1.0 / (2.0 * PI),
+        }),
+        TipPath::Helix(Helix {
+            cx: 0.2,
+            cy: -0.1,
+            e: 1.1,
+            alpha0: 2.0,
+            sweep: -1.5 * PI,
+            z0: -1.0,
+            k: -0.5 / (2.0 * PI),
+        }),
+        TipPath::Line([-1.0, -0.5, -2.0], [1.5, 0.7, -1.2]),
+        TipPath::Line([0.0, 0.0, -2.5], [1.4, 0.0, -2.5]),
+    ]
+}
+
+/// The Z column's swept heights at `(x, y)`.
+fn column(p: &Piece, path: &TipPath, x: f64, y: f64) -> Vec<(f64, f64)> {
+    match path {
+        TipPath::Helix(h) => helix_intervals(p, h, x, y).unwrap(),
+        TipPath::Line(a, b) => line_intervals(p, *a, *b, x, y).unwrap(),
+    }
+}
+
+fn holds(iv: &[(f64, f64)], q: f64, slack: f64) -> bool {
+    iv.iter().any(|&(a, b)| a - slack <= q && q <= b + slack)
+}
+
+#[test]
+fn x_and_y_rays_match_the_z_columns() {
+    let eps = 2e-6;
+    let mut ends = 0;
+    for p in pieces() {
+        for path in paths() {
+            for (yi, zi) in (0..14).flat_map(|i| (0..12).map(move |j| (i, j))) {
+                let y0 = -3.1 + 0.47 * yi as f64;
+                let z0 = -2.9 + 0.31 * zi as f64;
+                for swap in [false, true] {
+                    let iv = if swap {
+                        y_ray_intervals(&p, &path, y0, z0).unwrap()
+                    } else {
+                        x_ray_intervals(&p, &path, y0, z0).unwrap()
+                    };
+                    // The point at position `q` along the ray.
+                    let col = |q: f64| {
+                        if swap {
+                            column(&p, &path, y0, q)
+                        } else {
+                            column(&p, &path, q, y0)
+                        }
+                    };
+                    for &(a, b) in &iv {
+                        assert!(a <= b);
+                        ends += 2;
+                        if b - a > 4.0 * eps {
+                            for q in [a + eps, b - eps] {
+                                assert!(
+                                    holds(&col(q), z0, ARC_EPS),
+                                    "{path:?} y {y0} z {z0} swap {swap}: {q} in [{a}, {b}] not swept"
+                                );
+                            }
+                        }
+                        for q in [a - eps, b + eps] {
+                            if holds(&iv, q, 0.0) {
+                                continue;
+                            }
+                            assert!(
+                                !holds(&col(q), z0, -ARC_EPS),
+                                "{path:?} y {y0} z {z0} swap {swap}: {q} outside {iv:?} swept"
+                            );
+                        }
+                    }
+                    for qi in 0..=300 {
+                        let q = -3.2 + 0.0213 * qi as f64;
+                        if holds(&col(q), z0, -1e-6) {
+                            assert!(
+                                holds(&iv, q, 1e-6),
+                                "{path:?} y {y0} z {z0} swap {swap}: {q} swept, not in {iv:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(ends > 1000, "{ends} interval ends checked");
+}
+
+#[test]
+fn hostile_paths_are_errors() {
+    let p = pieces().remove(0);
+    let bad = TipPath::Line([f64::NAN, 0.0, 0.0], [1.0, 0.0, 0.0]);
+    assert!(x_ray_intervals(&p, &bad, 0.0, 0.0).is_err());
+    let h = TipPath::Helix(Helix {
+        cx: 0.0,
+        cy: 0.0,
+        e: 1.0,
+        alpha0: 0.0,
+        sweep: f64::INFINITY,
+        z0: 0.0,
+        k: 0.0,
+    });
+    assert!(x_ray_intervals(&p, &h, 0.0, 0.0).is_err());
+}
