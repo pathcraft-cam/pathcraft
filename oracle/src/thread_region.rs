@@ -83,6 +83,10 @@ pub const MAX_EVALS: u64 = 5_000_000;
 /// `unsupported`. A fixed budget per ray keeps the result independent of the threads.
 pub const RAY_EVALS: u64 = 200_000;
 
+/// Bisection steps one distance search may take; past it the search is undecided and empties
+/// the budget, which the region reports as `unsupported`.
+const MAX_STEPS: usize = 100_000;
+
 /// Accuracy of the certified distance maxima along a column (mm).
 const DIST_EPS: f64 = 1e-4;
 
@@ -943,7 +947,14 @@ fn max_distance(
             continue;
         }
         steps += 1;
-        if steps > 100_000 || budget.get() == 0 {
+        if budget.get() == 0 {
+            break;
+        }
+        if steps > MAX_STEPS {
+            // Undecided: the search ends without a certain answer, so the caller must not take
+            // the best value so far as one. An empty budget is what every caller reports as
+            // `unsupported`.
+            budget.set(0);
             break;
         }
         let mid = 0.5 * (u + v);
@@ -1318,4 +1329,24 @@ fn ray_judge(
     }
     out.exhausted = budget.get() == 0;
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A search that needs more than `MAX_STEPS` bisections does not return its best value as
+    /// an answer: it empties the budget, which the region reports as `unsupported`. Here the
+    /// function is 0 over a stretch so long that the 1-Lipschitz bound cannot settle it.
+    #[test]
+    fn a_search_past_its_step_cap_empties_the_budget() {
+        let budget = Cell::new(u64::MAX);
+        let (d, _) = max_distance(0.0, 1.0e6, 0.5, 1.0, &budget, &|_| 0.0);
+        assert_eq!(d, 0.0);
+        assert_eq!(budget.get(), 0);
+        // A short stretch settles within the cap and keeps its budget.
+        let budget = Cell::new(u64::MAX);
+        let _ = max_distance(0.0, 1.0, 0.5, 1.0, &budget, &|_| 0.0);
+        assert!(budget.get() > 0);
+    }
 }
