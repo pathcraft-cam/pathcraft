@@ -497,6 +497,7 @@ pub fn reads_feed_cap(kind: &OpKind) -> bool {
         | OpKind::Pocket(_)
         | OpKind::Dropcutter(_)
         | OpKind::Engrave(_)
+        | OpKind::Thread(_)
         | OpKind::Adaptive(_) => false,
     }
 }
