@@ -170,8 +170,9 @@ How the owner uses it:
 1. **Approve:** add `merge-queue` to a pull request that is ready and whose checks
    `gates (ubuntu-24.04)` and `owner-paths` are green (`owner-paths` is green on a mixed pull
    request once the owner labels it `oracle-mixed`, D35). A pull request whose checks are still
-   running or red is left out (the run summary says why); add the label again, or run the
-   workflow by hand, once they are green.
+   running or red is left out (the run summary says why). The label may come early: the queue
+   starts again when the pull request's CI run ends, and takes it once `gates (ubuntu-24.04)`
+   is green (D96).
 2. Nothing else. The queue merges up to 5 labelled pull requests, in the order they were
    labelled, onto `main` in the runner and runs the full gate on the result. A green batch lands
    whole, in one push: the queue re-creates the same merges of the same heads onto the batch's
@@ -200,9 +201,15 @@ since a batch's base came from that one tested batch (`cargo xtask queue gated`)
 outside the batch in between, a head pushed after testing, or a second batch on the same base
 runs the full gate again, and a partly merged batch still counts as gated.
 
-The queue starts when one of its labels is added and by hand (Actions → queue → Run workflow, on
+The queue starts when one of its labels is added, when the CI run of a labelled pull request ends
+with a green `gates (ubuntu-24.04)` (D96), and by hand (Actions → queue → Run workflow, on
 `main`). After reporting a batch, a run starts the next one, which takes the next batch while
-labels remain.
+labels remain. A start while a batch runs waits for it; of several waiting starts GitHub keeps
+the newest, which loses nothing, because every run picks its batch from the labels and checks as
+they are when it starts. A CI run that ends for a pull request without a queue label, or with a
+red check, starts a run that ends in its first step without building anything, unless another
+pull request carries a queue label: then it selects, because it may have replaced that one's
+waiting start.
 
 ## Worktrees
 

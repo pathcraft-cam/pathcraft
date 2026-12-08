@@ -41,6 +41,10 @@ use crate::report::Report;
 use crate::report::Severity;
 use crate::report::code;
 use crate::solid::first_open_edge;
+use crate::thread::ThreadError;
+use crate::thread::ThreadSpec;
+use crate::thread_region::MillPath;
+use crate::thread_region::RegionLog;
 use crate::tolerances::Tolerances;
 use crate::tridexel::TriDexel;
 use pathcraft_gcode as gcode;
@@ -145,7 +149,7 @@ pub fn verify_sequence_with_profile_work(
     work: u64,
 ) -> Report {
     let work = work.min(achievable::PROFILE_WORK_CAP);
-    match verify_run(files, input, None, &Cancel::never(), work) {
+    match verify_run(files, input, None, &Cancel::never(), work, &[]) {
         Ok((r, _)) => r,
         Err(Cancelled) => {
             let mut col = Collector::default();
@@ -186,6 +190,27 @@ fn verify_operations_cancellable(
         operations,
         cancel,
         achievable::PROFILE_WORK_CAP,
+        &[],
+    )
+}
+
+/// Verifies a program that cuts threads (oracle.md §2c): [`verify_operations`] with the part's
+/// threads as data, which the thread region judges against where they decide (the mesh
+/// elsewhere). A thread mill is judged without them too, against the mesh alone.
+pub fn verify_threads(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    operations: Option<&[OpSpan]>,
+    threads: &[ThreadSpec],
+    cancel: &Cancel,
+) -> Result<(Report, Option<Heightmap>), Cancelled> {
+    verify_run(
+        files,
+        input,
+        operations,
+        cancel,
+        achievable::PROFILE_WORK_CAP,
+        threads,
     )
 }
 
@@ -198,6 +223,7 @@ fn verify_run(
     operations: Option<&[OpSpan]>,
     cancel: &Cancel,
     profile_work: u64,
+    threads: &[ThreadSpec],
 ) -> Result<(Report, Option<Heightmap>), Cancelled> {
     cancel.check()?;
     let mut col = Collector::default();
@@ -209,6 +235,7 @@ fn verify_run(
         }
     };
     let mut run = Run::new(InputRef::Borrowed(input), &tol, &mut col, true, cancel);
+    run.set_threads(threads, &mut col);
     if let Some(spans) = operations {
         match Meter::new(spans, files.len(), tol.engagement_over_target_deg) {
             Ok(m) => run.meter = Some(m),
@@ -871,6 +898,10 @@ pub(crate) struct Run<'a> {
     /// The feed-move log for the engraving region's fine cells, when a tool is a cone cutter
     /// (oracle.md §3; [`crate::fine`]).
     fine: Option<FineLog>,
+    /// The thread region's log, when a tool is a thread mill (oracle.md §2c).
+    region: Option<RegionLog>,
+    /// The part's threads (oracle.md §2c item 4), checked at the start of the run.
+    threads: Vec<ThreadSpec>,
     /// A laser program's input and its burning pieces (oracle.md §2b).
     laser: Option<LaserRun>,
 }
@@ -1153,6 +1184,24 @@ impl<'a> Run<'a> {
         };
         let fine = (checks && hm.is_some() && tools.values().any(|t| t.shape.cone().is_some()))
             .then(|| FineLog::new(tol.cell_vbit_engraver_mm, tol.cell_cap));
+        let mills: BTreeMap<u32, crate::thread::MillShape> = input
+            .tools
+            .iter()
+            .filter(|(n, _)| tools.get(n).is_some_and(|t| t.thread))
+            .filter_map(|(&n, t)| {
+                crate::profile::thread_mill_data(t)
+                    .and_then(|d| d.shape().ok())
+                    .map(|sh| (n, sh))
+            })
+            .collect();
+        let region = (checks && hm.is_some() && !mills.is_empty()).then(|| {
+            RegionLog::new(
+                tol.cell_thread_mm,
+                tol.cell_cap,
+                tol.dexel_intervals_max,
+                mills,
+            )
+        });
         let pb = input.part.bbox();
         let work = match input.stock {
             StockShape::Box { min, max } => (
@@ -1187,7 +1236,35 @@ impl<'a> Run<'a> {
             meter: None,
             fine,
             tri: None,
+            region,
+            threads: Vec::new(),
             laser,
+        }
+    }
+
+    /// Sets the part's threads (oracle.md §2c item 4), with their checks: malformed data is
+    /// `invalid_input`, an axis other than +Z `unsupported_axis_mode`.
+    pub(crate) fn set_threads(&mut self, threads: &[ThreadSpec], col: &mut Collector) {
+        for (n, t) in threads.iter().enumerate() {
+            match t.check() {
+                Ok(()) => self.threads.push(*t),
+                Err(ThreadError::Invalid(m)) => {
+                    col.push(Finding::new(
+                        code::INVALID_INPUT,
+                        Severity::Block,
+                        format!("thread {n}: {m}"),
+                    ));
+                    self.inputs_ok = false;
+                }
+                Err(ThreadError::Axis(m)) => {
+                    col.push(Finding::new(
+                        code::UNSUPPORTED_AXIS_MODE,
+                        Severity::Block,
+                        format!("thread {n}: {m}"),
+                    ));
+                    self.inputs_ok = false;
+                }
+            }
         }
     }
 
@@ -1878,6 +1955,97 @@ impl<'a> Run<'a> {
         let mut found: Vec<Finding> = Vec::new();
         let input = self.input.clone();
         let chain = &input.kinematics;
+        // A thread mill's feed move goes to the thread region as its exact path (oracle.md
+        // §2c item 3): a line, or a G17 arc as its helix. Its tool axis must be +Z, and an arc
+        // must map to the workpiece frame unchanged (no rotary joint moves it).
+        if tool.thread
+            && feed.is_some()
+            && let Some(region) = &mut self.region
+        {
+            let mut bad = |m: String| {
+                col.push(at(Finding::new(
+                    code::UNSUPPORTED_AXIS_MODE,
+                    Severity::Block,
+                    m,
+                )));
+            };
+            let place = |j: &Joints| -> Option<Pose> {
+                let v = fk::values(chain, j).ok()?;
+                fk::subdivide(chain, &v, &v, 0.0)
+                    .ok()?
+                    .first()
+                    .map(|s| s.from)
+            };
+            let plus_z = |p: &Pose| {
+                let a = p.axis.get();
+                a.x.abs() < 1e-12 && a.y.abs() < 1e-12 && a.z > 0.0
+            };
+            match arc {
+                None => {
+                    let segs = fk::values(chain, from).and_then(|a| {
+                        fk::values(chain, to).and_then(|b| fk::subdivide(chain, &a, &b, 0.0))
+                    });
+                    match segs {
+                        Ok(segs) => {
+                            for sg in segs {
+                                if !(plus_z(&sg.from) && plus_z(&sg.to)) {
+                                    bad("a thread mill with a tool axis other than +Z".into());
+                                    return;
+                                }
+                                let (a, b) = (sg.from.p, sg.to.p);
+                                region.record_mill(
+                                    tool.number,
+                                    MillPath::Line([a.x, a.y, a.z], [b.x, b.y, b.z]),
+                                    tag,
+                                    st.spindle_on,
+                                    tool.max_ramp_deg,
+                                );
+                            }
+                        }
+                        Err(e) => {
+                            col.push(at(Finding::new(
+                                code::INVALID_INPUT,
+                                Severity::Block,
+                                e.to_string(),
+                            )));
+                            return;
+                        }
+                    }
+                }
+                Some(arc) => {
+                    let same = |j: &Joints| {
+                        place(j).is_some_and(|p| {
+                            plus_z(&p)
+                                && (p.p.x - j.xyz.x).abs() < 1e-9
+                                && (p.p.y - j.xyz.y).abs() < 1e-9
+                                && (p.p.z - j.xyz.z).abs() < 1e-9
+                        })
+                    };
+                    match arc.z_helix() {
+                        Some((h, drift)) if same(from) && same(to) => {
+                            region.record_mill(
+                                tool.number,
+                                MillPath::Helix(h, drift),
+                                tag,
+                                st.spindle_on,
+                                tool.max_ramp_deg,
+                            );
+                        }
+                        Some(_) => {
+                            bad(
+                                "a thread mill's arc on a machine whose joints move the part"
+                                    .into(),
+                            );
+                            return;
+                        }
+                        None => {
+                            bad("a thread mill's arc outside the XY plane (G17)".into());
+                            return;
+                        }
+                    }
+                }
+            }
+        }
         for (ja, jb, descent) in pieces {
             let seg = match (fk::values(chain, &ja), fk::values(chain, &jb)) {
                 (Ok(a), Ok(b)) => match fk::subdivide(chain, &a, &b, 0.0) {
@@ -2211,6 +2379,11 @@ impl<'a> Run<'a> {
                 out.push(fixture_finding(o, &h, "feed"));
             }
         }
+        // A thread mill's cut, its neck and shank and its spindle are the thread region's
+        // (oracle.md §2c); the heightmap keeps the stock as it was, at or above the true top.
+        if tool.thread {
+            return false;
+        }
         // A snapshot run has no exact part. The exact check fails only where `cut` below fails
         // too (a tool axis other than +Z), so skipping it never changes which moves cut.
         if let Some(ex) = &self.exact {
@@ -2274,6 +2447,9 @@ impl<'a> Run<'a> {
         self.changed = union_rect(self.changed, c.changed);
         if let Some(fine) = &mut self.fine {
             fine.record(&tool.shape, s.from.p, s.to.p, tag);
+        }
+        if let Some(region) = &mut self.region {
+            region.record_convex(&tool.shape, s.from.p, s.to.p, tag);
         }
         if c.contact.cells > 0
             && let (Some(meter), Some(e)) = (&mut self.meter, &engaged)
@@ -2473,6 +2649,14 @@ impl<'a> Run<'a> {
                 above_bottom: false,
                 above_target: 0.0,
             };
+            // The thread region's columns judge its cells (oracle.md §2c item 5).
+            if self
+                .region
+                .as_ref()
+                .is_some_and(|r| r.contains(g.cx(i), g.cy(j)))
+            {
+                return rec;
+            }
             let h0 = hm.initial(&self.input.stock, i, j);
             if h0 <= bottom {
                 return rec;
@@ -2565,6 +2749,8 @@ impl<'a> Run<'a> {
             .used_tools
             .iter()
             .filter_map(|t| self.tools.get(t))
+            // A thread mill's stand-in cylinder is no cutter shape; its region is judged apart.
+            .filter(|t| !t.thread)
             .map(|t| t.shape)
             .collect();
         met.achievable_surface = !shapes.is_empty();
@@ -2691,7 +2877,143 @@ impl<'a> Run<'a> {
         {
             met.scallop_mm = Some(scallop);
         }
-        met.coverage_pct = if total > 0 {
+        // The thread region (oracle.md §2c): its columns, gouges, leftover, neck and shank
+        // contact and cutting with the spindle off. Coverage counts both grids by area.
+        let (mut cov_total, mut cov_good) = (total as f64 * area, good as f64 * area);
+        // Whether the thread region's columns count; without them the share is the main grid's
+        // count ratio, computed as before so its last digit does not move.
+        let mut by_area = false;
+        if let (Some(region), Some(ex)) = (&self.region, &self.exact)
+            && region.active()
+        {
+            let e = &self.input.expect;
+            let r = region.judge(
+                &self.input.stock,
+                ex.bvh(),
+                &self.threads,
+                self.tol.gouge_mm,
+                self.tol.leftover_mm,
+                e.allowance_xy.max(e.allowance_z),
+                self.tol.height_noise_mm,
+                cancel,
+            )?;
+            if let Some(why) = &r.unsupported {
+                col.push(Finding::new(
+                    code::UNSUPPORTED,
+                    Severity::Block,
+                    format!("{why}: the thread region cannot be judged"),
+                ));
+            }
+            let ra = r.cell * r.cell;
+            cov_total += r.columns as f64 * ra;
+            cov_good += r.good_columns as f64 * ra;
+            by_area = r.columns > 0;
+            met.removed_volume_mm3 += r.removed_mm3;
+            met.sweep_error_mm = met.sweep_error_mm.max(r.sweep_error_mm);
+            let blame = |tag: u32| {
+                self.moves
+                    .get((tag as usize).wrapping_sub(1))
+                    .copied()
+                    .unwrap_or((0, 0, 0))
+            };
+            for (tag, (depth, p)) in &r.gouges {
+                met.max_gouge_mm = met.max_gouge_mm.max(*depth);
+                let (fi, line, column) = blame(*tag);
+                col.push(
+                    Finding::new(
+                        code::GOUGE,
+                        Severity::Block,
+                        format!("the final stock lies {depth} mm inside the part"),
+                    )
+                    .at_line(fi, line, column)
+                    .point(p[0], p[1], p[2])
+                    .value(*depth)
+                    .limit(self.tol.gouge_mm)
+                    .detail(format!("thread region {} mm", r.cell)),
+                );
+            }
+            for (piece, map) in [("neck", &r.neck_gouges), ("shank", &r.shank_gouges)] {
+                for (tag, (depth, p)) in map {
+                    met.max_gouge_mm = met.max_gouge_mm.max(*depth);
+                    let (fi, line, column) = blame(*tag);
+                    col.push(
+                        Finding::new(
+                            code::GOUGE,
+                            Severity::Block,
+                            format!("the thread mill's {piece} reaches {depth} mm into the part"),
+                        )
+                        .at_line(fi, line, column)
+                        .point(p[0], p[1], p[2])
+                        .value(*depth)
+                        .limit(self.tol.gouge_mm)
+                        .detail(format!("thread region {} mm, {piece}", r.cell)),
+                    );
+                }
+            }
+            for (tag, (piece, ov, p)) in &r.contacts {
+                let (fi, line, column) = blame(*tag);
+                col.push(
+                    Finding::new(
+                        code::SHANK_CONTACT,
+                        Severity::Block,
+                        format!("stock meets the thread mill's {piece} over {ov} mm"),
+                    )
+                    .at_line(fi, line, column)
+                    .point(p[0], p[1], p[2])
+                    .value(*ov)
+                    .limit(0.0)
+                    .detail(*piece),
+                );
+            }
+            for (tag, (ov, p)) in &r.spindle_off {
+                let (fi, line, column) = blame(*tag);
+                col.push(
+                    Finding::new(
+                        code::SPINDLE_OFF_CUT,
+                        Severity::Block,
+                        "a thread mill removes material with the spindle off",
+                    )
+                    .at_line(fi, line, column)
+                    .point(p[0], p[1], p[2])
+                    .value(*ov),
+                );
+            }
+            for (tag, (angle, limit, p)) in &r.ramps {
+                let (fi, line, column) = blame(*tag);
+                col.push(
+                    Finding::new(
+                        code::RAMP_ANGLE,
+                        Severity::Block,
+                        format!(
+                            "a thread mill descends into material at {angle}°, steeper than the tool's {limit}°"
+                        ),
+                    )
+                    .at_line(fi, line, column)
+                    .point(p[0], p[1], p[2])
+                    .value(*angle)
+                    .limit(*limit),
+                );
+            }
+            if let Some((excess, p)) = r.leftover {
+                met.max_leftover_mm = met.max_leftover_mm.max(excess);
+                col.push(
+                    Finding::new(
+                        code::UNEXPECTED_LEFTOVER,
+                        Severity::Warn,
+                        format!(
+                            "unexpected leftover in the thread region: {} mm², up to {excess} mm above the part",
+                            r.leftover_area_mm2
+                        ),
+                    )
+                    .point(p[0], p[1], p[2])
+                    .value(excess)
+                    .detail(format!("area_mm2={}", r.leftover_area_mm2)),
+                );
+            }
+        }
+        met.coverage_pct = if by_area && cov_total > 0.0 {
+            100.0 * cov_good / cov_total
+        } else if total > 0 {
             100.0 * good as f64 / total as f64
         } else {
             100.0

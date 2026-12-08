@@ -537,6 +537,7 @@ fn a_word_on_machine_without_a_is_unsupported_axis_mode() {
         Profile::rs274ngc(),
         Profile::grbl_1_1(),
         Profile::grbl_1_1().lenient(),
+        Profile::fluidnc(),
     ] {
         let e = run_with(text, &profile, &machine()).unwrap_err();
         assert_eq!(
@@ -807,6 +808,8 @@ fn hostile_bytes_never_panic() {
     let profiles = [
         Profile::rs274ngc(),
         Profile::grbl_1_1().lenient(),
+        Profile::fluidnc(),
+        Profile::fluidnc().lenient().laser_mode(),
         Profile {
             arc_mode_configurable: true,
             ..Profile::rs274ngc().lenient()
@@ -1082,4 +1085,326 @@ fn laser_mode_reads_s_as_power_and_warns_on_m3() {
             .warnings
             .is_empty()
     );
+}
+
+// ---- FluidNC (M5.22): the profile reads what FluidNC's documentation states, and nothing else.
+
+fn fluidnc_machine() -> Machine {
+    Machine {
+        wcs_origin: Some(Vec3::new(-100.0, -100.0, -60.0)),
+        ..machine()
+    }
+}
+
+fn fnc(text: &str) -> Program {
+    match run_with(text, &Profile::fluidnc(), &fluidnc_machine()) {
+        Ok(p) => p,
+        Err(e) => panic!("unexpected error {e}\n{text}"),
+    }
+}
+
+/// The error's code, line and column under the FluidNC profile.
+fn fnc_fails(text: &str) -> (&'static str, usize, usize) {
+    match run_with(text, &Profile::fluidnc(), &fluidnc_machine()) {
+        Ok(_) => panic!("expected an error\n{text}"),
+        Err(e) => (e.code, e.line, e.column),
+    }
+}
+
+fn spindles(p: &Program) -> Vec<(usize, f64, SpindleDir)> {
+    p.events
+        .iter()
+        .filter_map(|e| match e.kind {
+            EventKind::Spindle { rpm, dir } => Some((e.line, rpm, dir)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn messages_of(p: &Program) -> Vec<(usize, &str)> {
+    p.events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EventKind::Message(m) => Some((e.line, m.as_str())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A hand-written program of the words FluidNC documents: both comment forms, a message, a
+/// tool change, a helix with a P word, inverse-time feed, G53 with G0, mist and flood coolant.
+#[test]
+fn fluidnc_reads_a_documented_program_without_warnings() {
+    let text = "\
+; pocket, 6 mm end mill
+G21 G17 G90 G94 G54 (modes)
+G91.1
+T1 M6 (MSG load the 6 mm end mill)
+M3 S12000
+M7
+G53 G0 Z-5 ; top of Z
+G0 X10 Y0
+G0 Z1
+G1 Z0 F300
+G2 X10 Y0 Z-2 I-10 J0 P2 F600
+G93
+G1 X20 F4
+G94
+G1 X10 F600
+G80
+M9
+M5
+M0
+M30
+";
+    let p = fnc(text);
+    assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+    assert_eq!(messages_of(&p), [(4, "load the 6 mm end mill")]);
+    assert!(
+        p.events
+            .iter()
+            .any(|e| e.line == 4 && e.kind == EventKind::ToolChange { t: 1 })
+    );
+    let turns: Vec<u32> = p
+        .events
+        .iter()
+        .filter_map(|e| match e.kind {
+            EventKind::Arc { turns, .. } => Some(turns),
+            _ => None,
+        })
+        .collect();
+    // P2: one full turn more than the arc itself.
+    assert_eq!(turns, [1]);
+    // G53 G0 Z-5 with the WCS origin at machine Z-60: Z55 in the WCS.
+    assert!(close(end_of(moves(&p)[0]), Vec3::new(0.0, 0.0, 55.0)));
+    assert!(matches!(
+        p.events.last().map(|e| &e.kind),
+        Some(EventKind::End(EndKind::M30))
+    ));
+}
+
+/// FluidNC starts in millimetres (FNC-G); a program that relies on it still warns, and its
+/// lines are held to the GRBL family's 70 characters.
+#[test]
+fn fluidnc_defaults() {
+    let p = fnc("G90\nG0 X1\n");
+    assert_eq!(warnings(&p), [code::W_NOUNITS]);
+    assert_eq!(p.warnings[0].line, 2);
+    assert!(p.warnings[0].message.contains("mm assumed (fluidnc)"));
+    assert!(close(end_of(moves(&p)[0]), Vec3::new(1.0, 0.0, 50.0)));
+    let long = format!("G21 ({})\nG0 X1\n", "x".repeat(70));
+    let p = fnc(&long);
+    assert_eq!(warnings(&p), [code::W_LONGLINE]);
+    assert_eq!(p.warnings[0].line, 1);
+}
+
+/// The radius tolerance of an arc: 0.002 mm and 0.0002 in, the NIST values (FluidNC documents
+/// none). A mismatch just under it reads, one just over it is an error at its line.
+#[test]
+fn fluidnc_arc_radius_tolerance() {
+    let mm = "G21 G17 G90 F100\nG0 X10 Y0 Z0\n";
+    fnc(&format!("{mm}G3 X0 Y10.0019 I-10 J0\n"));
+    assert_eq!(
+        fnc_fails(&format!("{mm}G3 X0 Y10.0021 I-10 J0\n")),
+        (code::E_ARC_RADIUS, 3, 1)
+    );
+    let inch = "G20 G17 G90\nF10\nG0 X1 Y0 Z0\n";
+    fnc(&format!("{inch}G3 X0 Y1.00019 I-1 J0\n"));
+    assert_eq!(
+        fnc_fails(&format!("{inch}G3 X0 Y1.00021 I-1 J0\n")),
+        (code::E_ARC_RADIUS, 4, 1)
+    );
+    // An arc without an in-plane offset, and one FluidNC could not fit (its error 33).
+    assert_eq!(
+        fnc_fails(&format!("{mm}G3 X0 Y10\n")),
+        (code::E_ARC_NOOFFSET, 3, 1)
+    );
+    assert_eq!(
+        fnc_fails(&format!("{mm}G3 X0 Y10 I-3 J0\n")),
+        (code::E_ARC_RADIUS, 3, 1)
+    );
+}
+
+/// Arc centres are incremental only: G91.1 reads, G90.1 is not listed and is an error.
+#[test]
+fn fluidnc_arc_distance_mode() {
+    let p = fnc("G21 G17 G90 G91.1 F100\nG0 X10 Y0 Z0\nG3 X0 Y10 I-10 J0\n");
+    assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+    assert_eq!(
+        fnc_fails("G21 G17 G90\nG90.1\n"),
+        (code::E_UNSUPPORTED, 2, 1)
+    );
+}
+
+/// `(MSG text)` is FluidNC's message form: `MSG` and one more character are stripped, so
+/// NIST's `(MSG, text)` is a message too. The other profiles read only the NIST form.
+#[test]
+fn fluidnc_message_comments() {
+    let text = "G21 (MSG first)\n(msg,second) (MSG:third)\n(MSG)\n(MS G no)\n; MSG not in parentheses\n(MSG\u{e9}fourth)\n(MSG )\n";
+    let p = fnc(text);
+    assert_eq!(
+        messages_of(&p),
+        [
+            (1, "first"),
+            (2, "second"),
+            (2, "third"),
+            (6, "fourth"),
+            (7, "")
+        ]
+    );
+    let p = ok(text);
+    assert_eq!(messages_of(&p), [(2, "second")]);
+    let p = run_with(text, &Profile::grbl_1_1(), &machine()).unwrap();
+    assert_eq!(messages_of(&p), [(2, "second")]);
+}
+
+/// M6 sets S to 0 on FluidNC (FNC-SP): a spindle left running through a tool change, or
+/// restarted without a new S, runs at S0, and the reader says so at the M6 line.
+#[test]
+fn fluidnc_m6_sets_s_to_zero() {
+    let cw = SpindleDir::Cw;
+    // The spindle is on at the tool change.
+    let p = fnc("G21\nT1 M6\nM3 S12000\nT2 M6\nG4 P1\nS9000\n");
+    assert_eq!(
+        spindles(&p),
+        [(3, 12000.0, cw), (4, 0.0, cw), (6, 9000.0, cw)]
+    );
+    // Stopped for the change and restarted without an S: S0, not the old 12000.
+    let p = fnc("G21\nT1 M6\nM3 S12000\nM5\nT2 M6\nM3\n");
+    assert_eq!(
+        spindles(&p),
+        [(3, 12000.0, cw), (4, 0.0, SpindleDir::Off), (6, 0.0, cw)]
+    );
+    // An S in the M6 block is zeroed too: its order with M6 is not documented.
+    let p = fnc("G21\nT1 M6 M3 S12000\n");
+    assert_eq!(spindles(&p), [(2, 0.0, cw)]);
+    // The same tool again: zeroed all the same (the reader does not know the tool in the
+    // spindle when the program starts).
+    let p = fnc("G21\nT1 M6\nM3 S12000\nM6\n");
+    assert_eq!(spindles(&p), [(3, 12000.0, cw), (4, 0.0, cw)]);
+    // RS274NGC keeps S across M6.
+    let p = ok("G21\nT1 M6\nM3 S12000\nM5\nT2 M6\nM3\n");
+    assert_eq!(
+        spindles(&p),
+        [
+            (3, 12000.0, cw),
+            (4, 0.0, SpindleDir::Off),
+            (6, 12000.0, cw)
+        ]
+    );
+    // M6 needs a T, and T is an integer, as everywhere.
+    assert_eq!(fnc_fails("G21\nM6\n"), (code::E_VALUE, 2, 1));
+    assert_eq!(fnc_fails("G21\nT1.5 M6\n"), (code::E_VALUE, 2, 1));
+}
+
+/// G53 needs G0 or G1 in its block under FluidNC; RS274NGC reads the modal motion.
+#[test]
+fn fluidnc_g53_needs_its_motion_word() {
+    let m = fluidnc_machine();
+    fnc("G21 G90\nG53 G0 Z-5\nG53 G1 Z-6 F100\n");
+    assert_eq!(fnc_fails("G21 G90\nG0 Z40\nG53 Z-5\n"), (code::E_G53, 3, 1));
+    assert_eq!(
+        fnc_fails("G21 G90\nG1 Z40 F100\nG53 Z-5\n"),
+        (code::E_G53, 3, 1)
+    );
+    let p = run_with("G21 G90\nG0 Z40\nG53 Z-5\n", &Profile::rs274ngc(), &m).unwrap();
+    assert!(close(end_of(moves(&p)[1]), Vec3::new(0.0, 0.0, 55.0)));
+    // The other G53 rules hold: an arc, G91, no axis words.
+    assert_eq!(
+        fnc_fails("G21 G90 F100\nG53 G2 X1 I1\n"),
+        (code::E_G53, 2, 1)
+    );
+    assert_eq!(fnc_fails("G21 G91\nG53 G0 Z-1\n"), (code::E_G53, 2, 1));
+    assert_eq!(fnc_fails("G21 G90\nG53 G0\n"), (code::E_G53, 2, 1));
+}
+
+/// Every code and construct FluidNC has that the reader cannot judge, and every code its
+/// documentation does not list, is an error at its line and column: none is skipped.
+#[test]
+fn fluidnc_rejects_what_the_reader_cannot_judge() {
+    let u = code::E_UNSUPPORTED;
+    let c = code::E_CONSTRUCT;
+    let cases: &[(&str, &str, usize)] = &[
+        // Not listed by FluidNC's documentation.
+        ("G61", u, 1),
+        ("G61.1", u, 1),
+        ("G64", u, 1),
+        ("G95", u, 1),
+        ("G98", u, 1),
+        ("G99", u, 1),
+        ("M1", u, 1),
+        ("M60", u, 1),
+        ("G1 X1 F100 G64 P0.01", u, 12),
+        // FluidNC's own codes.
+        ("M7.1", u, 1),
+        ("M8.1", u, 1),
+        ("M61 Q2", u, 1),
+        ("M62 P0", u, 1),
+        ("M63 P0", u, 1),
+        ("M64 P0", u, 1),
+        ("M65 P0", u, 1),
+        ("M66 P0 L0", u, 1),
+        ("M67 E0 Q23.76", code::E_WORD, 5),
+        ("M70", u, 1),
+        ("M72", u, 1),
+        ("M73", u, 1),
+        ("M56 P0", u, 1),
+        ("G38.2 Z-20 F80", u, 1),
+        ("G38.6 Z-20 F80", u, 1),
+        ("G38.9 Z-20 F80", u, 1),
+        // Controller state the reader cannot know.
+        ("G43.1 Z0.25", u, 1),
+        ("G10 L2 P1 X0", u, 1),
+        ("G10 L20 P1 X0", u, 1),
+        ("G92 X0 Y0", u, 1),
+        ("G92.1", u, 1),
+        ("G81 Z-1 R1 F100", u, 1),
+        ("G41", code::E_COMP, 1),
+        // Parameters, expressions, flow control.
+        ("#<x>=5", c, 1),
+        ("G0 X#<x>", c, 4),
+        ("G0 X#5221", c, 4),
+        ("G0 X[1+2]", c, 4),
+        ("o100 if [#5399]", c, 1),
+        ("o100 endif", c, 1),
+        ("D#<_current_tool>", c, 1),
+    ];
+    for &(line, code, col) in cases {
+        let text = format!("G21 G17 G90 G94\nG0 Z5\n{line}\nM30\n");
+        assert_eq!(fnc_fails(&text), (code, 3, col), "{line}");
+    }
+    // `$` commands, macro separators and S clustering (FNC-G, FNC-MAC): not G-code words.
+    for line in [
+        "$H",
+        "$SD/Run=job.nc",
+        "$J=G91 X1 F100",
+        "G90&G0X0",
+        "M4 S10:20:30",
+    ] {
+        let text = format!("G21 G17 G90 G94\nG0 Z5\n{line}\nM30\n");
+        let e = run_with(&text, &Profile::fluidnc(), &fluidnc_machine()).unwrap_err();
+        assert_eq!(e.line, 3, "{line}: {e}");
+    }
+    // G28/G30 and block delete warn (the oracle blocks on them), as on every profile.
+    let p = fnc("G21 G90\nG28.1\n/G0 X1\n");
+    assert_eq!(warnings(&p), [code::W_G28, code::W_BLOCKDEL]);
+    assert_eq!((p.warnings[0].line, p.warnings[1].line), (2, 3));
+    // A `%` inside the file ends it (FNC-G): what follows is not read, and says so.
+    let p = fnc("%\nG21 G90\nG0 X1\n%\nG0 X2\n");
+    assert_eq!(warnings(&p), [code::W_AFTEREND]);
+    assert_eq!(p.warnings[0].line, 5);
+}
+
+/// FluidNC's laser is a spindle: M3 constant power, M4 dynamic power (FNC-SP), which is what
+/// the reader's laser mode reads.
+#[test]
+fn fluidnc_laser_mode() {
+    let p = Profile::fluidnc().laser_mode();
+    let prog = run_with("G21 G90 G17\nM4 S0\nG1 X1 F600 S800\nM5\n", &p, &machine()).unwrap();
+    assert!(prog.warnings.is_empty(), "{:?}", prog.warnings);
+    let w = run_with("G21 G90 G17\nM3 S800\nG1 X1 F600\nM5\n", &p, &machine())
+        .unwrap()
+        .warnings;
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert_eq!((w[0].code, w[0].line), (code::W_LASERM3, 2));
 }

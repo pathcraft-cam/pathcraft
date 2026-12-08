@@ -76,6 +76,19 @@ pub struct Profile {
     /// `rpm` holding S. M3 (constant power, which keeps burning while the machine stands still
     /// or slows down) gives `W-LASERM3`. Off for every milling profile.
     pub laser: bool,
+    /// A comment in parentheses that starts with `MSG` and one more character of any kind is a
+    /// message, the text after that character (FluidNC writes `(MSG text)`, FNC-G). The NIST
+    /// form `MSG,` is read on every profile.
+    pub msg_any_separator: bool,
+    /// M6 sets the spindle speed S to 0 (FluidNC, FNC-SP): the spindle words after a tool
+    /// change run at S0 until the program gives a new S. The reader zeroes S at every M6, also
+    /// where the controller would keep it (the same tool again), and before an M3/M4 of the
+    /// same block, whose order with M6 the documentation does not give.
+    pub m6_clears_speed: bool,
+    /// G53 needs G0 or G1 in its own block. FluidNC's documentation shows `G53 X20` as a "G0
+    /// move" without saying what the block does while G1 is the modal motion (FNC-G), so the
+    /// reader does not pick one.
+    pub g53_explicit_motion: bool,
 }
 
 impl Profile {
@@ -105,6 +118,9 @@ impl Profile {
             m7: true,
             m60: true,
             laser: false,
+            msg_any_separator: false,
+            m6_clears_speed: false,
+            g53_explicit_motion: false,
         }
     }
 
@@ -129,6 +145,47 @@ impl Profile {
             g98_g99: false,
             m6: false,
             m60: false,
+            ..Profile::rs274ngc()
+        }
+    }
+
+    /// FluidNC as its documentation gives it (gcode.md §1–5, keys FNC-* and ESP32), and nothing
+    /// the documentation does not state.
+    ///
+    /// - Arcs: centre format with a P word for the turns (FNC-G). Only G91.1 is listed (ESP32;
+    ///   FNC-G names the modal group without members), so G90.1 is not accepted. The radius
+    ///   tolerance is the NIST value: FluidNC documents `arc_tolerance_mm` as the accuracy of
+    ///   its arc segments (FNC-CFG) and error 33 without a number (FNC-G), so its own check of
+    ///   the radius is not documented.
+    /// - Comments: `( )` and `;`, and `(MSG text)` as a message (FNC-G).
+    /// - M6 is accepted (FNC-G) and sets S to 0 (FNC-SP). What else it does (a macro, a tool
+    ///   changer, another spindle) is the machine's configuration (FNC-SP, FNC-ATC), which the
+    ///   reader cannot see, as on every profile that accepts M6.
+    /// - Listed and accepted: G93, G53 (with G0 or G1 in the block), M7. Not listed by FNC-G,
+    ///   so not accepted: G61 (ESP32 lists it without a meaning), G61.1, G64, G95, G98/G99, M1,
+    ///   M60. FluidNC's own codes (M7.1, M8.1, M61 to M73, G38.6 to G38.9), its parameters,
+    ///   expressions and O-words, `$` commands and S clustering are errors like any code or
+    ///   construct the reader cannot judge.
+    /// - It starts in millimetres (FNC-G). Its line limit is not documented: the 70-character
+    ///   warning is PathCraft's output limit for the GRBL family [J].
+    pub fn fluidnc() -> Self {
+        Profile {
+            id: "fluidnc",
+            line_len_warn: 70,
+            arc_turns: true,
+            g90_1: false,
+            g95: false,
+            g61: false,
+            g61_exact_path: false,
+            g61_1: false,
+            g64: false,
+            g98_g99: false,
+            m1: false,
+            m6: true,
+            m60: false,
+            msg_any_separator: true,
+            m6_clears_speed: true,
+            g53_explicit_motion: true,
             ..Profile::rs274ngc()
         }
     }

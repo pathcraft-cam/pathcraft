@@ -28,44 +28,94 @@
 # request gets a comment and loses its label. A push with the workflow's token starts no push run
 # of ci.yml, and needs none: main's tree is then exactly the tree the full gate passed.
 #
-# Runs start when `merge-queue` or `queue-single` is added, by hand, and from the report job:
-# after it reported a batch it starts the next run (`workflow_dispatch`), which waits in the
-# concurrency group and takes the next batch while labels remain. Every report lands its batch,
-# takes a pull request out of the queue, or finds that main moved, so the series ends. The workflow file
-# and xtask come from main, never from a pull request.
+# Runs start when `merge-queue` or `queue-single` is added, when ci.yml's run for a pull request
+# ends (`workflow_run`), by hand, and from the report job: after it reported a batch it starts
+# the next run (`workflow_dispatch`), which waits in the concurrency group and takes the next
+# batch while labels remain. Every report lands its batch, takes a pull request out of the queue,
+# or finds that main moved, so the series ends. The workflow file and xtask come from main, never
+# from a pull request.
 #
-# Security: `pull_request_target` runs with secrets, so only the gate job runs pull request code,
-# with a read-only token (`contents: read`) and the read-only corpus deploy key, and passes on
-# only its merge outcome, written before that code runs. `select` has a read-only token.
-# `report`, the only job that can write (the push to main with `contents: write`, statuses,
-# comments and labels, and `actions: write` to start the next run), builds xtask from the batch's
-# base only and runs no pull request code: it re-creates the merges with `git merge`, which runs
-# no repository code, in a worktree outside its checkout, and its token reaches git only on the
-# fetch and push command lines. Neither builds with rust-cache, which pull request code in the
-# gate job could have written.
+# The start after CI (D96) is for a pull request labelled before its checks were green: `select`
+# leaves it out, and its label starts nothing later. Such a run goes on to `select` only when the
+# pull request of the finished run is open, not a draft, carries `merge-queue` or `queue-single`
+# and has a green `gates (ubuntu-24.04)` check on its head; else it ends in `select`'s first
+# step, which builds nothing. One exception keeps a start from being lost: when another
+# pull request carries a queue label, the run goes on too, because it may have replaced that
+# one's waiting run (below). A run that ended cancelled or skipped, or was no pull request's,
+# gets a group of its own and runs no job at all.
+#
+# Starts cannot pile up or stop a batch: every start that may reach `select` is in the group
+# `queue-batch` with `cancel-in-progress: false`, where GitHub lets the running one finish and
+# keeps at most one waiting, replacing an older waiting run with a newer one. That loses nothing
+# as long as every run of the group decides the same way from the labels and checks as they are
+# when it starts, not from the event that started it; `select` does, and the first step's
+# exception above keeps it true for a run started after CI.
+#
+# Security: `pull_request_target` and `workflow_run` run with secrets, so only the gate job runs
+# pull request code, with a read-only token (`contents: read`) and the read-only corpus deploy
+# key, and passes on only its merge outcome, written before that code runs. `select` has a
+# read-only token. `report`, the only job that can write (the push to main with
+# `contents: write`, statuses, comments and labels, and `actions: write` to start the next run),
+# builds xtask from the batch's base only and runs no pull request code: it re-creates the merges
+# with `git merge`, which runs no repository code, in a worktree outside its checkout, and its
+# token reaches git only on the fetch and push command lines. Neither builds with rust-cache,
+# which pull request code in the gate job could have written.
+#
+# A `workflow_run` event comes from a run of pull request code, so its payload is untrusted. It
+# decides only whether this run goes on to `select`, never what is tested or merged: `select`
+# reads the labels, heads and checks from the API again. Of the payload, the triggering event and
+# conclusion are read in expressions only, and the head SHA reaches the first step through the
+# environment, where it is used only if it is 40 hex digits, and only to be compared with the
+# API's answer; the pull request is found from the API by that head, not taken from the payload. Nothing of the
+# payload is written into a script, checked out or built. Both event kinds run this file from
+# main, and `select` and `report` check out main and the batch's base.
 name: queue
 
 on:
   pull_request_target:
     types: [labeled]
+  # A pull request's checks ended (D96): its label may have come before they were green.
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
   workflow_dispatch:
 
 permissions: {}
 
 # One batch at a time (`queue-batch`); a running batch is never cancelled. A newer start replaces
-# a waiting one, which loses nothing: every run takes the next batch from the labels. Labels
-# other than the queue's get a group of their own run, so they never replace a waiting run.
+# a waiting one, which loses nothing: every run takes the next batch from the labels. Events that
+# start nothing get a group of their own run, so they never replace a waiting run: a label other
+# than the queue's, and a finished run that was not a pull request's or ended neither green nor
+# red (cancelled by a newer push, or skipped on a draft).
 concurrency:
-  group: queue-${{ github.event_name == 'pull_request_target' && github.event.label.name != 'merge-queue' && github.event.label.name != 'queue-single' && github.run_id || 'batch' }}
+  group: >-
+    queue-${{
+      (github.event_name == 'pull_request_target'
+        && github.event.label.name != 'merge-queue' && github.event.label.name != 'queue-single'
+      || github.event_name == 'workflow_run'
+        && !(github.event.workflow_run.event == 'pull_request'
+          && (github.event.workflow_run.conclusion == 'success'
+            || github.event.workflow_run.conclusion == 'failure')))
+      && github.run_id || 'batch' }}
   cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # The next batch, as JSON (`cargo xtask queue select`).
+  # The next batch, as JSON (`cargo xtask queue select`). After a `workflow_run` event the first
+  # step decides, from the API alone, whether there is anything to select; when not, the job ends
+  # there without a checkout or a build, and `gate` and `report` are skipped (no `count`).
   select:
-    if: ${{ github.ref == 'refs/heads/main' && (github.event_name != 'pull_request_target' || github.event.label.name == 'merge-queue' || github.event.label.name == 'queue-single') }}
+    if: >-
+      ${{ github.ref == 'refs/heads/main'
+        && (github.event_name == 'workflow_dispatch'
+          || github.event_name == 'pull_request_target'
+            && (github.event.label.name == 'merge-queue' || github.event.label.name == 'queue-single')
+          || github.event_name == 'workflow_run'
+            && github.event.workflow_run.event == 'pull_request'
+            && (github.event.workflow_run.conclusion == 'success'
+              || github.event.workflow_run.conclusion == 'failure')) }}
     runs-on: ubicloud-standard-2-ubuntu-2404
     permissions:
       contents: read
@@ -76,12 +126,58 @@ jobs:
       batch: ${{ steps.select.outputs.batch }}
       count: ${{ steps.select.outputs.count }}
     steps:
+      # The payload is untrusted: only its head SHA is read, from the environment, and only to
+      # find the pull request in the API's list. In doubt (an API error, a full page) the run
+      # goes on, since `select` decides what is tested. A red run of ci.yml comes here too: it
+      # can end red on another platform while `gates (ubuntu-24.04)` passed.
+      - name: anything to start?
+        id: start
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          go() { echo "go=true" >> "$GITHUB_OUTPUT"; echo "$1"; exit 0; }
+          stop() {
+            echo "go=false" >> "$GITHUB_OUTPUT"
+            { echo "## Merge queue: no start"; echo "$1"; } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+          [ "$EVENT" = workflow_run ] || go "started by $EVENT"
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || HEAD_SHA=''
+          pulls=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=main&per_page=100") \
+            || go "the open pull requests could not be listed; select decides"
+          queued=$(jq -c '[.[] | select(.draft == false)
+            | select([.labels[]?.name] | any(. == "merge-queue" or . == "queue-single"))
+            | {number, head: .head.sha}]' <<<"$pulls") \
+            || go "the list of open pull requests could not be read; select decides"
+          [ "$(jq length <<<"$pulls")" -lt 100 ] || go "100 or more open pull requests; select decides"
+          mine=$(jq -r --arg sha "$HEAD_SHA" '[.[] | select(.head == $sha) | "#\(.number)"] | join(", ")' <<<"$queued")
+          others=$(jq -r --arg sha "$HEAD_SHA" '[.[] | select(.head != $sha) | "#\(.number)"] | join(", ")' <<<"$queued")
+          if [ -n "$mine" ]; then
+            check=$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/check-runs?check_name=gates%20%28ubuntu-24.04%29&per_page=100" \
+              --jq '[.check_runs[] | select(.name == "gates (ubuntu-24.04)")] | max_by(.id)
+                | if . == null then "missing" elif .status != "completed" then .status else .conclusion end') \
+              || go "the checks of $mine could not be read; select decides"
+            [ "$check" != success ] || go "$mine is labelled and its quick check is green"
+            why="$mine is labelled, but \`gates (ubuntu-24.04)\` on ${HEAD_SHA:0:7} is $check."
+          elif [ -z "$HEAD_SHA" ]; then
+            why="The finished run names no commit."
+          else
+            why="No open, ready pull request with head ${HEAD_SHA:0:7} carries \`merge-queue\` or \`queue-single\`."
+          fi
+          # This run may have replaced the waiting run of another labelled pull request.
+          [ -z "$others" ] || go "$why Still selecting: $others is labelled, and this run may have replaced its start"
+          stop "$why"
       - uses: actions/checkout@v7
+        if: ${{ steps.start.outputs.go == 'true' }}
         with:
           persist-credentials: false
-      - run: rustup show active-toolchain
+      - if: ${{ steps.start.outputs.go == 'true' }}
+        run: rustup show active-toolchain
       - name: select the batch
         id: select
+        if: ${{ steps.start.outputs.go == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

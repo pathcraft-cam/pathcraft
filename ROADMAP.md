@@ -91,11 +91,11 @@ Agent time is not what limits progress; these items are (D39). In order:
    machines' measured run times for the cycle-time criterion (M4.13).
 10. M5: review its work packages (docs/roadmap.md), then:
     - assign the oracle-only session (D33) for M5.2 (V-bit, chamfer mill and engraver sweep),
-      M5.11 (laser), M5.22 (reader profiles of the conditional controllers), M5.47 (the tri-dexel
-      stock, D90) and M5.42 (thread mill, on the tri-dexel stock); their tolerance values are
+      M5.11 (laser), M5.22 (FluidNC's reader profile), M5.47 (the tri-dexel
+      stock, D90), M5.42 (thread mill, on the tri-dexel stock) and M5.48 (its playback, D92); their tolerance values are
       yours, and whether the `drill` cutter kind's sweep joins M5.2;
-    - which of grblHAL, Mach3/4 and FluidNC are in v1.0 (M5.23–M5.25), and how GRBL 1.1 is
-      signed off without hardware (docs/roadmap.md, "Open");
+    - how GRBL 1.1 is signed off without hardware (docs/roadmap.md, "Open"); FluidNC, v1.0's
+      conditional controller (D88), is accepted on your ESP32 without a machine (M5.25, M5.26);
     - whether the machine library (M5.27) may name real products or holds generic machines only
       (rule 8), and which machines you want in it;
     - the licence review of the objc2 crates and `dispatch` before a macOS package (M5.29), and

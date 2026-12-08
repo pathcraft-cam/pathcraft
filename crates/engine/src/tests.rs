@@ -421,6 +421,58 @@ fn toolpath_generate_end_to_end() {
     assert_eq!(v["diagnostics"][0]["code"], json!("bounding_box"));
 }
 
+/// The spindle keeps running from one operation to the next with the same tool, speed and
+/// direction: no second start and no second spin-up dwell. A speed change or a tool change
+/// starts it again, and waits for it.
+#[test]
+fn the_spindle_restarts_only_when_tool_or_speed_changes() {
+    let (mut files, mut job) = block_files();
+    let op = job["setups"][0]["operations"][0].clone();
+    let mut tool = job["tools"][0].clone();
+    tool["id"] = json!("flat6b");
+    tool["tool"]["number"] = json!(2);
+    job["tools"].as_array_mut().unwrap().push(tool);
+    let mut ops = vec![op.clone()];
+    for (id, rpm, tool) in [
+        ("same", 18000, "flat6"),
+        ("faster", 20000, "flat6"),
+        ("other", 20000, "flat6b"),
+    ] {
+        let mut o = op.clone();
+        o["id"] = json!(id);
+        o["tool"] = json!(tool);
+        o["feeds"]["rpm"] = json!(rpm);
+        ops.push(o);
+    }
+    job["setups"][0]["operations"] = json!(ops);
+    files[1].1 = serde_json::to_vec_pretty(&job).unwrap();
+    let mut ctx = ctx_with(&files);
+    Registry::new()
+        .invoke(
+            &mut ctx,
+            "toolpath.generate",
+            json!({ "path": "corpus/block/job.json" }),
+        )
+        .unwrap();
+    let program = ctx.session.programs.get("corpus/block/job.json").unwrap();
+    let starts = |b: usize| -> Vec<String> {
+        program.blocks[b]
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Item::ToolChange { number, .. } => Some(format!("T{number}")),
+                Item::Spindle { rpm, dir } => Some(format!("{dir:?} {rpm}")),
+                Item::Dwell { seconds } => Some(format!("dwell {seconds}")),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(starts(0), ["T1", "Cw 18000", "dwell 3"]);
+    assert!(starts(1).is_empty(), "{:?}", starts(1));
+    assert_eq!(starts(2), ["Cw 20000", "dwell 3"]);
+    assert_eq!(starts(3), ["T2", "Cw 20000", "dwell 3", "Off 0"]);
+}
+
 #[test]
 fn toolpath_generate_refuses_a_changed_part_and_unsafe_heights() {
     let (mut files, mut job) = block_files();
@@ -970,7 +1022,7 @@ fn job_run_is_deterministic_and_returns_the_text_without_output() {
     let a = posted_text();
     assert_eq!(a, posted_text());
     assert!(a.starts_with("(PathCraft job: block)\n"));
-    assert!(a.ends_with("G0 Z5\nM30\n"));
+    assert!(a.ends_with("G0 Z5\nM5\nM9\nM30\n"), "{a}");
 }
 
 #[test]

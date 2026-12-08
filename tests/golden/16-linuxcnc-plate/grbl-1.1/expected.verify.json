@@ -46,7 +46,7 @@
           "column": 1,
           "deg": 114.4167758846658,
           "file": 0,
-          "line": 134,
+          "line": 132,
           "mean_axial_depth_mm": 2.2804123711340205
         },
         "name": "outline"
@@ -56,7 +56,7 @@
   "files": [
     {
       "counts": {},
-      "moves": 133,
+      "moves": 132,
       "name": "T1",
       "pass": true,
       "removed_volume_mm3": 4938.149999998232

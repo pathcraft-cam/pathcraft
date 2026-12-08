@@ -1121,8 +1121,9 @@ Dialect {
 * **v1 controllers.**
   * Committed for v1.0: **GRBL 1.1**, **Smoothieware** (CNC build) and **LinuxCNC**; GRBL 1.1
     and LinuxCNC are built.
-  * Conditional: **grblHAL**, **Mach3/Mach4** and **FluidNC** are in v1.0 only if the owner signs them
-    off by M5; otherwise they follow in v1.x.
+  * Conditional, chosen by the owner (D88): **FluidNC** is in v1.0, accepted on its firmware on
+    the owner's ESP32 without a machine (it runs only on the ESP32, so that is the firmware users
+    run). **grblHAL** and **Mach3/Mach4** follow in v1.x.
   * v1.x, each a small data profile once tested on hardware: UCCNC, Centroid, MASSO, Carbide Motion.
   * Not targeted: Marlin (G0 is an alias of G1).
   * Reason: every v1 dialect needs the owner's sign-off on hardware or an official simulator (M5),
@@ -1141,7 +1142,9 @@ Dialect {
   WCS select (`G54`…). A post cannot turn these off. The oracle independently
   checks that units, plane and distance mode are set explicitly before the first motion.
 * **Postamble**: spindle off, coolant off, retract to `safe_z` with `G0` in the WCS on every
-  controller (never `G28`, and no `G53` in v1), `M30` (or `M2`). Reason (D26): the oracle can
+  controller (never `G28`, and no `G53` in v1), `M30` (or `M2`). A cutting tool's file writes
+  `M5` only while the spindle runs and the `G0 Z<safe_z>` only when Z is not at `safe_z` already,
+  so neither appears twice; a laser file always writes both. Reason (D26): the oracle can
   verify a retract in the workpiece frame without the machine's `wcs_hint`, and a per-machine
   `G53` height could drive into a limit switch if wrong. A `G53 G0 Z<machine_safe>` after the
   WCS retract is a possible later opt-in per machine (a format change, owner decision).
@@ -2192,7 +2195,9 @@ generator it judges (D33):
 **Which model judges (D68).** A setup with table workholding is judged on the heightmap as in
 v1 (a thread mill's moves on the tri-dexel stock, D90), a rotary setup on the tri-dexel stock.
 The owner's direction: every setup, whatever its workholding, moves to the tri-dexel stock once
-that stock is verified against the heightmap and performs comparably. The tri-dexel cell size, its caps, the severity of a holder or shank
+that stock is verified against the heightmap and performs comparably: its run time matches or
+comes close to the heightmap's (D93, M6.20). Simulate draws the stock the oracle judged on, the
+tri-dexel one included, so a milled thread shows (D92). The tri-dexel cell size, its caps, the severity of a holder or shank
 finding and the tolerances of the comparison are the owner's, decided in the oracle packages
 M5.47 and M6.7–M6.10 as every tolerance is (D33); those packages do not land without them.
 

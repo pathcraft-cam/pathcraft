@@ -394,6 +394,14 @@
     "Controller": {
       "type": "object",
       "properties": {
+        "arc_tolerance_mm": {
+          "description": "How closely the line segments the controller cuts an arc into follow the arc, in mm, as\nthe controller is set up (FluidNC's `arc_tolerance_mm`): the cut arc may lie inside the\nprogrammed one by up to this value, which no program can see. A dialect whose controller\nhas such a setting needs it stated (D94). Default: not stated.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "dialect": {
           "description": "Dialect id, such as `grbl-1.1`; the engine checks it against the posts it has.",
           "type": "string"
@@ -725,7 +733,7 @@
           ]
         },
         {
-          "description": "Pecks of `depth` mm, retracting to the R plane after each (G83 semantics).",
+          "description": "Pecks of `depth` mm, retracting to `safe_z` after each (G83 semantics, as plain moves).",
           "type": "object",
           "properties": {
             "peck": {

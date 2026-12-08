@@ -504,15 +504,15 @@ Exit criteria:
 - [ ] Rest machining after a 6 mm rough with a 2 mm tool: coverage ≥ 99.5 % and removed volume = the analytic remaining volume ±2 %.
 - [ ] Cycle-time estimate within ±10 % of the times measured on two real machines (owner-provided logs).
 
-## M5 — v1.0 release (≈ 325 h)
+## M5 — v1.0 release (≈ 324 h)
 
-Blocked by: — (packages: M5.2, M5.11, M5.22, M5.42 and M5.47 wait for the oracle-only
-session the owner assigns and for its tolerance values; M5.23, M5.24 and M5.25 each for the
-owner's sign-off of that controller; M5.29's macOS package for the owner's licence review of the
+Blocked by: — (packages: M5.2, M5.11, M5.22, M5.42, M5.47 and M5.48 wait for the oracle-only
+session the owner assigns and for its tolerance values; M5.25 for the owner's acceptance run of
+FluidNC (D88); M5.29's macOS package for the owner's licence review of the
 objc2 crates and `dispatch`; the Smoothieware column of M5.21 and M5.26 for M1.18)
 
-Goal: the committed v1 controllers (GRBL 1.1, Smoothieware, LinuxCNC) with goldens, plus each
-conditional one (grblHAL, Mach3/4, FluidNC) the owner signs off; a machine library (≥ 8 desktop
+Goal: the committed v1 controllers (GRBL 1.1, Smoothieware, LinuxCNC) with goldens, plus FluidNC,
+the conditional controller the owner chose for v1.0 (D88); a machine library (≥ 8 desktop
 machines); single-line engraving (font from the `PATHCRAFT_FONTS_DIR` build input); a PCB stock
 workflow (isolation and engraving from SVG or DXF; Gerber in v1.x); a docs site; installers for
 Windows, macOS and Linux (release packaging, below); MCP tool docs and an agent tutorial. The oracle
@@ -591,8 +591,9 @@ the owner (2026-11-02):
   (Windows: "More info" → "Run anyway"; macOS: allowing the app once under Privacy & Security,
   or building from source). Signing waits until users ask for it or a sponsor pays ("Open").
 
-A conditional controller the owner leaves to v1.x keeps its row unused, and its hours (M5.22 to
-M5.25, 20 h together) leave the total.
+FluidNC is v1.0's conditional controller (D88): it runs only on the ESP32, so the owner's ESP32
+runs the same firmware as a user's machine. grblHAL (close to GRBL 1.1) and Mach3/4 (Windows and
+a licence) follow in v1.x ("Later").
 
 | ID | Work package | h | Done |
 |---|---|---|---|
@@ -617,11 +618,9 @@ M5.25, 20 h together) leave the total.
 | M5.19 | `job.nest`: the outlines packed onto one sheet with sparrow (separation from the tool diameter plus the gap, rotations, clamps, keep-outs and flaws as holes), its random search seeded from the job and bounded by a count budget (owner, 2026-11-23; architecture §11), the placements stored by one `job.edit`; parts that do not fit are an error naming them; native and wasm; CLI and MCP (after M5.16–M5.18) | 8 | |
 | M5.20 | Nesting in the UI (a *Nest* action with its parameters and the instances in the 3D view) and the mixed corpus sheet of DXF, SVG and mesh parts: no gouge in a neighbouring part, every gap at least the separation, the stored job's G-code byte-identical on every platform (after M5.19) | 4 | |
 | M5.21 | The corpus on every v1 dialect: `verify-corpus` and the goldens run every corpus part and applicable operation on each v1 dialect (GRBL 1.1, LinuxCNC, Smoothieware once M1.18 is in, and each conditional dialect that lands), with a floor per dialect | 6 | |
-| M5.22 | Oracle: reader profiles for the conditional controllers the owner signed off (grblHAL, Mach3/4, FluidNC): arc tolerance, comment forms, the I/J mode and M6 as each controller documents them (owner paths, D33: the oracle-only session the owner assigns; lands before M5.23–M5.25) | 6 | |
-| M5.23 | grblHAL dialect with goldens, from its documentation: arcs on only as the sign-off confirms them, M6 only where the machine definition says so (after M5.22 and the owner's sign-off of the controller; unused if the owner leaves grblHAL to v1.x) | 4 | |
-| M5.24 | Mach3 and Mach4 dialects with goldens, from their manuals: the incremental I/J mode set explicitly, G61, G43 where the machine definition has a tool table (after M5.22 and the owner's sign-off; unused if the owner leaves them to v1.x) | 6 | |
-| M5.25 | FluidNC dialect with goldens, from its documentation, its facts in the research notes verified first (after M5.22 and the owner's sign-off; unused if the owner leaves FluidNC to v1.x) | 4 | |
-| M5.26 | Controller acceptance: for each v1 dialect a set of at least 3 corpus parts posted and verified, with the checklist the owner runs on the controller or its official simulator (preamble accepted, arcs, line length, tool change) and the results recorded in gcode.md; GRBL 1.1's arc radius tolerance and line limit found in a source or measured there (after M5.21) | 4 | |
+| M5.22 | Oracle: the reader profile of FluidNC (D88): arc tolerance, comment forms, the I/J mode and M6 as its documentation gives them (owner paths, D33: the oracle-only session the owner assigns; lands before M5.25) | 3 | |
+| M5.25 | FluidNC dialect with goldens, from its documentation, its facts in the research notes verified first (after M5.22; accepted on the owner's ESP32 without a machine, M5.26, D88) | 4 | |
+| M5.26 | Controller acceptance: for each v1 dialect a set of at least 3 corpus parts posted and verified, with the checklist the owner runs on the controller or its official simulator (preamble accepted, arcs, line length, tool change); FluidNC's on its firmware on the owner's ESP32 without a machine, each program run to its end with no alarm or error and the reported positions checked against the program's end points (D88) and the results recorded in gcode.md; GRBL 1.1's arc radius tolerance and line limit found in a source or measured there (after M5.21) | 4 | |
 | M5.27 | Machine library: at least 8 desktop machine definitions as original data (generic machines by controller, size and spindle or laser, for every v1 dialect), each with its `ATTRIBUTION.md` row, validated and run on a corpus job by a test; machines named after products only as the owner decides | 6 | |
 | M5.28 | Start anywhere: the built-in machine library and the examples compiled into both binaries, the user's machines and tools in the configuration directory, `--machines` and the `PATHCRAFT_*` variables kept; the Windows C runtime linked statically or shipped; a portable zip | 8 | |
 | M5.29 | Installers with `cargo-packager` (its licence read first): Windows per-user NSIS setup and portable zip, Linux AppImage and `.deb`, macOS `.app` in a `.dmg` for both architectures; the icon in every size from the one drawn in code; the licence texts in every package (`ATTRIBUTION.md`, egui's font licences, the MPL-2.0 note for jagua-rs) (after M5.27, M5.28; the MPL-2.0 note after M5.16) | 12 | |
@@ -643,10 +642,12 @@ M5.25, 20 h together) leave the total.
 | M5.45 | Thread milling in the app: the operation's inspector, the hole or boss it picks from a drawing's circles or a part's cylindrical faces, the thread's preview (after M5.44) | 4 | |
 | M5.46 | Thread corpus part: a block with internal threads (metric coarse and fine, right- and left-hand, one blind) and a stud with an external thread, verified, the thread's flanks checked against the reference profile (after M5.44) | 3 | |
 | M5.47 | Oracle (oracle-only session, D33; assigned by the owner; before M5.42, D90): the `TriDexel` stock model behind `StockModel` for box stock and the +Z tool axis, the sweep of every cutter the heightmap sweeps, the order-dependent checks on it (rapid contact, shank, ramp, spindle off); it agrees with the heightmap within the owner's bounds on every M0–M3 corpus case; its sources read and named (values (cell size, caps, the bounds of agreement with the heightmap): owner decides in this package; D91) | 18 | |
+| M5.48 | Oracle (oracle-only session, D33; assigned by the owner; after M5.42, D92): snapshots and playback of the tri-dexel stock for +Z tools (`stock_snapshots`, `StockPlayer`), bit for bit the stock of a full run | 6 | |
+| M5.49 | Simulation of the tri-dexel stock (D92): `sim.stock`, `sim.advance` and `sim.render_png` draw it as a mesh for a setup the oracle judged on it, so a milled thread shows in Simulate; a test compares the drawn stock with the oracle's (after M5.48, M5.44) | 6 | |
 
 Exit criteria:
 - [ ] Every corpus part × every applicable op × every v1 dialect: 0 errors (`cargo xtask verify-corpus`, M5.21); the floors in `corpus/` are all at or above M4 values.
-- [ ] Each v1 dialect's output is accepted by the real controller or its official simulator, *in the owner's lab* (owner signs off; ≥ 3 test parts cut per dialect family; M5.26's checklist, the results in gcode.md). A conditional controller counts as a v1 dialect only with the owner's sign-off in the pull request of its dialect (M5.23–M5.25).
+- [ ] Each v1 dialect's output is accepted by the real controller or its official simulator, *in the owner's lab* (owner signs off; ≥ 3 test parts cut per dialect family; M5.26's checklist, the results in gcode.md). FluidNC (D88) is accepted on its firmware on the owner's ESP32 without a machine, as M5.26 describes, and counts as a v1 dialect with the owner's sign-off in M5.25's pull request.
 - [ ] V-bit, chamfer mill and engraver in the oracle (added with owner approval, M5.2): a V-groove's simulated depth and width match the closed form within the bound the owner sets; injected faults (a V-bit cutting below the part by more than `tol.gouge`, an engraver's rapid into the stock) are each caught at their line.
 - [ ] Engraving: the engraved-text, chamfered-block and PCB isolation corpus parts pass the oracle with 0 gouges; a text whose font is missing from `PATHCRAFT_FONTS_DIR` is an error naming the font; on the PCB board every pair of nets is separated and every trace narrower than the cutter is a warning with its location.
 - [ ] Projected engraving on a corpus dome: the groove's depth below the surface within `tol.gouge` of the set depth along the whole path, for the cutter; the laser's focus height within its tolerance of the surface.
@@ -661,7 +662,7 @@ Exit criteria:
 - [ ] Laser: injected faults (beam on during a rapid, power above the machine's range, a program ending with the beam on) are each caught at their line; the laser corpus part passes the oracle.
 - [ ] Tri-dexel and heightmap results agree within the [oracle.md](oracle.md) §3 bounds on every M0–M3 corpus case (the 3-axis corpus serves as known answers) (M5.47's test over the corpus).
 
-## M6 — Indexed 4th axis, 3+1 (≈ 190 h, ±100 %)
+## M6 — Indexed 4th axis, 3+1 (≈ 189 h, ±100 %)
 
 Blocked by: —
 
@@ -691,16 +692,17 @@ numbered when they are added.
 | M6.7 | Oracle: M5.47's `TriDexel` stock extended to cylinder stock and the sweep of flat, ball and bull-nose cutters along any fixed tool axis, the order-dependent checks on them; it still agrees with the heightmap on every M0–M3 corpus case (D33; after M6.6; values for cylinder stock and a tilted axis: owner decides in this package) | 8 | |
 | M6.8 | Oracle: judging on the tri-dexel stock: the exact part and fixture checks at any pose (workpiece-frame fixtures turn with the part, machine-frame ones and a unit's `body` do not), target, leftover and coverage per face of an indexed part, the report (D33; after M6.7; values (comparison tolerances): owner decides in this package) | 14 | |
 | M6.9 | Oracle: shank and holder collision: the tool's holder stack as a solid of revolution above the stickout against stock, part and fixtures at every pose, with injected faults (D33; after M6.7; values (severity of a holder or shank finding): owner decides in this package) | 12 | |
-| M6.10 | Oracle: snapshots and playback of the tri-dexel stock (`stock_snapshots`, `StockPlayer`), bit for bit the stock of a full run (D33; after M6.7, before M6.17) | 8 | |
+| M6.10 | Oracle: M5.48's snapshots and playback of the tri-dexel stock for cylinder stock and any fixed axis, bit for bit the stock of a full run (D33; after M6.7, before M6.17) | 3 | |
 | M6.11 | Indexed operations in the strategies: a `Context` resolved in the operation frame (part mesh, fixtures, the stock's bounding box there, heights and `safe_z` from the clearance cylinder); every operation kind accepts `indexed` on a one-rotary machine and plans as for +Z; a 2D operation reads its drawing in the operation frame; everything else stays `unsupported_axis_mode` (after M6.3–M6.5) | 12 | |
 | M6.12 | Linking for rotary setups: links at the tangent height of the clearance cylinder, fixtures of both frames and the unit's `body` avoided, a `Reorient` on the clearance surface between index positions, operations ordered by position as the job lists them, the IR written in the workpiece frame as `Indexed` blocks; the D44 keep-out in a table setup with the unit mounted (after M6.5, M6.11) | 12 | |
 | M6.13 | Post: rotary output for LinuxCNC: the dialect's `rotary` entry as M6.1 verified it, `Indexed` blocks and `Reorient` as a rapid with the rotary word alone, every rotary joint commanded in a file's first rapid on the clearance surface, exact index angles, the rotary range and the envelope, a rotary word on a dialect without the entry `unsupported`; goldens (after M6.1, M6.4, M6.5) | 12 | |
 | M6.14 | Engine, CLI and MCP: `job.run` and `gcode.verify` for rotary setups (the chain, the oracle's kinematics, clearance cylinder and fixtures of both frames; `verify_part` or a 3D part required), the round-trip test IR pose → post → reader → `oracle::fk`, cycle time with rotary rapids, `view.scene` with poses at an index, placement notices on a machine with a rotary axis, `explain` texts; a 4-axis LinuxCNC machine in `machines/` (original data, `ATTRIBUTION.md`) (after M6.6, M6.11–M6.13) | 14 | |
 | M6.15 | Post: rotary output for Smoothieware as the hardware check decides, goldens (after M6.2, M6.13 and M1.18) | 4 | |
 | M6.16 | Desktop UI: rotary workholding, cylinder stock, cylindrical clearance and `rotary_mounted` in the setup editor, the index angle in the operation editor, the 3D view with the rotary axis, the clearance cylinder and the part turned to the selected operation's index; every action a registry command (after M6.14) | 14 | |
-| M6.17 | Simulation of rotary programs: `sim.stock`, `sim.advance` and `sim.render_png` from the oracle's tri-dexel stock as a mesh, playback with the part turning (after M6.10, M6.14) | 10 | |
+| M6.17 | Simulation of rotary programs: M5.49's tri-dexel mesh in `sim.stock`, `sim.advance` and `sim.render_png` for rotary setups, playback with the part turning (after M6.10, M6.14) | 6 | |
 | M6.18 | Corpus: the hex bar from round stock (facing at six 60° indices, its `verify_part` a prism generated in code), a square bar with a pocket and holes on four faces, a 3D part machined from 0° and 180°, and a 3-axis job on the machine with its unit mounted; goldens, floors, the injected faults of the exit criteria (after M6.14) | 14 | |
 | M6.19 | Owner sign-off: the hex bar cut on the owner's Smoothieware machine with its A axis, and the rotary corpus programs run in LinuxCNC's simulator as the second reference; results in gcode.md (waits on the owner; after M6.15, M6.18) | 4 | |
+| M6.20 | Oracle: the tri-dexel sweep's run time (D93): rays that hold no material skipped, a single-interval fast path for the Z rays, a parallel sweep bit-identical to the serial one; it matches or comes close to the heightmap's run time on the M0–M3 corpus, before any table setup moves to the tri-dexel stock (D68) (D33; after M6.7; values (the run-time bound): owner decides in this package) | 8 | |
 
 Exit criteria:
 - [ ] Hex bar from round stock (6 faces at 60° indices): 0 errors; coverage ≥ 99.5 % on every face (M6.18's corpus part, judged by M6.8's per-face coverage; its floor in `expect.json`).
@@ -1352,6 +1354,11 @@ Seen and left out of the five:
 
 ## Later (not scheduled)
 
+- grblHAL dialect (D88): from its documentation, arcs on only as a sign-off confirms them, M6
+  only where the machine definition says so; its reader profile in the oracle first. Until then
+  GRBL 1.1 output is its nearest fit.
+- Mach3 and Mach4 dialects (D88): from their manuals, the incremental I/J mode set explicitly,
+  G61, G43 where the machine definition has a tool table; they need Windows and a licence.
 - Quick selection for an operation's geometry (all, outer, inner contours, by kind or size; the
   owner, 2026-11-04): hard to get right, so the owner's feedback on a proposal comes before any
   implementation.

@@ -190,6 +190,35 @@ fn cut(ch: &Chain) -> &[Vec3] {
     }
 }
 
+/// A move as a key: its two ends, in either order.
+fn move_key(a: Vec3, b: Vec3) -> [i64; 6] {
+    let k = |q: Vec3| {
+        [
+            (q.x * 1e9).round() as i64,
+            (q.y * 1e9).round() as i64,
+            (q.z * 1e9).round() as i64,
+        ]
+    };
+    let (ka, kb) = (k(a), k(b));
+    let (lo, hi) = if ka <= kb { (ka, kb) } else { (kb, ka) };
+    [lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]]
+}
+
+/// The plan's cutting moves in order, each once: a move the tool repeats (a join travelling
+/// back along a groove, `join`) counts the first time only.
+fn moves_once(p: &Plan) -> Vec<[Vec3; 2]> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for ch in &p.toolpath.chains {
+        for w in cut(ch).windows(2) {
+            if seen.insert(move_key(w[0], w[1])) {
+                out.push([w[0], w[1]]);
+            }
+        }
+    }
+    out
+}
+
 /// Tool positions along the plan's chains, at most `step` apart.
 fn positions(p: &Plan, step: f64) -> Vec<Vec3> {
     let mut out = Vec::new();
@@ -354,7 +383,8 @@ fn the_walls_are_carved_to_the_analytic_v_depth() {
 }
 
 /// A rectangle's path, point by point: a ridge half the width deep and a branch into each
-/// corner that rises to the top, cut in two chains from corner to corner.
+/// corner that rises to the top, in one chain from a corner, the tool going back along a cut
+/// branch to the ridge where the walk goes on (`join`).
 #[test]
 fn a_rectangle_is_a_ridge_with_a_branch_into_each_corner() {
     let c = ctx(vec![rect(0.0, 0.0, 20.0, 8.0)], vbit(90.0, 0.0));
@@ -363,60 +393,102 @@ fn a_rectangle_is_a_ridge_with_a_branch_into_each_corner() {
     assert!(p.toolpath.reorder);
     let mg = margin(1.0);
     assert_eq!(mg, 0.002);
-    // Four corners and two junctions of three branches: six ends, three chains.
-    assert_eq!(p.toolpath.chains.len(), 3, "{:?}", p.toolpath.chains);
-    let mut corners = Vec::new();
+    // Four corners and two junctions of three branches: one chain, joined in the grooves.
+    assert_eq!(p.toolpath.chains.len(), 1, "{:?}", p.toolpath.chains);
+    let ch = &p.toolpath.chains[0];
+    assert_eq!(ch.group, 0);
+    // It starts at the top, the margin short of a corner.
+    let q = ch.points[0];
+    assert_eq!(q.z, 0.0);
+    let corner = v((q.x / 20.0).round() * 20.0, (q.y / 8.0).round() * 8.0);
+    let off = q.xy() - corner;
+    assert!((off.x.abs() - mg).abs() < 1e-9 && (off.y.abs() - mg).abs() < 1e-9);
+    // It reaches the top at every corner.
+    let mut corners: Vec<(f64, f64)> = cut(ch)
+        .iter()
+        .filter(|q| q.z == 0.0)
+        .map(|q| (q.x.round(), q.y.round()))
+        .collect();
+    corners.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    corners.dedup();
+    assert_eq!(corners, [(0.0, 0.0), (0.0, 8.0), (20.0, 0.0), (20.0, 8.0)]);
+    // Each move once: the ridge from (4, 4) to (16, 4), 4 mm deep less the margin, and the
+    // four branches.
     let mut ridge = 0.0f64;
     let mut length = 0.0;
-    for ch in &p.toolpath.chains {
-        assert_eq!(ch.group, 0);
-        // Every chain starts at the top, the margin short of a corner.
-        let q = ch.points[0];
-        assert_eq!(q.z, 0.0);
-        let corner = v((q.x / 20.0).round() * 20.0, (q.y / 8.0).round() * 8.0);
-        let off = q.xy() - corner;
-        assert!((off.x.abs() - mg).abs() < 1e-9 && (off.y.abs() - mg).abs() < 1e-9);
-        for q in [q, *cut(ch).last().unwrap()] {
-            if q.z == 0.0 {
-                corners.push((q.x.round(), q.y.round()));
-            } else {
-                // The others end on the ridge's ends.
-                assert!((q.z + 4.0 - mg).abs() < 1e-9 && (q.y - 4.0).abs() < 1e-9);
-                assert!((q.x - 4.0).abs() < 1e-9 || (q.x - 16.0).abs() < 1e-9);
-            }
-        }
-        for w in cut(ch).windows(2) {
-            length += (w[1].xy() - w[0].xy()).length();
-            if (w[0].z + 4.0 - mg).abs() < 1e-9 && (w[1].z + 4.0 - mg).abs() < 1e-9 {
-                assert!((w[0].y - 4.0).abs() < 1e-9 && (w[1].y - 4.0).abs() < 1e-9);
-                ridge += (w[1] - w[0]).length();
-            }
+    for [a, b] in moves_once(&p) {
+        length += (b.xy() - a.xy()).length();
+        if (a.z + 4.0 - mg).abs() < 1e-9 && (b.z + 4.0 - mg).abs() < 1e-9 {
+            assert!((a.y - 4.0).abs() < 1e-9 && (b.y - 4.0).abs() < 1e-9);
+            ridge += (b - a).length();
         }
     }
-    // The ridge from (4, 4) to (16, 4), 4 mm deep less the margin, and the four branches, each
-    // cut once.
     assert!((ridge - 12.0).abs() < 1e-9, "{ridge}");
     assert!(
         (length - 12.0 - 4.0 * (4.0 - mg) * 2f64.sqrt()).abs() < 1e-9,
         "{length}"
     );
-    corners.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    assert_eq!(corners, [(0.0, 0.0), (0.0, 8.0), (20.0, 0.0), (20.0, 8.0)]);
-    // A chain that ends on the ridge leaves it straight up, to the stock top.
-    let exits = p
-        .toolpath
-        .chains
-        .iter()
-        .filter(|ch| cut(ch).len() < ch.points.len())
-        .inspect(|ch| {
-            let n = ch.points.len();
-            assert_eq!(ch.points[n - 1].xy(), ch.points[n - 2].xy());
-            assert_eq!(ch.points[n - 1].z, 0.0);
-        })
-        .count();
-    assert_eq!(exits, 2);
+    // The joins go back along two branches (one per junction): the whole path is that much
+    // longer.
+    let all: f64 = cut(ch)
+        .windows(2)
+        .map(|w| (w[1].xy() - w[0].xy()).length())
+        .sum();
+    assert!(
+        (all - length - 2.0 * (4.0 - mg) * 2f64.sqrt()).abs() < 1e-9,
+        "{all}"
+    );
+    joins_recut_only_what_is_cut(&p, "rectangle");
     // The same plan every time.
     assert_eq!(carve(&c).unwrap(), p);
+}
+
+/// The joins of `join` travel only where the tool has cut, in the order linking keeps (a
+/// region's chains in a row, `linking::ordered`): every move across is either an exact repeat
+/// of an earlier move (in either direction), or a cut that is nowhere shallower than what is
+/// already cut at its ends; a move straight down stays within the depth already cut there.
+fn joins_recut_only_what_is_cut(p: &Plan, name: &str) {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut deepest: std::collections::BTreeMap<[i64; 2], f64> = Default::default();
+    let at = |q: Vec3| [(q.x * 1e9).round() as i64, (q.y * 1e9).round() as i64];
+    for ch in &p.toolpath.chains {
+        let pts = cut(ch);
+        for w in pts.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            if a.xy() == b.xy() {
+                if b.z < a.z {
+                    let cut = deepest.get(&at(a)).copied().unwrap_or(0.0);
+                    assert!(-b.z <= cut + 1e-9, "{name}: down to {b} below {cut}");
+                }
+            } else if seen.insert(move_key(a, b)) {
+                for q in [a, b] {
+                    let cut = deepest.get(&at(q)).copied().unwrap_or(0.0);
+                    assert!(-q.z >= cut - 1e-9, "{name}: {q} above the {cut} cut there");
+                }
+            }
+            for q in [a, b] {
+                let d = deepest.entry(at(q)).or_insert(0.0);
+                *d = d.max(-q.z);
+            }
+        }
+    }
+}
+
+/// Every shape, two bits, in one pass and in passes: the joins re-cut only what is cut, and
+/// the carving is the one of the pieces alone (the analytic test): nothing deeper, nothing
+/// left.
+#[test]
+fn the_joins_travel_only_in_cut_grooves() {
+    for (name, curves) in shapes() {
+        for angle in [60.0, 90.0] {
+            for step in [None, Some(0.7)] {
+                let mut c = ctx(curves.clone(), vbit(angle, 0.0));
+                c.heights.step_down = step;
+                let p = carve(&c).unwrap();
+                joins_recut_only_what_is_cut(&p, name);
+            }
+        }
+    }
 }
 
 /// A disc is carved by one plunge at its centre; a polygon that stands for one too, since the
@@ -448,12 +520,10 @@ fn a_disc_is_one_plunge() {
     // A polygon of fewer sides has real corners, and its branches are cut.
     let c = ctx(vec![ngon(12, 4.0)], vbit(90.0, 0.0));
     let p = carve(&c).unwrap();
-    let cut: f64 = p
-        .toolpath
-        .chains
+    // Each move once (the joins go back along branches already cut).
+    let cut: f64 = moves_once(&p)
         .iter()
-        .flat_map(|ch| cut(ch).windows(2))
-        .map(|w| (w[1].xy() - w[0].xy()).length())
+        .map(|[a, b]| (b.xy() - a.xy()).length())
         .sum();
     assert!((cut - 12.0 * 4.0).abs() < 0.1, "{cut}");
 }
@@ -480,13 +550,11 @@ fn the_depth_is_limited_by_the_bits_cutting_depth() {
     assert_eq!(deepest, 3.175);
     // The ridge is followed at the limit over its whole length, and the branches from where
     // they reach it: at (3.177, 3.177), the margin beyond the depth.
-    let level: f64 = p
-        .toolpath
-        .chains
+    // Each move once (the joins go back along branches already cut).
+    let level: f64 = moves_once(&p)
         .iter()
-        .flat_map(|ch| cut(ch).windows(2))
-        .filter(|w| w[0].z == -3.175 && w[1].z == -3.175)
-        .map(|w| (w[1] - w[0]).length())
+        .filter(|[a, b]| a.z == -3.175 && b.z == -3.175)
+        .map(|[a, b]| (*b - *a).length())
         .sum();
     let on_branches = 4.0 * (4.0 - 3.177) * 2f64.sqrt();
     assert!((level - 12.0 - on_branches).abs() < 1e-6, "{level}");
@@ -615,21 +683,28 @@ fn a_step_down_cuts_in_passes() {
         let p = carve(&c).unwrap();
         assert_eq!(p.diagnostics, whole.diagnostics);
         let n = depth.ceil();
-        // The chains come level by level; a chain's deepest point tells its level.
+        // A region's cuts come level by level (the joins between them repeat cut moves): each
+        // new move lies within one level's band, below the level before, and the bands never
+        // go back up along the region's chains.
+        let band = |d: f64| (d * n / depth - 1e-9).ceil().max(1.0);
         let mut level = 1.0;
+        let mut seen = std::collections::BTreeSet::new();
         for ch in &p.toolpath.chains {
-            let lo = cut(ch).iter().fold(0.0, |d: f64, q| d.max(-q.z));
-            let hi = cut(ch).iter().fold(f64::MAX, |d: f64, q| d.min(-q.z));
-            while lo > depth * level / n + 1e-9 {
-                level += 1.0;
-            }
-            assert!(level <= n, "{name}");
-            // It starts where the pass before stopped, or higher at a wall.
-            assert!(
-                hi >= depth * (level - 1.0) / n - 1e-9,
-                "{name}: a chain of level {level} from {hi} to {lo}"
-            );
             assert!(ch.points.len() >= 2);
+            for w in cut(ch).windows(2) {
+                if w[0].xy() == w[1].xy() || !seen.insert(move_key(w[0], w[1])) {
+                    continue;
+                }
+                let (lo, hi) = (-w[0].z.min(w[1].z), -w[0].z.max(w[1].z));
+                let b = band(lo);
+                assert!(b <= n, "{name}");
+                assert!(
+                    hi >= depth * (b - 1.0) / n - 1e-9,
+                    "{name}: a move of level {b} from {hi} to {lo}"
+                );
+                assert!(b >= level, "{name}: level {b} after {level}");
+                level = b;
+            }
         }
         assert_eq!(level, n, "{name}");
         // The envelope of all passes is the single pass's.
@@ -1223,3 +1298,101 @@ fn a_disc_narrower_than_the_tip_flat_names_its_plunge() {
 
 mod flat;
 mod start;
+
+/// `join::chains` on a hand-made axis: three branches from the top at their outer ends down to
+/// a junction 3 mm deep, in two levels. Joined, it is one chain; with no way down allowed
+/// (a tool that may not descend), every join that would go down is refused and the walk ends
+/// the chain there instead. Either way each stretch of the axis is cut, each once per level,
+/// and nothing else: the joins add no move that is not a repeat (rule 2: nothing dropped).
+#[test]
+fn join_cuts_every_piece_whatever_the_joins() {
+    let w = |x: f64, y: f64, h: f64| Want {
+        p: v(x, y),
+        h,
+        r: 0.0,
+        wall: v(x, y),
+    };
+    let trails = vec![
+        vec![w(-6.0, 0.0, 0.0), w(0.0, 0.0, 3.0), w(6.0, 0.0, 0.0)],
+        vec![w(0.0, 6.0, 0.0), w(0.0, 0.0, 3.0)],
+    ];
+    let levels = [1.5, 3.0];
+    let moves = |chains: &[Vec<Vec3>]| {
+        let mut all = std::collections::BTreeSet::new();
+        for ch in chains {
+            for p in ch.windows(2) {
+                if p[0].xy() != p[1].xy() {
+                    all.insert(move_key(p[0], p[1]));
+                }
+            }
+        }
+        all
+    };
+    let joined = super::join::chains(&trails, &levels, 0.0, &|_, _| true);
+    let alone = super::join::chains(&trails, &levels, 0.0, &|a: Vec3, b: Vec3| b.z >= a.z);
+    assert_eq!(joined.len(), 1, "{joined:?}");
+    assert!(alone.len() > joined.len(), "{alone:?}");
+    assert_eq!(moves(&joined), moves(&alone));
+    // Three branches, each split at the first level: two moves per branch per level they reach
+    // below the level before (the outer half only at the first).
+    assert_eq!(moves(&joined).len(), 3 * 2 + 3, "{joined:?}");
+    for ch in &alone {
+        for p in ch.windows(2) {
+            assert!(p[1].z >= p[0].z || p[0].xy() != p[1].xy(), "{ch:?}");
+        }
+    }
+    // Every depth is the level's: min(h, level), never deeper.
+    for ch in joined.iter().chain(&alone) {
+        for q in ch {
+            let h = 3.0 * (1.0 - q.x.abs().max(q.y.abs()) / 6.0);
+            assert!(-q.z <= h + 1e-9, "{q:?}");
+        }
+    }
+}
+
+/// The review of #461: whatever a level's rounds leave is cut, each piece as a chain of its
+/// own at min(h, level), never dropped (rule 2). With the rounds limited to one per level (a
+/// test hook), the walk cuts a single stretch per level and the rest comes from the fallback:
+/// the same moves as the unlimited walk, every depth within the wanted one.
+#[test]
+fn what_the_rounds_leave_is_cut_alone() {
+    let w = |x: f64, y: f64, h: f64| Want {
+        p: v(x, y),
+        h,
+        r: 0.0,
+        wall: v(x, y),
+    };
+    let trails = vec![
+        vec![w(-6.0, 0.0, 0.0), w(0.0, 0.0, 3.0), w(6.0, 0.0, 0.0)],
+        vec![w(0.0, 6.0, 0.0), w(0.0, 0.0, 3.0)],
+    ];
+    let levels = [1.5, 3.0];
+    let moves = |chains: &[Vec<Vec3>]| {
+        let mut all = std::collections::BTreeSet::new();
+        for ch in chains {
+            for p in ch.windows(2) {
+                if p[0].xy() != p[1].xy() {
+                    all.insert(move_key(p[0], p[1]));
+                }
+            }
+        }
+        all
+    };
+    let whole = super::join::chains(&trails, &levels, 0.0, &|_, _| true);
+    super::join::ROUNDS.with(|r| r.set(Some(1)));
+    let limited = super::join::chains(&trails, &levels, 0.0, &|_, _| true);
+    super::join::ROUNDS.with(|r| r.set(Some(0)));
+    let none = super::join::chains(&trails, &levels, 0.0, &|_, _| true);
+    super::join::ROUNDS.with(|r| r.set(None));
+    assert!(limited.len() > whole.len(), "{limited:?}");
+    assert_eq!(moves(&limited), moves(&whole));
+    // No rounds at all: every piece of every level alone, two points each.
+    assert_eq!(moves(&none), moves(&whole));
+    assert!(none.iter().all(|ch| ch.len() == 2), "{none:?}");
+    for ch in limited.iter().chain(&none) {
+        for q in ch {
+            let h = 3.0 * (1.0 - q.x.abs().max(q.y.abs()) / 6.0);
+            assert!(-q.z <= h + 1e-9, "{q:?}");
+        }
+    }
+}
