@@ -2880,6 +2880,9 @@ impl<'a> Run<'a> {
         // The thread region (oracle.md §2c): its columns, gouges, leftover, neck and shank
         // contact and cutting with the spindle off. Coverage counts both grids by area.
         let (mut cov_total, mut cov_good) = (total as f64 * area, good as f64 * area);
+        // Whether the thread region's columns count; without them the share is the main grid's
+        // count ratio, computed as before so its last digit does not move.
+        let mut by_area = false;
         if let (Some(region), Some(ex)) = (&self.region, &self.exact)
             && region.active()
         {
@@ -2904,6 +2907,7 @@ impl<'a> Run<'a> {
             let ra = r.cell * r.cell;
             cov_total += r.columns as f64 * ra;
             cov_good += r.good_columns as f64 * ra;
+            by_area = r.columns > 0;
             met.removed_volume_mm3 += r.removed_mm3;
             met.sweep_error_mm = met.sweep_error_mm.max(r.sweep_error_mm);
             let blame = |tag: u32| {
@@ -3007,8 +3011,10 @@ impl<'a> Run<'a> {
                 );
             }
         }
-        met.coverage_pct = if cov_total > 0.0 {
+        met.coverage_pct = if by_area && cov_total > 0.0 {
             100.0 * cov_good / cov_total
+        } else if total > 0 {
+            100.0 * good as f64 / total as f64
         } else {
             100.0
         };
