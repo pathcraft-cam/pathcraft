@@ -207,7 +207,9 @@ with a green `gates (ubuntu-24.04)` (D96), and by hand (Actions → queue → Ru
 labels remain. A start while a batch runs waits for it; of several waiting starts GitHub keeps
 the newest, which loses nothing, because every run picks its batch from the labels and checks as
 they are when it starts. A CI run that ends for a pull request without a queue label, or with a
-red check, starts a run that ends in its first step without building anything.
+red check, starts a run that ends in its first step without building anything, unless another
+pull request carries a queue label: then it selects, because it may have replaced that one's
+waiting start.
 
 ## Worktrees
 
