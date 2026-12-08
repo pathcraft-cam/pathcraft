@@ -643,6 +643,21 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Select only the holes to drill, or widen 'Hole diameters'.",
     ),
     e(
+        "not_threaded",
+        "Curves not threaded",
+        "Some selected curves are not threaded: they are not circles, or their diameter is \
+         outside the operation's diameter range.",
+        "Select only the holes or bosses to thread, or widen the diameter range.",
+    ),
+    e(
+        "thread_profile",
+        "The thread's profile",
+        "The thread's minor and pitch diameters from the ISO 68-1 basic profile of its major \
+         diameter and pitch, the circle the tool's centre runs on at full depth and the helix's \
+         lead angle, for checking against a drawing.",
+        "Nothing to do; compare the diameters with the drawing's thread.",
+    ),
+    e(
         "hole_smaller_than_tool",
         "Hole smaller than the tool",
         "A drawn hole is smaller than the tool that drills it, so it comes out larger than \

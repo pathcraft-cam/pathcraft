@@ -102,6 +102,7 @@ fn every_kind() -> Vec<(&'static str, Value)> {
         ("engrave", json!({ "engrave": {} })),
         ("vcarve", json!({ "vcarve": {} })),
         ("chamfer", json!({ "chamfer": { "width": 1 } })),
+        ("thread", json!({ "thread": { "major_d": 6, "pitch": 1 } })),
     ];
     for (name, kind) in &kinds {
         let k: OpKind = serde_json::from_value(kind.clone()).unwrap();
@@ -117,6 +118,7 @@ fn every_kind() -> Vec<(&'static str, Value)> {
             OpKind::Engrave(_) => "engrave",
             OpKind::Vcarve(_) => "vcarve",
             OpKind::Chamfer(_) => "chamfer",
+            OpKind::Thread(_) => "thread",
             // A laser kind takes no cutter: it is the head check's (tests/laser_ops.rs), and
             // is left out of the list.
             OpKind::LaserLine(_) => "laser_line",
@@ -228,6 +230,7 @@ fn every_operation_kind_refuses_the_cutters_it_does_not_cut_with_at_its_tool() {
                 "end mills, V-bits and engravers",
                 &["flat6", "ball6", "bull6", "vbit", "engraver"],
             ),
+            "thread" => ("thread mills", &[]),
             _ => ("flat end mills", &["flat6", "ball6", "bull6"]),
         };
         for (tool_id, cutter) in end_mills.iter().cloned().chain(cones()) {
@@ -404,12 +407,16 @@ fn thread_job_errors(edit: impl Fn(&mut Value)) -> Vec<DataError> {
     })
 }
 
-/// No operation cuts with a thread mill yet (the `thread` operation is M5.44): every kind
-/// refuses it at its `tool`, with the reason, and a job that only lists one is valid.
+/// Only `thread` cuts with a thread mill (M5.44): every other kind refuses it at its `tool`,
+/// with the reason, and a job that only lists one is valid. The verifier is not given one
+/// until it models it (M5.42, `some_operation_takes`).
 #[test]
-fn every_operation_kind_refuses_a_thread_mill_with_the_reason() {
+fn every_operation_kind_but_thread_refuses_a_thread_mill_with_the_reason() {
     let c: Cutter = serde_json::from_value(thread_mill()).unwrap();
     assert!(!some_operation_takes(&c));
+    let thread: OpKind =
+        serde_json::from_value(json!({ "thread": { "major_d": 6, "pitch": 1 } })).unwrap();
+    assert!(thread.takes_cutter(&c));
     assert!(thread_job_errors(|_| {}).is_empty());
     let j = {
         let mut v = job();
@@ -428,7 +435,7 @@ fn every_operation_kind_refuses_a_thread_mill_with_the_reason() {
         json!({ "profile": { "isolation": { "passes": 1 } } }),
     ));
     kinds.push(("zlevel", json!({ "zlevel": { "adaptive": {} } })));
-    for (name, kind) in kinds {
+    for (name, kind) in kinds.into_iter().filter(|(name, _)| *name != "thread") {
         let k: OpKind = serde_json::from_value(kind.clone()).unwrap();
         assert!(!k.takes_cutter(&c), "{name}");
         let errs = thread_job_errors(|v| {
@@ -446,9 +453,9 @@ fn every_operation_kind_refuses_a_thread_mill_with_the_reason() {
             refusals[0].message,
             format!(
                 "operation `op-1` ({name}) does not cut with thread mills, and tool `thread` is \
-                 one (cutter kind `thread_mill`); {name} cuts with {}; a thread mill cuts \
-                 threads, and no operation of this build cuts threads: its teeth are wider than \
-                 its neck, which no other operation models",
+                 one (cutter kind `thread_mill`); {name} cuts with {}; a thread mill cuts threads \
+                 (`thread`) only: its teeth are wider than its neck, which no other operation \
+                 models",
                 k.cutters_taken()
             )
         );

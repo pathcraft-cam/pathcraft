@@ -96,6 +96,9 @@ fn every_kind() -> Vec<Value> {
             OpKind::Chamfer(_) => 10,
             // A laser kind takes no cutter: it is left out of the list (laser_ops_tests.rs).
             OpKind::LaserLine(_) | OpKind::LaserFill(_) => 11,
+            // `thread` takes the thread mill only: it is left out of the list
+            // (thread_tests.rs).
+            OpKind::Thread(_) => 12,
         });
     }
     assert_eq!(seen, (0..11).collect::<Vec<_>>());
@@ -306,12 +309,12 @@ fn the_oracle_is_given_the_tools_a_program_can_call() {
     );
 }
 
-/// The thread mill (M5.43): no operation kind cuts with it yet. Each refuses it at its `tool`,
-/// with the reason, in the job's validation, in `Context::from_job` and in `strategy::plan`.
-/// A job that only lists one posts the same program, and the oracle is not given it (no
-/// operation can call it).
+/// The thread mill (M5.43): only `thread` cuts with it. Every other kind refuses it at its
+/// `tool`, with the reason, in the job's validation, in `Context::from_job` and in
+/// `strategy::plan`. A job that only lists one posts the same program, and the oracle is not
+/// given it until it models it (M5.42, `some_operation_takes`).
 #[test]
-fn every_operation_kind_refuses_a_thread_mill_with_the_reason() {
+fn every_operation_kind_but_thread_refuses_a_thread_mill_with_the_reason() {
     let mill = json!({
         "id": "thread",
         "tool": {
@@ -324,8 +327,8 @@ fn every_operation_kind_refuses_a_thread_mill_with_the_reason() {
             "flutes": 3, "center_cutting": false
         }
     });
-    let reason = "; a thread mill cuts threads, and no operation of this build cuts threads: its \
-                  teeth are wider than its neck, which no other operation models";
+    let reason = "; a thread mill cuts threads (`thread`) only: its teeth are wider than its \
+                  neck, which no other operation models";
     let bbox = pathcraft_geom::Aabb3 {
         min: pathcraft_geom::Vec3::new(0.0, 0.0, 0.0),
         max: pathcraft_geom::Vec3::new(100.0, 60.0, 20.0),

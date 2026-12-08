@@ -1,0 +1,772 @@
+//! Thread milling (`thread`): an ISO metric thread cut with a thread mill at every selected full
+//! circle of a 2D drawing, inside a drilled hole or around a boss.
+//!
+//! Source: ISO 68-1 (ISO general purpose screw threads, basic profile), in our own words, and
+//! the geometry of the circular helix. The basic profile is built on a fundamental triangle of
+//! height H = (√3/2)·P for the pitch P, with flanks at 30° to the plane normal to the axis; the
+//! major diameter D cuts the triangle's outer tip off H/8 short of it (a flat of P/8), the minor
+//! diameter D₁ = D − 2·(5/8)·H its inner tip H/4 short (a flat of P/4), and the pitch diameter
+//! D₂ = D − 2·(3/8)·H lies where the flanks are half a pitch apart. A nut's root lies on D, its
+//! crest on D₁; a bolt's crest on D, its root on D₁. Every value here comes from these formulas,
+//! none from a table.
+//!
+//! **The tooth on the profile.** A thread mill's tooth (`pathcraft_tool::ThreadForm`) has the
+//! profile's 60° flanks, so its flanks lie on the thread's when the tooth's virtual sharp tip,
+//! e/t beyond its crest (e the flank's axial distance from the tooth's centre plane at the
+//! crest radius, t = tan 30°), lies on the fundamental triangle's tip: H/8 outside D/2 for a
+//! nut, H/4 inside D₁/2 for a bolt. The tool's centre then runs on a circle of radius
+//! c = D/2 + H/8 − e/t − R around the hole's axis (R the tooth's crest radius), or
+//! c = D₁/2 − H/4 + e/t + R around the boss's. A crest whose flat or rounding is too wide for
+//! the pitch would stop short of the nut's root (e/t > H/8) or the bolt's (e/t > H/4) and leave
+//! material the mating part's crest needs: an error. The neck, and a multi-form tool's roots
+//! between its teeth, must stay clear of the thread's crests on D₁ (nut) or D (bolt); a
+//! multi-form tool's teeth must stand one pitch apart.
+//!
+//! **The helix.** Each radial pass is one helical cut on its circle c, one turn per pitch:
+//! right-handed when it turns counter-clockwise (seen from +Z) while rising. With the spindle
+//! turning clockwise, climb milling runs counter-clockwise inside a hole and clockwise around a
+//! boss; so a pass turns counter-clockwise exactly when (inside) equals (climb), and rises
+//! exactly when (counter-clockwise) equals (right-handed). The tooth's centre planes sweep from
+//! the lowest tooth's to the thread's top (`heights.top`, default the stock top), at least one
+//! full turn (a multi-form tool covers the length of its teeth in that turn, its shorter
+//! climb). The passes split the radial depth evenly, from the tool's crest on the hole or boss
+//! to the full depth.
+//!
+//! **Leads.** A pass enters and leaves on half circles tangent to the helix, rising or falling
+//! at the helix's own slope P/(2πc), so the tooth meets the flanks on the helix and its
+//! steepest descent is the helix's lead angle. Inside a hole the half circles of radius c/2 run
+//! from and back to the hole's axis, in the helix's turning sense; around a boss they run from
+//! and back to points outside the boss, against it. Each chain then leaves straight up along
+//! the axis to the stock top at feed (`feed_out`), inside the hole or beside the boss.
+//!
+//! **What the operation assumes.** The hole is drilled (or the boss stands free) down to the
+//! lowest point of the tool, `heights.bottom`, which the operations before it must leave: the
+//! chains enter without plunging into material, and the verifier checks the tool against the
+//! stock it meets. The tool's spindle turns clockwise.
+
+use crate::Bend;
+use crate::Chain;
+use crate::Context;
+use crate::Diagnostic;
+use crate::Plan;
+use crate::Severity;
+use crate::Strategy;
+use crate::StrategyError;
+use crate::Toolpath;
+use crate::code;
+use crate::feed_out;
+use crate::fixed_axis;
+use crate::planar;
+use pathcraft_geom::Vec3;
+use pathcraft_geom::m;
+use pathcraft_job::CutDirection;
+use pathcraft_job::Thread;
+use pathcraft_job::ThreadHand;
+use pathcraft_job::ThreadSide;
+use pathcraft_tool::ThreadForm;
+
+/// Caps on input-sized work (AGENTS.md rule 3).
+pub const MAX_HOLES: usize = 100_000;
+/// The most helix turns of one pass.
+pub const MAX_TURNS: f64 = 10_000.0;
+/// The most points of the whole operation.
+pub const MAX_POINTS: usize = 2_000_000;
+/// How far (mm) a drawn hole may be narrower than the minor diameter, or a boss wider than the
+/// major diameter, and still be taken for it: a drawing's rounding, not a different size.
+pub const SIZE_FIT: f64 = 0.01;
+/// The room (mm) between the boss and the tool's crest where an outside lead starts.
+pub const LEAD_CLEARANCE: f64 = 0.5;
+/// The form angle (degrees) of an ISO metric thread, and how far a tool's may differ from it.
+pub const ISO_FORM_ANGLE: f64 = 60.0;
+const ANGLE_TOL: f64 = 1e-6;
+/// How far (mm) a multi-form tool's pitch may differ from the thread's.
+pub const PITCH_TOL: f64 = 1e-6;
+
+/// The ISO 68-1 basic profile of a thread of major diameter `major_d` and pitch `pitch`
+/// (module docs).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct IsoProfile {
+    /// D.
+    pub major_d: f64,
+    /// P.
+    pub pitch: f64,
+    /// H = (√3/2)·P, the fundamental triangle's height.
+    pub h: f64,
+    /// D₂ = D − (3/4)·H.
+    pub pitch_d: f64,
+    /// D₁ = D − (5/4)·H.
+    pub minor_d: f64,
+}
+
+impl IsoProfile {
+    pub fn new(major_d: f64, pitch: f64) -> IsoProfile {
+        let h = 3f64.sqrt() / 2.0 * pitch;
+        IsoProfile {
+            major_d,
+            pitch,
+            h,
+            pitch_d: major_d - 0.75 * h,
+            minor_d: major_d - 1.25 * h,
+        }
+    }
+
+    /// The radius (mm, from the thread's axis) of the fundamental triangle's tip the tooth's
+    /// virtual sharp tip is put on: H/8 outside D/2 for a nut, H/4 inside D₁/2 for a bolt.
+    pub fn apex_radius(&self, side: ThreadSide) -> f64 {
+        match side {
+            ThreadSide::Internal => self.major_d / 2.0 + self.h / 8.0,
+            ThreadSide::External => self.minor_d / 2.0 - self.h / 4.0,
+        }
+    }
+}
+
+/// The circle the tool's centre runs on at the thread's full depth (module docs): `c` from the
+/// thread's axis, for a tooth whose virtual tip lies `tip_beyond` = e/t beyond its crest radius
+/// `crest_r`.
+pub fn full_depth_radius(
+    profile: &IsoProfile,
+    side: ThreadSide,
+    crest_r: f64,
+    tip_beyond: f64,
+) -> f64 {
+    match side {
+        ThreadSide::Internal => profile.apex_radius(side) - tip_beyond - crest_r,
+        ThreadSide::External => profile.apex_radius(side) + tip_beyond + crest_r,
+    }
+}
+
+/// Whether a pass turns counter-clockwise seen from +Z, and whether it rises (module docs).
+pub fn sense(side: ThreadSide, hand: ThreadHand, direction: CutDirection) -> (bool, bool) {
+    let ccw = (side == ThreadSide::Internal) == (direction == CutDirection::Climb);
+    let rises = ccw == (hand == ThreadHand::Right);
+    (ccw, rises)
+}
+
+/// One hole or boss: its curve index, centre and drawn diameter.
+struct Circle {
+    index: usize,
+    x: f64,
+    y: f64,
+    d: f64,
+}
+
+/// The selected full circles, filtered by `diameters`, with diagnostics for the rest.
+fn circles(t: &Thread, ctx: &Context) -> Result<(Vec<Circle>, Vec<Diagnostic>), StrategyError> {
+    let op = ctx.op_pointer.as_str();
+    let select = &ctx.select;
+    let curves = planar::selected_curves(ctx, select)?;
+    let explicit = !matches!(select, pathcraft_job::Selection::All);
+    let mut found = Vec::new();
+    let mut not_circles = Vec::new();
+    let mut filtered = Vec::new();
+    for (i, c) in curves {
+        match planar::circle(c) {
+            None => not_circles.push(i),
+            Some((p, d)) => match t.diameters {
+                Some([lo, hi]) if d < lo - 1e-9 || d > hi + 1e-9 => filtered.push(i),
+                _ => found.push(Circle {
+                    index: i,
+                    x: p.x,
+                    y: p.y,
+                    d,
+                }),
+            },
+        }
+    }
+    let list = |v: &[usize]| {
+        v.iter()
+            .take(10)
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+            + if v.len() > 10 { ", …" } else { "" }
+    };
+    let mut diags = Vec::new();
+    if !not_circles.is_empty() {
+        diags.push(Diagnostic {
+            severity: if explicit {
+                Severity::Warning
+            } else {
+                Severity::Info
+            },
+            code: code::NOT_THREADED,
+            pointer: format!("{op}/geometry/select"),
+            message: format!(
+                "{} curves are not full circles and are not threaded: {}",
+                not_circles.len(),
+                list(&not_circles)
+            ),
+        });
+    }
+    if !filtered.is_empty() {
+        diags.push(Diagnostic {
+            severity: Severity::Info,
+            code: code::NOT_THREADED,
+            pointer: format!("{op}/kind/thread/diameters"),
+            message: format!(
+                "{} circles are outside the diameter range and are not threaded: {}",
+                filtered.len(),
+                list(&filtered)
+            ),
+        });
+    }
+    if found.len() > MAX_HOLES {
+        return Err(StrategyError::new(
+            code::TOO_LARGE,
+            format!("{op}/geometry/select"),
+            format!("more than {MAX_HOLES} holes or bosses"),
+        ));
+    }
+    Ok((found, diags))
+}
+
+/// What one plan needs of the tool: its form and the radii it is checked with.
+struct Mill {
+    form: ThreadForm,
+    /// R.
+    crest_r: f64,
+    /// e/t: the virtual tip's distance beyond the crest.
+    tip_beyond: f64,
+    /// The radius between the tool's teeth (its core's for a single-form tool).
+    root_r: f64,
+    neck_r: f64,
+    shank_r: f64,
+}
+
+impl Mill {
+    fn of(ctx: &Context, profile: &IsoProfile) -> Result<Mill, StrategyError> {
+        let op = ctx.op_pointer.as_str();
+        let at = format!("{op}/tool");
+        let tool = &ctx.tool;
+        let pathcraft_tool::Cutter::ThreadMill {
+            form_angle, pitch, ..
+        } = tool.cutter
+        else {
+            return Err(StrategyError::new(
+                code::UNSUPPORTED,
+                at,
+                format!(
+                    "thread milling cuts with a thread mill: tool T{} ({}) is a {}",
+                    tool.number,
+                    tool.name,
+                    tool.cutter.kind_name()
+                ),
+            ));
+        };
+        let Some(form) = tool.cutter.thread_form() else {
+            return Err(StrategyError::new(
+                code::INVALID_VALUE,
+                at,
+                format!(
+                    "tool T{} ({}) is no thread mill's shape (see the tool's validation)",
+                    tool.number, tool.name
+                ),
+            ));
+        };
+        if (form_angle - ISO_FORM_ANGLE).abs() > ANGLE_TOL {
+            return Err(StrategyError::new(
+                code::INVALID_VALUE,
+                at,
+                format!(
+                    "an ISO metric thread has {ISO_FORM_ANGLE}° flanks; the teeth of tool T{} \
+                     ({}) have {form_angle}°",
+                    tool.number, tool.name
+                ),
+            ));
+        }
+        if let Some(p) = pitch
+            && (p - profile.pitch).abs() > PITCH_TOL
+        {
+            return Err(StrategyError::new(
+                code::INVALID_VALUE,
+                at,
+                format!(
+                    "the teeth of tool T{} ({}) stand {p} mm apart, and the thread's pitch is \
+                     {} mm: a multi-form thread mill cuts its own pitch only",
+                    tool.number, tool.name, profile.pitch
+                ),
+            ));
+        }
+        let crest_r = form.crest_radius();
+        let t = form.tan_half_angle();
+        // e: the lowest crest's centre plane less the lower flank's rise to the crest.
+        let e = form.crest_height(0) - (crest_r - form.neck_radius()) * t;
+        let tip_beyond = e / t;
+        let root_r = if form.teeth() > 1 {
+            let mid = (form.crest_height(0) + form.crest_height(1)) / 2.0;
+            form.section_radius(mid).unwrap_or(crest_r)
+        } else {
+            form.neck_radius()
+        };
+        Ok(Mill {
+            form,
+            crest_r,
+            tip_beyond,
+            root_r,
+            neck_r: form.neck_radius(),
+            shank_r: tool.shank_d / 2.0,
+        })
+    }
+}
+
+/// A chain under construction: points, their bends and their feed factors.
+#[derive(Default)]
+struct Path {
+    points: Vec<Vec3>,
+    bends: Vec<Bend>,
+    feed_scale: Vec<f64>,
+}
+
+impl Path {
+    fn arc(&mut self, to: Vec3, cx: f64, cy: f64, ccw: bool, scale: f64) {
+        self.points.push(to);
+        self.bends.push(Bend::Arc {
+            center: Vec3::new(cx, cy, to.z),
+            ccw,
+        });
+        self.feed_scale.push(scale);
+    }
+}
+
+/// The point at angle `phi` (radians from +X) on the circle of radius `r` about (`cx`, `cy`),
+/// at height `z`.
+fn on_circle(cx: f64, cy: f64, r: f64, phi: f64, z: f64) -> Vec3 {
+    Vec3::new(cx + r * m::cos(phi), cy + r * m::sin(phi), z)
+}
+
+impl Strategy for Thread {
+    fn plan(&self, ctx: &Context) -> Result<Plan, StrategyError> {
+        let op = ctx.op_pointer.as_str();
+        let axis = fixed_axis(&ctx.tool_axis, op)?;
+        let err = |code, field: &str, msg: String| {
+            Err(StrategyError::new(code, format!("{op}{field}"), msg))
+        };
+        let ka = "/kind/thread";
+        if !(self.major_d.is_finite() && self.major_d > 0.0) {
+            return err(
+                code::INVALID_VALUE,
+                &format!("{ka}/major_d"),
+                format!("must be a finite number above 0, is {}", self.major_d),
+            );
+        }
+        if !(self.pitch.is_finite() && self.pitch > 0.0 && self.pitch < self.major_d) {
+            return err(
+                code::INVALID_VALUE,
+                &format!("{ka}/pitch"),
+                format!(
+                    "must be a finite number above 0 and below the major diameter, is {}",
+                    self.pitch
+                ),
+            );
+        }
+        if !(1..=pathcraft_job::MAX_THREAD_PASSES).contains(&self.passes) {
+            return err(
+                code::INVALID_VALUE,
+                &format!("{ka}/passes"),
+                format!(
+                    "must be 1 to {}, is {}",
+                    pathcraft_job::MAX_THREAD_PASSES,
+                    self.passes
+                ),
+            );
+        }
+        let profile = IsoProfile::new(self.major_d, self.pitch);
+        let mill = Mill::of(ctx, &profile)?;
+        let side = self.side;
+        let r = mill.crest_r;
+        let p = profile.pitch;
+        let c_full = full_depth_radius(&profile, side, r, mill.tip_beyond);
+        let tool_desc = || format!("tool T{} ({})", ctx.tool.number, ctx.tool.name);
+        // The crest must reach the mating part's crest: the nut's root, the bolt's root.
+        let (reach, root_name) = match side {
+            ThreadSide::Internal => (profile.h / 8.0, "the major diameter (the nut's root)"),
+            ThreadSide::External => (profile.h / 4.0, "the minor diameter (the bolt's root)"),
+        };
+        if mill.tip_beyond > reach + 1e-9 {
+            return err(
+                code::INVALID_VALUE,
+                "/tool",
+                format!(
+                    "the teeth of {} are too wide at the crest for a pitch of {p} mm: with their \
+                     flanks on the thread's, the crest stops {:.4} mm short of {root_name}",
+                    tool_desc(),
+                    mill.tip_beyond - reach
+                ),
+            );
+        }
+        // The neck and the roots between the teeth stay clear of the thread's crests.
+        let clear_of_crests = match side {
+            ThreadSide::Internal => c_full + mill.root_r <= profile.minor_d / 2.0 + 1e-9,
+            ThreadSide::External => c_full - mill.root_r >= profile.major_d / 2.0 - 1e-9,
+        };
+        if !clear_of_crests {
+            let (what, crest) = match side {
+                ThreadSide::Internal => ("minor diameter", profile.minor_d),
+                ThreadSide::External => ("major diameter", profile.major_d),
+            };
+            let part = if mill.form.teeth() > 1 {
+                "roots between its teeth"
+            } else {
+                "neck"
+            };
+            return err(
+                code::INVALID_VALUE,
+                "/tool",
+                format!(
+                    "the teeth of {} are too short for this thread: at its full depth the {part} \
+                     (radius {:.4} mm) would cut the thread's crests on the {what} {crest} mm",
+                    tool_desc(),
+                    mill.root_r
+                ),
+            );
+        }
+        if side == ThreadSide::Internal && c_full <= 1e-3 {
+            return err(
+                code::INVALID_VALUE,
+                "/tool",
+                format!(
+                    "{} (crest diameter {} mm) is too large for an M{} × {p} thread: its centre \
+                     would have no circle to run on",
+                    tool_desc(),
+                    2.0 * r,
+                    self.major_d
+                ),
+            );
+        }
+        let top = ctx.heights.top.unwrap_or(ctx.stock.max.z);
+        let Some(bottom) = ctx.heights.bottom else {
+            return err(
+                code::INVALID_VALUE,
+                "/heights/bottom",
+                "required: the lowest point of the tool's tip; a 2D drawing has no depth of its \
+                 own"
+                .to_owned(),
+            );
+        };
+        if !(top.is_finite() && bottom.is_finite()) || bottom >= top {
+            return err(
+                code::INVALID_VALUE,
+                "/heights/bottom",
+                format!("{bottom} is not below the top {top}"),
+            );
+        }
+        let material_top = ctx.stock.max.z.max(top);
+        if material_top + 1.0 > ctx.safe_z {
+            return err(
+                code::INVALID_VALUE,
+                "/heights/top",
+                format!(
+                    "the stock top {material_top} must lie at least 1 mm below safe_z {}",
+                    ctx.safe_z
+                ),
+            );
+        }
+        let (ccw, rises) = sense(side, self.hand, self.direction);
+
+        let (found, mut diagnostics) = circles(self, ctx)?;
+        if found.is_empty() {
+            return err(
+                code::NOTHING_TO_CUT,
+                "/geometry/select",
+                "no full circles to thread among the selected curves".to_owned(),
+            );
+        }
+        // The radius of every pass, from the first cut to the full depth, for each circle.
+        let mut plans = Vec::with_capacity(found.len());
+        for circle in &found {
+            let half = circle.d / 2.0;
+            let at = (circle.x, circle.y);
+            let start = match side {
+                ThreadSide::Internal => {
+                    if circle.d < profile.minor_d - SIZE_FIT {
+                        return err(
+                            code::INVALID_VALUE,
+                            "/geometry/select",
+                            format!(
+                                "curve {} is a hole of diameter {} mm at ({:.3}, {:.3}), narrower \
+                                 than the thread's minor diameter {:.4} mm: drill it to at least \
+                                 that first",
+                                circle.index, circle.d, at.0, at.1, profile.minor_d
+                            ),
+                        );
+                    }
+                    if circle.d >= self.major_d {
+                        return err(
+                            code::INVALID_VALUE,
+                            "/geometry/select",
+                            format!(
+                                "curve {} is a hole of diameter {} mm at ({:.3}, {:.3}), not \
+                                 below the thread's major diameter {}: no thread to cut",
+                                circle.index, circle.d, at.0, at.1, self.major_d
+                            ),
+                        );
+                    }
+                    if 2.0 * r >= circle.d {
+                        return err(
+                            code::INVALID_VALUE,
+                            "/geometry/select",
+                            format!(
+                                "curve {} is a hole of diameter {} mm at ({:.3}, {:.3}), too \
+                                 small for {}, whose teeth are {} mm across",
+                                circle.index,
+                                circle.d,
+                                at.0,
+                                at.1,
+                                tool_desc(),
+                                2.0 * r
+                            ),
+                        );
+                    }
+                    half - r
+                }
+                ThreadSide::External => {
+                    if circle.d > self.major_d + SIZE_FIT {
+                        return err(
+                            code::INVALID_VALUE,
+                            "/geometry/select",
+                            format!(
+                                "curve {} is a boss of diameter {} mm at ({:.3}, {:.3}), wider \
+                                 than the thread's major diameter {}: turn it down to that first",
+                                circle.index, circle.d, at.0, at.1, self.major_d
+                            ),
+                        );
+                    }
+                    if circle.d <= profile.minor_d {
+                        return err(
+                            code::INVALID_VALUE,
+                            "/geometry/select",
+                            format!(
+                                "curve {} is a boss of diameter {} mm at ({:.3}, {:.3}), not \
+                                 above the thread's minor diameter {:.4} mm: no thread to cut",
+                                circle.index, circle.d, at.0, at.1, profile.minor_d
+                            ),
+                        );
+                    }
+                    half + r
+                }
+            };
+            // Deeper than the neck reaches, the shank passes the hole's wall or the boss.
+            if top - bottom > mill.form.neck_top() {
+                let shank_clear = match side {
+                    ThreadSide::Internal => c_full + mill.shank_r < half,
+                    ThreadSide::External => c_full - mill.shank_r > half,
+                };
+                if !shank_clear {
+                    return err(
+                        code::INVALID_VALUE,
+                        "/heights/bottom",
+                        format!(
+                            "the thread is {} mm deep, and the neck of {} ends {:.4} mm above its \
+                             tip: its shank (diameter {} mm) would meet the {} of curve {}",
+                            top - bottom,
+                            tool_desc(),
+                            mill.form.neck_top(),
+                            ctx.tool.shank_d,
+                            match side {
+                                ThreadSide::Internal => "hole's wall",
+                                ThreadSide::External => "boss",
+                            },
+                            circle.index
+                        ),
+                    );
+                }
+            }
+            let radii: Vec<f64> = (1..=self.passes)
+                .map(|k| start + (c_full - start) * f64::from(k) / f64::from(self.passes))
+                .collect();
+            plans.push(radii);
+        }
+        // The steepest descent is the helix's (and the leads') lead angle on the smallest
+        // circle; the tool must ramp at least that steeply.
+        let c_min = plans
+            .iter()
+            .flatten()
+            .copied()
+            .fold(f64::INFINITY, f64::min);
+        let lead_deg = m::atan(p / (2.0 * std::f64::consts::PI * c_min)).to_degrees();
+        if ctx.tool.ramp_limit() < lead_deg {
+            return err(
+                code::INVALID_VALUE,
+                "/tool",
+                format!(
+                    "the helix descends at its lead angle of {lead_deg:.3}° (a pitch of {p} mm on \
+                     a circle of radius {c_min:.4} mm), steeper than the ramp limit of {} \
+                     ({}°); set its max_ramp_angle to at least the lead angle",
+                    tool_desc(),
+                    ctx.tool.ramp_limit()
+                ),
+            );
+        }
+
+        let top_crest = mill.form.crest_height(mill.form.teeth().saturating_sub(1));
+        let mut chains = Vec::new();
+        let mut total = 0usize;
+        for (circle, radii) in found.iter().zip(&plans) {
+            let (ox, oy) = (circle.x, circle.y);
+            for &c in radii {
+                let slope = p / (2.0 * std::f64::consts::PI * c);
+                // The lead's half circle: radius c/2 inside, outside from beyond the boss.
+                let lead_r = match side {
+                    ThreadSide::Internal => c / 2.0,
+                    ThreadSide::External => {
+                        ((circle.d / 2.0 + r + LEAD_CLEARANCE - c) / 2.0).max(LEAD_CLEARANCE / 2.0)
+                    }
+                };
+                let dz_lead = slope * std::f64::consts::PI * lead_r;
+                // The helix, at least one turn, until the top tooth's centre plane reaches the
+                // thread's top.
+                let rise = (top - top_crest - bottom - dz_lead).max(p);
+                let turns = rise / p;
+                if !(turns.is_finite() && turns <= MAX_TURNS) {
+                    return err(
+                        code::TOO_LARGE,
+                        "/heights/bottom",
+                        format!("a pass would need more than {MAX_TURNS} helix turns"),
+                    );
+                }
+                let (z_lo, z_hi) = (bottom + dz_lead, bottom + dz_lead + rise);
+                let (z_start, z_end) = if rises { (z_lo, z_hi) } else { (z_hi, z_lo) };
+                let dir = if rises { 1.0 } else { -1.0 };
+                let turn = if ccw { 1.0 } else { -1.0 };
+                let phi_end = turn * 2.0 * std::f64::consts::PI * turns;
+                let scale = match side {
+                    ThreadSide::Internal => c / (c + r),
+                    ThreadSide::External => c / (c - r),
+                };
+                let mut path = Path::default();
+                let s = on_circle(ox, oy, c, 0.0, z_start);
+                let e = on_circle(ox, oy, c, phi_end, z_end);
+                let (u1x, u1y) = (m::cos(phi_end), m::sin(phi_end));
+                match side {
+                    ThreadSide::Internal => {
+                        // From the axis on the half circle about (c/2, 0), in the helix's sense.
+                        path.points.push(Vec3::new(ox, oy, z_start - dir * dz_lead));
+                        let (mx, my) = (ox + lead_r, oy);
+                        let mid = on_circle(
+                            mx,
+                            my,
+                            lead_r,
+                            -turn * std::f64::consts::FRAC_PI_2,
+                            z_start - dir * dz_lead / 2.0,
+                        );
+                        path.arc(mid, mx, my, ccw, scale);
+                        path.arc(s, mx, my, ccw, scale);
+                    }
+                    ThreadSide::External => {
+                        // From beyond the boss on the half circle about (c + lead_r, 0),
+                        // against the helix's sense.
+                        let (mx, my) = (ox + c + lead_r, oy);
+                        path.points.push(Vec3::new(
+                            ox + c + 2.0 * lead_r,
+                            oy,
+                            z_start - dir * dz_lead,
+                        ));
+                        let mid = on_circle(
+                            mx,
+                            my,
+                            lead_r,
+                            -turn * std::f64::consts::FRAC_PI_2,
+                            z_start - dir * dz_lead / 2.0,
+                        );
+                        path.arc(mid, mx, my, !ccw, scale);
+                        path.arc(s, mx, my, !ccw, scale);
+                    }
+                }
+                // The helix in quarter turns.
+                let pieces = (4.0 * turns).ceil().max(1.0);
+                let n = pieces as usize;
+                total = total.saturating_add(n + 8);
+                if total > MAX_POINTS {
+                    return err(
+                        code::TOO_LARGE,
+                        "/geometry/select",
+                        format!("the passes would need more than {MAX_POINTS} points"),
+                    );
+                }
+                for k in 1..=n {
+                    let f = k as f64 / pieces;
+                    let q = if k == n {
+                        e
+                    } else {
+                        on_circle(ox, oy, c, phi_end * f, z_start + (z_end - z_start) * f)
+                    };
+                    path.arc(q, ox, oy, ccw, scale);
+                }
+                // Out on the mirrored half circle.
+                match side {
+                    ThreadSide::Internal => {
+                        let (mx, my) = (ox + lead_r * u1x, oy + lead_r * u1y);
+                        let mid = on_circle(
+                            mx,
+                            my,
+                            lead_r,
+                            phi_end + turn * std::f64::consts::FRAC_PI_2,
+                            z_end + dir * dz_lead / 2.0,
+                        );
+                        path.arc(mid, mx, my, ccw, scale);
+                        path.arc(Vec3::new(ox, oy, z_end + dir * dz_lead), mx, my, ccw, scale);
+                    }
+                    ThreadSide::External => {
+                        let (mx, my) = (ox + (c + lead_r) * u1x, oy + (c + lead_r) * u1y);
+                        let mid = on_circle(
+                            mx,
+                            my,
+                            lead_r,
+                            phi_end + std::f64::consts::PI - turn * std::f64::consts::FRAC_PI_2,
+                            z_end + dir * dz_lead / 2.0,
+                        );
+                        path.arc(mid, mx, my, !ccw, scale);
+                        let out = Vec3::new(
+                            ox + (c + 2.0 * lead_r) * u1x,
+                            oy + (c + 2.0 * lead_r) * u1y,
+                            z_end + dir * dz_lead,
+                        );
+                        path.arc(out, mx, my, !ccw, scale);
+                    }
+                }
+                let before = path.points.len();
+                feed_out(&mut path.points, &mut path.bends, material_top);
+                if path.points.len() > before {
+                    path.feed_scale.push(1.0);
+                }
+                chains.push(Chain {
+                    points: path.points,
+                    bends: path.bends,
+                    material_top,
+                    enters_material: false,
+                    dwell: None,
+                    group: circle.index,
+                    entry_room: 0.0,
+                    waste: None,
+                    lead_room: [0.0, 0.0],
+                    line_room: [0.0, 0.0],
+                    feed_scale: path.feed_scale,
+                    power: Vec::new(),
+                });
+            }
+        }
+        diagnostics.push(Diagnostic {
+            severity: Severity::Info,
+            code: code::THREAD_PROFILE,
+            pointer: format!("{op}/kind/thread"),
+            message: format!(
+                "ISO 68-1 basic profile of M{} × {p}: minor diameter {:.4} mm, pitch diameter \
+                 {:.4} mm; the tool's centre runs {:.4} mm from the axis at full depth, the \
+                 helix's lead angle is {lead_deg:.3}°",
+                self.major_d, profile.minor_d, profile.pitch_d, c_full
+            ),
+        });
+        Ok(Plan {
+            toolpath: Toolpath {
+                axis,
+                chains,
+                reorder: true,
+                links: Vec::new(),
+            },
+            diagnostics,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

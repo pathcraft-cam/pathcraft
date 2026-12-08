@@ -11,9 +11,9 @@
 //! `chamfer` with a chamfer mill or a V-bit, a profile with `isolation` passes (M5.9) with a
 //! flat end mill, a V-bit or an engraver; every other kind refuses the cone kinds (V-bit,
 //! chamfer mill, engraver). Facing, profile, pocket and drill narrow the check further when
-//! they are planned: they cut with a flat end mill only (`strategy::flat_end_mill`). No kind
-//! takes the thread mill (M5.43): it cuts threads, which the `thread` operation (roadmap M5.44)
-//! will plan, and its message says so.
+//! they are planned: they cut with a flat end mill only (`strategy::flat_end_mill`). The thread
+//! mill cuts threads (`thread`, M5.44) and nothing else, and `thread` takes nothing else: its
+//! teeth are wider than its neck, which no other operation models, and the message says so.
 
 use crate::job::Job;
 use crate::job::OpKind;
@@ -30,10 +30,11 @@ impl OpKind {
             | Cutter::Engraver { .. }
             | Cutter::ThreadMill { .. } => false,
         };
-        // No operation of this build cuts threads: the thread mill's teeth overhang its neck,
-        // which no strategy models (`Cutter::is_undercut`).
-        if matches!(c, Cutter::ThreadMill { .. }) {
-            return false;
+        // Only `thread` models the thread mill, whose teeth overhang its neck
+        // (`Cutter::is_undercut`), and it cuts with nothing else.
+        let thread_mill = matches!(c, Cutter::ThreadMill { .. });
+        if thread_mill || matches!(self, OpKind::Thread(_)) {
+            return thread_mill && matches!(self, OpKind::Thread(_));
         }
         match self {
             // Isolation (M5.9) cuts as wide as the cutter is at the depth: a V-bit's or an
@@ -74,6 +75,8 @@ impl OpKind {
                 | Cutter::Engraver { .. }
                 | Cutter::ThreadMill { .. } => false,
             },
+            // Answered above.
+            OpKind::Thread(_) => false,
             // A laser kind burns with a laser, never a cutter (`head`).
             OpKind::LaserLine(_) | OpKind::LaserFill(_) => false,
         }
@@ -99,16 +102,20 @@ impl OpKind {
             OpKind::Engrave(_) => "end mills, V-bits and engravers",
             OpKind::Vcarve(_) => "V-bits",
             OpKind::Chamfer(_) => "chamfer mills and V-bits",
+            OpKind::Thread(_) => "thread mills",
             OpKind::LaserLine(_) | OpKind::LaserFill(_) => "no cutter: it burns with a laser",
         }
     }
 }
 
-/// Whether some operation kind cuts with a cutter of `c`'s shape: the end mills, the V-bit
-/// (`engrave`, `vcarve`, `chamfer`), the chamfer mill (`chamfer`) and the engraver
-/// (`engrave`): every shape but the thread mill, which no operation cuts with yet. A program
-/// PathCraft writes calls no other tool. Every shape is listed, and a shape some
-/// [`OpKind::takes_cutter`] takes must be true here (the tests check both ways).
+/// Whether a program PathCraft writes may call a tool of `c`'s shape, so that the verifier is
+/// given it: some operation kind cuts with it (the end mills, the V-bit for `engrave`, `vcarve`
+/// and `chamfer`, the chamfer mill for `chamfer`, the engraver for `engrave`) and the verifier
+/// models it. The thread mill is `thread`'s, but the verifier refuses it until it sweeps a
+/// tooth on a narrower neck (roadmap M5.42), and it refuses every tool it is given at once: so
+/// it stays out, a job that only lists one is verified as before, and a program that calls one
+/// blocks as `unknown_tool`. Every shape is listed; apart from the thread mill, a shape some
+/// [`OpKind::takes_cutter`] takes is true here (the tests check both ways).
 pub fn some_operation_takes(c: &Cutter) -> bool {
     match c {
         Cutter::Flat { .. } | Cutter::Ball { .. } | Cutter::Bull { .. } => true,
@@ -146,8 +153,8 @@ pub fn cutter_problem(
 ) -> Option<String> {
     (!kind.takes_cutter(cutter)).then(|| {
         let why = if matches!(cutter, Cutter::ThreadMill { .. }) {
-            "; a thread mill cuts threads, and no operation of this build cuts threads: its \
-             teeth are wider than its neck, which no other operation models"
+            "; a thread mill cuts threads (`thread`) only: its teeth are wider than its neck, \
+             which no other operation models"
         } else {
             ""
         };
