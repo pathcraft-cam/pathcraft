@@ -356,6 +356,8 @@ pub struct View3d {
     /// A point the view was moved to (a located finding, M2.5), marked on the canvas until the
     /// scene reloads.
     marker: Option<[f64; 3]>,
+    /// The selected part's anchor (D87, M2g.15), in the scene's frame.
+    anchor_mark: Option<[f64; 3]>,
     /// The view cube's face, edge or corner under the pointer last frame (M2g.11).
     cube_hover: Option<view_cube::Target>,
     /// The eased move of the camera under way (M2g.12).
@@ -456,6 +458,7 @@ impl View3d {
             aspect: 1.5,
             gpu: false,
             marker: None,
+            anchor_mark: None,
             cube_hover: None,
             cube_move: None,
             cube_menu_open: false,
@@ -1280,6 +1283,7 @@ impl View3d {
         self.paint_origin(ui, rect);
         self.paint_marks(ui, rect);
         self.paint_marker(ui, rect);
+        self.paint_anchor(ui, rect);
         self.paint_picks(ui, rect);
         self.cube_ui(ui, rect);
         self.paint_overlay(ui, rect);
@@ -1687,6 +1691,44 @@ impl View3d {
                 crate::theme::color::HEADING,
             );
         }
+    }
+
+    /// Marks the selected part's anchor at `p` (the scene's frame); `None` marks none.
+    pub fn set_anchor_mark(&mut self, p: Option<[f64; 3]>) {
+        self.anchor_mark = p;
+    }
+
+    /// Where the anchor's mark lands on the canvas as drawn last frame, if it is marked.
+    pub fn anchor_mark_at(&self) -> Option<egui::Pos2> {
+        let rect = self.rect?;
+        self.to_canvas(rect, self.anchor_mark?)
+    }
+
+    /// The selected part's anchor: a small diamond named "Anchor".
+    fn paint_anchor(&self, ui: &Ui, rect: egui::Rect) {
+        let Some(at) = self.anchor_mark_at() else {
+            return;
+        };
+        let painter = ui.painter().with_clip_rect(rect);
+        let r = 5.0;
+        let pts = vec![
+            at + egui::vec2(0.0, -r),
+            at + egui::vec2(r, 0.0),
+            at + egui::vec2(0.0, r),
+            at + egui::vec2(-r, 0.0),
+        ];
+        painter.add(egui::Shape::convex_polygon(
+            pts,
+            crate::theme::color::ACCENT_HIGHLIGHT,
+            egui::Stroke::new(1.0, crate::theme::color::APP),
+        ));
+        painter.text(
+            at + egui::vec2(8.0, -8.0),
+            egui::Align2::LEFT_BOTTOM,
+            "Anchor",
+            egui::FontId::proportional(crate::theme::size::SMALL),
+            crate::theme::color::HEADING,
+        );
     }
 
     /// A ring around the marked point, where it lands in `rect`.

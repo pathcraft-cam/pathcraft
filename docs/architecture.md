@@ -240,6 +240,7 @@ Job { schema: "pathcraft.job/1", $schema }
 ├─ machine: { ref: { id } } | { inline: Machine }   # §5; an inline copy keeps a job portable
 ├─ tools: [{ id, tool: Tool, presets: [FeedPreset] }]   # copied from the user's library
 ├─ parts: [{ id, source: { path, sha256, format }, transform, units_in_file,
+│            anchor,                           # the point its pose is expressed by (D87)
 │            nest_rotations }]                 # the turns nesting may give its instances
 └─ setups: [Setup]
      ├─ id, name
@@ -285,7 +286,14 @@ next one after the job's highest otherwise (`pathcraft_job::job_number`).
   determinant mirrors the part (D43), and the engine reverses windings and arc directions so
   that a mirrored solid stays closed with outward normals. A drawing's transform may only turn
   it about Z, mirror it in its plane, scale it uniformly and move it (its arcs stay circular,
-  its plane level); anything else is `unsupported`.
+  its plane level); anything else is `unsupported`. A part's `anchor` (D87) is the point its
+  pose is expressed by: `file_zero` (the default) or a point of the part's box in its own frame
+  (file coordinates after unit conversion; `min`, `mid` or `max` along each of the file's axes),
+  so it moves and turns with the part. Its position is `M a + t`, where the transform `[M | t]`
+  puts that point; a pose turned about the anchor keeps it there (`part.transform`'s pivot
+  `anchor`, its step `place`, `part.pose`). The anchor only says how the pose is read and typed:
+  `transform` alone places the part, so changing the anchor never moves it, and no plan,
+  program or judged run depends on it (`engine::reuse` leaves it out of its key; `pose_tests`).
 * The **workpiece frame** of a setup is defined by its WCS: `origin` (a stock corner, the stock
   top centre, a point of a part, or an explicit point, all resolved in the job frame) and
   `orientation` (a row-major 3×3 rotation from the job frame), with every rotary joint at 0.
@@ -1733,9 +1741,11 @@ element is shown at length (a program's G-code and Verify tabs), running no comm
 heading (Tools, Parts, a setup's Operations) shows its name and count, since its rows are the list;
 a Program's inspector shows its state, its files and, while export is locked, why: a program is a
 result of its setup, so its inspector changes nothing (`editors/nodes.rs`, `export_tests.rs`). A
-part's inspector holds what describes the part, its pose typed (position and rotation); the tools
-that place it act on the selected part from the Geometry tab (*Place* on the stock, *Arrange*,
-*Lay flat*, *Move / turn*), disabled with the reason without one (`placement.rs`, `arrange.rs`). What
+part's inspector holds what describes the part, its pose typed (position and rotation) and the
+anchor they are typed for (D87, §3): its *Position* is the anchor's, its rotation turns about it, and
+a new anchor, one `job.edit`, never moves the part (`anchor.rs`). The tools that place it act on the
+selected part from the Geometry tab (*Place* on the stock, *Arrange*, *Lay flat*, *Move / turn*),
+disabled with the reason without one (`placement.rs`, `arrange.rs`); they leave the anchor alone. What
 a field, a heading or a group is for is in its tooltip and description (a field's hint first in its
 label's tooltip), and only errors, warnings and states (out of date, switched off, linked or
 changed, unsaved) are lines of their own (`form.rs`, `ribbon_tests.rs`).

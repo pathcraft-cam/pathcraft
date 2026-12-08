@@ -208,12 +208,12 @@ fn a_changed_fields_arrow_resets_it_alone() {
 fn a_point_and_a_list_reset_whole() {
     let mut h = pocket_job();
     click(&mut h, "Part plate");
-    type_into(&mut h, "Move (mm) x", "3");
-    type_into(&mut h, "Move (mm) y", "4");
-    h.get_by_label("Reset Move").hover();
+    type_into(&mut h, "Position (mm) x", "3");
+    type_into(&mut h, "Position (mm) y", "4");
+    h.get_by_label("Reset Position").hover();
     h.run();
-    h.get_by_label_contains("Reset Move: back to x ");
-    click(&mut h, "Reset Move");
+    h.get_by_label_contains("Reset Position: back to x ");
+    click(&mut h, "Reset Position");
     assert_eq!(changed_fields(&h), Vec::<String>::new());
     h.get_by_label(SAVED);
 

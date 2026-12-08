@@ -485,7 +485,7 @@ fn the_button_says_why_it_is_disabled_and_the_modes_exclude_each_other() {
         Some("Select a part first, in the job tree or the 3D view")
     );
     Script::new(&mut h).click("Part block");
-    Script::new(&mut h).type_into("Move (mm) x", "5");
+    Script::new(&mut h).type_into("Position (mm) x", "5");
     assert_eq!(
         reason(&h).as_deref(),
         Some("Apply the part's changed fields first (Apply part)")

@@ -282,6 +282,7 @@ fn command_list_and_describe() {
             "op.remove",
             "op.update",
             "part.import",
+            "part.pose",
             "part.transform",
             "sim.advance",
             "sim.render_png",

@@ -24,6 +24,7 @@
 #![allow(clippy::result_large_err)]
 
 pub mod actions;
+pub mod anchor;
 pub mod arrange;
 pub mod basics;
 mod bottom_panel;
@@ -271,6 +272,8 @@ pub struct Shell {
     geometry_mode: Option<geometry_mode::GeometryMode>,
     /// A part being laid flat by a click on one of its faces (M2e.6).
     lay_flat: Option<lay_flat::LayFlatMode>,
+    /// The anchor points of parts' poses read so far (D87, M2g.15).
+    anchors: anchor::Anchors,
     /// A part being moved and turned with the 3D view's handles (M2e.7).
     move_turn: Option<move_turn::MoveTurnMode>,
     /// The long command under way, and what applies its result (M2e.8, [`busy`]).
@@ -348,6 +351,7 @@ impl Shell {
             prefs: prefs::PrefsState::default(),
             geometry_mode: None,
             lay_flat: None,
+            anchors: anchor::Anchors::default(),
             move_turn: None,
             long: None,
             now: 0.0,
@@ -719,6 +723,8 @@ impl Shell {
                 self.sync_move_turn();
                 // One selection state (M2g.6): the job tree's selection is the view's.
                 self.sync_view_selection();
+                // The selected part's anchor (D87, M2g.15): the view marks it.
+                self.sync_anchor_mark();
                 self.view.ui(ui);
                 // The selected node's menu on a right click in the view (M2f.5), which first
                 // selected what it was on; none while an operation's contours are chosen.
@@ -848,6 +854,8 @@ pub fn apply_style(ctx: &egui::Context) {
 mod a11y_tests;
 #[cfg(test)]
 mod action_tests;
+#[cfg(test)]
+mod anchor_tests;
 #[cfg(test)]
 mod area_tests;
 #[cfg(test)]

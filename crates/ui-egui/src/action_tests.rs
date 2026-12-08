@@ -467,6 +467,14 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     // flat's mode, a click beside the block that runs nothing, Escape, Cancel, and a click on a
     // face that turns it down; Move / turn's (M2e.7). The block is deleted after.
     s.click("Part block");
+    // The block's anchor (D87, M2g.15): each cell, level and File zero one `job.edit`; the
+    // part's editor reads where the anchor is with `part.pose`.
+    // The levels from the top down first, so each one changes the anchor.
+    let levels = crate::anchor::LEVELS.into_iter().rev();
+    for label in levels.chain(crate::anchor::GRID.into_iter().flatten()) {
+        s.click(label);
+    }
+    s.click(crate::anchor::FILE_ZERO);
     s.click("Geometry");
     for label in crate::arrange::STEPS {
         s.click(label);
@@ -942,11 +950,11 @@ fn check_session<'a>(
             );
         }
     }
-    for id in READS
-        .iter()
-        .chain(START.iter())
-        .chain([&crate::actions::REFERENCES, &crate::actions::CUT_REGION])
-    {
+    for id in READS.iter().chain(START.iter()).chain([
+        &crate::actions::REFERENCES,
+        &crate::actions::CUT_REGION,
+        &crate::anchor::POSE,
+    ]) {
         assert!(registry.contains(*id), "{id}");
     }
 
@@ -985,8 +993,16 @@ fn check_session<'a>(
             // Choosing an operation's contours reads the area it would cut (M2d.2), changing
             // nothing.
             let cut_region = id == crate::actions::CUT_REGION;
+            // A part's editor reads where its anchor is (M2g.15), changing nothing.
+            let pose = id == crate::anchor::POSE;
             assert!(
-                READS.contains(&id) || named || follow || on_leave || references || cut_region,
+                READS.contains(&id)
+                    || named
+                    || follow
+                    || on_leave
+                    || references
+                    || cut_region
+                    || pose,
                 "step {:?} ran {id}",
                 step.label
             );

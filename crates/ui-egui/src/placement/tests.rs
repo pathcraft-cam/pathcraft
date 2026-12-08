@@ -466,7 +466,7 @@ fn the_picker_shows_where_the_part_sits() {
     s.click(CENTRE_ON_TOP);
     assert_eq!(selected(s.h), [CENTRE, TOP]);
     // Moved off every place in X by its editor: only its level stays selected.
-    s.type_into("Move (mm) x", "13");
+    s.type_into("Position (mm) x", "13");
     assert!(
         s.h.get_by_label(CENTRE).accesskit_node().is_disabled(),
         "the cells wait for the editor's values"
@@ -612,7 +612,7 @@ fn notices_come_and_go_with_their_condition() {
     let mut s = Script::new(&mut h);
     assert!(notices(s.shell()).is_empty());
     assert!(s.shell().view.notices().is_empty());
-    s.type_into("Move (mm) x", "50");
+    s.type_into("Position (mm) x", "50");
     s.click("Apply part");
     assert_eq!(
         ran(&s),
