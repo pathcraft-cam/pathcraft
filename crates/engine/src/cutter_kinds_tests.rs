@@ -311,8 +311,8 @@ fn the_oracle_is_given_the_tools_a_program_can_call() {
 
 /// The thread mill (M5.43): only `thread` cuts with it. Every other kind refuses it at its
 /// `tool`, with the reason, in the job's validation, in `Context::from_job` and in
-/// `strategy::plan`. A job that only lists one posts the same program, and the oracle is not
-/// given it until it models it (M5.42, `some_operation_takes`).
+/// `strategy::plan`. A job that only lists one posts the same program, and the oracle is
+/// given it (`some_operation_takes`) and accepts it.
 #[test]
 fn every_operation_kind_but_thread_refuses_a_thread_mill_with_the_reason() {
     let mill = json!({

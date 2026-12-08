@@ -276,16 +276,18 @@ pub fn example_job_with(edit: impl Fn(&mut serde_json::Value)) -> serde_json::Va
     v
 }
 
-/// A single-form thread mill for M6 × 1 (crest Ø 4.8, a flat of P/8, neck Ø 3.4 × 12) as a job's
-/// tool entry, ramping at up to 20°: the helix's lead angle on its circle is under 15°.
+/// A single-form thread mill for M6 × 1 (crest Ø 3.2, a flat of P/8, neck Ø 2 × 12) as a job's
+/// tool entry, ramping at up to 20°: the helix's lead angle on its circle (radius 1.4) is
+/// 6.5°. A larger tooth on a smaller circle cuts further past its section on the flanks (the
+/// lead angle, oracle.md §2c): Ø 4.8 on a circle of 0.6 mm is a 0.027 mm gouge.
 pub fn thread_tool_example() -> serde_json::Value {
     serde_json::json!({
         "id": "thread-m6",
         "tool": {
             "number": 2, "name": "M6 x 1 thread mill",
             "cutter": {
-                "kind": "thread_mill", "d": 4.8, "form_angle": 60, "crest_flat": 0.125,
-                "teeth": 1, "neck_d": 3.4, "neck_len": 12
+                "kind": "thread_mill", "d": 3.2, "form_angle": 60, "crest_flat": 0.125,
+                "teeth": 1, "neck_d": 2, "neck_len": 12
             },
             "flute_length": 2, "shank_d": 6, "stickout": 25, "gauge_length": 65,
             "flutes": 3, "center_cutting": false, "max_ramp_angle": 20

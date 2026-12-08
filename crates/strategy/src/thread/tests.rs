@@ -539,3 +539,60 @@ fn curves_left_out_are_reported() {
     let e = run(&t, &ctx(5.0)).unwrap_err();
     assert_eq!(e.code, code::NOTHING_TO_CUT);
 }
+
+/// Every pass of every side, hand and direction cuts the same thread: on each helix,
+/// z − sense·P·φ/2π is the phase anchor `heights.bottom` modulo P, and the targets carry it to
+/// the minor flat's middle (half a pitch from the groove's centre in a nut, on it in a bolt).
+#[test]
+fn every_pass_cuts_one_thread_on_the_targets_phase() {
+    for side in [ThreadSide::Internal, ThreadSide::External] {
+        for hand in [ThreadHand::Right, ThreadHand::Left] {
+            for direction in [CutDirection::Climb, CutDirection::Conventional] {
+                let t = Thread {
+                    hand,
+                    direction,
+                    passes: 3,
+                    ..m6(side)
+                };
+                let mut c = ctx(if side == ThreadSide::Internal {
+                    5.0
+                } else {
+                    6.0
+                });
+                c.tool.max_ramp_angle = Some(45.0);
+                let plan = run(&t, &c).unwrap();
+                let sense = if hand == ThreadHand::Right { 1.0 } else { -1.0 };
+                for ch in &plan.toolpath.chains {
+                    for (k, b) in ch.bends.iter().enumerate() {
+                        let Bend::Arc { center, .. } = b else {
+                            continue;
+                        };
+                        if (center.x - 20.0).abs() > TOL || (center.y - 20.0).abs() > TOL {
+                            continue;
+                        }
+                        for q in [ch.points[k], ch.points[k + 1]] {
+                            let phi = angle(q);
+                            let anchor = (q.z - sense * phi / (2.0 * PI) + 10.0).rem_euclid(1.0);
+                            assert!(
+                                anchor.min(1.0 - anchor) < 1e-9,
+                                "{side:?} {hand:?} {direction:?}: {anchor}"
+                            );
+                        }
+                    }
+                }
+                let targets = targets(&t, &c).unwrap();
+                assert_eq!(targets.len(), 1);
+                let g = targets[0];
+                assert_eq!((g.curve, g.x, g.y), (1, 20.0, 20.0));
+                let c0 = c.tool.cutter.thread_form().unwrap().crest_height(0);
+                let want = match side {
+                    ThreadSide::Internal => -10.0 + c0 + 0.5,
+                    ThreadSide::External => -10.0 + c0,
+                };
+                assert!((g.phase_z - want).abs() < 1e-12);
+                assert!((g.z_lo - (-10.0 + c0 - 0.5)).abs() < 1e-12);
+                assert_eq!(g.z_hi, 0.0);
+            }
+        }
+    }
+}

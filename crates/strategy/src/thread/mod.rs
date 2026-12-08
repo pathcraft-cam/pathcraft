@@ -326,6 +326,82 @@ impl Path {
     }
 }
 
+/// One thread an operation cuts, as the verifier is given it (oracle.md §2c item 4): the
+/// ISO 68-1 thread of the job's `major_d`, `pitch`, `hand` and `side` about the axis through
+/// (`x`, `y`) parallel to +Z, from `z_lo` to `z_hi`, in the workpiece frame. `phase_z` is the
+/// height at which the middle of the minor-diameter flat lies on the +X half-plane: the
+/// operation's phase anchor (every pass's tip passes `heights.bottom`, modulo P, at angle 0)
+/// carried to the tooth's centre plane, the groove's centre: half a pitch away from the flat
+/// in a nut, on it in a bolt. `z_lo` lies half a pitch below the lowest tooth's centre plane
+/// with the tip at `heights.bottom` (the thread's runout below its last full groove), `z_hi`
+/// at `heights.top`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ThreadTarget {
+    /// The curve the thread is cut at.
+    pub curve: usize,
+    pub x: f64,
+    pub y: f64,
+    pub major_d: f64,
+    pub pitch: f64,
+    pub hand: ThreadHand,
+    pub side: ThreadSide,
+    pub z_lo: f64,
+    pub z_hi: f64,
+    pub phase_z: f64,
+}
+
+/// The threads the operation `t` cuts ([`ThreadTarget`]), one per circle it threads, after
+/// every check of [`Strategy::plan`] (an operation that does not plan has none).
+pub fn targets(t: &Thread, ctx: &Context) -> Result<Vec<ThreadTarget>, StrategyError> {
+    t.targets_of(ctx)
+}
+
+trait Targets {
+    fn targets_of(&self, ctx: &Context) -> Result<Vec<ThreadTarget>, StrategyError>;
+}
+
+impl Targets for Thread {
+    fn targets_of(&self, ctx: &Context) -> Result<Vec<ThreadTarget>, StrategyError> {
+        self.plan(ctx)?;
+        let profile = IsoProfile::new(self.major_d, self.pitch);
+        let mill = Mill::of(ctx, &profile)?;
+        let p = self.pitch;
+        let top = ctx.heights.top.unwrap_or(ctx.stock.max.z);
+        let Some(bottom) = ctx.heights.bottom else {
+            return Ok(Vec::new());
+        };
+        let c0 = mill.form.crest_height(0);
+        let phase_z = match self.side {
+            ThreadSide::Internal => bottom + c0 + p / 2.0,
+            ThreadSide::External => bottom + c0,
+        };
+        let (found, _) = circles(self, ctx)?;
+        Ok(found
+            .iter()
+            .map(|c| ThreadTarget {
+                curve: c.index,
+                x: c.x,
+                y: c.y,
+                major_d: self.major_d,
+                pitch: p,
+                hand: self.hand,
+                side: self.side,
+                z_lo: bottom + c0 - p / 2.0,
+                z_hi: top,
+                phase_z,
+            })
+            .collect())
+    }
+}
+
+/// The angle (radians from +X) where a pass starts whose tip starts `above` mm above the phase
+/// anchor and moves along the axis by `sense` × P per counter-clockwise turn (+1 for a
+/// right-handed helix): the tip passes the anchor's height, modulo P, at angle 0.
+pub fn start_angle(above: f64, pitch: f64, sense: f64) -> f64 {
+    let frac = (above / pitch).rem_euclid(1.0);
+    sense * 2.0 * std::f64::consts::PI * frac
+}
+
 /// The point at angle `phi` (radians from +X) on the circle of radius `r` about (`cx`, `cy`),
 /// at height `z`.
 fn on_circle(cx: f64, cy: f64, r: f64, phi: f64, z: f64) -> Vec3 {
@@ -626,44 +702,49 @@ impl Strategy for Thread {
                 let (z_start, z_end) = if rises { (z_lo, z_hi) } else { (z_hi, z_lo) };
                 let dir = if rises { 1.0 } else { -1.0 };
                 let turn = if ccw { 1.0 } else { -1.0 };
-                let phi_end = turn * 2.0 * std::f64::consts::PI * turns;
+                // The phase anchor: the tip passes `bottom` (mod P) on the +X half-plane, so
+                // every pass and every circle cuts the same thread ([`targets`]).
+                let phi0 = start_angle(z_start - bottom, p, dir * turn);
+                let phi_end = phi0 + turn * 2.0 * std::f64::consts::PI * turns;
+                let (u0x, u0y) = (m::cos(phi0), m::sin(phi0));
                 let scale = match side {
                     ThreadSide::Internal => c / (c + r),
                     ThreadSide::External => c / (c - r),
                 };
                 let mut path = Path::default();
-                let s = on_circle(ox, oy, c, 0.0, z_start);
+                let s = on_circle(ox, oy, c, phi0, z_start);
                 let e = on_circle(ox, oy, c, phi_end, z_end);
                 let (u1x, u1y) = (m::cos(phi_end), m::sin(phi_end));
                 match side {
                     ThreadSide::Internal => {
-                        // From the axis on the half circle about (c/2, 0), in the helix's sense.
+                        // From the axis on the half circle about the middle of its way to the
+                        // helix's start, in the helix's sense.
                         path.points.push(Vec3::new(ox, oy, z_start - dir * dz_lead));
-                        let (mx, my) = (ox + lead_r, oy);
+                        let (mx, my) = (ox + lead_r * u0x, oy + lead_r * u0y);
                         let mid = on_circle(
                             mx,
                             my,
                             lead_r,
-                            -turn * std::f64::consts::FRAC_PI_2,
+                            phi0 - turn * std::f64::consts::FRAC_PI_2,
                             z_start - dir * dz_lead / 2.0,
                         );
                         path.arc(mid, mx, my, ccw, scale);
                         path.arc(s, mx, my, ccw, scale);
                     }
                     ThreadSide::External => {
-                        // From beyond the boss on the half circle about (c + lead_r, 0),
-                        // against the helix's sense.
-                        let (mx, my) = (ox + c + lead_r, oy);
+                        // From beyond the boss on the half circle about c + lead_r out along the
+                        // helix's start, against the helix's sense.
+                        let (mx, my) = (ox + (c + lead_r) * u0x, oy + (c + lead_r) * u0y);
                         path.points.push(Vec3::new(
-                            ox + c + 2.0 * lead_r,
-                            oy,
+                            ox + (c + 2.0 * lead_r) * u0x,
+                            oy + (c + 2.0 * lead_r) * u0y,
                             z_start - dir * dz_lead,
                         ));
                         let mid = on_circle(
                             mx,
                             my,
                             lead_r,
-                            -turn * std::f64::consts::FRAC_PI_2,
+                            phi0 - turn * std::f64::consts::FRAC_PI_2,
                             z_start - dir * dz_lead / 2.0,
                         );
                         path.arc(mid, mx, my, !ccw, scale);
@@ -686,7 +767,13 @@ impl Strategy for Thread {
                     let q = if k == n {
                         e
                     } else {
-                        on_circle(ox, oy, c, phi_end * f, z_start + (z_end - z_start) * f)
+                        on_circle(
+                            ox,
+                            oy,
+                            c,
+                            phi0 + (phi_end - phi0) * f,
+                            z_start + (z_end - z_start) * f,
+                        )
                     };
                     path.arc(q, ox, oy, ccw, scale);
                 }

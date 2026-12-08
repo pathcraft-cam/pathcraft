@@ -1,9 +1,10 @@
 //! The `thread` kind (M5.44) through the engine: a plate whose holes are drilled and then
 //! threaded M6 × 1 plans, links and passes `ir::validate` (`toolpath.generate`); its posted
 //! program cuts each hole on helical G2/G3 moves one pitch per turn, never below
-//! `heights.bottom`. Until the verifier models a thread mill (M5.42) it is not given one, and
-//! `job.run` says so at the operation that calls it and writes nothing. The strategy's
-//! errors arrive located at their fields.
+//! `heights.bottom`. `job.run` verifies a drilled and threaded block against its model and the
+//! M6 × 1 thread the oracle is given (oracle.md §2c) and passes; a part derived from a drawing
+//! has no thread, and the run says so at `verify_part`. The strategy's errors arrive located
+//! at their fields.
 
 use crate::tests::ctx_with;
 use crate::*;
@@ -147,7 +148,7 @@ fn the_program_cuts_each_hole_on_a_rising_helix() {
         .collect();
     assert!(!arcs.is_empty(), "{text}");
     assert!(arcs.iter().all(|l| l.starts_with("G3 ")), "{text}");
-    // The helix's arcs about the hole's axis (radius 0.6) rise one pitch per turn: track the
+    // The helix's arcs about the hole's axis (radius 1.4) rise one pitch per turn: track the
     // modal position to measure each arc's angle.
     let (mut x, mut y, mut z) = (0.0, 0.0, 0.0);
     let mut helical = 0;
@@ -159,7 +160,7 @@ fn the_program_cuts_each_hole_on_a_rising_helix() {
         );
         if l.starts_with("G3") {
             let (i, j) = (word(l, 'I').unwrap_or(0.0), word(l, 'J').unwrap_or(0.0));
-            if ((i * i + j * j).sqrt() - 0.6).abs() < 2e-3 {
+            if ((i * i + j * j).sqrt() - 1.4).abs() < 2e-3 {
                 let (cx, cy) = (x + i, y + j);
                 let a0 = pathcraft_geom::m::atan2(y - cy, x - cx);
                 let a1 = pathcraft_geom::m::atan2(ny - cy, nx - cx);
@@ -189,31 +190,23 @@ fn the_program_cuts_each_hole_on_a_rising_helix() {
     assert_eq!(exits, 2, "{text}");
 }
 
-/// The verifier does not judge a thread mill yet (roadmap M5.42) and is not given one: the run
-/// says so at the operation that calls it, rather than blocking on an unknown tool, and writes
-/// nothing; the check comes before the choice of the part it would verify against.
+/// A part derived from a drawing has no thread to judge one against (the reference derives
+/// none): the run says what it needs at the setup's `verify_part`, and writes nothing.
 #[test]
-fn until_the_verifier_judges_thread_mills_the_run_says_so() {
-    {
-        let f = files(|_| {});
-        let e = call(&f, "job.run").unwrap_err();
-        assert_eq!(e.code, "unsupported", "{e}");
-        assert!(
-            e.message
-                .contains("the verifier does not judge a thread mill yet"),
-            "{e}"
-        );
-        assert_eq!(
-            e.location,
-            Some(Location::File {
-                path: "j/job.json".into(),
-                pointer: Some("/setups/0/operations/1/tool".into()),
-                line: None,
-                column: None
-            }),
-            "{e}"
-        );
-    }
+fn a_thread_needs_a_verify_part() {
+    let e = call(&files(|_| {}), "job.run").unwrap_err();
+    assert_eq!(e.code, "unsupported", "{e}");
+    assert!(e.message.contains("threaded part"), "{e}");
+    assert_eq!(
+        e.location,
+        Some(Location::File {
+            path: "j/job.json".into(),
+            pointer: Some("/setups/0/verify_part".into()),
+            line: None,
+            column: None
+        }),
+        "{e}"
+    );
 }
 
 #[test]
@@ -270,5 +263,150 @@ fn the_strategys_errors_arrive_at_their_fields() {
             .any(|d| d.code == "unsupported" && d.message.contains("own arcs")),
         "{:#?}",
         e.diagnostics
+    );
+}
+
+/// A 20 × 20 × 15 block (in the job frame, from z = 0 to 15) with a blind hole of radius `r`,
+/// 12 deep from the top, at (10, 10): the hole a circumscribed 256-gon with a flat floor, so
+/// the mesh's bore holds the true circle.
+fn bored_block(r: f64) -> pathcraft_mesh::Mesh {
+    use pathcraft_geom::Vec3;
+    use pathcraft_geom::m;
+    use std::f64::consts::PI;
+    let (cx, cy, top, floor) = (10.0, 10.0, 15.0, 3.0);
+    let n = 256usize;
+    let rc = r / m::cos(PI / n as f64);
+    let ring = |rad: Option<f64>, z: f64| -> Vec<Vec3> {
+        (0..n)
+            .map(|k| {
+                let th = 2.0 * PI * k as f64 / n as f64;
+                let (c, s) = (m::cos(th), m::sin(th));
+                let t = rad.unwrap_or_else(|| 10.0 / c.abs().max(s.abs()));
+                Vec3::new(cx + t * c, cy + t * s, z)
+            })
+            .collect()
+    };
+    let mut verts = Vec::new();
+    verts.extend(ring(Some(rc), top));
+    verts.extend(ring(Some(rc), floor));
+    verts.extend(ring(None, top));
+    verts.extend(ring(None, 0.0));
+    verts.push(Vec3::new(cx, cy, floor));
+    verts.push(Vec3::new(cx, cy, 0.0));
+    let (ti, bi, to, bo, fc, bc) = (0, n, 2 * n, 3 * n, 4 * n, 4 * n + 1);
+    let q = |a: usize| a as u32;
+    let mut tris: Vec<[u32; 3]> = Vec::new();
+    for k in 0..n {
+        let k1 = (k + 1) % n;
+        tris.push([q(ti + k), q(to + k), q(to + k1)]);
+        tris.push([q(ti + k), q(to + k1), q(ti + k1)]);
+        tris.push([q(bo + k), q(bo + k1), q(to + k1)]);
+        tris.push([q(bo + k), q(to + k1), q(to + k)]);
+        tris.push([q(bi + k), q(ti + k1), q(bi + k1)]);
+        tris.push([q(bi + k), q(ti + k), q(ti + k1)]);
+        tris.push([q(fc), q(bi + k), q(bi + k1)]);
+        tris.push([q(bc), q(bo + k1), q(bo + k)]);
+    }
+    pathcraft_mesh::Mesh::new(verts, tris).unwrap()
+}
+
+/// M5.44 end to end: a 20 × 20 × 15 block whose 4.92 mm hole (drawn at the minor diameter,
+/// 4.9175 mm) is drilled to −12 with a 4.9 mm drill and threaded M6 × 1 right-hand down to −10
+/// with the single-form thread mill, climbing; `job.run` generates, posts and verifies it
+/// against the drilled block (`verify_part`) and the M6 × 1 thread the oracle is given
+/// (oracle.md §2c): it passes with no gouge and no neck or shank contact, and the program is
+/// written. The one case the suite affords (the thread check takes seconds).
+#[test]
+fn an_m6_internal_thread_generates_posts_and_verifies() {
+    let dxf = crate::corpus_tests::dxf(
+        4,
+        &[vec![
+            (0.0, 0.0, 0.0),
+            (20.0, 0.0, 0.0),
+            (20.0, 20.0, 0.0),
+            (0.0, 20.0, 0.0),
+        ]],
+        &[(10.0, 10.0, 2.46)],
+    )
+    .into_bytes();
+    let stl = pathcraft_mesh::stl::write_binary(&bored_block(2.45));
+    let job = json!({
+        "schema": "pathcraft.job/1",
+        "meta": { "name": "M6 x 1 tapped block" },
+        "machine": { "ref": { "id": "generic-grbl-300x300" } },
+        "tools": [
+            {
+                "id": "drill",
+                "tool": {
+                    "number": 1, "name": "4.9 mm flat (minor diameter)",
+                    "cutter": { "kind": "flat", "d": 4.9 },
+                    "flute_length": 20, "shank_d": 4.9, "stickout": 30, "gauge_length": 70,
+                    "flutes": 2, "center_cutting": true
+                }
+            },
+            crate::commands::job::thread_tool_example()
+        ],
+        "parts": [
+            {
+                "id": "plate",
+                "source": { "path": "plate.dxf", "sha256": sha256::hex(&dxf), "format": "dxf" },
+                "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 15]]
+            },
+            {
+                "id": "tapped",
+                "source": { "path": "tapped.stl", "sha256": sha256::hex(&stl), "format": "stl" }
+            }
+        ],
+        "setups": [{
+            "id": "top",
+            "stock": {
+                "shape": { "box": { "min": [0, 0, 0], "max": [20, 20, 15] } },
+                "material": "aluminium"
+            },
+            "wcs": {
+                "register": "G54",
+                "origin": { "stock_corner": { "x": "min", "y": "min", "z": "top" } }
+            },
+            "verify_part": "tapped",
+            "operations": [
+                {
+                    "id": "drill", "tool": "drill", "geometry": { "part": "plate" },
+                    "kind": { "drill": { "cycle": { "peck": { "depth": 3 } } } },
+                    "feeds": { "rpm": 18000, "cut": 1000, "plunge": 300 },
+                    "heights": { "bottom": -12 }
+                },
+                {
+                    "id": "thread", "tool": "thread-m6", "geometry": { "part": "plate" },
+                    "kind": { "thread": { "major_d": 6, "pitch": 1 } },
+                    "feeds": { "rpm": 12000, "cut": 600, "plunge": 300 },
+                    "heights": { "bottom": -10 }
+                }
+            ]
+        }]
+    });
+    let files = vec![
+        ("j/plate.dxf", dxf),
+        ("j/tapped.stl", stl),
+        ("j/job.json", serde_json::to_vec_pretty(&job).unwrap()),
+    ];
+    let v = call(&files, "job.run").unwrap_or_else(|e| panic!("{e}\n{:#?}", e.diagnostics));
+    let r = &v["value"]["report"];
+    assert_eq!(r["pass"], json!(true), "{r:#}");
+    let m = &r["metrics"];
+    assert_eq!(m["max_gouge_mm"], json!(0.0), "{r:#}");
+    let findings = r["findings"].as_array().unwrap();
+    for code in ["gouge", "shank_contact", "ramp_angle", "unknown_tool"] {
+        assert!(
+            !findings.iter().any(|f| f["code"] == json!(code)),
+            "{code}: {r:#}"
+        );
+    }
+    // Both tools' files are written, the thread mill's with its helices.
+    let written = v["value"]["files"].as_array().unwrap();
+    assert_eq!(written.len(), 2, "{v:#}");
+    assert!(
+        written[1]["text"].as_str().unwrap().contains("G3 "),
+        "{}",
+        written[1]["text"]
     );
 }

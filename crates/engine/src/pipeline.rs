@@ -947,8 +947,9 @@ fn verification_part(
                 )
                 .at(at("/verify_part")));
             }
-            // Nor has it a thread to judge a thread against (M5.44; the reference profile comes
-            // with the thread's verification, roadmap M5.42 and M5.46).
+            // Nor has it a thread (the reference derives none): the oracle judges a thread
+            // against the analytic thread it is given (`thread_specs`) inside its ring, and
+            // against the part's model everywhere else.
             if let Some(o) = s
                 .operations
                 .iter()
@@ -1134,31 +1135,6 @@ pub(crate) fn verify_input(
         .setups
         .get(setup)
         .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no setup"))?;
-    // A tool the verifier is not given (`some_operation_takes`: the thread mill, until the
-    // oracle sweeps it, roadmap M5.42) would block the program as an unknown tool; say why
-    // instead, at the operation that calls it (golden rule 2).
-    for (j, op) in s.operations.iter().enumerate().filter(|(_, o)| o.enabled) {
-        if let Some(t) = job.tool(&op.tool)
-            && !pathcraft_job::some_operation_takes(&t.tool.cutter)
-        {
-            return Err(CommandError::new(
-                code::UNSUPPORTED,
-                format!(
-                    "operation `{}` ({}) cuts with tool `{}` (T{}), a {}, and the verifier does \
-                     not judge a {} yet (its sweep comes with roadmap M5.42): the program is not \
-                     verified, so it is not written. `toolpath.generate` plans and checks the \
-                     toolpath without it",
-                    op.id,
-                    op.kind.name(),
-                    op.tool,
-                    t.tool.number,
-                    t.tool.cutter.kind_name(),
-                    t.tool.cutter.kind_name()
-                ),
-            )
-            .at(loaded.locate(&format!("/setups/{setup}/operations/{j}/tool"))));
-        }
-    }
     // A laser setup: the head against the stock, and the burns against the drawing
     // (`laser::laser_input`), never a part derived from cuts.
     let laser = crate::laser::is_laser_setup(s);
@@ -1480,6 +1456,67 @@ pub(crate) fn cycle_time(
     }
 }
 
+/// The threads setup `setup`'s enabled `thread` operations cut, as the oracle judges them
+/// (oracle.md §2c item 4): one per threaded circle, from the job's thread data and the
+/// operation's phase anchor (`strategy::thread::targets`), its axis along +Z (the strategy
+/// refuses any other). Empty for a setup without threads.
+pub(crate) fn thread_specs(
+    ctx: &Ctx,
+    loaded: &Loaded,
+    setup: usize,
+    parts: &BTreeMap<String, PartGeom>,
+) -> Result<Vec<pathcraft_oracle::thread::ThreadSpec>, CommandError> {
+    use pathcraft_oracle::thread::Hand;
+    use pathcraft_oracle::thread::ThreadKind;
+    let job = &loaded.job;
+    let Some(s) = job.setups.get(setup) else {
+        return Ok(Vec::new());
+    };
+    let bbox = |id: &str| -> Option<Aabb3> { parts.get(id).map(PartGeom::bbox) };
+    let mut out = Vec::new();
+    for (j, op) in s.operations.iter().enumerate() {
+        let pathcraft_job::OpKind::Thread(t) = &op.kind else {
+            continue;
+        };
+        if !op.enabled {
+            continue;
+        }
+        ctx.checkpoint()?;
+        let fail = |e: StrategyError| strategy_error(loaded, e);
+        let mut c = Context::from_job(job, setup, j, &bbox).map_err(fail)?;
+        c.cancel = ctx.cancel.clone();
+        if let Some(p) = op_part(job, op).and_then(|id| parts.get(id)) {
+            c.planar = planar_in_workpiece(p, c.wcs_origin).map_err(|e| {
+                CommandError::new(
+                    code::INVALID_JOB,
+                    format!("the drawing in the workpiece frame: {e}"),
+                )
+                .at(loaded.locate(&format!("{}/geometry/part", c.op_pointer)))
+            })?;
+        }
+        for g in pathcraft_strategy::thread::targets(t, &c).map_err(fail)? {
+            out.push(pathcraft_oracle::thread::ThreadSpec {
+                axis_point: [g.x, g.y, 0.0],
+                axis_dir: [0.0, 0.0, 1.0],
+                major_d: g.major_d,
+                pitch: g.pitch,
+                hand: match g.hand {
+                    pathcraft_job::ThreadHand::Right => Hand::Right,
+                    pathcraft_job::ThreadHand::Left => Hand::Left,
+                },
+                kind: match g.side {
+                    pathcraft_job::ThreadSide::Internal => ThreadKind::Internal,
+                    pathcraft_job::ThreadSide::External => ThreadKind::External,
+                },
+                z_lo: g.z_lo,
+                z_hi: g.z_hi,
+                phase_z: g.phase_z,
+            });
+        }
+    }
+    Ok(out)
+}
+
 /// Generate, post and verify one setup (`job.run`, `sim.render_png`).
 pub(crate) fn check_setup(
     ctx: &Ctx,
@@ -1515,7 +1552,10 @@ pub(crate) fn check_setup(
     let files: Vec<(u32, String)> = posted.into_iter().map(|f| (f.tool, f.text)).collect();
     let judged = match crate::laser::laser_input(loaded, machine, g.setup_index, &g.parts)? {
         Some(laser) => crate::verified::judge_laser(files, &input, &laser, &ctx.cancel)?,
-        None => crate::verified::judge(files, &input, &spans, &ctx.cancel)?,
+        None => {
+            let threads = thread_specs(ctx, loaded, g.setup_index, &g.parts)?;
+            crate::verified::judge_threads(files, &input, &spans, &threads, &ctx.cancel)?
+        }
     };
     ctx.checkpoint()?;
     g.diagnostics.push(note);
