@@ -159,15 +159,29 @@ impl<'a> Reader<'a> {
     }
 
     /// The check [`read`] makes at the end of the text, as if the text ended here: an opening
-    /// `%` without its closing `%` is an error.
+    /// `%` without its closing `%` is an error, and so is a program without an end word where
+    /// the profile requires one (`end_required`).
     pub fn check_end(&self) -> Result<(), Diagnostic> {
-        self.pct.finish()
+        self.pct.finish()?;
+        if self.profile.end_required && !self.it.ended {
+            return Err(Diagnostic::new(
+                code::E_UNSUPPORTED,
+                self.lines.line(),
+                1,
+                format!(
+                    "the program ends without a program end word: whether a file may end so \
+                     is not decided for {}",
+                    self.profile.id
+                ),
+            ));
+        }
+        Ok(())
     }
 
     /// The program read so far, as [`read`] of the text cut here returns it: the end-of-text
     /// check, then the events and warnings.
     pub fn finish(self) -> Result<Program, Diagnostic> {
-        self.pct.finish()?;
+        self.check_end()?;
         Ok(Program {
             axis_set: self.it.axis_set,
             events: self.it.events,

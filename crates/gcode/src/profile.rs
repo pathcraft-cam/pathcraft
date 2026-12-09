@@ -123,6 +123,12 @@ pub struct Profile {
     pub g_refused: &'static [(u16, &'static str)],
     /// The same for M codes (M30 = 300).
     pub m_refused: &'static [(u16, &'static str)],
+    /// A program that ends without a program end word (M2/M30) fails at its last line
+    /// (`E-UNSUPPORTED`). On where the controller documents no end word, so that a file
+    /// without one is not accepted silently: whether such a file is safe to run is the
+    /// owner's decision for that controller (Smoothieware: D101). While the profile also
+    /// refuses M2 and M30, it passes no program.
+    pub end_required: bool,
 }
 
 const SMO_UNLISTED: &str = "not in Smoothieware's list of supported codes";
@@ -221,6 +227,7 @@ impl Profile {
             arc_r: true,
             g_refused: &[],
             m_refused: &[],
+            end_required: false,
         }
     }
 
@@ -300,7 +307,12 @@ impl Profile {
     ///   (`W-G28`): G28 parks or homes by a setting (SMO-GRBL, SMO-G28).
     /// - Not listed, so errors: G40, G49, G80, G90.1, G91.1, G93, G95, G61, G61.1, G64, G98,
     ///   G99, M0, M1, M2, M4, M6, M7, M8, M60 (SMO). **M30 is an error**: it deletes a file
-    ///   from the SD card (SMO). The profile has no program end word.
+    ///   from the SD card (SMO). So the documentation has no program end word, and whether a
+    ///   file may end without one is an open owner question (D101): until its answer, a
+    ///   program without an end word fails too (`end_required`), and the profile passes no
+    ///   program. The answer is one switch: `end_required` off, or an end word taken out of
+    ///   `SMOOTHIEWARE_M_REFUSED`. Whether the preamble carries G40 and G80 is open too
+    ///   (D102): both are entries of `SMOOTHIEWARE_G_REFUSED`.
     /// - G30 is an error: it probes (SMO-G30). G53 is an error: it acts on "the directly
     ///   following G0/G1", which may be the next line (SMO). T is an error: it selects the
     ///   tool "for the commands that follow" and "is not compatible with the G-code spec" (SMO).
@@ -347,6 +359,7 @@ impl Profile {
             arc_r: true,
             g_refused: SMOOTHIEWARE_G_REFUSED,
             m_refused: SMOOTHIEWARE_M_REFUSED,
+            end_required: true,
             ..Profile::rs274ngc()
         }
     }
@@ -381,6 +394,8 @@ impl Profile {
             arc_r: false,
             g_refused: MAKERA_G_REFUSED,
             m_refused: MAKERA_M_REFUSED,
+            // M30 is the documented end; a file without it reads as on the other profiles.
+            end_required: false,
             ..Profile::smoothieware()
         }
     }
