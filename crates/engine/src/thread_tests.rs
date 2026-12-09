@@ -417,22 +417,23 @@ fn an_m6_internal_thread_generates_posts_and_verifies() {
     );
 }
 
-/// The two readings of the thread's contract (architecture §3 `thread`) agree: the threads the
-/// reference derives from the job for the verifier (`pipeline::thread_specs`) and the targets
-/// the strategy cuts to (`strategy::thread::targets`), on the M6 × 1 tapped block: the axis,
-/// size, pitch, hand, side, Z range and phase (modulo the pitch).
-#[test]
-fn the_reference_and_the_strategy_agree_on_the_thread() {
-    let files = m6_block_files();
-    let ctx = ctx_with(&files);
+/// Asserts that the two readings of the thread's contract (architecture §3 `thread`) agree on
+/// `files`' job: the threads the reference derives from the job for the verifier
+/// (`pipeline::thread_specs`) and the targets the strategy cuts to
+/// (`strategy::thread::targets`), one for one in the order of their axes: the axis, size,
+/// pitch, hand, side, Z range and phase (modulo the pitch). Returns the threads.
+fn assert_readings_agree(
+    files: &[(&'static str, Vec<u8>)],
+) -> Vec<pathcraft_oracle::thread::ThreadSpec> {
+    let ctx = ctx_with(files);
     let source = crate::load::JobSource {
         path: Some("j/job.json".into()),
         job: None,
         session: false,
     };
     let loaded = crate::load::load_job(&ctx, &source).unwrap();
-    let g = pipeline::generate(&ctx, &loaded, None).unwrap();
-    let specs = pipeline::thread_specs(&loaded, g.setup_index, &g.context, &g.parts).unwrap();
+    let g = pipeline::generate(&ctx, &loaded, None).unwrap_or_else(|e| panic!("{e}"));
+    let mut specs = pipeline::thread_specs(&loaded, g.setup_index, &g.context, &g.parts).unwrap();
     let job = &loaded.job;
     let (j, op, t) = job.setups[0]
         .operations
@@ -449,8 +450,9 @@ fn the_reference_and_the_strategy_agree_on_the_thread() {
         .and_then(|id| g.parts.get(id))
         .unwrap();
     c.planar = pipeline::planar_in_workpiece(part, c.wcs_origin).unwrap();
-    let targets = pathcraft_strategy::thread::targets(t, &c).unwrap();
-    assert_eq!(specs.len(), 1);
+    let mut targets = pathcraft_strategy::thread::targets(t, &c).unwrap();
+    specs.sort_by(|a, b| a.axis_point[0].total_cmp(&b.axis_point[0]));
+    targets.sort_by(|a, b| a.x.total_cmp(&b.x));
     assert_eq!(targets.len(), specs.len());
     for (s, g) in specs.iter().zip(&targets) {
         let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
@@ -482,5 +484,83 @@ fn the_reference_and_the_strategy_agree_on_the_thread() {
         );
         let phase = (s.phase_z - g.phase_z).rem_euclid(g.pitch);
         assert!(phase.min(g.pitch - phase) < 1e-9, "{s:?} {g:?}");
+    }
+    specs
+}
+
+/// The reference and the strategy agree on the M6 × 1 tapped block's internal thread.
+#[test]
+fn the_reference_and_the_strategy_agree_on_the_thread() {
+    let specs = assert_readings_agree(&m6_block_files());
+    assert_eq!(specs.len(), 1);
+    assert_eq!(
+        specs[0].kind,
+        pathcraft_oracle::thread::ThreadKind::Internal
+    );
+}
+
+/// The reference and the strategy agree on external threads, whose phase differs from a
+/// hole's by half a pitch: a 40 × 20 plate drawn with two Ø 5.99 bosses at (10, 10) and
+/// (30, 10), a Ø 3 circle between them and the outline, threaded M6 × 1 left-hand, conventional,
+/// on `diameters` [5.9, 6.01]. Both readings skip the Ø 3 circle (outside `diameters`) and the
+/// outline (no full circle) and thread the two bosses.
+#[test]
+fn the_reference_and_the_strategy_agree_on_external_threads() {
+    let dxf = crate::corpus_tests::dxf(
+        4,
+        &[vec![
+            (0.0, 0.0, 0.0),
+            (40.0, 0.0, 0.0),
+            (40.0, 20.0, 0.0),
+            (0.0, 20.0, 0.0),
+        ]],
+        &[(10.0, 10.0, 2.995), (20.0, 10.0, 1.5), (30.0, 10.0, 2.995)],
+    )
+    .into_bytes();
+    // The example tool's teeth reach only 0.6 mm past its neck, too short for a boss; a
+    // Ø 6.4 head on the same neck reaches 2.2 mm, its teeth 3 mm long.
+    let mut tool = crate::commands::job::thread_tool_example();
+    tool["tool"]["cutter"]["d"] = json!(6.4);
+    tool["tool"]["flute_length"] = json!(3);
+    let job = json!({
+        "schema": "pathcraft.job/1",
+        "meta": { "name": "M6 x 1 bosses" },
+        "machine": { "ref": { "id": "generic-grbl-300x300" } },
+        "tools": [tool],
+        "parts": [{
+            "id": "plate",
+            "source": { "path": "plate.dxf", "sha256": sha256::hex(&dxf), "format": "dxf" },
+            "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 15]]
+        }],
+        "setups": [{
+            "id": "top",
+            "stock": {
+                "shape": { "box": { "min": [0, 0, 0], "max": [40, 20, 15] } },
+                "material": "aluminium"
+            },
+            "wcs": {
+                "register": "G54",
+                "origin": { "stock_corner": { "x": "min", "y": "min", "z": "top" } }
+            },
+            "operations": [{
+                "id": "thread", "tool": "thread-m6", "geometry": { "part": "plate" },
+                "kind": { "thread": {
+                    "major_d": 6, "pitch": 1, "side": "external", "hand": "left",
+                    "direction": "conventional", "diameters": [5.9, 6.01]
+                } },
+                "feeds": { "rpm": 12000, "cut": 600, "plunge": 300 },
+                "heights": { "bottom": -8 }
+            }]
+        }]
+    });
+    let files = vec![
+        ("j/plate.dxf", dxf),
+        ("j/job.json", serde_json::to_vec_pretty(&job).unwrap()),
+    ];
+    let specs = assert_readings_agree(&files);
+    assert_eq!(specs.len(), 2, "{specs:?}");
+    for s in &specs {
+        assert_eq!(s.kind, pathcraft_oracle::thread::ThreadKind::External);
+        assert_eq!(s.hand, pathcraft_oracle::thread::Hand::Left);
     }
 }
