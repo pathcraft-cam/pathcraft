@@ -842,11 +842,14 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
      each with its own evaluation budget, in parallel and merged in ray order, so the report
      does not depend on the threads.
    - **Leftover** (Z rays). Stock outside the part, beyond the allowance, is leftover when it
-     lies more than `tol.leftover` from the surface, measured as the axial distance times
-     `cos λ`, never overstated.
-   - **Not yet excused.** The achievable surface of `W` closed by the tooth's section is not
-     applied until M5.42b: a tooth whose crest does not fill the ISO root leaves its corners as
-     reported leftover (a warning).
+     lies more than `tol.leftover` from the target, measured in the thread's axial half-plane
+     times `cos λ₁`, never overstated. Where a thread decides, the target is its achievable
+     surface (M5.52, `oracle/src/thread_achievable.rs`): the groove the teeth of the program's
+     thread mills can reach, the morphological opening of the groove by each tooth's section
+     in the half-plane (erosion, then dilation). Stock in the root's corners that a crest
+     narrower or rounder than the ISO root cannot reach lies above it and is not leftover;
+     below it, leftover is measured to it, which is never more than the axial distance to the
+     wall. It is sampled at `P/2000` along the period, an error of at most 0.0004·P.
    - **Coverage** counts the region's columns inside the stock, by area, with the main grid's
      cells; a column is covered when no ray finds it gouged and it holds no leftover. The
      removed volume is the Z rays'.
