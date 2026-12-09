@@ -36,6 +36,9 @@
 //!   parity (a counter crossed by another letter's stroke) are refused, naming the hole's
 //!   curve, the other and a point of contact, since the union could not tell whether the
 //!   counter stays open. Overlapping holes join as one hole.
+//! - A curve whose whole extent lies within the touch tolerance is refused (`invalid_value`):
+//!   it cannot be read at that tolerance. A larger one that snapping still collapses onto an
+//!   earlier curve lay within the tolerance of it everywhere and is absorbed.
 //! - A curve that crosses or touches itself is refused: two of its segments meet away from a
 //!   shared vertex, or two of its points lie within [`CURVE_TOUCH_MM`] and more than four
 //!   times that apart along the curve (a slit or neck narrower than the tolerance; a finely
@@ -778,6 +781,12 @@ fn union_group(rings: &[Ring], idx: &[usize], at: &str) -> Result<Vec<(usize, Po
                 kept.push(cur);
             }
         }
+        // A curve that snapping collapses (fewer than two vertices left, or two joined by
+        // straight segments) lay within the tolerance of the earlier curves everywhere: it is
+        // absorbed by them, moving the union by less than the tolerance.
+        if kept.len() < 2 || (kept.len() == 2 && kept.iter().all(|v| v.1 == 0.0)) {
+            kept.clear();
+        }
         if let Some(slot) = rs.get_mut(y) {
             *slot = kept;
         }
@@ -904,7 +913,7 @@ fn union_group(rings: &[Ring], idx: &[usize], at: &str) -> Result<Vec<(usize, Po
     }
     // Which edges bound the union, its side on their left.
     let mut polys: Vec<Polyline> = Vec::with_capacity(rs.len());
-    for r in &rs {
+    for r in rs.iter().filter(|r| !r.is_empty()) {
         let c = Polyline::new(r.iter().map(|&(p, b)| Vertex::arc(p, b)).collect(), true).map_err(
             |e| {
                 Error::new(
@@ -1336,6 +1345,38 @@ pub(crate) fn join(
             geometry,
             format!("joining the curves needs more than {MAX_SEGMENTS} segments"),
         ));
+    }
+    // A curve whose whole extent lies within the touch tolerance cannot be read at it: every
+    // point of it touches every other.
+    for (k, r) in rings.iter().enumerate() {
+        let b = segs(r).iter().fold(
+            [
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+            ],
+            |b, x| {
+                let c = x.bbox(0.0);
+                [
+                    b[0].min(c[0]),
+                    b[1].min(c[1]),
+                    b[2].max(c[2]),
+                    b[3].max(c[3]),
+                ]
+            },
+        );
+        if b[2] - b[0] <= CURVE_TOUCH_MM && b[3] - b[1] <= CURVE_TOUCH_MM {
+            return Err(Error::new(
+                code::INVALID_VALUE,
+                geometry,
+                format!(
+                    "curve {} lies within {} mm, the touch tolerance: `overlaps: join` cannot read it",
+                    idx.get(k).copied().unwrap_or(k),
+                    CURVE_TOUCH_MM
+                ),
+            ));
+        }
     }
     // A curve that crosses itself is refused, even under `join`.
     for (k, r) in rings.iter().enumerate() {
@@ -1998,6 +2039,28 @@ mod tests {
                 assert!((total - full).abs() < 1e-3 * full, "r {r}, L {l}: {total}");
             }
         }
+    }
+
+    /// A curve within the touch tolerance is refused in every order, before any snapping; a
+    /// slightly larger one crossing an edge reads alike in every order. A lens overlap far
+    /// below the tolerance (a circle of radius 0.05 crossing an edge 1e-4 long and 2.5e-8
+    /// deep) is point contact: two regions in every order.
+    #[test]
+    fn tiny_curves_read_alike_in_every_order() {
+        for r in [0.0005, 0.001] {
+            for curves in orders(&[rect(0.0, 0.0, 10.0, 10.0), round(10.0, 5.0, r)]) {
+                let e = join_all(&curves).expect_err("refused");
+                assert_eq!(e.code, code::INVALID_VALUE, "r {r}: {}", e.message);
+                assert!(e.message.contains("within 0.002 mm"), "{}", e.message);
+            }
+        }
+        for r in [0.0011, 0.0015, 0.003] {
+            let got = order_free(&[rect(0.0, 0.0, 10.0, 10.0), round(10.0, 5.0, r)]);
+            assert!(got.is_ok(), "r {r}: {got:?}");
+        }
+        let c = 10.05 - (0.05f64 * 0.05 - 5e-5 * 5e-5).sqrt();
+        let got = order_free(&[rect(0.0, 0.0, 10.0, 10.0), round(c + 0.05, 5.0, 0.05)]);
+        assert_eq!(got.expect("read").len(), 2);
     }
 
     /// A circle through two corners of a square, tangent to its top and bottom edges there:
