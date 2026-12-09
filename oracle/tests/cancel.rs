@@ -10,7 +10,7 @@
 //!
 //! Checked at sampled checkpoints (every player checkpoint) of hand-written programs (facing, arcs, a split job, a file that
 //! fails to read after cutting, an unclosed `%`) and at checkpoints spread over every corpus
-//! program in `tests/golden`.
+//! program in `tests/golden` (the three longest are verified uncancelled only, [`ONCE`]).
 
 mod common;
 mod corpus;
@@ -29,6 +29,11 @@ use pathcraft_oracle::stock_snapshots;
 use pathcraft_oracle::stock_snapshots_cancellable;
 use pathcraft_oracle::verify_sequence_cancellable;
 use pathcraft_oracle::verify_sequence_with_stock;
+use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
 
 /// Every cell's height bits and blame tag.
 fn bytes(h: Option<&Heightmap>) -> Option<(Grid, Vec<(u32, u32)>)> {
@@ -108,12 +113,25 @@ fn json(r: &pathcraft_oracle::Report) -> String {
     serde_json::to_string(r).unwrap()
 }
 
-/// The checkpoints an uncancelled verification passes, after checking that it returns exactly
-/// what `verify_sequence_with_stock` returns.
-fn verify_checkpoints(what: &str, files: &[ProgramFile], inp: &VerifyInput) -> u64 {
-    let (want, want_stock) = verify_sequence_with_stock(files, inp);
-    let token = Cancel::new();
-    let (got, stock) = verify_sequence_cancellable(files, inp, &token).unwrap();
+/// Where in the oracle's source a checkpoint is: `file:line`.
+type Sites = BTreeSet<String>;
+
+/// The plain verification beside the cancellable one with a token nobody sets: the same report
+/// and stock. Returns the checkpoints the cancellable run passed and where they are in the
+/// oracle's source. The two runs are independent, so they run side by side.
+fn uncancelled(what: &str, files: &[ProgramFile], inp: &VerifyInput) -> (String, u64, Sites) {
+    let sites: Arc<Mutex<Sites>> = Arc::default();
+    let seen = Arc::clone(&sites);
+    let token = Cancel::with_probe(Arc::new(move |at| {
+        seen.lock()
+            .unwrap()
+            .insert(format!("{}:{}", at.file(), at.line()));
+    }));
+    let ((want, want_stock), (got, stock)) = std::thread::scope(|s| {
+        let plain = s.spawn(|| verify_sequence_with_stock(files, inp));
+        let got = verify_sequence_cancellable(files, inp, &token).unwrap();
+        (plain.join().unwrap(), got)
+    });
     assert_eq!(json(&got), json(&want), "{what}: the report");
     assert!(
         bytes(stock.as_ref()) == bytes(want_stock.as_ref()),
@@ -121,22 +139,32 @@ fn verify_checkpoints(what: &str, files: &[ProgramFile], inp: &VerifyInput) -> u
     );
     let n = token.checks();
     assert!(n > 0, "{what}: no checkpoint");
-    // A token set at its last checkpoint stops the run too; one past it does not.
-    assert_eq!(
-        verify_sequence_cancellable(files, inp, &Cancel::after(n - 1)).err(),
-        Some(Cancelled),
-        "{what}: at the last checkpoint"
-    );
-    let (late, _) = verify_sequence_cancellable(files, inp, &Cancel::after(n)).unwrap();
-    assert_eq!(json(&late), json(&want), "{what}: past the last checkpoint");
-    n
+    let sites = sites.lock().unwrap().clone();
+    (json(&want), n, sites)
+}
+
+/// The checkpoints an uncancelled verification passes and where they are, after checking that
+/// it returns exactly what `verify_sequence_with_stock` returns, that a token set at its last
+/// checkpoint stops the run and that one set past it does not (two more runs, side by side).
+fn verify_checkpoints(what: &str, files: &[ProgramFile], inp: &VerifyInput) -> (u64, Sites) {
+    let (want, n, sites) = uncancelled(what, files, inp);
+    let (last, late) = std::thread::scope(|s| {
+        let last = s.spawn(|| verify_sequence_cancellable(files, inp, &Cancel::after(n - 1)).err());
+        let late = verify_sequence_cancellable(files, inp, &Cancel::after(n))
+            .unwrap()
+            .0;
+        (last.join().unwrap(), late)
+    });
+    assert_eq!(last, Some(Cancelled), "{what}: at the last checkpoint");
+    assert_eq!(json(&late), want, "{what}: past the last checkpoint");
+    (n, sites)
 }
 
 #[test]
 fn verification_cancelled_at_its_checkpoints_returns_no_report() {
     let inp = plate();
     for (what, files) in sequences() {
-        let n = verify_checkpoints(what, &files, &inp);
+        let (n, _) = verify_checkpoints(what, &files, &inp);
         for k in sample(n, BY_HAND) {
             assert_eq!(
                 verify_sequence_cancellable(&files, &inp, &Cancel::after(k)).err(),
@@ -163,7 +191,7 @@ fn verification_checks_between_the_moves_and_in_the_comparison() {
     let face = program(&facing(-3.0, 43.0, -3.0, 43.0, -0.5, 1.0));
     let moves = face.iter().filter(|l| l.starts_with("G1")).count() as u64;
     let files = vec![file("face", &face, None)];
-    let n = verify_checkpoints("fine facing", &files, &inp);
+    let (n, _) = verify_checkpoints("fine facing", &files, &inp);
     assert!(n > moves, "{n} checkpoints for {moves} feed moves");
     // The comparison runs after the simulation: a token set at a checkpoint of the comparison
     // still stops the run, and so does one set in the simulation.
@@ -379,41 +407,109 @@ fn a_set_token_leaves_the_player_unchanged_and_errors_come_first() {
     assert_eq!(e.code, code::INVALID_INPUT);
 }
 
+/// Corpus programs whose verification runs uncancelled only, the three longest: the hemisphere
+/// (140 000 checkpoints, all but a few hundred between its moves) and the two V-carve drawings.
+/// A verification of one of them takes as long as every check of most other programs together.
+/// The test checks that every checkpoint they pass is one that a program cancelled at its
+/// checkpoints passes too (the V-carve letters, 22 and 30, pass the drawings' own), so no kind
+/// of checkpoint goes without a cancelled run. Their snapshots and their players are cancelled
+/// like any other program's.
+const ONCE: [&str; 3] = [
+    "17-hemisphere-r25",
+    "31-vcarve-sharp-drawing",
+    "32-vcarve-flat-drawing",
+];
+
+/// One corpus program: its verification uncancelled and, but for [`ONCE`], cancelled at its
+/// checkpoints; its snapshots and its player cancelled at theirs. Returns the checkpoints the
+/// verification passed, by where they are, and whether it was cancelled at them. The three
+/// parts are independent, so they run side by side.
+fn cancel_on(job: &CorpusJob) -> (Sites, bool) {
+    let (name, files) = (&job.name, &job.files);
+    let mut inp = job.input.clone();
+    // 0.25 mm cells: where a run stops does not depend on the cell size.
+    inp.resolution.cell = 0.25;
+    let inp = &inp;
+    let once = ONCE.contains(&name.as_str());
+    std::thread::scope(|s| {
+        s.spawn(|| snapshots_cancel(name, files, inp, &spread(files, 4), CORPUS));
+        s.spawn(|| {
+            let last = files.len() - 1;
+            let end = SnapshotAt {
+                file: last,
+                line: lines_of(&files[last]) + 1,
+            };
+            let a = SnapshotAt {
+                file: 0,
+                line: lines_of(&files[0]) / 3,
+            };
+            player_cancel(name, files, inp, a, end, Some(CORPUS));
+        });
+        if once {
+            return (uncancelled(name, files, inp).2, false);
+        }
+        let (n, sites) = verify_checkpoints(name, files, inp);
+        // The last checkpoint is `verify_checkpoints`' own run.
+        for k in sample(n, CORPUS).into_iter().filter(|&k| k + 1 < n) {
+            s.spawn(move || {
+                assert_eq!(
+                    verify_sequence_cancellable(files, inp, &Cancel::after(k)).err(),
+                    Some(Cancelled),
+                    "{name}: checkpoint {k} of {n}"
+                );
+            });
+        }
+        (sites, true)
+    })
+}
+
+/// Every corpus program. The programs are independent of one another, and a run of the oracle
+/// passes the same checkpoints on any number of threads (`pathcraft_oracle::par`), so one
+/// worker per core takes the next program.
 #[test]
 fn cancelling_the_oracle_on_every_corpus_program() {
-    let mut done = 0;
-    for CorpusJob {
-        name,
-        files,
-        input: mut inp,
-        ..
-    } in corpus_jobs()
-    {
-        // 0.25 mm cells: where a run stops does not depend on the cell size.
-        inp.resolution.cell = 0.25;
-        let n = verify_checkpoints(&name, &files, &inp);
-        for k in sample(n, CORPUS) {
-            assert_eq!(
-                verify_sequence_cancellable(&files, &inp, &Cancel::after(k)).err(),
-                Some(Cancelled),
-                "{name}: checkpoint {k} of {n}"
+    let jobs = corpus_jobs();
+    assert!(jobs.len() >= 20, "{} corpus jobs", jobs.len());
+    for name in ONCE {
+        assert!(jobs.iter().any(|j| j.name == name), "{name}: no such job");
+    }
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let next = AtomicUsize::new(0);
+    // A worker that panics (a failed check, named by its program) fails the test when its
+    // scope ends.
+    let done: Vec<(&str, Sites, bool)> = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..workers.min(jobs.len()))
+            .map(|_| {
+                s.spawn(|| {
+                    let mut done = Vec::new();
+                    while let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        let (sites, cancelled) = cancel_on(job);
+                        done.push((job.name.as_str(), sites, cancelled));
+                    }
+                    done
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().unwrap())
+            .collect()
+    });
+    assert_eq!(done.len(), jobs.len());
+    let cancelled: Sites = done
+        .iter()
+        .filter(|d| d.2)
+        .flat_map(|d| d.1.iter().cloned())
+        .collect();
+    for (name, sites, _) in done.iter().filter(|d| !d.2) {
+        assert!(!sites.is_empty(), "{name}: no checkpoint");
+        for at in sites {
+            assert!(
+                cancelled.contains(at),
+                "{name}: no program cancelled at its checkpoints passes the one at {at}"
             );
         }
-        let at = spread(&files, 4);
-        snapshots_cancel(&name, &files, &inp, &at, CORPUS);
-        let last = files.len() - 1;
-        let end = SnapshotAt {
-            file: last,
-            line: lines_of(&files[last]) + 1,
-        };
-        let a = SnapshotAt {
-            file: 0,
-            line: lines_of(&files[0]) / 3,
-        };
-        player_cancel(&name, &files, &inp, a, end, Some(CORPUS));
-        done += 1;
     }
-    assert!(done >= 20, "{done} corpus jobs");
 }
 
 /// The longest stretch between two checkpoints of a verification of each corpus program, at the
@@ -424,8 +520,6 @@ fn cancelling_the_oracle_on_every_corpus_program() {
 // A measurement printed for people, never an output path (architecture §10).
 #[allow(clippy::disallowed_methods)]
 fn cancel_latency_on_the_corpus() {
-    use std::sync::Arc;
-    use std::sync::Mutex;
     use std::time::Duration;
     use std::time::Instant;
     for CorpusJob {
