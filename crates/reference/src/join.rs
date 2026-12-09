@@ -15,15 +15,16 @@
 //!   tolerance meet at the earlier one's point. So a gap narrower than the tolerance closes, and
 //!   the geometry moves by at most the tolerance.
 //! - The arrangement: the segments (lines and arcs) are split at their crossings, found in
-//!   closed form (a crossing within `CROSS_EPS` per mm of radius of a segment's end is that
-//!   end, since a tangency loses half the digits); points closer than [`NODE_EPS`] are one
+//!   closed form (a near-tangent crossing within `CROSS_EPS` per mm of radius, at most
+//!   `CROSS_MAX`, of a segment's end is that end, since a tangency loses half the digits); points closer than [`NODE_EPS`] are one
 //!   node; pieces between the same nodes with bulges within `BULGE_EPS` are one edge.
 //!   An edge bounds the union when exactly one side of it is covered (a probe just off its
 //!   middle on each side, tested exactly against every curve of the group with
 //!   [`crate::select`]'s ray test). The boundary edges, the covered side on their left, are
 //!   linked into loops: at each node the edge leaving furthest clockwise from the way back,
-//!   tangent edges ordered by their curvature, so regions that touch only at a point (also a
-//!   line tangent to an arc) stay separate. Nesting then tests each loop at the middle of its
+//!   judged a short way along the edges (`TURN_ALONG`), where edges leaving tangent to each
+//!   other have separated by their curvature, so regions that touch only at a point (also a
+//!   line tangent to an arc, at any angle) stay separate. Nesting then tests each loop at the middle of its
 //!   longest segment, which no other loop passes through (loops may share a vertex).
 //! - A group must not mix holes and solids. Each curve's even-odd depth is counted among the
 //!   curves it neither crosses nor touches; two curves in contact whose depths differ in
@@ -176,33 +177,59 @@ fn foot(s: &Seg, p: Vec2) -> Vec2 {
 }
 
 /// The crossings of two segments, and for collinear or co-circular overlaps the ends of the
-/// overlap. Points are found in closed form; ends within [`NODE_EPS`] count. Near a tangency
-/// the closed form loses half its digits (a square root of a rounding-sized discriminant: about
-/// 1.4e-8 times the radius), so a crossing within [`CROSS_EPS`] times the larger radius (at
-/// least 1 mm) of a segment's end is that end, and crossings closer than that are one.
+/// overlap, found in closed form; ends within [`NODE_EPS`] count. Where the two meet at a
+/// near-tangent (their directions there differ by less than `TANGENT_SIN`), the closed form
+/// loses half its digits (a square root of a rounding-sized discriminant: about 1.4e-8 times
+/// the radius), so such a crossing within `CROSS_EPS` per mm of radius of a segment's end, and
+/// never farther than `CROSS_MAX`, is that end, and two such crossings that close are one. A
+/// crossing at an angle is well conditioned and is not moved.
 fn crossings(s: &Seg, t: &Seg) -> Vec<Vec2> {
     let raw = crossings_raw(s, t);
     let scale = [s.arc(), t.arc()]
         .into_iter()
         .flatten()
         .fold(1.0f64, |m, a| m.max(a.r));
-    let eps = CROSS_EPS * scale;
+    let eps = (CROSS_EPS * scale).min(CROSS_MAX);
     let mut out: Vec<Vec2> = Vec::with_capacity(raw.len());
     for p in raw {
+        let tangent_here = dir_at(s, p).cross(dir_at(t, p)).abs() < TANGENT_SIN;
+        let near = if tangent_here { eps } else { NODE_EPS };
         let p = [s.a, s.b, t.a, t.b]
             .into_iter()
-            .find(|e| (*e - p).length() <= eps)
+            .find(|e| (*e - p).length() <= near)
             .unwrap_or(p);
-        if out.iter().all(|q| (*q - p).length() > eps) {
+        if out.iter().all(|q| (*q - p).length() > near) {
             out.push(p);
         }
     }
     out
 }
 
-/// How far a crossing found in closed form may lie from where it belongs, per mm of radius:
-/// several times the tangency error, and under the touch tolerance for radii up to 20 m.
+/// The unit direction of a segment at a point on it (an arc's tangent there).
+fn dir_at(s: &Seg, p: Vec2) -> Vec2 {
+    match s.arc() {
+        None => {
+            let d = s.b - s.a;
+            d * (1.0 / d.length().max(f64::MIN_POSITIVE))
+        }
+        Some(a) => {
+            let r = p - a.c;
+            let r = r * (1.0 / r.length().max(f64::MIN_POSITIVE));
+            if a.sweep >= 0.0 { r.perp() } else { -r.perp() }
+        }
+    }
+}
+
+/// How far a near-tangent crossing found in closed form may lie from where it belongs, per mm
+/// of radius: several times the tangency error.
 const CROSS_EPS: f64 = 1e-7;
+
+/// The most a near-tangent crossing is moved onto a segment's end (mm): a quarter of the touch
+/// tolerance, whatever the radius.
+const CROSS_MAX: f64 = 5e-4;
+
+/// Directions whose cross product is under this meet at a near-tangent.
+const TANGENT_SIN: f64 = 1e-3;
 
 fn crossings_raw(s: &Seg, t: &Seg) -> Vec<Vec2> {
     let eps = NODE_EPS;
@@ -632,25 +659,6 @@ impl Nodes {
     }
 }
 
-/// The unit tangent of an edge's segment at its start (`end` false) or end, in its direction.
-fn tangent(s: &Seg, end: bool) -> Vec2 {
-    match s.arc() {
-        None => {
-            let d = s.b - s.a;
-            d * (1.0 / d.length().max(f64::MIN_POSITIVE))
-        }
-        Some(a) => {
-            let p = if end { s.b } else { s.a };
-            let rv = (p - a.c) * (1.0 / a.r);
-            if a.sweep >= 0.0 {
-                rv.perp()
-            } else {
-                -rv.perp()
-            }
-        }
-    }
-}
-
 /// The middle of a segment and the unit normal on its left.
 fn middle(s: &Seg) -> (Vec2, Vec2) {
     match s.arc() {
@@ -917,24 +925,36 @@ fn curvature(s: &Seg) -> f64 {
     s.arc().map_or(0.0, |a| a.sweep.signum() / a.r)
 }
 
-/// Where an outgoing edge leaves a node, as the clockwise angle in `[0, 2π]` from the way back
-/// along the incoming edge: the next edge of a loop with its inside on the left is the one with
-/// the least. Directions closer than `TURN_EPS` compare by curvature, so that tangent edges
-/// (a line along an arc, an arc doubling back along the incoming one) order by which side they
-/// bend to.
-fn leave_angle(back: Vec2, k_back: f64, out: Vec2, k_out: f64) -> f64 {
-    let ccw = m::atan2(back.cross(out), back.dot(out));
-    let cw = if ccw > 0.0 { 2.0 * m::PI - ccw } else { -ccw };
-    if cw < TURN_EPS || cw > 2.0 * m::PI - TURN_EPS {
-        // Leaving along the way back: to its right (clockwise) when it bends less to the left.
-        if k_out < k_back { 0.0 } else { 2.0 * m::PI }
-    } else {
-        cw
+/// The point `d` along a segment from its start, or (`back`) from its end towards its start.
+fn point_along(sg: &Seg, back: bool, d: f64) -> Vec2 {
+    match sg.arc() {
+        None => {
+            let v = sg.b - sg.a;
+            let u = v * (1.0 / v.length().max(f64::MIN_POSITIVE));
+            if back { sg.b - u * d } else { sg.a + u * d }
+        }
+        Some(a) => {
+            let dt = a.sweep.signum() * d / a.r;
+            let t = if back {
+                a.start + a.sweep - dt
+            } else {
+                a.start + dt
+            };
+            point_at(&a, t)
+        }
     }
 }
 
-/// Directions closer than this (radians) are one direction when edges leave a node.
-const TURN_EPS: f64 = 1e-9;
+/// The clockwise angle in `[0, 2π)` from direction `from` to direction `to`.
+fn clockwise(from: Vec2, to: Vec2) -> f64 {
+    let ccw = m::atan2(from.cross(to), from.dot(to));
+    if ccw > 0.0 { 2.0 * m::PI - ccw } else { -ccw }
+}
+
+/// How far along the edges (mm, at most) a node's turn is decided: far enough that edges
+/// leaving tangent apart by curvature (by `d²·Δκ/2`) separate by much more than rounding,
+/// near enough that no other node lies between.
+const TURN_ALONG: f64 = 1e-3;
 
 /// The boundary edges (inside on their left) linked into closed loops: at each node the edge
 /// leaving furthest to the right of the way back, so loops that touch at a node stay apart.
@@ -965,31 +985,38 @@ fn link(bound: &[Edge], nodes: &Nodes) -> Result<Vec<(usize, Polyline)>, String>
         for _ in 0..=bound.len() {
             let Some(e) = bound.get(cur) else { break };
             let s_in = seg_of(e);
-            // The way back along the incoming edge, and its curvature that way.
-            let back = -tangent(&s_in, true);
-            let k_back = -curvature(&s_in);
-            let key = |k: usize| -> (f64, f64) {
-                bound.get(k).map_or((f64::INFINITY, 0.0), |x| {
-                    let s = seg_of(x);
-                    let k_out = curvature(&s);
-                    (leave_angle(back, k_back, tangent(&s, false), k_out), k_out)
-                })
-            };
-            let next = from
+            let node = nodes.at(e.b);
+            let cands: Vec<usize> = from
                 .get(&e.b)
                 .into_iter()
                 .flatten()
                 .copied()
                 .filter(|&k| k == start || !used.get(k).copied().unwrap_or(true))
-                .min_by(|&p, &q| {
-                    let ((ap, kp), (aq, kq)) = (key(p), key(q));
-                    if (ap - aq).abs() <= TURN_EPS {
-                        // The same direction: the one bending further left leaves first.
-                        kq.total_cmp(&kp).then(p.cmp(&q))
-                    } else {
-                        ap.total_cmp(&aq)
-                    }
-                });
+                .collect();
+            // Decided a short way along the edges, not by tangents: edges leaving tangent to
+            // each other (or to the way back) separate by their curvature there, by far more
+            // than the rounding of their directions.
+            let d = cands
+                .iter()
+                .filter_map(|&k| bound.get(k))
+                .map(|x| seg_len(&seg_of(x)))
+                .fold(seg_len(&s_in), f64::min)
+                .min(4.0 * TURN_ALONG)
+                / 4.0;
+            let back = point_along(&s_in, true, d) - node;
+            let next = cands.into_iter().min_by(|&p, &q| {
+                let key = |k: usize| {
+                    bound.get(k).map_or((f64::INFINITY, 0.0), |x| {
+                        let sx = seg_of(x);
+                        (
+                            clockwise(back, point_along(&sx, false, d) - node),
+                            -curvature(&sx),
+                        )
+                    })
+                };
+                let ((ap, kp), (aq, kq)) = (key(p), key(q));
+                ap.total_cmp(&aq).then(kp.total_cmp(&kq)).then(p.cmp(&q))
+            });
             match next {
                 Some(k) if k == start => {
                     closed = true;
@@ -1703,6 +1730,57 @@ mod tests {
             a.sort_by(f64::total_cmp);
             for (x, y) in a.iter().zip(areas) {
                 assert!((x - y).abs() < 0.1, "{a:?}");
+            }
+        }
+    }
+
+    /// A crossing at an angle is not moved: a nearly straight arc (bulge 1e-6 over 100 mm, a
+    /// radius of 25 km) crossed by a rectangle 1 mm from its end keeps the crossing there.
+    #[test]
+    fn a_crossing_near_a_flat_arcs_end_stays_put() {
+        let a = poly(&[
+            (0.0, 0.0, 0.0),
+            (100.0, 0.0, 0.0),
+            (100.0, 100.0, 1e-6),
+            (0.0, 100.0, 0.0),
+        ]);
+        let b = rect(99.0, 50.0, 101.0, 150.0);
+        // 100 × 100 plus the rectangle's 150 mm² outside it; the arc's sliver (2/3 of the
+        // chord times its 5e-5 mm sagitta) is under 0.01.
+        let r = order_free(&[a, b]).expect("read");
+        assert_eq!(r.len(), 1);
+        assert!(
+            (region_area(&r[0]) - 10150.0).abs() < 0.01,
+            "{}",
+            region_area(&r[0])
+        );
+    }
+
+    /// A circle tangent to a side of a square, at any angle: two regions, in both orders. Over
+    /// rotations of the square, the turn at the tangent point is decided a short way along the
+    /// edges, where the circle has left the side, so rounding of the directions cannot merge
+    /// them. A 1e-6 mm gap (closed to a point) stays two; a 1e-6 mm overlap is one region.
+    #[test]
+    fn a_circle_tangent_to_a_rotated_square_stays_apart() {
+        let (r, h) = (3.7, 5.0);
+        let shape = |th: f64, off: f64| {
+            let (c, s) = (m::cos(th), m::sin(th));
+            let at = |x: f64, y: f64| (c * x - s * y, s * x + c * y, 0.0);
+            let sq = poly(&[at(-h, -h), at(h, -h), at(h, h), at(-h, h)]);
+            // Tangent outside the side x = h, its centre on the side's normal.
+            let (cx, cy, _) = at(h + r - off, 0.0);
+            let circle = poly(&[(cx, cy - r, 1.0), (cx, cy + r, 1.0)]);
+            (sq, circle)
+        };
+        for k in 0..40 {
+            let th = 0.0731 * k as f64;
+            for off in [0.0, 1e-6, -1e-6] {
+                let (sq, circle) = shape(th, off);
+                for curves in [vec![sq.clone(), circle.clone()], vec![circle, sq]] {
+                    let got = join_all(&curves).expect("read");
+                    let want = if off > 0.0 { 1 } else { 2 };
+                    assert_eq!(got.len(), want, "θ {th}, overlap {off}: {got:?}");
+                }
             }
         }
     }
