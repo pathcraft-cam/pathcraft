@@ -808,6 +808,12 @@ fn a_feed_edit_plans_adaptive_z_level_again_and_nothing_else() {
     for id in ["shallow", "steep"] {
         ok(&mut ctx, "op.remove", json!({ "id": id }));
     }
+    // Four levels instead of thirteen: which operations plan again does not depend on how many.
+    ok(
+        &mut ctx,
+        "op.update",
+        json!({ "id": "rough", "changes": { "heights": { "step_down": 8 } } }),
+    );
     tests_hook::take();
     run(&mut ctx).unwrap();
     assert_eq!(planned(), ["rough", "foot"]);

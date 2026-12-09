@@ -1,0 +1,41 @@
+(PathCraft job: 28-chamfered-block)
+(Tool T1: 12 mm 90 degree chamfer mill)
+(Load this tool, then set Z zero for it before running)
+(Controller config: arc_tolerance_mm 0.002 or smaller)
+G21
+G17 G90 G91.1 G94
+G40 G80 G49
+G54
+G0 Z5
+M3 S18000
+G4 P3
+G0 X30 Y41.501
+G0 Z1
+G1 Z-1.499 F300
+G1 X60 F800
+G2 X61.501 Y40 I0 J-1.501
+G1 Y0
+G2 X60 Y-1.501 I-1.501 J0
+G1 X0
+G2 X-1.501 Y0 I0 J1.501
+G1 Y40
+G2 X0 Y41.501 I1.501 J0
+G1 X30
+G1 Z0 F300
+G0 Z5
+G0 Z1
+G1 Z-2.499
+G1 X60 F800
+G2 X61.501 Y40 I0 J-1.501
+G1 Y0
+G2 X60 Y-1.501 I-1.501 J0
+G1 X0
+G2 X-1.501 Y0 I0 J1.501
+G1 Y40
+G2 X0 Y41.501 I1.501 J0
+G1 X30
+G1 Z0 F300
+G0 Z5
+M5
+M9
+M30

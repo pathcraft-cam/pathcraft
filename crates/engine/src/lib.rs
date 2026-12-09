@@ -127,6 +127,16 @@ pub enum Location {
     /// A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into
     /// the job as the edit would have left it.
     Job { pointer: String },
+    /// Curves of a drawing, by their indices over every curve of it as the setup reads it
+    /// (`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).
+    Curves {
+        /// The drawing's part id.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<String>,
+        curves: Vec<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<[f64; 3]>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -487,6 +497,9 @@ mod dropcutter_body_tests;
 
 #[cfg(test)]
 mod edit_tests;
+
+#[cfg(test)]
+mod crossing_tests;
 
 #[cfg(test)]
 mod explain_tests;

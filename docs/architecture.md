@@ -377,11 +377,18 @@ into, even-odd, in the order of their outer curves). The strategies (`strategy::
 verification reference (`reference::select`) implement these rules independently (see "What a
 2D job is verified against").
 
-**Overlapping curves (D97).** Closed curves that cross, overlap or touch are an error by default
-(`geometry.overlaps` `refuse`). With `overlaps: "join"` (additive, D27; not yet implemented: the
-job's validation refuses it as `unsupported` until the strategies read it) an operation that
-reads regions (profile `inside` or `outside`, pocket, adaptive, chamfer, laser_fill) reads them
-as follows; every other operation returns `unsupported` for `join`.
+Closed curves that cross or touch (each other or themselves) bound no regions: every selection
+that reads them as regions is refused with `crossing_curves`. The error's diagnostics list the
+places (the first 20), each at a `curves` location: the curves' indices and the point in the
+workpiece frame. With a `regions` selection whose numbering does not depend on the crossing
+curves, the diagnostic `select_outer_curves` names the outer curves of the selected regions; a
+front end may offer them, and nothing selects them for the user.
+
+**Overlapping curves (D97).** That refusal is `geometry.overlaps` `refuse`, the default. With
+`overlaps: "join"` (additive, D27; not yet implemented: the job's validation refuses it as
+`unsupported` until the strategies read it) an operation that reads regions (profile `inside`
+or `outside`, pocket, adaptive, chamfer, laser_fill) reads them as follows; every other
+operation returns `unsupported` for `join`.
 
 * Curves that cross, overlap or touch, transitively, form a group; curves closer than the
   oracle's touch tolerance (`curve_touch_mm`) touch. A curve in no group is read as without
@@ -391,10 +398,10 @@ as follows; every other operation returns `unsupported` for `join`.
   only leaves the regions separate.
 * A group must not mix holes and solids. Each curve's even-odd depth is counted among the
   curves it does not cross or touch; a group whose curves differ in parity (a counter
-  crossed by another letter's stroke) is an error naming the hole's curve and a point of
-  contact, since the union could not tell whether the counter stays open. Overlapping holes
+  crossed by another letter's stroke) is `crossing_curves`, naming the hole's curve and a point
+  of contact, since the union could not tell whether the counter stays open. Overlapping holes
   join as one hole.
-* A curve that crosses or touches itself stays an error.
+* A curve that crosses or touches itself stays `crossing_curves`.
 * Curve indices stay in file order; regions are ordered by the lowest curve index in their
   outer boundary. Each group is reported as an `info` diagnostic, `curves_joined`, at the
   operation's `geometry/overlaps`, naming the group's curve indices.
@@ -1073,6 +1080,12 @@ with a 4th axis along X adds one axis and names it on the part side:
   `$30`); a post writes a move's power (§3 "Tool") as that fraction of it. `power_min` and
   `power_max` (defaults 0 and 1) bound the power of a burning move on this machine:
   `"laser": { "s_full": 1000 }`.
+* `controller.arc_tolerance_mm` is optional: how closely the line segments the controller cuts
+  an arc into follow the arc, as the controller is set up (FluidNC's `arc_tolerance_mm`). The
+  cut arc may lie inside the programmed one by up to this value, which no program shows, so a
+  dialect whose controller has the setting refuses a machine that does not state it (D94,
+  [gcode.md](gcode.md) §2 item 14): `"controller": { "dialect": "fluidnc",
+  "arc_tolerance_mm": 0.002 }`.
 * `wcs_hint` is optional. When present, the oracle checks the machine envelope in absolute
   machine coordinates. When absent, it checks only the *span* of the program against the axis
   travel and says so in the report.
@@ -1145,7 +1158,7 @@ Dialect {
     and LinuxCNC are built.
   * Conditional, chosen by the owner (D88): **FluidNC** is in v1.0, accepted on its firmware on
     the owner's ESP32 without a machine (it runs only on the ESP32, so that is the firmware users
-    run). **grblHAL** and **Mach3/Mach4** follow in v1.x.
+    run); its dialect is built. **grblHAL** and **Mach3/Mach4** follow in v1.x.
   * v1.x, each a small data profile once tested on hardware: UCCNC, Centroid, MASSO, Carbide Motion.
   * Not targeted: Marlin (G0 is an alias of G1).
   * Reason: every v1 dialect needs the owner's sign-off on hardware or an official simulator (M5),

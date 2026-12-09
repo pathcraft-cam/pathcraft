@@ -70,12 +70,22 @@ impl Dispatch for Recorder {
     }
 }
 
+/// The job of [`crate::crossings_tests`]: a profile of a region of a drawing whose shapes
+/// overlap.
+static SIGN_JOB: std::sync::LazyLock<Vec<u8>> =
+    std::sync::LazyLock::new(crate::crossings_tests::sign_job);
+
 fn input_files() -> SharedHost {
     SharedHost::with(&[
         (PART_PATH, POCKET_DXF),
         (BLOCK_PATH, BLOCK_STL),
         (EXAMPLE_JOB, POCKET_JOB),
         (EXAMPLE_PART, POCKET_DXF),
+        (
+            crate::crossings_tests::SIGN_PATH,
+            crate::crossings_tests::SIGN_SVG.as_bytes(),
+        ),
+        (crate::crossings_tests::SIGN_JOB_PATH, &SIGN_JOB),
     ])
 }
 
@@ -709,7 +719,7 @@ fn session(recent: &RecentFiles, script: impl FnOnce(&mut Script<'_, '_>, &FakeD
 /// the dialog (into a new job), an example, a part dropped without a job, a recent part, and the
 /// 3D view's empty states of a new job, which need one without a part (M2b.10).
 type StartScript = fn(&mut Script<'_, '_>, &FakeDialog);
-const START_SCREEN: [StartScript; 9] = [
+const START_SCREEN: [StartScript; 10] = [
     // A step on the start screen first, so that its buttons are among those seen (the main
     // script's first step is a click on New job, which leaves it).
     |s, _| {
@@ -754,6 +764,20 @@ const START_SCREEN: [StartScript; 9] = [
         crate::harness::fill_new_setup(s, "top", [80, 60, 15]);
         s.click(crate::editors::ADD_PROPERTIES);
         s.click("To do: add an operation to top");
+    },
+    // A drawing whose shapes overlap (issue 467): the calculation is refused, the message
+    // shows the curves in the 3D view (no command), offers the outer contour, and the prompt
+    // changes the selection with one job.edit only when confirmed.
+    |s, d| {
+        d.pick(crate::crossings_tests::SIGN_JOB_PATH);
+        s.click("Open a job…");
+        s.click("Calculate all");
+        s.click("Messages");
+        s.click_first(crate::messages::SHOW_PLACE);
+        s.click(crate::crossings::SELECT_OUTER);
+        s.click(crate::crossings::KEEP);
+        s.click(crate::crossings::SELECT_OUTER);
+        s.click(crate::crossings::CHANGE);
     },
     // The Preferences (M2c.4): the dialog cancelled, then the default machine and the folders
     // chosen and cleared and applied, which runs nothing; the new job is for that machine,
@@ -879,10 +903,19 @@ fn every_ui_action_maps_to_a_registry_id() {
     ] {
         assert!(main.files.contains_key(f), "{f}");
     }
-    // Each start screen session ended with a job open and no error.
+    // Each start screen session ended with a job open and no error, but the one before the
+    // last, whose calculation is refused for its drawing's crossing curves (issue 467).
+    let crossing = sessions.len() - 2;
     for (i, run) in sessions.iter().enumerate().skip(1) {
         assert!(run.job.is_some(), "start screen session {i}");
-        assert!(run.log.iter().all(|r| r.error.is_none()), "session {i}");
+        let errors: Vec<&str> = (run.log.iter())
+            .filter_map(|r| r.error.as_ref().map(|e| e.0.as_str()))
+            .collect();
+        if i == crossing {
+            assert_eq!(errors, ["crossing_curves"], "session {i}");
+        } else {
+            assert!(errors.is_empty(), "session {i}: {errors:?}");
+        }
     }
     // The Preferences' session (M2c.4): its new job is for the default machine it chose.
     let prefs = sessions.last().unwrap();
