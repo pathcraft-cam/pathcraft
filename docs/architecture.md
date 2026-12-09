@@ -384,6 +384,30 @@ workpiece frame. With a `regions` selection whose numbering does not depend on t
 curves, the diagnostic `select_outer_curves` names the outer curves of the selected regions; a
 front end may offer them, and nothing selects them for the user.
 
+**Overlapping curves (D97).** That refusal is `geometry.overlaps` `refuse`, the default. With
+`overlaps: "join"` (additive, D27; not yet implemented: the job's validation refuses it as
+`unsupported` until the strategies read it) an operation that reads regions (profile `inside`
+or `outside`, pocket, adaptive, chamfer, laser_fill) reads them as follows; every other
+operation returns `unsupported` for `join`.
+
+* Curves that cross, overlap or touch, transitively, form a group; curves closer than the
+  oracle's touch tolerance (`curve_touch_mm`) touch. A curve in no group is read as without
+  `join`, so a counter that touches nothing stays a hole.
+* A group is read as the union of its curves' interiors, whatever their directions: the area
+  SVG paints for separate overlapping shapes. Contact along an edge merges; contact at a point
+  only leaves the regions separate.
+* A group must not mix holes and solids. Each curve's even-odd depth is counted among the
+  curves it does not cross or touch; a group whose curves differ in parity (a counter
+  crossed by another letter's stroke) is `crossing_curves`, naming the hole's curve and a point
+  of contact, since the union could not tell whether the counter stays open. Overlapping holes
+  join as one hole.
+* A curve that crosses or touches itself stays `crossing_curves`.
+* Curve indices stay in file order; regions are ordered by the lowest curve index in their
+  outer boundary. Each group is reported as an `info` diagnostic, `curves_joined`, at the
+  operation's `geometry/overlaps`, naming the group's curve indices.
+* Nesting outlines (`setups[].nesting`) are read without `join`: nesting has no operation to
+  carry the field.
+
 **Engraved text (D78, M5.4).** An `engrave` operation's geometry may be a `text` selection
 instead of a drawing's curves (additive, D27): its content, `font`, `size` (the cap height in
 mm), spacing, alignment and position in the setup's workpiece frame. The text is laid out into

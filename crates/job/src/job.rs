@@ -1392,6 +1392,31 @@ pub struct GeometrySel {
     /// Default: `all`.
     #[serde(default)]
     pub select: Selection,
+    /// How closed curves that cross, overlap or touch are read where the operation reads
+    /// regions (D97). Default: `refuse`.
+    #[serde(default, skip_serializing_if = "Overlaps::is_refuse")]
+    pub overlaps: Overlaps,
+}
+
+/// How an operation reads closed curves of a drawing that cross, overlap or touch (D97).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Overlaps {
+    /// Such curves are an error, located at the curves (architecture §3).
+    #[default]
+    Refuse,
+    /// Different closed curves that cross, overlap or touch are read as their union (nonzero,
+    /// as SVG paints them) before the regions are nested; a curve that crosses itself is still
+    /// an error. Only operations that read regions take it: profile `inside` and `outside`,
+    /// pocket, adaptive, chamfer and laser_fill. Not yet implemented: every operation refuses
+    /// it as `unsupported` until the strategies read it.
+    Join,
+}
+
+impl Overlaps {
+    pub fn is_refuse(&self) -> bool {
+        *self == Overlaps::Refuse
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
