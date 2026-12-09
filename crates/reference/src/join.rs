@@ -725,7 +725,7 @@ fn union_group(rings: &[Ring], idx: &[usize], at: &str) -> Result<Vec<(usize, Po
     let total: usize = rs.iter().map(Vec::len).sum();
     if total.saturating_mul(total) > MAX_SNAP_WORK {
         return Err(too_large(format!(
-            "joining curves {} compares more than {MAX_SNAP_WORK} pairs of segments",
+            "joining contours {} compares more than {MAX_SNAP_WORK} pairs of segments",
             list(idx)
         )));
     }
@@ -919,7 +919,10 @@ fn union_group(rings: &[Ring], idx: &[usize], at: &str) -> Result<Vec<(usize, Po
                 Error::new(
                     code::UNSUPPORTED,
                     format!("{at}/geometry"),
-                    format!("joining curves {}: a curve after snapping: {e}", list(idx)),
+                    format!(
+                        "joining contours {}: a contour after snapping: {e}",
+                        list(idx)
+                    ),
                 )
             },
         )?;
@@ -951,7 +954,7 @@ fn union_group(rings: &[Ring], idx: &[usize], at: &str) -> Result<Vec<(usize, Po
         Error::new(
             code::UNSUPPORTED,
             format!("{at}/geometry"),
-            format!("the union of curves {}{m}", list(idx)),
+            format!("the union of contours {}{m}", list(idx)),
         )
     })
 }
@@ -1226,9 +1229,11 @@ fn link(bound: &[Edge], nodes: &Nodes) -> Result<Vec<(usize, Polyline)>, String>
     Ok(loops)
 }
 
+/// The curves as contour numbers, counted from 1 as the app shows them (indices stay 0-based in
+/// data and locations).
 fn list(idx: &[usize]) -> String {
     idx.iter()
-        .map(|i| i.to_string())
+        .map(|i| i.saturating_add(1).to_string())
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -1371,8 +1376,8 @@ pub(crate) fn join(
                 code::INVALID_VALUE,
                 geometry,
                 format!(
-                    "curve {} lies within {} mm, the touch tolerance: `overlaps: join` cannot read it",
-                    idx.get(k).copied().unwrap_or(k),
+                    "contour {} lies within {} mm, the touch tolerance: `overlaps: join` cannot read it",
+                    idx.get(k).copied().unwrap_or(k).saturating_add(1),
                     CURVE_TOUCH_MM
                 ),
             ));
@@ -1385,8 +1390,8 @@ pub(crate) fn join(
                 code::CROSSING_CURVES,
                 geometry,
                 format!(
-                    "curve {} crosses or touches itself; `overlaps: join` joins different curves only",
-                    idx.get(k).copied().unwrap_or(k)
+                    "contour {} crosses or touches itself; `overlaps: join` joins different contours only",
+                    idx.get(k).copied().unwrap_or(k).saturating_add(1)
                 ),
             ));
         }
@@ -1416,12 +1421,12 @@ pub(crate) fn join(
         let (pa, pb) = (parity.get(&a), parity.get(&b));
         if pa != pb {
             let (hole, other) = if pa == Some(&1) { (a, b) } else { (b, a) };
-            let name = |k: usize| idx.get(k).copied().unwrap_or(k);
+            let name = |k: usize| idx.get(k).copied().unwrap_or(k).saturating_add(1);
             return Err(Error::new(
                 code::CROSSING_CURVES,
                 geometry,
                 format!(
-                    "curve {}, a hole of the drawing, crosses or touches curve {} at ({}, {}); `overlaps: join` cannot tell whether the hole stays open",
+                    "contour {}, a hole of the drawing, crosses or touches contour {} at ({}, {}); `overlaps: join` cannot tell whether the hole stays open",
                     name(hole),
                     name(other),
                     p.x,
@@ -1599,7 +1604,7 @@ mod tests {
         let curves = vec![rect(-20.0, -20.0, -10.0, -10.0), crossed];
         let e = order_free(&curves).expect_err("refused");
         assert_eq!(e.code, code::CROSSING_CURVES);
-        assert!(e.message.contains("curve 1 crosses"), "{}", e.message);
+        assert!(e.message.contains("contour 2 crosses"), "{}", e.message);
         assert!(regions_with(&curves, &Selection::All, Overlaps::Refuse, "/op").is_ok());
     }
 
@@ -1677,7 +1682,7 @@ mod tests {
         assert_eq!(e.pointer, "/op/geometry");
         assert!(
             e.message
-                .starts_with("curve 1, a hole of the drawing, crosses or touches curve 2 at ("),
+                .starts_with("contour 2, a hole of the drawing, crosses or touches contour 3 at ("),
             "{}",
             e.message
         );
@@ -2092,7 +2097,7 @@ mod tests {
         let e = order_free(&[slit(0.001)]).expect_err("refused");
         assert_eq!(e.code, code::CROSSING_CURVES);
         assert!(
-            e.message.contains("curve 0 crosses or touches itself"),
+            e.message.contains("contour 1 crosses or touches itself"),
             "{}",
             e.message
         );

@@ -185,8 +185,8 @@ fn nest_probed(
             code::INVALID_VALUE,
             format!("{at}/geometry"),
             format!(
-                "curve {} encloses no area",
-                idx.get(k).copied().unwrap_or(k)
+                "contour {} encloses no area",
+                idx.get(k).copied().unwrap_or(k).saturating_add(1)
             ),
         ));
     }
@@ -329,7 +329,10 @@ pub fn regions_with(
                 return Err(Error::new(
                     code::INVALID_VALUE,
                     format!("{sel}/curves/{k}"),
-                    format!("curve {i} is open; regions need closed curves"),
+                    format!(
+                        "contour {} is open; regions need closed contours",
+                        i.saturating_add(1)
+                    ),
                 ));
             }
             let (idx, loops) = closed(chosen);
