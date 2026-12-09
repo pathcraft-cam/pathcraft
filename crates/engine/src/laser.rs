@@ -346,7 +346,8 @@ pub(crate) fn laser_input(
             | OpKind::Adaptive(_)
             | OpKind::Engrave(_)
             | OpKind::Vcarve(_)
-            | OpKind::Chamfer(_) => {
+            | OpKind::Chamfer(_)
+            | OpKind::Thread(_) => {
                 return Err(CommandError::new(
                     code::UNSUPPORTED,
                     "spindle and laser operations in one setup are not implemented",

@@ -416,6 +416,13 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
         OpKind::Engrave(e) => e.plan(ctx),
         OpKind::Vcarve(v) => v.plan(ctx),
         OpKind::Chamfer(c) => c.plan(ctx),
+        // The job format carries the kind (M5.44's shared change); its strategy comes with the
+        // rest of M5.44.
+        OpKind::Thread(_) => Err(StrategyError::new(
+            code::UNSUPPORTED,
+            format!("{}/kind", ctx.op_pointer),
+            "the thread operation is not implemented yet (M5.44)",
+        )),
         OpKind::LaserLine(_) | OpKind::LaserFill(_) => Err(StrategyError::new(
             code::UNSUPPORTED,
             format!("{}/kind", ctx.op_pointer),
@@ -455,6 +462,7 @@ pub fn reads_material(kind: &OpKind) -> bool {
         | OpKind::Drill(_)
         | OpKind::Waterline(_)
         | OpKind::Chamfer(_)
+        | OpKind::Thread(_)
         | OpKind::LaserLine(_)
         | OpKind::LaserFill(_) => false,
         // A flat-bottom carving reports what the earlier operations left on its floor.
@@ -489,6 +497,7 @@ pub fn reads_feed_cap(kind: &OpKind) -> bool {
         | OpKind::Pocket(_)
         | OpKind::Dropcutter(_)
         | OpKind::Engrave(_)
+        | OpKind::Thread(_)
         | OpKind::Adaptive(_) => false,
     }
 }
