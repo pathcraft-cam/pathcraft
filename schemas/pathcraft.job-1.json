@@ -1957,6 +1957,18 @@
         {
           "type": "object",
           "properties": {
+            "thread": {
+              "$ref": "#/$defs/Thread"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "thread"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
             "laser_line": {
               "$ref": "#/$defs/LaserLine"
             }
@@ -2726,6 +2738,91 @@
         "count",
         "width",
         "height"
+      ]
+    },
+    "Thread": {
+      "description": "Thread milling (M5.44): an ISO metric thread (the ISO 68-1 basic profile of `major_d` and\n`pitch`, 60° flanks) cut with a thread mill at every selected full circle of a 2D drawing:\ninside a drilled hole (`internal`) or around a boss (`external`). The thread runs from\n`heights.top` (default the stock top) down to `heights.bottom`, the lowest the tool's tip\ngoes; each radial pass is one helix turn per pitch with an arc lead-in and lead-out\n(`strategy::thread`). The thread mill's own leads replace the linking's: a\n`linking.lead_in`, `lead_out` or a ramp or helix entry is `unsupported`.",
+      "type": "object",
+      "properties": {
+        "diameters": {
+          "description": "Only circles with a diameter in [min, max] (mm) are threaded. Default: every circle.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "direction": {
+          "description": "Default: `climb`.",
+          "$ref": "#/$defs/CutDirection",
+          "default": "climb"
+        },
+        "hand": {
+          "description": "Default: `right`.",
+          "$ref": "#/$defs/ThreadHand",
+          "default": "right"
+        },
+        "major_d": {
+          "description": "The thread's major (nominal) diameter D (mm): 6 for M6. Above 0.",
+          "type": "number",
+          "format": "double"
+        },
+        "passes": {
+          "description": "Radial passes, the depth of the thread split evenly between them; 1 to 100. Default: 1.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 1,
+          "minimum": 0
+        },
+        "pitch": {
+          "description": "The thread's pitch P (mm), the axial distance between neighbouring crests: 1 for M6\ncoarse. Above 0.",
+          "type": "number",
+          "format": "double"
+        },
+        "side": {
+          "description": "Default: `internal`.",
+          "$ref": "#/$defs/ThreadSide",
+          "default": "internal"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "major_d",
+        "pitch"
+      ]
+    },
+    "ThreadHand": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "left"
+          ]
+        },
+        {
+          "description": "Tightens turning clockwise, seen from the head: the usual thread.",
+          "type": "string",
+          "const": "right"
+        }
+      ]
+    },
+    "ThreadSide": {
+      "oneOf": [
+        {
+          "description": "A tapped hole: each circle is the drilled hole, at least the thread's minor diameter\nand below its major diameter.",
+          "type": "string",
+          "const": "internal"
+        },
+        {
+          "description": "A bolt's thread: each circle is the boss, above the thread's minor diameter and at most\nits major diameter, with room around it for the tool.",
+          "type": "string",
+          "const": "external"
+        }
       ]
     },
     "Tool": {
