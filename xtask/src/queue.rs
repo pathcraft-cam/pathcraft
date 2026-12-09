@@ -575,8 +575,9 @@ pub struct RunInfo {
 }
 
 /// The jobs of queue.yml that gate a batch in parallel (D96), each on its own re-creation of the
-/// merged tree: `cargo xtask ci --part` `checks`, `test` and `corpus`, and cargo deny.
-pub const GATE_JOBS: &[&str] = &["checks", "test", "corpus", "deny"];
+/// merged tree: `cargo xtask ci --part` `checks`, the test gate's three parts and `corpus`, and
+/// cargo deny.
+pub const GATE_JOBS: &[&str] = &["checks", "test-a", "test-b", "test-c", "corpus", "deny"];
 
 /// One result for [`plan`] from the gate jobs' results (`{"<job>": {"result": .., "tree": ..}}`,
 /// from the workflow's `needs`): `tree` is the tree the job re-created, written before any pull
@@ -2443,12 +2444,12 @@ mod tests {
             gate_result(&gates(&entries), Some(&merge))
         };
         // Passed on another tree, or without one: never green.
-        assert!(with("test", "success", Some(other)).is_err());
-        assert!(with("test", "success", None).is_err());
+        assert!(with("test-b", "success", Some(other)).is_err());
+        assert!(with("test-b", "success", None).is_err());
         assert!(with("deny", "success", Some("")).is_err());
         // Failed before it had the tree: not the pull requests' failure.
         for t in [None, Some(""), Some(other)] {
-            let v = with("test", "failure", t).unwrap();
+            let v = with("test-b", "failure", t).unwrap();
             assert!(v != "success" && v != "failure", "{v}");
         }
         // The plan then changes no labels and fails the report.
@@ -2526,7 +2527,9 @@ mod tests {
         // Cancelled by hand: some jobs through, the rest cancelled.
         let by_hand = [
             ("checks", "success", t),
-            ("test", "cancelled", t),
+            ("test-a", "cancelled", t),
+            ("test-b", "success", t),
+            ("test-c", "cancelled", t),
             ("corpus", "cancelled", None),
             ("deny", "success", t),
         ];
@@ -2534,7 +2537,9 @@ mod tests {
         // The failed job stopped before it had the tree; the run was cancelled after it.
         let early = [
             ("checks", "cancelled", t),
-            ("test", "cancelled", t),
+            ("test-a", "cancelled", t),
+            ("test-b", "cancelled", None),
+            ("test-c", "cancelled", t),
             ("corpus", "cancelled", None),
             ("deny", "failure", None),
         ];
@@ -2619,7 +2624,7 @@ mod tests {
             json!({"result": "failure", "tree": ["x"]}),
         ] {
             let mut g = good();
-            g.insert("test".to_owned(), entry.clone());
+            g.insert("test-b".to_owned(), entry.clone());
             assert!(
                 gate_result(&Value::Object(g), Some(&merge)).is_err(),
                 "{entry}"
@@ -2646,12 +2651,12 @@ mod tests {
         let entries: Vec<(&str, &str, Option<&str>)> = GATE_JOBS
             .iter()
             .map(|j| match *j {
-                "test" => (*j, "failure", None),
+                "test-b" => (*j, "failure", None),
                 _ => (*j, "success", Some(tree.as_str())),
             })
             .collect();
         let verdict = gate_result(&gates(&entries), Some(&merge)).unwrap();
-        assert!(verdict.starts_with("failure of test before"), "{verdict}");
+        assert!(verdict.starts_with("failure of test-b before"), "{verdict}");
         for result in [verdict.as_str(), "cancelled", "skipped"] {
             let p = plan(
                 &now,

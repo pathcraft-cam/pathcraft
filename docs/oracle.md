@@ -656,9 +656,10 @@ The oracle builds its pieces from the raw fields, never from `Cutter::profile` o
 **The entry point.** A program that cuts threads is verified by
 `verify_threads(files, input, operations, threads, cancel)`, as §2b's laser entry is, so
 `VerifyInput` keeps its form. `threads` is each thread as data (item 4, D89): until M5.44 the
-tests construct it, and M5.44 fills it from the job's `thread` operation. A thread mill
-verified without threads is judged against the mesh alone, so a thread cut into a part that
-has none is a gouge.
+tests construct it, and M5.44 fills it from the job's `thread` operation through
+`pathcraft_reference::thread::setup_threads`, which reads the job alone (its `//!` docs give the
+circles, `z_lo` and the phase). A thread mill verified without threads is judged against the
+mesh alone, so a thread cut into a part that has none is a gouge.
 
 **The heightmap invariant.** A thread mill never cuts the heightmap (nor the main tri-dexel). A tooth undercuts, so
 lowering a column to it would invent a hole above the crest it leaves. The heightmap therefore

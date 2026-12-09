@@ -12,10 +12,10 @@
 //!   leaves out. Only the prompt's confirm button changes the job: one `job.edit` of the
 //!   operation's `geometry.select`, one undo step. The prompt is offered only while the
 //!   operation still selects the regions the message was about.
-//! * **Numbers.** The job file and the engine's messages count curves and regions from 0, the
-//!   app from 1 and calls curves contours ([`crate::labels::contour_number`]). A card and the
-//!   prompt show the app's numbers ([`in_app_numbers`]); the details keep the message as
-//!   reported.
+//! * **Numbers.** The job file lists curves and regions by index, from 0; the app and the
+//!   engine's messages name contours and regions by number, from 1
+//!   ([`crate::labels::contour_number`]). A card shows the message as reported; the prompt
+//!   numbers the job's indices as the editor does.
 
 use crate::Shell;
 use crate::icons::Icon;
@@ -102,47 +102,6 @@ impl Reselect {
 pub struct Crossings {
     /// The change being asked about.
     pub ask: Option<Reselect>,
-}
-
-/// A message's text with curves and regions as the app numbers and names them: `curves 1 and
-/// 2` reads `contours 2 and 3`, `region 0` reads `region 1`. Only the whole numbers that
-/// directly follow one of the words (with `,` and `and` between them) change.
-pub fn in_app_numbers(text: &str) -> String {
-    let mut out: Vec<String> = Vec::new();
-    let mut counting = false;
-    for word in text.split(' ') {
-        let bare = word.trim_end_matches([',', ';', ':', '.']);
-        let tail = word.get(bare.len()..).unwrap_or("");
-        let renamed = match bare {
-            "curve" => Some("contour"),
-            "curves" => Some("contours"),
-            "Curve" => Some("Contour"),
-            "Curves" => Some("Contours"),
-            "region" | "regions" | "Region" | "Regions" => Some(bare),
-            _ => None,
-        };
-        if let Some(name) = renamed {
-            counting = tail.is_empty();
-            out.push(format!("{name}{tail}"));
-            continue;
-        }
-        if counting {
-            if let Ok(n) = bare.parse::<u64>() {
-                // A sentence's full stop ends the list; a comma goes on.
-                counting = tail.is_empty() || tail == ",";
-                out.push(format!("{}{tail}", n.saturating_add(1)));
-                continue;
-            }
-            counting = bare == "and" && tail.is_empty();
-        }
-        out.push(word.to_owned());
-    }
-    out.join(" ")
-}
-
-/// Whether `m` is one of this module's messages, whose card shows the app's numbers.
-pub fn is_about_curves(m: &Message) -> bool {
-    m.code == CROSSING_CURVES || m.code == SELECT_OUTER_CURVES
 }
 
 /// The pointer into the job of a location in the open job (`job.get`) or in its file.

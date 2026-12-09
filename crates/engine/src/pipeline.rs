@@ -91,6 +91,9 @@ fn detail(
     } else {
         Severity::Error
     };
+    // An index past `u32` cannot occur: a drawing's curves are capped far below it at import.
+    // Should one ever, it becomes the largest index, which names no curve, and is never cut
+    // short to a wrong one.
     let curves = d
         .curves
         .iter()

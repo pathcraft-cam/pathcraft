@@ -307,7 +307,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -577,7 +577,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -1034,7 +1034,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -2044,7 +2044,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -2626,7 +2626,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -3449,7 +3449,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -4052,7 +4052,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -4684,7 +4684,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -5098,7 +5098,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -5563,7 +5563,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -6346,7 +6346,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -6812,7 +6812,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -7441,7 +7441,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -7986,7 +7986,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -9921,7 +9921,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -10288,7 +10288,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -10868,7 +10868,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -11414,7 +11414,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -12106,7 +12106,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -12773,7 +12773,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -13638,7 +13638,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -14027,7 +14027,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -14636,7 +14636,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -15832,7 +15832,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -16475,7 +16475,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -17149,7 +17149,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -17945,7 +17945,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -18827,7 +18827,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -19522,7 +19522,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -20390,7 +20390,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -21320,7 +21320,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -21909,7 +21909,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {
@@ -22550,7 +22550,7 @@
               "type": "object"
             },
             {
-              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`), and a place on them: a point in the workpiece frame (mm).",
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
               "properties": {
                 "at": {
                   "items": {

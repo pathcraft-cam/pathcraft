@@ -33,7 +33,7 @@ available for a user account's private repository. The owner accepts that a part
 leaves intermediate states of `main` untested. A red `main` is fixed before any other work. `owner-paths` refuses a pull request that
 mixes the oracle's paths with other files (D35). While the repository is private, pull requests
 run Linux x86_64, Windows x86_64 and wasm, and `main` plus a nightly run cover the full Tier 1
-and Tier 2 matrix. The Linux jobs run on Ubicloud's runners (4 vCPU; 8 for the merge queue's `test` job, D96;
+and Tier 2 matrix. The Linux jobs run on Ubicloud's runners (4 vCPU; 8 for two of the merge queue's test jobs, D96;
 through the Ubicloud GitHub app), the Windows and macOS jobs on GitHub's; the check names stay those of GitHub's images.
 
 **Reduced CI (D46, temporary).** Until Actions minutes are available again, CI runs only the
@@ -504,9 +504,9 @@ Exit criteria:
 - [ ] Rest machining after a 6 mm rough with a 2 mm tool: coverage ≥ 99.5 % and removed volume = the analytic remaining volume ±2 %.
 - [ ] Cycle-time estimate within ±10 % of the times measured on two real machines (owner-provided logs).
 
-## M5 — v1.0 release (≈ 324 h)
+## M5 — v1.0 release (≈ 344 h)
 
-Blocked by: — (packages: M5.2, M5.11, M5.22, M5.42, M5.47 and M5.48 wait for the oracle-only
+Blocked by: — (packages: M5.2, M5.11, M5.22, M5.42, M5.47, M5.48 and M5.50–M5.52 wait for the oracle-only
 session the owner assigns and for its tolerance values; M5.25 for the owner's acceptance run of
 FluidNC (D88); M5.29's macOS package for the owner's licence review of the
 objc2 crates and `dispatch`; the Smoothieware column of M5.21 and M5.26 for M1.18)
@@ -638,12 +638,15 @@ a licence) follow in v1.x ("Later").
 | M5.41 | Inlay corpus pair: a design with sharp corners and an island letter, pocket and plug in one job, both verified, and a fit test (after M5.39) | 3 | |
 | M5.42 | Oracle (oracle-only session, D33; assigned by the owner; after M5.47): the thread mill's sweep into the tri-dexel stock (D90), a form tooth (single-form, or a row of teeth for multi-form) on a neck narrower than the tooth, so the profile's radius is not monotonic in height; the neck's and holder's collisions with the wall above the cut; helical G2/G3 moves with a pitch per turn swept exactly; injected faults (a flank gouge, a tooth below the thread's depth, a neck touching the wall) caught at their line; the tolerance values the owner's | 10 | |
 | M5.43 | Thread-mill cutter kind (additive, D27): the tooth's form angle, its flat or radius at the crest, the tooth count and pitch for multi-form tools, the neck diameter and length; `Cutter::profile` and validation (a neck wider than the tooth is an error) | 3 | |
-| M5.44 | Thread milling (`thread` op, additive, D27): internal and external threads from the major diameter, pitch, hand, length and the ISO 68-1 basic profile (formulas, no thread tables); one helix turn per pitch in G17 with arc lead-in and lead-out, radial passes, climb or conventional, a multi-form tool's shorter climb; a hole too small for the tool, a pitch the tool's teeth don't match or a tool axis other than +Z is an error; engine command, CLI and MCP (after M5.43; merges after M5.42) | 14 | |
+| M5.44 | Thread milling (`thread` op, additive, D27): internal and external threads from the major diameter, pitch, hand, length and the ISO 68-1 basic profile (formulas, no thread tables); one helix turn per pitch in G17 with arc lead-in and lead-out, radial passes, climb or conventional, a multi-form tool's shorter climb; a hole too small for the tool, a pitch the tool's teeth don't match or a tool axis other than +Z is an error; engine command, CLI and MCP (after M5.43; merges after M5.42 and M5.50) | 14 | |
 | M5.45 | Thread milling in the app: the operation's inspector, the hole or boss it picks from a drawing's circles or a part's cylindrical faces, the thread's preview (after M5.44) | 4 | |
 | M5.46 | Thread corpus part: a block with internal threads (metric coarse and fine, right- and left-hand, one blind) and a stud with an external thread, verified, the thread's flanks checked against the reference profile (after M5.44) | 3 | |
 | M5.47 | Oracle (oracle-only session, D33; assigned by the owner; before M5.42, D90): the `TriDexel` stock model behind `StockModel` for box stock and the +Z tool axis, the sweep of every cutter the heightmap sweeps, the order-dependent checks on it (rapid contact, shank, ramp, spindle off); it agrees with the heightmap within the owner's bounds on every M0–M3 corpus case; its sources read and named (values (cell size, caps, the bounds of agreement with the heightmap): owner decides in this package; D91) | 18 | |
 | M5.48 | Oracle (oracle-only session, D33; assigned by the owner; after M5.42, D92): snapshots and playback of the tri-dexel stock for +Z tools (`stock_snapshots`, `StockPlayer`), bit for bit the stock of a full run | 6 | |
 | M5.49 | Simulation of the tri-dexel stock (D92): `sim.stock`, `sim.advance` and `sim.render_png` draw it as a mesh for a setup the oracle judged on it, so a milled thread shows in Simulate; a test compares the drawn stock with the oracle's (after M5.48, M5.44) | 6 | |
+| M5.50 | Oracle (oracle-only session, D33; oracle.md §2c item 4, there M5.42b): `pathcraft-reference` derives each thread a `thread` operation cuts from the job alone (the selected full circles, the +Z axis, the ISO 68-1 profile, the Z range from the tool's lowest tooth and `heights`, the phase of the job's contract), which the engine hands `verify_threads` in place of the generator's own targets (after M5.44's job change) | 4 | |
+| M5.51 | Oracle (oracle-only session, D33; oracle.md §2c items 4 and 5, there M5.42b): the exact check of a thread mill's moves against the analytic thread and the mesh (the coaxial helix by screw invariance, every other move by a certified Lipschitz search, the inside corners' branch-and-bound), its gouges reported beside the thread region's at `tol.gouge` (D91), a bounded budget per move; a defect thinner than a cell in two directions is caught, and every gouge the region reports the exact check reports too (after M5.50) | 12 | |
+| M5.52 | Oracle (oracle-only session, D33; oracle.md §2c item 5, there M5.42b): the surface a tooth's section can reach in the thread's root, so the corners a crest narrower than the ISO root leaves are no longer reported as leftover, and leftover beyond that surface still is (after M5.50) | 4 | |
 
 Exit criteria:
 - [ ] Every corpus part × every applicable op × every v1 dialect: 0 errors (`cargo xtask verify-corpus`, M5.21); the floors in `corpus/` are all at or above M4 values.
