@@ -39,7 +39,9 @@
 //! - Two readings the union cannot settle are refused as `crossing_curves` (D99): a curve in
 //!   no group lying inside two or more curves of one group (inside their overlap), and a curve
 //!   of a group lying inside another of it that it touches, even at a point (a counter
-//!   touching its outline).
+//!   touching its outline). The latter is decided from the two curves' union: none of the
+//!   inner curve's own edges is on its boundary (edges both share do not count), which does
+//!   not depend on where the curves are split.
 //! - A curve whose whole extent lies within the touch tolerance is refused (`invalid_value`):
 //!   it cannot be read at that tolerance. A larger one that snapping still collapses onto an
 //!   earlier curve lay within the tolerance of it everywhere and is absorbed.
@@ -650,6 +652,9 @@ struct Edge {
     b: usize,
     bulge: f64,
     curve: usize,
+    /// The ring (position in the group) the edge comes from, when it comes from one alone;
+    /// `None` for a piece two rings share.
+    sole: Option<usize>,
 }
 
 /// The nodes: points closer than [`NODE_EPS`] are one, found through a grid of that size.
@@ -720,6 +725,24 @@ fn seg_len(s: &Seg) -> f64 {
 /// The union of one group of curves (indices `idx` into `rings`), as loops with the lowest
 /// curve index of each.
 fn union_group(rings: &[Ring], idx: &[usize], at: &str) -> Result<Vec<(usize, Polyline)>, Error> {
+    let (bound, nodes, _) = arrange(rings, idx, at)?;
+    let bound = cluster(&bound, &nodes);
+    link(&bound, &nodes).map_err(|m| {
+        Error::new(
+            code::UNSUPPORTED,
+            format!("{at}/geometry"),
+            format!("the union of contours {}{m}", list(idx)),
+        )
+    })
+}
+
+/// The union's boundary edges of a group (its inside on their left) with their nodes, and for
+/// each ring whether snapping collapsed it (absorbed by the earlier rings).
+fn arrange(
+    rings: &[Ring],
+    idx: &[usize],
+    at: &str,
+) -> Result<(Vec<Edge>, Nodes, Vec<bool>), Error> {
     let too_large = |m: String| Error::new(code::TOO_LARGE, format!("{at}/geometry"), m);
     // Snap and split, curve by curve in file order.
     let mut rs: Vec<Ring> = rings.to_vec();
@@ -902,7 +925,12 @@ fn union_group(rings: &[Ring], idx: &[usize], at: &str) -> Result<Vec<(usize, Po
                 .and_then(|v| v.iter().find(|(b, _)| (b - bl).abs() <= BULGE_EPS))
                 .map(|&(_, e)| e);
             match same.and_then(|e| edges.get_mut(e)) {
-                Some(e) => e.curve = e.curve.min(curve),
+                Some(e) => {
+                    e.curve = e.curve.min(curve);
+                    if e.sole != Some(ci) {
+                        e.sole = None;
+                    }
+                }
                 None => {
                     seen.entry((lo, hi)).or_default().push((bl, edges.len()));
                     edges.push(Edge {
@@ -910,6 +938,7 @@ fn union_group(rings: &[Ring], idx: &[usize], at: &str) -> Result<Vec<(usize, Po
                         b,
                         bulge: s.bulge,
                         curve,
+                        sole: Some(ci),
                     });
                 }
             }
@@ -949,18 +978,22 @@ fn union_group(rings: &[Ring], idx: &[usize], at: &str) -> Result<Vec<(usize, Po
                 b: e.a,
                 bulge: -e.bulge,
                 curve: e.curve,
+                sole: e.sole,
             }),
             _ => {}
         }
     }
-    let bound = cluster(&bound, &nodes);
-    link(&bound, &nodes).map_err(|m| {
-        Error::new(
-            code::UNSUPPORTED,
-            format!("{at}/geometry"),
-            format!("the union of contours {}{m}", list(idx)),
-        )
-    })
+    let collapsed = rs.iter().map(Vec::is_empty).collect();
+    Ok((bound, nodes, collapsed))
+}
+
+/// Whether the closed curve `inner` lies inside `outer`, which it touches (D99 (b)): none of
+/// `inner`'s own edges is on the boundary of the two's union (edges they share do not count),
+/// and snapping did not collapse it. Decided from the union, so it depends neither on sample
+/// points nor on where the curves are split.
+fn lies_inside(inner: &Ring, outer: &Ring, at: &str) -> Result<bool, Error> {
+    let (bound, _, collapsed) = arrange(&[outer.clone(), inner.clone()], &[0, 1], at)?;
+    Ok(!collapsed.get(1).copied().unwrap_or(true) && !bound.iter().any(|e| e.sole == Some(1)))
 }
 
 /// A closed chain of edges (indices into `bound`) cut wherever it touches itself: two of its
@@ -1306,29 +1339,6 @@ fn groups(
     Ok((by_root.into_values().collect(), contacts))
 }
 
-/// Whether the closed curve `inner` lies inside `outer` (which it may touch): every middle and
-/// vertex of its segments farther than [`CURVE_TOUCH_MM`] from `outer` is inside it, and there
-/// is at least one.
-fn lies_inside(inner: &Ring, outer: &Polyline) -> bool {
-    let os = segs(&ring_of(outer));
-    let far = |p: Vec2| {
-        os.iter()
-            .all(|s| (foot(s, p) - p).length() > CURVE_TOUCH_MM)
-    };
-    let mut any = false;
-    for s in segs(inner) {
-        for p in [s.a, middle(&s).0] {
-            if far(p) {
-                if !inside(outer, p) {
-                    return false;
-                }
-                any = true;
-            }
-        }
-    }
-    any
-}
-
 /// A point on the closed curve that no other curve of the drawing passes through, for the
 /// nesting test: the middle of its longest segment. Union loops meet other loops only at nodes
 /// (point contact), never at a segment's middle, so the point decides which loops hold it.
@@ -1466,8 +1476,8 @@ pub(crate) fn join(
     // point (a counter touching its outline): the union cannot tell whether it stays a hole.
     for (&(a, b), p) in &contacts {
         for (inner, outer) in [(a, b), (b, a)] {
-            if let (Some(ri), Some(ro)) = (rings.get(inner), loops.get(outer))
-                && lies_inside(ri, ro)
+            if let (Some(ri), Some(ro)) = (rings.get(inner), rings.get(outer))
+                && lies_inside(ri, ro, at)?
             {
                 return Err(Error::new(
                     code::CROSSING_CURVES,
@@ -2202,6 +2212,40 @@ mod tests {
         }
     }
 
+    /// D99 (b) is decided from the pair's union, not from sample points: a square crossed by a
+    /// narrow notch of its outline (the two cross, neither inside the other) reads, and a circle
+    /// inscribed in a square (touching all four sides, every vertex and arc middle on the
+    /// square when split at 0° or 90°) is refused wherever it is split; in every order.
+    #[test]
+    fn a_counter_is_judged_by_the_union_not_by_samples() {
+        let notched = poly(&[
+            (0.0, 0.0, 0.0),
+            (20.0, 0.0, 0.0),
+            (20.0, 20.0, 0.0),
+            (8.5, 20.0, 0.0),
+            (8.0, 9.0, 0.0),
+            (7.5, 20.0, 0.0),
+            (0.0, 20.0, 0.0),
+        ]);
+        let r = order_free(&[notched, rect(5.0, 5.0, 15.0, 10.0)]).expect("read");
+        assert_eq!(r.len(), 1, "{r:?}");
+        let square = rect(0.0, 0.0, 10.0, 10.0);
+        for deg in [0.0, 45.0, 90.0] {
+            let t = m::deg_to_rad(deg);
+            let (dx, dy) = (5.0 * m::cos(t), 5.0 * m::sin(t));
+            let circle = poly(&[(5.0 - dx, 5.0 - dy, 1.0), (5.0 + dx, 5.0 + dy, 1.0)]);
+            for curves in orders(&[square.clone(), circle]) {
+                let err = join_all(&curves).expect_err("refused");
+                assert_eq!(err.code, code::CROSSING_CURVES, "{deg}°: {}", err.message);
+                assert!(
+                    err.message.contains("lies inside contour"),
+                    "{}",
+                    err.message
+                );
+            }
+        }
+    }
+
     /// A circle through two corners of a square, tangent to its top and bottom edges there:
     /// one region, the square and the half disc outside it (100 + 12.5π), in every order.
     #[test]
@@ -2332,6 +2376,7 @@ mod tests {
             b,
             bulge: 0.0,
             curve: 0,
+            sole: None,
         }];
         let e = link(&open, &nodes).expect_err("open");
         assert!(e.contains("does not close"), "{e}");
