@@ -107,9 +107,10 @@ fn a_nick_between_every_ray_is_reported_by_the_exact_check_alone() {
     let g = gouges[0];
     assert_eq!(g.line, line_of(&prog, &line));
     assert_eq!(g.detail.as_deref(), Some("thread mill, exact check"));
-    // The deepest face point in the sharp tooth: the push times sin 30°.
+    // A true depth past the limit, at most the deepest face point in the sharp tooth (the push
+    // times sin 30°): the search stops once a point passes the limit.
     let d = g.value.unwrap();
-    assert!((d - 0.0125).abs() < 2e-4, "{d}");
+    assert!(d > 0.01 && d <= 0.0125 + 1e-9, "{d}");
     assert!(
         r.blocking().all(|f| f.code == code::GOUGE),
         "{:?}",

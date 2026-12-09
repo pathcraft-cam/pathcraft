@@ -756,7 +756,8 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
    and never short; no gap is closed, and the result is the same bit for bit for any `COARSE`.
    Only the ray's stock is searched, and more than 200 000 stretches is `unsupported`.
 
-4. **The exact check, against an analytic thread (M5.42b).** The reference (`pathcraft-reference`) gives
+4. **The exact check, against an analytic thread (M5.42b: packages M5.50, the reference's
+   threads; M5.51, this check; M5.52, the achievable surface).** The reference (`pathcraft-reference`) gives
    the oracle each thread as data:
    - the axis, which must be parallel to +Z, else `unsupported_axis_mode`;
    - the major diameter, the pitch and the hand;
@@ -797,12 +798,19 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
    - **The general angle.** `oracle/tests/thread_sweep.rs` checks the bound against a
      brute-force depth on one tooth, several teeth (with neck between, and touching) and
      rounded crests.
-   - **How the oracle uses it.**
-     - The per-piece concave searches run at `tol.gouge`.
-     - Triangles that come within `tol.gouge / sin(α/2)` of an inside corner's swept circle
-       additionally get the tool's exact depth. It is maximised by a
-       certified Lipschitz branch-and-bound over (position, point): depth is 1-Lipschitz in the
-       point and tool-speed-Lipschitz in the position.
+   - **How the oracle uses it** (`oracle/src/thread_exact.rs`). It measures the depth in the
+     whole tool's section, the teeth, neck and shank as one solid of revolution, so the rule
+     needs no separate search: the depth is exact at every point, corners included. Per feed
+     move, a certified Lipschitz branch-and-bound over the part's surface (each thread's wall
+     over its Z range, and the mesh's triangles where no thread decides) maximises the depth of
+     a surface point in the tool over the move. On the thread's screw the move drops out (the
+     wall stands still), elsewhere an inner search over the move gives each point's maximum.
+     A move whose surface point lies deeper than `tol.gouge` is a `gouge`; one deeper than
+     `tol.gouge + DIST_EPS` is never missed. Its gouges are reported for the moves the rays did
+     not blame. The thread's end faces, planes normal to the Z rays, are the rays' alone.
+     `oracle/tests/thread_exact.rs` holds a nick between every ray that only this check finds,
+     and the cross-check: on the injected faults every move the region blames, this check
+     blames too.
 
    Distance from a point to the thread surface is measured in the axial plane, against the
    profile `W`. That axial distance `δ_ax` is a minimum over part of the surface, so the true 3-D

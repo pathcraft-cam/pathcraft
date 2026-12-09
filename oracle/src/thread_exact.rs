@@ -11,24 +11,38 @@
 //!   inside-corner bound is needed; it is 1-Lipschitz in the point and in the tool's position.
 //! * **The surface** is the part's, where the thread decides and where the mesh does:
 //!   - each thread's wall `r = W(s)` over its Z range, parametrised by `(θ, z)`;
-//!   - its two end faces, the annulus between the minor and major radius at `z_lo` and `z_hi`,
-//!     where the thread says material or the mesh does just beyond the end;
-//!   - the mesh's triangles, except where a thread decides the point and calls it air (an
-//!     internal thread's plain bore between the flats, an external one's major cylinder).
+//!   - the mesh's triangles, except where a thread decides the point (its ring and Z range):
+//!     there the wall is the part's surface, and the mesh's (an internal thread's plain bore,
+//!     an external one's major cylinder) is not.
 //!
 //!   Every kept point is part material (its closure), so a kept point `d` inside the tool means
-//!   the tool holds a ball of radius `d` about a point of the part.
-//! * **The search.** Per move and surface piece, a best-first branch and bound over (position
-//!   along the move, two surface parameters) maximises the depth. A cell's bound is the depth
-//!   at its centre plus each parameter's Lipschitz constant times its half-width: the tool
-//!   point's speed along the move, the surface point's speed in each parameter. A cell whose
-//!   bound does not pass `max(best, tol.gouge)` by more than `ε` is dropped, as is a cell
-//!   certified to hold no kept point. `ε` is `DIST_EPS` near the limit and grows by 1 % of
-//!   how far the best already passed it, as in the region's searches. So a gouge deeper than
-//!   `tol.gouge + DIST_EPS` is never missed, and a reported depth is a true depth at a kept
-//!   point (a helix's radius drift is added on the safe side, as the region grows its pieces).
-//! * **Bounds.** A move past its evaluation budget is `unsupported`, never a shortened answer.
-//!   A tool wholly inside the part meets no surface point; the region's rays find that.
+//!   the tool holds a ball of radius `d` about a point of the part. The thread's end faces
+//!   (the annulus at `z_lo` and `z_hi`) are left to the region's rays: they are planes normal
+//!   to the Z rays.
+//! * **The search.** Per move and surface piece, an outer best-first branch and bound over the
+//!   two surface parameters, and per surface point an inner one over the move's `u` (S. A.
+//!   Piyavskii's bound, the tool's speed as the constant) for the largest depth over the move.
+//!   That maximum is 1-Lipschitz in the point, so a cell's bound is its centre's inner bound
+//!   plus each parameter's Lipschitz constant (per cell, for a triangle's sliver near a
+//!   vertex) times its half-width. The inner search looks only where the tool's axis comes
+//!   within the tool's reach of the point ([`reach_window`]); elsewhere the point lies outside
+//!   the tool. A cell certified to hold no kept point is dropped.
+//!   - **On the thread's screw** (a helix about the thread's axis) the tool at `u` is the tool
+//!     at 0 moved by the screw and then along the axis by `(k′ − c)·ψ`, and the screw leaves
+//!     the wall in place ([`WallScrew`]): the inner constant is `|k′ − c|·|sweep|`, 0 on the
+//!     thread's own lead, where one evaluation per wall point is exact and the search is
+//!     two-dimensional.
+//!   - **Deciding.** Below the limit, a cell whose bound does not pass `tol.gouge + DIST_EPS`
+//!     is dropped, so a gouge deeper than that is never missed. Once a kept point passes
+//!     `tol.gouge` the move is a gouge and its search stops: the reported depth is a true
+//!     depth past the limit, at most the deepest (a helix's radius drift is added on the safe
+//!     side, as the region grows its pieces).
+//!   - The verifier reports these gouges for the moves the rays did not blame. A move that
+//!     starts where the one before it ended, inside that move's gouge, holds the same points
+//!     as deep, and is reported again only where it reaches deeper.
+//! * **Bounds.** A move past its evaluation budget or its open cells is `unsupported`, never a
+//!   shortened answer. A tool wholly inside the part meets no surface point; the region's rays
+//!   find that.
 //!
 //! Source: branch and bound with Lipschitz bounds (R. Horst and H. Tuy, "Global Optimization:
 //! Deterministic Approaches", 3rd ed., 1996, ch. XI; S. A. Piyavskii, "An algorithm for finding
@@ -850,9 +864,7 @@ fn search(pr: &dyn Problem, grow: f64, tol: f64, best: &mut Best, budget: &mut u
     };
     // Makes a cell: notes its centre's depth where kept, and bounds the cell.
     let make = |c: [f64; 2], h: [f64; 2], best: &mut Best, budget: &mut u64| {
-        let Some(range) = pr.cell_u(c, h) else {
-            return None;
-        };
+        let range = pr.cell_u(c, h)?;
         let lips = pr.lip(c, h);
         if !lips.iter().all(|l| l.is_finite()) {
             *budget = 0;
