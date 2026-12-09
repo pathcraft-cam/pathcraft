@@ -50,14 +50,14 @@ has every package done.
 
 Agent time is not what limits progress; these items are (D39). In order:
 
-1. The hardware check on your Makera Z1 (I/J mode, preamble words, firmware build, arc-radius
+1. The hardware check on your Makera Z1 Pro (I/J mode, preamble words, firmware build, arc-radius
    check, and the arc chord error from the machine's own configuration; architecture §6),
    before the Makera dialect (M1.20). The kit is in `p3rd1x/pathcraft-research`,
    `hardware-checks/makera-z1/`. The stock Smoothieware post (M1.18) does not wait for it
-   (D100); assigning the oracle-only session for the two reader profiles (M1.19) does come first.
+   (D100).
 2. Add your research notes to `p3rd1x/pathcraft-research` (D34), into the scaffold its README
    describes.
-3. At the end of M1: cut at least 3 corpus 2.5D parts on the Makera Z1 for alpha
+3. At the end of M1: cut at least 3 corpus 2.5D parts on the Makera Z1 Pro for alpha
    ([stages](docs/roadmap.md#stages)).
 4. The M2 frame-rate criterion on the reference GPU (`view3d_bench` on the development machine;
    docs/roadmap.md, "Open"), and reinstating the full CI (D46), without which no exit criterion

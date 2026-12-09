@@ -467,7 +467,7 @@ of the build with a set of at least three parts whose goldens hold every item be
 added later, Makera with M1.20, fails them until its set is chosen). The stock `smoothieware`
 dialect is the exception (D100): no controller of the owner's runs it, so it has no acceptance
 run and is marked as not accepted on hardware; the Makera dialect is accepted on the owner's
-Makera Z1.
+Makera Z1 Pro.
 
 **Getting the files.** `cargo xtask acceptance` posts each set with `pathcraft-cli`, verifies
 the written files again, checks that they equal their goldens byte for byte, and writes them

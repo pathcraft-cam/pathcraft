@@ -1162,7 +1162,7 @@ Dialect {
   * Committed for v1.0: **GRBL 1.1**, **Smoothieware** (CNC build) and **LinuxCNC**; GRBL 1.1
     and LinuxCNC are built. Smoothieware is two dialects on one shared table (D100):
     `smoothieware`, the stock firmware, and `makera`, Makera's branch of it as the owner's
-    Makera Z1 runs it.
+    Makera Z1 Pro runs it.
   * Conditional, chosen by the owner (D88): **FluidNC** is in v1.0, accepted on its firmware on
     the owner's ESP32 without a machine (it runs only on the ESP32, so that is the firmware users
     run); its dialect is built. **grblHAL** and **Mach3/Mach4** follow in v1.x.
@@ -1178,11 +1178,11 @@ Dialect {
     alone, keeps arcs off (linearised) and is marked as not accepted on hardware, in its
     files' header comment and in [gcode.md](gcode.md) §9. Reason: its users get a post, and
     nobody takes it for a tested one.
-  * Before the Makera post is written, these are verified on the owner's Makera Z1 and
+  * Before the Makera post is written, these are verified on the owner's Makera Z1 Pro and
     recorded in gcode.md: whether I/J are incremental (G91.1 is not listed), how it treats the
     unlisted preamble words G94, G40, G49 and G80 (rejected or silently ignored), which firmware
-    build and `grbl_mode` it runs, and how strictly it checks arc radii. A preamble word the Z1
-    refuses is left out of the `makera` preamble (D100); units, plane and absolute mode are
+    build and `grbl_mode` it runs, and how strictly it checks arc radii. A preamble word that
+    machine refuses is left out of the `makera` preamble (D100); units, plane and absolute mode are
     documented words and always written (golden rule 1). Its arcs stay linearised until the
     check shows incremental I/J and the owner has read the firmware's arc chord error from the
     machine's own configuration: the controller cuts an arc as chords within that value,
