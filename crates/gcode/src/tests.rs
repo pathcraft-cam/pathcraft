@@ -810,6 +810,8 @@ fn hostile_bytes_never_panic() {
         Profile::grbl_1_1().lenient(),
         Profile::fluidnc(),
         Profile::fluidnc().lenient().laser_mode(),
+        Profile::smoothieware(),
+        Profile::makera().lenient(),
         Profile {
             arc_mode_configurable: true,
             ..Profile::rs274ngc().lenient()
@@ -1407,4 +1409,530 @@ fn fluidnc_laser_mode() {
         .warnings;
     assert_eq!(w.len(), 1, "{w:?}");
     assert_eq!((w[0].code, w[0].line), (code::W_LASERM3, 2));
+}
+
+// ---- Smoothieware and Makera (M1.19): the profiles read what the documentation states, and
+// nothing else.
+
+fn smo(text: &str) -> Program {
+    match run_with(text, &Profile::smoothieware(), &machine()) {
+        Ok(p) => p,
+        Err(e) => panic!("unexpected error {e}\n{text}"),
+    }
+}
+
+fn mkr(text: &str) -> Program {
+    match run_with(text, &Profile::makera(), &machine()) {
+        Ok(p) => p,
+        Err(e) => panic!("unexpected error {e}\n{text}"),
+    }
+}
+
+/// The error's code, line and column under `profile`.
+fn fails_at(text: &str, profile: &Profile) -> (&'static str, usize, usize) {
+    match run_with(text, profile, &machine()) {
+        Ok(_) => panic!("expected an error ({})\n{text}", profile.id),
+        Err(e) => (e.code, e.line, e.column),
+    }
+}
+
+/// The first arc of the program: start, end, centre, direction, turns.
+fn first_arc(p: &Program) -> (Vec3, Vec3, Vec3, bool, u32) {
+    p.events
+        .iter()
+        .find_map(|e| match e.kind {
+            EventKind::Arc {
+                from,
+                to,
+                center,
+                ccw,
+                turns,
+                ..
+            } => Some((from.xyz, to.xyz, center, ccw, turns)),
+            _ => None,
+        })
+        .unwrap()
+}
+
+fn smoothie_profiles() -> [Profile; 2] {
+    [Profile::smoothieware(), Profile::makera()]
+}
+
+/// A hand-written program of the words Smoothieware documents: `;` comments, the listed
+/// modes, a helix with incremental I and J, an R arc, a dwell, the other WCS. It has no end
+/// word, because Smoothieware documents none.
+#[test]
+fn smoothieware_reads_a_documented_program_without_warnings() {
+    let text = "\
+; pocket, 6 mm end mill
+G21 ; millimetres
+G17 G90 G94
+G55
+M3 S12000
+G0 X10 Y0
+G0 Z1
+G1 Z0 F300
+G2 X10 Y0 Z-2 I-10 J0 F600
+G3 X0 Y10 R10 F600
+G4 P0.5
+G91
+G1 X1 F600
+G90
+G0 Z5
+M5
+M9
+";
+    let p = smo(text);
+    assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+    assert_eq!(moves(&p).len(), 7);
+    let (from, to, center, ccw, turns) = first_arc(&p);
+    assert!(close(from, Vec3::new(10.0, 0.0, 0.0)));
+    assert!(close(to, Vec3::new(10.0, 0.0, -2.0)));
+    // I-10 J0 from the start point (10, 0): the centre is the origin.
+    assert!(close(center, Vec3::new(0.0, 0.0, 0.0)));
+    assert!(!ccw);
+    assert_eq!(turns, 0);
+    assert!(
+        p.events
+            .iter()
+            .any(|e| e.line == 11 && e.kind == EventKind::Dwell { seconds: 0.5 })
+    );
+    assert!(close(
+        end_of(moves(&p).last().unwrap()),
+        Vec3::new(1.0, 10.0, 5.0)
+    ));
+    assert!(!p.events.iter().any(|e| matches!(e.kind, EventKind::End(_))));
+}
+
+/// The words Makera's page lists: no G94, G54 alone, M7 for the air, M30 at the end.
+#[test]
+fn makera_reads_a_documented_program_without_warnings() {
+    let text = "\
+; plate, 3 mm end mill
+G21
+G17 G90
+G54
+M3 S10000
+M7
+G0 X10 Y0
+G0 Z1
+G1 Z-1 F200
+G3 X-10 Y0 I-10 J0 F500
+G4 P1
+G0 Z5
+M9
+M5
+M30
+";
+    let p = mkr(text);
+    assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+    assert!(p.events.iter().any(|e| e.line == 6
+        && e.kind
+            == EventKind::Coolant {
+                flood: false,
+                mist: true
+            }));
+    let (_, to, center, ccw, _) = first_arc(&p);
+    assert!(close(to, Vec3::new(-10.0, 0.0, -1.0)));
+    assert!(close(center, Vec3::new(0.0, 0.0, -1.0)));
+    assert!(ccw);
+    assert!(matches!(
+        p.events.last().map(|e| &e.kind),
+        Some(EventKind::End(EndKind::M30))
+    ));
+}
+
+/// Both start in millimetres; a program that relies on it still warns, and its lines are held
+/// to 70 characters.
+#[test]
+fn smoothieware_and_makera_defaults() {
+    for profile in smoothie_profiles() {
+        let p = run_with("G90\nG0 X1\n", &profile, &machine()).unwrap();
+        assert_eq!(warnings(&p), [code::W_NOUNITS]);
+        assert_eq!(p.warnings[0].line, 2);
+        let want = format!("mm assumed ({})", profile.id);
+        assert!(p.warnings[0].message.contains(&want));
+        assert!(close(end_of(moves(&p)[0]), Vec3::new(1.0, 0.0, 50.0)));
+        let long = format!("G21 ;{}\nG0 X1\n", "x".repeat(70));
+        let p = run_with(&long, &profile, &machine()).unwrap();
+        assert_eq!(warnings(&p), [code::W_LONGLINE]);
+        assert_eq!(p.warnings[0].line, 1);
+    }
+}
+
+/// M30 is the program end on Makera ("no action") and deletes a file on stock Smoothieware:
+/// the one reads it, the other names what it does. M2 and M0 are listed by neither.
+#[test]
+fn m30_ends_a_makera_program_and_is_an_error_on_smoothieware() {
+    let text = "G21 G90\nG0 X1\nM30\n";
+    let p = mkr(text);
+    assert!(matches!(
+        p.events.last().map(|e| (&e.kind, e.line)),
+        Some((EventKind::End(EndKind::M30), 3))
+    ));
+    let e = run_with(text, &Profile::smoothieware(), &machine()).unwrap_err();
+    assert_eq!((e.code, e.line, e.column), (code::E_UNSUPPORTED, 3, 1));
+    assert!(e.message.contains("deletes a file"), "{e}");
+    for profile in smoothie_profiles() {
+        for end in ["M2", "M0", "M1", "M60"] {
+            let text = format!("G21 G90\nG0 X1\n{end}\n");
+            assert_eq!(
+                fails_at(&text, &profile),
+                (code::E_UNSUPPORTED, 3, 1),
+                "{end} ({})",
+                profile.id
+            );
+        }
+    }
+}
+
+/// Every code the documentation does not list, or lists with a meaning the reader cannot
+/// judge, is an error at its word.
+#[test]
+fn smoothieware_and_makera_reject_what_is_not_documented() {
+    let u = code::E_UNSUPPORTED;
+    let both: &[(&str, &str, usize)] = &[
+        // Not listed by either page.
+        ("G40", u, 1),
+        ("G49", u, 1),
+        ("G80", u, 1),
+        ("G90.1", u, 1),
+        ("G91.1", u, 1),
+        ("G17 G90 G91.1", u, 9),
+        ("G93", u, 1),
+        ("G95", u, 1),
+        ("G61", u, 1),
+        ("G61.1", u, 1),
+        ("G64", u, 1),
+        ("G98", u, 1),
+        ("G99", u, 1),
+        ("M4 S1000", u, 1),
+        ("M8", u, 1),
+        // G30 probes on Smoothieware and is not listed by Makera.
+        ("G30", u, 1),
+        ("G30.1", u, 1),
+        ("G30 Z-10 F100", u, 1),
+        // G53 acts on the G0/G1 that follows, on this line or the next.
+        ("G53", u, 1),
+        ("G53 G0 Z0", u, 1),
+        // T is not a tool preselect, and M6 is not documented for these machines.
+        ("T1", u, 1),
+        ("T1 M6", u, 4),
+        ("M6", u, 1),
+        // Codes of the controller the reader does not know.
+        ("G10 L2 P1 X0", u, 1),
+        ("G92 X0 Y0", u, 1),
+        ("G92.1", u, 1),
+        ("G92.4 X0", u, 1),
+        ("G43.2 Z0.05", u, 1),
+        ("G38.2 Z-10", u, 1),
+        ("G32 R1 X0 Y0 A10 B10 H2", u, 1),
+        ("G28.2", u, 1),
+        ("G29", u, 1),
+        ("M17", u, 1),
+        ("M24", u, 1),
+        ("M220 S50", u, 1),
+        ("M321", u, 1),
+        ("M370", u, 1),
+        ("M490.1", u, 1),
+        ("M491", u, 1),
+        ("M600", u, 1),
+        ("M801 S100", u, 1),
+        ("M999", u, 1),
+        ("G41", code::E_COMP, 1),
+        // P turns on an arc are not documented.
+        ("G2 X0 Y0 I-5 J0 P2 F100", code::E_ARC_P, 17),
+        // Console commands and what is not a G-code word.
+        ("$H", code::E_WORD, 1),
+        ("version", code::E_WORD, 1),
+        ("G0 X[1+2]", code::E_CONSTRUCT, 4),
+        ("G0 X1*71", code::E_CONSTRUCT, 6),
+    ];
+    for profile in smoothie_profiles() {
+        for &(line, code, col) in both {
+            let text = format!("G21 G17 G90\nG0 X5 Y0\n{line}\n");
+            assert_eq!(
+                fails_at(&text, &profile),
+                (code, 3, col),
+                "{line} ({})",
+                profile.id
+            );
+        }
+    }
+    // Listed by Smoothieware, not by Makera.
+    for line in [
+        "G94", "G55", "G56", "G57", "G58", "G59", "G59.1", "G59.2", "G59.3",
+    ] {
+        let text = format!("G21 G17 G90\n{line}\nG0 X5\n");
+        assert!(smo(&text).warnings.is_empty(), "{line}");
+        assert_eq!(fails_at(&text, &Profile::makera()), (u, 2, 1), "{line}");
+    }
+    let text = "G21 G90\nG28.1\n";
+    assert_eq!(warnings(&smo(text)), [code::W_G28]);
+    assert_eq!(fails_at(text, &Profile::makera()), (u, 2, 1));
+    // Listed by Makera, not by Smoothieware.
+    let text = "G21 G90\nM7\n";
+    assert!(mkr(text).warnings.is_empty());
+    assert_eq!(fails_at(text, &Profile::smoothieware()), (u, 2, 1));
+    // G28 parks, homes or goes to a clearance position: the warning the oracle blocks on.
+    for profile in smoothie_profiles() {
+        let p = run_with("G21 G90\nG28\n", &profile, &machine()).unwrap();
+        assert_eq!(warnings(&p), [code::W_G28], "{}", profile.id);
+        assert_eq!(p.warnings[0].line, 2);
+        let p = run_with("G21 G90\n/G0 X1\n", &profile, &machine()).unwrap();
+        assert_eq!(warnings(&p), [code::W_BLOCKDEL], "{}", profile.id);
+    }
+}
+
+/// `;` is the documented comment. A parenthesis is an error wherever it stands, and after the
+/// program end a `( … )` counts as words, because the controller may run what is inside.
+#[test]
+fn smoothieware_and_makera_comments() {
+    for profile in smoothie_profiles() {
+        let p = run_with(
+            "; first\nG21 G90 ; units (and a parenthesis in the comment)\nG0 X1;x\n",
+            &profile,
+            &machine(),
+        )
+        .unwrap();
+        assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+        assert_eq!(moves(&p).len(), 1);
+        // `;MSG,` is no message here: the documentation has none.
+        let p = run_with("G21 ;MSG, hello\n", &profile, &machine()).unwrap();
+        assert!(messages_of(&p).is_empty());
+        for (text, line, col) in [
+            ("(header)\nG21\n", 1, 1),
+            ("G21\nG0 X1 (rapid)\n", 2, 7),
+            ("G21\n(MSG, load the tool)\n", 2, 1),
+            ("G21\n(G0 Z-50)\n", 2, 1),
+            ("G21\nG0 X1 )\n", 2, 7),
+            ("G21\nG0 (unclosed\n", 2, 4),
+        ] {
+            assert_eq!(
+                fails_at(text, &profile),
+                (code::E_PAREN, line, col),
+                "{text:?} ({})",
+                profile.id
+            );
+        }
+    }
+    // After Makera's M30: a `;` comment says nothing, a parenthesis is unread text.
+    let p = mkr("G21 G90\nG0 X1\nM30\n; done\n\n");
+    assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+    let p = mkr("G21 G90\nG0 X1\nM30\n(G0 Z-50)\n");
+    assert_eq!(warnings(&p), [code::W_AFTEREND]);
+    assert_eq!(p.warnings[0].line, 4);
+    // The same line says nothing on a profile that reads the comment.
+    let p = run_with(
+        "G21 G90\nG0 X1\nM30\n(G0 Z-50)\n",
+        &Profile::grbl_1_1(),
+        &machine(),
+    )
+    .unwrap();
+    assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+}
+
+/// Lowercase is for console commands, and N numbers and `%` are not documented.
+#[test]
+fn smoothieware_and_makera_line_forms() {
+    for profile in smoothie_profiles() {
+        for (text, code, line, col) in [
+            ("G21\ng0 X1\n", code::E_WORD, 2, 1),
+            ("G21\nG0 x1\n", code::E_WORD, 2, 4),
+            ("G21\nN10 G0 X1\n", code::E_UNSUPPORTED, 2, 1),
+            ("G21\nn10 G0 X1\n", code::E_UNSUPPORTED, 2, 1),
+            ("%\nG21\n%\n", code::E_PERCENT, 1, 1),
+            ("G21\nG0 X1\n%\n", code::E_PERCENT, 3, 1),
+            ("% header\nG21\n", code::E_PERCENT, 1, 1),
+        ] {
+            assert_eq!(
+                fails_at(text, &profile),
+                (code, line, col),
+                "{text:?} ({})",
+                profile.id
+            );
+            // Not a matter of strict reading: the lenient profile refuses them too.
+            let e = run_with(text, &profile.clone().lenient(), &machine()).unwrap_err();
+            assert_eq!((e.code, e.line), (code, line), "{text:?} lenient");
+        }
+        // Lowercase inside a `;` comment is text.
+        let p = run_with("G21 ; units\n", &profile, &machine()).unwrap();
+        assert!(p.warnings.is_empty());
+    }
+}
+
+/// G2 and G3 are not modal, and a line under a modal G0/G1 needs a leading space: every
+/// motion block carries its motion word.
+#[test]
+fn smoothieware_and_makera_need_a_motion_word_in_every_motion_block() {
+    for profile in smoothie_profiles() {
+        for (text, col) in [
+            ("G21 G90\nG0 X1\nX2\n", 1),
+            ("G21 G90\nG0 X1\n X2\n", 2),
+            ("G21 G90\nG1 X1 F100\nY2\n", 1),
+            ("G21 G90\nG2 X2 Y0 I1 J0 F100\nX0 Y0 I-1 J0\n", 1),
+            ("G21 G90\nG2 X2 Y0 I1 J0 F100\nI1 J0\n", 1),
+            ("G21 G90\nG0 X1\nG17 Z2\n", 5),
+        ] {
+            assert_eq!(
+                fails_at(text, &profile),
+                (code::E_UNSUPPORTED, 3, col),
+                "{text:?} ({})",
+                profile.id
+            );
+        }
+        let p = run_with(
+            "G21 G90\nG0 X1\nG0 X2\nG1 Y2 F100\nG1 Y3 F100\nG2 X4 Y3 I1 J0 F100\nG2 X2 Y3 I-1 J0 F100\n",
+            &profile,
+            &machine(),
+        )
+        .unwrap();
+        assert_eq!(moves(&p).len(), 6);
+    }
+    // The other profiles read modal motion as before.
+    for profile in [Profile::rs274ngc(), Profile::grbl_1_1(), Profile::fluidnc()] {
+        let p = run_with("G21 G90\nG0 X1\nX2\n", &profile, &machine()).unwrap();
+        assert_eq!(moves(&p).len(), 2, "{}", profile.id);
+    }
+}
+
+/// F on G0 "is remembered by subsequent commands": whether a G1 then runs at it is not
+/// documented, so F stands only where both readings agree, in a G1/G2/G3 block.
+#[test]
+fn smoothieware_and_makera_read_f_only_in_feed_blocks() {
+    for profile in smoothie_profiles() {
+        for (text, line, col) in [
+            ("G21 G90\nG0 X1 F3000\nG1 X2\n", 2, 7),
+            ("G21 G90\nF300\nG1 X2\n", 2, 1),
+            ("G21 G90 F300\nG1 X2\n", 1, 9),
+            ("G21 G90\nM3 S1000 F300\n", 2, 10),
+        ] {
+            assert_eq!(
+                fails_at(text, &profile),
+                (code::E_UNSUPPORTED, line, col),
+                "{text:?} ({})",
+                profile.id
+            );
+        }
+        // A feed move before any F is an error as on every profile.
+        assert_eq!(
+            fails_at("G21 G90\nG0 X1\nG1 X2\n", &profile),
+            (code::E_FEED, 3, 1)
+        );
+        // F of a G1 block holds for the feed moves after it, across a G0.
+        let p = run_with(
+            "G21 G90\nG1 X1 F300\nG0 X0\nG1 X2\nG3 X0 Y0 I-1 J0\n",
+            &profile,
+            &machine(),
+        )
+        .unwrap();
+        let feeds: Vec<f64> = p
+            .events
+            .iter()
+            .filter_map(|e| match e.kind {
+                EventKind::Linear { f, .. } | EventKind::Arc { f, .. } => Some(f),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(feeds, [300.0, 300.0, 300.0], "{}", profile.id);
+    }
+    // The other profiles read F in any block as before.
+    for profile in [Profile::rs274ngc(), Profile::grbl_1_1(), Profile::fluidnc()] {
+        let p = run_with("G21 G90\nF300\nG0 X1 F200\nG1 X2\n", &profile, &machine()).unwrap();
+        assert!(
+            matches!(moves(&p)[1], EventKind::Linear { f, .. } if *f == 200.0),
+            "{}",
+            profile.id
+        );
+    }
+}
+
+/// Arcs: I and J from the start point with no word for it; the radius tolerance is the NIST
+/// value (0.002 mm, 0.0002 in), and an arc just past it is an error. Smoothieware V1 reads
+/// the R word, Makera's page does not have it.
+#[test]
+fn smoothieware_and_makera_arcs() {
+    for profile in smoothie_profiles() {
+        assert_eq!(profile.arc_tol_mm, 0.002);
+        assert_eq!(profile.arc_tol_inch, 0.0002);
+        let arc = |y: &str| format!("G21 G17 G90\nG0 X10 Y0\nG3 X0 Y{y} I-10 J0 F600\n");
+        let p = run_with(&arc("10.0019"), &profile, &machine()).unwrap();
+        assert!(p.warnings.is_empty());
+        let e = run_with(&arc("10.0021"), &profile, &machine()).unwrap_err();
+        assert_eq!((e.code, e.line), (code::E_ARC_RADIUS, 3), "{}", profile.id);
+        let arc = |y: &str| format!("G20 G17 G90\nG0 X1 Y0\nG3 X0 Y{y} I-1 J0 F20\n");
+        assert!(run_with(&arc("1.00019"), &profile, &machine()).is_ok());
+        let e = run_with(&arc("1.00021"), &profile, &machine()).unwrap_err();
+        assert_eq!((e.code, e.line), (code::E_ARC_RADIUS, 3), "{}", profile.id);
+        // No arc without an in-plane offset, and arcs in the other planes read.
+        assert_eq!(
+            fails_at("G21 G90\nG0 X10 Y0\nG3 X0 Y10 F600\n", &profile),
+            (code::E_ARC_NOOFFSET, 3, 1)
+        );
+        let p = run_with(
+            "G21 G18 G90\nG0 X10 Z50\nG2 X0 Z40 I-10 K0 F600\n",
+            &profile,
+            &machine(),
+        )
+        .unwrap();
+        assert_eq!(moves(&p).len(), 2);
+    }
+    let r = "G21 G17 G90\nG0 X10 Y0\nG3 X0 Y10 R10 F600\n";
+    let p = smo(r);
+    let (_, _, center, ..) = first_arc(&p);
+    assert!((center - Vec3::new(0.0, 0.0, 50.0)).length() < 1e-9);
+    assert_eq!(fails_at(r, &Profile::makera()), (code::E_ARC_R, 3, 11));
+}
+
+/// The profile of a dialect id, and the reading of the older profiles, which the new flags
+/// leave as it was.
+#[test]
+fn profiles_by_dialect_id() {
+    for (id, want) in [
+        ("grbl-1.1", Profile::grbl_1_1()),
+        ("linuxcnc", Profile::rs274ngc()),
+        ("rs274ngc", Profile::rs274ngc()),
+        ("fluidnc", Profile::fluidnc()),
+        ("smoothieware", Profile::smoothieware()),
+        ("makera", Profile::makera()),
+    ] {
+        assert_eq!(Profile::for_dialect(id), Some(want), "{id}");
+    }
+    for id in ["", "grbl", "Makera", "smoothie", "marlin", "makera "] {
+        assert_eq!(Profile::for_dialect(id), None, "{id:?}");
+    }
+    for id in ["smoothieware", "makera"] {
+        assert_eq!(Profile::for_dialect(id).unwrap().id, id);
+    }
+    for p in [Profile::rs274ngc(), Profile::grbl_1_1(), Profile::fluidnc()] {
+        assert!(
+            p.paren_comments
+                && p.lowercase
+                && p.line_numbers
+                && p.percent
+                && p.modal_motion
+                && p.f_any_block
+                && p.t_word
+                && p.arc_r
+                && p.g_refused.is_empty()
+                && p.m_refused.is_empty(),
+            "{}",
+            p.id
+        );
+    }
+    // Every refused code is one the reader knows: a typo in a table would take nothing away.
+    for p in smoothie_profiles() {
+        for &(t, why) in p.g_refused {
+            let text = format!("G21\nG{}.{}\n", t / 10, t % 10);
+            let e = run_with(&text, &p, &machine()).unwrap_err();
+            assert_eq!((e.code, e.line), (code::E_UNSUPPORTED, 2), "{text}");
+            assert!(e.message.contains(why) && e.message.contains(p.id), "{e}");
+        }
+        for &(t, why) in p.m_refused {
+            let text = format!("G21\nM{}\n", t / 10);
+            let e = run_with(&text, &p, &machine()).unwrap_err();
+            assert_eq!((e.code, e.line), (code::E_UNSUPPORTED, 2), "{text}");
+            assert!(e.message.contains(why) && e.message.contains(p.id), "{e}");
+        }
+    }
 }

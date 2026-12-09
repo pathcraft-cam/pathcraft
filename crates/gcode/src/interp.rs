@@ -119,7 +119,7 @@ impl<'a> Reader<'a> {
         let (line, bytes) = item?;
         if !self
             .pct
-            .on_line(line, bytes, self.profile.strict, &mut self.sink)?
+            .on_line(line, bytes, self.profile, &mut self.sink)?
         {
             return Ok(Some(line));
         }
@@ -127,7 +127,7 @@ impl<'a> Reader<'a> {
             // Blank lines and comments after the end say nothing. Words do: the reader stops
             // at M2/M30, but a sender that streams on sends them, so the warning marks text
             // that was not verified (the oracle blocks on it, oracle.md §2 step 1).
-            if !self.after_end_warned && has_code(bytes) {
+            if !self.after_end_warned && has_code(bytes, self.profile.paren_comments) {
                 self.after_end_warned = true;
                 self.sink.push(Diagnostic::new(
                     code::W_AFTEREND,
@@ -605,7 +605,11 @@ impl<'a> Interp<'a> {
         // 1. Comments: (MSG, …) becomes a message.
         for c in &b.comments {
             let t = c.text.trim_start();
-            let rest = if self.profile.msg_any_separator && c.kind == CommentKind::Paren {
+            let rest = if !self.profile.paren_comments {
+                // `MSG,` is the form of a comment in parentheses (NIST §3.3.4): a profile
+                // without them has no documented message.
+                None
+            } else if self.profile.msg_any_separator && c.kind == CommentKind::Paren {
                 // FluidNC: `MSG` and the character after it, whatever it is, in a comment in
                 // parentheses (FNC-G).
                 t.get(..3)
@@ -641,6 +645,19 @@ impl<'a> Interp<'a> {
             if f < 0.0 {
                 return Err(err(code::E_VALUE, col, "negative feed".to_owned()));
             }
+            if !self.profile.f_any_block
+                && !cls.g[G_MOTION].is_some_and(|g| matches!(g.0, 10 | 20 | 30))
+            {
+                return Err(err(
+                    code::E_UNSUPPORTED,
+                    col,
+                    format!(
+                        "F in a block without G1, G2 or G3: whether G0 and G1 share one feed \
+                         value is not documented ({})",
+                        self.profile.id
+                    ),
+                ));
+            }
             self.feed = Some(f);
         }
         // 4. S.
@@ -656,6 +673,16 @@ impl<'a> Interp<'a> {
         }
         // 5. T.
         if let Some((t, col)) = cls.take(b'T') {
+            if !self.profile.t_word {
+                return Err(err(
+                    code::E_UNSUPPORTED,
+                    col,
+                    format!(
+                        "T: not a tool selection the reader can judge on {}",
+                        self.profile.id
+                    ),
+                ));
+            }
             let t = int_word(t).ok_or_else(|| {
                 err(
                     code::E_VALUE,
@@ -987,6 +1014,17 @@ impl<'a> Interp<'a> {
             return Ok(());
         }
         let col = motion_col.or(first_axis_col).unwrap_or(1);
+        if !self.profile.modal_motion && motion_col.is_none() {
+            return Err(err(
+                code::E_UNSUPPORTED,
+                col,
+                format!(
+                    "motion without G0, G1, G2 or G3 in its block: modal motion is not \
+                     documented for every motion on {}",
+                    self.profile.id
+                ),
+            ));
+        }
         let Some(motion) = self.motion else {
             return Err(err(
                 code::E_G80AXIS,
@@ -1239,6 +1277,13 @@ impl<'a> Interp<'a> {
         let (a1, a2) = (axis(from.xyz, e1), axis(from.xyz, e2));
         let (b1, b2) = (axis(to.xyz, e1), axis(to.xyz, e2));
         let (c1, c2) = if let Some((r, rcol)) = r_word {
+            if !self.profile.arc_r {
+                return Err(err(
+                    code::E_ARC_R,
+                    rcol,
+                    format!("R-format arcs are not documented for {}", self.profile.id),
+                ));
+            }
             if off1.is_some() || off2.is_some() {
                 return Err(err(
                     code::E_ARC_R,
@@ -1362,6 +1407,9 @@ fn sweep_deg(u0: f64, v0: f64, u1: f64, v1: f64, ccw: bool) -> f64 {
 fn check_g(t: u16, p: &Profile) -> Result<(), (&'static str, String)> {
     let name = show('G', t);
     let unsupported = |why: &str| Err((code::E_UNSUPPORTED, format!("{name}: {why}")));
+    if let Some(&(_, why)) = p.g_refused.iter().find(|r| r.0 == t) {
+        return unsupported(&format!("{why} ({})", p.id));
+    }
     match t {
         410 | 420 | 411 | 421 => Err((
             code::E_COMP,
@@ -1388,6 +1436,9 @@ fn check_g(t: u16, p: &Profile) -> Result<(), (&'static str, String)> {
 
 fn check_m(t: u16, p: &Profile) -> Result<(), (&'static str, String)> {
     let name = show('M', t);
+    if let Some(&(_, why)) = p.m_refused.iter().find(|r| r.0 == t) {
+        return Err((code::E_UNSUPPORTED, format!("{name}: {why} ({})", p.id)));
+    }
     let off = match t {
         10 => !p.m1,
         60 => !p.m6,
