@@ -769,7 +769,8 @@ pub const EXPLANATIONS: &[Explanation] = &[
          crosses itself), so they bound no area with an inside and an outside. Text in a joined \
          script font turned into paths does this: neighbouring letters overlap. Regions, and \
          the whole drawing, are read from every closed curve, so one such place stops them. The \
-         message names the curves and the places.",
+         message names the curves, counted from 1 as the app numbers them (a job file counts \
+         them from 0), and the places.",
         "Join the shapes in the drawing program (Inkscape: Path > Union) and import the drawing \
          again. Or select only the curves the operation needs and leave out the ones named.",
     ),
@@ -781,7 +782,8 @@ pub const EXPLANATIONS: &[Explanation] = &[
          and leaves out everything inside them: a profile no longer cuts around the shapes \
          inside, a pocket or a fill runs over them.",
         "If the outer contour alone is what you want, select the curves the message names (the \
-         desktop app offers the change and shows it first). Otherwise correct the drawing.",
+         desktop app offers the change and shows it first; in a job file, the numbers at the \
+         message's place, which count from 0). Otherwise correct the drawing.",
     ),
     e(
         "off_part",

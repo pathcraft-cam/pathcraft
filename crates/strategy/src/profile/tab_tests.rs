@@ -1745,7 +1745,7 @@ fn tabs_on_an_open_curve_are_refused() {
         let e = plan(&tabbed(ProfileSide::On, 2, 9.0), &c).unwrap_err();
         assert_eq!(e.code, code::UNSUPPORTED, "{e:?}");
         assert!(e.pointer.ends_with("/kind/profile/tabs"), "{e:?}");
-        assert!(e.message.contains("curve 0 is open"), "{}", e.message);
+        assert!(e.message.contains("curve 1 is open"), "{}", e.message);
     }
     // Without tabs the open curve is cut.
     let c = ctx(vec![open]);

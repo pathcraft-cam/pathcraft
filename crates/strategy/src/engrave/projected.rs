@@ -272,7 +272,7 @@ pub fn plan(onto: &Onto, ctx: &Context) -> Result<Plan, StrategyError> {
             StrategyError::new(
                 code::TOO_LARGE,
                 format!("{op}/geometry"),
-                format!("curve {ci}: {e}"),
+                format!("curve {no}: {e}", no = crate::curve_number(ci)),
             )
         })?;
         if c.is_closed()
@@ -285,7 +285,10 @@ pub fn plan(onto: &Onto, ctx: &Context) -> Result<Plan, StrategyError> {
                 severity: Severity::Warning,
                 code: code::UNREACHABLE,
                 pointer: format!("{op}/geometry"),
-                message: format!("curve {ci} has no length; it is not engraved"),
+                message: format!(
+                    "curve {no} has no length; it is not engraved",
+                    no = crate::curve_number(ci)
+                ),
             });
             continue;
         }

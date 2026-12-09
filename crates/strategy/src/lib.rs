@@ -340,6 +340,13 @@ pub enum Severity {
     Info,
 }
 
+/// Curve `index` of a drawing (as `geometry.select.curves` and every data field count them,
+/// from 0) as a message names it for a person: from 1, as the desktop app numbers contours.
+/// Messages say "curve 3" for the job's `curves: [2]`; data stays as the job counts.
+pub fn curve_number(index: usize) -> usize {
+    index.saturating_add(1)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Diagnostic {
     pub severity: Severity,
@@ -361,7 +368,8 @@ pub struct StrategyError {
 }
 
 /// One particular of a [`StrategyError`]: curves of the operation's drawing, by their indices
-/// over every curve of it (as `geometry.select.curves` counts them), and a place.
+/// over every curve of it (as `geometry.select.curves` counts them, from 0; the message names
+/// them from 1, [`curve_number`]), and a place.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ErrorDetail {
     pub code: &'static str,

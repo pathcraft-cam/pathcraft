@@ -66,7 +66,7 @@ pub(crate) fn holes(
     let list = |v: &[usize]| {
         v.iter()
             .take(10)
-            .map(|i| i.to_string())
+            .map(|&i| crate::curve_number(i).to_string())
             .collect::<Vec<_>>()
             .join(", ")
             + if v.len() > 10 { ", …" } else { "" }
@@ -208,9 +208,11 @@ impl Strategy for Drill {
                     code: code::HOLE_SMALLER_THAN_TOOL,
                     pointer: format!("{op}/geometry/select"),
                     message: format!(
-                        "curve {i} is a hole of diameter {d} mm at ({:.3}, {:.3}); the tool cuts \
+                        "curve {no} is a hole of diameter {d} mm at ({:.3}, {:.3}); the tool cuts \
                          {d_tool} mm",
-                        p.x, p.y
+                        p.x,
+                        p.y,
+                        no = crate::curve_number(i)
                     ),
                 });
             } else if d > d_tool + HOLE_FIT {
@@ -220,10 +222,12 @@ impl Strategy for Drill {
                     code: code::HOLE_LARGER_THAN_TOOL,
                     pointer: format!("{op}/geometry/select"),
                     message: format!(
-                        "curve {i} is a hole of diameter {d} mm at ({:.3}, {:.3}); drilling cuts \
+                        "curve {no} is a hole of diameter {d} mm at ({:.3}, {:.3}); drilling cuts \
                          it at the tool's {d_tool} mm. Use a drill of the hole's diameter, or a \
                          pocket or helical operation",
-                        p.x, p.y
+                        p.x,
+                        p.y,
+                        no = crate::curve_number(i)
                     ),
                 });
             }

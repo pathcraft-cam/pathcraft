@@ -190,7 +190,10 @@ impl Strategy for Engrave {
                     severity: Severity::Warning,
                     code: code::UNREACHABLE,
                     pointer: format!("{op}/geometry"),
-                    message: format!("curve {ci} has no length; it is not engraved"),
+                    message: format!(
+                        "curve {no} has no length; it is not engraved",
+                        no = crate::curve_number(ci)
+                    ),
                 });
                 continue;
             }

@@ -541,9 +541,9 @@ impl Message {
     /// the meaning of its code ([`pathcraft_engine::explain::cause`]).
     pub fn cause(&self) -> String {
         let cause = pathcraft_engine::explain::cause(self.explanation(), &self.text);
-        // Curves and regions as the app numbers them ([`crate::crossings`]).
+        // Curves as the app names them ([`crate::crossings`]).
         if crate::crossings::is_about_curves(self) {
-            return crate::crossings::in_app_numbers(&cause);
+            return crate::crossings::in_app_words(&cause);
         }
         cause
     }
