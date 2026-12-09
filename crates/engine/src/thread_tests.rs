@@ -434,15 +434,15 @@ fn the_reference_and_the_strategy_agree_on_the_thread() {
     let g = pipeline::generate(&ctx, &loaded, None).unwrap();
     let specs = pipeline::thread_specs(&loaded, g.setup_index, &g.context, &g.parts).unwrap();
     let job = &loaded.job;
-    let (j, op) = job.setups[0]
+    let (j, op, t) = job.setups[0]
         .operations
         .iter()
         .enumerate()
-        .find(|(_, o)| matches!(o.kind, pathcraft_job::OpKind::Thread(_)))
+        .find_map(|(j, o)| match &o.kind {
+            pathcraft_job::OpKind::Thread(t) => Some((j, o, t)),
+            _ => None,
+        })
         .unwrap();
-    let pathcraft_job::OpKind::Thread(t) = &op.kind else {
-        unreachable!()
-    };
     let bbox = |id: &str| g.parts.get(id).map(crate::load::PartGeom::bbox);
     let mut c = pathcraft_strategy::Context::from_job(job, 0, j, &bbox).unwrap();
     let part = pipeline::op_part(job, op)
