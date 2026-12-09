@@ -144,7 +144,12 @@ impl Elem {
                     m::atan2(x, (1.0 - x * x).max(0.0).sqrt())
                 };
                 let (b0, b1) = (a0.max(ang(lo)), a1.min(ang(hi)));
-                (b1 > b0).then_some(Elem::Arc { c, r, a0: b0, a1: b1 })
+                (b1 > b0).then_some(Elem::Arc {
+                    c,
+                    r,
+                    a0: b0,
+                    a1: b1,
+                })
             }
         }
     }
@@ -202,7 +207,12 @@ impl Section {
             let nb = tooth.bot.len();
             let nt = tooth.top.len();
             let skip_last = usize::from(tooth.crest.is_some());
-            for w in tooth.bot.get(1..nb.saturating_sub(skip_last)).unwrap_or(&[]).windows(2) {
+            for w in tooth
+                .bot
+                .get(1..nb.saturating_sub(skip_last))
+                .unwrap_or(&[])
+                .windows(2)
+            {
                 if let [a, b] = w {
                     own.push(Elem::Seg(*a, *b));
                 }
@@ -229,8 +239,14 @@ impl Section {
                 }
             }
             let top_end = nt.saturating_sub(skip_last);
-            let top_part: Vec<(f64, f64)> =
-                tooth.top.get(1..top_end).unwrap_or(&[]).iter().rev().copied().collect();
+            let top_part: Vec<(f64, f64)> = tooth
+                .top
+                .get(1..top_end)
+                .unwrap_or(&[])
+                .iter()
+                .rev()
+                .copied()
+                .collect();
             for w in top_part.windows(2) {
                 if let [a, b] = w {
                     own.push(Elem::Seg(*a, *b));
@@ -262,7 +278,10 @@ impl Section {
         if !(0.0..=self.top).contains(&h) {
             return None;
         }
-        self.elems.iter().filter_map(|e| e.rho_at(h)).reduce(f64::max)
+        self.elems
+            .iter()
+            .filter_map(|e| e.rho_at(h))
+            .reduce(f64::max)
     }
 
     /// The signed depth of `(ρ, h)` (`ρ ≥ 0`) in the section: the distance to its boundary,
@@ -339,6 +358,77 @@ impl Tip {
     }
 }
 
+/// The `u` over which the tool's axis comes within `reach` of `p` in XY (the hull of the
+/// windows), or `None` where it never does. Outside them every point near `p` lies outside
+/// the tool, at a depth below 0.
+fn reach_window(path: &MillPath, p: [f64; 3], reach: f64) -> Option<[f64; 2]> {
+    match *path {
+        MillPath::Line(a, b) => {
+            // |a + u (b − a) − p|² ≤ reach² in XY: a quadratic in u.
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let (fx, fy) = (a[0] - p[0], a[1] - p[1]);
+            let qa = dx * dx + dy * dy;
+            let qb = 2.0 * (fx * dx + fy * dy);
+            let qc = fx * fx + fy * fy - reach * reach;
+            if qa == 0.0 {
+                return (qc <= 0.0).then_some([0.0, 1.0]);
+            }
+            let disc = qb * qb - 4.0 * qa * qc;
+            if disc < 0.0 {
+                return None;
+            }
+            let sq = disc.sqrt();
+            let (u0, u1) = ((-qb - sq) / (2.0 * qa), (-qb + sq) / (2.0 * qa));
+            let (u0, u1) = (u0.max(0.0), u1.min(1.0));
+            (u0 <= u1).then_some([u0, u1])
+        }
+        MillPath::Helix(h, _) => {
+            let (px, py) = (p[0] - h.cx, p[1] - h.cy);
+            let d = hypot(px, py);
+            if h.e == 0.0 || d == 0.0 {
+                // The distance stays |e − d| = e + d: one of them is 0.
+                return (h.e + d <= reach).then_some([0.0, 1.0]);
+            }
+            if h.sweep == 0.0 {
+                let (ax, ay) = (h.e * m::cos(h.alpha0), h.e * m::sin(h.alpha0));
+                return (hypot(ax - px, ay - py) <= reach).then_some([0.0, 1.0]);
+            }
+            // e² + d² − 2ed cos(α − β) ≤ reach²: α within w of β.
+            let cosv = (h.e * h.e + d * d - reach * reach) / (2.0 * h.e * d);
+            if cosv > 1.0 {
+                return None;
+            }
+            if cosv <= -1.0 {
+                return Some([0.0, 1.0]);
+            }
+            let w = m::atan2((1.0 - cosv * cosv).max(0.0).sqrt(), cosv);
+            let beta = m::atan2(py, px);
+            // δ(u) = s·(α(u) − β) runs from δ0 over |sweep|, s the sweep's sign.
+            let s = h.sweep.signum();
+            let span = h.sweep.abs();
+            let d0 = s * (h.alpha0 - beta);
+            let k0 = ((d0 - w) / TAU).floor() - 1.0;
+            let mut hull: Option<[f64; 2]> = None;
+            let mut k = k0;
+            while TAU * k - w <= d0 + span {
+                let (a, b) = ((TAU * k - w - d0) / span, (TAU * k + w - d0) / span);
+                let (a, b) = (a.max(0.0), b.min(1.0));
+                if a <= b {
+                    hull = Some(match hull {
+                        Some([x, y]) => [x.min(a), y.max(b)],
+                        None => [a, b],
+                    });
+                }
+                k += 1.0;
+                if k - k0 > 1.0e6 {
+                    return Some([0.0, 1.0]);
+                }
+            }
+            hull
+        }
+    }
+}
+
 /// The wall point of `t` at angle `th` and height `z`.
 fn wall_point(t: &ThreadSpec, th: f64, z: f64) -> [f64; 3] {
     let r = t.wall_radius(t.phase(th, z));
@@ -376,8 +466,8 @@ fn depth_at(section: &Section, p: [f64; 3], q: [f64; 3]) -> f64 {
 trait Problem {
     /// The surface's parameter box, `[lo, hi]` per parameter.
     fn domain(&self) -> [[f64; 2]; 2];
-    /// The surface point's Lipschitz constant in each parameter.
-    fn lip(&self) -> [f64; 2];
+    /// The surface point's Lipschitz constant in each parameter over the cell `c ± h`.
+    fn lip(&self, c: [f64; 2], h: [f64; 2]) -> [f64; 2];
     /// The depth's Lipschitz constant in `u`.
     fn lip_u(&self) -> f64;
     /// The surface point at `c`.
@@ -468,13 +558,15 @@ struct WallMove<'a> {
     t: &'a ThreadSpec,
     tip: Tip,
     section: &'a Section,
+    /// The tool's widest radius, grown by the drift.
+    reach: f64,
 }
 
 impl Problem for WallMove<'_> {
     fn domain(&self) -> [[f64; 2]; 2] {
         [[0.0, TAU], [self.t.z_lo, self.t.z_hi]]
     }
-    fn lip(&self) -> [f64; 2] {
+    fn lip(&self, _: [f64; 2], _: [f64; 2]) -> [f64; 2] {
         let (lt, lz) = wall_lip(self.t);
         [lt, lz]
     }
@@ -487,11 +579,13 @@ impl Problem for WallMove<'_> {
     fn depth(&self, p: [f64; 3], u: f64) -> f64 {
         depth_at(self.section, p, self.tip.at(u))
     }
-    fn kept_u(&self, _: [f64; 2]) -> Option<[f64; 2]> {
-        Some([0.0, 1.0])
+    fn kept_u(&self, c: [f64; 2]) -> Option<[f64; 2]> {
+        reach_window(&self.tip.path, self.point(c), self.reach)
     }
-    fn cell_u(&self, _: [f64; 2], _: [f64; 2]) -> Option<[f64; 2]> {
-        Some([0.0, 1.0])
+    fn cell_u(&self, c: [f64; 2], h: [f64; 2]) -> Option<[f64; 2]> {
+        let l = self.lip(c, h);
+        let rad = l[0] * h[0] + l[1] * h[1];
+        reach_window(&self.tip.path, self.point(c), self.reach + rad)
     }
     fn world(&self, c: [f64; 2], _: f64) -> [f64; 3] {
         self.point(c)
@@ -548,7 +642,7 @@ impl Problem for WallScrew<'_> {
         let (a, b) = (self.c * self.psi(0.0), self.c * self.psi(1.0));
         [[0.0, TAU], [self.t.z_lo - a.max(b), self.t.z_hi - a.min(b)]]
     }
-    fn lip(&self) -> [f64; 2] {
+    fn lip(&self, _: [f64; 2], _: [f64; 2]) -> [f64; 2] {
         let (lt, lz) = wall_lip(self.t);
         [lt, lz]
     }
@@ -582,6 +676,8 @@ struct TriMove<'a> {
     tip: Tip,
     section: &'a Section,
     threads: &'a [ThreadSpec],
+    /// The tool's widest radius, grown by the drift.
+    reach: f64,
 }
 
 impl TriMove<'_> {
@@ -596,10 +692,16 @@ impl Problem for TriMove<'_> {
     fn domain(&self) -> [[f64; 2]; 2] {
         [[0.0, 1.0], [0.0, 1.0]]
     }
-    fn lip(&self) -> [f64; 2] {
-        let [a, b, c] = self.tri;
-        let (ab, bc) = ((b - a).length(), (c - b).length());
-        [ab + bc, bc]
+    fn lip(&self, c: [f64; 2], h: [f64; 2]) -> [f64; 2] {
+        // ∂/∂s = (B − A) + t (C − B), a segment's points: its length is largest at an end of
+        // the cell's t-range. ∂/∂t = s (C − B).
+        let [pa, pb, pc] = self.tri;
+        let (t0, t1) = ((c[1] - h[1]).max(0.0), (c[1] + h[1]).min(1.0));
+        let ds = ((pb - pa) + (pc - pb) * t0)
+            .length()
+            .max(((pb - pa) + (pc - pb) * t1).length());
+        let s1 = (c[0] + h[0]).clamp(0.0, 1.0);
+        [ds, s1 * (pc - pb).length()]
     }
     fn lip_u(&self) -> f64 {
         self.tip.speed()
@@ -612,7 +714,10 @@ impl Problem for TriMove<'_> {
     }
     fn kept_u(&self, c: [f64; 2]) -> Option<[f64; 2]> {
         let p = self.point(c);
-        (!self.threads.iter().any(|t| decides_with_slack(t, p))).then_some([0.0, 1.0])
+        if self.threads.iter().any(|t| decides_with_slack(t, p)) {
+            return None;
+        }
+        reach_window(&self.tip.path, p, self.reach)
     }
     fn cell_u(&self, c: [f64; 2], h: [f64; 2]) -> Option<[f64; 2]> {
         // The cell's image is a bilinear patch, inside the convex hull of its four corners:
@@ -621,7 +726,10 @@ impl Problem for TriMove<'_> {
         let corners = [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)]
             .map(|(i, j)| self.at(c[0] + i * h[0], c[1] + j * h[1]));
         let zlo = corners.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
-        let zhi = corners.iter().map(|p| p[2]).fold(f64::NEG_INFINITY, f64::max);
+        let zhi = corners
+            .iter()
+            .map(|p| p[2])
+            .fold(f64::NEG_INFINITY, f64::max);
         let decided = self.threads.iter().any(|t| {
             let (ax, ay) = (t.axis_point[0], t.axis_point[1]);
             let xy = corners.map(|p| (p[0] - ax, p[1] - ay));
@@ -632,7 +740,15 @@ impl Problem for TriMove<'_> {
                 && rmin >= 0.5 * t.minor_d() - RING_SLACK
                 && rmax <= 0.5 * t.major_d + RING_SLACK
         });
-        (!decided).then_some([0.0, 1.0])
+        if decided {
+            return None;
+        }
+        let l = self.lip(c, h);
+        reach_window(
+            &self.tip.path,
+            self.point(c),
+            self.reach + l[0] * h[0] + l[1] * h[1],
+        )
     }
     fn world(&self, c: [f64; 2], _: f64) -> [f64; 3] {
         self.point(c)
@@ -717,9 +833,10 @@ fn search(
     budget: &mut u64,
 ) -> bool {
     let dom = pr.domain();
-    let lips = pr.lip();
-    if lips.iter().chain([pr.lip_u()].iter()).any(|l| !l.is_finite())
-        || dom.iter().any(|[a, b]| !(a.is_finite() && b.is_finite() && a <= b))
+    if !pr.lip_u().is_finite()
+        || dom
+            .iter()
+            .any(|[a, b]| !(a.is_finite() && b.is_finite() && a <= b))
     {
         *budget = 0;
         return false;
@@ -739,6 +856,11 @@ fn search(
         let Some(range) = pr.cell_u(c, h) else {
             return None;
         };
+        let lips = pr.lip(c, h);
+        if !lips.iter().all(|l| l.is_finite()) {
+            *budget = 0;
+            return None;
+        }
         let spread = lips[0] * h[0] + lips[1] * h[1];
         let p = pr.point(c);
         let stop = floor(best) - spread - grow;
@@ -782,6 +904,7 @@ fn search(
             *budget = 0;
             return false;
         }
+        let lips = pr.lip(cell.c, cell.h);
         let spread = lips[0] * cell.h[0] + lips[1] * cell.h[1];
         if spread < 1e-9 {
             // Too small to split: its centre was noted when it was made.
@@ -803,14 +926,14 @@ fn search(
             }
         }
     }
-    true
+    // A cell refused for a non-finite constant empties the budget.
+    *budget > 0
 }
 
 /// Whether a helix runs on the thread's screw axis (its centre on the axis to 1e-9 mm), and
 /// its rise per radian turned counter-clockwise.
 fn coaxial(h: &Helix, t: &ThreadSpec) -> Option<f64> {
-    let on_axis =
-        hypot(h.cx - t.axis_point[0], h.cy - t.axis_point[1]) <= 1e-9 && h.sweep != 0.0;
+    let on_axis = hypot(h.cx - t.axis_point[0], h.cy - t.axis_point[1]) <= 1e-9 && h.sweep != 0.0;
     on_axis.then(|| h.k * h.sweep.abs() / h.sweep)
 }
 
@@ -881,7 +1004,12 @@ pub fn exact_gouges(
                         c,
                     }));
                 }
-                _ => problems.push(Box::new(WallMove { t, tip, section })),
+                _ => problems.push(Box::new(WallMove {
+                    t,
+                    tip,
+                    section,
+                    reach: reach + grow,
+                })),
             }
         }
         bvh.for_each_overlapping(bmin, bmax, |tri| {
@@ -890,6 +1018,7 @@ pub fn exact_gouges(
                 tip,
                 section,
                 threads,
+                reach: reach + grow,
             }))
         });
         let mut best: Option<(f64, [f64; 3])> = None;

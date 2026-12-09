@@ -373,8 +373,14 @@ impl RegionLog {
                 Entry::Convex { .. } => None,
             })
             .collect();
-        let exact =
-            crate::thread_exact::exact_gouges(&self.mills, &moves, threads, bvh, gouge_tol, cancel)?;
+        let exact = crate::thread_exact::exact_gouges(
+            &self.mills,
+            &moves,
+            threads,
+            bvh,
+            gouge_tol,
+            cancel,
+        )?;
         out.exact_gouges = exact.gouges;
         if let Some(why) = exact.unsupported {
             out.unsupported = Some(why);

@@ -160,6 +160,7 @@ fn the_screw_search_decides_as_the_plain_one() {
             t: &t,
             tip,
             section: &section,
+            reach: 2.0,
         };
         let mut a = None;
         let mut b = None;
@@ -199,6 +200,7 @@ fn a_sharp_tooth_pushed_into_a_face_measures_its_flanks() {
         tip,
         section: &section,
         threads: &[],
+        reach: 2.0,
     };
     // Past a limit of 0.019 it is a gouge at the push's apex; under 0.021 it is none.
     let mut best = None;
@@ -206,10 +208,15 @@ fn a_sharp_tooth_pushed_into_a_face_measures_its_flanks() {
     assert!(search(&pr, 0.0, 0.019, &mut best, &mut budget));
     let (d, p) = best.unwrap();
     assert!(d > 0.019 && d <= 0.02 + 1e-9, "{d}");
+    // On the face, near the apex's line (the crest circle passes 0.019 within 0.1 mm of it).
     assert!(
-        (p[0] - 5.0).abs() < 1e-12 && p[1].abs() < 0.01 && p[2].abs() < 0.01,
+        (p[0] - 5.0).abs() < 1e-12 && p[1].abs() < 0.1 && p[2].abs() < 0.01,
         "{p:?}"
     );
+    let mut best = None;
+    let mut budget = MOVE_EVALS;
+    assert!(search(&pr, 0.0, 0.021, &mut best, &mut budget));
+    assert!(best.is_none_or(|b| b.0 <= 0.021), "{best:?}");
 }
 
 /// Mesh points a thread decides are not the part's surface: an internal thread's bore at the
@@ -236,6 +243,7 @@ fn the_mesh_inside_a_threads_ring_is_not_kept() {
         tip,
         section: &section,
         threads: &t,
+        reach: 2.0,
     };
     let mut best = None;
     let mut budget = MOVE_EVALS;
