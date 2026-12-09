@@ -1,6 +1,14 @@
 use super::*;
 use crate::thread::MillData;
 
+/// The value of an option a test expects to hold one (the crate denies `unwrap`).
+fn some<T>(o: Option<T>) -> T {
+    match o {
+        Some(v) => v,
+        None => panic!("expected a value"),
+    }
+}
+
 fn mill(
     crest_flat: Option<f64>,
     crest_r: Option<f64>,
@@ -19,7 +27,7 @@ fn mill(
         shank_d: 4.0,
     }
     .shape()
-    .unwrap()
+    .unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// The section's radius is the largest piece radius at every height.
@@ -37,8 +45,8 @@ fn the_section_radius_is_the_pieces_largest() {
         // Below the neck's top, where the shank begins (not one of the pieces).
         for i in 0..4000 {
             let h = shape.neck_top * f64::from(i) / 4000.0;
-            let want = shape.section_radius(h).unwrap();
-            let got = s.radius_at(h).unwrap();
+            let want = some(shape.section_radius(h));
+            let got = some(s.radius_at(h));
             // The pieces' radius is a 60-step bisection; the section's is exact.
             assert!((got - want).abs() < 1e-9, "h {h}: {got} against {want}");
         }
@@ -61,7 +69,7 @@ fn the_depth_is_the_distance_to_the_boundary() {
         let mut pts: Vec<(f64, f64)> = (0..=n)
             .map(|i| {
                 let h = top * f64::from(i) / f64::from(n);
-                (s.radius_at(h).unwrap(), h)
+                (some(s.radius_at(h)), h)
             })
             .collect();
         for i in 0..=200 {
@@ -206,7 +214,7 @@ fn a_sharp_tooth_pushed_into_a_face_measures_its_flanks() {
     let mut best = None;
     let mut budget = MOVE_EVALS;
     assert!(search(&pr, 0.0, 0.019, &mut best, &mut budget));
-    let (d, p, _) = best.unwrap();
+    let (d, p, _) = some(best);
     assert!(d > 0.019 && d <= 0.02 + 1e-9, "{d}");
     // On the face, near the apex's line (the crest circle passes 0.019 within 0.1 mm of it).
     assert!(
@@ -255,7 +263,7 @@ fn the_mesh_inside_a_threads_ring_is_not_kept() {
     let mut best = None;
     let mut budget = MOVE_EVALS;
     assert!(search(&pr, 0.0, 0.1, &mut best, &mut budget));
-    assert!(best.unwrap().0 > 0.1, "{best:?}");
+    assert!(some(best).0 > 0.1, "{best:?}");
 }
 
 #[test]
