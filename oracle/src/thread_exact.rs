@@ -54,6 +54,9 @@ pub const DIST_EPS: f64 = 1e-4;
 /// Most depth evaluations one move may spend; past it the check is `unsupported`.
 pub const MOVE_EVALS: u64 = 40_000_000;
 
+/// How close the inner search brings a kept point's value to its maximum over the move (mm).
+const BEST_ETA: f64 = 1e-5;
+
 /// Most cells one search keeps open (about 80 B each); past it the check is `unsupported`.
 pub const MAX_OPEN: usize = 2_000_000;
 
@@ -367,19 +370,100 @@ fn depth_at(section: &Section, p: [f64; 3], q: [f64; 3]) -> f64 {
     section.depth(hypot(p[0] - q[0], p[1] - q[1]), p[2] - q[2])
 }
 
-/// One search problem over a box of three parameters (module docs).
+/// One search problem (module docs): a surface piece over two parameters, and the move over
+/// `u ∈ [0, 1]`. The outer search covers the surface; for each surface point the inner one
+/// finds the largest depth over the move.
 trait Problem {
-    /// The box as `[lo, hi]` per parameter.
-    fn domain(&self) -> [[f64; 2]; 3];
-    /// The depth's Lipschitz constant in each parameter.
-    fn lip(&self) -> [f64; 3];
-    /// The depth at `c`, the world point it belongs to and whether that point is kept.
-    fn eval(&self, c: [f64; 3]) -> (f64, [f64; 3], bool);
-    /// Whether the cell is certain to hold no kept point.
-    fn surely_not_kept(&self, c: [f64; 3], h: [f64; 3]) -> bool;
+    /// The surface's parameter box, `[lo, hi]` per parameter.
+    fn domain(&self) -> [[f64; 2]; 2];
+    /// The surface point's Lipschitz constant in each parameter.
+    fn lip(&self) -> [f64; 2];
+    /// The depth's Lipschitz constant in `u`.
+    fn lip_u(&self) -> f64;
+    /// The surface point at `c`.
+    fn point(&self, c: [f64; 2]) -> [f64; 3];
+    /// The depth of the surface point `p` with the move at `u`.
+    fn depth(&self, p: [f64; 3], u: f64) -> f64;
+    /// The `u` at which the point at `c` is a point of the part, or `None` where it never is.
+    fn kept_u(&self, c: [f64; 2]) -> Option<[f64; 2]>;
+    /// The `u` over which some point of the cell may be a point of the part, or `None` where
+    /// the cell certainly holds none.
+    fn cell_u(&self, c: [f64; 2], h: [f64; 2]) -> Option<[f64; 2]>;
+    /// Where the point at `c` lies in the workpiece when the move is at `u`.
+    fn world(&self, c: [f64; 2], u: f64) -> [f64; 3];
 }
 
-/// A thread's wall against a move that is not on the thread's screw: `(u, θ, z)`.
+/// The largest depth of `p` over `u ∈ [u0, u1]`, by Piyavskii's bound `f(mid) + L·w/2`:
+/// returns the best value found, where, and an upper bound of the maximum. It stops when the
+/// bound is within `eta` of the best, or at most `stop` (the caller then needs no more).
+fn inner(
+    pr: &dyn Problem,
+    p: [f64; 3],
+    [u0, u1]: [f64; 2],
+    stop: f64,
+    eta: f64,
+    budget: &mut u64,
+) -> (f64, f64, f64) {
+    let l = pr.lip_u();
+    let f = |u: f64, budget: &mut u64| {
+        *budget = budget.saturating_sub(1);
+        pr.depth(p, u)
+    };
+    let mid = 0.5 * (u0 + u1);
+    let fm = f(mid, budget);
+    if l == 0.0 || u1 <= u0 {
+        return (fm, mid, fm);
+    }
+    let mut best = (fm, mid);
+    // Intervals by their bound: (bound, centre, half-width).
+    let mut heap: BinaryHeap<(Key, u64)> = BinaryHeap::new();
+    let mut seq = 0u64;
+    heap.push((Key(fm + l * 0.5 * (u1 - u0), mid, 0.5 * (u1 - u0)), seq));
+    let mut upper = fm + l * 0.5 * (u1 - u0);
+    while let Some((Key(bound, c, w), _)) = heap.pop() {
+        upper = bound;
+        if bound <= best.0 + eta || bound <= stop || *budget == 0 || w < 1e-12 {
+            break;
+        }
+        for s in [-0.5, 0.5] {
+            let cc = c + s * w;
+            let fc = f(cc, budget);
+            if fc > best.0 {
+                best = (fc, cc);
+            }
+            seq += 1;
+            heap.push((Key(fc + l * 0.5 * w, cc, 0.5 * w), seq));
+        }
+        upper = heap.peek().map_or(best.0, |k| k.0.0.max(best.0));
+    }
+    (best.0, best.1, upper.max(best.0))
+}
+
+/// A float key ordered by `total_cmp` (the first field), for the heaps.
+#[derive(Debug, Clone, Copy)]
+struct Key(f64, f64, f64);
+
+impl PartialEq for Key {
+    fn eq(&self, o: &Self) -> bool {
+        self.cmp(o) == Ordering::Equal
+    }
+}
+impl Eq for Key {}
+impl PartialOrd for Key {
+    fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
+        Some(self.cmp(o))
+    }
+}
+impl Ord for Key {
+    fn cmp(&self, o: &Self) -> Ordering {
+        self.0
+            .total_cmp(&o.0)
+            .then_with(|| o.1.total_cmp(&self.1))
+            .then_with(|| o.2.total_cmp(&self.2))
+    }
+}
+
+/// A thread's wall against a move that is not on the thread's screw: `(θ, z)`, kept always.
 struct WallMove<'a> {
     t: &'a ThreadSpec,
     tip: Tip,
@@ -387,19 +471,30 @@ struct WallMove<'a> {
 }
 
 impl Problem for WallMove<'_> {
-    fn domain(&self) -> [[f64; 2]; 3] {
-        [[0.0, 1.0], [0.0, TAU], [self.t.z_lo, self.t.z_hi]]
+    fn domain(&self) -> [[f64; 2]; 2] {
+        [[0.0, TAU], [self.t.z_lo, self.t.z_hi]]
     }
-    fn lip(&self) -> [f64; 3] {
+    fn lip(&self) -> [f64; 2] {
         let (lt, lz) = wall_lip(self.t);
-        [self.tip.speed(), lt, lz]
+        [lt, lz]
     }
-    fn eval(&self, c: [f64; 3]) -> (f64, [f64; 3], bool) {
-        let p = wall_point(self.t, c[1], c[2]);
-        (depth_at(self.section, p, self.tip.at(c[0])), p, true)
+    fn lip_u(&self) -> f64 {
+        self.tip.speed()
     }
-    fn surely_not_kept(&self, _: [f64; 3], _: [f64; 3]) -> bool {
-        false
+    fn point(&self, c: [f64; 2]) -> [f64; 3] {
+        wall_point(self.t, c[0], c[1])
+    }
+    fn depth(&self, p: [f64; 3], u: f64) -> f64 {
+        depth_at(self.section, p, self.tip.at(u))
+    }
+    fn kept_u(&self, _: [f64; 2]) -> Option<[f64; 2]> {
+        Some([0.0, 1.0])
+    }
+    fn cell_u(&self, _: [f64; 2], _: [f64; 2]) -> Option<[f64; 2]> {
+        Some([0.0, 1.0])
+    }
+    fn world(&self, c: [f64; 2], _: f64) -> [f64; 3] {
+        self.point(c)
     }
 }
 
@@ -409,8 +504,8 @@ impl Problem for WallMove<'_> {
 /// helix's rise per radian turned counter-clockwise and `c` the screw's. The screw leaves the
 /// wall in place, so the wall point `(θ′, z′)` taken back by it has the depth
 /// `depth((θ′, z′) − tip(0) − δ ẑ)`, and it is a point of the thread where `z′ + c ψ` lies in
-/// its Z range. Parameters `(u, θ′, z′)`; the depth's constant in `u` is `|k′ − c|·|sweep|`,
-/// 0 on the thread's own lead, so the search is two-dimensional there.
+/// its Z range. The depth's constant in `u` is `|k′ − c|·|sweep|`: 0 on the thread's own lead,
+/// where one evaluation per wall point is exact.
 struct WallScrew<'a> {
     t: &'a ThreadSpec,
     h: Helix,
@@ -432,41 +527,56 @@ impl WallScrew<'_> {
             self.h.z0,
         ]
     }
+    /// The `u` in `[0, 1]` at which heights in `[z0, z1]` (taken back by the screw) lie in the
+    /// thread's range: where `[z0, z1] + c·ψ(u)` meets `[z_lo, z_hi]`.
+    fn u_meeting(&self, z0: f64, z1: f64) -> Option<[f64; 2]> {
+        let slope = self.c * self.h.sweep;
+        let (lo, hi) = (self.t.z_lo, self.t.z_hi);
+        if slope == 0.0 {
+            return (z1 >= lo && z0 <= hi).then_some([0.0, 1.0]);
+        }
+        // z1 + slope·u ≥ lo and z0 + slope·u ≤ hi.
+        let (a, b) = ((lo - z1) / slope, (hi - z0) / slope);
+        let (ua, ub) = if slope > 0.0 { (a, b) } else { (b, a) };
+        let (u0, u1) = (ua.max(0.0), ub.min(1.0));
+        (u0 <= u1).then_some([u0, u1])
+    }
 }
 
 impl Problem for WallScrew<'_> {
-    fn domain(&self) -> [[f64; 2]; 3] {
+    fn domain(&self) -> [[f64; 2]; 2] {
         let (a, b) = (self.c * self.psi(0.0), self.c * self.psi(1.0));
-        [
-            [0.0, 1.0],
-            [0.0, TAU],
-            [self.t.z_lo - a.max(b), self.t.z_hi - a.min(b)],
-        ]
+        [[0.0, TAU], [self.t.z_lo - a.max(b), self.t.z_hi - a.min(b)]]
     }
-    fn lip(&self) -> [f64; 3] {
+    fn lip(&self) -> [f64; 2] {
         let (lt, lz) = wall_lip(self.t);
-        [(self.dk * self.h.sweep).abs(), lt, lz]
+        [lt, lz]
     }
-    fn eval(&self, c: [f64; 3]) -> (f64, [f64; 3], bool) {
-        let p = wall_point(self.t, c[1], c[2]);
-        let psi = self.psi(c[0]);
+    fn lip_u(&self) -> f64 {
+        (self.dk * self.h.sweep).abs()
+    }
+    fn point(&self, c: [f64; 2]) -> [f64; 3] {
+        wall_point(self.t, c[0], c[1])
+    }
+    fn depth(&self, p: [f64; 3], u: f64) -> f64 {
         let mut q = self.tip0();
-        q[2] += self.dk * psi;
-        let d = depth_at(self.section, p, q);
-        let z = c[2] + self.c * psi;
-        // The point where it lies at u: the screw through ψ.
-        let world = wall_point(self.t, c[1] + psi, z);
-        (d, world, (self.t.z_lo..=self.t.z_hi).contains(&z))
+        q[2] += self.dk * self.psi(u);
+        depth_at(self.section, p, q)
     }
-    fn surely_not_kept(&self, c: [f64; 3], h: [f64; 3]) -> bool {
-        let (a, b) = (self.c * self.psi(c[0] - h[0]), self.c * self.psi(c[0] + h[0]));
-        let (lo, hi) = (c[2] - h[2] + a.min(b), c[2] + h[2] + a.max(b));
-        hi < self.t.z_lo || lo > self.t.z_hi
+    fn kept_u(&self, c: [f64; 2]) -> Option<[f64; 2]> {
+        self.u_meeting(c[1], c[1])
+    }
+    fn cell_u(&self, c: [f64; 2], h: [f64; 2]) -> Option<[f64; 2]> {
+        self.u_meeting(c[1] - h[1], c[1] + h[1])
+    }
+    fn world(&self, c: [f64; 2], u: f64) -> [f64; 3] {
+        let psi = self.psi(u);
+        wall_point(self.t, c[0] + psi, c[1] + self.c * psi)
     }
 }
 
-/// A mesh triangle against a move: `(u, s, t)`, the point `A + s (B − A) + s t (C − B)`. A
-/// point a thread decides is not kept: there the wall is the part's surface.
+/// A mesh triangle against a move: `(s, t)`, the point `A + s (B − A) + s t (C − B)`. A point
+/// a thread decides is not kept: there the wall is the part's surface.
 struct TriMove<'a> {
     tri: [Vec3; 3],
     tip: Tip,
@@ -475,40 +585,44 @@ struct TriMove<'a> {
 }
 
 impl TriMove<'_> {
-    fn point(&self, s: f64, t: f64) -> [f64; 3] {
+    fn at(&self, s: f64, t: f64) -> [f64; 3] {
         let [a, b, c] = self.tri;
         let q = a + (b - a) * s + (c - b) * (s * t);
         [q.x, q.y, q.z]
     }
-    fn geo_lip(&self) -> (f64, f64) {
-        let [a, b, c] = self.tri;
-        let (ab, bc) = ((b - a).length(), (c - b).length());
-        (ab + bc, bc)
-    }
 }
 
 impl Problem for TriMove<'_> {
-    fn domain(&self) -> [[f64; 2]; 3] {
-        [[0.0, 1.0], [0.0, 1.0], [0.0, 1.0]]
+    fn domain(&self) -> [[f64; 2]; 2] {
+        [[0.0, 1.0], [0.0, 1.0]]
     }
-    fn lip(&self) -> [f64; 3] {
-        let (ls, lt) = self.geo_lip();
-        [self.tip.speed(), ls, lt]
+    fn lip(&self) -> [f64; 2] {
+        let [a, b, c] = self.tri;
+        let (ab, bc) = ((b - a).length(), (c - b).length());
+        [ab + bc, bc]
     }
-    fn eval(&self, c: [f64; 3]) -> (f64, [f64; 3], bool) {
-        let p = self.point(c[1], c[2]);
-        let kept = !self.threads.iter().any(|t| decides_with_slack(t, p));
-        (depth_at(self.section, p, self.tip.at(c[0])), p, kept)
+    fn lip_u(&self) -> f64 {
+        self.tip.speed()
     }
-    fn surely_not_kept(&self, c: [f64; 3], h: [f64; 3]) -> bool {
+    fn point(&self, c: [f64; 2]) -> [f64; 3] {
+        self.at(c[0], c[1])
+    }
+    fn depth(&self, p: [f64; 3], u: f64) -> f64 {
+        depth_at(self.section, p, self.tip.at(u))
+    }
+    fn kept_u(&self, c: [f64; 2]) -> Option<[f64; 2]> {
+        let p = self.point(c);
+        (!self.threads.iter().any(|t| decides_with_slack(t, p))).then_some([0.0, 1.0])
+    }
+    fn cell_u(&self, c: [f64; 2], h: [f64; 2]) -> Option<[f64; 2]> {
         // The cell's image is a bilinear patch, inside the convex hull of its four corners:
         // its heights lie between theirs, its distance from an axis at most their largest and
         // at least the hull's (the distance from the axis to the projected corners' hull).
         let corners = [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)]
-            .map(|(i, j)| self.point(c[1] + i * h[1], c[2] + j * h[2]));
+            .map(|(i, j)| self.at(c[0] + i * h[0], c[1] + j * h[1]));
         let zlo = corners.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
         let zhi = corners.iter().map(|p| p[2]).fold(f64::NEG_INFINITY, f64::max);
-        self.threads.iter().any(|t| {
+        let decided = self.threads.iter().any(|t| {
             let (ax, ay) = (t.axis_point[0], t.axis_point[1]);
             let xy = corners.map(|p| (p[0] - ax, p[1] - ay));
             let rmax = xy.iter().map(|q| hypot(q.0, q.1)).fold(0.0, f64::max);
@@ -517,7 +631,11 @@ impl Problem for TriMove<'_> {
                 && zhi <= t.z_hi + RING_SLACK
                 && rmin >= 0.5 * t.minor_d() - RING_SLACK
                 && rmax <= 0.5 * t.major_d + RING_SLACK
-        })
+        });
+        (!decided).then_some([0.0, 1.0])
+    }
+    fn world(&self, c: [f64; 2], _: f64) -> [f64; 3] {
+        self.point(c)
     }
 }
 
@@ -560,33 +678,31 @@ fn decides_with_slack(t: &ThreadSpec, p: [f64; 3]) -> bool {
         && (0.5 * t.minor_d() - RING_SLACK..=0.5 * t.major_d + RING_SLACK).contains(&r)
 }
 
-/// A cell of the search: centre, half-widths, its centre's depth and bound.
+/// A cell of the outer search: centre, half-widths and bound.
 #[derive(Debug, Clone, Copy)]
-struct Cell3 {
-    c: [f64; 3],
-    h: [f64; 3],
-    depth: f64,
+struct Cell2 {
+    c: [f64; 2],
+    h: [f64; 2],
     bound: f64,
 }
 
-impl PartialEq for Cell3 {
+impl PartialEq for Cell2 {
     fn eq(&self, o: &Self) -> bool {
         self.cmp(o) == Ordering::Equal
     }
 }
-impl Eq for Cell3 {}
-impl PartialOrd for Cell3 {
+impl Eq for Cell2 {}
+impl PartialOrd for Cell2 {
     fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
         Some(self.cmp(o))
     }
 }
-impl Ord for Cell3 {
+impl Ord for Cell2 {
     fn cmp(&self, o: &Self) -> Ordering {
         self.bound
             .total_cmp(&o.bound)
             .then_with(|| o.c[0].total_cmp(&self.c[0]))
             .then_with(|| o.c[1].total_cmp(&self.c[1]))
-            .then_with(|| o.c[2].total_cmp(&self.c[2]))
     }
 }
 
@@ -602,43 +718,63 @@ fn search(
 ) -> bool {
     let dom = pr.domain();
     let lips = pr.lip();
-    if lips.iter().any(|l| !l.is_finite())
+    if lips.iter().chain([pr.lip_u()].iter()).any(|l| !l.is_finite())
         || dom.iter().any(|[a, b]| !(a.is_finite() && b.is_finite() && a <= b))
     {
         *budget = 0;
         return false;
     }
-    let mk = |c: [f64; 3], h: [f64; 3], budget: &mut u64| -> (Cell3, [f64; 3], bool) {
-        *budget = budget.saturating_sub(1);
-        let (d, p, kept) = pr.eval(c);
-        let d = d + grow;
-        let spread = lips[0] * h[0] + lips[1] * h[1] + lips[2] * h[2];
-        (
-            Cell3 {
-                c,
-                h,
-                depth: d,
-                bound: d + spread,
-            },
-            p,
-            kept,
-        )
+    // Below the limit every cell that could pass it is searched; once a kept point passes it
+    // the move is a gouge, and the search stops with that depth (a true depth, at most the
+    // deepest).
+    let floor = |best: &Option<(f64, [f64; 3])>| {
+        if best.is_some_and(|b| b.0 > tol) {
+            f64::INFINITY
+        } else {
+            tol + DIST_EPS
+        }
+    };
+    // Makes a cell: notes its centre's depth where kept, and bounds the cell.
+    let make = |c: [f64; 2], h: [f64; 2], best: &mut Option<(f64, [f64; 3])>, budget: &mut u64| {
+        let Some(range) = pr.cell_u(c, h) else {
+            return None;
+        };
+        let spread = lips[0] * h[0] + lips[1] * h[1];
+        let p = pr.point(c);
+        let stop = floor(best) - spread - grow;
+        let own = pr.kept_u(c);
+        // The bound needs the inner maximum only to a share of the cell's spread. Each value
+        // found is a true depth, and as cells shrink it comes within BEST_ETA of the maximum.
+        let loose = (0.25 * spread).max(BEST_ETA);
+        let up = if own == Some(range) {
+            let (d, u, up) = inner(pr, p, range, stop, loose, budget);
+            if best.is_none_or(|b| d + grow > b.0) {
+                *best = Some((d + grow, pr.world(c, u)));
+            }
+            up
+        } else {
+            if let Some(own) = own {
+                let (d, u, _) = inner(pr, p, own, stop, loose, budget);
+                if best.is_none_or(|b| d + grow > b.0) {
+                    *best = Some((d + grow, pr.world(c, u)));
+                }
+            }
+            inner(pr, p, range, stop, loose, budget).2
+        };
+        Some(Cell2 {
+            c,
+            h,
+            bound: up + grow + spread,
+        })
     };
     let centre = dom.map(|[a, b]| 0.5 * (a + b));
     let half = dom.map(|[a, b]| 0.5 * (b - a));
     let mut heap = BinaryHeap::new();
-    let (root, p, kept) = mk(centre, half, budget);
-    let note = |cell: &Cell3, p: [f64; 3], kept: bool, best: &mut Option<(f64, [f64; 3])>| {
-        if kept && best.is_none_or(|b| cell.depth > b.0) {
-            *best = Some((cell.depth, p));
-        }
-    };
-    note(&root, p, kept, best);
-    heap.push(root);
+    if let Some(root) = make(centre, half, best, budget) {
+        heap.push(root);
+    }
     while let Some(cell) = heap.pop() {
-        let floor = best.map_or(tol, |b| b.0.max(tol));
-        let eps = DIST_EPS + 0.01 * (floor - tol);
-        if cell.bound <= floor + eps {
+        if cell.bound <= floor(best) {
             // Best first: no cell left can pass.
             break;
         }
@@ -646,21 +782,12 @@ fn search(
             *budget = 0;
             return false;
         }
-        if pr.surely_not_kept(cell.c, cell.h) {
-            continue;
-        }
-        let spread = cell.bound - cell.depth;
+        let spread = lips[0] * cell.h[0] + lips[1] * cell.h[1];
         if spread < 1e-9 {
             // Too small to split: its centre was noted when it was made.
             continue;
         }
-        let axis = (0..3)
-            .max_by(|&i, &j| {
-                (lips[i] * cell.h[i])
-                    .total_cmp(&(lips[j] * cell.h[j]))
-                    .then(j.cmp(&i))
-            })
-            .unwrap_or(0);
+        let axis = usize::from(lips[1] * cell.h[1] > lips[0] * cell.h[0]);
         let mut h = cell.h;
         let w = 0.5 * h.get(axis).copied().unwrap_or(0.0);
         if let Some(x) = h.get_mut(axis) {
@@ -671,9 +798,9 @@ fn search(
             if let Some(x) = c.get_mut(axis) {
                 *x += sign * w;
             }
-            let (child, p, kept) = mk(c, h, budget);
-            note(&child, p, kept, best);
-            heap.push(child);
+            if let Some(child) = make(c, h, best, budget) {
+                heap.push(child);
+            }
         }
     }
     true
