@@ -36,6 +36,10 @@
 //!   parity (a counter crossed by another letter's stroke) are refused, naming the hole's
 //!   curve, the other and a point of contact, since the union could not tell whether the
 //!   counter stays open. Overlapping holes join as one hole.
+//! - Two readings the union cannot settle are refused as `crossing_curves` (D99): a curve in
+//!   no group lying inside two or more curves of one group (inside their overlap), and a curve
+//!   of a group lying inside another of it that it touches, even at a point (a counter
+//!   touching its outline).
 //! - A curve whose whole extent lies within the touch tolerance is refused (`invalid_value`):
 //!   it cannot be read at that tolerance. A larger one that snapping still collapses onto an
 //!   earlier curve lay within the tolerance of it everywhere and is absorbed.
@@ -1302,6 +1306,29 @@ fn groups(
     Ok((by_root.into_values().collect(), contacts))
 }
 
+/// Whether the closed curve `inner` lies inside `outer` (which it may touch): every middle and
+/// vertex of its segments farther than [`CURVE_TOUCH_MM`] from `outer` is inside it, and there
+/// is at least one.
+fn lies_inside(inner: &Ring, outer: &Polyline) -> bool {
+    let os = segs(&ring_of(outer));
+    let far = |p: Vec2| {
+        os.iter()
+            .all(|s| (foot(s, p) - p).length() > CURVE_TOUCH_MM)
+    };
+    let mut any = false;
+    for s in segs(inner) {
+        for p in [s.a, middle(&s).0] {
+            if far(p) {
+                if !inside(outer, p) {
+                    return false;
+                }
+                any = true;
+            }
+        }
+    }
+    any
+}
+
 /// A point on the closed curve that no other curve of the drawing passes through, for the
 /// nesting test: the middle of its longest segment. Union loops meet other loops only at nodes
 /// (point contact), never at a segment's middle, so the point decides which loops hold it.
@@ -1417,11 +1444,11 @@ pub(crate) fn join(
             parity.insert(k, depth(k) % 2);
         }
     }
+    let name = |k: usize| idx.get(k).copied().unwrap_or(k).saturating_add(1);
     for (&(a, b), p) in &contacts {
         let (pa, pb) = (parity.get(&a), parity.get(&b));
         if pa != pb {
             let (hole, other) = if pa == Some(&1) { (a, b) } else { (b, a) };
-            let name = |k: usize| idx.get(k).copied().unwrap_or(k).saturating_add(1);
             return Err(Error::new(
                 code::CROSSING_CURVES,
                 geometry,
@@ -1433,6 +1460,58 @@ pub(crate) fn join(
                     p.y
                 ),
             ));
+        }
+    }
+    // D99 (b): a curve of a group lying inside another of it and touching it, even at a
+    // point (a counter touching its outline): the union cannot tell whether it stays a hole.
+    for (&(a, b), p) in &contacts {
+        for (inner, outer) in [(a, b), (b, a)] {
+            if let (Some(ri), Some(ro)) = (rings.get(inner), loops.get(outer))
+                && lies_inside(ri, ro)
+            {
+                return Err(Error::new(
+                    code::CROSSING_CURVES,
+                    geometry,
+                    format!(
+                        "contour {} lies inside contour {} and touches it at ({}, {}); `overlaps: join` cannot tell whether it stays a hole",
+                        name(inner),
+                        name(outer),
+                        p.x,
+                        p.y
+                    ),
+                ));
+            }
+        }
+    }
+    // D99 (a): a curve in no group lying inside two or more curves of one group (inside their
+    // overlap): the union cannot tell whether it is a hole.
+    for members in groups.iter().filter(|g| g.len() == 1) {
+        let Some(&k) = members.first() else { continue };
+        let Some(p) = loops.get(k).and_then(|c| probe(c)) else {
+            continue;
+        };
+        for g in groups.iter().filter(|g| g.len() > 1) {
+            let over: Vec<usize> = g
+                .iter()
+                .copied()
+                .filter(|&j| loops.get(j).is_some_and(|c| inside(c, p)))
+                .collect();
+            if over.len() >= 2 {
+                return Err(Error::new(
+                    code::CROSSING_CURVES,
+                    geometry,
+                    format!(
+                        "contour {} lies inside where contours {} overlap, at ({}, {}); `overlaps: join` cannot tell whether it is a hole",
+                        name(k),
+                        over.iter()
+                            .map(|&j| name(j).to_string())
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        p.x,
+                        p.y
+                    ),
+                ));
+            }
         }
     }
     let mut out: Vec<(usize, Polyline)> = Vec::new();
@@ -1742,25 +1821,22 @@ mod tests {
                     }
                 })
                 .collect();
-            // A curve inside two or more others it does not touch is D99's open case A
-            // (#481): not judged here.
+            // A curve in no group inside two or more curves of one group is refused (D99 (a)).
             let refs: Vec<&Polyline> = curves.iter().collect();
-            let rings: Vec<Ring> = refs.iter().map(|c| ring_of(c)).collect();
-            let contacts = groups(&rings, "/op").expect("groups").1;
-            let open_case = (0..curves.len()).any(|k| {
-                let Some(p) = probe(&curves[k]) else {
+            let all_groups = joined_of(&refs);
+            let in_overlap = all_groups.iter().filter(|g| g.len() == 1).any(|g| {
+                let Some(p) = g.first().and_then(|&k| probe(&curves[k])) else {
                     return false;
                 };
-                (0..curves.len())
-                    .filter(|&j| {
-                        j != k
-                            && !contacts.contains_key(&(k.min(j), k.max(j)))
-                            && inside(&curves[j], p)
-                    })
-                    .count()
-                    >= 2
+                all_groups
+                    .iter()
+                    .filter(|h| h.len() > 1)
+                    .any(|h| h.iter().filter(|&&j| inside(&curves[j], p)).count() >= 2)
             });
-            if open_case {
+            if in_overlap {
+                let e = join_all(&curves).expect_err("refused");
+                assert_eq!(e.code, code::CROSSING_CURVES, "{}", e.message);
+                refused += 1;
                 continue;
             }
             let regions = match join_all(&curves) {
@@ -2066,6 +2142,64 @@ mod tests {
         let c = 10.05 - (0.05f64 * 0.05 - 5e-5 * 5e-5).sqrt();
         let got = order_free(&[rect(0.0, 0.0, 10.0, 10.0), round(c + 0.05, 5.0, 0.05)]);
         assert_eq!(got.expect("read").len(), 2);
+    }
+
+    /// D99 (a): a curve in no group inside the overlap of two curves of one group is
+    /// `crossing_curves`, naming it, in every order; inside only one curve of the group it is a
+    /// hole of the union.
+    #[test]
+    fn a_curve_inside_a_joined_overlap_is_refused() {
+        let a = rect(0.0, 0.0, 20.0, 20.0);
+        let b = rect(10.0, 0.0, 30.0, 20.0);
+        let e = rect(14.0, 8.0, 16.0, 12.0);
+        for curves in orders(&[a.clone(), b.clone(), e]) {
+            let err = join_all(&curves).expect_err("refused");
+            assert_eq!(err.code, code::CROSSING_CURVES, "{}", err.message);
+            assert!(
+                err.message.contains("lies inside where contours"),
+                "{}",
+                err.message
+            );
+        }
+        let e = rect(4.0, 8.0, 6.0, 12.0);
+        let r = order_free(&[a, b, e]).expect("read");
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].holes.len(), 1);
+        assert!((region_area(&r[0]) - (600.0 - 8.0)).abs() < 1e-9);
+    }
+
+    /// D99 (b): a counter touching its outline, by an internal tangency or at a corner, is
+    /// `crossing_curves`, naming both and the contact point, in every order; 0.003 mm away,
+    /// beyond the touch tolerance, it stays a hole.
+    #[test]
+    fn a_counter_touching_its_outline_is_refused() {
+        let outline = round(0.0, 0.0, 10.0);
+        let tangent = round(5.0, 0.0, 5.0);
+        let square = rect(0.0, 0.0, 10.0, 10.0);
+        let diamond = |x: f64| {
+            poly(&[
+                (x, 5.0, 0.0),
+                (x + 2.0, 3.0, 0.0),
+                (x + 4.0, 5.0, 0.0),
+                (x + 2.0, 7.0, 0.0),
+            ])
+        };
+        for pair in [[outline.clone(), tangent], [square.clone(), diamond(0.0)]] {
+            for curves in orders(&pair) {
+                let err = join_all(&curves).expect_err("refused");
+                assert_eq!(err.code, code::CROSSING_CURVES, "{}", err.message);
+                assert!(
+                    err.message.contains("lies inside contour"),
+                    "{}",
+                    err.message
+                );
+            }
+        }
+        for pair in [[outline, round(4.997, 0.0, 5.0)], [square, diamond(0.003)]] {
+            let r = order_free(&pair).expect("read");
+            assert_eq!(r.len(), 1, "{r:?}");
+            assert_eq!(r[0].holes.len(), 1, "{r:?}");
+        }
     }
 
     /// A circle through two corners of a square, tangent to its top and bottom edges there:
