@@ -987,13 +987,54 @@ fn arrange(
     Ok((bound, nodes, collapsed))
 }
 
-/// Whether the closed curve `inner` lies inside `outer`, which it touches (D99 (b)): none of
-/// `inner`'s own edges is on the boundary of the two's union (edges they share do not count),
-/// and snapping did not collapse it. Decided from the union, so it depends neither on sample
-/// points nor on where the curves are split.
+/// Whether the closed curve `inner` lies inside `outer`, which it touches (D99 (b)): no part
+/// of `inner`'s own edges on the boundary of the two's union lies farther than
+/// [`CURVE_TOUCH_MM`] from `outer` (edges they share do not count, nor does a sliver that
+/// snapping bent out by less than the tolerance), and snapping did not collapse it. Decided
+/// from the union, so it depends neither on sample points of the curves nor on where they are
+/// split; each such edge is walked at half the tolerance, which bounds its distance to `outer`
+/// everywhere between.
 fn lies_inside(inner: &Ring, outer: &Ring, at: &str) -> Result<bool, Error> {
-    let (bound, _, collapsed) = arrange(&[outer.clone(), inner.clone()], &[0, 1], at)?;
-    Ok(!collapsed.get(1).copied().unwrap_or(true) && !bound.iter().any(|e| e.sole == Some(1)))
+    let (bound, nodes, collapsed) = arrange(&[outer.clone(), inner.clone()], &[0, 1], at)?;
+    if collapsed.get(1).copied().unwrap_or(true) {
+        return Ok(false);
+    }
+    let os = segs(outer);
+    let near = |p: Vec2| {
+        os.iter()
+            .any(|s| (foot(s, p) - p).length() <= CURVE_TOUCH_MM / 2.0)
+    };
+    let mut work = 0usize;
+    for e in bound.iter().filter(|e| e.sole == Some(1)) {
+        let sg = Seg {
+            a: nodes.at(e.a),
+            b: nodes.at(e.b),
+            bulge: e.bulge,
+        };
+        let len = seg_len(&sg);
+        let n = (len / (CURVE_TOUCH_MM / 2.0)).ceil() as usize;
+        work = work.saturating_add(n.saturating_add(1).saturating_mul(os.len()));
+        if work > MAX_SNAP_WORK {
+            return Err(Error::new(
+                code::TOO_LARGE,
+                format!("{at}/geometry"),
+                format!(
+                    "judging whether a contour lies inside another passes {MAX_SNAP_WORK} comparisons"
+                ),
+            ));
+        }
+        for i in 0..=n {
+            let d = if n == 0 {
+                0.0
+            } else {
+                len * i as f64 / n as f64
+            };
+            if !near(point_along(&sg, false, d)) {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
 }
 
 /// A closed chain of edges (indices into `bound`) cut wherever it touches itself: two of its
@@ -2241,6 +2282,39 @@ mod tests {
                     err.message.contains("lies inside contour"),
                     "{}",
                     err.message
+                );
+            }
+        }
+    }
+
+    /// The inscribed circle at 64 split angles and at angles putting its vertices 0.003, 0.01
+    /// and 0.1 mm from each tangent point, both orders: always refused. Snapping a vertex just
+    /// inside a side bends the arc out of the square by far less than the tolerance; that
+    /// sliver does not make the circle cross the square.
+    #[test]
+    fn an_inscribed_circle_is_refused_at_every_split() {
+        let square = rect(0.0, 0.0, 10.0, 10.0);
+        let mut angles: Vec<f64> = (0..64).map(|k| 2.0 * m::PI * k as f64 / 64.0).collect();
+        for q in 0..4 {
+            for off in [0.003, 0.01, 0.1] {
+                for sign in [1.0, -1.0] {
+                    angles.push(q as f64 * m::PI / 2.0 + sign * off / 5.0);
+                }
+            }
+        }
+        angles.push(m::PI / 2.0 + 0.002);
+        angles.push(m::PI / 2.0 - 0.002);
+        for t in angles {
+            let (dx, dy) = (5.0 * m::cos(t), 5.0 * m::sin(t));
+            let circle = poly(&[(5.0 - dx, 5.0 - dy, 1.0), (5.0 + dx, 5.0 + dy, 1.0)]);
+            for curves in [
+                vec![square.clone(), circle.clone()],
+                vec![circle, square.clone()],
+            ] {
+                let got = join_all(&curves);
+                assert!(
+                    got.as_ref().is_err_and(|e| e.code == code::CROSSING_CURVES),
+                    "φ {t}: {got:?}"
                 );
             }
         }
