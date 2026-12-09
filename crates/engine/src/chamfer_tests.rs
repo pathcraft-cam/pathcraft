@@ -101,15 +101,26 @@ fn a_chamfer_runs_and_verifies_against_its_finished_shape() {
 }
 
 /// The oracle judges the bevel, not the strategy: against a model with a narrower bevel the
-/// same program gouges, and nothing is written.
+/// same program gouges, and nothing is written. On a block of 24 mm × 16 mm, whose bevels are
+/// those of the corpus block on shorter edges.
 #[test]
 fn a_bevel_wider_than_the_models_is_a_gouge_that_blocks() {
-    let e = call(&files(&block(), &chamfered(1.9), |_| {}), "job.run").unwrap_err();
+    let outline = vec![vec![
+        (0.0, 0.0, 0.0),
+        (24.0, 0.0, 0.0),
+        (24.0, 16.0, 0.0),
+        (0.0, 16.0, 0.0),
+    ]];
+    let model = |width: f64| crate::corpus_tests::chamfered_block(24.0, 16.0, 12.0, width, width);
+    let small = |j: &mut Value| {
+        j["setups"][0]["stock"]["shape"]["box"]["max"] = json!([24, 16, 12]);
+    };
+    let e = call(&files(&outline, &model(1.9), small), "job.run").unwrap_err();
     assert_eq!(e.code, "verification_failed", "{e}");
     let gouges: Vec<&Diagnostic> = e.diagnostics.iter().filter(|d| d.code == "gouge").collect();
     assert!(!gouges.is_empty(), "{:#?}", e.diagnostics);
     // A model with a wider bevel leaves material on it: a warning, and the program passes.
-    let v = call(&files(&block(), &chamfered(2.3), |_| {}), "job.run").unwrap();
+    let v = call(&files(&outline, &model(2.3), small), "job.run").unwrap();
     assert_eq!(v["value"]["report"]["pass"], json!(true));
     let left = v["value"]["report"]["metrics"]["max_leftover_mm"]
         .as_f64()

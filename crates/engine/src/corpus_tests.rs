@@ -2250,7 +2250,9 @@ fn dialect_entry_problems() -> Vec<String> {
 /// The problems of one part's `expect.json` `dialects`, whose machine posts for `own`, in a
 /// build with the dialects `all`.
 fn dialect_entries_wrong(name: &str, own: &str, all: &[&str], expect: &Value) -> Vec<String> {
-    let want: Vec<&str> = all.iter().copied().filter(|d| *d != own).collect();
+    // In the order of the file's keys (sorted), whatever order the build lists its dialects in.
+    let mut want: Vec<&str> = all.iter().copied().filter(|d| *d != own).collect();
+    want.sort_unstable();
     let entries = expect.get("dialects").and_then(Value::as_object);
     let got: Vec<&str> = entries
         .map(|d| d.keys().map(String::as_str).collect())
@@ -2306,11 +2308,55 @@ fn a_dialect_left_out_of_the_corpus_is_named() {
 fn ctx_on(dialect: Option<&str>) -> Ctx {
     let mut ctx = ctx();
     if let Some(d) = dialect {
+        // A controller that cuts arcs within a configured tolerance has it stated (D94): the
+        // corpus machines get the controller's default where they state none.
+        let arc = pathcraft_post::dialects::by_id(d).and_then(|d| d.arc_segments);
         for m in ctx.machines.values_mut() {
             m.controller.dialect = d.to_owned();
+            if let Some(a) = arc {
+                m.controller.arc_tolerance_mm.get_or_insert(a.default_mm);
+            }
         }
     }
     ctx
+}
+
+/// D94, golden rule 1: the verifier does not know a controller's arc tolerance yet, so a
+/// FluidNC machine that states one above the oracle's gouge tolerance gets no program. The
+/// tolerance is read from the oracle, not copied: 0.002 and the gouge tolerance itself post,
+/// a value just past it is refused; a dialect without the setting is not asked.
+#[test]
+fn an_arc_tolerance_above_the_gouge_tolerance_is_refused() {
+    let gouge = pathcraft_oracle::Tolerances::owner().unwrap().gouge_mm;
+    let fluidnc = pathcraft_post::dialects::fluidnc();
+    let grbl = pathcraft_post::dialects::grbl_1_1();
+    let mut m = ctx().machines["generic-grbl-300x300"].clone();
+    for (stated, ok) in [
+        (Some(0.002), true),
+        (Some(gouge), true),
+        (Some(gouge + 0.0001), false),
+        (Some(1.0), false),
+        (None, true),
+    ] {
+        m.controller.arc_tolerance_mm = stated;
+        let r = crate::pipeline::arc_tolerance_within_gouge(&fluidnc, &m, gouge);
+        assert_eq!(r.is_ok(), ok, "{stated:?}: {r:?}");
+        assert!(crate::pipeline::arc_tolerance_within_gouge(&grbl, &m, gouge).is_ok());
+    }
+    // Through `job.run`: just past the tolerance nothing is posted, at it the job passes.
+    let e = all_entries().find(|e| e.name == "01-block").unwrap();
+    let run = |t: f64| {
+        let mut ctx = ctx_on(Some("fluidnc"));
+        for m in ctx.machines.values_mut() {
+            m.controller.arc_tolerance_mm = Some(t);
+        }
+        Registry::new().invoke(&mut ctx, "job.run", json!({ "path": job_path(e) }))
+    };
+    let err = run(gouge + 0.0001).unwrap_err();
+    assert_eq!(err.code, "unsupported", "{err}");
+    assert!(err.to_string().contains("arc_tolerance_mm"), "{err}");
+    let v = run(gouge).unwrap();
+    assert_eq!(v["value"]["report"]["pass"], json!(true));
 }
 
 /// One `job.run` of a corpus job, with every machine's controller set to `dialect` (`None`: as

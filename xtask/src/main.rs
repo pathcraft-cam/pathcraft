@@ -42,10 +42,14 @@ const USAGE: &str = "\
 usage: cargo xtask <command>
 
 commands:
-  ci [--no-deny] [--quick]
+  ci [--no-deny] [--quick] [--part checks|test|corpus]
                    run every gate below plus fmt, clippy, test and cargo deny; --quick
                    leaves out `cargo test` (the gates below still run their own tests):
-                   CI's pull request check, while `main` runs the full set
+                   CI's pull request check, while `main` runs the full set; --part runs
+                   one of three parts that together are every gate but cargo deny, for
+                   parallel CI jobs (D96): checks (fmt, clippy, layers, wasm-check, assets,
+                   attribution, docs, site --check), test, corpus (golden, floors --check,
+                   verify-corpus, step-corpus)
   layers           crate layer rules, licence fields and lint headers (architecture §2)
   wasm-check       build the L0–L5 and L4½ crates for wasm32-unknown-unknown (§11), with
                    the optional features the gates check (`nest`)
@@ -106,7 +110,7 @@ commands:
                    a nightly toolchain with cargo-fuzz; not part of `ci` (docs/workflow.md,
                    \"Fuzzing\")
   queue select | gated --head <sha> | plan --batch <f> --merge <f>
-        --result <r> --run-id <id> --run-url <url> | requeue --batch <f> --merge <f>
+        (--result <r> | --gates <f>) --run-id <id> --run-url <url> | requeue --batch <f> --merge <f>
         (--main-moved <sha> | --tree <sha> | --push-refused <text>) --run-id <id>
         --run-url <url>
         [--repo <owner/name>]
@@ -122,7 +126,10 @@ const PENDING_GATES: &[&str] = &[];
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
-        Some("ci") => ci(has(&args, "--no-deny"), has(&args, "--quick")),
+        Some("ci") => match flag_value(&args, "--part") {
+            Ok(part) => ci(has(&args, "--no-deny"), has(&args, "--quick"), part),
+            Err(e) => Err(e),
+        },
         Some("layers") => workspace_root().and_then(|root| layers(&root)),
         Some("wasm-check") => workspace_root().and_then(|root| wasm_check(&root)),
         Some("assets") => workspace_root().and_then(|root| assets(&root)),
@@ -175,6 +182,20 @@ fn main() -> ExitCode {
 
 fn has(args: &[String], flag: &str) -> bool {
     args.iter().skip(1).any(|a| a == flag)
+}
+
+/// The value after `flag`, if the flag is given; a flag without a value is an error.
+fn flag_value<'a>(args: &'a [String], flag: &str) -> Result<Option<&'a str>, String> {
+    let mut rest = args.iter().skip(1);
+    while let Some(a) = rest.next() {
+        if a == flag {
+            return match rest.next() {
+                Some(v) if !v.starts_with("--") => Ok(Some(v.as_str())),
+                _ => Err(format!("{flag} needs a value")),
+            };
+        }
+    }
+    Ok(None)
 }
 
 fn workspace_root() -> Result<PathBuf, String> {
@@ -498,98 +519,158 @@ fn roadmap(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Every gate in order; runs them all and reports each failure, so one run shows everything.
-/// `quick` leaves out the full `cargo test` and names it as not run.
-fn ci(no_deny: bool, quick: bool) -> Result<(), String> {
+/// Every gate of `ci`, in the order it runs them.
+const CI_GATES: &[&str] = &[
+    "fmt",
+    "clippy",
+    "test",
+    "layers",
+    "wasm-check",
+    "assets",
+    "attribution",
+    "docs",
+    "site --check",
+    "golden",
+    "floors --check",
+    "verify-corpus",
+    "step-corpus",
+    "deny",
+];
+
+/// The parts of `ci --part` (D96): CI runs them as parallel jobs on the same tree. Together they
+/// are every gate but `deny`, which CI runs with cargo-deny's own action; each gate is in exactly
+/// one part (a test checks both).
+const CI_PARTS: &[(&str, &[&str])] = &[
+    (
+        "checks",
+        &[
+            "fmt",
+            "clippy",
+            "layers",
+            "wasm-check",
+            "assets",
+            "attribution",
+            "docs",
+            "site --check",
+        ],
+    ),
+    ("test", &["test"]),
+    (
+        "corpus",
+        &["golden", "floors --check", "verify-corpus", "step-corpus"],
+    ),
+];
+
+/// The gates a `ci` run takes, in order, and the ones its flags leave out (with the flag).
+fn ci_gates(
+    no_deny: bool,
+    quick: bool,
+    part: Option<&str>,
+) -> Result<(Vec<&'static str>, Vec<String>), String> {
+    let members = match part {
+        None => None,
+        Some(p) => Some(
+            CI_PARTS
+                .iter()
+                .find(|(name, _)| *name == p)
+                .map(|(_, gates)| *gates)
+                .ok_or_else(|| {
+                    let names: Vec<&str> = CI_PARTS.iter().map(|(n, _)| *n).collect();
+                    format!("ci: --part {p:?} is none of {}", names.join(", "))
+                })?,
+        ),
+    };
+    let mut run = Vec::new();
+    let mut skipped = Vec::new();
+    for gate in CI_GATES {
+        let in_part = members.is_none_or(|m| m.contains(gate));
+        if *gate == "test" && quick {
+            if in_part {
+                skipped.push("test (--quick)".to_owned());
+            }
+        } else if *gate == "deny" && (no_deny || part.is_some()) {
+            if no_deny {
+                skipped.push("deny (--no-deny)".to_owned());
+            }
+        } else if in_part {
+            run.push(*gate);
+        }
+    }
+    if let Some(p) = part {
+        skipped.push(format!("every gate outside --part {p}"));
+    }
+    if run.is_empty() {
+        return Err("ci: these flags leave no gate to run".to_owned());
+    }
+    Ok((run, skipped))
+}
+
+/// The gates of [`ci_gates`] in order; runs them all and reports each failure, so one run shows
+/// everything. `quick` leaves out the full `cargo test` and names it as not run; `part` runs one
+/// of [`CI_PARTS`].
+fn ci(no_deny: bool, quick: bool, part: Option<&str>) -> Result<(), String> {
+    let (gates, mut skipped) = ci_gates(no_deny, quick, part)?;
     let root = workspace_root()?;
     let cargo_step = |args: &[&str]| {
         let mut cmd = cargo();
         cmd.args(args);
         run(&root, cmd)
     };
-    type Step<'a> = (&'a str, Box<dyn Fn() -> Result<(), String> + 'a>);
     // The skip reasons of gates that found they cannot run (the STEP corpus without access).
-    let not_run = std::cell::RefCell::new(Vec::new());
-    let mut steps: Vec<Step> = vec![
-        ("fmt", Box::new(|| cargo_step(&["fmt", "--all", "--check"]))),
-        (
-            "clippy",
-            Box::new(|| {
-                cargo_step(&[
-                    "clippy",
-                    "--workspace",
-                    "--all-targets",
-                    "--locked",
-                    "--features",
-                    GATED_FEATURES,
-                    "--",
-                    "-D",
-                    "warnings",
-                ])
-            }),
-        ),
-    ];
-    if !quick {
-        steps.push((
-            "test",
-            Box::new(|| {
+    let mut not_run = Vec::new();
+    let mut failed = Vec::new();
+    for name in &gates {
+        println!("== xtask ci: {name}");
+        let result = match *name {
+            "fmt" => cargo_step(&["fmt", "--all", "--check"]),
+            "clippy" => cargo_step(&[
+                "clippy",
+                "--workspace",
+                "--all-targets",
+                "--locked",
+                "--features",
+                GATED_FEATURES,
+                "--",
+                "-D",
+                "warnings",
+            ]),
+            "test" => {
                 let args = full_test_args();
                 cargo_step(&args.iter().map(String::as_str).collect::<Vec<_>>())
-            }),
-        ));
-    }
-    steps.extend::<Vec<Step>>(vec![
-        ("layers", Box::new(|| layers(&root))),
-        ("wasm-check", Box::new(|| wasm_check(&root))),
-        ("assets", Box::new(|| assets(&root))),
-        ("attribution", Box::new(|| attribution(&root))),
-        ("docs", Box::new(|| docs(&root))),
-        ("site --check", Box::new(|| site(&root, true))),
-        ("golden", Box::new(|| golden(&root, false))),
-        ("floors --check", Box::new(|| floors(&root, true, false))),
-        ("verify-corpus", Box::new(|| verify_corpus(&root))),
-        (
-            "step-corpus",
-            Box::new(|| {
-                if let step_corpus::Gate::Skipped(why) = step_corpus_gate(&root)? {
+            }
+            "layers" => layers(&root),
+            "wasm-check" => wasm_check(&root),
+            "assets" => assets(&root),
+            "attribution" => attribution(&root),
+            "docs" => docs(&root),
+            "site --check" => site(&root, true),
+            "golden" => golden(&root, false),
+            "floors --check" => floors(&root, true, false),
+            "verify-corpus" => verify_corpus(&root),
+            "step-corpus" => step_corpus_gate(&root).map(|gate| {
+                if let step_corpus::Gate::Skipped(why) = gate {
                     println!("step-corpus: not run: {why}");
-                    not_run.borrow_mut().push(format!("step-corpus ({why})"));
+                    not_run.push(format!("step-corpus ({why})"));
                 }
-                Ok(())
             }),
-        ),
-    ]);
-    if !no_deny {
-        steps.push((
-            "deny",
-            Box::new(|| cargo_step(&["deny", "--locked", "check"])),
-        ));
-    }
-
-    let mut failed = Vec::new();
-    for (name, step) in &steps {
-        println!("== xtask ci: {name}");
-        if let Err(e) = step() {
+            "deny" => cargo_step(&["deny", "--locked", "check"]),
+            other => Err(format!("no such gate {other:?}")),
+        };
+        if let Err(e) = result {
             eprintln!("xtask ci: {name}: {e}");
             failed.push(*name);
         }
     }
-    let not_run = not_run.borrow().clone();
-    let mut skipped: Vec<String> = PENDING_GATES.iter().map(|g| (*g).to_owned()).collect();
-    if quick {
-        skipped.push("test (--quick)".to_owned());
-    }
-    if no_deny {
-        skipped.push("deny (--no-deny)".to_owned());
-    }
-    skipped.extend(not_run.iter().cloned());
-    if !skipped.is_empty() {
-        println!("== xtask ci: not run: {}", skipped.join(", "));
+    let mut all_skipped: Vec<String> = PENDING_GATES.iter().map(|g| (*g).to_owned()).collect();
+    all_skipped.append(&mut skipped);
+    all_skipped.extend(not_run.iter().cloned());
+    if !all_skipped.is_empty() {
+        println!("== xtask ci: not run: {}", all_skipped.join(", "));
     }
     if failed.is_empty() {
         println!(
             "== xtask ci: {} gates passed",
-            steps.len().saturating_sub(not_run.len())
+            gates.len().saturating_sub(not_run.len())
         );
         Ok(())
     } else {
@@ -798,6 +879,7 @@ fn machines_on(root: &Path, dialect: &str) -> Result<PathBuf, String> {
     if !corpus::is_dialect_id(dialect) {
         return Err(format!("`{dialect}` is not a dialect id"));
     }
+    let arc = pathcraft_post::dialects::by_id(dialect).and_then(|d| d.arc_segments);
     let src = root.join("machines");
     let dir = root
         .join("target")
@@ -820,6 +902,16 @@ fn machines_on(root: &Path, dialect: &str) -> Result<PathBuf, String> {
             .and_then(Value::as_object_mut)
             .ok_or_else(|| format!("{}: no `controller` object", path.display()))?;
         controller.insert("dialect".to_owned(), Value::String(dialect.to_owned()));
+        // As the engine's corpus tests do (`ctx_on`): a controller that cuts arcs within a
+        // configured tolerance has it stated (D94), its default where the machine states none.
+        if let Some(a) = arc
+            && !controller.contains_key("arc_tolerance_mm")
+        {
+            controller.insert(
+                "arc_tolerance_mm".to_owned(),
+                serde_json::json!(a.default_mm),
+            );
+        }
         let text = serde_json::to_string_pretty(&m).map_err(|e| e.to_string())?;
         let out = dir.join(path.file_name().unwrap_or_default());
         std::fs::write(&out, text).map_err(|e| format!("{}: {e}", out.display()))?;
@@ -1204,5 +1296,84 @@ mod tests {
             })
             .collect();
         assert_eq!(skipped, GOLDEN_TESTS);
+    }
+
+    /// The parallel CI jobs together run what one full `ci --no-deny` runs: every gate but
+    /// `deny` is in exactly one part.
+    #[test]
+    fn the_parts_are_every_gate_but_deny_exactly_once() {
+        let (full, _) = ci_gates(true, false, None).unwrap();
+        let mut from_parts = Vec::new();
+        for (part, members) in CI_PARTS {
+            let (gates, skipped) = ci_gates(true, false, Some(part)).unwrap();
+            assert_eq!(gates, *members, "{part}");
+            assert!(skipped.iter().any(|s| s.contains(part)), "{skipped:?}");
+            from_parts.extend(gates);
+        }
+        let mut sorted = from_parts.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), from_parts.len(), "a gate in two parts");
+        let mut want = full.clone();
+        want.sort_unstable();
+        assert_eq!(sorted, want);
+        assert_eq!(full.len() + 1, CI_GATES.len());
+        assert!(!full.contains(&"deny") && CI_GATES.contains(&"deny"));
+        // A part never runs deny, with or without --no-deny.
+        for (part, _) in CI_PARTS {
+            assert!(
+                !ci_gates(false, false, Some(part))
+                    .unwrap()
+                    .0
+                    .contains(&"deny")
+            );
+        }
+    }
+
+    #[test]
+    fn the_flags_of_ci_select_the_gates_and_name_what_they_leave_out() {
+        let (all, skipped) = ci_gates(false, false, None).unwrap();
+        assert_eq!(all, CI_GATES);
+        assert!(skipped.is_empty());
+        let (quick, skipped) = ci_gates(true, true, None).unwrap();
+        assert!(!quick.contains(&"test") && !quick.contains(&"deny"));
+        assert_eq!(quick.len() + 2, CI_GATES.len());
+        assert_eq!(skipped, ["test (--quick)", "deny (--no-deny)"]);
+        // The quick check of a part; the test part has nothing left.
+        let (checks, _) = ci_gates(true, true, Some("checks")).unwrap();
+        assert_eq!(checks.first(), Some(&"fmt"));
+        assert!(ci_gates(true, true, Some("test")).is_err());
+        assert!(ci_gates(true, false, Some("tests")).is_err());
+        assert!(ci_gates(true, false, Some("")).is_err());
+    }
+
+    #[test]
+    fn a_flag_value_is_read_or_missing() {
+        let args = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<String>>();
+        assert_eq!(
+            flag_value(&args(&["ci", "--no-deny", "--part", "test"]), "--part"),
+            Ok(Some("test"))
+        );
+        assert_eq!(flag_value(&args(&["ci", "--no-deny"]), "--part"), Ok(None));
+        assert!(flag_value(&args(&["ci", "--part"]), "--part").is_err());
+        assert!(flag_value(&args(&["ci", "--part", "--quick"]), "--part").is_err());
+    }
+
+    /// The workflows run the parts by these names; a renamed part must not leave a job that
+    /// fails at once, and a new part must get its job.
+    #[test]
+    fn the_merge_queue_runs_every_part() {
+        let root = workspace_root().unwrap();
+        let queue = std::fs::read_to_string(root.join(".github/workflows/queue.yml")).unwrap();
+        for (part, _) in CI_PARTS {
+            assert!(
+                queue.contains(&format!("cargo xtask ci --no-deny --part {part}")),
+                "queue.yml runs no --part {part}"
+            );
+        }
+        assert_eq!(
+            queue.matches("cargo xtask ci --no-deny --part ").count(),
+            CI_PARTS.len()
+        );
     }
 }

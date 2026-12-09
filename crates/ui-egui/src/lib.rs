@@ -32,6 +32,7 @@ pub mod busy;
 pub mod context_menu;
 pub mod control;
 mod corner_picker;
+pub mod crossings;
 mod editors;
 pub mod empty_state;
 pub mod export;
@@ -266,6 +267,8 @@ pub struct Shell {
     panes: panels::Panes,
     /// The export toast and the "Program out of date" prompt (M2b.23, D61).
     export_ui: export::ExportUi,
+    /// The prompt for an operation's outer contours in place of its regions ([`crossings`]).
+    crossings: crossings::Crossings,
     /// The preferences and their dialog (M2c.4).
     prefs: prefs::PrefsState,
     /// An operation's contours being chosen in the 3D view (M2d.1).
@@ -348,6 +351,7 @@ impl Shell {
             basics: basics::Basics::default(),
             panes: panels::Panes::default(),
             export_ui: export::ExportUi::default(),
+            crossings: crossings::Crossings::default(),
             prefs: prefs::PrefsState::default(),
             geometry_mode: None,
             lay_flat: None,
@@ -789,6 +793,7 @@ impl Shell {
         self.note_ui(ui.ctx(), central);
         self.prompt_ui(ui.ctx());
         self.recalculate_prompt_ui(ui.ctx());
+        self.reselect_prompt_ui(ui.ctx());
         // The tool library window (M2d.8), then the prompts that open over it.
         self.library_window_ui(ui.ctx());
         self.import_prompt_ui(ui.ctx());
@@ -870,6 +875,8 @@ mod busy_tests;
 mod cancel_tests;
 #[cfg(test)]
 mod context_menu_tests;
+#[cfg(test)]
+mod crossings_tests;
 #[cfg(test)]
 mod editor_tests;
 #[cfg(test)]

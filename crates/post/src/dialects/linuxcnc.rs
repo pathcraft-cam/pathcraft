@@ -33,6 +33,7 @@ pub fn linuxcnc() -> Dialect {
             seconds: 3,
         },
         arcs: true,
+        arc_segments: None,
         comments: Comments::Paren,
         max_line_len: 70,
         tool_change: ToolChange::SplitFiles,

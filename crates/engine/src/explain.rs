@@ -778,6 +778,27 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Burn the open curves with a `laser_line` operation, or close them in the drawing.",
     ),
     e(
+        "crossing_curves",
+        "Shapes in the drawing overlap",
+        "Closed curves of the drawing cross or touch (two shapes that overlap, or one curve that \
+         crosses itself), so they bound no area with an inside and an outside. Text in a joined \
+         script font turned into paths does this: neighbouring letters overlap. Regions, and \
+         the whole drawing, are read from every closed curve, so one such place stops them. The \
+         message names the curves and the places.",
+        "Join the shapes in the drawing program (Inkscape: Path > Union) and import the drawing \
+         again. Or select only the curves the operation needs and leave out the ones named.",
+    ),
+    e(
+        "select_outer_curves",
+        "The outer contour can be selected alone",
+        "The regions the operation selects have outer curves that the overlapping shapes do \
+         not touch. With those curves selected in place of the regions the operation plans, \
+         and leaves out everything inside them: a profile no longer cuts around the shapes \
+         inside, a pocket or a fill runs over them.",
+        "If the outer contour alone is what you want, select the curves the message names (the \
+         desktop app offers the change and shows it first). Otherwise correct the drawing.",
+    ),
+    e(
         "off_part",
         "Passes beyond the part",
         "Stretches of the passes have no part beneath the cutter; there the cutter runs at the \

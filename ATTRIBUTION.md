@@ -17,9 +17,9 @@ crates that influence output; dev-only crates are not audited.
 | Crate | Version read | Licence | Licence files read | MIT terms | Used by | Output |
 |---|---|---|---|---|---|---|
 | `serde_json` | 1.0.157 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | job (file read/write), oracle (tolerances file, report JSON), xtask | audited: no std transcendental calls in code (one in a doc comment) |
-| `serde` | 1.0.229 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | tool, job, oracle | data model only |
-| `serde_core` | 1.0.229 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | via serde, serde_json | audited: no std transcendental calls in code |
-| `serde_derive` | 1.0.229 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | via serde (build time, proc-macro) | build time only |
+| `serde` | 1.0.230 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | tool, job, oracle | data model only |
+| `serde_core` | 1.0.230 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | via serde, serde_json | audited: no std transcendental calls in code |
+| `serde_derive` | 1.0.230 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | via serde (build time, proc-macro) | build time only |
 | `schemars` | 1.2.3 | MIT | `LICENSE` | yes | tool, job (JSON Schema generation) | schemas only, not G-code; audited: no std transcendental calls in code |
 | `schemars_derive` | 1.2.3 | MIT | `LICENSE` | yes | via schemars (build time, proc-macro) | build time only |
 | `serde_derive_internals` | 0.30.0 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | via schemars_derive (build time) | build time only |

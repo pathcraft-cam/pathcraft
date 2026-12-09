@@ -1488,13 +1488,38 @@ pub fn offset_regions(
 /// How close (mm) to their shared vertex two neighbouring segments may meet without crossing.
 const NEIGHBOUR_EPS: f64 = 1e-5;
 
-/// Builds regions from closed curves by even-odd nesting: a curve inside an even number of
-/// others is an outer boundary, the next level its holes, and so on. Curves that cross or
-/// touch (themselves or each other) are an error, with the indices and a meeting point.
-pub fn regions_from_loops(loops: &[Polyline]) -> Result<Vec<Region>, GeomError> {
-    if loops.iter().any(|l| !l.is_closed()) {
-        return Err(GeomError::NotClosed);
-    }
+/// A place where two closed curves (or one with itself, when `first == second`) cross or touch:
+/// their positions in the list given, `first <= second`, and the point.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LoopCrossing {
+    pub first: usize,
+    pub second: usize,
+    pub at: Vec2,
+}
+
+/// The places where closed curves cross or touch, as [`loop_crossings`] finds them.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct LoopCrossings {
+    /// The first places, ordered by the curves and then by the point (x, then y); at most the
+    /// limit asked for.
+    pub list: Vec<LoopCrossing>,
+    /// How many places there are in all.
+    pub total: usize,
+    /// Whether the search stopped at [`MAX_CROSSINGS`] meetings of segments, so that `total`
+    /// is a lower bound.
+    pub more: bool,
+}
+
+/// The most meetings of two segments [`loop_crossings`] collects before it stops counting.
+pub const MAX_CROSSINGS: usize = 10_000;
+
+/// Meetings of one pair of curves closer than this (mm) are one place: the same point found by
+/// two neighbouring segments, each to its own rounding.
+const SAME_PLACE: f64 = 1e-6;
+
+/// Calls `found` with every meeting of two segments of the closed curves `loops` that is not
+/// the shared vertex of two neighbours in one curve, until it returns `false`.
+fn scan_crossings(loops: &[Polyline], mut found: impl FnMut(LoopCrossing) -> bool) {
     // Every segment with its loop and position.
     let mut segs: Vec<(Seg, usize, usize, usize)> = Vec::new();
     for (li, l) in loops.iter().enumerate() {
@@ -1526,13 +1551,85 @@ pub fn regions_from_loops(loops: &[Polyline]) -> Result<Vec<Region>, GeomError> 
                         continue;
                     }
                 }
-                return Err(GeomError::Crossing {
+                let crossing = LoopCrossing {
                     first: *li,
                     second: *lj,
                     at: p,
-                });
+                };
+                if !found(crossing) {
+                    return;
+                }
             }
         }
+    }
+}
+
+/// Every place where the closed curves `loops` cross or touch (themselves or each other), the
+/// first `limit` of them listed: what [`regions_from_loops`] refuses, in full, so that a caller
+/// can show all of it at once. A place two neighbouring segments both find counts once. An
+/// open curve is an error.
+pub fn loop_crossings(loops: &[Polyline], limit: usize) -> Result<LoopCrossings, GeomError> {
+    if loops.iter().any(|l| !l.is_closed()) {
+        return Err(GeomError::NotClosed);
+    }
+    let mut raw: Vec<LoopCrossing> = Vec::new();
+    let mut more = false;
+    scan_crossings(loops, |c| {
+        if raw.len() >= MAX_CROSSINGS {
+            more = true;
+            return false;
+        }
+        raw.push(c);
+        true
+    });
+    raw.sort_by(|a, b| {
+        (a.first, a.second)
+            .cmp(&(b.first, b.second))
+            .then(a.at.x.total_cmp(&b.at.x))
+            .then(a.at.y.total_cmp(&b.at.y))
+    });
+    let mut places: Vec<LoopCrossing> = Vec::new();
+    for c in raw {
+        // Sorted by x within a pair of curves: only the places kept last can be the same one.
+        let same = places
+            .iter()
+            .rev()
+            .take_while(|k| {
+                (k.first, k.second) == (c.first, c.second) && c.at.x - k.at.x <= SAME_PLACE
+            })
+            .any(|k| (k.at - c.at).length() <= SAME_PLACE);
+        if !same {
+            places.push(c);
+        }
+    }
+    let total = places.len();
+    places.truncate(limit);
+    Ok(LoopCrossings {
+        list: places,
+        total,
+        more,
+    })
+}
+
+/// Builds regions from closed curves by even-odd nesting: a curve inside an even number of
+/// others is an outer boundary, the next level its holes, and so on. Curves that cross or
+/// touch (themselves or each other) are an error, with the indices and a meeting point
+/// ([`loop_crossings`] lists every such place).
+pub fn regions_from_loops(loops: &[Polyline]) -> Result<Vec<Region>, GeomError> {
+    if loops.iter().any(|l| !l.is_closed()) {
+        return Err(GeomError::NotClosed);
+    }
+    let mut first = None;
+    scan_crossings(loops, |c| {
+        first = Some(c);
+        false
+    });
+    if let Some(c) = first {
+        return Err(GeomError::Crossing {
+            first: c.first,
+            second: c.second,
+            at: c.at,
+        });
     }
     // Nesting depth and immediate parent of every loop.
     let areas: Vec<f64> = loops

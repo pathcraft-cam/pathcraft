@@ -462,6 +462,14 @@ impl PickScene {
         self.drawings.iter().find(|d| d.id == id)
     }
 
+    /// The scene's drawing, when it has exactly one.
+    pub fn only_drawing(&self) -> Option<&Drawing> {
+        match self.drawings.as_slice() {
+            [only] => Some(only),
+            _ => None,
+        }
+    }
+
     /// The nearest solid hit of the ray through `ndc`: (solid index, depth towards the eye, the
     /// hit's triangle and point).
     fn solid_ray_hit(
