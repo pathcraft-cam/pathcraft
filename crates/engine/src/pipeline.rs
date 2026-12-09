@@ -1606,64 +1606,49 @@ pub(crate) fn cycle_time(
 }
 
 /// The threads setup `setup`'s enabled `thread` operations cut, as the oracle judges them
-/// (oracle.md §2c item 4): one per threaded circle, from the job's thread data and the
-/// operation's phase anchor (`strategy::thread::targets`), its axis along +Z (the strategy
-/// refuses any other). Empty for a setup without threads.
+/// (oracle.md §2c item 4): derived by `pathcraft-reference` from the job alone, by the contract
+/// of architecture §3 `thread` (D33), never from the strategy or the toolpaths. Empty for a
+/// setup without threads.
 pub(crate) fn thread_specs(
-    ctx: &Ctx,
     loaded: &Loaded,
     setup: usize,
+    context: &SetupContext,
     parts: &BTreeMap<String, PartGeom>,
 ) -> Result<Vec<pathcraft_oracle::thread::ThreadSpec>, CommandError> {
     use pathcraft_oracle::thread::Hand;
     use pathcraft_oracle::thread::ThreadKind;
-    let job = &loaded.job;
-    let Some(s) = job.setups.get(setup) else {
-        return Ok(Vec::new());
+    let origin = context.wcs_origin;
+    let drawings = drawings(parts, origin)?;
+    let view = |id: &str| -> Option<pathcraft_reference::PartView> {
+        let p = parts.get(id)?;
+        Some(pathcraft_reference::PartView {
+            curves: drawings.get(id).map(Vec::as_slice),
+            top: p.bbox().max.z - origin.z,
+        })
     };
-    let bbox = |id: &str| -> Option<Aabb3> { parts.get(id).map(PartGeom::bbox) };
-    let mut out = Vec::new();
-    for (j, op) in s.operations.iter().enumerate() {
-        let pathcraft_job::OpKind::Thread(t) = &op.kind else {
-            continue;
-        };
-        if !op.enabled {
-            continue;
-        }
-        ctx.checkpoint()?;
-        let fail = |e: StrategyError| strategy_error(loaded, e);
-        let mut c = Context::from_job(job, setup, j, &bbox).map_err(fail)?;
-        c.cancel = ctx.cancel.clone();
-        if let Some(p) = op_part(job, op).and_then(|id| parts.get(id)) {
-            c.planar = planar_in_workpiece(p, c.wcs_origin).map_err(|e| {
-                CommandError::new(
-                    code::INVALID_JOB,
-                    format!("the drawing in the workpiece frame: {e}"),
-                )
-                .at(loaded.locate(&format!("{}/geometry/part", c.op_pointer)))
-            })?;
-        }
-        for g in pathcraft_strategy::thread::targets(t, &c).map_err(fail)? {
-            out.push(pathcraft_oracle::thread::ThreadSpec {
-                axis_point: [g.x, g.y, 0.0],
-                axis_dir: [0.0, 0.0, 1.0],
-                major_d: g.major_d,
-                pitch: g.pitch,
-                hand: match g.hand {
-                    pathcraft_job::ThreadHand::Right => Hand::Right,
-                    pathcraft_job::ThreadHand::Left => Hand::Left,
-                },
-                kind: match g.side {
-                    pathcraft_job::ThreadSide::Internal => ThreadKind::Internal,
-                    pathcraft_job::ThreadSide::External => ThreadKind::External,
-                },
-                z_lo: g.z_lo,
-                z_hi: g.z_hi,
-                phase_z: g.phase_z,
-            });
-        }
-    }
-    Ok(out)
+    let threads =
+        pathcraft_reference::thread::setup_threads(&loaded.job, setup, &view, context.stock.max.z)
+            .map_err(|e| CommandError::new(e.code, e.message).at(loaded.locate(&e.pointer)))?;
+    Ok(threads
+        .into_iter()
+        .map(|t| pathcraft_oracle::thread::ThreadSpec {
+            axis_point: t.axis_point,
+            axis_dir: t.axis_dir,
+            major_d: t.major_d,
+            pitch: t.pitch,
+            hand: match t.hand {
+                pathcraft_job::ThreadHand::Right => Hand::Right,
+                pathcraft_job::ThreadHand::Left => Hand::Left,
+            },
+            kind: match t.side {
+                pathcraft_job::ThreadSide::Internal => ThreadKind::Internal,
+                pathcraft_job::ThreadSide::External => ThreadKind::External,
+            },
+            z_lo: t.z_lo,
+            z_hi: t.z_hi,
+            phase_z: t.phase_z,
+        })
+        .collect())
 }
 
 /// Generate, post and verify one setup (`job.run`, `sim.render_png`).
@@ -1702,7 +1687,7 @@ pub(crate) fn check_setup(
     let judged = match crate::laser::laser_input(loaded, machine, g.setup_index, &g.parts)? {
         Some(laser) => crate::verified::judge_laser(files, &input, &laser, &ctx.cancel)?,
         None => {
-            let threads = thread_specs(ctx, loaded, g.setup_index, &g.parts)?;
+            let threads = thread_specs(loaded, g.setup_index, &g.context, &g.parts)?;
             crate::verified::judge_threads(files, &input, &spans, &threads, &ctx.cancel)?
         }
     };

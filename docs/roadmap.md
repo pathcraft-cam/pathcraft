@@ -1141,9 +1141,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
   exceeds the gouge tolerance, rather than leaving it to the verifier. A disc tooth in a helical
   groove cuts past its own section on the flanks, more for a larger tooth on a smaller circle:
   a crest of Ø 4.8 on an M6 × 1 circle of 0.6 mm cuts 0.027 mm past it, Ø 3.2 on 1.4 mm 0.007 mm.
-- The verifier's threads come from the strategy (`strategy::thread::targets`) until the
-  reference derives them from the job (M5.42b, oracle session, on the contract of architecture
-  §3 `thread`); then `pipeline::thread_specs` calls the reference instead.
 
 **Desktop UI, engine and front ends**
 

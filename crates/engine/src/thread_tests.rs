@@ -310,14 +310,9 @@ fn bored_block(r: f64) -> pathcraft_mesh::Mesh {
     pathcraft_mesh::Mesh::new(verts, tris).unwrap()
 }
 
-/// M5.44 end to end: a 20 × 20 × 15 block whose 4.92 mm hole (drawn at the minor diameter,
-/// 4.9175 mm) is drilled to −12 with a 4.9 mm drill and threaded M6 × 1 right-hand down to −10
-/// with the single-form thread mill, climbing; `job.run` generates, posts and verifies it
-/// against the drilled block (`verify_part`) and the M6 × 1 thread the oracle is given
-/// (oracle.md §2c): it passes with no gouge and no neck or shank contact, and the program is
-/// written. The one case the suite affords (the thread check takes seconds).
-#[test]
-fn an_m6_internal_thread_generates_posts_and_verifies() {
+/// The M6 × 1 tapped block's files: its drawing, its model and the job (see
+/// [`an_m6_internal_thread_generates_posts_and_verifies`]).
+fn m6_block_files() -> Vec<(&'static str, Vec<u8>)> {
     let dxf = crate::corpus_tests::dxf(
         4,
         &[vec![
@@ -384,11 +379,22 @@ fn an_m6_internal_thread_generates_posts_and_verifies() {
             ]
         }]
     });
-    let files = vec![
+    vec![
         ("j/plate.dxf", dxf),
         ("j/tapped.stl", stl),
         ("j/job.json", serde_json::to_vec_pretty(&job).unwrap()),
-    ];
+    ]
+}
+
+/// M5.44 end to end: a 20 × 20 × 15 block whose 4.92 mm hole (drawn at the minor diameter,
+/// 4.9175 mm) is drilled to −12 with a 4.9 mm drill and threaded M6 × 1 right-hand down to −10
+/// with the single-form thread mill, climbing; `job.run` generates, posts and verifies it
+/// against the drilled block (`verify_part`) and the M6 × 1 thread the oracle is given
+/// (oracle.md §2c): it passes with no gouge and no neck or shank contact, and the program is
+/// written. The one case the suite affords (the thread check takes seconds).
+#[test]
+fn an_m6_internal_thread_generates_posts_and_verifies() {
+    let files = m6_block_files();
     let v = call(&files, "job.run").unwrap_or_else(|e| panic!("{e}\n{:#?}", e.diagnostics));
     let r = &v["value"]["report"];
     assert_eq!(r["pass"], json!(true), "{r:#}");
@@ -409,4 +415,72 @@ fn an_m6_internal_thread_generates_posts_and_verifies() {
         "{}",
         written[1]["text"]
     );
+}
+
+/// The two readings of the thread's contract (architecture §3 `thread`) agree: the threads the
+/// reference derives from the job for the verifier (`pipeline::thread_specs`) and the targets
+/// the strategy cuts to (`strategy::thread::targets`), on the M6 × 1 tapped block: the axis,
+/// size, pitch, hand, side, Z range and phase (modulo the pitch).
+#[test]
+fn the_reference_and_the_strategy_agree_on_the_thread() {
+    let files = m6_block_files();
+    let ctx = ctx_with(&files);
+    let source = crate::load::JobSource {
+        path: Some("j/job.json".into()),
+        job: None,
+        session: false,
+    };
+    let loaded = crate::load::load_job(&ctx, &source).unwrap();
+    let g = pipeline::generate(&ctx, &loaded, None).unwrap();
+    let specs = pipeline::thread_specs(&loaded, g.setup_index, &g.context, &g.parts).unwrap();
+    let job = &loaded.job;
+    let (j, op) = job.setups[0]
+        .operations
+        .iter()
+        .enumerate()
+        .find(|(_, o)| matches!(o.kind, pathcraft_job::OpKind::Thread(_)))
+        .unwrap();
+    let pathcraft_job::OpKind::Thread(t) = &op.kind else {
+        unreachable!()
+    };
+    let bbox = |id: &str| g.parts.get(id).map(crate::load::PartGeom::bbox);
+    let mut c = pathcraft_strategy::Context::from_job(job, 0, j, &bbox).unwrap();
+    let part = pipeline::op_part(job, op)
+        .and_then(|id| g.parts.get(id))
+        .unwrap();
+    c.planar = pipeline::planar_in_workpiece(part, c.wcs_origin).unwrap();
+    let targets = pathcraft_strategy::thread::targets(t, &c).unwrap();
+    assert_eq!(specs.len(), 1);
+    assert_eq!(targets.len(), specs.len());
+    for (s, g) in specs.iter().zip(&targets) {
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        assert!(
+            close(s.axis_point[0], g.x) && close(s.axis_point[1], g.y),
+            "{s:?} {g:?}"
+        );
+        assert_eq!(s.axis_dir, [0.0, 0.0, 1.0]);
+        assert!(close(s.major_d, g.major_d) && close(s.pitch, g.pitch));
+        assert_eq!(
+            s.hand,
+            match g.hand {
+                pathcraft_job::ThreadHand::Right => pathcraft_oracle::thread::Hand::Right,
+                pathcraft_job::ThreadHand::Left => pathcraft_oracle::thread::Hand::Left,
+            }
+        );
+        assert_eq!(
+            s.kind,
+            match g.side {
+                pathcraft_job::ThreadSide::Internal =>
+                    pathcraft_oracle::thread::ThreadKind::Internal,
+                pathcraft_job::ThreadSide::External =>
+                    pathcraft_oracle::thread::ThreadKind::External,
+            }
+        );
+        assert!(
+            close(s.z_lo, g.z_lo) && close(s.z_hi, g.z_hi),
+            "{s:?} {g:?}"
+        );
+        let phase = (s.phase_z - g.phase_z).rem_euclid(g.pitch);
+        assert!(phase.min(g.pitch - phase) < 1e-9, "{s:?} {g:?}");
+    }
 }

@@ -326,7 +326,9 @@ impl Path {
     }
 }
 
-/// One thread an operation cuts, as the verifier is given it (oracle.md §2c item 4): the
+/// One thread an operation cuts, by the strategy's own reading of the contract of
+/// architecture §3 `thread` (the verifier is given the reference's, which an engine test holds
+/// equal to this one; oracle.md §2c item 4): the
 /// ISO 68-1 thread of the job's `major_d`, `pitch`, `hand` and `side` about the axis through
 /// (`x`, `y`) parallel to +Z, from `z_lo` to `z_hi`, in the workpiece frame. `phase_z` is the
 /// height at which the middle of the minor-diameter flat lies on the +X half-plane: the
