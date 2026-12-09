@@ -234,6 +234,31 @@ fn verify_run(
             return Ok((finish(col, Vec::new(), empty_metrics(0.0)), None));
         }
     };
+    // The controller's arc tolerance (D94): it cuts an arc as line segments up to this far
+    // inside it, which the program text does not show, so a value above the gouge tolerance
+    // could hide a gouge the verifier would report. Checked when the machine states it.
+    if let Some(t) = input.dialect.arc_tolerance_mm {
+        if !(t.is_finite() && t > 0.0) {
+            col.push(Finding::new(
+                code::INVALID_INPUT,
+                Severity::Block,
+                format!("the controller's arc tolerance {t} mm is not a finite value above 0"),
+            ));
+        } else if t > tol.gouge_mm {
+            col.push(
+                Finding::new(
+                    code::ARC_TOLERANCE,
+                    Severity::Block,
+                    format!(
+                        "the controller cuts arcs within {t} mm of them, more than the gouge tolerance {} mm: a cut arc could lie inside the part by more than the verifier allows",
+                        tol.gouge_mm
+                    ),
+                )
+                .value(t)
+                .limit(tol.gouge_mm),
+            );
+        }
+    }
     let mut run = Run::new(InputRef::Borrowed(input), &tol, &mut col, true, cancel);
     run.set_threads(threads, &mut col);
     if let Some(spans) = operations {

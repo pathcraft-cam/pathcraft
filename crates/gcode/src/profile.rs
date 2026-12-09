@@ -89,6 +89,11 @@ pub struct Profile {
     /// move" without saying what the block does while G1 is the modal motion (FNC-G), so the
     /// reader does not pick one.
     pub g53_explicit_motion: bool,
+    /// How closely the controller, as the machine is set up, follows an arc with the line
+    /// segments it cuts it into (mm; FluidNC's `arc_tolerance_mm`, D94): the cut arc may lie
+    /// inside the programmed one by up to this value, which the text does not show. `None`:
+    /// not stated (every built-in profile; the engine sets it from the machine definition).
+    pub arc_tolerance_mm: Option<f64>,
 }
 
 impl Profile {
@@ -121,6 +126,7 @@ impl Profile {
             msg_any_separator: false,
             m6_clears_speed: false,
             g53_explicit_motion: false,
+            arc_tolerance_mm: None,
         }
     }
 
@@ -194,6 +200,15 @@ impl Profile {
     pub fn laser_mode(self) -> Self {
         Profile {
             laser: true,
+            ..self
+        }
+    }
+
+    /// The same profile for a controller set up to cut arcs as line segments within `t` mm
+    /// of them (`controller.arc_tolerance_mm`, D94); `None` when the machine states none.
+    pub fn with_arc_tolerance(self, t: Option<f64>) -> Self {
+        Profile {
+            arc_tolerance_mm: t,
             ..self
         }
     }
