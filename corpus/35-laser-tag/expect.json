@@ -1,5 +1,8 @@
 {
   "dialects": {
+    "fluidnc": {
+      "skip": "FluidNC has no laser output in this build: its dialect refuses laser work (crates/post, laser output)"
+    },
     "linuxcnc": {
       "skip": "LinuxCNC has no laser output in this build: its dialect refuses laser work (crates/post, laser output)"
     }

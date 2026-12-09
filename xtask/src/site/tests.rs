@@ -263,6 +263,14 @@ fn dialect_facts_come_from_the_dialect_value() {
             .any(|(f, v)| f == "Laser" && v.starts_with("none"))
     );
     assert_eq!(
+        get("Arc accuracy setting"),
+        Some("none the machine definition has to state")
+    );
+    let fluidnc = dialect_facts(&dialects::fluidnc());
+    assert!(fluidnc.iter().any(|(f, v)| f == "Arc accuracy setting"
+        && v.contains("arc_tolerance_mm")
+        && v.contains("0.001 to 1 mm")));
+    assert_eq!(
         module_docs("//! A.\n//!\n//! B\n\nuse x;\n//! not docs"),
         "A.\n\nB\n"
     );
