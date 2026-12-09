@@ -52,7 +52,7 @@
 use crate::StrategyError;
 use crate::checkpoint;
 use crate::code;
-use crate::planar::loops_error;
+use crate::planar::loops_failure;
 use crate::zlevel::material;
 use pathcraft_geom::Aabb2;
 use pathcraft_geom::Cancel;
@@ -193,9 +193,8 @@ pub fn outline(
                     loops.push(c.clone());
                 }
             }
-            let s = regions_from_loops(&loops).map_err(|e| {
-                StrategyError::new(code::INVALID_VALUE, pointer, loops_error(e, &idx))
-            })?;
+            let s =
+                regions_from_loops(&loops).map_err(|e| loops_failure(e, &idx, &loops, pointer))?;
             let Some(bb) = boxed(&s) else {
                 return Err(StrategyError::new(
                     code::INVALID_VALUE,

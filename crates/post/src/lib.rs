@@ -425,6 +425,9 @@ fn laser_file<'a>(
         lo.mode_setting, lo.full_power_setting
     ))?;
     nw.comment("Fit the laser, then set Z zero at its focus before running")?;
+    if let Some(note) = arc_segments_note(d, input.machine)? {
+        nw.comment(&note)?;
+    }
     nw.preamble(input.wcs)?;
     let zw = nw.axes(&[('Z', z)], true)?;
     nw.line(format!("G0{zw}"))?;
@@ -528,6 +531,42 @@ fn laser_s(lo: &LaserOutput, ml: &MachineLaser, power: f64) -> Result<String, Po
     ))
 }
 
+/// The header comment of a dialect whose controller cuts arcs within a configured tolerance
+/// (`Dialect::arc_segments`, D94): the value the machine definition states, which the program
+/// relies on. `None` for a dialect without such a setting. A machine that does not state the
+/// value, or states one the controller cannot hold, is an error: nothing is posted for a
+/// controller whose arcs may lie anywhere.
+fn arc_segments_note(d: &Dialect, m: &Machine) -> Result<Option<String>, PostError> {
+    let Some(a) = d.arc_segments else {
+        return Ok(None);
+    };
+    let Some(t) = m.controller.arc_tolerance_mm else {
+        return Err(err(
+            code::MACHINE,
+            format!(
+                "the machine definition does not state `controller.arc_tolerance_mm`, which a \
+                 {} machine needs: the value of `{}` in the controller's configuration ({} to \
+                 {} mm; {} unless the configuration sets it)",
+                d.id, a.setting, a.min_mm, a.max_mm, a.default_mm
+            ),
+        ));
+    };
+    if !(t >= a.min_mm && t <= a.max_mm) {
+        return Err(err(
+            code::MACHINE,
+            format!(
+                "the machine's `controller.arc_tolerance_mm` {t} is not a value {} holds for \
+                 `{}` ({} to {} mm)",
+                d.id, a.setting, a.min_mm, a.max_mm
+            ),
+        ));
+    }
+    Ok(Some(format!(
+        "Controller config: {} {t} or smaller",
+        a.setting
+    )))
+}
+
 /// Posts `input.program`. Returns one file per tool change for split-file tool changes.
 pub fn post(input: &PostInput<'_>) -> Result<Vec<PostedFile>, PostError> {
     post_mapped(input).map(|p| p.files)
@@ -549,6 +588,7 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
         }
     })?;
     refuse_laser(input.program, d)?;
+    let arc_note = arc_segments_note(d, m)?;
     match (m.tool_change.procedure, d.tool_change) {
         (ToolChangeProcedure::SplitFiles, _) => {}
         (ToolChangeProcedure::M6 | ToolChangeProcedure::M6ThenProbe, _) if !d.supports.m6 => {
@@ -694,6 +734,9 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
                     nw.comment(&format!("PathCraft job: {}", input.job_name))?;
                     nw.comment(&format!("Tool T{number}: {name}"))?;
                     nw.comment("Load this tool, then set Z zero for it before running")?;
+                    if let Some(note) = &arc_note {
+                        nw.comment(note)?;
+                    }
                     nw.preamble(input.wcs)?;
                     // The first move goes to the clearance surface along Z (architecture §5).
                     // X and Y stay unknown: the file's first motion writes both (`write_move`).

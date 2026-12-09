@@ -23,6 +23,7 @@ mod markdown;
 mod schema;
 
 use pathcraft_post::dialects;
+use pathcraft_post::dialects::ArcSegments;
 use pathcraft_post::dialects::Comments;
 use pathcraft_post::dialects::Decimals;
 use pathcraft_post::dialects::Dialect;
@@ -996,6 +997,7 @@ pub fn dialect_facts(d: &Dialect) -> Vec<(String, String)> {
         units,
         decimals,
         arcs,
+        arc_segments,
         comments,
         max_line_len,
         tool_change,
@@ -1044,6 +1046,22 @@ pub fn dialect_facts(d: &Dialect) -> Vec<(String, String)> {
                 "written as chords (G1)"
             }
             .to_owned(),
+        ),
+        (
+            "Arc accuracy setting".to_owned(),
+            match arc_segments {
+                None => "none the machine definition has to state".to_owned(),
+                Some(ArcSegments {
+                    setting,
+                    min_mm,
+                    max_mm,
+                    default_mm,
+                }) => format!(
+                    "the machine definition states the controller's {setting} \
+                     (controller.arc_tolerance_mm, {min_mm} to {max_mm} mm, {default_mm} by \
+                     default); each file's header names it"
+                ),
+            },
         ),
         (
             "Comments".to_owned(),
