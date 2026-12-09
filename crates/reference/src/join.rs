@@ -15,16 +15,21 @@
 //!   tolerance meet at the earlier one's point. So a gap narrower than the tolerance closes, and
 //!   the geometry moves by at most the tolerance.
 //! - The arrangement: the segments (lines and arcs) are split at their crossings, found in
-//!   closed form (a near-tangent crossing within `CROSS_EPS` per mm of radius, at most
-//!   `CROSS_MAX`, of a segment's end is that end, since a tangency loses half the digits); points closer than [`NODE_EPS`] are one
+//!   closed form. A tangency loses half the digits, so two crossings of one pair closer than
+//!   `CROSS_MAX` are one, and a near-tangent crossing within `CROSS_EPS` per mm of radius (at
+//!   most `CROSS_MAX`) of an end lying on both segments is that end; a crossing at an angle
+//!   is not moved, and no point is inserted beyond a segment's ends; points closer than [`NODE_EPS`] are one
 //!   node; pieces between the same nodes with bulges within `BULGE_EPS` are one edge.
 //!   An edge bounds the union when exactly one side of it is covered (a probe just off its
 //!   middle on each side, tested exactly against every curve of the group with
 //!   [`crate::select`]'s ray test). The boundary edges, the covered side on their left, are
-//!   linked into loops: at each node the edge leaving furthest clockwise from the way back,
-//!   judged a short way along the edges (`TURN_ALONG`), where edges leaving tangent to each
-//!   other have separated by their curvature, so regions that touch only at a point (also a
-//!   line tangent to an arc, at any angle) stay separate. Nesting then tests each loop at the middle of its
+//!   linked into loops: nodes within the tolerance of a junction (more than two boundary edges)
+//!   are merged into it first, so no turn sees an edge shorter than the tolerance; at each node
+//!   the edge leaving furthest clockwise from the way back, judged a short way along the edges
+//!   (`TURN_ALONG`). Then a loop that touches itself (two of its nodes within the tolerance
+//!   and more than four times that apart along it) is split there, so regions in point contact
+//!   (also a line or arc tangent to an arc, at any angle) are separate whichever way a turn
+//!   went. Nesting then tests each loop at the middle of its
 //!   longest segment, which no other loop passes through (loops may share a vertex).
 //! - A group must not mix holes and solids. Each curve's even-odd depth is counted among the
 //!   curves it neither crosses nor touches; two curves in contact whose depths differ in
@@ -190,13 +195,20 @@ fn crossings(s: &Seg, t: &Seg) -> Vec<Vec2> {
         .flatten()
         .fold(1.0f64, |m, a| m.max(a.r));
     let eps = (CROSS_EPS * scale).min(CROSS_MAX);
+    let tangent_at = |p: Vec2| dir_at(s, p).cross(dir_at(t, p)).abs() < TANGENT_SIN;
     let mut out: Vec<Vec2> = Vec::with_capacity(raw.len());
     for p in raw {
-        let tangent_here = dir_at(s, p).cross(dir_at(t, p)).abs() < TANGENT_SIN;
-        let near = if tangent_here { eps } else { NODE_EPS };
+        let near = if tangent_at(p) { eps } else { NODE_EPS };
+        // Only onto an end that lies on both segments within that distance, so the point
+        // stays on both.
         let p = [s.a, s.b, t.a, t.b]
             .into_iter()
-            .find(|e| (*e - p).length() <= near)
+            .filter(|e| {
+                (*e - p).length() <= near
+                    && (foot(s, *e) - *e).length() <= near
+                    && (foot(t, *e) - *e).length() <= near
+            })
+            .min_by(|x, y| (*x - p).length().total_cmp(&(*y - p).length()))
             .unwrap_or(p);
         if out.iter().all(|q| (*q - p).length() > near) {
             out.push(p);
@@ -275,8 +287,13 @@ fn crossings_raw(s: &Seg, t: &Seg) -> Vec<Vec2> {
                 let mut us = Vec::new();
                 if disc >= 0.0 {
                     let sq = disc.sqrt();
-                    us.push((-bq - sq) / (2.0 * dd));
-                    us.push((-bq + sq) / (2.0 * dd));
+                    if sq / dd.sqrt() <= CROSS_MAX {
+                        // Two crossings this close are one tangency (see the arc case).
+                        us.push(-bq / (2.0 * dd));
+                    } else {
+                        us.push((-bq - sq) / (2.0 * dd));
+                        us.push((-bq + sq) / (2.0 * dd));
+                    }
                 } else {
                     // A near-tangent line misses by rounding: its closest point, if close.
                     let u = -bq / (2.0 * dd);
@@ -316,8 +333,12 @@ fn crossings_raw(s: &Seg, t: &Seg) -> Vec<Vec2> {
                 if h2 >= 0.0 {
                     let h = h2.sqrt();
                     let base = a1.c + u * x;
-                    ps.push(base + u.perp() * h);
-                    if h > 0.0 {
+                    if 2.0 * h <= CROSS_MAX {
+                        // Two crossings this close are one tangency, which the closed form
+                        // splits by rounding (an internal tangency loses the most digits).
+                        ps.push(base);
+                    } else {
+                        ps.push(base + u.perp() * h);
                         ps.push(base - u.perp() * h);
                     }
                 } else if h2 > -2.0 * eps * a1.r.max(a2.r) {
@@ -565,6 +586,11 @@ fn insert(r: &mut Ring, k: usize, p: Vec2) {
         return;
     }
     let s = Seg { a, b, bulge };
+    // A point beyond the segment's ends is not inserted (it would fold the curve back): the
+    // end itself is the node there.
+    if (foot(&s, p) - a).length() <= NODE_EPS || (foot(&s, p) - b).length() <= NODE_EPS {
+        return;
+    }
     let (b1, b2) = match s.arc() {
         None => (0.0, 0.0),
         Some(arc) => {
@@ -911,6 +937,7 @@ fn union_group(rings: &[Ring], idx: &[usize], at: &str) -> Result<Vec<(usize, Po
             _ => {}
         }
     }
+    let bound = cluster(&bound, &nodes);
     link(&bound, &nodes).map_err(|m| {
         Error::new(
             code::UNSUPPORTED,
@@ -918,6 +945,137 @@ fn union_group(rings: &[Ring], idx: &[usize], at: &str) -> Result<Vec<(usize, Po
             format!("the union of curves {}{m}", list(idx)),
         )
     })
+}
+
+/// A closed chain of edges (indices into `bound`) cut wherever it touches itself: two of its
+/// nodes within [`CURVE_TOUCH_MM`] (the same node included) that lie more than four times that
+/// apart along it, the rule a curve touching itself is refused by. Each cut gives two shorter
+/// chains, the jump between the two nodes closing each.
+fn split_pinched(chain: &[usize], bound: &[Edge], nodes: &Nodes) -> Vec<Vec<usize>> {
+    let mut todo = vec![chain.to_vec()];
+    let mut out = Vec::new();
+    // Each cut makes two shorter chains, so at most `chain.len()` cuts.
+    for _ in 0..=chain.len().saturating_mul(2) {
+        let Some(c) = todo.pop() else { break };
+        match pinch(&c, bound, nodes) {
+            Some((j, i)) => {
+                let inner: Vec<usize> = c.get(j..i).map(<[usize]>::to_vec).unwrap_or_default();
+                let mut outer: Vec<usize> = c.get(..j).map(<[usize]>::to_vec).unwrap_or_default();
+                outer.extend(c.get(i..).into_iter().flatten().copied());
+                todo.push(inner);
+                todo.push(outer);
+            }
+            None => out.push(c),
+        }
+    }
+    out.extend(todo);
+    out
+}
+
+/// The first pair of positions `(j, i)`, `j < i`, where the chain touches itself (see
+/// [`split_pinched`]), found through a grid of the touch tolerance.
+fn pinch(c: &[usize], bound: &[Edge], nodes: &Nodes) -> Option<(usize, usize)> {
+    let mut at = Vec::with_capacity(c.len());
+    let mut len = Vec::with_capacity(c.len());
+    let mut total = 0.0;
+    for &k in c {
+        let e = bound.get(k)?;
+        at.push(nodes.at(e.a));
+        len.push(total);
+        total += seg_len(&Seg {
+            a: nodes.at(e.a),
+            b: nodes.at(e.b),
+            bulge: e.bulge,
+        });
+    }
+    let cell = |p: Vec2| {
+        (
+            (p.x / CURVE_TOUCH_MM).floor() as i64,
+            (p.y / CURVE_TOUCH_MM).floor() as i64,
+        )
+    };
+    let mut grid: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
+    for (i, &p) in at.iter().enumerate() {
+        let (cx, cy) = cell(p);
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                let key = (cx.saturating_add(dx), cy.saturating_add(dy));
+                for &j in grid.get(&key).into_iter().flatten() {
+                    let (Some(&q), Some(&lj), Some(&li)) = (at.get(j), len.get(j), len.get(i))
+                    else {
+                        continue;
+                    };
+                    let apart = (li - lj).min(total - (li - lj));
+                    if (p - q).length() <= CURVE_TOUCH_MM && apart > 4.0 * CURVE_TOUCH_MM {
+                        return Some((j, i));
+                    }
+                }
+            }
+        }
+        grid.entry((cx, cy)).or_default().push(i);
+    }
+    None
+}
+
+/// The boundary edges with the nodes near a junction (a node where more than two boundary
+/// edges meet) merged into it: every node within [`CURVE_TOUCH_MM`] of a junction becomes that
+/// junction, and an edge whose ends become one node is dropped. So the turns at a junction never
+/// see an edge shorter than the touch tolerance. Nodes along a finely divided curve, away from
+/// junctions, are left alone (merging them in a chain would collapse the curve).
+fn cluster(bound: &[Edge], nodes: &Nodes) -> Vec<Edge> {
+    let mut degree: BTreeMap<usize, usize> = BTreeMap::new();
+    for e in bound {
+        *degree.entry(e.a).or_default() += 1;
+        *degree.entry(e.b).or_default() += 1;
+    }
+    let junctions: Vec<usize> = degree
+        .iter()
+        .filter(|&(_, &d)| d > 2)
+        .map(|(&n, _)| n)
+        .collect();
+    if junctions.is_empty() {
+        return bound.to_vec();
+    }
+    // Junctions within the tolerance of each other are one; then every node joins the nearest
+    // junction within the tolerance.
+    let mut rep: BTreeMap<usize, usize> = BTreeMap::new();
+    for &j in &junctions {
+        let pj = nodes.at(j);
+        let to = junctions
+            .iter()
+            .copied()
+            .filter(|&k| (nodes.at(k) - pj).length() <= CURVE_TOUCH_MM)
+            .min()
+            .unwrap_or(j);
+        let to = rep.get(&to).copied().unwrap_or(to);
+        rep.insert(j, to);
+    }
+    for &n in degree.keys() {
+        if rep.contains_key(&n) {
+            continue;
+        }
+        let pn = nodes.at(n);
+        if let Some(&j) = junctions
+            .iter()
+            .filter(|&&k| (nodes.at(k) - pn).length() <= CURVE_TOUCH_MM)
+            .min_by(|&&x, &&y| {
+                (nodes.at(x) - pn)
+                    .length()
+                    .total_cmp(&(nodes.at(y) - pn).length())
+            })
+        {
+            rep.insert(n, rep.get(&j).copied().unwrap_or(j));
+        }
+    }
+    bound
+        .iter()
+        .map(|e| Edge {
+            a: rep.get(&e.a).copied().unwrap_or(e.a),
+            b: rep.get(&e.b).copied().unwrap_or(e.b),
+            ..*e
+        })
+        .filter(|e| e.a != e.b)
+        .collect()
 }
 
 /// The signed curvature of a segment (1/r, positive turning left; 0 for a line).
@@ -1035,18 +1193,26 @@ fn link(bound: &[Edge], nodes: &Nodes) -> Result<Vec<(usize, Polyline)>, String>
         if !closed {
             return Err(" does not close into loops".to_string());
         }
-        let verts: Vec<Vertex> = chain
-            .iter()
-            .filter_map(|&k| bound.get(k))
-            .map(|e| Vertex::arc(nodes.at(e.a), e.bulge))
-            .collect();
-        let low = chain
-            .iter()
-            .filter_map(|&k| bound.get(k).map(|e| e.curve))
-            .min()
-            .unwrap_or(0);
-        let p = Polyline::new(verts, true).map_err(|e| format!(": {e}"))?;
-        loops.push((low, p));
+        // Contact at a point leaves regions apart: a loop through one node twice is two
+        // loops there, whichever way the turns went.
+        for piece in split_pinched(&chain, bound, nodes) {
+            let verts: Vec<Vertex> = piece
+                .iter()
+                .filter_map(|&k| bound.get(k))
+                .map(|e| Vertex::arc(nodes.at(e.a), e.bulge))
+                .collect();
+            let low = piece
+                .iter()
+                .filter_map(|&k| bound.get(k).map(|e| e.curve))
+                .min()
+                .unwrap_or(0);
+            match Polyline::new(verts, true) {
+                Ok(p) => loops.push((low, p)),
+                // Two straight edges back and forth: no area, nothing to bound.
+                Err(pathcraft_geom::GeomError::TooFewVertices) => {}
+                Err(e) => return Err(format!(": {e}")),
+            }
+        }
     }
     Ok(loops)
 }
@@ -1781,6 +1947,55 @@ mod tests {
                     let want = if off > 0.0 { 1 } else { 2 };
                     assert_eq!(got.len(), want, "θ {th}, overlap {off}: {got:?}");
                 }
+            }
+        }
+    }
+
+    /// A disc inside a concave notch, touching it only at the notch's bottom (internal
+    /// tangency): two regions in every order, at two radii close to the notch's.
+    #[test]
+    fn a_disc_tangent_inside_a_notch_stays_apart() {
+        let outline = poly(&[
+            (-20.0, -20.0, 0.0),
+            (20.0, -20.0, 0.0),
+            (20.0, 0.0, 0.0),
+            (10.0, 0.0, -1.0),
+            (-10.0, 0.0, 0.0),
+            (-20.0, 0.0, 0.0),
+        ]);
+        for r in [9.99, 9.997] {
+            let c = -10.0 + r;
+            let disc = poly(&[(0.0, -10.0, 1.0), (0.0, c + r, 1.0)]);
+            let got = order_free(&[outline.clone(), disc]).expect("read");
+            assert_eq!(got.len(), 2, "r {r}: {got:?}");
+            let total: f64 = got.iter().map(region_area).sum();
+            let want = 800.0 - 50.0 * m::PI + m::PI * r * r;
+            assert!((total - want).abs() < 0.01, "r {r}: {total} against {want}");
+        }
+    }
+
+    /// A square whose side has a short edge at the point where a circle touches it: an edge
+    /// shorter than the touch tolerance is point contact (two regions), a longer one along
+    /// which the circle stays within the tolerance is edge contact (one region); in every
+    /// order, for a small and a large circle.
+    #[test]
+    fn a_short_edge_at_a_tangent_point() {
+        for r in [5.0, 1000.0] {
+            for (l, want) in [(1e-8, 2), (1e-6, 2), (1e-4, 2), (3e-3, 1)] {
+                let sq = poly(&[
+                    (0.0, 0.0, 0.0),
+                    (10.0, 0.0, 0.0),
+                    (10.0, 5.0, 0.0),
+                    (10.0, 5.0 + l, 0.0),
+                    (10.0, 10.0, 0.0),
+                    (0.0, 10.0, 0.0),
+                ]);
+                let circle = poly(&[(10.0 + r, 5.0 - r, 1.0), (10.0 + r, 5.0 + r, 1.0)]);
+                let got = order_free(&[sq, circle]).expect("read");
+                assert_eq!(got.len(), want, "r {r}, L {l}: {got:?}");
+                let total: f64 = got.iter().map(region_area).sum();
+                let full = 100.0 + m::PI * r * r;
+                assert!((total - full).abs() < 1e-3 * full, "r {r}, L {l}: {total}");
             }
         }
     }
