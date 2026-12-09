@@ -401,6 +401,12 @@ operation returns `unsupported` for `join`.
   crossed by another letter's stroke) is `crossing_curves`, naming the hole's curve and a point
   of contact, since the union could not tell whether the counter stays open. Overlapping holes
   join as one hole.
+* Two layouts the union cannot read unambiguously are `crossing_curves` too (D99), each naming
+  the curve and a point of it: a curve in no group that lies inside two or more curves of one
+  group (inside their overlap, it would be a hole of the union but a solid by its own depth),
+  and a curve of a group that lies inside another curve of the same group, touching it (a
+  counter touching its outline, even at a single point, which the union would fill). Refusing
+  guesses nothing: the user separates the curves or draws the intended outline.
 * A curve that crosses or touches itself stays `crossing_curves`.
 * Curve indices stay in file order; regions are ordered by the lowest curve index in their
   outer boundary. Each group is reported as an `info` diagnostic, `curves_joined`, at the
