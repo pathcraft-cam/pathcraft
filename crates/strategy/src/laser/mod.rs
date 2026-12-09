@@ -225,7 +225,8 @@ pub fn plan(kind: &OpKind, ctx: &LaserContext) -> Result<Plan, StrategyError> {
         | OpKind::Adaptive(_)
         | OpKind::Engrave(_)
         | OpKind::Vcarve(_)
-        | OpKind::Chamfer(_) => Err(StrategyError::new(
+        | OpKind::Chamfer(_)
+        | OpKind::Thread(_) => Err(StrategyError::new(
             code::UNSUPPORTED,
             format!("{}/kind", ctx.op_pointer),
             format!("{} is not a laser operation", kind.name()),

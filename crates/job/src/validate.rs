@@ -931,6 +931,39 @@ impl Job {
         if let Some(m) = self.operation_cutter_problem(op) {
             e.push(code::UNSUPPORTED, ptr(at, "tool"), m);
         }
+        // `overlaps: join` changes how regions are read (D97); an operation that follows curves
+        // or reads no drawing cannot take it, and says so rather than ignoring it.
+        if op.geometry.overlaps == Overlaps::Join {
+            let reads_regions = match &op.kind {
+                OpKind::Profile(p) => p.side != ProfileSide::On,
+                OpKind::Pocket(_)
+                | OpKind::Adaptive(_)
+                | OpKind::Chamfer(_)
+                | OpKind::LaserFill(_) => true,
+                _ => false,
+            };
+            // The strategies do not read `join` yet: refused everywhere until they do, so a job
+            // never asks for a reading the program silently does not make (golden rule 2).
+            if reads_regions {
+                e.push(
+                    code::UNSUPPORTED,
+                    ptr(&ptr(at, "geometry"), "overlaps"),
+                    "`join` is not implemented yet (D97)",
+                );
+            } else {
+                e.push(
+                    code::UNSUPPORTED,
+                    ptr(&ptr(at, "geometry"), "overlaps"),
+                    format!(
+                        "`join` applies where regions are read (profile inside or outside, pocket, adaptive, chamfer, laser_fill), not to {}",
+                        match &op.kind {
+                            OpKind::Profile(_) => "profile `on`",
+                            k => k.name(),
+                        }
+                    ),
+                );
+            }
+        }
 
         let axis = ptr(at, "tool_axis");
         match &op.tool_axis {
@@ -1165,6 +1198,58 @@ impl Job {
                         "a chamfer leaves its cut straight up along the tool axis, at feed (a \
                          cone cannot leave it by a rapid); remove `lead_out`",
                     );
+                }
+                true
+            }
+            OpKind::Thread(t) => {
+                let ta = ptr(&kind, "thread");
+                e.positive(ptr(&ta, "major_d"), t.major_d);
+                e.positive(ptr(&ta, "pitch"), t.pitch);
+                if t.pitch.is_finite() && t.major_d.is_finite() && t.pitch >= t.major_d {
+                    e.invalid(
+                        ptr(&ta, "pitch"),
+                        format!(
+                            "{} is not below the major diameter {}: no thread of that shape",
+                            t.pitch, t.major_d
+                        ),
+                    );
+                }
+                if !(1..=crate::job::MAX_THREAD_PASSES).contains(&t.passes) {
+                    e.invalid(
+                        ptr(&ta, "passes"),
+                        format!(
+                            "must be 1 to {}, is {}",
+                            crate::job::MAX_THREAD_PASSES,
+                            t.passes
+                        ),
+                    );
+                }
+                if let Some([lo, hi]) = t.diameters {
+                    let dd = ptr(&ta, "diameters");
+                    e.non_negative(ptr(&dd, 0), lo);
+                    e.positive(ptr(&dd, 1), hi);
+                    if lo > hi {
+                        e.invalid(dd, format!("min {lo} is above max {hi}"));
+                    }
+                }
+                // The thread mill's own arcs lead in and out, and it enters through the open
+                // hole or beside the boss.
+                let la = ptr(at, "linking");
+                for (name, set) in [
+                    ("lead_in", op.linking.lead_in.is_some()),
+                    ("lead_out", op.linking.lead_out.is_some()),
+                    ("entry", op.linking.entry != crate::job::Entry::Plunge),
+                ] {
+                    if set {
+                        e.push(
+                            code::UNSUPPORTED,
+                            ptr(&la, name),
+                            format!(
+                                "thread milling leads in and out on its own arcs and enters \
+                                 through the hole or beside the boss; remove `{name}`"
+                            ),
+                        );
+                    }
                 }
                 true
             }

@@ -50,6 +50,7 @@ pub(crate) const OP_KIND: Table = Table {
         ("engrave", "Engraving"),
         ("laser_line", "Laser line"),
         ("laser_fill", "Laser fill"),
+        ("thread", "Thread milling"),
         ("vcarve", "V-carving"),
         ("zlevel", "Z-level roughing"),
         ("dropcutter", "Raster finishing"),

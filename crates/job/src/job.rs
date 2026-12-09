@@ -643,6 +643,7 @@ pub enum OpKind {
     Engrave(Engrave),
     Vcarve(Vcarve),
     Chamfer(Chamfer),
+    Thread(Thread),
     LaserLine(LaserLine),
     LaserFill(LaserFill),
 }
@@ -662,6 +663,7 @@ impl OpKind {
             OpKind::Engrave(_) => "engrave",
             OpKind::Vcarve(_) => "vcarve",
             OpKind::Chamfer(_) => "chamfer",
+            OpKind::Thread(_) => "thread",
             OpKind::LaserLine(_) => "laser_line",
             OpKind::LaserFill(_) => "laser_fill",
         }
@@ -850,6 +852,66 @@ pub struct Chamfer {
 }
 
 pub const CHAMFER_TIP_OFFSET: f64 = 0.5;
+
+/// Thread milling (M5.44): an ISO metric thread (the ISO 68-1 basic profile of `major_d` and
+/// `pitch`, 60° flanks) cut with a thread mill at every selected full circle of a 2D drawing:
+/// inside a drilled hole (`internal`) or around a boss (`external`). The thread runs from
+/// `heights.top` (default the stock top) down to `heights.bottom`, the lowest the tool's tip
+/// goes; each radial pass is one helix turn per pitch with an arc lead-in and lead-out
+/// (`strategy::thread`). The thread mill's own leads replace the linking's: a
+/// `linking.lead_in`, `lead_out` or a ramp or helix entry is `unsupported`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Thread {
+    /// The thread's major (nominal) diameter D (mm): 6 for M6. Above 0.
+    pub major_d: f64,
+    /// The thread's pitch P (mm), the axial distance between neighbouring crests: 1 for M6
+    /// coarse. Above 0.
+    pub pitch: f64,
+    /// Default: `internal`.
+    #[serde(default)]
+    pub side: ThreadSide,
+    /// Default: `right`.
+    #[serde(default)]
+    pub hand: ThreadHand,
+    /// Default: `climb`.
+    #[serde(default)]
+    pub direction: CutDirection,
+    /// Radial passes, the depth of the thread split evenly between them; 1 to 100. Default: 1.
+    #[serde(default = "thread_passes")]
+    pub passes: u32,
+    /// Only circles with a diameter in [min, max] (mm) are threaded. Default: every circle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diameters: Option<[f64; 2]>,
+}
+
+/// The most radial passes of a thread.
+pub const MAX_THREAD_PASSES: u32 = 100;
+
+fn thread_passes() -> u32 {
+    1
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadSide {
+    /// A tapped hole: each circle is the drilled hole, at least the thread's minor diameter
+    /// and below its major diameter.
+    #[default]
+    Internal,
+    /// A bolt's thread: each circle is the boss, above the thread's minor diameter and at most
+    /// its major diameter, with room around it for the tool.
+    External,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadHand {
+    /// Tightens turning clockwise, seen from the head: the usual thread.
+    #[default]
+    Right,
+    Left,
+}
 
 fn chamfer_tip_offset() -> f64 {
     CHAMFER_TIP_OFFSET
@@ -1330,6 +1392,31 @@ pub struct GeometrySel {
     /// Default: `all`.
     #[serde(default)]
     pub select: Selection,
+    /// How closed curves that cross, overlap or touch are read where the operation reads
+    /// regions (D97). Default: `refuse`.
+    #[serde(default, skip_serializing_if = "Overlaps::is_refuse")]
+    pub overlaps: Overlaps,
+}
+
+/// How an operation reads closed curves of a drawing that cross, overlap or touch (D97).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Overlaps {
+    /// Such curves are an error, located at the curves (architecture §3).
+    #[default]
+    Refuse,
+    /// Different closed curves that cross, overlap or touch are read as their union (nonzero,
+    /// as SVG paints them) before the regions are nested; a curve that crosses itself is still
+    /// an error. Only operations that read regions take it: profile `inside` and `outside`,
+    /// pocket, adaptive, chamfer and laser_fill. Not yet implemented: every operation refuses
+    /// it as `unsupported` until the strategies read it.
+    Join,
+}
+
+impl Overlaps {
+    pub fn is_refuse(&self) -> bool {
+        *self == Overlaps::Refuse
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
