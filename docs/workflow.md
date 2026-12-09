@@ -192,9 +192,10 @@ How the owner uses it:
 
    A pull request that does not merge cleanly in the runner is dropped with a comment and loses
    its label.
-3. A red batch of several gives each pull request `queue-single`, and the following runs test
-   them one at a time; nothing is needed from the owner. A pull request with `queue-failed`
-   needs a fix: once its checks are green again, add `merge-queue`.
+3. A batch is red as soon as one of the four jobs fails: the run stops the others and reports at
+   once. A red batch of several gives each pull request `queue-single`, and the following runs
+   test them one at a time; nothing is needed from the owner. A pull request with
+   `queue-failed` needs a fix: once its checks are green again, add `merge-queue`.
 4. **Decline:** close the pull request, or remove its label and say why in a comment.
 
 The queue pushes with the workflow's token, so its landings start no push run of `ci.yml`, and
