@@ -401,6 +401,14 @@ impl RegionLog {
         out.exact_gouges = exact.gouges;
         out.exact_continued = exact.continued;
         out.exact_evals = exact.evals;
+        eprintln!(
+            "TIMING rays {:?} exact {:?} evals {} moves {} skipped {}",
+            t1 - t0,
+            t1.elapsed(),
+            exact.evals,
+            moves.len(),
+            blamed.len()
+        );
         if let Some(why) = exact.unsupported {
             out.unsupported = Some(why);
         }

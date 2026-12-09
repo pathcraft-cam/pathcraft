@@ -72,6 +72,11 @@ pub const MOVE_EVALS: u64 = 40_000_000;
 /// How close the inner search brings a kept point's value to its maximum over the move (mm).
 const BEST_ETA: f64 = 1e-5;
 
+/// How much deeper than at a move's start (mm) a point must lie to be a fresh gouge of a move
+/// that continues the previous move's: without it the depth at the start sits on the limit,
+/// and no search could settle there.
+pub const FRESH: f64 = 1e-3;
+
 /// Most cells one search keeps open (about 80 B each); past it the check is `unsupported`.
 pub const MAX_OPEN: usize = 2_000_000;
 
@@ -950,10 +955,11 @@ fn coaxial(h: &Helix, t: &ThreadSpec) -> Option<f64> {
     on_axis.then(|| h.k * h.sweep.abs() / h.sweep)
 }
 
-/// A problem looked at for fresh gouge only (module docs, "Reporting"): the depth `d(y, u)`
-/// counts where it passes both the limit and the point's depth at the move's start,
-/// `min(d(y, u), d(y, u) − d(y, 0) + tol)`. It passes `tol` exactly where `d(y, u) > tol` and
-/// `d(y, u) > d(y, 0)`. Both terms are 1-Lipschitz in the point, so its constant there doubles.
+/// A problem looked at for fresh gouge only (module docs): the depth `d(y, u)` counts where it
+/// passes both the limit and, by [`FRESH`], the point's depth at the move's start,
+/// `min(d(y, u), d(y, u) − d(y, 0) − FRESH + tol)`. It passes `tol` exactly where
+/// `d(y, u) > tol` and `d(y, u) > d(y, 0) + FRESH`. Both terms are 1-Lipschitz in the point,
+/// so its constant there doubles.
 struct Fresh<'a> {
     inner: Box<dyn Problem + 'a>,
     tip: Tip,
@@ -977,7 +983,7 @@ impl Problem for Fresh<'_> {
     fn depth(&self, p: [f64; 3], u: f64) -> f64 {
         let d = self.inner.depth(p, u);
         let d0 = depth_at(self.section, p, self.tip.at(0.0));
-        d.min(d - d0 + self.tol)
+        d.min(d - d0 - FRESH + self.tol)
     }
     fn kept_u(&self, c: [f64; 2]) -> Option<[f64; 2]> {
         self.inner.kept_u(c)

@@ -83,8 +83,9 @@ fn push_program(push: f64) -> (Vec<String>, String) {
 }
 
 fn push_report(push: f64) -> pathcraft_oracle::Report {
+    // The stock is the block itself, so the tool moves through air up to the face.
     let part = box_mesh(v(FACE, 0.0, -3.0), v(20.0, 20.0, 0.0));
-    let mut inp = input(part, v(0.0, 0.0, -3.0), v(20.0, 20.0, 0.0));
+    let mut inp = input(part, v(FACE, 0.0, -3.0), v(20.0, 20.0, 0.0));
     inp.tools = BTreeMap::from([(2, mill_tool(0.0))]);
     let (prog, _) = push_program(push);
     let files = [ProgramFile {
