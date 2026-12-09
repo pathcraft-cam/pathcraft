@@ -18,12 +18,15 @@ use pathcraft_oracle::thread::Helix;
 use pathcraft_oracle::thread::MillData;
 use pathcraft_oracle::thread::ThreadKind;
 use pathcraft_oracle::thread::ThreadSpec;
+use pathcraft_oracle::thread_exact::MillMove;
+use pathcraft_oracle::thread_exact::exact_gouges;
 use pathcraft_oracle::thread_region::MillPath;
 use pathcraft_oracle::thread_region::RegionLog;
 use pathcraft_oracle::verify_threads;
 use pathcraft_tool::Cutter;
 use pathcraft_tool::Tool;
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::f64::consts::PI;
 use std::f64::consts::TAU;
 
@@ -126,6 +129,102 @@ fn a_nick_under_the_limit_is_not_reported() {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Reporting a move that continues the gouge of the move before it.
+
+/// A second block whose face `x = FACE2` looks toward +X, across the gap from the first: what
+/// lies deeper than 0.01 mm behind a push of 0.025 mm into it (3.0125 to 3.0275) falls between
+/// the columns at 3.01 and 3.03.
+const FACE2: f64 = 3.0375;
+
+/// Nick the first block's face, then step back along −X: with `second`, on into a nick of the
+/// second block's face, else to the gap between them. Returns the program and its two moves.
+fn two_blocks(second: bool) -> (Vec<String>, String, String) {
+    let c0 = 0.6 * m::tan(PI / 6.0);
+    let tip = -1.5 - c0;
+    let nick = format!("G1 X{:.4} F300", FACE - 1.6 + 0.025);
+    let back = if second {
+        format!("G1 X{:.4}", FACE2 + 1.6 - 0.025)
+    } else {
+        "G1 X8.0000".to_string()
+    };
+    let body = vec![
+        "G0 X8 Y10".to_string(),
+        "G0 Z1".to_string(),
+        format!("G1 Z{tip:.4} F300"),
+        nick.clone(),
+        back.clone(),
+        "G1 X8".to_string(),
+        "G0 Z5".to_string(),
+    ];
+    (program(&body), nick, back)
+}
+
+fn two_blocks_report(prog: &[String]) -> pathcraft_oracle::Report {
+    let a = box_mesh(v(FACE, 0.0, -3.0), v(20.0, 20.0, 0.0));
+    let b = box_mesh(v(0.0, 0.0, -3.0), v(FACE2, 20.0, 0.0));
+    let n = a.vertices().len() as u32;
+    let mut verts = a.vertices().to_vec();
+    verts.extend(b.vertices().iter().copied());
+    let mut tris = a.triangles().to_vec();
+    tris.extend(b.triangles().iter().map(|t| t.map(|i| i + n)));
+    let part = Mesh::new(verts, tris).unwrap();
+    let mut inp = input(part, v(0.0, 0.0, -3.0), v(20.0, 20.0, 0.0));
+    inp.tools = BTreeMap::from([(2, mill_tool(0.0))]);
+    let files = [ProgramFile {
+        name: "blocks".into(),
+        text: text(prog),
+        tool: Some(2),
+    }];
+    verify_threads(&files, &inp, None, &[], &Cancel::never())
+        .unwrap()
+        .0
+}
+
+fn gouge_lines(r: &pathcraft_oracle::Report) -> Vec<usize> {
+    r.findings
+        .iter()
+        .filter(|f| f.code == code::GOUGE)
+        .map(|f| f.line)
+        .collect()
+}
+
+/// The step back starts inside the first nick and leaves it: it holds no point deeper than at
+/// its start, so it is not reported again.
+#[test]
+fn a_step_back_out_of_a_nick_is_not_reported_again() {
+    let (prog, nick, _) = two_blocks(false);
+    let r = two_blocks_report(&prog);
+    assert_eq!(
+        gouge_lines(&r),
+        vec![line_of(&prog, &nick)],
+        "{:?}",
+        blocks(&r)
+    );
+}
+
+/// The same step back running on into a second, separate nick is reported: the second nick's
+/// points were not in the tool at the move's start.
+#[test]
+fn a_move_that_leaves_a_nick_and_nicks_again_is_reported() {
+    let (prog, nick, back) = two_blocks(true);
+    let r = two_blocks_report(&prog);
+    assert_eq!(
+        gouge_lines(&r),
+        vec![line_of(&prog, &nick), line_of(&prog, &back)],
+        "{:?}",
+        blocks(&r)
+    );
+    assert!(
+        r.findings
+            .iter()
+            .filter(|f| f.code == code::GOUGE)
+            .all(|f| f.detail.as_deref() == Some("thread mill, exact check")),
+        "{:?}",
+        blocks(&r)
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
 // The cross-check: the region's blamed moves are a subset of the exact check's.
 
 const CX: f64 = 10.0;
@@ -197,12 +296,14 @@ fn both(e: f64, lead: f64, z0: f64, turns: u32) -> (Vec<u32>, Vec<u32>) {
     }
     .shape()
     .unwrap();
+    let mills = BTreeMap::from([(2, shape)]);
     let mut log = RegionLog::new(
         tol.cell_thread_mm,
         tol.cell_cap,
         tol.dexel_intervals_max,
-        BTreeMap::from([(2, shape)]),
+        mills.clone(),
     );
+    let mut moves = Vec::new();
     let mut z = z0;
     for tag in 1..=turns {
         let h = Helix {
@@ -215,6 +316,11 @@ fn both(e: f64, lead: f64, z0: f64, turns: u32) -> (Vec<u32>, Vec<u32>) {
             k: lead / TAU,
         };
         log.record_mill(2, MillPath::Helix(h, 0.0), tag, true, 90.0);
+        moves.push(MillMove {
+            tool: 2,
+            path: MillPath::Helix(h, 0.0),
+            tag,
+        });
         z += lead;
     }
     let part = block_with_hole(0.5 * m6().minor_d());
@@ -236,9 +342,21 @@ fn both(e: f64, lead: f64, z0: f64, turns: u32) -> (Vec<u32>, Vec<u32>) {
         )
         .unwrap();
     assert!(r.unsupported.is_none(), "{:?}", r.unsupported);
+    // The exact check on every move, the ones the rays blamed included.
+    let exact = exact_gouges(
+        &mills,
+        &moves,
+        &BTreeSet::new(),
+        &[m6()],
+        &bvh,
+        tol.gouge_mm,
+        &Cancel::never(),
+    )
+    .unwrap();
+    assert!(exact.unsupported.is_none(), "{:?}", exact.unsupported);
     (
         r.gouges.keys().copied().collect(),
-        r.exact_gouges.keys().copied().collect(),
+        exact.gouges.keys().copied().collect(),
     )
 }
 

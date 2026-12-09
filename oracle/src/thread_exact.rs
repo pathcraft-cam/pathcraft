@@ -59,6 +59,7 @@ use pathcraft_geom::Vec3;
 use pathcraft_geom::m;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::collections::BinaryHeap;
 use std::f64::consts::TAU;
 
@@ -324,6 +325,9 @@ pub struct MillMove {
 pub struct ExactResult {
     /// The deepest gouge of each move by tag: (depth, the surface point).
     pub gouges: BTreeMap<u32, (f64, [f64; 3])>,
+    /// Moves whose gouge only continues the move before them: the same tool, starting where
+    /// it ended inside its gouge, and no point past the limit deeper than at the start.
+    pub continued: BTreeSet<u32>,
     /// Set when a move passed its budget.
     pub unsupported: Option<String>,
     /// Depth evaluations spent.
@@ -946,11 +950,146 @@ fn coaxial(h: &Helix, t: &ThreadSpec) -> Option<f64> {
     on_axis.then(|| h.k * h.sweep.abs() / h.sweep)
 }
 
-/// The exact check of every move (module docs): the deepest kept surface point inside the
-/// tool, per move whose depth passes `tol`.
+/// A problem looked at for fresh gouge only (module docs, "Reporting"): the depth `d(y, u)`
+/// counts where it passes both the limit and the point's depth at the move's start,
+/// `min(d(y, u), d(y, u) − d(y, 0) + tol)`. It passes `tol` exactly where `d(y, u) > tol` and
+/// `d(y, u) > d(y, 0)`. Both terms are 1-Lipschitz in the point, so its constant there doubles.
+struct Fresh<'a> {
+    inner: Box<dyn Problem + 'a>,
+    tip: Tip,
+    section: &'a Section,
+    tol: f64,
+}
+
+impl Problem for Fresh<'_> {
+    fn domain(&self) -> [[f64; 2]; 2] {
+        self.inner.domain()
+    }
+    fn lip(&self, c: [f64; 2], h: [f64; 2]) -> [f64; 2] {
+        self.inner.lip(c, h).map(|l| 2.0 * l)
+    }
+    fn lip_u(&self) -> f64 {
+        self.inner.lip_u()
+    }
+    fn point(&self, c: [f64; 2]) -> [f64; 3] {
+        self.inner.point(c)
+    }
+    fn depth(&self, p: [f64; 3], u: f64) -> f64 {
+        let d = self.inner.depth(p, u);
+        let d0 = depth_at(self.section, p, self.tip.at(0.0));
+        d.min(d - d0 + self.tol)
+    }
+    fn kept_u(&self, c: [f64; 2]) -> Option<[f64; 2]> {
+        self.inner.kept_u(c)
+    }
+    fn cell_u(&self, c: [f64; 2], h: [f64; 2]) -> Option<[f64; 2]> {
+        self.inner.cell_u(c, h)
+    }
+    fn world(&self, c: [f64; 2], u: f64) -> [f64; 3] {
+        self.inner.world(c, u)
+    }
+}
+
+/// The problems of one move: each nearby thread's wall (on its screw where the move is a helix
+/// about its axis, unless `plain`) and each nearby mesh triangle.
+#[allow(clippy::too_many_arguments)]
+fn problems<'a>(
+    mv: &MillMove,
+    section: &'a Section,
+    reach: f64,
+    threads: &'a [ThreadSpec],
+    bvh: &Bvh,
+    tol: f64,
+    plain: bool,
+) -> Vec<Box<dyn Problem + 'a>> {
+    let tip = Tip { path: mv.path };
+    let grow = tip.grow();
+    // The box the tool can reach: the path's box grown by its widest radius, from the lowest
+    // tip up (the shank has no end).
+    let (lo, hi) = match mv.path {
+        MillPath::Line(a, b) => (
+            [a[0].min(b[0]), a[1].min(b[1]), a[2].min(b[2])],
+            [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])],
+        ),
+        MillPath::Helix(h, _) => {
+            let z1 = h.z0 + h.k * h.sweep.abs();
+            (
+                [h.cx - h.e, h.cy - h.e, h.z0.min(z1)],
+                [h.cx + h.e, h.cy + h.e, h.z0.max(z1)],
+            )
+        }
+    };
+    let pad = reach + grow + tol;
+    let (bmin, bmax) = (
+        Vec3::new(lo[0] - pad, lo[1] - pad, lo[2] - tol),
+        Vec3::new(hi[0] + pad, hi[1] + pad, f64::MAX),
+    );
+    let mut out: Vec<Box<dyn Problem + 'a>> = Vec::new();
+    for t in threads {
+        let r2 = 0.5 * t.major_d;
+        let near = t.axis_point[0] + r2 >= bmin.x
+            && t.axis_point[0] - r2 <= bmax.x
+            && t.axis_point[1] + r2 >= bmin.y
+            && t.axis_point[1] - r2 <= bmax.y
+            && t.z_hi >= bmin.z;
+        if !near {
+            continue;
+        }
+        match mv.path {
+            MillPath::Helix(h, _) if !plain && let Some(k) = coaxial(&h, t) => {
+                let c = screw_rise(t);
+                out.push(Box::new(WallScrew {
+                    t,
+                    h,
+                    section,
+                    dk: k - c,
+                    c,
+                }));
+            }
+            _ => out.push(Box::new(WallMove {
+                t,
+                tip,
+                section,
+                reach: reach + grow,
+            })),
+        }
+    }
+    bvh.for_each_overlapping(bmin, bmax, |tri| {
+        out.push(Box::new(TriMove {
+            tri: *tri,
+            tip,
+            section,
+            threads,
+            reach: reach + grow,
+        }))
+    });
+    out
+}
+
+/// The deepest kept point of the problems past `tol`, or `Err(())` when the budget ran out.
+fn deepest(
+    problems: &[Box<dyn Problem + '_>],
+    grow: f64,
+    tol: f64,
+    budget: &mut u64,
+) -> Result<Option<(f64, [f64; 3])>, ()> {
+    let mut best: Best = None;
+    for pr in problems {
+        if !search(pr.as_ref(), grow, tol, &mut best, budget) {
+            return Err(());
+        }
+    }
+    Ok(best.and_then(|(d, p, _)| (d > tol).then_some((d, p))))
+}
+
+/// The exact check of every move not in `skip` (module docs): the deepest kept surface point
+/// inside the tool, per move whose depth passes `tol`; and which of those only continue the
+/// gouge of the move before them.
+#[allow(clippy::too_many_arguments)]
 pub fn exact_gouges(
     mills: &BTreeMap<u32, MillShape>,
     moves: &[MillMove],
+    skip: &BTreeSet<u32>,
     threads: &[ThreadSpec],
     bvh: &Bvh,
     tol: f64,
@@ -964,92 +1103,68 @@ pub fn exact_gouges(
             (n, (Section::new(s), reach))
         })
         .collect();
-    for mv in moves {
+    let over = |out: &mut ExactResult| {
+        out.unsupported = Some(format!(
+            "the exact thread check passed its budget on one move ({MOVE_EVALS} evaluations, \
+             {MAX_OPEN} open cells)"
+        ));
+    };
+    for (i, mv) in moves.iter().enumerate() {
         cancel.check()?;
+        if skip.contains(&mv.tag) {
+            continue;
+        }
         let Some((section, reach)) = sections.get(&mv.tool) else {
             continue;
         };
-        let tip = Tip { path: mv.path };
-        let grow = tip.grow();
-        // The box the tool can reach: the path's box grown by its widest radius, from the
-        // lowest tip up (the shank has no end).
-        let (lo, hi) = match mv.path {
-            MillPath::Line(a, b) => (
-                [a[0].min(b[0]), a[1].min(b[1]), a[2].min(b[2])],
-                [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])],
-            ),
-            MillPath::Helix(h, _) => {
-                let z1 = h.z0 + h.k * h.sweep.abs();
-                (
-                    [h.cx - h.e, h.cy - h.e, h.z0.min(z1)],
-                    [h.cx + h.e, h.cy + h.e, h.z0.max(z1)],
-                )
-            }
-        };
-        let pad = reach + grow + tol;
-        let (bmin, bmax) = (
-            Vec3::new(lo[0] - pad, lo[1] - pad, lo[2] - tol),
-            Vec3::new(hi[0] + pad, hi[1] + pad, f64::MAX),
-        );
-        let mut problems: Vec<Box<dyn Problem + '_>> = Vec::new();
-        for t in threads {
-            let r2 = 0.5 * t.major_d;
-            let near = t.axis_point[0] + r2 >= bmin.x
-                && t.axis_point[0] - r2 <= bmax.x
-                && t.axis_point[1] + r2 >= bmin.y
-                && t.axis_point[1] - r2 <= bmax.y
-                && t.z_hi >= bmin.z;
-            if !near {
-                continue;
-            }
-            match mv.path {
-                MillPath::Helix(h, _) if let Some(k) = coaxial(&h, t) => {
-                    let c = screw_rise(t);
-                    problems.push(Box::new(WallScrew {
-                        t,
-                        h,
-                        section,
-                        dk: k - c,
-                        c,
-                    }));
-                }
-                _ => problems.push(Box::new(WallMove {
-                    t,
-                    tip,
-                    section,
-                    reach: reach + grow,
-                })),
-            }
-        }
-        bvh.for_each_overlapping(bmin, bmax, |tri| {
-            problems.push(Box::new(TriMove {
-                tri: *tri,
-                tip,
-                section,
-                threads,
-                reach: reach + grow,
-            }))
-        });
-        let mut best: Best = None;
+        let grow = Tip { path: mv.path }.grow();
         let mut budget = MOVE_EVALS;
-        for pr in &problems {
-            let ok = search(pr.as_ref(), grow, tol, &mut best, &mut budget);
-            if !ok {
-                out.unsupported = Some(format!(
-                    "the exact thread check passed its budget on one move ({MOVE_EVALS} evaluations, \
-                     {MAX_OPEN} open cells)"
-                ));
-                break;
-            }
-        }
+        let found = deepest(
+            &problems(mv, section, *reach, threads, bvh, tol, false),
+            grow,
+            tol,
+            &mut budget,
+        );
         out.evals = out.evals.saturating_add(MOVE_EVALS - budget);
-        if out.unsupported.is_some() {
+        let Ok(found) = found else {
+            over(&mut out);
             return Ok(out);
+        };
+        let Some((d, p)) = found else {
+            continue;
+        };
+        out.gouges.insert(mv.tag, (d, p));
+        // A continuation: the move before it is the same tool's, ends where this one starts,
+        // and gouged; and no point passes the limit deeper than it lay at the start.
+        let prev = i.checked_sub(1).and_then(|j| moves.get(j));
+        let joined = prev.is_some_and(|pm| {
+            let (a, b) = (Tip { path: pm.path }.at(1.0), Tip { path: mv.path }.at(0.0));
+            pm.tool == mv.tool
+                && hypot(hypot(a[0] - b[0], a[1] - b[1]), a[2] - b[2]) <= 1e-9
+                && (skip.contains(&pm.tag) || out.gouges.contains_key(&pm.tag))
+        });
+        if !joined {
+            continue;
         }
-        if let Some((d, p, _)) = best
-            && d > tol
-        {
-            out.gouges.insert(mv.tag, (d, p));
+        let tip = Tip { path: mv.path };
+        let fresh: Vec<Box<dyn Problem + '_>> =
+            problems(mv, section, *reach, threads, bvh, tol, true)
+                .into_iter()
+                .map(|inner| {
+                    Box::new(Fresh {
+                        inner,
+                        tip,
+                        section,
+                        tol,
+                    }) as Box<dyn Problem + '_>
+                })
+                .collect();
+        let mut budget = MOVE_EVALS;
+        let again = deepest(&fresh, grow, tol, &mut budget);
+        out.evals = out.evals.saturating_add(MOVE_EVALS - budget);
+        // Past its budget the move is reported: a duplicate line is cheaper than a hidden one.
+        if let Ok(None) = again {
+            out.continued.insert(mv.tag);
         }
     }
     Ok(out)

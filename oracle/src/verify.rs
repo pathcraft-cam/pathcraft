@@ -2932,21 +2932,11 @@ impl<'a> Run<'a> {
                     .detail(format!("thread region {} mm", r.cell)),
                 );
             }
-            // The exact check (§2c item 4) reports the moves whose gouge no ray met. A move that
-            // starts where the move before it ended, inside that move's gouge, holds the same
-            // points as deep: it is reported again only where it reaches deeper.
-            let either = |tag: u32| {
-                let a = r.gouges.get(&tag).map(|g| g.0);
-                let b = r.exact_gouges.get(&tag).map(|g| g.0);
-                a.into_iter().chain(b).reduce(f64::max)
-            };
+            // The exact check (§2c item 4) reports the moves whose gouge no ray met, except a
+            // move that only continues the gouge of the move before it from their shared
+            // endpoint (thread_exact.rs, "Reporting").
             for (tag, (depth, p)) in &r.exact_gouges {
-                if r.gouges.contains_key(tag) {
-                    continue;
-                }
-                if let Some(prev) = tag.checked_sub(1).and_then(either)
-                    && *depth <= prev + crate::thread_exact::DIST_EPS
-                {
+                if r.gouges.contains_key(tag) || r.exact_continued.contains(tag) {
                     continue;
                 }
                 met.max_gouge_mm = met.max_gouge_mm.max(*depth);
