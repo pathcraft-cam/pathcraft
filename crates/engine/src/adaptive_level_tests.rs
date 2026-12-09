@@ -76,12 +76,12 @@ fn the_hemisphere_level_that_failed_clears() {
 /// Step-downs and stepovers around the one that failed, over the levels down to the one that
 /// failed (z = −5, 2 mm below a stock top of 33 mm) and the first one past it: every level
 /// clears. The levels are spread evenly over the depth, so each depth here is a whole number
-/// of the levels that step-down gives over 4 mm (0.8, 1.0 and, for 1.25, 1.0 again), and a
-/// level does not depend on the ones around it: the deeper ones add nothing. The setting that
-/// failed itself is the test above.
+/// of that step-down's levels, and a level does not depend on the ones around it: deeper ones
+/// add nothing. A step-down of 1.25 would plan the levels of 1.0 again (two over 2 mm). The
+/// setting that failed itself is the test above.
 #[test]
 fn neighbouring_settings_clear_around_that_level() {
-    for (step, depth) in [(0.8, 2.4), (1.0, 2.0), (1.25, 2.0)] {
+    for (step, depth) in [(0.8, 2.4), (1.0, 2.0)] {
         for stepover in [0.15, 0.2, 0.25, 0.3] {
             if (step, stepover) == (1.0, 0.2) {
                 continue;
