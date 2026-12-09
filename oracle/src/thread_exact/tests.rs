@@ -206,7 +206,7 @@ fn a_sharp_tooth_pushed_into_a_face_measures_its_flanks() {
     let mut best = None;
     let mut budget = MOVE_EVALS;
     assert!(search(&pr, 0.0, 0.019, &mut best, &mut budget));
-    let (d, p) = best.unwrap();
+    let (d, p, _) = best.unwrap();
     assert!(d > 0.019 && d <= 0.02 + 1e-9, "{d}");
     // On the face, near the apex's line (the crest circle passes 0.019 within 0.1 mm of it).
     assert!(

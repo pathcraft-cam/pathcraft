@@ -794,6 +794,9 @@ fn decides_with_slack(t: &ThreadSpec, p: [f64; 3]) -> bool {
         && (0.5 * t.minor_d() - RING_SLACK..=0.5 * t.major_d + RING_SLACK).contains(&r)
 }
 
+/// The deepest kept point so far: its depth, where it lies and the move's `u` there.
+type Best = Option<(f64, [f64; 3], f64)>;
+
 /// A cell of the outer search: centre, half-widths and bound.
 #[derive(Debug, Clone, Copy)]
 struct Cell2 {
@@ -825,13 +828,7 @@ impl Ord for Cell2 {
 /// The best-first branch and bound of one problem (module docs). `best` carries the move's
 /// deepest kept depth (with `grow` added) and where; `budget` counts evaluations down.
 /// Returns false when the budget ran out.
-fn search(
-    pr: &dyn Problem,
-    grow: f64,
-    tol: f64,
-    best: &mut Option<(f64, [f64; 3])>,
-    budget: &mut u64,
-) -> bool {
+fn search(pr: &dyn Problem, grow: f64, tol: f64, best: &mut Best, budget: &mut u64) -> bool {
     let dom = pr.domain();
     if !pr.lip_u().is_finite()
         || dom
@@ -844,7 +841,7 @@ fn search(
     // Below the limit every cell that could pass it is searched; once a kept point passes it
     // the move is a gouge, and the search stops with that depth (a true depth, at most the
     // deepest).
-    let floor = |best: &Option<(f64, [f64; 3])>| {
+    let floor = |best: &Best| {
         if best.is_some_and(|b| b.0 > tol) {
             f64::INFINITY
         } else {
@@ -852,7 +849,7 @@ fn search(
         }
     };
     // Makes a cell: notes its centre's depth where kept, and bounds the cell.
-    let make = |c: [f64; 2], h: [f64; 2], best: &mut Option<(f64, [f64; 3])>, budget: &mut u64| {
+    let make = |c: [f64; 2], h: [f64; 2], best: &mut Best, budget: &mut u64| {
         let Some(range) = pr.cell_u(c, h) else {
             return None;
         };
@@ -871,14 +868,14 @@ fn search(
         let up = if own == Some(range) {
             let (d, u, up) = inner(pr, p, range, stop, loose, budget);
             if best.is_none_or(|b| d + grow > b.0) {
-                *best = Some((d + grow, pr.world(c, u)));
+                *best = Some((d + grow, pr.world(c, u), u));
             }
             up
         } else {
             if let Some(own) = own {
                 let (d, u, _) = inner(pr, p, own, stop, loose, budget);
                 if best.is_none_or(|b| d + grow > b.0) {
-                    *best = Some((d + grow, pr.world(c, u)));
+                    *best = Some((d + grow, pr.world(c, u), u));
                 }
             }
             inner(pr, p, range, stop, loose, budget).2
@@ -1021,7 +1018,7 @@ pub fn exact_gouges(
                 reach: reach + grow,
             }))
         });
-        let mut best: Option<(f64, [f64; 3])> = None;
+        let mut best: Best = None;
         let mut budget = MOVE_EVALS;
         for pr in &problems {
             let ok = search(pr.as_ref(), grow, tol, &mut best, &mut budget);
@@ -1037,7 +1034,7 @@ pub fn exact_gouges(
         if out.unsupported.is_some() {
             return Ok(out);
         }
-        if let Some((d, p)) = best
+        if let Some((d, p, _)) = best
             && d > tol
         {
             out.gouges.insert(mv.tag, (d, p));
