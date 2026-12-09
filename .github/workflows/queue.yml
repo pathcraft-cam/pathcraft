@@ -435,8 +435,9 @@ jobs:
   # `cancelled`, which `cargo xtask queue plan --gates` reads as a red batch when the failed job
   # had the merged tree. No checkout, no pull request code; the token can only act on Actions,
   # and the one thing done with it is this run's cancellation. They share a group, so a second
-  # failure waits for the first cancellation and is cancelled with the run, and no later
-  # request can reach the run while `report` writes.
+  # failure waits for the first cancellation and is cancelled with the run; and `report` needs
+  # them all, so it starts only when each has ended or been skipped, and no cancellation can
+  # reach the run while `report` writes.
   stop-after-checks:
     needs: checks
     if: ${{ failure() && needs.checks.result == 'failure' }}
@@ -508,7 +509,18 @@ jobs:
   # in a separate worktree outside this checkout (`git merge` runs no repository code), so xtask
   # is never built from pull request code here.
   report:
-    needs: [select, merge, checks, test, corpus, deny]
+    # The stop jobs too: `report` writes only once none of them can still cancel the run.
+    needs:
+      - select
+      - merge
+      - checks
+      - test
+      - corpus
+      - deny
+      - stop-after-checks
+      - stop-after-test
+      - stop-after-corpus
+      - stop-after-deny
     if: ${{ always() && needs.select.result == 'success' && needs.select.outputs.count != '' && needs.select.outputs.count != '0' }}
     runs-on: ubicloud-standard-2-ubuntu-2404
     permissions:

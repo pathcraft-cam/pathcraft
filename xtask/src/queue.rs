@@ -2571,7 +2571,15 @@ mod tests {
             assert!(queue.contains(&stop), "no stop job after {job}");
         }
         assert_eq!(queue.matches("\n  stop-after-").count(), GATE_JOBS.len());
-        let needs = format!("needs: [select, merge, {}]", GATE_JOBS.join(", "));
+        // `report` needs every gate job for its verdict, and every stop job so that none can
+        // cancel the run while it writes.
+        let mut needs = "    needs:\n      - select\n      - merge\n".to_owned();
+        for job in GATE_JOBS {
+            needs.push_str(&format!("      - {job}\n"));
+        }
+        for job in GATE_JOBS {
+            needs.push_str(&format!("      - stop-after-{job}\n"));
+        }
         assert!(queue.contains(&needs), "report needs {needs}");
         // Only the stop jobs cancel, and only this run.
         assert_eq!(queue.matches("/cancel").count(), GATE_JOBS.len());
