@@ -162,9 +162,9 @@ fn load(name: &str) -> Carving {
         panic!("{name}: machine by reference")
     };
     input.dialect = match machines[id].controller.dialect.as_str() {
-        "grbl" | "grbl-1.1" => pathcraft_gcode::Profile::grbl_1_1(),
-        "linuxcnc" => pathcraft_gcode::Profile::rs274ngc(),
-        d => panic!("{name}: dialect {d}"),
+        "grbl" => pathcraft_gcode::Profile::grbl_1_1(),
+        d => pathcraft_gcode::Profile::for_dialect(d)
+            .unwrap_or_else(|| panic!("{name}: no reader profile for dialect {d}")),
     };
     let part = |id: &str| job.parts.iter().find(|p| p.id == id).unwrap();
     let drawing = part(setup.operations[0].geometry.part.as_deref().unwrap());
