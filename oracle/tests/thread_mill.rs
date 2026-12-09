@@ -717,6 +717,7 @@ fn thread_case(major: f64, p: f64, kind: ThreadKind, tool: Tool, deeper: f64) ->
     let Cutter::ThreadMill {
         d,
         crest_flat,
+        crest_r,
         neck_d,
         ..
     } = tool.cutter
@@ -724,7 +725,14 @@ fn thread_case(major: f64, p: f64, kind: ThreadKind, tool: Tool, deeper: f64) ->
         unreachable!()
     };
     let big_r = 0.5 * d;
-    let c0 = 0.5 * crest_flat.unwrap() + (big_r - 0.5 * neck_d) * m::tan(PI / 6.0);
+    let t30 = m::tan(PI / 6.0);
+    // e: the flank's axial distance from the centre plane at the crest radius.
+    let e_crest = match (crest_flat, crest_r) {
+        (Some(w), _) => 0.5 * w,
+        (None, Some(rc)) => rc * ((1.0 + t30 * t30).sqrt() - t30),
+        (None, None) => unreachable!(),
+    };
+    let c0 = e_crest + (big_r - 0.5 * neck_d) * t30;
     let (part, smin, smax, t1_prog, e, phase) = match kind {
         ThreadKind::Internal => (
             block_with_hole(r1, depth()),
@@ -819,6 +827,50 @@ fn correct_m6_and_m3_threads_pass_inside_and_out() {
         );
         assert_eq!(r.metrics.coverage_pct, 100.0, "{name}");
     }
+}
+
+/// A single-form thread mill with a rounded crest of radius `crest_r`.
+fn mill_round(d: f64, crest_r: f64, neck_d: f64, shank_d: f64) -> Tool {
+    let mut t = mill(d, 0.0, neck_d, shank_d);
+    if let Cutter::ThreadMill {
+        crest_flat,
+        crest_r: r,
+        ..
+    } = &mut t.cutter
+    {
+        *crest_flat = None;
+        *r = Some(crest_r);
+    }
+    t
+}
+
+/// A rounded crest the radius `H/4` touches an external M6×1 thread's root flat at its middle,
+/// its flanks on the thread's: it cannot reach the root's corners, about 0.033 mm deep (past
+/// `tol.leftover`), and they are not leftover (oracle.md §2c item 5, M5.52). The same tooth
+/// 0.05 mm shallow leaves leftover it could have reached, which is still reported.
+#[test]
+fn a_rounded_crest_leaves_only_the_root_corners_it_cannot_reach() {
+    let rc = 0.25 * 0.75f64.sqrt();
+    let r = thread_case(
+        6.0,
+        1.0,
+        ThreadKind::External,
+        mill_round(3.2, rc, 2.0, 4.0),
+        0.0,
+    );
+    assert!(r.pass, "{:?}", blocks(&r));
+    assert_eq!(r.count(code::GOUGE), 0, "{:?}", blocks(&r));
+    assert_eq!(r.count(code::UNEXPECTED_LEFTOVER), 0, "{:?}", r.findings);
+    assert_eq!(r.metrics.coverage_pct, 100.0);
+    let r = thread_case(
+        6.0,
+        1.0,
+        ThreadKind::External,
+        mill_round(3.2, rc, 2.0, 4.0),
+        -0.05,
+    );
+    assert_eq!(r.count(code::GOUGE), 0, "{:?}", blocks(&r));
+    assert_eq!(r.count(code::UNEXPECTED_LEFTOVER), 1, "{:?}", r.findings);
 }
 
 /// The external case is judged too: its helix 0.02 mm too close to the axis is a gouge.
