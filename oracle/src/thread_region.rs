@@ -168,6 +168,9 @@ pub struct RegionResult {
     pub sweep_error_mm: f64,
     /// Set when the region could not be judged, with the reason.
     pub unsupported: Option<String>,
+    /// The exact check's gouges by tag (oracle.md §2c item 4, [`crate::thread_exact`]):
+    /// (depth of the part's surface in the tool, point).
+    pub exact_gouges: BTreeMap<u32, (f64, [f64; 3])>,
 }
 
 impl RegionLog {
@@ -357,6 +360,24 @@ impl RegionLog {
         };
         if let Some(why) = &self.overflow {
             out.unsupported = Some(why.clone());
+            return Ok(out);
+        }
+        // The exact check first (oracle.md §2c item 4): it needs no stock.
+        let moves: Vec<crate::thread_exact::MillMove> = self
+            .entries
+            .iter()
+            .filter_map(|e| match *e {
+                Entry::Mill {
+                    tool, path, tag, ..
+                } => Some(crate::thread_exact::MillMove { tool, path, tag }),
+                Entry::Convex { .. } => None,
+            })
+            .collect();
+        let exact =
+            crate::thread_exact::exact_gouges(&self.mills, &moves, threads, bvh, gouge_tol, cancel)?;
+        out.exact_gouges = exact.gouges;
+        if let Some(why) = exact.unsupported {
+            out.unsupported = Some(why);
             return Ok(out);
         }
         let stock_bottom = stock_bottom(stock);

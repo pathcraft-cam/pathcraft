@@ -47,6 +47,7 @@ pub mod ray_sweep;
 mod report;
 pub mod solid;
 pub mod thread;
+pub mod thread_exact;
 pub mod thread_region;
 mod tolerances;
 pub mod tridexel;
