@@ -69,7 +69,7 @@ pub fn selected_curves<'a, D: Drawing + ?Sized>(
                         code::INVALID_VALUE,
                         format!("{at}/curves/{k}"),
                         format!(
-                            "the drawing has {} curves (0 to {})",
+                            "the drawing has {} curves, indices 0 to {}",
                             all.len(),
                             all.len().saturating_sub(1)
                         ),
@@ -156,7 +156,10 @@ pub fn selected_regions<D: Drawing + ?Sized>(
                 return Err(StrategyError::new(
                     code::INVALID_VALUE,
                     format!("{at}/curves/{k}"),
-                    format!("curve {i} is open; regions need closed curves"),
+                    format!(
+                        "contour {} is open; regions need closed curves",
+                        crate::contour_number(*i)
+                    ),
                 ));
             }
             let (idx, loops) = closed_of(chosen)?;
@@ -204,15 +207,18 @@ pub(crate) fn loops_failure(
     let place = |first: usize, second: usize, at: Vec2| -> ErrorDetail {
         let (message, curves) = if first == second {
             (
-                format!("curve {} crosses itself at {at}", name(first)),
+                format!(
+                    "contour {} crosses itself at {at}",
+                    crate::contour_number(name(first))
+                ),
                 vec![name(first)],
             )
         } else {
             (
                 format!(
-                    "curves {} and {} cross or touch at {at}",
-                    name(first),
-                    name(second)
+                    "contours {} and {} cross or touch at {at}",
+                    crate::contour_number(name(first)),
+                    crate::contour_number(name(second))
                 ),
                 vec![name(first), name(second)],
             )
@@ -256,7 +262,10 @@ pub(crate) fn loops_failure(
         GeomError::Degenerate { curve } => StrategyError::new(
             code::INVALID_VALUE,
             pointer,
-            format!("curve {} encloses no area", name(curve)),
+            format!(
+                "contour {} encloses no area",
+                crate::contour_number(name(curve))
+            ),
         ),
         other => StrategyError::new(code::INVALID_VALUE, pointer, other.to_string()),
     }
@@ -342,12 +351,17 @@ fn outer_curves(idx: &[usize], loops: &[Polyline], ids: &[u32]) -> Option<ErrorD
         return None;
     }
     let list = |v: &[String]| v.join(", ");
-    let curve_names: Vec<String> = curves.iter().map(ToString::to_string).collect();
-    let region_names: Vec<String> = ids.iter().map(ToString::to_string).collect();
+    // Both as a message numbers them, from 1.
+    let curve_names: Vec<String> = (curves.iter())
+        .map(|&c| crate::contour_number(c).to_string())
+        .collect();
+    let region_names: Vec<String> = (ids.iter())
+        .map(|&r| u64::from(r).saturating_add(1).to_string())
+        .collect();
     Some(ErrorDetail {
         code: code::SELECT_OUTER_CURVES,
         message: format!(
-            "selecting curves {} in place of regions {} avoids the crossings: the operation \
+            "selecting contours {} in place of regions {} avoids the crossings: the operation \
              then reads those outer curves alone and leaves out the {left_out} curves inside \
              them",
             list(&curve_names),
@@ -477,7 +491,7 @@ mod tests {
         assert_eq!(e.pointer, "/setups/0/operations/0/geometry");
         assert!(
             e.message
-                .starts_with("curves 2 and 3 cross or touch at (45, 20), the first of 2 places")
+                .starts_with("contours 3 and 4 cross or touch at (45, 20), the first of 2 places")
                 && e.message.ends_with(
                     "the operation selects regions, which every closed curve of the drawing bounds"
                 ),

@@ -408,6 +408,10 @@ operation returns `unsupported` for `join`.
 * Nesting outlines (`setups[].nesting`) are read without `join`: nesting has no operation to
   carry the field.
 
+Two words keep two numberings apart. A **curve** index is data and counts from 0
+(`geometry.select`, a `curves` location). A **contour** number is what a message and the desktop
+app show a person and counts from 1 (`strategy::contour_number`): "contour 3" is `curves: [2]`.
+
 **Engraved text (D78, M5.4).** An `engrave` operation's geometry may be a `text` selection
 instead of a drawing's curves (additive, D27): its content, `font`, `size` (the cap height in
 mm), spacing, alignment and position in the setup's workpiece frame. The text is laid out into

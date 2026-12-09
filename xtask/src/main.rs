@@ -42,14 +42,16 @@ const USAGE: &str = "\
 usage: cargo xtask <command>
 
 commands:
-  ci [--no-deny] [--quick] [--part checks|test|corpus]
+  ci [--no-deny] [--quick] [--part checks|test|corpus|test-a|test-b|test-c]
                    run every gate below plus fmt, clippy, test and cargo deny; --quick
                    leaves out `cargo test` (the gates below still run their own tests):
                    CI's pull request check, while `main` runs the full set; --part runs
                    one of three parts that together are every gate but cargo deny, for
                    parallel CI jobs (D96): checks (fmt, clippy, layers, wasm-check, assets,
                    attribution, docs, site --check), test, corpus (golden, floors --check,
-                   verify-corpus, step-corpus)
+                   verify-corpus, step-corpus); test-a, test-b and test-c are `test` again in
+                   three parts by test binary, each binary in exactly one: test-a and test-b
+                   run the integration tests they name, test-c everything else
   layers           crate layer rules, licence fields and lint headers (architecture §2)
   wasm-check       build the L0–L5 and L4½ crates for wasm32-unknown-unknown (§11), with
                    the optional features the gates check (`nest`)
@@ -561,21 +563,169 @@ const CI_PARTS: &[(&str, &[&str])] = &[
     ),
 ];
 
+/// The `test` gate in three parts by test binary (`ci --part test-a|test-b|test-c`), which CI
+/// runs as parallel jobs because `cargo test` runs the binaries one after another. A part runs
+/// the same binaries with the same arguments as the whole gate, so the results are the same.
+/// `test-a` and `test-b` name the long integration tests, grouped to about equal run times;
+/// `test-c` runs every other integration test, every unit test of a library, binary or example
+/// that has tests, and every doctest, and builds the examples as the whole gate does. A test
+/// binary nobody names here is therefore run by `test-c`.
+const TEST_PARTS: &[(&str, &[&str])] = &[
+    (
+        "test-a",
+        &[
+            "cancel",
+            "engagement",
+            "playback",
+            "reference_equal",
+            "snapshots",
+            "thread_sweep",
+            "threads",
+            "vcarve_corpus",
+        ],
+    ),
+    ("test-b", &["mutation", "thread_mill", "tridexel_corpus"]),
+    ("test-c", &[]),
+];
+/// The part of [`TEST_PARTS`] that runs whatever the others do not name.
+const TEST_REST: &str = "test-c";
+
+/// The `cargo test` argument lists of the `test` gate: all of it (`part` is `None` or `test`), or
+/// one of [`TEST_PARTS`]. `tests` are the names of the workspace's integration test targets and
+/// `examples` those of its examples that are tested (`test = true`). A name in a part that is no
+/// such target is an error, so a renamed test cannot drop out of its part unseen.
+fn test_commands(
+    part: Option<&str>,
+    tests: &[String],
+    examples: &[String],
+) -> Result<Vec<Vec<String>>, String> {
+    let command = |targets: &[String]| {
+        let mut args = full_test_args();
+        // Before the `--` that starts the test binaries' own arguments.
+        let at = args.iter().position(|a| a == "--").unwrap_or(args.len());
+        args.splice(at..at, targets.iter().cloned());
+        args
+    };
+    let named = |names: &[&str]| -> Vec<String> {
+        names
+            .iter()
+            .flat_map(|n| ["--test".to_owned(), (*n).to_owned()])
+            .collect()
+    };
+    let Some(part) = part.filter(|p| *p != "test") else {
+        return Ok(vec![command(&[])]);
+    };
+    let Some((_, own)) = TEST_PARTS.iter().find(|(name, _)| *name == part) else {
+        return Err(format!("ci: {part:?} is no part of the test gate"));
+    };
+    for (name, members) in TEST_PARTS {
+        if let Some(missing) = members.iter().find(|m| !tests.iter().any(|t| t == *m)) {
+            return Err(format!(
+                "ci: --part {name} names the integration test {missing:?}, which the workspace does not have"
+            ));
+        }
+    }
+    if part != TEST_REST {
+        return Ok(vec![command(&named(own))]);
+    }
+    let elsewhere: Vec<&str> = TEST_PARTS
+        .iter()
+        .flat_map(|(_, members)| members.iter().copied())
+        .collect();
+    let mut rest: Vec<&str> = tests
+        .iter()
+        .map(String::as_str)
+        .filter(|t| !elsewhere.contains(t))
+        .collect();
+    rest.sort_unstable();
+    rest.dedup();
+    let mut targets: Vec<String> = vec!["--lib".to_owned(), "--bins".to_owned()];
+    for e in examples {
+        targets.extend(["--example".to_owned(), e.clone()]);
+    }
+    targets.extend(named(&rest));
+    // Doctests run only without another target selection, so they get a run of their own. The
+    // whole gate also builds the examples it does not test; so does this part.
+    let build_examples: Vec<String> = [
+        "build",
+        "--workspace",
+        "--locked",
+        "--features",
+        GATED_FEATURES,
+        "--examples",
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect();
+    Ok(vec![
+        command(&targets),
+        command(&["--doc".to_owned()]),
+        build_examples,
+    ])
+}
+
+/// The names of the workspace's integration test targets and of its tested examples, from
+/// `cargo metadata`.
+fn test_targets(root: &Path) -> Result<(Vec<String>, Vec<String>), String> {
+    let mut cmd = cargo();
+    cmd.args(["metadata", "--no-deps", "--format-version", "1", "--locked"]);
+    let meta: Value = serde_json::from_str(&output(root, cmd)?)
+        .map_err(|e| format!("cargo metadata: invalid JSON: {e}"))?;
+    let packages = meta["packages"]
+        .as_array()
+        .ok_or("cargo metadata: no packages")?;
+    let mut names = Vec::new();
+    let mut examples = Vec::new();
+    for target in packages
+        .iter()
+        .filter_map(|p| p["targets"].as_array())
+        .flatten()
+    {
+        let kind = |name: &str| {
+            target["kind"]
+                .as_array()
+                .is_some_and(|k| k.iter().any(|k| k == name))
+        };
+        let list = if kind("test") {
+            &mut names
+        } else if kind("example") && target["test"] == Value::Bool(true) {
+            &mut examples
+        } else {
+            continue;
+        };
+        list.push(
+            target["name"]
+                .as_str()
+                .ok_or("cargo metadata: a target without a name")?
+                .to_owned(),
+        );
+    }
+    for list in [&mut names, &mut examples] {
+        list.sort_unstable();
+        list.dedup();
+    }
+    Ok((names, examples))
+}
+
 /// The gates a `ci` run takes, in order, and the ones its flags leave out (with the flag).
 fn ci_gates(
     no_deny: bool,
     quick: bool,
     part: Option<&str>,
 ) -> Result<(Vec<&'static str>, Vec<String>), String> {
+    const TEST_ONLY: &[&str] = &["test"];
     let members = match part {
         None => None,
+        // A part of the test gate is that gate alone.
+        Some(p) if TEST_PARTS.iter().any(|(name, _)| *name == p) => Some(TEST_ONLY),
         Some(p) => Some(
             CI_PARTS
                 .iter()
                 .find(|(name, _)| *name == p)
                 .map(|(_, gates)| *gates)
                 .ok_or_else(|| {
-                    let names: Vec<&str> = CI_PARTS.iter().map(|(n, _)| *n).collect();
+                    let names: Vec<&str> =
+                        CI_PARTS.iter().chain(TEST_PARTS).map(|(n, _)| *n).collect();
                     format!("ci: --part {p:?} is none of {}", names.join(", "))
                 })?,
         ),
@@ -634,10 +784,32 @@ fn ci(no_deny: bool, quick: bool, part: Option<&str>) -> Result<(), String> {
                 "-D",
                 "warnings",
             ]),
-            "test" => {
-                let args = full_test_args();
-                cargo_step(&args.iter().map(String::as_str).collect::<Vec<_>>())
-            }
+            // Only a part of the gate needs the list of test targets.
+            "test" => (if part.is_none_or(|p| p == "test") {
+                Ok((Vec::new(), Vec::new()))
+            } else {
+                test_targets(&root)
+            })
+            .and_then(|(tests, examples)| test_commands(part, &tests, &examples))
+            .and_then(|commands| {
+                // Every command runs, so that one failure does not hide another.
+                let mut failed = 0usize;
+                for args in &commands {
+                    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                    if let Err(e) = cargo_step(&args) {
+                        eprintln!("xtask ci: test: {e}");
+                        failed = failed.saturating_add(1);
+                    }
+                }
+                if failed == 0 {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "{failed} of {} cargo test runs failed",
+                        commands.len()
+                    ))
+                }
+            }),
             "layers" => layers(&root),
             "wasm-check" => wasm_check(&root),
             "assets" => assets(&root),
@@ -1359,21 +1531,180 @@ mod tests {
         assert!(flag_value(&args(&["ci", "--part", "--quick"]), "--part").is_err());
     }
 
-    /// The workflows run the parts by these names; a renamed part must not leave a job that
-    /// fails at once, and a new part must get its job.
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    /// The `--test` names of a `cargo test` command, and its other target flags.
+    fn targets(args: &[String]) -> (Vec<&str>, Vec<&str>) {
+        let own = args.iter().position(|a| a == "--").unwrap();
+        let mut tests = Vec::new();
+        let mut flags = Vec::new();
+        let mut it = args[5..own].iter();
+        while let Some(a) = it.next() {
+            if a == "--test" {
+                tests.push(it.next().unwrap().as_str());
+            } else {
+                flags.push(a.as_str());
+            }
+        }
+        (tests, flags)
+    }
+
+    fn named_tests() -> Vec<&'static str> {
+        TEST_PARTS
+            .iter()
+            .flat_map(|(_, m)| m.iter().copied())
+            .collect()
+    }
+
+    /// Every integration test of a workspace, named in a part or not, is run by exactly one of
+    /// the three parts; unit tests, binaries, tested examples and doctests by `test-c` alone.
+    #[test]
+    fn the_test_parts_run_every_test_binary_exactly_once() {
+        let mut all = named_tests();
+        // Tests nobody names, one of them new and one sharing its name across two packages.
+        all.extend(["laser", "user_guide", "a_new_slow_oracle_test"]);
+        let tests = names(&all);
+        let examples = names(&["tested_example"]);
+        let full = full_test_args();
+        let mut seen: Vec<&str> = Vec::new();
+        let mut rest_flags = Vec::new();
+        let mut commands = Vec::new();
+        for (part, members) in TEST_PARTS {
+            let cmds = test_commands(Some(part), &tests, &examples).unwrap();
+            if *part == TEST_REST {
+                // Two test runs, then the examples built as the whole gate builds them.
+                assert_eq!(cmds.len(), 3);
+                assert_eq!(
+                    cmds[2],
+                    [
+                        "build",
+                        "--workspace",
+                        "--locked",
+                        "--features",
+                        GATED_FEATURES,
+                        "--examples"
+                    ]
+                );
+            } else {
+                assert_eq!(cmds.len(), 1);
+                let (t, f) = targets(&cmds[0]);
+                assert_eq!(t, *members, "{part}");
+                assert!(f.is_empty(), "{part}: {f:?}");
+            }
+            commands.push((*part, cmds));
+        }
+        for (part, cmds) in &commands {
+            for c in cmds.iter().filter(|c| c[0] == "test") {
+                // The same run as the whole gate, but for the targets.
+                let own = c.iter().position(|a| a == "--").unwrap();
+                assert_eq!(c[..5], full[..5], "{part}");
+                assert_eq!(c[own..], full[5..], "{part}");
+                let (t, f) = targets(c);
+                seen.extend(t);
+                if *part == TEST_REST {
+                    rest_flags.push(f);
+                }
+            }
+        }
+        let mut sorted = seen.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(
+            sorted.len(),
+            seen.len(),
+            "a test binary in two parts: {seen:?}"
+        );
+        let mut want = all.clone();
+        want.sort_unstable();
+        assert_eq!(sorted, want);
+        // What is not an integration test runs in the rest part, once each.
+        assert_eq!(
+            rest_flags,
+            [
+                vec!["--lib", "--bins", "--example", "tested_example"],
+                vec!["--doc"]
+            ]
+        );
+        // A test nobody names lands in the rest part.
+        let (rest_tests, _) = targets(&commands[2].1[0]);
+        assert_eq!(
+            rest_tests,
+            ["a_new_slow_oracle_test", "laser", "user_guide"]
+        );
+    }
+
+    #[test]
+    fn the_whole_test_gate_is_one_plain_run() {
+        for part in [None, Some("test")] {
+            assert_eq!(test_commands(part, &[], &[]).unwrap(), [full_test_args()]);
+        }
+    }
+
+    #[test]
+    fn a_test_part_naming_a_missing_test_is_an_error() {
+        let mut all = named_tests();
+        assert!(test_commands(Some("test-a"), &names(&all), &[]).is_ok());
+        let gone = all.remove(0);
+        // Whichever part is asked for: the rest part must not pick up a renamed test unseen.
+        for (part, _) in TEST_PARTS {
+            let e = test_commands(Some(part), &names(&all), &[]).unwrap_err();
+            assert!(e.contains(gone), "{e}");
+        }
+        assert!(test_commands(Some("test-d"), &names(&all), &[]).is_err());
+        assert!(test_commands(Some("checks"), &names(&all), &[]).is_err());
+    }
+
+    #[test]
+    fn a_test_part_is_the_test_gate_alone() {
+        for (part, _) in TEST_PARTS {
+            let (gates, skipped) = ci_gates(true, false, Some(part)).unwrap();
+            assert_eq!(gates, ["test"]);
+            assert!(skipped.iter().any(|s| s.contains(part)));
+            assert!(ci_gates(true, true, Some(part)).is_err());
+        }
+        assert_eq!(
+            TEST_PARTS.last().map(|(n, m)| (*n, m.len())),
+            Some((TEST_REST, 0))
+        );
+    }
+
+    /// The names in the parts are integration tests this workspace has.
+    #[test]
+    fn the_test_parts_name_tests_of_this_workspace() {
+        let (tests, examples) = test_targets(&workspace_root().unwrap()).unwrap();
+        for (part, members) in TEST_PARTS {
+            test_commands(Some(part), &tests, &examples).unwrap();
+            for m in *members {
+                assert!(tests.contains(&(*m).to_owned()), "{part}: {m}");
+            }
+        }
+    }
+
+    /// The merge queue runs the parts by these names: `checks` and `corpus`, and the test gate
+    /// as its three parts, never as a whole. A renamed part must not leave a job that fails at
+    /// once, and a new part must get its job.
     #[test]
     fn the_merge_queue_runs_every_part() {
         let root = workspace_root().unwrap();
         let queue = std::fs::read_to_string(root.join(".github/workflows/queue.yml")).unwrap();
-        for (part, _) in CI_PARTS {
+        let parts: Vec<&str> = CI_PARTS
+            .iter()
+            .map(|(p, _)| *p)
+            .filter(|p| *p != "test")
+            .chain(TEST_PARTS.iter().map(|(p, _)| *p))
+            .collect();
+        for part in &parts {
             assert!(
-                queue.contains(&format!("cargo xtask ci --no-deny --part {part}")),
+                queue.contains(&format!("cargo xtask ci --no-deny --part {part}\n"))
+                    || queue.contains(&format!("cargo xtask ci --no-deny --part {part} ")),
                 "queue.yml runs no --part {part}"
             );
         }
         assert_eq!(
             queue.matches("cargo xtask ci --no-deny --part ").count(),
-            CI_PARTS.len()
+            parts.len()
         );
     }
 }

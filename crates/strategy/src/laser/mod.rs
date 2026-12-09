@@ -331,7 +331,10 @@ fn plan_line(l: &LaserLine, ctx: &LaserContext) -> Result<Plan, StrategyError> {
                 severity: Severity::Warning,
                 code: code::UNREACHABLE,
                 pointer: format!("{op}/geometry"),
-                message: format!("curve {ci} has no length; it is not burnt"),
+                message: format!(
+                    "contour {no} has no length; it is not burnt",
+                    no = crate::contour_number(ci)
+                ),
             });
             continue;
         }
@@ -468,9 +471,10 @@ fn plan_fill(f: &LaserFill, ctx: &LaserContext) -> Result<Plan, StrategyError> {
                 code: code::NOT_FILLED,
                 pointer: format!("{op}/geometry"),
                 message: format!(
-                    "{} open curve(s) of the drawing are not filled (curve {first} first): a \
+                    "{} open curve(s) of the drawing are not filled (contour {no} first): a \
                      fill needs closed curves; burn open curves with `laser_line`",
-                    open.len()
+                    open.len(),
+                    no = crate::contour_number(*first)
                 ),
             });
         }
