@@ -15,13 +15,13 @@ sees. The parser is therefore part of the oracle's trust boundary, and owned lik
 verification reference, `pathcraft-reference` (`crates/reference/`, L4½, D36): a 2D job without a
 `verify_part` is judged against the part it derives from the job (architecture §3), so a bug there
 can make a wrong program pass. It reads the job, not the strategies, with its own reading of the
-selection rules (even-odd nesting, circles, and under `geometry.overlaps` `join` the union of
-curves that cross, overlap or touch, D97, built without `geom`'s boolean operations), and a test
-checks that both readings agree on every corpus drawing; `cargo xtask layers` keeps it, like the oracle, off the generator crates. It also
-rebuilds each profile tab, which the oracle excuses as intended leftover (§2 step 4); for that
-alone it may call `geom`'s offsetting (D47), so a shared offsetting bug could at worst excuse
-leftover inside a tab-sized band, or change which parts the tab hold check judges (§2 step 4b,
-a `warn` finding), never a `block` finding.
+selection rules (even-odd nesting, circles, and under `geometry.overlaps` `join` the union of curves
+that cross, overlap or touch, D97, built without `geom`'s boolean operations), and a test checks
+that both readings agree on every corpus drawing; `cargo xtask layers` keeps it, like the oracle,
+off the generator crates. It also rebuilds each profile tab, which the oracle excuses as intended
+leftover (§2 step 4); for that alone it may call `geom`'s offsetting (D47), so a shared offsetting
+bug could at worst excuse leftover inside a tab-sized band, or change which parts the tab hold check
+judges (§2 step 4b, a `warn` finding), never a `block` finding.
 
 **Nested sheets (issue #305; proposed, open for the owner).** On a setup with nesting instances
 the derived part keeps every instance of every part standing against the other parts'
