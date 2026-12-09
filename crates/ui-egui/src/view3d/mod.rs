@@ -37,6 +37,7 @@ pub mod pick;
 pub mod playback;
 pub mod region;
 pub mod scene;
+pub mod shown;
 pub mod timeline;
 pub mod view_cube;
 
@@ -392,6 +393,8 @@ pub struct View3d {
     failed_error: Option<String>,
     /// The findings marked at their points.
     marks: Vec<failed::FindingMark>,
+    /// Curves and places a message shows ([`shown`]), until the scene loads again.
+    shown: Option<shown::ShownCurves>,
     /// The toolpath shown is out of date (drawn dimmed).
     out_of_date: bool,
     /// The shell's notices on the scene (M2b.16, D59), outlined on the canvas.
@@ -478,6 +481,7 @@ impl View3d {
             failed: None,
             failed_error: None,
             marks: Vec::new(),
+            shown: None,
             out_of_date: false,
             notices: Vec::new(),
             focus: None,
@@ -552,6 +556,7 @@ impl View3d {
         // The shell works them out again from the new scene.
         self.notices.clear();
         self.marker = None;
+        self.shown = None;
         self.hover = None;
         self.hover_key = None;
         let v = match result {
@@ -1282,6 +1287,7 @@ impl View3d {
         let scene = ui.painter().add(egui::Shape::Noop);
         self.paint_origin(ui, rect);
         self.paint_marks(ui, rect);
+        self.paint_shown(ui, rect);
         self.paint_marker(ui, rect);
         self.paint_anchor(ui, rect);
         self.paint_picks(ui, rect);
