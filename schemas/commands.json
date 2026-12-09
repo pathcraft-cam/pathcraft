@@ -8685,10 +8685,10 @@
                     "center_cutting": false,
                     "cutter": {
                       "crest_flat": 0.125,
-                      "d": 4.8,
+                      "d": 3.2,
                       "form_angle": 60,
                       "kind": "thread_mill",
-                      "neck_d": 3.4,
+                      "neck_d": 2,
                       "neck_len": 12,
                       "teeth": 1
                     },
