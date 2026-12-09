@@ -15,12 +15,14 @@ sees. The parser is therefore part of the oracle's trust boundary, and owned lik
 verification reference, `pathcraft-reference` (`crates/reference/`, L4½, D36): a 2D job without a
 `verify_part` is judged against the part it derives from the job (architecture §3), so a bug there
 can make a wrong program pass. It reads the job, not the strategies, with its own reading of the
-selection rules (even-odd nesting, circles), and a test checks that both readings agree on every
-corpus drawing; `cargo xtask layers` keeps it, like the oracle, off the generator crates. It also
-rebuilds each profile tab, which the oracle excuses as intended leftover (§2 step 4); for that
-alone it may call `geom`'s offsetting (D47), so a shared offsetting bug could at worst excuse
-leftover inside a tab-sized band, or change which parts the tab hold check judges (§2 step 4b,
-a `warn` finding), never a `block` finding.
+selection rules (even-odd nesting, circles, and under `geometry.overlaps` `join` the union of curves
+that cross, overlap or touch, D97, built without `geom`'s boolean operations, refusing as
+`crossing_curves` a curve inside a joined overlap and a counter touching its outline, D99), and a
+test checks that both readings agree on every corpus drawing; `cargo xtask layers` keeps it, like
+the oracle, off the generator crates. It also rebuilds each profile tab, which the oracle excuses as
+intended leftover (§2 step 4); for that alone it may call `geom`'s offsetting (D47), so a shared
+offsetting bug could at worst excuse leftover inside a tab-sized band, or change which parts the tab
+hold check judges (§2 step 4b, a `warn` finding), never a `block` finding.
 
 **Nested sheets (issue #305; proposed, open for the owner).** On a setup with nesting instances
 the derived part keeps every instance of every part standing against the other parts'
@@ -657,9 +659,10 @@ The oracle builds its pieces from the raw fields, never from `Cutter::profile` o
 **The entry point.** A program that cuts threads is verified by
 `verify_threads(files, input, operations, threads, cancel)`, as §2b's laser entry is, so
 `VerifyInput` keeps its form. `threads` is each thread as data (item 4, D89): until M5.44 the
-tests construct it, and M5.44 fills it from the job's `thread` operation. A thread mill
-verified without threads is judged against the mesh alone, so a thread cut into a part that
-has none is a gouge.
+tests construct it, and M5.44 fills it from the job's `thread` operation through
+`pathcraft_reference::thread::setup_threads`, which reads the job alone (its `//!` docs give the
+circles, `z_lo` and the phase). A thread mill verified without threads is judged against the
+mesh alone, so a thread cut into a part that has none is a gouge.
 
 **The heightmap invariant.** A thread mill never cuts the heightmap (nor the main tri-dexel). A tooth undercuts, so
 lowering a column to it would invent a hole above the crest it leaves. The heightmap therefore
@@ -757,7 +760,8 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
    and never short; no gap is closed, and the result is the same bit for bit for any `COARSE`.
    Only the ray's stock is searched, and more than 200 000 stretches is `unsupported`.
 
-4. **The exact check, against an analytic thread (M5.42b).** The reference (`pathcraft-reference`) gives
+4. **The exact check, against an analytic thread (M5.42b: packages M5.50, the reference's
+   threads; M5.51, this check; M5.52, the achievable surface).** The reference (`pathcraft-reference`) gives
    the oracle each thread as data:
    - the axis, which must be parallel to +Z, else `unsupported_axis_mode`;
    - the major diameter, the pitch and the hand;
@@ -798,12 +802,25 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
    - **The general angle.** `oracle/tests/thread_sweep.rs` checks the bound against a
      brute-force depth on one tooth, several teeth (with neck between, and touching) and
      rounded crests.
-   - **How the oracle uses it.**
-     - The per-piece concave searches run at `tol.gouge`.
-     - Triangles that come within `tol.gouge / sin(α/2)` of an inside corner's swept circle
-       additionally get the tool's exact depth. It is maximised by a
-       certified Lipschitz branch-and-bound over (position, point): depth is 1-Lipschitz in the
-       point and tool-speed-Lipschitz in the position.
+   - **How the oracle uses it** (`oracle/src/thread_exact.rs`). It measures the depth in the
+     whole tool's section, the teeth, neck and shank as one solid of revolution, so the rule
+     needs no separate search: the depth is exact at every point, corners included. Per feed
+     move, a certified Lipschitz branch-and-bound over the part's surface (each thread's wall
+     over its Z range, and the mesh's triangles where no thread decides) maximises the depth of
+     a surface point in the tool over the move. On the thread's screw the move drops out (the
+     wall stands still), elsewhere an inner search over the move gives each point's maximum.
+     A move whose surface point lies deeper than `tol.gouge` is a `gouge`; one deeper than
+     `tol.gouge + DIST_EPS` is never missed. The search stops at the first certain gouge, so the
+     depth reported for a gouge only this check finds is a lower bound past `tol.gouge`, not the
+     deepest. It runs after the rays, on the moves they did not blame, and its gouges join
+     theirs (the union, D91). One reporting rule keeps a gouge from being listed twice: a move of the same tool that starts at the previous gouging move's end
+     is not reported again when no point past `tol.gouge` lies more than `FRESH` (1 µm) deeper
+     than at its start, found by a second search of the same kind. A move that leaves that
+     gouge and gouges anywhere else is reported, and so is one whose second search passes its
+     budget. The thread's end faces, planes normal to the Z rays, are the rays' alone.
+     `oracle/tests/thread_exact.rs` holds a nick between every ray that only this check finds,
+     and the cross-check: on the injected faults every move the region blames, this check
+     blames too.
 
    Distance from a point to the thread surface is measured in the axial plane, against the
    profile `W`. That axial distance `δ_ax` is a minimum over part of the surface, so the true 3-D
@@ -920,13 +937,15 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 | `tol.gouge` and `tol.leftover` in the thread region | **0.01 mm** and **0.02 mm**, unchanged (D89, D91) | The thread is analytic (§2c item 4), so no mesh error needs room. The pitch-diameter tolerance of the common classes (6H, 6g) is about 0.1 mm wide for M3–M12, so 0.01 mm is an order of magnitude stricter. One value everywhere keeps the rule simple. The lead-angle factor is applied to the measurement, not the tolerance. |
 | Neck contact | **0** (D89, D91): stock above `height_noise_mm` in the neck's or shank's swept interval is `shank_contact` | The neck does not cut, so any contact rubs. It is the shank rule (§2 step 3) applied to a lower piece of the tool. |
 | Slack of the region's distance searches (`DIST_EPS` in `thread_region.rs`) | **1e-4 mm**, plus 1 % of how far a value already passed the limit (D95) | The thread check's resolution: a search stops once no point can pass its threshold by more than this, so a gouge between `tol.gouge` and `tol.gouge + 1e-4` can go unreported (0.0100 to 0.0101 mm). |
+| Curves that touch (`curve_touch_mm`) | **0.002 mm** (D97): closed curves of a drawing closer than this touch, so under `geometry.overlaps` `join` they are joined and the gap between them closes (`reference::select`) | Import replaces curved drawing segments by lines within 0.001 mm, so curves that touch in the file can lie up to 2 × 0.001 mm apart after import. A gap closed this way is narrower than a fifth of `tol.gouge`, so joining cannot hide a defect the oracle would report. |
 | Analytic: hole position | centroid of removed cells within **0.25 × cell** of nominal (planned with the hole-position test, §4; not applied yet) | Digitised-disk centroid error is a small fraction of a cell. |
 
 The oracle reads `cell_mm`, the cap and coarsening, the arc chord fraction, `gouge_mm`,
 `leftover_mm`, the scallop default, the rapid values, `height_noise_mm`,
 `engagement_over_target_deg`, `feed_relative`, `cell_vbit_engraver_mm`, `laser_track_mm`,
 `volume_relative_max`, `cell_thread_mm`, and for `stock_agreement` and the thread region `tridexel_rays_max` and `dexel_intervals_max`
-from the file. The search accuracy (1e-7 mm) is a constant in the code;
+from the file. The reference holds `curve_touch_mm` as a constant that a test keeps equal to the
+file's. The search accuracy (1e-7 mm) is a constant in the code;
 the ramp, rpm and envelope checks are exact comparisons; `scallop_abs_mm` is used by the
 analytic tests. The file's fields for these, and for the post arc rounding and
 the hole centroid, record the decided values and are not read.

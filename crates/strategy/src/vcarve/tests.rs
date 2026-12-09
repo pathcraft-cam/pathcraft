@@ -1046,7 +1046,7 @@ fn hostile_numbers_never_panic() {
     );
     let e = carve(&c).unwrap_err();
     assert_eq!(e.code, code::CROSSING_CURVES);
-    assert!(e.message.starts_with("curve 0 crosses itself"), "{e}");
+    assert!(e.message.starts_with("contour 1 crosses itself"), "{e}");
 }
 
 /// `pass` on a hand-made trail: the pieces of each level, cut where the trail crosses it.
