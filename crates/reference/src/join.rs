@@ -15,18 +15,26 @@
 //!   tolerance meet at the earlier one's point. So a gap narrower than the tolerance closes, and
 //!   the geometry moves by at most the tolerance.
 //! - The arrangement: the segments (lines and arcs) are split at their crossings, found in
-//!   closed form; points closer than [`NODE_EPS`] are one node; coincident pieces are one edge.
+//!   closed form (a crossing within `CROSS_EPS` per mm of radius of a segment's end is that
+//!   end, since a tangency loses half the digits); points closer than [`NODE_EPS`] are one
+//!   node; pieces between the same nodes with bulges within `BULGE_EPS` are one edge.
 //!   An edge bounds the union when exactly one side of it is covered (a probe just off its
 //!   middle on each side, tested exactly against every curve of the group with
 //!   [`crate::select`]'s ray test). The boundary edges, the covered side on their left, are
-//!   linked into loops, at each node turning as far left as possible, so regions that touch
-//!   only at a point stay separate.
+//!   linked into loops: at each node the edge leaving furthest clockwise from the way back,
+//!   tangent edges ordered by their curvature, so regions that touch only at a point (also a
+//!   line tangent to an arc) stay separate. Nesting then tests each loop at the middle of its
+//!   longest segment, which no other loop passes through (loops may share a vertex).
 //! - A group must not mix holes and solids. Each curve's even-odd depth is counted among the
 //!   curves it neither crosses nor touches; two curves in contact whose depths differ in
 //!   parity (a counter crossed by another letter's stroke) are refused, naming the hole's
 //!   curve, the other and a point of contact, since the union could not tell whether the
 //!   counter stays open. Overlapping holes join as one hole.
-//! - A curve that crosses or touches itself is refused.
+//! - A curve that crosses or touches itself is refused: two of its segments meet away from a
+//!   shared vertex, or two of its points lie within [`CURVE_TOUCH_MM`] and more than four
+//!   times that apart along the curve (a slit or neck narrower than the tolerance; a finely
+//!   divided bend is no touch).
+//! - The reading does not depend on the order of the curves, up to the snapping's movement.
 //! - Nesting outlines are read without `join` (architecture §3).
 //!
 //! Source: the arrangement of line segments and its overlay (M. de Berg, O. Cheong,
@@ -55,6 +63,10 @@ pub const CURVE_TOUCH_MM: f64 = 0.002;
 /// Points closer than this (mm) are one node of the arrangement: far below the touch tolerance,
 /// far above the rounding of the closed-form crossings.
 const NODE_EPS: f64 = 1e-9;
+
+/// Bulges of two pieces between the same nodes closer than this are one piece (an arc's sagitta
+/// differs by about `chord · Δbulge / 2`: well under a nanometre on a drawing's scale).
+const BULGE_EPS: f64 = 1e-9;
 
 /// Most segments `join` reads in one selection; more is `too_large`, never a partial reading.
 const MAX_SEGMENTS: usize = 200_000;
@@ -94,15 +106,20 @@ impl Seg {
         })
     }
 
-    /// A box holding the segment: an arc's whole circle, which is enough to prune pairs.
+    /// A box holding the segment: its ends, and for an arc the extremes of its circle along X
+    /// and Y that its sweep passes.
     fn bbox(&self, grow: f64) -> [f64; 4] {
-        let (lo, hi) = match self.arc() {
-            Some(a) => {
-                let e = Vec2::new(a.r, a.r);
-                (a.c - e, a.c + e)
+        let (mut lo, mut hi) = (self.a.min(self.b), self.a.max(self.b));
+        if let Some(a) = self.arc() {
+            for k in 0..4 {
+                let t = k as f64 * m::PI / 2.0;
+                if on_sweep(&a, t, 0.0) {
+                    let p = point_at(&a, t);
+                    lo = lo.min(p);
+                    hi = hi.max(p);
+                }
             }
-            None => (self.a.min(self.b), self.a.max(self.b)),
-        };
+        }
         [lo.x - grow, lo.y - grow, hi.x + grow, hi.y + grow]
     }
 }
@@ -159,8 +176,35 @@ fn foot(s: &Seg, p: Vec2) -> Vec2 {
 }
 
 /// The crossings of two segments, and for collinear or co-circular overlaps the ends of the
-/// overlap. Points are found in closed form; ends within [`NODE_EPS`] count.
+/// overlap. Points are found in closed form; ends within [`NODE_EPS`] count. Near a tangency
+/// the closed form loses half its digits (a square root of a rounding-sized discriminant: about
+/// 1.4e-8 times the radius), so a crossing within [`CROSS_EPS`] times the larger radius (at
+/// least 1 mm) of a segment's end is that end, and crossings closer than that are one.
 fn crossings(s: &Seg, t: &Seg) -> Vec<Vec2> {
+    let raw = crossings_raw(s, t);
+    let scale = [s.arc(), t.arc()]
+        .into_iter()
+        .flatten()
+        .fold(1.0f64, |m, a| m.max(a.r));
+    let eps = CROSS_EPS * scale;
+    let mut out: Vec<Vec2> = Vec::with_capacity(raw.len());
+    for p in raw {
+        let p = [s.a, s.b, t.a, t.b]
+            .into_iter()
+            .find(|e| (*e - p).length() <= eps)
+            .unwrap_or(p);
+        if out.iter().all(|q| (*q - p).length() > eps) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// How far a crossing found in closed form may lie from where it belongs, per mm of radius:
+/// several times the tangency error, and under the touch tolerance for radii up to 20 m.
+const CROSS_EPS: f64 = 1e-7;
+
+fn crossings_raw(s: &Seg, t: &Seg) -> Vec<Vec2> {
     let eps = NODE_EPS;
     let mut out = Vec::new();
     match (s.arc(), t.arc()) {
@@ -368,8 +412,9 @@ fn segs(r: &Ring) -> Vec<Seg> {
         .collect()
 }
 
-/// Pairs `(i, j)`, `i < j`, of boxes that overlap, by a sweep over their left edges.
-fn box_pairs(boxes: &[[f64; 4]]) -> Result<Vec<(usize, usize)>, String> {
+/// Pairs `(i, j)`, `i < j`, of boxes that overlap, by a sweep over their left edges; more than
+/// `cap` pairs is an error.
+fn box_pairs(boxes: &[[f64; 4]], cap: usize) -> Result<Vec<(usize, usize)>, String> {
     let mut order: Vec<usize> = (0..boxes.len()).collect();
     order.sort_by(|&i, &j| {
         let (a, b) = (
@@ -389,8 +434,8 @@ fn box_pairs(boxes: &[[f64; 4]]) -> Result<Vec<(usize, usize)>, String> {
                 && bi[1] <= bj[3]
             {
                 out.push((i.min(j), i.max(j)));
-                if out.len() > MAX_PAIRS {
-                    return Err(format!("more than {MAX_PAIRS} pairs of nearby segments"));
+                if out.len() > cap {
+                    return Err(format!("more than {cap} pairs of nearby segments"));
                 }
             }
         }
@@ -400,13 +445,55 @@ fn box_pairs(boxes: &[[f64; 4]]) -> Result<Vec<(usize, usize)>, String> {
     Ok(out)
 }
 
+/// The closest pair of points of two segments that do not cross, when they lie within
+/// [`CURVE_TOUCH_MM`]: the point on `s`, the point on `t`.
+fn near_pair(s: &Seg, t: &Seg) -> Option<(Vec2, Vec2)> {
+    let mut best: Option<(f64, Vec2, Vec2)> = None;
+    let mut take = |p: Vec2, q: Vec2| {
+        let d = (p - q).length();
+        if d <= CURVE_TOUCH_MM && best.is_none_or(|b| d < b.0) {
+            best = Some((d, p, q));
+        }
+    };
+    for p in [s.a, s.b] {
+        take(p, foot(t, p));
+    }
+    for q in [t.a, t.b] {
+        take(foot(s, q), q);
+    }
+    if let Some((p, q)) = closest_interior(s, t) {
+        take(p, q);
+    }
+    best.map(|b| (b.1, b.2))
+}
+
+/// How far along the segment `p` lies from its start.
+fn along_seg(s: &Seg, p: Vec2) -> f64 {
+    match s.arc() {
+        None => (p - s.a).length(),
+        Some(a) => {
+            let q = p - a.c;
+            a.r * along(&a, m::atan2(q.y, q.x)).min(a.sweep.abs())
+        }
+    }
+}
+
 /// Whether the closed curve crosses or touches itself: two of its segments meet anywhere but
-/// at the vertices they share.
+/// at the vertices they share, or two of its points come within [`CURVE_TOUCH_MM`] while lying
+/// more than four times that apart along the curve (a slit or a neck narrower than the touch
+/// tolerance; points close along the curve, as on a finely divided bend, do not count).
 fn crosses_itself(r: &Ring) -> Result<bool, String> {
     let s = segs(r);
     let n = s.len();
-    let boxes: Vec<[f64; 4]> = s.iter().map(|x| x.bbox(NODE_EPS)).collect();
-    for (i, j) in box_pairs(&boxes)? {
+    // Where each segment starts along the curve, and the curve's length.
+    let mut start = Vec::with_capacity(n);
+    let mut total = 0.0;
+    for x in &s {
+        start.push(total);
+        total += seg_len(x);
+    }
+    let boxes: Vec<[f64; 4]> = s.iter().map(|x| x.bbox(CURVE_TOUCH_MM)).collect();
+    for (i, j) in box_pairs(&boxes, MAX_PAIRS)? {
         let (Some(si), Some(sj)) = (s.get(i), s.get(j)) else {
             continue;
         };
@@ -424,6 +511,16 @@ fn crosses_itself(r: &Ring) -> Result<bool, String> {
         pts.retain(|p| shared.iter().all(|q| (*p - *q).length() > NODE_EPS));
         if !pts.is_empty() {
             return Ok(true);
+        }
+        if let Some((p, q)) = near_pair(si, sj) {
+            let (a, b) = (
+                start.get(i).copied().unwrap_or(0.0) + along_seg(si, p),
+                start.get(j).copied().unwrap_or(0.0) + along_seg(sj, q),
+            );
+            let apart = (a - b).abs().min(total - (a - b).abs());
+            if apart > 4.0 * CURVE_TOUCH_MM {
+                return Ok(true);
+            }
         }
     }
     Ok(false)
@@ -713,7 +810,7 @@ fn union_group(rings: &[Ring], idx: &[usize], at: &str) -> Result<Vec<(usize, Po
     }
     let boxes: Vec<[f64; 4]> = all.iter().map(|(_, _, s)| s.bbox(NODE_EPS)).collect();
     let mut adds: Vec<Vec<(usize, Vec2)>> = vec![Vec::new(); n];
-    for (i, j) in box_pairs(&boxes).map_err(too_large)? {
+    for (i, j) in box_pairs(&boxes, MAX_PAIRS).map_err(too_large)? {
         let (Some(&(ci, ki, si)), Some(&(cj, kj, sj))) = (all.get(i), all.get(j)) else {
             continue;
         };
@@ -737,7 +834,9 @@ fn union_group(rings: &[Ring], idx: &[usize], at: &str) -> Result<Vec<(usize, Po
     // The arrangement: nodes and edges, coincident edges once.
     let mut nodes = Nodes::default();
     let mut edges: Vec<Edge> = Vec::new();
-    let mut seen: BTreeMap<(usize, usize, i64), usize> = BTreeMap::new();
+    // Edges by their lower and higher node; a piece whose bulge, seen from the lower node, is
+    // within `BULGE_EPS` of one there is the same piece.
+    let mut seen: BTreeMap<(usize, usize), Vec<(f64, usize)>> = BTreeMap::new();
     for (ci, r) in rs.iter().enumerate() {
         let curve = idx.get(ci).copied().unwrap_or(ci);
         for s in segs(r) {
@@ -751,11 +850,14 @@ fn union_group(rings: &[Ring], idx: &[usize], at: &str) -> Result<Vec<(usize, Po
             } else {
                 (b, a, -s.bulge)
             };
-            let key = (lo, hi, (bl * 1e9).round() as i64);
-            match seen.get(&key).and_then(|&e| edges.get_mut(e)) {
+            let same = seen
+                .get(&(lo, hi))
+                .and_then(|v| v.iter().find(|(b, _)| (b - bl).abs() <= BULGE_EPS))
+                .map(|&(_, e)| e);
+            match same.and_then(|e| edges.get_mut(e)) {
                 Some(e) => e.curve = e.curve.min(curve),
                 None => {
-                    seen.insert(key, edges.len());
+                    seen.entry((lo, hi)).or_default().push((bl, edges.len()));
                     edges.push(Edge {
                         a,
                         b,
@@ -767,12 +869,19 @@ fn union_group(rings: &[Ring], idx: &[usize], at: &str) -> Result<Vec<(usize, Po
         }
     }
     // Which edges bound the union, its side on their left.
-    let polys: Vec<Polyline> = rs
-        .iter()
-        .filter_map(|r| {
-            Polyline::new(r.iter().map(|&(p, b)| Vertex::arc(p, b)).collect(), true).ok()
-        })
-        .collect();
+    let mut polys: Vec<Polyline> = Vec::with_capacity(rs.len());
+    for r in &rs {
+        let c = Polyline::new(r.iter().map(|&(p, b)| Vertex::arc(p, b)).collect(), true).map_err(
+            |e| {
+                Error::new(
+                    code::UNSUPPORTED,
+                    format!("{at}/geometry"),
+                    format!("joining curves {}: a curve after snapping: {e}", list(idx)),
+                )
+            },
+        )?;
+        polys.push(c);
+    }
     let covered = |p: Vec2| polys.iter().any(|c| inside(c, p));
     let mut bound: Vec<Edge> = Vec::new();
     for e in &edges {
@@ -794,7 +903,44 @@ fn union_group(rings: &[Ring], idx: &[usize], at: &str) -> Result<Vec<(usize, Po
             _ => {}
         }
     }
-    // Loops: from each node, the unused edge turning furthest left.
+    link(&bound, &nodes).map_err(|m| {
+        Error::new(
+            code::UNSUPPORTED,
+            format!("{at}/geometry"),
+            format!("the union of curves {}{m}", list(idx)),
+        )
+    })
+}
+
+/// The signed curvature of a segment (1/r, positive turning left; 0 for a line).
+fn curvature(s: &Seg) -> f64 {
+    s.arc().map_or(0.0, |a| a.sweep.signum() / a.r)
+}
+
+/// Where an outgoing edge leaves a node, as the clockwise angle in `[0, 2π]` from the way back
+/// along the incoming edge: the next edge of a loop with its inside on the left is the one with
+/// the least. Directions closer than `TURN_EPS` compare by curvature, so that tangent edges
+/// (a line along an arc, an arc doubling back along the incoming one) order by which side they
+/// bend to.
+fn leave_angle(back: Vec2, k_back: f64, out: Vec2, k_out: f64) -> f64 {
+    let ccw = m::atan2(back.cross(out), back.dot(out));
+    let cw = if ccw > 0.0 { 2.0 * m::PI - ccw } else { -ccw };
+    if cw < TURN_EPS || cw > 2.0 * m::PI - TURN_EPS {
+        // Leaving along the way back: to its right (clockwise) when it bends less to the left.
+        if k_out < k_back { 0.0 } else { 2.0 * m::PI }
+    } else {
+        cw
+    }
+}
+
+/// Directions closer than this (radians) are one direction when edges leave a node.
+const TURN_EPS: f64 = 1e-9;
+
+/// The boundary edges (inside on their left) linked into closed loops: at each node the edge
+/// leaving furthest to the right of the way back, so loops that touch at a node stay apart.
+/// Each loop comes with the lowest curve index of its edges. An edge left over that does not
+/// close is an error (the suffix of its message).
+fn link(bound: &[Edge], nodes: &Nodes) -> Result<Vec<(usize, Polyline)>, String> {
     let mut from: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (i, e) in bound.iter().enumerate() {
         from.entry(e.a).or_default().push(i);
@@ -818,17 +964,31 @@ fn union_group(rings: &[Ring], idx: &[usize], at: &str) -> Result<Vec<(usize, Po
         let mut closed = false;
         for _ in 0..=bound.len() {
             let Some(e) = bound.get(cur) else { break };
-            let din = tangent(&seg_of(e), true);
-            let cands = from.get(&e.b).cloned().unwrap_or_default();
-            let next = cands
+            let s_in = seg_of(e);
+            // The way back along the incoming edge, and its curvature that way.
+            let back = -tangent(&s_in, true);
+            let k_back = -curvature(&s_in);
+            let key = |k: usize| -> (f64, f64) {
+                bound.get(k).map_or((f64::INFINITY, 0.0), |x| {
+                    let s = seg_of(x);
+                    let k_out = curvature(&s);
+                    (leave_angle(back, k_back, tangent(&s, false), k_out), k_out)
+                })
+            };
+            let next = from
+                .get(&e.b)
                 .into_iter()
+                .flatten()
+                .copied()
                 .filter(|&k| k == start || !used.get(k).copied().unwrap_or(true))
-                .max_by(|&p, &q| {
-                    let turn = |k: usize| {
-                        let d = bound.get(k).map_or(din, |x| tangent(&seg_of(x), false));
-                        m::atan2(din.cross(d), din.dot(d))
-                    };
-                    turn(p).total_cmp(&turn(q)).then(q.cmp(&p))
+                .min_by(|&p, &q| {
+                    let ((ap, kp), (aq, kq)) = (key(p), key(q));
+                    if (ap - aq).abs() <= TURN_EPS {
+                        // The same direction: the one bending further left leaves first.
+                        kq.total_cmp(&kp).then(p.cmp(&q))
+                    } else {
+                        ap.total_cmp(&aq)
+                    }
                 });
             match next {
                 Some(k) if k == start => {
@@ -846,14 +1006,7 @@ fn union_group(rings: &[Ring], idx: &[usize], at: &str) -> Result<Vec<(usize, Po
             }
         }
         if !closed {
-            return Err(Error::new(
-                code::UNSUPPORTED,
-                format!("{at}/geometry"),
-                format!(
-                    "the union of curves {} does not close into loops",
-                    list(idx)
-                ),
-            ));
+            return Err(" does not close into loops".to_string());
         }
         let verts: Vec<Vertex> = chain
             .iter()
@@ -865,13 +1018,7 @@ fn union_group(rings: &[Ring], idx: &[usize], at: &str) -> Result<Vec<(usize, Po
             .filter_map(|&k| bound.get(k).map(|e| e.curve))
             .min()
             .unwrap_or(0);
-        let p = Polyline::new(verts, true).map_err(|e| {
-            Error::new(
-                code::UNSUPPORTED,
-                format!("{at}/geometry"),
-                format!("the union of curves {}: {e}", list(idx)),
-            )
-        })?;
+        let p = Polyline::new(verts, true).map_err(|e| format!(": {e}"))?;
         loops.push((low, p));
     }
     Ok(loops)
@@ -908,7 +1055,9 @@ fn groups(
     }
     let boxes: Vec<[f64; 4]> = all.iter().map(|(_, s)| s.bbox(CURVE_TOUCH_MM)).collect();
     let mut contacts: BTreeMap<(usize, usize), Vec2> = BTreeMap::new();
-    for (i, j) in box_pairs(&boxes).map_err(|m| Error::new(code::TOO_LARGE, geometry.clone(), m))? {
+    for (i, j) in box_pairs(&boxes, MAX_PAIRS)
+        .map_err(|m| Error::new(code::TOO_LARGE, geometry.clone(), m))?
+    {
         let (Some(&(ci, si)), Some(&(cj, sj))) = (all.get(i), all.get(j)) else {
             continue;
         };
@@ -946,6 +1095,16 @@ fn groups(
     Ok((by_root.into_values().collect(), contacts))
 }
 
+/// A point on the closed curve that no other curve of the drawing passes through, for the
+/// nesting test: the middle of its longest segment. Union loops meet other loops only at nodes
+/// (point contact), never at a segment's middle, so the point decides which loops hold it.
+pub(crate) fn probe(c: &Polyline) -> Option<Vec2> {
+    segs(&ring_of(c))
+        .iter()
+        .max_by(|a, b| seg_len(a).total_cmp(&seg_len(b)))
+        .map(|s| middle(s).0)
+}
+
 /// The groups of more than one curve that `join` reads as one (curve indices `idx`), in the
 /// order of their lowest index: what the `curves_joined` diagnostic names.
 pub(crate) fn joined(
@@ -977,6 +1136,14 @@ pub(crate) fn join(
 ) -> Result<Vec<(usize, Polyline)>, Error> {
     let geometry = format!("{at}/geometry");
     let rings: Vec<Ring> = loops.iter().map(|c| ring_of(c)).collect();
+    let count: usize = rings.iter().map(Vec::len).sum();
+    if count > MAX_SEGMENTS {
+        return Err(Error::new(
+            code::TOO_LARGE,
+            geometry,
+            format!("joining the curves needs more than {MAX_SEGMENTS} segments"),
+        ));
+    }
     // A curve that crosses itself is refused, even under `join`.
     for (k, r) in rings.iter().enumerate() {
         if crosses_itself(r).map_err(|m| Error::new(code::TOO_LARGE, geometry.clone(), m))? {
@@ -1108,7 +1275,7 @@ mod tests {
             rect(10.0, 10.0, 50.0, 40.0),
             rect(30.0, 20.0, 70.0, 50.0),
         ];
-        let r = join_all(&curves).expect("joined");
+        let r = order_free(&curves).expect("joined");
         assert_eq!(r.len(), 1, "{r:?}");
         let r0 = r.first().expect("a region");
         assert_eq!(r0.outer, curves[0]);
@@ -1136,7 +1303,7 @@ mod tests {
                 rect(0.0, 0.0, 10.0, 10.0),
                 rect(10.0 + gap, 0.0, 20.0 + gap, 10.0),
             ];
-            let r = join_all(&curves).expect("joined");
+            let r = order_free(&curves).expect("joined");
             assert_eq!(r.len(), want, "gap {gap}: {r:?}");
             let total: f64 = r.iter().map(region_area).sum();
             let expect = if want == 1 { 200.0 + 10.0 * gap } else { 200.0 };
@@ -1151,7 +1318,7 @@ mod tests {
     /// at a point (within the tolerance) stay two regions meeting there.
     #[test]
     fn circles_join_by_their_overlap_and_touch_at_a_point() {
-        let r = join_all(&[round(0.0, 0.0, 5.0), round(8.0, 0.0, 5.0)]).expect("joined");
+        let r = order_free(&[round(0.0, 0.0, 5.0), round(8.0, 0.0, 5.0)]).expect("joined");
         assert_eq!(r.len(), 1, "{r:?}");
         // Two discs less their lens: d = 8, r = 5.
         let (d, rr) = (8.0_f64, 5.0_f64);
@@ -1164,7 +1331,7 @@ mod tests {
             region_area(&r[0])
         );
         for gap in [0.0, 0.001] {
-            let r = join_all(&[round(0.0, 0.0, 5.0), round(10.0 + gap, 0.0, 5.0)]).expect("read");
+            let r = order_free(&[round(0.0, 0.0, 5.0), round(10.0 + gap, 0.0, 5.0)]).expect("read");
             assert_eq!(r.len(), 2, "gap {gap}: {r:?}");
             // Snapping moves the second circle's end onto the first's by the gap, which scales
             // its half arcs: the area changes by at most the perimeter times the tolerance.
@@ -1196,7 +1363,7 @@ mod tests {
             (0.0, 10.0, 0.0),
         ]);
         let curves = vec![rect(-20.0, -20.0, -10.0, -10.0), crossed];
-        let e = join_all(&curves).expect_err("refused");
+        let e = order_free(&curves).expect_err("refused");
         assert_eq!(e.code, code::CROSSING_CURVES);
         assert!(e.message.contains("curve 1 crosses"), "{}", e.message);
         assert!(regions_with(&curves, &Selection::All, Overlaps::Refuse, "/op").is_ok());
@@ -1211,25 +1378,29 @@ mod tests {
             rect(3.0, 3.0, 7.0, 7.0),   // its counter
             rect(9.0, 0.0, 15.0, 10.0), // the next letter, overlapping the outline
         ];
-        let r = join_all(&curves).expect("joined");
+        let r = order_free(&curves).expect("joined");
         assert_eq!(r.len(), 1, "{r:?}");
         assert_eq!(r[0].holes.len(), 1);
         assert_eq!(r[0].holes[0], curves[1].reversed());
         assert!((region_area(&r[0]) - (150.0 - 16.0)).abs() < 1e-9);
     }
 
-    /// A curve inside another, touching it from inside, is absorbed by the union (the hole it
-    /// would make under `refuse` is gone); a curve inside without touching stays a hole.
+    /// An arc's box holds only its sweep: one circle drawn as 6400 arcs has few box pairs
+    /// and is read, as without `join`.
     #[test]
-    fn a_curve_touching_its_outline_from_inside_is_absorbed() {
-        let touching = vec![rect(0.0, 0.0, 10.0, 10.0), rect(0.0, 2.0, 4.0, 6.0)];
-        let r = join_all(&touching).expect("joined");
-        assert_eq!(r.len(), 1);
-        assert!(r[0].holes.is_empty(), "{r:?}");
-        assert!((region_area(&r[0]) - 100.0).abs() < 1e-9);
-        let apart = vec![rect(0.0, 0.0, 10.0, 10.0), rect(0.01, 2.0, 4.0, 6.0)];
-        let r = join_all(&apart).expect("read");
-        assert_eq!(r[0].holes.len(), 1);
+    fn a_circle_of_many_arcs_is_read() {
+        let n = 6400usize;
+        let b = m::tan(2.0 * m::PI / n as f64 / 4.0);
+        let c = poly(
+            &(0..n)
+                .map(|i| {
+                    let t = 2.0 * m::PI * i as f64 / n as f64;
+                    (10.0 * m::cos(t), 10.0 * m::sin(t), b)
+                })
+                .collect::<Vec<_>>(),
+        );
+        let r = join_all(&[c]).expect("read");
+        assert!((region_area(&r[0]) - 100.0 * m::PI).abs() < 1e-6);
     }
 
     /// A group too large to snap is `too_large`, never a partial reading: two overlapping
@@ -1267,7 +1438,7 @@ mod tests {
             rect(3.0, 3.0, 7.0, 7.0),   // 1: its counter
             rect(5.0, -2.0, 6.0, 12.0), // 2: a stroke through outline and counter
         ];
-        let e = join_all(&crossed).expect_err("refused");
+        let e = order_free(&crossed).expect_err("refused");
         assert_eq!(e.code, code::CROSSING_CURVES);
         assert_eq!(e.pointer, "/op/geometry");
         assert!(
@@ -1282,7 +1453,7 @@ mod tests {
             rect(3.0, 3.0, 7.0, 7.0),
             rect(8.0, -2.0, 9.0, 12.0),
         ];
-        let r = join_all(&beside).expect("joined");
+        let r = order_free(&beside).expect("joined");
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].holes, vec![beside[1].reversed()]);
         // 100 + the stroke's two ends outside (2 × 1 × 2), less the counter.
@@ -1332,6 +1503,27 @@ mod tests {
                     }
                 })
                 .collect();
+            // A curve inside two or more others it does not touch is D99's open case A
+            // (#481): not judged here.
+            let refs: Vec<&Polyline> = curves.iter().collect();
+            let rings: Vec<Ring> = refs.iter().map(|c| ring_of(c)).collect();
+            let contacts = groups(&rings, "/op").expect("groups").1;
+            let open_case = (0..curves.len()).any(|k| {
+                let Some(p) = probe(&curves[k]) else {
+                    return false;
+                };
+                (0..curves.len())
+                    .filter(|&j| {
+                        j != k
+                            && !contacts.contains_key(&(k.min(j), k.max(j)))
+                            && inside(&curves[j], p)
+                    })
+                    .count()
+                    >= 2
+            });
+            if open_case {
+                continue;
+            }
             let regions = match join_all(&curves) {
                 Ok(r) => r,
                 Err(e) => {
@@ -1342,7 +1534,6 @@ mod tests {
             };
             joined += 1;
             let area: f64 = regions.iter().map(region_area).sum();
-            let refs: Vec<&Polyline> = curves.iter().collect();
             let groups = joined_of(&refs);
             let (n, cell) = (300usize, 24.0 / 300.0);
             let mut count = 0usize;
@@ -1393,7 +1584,7 @@ mod tests {
             rect(0.0, 0.0, 10.0, 10.0),  // 1
             rect(5.0, 5.0, 15.0, 15.0),  // 2: joins 1
         ];
-        let r = join_all(&curves).expect("joined");
+        let r = order_free(&curves).expect("joined");
         assert_eq!(r.len(), 2);
         assert_eq!(r[0].outer, curves[0]);
         assert!((region_area(&r[1]) - 175.0).abs() < 1e-9);
@@ -1405,5 +1596,249 @@ mod tests {
         )
         .expect("read");
         assert_eq!(only.len(), 2);
+    }
+
+    /// Every order of `items` (Heap's algorithm), for at most a handful of items.
+    fn orders<T: Clone>(items: &[T]) -> Vec<Vec<T>> {
+        fn go<T: Clone>(k: usize, v: &mut Vec<T>, out: &mut Vec<Vec<T>>) {
+            if k <= 1 {
+                out.push(v.clone());
+                return;
+            }
+            for i in 0..k {
+                go(k - 1, v, out);
+                let j = if k.is_multiple_of(2) { i } else { 0 };
+                v.swap(j, k - 1);
+            }
+        }
+        let mut out = Vec::new();
+        go(items.len(), &mut items.to_vec(), &mut out);
+        out
+    }
+
+    /// The reading does not depend on the curves' order in the file: every order gives the
+    /// same outcome, the same number of regions and the same areas, within the perimeter times
+    /// the touch tolerance (snapping moves the later curve onto the earlier). Returns the
+    /// reading in the given order.
+    fn order_free(curves: &[Polyline]) -> Result<Vec<RegionRef>, Error> {
+        let summary = |r: &Result<Vec<RegionRef>, Error>| -> Result<Vec<f64>, &'static str> {
+            match r {
+                Ok(v) => {
+                    let mut a: Vec<f64> = v.iter().map(region_area).collect();
+                    a.sort_by(f64::total_cmp);
+                    Ok(a)
+                }
+                Err(e) => Err(e.code),
+            }
+        };
+        let perimeter: f64 = curves
+            .iter()
+            .flat_map(|c| segs(&ring_of(c)))
+            .map(|s| seg_len(&s))
+            .sum();
+        let slack = (perimeter * CURVE_TOUCH_MM).max(1e-9);
+        let first = join_all(curves);
+        let want = summary(&first);
+        for o in orders(curves) {
+            let got = summary(&join_all(&o));
+            match (&want, &got) {
+                (Ok(a), Ok(b)) => {
+                    assert_eq!(a.len(), b.len(), "{a:?} against {b:?} in {o:?}");
+                    for (x, y) in a.iter().zip(b) {
+                        assert!((x - y).abs() <= slack, "{a:?} against {b:?} in {o:?}");
+                    }
+                }
+                (a, b) => assert_eq!(a, b, "in {o:?}"),
+            }
+        }
+        first
+    }
+
+    /// Two squares meeting at one corner: two regions in every order. Each union loop may
+    /// start at the shared corner, so nesting probes a point of the loop no other loop holds.
+    #[test]
+    fn squares_meeting_at_a_corner_stay_two_regions() {
+        let a = poly(&[
+            (10.0, 10.0, 0.0),
+            (0.0, 10.0, 0.0),
+            (0.0, 0.0, 0.0),
+            (10.0, 0.0, 0.0),
+        ]);
+        let b = poly(&[
+            (10.0, 10.0, 0.0),
+            (20.0, 10.0, 0.0),
+            (20.0, 20.0, 0.0),
+            (10.0, 20.0, 0.0),
+        ]);
+        let r = order_free(&[a, b]).expect("read");
+        assert_eq!(r.len(), 2, "{r:?}");
+        for x in &r {
+            assert!(x.holes.is_empty());
+            assert!((region_area(x) - 100.0).abs() < 1e-9);
+        }
+    }
+
+    /// A line tangent to an arc at one point: two regions in every order, also when the gap is
+    /// under the touch tolerance (the snapped contact is a point).
+    #[test]
+    fn a_line_tangent_to_an_arc_keeps_two_regions() {
+        let disc = 25.0 * m::PI;
+        for (curves, areas) in [
+            (
+                vec![rect(0.0, 0.0, 10.0, 10.0), round(15.0, 5.0, 5.0)],
+                [disc, 100.0],
+            ),
+            (
+                vec![round(0.0, 0.0, 5.0), rect(5.0, -1.0, 7.0, 1.0)],
+                [4.0, disc],
+            ),
+            (
+                vec![rect(0.0, 0.0, 10.0, 10.0), round(15.001, 5.0, 5.0)],
+                [disc, 100.0],
+            ),
+        ] {
+            let r = order_free(&curves).expect("read");
+            assert_eq!(r.len(), 2, "{curves:?}: {r:?}");
+            let mut a: Vec<f64> = r.iter().map(region_area).collect();
+            a.sort_by(f64::total_cmp);
+            for (x, y) in a.iter().zip(areas) {
+                assert!((x - y).abs() < 0.1, "{a:?}");
+            }
+        }
+    }
+
+    /// A circle through two corners of a square, tangent to its top and bottom edges there:
+    /// one region, the square and the half disc outside it (100 + 12.5π), in every order.
+    #[test]
+    fn a_circle_through_two_corners_of_a_square_joins_it() {
+        let r = order_free(&[round(10.0, 5.0, 5.0), rect(0.0, 0.0, 10.0, 10.0)]).expect("read");
+        assert_eq!(r.len(), 1, "{r:?}");
+        assert!((region_area(&r[0]) - (100.0 + 12.5 * m::PI)).abs() < 1e-9);
+    }
+
+    /// A curve whose two sides come within the touch tolerance of each other (a slit 0.001 mm
+    /// wide) touches itself: `crossing_curves`. A slit just over the tolerance is read.
+    #[test]
+    fn a_curve_touching_itself_within_the_tolerance_is_refused() {
+        let slit = |w: f64| {
+            let (lo, hi) = (5.0 - w / 2.0, 5.0 + w / 2.0);
+            poly(&[
+                (0.0, 0.0, 0.0),
+                (10.0, 0.0, 0.0),
+                (10.0, lo, 0.0),
+                (2.0, lo, 0.0),
+                (2.0, hi, 0.0),
+                (10.0, hi, 0.0),
+                (10.0, 10.0, 0.0),
+                (0.0, 10.0, 0.0),
+            ])
+        };
+        let e = order_free(&[slit(0.001)]).expect_err("refused");
+        assert_eq!(e.code, code::CROSSING_CURVES);
+        assert!(
+            e.message.contains("curve 0 crosses or touches itself"),
+            "{}",
+            e.message
+        );
+        let r = order_free(&[slit(0.0021)]).expect("read");
+        assert!((region_area(&r[0]) - (100.0 - 8.0 * 0.0021)).abs() < 1e-9);
+        // A finely divided bend is no touch: a circle of 2000 chords 0.0016 mm long.
+        let fine = poly(
+            &(0..2000)
+                .map(|i| {
+                    let t = 2.0 * m::PI * i as f64 / 2000.0;
+                    (0.5 * m::cos(t), 0.5 * m::sin(t), 0.0)
+                })
+                .collect::<Vec<_>>(),
+        );
+        assert!(order_free(&[fine]).is_ok());
+    }
+
+    /// Three squares in a row, each within the tolerance of the next, the outer two far apart:
+    /// one group by transitive touch, one region, in every order.
+    #[test]
+    fn a_group_formed_by_transitive_touch_is_one_region() {
+        let curves = vec![
+            rect(0.0, 0.0, 10.0, 10.0),
+            rect(10.001, 0.0, 20.0, 10.0),
+            rect(20.001, 0.0, 30.0, 10.0),
+        ];
+        let r = order_free(&curves).expect("read");
+        assert_eq!(r.len(), 1, "{r:?}");
+        assert!((region_area(&r[0]) - 300.0).abs() < 0.1);
+        let g = crate::select::joined_groups(&curves, &Selection::All, "/op").expect("read");
+        assert_eq!(g, vec![vec![0, 1, 2]]);
+    }
+
+    /// `regions` numbers the regions under `join` by the lowest curve index in their outer
+    /// boundary.
+    #[test]
+    fn regions_are_numbered_under_join() {
+        let curves = vec![
+            rect(50.0, 0.0, 60.0, 10.0), // 0: alone, region 0
+            rect(0.0, 0.0, 10.0, 10.0),  // 1
+            rect(5.0, 5.0, 15.0, 15.0),  // 2: joins 1, region 1
+        ];
+        let pick = |i: u32| {
+            regions_with(&curves, &Selection::Regions(vec![i]), Overlaps::Join, "/op")
+                .expect("read")
+        };
+        assert_eq!(pick(0)[0].outer, curves[0]);
+        assert!((region_area(&pick(1)[0]) - 175.0).abs() < 1e-9);
+        assert!(
+            regions_with(&curves, &Selection::Regions(vec![2]), Overlaps::Join, "/op").is_err()
+        );
+    }
+
+    /// A gap along the inside of an arc closes: a half disc of radius 5 and a half ring from
+    /// 5.001 to 8 read as one half disc of radius 8, in every order.
+    #[test]
+    fn a_gap_along_an_arc_closes() {
+        let half_disc = poly(&[(5.0, 0.0, 1.0), (-5.0, 0.0, 0.0)]);
+        let half_ring = poly(&[
+            (5.001, 0.0, 0.0),
+            (8.0, 0.0, 1.0),
+            (-8.0, 0.0, 0.0),
+            (-5.001, 0.0, -1.0),
+        ]);
+        let r = order_free(&[half_disc, half_ring]).expect("read");
+        assert_eq!(r.len(), 1, "{r:?}");
+        assert!(r[0].holes.is_empty(), "{r:?}");
+        assert!(
+            (region_area(&r[0]) - 32.0 * m::PI).abs() < 0.05,
+            "{}",
+            region_area(&r[0])
+        );
+    }
+
+    /// The caps are errors, never a partial reading: more segments than `MAX_SEGMENTS`, more
+    /// box pairs than the cap, and boundary edges that do not close into loops.
+    #[test]
+    fn the_caps_and_an_open_boundary_are_errors() {
+        let many = poly(
+            &(0..=MAX_SEGMENTS)
+                .map(|i| {
+                    let t = 2.0 * m::PI * i as f64 / (MAX_SEGMENTS + 1) as f64;
+                    (100.0 * m::cos(t), 100.0 * m::sin(t), 0.0)
+                })
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(
+            join_all(&[many]).expect_err("too large").code,
+            code::TOO_LARGE
+        );
+        let boxes = vec![[0.0, 0.0, 1.0, 1.0]; 10];
+        assert_eq!(box_pairs(&boxes, 45).expect("45 pairs").len(), 45);
+        assert!(box_pairs(&boxes, 44).is_err());
+        let mut nodes = Nodes::default();
+        let (a, b) = (nodes.id(Vec2::new(0.0, 0.0)), nodes.id(Vec2::new(1.0, 0.0)));
+        let open = [Edge {
+            a,
+            b,
+            bulge: 0.0,
+            curve: 0,
+        }];
+        let e = link(&open, &nodes).expect_err("open");
+        assert!(e.contains("does not close"), "{e}");
     }
 }

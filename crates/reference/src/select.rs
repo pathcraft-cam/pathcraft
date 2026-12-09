@@ -164,6 +164,21 @@ fn oriented(c: &Polyline, ccw: bool) -> Polyline {
 
 /// Regions of the closed curves `loops` (with their curve indices `idx`) by even-odd nesting.
 pub(crate) fn nest(loops: &[&Polyline], idx: &[usize], at: &str) -> Result<Vec<RegionRef>, Error> {
+    let probes: Vec<Option<Vec2>> = loops
+        .iter()
+        .map(|l| l.vertices().first().map(|v| v.p))
+        .collect();
+    nest_probed(loops, idx, &probes, at)
+}
+
+/// [`nest`] with the point each loop is tested at (its first vertex there; under `join` a
+/// point no other loop passes through, since union loops may share a vertex).
+fn nest_probed(
+    loops: &[&Polyline],
+    idx: &[usize],
+    probes: &[Option<Vec2>],
+    at: &str,
+) -> Result<Vec<RegionRef>, Error> {
     let areas: Vec<f64> = loops.iter().map(|l| signed_area(l).abs()).collect();
     if let Some(k) = areas.iter().position(|a| !(a.is_finite() && *a > 0.0)) {
         return Err(Error::new(
@@ -178,8 +193,8 @@ pub(crate) fn nest(loops: &[&Polyline], idx: &[usize], at: &str) -> Result<Vec<R
     let n = loops.len();
     let mut depth = vec![0usize; n];
     let mut parent: Vec<Option<usize>> = vec![None; n];
-    for (i, l) in loops.iter().enumerate() {
-        let Some(probe) = l.vertices().first().map(|v| v.p) else {
+    for i in 0..loops.len() {
+        let Some(probe) = probes.get(i).copied().flatten() else {
             continue;
         };
         for (j, o) in loops.iter().enumerate() {
@@ -296,7 +311,9 @@ pub fn regions_with(
                 let joined = crate::join::join(loops, idx, at)?;
                 let (idx, loops): (Vec<usize>, Vec<&Polyline>) =
                     joined.iter().map(|(i, c)| (*i, c)).unzip();
-                nest(&loops, &idx, at)
+                let probes: Vec<Option<Vec2>> =
+                    loops.iter().map(|c| crate::join::probe(c)).collect();
+                nest_probed(&loops, &idx, &probes, at)
             }
         }
     };
