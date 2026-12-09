@@ -806,8 +806,13 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
      a surface point in the tool over the move. On the thread's screw the move drops out (the
      wall stands still), elsewhere an inner search over the move gives each point's maximum.
      A move whose surface point lies deeper than `tol.gouge` is a `gouge`; one deeper than
-     `tol.gouge + DIST_EPS` is never missed. Its gouges are reported for the moves the rays did
-     not blame. The thread's end faces, planes normal to the Z rays, are the rays' alone.
+     `tol.gouge + DIST_EPS` is never missed. It runs after the rays, on the moves they did not
+     blame, and its gouges join theirs (the union, D91). One reporting rule keeps a gouge from
+     being listed twice: a move of the same tool that starts at the previous gouging move's end
+     is not reported again when no point past `tol.gouge` lies more than `FRESH` (1 µm) deeper
+     than at its start, found by a second search of the same kind. A move that leaves that
+     gouge and gouges anywhere else is reported, and so is one whose second search passes its
+     budget. The thread's end faces, planes normal to the Z rays, are the rays' alone.
      `oracle/tests/thread_exact.rs` holds a nick between every ray that only this check finds,
      and the cross-check: on the injected faults every move the region blames, this check
      blames too.
