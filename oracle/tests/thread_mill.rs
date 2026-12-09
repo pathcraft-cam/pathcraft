@@ -846,31 +846,40 @@ fn mill_round(d: f64, crest_r: f64, neck_d: f64, shank_d: f64) -> Tool {
 
 /// A rounded crest the radius `H/4` touches an external M6×1 thread's root flat at its middle,
 /// its flanks on the thread's: it cannot reach the root's corners, about 0.033 mm deep (past
-/// `tol.leftover`), and they are not leftover (oracle.md §2c item 5, M5.52). The same tooth
-/// 0.05 mm shallow leaves leftover it could have reached, which is still reported.
+/// `tol.leftover`), and they are not leftover (oracle.md §2c item 5, M5.52). The excuse goes
+/// no further than the tooth's reach: the same tooth 0.023 mm shallow leaves 0.023 mm on the
+/// root's middle, which it could have reached, and that is reported just past `tol.leftover`
+/// (0.02 mm, times cos λ₁ = 0.998); 0.018 mm shallow is under it.
 #[test]
 fn a_rounded_crest_leaves_only_the_root_corners_it_cannot_reach() {
     let rc = 0.25 * 0.75f64.sqrt();
-    let r = thread_case(
-        6.0,
-        1.0,
-        ThreadKind::External,
-        mill_round(3.2, rc, 2.0, 4.0),
-        0.0,
-    );
+    let case = |deeper: f64| {
+        thread_case(
+            6.0,
+            1.0,
+            ThreadKind::External,
+            mill_round(3.2, rc, 2.0, 4.0),
+            deeper,
+        )
+    };
+    let r = case(0.0);
     assert!(r.pass, "{:?}", blocks(&r));
     assert_eq!(r.count(code::GOUGE), 0, "{:?}", blocks(&r));
     assert_eq!(r.count(code::UNEXPECTED_LEFTOVER), 0, "{:?}", r.findings);
     assert_eq!(r.metrics.coverage_pct, 100.0);
-    let r = thread_case(
-        6.0,
-        1.0,
-        ThreadKind::External,
-        mill_round(3.2, rc, 2.0, 4.0),
-        -0.05,
-    );
+    let r = case(-0.023);
     assert_eq!(r.count(code::GOUGE), 0, "{:?}", blocks(&r));
-    assert_eq!(r.count(code::UNEXPECTED_LEFTOVER), 1, "{:?}", r.findings);
+    let left: Vec<_> = r
+        .findings
+        .iter()
+        .filter(|f| f.code == code::UNEXPECTED_LEFTOVER)
+        .collect();
+    assert_eq!(left.len(), 1, "{:?}", r.findings);
+    let v = left[0].value.unwrap();
+    assert!((0.0201..0.0235).contains(&v), "{v}");
+    let r = case(-0.018);
+    assert_eq!(r.count(code::GOUGE), 0, "{:?}", blocks(&r));
+    assert_eq!(r.count(code::UNEXPECTED_LEFTOVER), 0, "{:?}", r.findings);
 }
 
 /// The external case is judged too: its helix 0.02 mm too close to the axis is a gouge.
