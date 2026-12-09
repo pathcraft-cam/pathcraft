@@ -402,7 +402,8 @@ impl Command for Region {
                 .at(candidate.locate(&format!("{}/geometry/part", c.op_pointer)))
             })?;
         }
-        let area = pathcraft_strategy::area::cut_area(&kind, &c).map_err(fail)?;
+        let area = pathcraft_strategy::area::cut_area(&kind, &c)
+            .map_err(|e| pipeline::drawing_error(&candidate, si, o, &parts, c.wcs_origin, e))?;
         for d in &area.diagnostics {
             let severity = match d.severity {
                 pathcraft_strategy::Severity::Warning => Severity::Warning,

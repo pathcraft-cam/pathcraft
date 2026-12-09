@@ -730,6 +730,150 @@ fn linuxcnc_sets_exact_path_in_its_preamble() {
     );
 }
 
+/// A FluidNC machine: the router with FluidNC's controller and its `arc_tolerance_mm`.
+fn fluidnc_machine(arc_tolerance_mm: Option<f64>) -> Machine {
+    let mut m = machine();
+    m.controller.dialect = "fluidnc".to_owned();
+    m.controller.arc_tolerance_mm = arc_tolerance_mm;
+    m
+}
+
+/// The whole FluidNC file, byte for byte: the preamble sets units, plane, distance mode, the
+/// I/J mode (G91.1, never G90.1), the feed mode and the cancels, with no G61; the header names
+/// the arc tolerance the machine states; the spindle starts with M3 and an S word.
+#[test]
+fn fluidnc_posts_a_small_program_exactly() {
+    let d = dialects::by_id("fluidnc").unwrap();
+    let files = run(&small(), &fluidnc_machine(Some(0.002)), &d).unwrap();
+    assert_eq!(files.len(), 1);
+    let want = "\
+(PathCraft job: block)
+(Tool T1: 6 mm flat _2F_)
+(Load this tool, then set Z zero for it before running)
+(Controller config: arc_tolerance_mm 0.002 or smaller)
+G21
+G17 G90 G91.1 G94
+G40 G80 G49
+G54
+G0 Z5
+M3 S18000
+G4 P3
+G0 X-4 Y3
+G0 Z1
+G1 Z-1 F300
+G1 X14 F1200
+G1 Y6.6
+G1 X-4
+G0 Z5
+M5
+M9
+M30
+";
+    assert_eq!(files[0].text, want);
+}
+
+/// What `gcode::Profile::fluidnc` does not read is never written (gcode.md §2 items 12, 13):
+/// no G90.1, G61, G61.1, G64, G95, G98/G99, M1, M60, no M6 (split files), no G53, no R word,
+/// no P word on an arc, and no line above 70 characters. Arcs are G2/G3 with I and J.
+#[test]
+fn fluidnc_output_stays_inside_what_its_reader_profile_reads() {
+    let d = dialects::fluidnc();
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, 5.0),
+        plunge(300.0, 10.0, 0.0, -1.0),
+        arc_to(
+            600.0,
+            at(10.0, 0.0, -3.0),
+            Vec3::new(0.0, 0.0, 0.0),
+            UnitVec3::Z,
+            true,
+            1,
+        ),
+        rapid(10.0, 0.0, 5.0),
+    ]);
+    items.extend(head(2));
+    items.extend([rapid(0.0, 0.0, 5.0), plunge(300.0, 0.0, 0.0, -1.0)]);
+    let files = run(&program(items), &fluidnc_machine(Some(0.002)), &d).unwrap();
+    // Two tools are two files: each starts its own spindle, and no M6 zeroes an S.
+    assert_eq!(files.len(), 2);
+    let mut arcs = 0;
+    for f in &files {
+        assert!(f.text.contains("\nM3 S18000\n"), "{}", f.text);
+        for line in f.text.lines() {
+            assert!(line.len() <= 70, "{line}");
+            if line.starts_with('(') {
+                assert!(!line.starts_with("(MSG"), "{line}");
+                continue;
+            }
+            let words: Vec<&str> = line.split(' ').collect();
+            for bad in [
+                "G90.1", "G61", "G61.1", "G64", "G95", "G98", "G99", "M1", "M60", "M6", "G53",
+                "G28", "G30", "G92", "G10", "G43", "G43.1",
+            ] {
+                assert!(!words.contains(&bad), "{bad} in `{line}`");
+            }
+            assert!(
+                !words
+                    .iter()
+                    .any(|w| w.starts_with(['R', 'T', 'N', '$', '#', '%']))
+            );
+            if matches!(words.first(), Some(&"G2") | Some(&"G3")) {
+                arcs += 1;
+                assert!(words.iter().any(|w| w.starts_with('I')), "{line}");
+                assert!(words.iter().any(|w| w.starts_with('J')), "{line}");
+                assert!(!words.iter().any(|w| w.starts_with('P')), "{line}");
+            }
+        }
+    }
+    // A helix of two turns: eight quarter pieces.
+    assert_eq!(arcs, 8);
+}
+
+/// D94: a FluidNC machine states its `arc_tolerance_mm`. Without it, or with a value FluidNC's
+/// configuration cannot hold (0.001 to 1.0), nothing is posted; other dialects ask nothing.
+#[test]
+fn fluidnc_needs_the_machines_arc_tolerance() {
+    let d = dialects::fluidnc();
+    let e = run(&small(), &fluidnc_machine(None), &d).unwrap_err();
+    assert_eq!(e.code, "machine", "{e}");
+    assert!(e.message.contains("controller.arc_tolerance_mm"), "{e}");
+    for bad in [0.0005, 1.5, 0.0, -0.002, f64::NAN, f64::INFINITY] {
+        let e = run(&small(), &fluidnc_machine(Some(bad)), &d).unwrap_err();
+        assert_eq!(e.code, "machine", "{bad}: {e}");
+    }
+    for ok in [0.001, 0.002, 0.01, 1.0] {
+        let text = &run(&small(), &fluidnc_machine(Some(ok)), &d).unwrap()[0].text;
+        assert!(
+            text.contains(&format!(
+                "(Controller config: arc_tolerance_mm {ok} or smaller)\nG21\n"
+            )),
+            "{text}"
+        );
+    }
+    // GRBL and LinuxCNC have no such requirement and write no such comment, stated or not.
+    for other in [grbl(), dialects::linuxcnc()] {
+        for stated in [None, Some(0.002)] {
+            let text = &run(&small(), &fluidnc_machine(stated), &other).unwrap()[0].text;
+            assert!(!text.contains("arc_tolerance"), "{text}");
+        }
+    }
+}
+
+/// FluidNC's laser is a spindle type of its configuration, and the oracle has no FluidNC laser
+/// profile: laser work is refused, never posted as spindle moves.
+#[test]
+fn fluidnc_refuses_laser_work() {
+    let e = run(
+        &laser_program(),
+        &fluidnc_machine(Some(0.002)),
+        &dialects::fluidnc(),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "unsupported", "{e}");
+    assert!(e.message.contains("fluidnc has no laser output"), "{e}");
+}
+
 /// The line map of `post_mapped` (the 3D view's picked segment shows its G-code line): every
 /// item that wrote lines names exactly those lines, in order, across a tool change into a
 /// second file; an item that wrote nothing has no entry; the files are `post`'s bytes.

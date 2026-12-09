@@ -155,7 +155,9 @@ pub(crate) fn blocks(
         ctx.checkpoint()?;
         let mut c = context(loaded, setup, j, parts)?;
         c.cancel = ctx.cancel.clone();
-        let fail = |e: StrategyError| strategy_error(loaded, e);
+        let fail = |e: StrategyError| {
+            crate::pipeline::drawing_error(loaded, setup, op, parts, c.wcs_origin, e)
+        };
         let plan = pathcraft_strategy::laser::plan(&op.kind, &c).map_err(fail)?;
         ctx.checkpoint()?;
         diagnostics_of(loaded, &plan.diagnostics, diagnostics);
@@ -311,7 +313,9 @@ pub(crate) fn laser_input(
             head = Some(c.laser.clone());
         }
         let geometry = format!("{}/geometry", c.op_pointer);
-        let fail = |e: StrategyError| strategy_error(loaded, e);
+        let fail = |e: StrategyError| {
+            crate::pipeline::drawing_error(loaded, setup, op, parts, c.wcs_origin, e)
+        };
         match &op.kind {
             OpKind::LaserLine(_) => {
                 for (_, pl) in planar::selected_curves(&c, &c.select).map_err(fail)? {
@@ -346,7 +350,8 @@ pub(crate) fn laser_input(
             | OpKind::Adaptive(_)
             | OpKind::Engrave(_)
             | OpKind::Vcarve(_)
-            | OpKind::Chamfer(_) => {
+            | OpKind::Chamfer(_)
+            | OpKind::Thread(_) => {
                 return Err(CommandError::new(
                     code::UNSUPPORTED,
                     "spindle and laser operations in one setup are not implemented",

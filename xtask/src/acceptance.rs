@@ -49,6 +49,16 @@ pub const SETS: &[Set] = &[
             "16-linuxcnc-plate",
         ],
     },
+    // FluidNC runs them on its firmware on the owner's ESP32 without a machine (D88).
+    Set {
+        dialect: "fluidnc",
+        parts: &[
+            "01-block",
+            "08-pocket-island",
+            "15-plate-two-tools",
+            "16-linuxcnc-plate",
+        ],
+    },
 ];
 
 /// The least number of parts in a set (docs/roadmap.md, M5.26).

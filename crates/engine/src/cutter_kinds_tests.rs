@@ -96,6 +96,9 @@ fn every_kind() -> Vec<Value> {
             OpKind::Chamfer(_) => 10,
             // A laser kind takes no cutter: it is left out of the list (laser_ops_tests.rs).
             OpKind::LaserLine(_) | OpKind::LaserFill(_) => 11,
+            // `thread` takes the thread mill only and is not planned yet (M5.44): it is left
+            // out of the list (`a_thread_operation_is_not_planned_yet`).
+            OpKind::Thread(_) => 12,
         });
     }
     assert_eq!(seen, (0..11).collect::<Vec<_>>());
@@ -306,8 +309,9 @@ fn the_oracle_is_given_the_tools_a_program_can_call() {
     );
 }
 
-/// The thread mill (M5.43): no operation kind cuts with it yet. Each refuses it at its `tool`,
-/// with the reason, in the job's validation, in `Context::from_job` and in `strategy::plan`.
+/// The thread mill (M5.43): only `thread` takes it, and every other kind refuses it at its
+/// `tool`, with the reason, in the job's validation, in `Context::from_job` and in
+/// `strategy::plan`.
 /// A job that only lists one posts the same program, and the oracle is not given it (no
 /// operation can call it).
 #[test]
@@ -324,8 +328,8 @@ fn every_operation_kind_refuses_a_thread_mill_with_the_reason() {
             "flutes": 3, "center_cutting": false
         }
     });
-    let reason = "; a thread mill cuts threads, and no operation of this build cuts threads: its \
-                  teeth are wider than its neck, which no other operation models";
+    let reason = "; a thread mill cuts threads (`thread`) only: its teeth are wider than its \
+                  neck, which no other operation models";
     let bbox = pathcraft_geom::Aabb3 {
         min: pathcraft_geom::Vec3::new(0.0, 0.0, 0.0),
         max: pathcraft_geom::Vec3::new(100.0, 60.0, 20.0),
@@ -389,4 +393,42 @@ fn every_operation_kind_refuses_a_thread_mill_with_the_reason() {
     let text = |v: &Value| v["value"]["files"][0]["text"].as_str().unwrap().to_owned();
     assert_eq!(text(&with), text(&plain));
     assert_eq!(with["value"]["report"]["pass"], json!(true));
+}
+
+/// The job format carries the `thread` kind (M5.44's shared change) before its strategy:
+/// planning one with a thread mill is `unsupported` at the operation's kind, so no thread
+/// program is written or verified.
+#[test]
+fn a_thread_operation_is_not_planned_yet() {
+    let bbox = pathcraft_geom::Aabb3 {
+        min: pathcraft_geom::Vec3::new(0.0, 0.0, 0.0),
+        max: pathcraft_geom::Vec3::new(100.0, 60.0, 20.0),
+    };
+    let (_, mut v) = block_files();
+    v["tools"].as_array_mut().unwrap().push(json!({
+        "id": "thread",
+        "tool": {
+            "number": 9, "name": "M6 x 1 thread mill",
+            "cutter": {
+                "kind": "thread_mill", "d": 3.2, "form_angle": 60, "crest_flat": 0.125,
+                "teeth": 1, "neck_d": 2, "neck_len": 12
+            },
+            "flute_length": 2, "shank_d": 6, "stickout": 25, "gauge_length": 65,
+            "flutes": 3, "center_cutting": false, "max_ramp_angle": 20
+        }
+    }));
+    let op = &mut v["setups"][0]["operations"][0];
+    op["tool"] = json!("thread");
+    op["kind"] = json!({ "thread": { "major_d": 6, "pitch": 1 } });
+    let job: pathcraft_job::Job = serde_json::from_value(v).unwrap();
+    let kind = job.setups[0].operations[0].kind.clone();
+    assert!(kind.takes_cutter(&job.tool("thread").unwrap().tool.cutter));
+    let ctx = pathcraft_strategy::Context::from_job(&job, 0, 0, &|_| Some(bbox)).unwrap();
+    let e = pathcraft_strategy::plan(&kind, &ctx).unwrap_err();
+    assert_eq!(e.code, pathcraft_strategy::code::UNSUPPORTED);
+    assert_eq!(e.pointer, "/setups/0/operations/0/kind");
+    assert_eq!(
+        e.message,
+        "the thread operation is not implemented yet (M5.44)"
+    );
 }

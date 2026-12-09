@@ -68,7 +68,117 @@ pub(crate) fn strategy_error(loaded: &Loaded, e: StrategyError) -> CommandError 
     if e.code == code::CANCELLED {
         return crate::cancelled();
     }
-    CommandError::new(e.code, e.message).at(loaded.locate(&e.pointer))
+    let mut err = CommandError::new(e.code, e.message).at(loaded.locate(&e.pointer));
+    // The particulars as diagnostics: the curves as data, the place in the message only (its
+    // frame is the caller's; `drawing_error` knows the workpiece frame's).
+    err.diagnostics = e
+        .details
+        .iter()
+        .map(|d| detail(d, d.message.clone(), None, None))
+        .collect();
+    err
+}
+
+/// A strategy error's detail as a diagnostic at its curves.
+fn detail(
+    d: &pathcraft_strategy::ErrorDetail,
+    message: String,
+    part: Option<&str>,
+    at: Option<[f64; 3]>,
+) -> Diagnostic {
+    let severity = if d.code == code::SELECT_OUTER_CURVES {
+        Severity::Info
+    } else {
+        Severity::Error
+    };
+    let curves = d
+        .curves
+        .iter()
+        .map(|&c| u32::try_from(c).unwrap_or(u32::MAX))
+        .collect();
+    Diagnostic::new(
+        severity,
+        d.code,
+        message,
+        Some(Location::Curves {
+            part: part.map(str::to_owned),
+            curves,
+            at,
+        }),
+    )
+}
+
+/// [`strategy_error`] for an error of operation `op` planned on its drawing in the workpiece
+/// frame (`planar_in_workpiece` with `origin`): each detail's place becomes a point of the
+/// workpiece frame at its curves, and the messages also give it where the drawing lies in the
+/// job, which is where the drawing program shows it when the part is not moved (Y up, as an
+/// SVG is read). A part the setup machines as nested instances has no one such place, so only
+/// the workpiece frame's is given.
+pub(crate) fn drawing_error(
+    loaded: &Loaded,
+    setup: usize,
+    op: &pathcraft_job::Operation,
+    parts: &BTreeMap<String, PartGeom>,
+    origin: Vec3,
+    e: StrategyError,
+) -> CommandError {
+    let job = &loaded.job;
+    let id = op_part(job, op);
+    let Some(PartGeom::Drawing { z, .. }) = id.and_then(|id| parts.get(id)) else {
+        return strategy_error(loaded, e);
+    };
+    if e.details.is_empty() {
+        return strategy_error(loaded, e);
+    }
+    let nested = job
+        .setups
+        .get(setup)
+        .and_then(|s| s.nesting.as_ref())
+        .is_some_and(|n| n.instances.iter().any(|i| Some(i.part.as_str()) == id));
+    const UNMOVED: [[f64; 4]; 3] = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ];
+    let unmoved = job
+        .parts
+        .iter()
+        .find(|p| Some(p.id.as_str()) == id)
+        .is_some_and(|p| p.transform == UNMOVED);
+    // The place of a detail as the messages give it beside the workpiece frame's.
+    let elsewhere = |at: pathcraft_geom::Vec2| -> Option<String> {
+        if nested {
+            return None;
+        }
+        let p = pathcraft_geom::Vec2::new(at.x + origin.x, at.y + origin.y);
+        Some(if unmoved {
+            format!("{p} in the drawing (Y up)")
+        } else {
+            format!("{p} in the job's coordinates")
+        })
+    };
+    let worded = |d: &pathcraft_strategy::ErrorDetail| -> String {
+        match d.at.and_then(elsewhere) {
+            Some(place) => format!("{} in the program's coordinates, {place}", d.message),
+            None => d.message.clone(),
+        }
+    };
+    let mut message = e.message.clone();
+    if let Some(first) = e.details.first()
+        && let Some(rest) = e.message.strip_prefix(&first.message)
+    {
+        message = format!("{}{rest}", worded(first));
+    }
+    let mut err = CommandError::new(e.code, message).at(loaded.locate(&e.pointer));
+    err.diagnostics = e
+        .details
+        .iter()
+        .map(|d| {
+            let at = d.at.map(|p| [p.x, p.y, z - origin.z]);
+            detail(d, worded(d), id, at)
+        })
+        .collect();
+    err
 }
 
 pub(crate) fn setup_index(loaded: &Loaded, setup: Option<&str>) -> Result<usize, CommandError> {
@@ -308,7 +418,9 @@ pub(crate) fn generate(
                 }
                 #[cfg(test)]
                 tests_hook::record(&op.id, &c);
-                let plan = Arc::new(pathcraft_strategy::plan(&op.kind, &c).map_err(fail)?);
+                let plan = Arc::new(pathcraft_strategy::plan(&op.kind, &c).map_err(|e| {
+                    drawing_error(loaded, setup_index, op, &parts, c.wcs_origin, e)
+                })?);
                 // A plan is kept only when it ran to its end before any cancel.
                 ctx.checkpoint()?;
                 ctx.session.plan_cache.insert(key, &plan);
@@ -663,6 +775,32 @@ pub(crate) fn machine<'a>(ctx: &'a Ctx, loaded: &'a Loaded) -> Result<&'a Machin
     })
 }
 
+/// Refuses a machine whose controller cuts arcs within a configured tolerance
+/// (`Dialect::arc_segments`, D94) when the stated `controller.arc_tolerance_mm` is above the
+/// oracle's gouge tolerance `gouge_mm`: the cut arc may lie inside the programmed one by up to
+/// that value, and the verifier does not know it, so the program could pass while the
+/// controller gouges (golden rule 1). Nothing is posted for such a machine. A machine that
+/// states no value is the post's error. The oracle's own refusal is the follow-up of D94.
+pub(crate) fn arc_tolerance_within_gouge(
+    dialect: &pathcraft_post::Dialect,
+    machine: &Machine,
+    gouge_mm: f64,
+) -> Result<(), String> {
+    let (Some(a), Some(t)) = (dialect.arc_segments, machine.controller.arc_tolerance_mm) else {
+        return Ok(());
+    };
+    if t <= gouge_mm {
+        return Ok(());
+    }
+    Err(format!(
+        "the machine's `controller.arc_tolerance_mm` {t} is above the verifier's gouge \
+         tolerance {gouge_mm} mm: {} may cut an arc that far inside the programmed one, which \
+         the verification does not see yet, so no program is posted; set `{}` to {gouge_mm} or \
+         smaller in the controller's configuration and in the machine definition",
+        dialect.id, a.setting
+    ))
+}
+
 /// The posted files of a setup, with the dialect they were written for (the engine's tests;
 /// the commands use [`post_mapped`]).
 #[cfg(test)]
@@ -691,6 +829,11 @@ pub(crate) fn post_mapped(
             )
             .at(loaded.locate("/machine"))
         })?;
+    let tolerances = pathcraft_oracle::Tolerances::owner().map_err(|e| {
+        CommandError::new(code::INVALID_TOOLPATH, format!("oracle tolerances: {e}"))
+    })?;
+    arc_tolerance_within_gouge(&dialect, machine, tolerances.gouge_mm)
+        .map_err(|m| CommandError::new(code::UNSUPPORTED, m).at(loaded.locate("/machine")))?;
     let setup = loaded
         .job
         .setups
@@ -1136,6 +1279,9 @@ pub(crate) fn verify_input(
         // RS274NGC with the LinuxCNC additions (gcode.md §4): G61 is exact path, and its arc
         // tolerance (0.002 mm) is stricter than LinuxCNC's own (gcode.md §5 item 6).
         "linuxcnc" if !laser => pathcraft_gcode::Profile::rs274ngc(),
+        // FluidNC as its documentation gives it (gcode.md §2 items 12 and 13; the values are the
+        // owner's, D94). Its post writes no laser work, so there is no laser mode to read.
+        "fluidnc" if !laser => pathcraft_gcode::Profile::fluidnc(),
         other if laser => {
             return Err(CommandError::new(
                 code::UNSUPPORTED,
@@ -1363,6 +1509,7 @@ pub(crate) fn engagement_target(kind: &pathcraft_job::OpKind) -> Option<f64> {
         | OpKind::Engrave(_)
         | OpKind::Vcarve(_)
         | OpKind::Chamfer(_)
+        | OpKind::Thread(_)
         | OpKind::LaserLine(_)
         | OpKind::LaserFill(_) => None,
         OpKind::Zlevel(z) => z.adaptive.as_ref().map(|a| a.target_engagement_deg),

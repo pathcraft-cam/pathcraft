@@ -192,6 +192,31 @@ is a documented divergence between controllers; a post that ignores one can cras
     - A laser is a spindle type: M3 is constant power, M4 dynamic power, and it is off when
       idle or in a rapid [V] FNC-SP.
     - The longest accepted line is not stated [U].
+14. **What the FluidNC post writes** (`crates/post/src/dialects/fluidnc.rs`, whose `//!` note
+    has the details; its files are read by the FluidNC profile, so they hold nothing of item
+    13 the profile gives an error for).
+    - The safe subset of §1 with the preamble `G21`, `G17 G90 G91.1 G94`, `G40 G80 G49`, the
+      WCS: FNC-G advises a first line that resets the modal values and documents G40 and G49
+      [V]; G80 and G91.1 are the ESP32 words of item 13, and G90.1 is never written. No G61 or
+      G64 (not documented): `junction_deviation_mm` "is used by the planner to calculate
+      cornering speeds" [V] FNC-CFG.
+    - Arcs as centre-format G2/G3 with I and J in G17, in pieces of at most a quarter turn,
+      so without the P word. **The machine definition states the controller's
+      `arc_tolerance_mm`** (`controller.arc_tolerance_mm`, D94): FluidNC cuts an arc as line
+      segments within that value [V] FNC-CFG, which the program text does not show, so a
+      FluidNC machine without it, or with a value outside the documented 0.001 to 1.0, is an
+      error of the post, and each file's header comment names the value the program relies
+      on.
+      The engine posts nothing for a stated value above the oracle's gouge tolerance
+      (`gouge_mm` of `oracle/tolerances.json`): the verifier does not take the value, so
+      such a program could pass while the controller cuts inside the part
+      (`pipeline::arc_tolerance_within_gouge`).
+    - Split files only, so no `T` and no M6: every file starts its spindle with `M3 S…`
+      itself, and item 12 cannot leave a spindle at S0. M4 only where the machine's spindle
+      turns counter-clockwise; FluidNC accepts it only with a direction pin [V] FNC-SP.
+    - `( )` comments, none starting with `MSG`; lines of at most 70 characters [J].
+    - No laser work: a FluidNC laser is a spindle type of the configuration [V] FNC-SP with no
+      setting a header could name, and the FluidNC profile has no laser mode.
 
 ## 3. Lexical layer
 
@@ -460,7 +485,7 @@ simulator and its version, and on GRBL the `$$` settings, before the first file.
    rounded corners and island walls of `08-pocket-island`.
 3. **Line length.** Every line is accepted (GRBL: no error 11); the manifest names the set's
    longest line.
-4. **Tool change.** Both dialects split tool changes into files (§1, "Tool changes"): no file
+4. **Tool change.** Every dialect splits tool changes into files (§1, "Tool changes"): no file
    holds `M6`; each ends with `M5` and `M30`, and the next one starts only after the operator
    has loaded its tool and set its Z zero, as the file's header comment says.
 5. **Cut part.** The part matches its README's dimensions, with no gouge and no stock left on
@@ -511,6 +536,22 @@ Controller or simulator, version, `$$` settings: (not yet run)
 Controller or simulator, version: (not yet run)
 
 | Part | Date | Preamble | Arcs | Line length | Tool change | Cut part | Notes |
+|---|---|---|---|---|---|---|---|
+| `01-block` | | | | | | | |
+| `08-pocket-island` | | | | | | | |
+| `15-plate-two-tools` | | | | | | | |
+| `16-linuxcnc-plate` | | | | | | | |
+
+### Results: `fluidnc`
+
+FluidNC's set runs on its firmware on the owner's ESP32 without a machine (D88): each file to
+its end with no alarm or error, and the position the controller reports at the end against the
+file's last X, Y and Z words in place of a cut part. The configuration's `arc_tolerance_mm` is
+recorded with the firmware version; each file's header names the value it relies on.
+
+Firmware version, board, `arc_tolerance_mm`: (not yet run)
+
+| Part | Date | Preamble | Arcs | Line length | Tool change | End position | Notes |
 |---|---|---|---|---|---|---|---|
 | `01-block` | | | | | | | |
 | `08-pocket-island` | | | | | | | |

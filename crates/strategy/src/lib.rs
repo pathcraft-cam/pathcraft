@@ -49,6 +49,7 @@ pub use context::checkpoint;
 pub use context::setup_context;
 pub use context::setup_frame;
 use pathcraft_geom::UnitVec3;
+use pathcraft_geom::Vec2;
 use pathcraft_geom::Vec3;
 use pathcraft_job::OpKind;
 use pathcraft_job::ToolAxis;
@@ -136,6 +137,14 @@ pub mod code {
     /// Open curves a laser fill of the whole drawing does not fill: a fill needs closed curves
     /// (a warning, with the count and the first curve).
     pub const NOT_FILLED: &str = "not_filled";
+    /// Closed curves of the drawing cross or touch (each other or themselves), so they bound no
+    /// regions: an error that lists the places ([`crate::ErrorDetail`]), each with its curves
+    /// and its point.
+    pub const CROSSING_CURVES: &str = "crossing_curves";
+    /// With [`CROSSING_CURVES`], when the operation selects regions whose outer curves are
+    /// clear of the crossings: the curves to select in place of the regions, which leaves out
+    /// everything inside them (an info; never applied by itself).
+    pub const SELECT_OUTER_CURVES: &str = "select_outer_curves";
 }
 
 /// Cutting chains along a fixed tool axis.
@@ -346,6 +355,20 @@ pub struct StrategyError {
     /// JSON pointer into the job.
     pub pointer: String,
     pub message: String,
+    /// The particulars as data, where a caller can show them: the curves and the places of
+    /// `crossing_curves`. Empty for most errors.
+    pub details: Vec<ErrorDetail>,
+}
+
+/// One particular of a [`StrategyError`]: curves of the operation's drawing, by their indices
+/// over every curve of it (as `geometry.select.curves` counts them), and a place.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ErrorDetail {
+    pub code: &'static str,
+    pub message: String,
+    pub curves: Vec<usize>,
+    /// A point in the drawing's plane, in the workpiece frame's XY.
+    pub at: Option<Vec2>,
 }
 
 impl StrategyError {
@@ -354,6 +377,7 @@ impl StrategyError {
             code,
             pointer: pointer.into(),
             message: message.into(),
+            details: Vec::new(),
         }
     }
 }
@@ -416,6 +440,13 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
         OpKind::Engrave(e) => e.plan(ctx),
         OpKind::Vcarve(v) => v.plan(ctx),
         OpKind::Chamfer(c) => c.plan(ctx),
+        // The job format carries the kind (M5.44's shared change); its strategy comes with the
+        // rest of M5.44.
+        OpKind::Thread(_) => Err(StrategyError::new(
+            code::UNSUPPORTED,
+            format!("{}/kind", ctx.op_pointer),
+            "the thread operation is not implemented yet (M5.44)",
+        )),
         OpKind::LaserLine(_) | OpKind::LaserFill(_) => Err(StrategyError::new(
             code::UNSUPPORTED,
             format!("{}/kind", ctx.op_pointer),
@@ -455,6 +486,7 @@ pub fn reads_material(kind: &OpKind) -> bool {
         | OpKind::Drill(_)
         | OpKind::Waterline(_)
         | OpKind::Chamfer(_)
+        | OpKind::Thread(_)
         | OpKind::LaserLine(_)
         | OpKind::LaserFill(_) => false,
         // A flat-bottom carving reports what the earlier operations left on its floor.
@@ -489,6 +521,7 @@ pub fn reads_feed_cap(kind: &OpKind) -> bool {
         | OpKind::Pocket(_)
         | OpKind::Dropcutter(_)
         | OpKind::Engrave(_)
+        | OpKind::Thread(_)
         | OpKind::Adaptive(_) => false,
     }
 }
