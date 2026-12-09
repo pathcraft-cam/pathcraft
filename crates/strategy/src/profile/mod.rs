@@ -702,9 +702,9 @@ impl Strategy for Profile {
                             code::UNSUPPORTED,
                             "/kind/profile/tabs",
                             format!(
-                                "tabs need a closed curve to hold what it encloses: curve {no} \
+                                "tabs need a closed curve to hold what it encloses: contour {no} \
                                  is open; profile the open curves in an operation without tabs",
-                                no = crate::curve_number(ci)
+                                no = crate::contour_number(ci)
                             ),
                         );
                     }
@@ -718,15 +718,15 @@ impl Strategy for Profile {
                     };
                     // On the curve itself both sides are cut; chords are as good as tangents.
                     paths.push(traced(c, reverse, None, &mut budget).map_err(too_many)?);
-                    names.push(format!("curve {no}", no = crate::curve_number(ci)));
+                    names.push(format!("contour {no}", no = crate::contour_number(ci)));
                     if self.tabs.is_some() && c.is_closed() {
                         let ccw = c.signed_area().unwrap_or(0.0) > 0.0;
                         let outer = if ccw { c.clone() } else { c.reversed() };
                         if let Ok(inside) = Region::new(outer, vec![]) {
                             pieces.push(Piece {
                                 name: format!(
-                                    "the piece inside curve {no}",
-                                    no = crate::curve_number(ci)
+                                    "the piece inside contour {no}",
+                                    no = crate::contour_number(ci)
                                 ),
                                 outline: inside,
                                 part: false,

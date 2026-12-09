@@ -272,7 +272,7 @@ pub fn plan(onto: &Onto, ctx: &Context) -> Result<Plan, StrategyError> {
             StrategyError::new(
                 code::TOO_LARGE,
                 format!("{op}/geometry"),
-                format!("curve {no}: {e}", no = crate::curve_number(ci)),
+                format!("contour {no}: {e}", no = crate::contour_number(ci)),
             )
         })?;
         if c.is_closed()
@@ -286,8 +286,8 @@ pub fn plan(onto: &Onto, ctx: &Context) -> Result<Plan, StrategyError> {
                 code: code::UNREACHABLE,
                 pointer: format!("{op}/geometry"),
                 message: format!(
-                    "curve {no} has no length; it is not engraved",
-                    no = crate::curve_number(ci)
+                    "contour {no} has no length; it is not engraved",
+                    no = crate::contour_number(ci)
                 ),
             });
             continue;

@@ -362,7 +362,11 @@ fn errors_name_the_field() {
     // Crossing curves make no regions.
     let c = ctx(vec![rect(0.0, 0.0, 10.0, 10.0), rect(5.0, 5.0, 15.0, 15.0)]);
     let e = plan(&k, &c).unwrap_err();
-    assert!(e.message.contains("curves 1 and 2 cross"), "{}", e.message);
+    assert!(
+        e.message.contains("contours 1 and 2 cross"),
+        "{}",
+        e.message
+    );
 }
 
 /// Cutting around an L-shaped part leaves material in its one inside corner, reported there.

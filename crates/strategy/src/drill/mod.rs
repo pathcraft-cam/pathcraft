@@ -66,7 +66,7 @@ pub(crate) fn holes(
     let list = |v: &[usize]| {
         v.iter()
             .take(10)
-            .map(|&i| crate::curve_number(i).to_string())
+            .map(|&i| crate::contour_number(i).to_string())
             .collect::<Vec<_>>()
             .join(", ")
             + if v.len() > 10 { ", …" } else { "" }
@@ -83,7 +83,7 @@ pub(crate) fn holes(
             code: code::NOT_DRILLED,
             pointer: format!("{op}/geometry/select"),
             message: format!(
-                "{} curves are not full circles and are not drilled: {}",
+                "{} curves are not full circles and are not drilled: contours {}",
                 not_circles.len(),
                 list(&not_circles)
             ),
@@ -95,7 +95,7 @@ pub(crate) fn holes(
             code: code::NOT_DRILLED,
             pointer: format!("{op}/kind/drill/diameters"),
             message: format!(
-                "{} circles are outside the diameter range and are not drilled: {}",
+                "{} circles are outside the diameter range and are not drilled: contours {}",
                 filtered.len(),
                 list(&filtered)
             ),
@@ -208,11 +208,11 @@ impl Strategy for Drill {
                     code: code::HOLE_SMALLER_THAN_TOOL,
                     pointer: format!("{op}/geometry/select"),
                     message: format!(
-                        "curve {no} is a hole of diameter {d} mm at ({:.3}, {:.3}); the tool cuts \
+                        "contour {no} is a hole of diameter {d} mm at ({:.3}, {:.3}); the tool cuts \
                          {d_tool} mm",
                         p.x,
                         p.y,
-                        no = crate::curve_number(i)
+                        no = crate::contour_number(i)
                     ),
                 });
             } else if d > d_tool + HOLE_FIT {
@@ -222,12 +222,12 @@ impl Strategy for Drill {
                     code: code::HOLE_LARGER_THAN_TOOL,
                     pointer: format!("{op}/geometry/select"),
                     message: format!(
-                        "curve {no} is a hole of diameter {d} mm at ({:.3}, {:.3}); drilling cuts \
+                        "contour {no} is a hole of diameter {d} mm at ({:.3}, {:.3}); drilling cuts \
                          it at the tool's {d_tool} mm. Use a drill of the hole's diameter, or a \
                          pocket or helical operation",
                         p.x,
                         p.y,
-                        no = crate::curve_number(i)
+                        no = crate::contour_number(i)
                     ),
                 });
             }

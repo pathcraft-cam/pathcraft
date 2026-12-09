@@ -191,8 +191,8 @@ impl Strategy for Engrave {
                     code: code::UNREACHABLE,
                     pointer: format!("{op}/geometry"),
                     message: format!(
-                        "curve {no} has no length; it is not engraved",
-                        no = crate::curve_number(ci)
+                        "contour {no} has no length; it is not engraved",
+                        no = crate::contour_number(ci)
                     ),
                 });
                 continue;

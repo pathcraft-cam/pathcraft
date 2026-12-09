@@ -12,10 +12,10 @@
 //!   leaves out. Only the prompt's confirm button changes the job: one `job.edit` of the
 //!   operation's `geometry.select`, one undo step. The prompt is offered only while the
 //!   operation still selects the regions the message was about.
-//! * **Numbers.** The job file counts curves and regions from 0; the app and the engine's
-//!   messages count them from 1 ([`crate::labels::contour_number`]), and the app calls curves
-//!   contours. A card shows the message in the app's words ([`in_app_words`]); the prompt
-//!   numbers the job's indices as the editor does; the details keep the message as reported.
+//! * **Numbers.** The job file lists curves and regions by index, from 0; the app and the
+//!   engine's messages name contours and regions by number, from 1
+//!   ([`crate::labels::contour_number`]). A card shows the message as reported; the prompt
+//!   numbers the job's indices as the editor does.
 
 use crate::Shell;
 use crate::icons::Icon;
@@ -102,34 +102,6 @@ impl Reselect {
 pub struct Crossings {
     /// The change being asked about.
     pub ask: Option<Reselect>,
-}
-
-/// A message's text with curves named as the app names them: `curves 2 and 3` reads
-/// `contours 2 and 3`. The numbers are the engine's, which counts curves in messages from 1 as
-/// the app does (`pathcraft_strategy::curve_number`).
-pub fn in_app_words(text: &str) -> String {
-    let mut out: Vec<String> = Vec::new();
-    for word in text.split(' ') {
-        let bare = word.trim_end_matches([',', ';', ':', '.']);
-        let tail = word.get(bare.len()..).unwrap_or("");
-        let renamed = match bare {
-            "curve" => "contour",
-            "curves" => "contours",
-            "Curve" => "Contour",
-            "Curves" => "Contours",
-            _ => {
-                out.push(word.to_owned());
-                continue;
-            }
-        };
-        out.push(format!("{renamed}{tail}"));
-    }
-    out.join(" ")
-}
-
-/// Whether `m` is one of this module's messages, whose card shows the app's numbers.
-pub fn is_about_curves(m: &Message) -> bool {
-    m.code == CROSSING_CURVES || m.code == SELECT_OUTER_CURVES
 }
 
 /// The pointer into the job of a location in the open job (`job.get`) or in its file.

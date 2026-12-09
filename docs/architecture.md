@@ -384,9 +384,9 @@ workpiece frame. With a `regions` selection whose numbering does not depend on t
 curves, the diagnostic `select_outer_curves` names the outer curves of the selected regions; a
 front end may offer them, and nothing selects them for the user.
 
-A message that names a curve for a person counts from 1, as the desktop app numbers contours
-(`strategy::curve_number`): "curve 3" is `curves: [2]`. Every data field (`geometry.select`, a
-`curves` location) counts from 0.
+Two words keep two numberings apart. A **curve** index is data and counts from 0
+(`geometry.select`, a `curves` location). A **contour** number is what a message and the desktop
+app show a person and counts from 1 (`strategy::contour_number`): "contour 3" is `curves: [2]`.
 
 **Engraved text (D78, M5.4).** An `engrave` operation's geometry may be a `text` selection
 instead of a drawing's curves (additive, D27): its content, `font`, `size` (the cap height in

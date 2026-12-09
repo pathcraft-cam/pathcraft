@@ -239,7 +239,7 @@ fn an_open_curve_in_a_pockets_choice_is_an_error() {
     c.select = Selection::Curves(vec![0, 1]);
     let e = cut_area(&pocket(), &c).unwrap_err();
     assert_eq!(e.code, code::INVALID_VALUE);
-    assert!(e.message.contains("curve 2 is open"), "{}", e.message);
+    assert!(e.message.contains("contour 2 is open"), "{}", e.message);
 }
 
 #[test]

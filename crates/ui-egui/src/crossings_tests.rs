@@ -10,7 +10,6 @@ use crate::crossings::KEEP;
 use crate::crossings::QUESTION;
 use crate::crossings::Reselect;
 use crate::crossings::SELECT_OUTER;
-use crate::crossings::in_app_words;
 use crate::harness::Harness;
 use crate::harness::MemHost;
 use crate::harness::Queryable;
@@ -136,7 +135,7 @@ fn the_error_is_explained_as_a_drawing_to_correct_in_the_apps_numbers() {
     let error = &all[0];
     assert_eq!((error.severity, error.part_of), (Severity::Error, None));
     assert_eq!(error.headline(), "Shapes in the drawing overlap");
-    // The job counts curves 1 and 2; the message and the app number them 2 and 3, with the place
+    // The job lists curves 1 and 2; the message names contours 2 and 3 as the app does, with the place
     // in both frames, how many there are, and what selected them.
     let cause = error.cause();
     assert!(
@@ -155,7 +154,7 @@ fn the_error_is_explained_as_a_drawing_to_correct_in_the_apps_numbers() {
         error
             .details()
             .iter()
-            .any(|l| l.contains("curves 2 and 3 cross")),
+            .any(|l| l.contains("contours 2 and 3 cross")),
         "{:?}",
         error.details()
     );
@@ -177,7 +176,7 @@ fn the_error_is_explained_as_a_drawing_to_correct_in_the_apps_numbers() {
     );
     let cause = offer.cause();
     assert!(
-        cause.contains("contours 1 in place of regions 1") && cause.contains("2 contours inside"),
+        cause.contains("contours 1 in place of regions 1") && cause.contains("2 curves inside"),
         "{cause}"
     );
 }
@@ -352,26 +351,4 @@ fn only_a_region_selection_of_the_open_job_is_offered_another() {
     // Not once the job is closed.
     click(&mut h, "New job");
     assert!(h.state().reselect_of_message(&offer).is_none());
-}
-
-/// The engine's messages count curves from 1 as the app does; a card only says "contour".
-#[test]
-fn messages_read_in_the_apps_words() {
-    for (reported, shown) in [
-        (
-            "curves 2 and 3 cross or touch at (50, 25)",
-            "contours 2 and 3 cross or touch at (50, 25)",
-        ),
-        (
-            "Curve 1 crosses itself at (3, 4); curves: none",
-            "Contour 1 crosses itself at (3, 4); contours: none",
-        ),
-        (
-            "selecting curves 1, 5 in place of regions 1, 2 leaves out the 2 curves inside them.",
-            "selecting contours 1, 5 in place of regions 1, 2 leaves out the 2 contours inside them.",
-        ),
-        ("no number 7 changes", "no number 7 changes"),
-    ] {
-        assert_eq!(in_app_words(reported), shown);
-    }
 }

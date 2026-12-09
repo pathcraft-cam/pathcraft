@@ -129,8 +129,8 @@ pub enum Location {
     Job { pointer: String },
     /// Curves of a drawing, by their indices over every curve of it as the setup reads it
     /// (`geometry.select.curves`, counted from 0), and a place on them: a point in the
-    /// workpiece frame (mm). A message names the same curves from 1, as the desktop app
-    /// numbers them: its "curve 3" is `2` here.
+    /// workpiece frame (mm). A message names the same curves as contours, numbered from 1
+    /// as the desktop app numbers them: its "contour 3" is `2` here.
     Curves {
         /// The drawing's part id.
         #[serde(default, skip_serializing_if = "Option::is_none")]

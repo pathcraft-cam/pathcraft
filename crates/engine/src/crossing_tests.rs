@@ -78,7 +78,7 @@ fn overlapping_curves_are_refused_with_every_place_in_both_frames() {
     // The program's coordinates and the drawing's, the count, and what selected them.
     assert_eq!(
         e.message,
-        "curves 2 and 3 cross or touch at (50, 25) in the program's coordinates, (45, 20) in \
+        "contours 2 and 3 cross or touch at (50, 25) in the program's coordinates, (45, 20) in \
          the drawing (Y up), the first of 2 places where closed curves of the drawing cross or \
          touch; the operation selects regions, which every closed curve of the drawing bounds"
     );
@@ -102,7 +102,7 @@ fn overlapping_curves_are_refused_with_every_place_in_both_frames() {
     );
     assert_eq!(
         places[1].message,
-        "curves 2 and 3 cross or touch at (50, 35) in the program's coordinates, (45, 30) in \
+        "contours 2 and 3 cross or touch at (50, 35) in the program's coordinates, (45, 30) in \
          the drawing (Y up)"
     );
     // The plate's outer curve is offered in place of its region, as an info.
@@ -142,7 +142,7 @@ fn a_moved_drawing_gives_the_place_in_the_jobs_coordinates() {
     let e = run(&j, MACHINE).unwrap_err();
     assert!(
         e.message.starts_with(
-            "curves 2 and 3 cross or touch at (50, 25) in the program's coordinates, (55, 20) \
+            "contours 2 and 3 cross or touch at (50, 25) in the program's coordinates, (55, 20) \
              in the job's coordinates,"
         ),
         "{}",
