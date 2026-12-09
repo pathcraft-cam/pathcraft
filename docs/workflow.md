@@ -174,11 +174,11 @@ How the owner uses it:
    starts again when the pull request's CI run ends, and takes it once `gates (ubuntu-24.04)`
    is green (D96).
 2. Nothing else. The queue merges up to 5 labelled pull requests, in the order they were
-   labelled, onto `main` in the runner and runs the full gate on the result, as four jobs side
-   by side that each re-create that merged tree and check it is the same one (D96): the three
-   parts of `cargo xtask ci` (`--part checks`, `test`, `corpus`) and cargo deny. The batch is
-   green only when all four passed. A green batch lands
-   whole, in one push: the queue re-creates the same merges of the same heads onto the batch's
+   labelled, onto `main` in the runner and runs the full gate on the result, as six jobs side
+   by side that each re-create that merged tree and check it is the same one (D96): the parts
+   of `cargo xtask ci` (`--part checks`, `corpus`, and `cargo test` in three parts by test
+   binary, `test-a`, `test-b` and `test-c`) and cargo deny. The batch is green only when all
+   six passed. A green batch lands whole, in one push: the queue re-creates the same merges of the same heads onto the batch's
    base, checks that the tree is the one it tested, and pushes it to `main` without force, so
    `main` gets exactly the tested tree or nothing; GitHub then shows each pull request merged.
    Each one carries the commit status `merge-queue` (`batch <run> base <main> prs <numbers>`), a
@@ -192,7 +192,7 @@ How the owner uses it:
 
    A pull request that does not merge cleanly in the runner is dropped with a comment and loses
    its label.
-3. A batch is red as soon as one of the four jobs fails: the run stops the others and reports at
+3. A batch is red as soon as one of the six jobs fails: the run stops the others and reports at
    once. A red batch of several gives each pull request `queue-single`, and the following runs
    test them one at a time; nothing is needed from the owner. A pull request with
    `queue-failed` needs a fix: once its checks are green again, add `merge-queue`.

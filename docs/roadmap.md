@@ -33,7 +33,7 @@ available for a user account's private repository. The owner accepts that a part
 leaves intermediate states of `main` untested. A red `main` is fixed before any other work. `owner-paths` refuses a pull request that
 mixes the oracle's paths with other files (D35). While the repository is private, pull requests
 run Linux x86_64, Windows x86_64 and wasm, and `main` plus a nightly run cover the full Tier 1
-and Tier 2 matrix. The Linux jobs run on Ubicloud's runners (4 vCPU; 8 for the merge queue's `test` job, D96;
+and Tier 2 matrix. The Linux jobs run on Ubicloud's runners (4 vCPU; 8 for two of the merge queue's test jobs, D96;
 through the Ubicloud GitHub app), the Windows and macOS jobs on GitHub's; the check names stay those of GitHub's images.
 
 **Reduced CI (D46, temporary).** Until Actions minutes are available again, CI runs only the
