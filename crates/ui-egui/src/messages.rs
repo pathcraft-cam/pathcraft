@@ -540,12 +540,7 @@ impl Message {
     /// Why, in plain words: the message itself when it is plain, rounded for display, else
     /// the meaning of its code ([`pathcraft_engine::explain::cause`]).
     pub fn cause(&self) -> String {
-        let cause = pathcraft_engine::explain::cause(self.explanation(), &self.text);
-        // Curves and regions as the app numbers them ([`crate::crossings`]).
-        if crate::crossings::is_about_curves(self) {
-            return crate::crossings::in_app_numbers(&cause);
-        }
-        cause
+        pathcraft_engine::explain::cause(self.explanation(), &self.text)
     }
 
     /// The folded details: everything the headline and cause leave out, so nothing is lost

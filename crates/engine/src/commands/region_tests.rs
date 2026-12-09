@@ -277,7 +277,7 @@ fn an_open_contour_in_a_pocket_is_the_error_its_calculation_gives() {
         )
         .unwrap_err();
     assert_eq!(e.code, code::INVALID_VALUE);
-    assert!(e.message.contains("curve 1 is open"), "{}", e.message);
+    assert!(e.message.contains("contour 2 is open"), "{}", e.message);
     // The square alone is a pocket; the open line as a profile on it, a slot.
     let v = r
         .invoke(

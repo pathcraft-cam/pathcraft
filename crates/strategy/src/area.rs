@@ -157,7 +157,10 @@ pub fn cut_area(kind: &OpKind, ctx: &Context) -> Result<CutArea, StrategyError> 
                             severity: Severity::Warning,
                             code: code::INVALID_VALUE,
                             pointer: format!("{op}/geometry"),
-                            message: format!("the band the tool sweeps along curve {i}: {e}"),
+                            message: format!(
+                                "the band the tool sweeps along contour {no}: {e}",
+                                no = crate::contour_number(i)
+                            ),
                         }),
                     }
                 }

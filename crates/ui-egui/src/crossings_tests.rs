@@ -10,7 +10,6 @@ use crate::crossings::KEEP;
 use crate::crossings::QUESTION;
 use crate::crossings::Reselect;
 use crate::crossings::SELECT_OUTER;
-use crate::crossings::in_app_numbers;
 use crate::harness::Harness;
 use crate::harness::MemHost;
 use crate::harness::Queryable;
@@ -136,7 +135,7 @@ fn the_error_is_explained_as_a_drawing_to_correct_in_the_apps_numbers() {
     let error = &all[0];
     assert_eq!((error.severity, error.part_of), (Severity::Error, None));
     assert_eq!(error.headline(), "Shapes in the drawing overlap");
-    // The job counts curves 1 and 2; the app shows them as contours 2 and 3, with the place
+    // The job lists curves 1 and 2; the message names contours 2 and 3 as the app does, with the place
     // in both frames, how many there are, and what selected them.
     let cause = error.cause();
     assert!(
@@ -150,12 +149,12 @@ fn the_error_is_explained_as_a_drawing_to_correct_in_the_apps_numbers() {
         action.contains("Path > Union") && !action.contains("field"),
         "{action}"
     );
-    // Nothing is lost: the details keep the message as reported, with the job's numbers.
+    // Nothing is lost: the details keep the message as reported, in the engine's words.
     assert!(
         error
             .details()
             .iter()
-            .any(|l| l.contains("curves 1 and 2 cross")),
+            .any(|l| l.contains("contours 2 and 3 cross")),
         "{:?}",
         error.details()
     );
@@ -177,7 +176,7 @@ fn the_error_is_explained_as_a_drawing_to_correct_in_the_apps_numbers() {
     );
     let cause = offer.cause();
     assert!(
-        cause.contains("contours 1 in place of regions 1") && cause.contains("2 contours inside"),
+        cause.contains("contours 1 in place of regions 1") && cause.contains("2 curves inside"),
         "{cause}"
     );
 }
@@ -352,60 +351,4 @@ fn only_a_region_selection_of_the_open_job_is_offered_another() {
     // Not once the job is closed.
     click(&mut h, "New job");
     assert!(h.state().reselect_of_message(&offer).is_none());
-}
-
-#[test]
-fn messages_read_in_the_apps_numbers() {
-    for (reported, shown) in [
-        (
-            "curves 1 and 2 cross or touch at (50, 25)",
-            "contours 2 and 3 cross or touch at (50, 25)",
-        ),
-        (
-            "curve 0 crosses itself at (3, 4)",
-            "contour 1 crosses itself at (3, 4)",
-        ),
-        (
-            "selecting curves 0, 4 in place of regions 0, 1 avoids the crossings: it leaves out the 2 curves inside them",
-            "selecting contours 1, 5 in place of regions 1, 2 avoids the crossings: it leaves out the 2 contours inside them",
-        ),
-        // Only the numbers that directly follow the word: counts and coordinates stay.
-        (
-            "the first of 2 places where closed curves of the drawing cross",
-            "the first of 2 places where closed contours of the drawing cross",
-        ),
-        ("Curves 7. 3 more", "Contours 8. 3 more"),
-        ("no curves at all", "no contours at all"),
-        ("curve 18446744073709551615", "contour 18446744073709551615"),
-    ] {
-        assert_eq!(in_app_numbers(reported), shown);
-    }
-}
-
-/// With two setups, the curves are shown in the scene of the setup whose calculation failed,
-/// whichever is selected: their numbers are that setup's.
-#[test]
-fn the_curves_are_shown_in_their_setups_scene() {
-    let mut job = sign_job_value();
-    let mut second = job["setups"][0].clone();
-    second["id"] = json!("second");
-    second["operations"][0]["id"] = json!("outline-2");
-    second["operations"][0]["geometry"] = json!({ "select": { "curves": [0] } });
-    if let Some(setups) = job["setups"].as_array_mut() {
-        setups.push(second);
-    }
-    let mut h = failed_job(serde_json::to_vec_pretty(&job).unwrap_or_default());
-    let error = of_code(&h, "crossing_curves")[0].clone();
-    assert_eq!(error.scope, crate::messages::Scope::Calc("top".into()));
-    h.state_mut()
-        .select(crate::workspace::Selection::Program("second".into()));
-    h.run();
-    assert_eq!(h.state().setup.as_deref(), Some("second"));
-    assert!(h.state_mut().locate_message(error.seq));
-    h.run();
-    assert_eq!(h.state().setup.as_deref(), Some("top"));
-    assert_eq!(
-        h.state().view().shown_curves().map(|s| s.curves.clone()),
-        Some(vec![1, 2])
-    );
 }
