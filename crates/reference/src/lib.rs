@@ -15,6 +15,9 @@
 //! outline ([`carve`]), never from the medial axis the strategy follows, and setups with one mesh
 //! through [`terrain`].
 //!
+//! A `thread` operation is read as data ([`thread::setup_threads`]): each thread's axis, profile,
+//! Z range and phase, which the engine hands the oracle (docs/oracle.md §2c item 4).
+//!
 //! Like the oracle, this crate is an owner path (AGENTS.md, "Parallel agents"; docs/oracle.md,
 //! "Enforcement"), at L4½ with an allow-list of dependencies.
 #![forbid(unsafe_code)]
@@ -34,6 +37,7 @@ pub mod select;
 mod sloped;
 pub mod tabs;
 pub mod terrain;
+pub mod thread;
 
 use derive::Cut;
 use derive::Removal;
@@ -53,6 +57,8 @@ pub mod code {
     pub const UNSUPPORTED: &str = "unsupported";
     pub const UNKNOWN_REFERENCE: &str = "unknown_reference";
     pub const TOO_LARGE: &str = "too_large";
+    pub const UNSUPPORTED_AXIS_MODE: &str = "unsupported_axis_mode";
+    pub const NOTHING_TO_CUT: &str = "nothing_to_cut";
     /// Closed curves that cross or touch where they must not; the strategies' code of the same
     /// name (`pathcraft_strategy::code::CROSSING_CURVES`, #470), written here as a literal
     /// since the reference does not depend on the strategies.
