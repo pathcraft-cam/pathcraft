@@ -1,6 +1,36 @@
 use super::*;
 use crate::thread::MillData;
 
+/// A closed box with outward-facing triangles.
+fn solid_box(min: Vec3, max: Vec3) -> crate::solid::Bvh {
+    let c = |i: usize| {
+        Vec3::new(
+            if i & 1 == 0 { min.x } else { max.x },
+            if i & 2 == 0 { min.y } else { max.y },
+            if i & 4 == 0 { min.z } else { max.z },
+        )
+    };
+    let verts: Vec<Vec3> = (0..8).map(c).collect();
+    let tris = vec![
+        [0, 2, 1],
+        [1, 2, 3],
+        [4, 5, 6],
+        [5, 7, 6],
+        [0, 1, 4],
+        [1, 5, 4],
+        [2, 6, 3],
+        [3, 6, 7],
+        [0, 4, 2],
+        [2, 4, 6],
+        [1, 3, 5],
+        [3, 7, 5],
+    ];
+    match pathcraft_mesh::Mesh::new(verts, tris) {
+        Ok(m) => crate::solid::Bvh::new(&m),
+        Err(e) => panic!("{e}"),
+    }
+}
+
 /// The value of an option a test expects to hold one (the crate denies `unwrap`).
 fn some<T>(o: Option<T>) -> T {
     match o {
@@ -163,12 +193,15 @@ fn the_screw_search_decides_as_the_plain_one() {
             section: &section,
             dk: 0.0,
             c: screw_rise(&t),
+            off: 0.0,
+            shift: 0.0,
         };
         let plain = WallMove {
             t: &t,
             tip,
             section: &section,
             reach: 2.0,
+            shift: 0.0,
         };
         let mut a = None;
         let mut b = None;
@@ -195,11 +228,13 @@ fn a_sharp_tooth_pushed_into_a_face_measures_its_flanks() {
     let c0 = 0.6 * m::tan(std::f64::consts::PI / 6.0);
     // A wall x = 5 facing −X (a triangle below the shank's reach), the tooth's crest pushed
     // 0.04 past it.
+    // Facing −X, toward the tool, on a block of material behind it.
     let tri = [
         Vec3::new(5.0, -4.0, -2.0),
-        Vec3::new(5.0, 4.0, -2.0),
         Vec3::new(5.0, 0.0, 2.0),
+        Vec3::new(5.0, 4.0, -2.0),
     ];
+    let bvh = solid_box(Vec3::new(5.0, -4.0, -2.0), Vec3::new(10.0, 4.0, 2.0));
     let tip = Tip {
         path: MillPath::Line([2.0, 0.0, -c0], [5.0 - 1.6 + 0.04, 0.0, -c0]),
     };
@@ -208,7 +243,10 @@ fn a_sharp_tooth_pushed_into_a_face_measures_its_flanks() {
         tip,
         section: &section,
         threads: &[],
+        bvh: &bvh,
         reach: 2.0,
+        skin: None,
+        end: None,
     };
     // Past a limit of 0.019 it is a gouge at the push's apex; under 0.021 it is none.
     let mut best = None;
@@ -236,11 +274,13 @@ fn the_mesh_inside_a_threads_ring_is_not_kept() {
     let t = [spec()];
     let r1 = 0.5 * t[0].minor_d();
     // A strip of the bore at +X, from z = −3 to 0.
+    // Facing −X, toward the axis, on material behind it.
     let tri = [
         Vec3::new(r1, -0.2, -3.0),
-        Vec3::new(r1, 0.2, -3.0),
         Vec3::new(r1, 0.0, 0.0),
+        Vec3::new(r1, 0.2, -3.0),
     ];
+    let bvh = solid_box(Vec3::new(r1, -0.2, -3.0), Vec3::new(r1 + 5.0, 0.2, 0.0));
     // The crest deep in the groove at +X, past the bore.
     let c0 = 0.0625 + 0.6 * m::tan(std::f64::consts::PI / 6.0);
     let tip = Tip {
@@ -251,7 +291,10 @@ fn the_mesh_inside_a_threads_ring_is_not_kept() {
         tip,
         section: &section,
         threads: &t,
+        bvh: &bvh,
         reach: 2.0,
+        skin: None,
+        end: None,
     };
     let mut best = None;
     let mut budget = MOVE_EVALS;
@@ -274,4 +317,428 @@ fn the_hull_distance_ignores_triangles_without_area() {
     assert_eq!(hull_distance(&q), 0.0);
     let line = [(3.0, -1.0), (3.0, 1.0), (3.0, 0.0), (3.0, 0.5)];
     assert_eq!(hull_distance(&line), 3.0);
+}
+
+/// A helix whose centre the post rounded off the thread's axis (3 decimals: up to about
+/// 0.003 mm) is fitted to the screw, the depth grown by how far the tool strays from the fit,
+/// which bounds the real depth everywhere; one further off than `tol/4` is not fitted (the
+/// plain search takes it).
+#[test]
+fn a_helix_rounded_off_the_axis_is_fitted_to_the_screw() {
+    let t = spec();
+    let tol = 0.01;
+    let h = |cx: f64, cy: f64| Helix {
+        cx,
+        cy,
+        e: 1.4,
+        alpha0: -0.1,
+        sweep: 1.54,
+        z0: -2.0,
+        k: 1.0 / TAU,
+    };
+    assert!(screw_fit(&h(0.011, 0.0), &t, tol).is_none());
+    // 0.005 off: the radius strays by about 0.0035, past tol/4.
+    assert!(screw_fit(&h(0.0035, -0.0035), &t, tol).is_none());
+    let shape = mill(Some(0.125), None, 1, None);
+    let section = Section::new(&shape);
+    for (cx, cy) in [
+        (0.0, 0.0),
+        (0.001, 0.0),
+        (0.002, -0.002),
+        (-0.0015, 0.002),
+        (-0.002, -0.002),
+    ] {
+        let real = h(cx, cy);
+        let (fit, stray) = some(screw_fit(&real, &t, tol));
+        let off = hypot(cx, cy);
+        assert!(stray <= 0.25 * tol, "{cx} {cy}: {stray}");
+        // The stray is well under the centre's offset (the radius varies by a fraction of it).
+        assert!(
+            stray <= 0.8 * off + 1e-6,
+            "{cx} {cy}: {stray} against {off}"
+        );
+        let tip = Tip {
+            path: MillPath::Helix(real, 0.0),
+        };
+        let screw = WallScrew {
+            t: &t,
+            h: fit,
+            section: &section,
+            dk: fit.k * fit.sweep.abs() / fit.sweep - screw_rise(&t),
+            c: screw_rise(&t),
+            off: stray,
+            shift: 0.0,
+        };
+        // Every real tool position lies within the stray of the fitted helix's position at the
+        // same polar angle.
+        let fit_tip = Tip {
+            path: MillPath::Helix(fit, 0.0),
+        };
+        for i in 0..=200 {
+            let u = f64::from(i) / 200.0;
+            let q = tip.at(u);
+            let ang = m::atan2(q[1], q[0]);
+            let mut v = (ang - fit.alpha0) / fit.sweep;
+            // The real polar angle unwrapped onto the fit's sweep.
+            while v < -0.5 {
+                v += TAU / fit.sweep.abs();
+            }
+            while v > 1.5 {
+                v -= TAU / fit.sweep.abs();
+            }
+            let v = v.clamp(0.0, 1.0);
+            let f = fit_tip.at(v);
+            let d = hypot(hypot(q[0] - f[0], q[1] - f[1]), q[2] - f[2]);
+            assert!(d <= stray + 1e-9, "{cx} {cy} u {u}: {d} > {stray}");
+        }
+        let _ = screw;
+    }
+}
+
+/// Skin triangles (review of #512, S3/S4): a bore facet inside an internal thread's minor
+/// radius facing the axis is one, within the thread's Z range; a floor, a facet facing away
+/// from the axis, one outside the Z range and one far inside the bore are not. Outside an
+/// external thread's major radius a facet facing away from the axis is one. Left- and
+/// right-hand threads alike.
+#[test]
+fn skin_triangles_face_the_thread_across_its_skin() {
+    let r = 0.5 * spec().minor_d() - 0.0087;
+    // A vertical facet at x = r, its outward normal −X (toward the axis).
+    let facing = |x: f64, z0: f64, z1: f64| {
+        [
+            Vec3::new(x, -0.1, z0),
+            Vec3::new(x, 0.0, z1),
+            Vec3::new(x, 0.1, z0),
+        ]
+    };
+    for hand in [crate::thread::Hand::Right, crate::thread::Hand::Left] {
+        let t = [ThreadSpec { hand, ..spec() }];
+        let sk = Skin::of(&facing(r, -2.0, -1.0), &t, 0.01);
+        let sk = some(sk);
+        assert!(sk.holds([r, 0.0, -1.5]));
+        assert!(!sk.holds([r, 0.0, 0.5]), "above the Z range");
+        assert!(!sk.holds([r - 0.02, 0.0, -1.5]), "inside the skin");
+        // The same facet facing away from the axis (its vertices reversed).
+        let f = facing(r, -2.0, -1.0);
+        assert!(Skin::of(&[f[0], f[2], f[1]], &t, 0.01).is_none());
+        // Above the thread, deep inside the bore, a floor.
+        assert!(Skin::of(&facing(r, 1.0, 2.0), &t, 0.01).is_none());
+        assert!(Skin::of(&facing(r - 0.5, -2.0, -1.0), &t, 0.01).is_none());
+        let floor = [
+            Vec3::new(r, -0.1, -2.0),
+            Vec3::new(r, 0.1, -2.0),
+            Vec3::new(r - 0.1, 0.0, -2.0),
+        ];
+        assert!(Skin::of(&floor, &t, 0.01).is_none());
+    }
+    // An external thread: a facet 0.005 outside its major radius, facing away from the axis.
+    let ext = [ThreadSpec {
+        kind: crate::thread::ThreadKind::External,
+        ..spec()
+    }];
+    let x = 0.5 * ext[0].major_d + 0.005;
+    let f = facing(x, -2.0, -1.0);
+    let sk = some(Skin::of(&[f[0], f[2], f[1]], &ext, 0.01));
+    assert!(sk.holds([x, 0.0, -1.5]));
+    assert!(Skin::of(&f, &ext, 0.01).is_none());
+}
+
+/// A box's convex edge is judged by its depth, not a witness (review of #512, B2): a flat-
+/// crested tooth sweeping along a 90° edge 0.016 deep along the bisector (0.0113 deep in the
+/// part by the rays' measure) puts the edge's points 0.016 deep in the tool, past the limit,
+/// with or without a thread nearby.
+#[test]
+fn a_box_edge_cut_past_the_limit_is_a_gouge() {
+    let shape = mill(Some(0.125), None, 1, None);
+    let section = Section::new(&shape);
+    let bvh = solid_box(Vec3::new(5.0, 5.0, -4.0), Vec3::new(8.0, 8.0, 0.0));
+    let c0 = 0.0625 + 0.6 * m::tan(std::f64::consts::PI / 6.0);
+    // The tooth's crest circle (radius 1.6) reaches 0.016 past the edge x = y = 5 along the
+    // bisector, its centre plane at z = −2; it sweeps 0.4 mm along the edge.
+    let k = (1.6 - 0.016) / std::f64::consts::SQRT_2;
+    let (cx, cy) = (5.0 - k, 5.0 - k);
+    let tip = Tip {
+        path: MillPath::Line([cx, cy, -2.2 - c0], [cx, cy, -1.8 - c0]),
+    };
+    // The two faces at the edge: x = 5 (normal −X) and y = 5 (normal −Y).
+    let faces = [
+        [
+            Vec3::new(5.0, 5.0, -4.0),
+            Vec3::new(5.0, 5.0, 0.0),
+            Vec3::new(5.0, 6.0, -4.0),
+        ],
+        [
+            Vec3::new(5.0, 5.0, -4.0),
+            Vec3::new(6.0, 5.0, -4.0),
+            Vec3::new(5.0, 5.0, 0.0),
+        ],
+    ];
+    let far = [ThreadSpec {
+        axis_point: [20.0, 20.0, 0.0],
+        ..spec()
+    }];
+    for threads in [&[][..], &far[..]] {
+        let mut best = None;
+        let mut budget = MOVE_EVALS;
+        for tri in faces {
+            let pr = TriMove {
+                tri,
+                tip,
+                section: &section,
+                threads,
+                bvh: &bvh,
+                reach: 2.0,
+                skin: Skin::of(&tri, threads, 0.01),
+                end: None,
+            };
+            assert!(search(&pr, 0.0, 0.01, &mut best, &mut budget));
+        }
+        let d = some(best).0;
+        assert!(d > 0.01, "{d}");
+    }
+}
+
+/// The witness's certificate (module docs, "The witness"): on a right- and a left-hand M6
+/// thread, the correct helix (its flanks the lead angle's 0.007 mm into the wall) holds it,
+/// and so does one 0.003 mm wider (0.0085 mm into the flank); one 0.008 mm wider (0.011 mm,
+/// past `tol.gouge`) and one 0.03 mm wider (its crest past the offset at the root) do not.
+#[test]
+fn the_certificate_holds_off_the_offset_wall() {
+    let shape = mill(Some(0.125), None, 1, None);
+    let section = Section::new(&shape);
+    let c0 = 0.0625 + 0.6 * m::tan(std::f64::consts::PI / 6.0);
+    for hand in [crate::thread::Hand::Right, crate::thread::Hand::Left] {
+        let t = ThreadSpec { hand, ..spec() };
+        let rise = screw_rise(&t);
+        for (widen, holds) in [(0.0, true), (0.003, true), (0.008, false), (0.03, false)] {
+            let h = Helix {
+                cx: 0.0,
+                cy: 0.0,
+                e: 1.4 + widen,
+                alpha0: 0.0,
+                sweep: if rise > 0.0 { 1.0 } else { -1.0 },
+                z0: -1.5 - c0,
+                k: rise.abs(),
+            };
+            let mv = MillMove {
+                tool: 2,
+                path: MillPath::Helix(h, 0.0),
+                tag: 1,
+            };
+            let mut budget = MOVE_EVALS;
+            let ok = certified(&mv, &t, &section, 2.0, 0.0, 0.01, false, &mut budget);
+            assert!(budget > 0, "{hand:?} {widen}: passed the budget");
+            assert_eq!(ok, holds, "{hand:?} {widen}");
+        }
+    }
+}
+
+/// The witness counts only the chord of its line inside the tool at that instant (review of
+/// #512, point 1): a flat crest at θ = 0, z = −1 reaching `reach` past the minor radius, in
+/// front of a bore 0.0087 mm inside it. The tool's section at one height is a disc, so the
+/// horizontal line meets it in one chord from the bore point; past the chord the crest's
+/// material runs on, but it is not counted: the witness is the cut crest's depth (`reach`,
+/// within a sample step), or the skin's where that is deeper (by the rays' measure a skin
+/// point lies at most half the skin from the bore or the wall, 0.00435 mm).
+#[test]
+fn the_witness_counts_the_chord_inside_the_tool_only() {
+    let shape = mill(Some(0.125), None, 1, None);
+    let section = Section::new(&shape);
+    let t = [spec()];
+    let r1 = 0.5 * t[0].minor_d();
+    let r = r1 - 0.0087;
+    let tri = [
+        Vec3::new(r, -0.1, -1.1),
+        Vec3::new(r, 0.0, -0.9),
+        Vec3::new(r, 0.1, -1.1),
+    ];
+    // Material everywhere outside the bore (the mesh decides only the skin here).
+    let bvh = solid_box(Vec3::new(r, -4.0, -3.0), Vec3::new(r + 5.0, 4.0, 0.0));
+    let c0 = 0.0625 + 0.6 * m::tan(std::f64::consts::PI / 6.0);
+    for reach in [0.004, 0.02] {
+        let q = [r1 + reach - 1.6, 0.0, -1.0 - c0];
+        let tip = Tip {
+            path: MillPath::Line(q, q),
+        };
+        let pr = TriMove {
+            tri,
+            tip,
+            section: &section,
+            threads: &t,
+            bvh: &bvh,
+            reach: 2.0,
+            skin: Skin::of(&tri, &t, 0.01),
+            end: None,
+        };
+        let sk = some(pr.skin);
+        let y = [r, 0.0, -1.0];
+        assert!(sk.holds(y));
+        let mut budget = MOVE_EVALS;
+        let w = witness(&sk, &pr, y, 1.0, q, &mut budget);
+        let want = reach.max(0.5 * 0.0087);
+        assert!(
+            (w - want).abs() <= 1e-3,
+            "{reach}: witness {w} against {want}"
+        );
+    }
+}
+
+/// The thread's end face over the skin band is left to the rays, and only it (review of #512):
+/// a horizontal triangle at the thread's top, `z_hi`, within the band is not kept; the same
+/// triangle as a step inside the Z range is, and a flat crest pushed 0.0105 mm down into it is
+/// a gouge by its depth.
+#[test]
+fn only_the_thread_end_face_over_the_skin_band_is_left_to_the_rays() {
+    let shape = mill(Some(0.125), None, 1, None);
+    let section = Section::new(&shape);
+    let t = [spec()];
+    let r1 = 0.5 * t[0].minor_d();
+    let c0 = 0.0625 + 0.6 * m::tan(std::f64::consts::PI / 6.0);
+    // A horizontal triangle facing up at height z over x in [r1 − 0.01, r1 − 0.002] by y in ±0.1.
+    let step = |z: f64| {
+        [
+            Vec3::new(r1 - 0.01, -0.1, z),
+            Vec3::new(r1 - 0.002, -0.1, z),
+            Vec3::new(r1 - 0.006, 0.1, z),
+        ]
+    };
+    for (z, kept) in [(0.0, false), (-1.5, true)] {
+        let tri = step(z);
+        let end = end_face(&tri, &t, 0.01);
+        assert_eq!(end.is_some(), !kept, "{z}");
+        // The crest flat's top 0.0105 below the face, the tool's axis 1.6 mm short of the band.
+        let x = r1 - 0.006 - 1.0;
+        let tip = z - 0.0105 - c0 - 0.0625;
+        let pr = TriMove {
+            tri,
+            tip: Tip {
+                path: MillPath::Line([x, 0.0, z + 1.0], [x, 0.0, tip]),
+            },
+            section: &section,
+            threads: &t,
+            bvh: &solid_box(Vec3::new(r1 - 0.01, -0.1, z - 1.0), Vec3::new(r1, 0.1, z)),
+            reach: 2.0,
+            skin: Skin::of(&tri, &t, 0.01),
+            end,
+        };
+        let mut best = None;
+        let mut budget = MOVE_EVALS;
+        assert!(search(&pr, 0.0, 0.01, &mut best, &mut budget));
+        assert_eq!(best.is_some_and(|b| b.0 > 0.01), kept, "{z}: {best:?}");
+    }
+}
+
+/// The cap prunes only points that have a witness (review of #512, S5). A facet in the band at
+/// z = −1.5, its normal 59° from the horizontal and turned off the radial so that the face's
+/// radial component crosses `SKIN_COS` inside it: some of its points have a witness and some
+/// count their depth. Wherever the cap prunes a cell, every point sampled in it has a witness;
+/// and a flat crest 0.015 mm into the facet, with the certificate holding, is a gouge by the
+/// depth of the points that have none.
+#[test]
+fn the_cap_prunes_only_points_with_a_witness() {
+    let t = [spec()];
+    let r1 = 0.5 * t[0].minor_d();
+    let rp = r1 - 0.005;
+    let p = Vec3::new(rp, 0.0, -1.5);
+    let tilt = m::deg_to_rad(59.0);
+    // The radial component at the centroid a hair over 1/2.
+    let phi = m::acos(0.50005 / m::cos(tilt));
+    let inward = Vec3::new(
+        m::cos(tilt) * m::cos(phi),
+        m::cos(tilt) * m::sin(phi),
+        m::sin(tilt),
+    );
+    // Two directions in the facet's plane, and a triangle about p 0.008 mm across.
+    let u = inward.cross(Vec3::new(0.0, 0.0, 1.0));
+    let u = u * (1.0 / u.length());
+    let w = inward.cross(u);
+    let a = 0.004;
+    let mut tri = [p + u * a, p + w * a, p - u * a - w * a];
+    // Outward normal −inward: (b − a) × (c − a) must point along −inward.
+    if (tri[1] - tri[0]).cross(tri[2] - tri[0]).dot(inward) > 0.0 {
+        tri.swap(1, 2);
+    }
+    let shape = mill(Some(0.125), None, 1, None);
+    let section = Section::new(&shape);
+    let c0 = 0.0625 + 0.6 * m::tan(std::f64::consts::PI / 6.0);
+    let q = [rp + 0.015 - 1.6, 0.0, -1.5 - c0];
+    let bvh = solid_box(Vec3::new(rp, -1.0, -3.0), Vec3::new(rp + 1.0, 1.0, 0.0));
+    let mut sk = some(Skin::of(&tri, &t, 0.01));
+    sk.certified = true;
+    let pr = TriMove {
+        tri,
+        tip: Tip {
+            path: MillPath::Line(q, q),
+        },
+        section: &section,
+        threads: &t,
+        bvh: &bvh,
+        reach: 2.0,
+        skin: Some(sk),
+        end: None,
+    };
+    // The facet straddles the threshold.
+    let held: Vec<bool> = tri.iter().map(|v| sk.holds([v.x, v.y, v.z])).collect();
+    assert!(held.contains(&true) && held.contains(&false), "{held:?}");
+    for n in [1, 2, 4, 8, 16, 32] {
+        let h = 0.5 / f64::from(n);
+        for i in 0..n {
+            for j in 0..n {
+                let c = [(2 * i + 1) as f64 * h, (2 * j + 1) as f64 * h];
+                if skin_cap(&sk, &pr, c, [h, h]).is_none() {
+                    continue;
+                }
+                for k in 0..=4 {
+                    for l in 0..=4 {
+                        let x = [
+                            c[0] - h + f64::from(k) * 0.5 * h,
+                            c[1] - h + f64::from(l) * 0.5 * h,
+                        ];
+                        assert!(sk.holds(pr.point(x)), "{n} {c:?} {x:?}");
+                    }
+                }
+            }
+        }
+    }
+    let mut best = None;
+    let mut budget = MOVE_EVALS;
+    assert!(search(&pr, 0.0, 0.01, &mut best, &mut budget));
+    assert!(best.is_some_and(|b| b.0 > 0.01), "{best:?}");
+}
+
+/// An upward ledge at the thread's bottom, `z_lo` (material below, outside the Z range), is an
+/// end face too (review of #512, nit): a horizontal triangle facing up at z = −3 over the skin
+/// band is left to the rays; the same triangle a hair above `z_lo` is not.
+#[test]
+fn an_upward_ledge_at_the_threads_bottom_is_an_end_face() {
+    let t = [spec()];
+    let r1 = 0.5 * t[0].minor_d();
+    let ledge = |z: f64| {
+        [
+            Vec3::new(r1 - 0.01, -0.1, z),
+            Vec3::new(r1 - 0.002, -0.1, z),
+            Vec3::new(r1 - 0.006, 0.1, z),
+        ]
+    };
+    let at = ledge(-3.0);
+    // Facing up: its outward normal is +Z.
+    assert!((at[1] - at[0]).cross(at[2] - at[0]).z > 0.0);
+    assert!(end_face(&at, &t, 0.01).is_some());
+    assert!(end_face(&ledge(-3.0 + 1e-6), &t, 0.01).is_none());
+    let shape = mill(Some(0.125), None, 1, None);
+    let section = Section::new(&shape);
+    let bvh = solid_box(Vec3::new(r1 - 0.01, -0.1, -4.0), Vec3::new(r1, 0.1, -3.0));
+    let pr = TriMove {
+        tri: at,
+        tip: Tip {
+            path: MillPath::Line([0.0; 3], [0.0; 3]),
+        },
+        section: &section,
+        threads: &t,
+        bvh: &bvh,
+        reach: 2.0,
+        skin: None,
+        end: end_face(&at, &t, 0.01),
+    };
+    assert!(pr.kept_u([0.5, 0.5]).is_none());
 }
