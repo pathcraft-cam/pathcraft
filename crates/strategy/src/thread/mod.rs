@@ -29,7 +29,10 @@
 //! exactly when (counter-clockwise) equals (right-handed). The tooth's centre planes sweep from
 //! the lowest tooth's to the thread's top (`heights.top`, default the stock top), at least one
 //! full turn (a multi-form tool covers the length of its teeth in that turn, its shorter
-//! climb). The passes split the radial depth evenly, from the tool's crest on the hole or boss
+//! climb). The thread's profile is whole up to its top at every angle, so the grooves centred
+//! above the top reach below it: with air above the top (`heights.top` at or above the stock
+//! top) the top tooth's centre plane runs on to half a pitch above it, cutting them at full
+//! depth; with material above it the helix stops at the top, which it must not cut past. The passes split the radial depth evenly, from the tool's crest on the hole or boss
 //! to the full depth.
 //!
 //! **Leads.** A pass's helix runs at full depth from the bottom, where the tip passes
@@ -79,6 +82,10 @@ pub const MAX_POINTS: usize = 2_000_000;
 /// How far (mm) a drawn hole may be narrower than the minor diameter, or a boss wider than the
 /// major diameter, and still be taken for it: a drawing's rounding, not a different size.
 pub const SIZE_FIT: f64 = 0.01;
+/// How far (mm) below the stock top the thread's top may lie and still count as having air
+/// above it.
+const TOP_AIR: f64 = 1e-9;
+
 /// The room (mm) between the boss and the tool's crest where an outside lead starts.
 pub const LEAD_CLEARANCE: f64 = 0.5;
 /// The form angle (degrees) of an ISO metric thread, and how far a tool's may differ from it.
@@ -773,8 +780,15 @@ impl Strategy for Thread {
                 };
                 let dz_lead = slope * std::f64::consts::PI * lead_r;
                 // The helix, at least one turn, from the tip at `bottom` until the top tooth's
-                // centre plane reaches the thread's top.
-                let rise = (top - top_crest - bottom).max(p);
+                // centre plane reaches the thread's top; with air above it (the top at or above
+                // the stock top), half a pitch beyond, so the grooves centred above the top are
+                // cut at full depth down to it and the last cut is in air.
+                let beyond = if top >= ctx.stock.max.z - TOP_AIR {
+                    p / 2.0
+                } else {
+                    0.0
+                };
+                let rise = (top + beyond - top_crest - bottom).max(p);
                 let turns = rise / p;
                 if !(turns.is_finite() && turns <= MAX_TURNS) {
                     return err(

@@ -179,7 +179,7 @@ fn the_turning_sense_and_direction_follow_side_hand_and_cut_direction() {
 
 /// The checks every chain of a thread plan passes: one bend and one feed factor per move, the
 /// arcs' ends on their circles, nothing below `heights.bottom`, and the last move straight up to
-/// the stock top.
+/// the stock top unless it ends above it (a helix run on past an open top).
 fn check_chain(ch: &Chain, bottom: f64) {
     assert_eq!(ch.bends.len() + 1, ch.points.len());
     assert_eq!(ch.feed_scale.len() + 1, ch.points.len());
@@ -199,12 +199,15 @@ fn check_chain(ch: &Chain, bottom: f64) {
         "the tip reaches the bottom: {lowest}"
     );
     let n = ch.points.len();
-    assert_eq!(ch.bends[n - 2], Bend::Straight);
-    assert_eq!(ch.points[n - 1].z, ch.material_top);
-    assert_eq!(
-        (ch.points[n - 1].x, ch.points[n - 1].y),
-        (ch.points[n - 2].x, ch.points[n - 2].y)
-    );
+    assert!(ch.points[n - 1].z >= ch.material_top);
+    if ch.points[n - 2].z < ch.material_top {
+        assert_eq!(ch.bends[n - 2], Bend::Straight);
+        assert_eq!(ch.points[n - 1].z, ch.material_top);
+        assert_eq!(
+            (ch.points[n - 1].x, ch.points[n - 1].y),
+            (ch.points[n - 2].x, ch.points[n - 2].y)
+        );
+    }
 }
 
 /// The helix of a chain: the moves about the thread's axis, (20, 20), at radius `c`.
@@ -239,10 +242,10 @@ fn an_internal_right_hand_climb_thread_rises_counter_clockwise_one_pitch_per_tur
         (full_depth_radius(&profile, ThreadSide::Internal, 2.4, profile.h / 8.0) - full).abs()
             < 1e-12
     );
-    // It enters and leaves on the hole's axis.
+    // It enters and leaves on the hole's axis (leaving above the open top, with no move up).
     assert_eq!((ch.points[0].x, ch.points[0].y), (20.0, 20.0));
     let n = ch.points.len();
-    assert!((dist(ch.points[n - 2])).abs() < 1e-9);
+    assert!((dist(ch.points[n - 1])).abs() < 1e-9);
     let h = helix(ch, full);
     assert!(h.len() >= 4, "{}", h.len());
     let mut turned = 0.0;
@@ -417,8 +420,16 @@ fn a_multi_form_tool_covers_its_teeth_in_one_turn() {
     let ch = &plan.toolpath.chains[0];
     check_chain(ch, -4.0);
     let h = helix(ch, 0.6);
+    // From the bottom until the top tooth's centre plane is half a pitch above the open top
+    // (0), at least one turn.
+    let form = c.tool.cutter.thread_form().unwrap();
+    let want = (0.5 - form.crest_height(3) + 4.0).max(1.0);
+    assert!(want < 1.1, "{want}");
     let rise = h.last().unwrap().1.z - h[0].0.z;
-    assert!((rise - 1.0).abs() < 1e-9, "one turn: {rise}");
+    assert!(
+        (rise - want).abs() < 1e-9,
+        "about one turn: {rise} vs {want}"
+    );
     // Its teeth must match the thread's pitch.
     let e = run(
         &Thread {
@@ -619,4 +630,29 @@ fn every_pass_cuts_one_thread_on_the_targets_phase() {
             }
         }
     }
+}
+
+/// The profile is whole up to the thread's top at every angle, so the grooves centred above
+/// the top reach below it. With air above the top (the default top, the stock top) the top
+/// tooth's centre plane runs on to half a pitch above it; with material above (a top below
+/// the stock top) it stops at the top, which no tooth passes.
+#[test]
+fn the_helix_runs_half_a_pitch_past_an_open_top_and_stops_at_a_covered_one() {
+    let form = mill().cutter.thread_form().unwrap();
+    let top_crest = form.crest_height(form.teeth() - 1);
+    let full = 0.6;
+    let highest = |c: &Context| {
+        let plan = run(&m6(ThreadSide::Internal), c).unwrap();
+        let h = helix(&plan.toolpath.chains[0], full);
+        h.iter()
+            .flat_map(|&(a, b, _)| [a.z, b.z])
+            .fold(f64::NEG_INFINITY, f64::max)
+    };
+    let open = ctx(5.0);
+    let z = highest(&open);
+    assert!((z + top_crest - 0.5).abs() < 1e-9, "{z}");
+    let mut covered = ctx(5.0);
+    covered.heights.top = Some(-3.0);
+    let z = highest(&covered);
+    assert!((z + top_crest - (-3.0)).abs() < 1e-9, "{z}");
 }

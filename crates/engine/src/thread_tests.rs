@@ -183,10 +183,19 @@ fn the_program_cuts_each_hole_on_a_rising_helix() {
         .filter_map(|l| word(l, 'Z'))
         .fold(f64::INFINITY, f64::min);
     assert!(lowest >= -10.0 - 1e-6, "{lowest}\n{text}");
-    // Two holes, each left at feed to the stock top before the rapid up.
-    let exits = (0..lines.len().saturating_sub(1))
-        .filter(|&i| lines[i].starts_with("G1 Z0") && lines[i + 1].starts_with("G0 Z"))
-        .count();
+    // Two holes, each left at feed at or above the stock top before the rapid up (the helix
+    // runs on past the open top, and its lead out ends above it).
+    let mut z = 0.0;
+    let mut exits = 0;
+    for i in 0..lines.len().saturating_sub(1) {
+        z = word(lines[i], 'Z').unwrap_or(z);
+        if (lines[i].starts_with("G1") || lines[i].starts_with("G3"))
+            && z >= -1e-9
+            && lines[i + 1].starts_with("G0 Z")
+        {
+            exits += 1;
+        }
+    }
     assert_eq!(exits, 2, "{text}");
 }
 
@@ -455,8 +464,12 @@ fn m6_block_files() -> Vec<(&'static str, Vec<u8>)> {
 /// 4.9175 mm) is drilled to −12 with a 4.9 mm drill and threaded M6 × 1 right-hand down to −10
 /// with the single-form thread mill, climbing; `job.run` generates, posts and verifies it
 /// against the drilled block (`verify_part`) and the M6 × 1 thread the oracle is given
-/// (oracle.md §2c): it passes with no gouge and no neck or shank contact, and the program is
-/// written. The one case the suite affords (the thread check takes seconds).
+/// (oracle.md §2c): it passes with no blocking finding (no gouge, no neck or shank contact),
+/// and the program is written. Leftover in the thread region is a warning only within one pitch
+/// of the thread's bottom, the end inside material: no disc tooth cuts the runout below its
+/// lowest full groove without cutting below the thread (whether the verifier excuses a runout
+/// band is owner question D103), so the test does not ask for none. The one case the suite
+/// affords (the thread check takes seconds).
 #[test]
 fn an_m6_internal_thread_generates_posts_and_verifies() {
     let files = m6_block_files();
@@ -466,11 +479,26 @@ fn an_m6_internal_thread_generates_posts_and_verifies() {
     let m = &r["metrics"];
     assert_eq!(m["max_gouge_mm"], json!(0.0), "{r:#}");
     let findings = r["findings"].as_array().unwrap();
+    assert!(
+        !findings.iter().any(|f| f["severity"] == json!("block")),
+        "{r:#}"
+    );
     for code in ["gouge", "shank_contact", "ramp_angle", "unknown_tool"] {
         assert!(
             !findings.iter().any(|f| f["code"] == json!(code)),
             "{code}: {r:#}"
         );
+    }
+    // The thread runs from z_lo = −10 + c0 − P/2 (c0 = 0.0625 + 0.6 · tan 30°, the example
+    // tool's lowest tooth's centre plane above its tip); a leftover's worst point lies within one
+    // pitch above it.
+    let z_lo = -10.0 + 0.0625 + 0.6 * pathcraft_geom::m::tan(std::f64::consts::PI / 6.0) - 0.5;
+    for f in findings
+        .iter()
+        .filter(|f| f["code"] == json!("unexpected_leftover"))
+    {
+        let z = f["at"][2].as_f64().unwrap_or_else(|| panic!("{f:#}"));
+        assert!(z <= z_lo + 1.0 + 1e-6, "{z}: {f:#}");
     }
     // Both tools' files are written, the thread mill's with its helices.
     let written = v["value"]["files"].as_array().unwrap();
