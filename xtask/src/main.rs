@@ -741,7 +741,10 @@ fn restricted_test_commands(
         for p in pkgs {
             a.extend(["-p".to_owned(), p.clone()]);
         }
-        if affected::reaches(ws, pkgs, "pathcraft-nest") {
+        // Each command names the gated feature only when cargo takes it for its packages: a
+        // selection that reaches the gated crate through the engine builds it with the engine's
+        // default features anyway, as the whole gate does.
+        if affected::names_feature_of(ws, pkgs, "pathcraft-nest") {
             a.extend(strs(&["--features", GATED_FEATURES]));
         }
         a.extend(targets);
@@ -2205,18 +2208,31 @@ mod tests {
         }
         // The rest part: libraries, binaries, the rest tests, doctests of the libraries, and the
         // examples built.
+        // Neither depends on the gated crate directly, so no command names its feature: cargo
+        // refuses `pathcraft-nest/nest` for packages that only reach it (the first restricted
+        // batch, 48580101659, failed on exactly that).
         let cmds = restricted_test_commands(TEST_REST, &ws, &ui_only).unwrap();
         assert_eq!(cmds.len(), 3, "{cmds:?}");
         let joined: Vec<String> = cmds.iter().map(|c| c.join(" ")).collect();
-        assert!(joined[0].starts_with("test --locked -p cli -p ui --features"));
-        assert!(joined[0].contains("--lib --bins --test user_guide --"));
-        assert_eq!(own(&cmds[0]), full[5..]);
         assert!(
-            joined[1].starts_with("test --locked -p ui --features") && joined[1].contains("--doc")
+            joined[0].starts_with("test --locked -p cli -p ui --lib --bins --test user_guide --")
         );
-        assert_eq!(
-            joined[2],
-            format!("build --locked -p ui --features {GATED_FEATURES} --examples")
+        assert_eq!(own(&cmds[0]), full[5..]);
+        assert!(joined[1].starts_with("test --locked -p ui --doc --"));
+        assert_eq!(joined[2], "build --locked -p ui --examples");
+        // With the engine, which depends on the gated crate, the commands that name the engine
+        // carry the feature; the examples build, which names only `ui`, does not.
+        let cmds = restricted_test_commands(TEST_REST, &ws, &picked(&["engine", "ui"])).unwrap();
+        let joined: Vec<String> = cmds.iter().map(|c| c.join(" ")).collect();
+        let feature = format!("--features {GATED_FEATURES}");
+        assert!(joined[0].starts_with(&format!("test --locked -p engine -p ui {feature} --lib")));
+        assert!(joined[1].starts_with(&format!("test --locked -p engine -p ui {feature} --doc")));
+        assert_eq!(joined[2], "build --locked -p ui --examples");
+        // The gated crate itself selected: its commands carry the feature.
+        let cmds = restricted_test_commands(TEST_REST, &ws, &picked(&["pathcraft-nest"])).unwrap();
+        assert!(
+            cmds.iter().all(|c| c.join(" ").contains(&feature)),
+            "{cmds:?}"
         );
         // Nothing selected: nothing to run.
         assert!(
@@ -2236,6 +2252,75 @@ mod tests {
         // Unknown names and parts are errors.
         assert!(restricted_test_commands(TEST_REST, &ws, &picked(&["nope"])).is_err());
         assert!(restricted_test_commands("test-d", &ws, &sel).is_err());
+    }
+
+    /// Every package-restricted command cargo is given over the real tree accepts its packages
+    /// and features: the first restricted batch (48580101659, #510) selected pathcraft,
+    /// pathcraft-strategy and pathcraft-ui-egui for the examples build, and cargo refused
+    /// `--features pathcraft-nest/nest` for them. `cargo tree` resolves the same `-p` and
+    /// `--features` arguments without building.
+    #[test]
+    fn every_restricted_command_names_features_cargo_takes() {
+        let root = workspace_root().unwrap();
+        let ws = workspace_packages(&root).unwrap();
+        let mut selections: Vec<BTreeSet<String>> = ws
+            .iter()
+            .map(|p| BTreeSet::from([p.name.clone()]))
+            .collect();
+        selections.push(picked(&[
+            "pathcraft",
+            "pathcraft-strategy",
+            "pathcraft-ui-egui",
+        ]));
+        // #510's batch: pathcraft-job and every package that depends on it.
+        selections.push(picked(&[
+            "pathcraft",
+            "pathcraft-cli",
+            "pathcraft-engine",
+            "pathcraft-job",
+            "pathcraft-linking",
+            "pathcraft-mcp",
+            "pathcraft-post",
+            "pathcraft-reference",
+            "pathcraft-strategy",
+            "pathcraft-ui-egui",
+            "xtask",
+        ]));
+        let mut resolved = BTreeSet::new();
+        for sel in &selections {
+            for (part, _) in TEST_PARTS {
+                for cmd in restricted_test_commands(part, &ws, sel).unwrap() {
+                    let mut args = vec!["tree".to_owned(), "--locked".to_owned()];
+                    let mut it = cmd.iter().take_while(|a| *a != "--");
+                    while let Some(a) = it.next() {
+                        if a == "-p" || a == "--features" {
+                            args.push(a.clone());
+                            args.extend(it.next().cloned());
+                        }
+                    }
+                    args.extend(["--depth".to_owned(), "0".to_owned()]);
+                    if !resolved.insert(args.clone()) {
+                        continue;
+                    }
+                    let out = Command::new(env!("CARGO"))
+                        .args(&args)
+                        .current_dir(&root)
+                        .output()
+                        .unwrap();
+                    assert!(
+                        out.status.success(),
+                        "{part} for {sel:?}: cargo {} refused: {}",
+                        cmd.join(" "),
+                        String::from_utf8_lossy(&out.stderr)
+                    );
+                }
+            }
+        }
+        assert!(
+            resolved.len() > ws.len(),
+            "{} commands checked",
+            resolved.len()
+        );
     }
 
     /// The selection over the real tree (D111.7 review): cross-package source reads and the
