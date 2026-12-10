@@ -48,13 +48,15 @@ commands:
                    CI's pull request check, while `main` runs the full set; --part runs
                    one of four parts that together are every gate but cargo deny, for
                    parallel CI jobs (D96): checks (fmt, clippy, consistency, layers,
-                   wasm-check, assets, attribution, docs, site --check), test, golden, corpus
-                   (floors --check, verify-corpus, step-corpus); test-a, test-b and test-c are `test` again in
-                   three parts by test binary, each binary in exactly one: test-a and test-b
-                   run the integration tests they name, test-c everything else
+                   wasm-check, assets, attribution, docs, site --check), test, golden,
+                   corpus (floors --check, verify-corpus, step-corpus); test-a, test-b and
+                   test-c are `test` again in three parts by test binary, each binary in
+                   exactly one: test-a and test-b run the integration tests they name,
+                   test-c everything else
   consistency      the tests that check one crate's tables against another's (report codes,
-                   commands, subcommands, guide labels, the job format's enums), by name; a
-                   renamed test fails the gate instead of dropping out
+                   commands, subcommands, the user guide's labels and command lines, the job
+                   format's enums), by name; a renamed test fails the gate instead of
+                   dropping out
   layers           crate layer rules, licence fields and lint headers (architecture §2)
   wasm-check       build the L0–L5 and L4½ crates for wasm32-unknown-unknown (§11), with
                    the optional features the gates check (`nest`)
@@ -861,9 +863,10 @@ fn ci(no_deny: bool, quick: bool, part: Option<&str>) -> Result<(), String> {
 /// The `consistency` gate: the tests that check tables in one crate against those of another
 /// (every report code has an explanation and a sentence in the app, every command is documented
 /// and its examples run, every subcommand and guide label names a real one, every enum the job
-/// format has has words in the app). They finish in seconds, so the quick check of a pull
-/// request runs them, and a batch of the merge queue does not fail on them alone; the full `test`
-/// gate runs them again. Each entry is a package, its test target and the tests, by exact name.
+/// format has has words in the app, every command line of the user guide runs and answers as
+/// the guide says). All but the guide's command lines finish in seconds, and those take about
+/// 25 s; the quick check of a pull request runs them, so a batch of the merge queue does not fail
+/// on them alone. The full `test` gate runs them again. Each entry is a package, its test target and the tests, by exact name.
 /// The engine's entry is built as the `golden` gate builds it, so the two share one build.
 const CONSISTENCY_TESTS: &[(&str, &str, &[&str])] = &[
     (
@@ -920,6 +923,7 @@ const CONSISTENCY_TESTS: &[(&str, &str, &[&str])] = &[
         "--test=user_guide",
         &[
             "every_app_label_of_the_guide_is_in_the_app",
+            "every_command_line_of_the_guide_runs",
             "the_guide_has_its_pages",
         ],
     ),
