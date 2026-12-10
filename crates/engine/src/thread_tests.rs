@@ -464,13 +464,10 @@ fn m6_block_files() -> Vec<(&'static str, Vec<u8>)> {
 /// 4.9175 mm) is drilled to −12 with a 4.9 mm drill and threaded M6 × 1 right-hand down to −10
 /// with the single-form thread mill, climbing; `job.run` generates, posts and verifies it
 /// against the drilled block (`verify_part`) and the M6 × 1 thread the oracle is given
-/// (oracle.md §2c): it passes with no blocking finding (no gouge, no neck or shank contact),
-/// and the program is written. Leftover in the thread region is a warning only within one pitch
-/// of the thread's bottom, the end inside material: no disc tooth cuts the runout below its
-/// lowest full groove without cutting below the thread. The owner's answer to D103 (#495) has
-/// the verifier excuse a runout band one pitch wide there; until that oracle change lands the
-/// test does not ask for no leftover warning. The one case the suite affords (the thread check
-/// takes seconds).
+/// (oracle.md §2c): it passes with no blocking finding (no gouge, no neck or shank contact)
+/// and no leftover in the thread region (the runout band one pitch wide at the thread's bottom,
+/// the end inside material, is excused, D103), and the program is written. The one case the
+/// suite affords (the thread check takes seconds).
 #[test]
 fn an_m6_internal_thread_generates_posts_and_verifies() {
     let files = m6_block_files();
@@ -490,17 +487,12 @@ fn an_m6_internal_thread_generates_posts_and_verifies() {
             "{code}: {r:#}"
         );
     }
-    // The thread runs from z_lo = −10 + c0 − P/2 (c0 = 0.0625 + 0.6 · tan 30°, the example
-    // tool's lowest tooth's centre plane above its tip); a leftover's worst point lies within one
-    // pitch above it.
-    let z_lo = -10.0 + 0.0625 + 0.6 * pathcraft_geom::m::tan(std::f64::consts::PI / 6.0) - 0.5;
-    for f in findings
-        .iter()
-        .filter(|f| f["code"] == json!("unexpected_leftover"))
-    {
-        let z = f["at"][2].as_f64().unwrap_or_else(|| panic!("{f:#}"));
-        assert!(z <= z_lo + 1.0 + 1e-6, "{z}: {f:#}");
-    }
+    assert!(
+        !findings
+            .iter()
+            .any(|f| f["code"] == json!("unexpected_leftover")),
+        "{r:#}"
+    );
     // Both tools' files are written, the thread mill's with its helices.
     let written = v["value"]["files"].as_array().unwrap();
     assert_eq!(written.len(), 2, "{v:#}");
