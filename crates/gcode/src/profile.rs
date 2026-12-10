@@ -23,7 +23,8 @@ impl Units {
 /// passes the target controller's profile and reads strictly (oracle.md §2, step 1).
 ///
 /// Codes that no profile accepts (G41/G42, G43, G10, G92, G38.x, canned cycles, M48/M49, and
-/// every unknown code) are listed in architecture §7; a flag here can only take a code away.
+/// every unknown code) are listed in architecture §7; a flag here can only take a code or a
+/// form away.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Profile {
     /// Machine name of the profile, e.g. `grbl-1.1`.
@@ -89,12 +90,106 @@ pub struct Profile {
     /// move" without saying what the block does while G1 is the modal motion (FNC-G), so the
     /// reader does not pick one.
     pub g53_explicit_motion: bool,
+    /// Comments in parentheses are read. Off where the controller's documentation gives `;` as
+    /// its only comment form (Smoothieware): what such a controller does with the text between
+    /// the parentheses is not documented, so a `(` is an error, also after the program end,
+    /// where a `( … )` is then words (`W-AFTEREND`). Such a profile reads no `MSG,` message
+    /// either, which is a form of the comment in parentheses.
+    pub paren_comments: bool,
+    /// Lowercase word letters are read like uppercase ones (NIST §3.3). Off where the
+    /// controller reserves lowercase for its console commands (Smoothieware).
+    pub lowercase: bool,
+    /// N line numbers are read. Off where the controller's documentation does not have them.
+    pub line_numbers: bool,
+    /// `%` lines are read as program markers. Off where the controller's documentation does
+    /// not have them.
+    pub percent: bool,
+    /// A block with axis or arc words and no G0/G1/G2/G3 runs in the motion mode of the blocks
+    /// before it (NIST §3.3.7). Off where that is not documented for every motion (Smoothieware:
+    /// G2/G3 are not modal, and a line under a modal G0/G1 needs a leading space): every motion
+    /// block then needs its motion word.
+    pub modal_motion: bool,
+    /// An F word is read in any block. Off where the documentation does not say whether G0 and
+    /// G1 share one feed value (Smoothieware: an F on G0 "is remembered by subsequent
+    /// commands"): F is then read only in a G1/G2/G3 block, where both readings agree.
+    pub f_any_block: bool,
+    /// A T word is read as a tool selection. Off where T is something else (Smoothieware: it
+    /// selects the tool "for the commands that follow", an extruder on a printer).
+    pub t_word: bool,
+    /// G2/G3 accept an R word (radius format).
+    pub arc_r: bool,
+    /// G codes this profile takes away beyond the flags above, in tenths (G91.1 = 911), each
+    /// with the reason its error gives.
+    pub g_refused: &'static [(u16, &'static str)],
+    /// The same for M codes (M30 = 300).
+    pub m_refused: &'static [(u16, &'static str)],
+    /// A program that ends without a program end word (M2/M30) fails at its last line
+    /// (`E-UNSUPPORTED`). For a controller whose files must end with one; off on every
+    /// built-in profile. Stock Smoothieware documents no end word, and its files end without
+    /// one (owner decision D101).
+    pub end_required: bool,
     /// How closely the controller, as the machine is set up, follows an arc with the line
     /// segments it cuts it into (mm; FluidNC's `arc_tolerance_mm`, D94): the cut arc may lie
     /// inside the programmed one by up to this value, which the text does not show. `None`:
     /// not stated (every built-in profile; the engine sets it from the machine definition).
     pub arc_tolerance_mm: Option<f64>,
 }
+
+const SMO_UNLISTED: &str = "not in Smoothieware's list of supported codes";
+const SMO_G30: &str = "G30 probes in Z on Smoothieware, and G30.1 is not in V1";
+const MKR_UNLISTED: &str = "not in Makera's list of supported codes";
+
+/// Smoothieware V1: listed are G0–G4, G17–G21, G28 and its subcodes, G53, G54–G59.3, G90, G91
+/// and G94, and of the M codes of the reader M3, M5 and M9.
+const SMOOTHIEWARE_G_REFUSED: &[(u16, &str)] = &[
+    (400, SMO_UNLISTED),
+    (490, SMO_UNLISTED),
+    (800, SMO_UNLISTED),
+    (911, SMO_UNLISTED),
+    (300, SMO_G30),
+    (301, SMO_G30),
+];
+const SMOOTHIEWARE_M_REFUSED: &[(u16, &str)] = &[
+    (0, SMO_UNLISTED),
+    (20, SMO_UNLISTED),
+    (
+        300,
+        "M30 deletes a file from the SD card on Smoothieware; it does not end the program",
+    ),
+    (40, SMO_UNLISTED),
+    (80, SMO_UNLISTED),
+];
+
+/// Makera: listed are G0–G4, G17–G21, G28, G53, G54, G90 and G91, and of the M codes of the
+/// reader M3, M5, M6, M7, M9 and M30.
+const MAKERA_G_REFUSED: &[(u16, &str)] = &[
+    (400, MKR_UNLISTED),
+    (490, MKR_UNLISTED),
+    (800, MKR_UNLISTED),
+    (911, MKR_UNLISTED),
+    (940, MKR_UNLISTED),
+    (550, MKR_UNLISTED),
+    (560, MKR_UNLISTED),
+    (570, MKR_UNLISTED),
+    (580, MKR_UNLISTED),
+    (590, MKR_UNLISTED),
+    (591, MKR_UNLISTED),
+    (592, MKR_UNLISTED),
+    (593, MKR_UNLISTED),
+    (281, MKR_UNLISTED),
+    (300, MKR_UNLISTED),
+    (301, MKR_UNLISTED),
+];
+const MAKERA_M_REFUSED: &[(u16, &str)] = &[
+    (0, MKR_UNLISTED),
+    (20, MKR_UNLISTED),
+    (40, MKR_UNLISTED),
+    (80, MKR_UNLISTED),
+    (
+        60,
+        "M6 is documented for the Carvera's tool magazine; what it does on a Z1 is not documented",
+    ),
+];
 
 impl Profile {
     /// Strict RS274NGC (NISTIR 6556) with the LinuxCNC additions of gcode.md §4: the default.
@@ -126,6 +221,17 @@ impl Profile {
             msg_any_separator: false,
             m6_clears_speed: false,
             g53_explicit_motion: false,
+            paren_comments: true,
+            lowercase: true,
+            line_numbers: true,
+            percent: true,
+            modal_motion: true,
+            f_any_block: true,
+            t_word: true,
+            arc_r: true,
+            g_refused: &[],
+            m_refused: &[],
+            end_required: false,
             arc_tolerance_mm: None,
         }
     }
@@ -194,6 +300,119 @@ impl Profile {
             g53_explicit_motion: true,
             ..Profile::rs274ngc()
         }
+    }
+
+    /// Stock Smoothieware V1 in its CNC build with `grbl_mode` on, as its documentation gives
+    /// it, and nothing the documentation does not state (oracle.md §2 step 1 has the table).
+    /// Sources, read 2026-12-09: SMO (smoothieware.org/supported-g-codes), SMO-G2
+    /// (smoothieware.org/g2 and /g3), SMO-G28 (/g28), SMO-G30 (/g30), SMO-GRBL (/grbl-mode).
+    ///
+    /// - Listed and read: G0–G4, G17–G21, G54–G59.3, G90, G91, G94, M3 with S, M5, M9 (SMO).
+    ///   G4's P is seconds in grbl mode (SMO). G28 and its subcodes warn as on every profile
+    ///   (`W-G28`): G28 parks or homes by a setting (SMO-GRBL, SMO-G28).
+    /// - Not listed, so errors: G40, G49, G80, G90.1, G91.1, G93, G95, G61, G61.1, G64, G98,
+    ///   G99, M0, M1, M2, M4, M6, M7, M8, M60 (SMO). **M30 is an error**: it deletes a file
+    ///   from the SD card (SMO). So the documentation has no program end word, and a file
+    ///   ends without one: its text simply ends (owner decision D101). The preamble carries
+    ///   neither G40 nor G80 (D102): both are entries of `SMOOTHIEWARE_G_REFUSED`.
+    /// - G30 is an error: it probes (SMO-G30). G53 is an error: it acts on "the directly
+    ///   following G0/G1", which may be the next line (SMO). T is an error: it selects the
+    ///   tool "for the commands that follow" and "is not compatible with the G-code spec" (SMO).
+    /// - Arcs: I, J and K are offsets from the start point (SMO-G2), and no word changes that,
+    ///   so G91.1 is not written and not read. V1 reads the R word (SMO-G2). No P word. No
+    ///   check of the end point's radius is documented, so the tolerance is the NIST value, as
+    ///   on FluidNC. The arc is cut as line segments within a configured accuracy the page
+    ///   does not name for V1 (SMO-G2), which the reader cannot see.
+    /// - G0 and G1 are modal, G2 and G3 are not, and a line under a modal code needs a space
+    ///   in front (SMO): every motion block needs its motion word here.
+    /// - F on G0 "is remembered by subsequent commands" and G1 "takes the same F parameter"
+    ///   (SMO), which does not say whether the two share one value: F is read only in a
+    ///   G1/G2/G3 block.
+    /// - Comments run from `;` to the end of the line; parentheses are not mentioned (SMO).
+    ///   G-code is uppercase, "lowercase is reserved for commands" (SMO). N numbers and `%` are
+    ///   not mentioned. The line limit is not documented: 70 characters is PathCraft's output
+    ///   limit [J].
+    /// - It starts in millimetres, G90 and G54 (SMO).
+    pub fn smoothieware() -> Self {
+        Profile {
+            id: "smoothieware",
+            line_len_warn: 70,
+            arc_turns: false,
+            g90_1: false,
+            g93: false,
+            g95: false,
+            g53: false,
+            g61: false,
+            g61_exact_path: false,
+            g61_1: false,
+            g64: false,
+            g98_g99: false,
+            m1: false,
+            m6: false,
+            m7: false,
+            m60: false,
+            paren_comments: false,
+            lowercase: false,
+            line_numbers: false,
+            percent: false,
+            modal_motion: false,
+            f_any_block: false,
+            t_word: false,
+            arc_r: true,
+            g_refused: SMOOTHIEWARE_G_REFUSED,
+            m_refused: SMOOTHIEWARE_M_REFUSED,
+            // D101: a stock Smoothieware file has no end word.
+            end_required: false,
+            ..Profile::rs274ngc()
+        }
+    }
+
+    /// Makera's branch of Smoothieware on the Z1 and Z1 Pro, as Makera's code list gives it
+    /// (MKR-CODES: wiki.makera.com/en/supported-codes, last edited 2026-02-04, read
+    /// 2026-12-09). The page is written for the Carvera and sends the reader to Smoothieware's
+    /// page for "the original code support"; the Z1 firmware's README names it as its code
+    /// list. Where it is silent the profile is the Smoothieware one or stricter.
+    ///
+    /// - Listed and read: G0–G4 (G4 `P<seconds>`), G17–G21, G54, G90, G91, M3 with S, M5, M7
+    ///   ("Starts the airflow", read as the mist output), M9, and **M30** ("End of the
+    ///   program, no action"). G28 ("goto clearance position") warns as on every profile.
+    /// - Not listed, so errors: what Smoothieware does not list, and G94, G55–G59.3, G28.1,
+    ///   G30. M6 is listed for the Carvera's tool magazine ("Auto tool change"); what it does
+    ///   on a Z1, which has none, is not documented, so M6 and T are errors.
+    /// - Arcs: "relative coordinates IJ" (MKR-CODES). The R word is not mentioned: an error.
+    ///   The radius tolerance is the NIST value; the chord error of the cut arc is not
+    ///   documented.
+    /// - Modal motion, the feed of G0 and G1, uppercase, N numbers, `%` and G53 as on
+    ///   Smoothieware (the page repeats SMO's sentences on F and G53 and drops its notes on
+    ///   modal motion).
+    /// - Comments are not mentioned at all: `;` is read because Smoothieware documents it [J],
+    ///   and parentheses are an error.
+    /// - Makera's own codes (G32 height map, G38, M3xx, M4xx, M8xx, M600) are unknown codes,
+    ///   so errors. With a G32 height map on, the cut Z follows a probed surface no program
+    ///   shows: an assumption about the machine the reader cannot check.
+    pub fn makera() -> Self {
+        Profile {
+            id: "makera",
+            m7: true,
+            arc_r: false,
+            g_refused: MAKERA_G_REFUSED,
+            m_refused: MAKERA_M_REFUSED,
+            ..Profile::smoothieware()
+        }
+    }
+
+    /// The reader profile of a controller dialect by its id (`controller.dialect` of a
+    /// machine definition), without laser mode; `None` for an id with no profile. `linuxcnc`
+    /// is read with the RS274NGC profile (gcode.md §1).
+    pub fn for_dialect(id: &str) -> Option<Self> {
+        Some(match id {
+            "grbl-1.1" => Profile::grbl_1_1(),
+            "linuxcnc" | "rs274ngc" => Profile::rs274ngc(),
+            "fluidnc" => Profile::fluidnc(),
+            "smoothieware" => Profile::smoothieware(),
+            "makera" => Profile::makera(),
+            _ => return None,
+        })
     }
 
     /// The same profile in laser mode (see [`Profile::laser`]).

@@ -1396,6 +1396,55 @@ pub struct GeometrySel {
     /// regions (D97). Default: `refuse`.
     #[serde(default, skip_serializing_if = "Overlaps::is_refuse")]
     pub overlaps: Overlaps,
+    /// A line of text to engrave instead of a drawing's curves (`engrave` only, D78): laid out
+    /// with a single-line font into curves the operation follows as it follows a drawing's.
+    /// With `text`, `part`, `select` and `overlaps` stay unset. Default: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<Text>,
+}
+
+/// A line of engraved text (architecture §3 "Engraved text", D78). It lies in the plane of the
+/// setup's workpiece frame normal to the tool axis, at the stock top as a drawing's curves do.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Text {
+    /// The line engraved: one line (no control characters), at most 4096 characters, not only
+    /// spaces.
+    pub content: String,
+    /// A single-line font by its file stem: `<stem>.svg` (an SVG 1.1 font) or `<stem>.jhf` (a
+    /// Hershey font) in the directory `PATHCRAFT_FONTS_DIR` names. Fonts are never part of a
+    /// job or of PathCraft (golden rule 8). ASCII letters, digits, `-` and `_`, at most 64.
+    pub font: String,
+    /// The height of the font's capital letters (mm); above 0 and at most 1000.
+    pub size: f64,
+    /// Space added between letters (mm), either sign, at most 1000 in size. Default: 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub spacing: f64,
+    /// Which point of the line `at` places. Default: `left`.
+    #[serde(default, skip_serializing_if = "TextAlign::is_left")]
+    pub align: TextAlign,
+    /// Where the line's alignment point lies on its baseline: x and y in the setup's workpiece
+    /// frame (mm).
+    pub at: [f64; 2],
+}
+
+/// Which point of a line of text its `at` places.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TextAlign {
+    /// The start of the first letter.
+    #[default]
+    Left,
+    /// Halfway along the line.
+    Center,
+    /// The end of the line (the last letter's advance).
+    Right,
+}
+
+impl TextAlign {
+    pub fn is_left(&self) -> bool {
+        *self == TextAlign::Left
+    }
 }
 
 /// How an operation reads closed curves of a drawing that cross, overlap or touch (D97).
