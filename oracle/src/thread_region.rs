@@ -1097,7 +1097,7 @@ fn part_material(
 /// the part's, but it lies in air on the far side of the wall from any material point, so it
 /// is never nearer than the wall and the minimum stays an upper bound. Without the wall term a
 /// point past the root would measure from that surface. Every term is 1-Lipschitz along Z.
-fn gouge_distance(threads: &[ThreadSpec], bvh: &Bvh, p: [f64; 3]) -> f64 {
+pub(crate) fn gouge_distance(threads: &[ThreadSpec], bvh: &Bvh, p: [f64; 3]) -> f64 {
     let wall = threads.iter().fold(f64::INFINITY, |d, t| {
         let zq = p[2].clamp(t.z_lo, t.z_hi);
         let q = [p[0], p[1], zq];

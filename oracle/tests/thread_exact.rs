@@ -390,3 +390,206 @@ fn the_exact_check_blames_every_move_the_region_blames() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Issue #494: a helix whose centre the post rounded off the axis, and the drilled bore's skin
+// inside the minor diameter.
+
+/// The thread mill of the cross-check.
+fn m6_mill() -> pathcraft_oracle::thread::MillShape {
+    MillData {
+        d: 3.2,
+        form_angle: 60.0,
+        crest_flat: Some(0.125),
+        crest_r: None,
+        teeth: 1,
+        pitch: None,
+        neck_d: 2.0,
+        neck_len: 15.0,
+        shank_d: 4.0,
+    }
+    .shape()
+    .unwrap()
+}
+
+/// The outcome of a thread program against the M6×1 thread in a block whose bore has radius
+/// `bore` (the minor radius less a skin): the exact check's blamed moves and whether it passed
+/// its budget. With `lead_in`, the helix is entered as the generator of #447 enters it: two
+/// quarter arcs of radius `e/2` from the axis, rising at the helix's slope. Each of the `turns`
+/// full turns is centred `off` mm off the thread's axis (a post rounding its centre); `widen`
+/// moves the helix out into the wall.
+///
+/// The rays are not run: #494 leaves them as they are, the cross-check above holds their
+/// blame to the exact check's, and on this block they take minutes where the exact check
+/// takes seconds.
+fn skin_case(bore: f64, widen: f64, off: f64, lead_in: bool, turns: u32) -> (Vec<u32>, bool) {
+    let tol = tolerances();
+    let mills = BTreeMap::from([(2, m6_mill())]);
+    let (e0, z_start, _) = correct();
+    let e = e0 + widen;
+    let k = 1.0 / TAU;
+    let mut paths = Vec::new();
+    // The helix starts at 90° with a lead-in (the tip passes z_start at 0°, so P/4 higher
+    // there), else at 0°.
+    let mut z = if lead_in { z_start + 0.25 } else { z_start };
+    if lead_in {
+        // From the axis to (CX, CY + e) at 90°, over half a turn of radius e/2 about
+        // (CX, CY + e/2), rising P/4: the helix's slope P/(2π e) over the arc's length π e/2.
+        let r = 0.5 * e;
+        let rise = 0.25;
+        z -= rise;
+        for q in 0..2 {
+            let a0 = -0.5 * PI + f64::from(q) * 0.5 * PI;
+            paths.push(MillPath::Helix(
+                Helix {
+                    cx: CX,
+                    cy: CY + r,
+                    e: r,
+                    alpha0: a0,
+                    sweep: 0.5 * PI,
+                    z0: z,
+                    k: rise / PI,
+                },
+                0.0,
+            ));
+            z += 0.5 * rise;
+        }
+    }
+    // Full turns starting at 90° (where the lead-in ends), centred `off` mm off the axis.
+    let start = if lead_in { 0.5 * PI } else { 0.0 };
+    for _ in 0..turns {
+        paths.push(MillPath::Helix(
+            Helix {
+                cx: CX,
+                cy: CY - off,
+                e,
+                alpha0: start,
+                sweep: TAU,
+                z0: z,
+                k,
+            },
+            0.0,
+        ));
+        z += 1.0;
+    }
+    let mut moves = Vec::new();
+    for (i, path) in paths.iter().enumerate() {
+        let tag = i as u32 + 1;
+        moves.push(MillMove {
+            tool: 2,
+            path: *path,
+            tag,
+        });
+    }
+    let part = block_with_hole(bore);
+    let bvh = Bvh::new(&part);
+    let exact = exact_gouges(
+        &mills,
+        &moves,
+        &BTreeSet::new(),
+        &[m6()],
+        &bvh,
+        tol.gouge_mm,
+        &Cancel::never(),
+    )
+    .unwrap();
+    (
+        exact.gouges.keys().copied().collect(),
+        exact.unsupported.is_none(),
+    )
+}
+
+/// A helix whose centre lies 0.0007 mm off the axis (as a 3-decimal post leaves it) is still
+/// judged on the thread's screw: the correct turn ends within the budget with no gouge, and one
+/// widened just past the limit (0.0068 mm, a flank gouge of 0.0106 mm) is blamed.
+#[test]
+fn a_helix_rounded_off_the_axis_is_judged_on_the_screw() {
+    let r1 = 0.5 * m6().minor_d();
+    let (exact, ok) = skin_case(r1, 0.0, 0.0007, false, 1);
+    assert!(ok, "passed its budget");
+    assert!(exact.is_empty(), "{exact:?}");
+    let (exact, ok) = skin_case(r1, 0.0068, 0.0007, false, 1);
+    assert!(ok, "passed its budget");
+    assert_eq!(exact, vec![1]);
+}
+
+/// The geometry of #447: the drilled bore 0.0087 mm inside the minor radius, entered on two
+/// quarter-arc leads. The leads cut that skin through, but no part of it lies deeper than
+/// 0.0087 mm: the exact check (its depth confirmed by a witness at most that deep) reports no
+/// gouge. A skin 0.012 mm thick, cut through by the same leads, lies deeper than `tol.gouge`
+/// and is reported.
+#[test]
+fn a_thin_skin_is_judged_by_its_depth_in_the_part() {
+    let r1 = 0.5 * m6().minor_d();
+    let (exact, ok) = skin_case(r1 - 0.0087, 0.0, 0.0, true, 0);
+    assert!(ok, "passed its budget");
+    assert!(exact.is_empty(), "{exact:?}");
+    let (exact, ok) = skin_case(r1 - 0.012, 0.0, 0.0, true, 0);
+    assert!(ok, "passed its budget");
+    assert!(!exact.is_empty(), "no gouge on a 0.012 mm skin");
+}
+
+/// A sharp tooth pushed radially through the 0.0087 mm skin of #447 into a crest flat of the
+/// thread (the minor flat at θ = 0, z = −1), its apex `push` past the minor radius: the skin
+/// is not searched (it holds no gouge), but the cut into the thread's material is, on the
+/// wall. `push` 0.021 (0.021 deep in the part, 0.0105 of the flat in the V) is reported;
+/// 0.0095 (under `tol.gouge` in the part) is not.
+fn nick_through_skin(push: f64) -> (Vec<u32>, bool) {
+    let tol = tolerances();
+    let sharp = MillData {
+        d: 3.2,
+        form_angle: 60.0,
+        crest_flat: Some(0.0),
+        crest_r: None,
+        teeth: 1,
+        pitch: None,
+        neck_d: 2.0,
+        neck_len: 15.0,
+        shank_d: 4.0,
+    }
+    .shape()
+    .unwrap();
+    let mills = BTreeMap::from([(2, sharp)]);
+    let r1 = 0.5 * m6().minor_d();
+    let tip = -1.0 - 0.6 * m::tan(PI / 6.0);
+    let end = CX + r1 + push - 1.6;
+    let paths = [
+        MillPath::Line([CX, CY, tip], [end, CY, tip]),
+        MillPath::Line([end, CY, tip], [CX, CY, tip]),
+    ];
+    let mut moves = Vec::new();
+    for (i, path) in paths.iter().enumerate() {
+        let tag = i as u32 + 1;
+        moves.push(MillMove {
+            tool: 2,
+            path: *path,
+            tag,
+        });
+    }
+    let part = block_with_hole(r1 - 0.0087);
+    let bvh = Bvh::new(&part);
+    let exact = exact_gouges(
+        &mills,
+        &moves,
+        &BTreeSet::new(),
+        &[m6()],
+        &bvh,
+        tol.gouge_mm,
+        &Cancel::never(),
+    )
+    .unwrap();
+    (
+        exact.gouges.keys().copied().collect(),
+        exact.unsupported.is_none(),
+    )
+}
+
+#[test]
+fn a_nick_through_the_skin_into_the_thread_is_reported() {
+    let (exact, ok) = nick_through_skin(0.021);
+    assert!(ok, "passed its budget");
+    assert!(exact.contains(&1), "{exact:?}");
+    let (exact, ok) = nick_through_skin(0.0095);
+    assert!(ok, "passed its budget");
+    assert!(exact.is_empty(), "{exact:?}");
+}

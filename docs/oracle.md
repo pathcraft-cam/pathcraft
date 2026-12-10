@@ -805,13 +805,37 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
      whole tool's section, the teeth, neck and shank as one solid of revolution, so the rule
      needs no separate search: the depth is exact at every point, corners included. Per feed
      move, a certified Lipschitz branch-and-bound over the part's surface (each thread's wall
-     over its Z range, and the mesh's triangles where no thread decides) maximises the depth of
-     a surface point in the tool over the move. On the thread's screw the move drops out (the
-     wall stands still), elsewhere an inner search over the move gives each point's maximum.
-     A move whose surface point lies deeper than `tol.gouge` is a `gouge`; one deeper than
-     `tol.gouge + DIST_EPS` is never missed. The search stops at the first certain gouge, so the
-     depth reported for a gouge only this check finds is a lower bound past `tol.gouge`, not the
-     deepest. It runs after the rays, on the moves they did not blame, and its gouges join
+     over its Z range, and the mesh's triangles outside every thread's ring and the skin
+     `tol.gouge` thick on its air side, within its Z range) maximises the depth of a surface
+     point in the tool over the move. On the thread's screw the move drops out (the wall
+     stands still), elsewhere an inner search over the move gives each point's maximum. A posted helix's centre is rounded off the
+     axis (up to about 0.003 mm at 3 decimals): such a helix is fitted to the screw, the
+     coaxial helix through its tool positions by polar angle and height, and the depth grown by
+     how far the tool strays from the fit, when that is at most `tol.gouge/4`.
+     - **The witness** (issue #494). A mesh point's depth in the tool overstates the gouge in
+       material thinner than that depth. So a mesh point counts only up to its witness depth:
+       the deepest the part reaches by the rays' measure (`gouge_distance`) at points sampled
+       every 0.5 µm along the triangle's inward normal, within its depth in the tool, so inside
+       the tool. Every mesh gouge reported is such a point, removed and deeper in the part than
+       `tol.gouge` by the rays' definition. A point that cannot beat the move's deepest value
+       so far needs no witness, and the sampling stops once a sample decides (a cell whose
+       witness reaches the limit keeps its plain bound): neither changes a verdict
+       (`the_witness_stopping_early_changes_no_verdict`).
+     - **Where it defers.** The mesh in a thread's ring is the wall's, and the mesh in the
+       skin `tol.gouge` thick on the ring's air side (a drilled bore a little inside the minor
+       diameter, or a stud a little outside the major), within the Z range, is left to the rays
+       (which judge every column as before), and the exact check needs no more there, because
+       it holds no gouge: no point of it lies deeper in the part than its thickness by the
+       rays' measure (its distance to that surface), under `tol.gouge`. A cut through it into
+       the thread's material is a cut into the wall, which stays searched
+       (`a_nick_through_the_skin_into_the_thread_is_reported`).
+     - A move whose kept value passes `tol.gouge` is a `gouge`; one past
+       `tol.gouge + DIST_EPS` is never missed (the wall's values, and the mesh's witness bound
+       with its Lipschitz constant). A search that runs out of its budget, witnesses included,
+       is `unsupported`: a finding, never a pass. The search stops at the first certain gouge,
+       so the depth reported for a gouge only this check finds is a lower bound past
+       `tol.gouge`, not the deepest.
+     - It runs after the rays, on the moves they did not blame, and its gouges join
      theirs (the union, D91). One reporting rule keeps a gouge from being listed twice: a move of the same tool that starts at the previous gouging move's end
      is not reported again when no point past `tol.gouge` lies more than `FRESH` (1 µm) deeper
      than at its start, found by a second search of the same kind. A move that leaves that
