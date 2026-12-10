@@ -44,8 +44,9 @@ usage: cargo xtask <command>
 commands:
   ci [--no-deny] [--quick] [--part checks|test|golden|corpus|test-a|test-b|test-c]
                    run every gate below plus fmt, clippy, test and cargo deny; --quick
-                   leaves out `cargo test` (the gates below still run their own tests):
-                   CI's pull request check, while `main` runs the full set; --part runs
+                   leaves out `cargo test` and verify-corpus and runs golden with 8
+                   threads only (D111): CI's pull request check, while the merge queue
+                   runs the full set; --part runs
                    one of four parts that together are every gate but cargo deny, for
                    parallel CI jobs (D96): checks (fmt, clippy, layers, wasm-check, assets,
                    attribution, docs, site --check), test, golden, corpus (floors --check,
@@ -143,7 +144,7 @@ fn main() -> ExitCode {
             if has(&args, "--wasi") {
                 golden_wasi(&root)
             } else {
-                golden(&root, has(&args, "--bless"))
+                golden(&root, has(&args, "--bless"), GOLDEN_THREADS)
             }
         }),
         Some("dist") => workspace_root().and_then(|root| dist::run(&root, &metadata(&root)?)),
@@ -735,9 +736,9 @@ fn ci_gates(
     let mut skipped = Vec::new();
     for gate in CI_GATES {
         let in_part = members.is_none_or(|m| m.contains(gate));
-        if *gate == "test" && quick {
+        if (*gate == "test" || *gate == "verify-corpus") && quick {
             if in_part {
-                skipped.push("test (--quick)".to_owned());
+                skipped.push(format!("{gate} (--quick)"));
             }
         } else if *gate == "deny" && (no_deny || part.is_some()) {
             if no_deny {
@@ -745,6 +746,9 @@ fn ci_gates(
             }
         } else if in_part {
             run.push(*gate);
+            if *gate == "golden" && quick {
+                skipped.push("golden with 1 thread (--quick)".to_owned());
+            }
         }
     }
     if let Some(p) = part {
@@ -817,7 +821,7 @@ fn ci(no_deny: bool, quick: bool, part: Option<&str>) -> Result<(), String> {
             "attribution" => attribution(&root),
             "docs" => docs(&root),
             "site --check" => site(&root, true),
-            "golden" => golden(&root, false),
+            "golden" => golden(&root, false, golden_threads(quick)),
             "floors --check" => floors(&root, true, false),
             "verify-corpus" => verify_corpus(&root),
             "step-corpus" => step_corpus_gate(&root).map(|gate| {
@@ -879,7 +883,17 @@ fn full_test_args() -> Vec<String> {
     args
 }
 
-fn golden(root: &Path, bless: bool) -> Result<(), String> {
+/// The thread counts the golden gate compares with: the output must not depend on them
+/// (architecture §10).
+const GOLDEN_THREADS: &[&str] = &["1", "8"];
+
+/// The thread counts of the golden gate in a `ci` run. The quick check compares with 8 threads
+/// only (D111); the merge queue's full gate, and `cargo xtask golden`, with both.
+fn golden_threads(quick: bool) -> &'static [&'static str] {
+    if quick { &["8"] } else { GOLDEN_THREADS }
+}
+
+fn golden(root: &Path, bless: bool, threads: &[&str]) -> Result<(), String> {
     let test = |threads: &str, bless: bool| {
         let mut cmd = cargo();
         cmd.args([
@@ -912,10 +926,13 @@ fn golden(root: &Path, bless: bool) -> Result<(), String> {
             println!("golden: blessed; review these changes before committing:\n{changed}");
         }
     }
-    for threads in ["1", "8"] {
-        test(threads, false)?;
+    for t in threads {
+        test(t, false)?;
     }
-    println!("golden: every corpus golden matches with 1 and 8 threads");
+    println!(
+        "golden: every corpus golden matches with {} thread(s)",
+        threads.join(" and ")
+    );
     Ok(())
 }
 
@@ -1503,6 +1520,35 @@ mod tests {
         }
     }
 
+    /// D111: the quick check compares the goldens with 8 threads only and leaves out
+    /// verify-corpus; the full gate keeps both thread counts and verify-corpus.
+    #[test]
+    fn the_quick_check_runs_golden_with_8_threads_and_no_verify_corpus() {
+        let (quick, skipped) = ci_gates(true, true, None).unwrap();
+        assert!(quick.contains(&"golden") && quick.contains(&"floors --check"));
+        assert!(!quick.contains(&"verify-corpus"));
+        assert!(skipped.iter().any(|s| s == "verify-corpus (--quick)"));
+        assert!(
+            skipped
+                .iter()
+                .any(|s| s == "golden with 1 thread (--quick)")
+        );
+        assert_eq!(golden_threads(true), ["8"]);
+        let (full, skipped) = ci_gates(true, false, None).unwrap();
+        assert!(full.contains(&"verify-corpus") && full.contains(&"golden"));
+        assert!(
+            !skipped
+                .iter()
+                .any(|s| s.contains("golden") || s.contains("verify"))
+        );
+        assert_eq!(golden_threads(false), ["1", "8"]);
+        // The queue's parts are full runs: its golden and corpus jobs keep everything.
+        for part in ["golden", "corpus"] {
+            let (gates, _) = ci_gates(true, false, Some(part)).unwrap();
+            assert_eq!(gates, CI_PARTS.iter().find(|(p, _)| *p == part).unwrap().1);
+        }
+    }
+
     #[test]
     fn the_flags_of_ci_select_the_gates_and_name_what_they_leave_out() {
         let (all, skipped) = ci_gates(false, false, None).unwrap();
@@ -1510,8 +1556,16 @@ mod tests {
         assert!(skipped.is_empty());
         let (quick, skipped) = ci_gates(true, true, None).unwrap();
         assert!(!quick.contains(&"test") && !quick.contains(&"deny"));
-        assert_eq!(quick.len() + 2, CI_GATES.len());
-        assert_eq!(skipped, ["test (--quick)", "deny (--no-deny)"]);
+        assert_eq!(quick.len() + 3, CI_GATES.len());
+        assert_eq!(
+            skipped,
+            [
+                "test (--quick)",
+                "golden with 1 thread (--quick)",
+                "verify-corpus (--quick)",
+                "deny (--no-deny)"
+            ]
+        );
         // The quick check of a part; the test part has nothing left.
         let (checks, _) = ci_gates(true, true, Some("checks")).unwrap();
         assert_eq!(checks.first(), Some(&"fmt"));
