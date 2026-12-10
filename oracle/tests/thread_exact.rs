@@ -248,10 +248,15 @@ fn m6() -> ThreadSpec {
 
 /// A 20 × 20 × DEPTH block with a hole at the minor diameter (a circumscribed 256-gon).
 fn block_with_hole(r: f64) -> Mesh {
+    block_with_hole_to(r, DEPTH)
+}
+
+/// [`block_with_hole`], `depth` deep.
+fn block_with_hole_to(r: f64, depth: f64) -> Mesh {
     let n = 256usize;
     let rc = r / m::cos(PI / n as f64);
     let mut verts = Vec::new();
-    for z in [0.0, -DEPTH] {
+    for z in [0.0, -depth] {
         for k in 0..n {
             let th = TAU * k as f64 / n as f64;
             verts.push(Vec3::new(CX + rc * m::cos(th), CY + rc * m::sin(th), z));
@@ -529,17 +534,17 @@ fn a_thin_skin_is_judged_by_its_depth_in_the_part() {
     assert!(!exact.is_empty(), "no gouge on a 0.012 mm skin");
 }
 
-/// A sharp tooth pushed radially through the 0.0087 mm skin of #447 into a crest flat of the
-/// thread (the minor flat at θ = 0, z = −1), its apex `push` past the minor radius: the skin
-/// is not searched (it holds no gouge), but the cut into the thread's material is, on the
-/// wall. `push` 0.021 (0.021 deep in the part, 0.0105 of the flat in the V) is reported;
-/// 0.0095 (under `tol.gouge` in the part) is not.
-fn nick_through_skin(push: f64) -> (Vec<u32>, bool) {
+/// A tooth pushed radially through the 0.0087 mm skin of #447 into a crest flat of the thread
+/// (the minor flat at θ = 0, z = −1), its crest `push` past the minor radius, and back: the
+/// exact check's blamed moves and whether it passed its budget. `flat` is the 0.125 mm crest
+/// flat of the M6 mill, else a sharp tooth (its apex at the crest flat's middle).
+fn nick_through_skin(push: f64, flat: bool) -> (Vec<u32>, bool) {
     let tol = tolerances();
-    let sharp = MillData {
+    let crest = if flat { 0.125 } else { 0.0 };
+    let tool = MillData {
         d: 3.2,
         form_angle: 60.0,
-        crest_flat: Some(0.0),
+        crest_flat: Some(crest),
         crest_r: None,
         teeth: 1,
         pitch: None,
@@ -549,9 +554,9 @@ fn nick_through_skin(push: f64) -> (Vec<u32>, bool) {
     }
     .shape()
     .unwrap();
-    let mills = BTreeMap::from([(2, sharp)]);
+    let mills = BTreeMap::from([(2, tool)]);
     let r1 = 0.5 * m6().minor_d();
-    let tip = -1.0 - 0.6 * m::tan(PI / 6.0);
+    let tip = -1.0 - (0.5 * crest + 0.6 * m::tan(PI / 6.0));
     let end = CX + r1 + push - 1.6;
     let paths = [
         MillPath::Line([CX, CY, tip], [end, CY, tip]),
@@ -584,12 +589,94 @@ fn nick_through_skin(push: f64) -> (Vec<u32>, bool) {
     )
 }
 
+/// A sharp tooth's nick through the skin (review of #512, B1). The bore in the skin is judged:
+/// its point in front of the apex lies `(push + 0.0087)·sin 30°` deep in the tool, and its
+/// witness line reaches the cut crest `push` deep in the part. `push` 0.012 is reported (as on
+/// main); 0.0105 is not, its bore point 0.0096 deep (main misses it too: the same depth).
 #[test]
 fn a_nick_through_the_skin_into_the_thread_is_reported() {
-    let (exact, ok) = nick_through_skin(0.021);
-    assert!(ok, "passed its budget");
-    assert!(exact.contains(&1), "{exact:?}");
-    let (exact, ok) = nick_through_skin(0.0095);
-    assert!(ok, "passed its budget");
-    assert!(exact.is_empty(), "{exact:?}");
+    for (push, reported) in [(0.021, true), (0.012, true), (0.0105, false)] {
+        let (exact, ok) = nick_through_skin(push, false);
+        assert!(ok, "{push}: passed its budget");
+        assert_eq!(exact.contains(&1), reported, "{push}: {exact:?}");
+    }
+}
+
+/// A flat crest's nick through the skin, at the limit of the witness's prune: the crest's cut
+/// `push` deep in the thread's material is `push` deep by the rays' measure. Past `tol.gouge`
+/// (0.0105) the tool reaches the offset wall, the certificate fails, and the witness reports
+/// the cut crest; under it (0.0095) the certificate holds and the skin is pruned, no gouge.
+#[test]
+fn a_nick_at_the_witness_prunes_limit_is_reported() {
+    for (push, reported) in [(0.0105, true), (0.0095, false)] {
+        let (exact, ok) = nick_through_skin(push, true);
+        assert!(ok, "{push}: passed its budget");
+        assert_eq!(exact.contains(&1), reported, "{push}: {exact:?}");
+    }
+}
+
+/// The thread's end face over the skin band, which the exact check leaves to the region's rays,
+/// is judged by them at the limit (review of #512). No G-code plunge can cut there alone (a
+/// thread mill's crest flat is 0.125 mm tall, and an end mill opens no region), so the region
+/// gets a synthetic removal: a flat cutter 0.009 mm wide drawn 0.1 mm along Y at the M6
+/// thread's top, at θ = π (the groove's phase, where the wall lies far), 0.005 mm inside the
+/// minor radius, `depth` below the top. The bore lies 0.03 mm inside the minor radius, so the
+/// top is the nearest surface and the removal is `depth` deep by the rays' measure. The column
+/// at x = 7.55, 0.00875 mm inside the minor radius, lies in the band and under the cut. A
+/// thread mill's move in the bore's air opens the region there. 0.0105 is a gouge; 0.0095 is
+/// not. The block and the thread are 0.6 mm deep, which keeps the rays' work small.
+#[test]
+fn a_removal_under_the_thread_end_over_the_skin_band_is_judged_by_the_rays() {
+    let tol = tolerances();
+    let r1 = 0.5 * m6().minor_d();
+    let x = CX - (r1 - 0.005);
+    let deep = 0.6;
+    let thread = ThreadSpec {
+        z_lo: -deep,
+        ..m6()
+    };
+    let part = block_with_hole_to(r1 - 0.03, deep);
+    let bvh = Bvh::new(&part);
+    let stock = StockShape::Box {
+        min: v(0.0, 0.0, -deep),
+        max: v(20.0, 20.0, 0.0),
+    };
+    let flat = pathcraft_oracle::profile::CutterShape::Flat {
+        radius: 0.0045,
+        flute_length: 5.0,
+        shank_radius: 0.0045,
+    };
+    for (depth, gouge) in [(0.0105, true), (0.0095, false)] {
+        let mills = BTreeMap::from([(2, m6_mill())]);
+        let mut log = RegionLog::new(
+            tol.cell_thread_mm,
+            tol.cell_cap,
+            tol.dexel_intervals_max,
+            mills,
+        );
+        // In the bore's air (the crest reaches 2.1 mm from the axis, the bore 2.43 mm).
+        log.record_mill(
+            2,
+            MillPath::Line([CX - 0.5, CY, 1.0], [CX - 0.5, CY, -0.3]),
+            1,
+            true,
+            90.0,
+        );
+        log.record_convex(&flat, v(x, CY - 0.05, -depth), v(x, CY + 0.05, -depth), 2);
+        let r = log
+            .judge(
+                &stock,
+                &bvh,
+                &[thread],
+                tol.gouge_mm,
+                tol.leftover_mm,
+                0.0,
+                tol.height_noise_mm,
+                &Cancel::never(),
+            )
+            .unwrap();
+        assert!(r.unsupported.is_none(), "{:?}", r.unsupported);
+        assert!(!r.gouges.contains_key(&1), "{depth}: {:?}", r.gouges);
+        assert_eq!(r.gouges.contains_key(&2), gouge, "{depth}: {:?}", r.gouges);
+    }
 }

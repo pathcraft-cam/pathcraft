@@ -806,34 +806,51 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
      whole tool's section, the teeth, neck and shank as one solid of revolution, so the rule
      needs no separate search: the depth is exact at every point, corners included. Per feed
      move, a certified Lipschitz branch-and-bound over the part's surface (each thread's wall
-     over its Z range, and the mesh's triangles outside every thread's ring and the skin
-     `tol.gouge` thick on its air side, within its Z range) maximises the depth of a surface
-     point in the tool over the move. On the thread's screw the move drops out (the wall
-     stands still), elsewhere an inner search over the move gives each point's maximum. A posted helix's centre is rounded off the
-     axis (up to about 0.003 mm at 3 decimals): such a helix is fitted to the screw, the
-     coaxial helix through its tool positions by polar angle and height, and the depth grown by
-     how far the tool strays from the fit, when that is at most `tol.gouge/4`.
-     - **The witness** (issue #494). A mesh point's depth in the tool overstates the gouge in
-       material thinner than that depth. So a mesh point counts only up to its witness depth:
-       the deepest the part reaches by the rays' measure (`gouge_distance`) at points sampled
-       every 0.5 µm along the triangle's inward normal, within its depth in the tool, so inside
-       the tool. Every mesh gouge reported is such a point, removed and deeper in the part than
-       `tol.gouge` by the rays' definition. A point that cannot beat the move's deepest value
-       so far needs no witness, and the sampling stops once a sample decides (a cell whose
-       witness reaches the limit keeps its plain bound): neither changes a verdict
-       (`the_witness_stopping_early_changes_no_verdict`).
-     - **Where it defers.** The mesh in a thread's ring is the wall's, and the mesh in the
-       skin `tol.gouge` thick on the ring's air side (a drilled bore a little inside the minor
-       diameter, or a stud a little outside the major), within the Z range, is left to the rays
-       (which judge every column as before), and the exact check needs no more there, because
-       it holds no gouge: no point of it lies deeper in the part than its thickness by the
-       rays' measure (its distance to that surface), under `tol.gouge`. A cut through it into
-       the thread's material is a cut into the wall, which stays searched
-       (`a_nick_through_the_skin_into_the_thread_is_reported`).
+     over its Z range, and the mesh's triangles outside every thread's ring, within its Z
+     range) maximises the depth of a surface point in the tool over the move. On the thread's
+     screw the move drops out (the wall stands still), elsewhere an inner search over the move
+     gives each point's maximum. A posted helix's centre is rounded off the axis (up to about
+     0.003 mm at 3 decimals): such a helix is fitted to the screw, the coaxial helix through
+     its tool positions by polar angle and height, and the depth grown by how far the tool
+     strays from the fit, when that is at most `tol.gouge/4`.
+     - **The witness** (issues #494, #512). A drilled bore a little inside an internal
+       thread's minor diameter (outside an external one's major) leaves a skin the groove cuts
+       through, and a bore point's depth in the tool overstates the gouge there. So a point of
+       a *skin triangle* (its inward normal at least half radial into the thread's material),
+       lying within `tol.gouge` of the ring in the Z range, counts as `min(depth, witness)`.
+       The witness is the deepest point by the rays' measure (`gouge_distance`) on the
+       horizontal line from it along the normal's horizontal part, sampled every 0.5 µm for
+       as long as the line is inside the tool at that instant. The tool's section at one
+       height is a disc, so that is one chord, and every sample on it is removed: a reported
+       value is a removed point that deep by the rays' own definition. Every other mesh point
+       (a floor, a step, a box's edge, a bore outside the skin) counts its depth, as without a
+       thread (`a_box_edge_cut_past_the_limit_is_a_gouge`).
+     - **The prune.** A skin cell is capped at `max(s, tol.gouge)`, `s` the skin's thickness
+       over `cos β`, when the move holds the *certificate*: a wall search over the wall's
+       offset `tol.gouge` into the material, against a limit of `−2·DIST_EPS`, finds no point
+       inside the tool. The proof is in the module docs: along the chord the radius grows at
+       least `cos β` per mm; a skin sample is within `s` of the bore; a thread sample past
+       `tol.gouge` lies past the offset wall, so the chord would cross it inside the tool.
+       The certificate is a search result, not an assumption. Without it a skin cell is
+       bounded by its depth alone, and a budget it exhausts is `unsupported`
+       (`the_certificate_holds_off_the_offset_wall`,
+       `a_nick_at_the_witness_prunes_limit_is_reported`,
+       `the_witness_counts_the_chord_inside_the_tool_only`).
+     - **The thread's end faces** are the rays', as planes normal to the Z rays: the annulus
+       at `z_lo` and `z_hi` over the ring and the skin band (`tol.gouge`) on its air side.
+       Only horizontal triangles at exactly those heights count. Over a skin the groove opens
+       through the part's top there, and the band is the thread's end as much as the ring is.
+       This relaxes the exact check against judging every face. Over a skin thinner than `tol.gouge`, removed material under the top lies within
+       the skin of the bore, so its depth by the rays' measure is under `tol.gouge`. Over a
+       thicker skin the band's removal lies under the Z rays' own face, and the top nearer the
+       bore keeps its depth in the exact check
+       (`only_the_thread_end_face_over_the_skin_band_is_left_to_the_rays`,
+       `a_removal_under_the_thread_end_over_the_skin_band_is_judged_by_the_rays`).
      - A move whose kept value passes `tol.gouge` is a `gouge`; one past
-       `tol.gouge + DIST_EPS` is never missed (the wall's values, and the mesh's witness bound
-       with its Lipschitz constant). A search that runs out of its budget, witnesses included,
-       is `unsupported`: a finding, never a pass. The search stops at the first certain gouge,
+       `tol.gouge + DIST_EPS` is never missed by the depth's bound (a skin point's witness,
+       sampled, may fall short of its chord's deepest point by under 0.0006 mm). A search
+       that runs out of its budget, witness samples and the certificate included, is
+       `unsupported`: a finding, never a pass. The search stops at the first certain gouge,
        so the depth reported for a gouge only this check finds is a lower bound past
        `tol.gouge`, not the deepest.
      - It runs after the rays, on the moves they did not blame, and its gouges join
@@ -841,7 +858,7 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
      is not reported again when no point past `tol.gouge` lies more than `FRESH` (1 µm) deeper
      than at its start, found by a second search of the same kind. A move that leaves that
      gouge and gouges anywhere else is reported, and so is one whose second search passes its
-     budget. The thread's end faces, planes normal to the Z rays, are the rays' alone.
+     budget.
      `oracle/tests/thread_exact.rs` holds a nick between every ray that only this check finds,
      and the cross-check: on the injected faults every move the region blames, this check
      blames too.

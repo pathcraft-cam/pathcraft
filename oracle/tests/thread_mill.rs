@@ -1135,3 +1135,46 @@ fn coverage_and_leftover_area_count_every_column() {
         "{area} mm² of leftover against a ring of {ring} mm²"
     );
 }
+
+/// A narrow disc pushed radially into the thread is a gouge, though no point of the wall lies
+/// deep in it (review of #512): a tooth 0.006 mm wide at its crest, 4° between its flanks,
+/// pushed 0.03 mm into the crest flat at θ = 0, z = −1. The wall's points in it lie at most
+/// its half-width, about 0.004 mm, inside it, so the exact check's depth stays under
+/// `tol.gouge`; the crest it cuts is 0.03 mm deep in the part, and the region's Z rays report
+/// it on the push.
+#[test]
+fn a_narrow_disc_pushed_into_the_thread_is_a_gouge() {
+    let mut inp = setup();
+    let mut disc = thread_mill(2);
+    disc.cutter = Cutter::ThreadMill {
+        d: 3.2,
+        form_angle: 4.0,
+        crest_flat: Some(0.006),
+        crest_r: None,
+        teeth: 1,
+        pitch: None,
+        neck_d: 2.0,
+        neck_len: 15.0,
+    };
+    inp.tools.insert(2, disc);
+    let c0 = 0.003 + 0.6 * m::tan(m::deg_to_rad(2.0));
+    let tip = -1.0 - c0;
+    let push = 0.03;
+    let end = CX + 0.5 * m6().minor_d() + push - 1.6;
+    let prog = program(&[
+        format!("G0 X{} Y{}", f(CX), f(CY)),
+        format!("G0 Z{}", f(tip + 1.0)),
+        format!("G1 Z{} F300", f(tip)),
+        format!("G1 X{} F300", f(end)),
+        format!("G1 X{}", f(CX)),
+        "G0 Z5".to_string(),
+    ]);
+    let r = run(&prog, &inp);
+    assert!(!r.pass);
+    let push_line = line_of(&prog, &format!("G1 X{} F300", f(end)));
+    assert!(
+        lines_of(&r, code::GOUGE).contains(&push_line),
+        "{:?}",
+        blocks(&r)
+    );
+}
