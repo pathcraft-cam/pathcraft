@@ -524,11 +524,36 @@ fn site(root: &Path, check_only: bool) -> Result<(), String> {
     }
 }
 
-/// Package ID → the pull requests merged for it on this branch's first-parent history.
+/// Package ID → the pull requests merged for it on this branch's first-parent history. A
+/// merge-queue merge is read from its pull request's own commits; one whose commits a shallow
+/// clone lacks is named on stderr, as `docs` names its shallow history.
 fn merged_packages(root: &Path) -> Result<BTreeMap<String, Vec<u32>>, String> {
     let mut cmd = Command::new("git");
-    cmd.args(["log", "--first-parent", "--format=%s%x1f%b%x1e"]);
-    Ok(roadmap::merged(&output(root, cmd)?))
+    cmd.args(["log", "--first-parent", "--format=%H%x1f%s%x1f%b%x1e"]);
+    let log = output(root, cmd)?;
+    let pr_side = |hash: &str| -> Option<String> {
+        if !is_commit(hash) {
+            return None;
+        }
+        let mut cmd = Command::new("git");
+        cmd.args([
+            "log",
+            "--reverse",
+            "--no-merges",
+            "--format=%s%x1f%b%x1e",
+            &format!("{hash}^1..{hash}^2"),
+        ]);
+        output(root, cmd).ok()
+    };
+    let merged = roadmap::merged(&log, &pr_side);
+    if !merged.unread.is_empty() {
+        let prs: Vec<String> = merged.unread.iter().map(|n| format!("#{n}")).collect();
+        eprintln!(
+            "roadmap: shallow clone; the merge-queue merges of {} are not counted",
+            prs.join(", ")
+        );
+    }
+    Ok(merged.packages)
 }
 
 fn roadmap(root: &Path) -> Result<(), String> {
