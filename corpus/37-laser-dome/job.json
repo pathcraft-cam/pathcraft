@@ -26,7 +26,7 @@
       "id": "drawing",
       "source": {
         "path": "part.dxf",
-        "sha256": "eb067f544cbc6de5c35380f6c69d33846a30303f41230a01e0ba847abed94bf1",
+        "sha256": "aa0b1a588848572b5c6a233ddae9be6766aec21e960ea6509ca48d29e60eedde",
         "format": "dxf"
       },
       "transform": [
