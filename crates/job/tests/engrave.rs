@@ -374,3 +374,24 @@ fn engraved_text_is_a_line_in_the_geometry() {
     );
     assert!(Job::from_json(&v.to_string(), &machines()).is_err());
 }
+
+/// Renaming the part an engraving is projected onto renames `engrave.onto.part` too, and
+/// `references` lists it (M5.15's shared change: before it, the rename left the reference
+/// dangling, an `unknown_reference` afterwards).
+#[test]
+fn renaming_the_part_engraved_onto_renames_onto_part() {
+    let mut v = job();
+    v["setups"][0]["operations"][0]["kind"] =
+        json!({ "engrave": { "onto": { "part": "model", "depth": 0.2 } } });
+    v["setups"][0]["operations"][0]["heights"] = json!({});
+    let mut j = Job::from_json(&v.to_string(), &machines()).unwrap();
+    let at = "/setups/0/operations/0/kind/engrave/onto/part".to_owned();
+    assert!(j.references(ItemKind::Part, "model").contains(&at));
+    let changed = j.rename(ItemKind::Part, "model", "barrel").unwrap();
+    assert!(changed.contains(&at), "{changed:?}");
+    assert_eq!(
+        j.setups[0].operations[0].kind.onto(),
+        Some(("barrel", "engrave"))
+    );
+    assert!(Job::from_json(&j.to_json(), &machines()).is_ok());
+}
