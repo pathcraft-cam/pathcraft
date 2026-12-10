@@ -13,8 +13,11 @@ pub const CORPUS_FONTS_DIR: &str = "target/corpus-fonts";
 /// The height of the font's capitals (font units).
 pub const CAP: f64 = 700.0;
 
-/// Each glyph: its character, its advance and its strokes (open polylines), in font units.
-pub const GLYPHS: &[(char, f64, &[&[(f64, f64)]])] = &[
+/// A glyph: its character, its advance and its strokes (open polylines), in font units.
+pub type Glyph = (char, f64, &'static [&'static [(f64, f64)]]);
+
+/// The font's glyphs.
+pub const GLYPHS: &[Glyph] = &[
     (' ', 300.0, &[]),
     (
         'E',

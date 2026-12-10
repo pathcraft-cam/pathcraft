@@ -4120,10 +4120,11 @@ fn the_engraved_barrel_model_holds_the_grooves() {
     );
 }
 
-/// `program` cut down to its first stroke: its preamble, the move over the stroke's start, the
-/// plunge, the stroke's first cut, the retract and the end. The oracle's exact check of a
-/// gouging cone takes seconds a move, so a fault is judged on one stroke, as
-/// [`c22_engrave_plate_faults_are_gouges`] does.
+/// `program` cut down to the start of its first stroke: its preamble, the move over the
+/// stroke's start, the plunge, a cut 0.3 mm along the stroke's first move, the retract and the
+/// end. The oracle's exact check of a gouging cone takes seconds a move and grows with its
+/// length, so a fault is judged on a short cut, as [`c22_engrave_plate_faults_are_gouges`]
+/// does.
 fn first_stroke(program: &str) -> String {
     let lines: Vec<&str> = program.lines().collect();
     let start = lines.iter().position(|l| l.starts_with("G0 X")).unwrap();
@@ -4132,20 +4133,36 @@ fn first_stroke(program: &str) -> String {
             .iter()
             .position(|l| l.starts_with("G1 Z-"))
             .unwrap();
-    let cut = plunge + 1;
+    let word = |l: &str, w: char| -> Option<f64> {
+        l.split(' ')
+            .find_map(|t| t.strip_prefix(w).and_then(|n| n.parse().ok()))
+    };
+    let (x0, y0) = (
+        word(lines[start], 'X').unwrap(),
+        word(lines[start], 'Y').unwrap(),
+    );
+    let cut = lines[plunge + 1];
     assert!(
-        lines[cut].starts_with("G1 X") || lines[cut].starts_with("G1 Y"),
+        cut.starts_with("G1 X") || cut.starts_with("G1 Y"),
         "{program}"
     );
-    let mut out: String = lines[..=cut].iter().map(|l| format!("{l}\n")).collect();
-    out.push_str("G1 Z0 F150\nG0 Z5\nM5\nM9\nM30\n");
+    let (x1, y1) = (word(cut, 'X').unwrap_or(x0), word(cut, 'Y').unwrap_or(y0));
+    let len = ((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)).sqrt();
+    let k = (0.3 / len).min(1.0);
+    let mut out: String = lines[..=plunge].iter().map(|l| format!("{l}\n")).collect();
+    out.push_str(&format!(
+        "G1 X{} Y{} F600\nG1 Z0 F150\nG0 Z5\nM5\nM9\nM30\n",
+        num(x0 + k * (x1 - x0)),
+        num(y0 + k * (y1 - y0))
+    ));
     out
 }
 
 /// What `36-engrave-text`'s model catches: the line laid out otherwise (planned by the engine's
 /// layout, not the model's arithmetic) cuts where the model has no groove, a gouge, as does a
-/// line cut too deep; each judged on its program's first stroke, the bar of the first `T`. The
-/// same stroke of the job as it is passes, and so does its whole program.
+/// line cut too deep; each judged on the start of its program's first stroke, the bar of the
+/// first `T` (so each fault moves that start outward: left, up, or the line longer). The same
+/// cut of the job as it is passes, and so does its whole program.
 #[test]
 fn c36_engrave_text_faults_are_gouges() {
     use crate::corpus_3d_tests::job_value;
@@ -4176,13 +4193,13 @@ fn c36_engrave_text_faults_are_gouges() {
         gouged(what, &first_stroke(&program(&c)));
     };
     laid_out("the line 0.05 mm up", &|t| t["at"][1] = json!(7.05));
-    laid_out("the line 0.05 mm to the right", &|t| {
-        t["at"][0] = json!(20.05)
+    laid_out("the line 0.05 mm to the left", &|t| {
+        t["at"][0] = json!(19.95)
     });
     laid_out("capitals 6.1 mm tall", &|t| t["size"] = json!(6.1));
     laid_out("letters 0.65 mm apart", &|t| t["spacing"] = json!(0.65));
     laid_out("the line left-aligned", &|t| t["align"] = json!("left"));
-    laid_out("another word", &|t| t["content"] = json!("TEXE"));
+    laid_out("another, longer word", &|t| t["content"] = json!("TEXTT"));
     gouged(
         "the stroke 0.05 mm too deep",
         &first_stroke(&program(&good)).replace("G1 Z-0.2 ", "G1 Z-0.25 "),

@@ -241,7 +241,7 @@ fn the_plan_is_kept_until_the_text_or_its_font_changes() {
     let mut ctx = Ctx::new(Box::new(h.clone()), BTreeMap::from([(m.id.clone(), m)]));
     ctx.fonts_dir = Some("fonts".to_owned());
     let params = json!({ "path": "t/job.json", "output": "out.nc" });
-    let mut again = |ctx: &mut Ctx| {
+    let again = |ctx: &mut Ctx| {
         Registry::new()
             .invoke(ctx, "job.run", params.clone())
             .unwrap();
