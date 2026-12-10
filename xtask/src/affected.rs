@@ -215,10 +215,17 @@ pub fn output_packages(pkgs: &[Package]) -> BTreeSet<String> {
     out
 }
 
-/// Whether any of `names` has `pathcraft-nest` in its dependency closure, so that the gated
-/// feature `pathcraft-nest/nest` can be named for them.
-pub fn reaches(pkgs: &[Package], names: &BTreeSet<String>, target: &str) -> bool {
-    names.iter().any(|n| closure(pkgs, n).contains(target))
+/// Whether cargo takes `--features <target>/<feature>` with `-p` for each of `names`: one of
+/// them is `target` or depends on it directly. Cargo refuses a `dep/feature` whose `dep` is
+/// only further down the graph ("none of the selected packages contains this feature"), so being
+/// in its dependency closure is not enough.
+pub fn names_feature_of(pkgs: &[Package], names: &BTreeSet<String>, target: &str) -> bool {
+    names.iter().any(|n| {
+        n == target
+            || pkgs
+                .iter()
+                .any(|p| &p.name == n && p.deps.iter().any(|d| d == target))
+    })
 }
 
 /// Top-level directories of the workspace's packages: a test may read another package's files.
@@ -829,8 +836,14 @@ mod tests {
                 "pathcraft-mcp"
             ])
         );
-        assert!(reaches(&ws(), &set(&["pathcraft-cli"]), "pathcraft-nest"));
-        assert!(!reaches(&ws(), &set(&["pathcraft-geom"]), "pathcraft-nest"));
+        // Cargo takes `pathcraft-nest/nest` only for nest or a direct dependent of it, not for
+        // a package that reaches it further down.
+        let names = |n: &[&str]| names_feature_of(&ws(), &set(n), "pathcraft-nest");
+        assert!(closure(&ws(), "pathcraft-cli").contains("pathcraft-nest"));
+        assert!(!names(&["pathcraft-cli"]));
+        assert!(names(&["pathcraft-engine"]));
+        assert!(names(&["pathcraft-nest"]));
+        assert!(!names(&["pathcraft-geom"]));
     }
 
     #[test]
