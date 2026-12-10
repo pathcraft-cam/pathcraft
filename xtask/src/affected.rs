@@ -13,8 +13,10 @@
 //!   whose directory holds it (the deepest one).
 //! - Data directories outside the packages ([`DATA_DIRS`]): a change there selects the packages
 //!   whose Rust sources name the file, a directory above it, or the whole data directory in a
-//!   string literal (`"corpus/…"`, `"../../corpus"`, `join("corpus")`), found by
-//!   [`data_refs`], and their dependents.
+//!   string literal (`"corpus/…"`, `"/../../corpus"`, `join("corpus")`, `#[path]`,
+//!   `include_str!`), found by [`path_refs`], and their dependents. A data file no package reads
+//!   selects every package's tests, unless it is Markdown (fail closed). A package's file also
+//!   selects the packages whose sources name it (a test that scans another crate's sources).
 //!   (xtask is no reader: what it reads is what the `checks` job's gates read.)
 //! - `output`: whether the change can alter the program output that the golden and corpus gates
 //!   check: a changed package in [`output_packages`] (`pathcraft-engine` and everything it
@@ -219,45 +221,57 @@ pub fn reaches(pkgs: &[Package], names: &BTreeSet<String>, target: &str) -> bool
     names.iter().any(|n| closure(pkgs, n).contains(target))
 }
 
-/// The paths under the top-level directory `dir` that Rust source `text` names in a string
-/// literal, as prefixes: `"dir/sub/{page}"` gives `dir/sub/`, `"../../dir/file.md"` gives
-/// `dir/file.md`, and `"../../dir"` or `join("dir")` give `dir` (all of it).
-pub fn data_refs(text: &str, dir: &str) -> Vec<String> {
+/// Top-level directories of the workspace's packages: a test may read another package's files.
+pub const PACKAGE_DIRS: &[&str] = &["crates", "apps", "oracle"];
+
+/// The repository paths that Rust source `text` names in a string literal, as prefixes, for every
+/// top-level name in [`DATA_DIRS`] and [`PACKAGE_DIRS`]. The name must be the literal's first
+/// path component after any number of `../` and at most one leading `/` (as in
+/// `concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus")`), followed by `/` or the closing quote.
+/// The path runs to the closing quote, a `{` (a format argument) or whitespace: `"dir/sub/{p}"`
+/// gives `dir/sub/`, `"../../dir/f.md"` gives `dir/f.md`, `include_str!("../../../oracle/src/a.rs")`
+/// gives `oracle/src/a.rs`. A literal that is only a data directory's name (`"../../schemas"`,
+/// `join("corpus")`, `Path::new("schemas")`, `const D: &str = "fuzz"`) gives the whole directory,
+/// except `"docs"`, which is a common JSON key; a bare package directory name gives nothing.
+pub fn path_refs(text: &str) -> Vec<String> {
     let bytes = text.as_bytes();
     let mut refs = Vec::new();
-    let mut from = 0;
-    while let Some(i) = text.get(from..).and_then(|t| t.find(dir)) {
-        let at = from.saturating_add(i);
-        from = at.saturating_add(1);
-        let end = at.saturating_add(dir.len());
-        // Walk back over `../` to the opening quote.
-        let mut start = at;
-        let mut ups = 0usize;
-        while start >= 3 && text.get(start - 3..start) == Some("../") {
-            start -= 3;
-            ups = ups.saturating_add(1);
-        }
-        if start == 0 || bytes.get(start - 1) != Some(&b'"') {
-            continue;
-        }
-        match bytes.get(end) {
-            Some(b'/') => {
-                // Up to the closing quote or the first format argument.
-                let rest = text.get(end..).unwrap_or("");
-                let stop = rest.find(['"', '{']).unwrap_or(rest.len());
-                refs.push(format!("{dir}{}", rest.get(..stop).unwrap_or("")));
+    for name in DATA_DIRS.iter().chain(PACKAGE_DIRS) {
+        let mut from = 0;
+        while let Some(i) = text.get(from..).and_then(|t| t.find(name)) {
+            let at = from.saturating_add(i);
+            from = at.saturating_add(1);
+            let end = at.saturating_add(name.len());
+            // Back over `../` and one `/` to the opening quote.
+            let mut start = at;
+            while start >= 3 && text.get(start - 3..start) == Some("../") {
+                start -= 3;
             }
-            Some(b'"') if ups > 0 => refs.push(dir.to_owned()),
-            Some(b'"') if start >= 6 && text.get(start - 6..start - 1) == Some("join(") => {
-                refs.push(dir.to_owned());
+            if start >= 1 && bytes.get(start - 1) == Some(&b'/') {
+                start -= 1;
             }
-            _ => {}
+            if start == 0 || bytes.get(start - 1) != Some(&b'"') {
+                continue;
+            }
+            match bytes.get(end) {
+                Some(b'/') => {
+                    let rest = text.get(end..).unwrap_or("");
+                    let stop = rest
+                        .find(|c: char| c == '"' || c == '{' || c.is_whitespace())
+                        .unwrap_or(rest.len());
+                    refs.push(format!("{name}{}", rest.get(..stop).unwrap_or("")));
+                }
+                Some(b'"') if DATA_DIRS.contains(name) && *name != "docs" => {
+                    refs.push((*name).to_owned());
+                }
+                _ => {}
+            }
         }
     }
     refs
 }
 
-/// Whether a data reference from [`data_refs`] covers the file `f`.
+/// Whether a path reference from [`path_refs`] covers the file `f`.
 pub fn covers(reference: &str, f: &str) -> bool {
     f == reference
         || f.strip_prefix(reference)
@@ -266,7 +280,7 @@ pub fn covers(reference: &str, f: &str) -> bool {
 }
 
 /// The selection for `files`. `readers(file)` names the packages whose sources read a data
-/// file ([`data_refs`] over each package's `.rs` files, matched with [`covers`]).
+/// or package file ([`path_refs`] over each package's `.rs` files, matched with [`covers`]).
 pub fn select(
     pkgs: &[Package],
     readers: &dyn Fn(&str) -> BTreeSet<String>,
@@ -310,6 +324,12 @@ pub fn select(
             if changed.insert(p.name.clone()) {
                 sel.notes.push(format!("{f}: package {}", p.name));
             }
+            // Another package's tests may read this package's files.
+            for r in readers(f) {
+                if changed.insert(r.clone()) {
+                    sel.notes.push(format!("{f}: read by package {r}"));
+                }
+            }
             continue;
         }
         if f.contains('/') && DATA_DIRS.contains(&top) {
@@ -319,8 +339,15 @@ pub fn select(
                 sel.notes.push(format!("{f}: output data"));
             }
             if readers.is_empty() && !sel.output {
-                // Read by no test: documentation in effect.
-                docs = docs.saturating_add(1);
+                if f.ends_with(".md") {
+                    // Markdown no test reads: documentation.
+                    docs = docs.saturating_add(1);
+                } else {
+                    // Data no known test reads: fail closed, every package's tests run.
+                    sel.notes
+                        .push(format!("{f}: no known reader, every package"));
+                    changed.extend(pkgs.iter().map(|p| p.name.clone()));
+                }
             }
             for r in readers {
                 if changed.insert(r.clone()) {
@@ -402,14 +429,24 @@ pub fn to_json(sel: &Selection, jobs: &BTreeMap<String, bool>) -> String {
     .to_string()
 }
 
-/// Reads [`to_json`]'s `jobs` back, for the report job. Every key of `expect` must be there
-/// with a boolean; anything else is an error.
-pub fn jobs_from_json(v: &Value, expect: &[&str]) -> Result<BTreeMap<String, bool>, String> {
+/// What a selection needs, read back from [`to_json`] for the report job.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Needed {
+    pub jobs: BTreeMap<String, bool>,
+    /// Everything selected: a test part must have run unrestricted.
+    pub all: bool,
+    /// The packages a restricted test part must have covered.
+    pub packages: BTreeSet<String>,
+}
+
+/// Reads [`to_json`] back. Every key of `expect` must be in `jobs` with a boolean, `all` must be
+/// a boolean and `packages` a comma-separated list of package names; anything else is an error.
+pub fn needed_from_json(v: &Value, expect: &[&str]) -> Result<Needed, String> {
     let map = v["jobs"].as_object().ok_or("selection: no jobs object")?;
     if let Some(extra) = map.keys().find(|k| !expect.contains(&k.as_str())) {
         return Err(format!("selection: unknown job {extra:?}"));
     }
-    expect
+    let jobs = expect
         .iter()
         .map(|k| {
             map.get(*k)
@@ -417,7 +454,32 @@ pub fn jobs_from_json(v: &Value, expect: &[&str]) -> Result<BTreeMap<String, boo
                 .map(|b| ((*k).to_owned(), b))
                 .ok_or_else(|| format!("selection: job {k:?} is not a boolean"))
         })
-        .collect()
+        .collect::<Result<BTreeMap<_, _>, _>>()?;
+    let all = v["all"]
+        .as_bool()
+        .ok_or("selection: `all` is not a boolean")?;
+    let packages = package_list(v["packages"].as_str().ok_or("selection: no packages")?)?;
+    Ok(Needed {
+        jobs,
+        all,
+        packages,
+    })
+}
+
+/// A comma-separated list of package names (a test job's `--packages`, or `all`'s absence).
+pub fn package_list(s: &str) -> Result<BTreeSet<String>, String> {
+    let mut out = BTreeSet::new();
+    for p in s.split(',').filter(|p| !p.is_empty()) {
+        if p.len() > 64
+            || !p
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err(format!("selection: {p:?} is no package name"));
+        }
+        out.insert(p.to_owned());
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -658,10 +720,16 @@ mod tests {
     }
 
     #[test]
-    fn other_data_selects_its_readers_only() {
-        // Read by no package here: documentation in effect.
+    fn data_selects_its_readers_and_unread_data_fails_closed() {
+        // Data no package reads here: every package's tests (fail closed), no output.
         let s = sel(&["schemas/job.json"]);
-        assert!(s.packages.is_empty() && !s.output && s.docs_only);
+        assert_eq!(s.packages.len(), ws().len());
+        assert!(!s.output && !s.docs_only && s.all.is_none());
+        let j = jobs(&s, &ws(), PARTS);
+        assert!(j["test-a"] && j["test-b"] && j["test-c"] && !j["golden"]);
+        // Unread Markdown in a data directory stays documentation.
+        assert!(sel(&["docs/roadmap.md"]).docs_only);
+        // Read data selects its readers and their dependents.
         let s = sel(&["corpus/07-pocket/job.json"]);
         assert_eq!(
             s.packages,
@@ -671,9 +739,6 @@ mod tests {
                 "pathcraft-ui-egui",
                 "pathcraft-cli"
             ])
-            .intersection(&s.packages)
-            .cloned()
-            .collect()
         );
         assert!(s.output);
         // A top-level file under a data name is no data directory.
@@ -707,36 +772,54 @@ mod tests {
     }
 
     #[test]
-    fn data_references_are_found_in_string_literals_only() {
-        for (text, dir, want) in [
+    fn path_references_are_found_in_string_literals_only() {
+        for (text, want) in [
             (
                 r#"include_bytes!("../../../corpus/01-block/part.stl")"#,
-                "corpus",
                 &["corpus/01-block/part.stl"][..],
             ),
+            (r#"Path::new(m).join("../../corpus")"#, &["corpus"]),
+            (r#"root().join("corpus").join(name)"#, &["corpus"]),
             (
-                r#"Path::new(m).join("../../corpus")"#,
-                "corpus",
+                r#"concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus")"#,
                 &["corpus"],
             ),
-            (r#"root().join("corpus").join(name)"#, "corpus", &["corpus"]),
             (
-                r#"let g = "tests/golden/x.nc";"#,
-                "tests",
-                &["tests/golden/x.nc"],
+                r#"concat!(env!("CARGO_MANIFEST_DIR"), "/../../machines/a.json")"#,
+                &["machines/a.json"],
             ),
-            (r#"workspace().join("docs/guide")"#, "docs", &["docs/guide"]),
+            (r#"Path::new("schemas")"#, &["schemas"]),
+            (r#"const D: &str = "fuzz"; root.join(D)"#, &["fuzz"]),
+            (r#"let g = "tests/golden/x.nc";"#, &["tests/golden/x.nc"]),
+            (r#"workspace().join("docs/guide")"#, &["docs/guide"]),
+            (r#"format!("docs/guide/{page}:{}", l)"#, &["docs/guide/"]),
+            // Another package's files.
+            (r#"    "crates/mcp/src","#, &["crates/mcp/src"]),
             (
-                r#"format!("docs/guide/{page}:{}", l)"#,
-                "docs",
-                &["docs/guide/"],
+                r#"workspace().join("apps/pathcraft/src")"#,
+                &["apps/pathcraft/src"],
             ),
-            (r#"// see corpus/01-block"#, "corpus", &[]),
-            (r#"json!({"docs": e.docs})"#, "docs", &[]),
-            (r#"let corpus = 3;"#, "corpus", &[]),
-            (r#""corpusx/""#, "corpus", &[]),
+            (
+                r#"#[path = "../../../oracle/tests/common/mod.rs"]"#,
+                &["oracle/tests/common/mod.rs"],
+            ),
+            (
+                r#"include_str!("../../../oracle/src/report.rs")"#,
+                &["oracle/src/report.rs"],
+            ),
+            // A directory below another is no top-level reference of it.
+            (
+                r#"root().join("crates/post/tests/golden/a.nc")"#,
+                &["crates/post/tests/golden/a.nc"],
+            ),
+            (r#"// see corpus/01-block"#, &[]),
+            (r#"json!({"docs": e.docs})"#, &[]),
+            (r#"let corpus = 3;"#, &[]),
+            (r#""corpusx/""#, &[]),
+            (r#"label("oracle")"#, &[]),
+            (r#""../src/worker.rs""#, &[]),
         ] {
-            assert_eq!(data_refs(text, dir), want, "{text}");
+            assert_eq!(path_refs(text), want, "{text}");
         }
         assert!(covers("docs/guide", "docs/guide/start.md"));
         assert!(covers("docs/guide/", "docs/guide/start.md"));
@@ -751,19 +834,29 @@ mod tests {
     }
 
     #[test]
-    fn the_report_reads_the_jobs_back_strictly() {
+    fn the_report_reads_the_selection_back_strictly() {
         let s = sel(&["crates/ui-egui/src/lib.rs"]);
         let j = jobs(&s, &ws(), PARTS);
         let v: Value = serde_json::from_str(&to_json(&s, &j)).unwrap();
         let keys = [
             "checks", "test-a", "test-b", "test-c", "golden", "corpus", "deny",
         ];
-        assert_eq!(jobs_from_json(&v, &keys).unwrap(), j);
-        assert!(jobs_from_json(&v, &keys[..6]).is_err());
-        let mut bad = v.clone();
-        bad["jobs"]["golden"] = json!("no");
-        assert!(jobs_from_json(&bad, &keys).is_err());
-        assert!(jobs_from_json(&json!({}), &keys).is_err());
-        assert!(jobs_from_json(&json!(null), &keys).is_err());
+        let n = needed_from_json(&v, &keys).unwrap();
+        assert_eq!(n.jobs, j);
+        assert!(!n.all);
+        assert_eq!(n.packages, s.packages);
+        assert!(needed_from_json(&v, &keys[..6]).is_err());
+        for (key, bad) in [
+            ("jobs", json!({"checks": "no"})),
+            ("all", json!("yes")),
+            ("packages", json!(3)),
+            ("packages", json!("a,b;rm")),
+        ] {
+            let mut b = v.clone();
+            b[key] = bad;
+            assert!(needed_from_json(&b, &keys).is_err(), "{key}");
+        }
+        assert!(needed_from_json(&json!({}), &keys).is_err());
+        assert!(needed_from_json(&json!(null), &keys).is_err());
     }
 }

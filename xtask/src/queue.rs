@@ -110,9 +110,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 (None, Some(path)) => {
                     // The gate jobs a batch needs (D111.7); without it every job is needed.
                     let selection = match opts.value("--selection") {
-                        Some(f) => {
-                            Some(crate::affected::jobs_from_json(&read_json(f)?, GATE_JOBS)?)
-                        }
+                        Some(f) => Some(crate::affected::needed_from_json(
+                            &read_json(f)?,
+                            GATE_JOBS,
+                        )?),
                         None => None,
                     };
                     gate_result(&read_json(path)?, merge.as_ref(), selection.as_ref())?
@@ -604,7 +605,7 @@ pub const GATE_JOBS: &[&str] = &[
 pub fn gate_result(
     gates: &Value,
     merge: Option<&MergeOutcome>,
-    selection: Option<&std::collections::BTreeMap<String, bool>>,
+    selection: Option<&crate::affected::Needed>,
 ) -> Result<String, String> {
     const WHAT: &str = "gate results";
     let map = gates
@@ -623,9 +624,21 @@ pub fn gate_result(
         let result = str_at(entry, &["result"], WHAT)?;
         // A job the selection did not need (D111.7) is skipped by its `if:` and passes. A job
         // it needs, or one without a selection, must have run.
-        if result == "skipped" && selection.is_some_and(|s| s.get(*job) == Some(&false)) {
+        if result == "skipped" && selection.is_some_and(|s| s.jobs.get(*job) == Some(&false)) {
             continue;
         }
+        // A test part that ran for fewer packages than this selection needs (its pull requests'
+        // files changed after the batch was picked, say) tested too little: no verdict. The set
+        // it ran is the job's step output, written before any pull request code ran.
+        let covered = match (selection, entry.get("packages")) {
+            (None, _) => true,
+            (Some(s), _) if !job.starts_with("test-") || s.jobs.get(*job) != Some(&true) => true,
+            (Some(_), Some(Value::String(p))) if p == "all" => true,
+            (Some(s), Some(Value::String(p))) => {
+                !s.all && crate::affected::package_list(p)?.is_superset(&s.packages)
+            }
+            (Some(_), _) => false,
+        };
         let on_tree = match entry.get("tree") {
             None | Some(Value::Null) => false,
             Some(Value::String(t)) if t.is_empty() => false,
@@ -633,6 +646,10 @@ pub fn gate_result(
             Some(t) => return Err(format!("{WHAT}: {job}: tree {t} is no SHA")),
         };
         match result {
+            "success" if on_tree && !covered => {
+                no_verdict
+                    .get_or_insert(format!("{job} ran for fewer packages than the batch needs"));
+            }
             "success" if on_tree => {}
             "success" => {
                 return Err(format!("{WHAT}: {job} passed, but not on the merged tree"));
@@ -1140,18 +1157,6 @@ pub fn plan(
 }
 
 /// Whether the pull request changes a file under `.github/workflows/` (also by renaming one).
-/// Every path a pull request changes: each file's name, and its old name when it was renamed.
-pub fn pr_files(api: &dyn Api, number: u64) -> Result<Vec<String>, String> {
-    let mut out = Vec::new();
-    for f in &paged(api, &format!("pulls/{number}/files"))? {
-        out.push(str_at(f, &["filename"], "pull request file")?.to_owned());
-        if let Some(old) = f.get("previous_filename").and_then(Value::as_str) {
-            out.push(old.to_owned());
-        }
-    }
-    Ok(out)
-}
-
 fn touches_workflows(api: &dyn Api, number: u64) -> Result<bool, String> {
     let files = paged(api, &format!("pulls/{number}/files"))?;
     for f in &files {
@@ -2631,14 +2636,17 @@ mod tests {
     /// job that was skipped is no verdict, as before.
     #[test]
     fn a_job_skipped_by_the_selection_passes_and_a_needed_one_does_not() {
+        use crate::affected::Needed;
         let merge = outcome(&[1], &[]);
         let tree = merge.tree.clone().unwrap();
         let t = Some(tree.as_str());
-        let need = |skip: &[&str]| -> std::collections::BTreeMap<String, bool> {
-            GATE_JOBS
+        let need = |skip: &[&str]| Needed {
+            jobs: GATE_JOBS
                 .iter()
                 .map(|j| ((*j).to_owned(), !skip.contains(j)))
-                .collect()
+                .collect(),
+            all: false,
+            packages: BTreeSet::new(),
         };
         // A docs-only batch: only `checks` ran.
         let entries: Vec<(&str, &str, Option<&str>)> = GATE_JOBS
@@ -2668,17 +2676,58 @@ mod tests {
         let sel = need(&["golden", "corpus", "deny"]);
         let v = gate_result(&gates(&entries), Some(&merge), Some(&sel)).unwrap();
         assert!(v != "success" && v != "failure", "{v}");
-        // A failure in a selected job is red; an unneeded job that ran still counts.
+        // A failure in a job is red.
         let mut entries = entries.clone();
-        entries[1] = (entries[1].0, "failure", t);
+        entries[0] = (entries[0].0, "failure", t);
         let sel = need(&skip_all_but_checks);
         assert_eq!(
             gate_result(&gates(&entries), Some(&merge), Some(&sel)).unwrap(),
             "failure"
         );
-        // A plan from a hostile selection file is an error.
-        let bad = serde_json::json!({"jobs": {"checks": true}});
-        assert!(crate::affected::jobs_from_json(&bad, GATE_JOBS).is_err());
+    }
+
+    /// D111.7: a test part must have run for at least the packages the report's own selection
+    /// needs; the set it ran is its job output `packages` (`all` or a list).
+    #[test]
+    fn a_test_part_that_ran_for_too_few_packages_gives_no_verdict() {
+        use crate::affected::Needed;
+        let merge = outcome(&[1], &[]);
+        let tree = merge.tree.clone().unwrap();
+        let entry = |job: &str, packages: Option<&str>| {
+            let mut e = json!({"result": "success", "tree": tree});
+            if let Some(p) = packages {
+                e["packages"] = json!(p);
+            }
+            (job.to_owned(), e)
+        };
+        let run = |c: Option<&str>| -> serde_json::Map<String, Value> {
+            GATE_JOBS
+                .iter()
+                .map(|j| entry(j, if j.starts_with("test-") { c } else { None }))
+                .collect()
+        };
+        let sel = |all: bool, pk: &[&str]| Needed {
+            jobs: GATE_JOBS.iter().map(|j| ((*j).to_owned(), true)).collect(),
+            all,
+            packages: pk.iter().map(|s| (*s).to_owned()).collect(),
+        };
+        let verdict = |g: serde_json::Map<String, Value>, s: &Needed| {
+            gate_result(&Value::Object(g), Some(&merge), Some(s)).unwrap()
+        };
+        let need = sel(false, &["a", "b"]);
+        assert_eq!(verdict(run(Some("a,b,c")), &need), "success");
+        assert_eq!(verdict(run(Some("all")), &need), "success");
+        for ran in [Some("a"), Some(""), None] {
+            let v = verdict(run(ran), &need);
+            assert!(v != "success" && v != "failure", "{ran:?}: {v}");
+        }
+        // Everything selected: only an unrestricted run covers it.
+        let all = sel(true, &[]);
+        assert_eq!(verdict(run(Some("all")), &all), "success");
+        let v = verdict(run(Some("a,b")), &all);
+        assert!(v != "success" && v != "failure", "{v}");
+        // A hostile package list is an error.
+        assert!(gate_result(&Value::Object(run(Some("a;b"))), Some(&merge), Some(&need)).is_err());
     }
 
     #[test]

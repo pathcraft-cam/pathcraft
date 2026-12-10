@@ -312,12 +312,14 @@ jobs:
           body="The nightly full run on main ${HEAD:0:7} failed: $RUN_URL
 
           A red main comes first (AGENTS.md): the merge queue tested each batch only for what it changes (D111.7), so this is a failure a selection missed or something that changed outside the repository."
-          open=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
-            | jq -r --arg t "$title" '[.[] | select(.title == $t and (.pull_request | not))][0].number // empty')
+          # The issue carries the label `nightly-red`, which this job sets when it opens it.
+          open=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&labels=nightly-red&per_page=100" \
+            | jq -r '[.[] | select(.pull_request | not)][0].number // empty')
           if [[ "$open" =~ ^[0-9]+$ ]]; then
             gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$open/comments" -f body="$body" > /dev/null
             echo "Commented on #$open" >> "$GITHUB_STEP_SUMMARY"
           else
-            gh api -X POST "repos/$GITHUB_REPOSITORY/issues" -f title="$title" -f body="$body" --jq .number \
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues" -f title="$title" -f body="$body" \
+              -f "labels[]=nightly-red" --jq .number \
               | sed 's/^/Opened #/' >> "$GITHUB_STEP_SUMMARY"
           fi

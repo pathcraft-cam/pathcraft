@@ -58,12 +58,12 @@ commands:
                    --packages limits a test part to those packages' tests (the queue passes
                    the selection of `affected`); --base skips the golden gate when nothing
                    between <sha> and HEAD shapes output (the quick check)
-  affected (--base <sha> | --prs <n>[,<n>...] [--repo <owner/name>])
+  affected --base <sha> [--head <sha>]
                    what a change can affect (D111.7), as JSON: the changed workspace packages
                    and their dependents, whether output-shaping code or data changed, and the
-                   merge queue's gate jobs that are needed; --base diffs <sha>...HEAD, --prs
-                   reads the pull requests' files through `gh api` (an API error selects
-                   everything). Anything it cannot map selects everything
+                   merge queue's gate jobs that are needed; the change is <sha>..<head> (the
+                   queue: its base and the merged tree) or <sha>...HEAD (a pull request).
+                   Anything it cannot map selects everything
   layers           crate layer rules, licence fields and lint headers (architecture §2)
   wasm-check       build the L0–L5 and L4½ crates for wasm32-unknown-unknown (§11), with
                    the optional features the gates check (`nest`)
@@ -826,16 +826,25 @@ fn restricted_test_commands(
     Ok(commands)
 }
 
-/// The changed files between `base` and HEAD (`git diff base...HEAD`, both names of a rename).
-fn changed_files(root: &Path, base: &str) -> Result<Vec<String>, String> {
+/// Whether `s` names a commit by its hash (7 to 40 hex digits), so that it cannot reach git as
+/// an option.
+fn is_commit(s: &str) -> bool {
+    (7..=40).contains(&s.len()) && s.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// The changed files, both names of a rename: from `base` to `head` (`git diff base head`, the
+/// trees themselves, as the merge queue compares its base with the merged tree), or without
+/// `head` from where HEAD left `base` (`git diff base...HEAD`, a pull request's own changes).
+fn changed_files(root: &Path, base: &str, head: Option<&str>) -> Result<Vec<String>, String> {
+    if !is_commit(base) || head.is_some_and(|h| !is_commit(h)) {
+        return Err(format!("{base:?} or {head:?} is no commit"));
+    }
     let mut cmd = Command::new("git");
-    cmd.args([
-        "diff",
-        "--name-only",
-        "--no-renames",
-        "-z",
-        &format!("{base}...HEAD"),
-    ]);
+    cmd.args(["diff", "--name-only", "--no-renames", "-z"]);
+    match head {
+        Some(h) => cmd.args([base, h]),
+        None => cmd.arg(format!("{base}...HEAD")),
+    };
     Ok(output(root, cmd)?
         .split('\0')
         .filter(|f| !f.is_empty())
@@ -844,7 +853,7 @@ fn changed_files(root: &Path, base: &str) -> Result<Vec<String>, String> {
 }
 
 /// For each file of a data directory, the packages whose Rust sources name it
-/// ([`affected::data_refs`]). xtask is left out: what it reads of the repository is what the
+/// ([`affected::path_refs`]), data or another package's. xtask is left out: what it reads of the repository is what the
 /// gates of the `checks` job read (docs, site, assets, attribution), which every change runs,
 /// and a change of xtask itself selects everything.
 fn data_readers(
@@ -871,10 +880,8 @@ fn data_readers(
                 } else if name.ends_with(".rs") {
                     let text = std::fs::read_to_string(&path)
                         .map_err(|e| format!("{}: {e}", path.display()))?;
-                    for d in affected::DATA_DIRS {
-                        for r in affected::data_refs(&text, d) {
-                            refs.push((p.name.clone(), r));
-                        }
+                    for r in affected::path_refs(&text) {
+                        refs.push((p.name.clone(), r));
                     }
                 }
             }
@@ -890,57 +897,14 @@ fn data_readers(
     })
 }
 
-/// `cargo xtask affected`: the selection for `--base <sha>` or `--prs <n,...>`, as JSON.
+/// `cargo xtask affected --base <sha> [--head <sha>]`: the selection, as JSON.
 fn affected_cmd(root: &Path, args: &[String]) -> Result<(), String> {
     let ws = workspace_packages(root)?;
     let readers = data_readers(root, &ws)?;
-    let sel = match (flag_value(args, "--base")?, flag_value(args, "--prs")?) {
-        (Some(base), None) => {
-            if !(7..=40).contains(&base.len()) || !base.chars().all(|c| c.is_ascii_hexdigit()) {
-                return Err(format!("affected: --base {base:?} is no commit"));
-            }
-            affected::select(&ws, &readers, &changed_files(root, base)?)
-        }
-        (None, Some(prs)) => {
-            let numbers: Result<Vec<u64>, String> = prs
-                .split(',')
-                .map(|n| {
-                    n.parse::<u64>()
-                        .map_err(|_| format!("affected: --prs {prs:?}"))
-                })
-                .collect();
-            let numbers = numbers?;
-            if numbers.is_empty() || numbers.len() > queue::MAX_BATCH {
-                return Err(format!("affected: --prs {prs:?}"));
-            }
-            let repo = match flag_value(args, "--repo")? {
-                Some(r) => r.to_owned(),
-                None => std::env::var("GITHUB_REPOSITORY")
-                    .map_err(|_| "affected: --repo or $GITHUB_REPOSITORY is needed".to_owned())?,
-            };
-            if !queue::valid_repo(&repo) {
-                return Err(format!("affected: {repo:?} is no owner/name"));
-            }
-            let api = queue::Gh { repo };
-            // An API error selects everything, never less.
-            let mut files = Vec::new();
-            let mut error = None;
-            for n in numbers {
-                match queue::pr_files(&api, n) {
-                    Ok(f) => files.extend(f),
-                    Err(e) => {
-                        error = Some(format!("the files of #{n} could not be read ({e})"));
-                        break;
-                    }
-                }
-            }
-            match error {
-                Some(e) => affected::Selection::everything(e),
-                None => affected::select(&ws, &readers, &files),
-            }
-        }
-        _ => return Err("affected: one of --base <sha> or --prs <n,...>".to_owned()),
-    };
+    let base =
+        flag_value(args, "--base")?.ok_or_else(|| "affected: --base <sha> is needed".to_owned())?;
+    let files = changed_files(root, base, flag_value(args, "--head")?)?;
+    let sel = affected::select(&ws, &readers, &files);
     println!(
         "{}",
         affected::to_json(&sel, &affected::jobs(&sel, &ws, TEST_PARTS))
@@ -1013,7 +977,7 @@ fn ci_args(args: &[String]) -> Result<(), String> {
     }
     let base = flag_value(args, "--base")?;
     if let Some(b) = base
-        && !(7..=40).contains(&b.len())
+        && !is_commit(b)
     {
         return Err(format!("ci: --base {b:?} is no commit"));
     }
@@ -1043,7 +1007,7 @@ fn ci(
         let sel = affected::select(
             &ws,
             &data_readers(&root, &ws)?,
-            &changed_files(&root, base)?,
+            &changed_files(&root, base, None)?,
         );
         if sel.all.is_none() && !sel.output {
             gates.retain(|g| *g != "golden");
@@ -2028,6 +1992,59 @@ mod tests {
         // Unknown names and parts are errors.
         assert!(restricted_test_commands(TEST_REST, &ws, &picked(&["nope"])).is_err());
         assert!(restricted_test_commands("test-d", &ws, &sel).is_err());
+    }
+
+    /// The selection over the real tree (D111.7 review): cross-package source reads and the
+    /// path forms the tests use are found, and data no test reads fails closed.
+    #[test]
+    fn the_selection_finds_the_real_trees_readers() {
+        let root = workspace_root().unwrap();
+        let ws = workspace_packages(&root).unwrap();
+        let readers = data_readers(&root, &ws).unwrap();
+        let has = |f: &str, p: &str| readers(f).contains(p);
+        // The engine's explanation test scans other crates' sources, the mcp crate's among
+        // them, though the engine does not depend on it.
+        assert!(has("crates/mcp/src/lib.rs", "pathcraft-engine"));
+        // The user guide's label test scans the app's sources, which nothing depends on.
+        assert!(has("apps/pathcraft/src/main.rs", "pathcraft-cli"));
+        // `concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus")` in the app.
+        assert!(has("corpus/01-block/part.stl", "pathcraft"));
+        // `#[path = "../../../oracle/tests/common/mod.rs"]` in the reference's tests.
+        assert!(has("oracle/tests/common/mod.rs", "pathcraft-reference"));
+        assert!(has("schemas/pathcraft.job-1.json", "pathcraft-job"));
+        assert!(has("docs/guide/README.md", "pathcraft-cli"));
+        // xtask is no reader; most documentation has none.
+        assert!(!has("docs/workflow.md", "xtask") && readers("docs/workflow.md").is_empty());
+        let select = |f: &str| affected::select(&ws, &readers, &[f.to_owned()]);
+        let s = select("crates/mcp/src/lib.rs");
+        assert!(s.all.is_none() && s.packages.contains("pathcraft-engine"));
+        let s = select("apps/pathcraft/src/main.rs");
+        assert!(s.packages.contains("pathcraft-cli"));
+        let j = affected::jobs(&s, &ws, TEST_PARTS);
+        assert!(j["test-c"]);
+        assert!(select("docs/workflow.md").docs_only);
+        // Data no test reads selects every package's tests, Markdown excepted.
+        let s = select("fuzz/no-reader-here/x.bin");
+        assert_eq!(s.packages.len(), ws.len());
+    }
+
+    #[test]
+    fn a_commit_is_hex_and_never_an_option() {
+        assert!(is_commit("92534d3"));
+        assert!(is_commit(&"a".repeat(40)));
+        for bad in [
+            "--output=/x",
+            "HEAD~1",
+            "main",
+            "abc",
+            &"a".repeat(41),
+            "92534d3 ",
+        ] {
+            assert!(!is_commit(bad), "{bad}");
+        }
+        let root = workspace_root().unwrap();
+        assert!(changed_files(&root, "--output=/tmp/x", None).is_err());
+        assert!(changed_files(&root, "92534d3", Some("-p")).is_err());
     }
 
     #[test]

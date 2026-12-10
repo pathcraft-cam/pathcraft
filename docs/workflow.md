@@ -194,12 +194,14 @@ How the owner uses it:
    A pull request that does not merge cleanly in the runner is dropped with a comment and loses
    its label.
    A batch runs only the jobs its change can affect (D111.7; `cargo xtask affected` maps the
-   pull requests' files): the test parts for the changed packages and every package that depends
+   files that differ between the batch's base and its merged tree): the test parts for the changed packages and every package that depends
    on them, golden and corpus only when code or data that shapes output changed, cargo deny only
    when everything is selected, and `checks` always, so a documentation-only batch runs `checks`
    alone. The lockfile, any `Cargo.toml`, the toolchain and build configuration, `.github/`,
-   `xtask/` and every unknown path select everything. A job the selection skips passes. The
-   rules, the output-shaping set and the data directories are in `xtask/src/affected.rs`.
+   `xtask/` and every unknown path select everything, and data no test is known to read selects
+   every package's tests. A job the selection skips passes; a test part passes only when the
+   packages it tested cover the selection the report recomputes. The rules, the
+   output-shaping set and the data directories are in `xtask/src/affected.rs`.
 3. A batch is red as soon as one of the seven jobs fails: the run stops the others and reports at
    once. A red batch of several gives each pull request `queue-single`, and the following runs
    test them one at a time; nothing is needed from the owner. A pull request with

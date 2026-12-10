@@ -24,14 +24,17 @@
 # green only when all seven passed on that tree (`cargo xtask queue plan --gates`). The gate jobs
 # push nothing.
 #
-# A batch runs only the gate jobs its change can affect (D111.7; `cargo xtask affected`, from the
-# pull requests' files and main's `cargo metadata`): the test parts only for the changed packages
+# A batch runs only the gate jobs its change can affect (D111.7; `cargo xtask affected`, from
+# `git diff` between the batch's base and the merged tree, and main's `cargo metadata`, in the
+# merge job, in a worktree of the base): the test parts only for the changed packages
 # and their dependents (`--packages`; a part with none of their tests is skipped), golden and
 # corpus only when code or data that shapes output changed, deny only when everything is
 # selected, and `checks` always. Anything the selection cannot map (lockfile, manifests,
 # toolchain, build configuration, CI, xtask, unknown paths) selects everything. A job the
-# selection skips passes; the report recomputes the selection itself and never trusts a job
-# output for it. ci.yml's nightly full run on main catches what a selection missed.
+# selection skips passes; each test part records the packages it tests before any pull request
+# code is on disk, and the report recomputes the selection from the re-created merged tree
+# itself, never from a job output, and lands only when every test part covered it. ci.yml's
+# nightly full run on main catches what a selection missed.
 #
 # A batch is red as soon as one gate job fails (fail fast): that failure cancels the run
 # (`stop-after-*`), the other gate jobs stop, and the report job runs at once and reads one
@@ -154,7 +157,6 @@ jobs:
     outputs:
       batch: ${{ steps.select.outputs.batch }}
       count: ${{ steps.select.outputs.count }}
-      affected: ${{ steps.affected.outputs.affected }}
     steps:
       # The payload is untrusted: only its head SHA is read, from the environment, and only to
       # find the pull request in the API's list. In doubt (an API error, a full page) the run
@@ -221,29 +223,6 @@ jobs:
                 + (if .single then " (alone, `queue-single`)" else "" end) end' batch.json
             jq -r '.skipped[] | "- #\(.number) left out: \(.reason)"' batch.json
           } >> "$GITHUB_STEP_SUMMARY"
-      # What the batch can affect (D111.7): its pull requests' files, read through the API and
-      # mapped by main's xtask (`cargo xtask affected`). Any error selects everything.
-      - name: what the batch affects
-        id: affected
-        if: ${{ steps.select.outputs.count != '' && steps.select.outputs.count != '0' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          prs=$(jq -r '[.prs[].number] | map(tostring) | join(",")' batch.json)
-          if ! [[ "$prs" =~ ^[0-9]+(,[0-9]+)*$ ]] \
-            || ! cargo xtask affected --prs "$prs" --repo "$GITHUB_REPOSITORY" > affected.json \
-            || ! jq -e '.jobs | type == "object"' affected.json > /dev/null; then
-            jq -cn '{all: true, reason: "the selection failed", packages: "", output: true,
-              docs_only: false, jobs: {checks: true, "test-a": true, "test-b": true,
-              "test-c": true, golden: true, corpus: true, deny: true}}' > affected.json
-          fi
-          echo "affected=$(jq -c . affected.json)" >> "$GITHUB_OUTPUT"
-          {
-            echo "## Merge queue: what the batch affects"
-            jq -r 'if .all then "Everything: \(.reason)" elif .docs_only then "Documentation only"
-              else "Packages: \(.packages)" end' affected.json
-            jq -r '"Gate jobs: " + ([.jobs | to_entries[] | select(.value) | .key] | join(", "))' affected.json
-          } >> "$GITHUB_STEP_SUMMARY"
 
   # The batch merged onto main as it was when the batch was picked. Runs `git merge` only, no
   # pull request code: read-only token, which reaches git only through the step's command line.
@@ -253,12 +232,13 @@ jobs:
     needs: select
     if: ${{ needs.select.outputs.count != '' && needs.select.outputs.count != '0' }}
     runs-on: ubicloud-standard-2-ubuntu-2404
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       contents: read
     outputs:
       merge: ${{ steps.merge.outputs.merge }}
       any: ${{ steps.merge.outputs.any }}
+      affected: ${{ steps.affected.outputs.affected }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -300,6 +280,34 @@ jobs:
             echo "Merged: $merged; dropped: $dropped; tree: $tree"
             echo
             git log --oneline --first-parent -n 7 | sed 's/^/    /'
+          } >> "$GITHUB_STEP_SUMMARY"
+      # What the batch can affect (D111.7): `git diff` from the batch's base to the merged tree,
+      # mapped by main's xtask. xtask is built and run in a worktree of the base outside this
+      # checkout, never in the merged tree, whose cargo configuration is pull request code. Any
+      # failure selects everything. `notes` stay in the summary, out of the job output.
+      - name: what the batch affects
+        id: affected
+        if: ${{ steps.merge.outputs.any == 'true' }}
+        env:
+          BASE: ${{ fromJSON(needs.select.outputs.batch).base }}
+        run: |
+          merged=$(git rev-parse HEAD)
+          wt="$RUNNER_TEMP/base"
+          git worktree add --quiet --detach "$wt" "$BASE"
+          if ! (cd "$wt" && rustup show active-toolchain > /dev/null \
+            && cargo xtask affected --base "$BASE" --head "$merged") > "$RUNNER_TEMP/affected.json" \
+            || ! jq -e '.jobs | type == "object"' "$RUNNER_TEMP/affected.json" > /dev/null; then
+            jq -cn '{all: true, reason: "the selection failed", packages: "", output: true,
+              docs_only: false, jobs: {checks: true, "test-a": true, "test-b": true,
+              "test-c": true, golden: true, corpus: true, deny: true}, notes: []}' > "$RUNNER_TEMP/affected.json"
+          fi
+          echo "affected=$(jq -c 'del(.notes)' "$RUNNER_TEMP/affected.json")" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Merge queue: what the batch affects"
+            jq -r 'if .all then "Everything: \(.reason)" elif .docs_only then "Documentation only"
+              else "Packages: \(.packages)" end' "$RUNNER_TEMP/affected.json"
+            jq -r '"Gate jobs: " + ([.jobs | to_entries[] | select(.value) | .key] | join(", "))' "$RUNNER_TEMP/affected.json"
+            jq -r '.notes[] | "- \(.)"' "$RUNNER_TEMP/affected.json" | head -50
           } >> "$GITHUB_STEP_SUMMARY"
 
   # The full gate, as seven jobs side by side on the merged tree (D96). They run the pull
@@ -343,15 +351,27 @@ jobs:
   test-a:
     needs: [select, merge]
     if: >-
-      ${{ needs.merge.outputs.any == 'true' && (needs.select.outputs.affected == ''
-        || fromJSON(needs.select.outputs.affected).jobs['test-a']) }}
+      ${{ needs.merge.outputs.any == 'true' && (needs.merge.outputs.affected == ''
+        || fromJSON(needs.merge.outputs.affected).jobs['test-a']) }}
     runs-on: ubicloud-standard-4-ubuntu-2404
     timeout-minutes: 150
     permissions:
       contents: read
     outputs:
       tree: ${{ steps.tree.outputs.tree }}
+      packages: ${{ steps.scope.outputs.packages }}
     steps:
+      # The packages this job tests, recorded before any pull request code is on disk: the
+      # report checks that they cover its own selection (D111.7).
+      - name: what this job tests
+        id: scope
+        env:
+          ALL: ${{ needs.merge.outputs.affected == '' || fromJSON(needs.merge.outputs.affected).all }}
+          PACKAGES: ${{ needs.merge.outputs.affected != '' && fromJSON(needs.merge.outputs.affected).packages || '' }}
+        run: |
+          if [ "$ALL" = true ]; then echo "packages=all" >> "$GITHUB_OUTPUT"
+          elif [[ "$PACKAGES" =~ ^[A-Za-z0-9_,-]*$ ]]; then echo "packages=$PACKAGES" >> "$GITHUB_OUTPUT"
+          else echo "::error::the selection's package list is malformed"; exit 1; fi
       - uses: actions/checkout@v7
         with:
           ref: ${{ fromJSON(needs.select.outputs.batch).base }}
@@ -376,12 +396,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: cargo test, part a
         env:
-          ALL: ${{ needs.select.outputs.affected == '' || fromJSON(needs.select.outputs.affected).all }}
-          PACKAGES: ${{ needs.select.outputs.affected != '' && fromJSON(needs.select.outputs.affected).packages || '' }}
+          SCOPE: ${{ steps.scope.outputs.packages }}
         run: |
-          # The selected packages' tests only, unless the batch selects everything (D111.7).
+          # The recorded packages' tests only, unless the batch selects everything (D111.7).
           args=()
-          if [ "$ALL" != true ]; then args=(--packages "$PACKAGES"); fi
+          if [ "$SCOPE" != all ]; then args=(--packages "$SCOPE"); fi
           cargo xtask ci --no-deny --part test-a "${args[@]}"
       - name: disk after the tests
         if: ${{ always() }}
@@ -389,15 +408,27 @@ jobs:
   test-b:
     needs: [select, merge]
     if: >-
-      ${{ needs.merge.outputs.any == 'true' && (needs.select.outputs.affected == ''
-        || fromJSON(needs.select.outputs.affected).jobs['test-b']) }}
+      ${{ needs.merge.outputs.any == 'true' && (needs.merge.outputs.affected == ''
+        || fromJSON(needs.merge.outputs.affected).jobs['test-b']) }}
     runs-on: ubicloud-standard-8-ubuntu-2404
     timeout-minutes: 150
     permissions:
       contents: read
     outputs:
       tree: ${{ steps.tree.outputs.tree }}
+      packages: ${{ steps.scope.outputs.packages }}
     steps:
+      # The packages this job tests, recorded before any pull request code is on disk: the
+      # report checks that they cover its own selection (D111.7).
+      - name: what this job tests
+        id: scope
+        env:
+          ALL: ${{ needs.merge.outputs.affected == '' || fromJSON(needs.merge.outputs.affected).all }}
+          PACKAGES: ${{ needs.merge.outputs.affected != '' && fromJSON(needs.merge.outputs.affected).packages || '' }}
+        run: |
+          if [ "$ALL" = true ]; then echo "packages=all" >> "$GITHUB_OUTPUT"
+          elif [[ "$PACKAGES" =~ ^[A-Za-z0-9_,-]*$ ]]; then echo "packages=$PACKAGES" >> "$GITHUB_OUTPUT"
+          else echo "::error::the selection's package list is malformed"; exit 1; fi
       - uses: actions/checkout@v7
         with:
           ref: ${{ fromJSON(needs.select.outputs.batch).base }}
@@ -422,12 +453,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: cargo test, part b
         env:
-          ALL: ${{ needs.select.outputs.affected == '' || fromJSON(needs.select.outputs.affected).all }}
-          PACKAGES: ${{ needs.select.outputs.affected != '' && fromJSON(needs.select.outputs.affected).packages || '' }}
+          SCOPE: ${{ steps.scope.outputs.packages }}
         run: |
-          # The selected packages' tests only, unless the batch selects everything (D111.7).
+          # The recorded packages' tests only, unless the batch selects everything (D111.7).
           args=()
-          if [ "$ALL" != true ]; then args=(--packages "$PACKAGES"); fi
+          if [ "$SCOPE" != all ]; then args=(--packages "$SCOPE"); fi
           cargo xtask ci --no-deny --part test-b "${args[@]}"
       - name: disk after the tests
         if: ${{ always() }}
@@ -435,15 +465,27 @@ jobs:
   test-c:
     needs: [select, merge]
     if: >-
-      ${{ needs.merge.outputs.any == 'true' && (needs.select.outputs.affected == ''
-        || fromJSON(needs.select.outputs.affected).jobs['test-c']) }}
+      ${{ needs.merge.outputs.any == 'true' && (needs.merge.outputs.affected == ''
+        || fromJSON(needs.merge.outputs.affected).jobs['test-c']) }}
     runs-on: ubicloud-standard-8-ubuntu-2404
     timeout-minutes: 150
     permissions:
       contents: read
     outputs:
       tree: ${{ steps.tree.outputs.tree }}
+      packages: ${{ steps.scope.outputs.packages }}
     steps:
+      # The packages this job tests, recorded before any pull request code is on disk: the
+      # report checks that they cover its own selection (D111.7).
+      - name: what this job tests
+        id: scope
+        env:
+          ALL: ${{ needs.merge.outputs.affected == '' || fromJSON(needs.merge.outputs.affected).all }}
+          PACKAGES: ${{ needs.merge.outputs.affected != '' && fromJSON(needs.merge.outputs.affected).packages || '' }}
+        run: |
+          if [ "$ALL" = true ]; then echo "packages=all" >> "$GITHUB_OUTPUT"
+          elif [[ "$PACKAGES" =~ ^[A-Za-z0-9_,-]*$ ]]; then echo "packages=$PACKAGES" >> "$GITHUB_OUTPUT"
+          else echo "::error::the selection's package list is malformed"; exit 1; fi
       - uses: actions/checkout@v7
         with:
           ref: ${{ fromJSON(needs.select.outputs.batch).base }}
@@ -468,12 +510,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: cargo test, part c
         env:
-          ALL: ${{ needs.select.outputs.affected == '' || fromJSON(needs.select.outputs.affected).all }}
-          PACKAGES: ${{ needs.select.outputs.affected != '' && fromJSON(needs.select.outputs.affected).packages || '' }}
+          SCOPE: ${{ steps.scope.outputs.packages }}
         run: |
-          # The selected packages' tests only, unless the batch selects everything (D111.7).
+          # The recorded packages' tests only, unless the batch selects everything (D111.7).
           args=()
-          if [ "$ALL" != true ]; then args=(--packages "$PACKAGES"); fi
+          if [ "$SCOPE" != all ]; then args=(--packages "$SCOPE"); fi
           cargo xtask ci --no-deny --part test-c "${args[@]}"
       - name: disk after the tests
         if: ${{ always() }}
@@ -483,8 +524,8 @@ jobs:
   golden:
     needs: [select, merge]
     if: >-
-      ${{ needs.merge.outputs.any == 'true' && (needs.select.outputs.affected == ''
-        || fromJSON(needs.select.outputs.affected).jobs['golden']) }}
+      ${{ needs.merge.outputs.any == 'true' && (needs.merge.outputs.affected == ''
+        || fromJSON(needs.merge.outputs.affected).jobs['golden']) }}
     runs-on: ubicloud-standard-4-ubuntu-2404
     timeout-minutes: 90
     permissions:
@@ -522,8 +563,8 @@ jobs:
   corpus:
     needs: [select, merge]
     if: >-
-      ${{ needs.merge.outputs.any == 'true' && (needs.select.outputs.affected == ''
-        || fromJSON(needs.select.outputs.affected).jobs['corpus']) }}
+      ${{ needs.merge.outputs.any == 'true' && (needs.merge.outputs.affected == ''
+        || fromJSON(needs.merge.outputs.affected).jobs['corpus']) }}
     runs-on: ubicloud-standard-4-ubuntu-2404
     timeout-minutes: 90
     permissions:
@@ -583,8 +624,8 @@ jobs:
   deny:
     needs: [select, merge]
     if: >-
-      ${{ needs.merge.outputs.any == 'true' && (needs.select.outputs.affected == ''
-        || fromJSON(needs.select.outputs.affected).jobs['deny']) }}
+      ${{ needs.merge.outputs.any == 'true' && (needs.merge.outputs.affected == ''
+        || fromJSON(needs.merge.outputs.affected).jobs['deny']) }}
     runs-on: ubicloud-standard-2-ubuntu-2404
     timeout-minutes: 15
     permissions:
@@ -778,23 +819,32 @@ jobs:
           BATCH: ${{ needs.select.outputs.batch }}
           MERGE: ${{ needs.merge.outputs.merge }}
           NEEDS: ${{ toJSON(needs) }}
+          TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           printf '%s' "$BATCH" > "$RUNNER_TEMP/batch.json"
           printf '%s' "$MERGE" > "$RUNNER_TEMP/merge.json"
           jq 'del(.select, .merge) | with_entries(select(.key | startswith("stop-after-") | not))
-            | map_values({result: .result, tree: .outputs.tree})' \
+            | map_values({result: .result, tree: .outputs.tree, packages: .outputs.packages})' \
             <<<"$NEEDS" > "$RUNNER_TEMP/gates.json"
-          # The gate jobs the merged pull requests need (D111.7), recomputed here from the API
-          # with main's xtask rather than taken from a job output: a job skipped by its `if:`
-          # passes only when this selection does not need it. Without a selection every job is
-          # needed, so a skipped one gives no verdict and nothing lands.
-          merged=$(jq -r '.merged // [] | map(tostring) | join(",")' <<<"$MERGE")
+          # The gate jobs the batch needs (D111.7), recomputed here rather than taken from a job
+          # output: the gate's merges are re-created in a worktree outside this checkout (the
+          # tree must be the merge job's), and main's xtask diffs the base with that merged
+          # commit. `plan` lets a skipped job pass only when this selection does not need it,
+          # and a test part only when the packages it recorded cover this selection. Without a
+          # selection every job is needed, so a skipped one gives no verdict and nothing lands.
           sel=()
-          if [[ "$merged" =~ ^[0-9]+(,[0-9]+)*$ ]] \
-            && cargo xtask affected --prs "$merged" --repo "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/selection.json"; then
+          wt="$RUNNER_TEMP/selection"
+          base=$(jq -r .base "$RUNNER_TEMP/batch.json")
+          if [ "$(jq '.merged | length' "$RUNNER_TEMP/merge.json")" -gt 0 ] \
+            && git worktree add --quiet --detach "$wt" "$base" \
+            && (cd "$wt" && MERGE="$MERGE" TOKEN="$TOKEN" GITHUB_OUTPUT=/dev/null \
+              bash "$GITHUB_WORKSPACE/.github/queue/recreate-merge.sh") \
+            && merged=$(git -C "$wt" rev-parse HEAD) \
+            && cargo xtask affected --base "$base" --head "$merged" > "$RUNNER_TEMP/selection.json"; then
             sel=(--selection "$RUNNER_TEMP/selection.json")
           fi
+          git worktree remove --force "$wt" 2> /dev/null || true
           cargo xtask queue plan --repo "$GITHUB_REPOSITORY" --batch "$RUNNER_TEMP/batch.json" \
             --merge "$RUNNER_TEMP/merge.json" --gates "$RUNNER_TEMP/gates.json" --run-id "$GITHUB_RUN_ID" \
             --run-url "$RUN_URL" "${sel[@]}" > "$RUNNER_TEMP/plan.json"
