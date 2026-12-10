@@ -467,9 +467,10 @@ fn m6_block_files() -> Vec<(&'static str, Vec<u8>)> {
 /// (oracle.md §2c): it passes with no blocking finding (no gouge, no neck or shank contact),
 /// and the program is written. Leftover in the thread region is a warning only within one pitch
 /// of the thread's bottom, the end inside material: no disc tooth cuts the runout below its
-/// lowest full groove without cutting below the thread (whether the verifier excuses a runout
-/// band is owner question D103), so the test does not ask for none. The one case the suite
-/// affords (the thread check takes seconds).
+/// lowest full groove without cutting below the thread. The owner's answer to D103 (#495) has
+/// the verifier excuse a runout band one pitch wide there; until that oracle change lands the
+/// test does not ask for no leftover warning. The one case the suite affords (the thread check
+/// takes seconds).
 #[test]
 fn an_m6_internal_thread_generates_posts_and_verifies() {
     let files = m6_block_files();
