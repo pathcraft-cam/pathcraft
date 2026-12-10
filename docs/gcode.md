@@ -1,6 +1,6 @@
 # G-code output and input rules
 
-> **Last reviewed:** 2026-11-15 (M2f close)
+> **Last reviewed:** 2026-12-10 (M2g close)
 
 The detailed rules for the G-code PathCraft writes and reads. The post-processor design is in
 [architecture §6](architecture.md#6-post-processor-design-pathcraft-post-l4) and the parser
@@ -76,7 +76,7 @@ behind it.
   - Uppercase.
   - One space between words, or none.
   - At most a fixed number of decimals: mm 3 dp (feed 1 dp), inch 4 dp (feed 2 dp) (D25,
-    architecture §6); an inverse-time feed (`G93`) 3 dp (D67). Trailing zeros and a trailing
+    architecture §6); from M7, an inverse-time feed (`G93`) 3 dp (D67). Trailing zeros and a trailing
     point are dropped (`X104`, `Y6.6`).
   - Always a leading digit (`0.5`, not `.5`). No exponent notation (NIST number grammar has
     none [V] NIST §3.3.2.1).
@@ -218,6 +218,10 @@ is a documented divergence between controllers; a post that ignores one can cras
 
 ## 3. Lexical layer
 
+The `smoothieware` and `makera` profiles take away what their documentation lacks: lowercase
+words, `%` lines, N numbers and comments in parentheses (with them `(MSG, …)`) are errors there
+(`Profile::smoothieware` in `crates/gcode/src/profile.rs`).
+
 - **Encoding.** ASCII. Accept UTF-8 only inside comments.
 - **Line endings.** CR, LF or CRLF [V] NIST §3.3.
 - **Line length.** Warn above 256 characters (NIST/LC [V]). Warn above a profile limit, e.g. 70
@@ -268,7 +272,7 @@ is a documented divergence between controllers; a post that ignores one can cras
 | G1 motion | G0, G1, G2, G3, G38.2–G38.5, G73, G80, G81–G89 | G0 (GRBL [V]) or G1 after M2 (NIST [V]). The file must set it before use. |
 | G2 plane | G17, G18, G19 | G17 |
 | G3 distance | G90, G91 | G90 |
-| G4 arc distance | G90.1, G91.1 | G91.1 (LC [V]). Warn if a file uses arcs without declaring it. |
+| G4 arc distance | G90.1, G91.1 | G91.1 (LC [V]). A profile whose arc distance mode is controller configuration warns on arcs before it is declared (W-NOARCMODE). |
 | G5 feed mode | G93, G94, G95 | G94 |
 | G6 units | G20, G21 | **No safe default.** Warn if motion appears before G20/G21 (Centroid default inch, GRBL default mm [V]). |
 | G7 cutter comp | G40, G41, G42, G41.1, G42.1 | G40 |
@@ -282,8 +286,8 @@ is a documented divergence between controllers; a post that ignores one can cras
 | M8 coolant | M7, M8, M9 | M9. M7 and M8 may both be active [V] NIST. PathCraft never writes them on the same line (grblHAL [V]); the reader warns (W-M7M8, owner decision). |
 | M9 overrides | M48, M49 | M48 |
 
-The reader keeps a state struct of these groups plus F, S, T, the current position, the WCS
-index, the last tool and the active H. Hand-edits are interpreted per controller profile, so a
+The reader keeps the state of the groups it accepts plus F, S, T, the current position and the
+WCS index; codes of the other groups (G41/G42, G43, M48/M49) are errors. Hand-edits are interpreted per controller profile, so a
 profile can mark a code "unsupported", which gives an error.
 
 ## 5. Per-line semantics
@@ -314,8 +318,9 @@ profile can mark a code "unsupported", which gives an error.
 
    Note that **G20/G21 on the same line as coordinates takes effect before the motion.**
 2. **Modal motion.** A line with axis words and no motion G uses the current motion mode [V]
-   NIST §3.3.7. Every read profile reads this as a warning-free implicit G1/G0. No read profile
-   flags it: there is no Marlin read profile (Marlin's modal motion: [V] MAR-G080).
+   NIST §3.3.7. Every read profile except `smoothieware` and `makera` reads this as a
+   warning-free implicit G1/G0; those two give `E-UNSUPPORTED` (`modal_motion`). No read profile
+   flags it otherwise: there is no Marlin read profile (Marlin's modal motion: [V] MAR-G080).
 3. **Axis words while G80 is active** are an error, unless a group 0 axis-using code is present
    [V] LC-G, NIST.
 4. **Group 0 plus group 1** on one line, both using axis words, is an error [V] NIST §3.4.
@@ -339,8 +344,8 @@ profile can mark a code "unsupported", which gives an error.
    - The FluidNC profile uses the NIST tolerance, because FluidNC documents none (§2 item 13),
      and gives an error for G90.1.
    - Zero radius is an error [J].
-7. **G93** with G1/G2/G3 and no F is an error [V] LC-G. A switch to G94 without F is an error
-   per LinuxCNC [V] LC-G (lenient mode: warning).
+7. **G93** with G1/G2/G3 and no F is an error [V] LC-G. A change of feed mode forgets F, so the next
+   feed move without its own F is `E-FEED` [V] LC-G, in every mode.
 8. **Feed.** A feed move with F = 0 or F never set is an error [J; GRBL behaviour for this is
    [U]].
 9. **Repeated letters** on one line (other than G/M per group rules) are an error [V] NIST
@@ -348,10 +353,10 @@ profile can mark a code "unsupported", which gives an error.
 10. **G41/G42** and G41.1/G42.1 are an error (`E-COMP`) in every profile, at the line where they
     appear (architecture §7): the controller would offset the path by a radius from its own tool
     table, so PathCraft cannot verify what is cut. G40 alone is accepted (it is in every preamble).
-11. **G28/G30** with G41/G42 active is an error [V] LC-G. In all profiles, emit a hazard warning
-    that semantics differ by controller (§2).
-12. **M2/M30** apply the NIST reset list [V] NIST §3.6.1. Lines after the program end are
-    ignored with a warning [V] NIST §3.1.
+11. **G28/G30** with G41/G42 active is an error [V] LC-G. Every profile that accepts the code emits a
+    hazard warning that semantics differ by controller (§2).
+12. **M2/M30** end the read: lines after the program end are ignored with a warning [V] NIST
+    §3.1, so the NIST reset list (§3.6.1) never matters to the reader.
 13. **Unknown G/M codes** for the selected profile are an **error**, never a silent skip. This
     mirrors GRBL error 20 [V] GR-IF.
 14. **Coordinates.** Track absolute vs work coordinates. Under G91, axis words are increments;
@@ -388,7 +393,7 @@ The codes are defined in `crates/gcode/src/diag.rs`.
 | E-LIMIT | Line length, line count or event count above the reader's caps | architecture §13 |
 | unsupported_axis_mode | A word for an axis the machine lacks (A/B/C; U/V/W in strict mode) | architecture §12 |
 | W-NOUNITS | Motion before any G20/G21 | [J]; CEN/GR-CMD defaults differ |
-| W-NOARCMODE | Arcs before G90.1/G91.1 on a Mach profile | M3-MAN, M4-MAN |
+| W-NOARCMODE | Arcs before G90.1/G91.1 on a profile whose arc distance mode is controller configuration (`arc_mode_configurable`; no built-in profile) | M3-MAN, M4-MAN |
 | W-G28 | G28, G30, G28.1 or G30.1 present; the oracle blocks on it (owner decision). A G28/G30 move emits its intermediate point as a rapid, then a `ReferenceMove`; the position after it is unknown | §2 |
 | W-RARC | R-format arc near 180° or 360° | NIST |
 | W-LONGLINE | Line longer than the profile limit (256 NIST) | NIST; GR-IF err 11 |
@@ -416,8 +421,8 @@ move by move with its IR (`posted_programs_read_back_as_their_ir` in
   post's own rapids (preamble, retracts between files) and the pieces an IR arc is written as:
   G2/G3 or chords at its feed, each ending within 0.001 mm of its circle and within its height
   range;
-- every IR arc in the corpus is written with G2/G3 (every corpus dialect, grbl-1.1, linuxcnc
-  and fluidnc, has verified arcs).
+- a program with IR arcs writes G2/G3 (every corpus dialect, grbl-1.1, linuxcnc and fluidnc, has
+  verified arcs).
 
 The oracle judges the text against part, stock and machine, not against what the job asked for,
 so this test is what catches a post that writes a different feed or position than the IR's.
@@ -464,10 +469,10 @@ Each v1 dialect's output is accepted only when the real controller or its offici
 runs it, in the owner's lab (roadmap M5 exit criterion). The parts of each dialect's set, and
 why they were chosen, are in `xtask/src/acceptance.rs` (`SETS`); its tests keep every dialect
 of the build with a set of at least three parts whose goldens hold every item below (a dialect
-added later, Makera with M1.20, fails them until its set is chosen). The stock `smoothieware`
-dialect is the exception (D100): no controller of the owner's runs it, so it has no acceptance
-run and is marked as not accepted on hardware; the Makera dialect is accepted on the owner's
-Makera Z1 Pro.
+added later, Smoothieware with M1.18 and Makera with M1.20, fails them until its set is chosen).
+The stock `smoothieware` dialect is to be the exception (D100): no controller of the owner's runs
+it, so it will have no acceptance run and be marked as not accepted on hardware; the Makera
+dialect is to be accepted on the owner's Makera Z1 Pro.
 
 **Getting the files.** `cargo xtask acceptance` posts each set with `pathcraft-cli`, verifies
 the written files again, checks that they equal their goldens byte for byte, and writes them

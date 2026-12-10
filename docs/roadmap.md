@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-11-15 (M2f close)
+> **Last reviewed:** 2026-12-10 (M2g close)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md); `cargo xtask roadmap`
 prints each milestone's progress.
@@ -417,21 +417,21 @@ open M5 packages.
 
 | ID | Work package | h | Done |
 |---|---|---|---|
-| M2g.1 | Keep-down links (`retract: keep_down`, architecture §3): between two chains of a drop-cutter or waterline toolpath, a link no longer than its budget (from the tool's diameter) follows the drop-cutter surface of the part plus its allowance, as feed moves at the cut feed within the machine's limits. It is never a straight chord across a convex surface. Descents into uncut material stay within the tool's ramp limit, else the link is a full retract. Waterline levels start near the previous level's end. The UI's new drop-cutter, waterline and profile operations (profile: the owner, 2026-12-06; a profile stays down between the levels of a closed loop) and `17-hemisphere-r25` use it; the schema's default stays `full`. The golden is reviewed, the oracle judges the links like cuts, and the retracts and cycle time are measured before and after | 12 | |
-| M2g.2 | The eye only hides: the eye of an operation's and a part's row hides or shows its toolpath or part in the 3D view and changes no status, undo step or job file. An *In program* switch on the operation's row (only there, owner 2026-12-06) runs the `op.update` of `enabled` as M2d.4's eye did. The context menus offer both, and the keys stay one each, named in the tooltips | 8 | |
-| M2g.3 | Precise out-of-date: the engine says, for the job as it stands, which operations' plans the session's plan cache does not hold (M2e.13's keys). Only those show *out of date*; the setup's program shows *to verify* when only the posted and verified program is stale. Switching off an operation leaves those before it and those that do not read the material as they were | 6 | |
-| M2g.4 | Bins always shown: every row's bin is drawn dimmed, at full strength while its row is hovered or selected, hidden while dragging as now, with room kept between the eye or switch and the bin | 2 | |
-| M2g.5 | The inspector's footer: *Apply* (*Add*), *Reset all* and *Close*. *Close* with unapplied changes asks *Apply*, *Discard* or keep editing. Each highlighted field has a reset arrow beside it that returns it to its last applied value, form-local with no command; its tooltip names the value | 6 | |
-| M2g.6 | Selection shown on the body: the selected part's body is tinted and outlined in the 3D view, and the hovered one lighter. A part or operation selected in the job tree is the view's selection and the other way round, one selection state for both | 6 | |
-| M2g.7 | Lay flat on hull facets: the part's convex hull (`geom`, its `//! Source:` named), near-coplanar facets merged within an angle tolerance. A facet is offered where the part's centre of mass projects inside it with a margin, ranked by area. The mode highlights the offered facets and the one under the pointer, and a click lays it down through `part.transform`'s lay-flat step. Tests on a cube, a cylinder, a wedge and an L-shaped part | 10 | |
-| M2g.8 | Slope ranges shown: a drop-cutter or waterline operation limited to slopes shows its range ("steeper than 45°") in its row text, its inspector and the 3D view's legend | 2 | |
-| M2g.9 | The program bar, a proposal: one bar for the selected setup's program (state, *Calculate*, verdict, *Simulate*, *Export*), placed and checked against D62's areas, with mockups drawn by the UI harness. No code lands; the owner approves it or changes it in the pull request | 4 | |
-| M2g.10 | The program bar built as the owner approved it in M2g.9, the controls it replaces removed from their old places, `actions.rs`' homes updated (after M2g.9) | 10 | |
-| M2g.11 | The view cube and its clicks (the owner, 2026-12-06: merged with the triad in the canvas's top-left corner, Z always up, no perspective): a cube drawn in code in the workpiece frame's axes (rule 7), the triad's X, Y and Z arrows from its centre under it, its faces named Top, Bottom, Front, Rear, Left and Right, hidden while turned away. Each of its 6 faces, 12 edges and 8 corners looks from there and fits, corners over edges over faces; the one under the pointer is highlighted and its tooltip names the view and its axes. Each is an AccessKit button by its name (*Top front*, *Bottom rear left*); *Top*, *Front*, *Right* and *Iso* (the top front right corner) keep their names and keys, and their buttons leave the row. `triad_rect` grows to the cube's square. Tests: each target's direction and hit point, harness clicks asserting the camera's `eye_dir` | 6 | |
-| M2g.12 | The cube's arrows and menu (after M2g.11): four arrows turn the view 90° about the frame's Z or tilt it 90° to the top or bottom (no roll arrows: Z stays up, the owner); a move eases over about 150 ms on egui's input time; a menu beside the cube offers *Isometric* (4), *Fit all* (F) and *Fit selection* (the selected part's box or operation's toolpath, disabled with the reason without one; no perspective entry, the owner), and the row's *Fit* goes. Tests: Front then *Turn right* looks from the right, *Tilt up* from the front from the top, a move ends at its target, the fitted boxes, keys F and 1–4 unchanged | 5 | |
-| M2g.13 | The view's row without its buttons (after M2g.12): the row keeps its heading and *Part* and *Stock*; below a canvas 480 pt wide the cube's arrows and menu show only while the pointer is over its square; the banners keep out of the grown corner at 800 × 600 to 1920 × 1080; `actions.rs`' homes, the area and layout tests, a snapshot screen and the user guide follow, and architecture §9.1's 3D view paragraph says the cube | 3 | |
-| M2g.14 | The part inspector holds the pose only (the owner, 2026-12-07): position and rotation (the anchor follows in M2g.15, D87), with the part's name and its file's units; the Place group (the picker, *Centre on the stock top*, *Part zero on the origin*) moves to the Geometry ribbon tab, which already holds *Lay flat*, and acts on the selected part, disabled with the reason without one | 4 | |
-| M2g.15 | A part's pose has an anchor (D87, the owner, 2026-12-07): `parts[].anchor`, additive with the default file zero, a point of the part's own frame (file zero or one of the 27 points of its box in file coordinates); its position is the anchor's place in the job frame and the rotation turns about it; changing the anchor never moves the part. `part.transform` gains `about: "anchor"` and the step `place`, a read-only `part.pose` shows it; the inspector types the position of the anchor and chooses it. The program is built from `transform` alone: a test proves the G-code byte-identical for every anchor, and an anchor change leaves the program verified | 10 | |
+| M2g.1 | Keep-down links (`retract: keep_down`, architecture §3): between two chains of a drop-cutter or waterline toolpath, a link no longer than its budget (from the tool's diameter) follows the drop-cutter surface of the part plus its allowance, as feed moves at the cut feed within the machine's limits. It is never a straight chord across a convex surface. Descents into uncut material stay within the tool's ramp limit, else the link is a full retract. Waterline levels start near the previous level's end. The UI's new drop-cutter, waterline and profile operations (profile: the owner, 2026-12-06; a profile stays down between the levels of a closed loop) and `17-hemisphere-r25` use it; the schema's default stays `full`. The golden is reviewed, the oracle judges the links like cuts, and the retracts and cycle time are measured before and after | 12 || ✓ #354 (1.8 h) |
+| M2g.2 | The eye only hides: the eye of an operation's and a part's row hides or shows its toolpath or part in the 3D view and changes no status, undo step or job file. An *In program* switch on the operation's row (only there, owner 2026-12-06) runs the `op.update` of `enabled` as M2d.4's eye did. The context menus offer both, and the keys stay one each, named in the tooltips | 8 || ✓ #353 (1.0 h) |
+| M2g.3 | Precise out-of-date: the engine says, for the job as it stands, which operations' plans the session's plan cache does not hold (M2e.13's keys). Only those show *out of date*; the setup's program shows *to verify* when only the posted and verified program is stale. Switching off an operation leaves those before it and those that do not read the material as they were | 6 || ✓ #357 (1.6 h) |
+| M2g.4 | Bins always shown: every row's bin is drawn dimmed, at full strength while its row is hovered or selected, hidden while dragging as now, with room kept between the eye or switch and the bin | 2 || ✓ #356 (0.9 h) |
+| M2g.5 | The inspector's footer: *Apply* (*Add*), *Reset all* and *Close*. *Close* with unapplied changes asks *Apply*, *Discard* or keep editing. Each highlighted field has a reset arrow beside it that returns it to its last applied value, form-local with no command; its tooltip names the value | 6 || ✓ #352 (1.5 h) |
+| M2g.6 | Selection shown on the body: the selected part's body is tinted and outlined in the 3D view, and the hovered one lighter. A part or operation selected in the job tree is the view's selection and the other way round, one selection state for both | 6 || ✓ #349 (1.0 h) |
+| M2g.7 | Lay flat on hull facets: the part's convex hull (`geom`, its `//! Source:` named), near-coplanar facets merged within an angle tolerance. A facet is offered where the part's centre of mass projects inside it with a margin, ranked by area. The mode highlights the offered facets and the one under the pointer, and a click lays it down through `part.transform`'s lay-flat step. Tests on a cube, a cylinder, a wedge and an L-shaped part | 10 || ✓ #348 (1.2 h) |
+| M2g.8 | Slope ranges shown: a drop-cutter or waterline operation limited to slopes shows its range ("steeper than 45°") in its row text, its inspector and the 3D view's legend | 2 || ✓ #358 (0.6 h) |
+| M2g.9 | The program bar, a proposal: one bar for the selected setup's program (state, *Calculate*, verdict, *Simulate*, *Export*), placed and checked against D62's areas, with mockups drawn by the UI harness. No code lands; the owner approves it or changes it in the pull request | 4 || ✓ #351 (0.3 h) |
+| M2g.10 | The program bar built as the owner approved it in M2g.9, the controls it replaces removed from their old places, `actions.rs`' homes updated (after M2g.9) | 10 || ✓ #432 (1.3 h) |
+| M2g.11 | The view cube and its clicks (the owner, 2026-12-06: merged with the triad in the canvas's top-left corner, Z always up, no perspective): a cube drawn in code in the workpiece frame's axes (rule 7), the triad's X, Y and Z arrows from its centre under it, its faces named Top, Bottom, Front, Rear, Left and Right, hidden while turned away. Each of its 6 faces, 12 edges and 8 corners looks from there and fits, corners over edges over faces; the one under the pointer is highlighted and its tooltip names the view and its axes. Each is an AccessKit button by its name (*Top front*, *Bottom rear left*); *Top*, *Front*, *Right* and *Iso* (the top front right corner) keep their names and keys, and their buttons leave the row. `triad_rect` grows to the cube's square. Tests: each target's direction and hit point, harness clicks asserting the camera's `eye_dir` | 6 || ✓ #384 (1.6 h) |
+| M2g.12 | The cube's arrows and menu (after M2g.11): four arrows turn the view 90° about the frame's Z or tilt it 90° to the top or bottom (no roll arrows: Z stays up, the owner); a move eases over about 150 ms on egui's input time; a menu beside the cube offers *Isometric* (4), *Fit all* (F) and *Fit selection* (the selected part's box or operation's toolpath, disabled with the reason without one; no perspective entry, the owner), and the row's *Fit* goes. Tests: Front then *Turn right* looks from the right, *Tilt up* from the front from the top, a move ends at its target, the fitted boxes, keys F and 1–4 unchanged | 5 || ✓ #396 (1.3 h) |
+| M2g.13 | The view's row without its buttons (after M2g.12): the row keeps its heading and *Part* and *Stock*; below a canvas 480 pt wide the cube's arrows and menu show only while the pointer is over its square; the banners keep out of the grown corner at 800 × 600 to 1920 × 1080; `actions.rs`' homes, the area and layout tests, a snapshot screen and the user guide follow, and architecture §9.1's 3D view paragraph says the cube | 3 || ✓ #400 (0.7 h) |
+| M2g.14 | The part inspector holds the pose only (the owner, 2026-12-07): position and rotation (the anchor follows in M2g.15, D87), with the part's name and its file's units; the Place group (the picker, *Centre on the stock top*, *Part zero on the origin*) moves to the Geometry ribbon tab, which already holds *Lay flat*, and acts on the selected part, disabled with the reason without one | 4 || ✓ #431 (1.0 h) |
+| M2g.15 | A part's pose has an anchor (D87, the owner, 2026-12-07): `parts[].anchor`, additive with the default file zero, a point of the part's own frame (file zero or one of the 27 points of its box in file coordinates); its position is the anchor's place in the job frame and the rotation turns about it; changing the anchor never moves the part. `part.transform` gains `about: "anchor"` and the step `place`, a read-only `part.pose` shows it; the inspector types the position of the anchor and chooses it. The program is built from `transform` alone: a test proves the G-code byte-identical for every anchor, and an anchor change leaves the program verified | 10 || ✓ #435 (5.0 h) |
 
 Exit criteria:
 - [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id`, M2f.6's area check and the byte-identical pocket script pass.
@@ -473,7 +473,7 @@ Exit criteria:
 - [ ] STEP import succeeds on ≥ 90 % (30 of 33) of the corpus STEP files: the NIST CTC, FTC and STC files, AP203 and AP242, exported by several CAD programs (D50); every failure is an error, never a wrong part.
 - [ ] A STEP file with a face or an edge that PathCraft does not read produces an import error, not a part (regression test).
 
-## M4 — Adaptive clearing and rest machining (≈ 150 h)
+## M4 — Adaptive clearing and rest machining (≈ 154 h)
 
 Blocked by: —
 
@@ -511,8 +511,8 @@ Exit criteria:
 
 ## M5 — v1.0 release (≈ 344 h)
 
-Blocked by: — (packages: M5.2, M5.11, M5.22, M5.42, M5.47, M5.48 and M5.50–M5.52 wait for the oracle-only
-session the owner assigns and for its tolerance values; M5.25 for the owner's acceptance run of
+Blocked by: — (packages: M5.48 waits for the oracle-only session the owner assigns and for its
+tolerance values; M5.25 for the owner's acceptance run of
 FluidNC (D88); M5.29's macOS package for the owner's licence review of the
 objc2 crates and `dispatch`; the Smoothieware and Makera columns of M5.21 and M5.26 for M1.18
 and M1.20)
@@ -521,7 +521,7 @@ Goal: the committed v1 controllers (GRBL 1.1, Smoothieware with its Makera branc
 goldens, plus FluidNC,
 the conditional controller the owner chose for v1.0 (D88); a machine library (≥ 8 desktop
 machines); single-line engraving (font from the `PATHCRAFT_FONTS_DIR` build input); a PCB stock
-workflow (isolation and engraving from SVG or DXF; Gerber in v1.x); a docs site; installers for
+workflow (isolation and engraving from SVG or DXF; Gerber later, see "Later"); a docs site; installers for
 Windows, macOS and Linux (release packaging, below); MCP tool docs and an agent tutorial. The oracle
 (owner approval) gains the V-bit, chamfer and engraver sweep ([oracle.md](oracle.md) §3), and the
 tri-dexel stock for +Z tools, so the thread mill is verified on it (D90). Added by
@@ -539,7 +539,7 @@ the owner (2026-11-02):
   XY) packed onto the stock with [sparrow](https://github.com/JeroenGar/sparrow) (MIT) on
   [jagua-rs](https://github.com/JeroenGar/jagua-rs) (MPL-2.0, unmodified; AGENTS.md rule 5):
   separation from the tool diameter plus a gap, allowed rotations per part, clamps, keep-outs
-  and stock flaws as holes. Parts inside other parts' holes are not supported (jagua-rs 1.0).
+  and stock flaws as holes. Parts inside other parts' holes are not supported (jagua-rs 2.0).
   Sparrow's search is random and timed, so nesting is a command that stores each instance's
   placement in the job (additive, D27); G-code comes from the stored placements and stays
   deterministic (architecture §10). Native and browser builds; one sheet per run.
@@ -687,7 +687,7 @@ multi-axis research first (`local/research/controller-dialects.md`).
 
 The design is [architecture §12.1](architecture.md#121-the-4th-axis-m6-m7). A package that
 builds on text marked proposed there waits for the owner's answer (AGENTS.md, "Picking work").
-M6.6–M6.10 are the oracle's (D33): the owner assigns them to an oracle-only session, and each
+M6.6–M6.10 and M6.20 are the oracle's (D33): the owner assigns them to an oracle-only session, and each
 lands before the generator packages it judges. The corpus parts are generated in code and
 numbered when they are added.
 
@@ -794,11 +794,7 @@ Items that belong to no work package yet. Remove an item when a package takes it
   the owner's decision; publishing adds a deploy job with its own permissions.
 - Reinstate the full CI (D46): set `FULL_CI` to `true`, check the first full run on `main`, then
   remove the D46 switch from `.github/workflows/ci.yml` and the "Reduced CI" paragraph above.
-- Until then no scheduled full run checks `main`: the nightly run needs `FULL_CI`. A queue
-  landing does not need one (D83: `main`'s tree is then the tree the full gate passed); a
-  scheduled run only catches drift (toolchain, dependencies, the corpus). A scheduled `gates`
-  run on Linux x86_64 alone is the owner's choice.
-- Arm runners (`ubuntu-24.04-arm`, `windows-11-arm`) may be unavailable to a private repository
+- The Arm runner `windows-11-arm` may be unavailable to a private repository
   on the free plan; check the first full run and adjust the matrix or the Tier 1/Tier 2 promise.
 - Going public (after the D1 trademark check) ends the CI split and enforces `CODEOWNERS` review
   and branch protection on `main` (D15); decide before then whether outside contributions need
@@ -810,7 +806,7 @@ Items that belong to no work package yet. Remove an item when a package takes it
   `cargo run --release -p pathcraft-ui-egui --features wgpu --example view3d_bench` on the
   development machine. On lavapipe (4 cores, 1 M segments): 31–33 fps at 1280 × 800 and
   17–20 fps at 1920 × 1080 at fit-to-part, 5–9 fps at full detail.
-- GRBL 1.1 sign-off path (no hardware, no official simulator): decide before M5, for example an
+- GRBL 1.1 sign-off path (no hardware, no official simulator): decide before M5's GRBL acceptance (the M5.26 checklist), for example an
   Arduino Uno with a CNC shield (~€20–30) for acceptance and a real machine for "parts cut".
 - Release signing: v1.0 ships unsigned (owner, 2026-11-03; M5, "Release packaging"). If users ask
   for it or a sponsor pays: macOS needs the Apple Developer Program (99 USD a year, notarisation
@@ -839,7 +835,7 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Patent freedom-to-operate review before adaptive Stage B (the owner commissions it).
 - The `drill` cutter kind: architecture §3 names it with the M5 kinds, the M5 oracle work does
   not (V-bit, chamfer mill, engraver); drilling takes flat end mills until the owner decides
-  whether its sweep joins M5.2.
+  whether a drill's sweep joins the oracle (an oracle package of its own).
 - A laser-only machine (an engraver without a spindle): `spindle` is required in
   `pathcraft.machine/1`, so the machine library's laser machines are routers with a spindle and a
   laser module; a machine without a spindle needs a format change (D27).
@@ -850,9 +846,8 @@ Items that belong to no work package yet. Remove an item when a package takes it
   one (each `unsupported`; a setup per head instead); rapids at the focus height instead of up to
   `safe_z` between curves (the post's rapid policy allows XY rapids only at the clearance
   height); the desktop UI's way to add a laser to a job or copy one from the tool library (the
-  laser operations' editor chooses among the job's lasers); laser plans in the session's plan
-  cache; and oracle.md §5's list of floor metrics, which does not name the laser report's
-  `laser_coverage_pct` and `laser_off_track_mm` the corpus floors use (an owner path).
+  laser operations' editor chooses among the job's lasers); and laser plans in the session's plan
+  cache.
 - Owner review of [oracle.md](oracle.md), including the multi-axis changes.
 - Oracle (M0.7) points for the owner, where oracle.md leaves the implementation a choice: the
   per-triangle depth of the exact check (how deep the part surface reaches into the cutter; it
@@ -957,16 +952,11 @@ Items that belong to no work package yet. Remove an item when a package takes it
   (`MAX_FEED_SAMPLES` caps feed modulation with `too_large`).
 - A Z-level rest's time is dominated by the section (`regions_at`) when the earlier cuts are
   rounded, which gets no reuse.
-- Keep-down links for pocket levels and rest pieces: a rest pocket cuts each piece down through
-  its levels before the next (`pocket::order`), but linking still retracts to `safe_z` after
-  every chain, so a piece's levels cost one retract each. Staying down from a piece's level to
-  the next (as M2g.1's keep-down links do for drop-cutter and waterline) needs the depth-first
-  order and would save most of the remaining retracts. A pass opened in air
-  (`pocket::leftover::open`) ends away from where the next level's starts, so `keep_down`'s
-  stay-down between the levels of a closed loop (a descent onto the leftover) does not apply
-  to it: on `27-rest-notch` under `keep_down` the rest takes 59.5 s against 50.9 s with closed
-  rings (66.0 s and 59.5 s with full retracts). A link along the dropped air stretch and down at
-  the next level's start, both in air, would win that back.
+- Keep-down links for rest passes opened in air: a pocket links a piece's levels under
+  `keep_down` (`pocket_links`), but a pass opened in air (`pocket::leftover::open`) ends away
+  from where the next level's starts, so the descent onto the next level does not apply to it.
+  A link along the dropped air stretch and down at the next level's start, both in air, would
+  save that retract.
 - A rest pass is opened in air only at a closed ring's longest air stretch and at an open
   pass's ends (`pocket::leftover::open`). Offset rings linked outwards start on the innermost
   ring, in material, and the air on their outer ring (a corner's arc) is still cut through, as
@@ -1031,9 +1021,8 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Adaptive planning time is not bounded by a test and grows with the loops a level needs: a
   pocket up to 50 × 40 mm around a round island, 4–8 mm tools, target 40°–90°, stepover 0.05–0.25
   plans in up to 3.4 s (1000 random layouts, 0.4 s on average;
-  `strategy/examples/adaptive_island_bench`). About 60 % of that is `geom::difference`, which
-  builds its grids over the whole material for every move's band (`isect::Grid`, a `BTreeMap`
-  of point cells); the engagement measurements are about 30 %.
+  `strategy/examples/adaptive_island_bench`). Most of that is `geom::difference` and the
+  engagement measurements.
 - Z-level roughing with adaptive passes (`zlevel.adaptive`, `strategy::zlevel::adaptive`)
   against offset passes at the default stepovers (0.2 and 0.4), 6 mm tool, target 90°: on the
   stepped test part (two bosses, 40 × 30 × 10 mm, six levels) 2.7 times the path and 2.1 times
@@ -1075,22 +1064,14 @@ Items that belong to no work package yet. Remove an item when a package takes it
   reads only a level's own material: material an earlier setup left hanging over a void (a
   flipped setup) drops out of what the next level is checked against, and a pass through the
   void under it is not measured, so a lower level can still cut it deeper than a step.
-- Adaptive passes on Z-levels fail on a plain part: `corpus/17-hemisphere-r25` with its rough
-  at `heights.step_down` 1.0 (an 8 mm flat end mill, `adaptive.stepover` 0.2, allowances
-  0.4 mm) returns `invalid_value` at `/setups/0/operations/0/geometry`: "the level at z = -5:
-  removing the swept material: a boolean operation failed to close a boundary near
-  (15.64, 44.58)". The corpus job runs at step-down 2 and stepover 0.3, which does not hit it.
 
 **V-carving (`strategy::vcarve`)**
 
 - The carving starts at the stock top only: a `heights.top` below it (a sign carved into a
   faced or pocketed surface) is `unsupported`. It needs the in-process material over the
   regions, grown by the bit's body, to know that what stood above the surface is gone.
-- The oracle has judged V-carved straight-edged regions only, without a depth limit
-  (`22-vcarve-letters` to `32-vcarve-flat-drawing`, the engine's rectangle). Arcs, a
-  depth-limited section and a tip flat are checked by the strategy's own tests against the
-  distance to the outline; a model of such a carving for the oracle (a cone's facets on the
-  right side of the surface, a groove of the limited depth) is not built.
+- A V-carving with a tip flat (`tip_d` above 0) has no part the reference derives
+  (`pathcraft-reference`), so such a setup needs its `verify_part`.
 - Flat-bottom mode (`vcarve.flat_bottom`): the bit clears no floor beyond its corners. What
   the end mills leave beyond the corner allowance (`strategy::vcarve::flat::CORNER`) or a
   step of the bit stays, under the slope the bit's offset pass cuts over it, and is reported; the
@@ -1151,7 +1132,7 @@ Items that belong to no work package yet. Remove an item when a package takes it
   on Windows they are not absolute, so the dialog path refuses them. Only the Linux gates run
   while D46 holds; before the full CI returns, the harness needs paths absolute on every platform.
 - Files: winit 0.30's Wayland backend passes no dropped files; the file dialogs have no parent
-  window and block the UI thread; an example opened from the start screen saves into `corpus/`.
+  window and block the UI thread; an example opened from a `$PATHCRAFT_EXAMPLES` directory saves into it.
 - Screen-reader support (eframe's `accesskit`, which pulls zbus and an async runtime on Linux) is
   off; decide before beta. Pixel snapshot tests are not in CI (an M2b exit criterion);
   `crates/ui-egui/examples/view3d_bench.rs` checks the 3D view by hand on a wgpu adapter.
@@ -1190,7 +1171,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
   the oracle session's). `job.run` runs one setup, so setups gain nothing yet.
 - Verifying a foreign G-code file from the UI (`gcode.verify` works from the CLI and MCP).
 - Editors: an editor for fixtures.
-- Contour numbers: the UI counts contours from 1, the job and the engine's messages from 0.
 - Placement notices cover the selected setup only (D59).
 - `engine::explain` reaches only the desktop UI; giving it to the CLI and MCP (a command, or a
   field of `CommandError`) is a format decision.
@@ -1237,8 +1217,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 - An engraving on a drawing is verified against the setup's `verify_part` only: the reference
   (`pathcraft-reference`, an owner path, D36) derives no part for `engrave`, so a setup with an
-  engraving and no 3D model of the engraved shape is `unsupported` and writes no G-code. What
-  it is verified against without one is the owner's to decide (issue #328). The corpus part
+  engraving and no 3D model of the engraved shape is `unsupported` and writes no G-code. The owner
+  chose (D75, issue #328) that the reference derives the engraved part, in an oracle-only package
+  the owner assigns; until then `verify_part` is needed. The corpus part
   `29-engrave-plate` carries a model generated in code, its V-grooves as stairs of 0.01 mm.
 - The UI's engrave editor has no fields for an engraving projected onto a 3D part
   (`kind.engrave.onto`, M5.14): applying keeps it, but the editor still asks for a bottom,
@@ -1251,22 +1232,21 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 **User guide** (M5.34; [docs/guide/](guide/README.md), architecture §9 "The user guide")
 
-- Three workflow pages of M5.34 wait for their operations and are written with them: engraved
-  text (M5.4, with chamfering M5.5; engraving a drawing's curves, M5.3, is a section of the 2D
-  page), V-carving (M5.7, M5.8) and PCB (M5.9); the laser page came with M5.13. The guide's
-  index says these are missing; each page drops its sentence there.
+- Three workflow pages of M5.34 are not written: V-carving (M5.7, M5.8), chamfering (M5.5) and
+  PCB (M5.9), whose operations exist, and engraved text, which waits for M5.4 (engraving a
+  drawing's curves, M5.3, is a section of the 2D page). The guide's index says these are
+  missing; each page drops its sentence there.
 - The installing page describes the portable zip of `cargo xtask dist`, the only package there
-  is. The installers (M5.29) and the releases with their checksums (M5.30) add their sections
-  to it: the setup, AppImage, `.deb` and `.dmg`, the download address, updating over an old
-  version, uninstalling.
+  is. Its sections for the installers (M5.29) and the releases with their checksums (M5.30)
+  are not written: the setup, AppImage, `.deb` and `.dmg`, the download address, updating over
+  an old version, uninstalling.
 - The first-start steps for an unsigned build (Windows: "More info", "Run anyway"; macOS:
   "Open Anyway" under Privacy & Security) are written from the owner's wording and the
   platforms' documented behaviour; nobody has followed them with a PathCraft build on a clean
   Windows or macOS machine. The owner checks them with the first packages (the M5 exit
   criterion on release packaging).
-- `job.nest` on a job file returns the nested job and writes nothing, so on the command line
-  the guide saves `value.job` with `jq`. A `nest` subcommand of the CLI with `-o` would make
-  that one step without a second tool.
+- The nesting page saves `value.job` with `jq` and says `job.nest` writes nothing; `pathcraft-cli
+  nest` with an output writes the nested job in one step.
 - The guide has no pictures: the repository generates none of the app (rule 8 allows only
   images made in code). Pictures of the app drawn by a test through the headless UI harness
   would be the way, each with its `ATTRIBUTION.md` row.
