@@ -575,9 +575,11 @@ pub struct RunInfo {
 }
 
 /// The jobs of queue.yml that gate a batch in parallel (D96), each on its own re-creation of the
-/// merged tree: `cargo xtask ci --part` `checks`, the test gate's three parts and `corpus`, and
-/// cargo deny.
-pub const GATE_JOBS: &[&str] = &["checks", "test-a", "test-b", "test-c", "corpus", "deny"];
+/// merged tree: `cargo xtask ci --part` `checks`, the test gate's three parts, `golden` and
+/// `corpus`, and cargo deny.
+pub const GATE_JOBS: &[&str] = &[
+    "checks", "test-a", "test-b", "test-c", "golden", "corpus", "deny",
+];
 
 /// One result for [`plan`] from the gate jobs' results (`{"<job>": {"result": .., "tree": ..}}`,
 /// from the workflow's `needs`): `tree` is the tree the job re-created, written before any pull
@@ -2530,6 +2532,7 @@ mod tests {
             ("test-a", "cancelled", t),
             ("test-b", "success", t),
             ("test-c", "cancelled", t),
+            ("golden", "success", t),
             ("corpus", "cancelled", None),
             ("deny", "success", t),
         ];
@@ -2540,6 +2543,7 @@ mod tests {
             ("test-a", "cancelled", t),
             ("test-b", "cancelled", None),
             ("test-c", "cancelled", t),
+            ("golden", "cancelled", t),
             ("corpus", "cancelled", None),
             ("deny", "failure", None),
         ];

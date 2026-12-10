@@ -59,6 +59,7 @@ use crate::thread::Piece;
 use crate::thread::ThreadSpec;
 use crate::thread::helix_intervals;
 use crate::thread::line_intervals;
+use crate::thread_achievable::Achievable;
 use crate::tridexel::line_chord;
 use pathcraft_geom::Pose;
 use pathcraft_geom::UnitVec3;
@@ -430,6 +431,22 @@ impl RegionLog {
             return Ok(out);
         }
         let stock_bottom = stock_bottom(stock);
+        // The groove each thread's teeth can reach, from every thread mill the program uses
+        // (oracle.md §2c item 5).
+        let used: BTreeSet<u32> = self
+            .entries
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Mill { tool, .. } => Some(*tool),
+                Entry::Convex { .. } => None,
+            })
+            .collect();
+        let teeth: Vec<&Piece> = used
+            .iter()
+            .filter_map(|n| self.mills.get(n).and_then(|sh| sh.teeth.first()))
+            .collect();
+        let reach: Vec<Option<Achievable>> =
+            threads.iter().map(|t| Achievable::new(t, &teeth)).collect();
         let stock_top = stock_top(stock);
         let budget = Cell::new(MAX_EVALS);
         let z = UnitVec3::Z;
@@ -778,7 +795,7 @@ impl RegionLog {
                             floor
                         };
                         let (d, zz) = max_distance(lo, hi, thr, 1.0, &budget, &|zz| {
-                            leftover_distance(threads, bvh, [x, y, zz])
+                            leftover_distance(threads, &reach, bvh, [x, y, zz])
                         });
                         if d > worst {
                             worst = d;
@@ -1095,15 +1112,29 @@ fn gouge_distance(threads: &[ThreadSpec], bvh: &Bvh, p: [f64; 3]) -> f64 {
     bvh.distance_within(Vec3::new(p[0], p[1], p[2]), wall)
 }
 
-/// The distance from leftover stock to the part's surface, never overstated: the axial
-/// distance times `cos λ` where a thread decides, the mesh's elsewhere (and never more than
-/// the mesh's, whose surface outside the thread is real).
-fn leftover_distance(threads: &[ThreadSpec], bvh: &Bvh, p: [f64; 3]) -> f64 {
+/// The distance from leftover stock to the part's surface, never overstated: where a thread
+/// decides, the distance in its axial half-plane times `cos λ`, to the achievable surface where
+/// the thread mills' teeth leave a part of the groove they cannot reach (0 in that part,
+/// [`crate::thread_achievable`]) and to the wall otherwise; the mesh's elsewhere (and never
+/// more than the mesh's, whose surface outside the thread is real).
+fn leftover_distance(
+    threads: &[ThreadSpec],
+    reach: &[Option<Achievable>],
+    bvh: &Bvh,
+    p: [f64; 3],
+) -> f64 {
     let mesh = bvh.distance(Vec3::new(p[0], p[1], p[2]));
-    match threads.iter().find(|t| t.decides(p)) {
-        Some(t) => (t.axial_distance(p) * m::cos(t.max_lead_angle())).min(mesh),
-        None => mesh,
-    }
+    let Some((i, t)) = threads.iter().enumerate().find(|(_, t)| t.decides(p)) else {
+        return mesh;
+    };
+    let axial = match reach.get(i).and_then(Option::as_ref) {
+        Some(a) => {
+            let (r, th, z) = t.cylindrical(p);
+            a.leftover(r, t.phase(th, z))
+        }
+        None => t.axial_distance(p),
+    };
+    (axial * m::cos(t.max_lead_angle())).min(mesh)
 }
 
 /// The largest value of a 1-Lipschitz function on `[a, b]` and where, as far as a decision
