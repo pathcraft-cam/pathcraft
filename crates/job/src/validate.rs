@@ -880,6 +880,39 @@ impl Job {
                     e.invalid(ptr(&la, "passes"), "at least 1");
                 }
                 e.non_negative(ptr(&la, "focus_step"), l.focus_step);
+                // Projected onto a 3D part (M5.15): that part, a focus tolerance, and no top
+                // (the focus follows the part's surface).
+                if let Some(onto) = &l.onto {
+                    let oa = ptr(&la, "onto");
+                    match self.part(&onto.part) {
+                        None => e.push(
+                            code::UNKNOWN_REFERENCE,
+                            ptr(&oa, "part"),
+                            format!("no part `{}`", onto.part),
+                        ),
+                        Some(p) if matches!(p.source.format, PartFormat::Dxf | PartFormat::Svg) => {
+                            e.push(
+                                code::UNSUPPORTED,
+                                ptr(&oa, "part"),
+                                format!(
+                                    "part `{}` is a 2D drawing; a laser line is projected onto \
+                                     a 3D part (STL, STEP or 3MF)",
+                                    p.id
+                                ),
+                            );
+                        }
+                        Some(_) => {}
+                    }
+                    e.positive(ptr(&oa, "focus_tolerance"), onto.focus_tolerance);
+                    if op.heights.top.is_some() {
+                        e.push(
+                            code::UNSUPPORTED,
+                            ptr(&ptr(at, "heights"), "top"),
+                            "a laser line projected onto a part keeps its focus on the part's \
+                             surface; `top` does not apply, remove it",
+                        );
+                    }
+                }
                 Some((ptr(&la, "power"), l.power))
             }
             OpKind::LaserFill(f) => {
