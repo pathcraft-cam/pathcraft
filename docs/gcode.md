@@ -403,6 +403,7 @@ The codes are defined in `crates/gcode/src/diag.rs`.
 | W-PCTCOMMENT | Line starting with `%` plus text, read as a comment (lenient mode only) | M3-MAN |
 | W-ARC-OFFPLANE | Arc centre offset for the axis normal to the plane, ignored | NIST; LC-G |
 | W-LIMIT | More warnings than the reader lists; the rest are counted | [J] |
+| W-LASERM3 | M3 on a laser profile: constant power keeps the beam burning while the machine stands still or slows down; laser programs use M4 (dynamic power) | GR-LASER; oracle.md §2b |
 
 ## 7. Round-trip requirement
 
@@ -417,7 +418,8 @@ move by move with its IR (`posted_programs_read_back_as_their_ir` in
   post's own rapids (preamble, retracts between files) and the pieces an IR arc is written as:
   G2/G3 or chords at its feed, each ending within 0.001 mm of its circle and within its height
   range;
-- every IR arc in the corpus is written with G2/G3 (both corpus dialects have verified arcs).
+- every IR arc in the corpus is written with G2/G3 (every corpus dialect, grbl-1.1, linuxcnc
+  and fluidnc, has verified arcs).
 
 The oracle judges the text against part, stock and machine, not against what the job asked for,
 so this test is what catches a post that writes a different feed or position than the IR's.
