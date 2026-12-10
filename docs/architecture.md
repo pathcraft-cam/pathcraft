@@ -1310,8 +1310,8 @@ the oracle sees, so the parser is part of the oracle's trust boundary and owned 
   themselves are a warning the oracle blocks on, oracle.md §2).
 * The dialect is a parser option (`Profile`), because some semantics differ (e.g. GRBL's arc
   radius tolerance, or whether M6 is an error). The default is strict RS274NGC
-  (`Profile::rs274ngc`), which the oracle reads with; `Profile::lenient` reads foreign files
-  more loosely. Every input-sized quantity is capped (`Limits`).
+  (`Profile::rs274ngc`); the oracle reads each program with its dialect's strict profile, and
+  `Profile::lenient` is for preview and hand edits, never for verification. Every input-sized quantity is capped (`Limits`).
 
 The interface (`gcode::read`, `gcode::Reader` (`next_line`, one line at a time, forward only), `gcode::lex`, `Profile`, `Machine`, `Limits`, the events) is
 documented in `crates/gcode/src/`. The detailed parser specification (lexical layer, modal
