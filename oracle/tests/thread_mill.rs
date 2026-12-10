@@ -572,14 +572,120 @@ fn blind() -> (ThreadSpec, VerifyInput) {
 }
 
 /// A blind M6 thread to −2 in a hole drilled to −4. Starting the tooth's centre at −1.5 (one
-/// turn's runout above the thread's end) passes, the groove's uncut start being leftover (a
-/// warning). (The two programs are two tests, so they run side by side.)
+/// turn's runout above the thread's end) passes: the groove's uncut start lies within one
+/// pitch of the end, in the runout band (D103), and is excused, with no leftover warning.
+/// (The programs are separate tests, so they run side by side.)
 #[test]
 fn a_helix_ending_above_a_blind_threads_end_passes() {
     let (spec, inp) = blind();
     let ok = thread_program(1.4, 1.0, -1.5 - c0(), 2, &[]);
     let r = run_files(&blind_bore(4.0), &ok, &inp, spec);
     assert!(r.pass, "{:?}", blocks(&r));
+    assert_eq!(r.count(code::UNEXPECTED_LEFTOVER), 0, "{:?}", r.findings);
+}
+
+/// The blind thread, the helix started a quarter turn later (in at 90°, the tooth's centre at
+/// −1.25, on the same screw): the groove left uncut reaches a quarter pitch past the runout
+/// band (−2 to −1), and that leftover is still reported, above the band.
+#[test]
+fn leftover_past_a_blind_threads_runout_band_is_reported() {
+    let (spec, inp) = blind();
+    let e = 1.4;
+    let z0 = -1.25 - c0();
+    let mut b = vec![
+        format!("G0 X{} Y{}", f(CX), f(CY)),
+        format!("G0 Z{}", f(z0 + 1.0)),
+        format!("G1 Z{} F300", f(z0)),
+        format!("G1 Y{} F300", f(CY + e)),
+    ];
+    for k in 1..=2 {
+        b.push(format!(
+            "G3 X{} Y{} Z{} I0 J{}",
+            f(CX),
+            f(CY + e),
+            f(z0 + f64::from(k)),
+            f(-e)
+        ));
+    }
+    b.push(format!("G1 Y{}", f(CY)));
+    b.push("G0 Z5".to_string());
+    let late = program(&b);
+    let r = run_files(&blind_bore(4.0), &late, &inp, spec);
+    assert!(r.pass, "{:?}", blocks(&r));
+    let left: Vec<_> = r
+        .findings
+        .iter()
+        .filter(|f| f.code == code::UNEXPECTED_LEFTOVER)
+        .collect();
+    assert_eq!(left.len(), 1, "{:?}", r.findings);
+    let z = left[0].at.unwrap()[2];
+    assert!(z > -1.0 && z <= -0.75 + 1e-6, "{z}");
+}
+
+/// The blind thread's runout band excuses leftover only: a quarter turn of a helix 0.0068 mm
+/// too wide (a flank gouge of 0.0106 mm, just past `tol.gouge`), the tooth's centre from −1.5
+/// at 0° to −1.25 at 90° on the thread's screw, is a gouge, found inside the band (−2 to −1).
+/// It starts at −1.5 because that is the lowest a full tooth can start: below it the tooth
+/// cuts the plain bore under the thread's end, which is a real gouge of its own.
+#[test]
+fn a_gouge_in_a_blind_threads_runout_band_is_reported() {
+    let (spec, inp) = blind();
+    let e = 1.4 + 0.0068;
+    let z0 = -1.5 - c0();
+    let wide = program(&[
+        format!("G0 X{} Y{}", f(CX), f(CY)),
+        format!("G0 Z{}", f(z0 + 1.0)),
+        format!("G1 Z{} F300", f(z0)),
+        format!("G1 X{} F300", f(CX + e)),
+        format!(
+            "G3 X{} Y{} Z{} I{} J0",
+            f(CX),
+            f(CY + e),
+            f(z0 + 0.25),
+            f(-e)
+        ),
+        format!("G1 X{} Y{}", f(CX), f(CY)),
+        "G0 Z5".to_string(),
+    ]);
+    let r = run_files(&blind_bore(4.0), &wide, &inp, spec);
+    assert!(!r.pass);
+    let helix = helix_lines(&wide)[0];
+    let gouges: Vec<_> = r
+        .findings
+        .iter()
+        .filter(|f| f.code == code::GOUGE)
+        .collect();
+    assert!(gouges.iter().any(|g| g.line == helix), "{:?}", blocks(&r));
+    for g in gouges {
+        let z = g.at.unwrap()[2];
+        assert!((-2.0..=-1.0).contains(&z), "{z}: {:?}", blocks(&r));
+    }
+}
+
+/// An end with no material beyond it has no band: the same M6 thread to −2, but through a block
+/// only 2 mm thick, its end at the block's bottom. Started one turn's runout above the end, as
+/// in [`a_helix_ending_above_a_blind_threads_end_passes`], its uncut groove is leftover, a
+/// warning, within one pitch of the end.
+#[test]
+fn a_thread_ending_in_air_has_no_runout_band() {
+    let spec = ThreadSpec { z_lo: -2.0, ..m6() };
+    let mut inp = setup();
+    inp.part = block_with_hole(0.5 * m6().minor_d(), 2.0);
+    inp.stock = pathcraft_oracle::StockShape::Box {
+        min: Vec3::new(0.0, 0.0, -2.0),
+        max: Vec3::new(20.0, 20.0, 0.0),
+    };
+    let ok = thread_program(1.4, 1.0, -1.5 - c0(), 2, &[]);
+    let r = run_files(&blind_bore(2.5), &ok, &inp, spec);
+    assert!(r.pass, "{:?}", blocks(&r));
+    let left: Vec<_> = r
+        .findings
+        .iter()
+        .filter(|f| f.code == code::UNEXPECTED_LEFTOVER)
+        .collect();
+    assert_eq!(left.len(), 1, "{:?}", r.findings);
+    let z = left[0].at.unwrap()[2];
+    assert!((-2.0..=-1.0).contains(&z), "{z}");
 }
 
 /// The blind thread above, the tooth started two turns lower: the helix runs past the thread's

@@ -31,6 +31,8 @@
 //!     1-Lipschitz along the column. The gouge is blamed on the move that removed it.
 //!   - **Leftover.** Stock outside the part, beyond the allowance, by more than `tol.leftover`,
 //!     measured as the axial distance times `cos λ` (never overstated) or the mesh distance.
+//!     A runout band one pitch wide at each thread end inside material is left out of the
+//!     search (D103, [`runout_bands`]): a disc tooth cannot finish the groove there.
 //!   - **Coverage** counts the region's columns as the main grid counts its cells. The main
 //!     grid does not judge its cells inside the region.
 //! * **Bounds.** A column of more than `dexel_intervals_max` intervals, more than the cell cap
@@ -447,6 +449,8 @@ impl RegionLog {
             .collect();
         let reach: Vec<Option<Achievable>> =
             threads.iter().map(|t| Achievable::new(t, &teeth)).collect();
+        // Each thread's ends inside material, whose runout bands excuse leftover (D103).
+        let runout: Vec<[bool; 2]> = threads.iter().map(|t| runout_ends(t, bvh)).collect();
         let stock_top = stock_top(stock);
         let budget = Cell::new(MAX_EVALS);
         let z = UnitVec3::Z;
@@ -781,7 +785,11 @@ impl RegionLog {
                     }
                     out.columns += 1;
                     let zt = col.iv.last().map_or(stock_bottom, |v| v.1);
-                    let outside = difference(&col.iv, &part);
+                    // Stock in a runout band is excused (D103): the band is not searched.
+                    let outside = difference(
+                        &difference(&col.iv, &part),
+                        &runout_bands(threads, &runout, x, y),
+                    );
                     let mut worst: f64 = 0.0;
                     let mut at = [x, y, zt];
                     // Each column is decided against the leftover limit itself (its area
@@ -1135,6 +1143,53 @@ fn leftover_distance(
         None => t.axial_distance(p),
     };
     (axial * m::cos(t.max_lead_angle())).min(mesh)
+}
+
+/// The angles at which [`runout_ends`] probes the material beyond a thread's end.
+const RUNOUT_PROBES: u32 = 16;
+
+/// Which of a thread's ends, `[bottom, top]`, lie inside material (D103): an end whose ring
+/// (the middle radius between minor and major) a quarter pitch beyond it is the mesh's
+/// material at every one of [`RUNOUT_PROBES`] angles: the bottom of a blind thread, or a
+/// top below the part's top. A disc tooth cannot finish the groove there without cutting past
+/// the end. Where any probe is in air (the thread runs out of the part, or into a recess or a
+/// chamfer) the end has no band.
+fn runout_ends(t: &ThreadSpec, bvh: &Bvh) -> [bool; 2] {
+    let r = 0.25 * (t.minor_d() + t.major_d);
+    let beyond = 0.25 * t.pitch;
+    let probe = |z: f64| {
+        (0..RUNOUT_PROBES).all(|k| {
+            let th = std::f64::consts::TAU * f64::from(k) / f64::from(RUNOUT_PROBES);
+            bvh.inside(Vec3::new(
+                t.axis_point[0] + r * m::cos(th),
+                t.axis_point[1] + r * m::sin(th),
+                z,
+            ))
+        })
+    };
+    [probe(t.z_lo - beyond), probe(t.z_hi + beyond)]
+}
+
+/// The runout bands (D103) along the column at `(x, y)`: for each thread whose ring holds the
+/// column, one pitch from each of its ends inside material ([`runout_ends`]) into the thread.
+/// The thread decides the whole band there, so all stock in it is stock in the groove, which
+/// a disc tooth cannot finish without cutting past the end; the leftover search leaves it out.
+/// Gouges are judged in the band as everywhere.
+fn runout_bands(threads: &[ThreadSpec], ends: &[[bool; 2]], x: f64, y: f64) -> Vec<(f64, f64)> {
+    let mut out = Vec::new();
+    for (t, e) in threads.iter().zip(ends) {
+        let (r, _, _) = t.cylindrical([x, y, 0.0]);
+        if !(0.5 * t.minor_d()..=0.5 * t.major_d).contains(&r) {
+            continue;
+        }
+        if e[0] {
+            out.push((t.z_lo, (t.z_lo + t.pitch).min(t.z_hi)));
+        }
+        if e[1] {
+            out.push(((t.z_hi - t.pitch).max(t.z_lo), t.z_hi));
+        }
+    }
+    out
 }
 
 /// The largest value of a 1-Lipschitz function on `[a, b]` and where, as far as a decision
@@ -1692,6 +1747,75 @@ fn ray_judge(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A closed box `[0, 20]² × [z0, z1]`, outward-facing.
+    fn slab(z0: f64, z1: f64) -> Bvh {
+        let v = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+        let verts = vec![
+            v(0.0, 0.0, z0),
+            v(20.0, 0.0, z0),
+            v(20.0, 20.0, z0),
+            v(0.0, 20.0, z0),
+            v(0.0, 0.0, z1),
+            v(20.0, 0.0, z1),
+            v(20.0, 20.0, z1),
+            v(0.0, 20.0, z1),
+        ];
+        let tris = vec![
+            [0, 2, 1],
+            [0, 3, 2],
+            [4, 5, 6],
+            [4, 6, 7],
+            [0, 1, 5],
+            [0, 5, 4],
+            [1, 2, 6],
+            [1, 6, 5],
+            [2, 3, 7],
+            [2, 7, 6],
+            [3, 0, 4],
+            [3, 4, 7],
+        ];
+        Bvh::new(&pathcraft_mesh::Mesh::new(verts, tris).expect("a valid mesh"))
+    }
+
+    /// The runout bands (D103) lie at a thread's ends inside material, one pitch into the
+    /// thread, and only along columns in its ring: an M6×1 thread from −3 to −1 in a block from
+    /// −10 to 0 has both; one up to the block's top has none there; one down to the block's
+    /// bottom none at its bottom. The columns at the axis and outside the major radius have
+    /// none.
+    #[test]
+    fn runout_bands_lie_at_the_ends_inside_material() {
+        let t = ThreadSpec {
+            axis_point: [10.0, 10.0, 0.0],
+            axis_dir: [0.0, 0.0, 1.0],
+            major_d: 6.0,
+            pitch: 1.0,
+            hand: crate::thread::Hand::Right,
+            kind: crate::thread::ThreadKind::Internal,
+            z_lo: -3.0,
+            z_hi: -1.0,
+            phase_z: 0.0,
+        };
+        let block = slab(-10.0, 0.0);
+        assert_eq!(runout_ends(&t, &block), [true, true]);
+        let ring = 10.0 + 0.25 * (t.minor_d() + t.major_d);
+        assert_eq!(
+            runout_bands(&[t], &[[true, true]], ring, 10.0),
+            vec![(-3.0, -2.0), (-2.0, -1.0)]
+        );
+        assert!(runout_bands(&[t], &[[true, true]], 10.0, 10.0).is_empty());
+        assert!(runout_bands(&[t], &[[true, true]], 13.01, 10.0).is_empty());
+        let top = ThreadSpec { z_hi: 0.0, ..t };
+        assert_eq!(runout_ends(&top, &block), [true, false]);
+        let through = ThreadSpec { z_lo: -10.0, ..top };
+        assert_eq!(runout_ends(&through, &block), [false, false]);
+        // A thread shorter than a pitch: its bands stay within it.
+        let short = ThreadSpec { z_lo: -1.5, ..t };
+        assert_eq!(
+            runout_bands(&[short], &[[true, true]], ring, 10.0),
+            vec![(-1.5, -1.0), (-1.5, -1.0)]
+        );
+    }
 
     /// A search that needs more than `MAX_STEPS` bisections does not return its best value as
     /// an answer: it empties the budget, which the region reports as `unsupported`. Here the
