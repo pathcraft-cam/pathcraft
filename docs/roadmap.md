@@ -11,35 +11,38 @@ platform ([architecture §2](architecture.md#platforms-and-toolchain)), plus the
 exit criterion counts only once that full run on `main` is green, and is ticked with the tests or
 gate that prove it.
 
-CI (GitHub Actions; the repository is private for now) has three parts (owner, 2026-12-06,
-D80). A pull request that is ready for review runs the **quick check**, `cargo xtask ci --quick`
-(every gate but the full `cargo test` and the STEP corpus; the golden and corpus gates still run
-every corpus job; `.github/workflows/ci.yml`). The **full gate**, the full `cargo xtask ci` with
-the STEP corpus (read with a read-only deploy key; the run fails when that gate cannot run) and
-cargo deny, runs once per batch in the label-driven **merge queue**
-(`.github/workflows/queue.yml`, [workflow.md](workflow.md#merge-queue)) on the batch merged onto
-`main` in the runner, as parallel jobs on one merged tree (D96), and lands a green batch itself, in one push of the re-created merges
-onto the batch's base, without force and only with the tested tree, so that `main` gets exactly
-the tested tree or nothing (owner, 2026-12-06, D83: the owner's `merge-queue` label is the approval, because GitHub's merge
-queue, auto-merge and approving reviews are not available here). The queue's push starts no
-push run and needs none, since `main`'s tree is then exactly the tree the full gate passed. A
-push to `main` that a hand merge starts runs the
-full gate again as the fail-safe, unless every merge since a batch's base came from that one
-tested batch. Before marking a pull request ready, its author runs
-`cargo xtask ci --quick` and the tests of the crates it changes. Why: the full suite takes about
-45 minutes on a 4-vCPU runner, the same as locally; running it once per batch instead of per pull
-request and again on `main` keeps runs from repeating, and a merge queue of GitHub's own is not
-available for a user account's private repository. The owner accepts that a partly merged batch
-leaves intermediate states of `main` untested. A red `main` is fixed before any other work. `owner-paths` refuses a pull request that
-mixes the oracle's paths with other files (D35). While the repository is private, pull requests
-run Linux x86_64, Windows x86_64 and wasm, and `main` plus a nightly run cover the full Tier 1
-and Tier 2 matrix. The Linux jobs run on Ubicloud's runners (4 vCPU; 8 for two of the merge queue's test jobs, D96;
-through the Ubicloud GitHub app), the Windows and macOS jobs on GitHub's; the check names stay those of GitHub's images.
+CI (GitHub Actions; the repository is private for now) has three parts (owner, 2026-12-06, D80). A
+pull request that is ready for review runs the **quick check**, `cargo xtask ci --quick` (every gate
+but the full `cargo test`, `verify-corpus` and the STEP corpus; the golden gate runs every corpus
+job with 8 threads only and not at all when nothing the pull request changes shapes output, D111;
+`.github/workflows/ci.yml`). The **full gate**, the full `cargo xtask ci` with the STEP corpus (read
+with a read-only deploy key; the run fails when that gate cannot run) and cargo deny, runs once per
+batch in the label-driven **merge queue** (`.github/workflows/queue.yml`,
+[workflow.md](workflow.md#merge-queue)) on the batch merged onto `main` in the runner, as parallel
+jobs on one merged tree (D96) and only for what the batch can affect (D111), and lands a green batch
+itself, in one push of the re-created merges onto the batch's base, without force and only with the
+tested tree, so that `main` gets exactly the tested tree or nothing (owner, 2026-12-06, D83: the
+owner's `merge-queue` label is the approval, because GitHub's merge queue, auto-merge and approving
+reviews are not available here). The queue's push starts no push run and needs none, since `main`'s
+tree is then exactly the tree the full gate passed. A push to `main` that a hand merge starts runs
+the full gate again as the fail-safe, unless every merge since a batch's base came from that one
+tested batch. Before marking a pull request ready, its author runs `cargo xtask ci --quick` and the
+tests of the crates it changes. Why: the full suite takes about 45 minutes on a 4-vCPU runner, the
+same as locally; running it once per batch instead of per pull request and again on `main` keeps
+runs from repeating, and a merge queue of GitHub's own is not available for a user account's private
+repository. The owner accepts that a partly merged batch leaves intermediate states of `main`
+untested. A red `main` is fixed before any other work. `owner-paths` refuses a pull request that
+mixes the oracle's paths with other files (D35). While the repository is private, pull requests run
+Linux x86_64, Windows x86_64 and wasm, and `main` plus a nightly run cover the full Tier 1 and Tier
+2 matrix. The Linux jobs run on Ubicloud's runners (4 vCPU; 8 for two of the merge queue's test
+jobs, D96; through the Ubicloud GitHub app), the Windows and macOS jobs on GitHub's; the check names
+stay those of GitHub's images.
 
-**Reduced CI (D46, temporary).** Until Actions minutes are available again, CI runs only the
-`gates` job on Linux x86_64 plus `owner-paths`; the repository variable `FULL_CI` set to `true`
-brings the other jobs back. Cargo deny is part of the full gate (D80): it runs in the merge queue
-and on pushes to `main` the queue did not gate. No exit criterion is ticked meanwhile.
+**Reduced CI (D46, temporary).** Until Actions minutes are available again, CI runs only the `gates`
+job on Linux x86_64 plus `owner-paths`; the repository variable `FULL_CI` set to `true` brings the
+other jobs back. Cargo deny is part of the full gate (D80): it runs in the merge queue when a batch
+selects everything, on pushes to `main` the queue did not gate, and in the nightly full run, which
+runs when `main` moved since the last green one (D111). No exit criterion is ticked meanwhile.
 
 Estimates are **agent-hours** (one coding agent with tool access, tests and review fixes
 included). So far they run 5–8× high: read them as relative sizes until they are recalibrated at
@@ -70,7 +73,7 @@ The stage moves only when every item of its gate passes. Moving the stage is an 
 |---|---|---|
 | plan | Design and roadmap under owner review; no code | before M0 |
 | pre-alpha | Every M0 exit criterion passes in CI | end of M0 (reached 2026-10-27, D37) |
-| alpha | Every M1 exit criterion passes, and the owner has cut at least 3 corpus 2.5D parts from verified PathCraft output on one committed controller (the owner's Smoothieware machine) without a surprise (sign-off noted in the commit that moves the stage) | end of M1 |
+| alpha | Every M1 exit criterion passes, and the owner has cut at least 3 corpus 2.5D parts from verified PathCraft output on one committed controller (the owner's Makera Z1 Pro, the `makera` dialect, D100) without a surprise (sign-off noted in the commit that moves the stage) | end of M1 |
 | beta | Every M2–M4 exit criterion passes; every v1 operation is reachable from the UI, the CLI and MCP | end of M4 |
 | 1.0 | Every M5 exit criterion passes, including the owner's hardware sign-off per dialect family | end of M5 |
 
@@ -115,13 +118,13 @@ Exit criteria (met 2026-10-27: the full CI run on `main` is green on every platf
 - [x] `kin::fk` and `oracle::fk` each match 10 hand-computed poses (4th axis along X; AC trunnion) within 1e-9 mm and 1e-9 rad. *(tests: crates/kin/src/tests.rs, oracle/tests/fk.rs)*
 - [x] Oracle self-tests ([oracle.md](oracle.md) §4): the metamorphic tests pass, and the mutation detection rate is 100 % for `block` defects deeper than 2 × `tol.gouge` on the 5 corpus parts. *(tests: `mutants_deeper_than_twice_tol_gouge_are_all_caught` per corpus part (engine corpus tests), oracle/tests/metamorphic.rs, oracle/tests/mutation.rs)*
 
-## M1 — 2.5D core (≈ 168 h)
+## M1 — 2.5D core (≈ 176 h)
 
 Blocked by: —
 
 Goal: 2.5D machining from drawings: profile (inside/outside, climb/conventional, tabs), offset
 pocketing with islands and zigzag clearing, drilling, ramp/helix/plunge entries and lead arcs,
-ordering, DXF and SVG import, arcs in the output, the LinuxCNC and Smoothieware posts,
+ordering, DXF and SVG import, arcs in the output, the LinuxCNC, Smoothieware and Makera posts,
 unreachable-material warnings, a corpus of 15 parts or more. The oracle (the owner, D28, or an
 oracle-only agent session the owner assigns, D33; it lands before the generators it judges)
 gains arcs and helices, `KeepOut` fixtures, the achievable surface and coverage against it, and
@@ -147,7 +150,9 @@ else against a part derived from the drawing and the operations (D30), built by
 | M1.14 | Corpus to 15 parts, goldens, injected faults | 8 | ✓ #14 |
 | M1.16 | Derived verification part (D30) | 12 | ✓ #14 |
 | M1.17 | `pathcraft-reference` crate (D36) | 8 | ✓ #20 (0.4 h) |
-| M1.18 | Smoothieware post: the dialect, arcs on or off as the owner's hardware check decides, goldens; after that check (architecture §6) | 2 | |
+| M1.18 | Smoothieware post: the stock `smoothieware` dialect from documentation, arcs off, not accepted on hardware (D100); no end word (D101), no G40 or G80 in the preamble (D102) | 2 | |
+| M1.19 | Oracle: the reader profiles of `smoothieware` and `makera` (owner paths, D33: the oracle-only session the owner assigns; lands before M1.18 and M1.20) | 4 | |
+| M1.20 | Makera dialect on the shared Smoothieware table, machine definitions `makera-z1` and `makera-z1-pro`, goldens; after the owner's kit results (architecture §6) | 4 | |
 | M1.15 | M1 oracle (owner, D28, D33): arcs and helices, `KeepOut`, achievable surface, G61 | 16 | ✓ #20 (0.7 h) |
 
 Exit criteria:
@@ -161,7 +166,7 @@ Exit criteria:
 - [ ] "Slot narrower than tool" yields an `unreachable` warning and no toolpath into it.
 - [ ] Ordering: total rapid length on the hole-grid part ≤ 1.10 × the best known tour (computed offline by brute force or Concorde, stored in expect.json).
 - [ ] Output passes the GRBL arc-radius check after rounding (0 arc errors in a parser run in grbl mode).
-- [ ] Smoothieware verified on the owner's machine before its post lands (I/J mode, unlisted preamble words, firmware build and `grbl_mode`, arc-radius check; architecture §6), results recorded in gcode.md.
+- [ ] The Makera dialect verified on the owner's Makera Z1 Pro before its post lands (I/J mode, unlisted preamble words, firmware build and `grbl_mode`, arc-radius check; architecture §6), results recorded in gcode.md. The stock `smoothieware` dialect is written from documentation and marked as not accepted on hardware (D100).
 
 ## M2 — Desktop UI v1 (≈ 120 h)
 
@@ -509,9 +514,11 @@ Exit criteria:
 Blocked by: — (packages: M5.2, M5.11, M5.22, M5.42, M5.47, M5.48 and M5.50–M5.52 wait for the oracle-only
 session the owner assigns and for its tolerance values; M5.25 for the owner's acceptance run of
 FluidNC (D88); M5.29's macOS package for the owner's licence review of the
-objc2 crates and `dispatch`; the Smoothieware column of M5.21 and M5.26 for M1.18)
+objc2 crates and `dispatch`; the Smoothieware and Makera columns of M5.21 and M5.26 for M1.18
+and M1.20)
 
-Goal: the committed v1 controllers (GRBL 1.1, Smoothieware, LinuxCNC) with goldens, plus FluidNC,
+Goal: the committed v1 controllers (GRBL 1.1, Smoothieware with its Makera branch, LinuxCNC) with
+goldens, plus FluidNC,
 the conditional controller the owner chose for v1.0 (D88); a machine library (≥ 8 desktop
 machines); single-line engraving (font from the `PATHCRAFT_FONTS_DIR` build input); a PCB stock
 workflow (isolation and engraving from SVG or DXF; Gerber in v1.x); a docs site; installers for
@@ -617,11 +624,11 @@ a licence) follow in v1.x ("Later").
 | M5.18 | Part outlines for nesting: a drawing's regions, and a mesh or STEP part's silhouette on XY as regions with holes, grown by half the separation; a part lying in another part's hole is `unsupported` | 5 | |
 | M5.19 | `job.nest`: the outlines packed onto one sheet with sparrow (separation from the tool diameter plus the gap, rotations, clamps, keep-outs and flaws as holes), its random search seeded from the job and bounded by a count budget (owner, 2026-11-23; architecture §11), the placements stored by one `job.edit`; parts that do not fit are an error naming them; native and wasm; CLI and MCP (after M5.16–M5.18) | 8 | |
 | M5.20 | Nesting in the UI (a *Nest* action with its parameters and the instances in the 3D view) and the mixed corpus sheet of DXF, SVG and mesh parts: no gouge in a neighbouring part, every gap at least the separation, the stored job's G-code byte-identical on every platform (after M5.19) | 4 | |
-| M5.21 | The corpus on every v1 dialect: `verify-corpus` and the goldens run every corpus part and applicable operation on each v1 dialect (GRBL 1.1, LinuxCNC, Smoothieware once M1.18 is in, and each conditional dialect that lands), with a floor per dialect | 6 | |
+| M5.21 | The corpus on every v1 dialect: `verify-corpus` and the goldens run every corpus part and applicable operation on each v1 dialect (GRBL 1.1, LinuxCNC, Smoothieware once M1.18 is in, Makera once M1.20 is in, and each conditional dialect that lands), with a floor per dialect | 6 | |
 | M5.22 | Oracle: the reader profile of FluidNC (D88): arc tolerance, comment forms, the I/J mode and M6 as its documentation gives them (owner paths, D33: the oracle-only session the owner assigns; lands before M5.25) | 3 | |
 | M5.25 | FluidNC dialect with goldens, from its documentation, its facts in the research notes verified first (after M5.22; accepted on the owner's ESP32 without a machine, M5.26, D88) | 4 | |
-| M5.26 | Controller acceptance: for each v1 dialect a set of at least 3 corpus parts posted and verified, with the checklist the owner runs on the controller or its official simulator (preamble accepted, arcs, line length, tool change); FluidNC's on its firmware on the owner's ESP32 without a machine, each program run to its end with no alarm or error and the reported positions checked against the program's end points (D88) and the results recorded in gcode.md; GRBL 1.1's arc radius tolerance and line limit found in a source or measured there (after M5.21) | 4 | |
-| M5.27 | Machine library: at least 8 desktop machine definitions as original data (generic machines by controller, size and spindle or laser, for every v1 dialect), each with its `ATTRIBUTION.md` row, validated and run on a corpus job by a test; machines named after products only as the owner decides | 6 | |
+| M5.26 | Controller acceptance: for each v1 dialect a set of at least 3 corpus parts posted and verified, with the checklist the owner runs on the controller or its official simulator (preamble accepted, arcs, line length, tool change); FluidNC's on its firmware on the owner's ESP32 without a machine, each program run to its end with no alarm or error and the reported positions checked against the program's end points (D88) and the results recorded in gcode.md; Makera's on the owner's Makera Z1 Pro; the stock `smoothieware` dialect has no acceptance run and stays marked as not accepted on hardware (D100); GRBL 1.1's arc radius tolerance and line limit found in a source or measured there (after M5.21) | 4 | |
+| M5.27 | Machine library: at least 8 desktop machine definitions as original data (generic machines by controller, size and spindle or laser, for every v1 dialect), each with its `ATTRIBUTION.md` row, validated and run on a corpus job by a test; machines named after products only as the owner decides (the Makera Z1 and Z1 Pro: D100, M1.20) | 6 | |
 | M5.28 | Start anywhere: the built-in machine library and the examples compiled into both binaries, the user's machines and tools in the configuration directory, `--machines` and the `PATHCRAFT_*` variables kept; the Windows C runtime linked statically or shipped; a portable zip | 8 | |
 | M5.29 | Installers with `cargo-packager` (its licence read first): Windows per-user NSIS setup and portable zip, Linux AppImage and `.deb`, macOS `.app` in a `.dmg` for both architectures; the icon in every size from the one drawn in code; the licence texts in every package (`ATTRIBUTION.md`, egui's font licences, the MPL-2.0 note for jagua-rs) (after M5.27, M5.28; the MPL-2.0 note after M5.16) | 12 | |
 | M5.30 | Release workflow on version tags: every platform built, packages and SHA-256 checksums attached to a GitHub release, the build repeated on a second builder and the hashes compared, a new installer installing over the old version (after M5.29) | 6 | |

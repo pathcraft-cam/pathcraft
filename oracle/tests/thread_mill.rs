@@ -20,14 +20,18 @@ use pathcraft_oracle::verify_threads;
 use pathcraft_tool::Cutter;
 use pathcraft_tool::Tool;
 use std::f64::consts::PI;
+use std::sync::OnceLock;
 
 const CX: f64 = 10.0;
 const CY: f64 = 10.0;
 
+/// The suite's thread length and plate thickness (mm), which keeps it short.
+const SHORT: f64 = 3.0;
+
 thread_local! {
-    /// The thread's length and the plate's thickness (mm): 3 mm keeps the suite short; the
-    /// full-length test sets 10 mm on its own thread.
-    static DEPTH: std::cell::Cell<f64> = const { std::cell::Cell::new(3.0) };
+    /// The thread's length and the plate's thickness (mm): [`SHORT`]; the full-length test sets
+    /// 10 mm on its own thread.
+    static DEPTH: std::cell::Cell<f64> = const { std::cell::Cell::new(SHORT) };
 }
 
 fn depth() -> f64 {
@@ -259,6 +263,42 @@ fn run_files(bore: &[String], thread: &[String], inp: &VerifyInput, spec: Thread
         .0
 }
 
+/// A report several tests judge, verified once: the oracle's report is a function of its input
+/// alone (`the_report_is_the_same_on_one_thread_and_on_four`), so each test reads the report it
+/// would have computed itself. Only for the suite's own thread length.
+fn shared(cell: &'static OnceLock<Report>, verify: impl FnOnce() -> Report) -> &'static Report {
+    assert_eq!(depth(), SHORT, "a shared report is the short thread's");
+    cell.get_or_init(verify)
+}
+
+/// The helix 0.0068 mm too wide, a gouge at every turn
+/// (`a_flank_gouge_past_the_limit_is_reported_at_each_turn`): its program and its report.
+fn too_wide() -> (Vec<String>, &'static Report) {
+    static REPORT: OnceLock<Report> = OnceLock::new();
+    let (e, z0, turns) = correct_start();
+    let prog = thread_program(e + 0.0068, 1.0, z0, turns, &[]);
+    let r = shared(&REPORT, || run(&prog, &setup()));
+    (prog, r)
+}
+
+/// Two turns of the correct helix, then out to the centre: the upper thread stays uncut.
+fn two_turns() -> &'static Report {
+    static REPORT: OnceLock<Report> = OnceLock::new();
+    let (e, z0, _) = correct_start();
+    shared(&REPORT, || {
+        run(&thread_program(e, 1.0, z0, 2, &[]), &setup())
+    })
+}
+
+/// [`nick_program`] with the nick: the program, the nick's line, the stepped-out position and
+/// the report.
+fn nicked() -> (Vec<String>, String, (f64, f64), &'static Report) {
+    static REPORT: OnceLock<Report> = OnceLock::new();
+    let (prog, inp, nick, at) = nick_program(true);
+    let r = shared(&REPORT, || run(&prog, &inp));
+    (prog, nick, at, r)
+}
+
 /// The 1-based lines of the thread program's helices.
 fn helix_lines(prog: &[String]) -> Vec<usize> {
     (1..=prog.len())
@@ -418,16 +458,15 @@ fn correct_internal_thread_passes() {
 #[test]
 fn a_flank_gouge_past_the_limit_is_reported_at_each_turn() {
     let (e, z0, turns) = correct_start();
-    let prog = thread_program(e + 0.0068, 1.0, z0, turns, &[]);
-    let r = run(&prog, &setup());
+    let (prog, r) = too_wide();
     assert!(!r.pass);
     assert_eq!(
-        lines_of(&r, code::GOUGE),
+        lines_of(r, code::GOUGE),
         helix_lines(&prog),
         "{:?}",
-        blocks(&r)
+        blocks(r)
     );
-    let d = deepest(&r);
+    let d = deepest(r);
     assert!((0.0104..0.0108).contains(&d), "{d}");
     let r = run(&thread_program(e + 0.0045, 1.0, z0, turns, &[]), &setup());
     assert!(r.pass, "{:?}", blocks(&r));
@@ -462,8 +501,8 @@ fn a_tooth_retracted_into_the_wall_above_is_reported_at_the_retract() {
     assert!(!r.pass);
     assert_eq!(lines_of(&r, code::GOUGE), vec![line_of(&prog, "G1 Z2")]);
     assert!(deepest(&r) > 0.3, "{}", deepest(&r));
-    let r = run(&thread_program(e, 1.0, z0, 2, &[]), &setup());
-    assert!(r.pass, "{:?}", blocks(&r));
+    let r = two_turns();
+    assert!(r.pass, "{:?}", blocks(r));
     assert_eq!(r.count(code::UNEXPECTED_LEFTOVER), 1);
 }
 
@@ -519,13 +558,8 @@ fn blind_bore(hd: f64) -> Vec<String> {
     ])
 }
 
-/// A blind M6 thread to −2 in a hole drilled to −4. Starting the tooth's centre at −1.5 (one
-/// turn's runout above the thread's end) passes, the groove's uncut start being leftover (a
-/// warning). Starting it two turns lower runs the helix past the thread's depth: the tooth
-/// cuts the plain bore below −2, a gouge at the move in and the helices that go there, none
-/// later.
-#[test]
-fn a_helix_over_running_a_blind_thread_is_reported() {
+/// A blind M6 thread to −2 in a hole drilled to −4: its spec and input.
+fn blind() -> (ThreadSpec, VerifyInput) {
     let spec = ThreadSpec { z_lo: -2.0, ..m6() };
     let mut inp = setup();
     inp.part = block_with_blind_hole(0.5 * m6().minor_d(), 4.0);
@@ -534,10 +568,133 @@ fn a_helix_over_running_a_blind_thread_is_reported() {
         min: Vec3::new(0.0, 0.0, -10.0),
         max: Vec3::new(20.0, 20.0, 0.0),
     };
-    let e = 1.4;
-    let ok = thread_program(e, 1.0, -1.5 - c0(), 2, &[]);
+    (spec, inp)
+}
+
+/// A blind M6 thread to −2 in a hole drilled to −4. Starting the tooth's centre at −1.5 (one
+/// turn's runout above the thread's end) passes: the groove's uncut start lies within one
+/// pitch of the end, in the runout band (D103), and is excused, with no leftover warning.
+/// (The programs are separate tests, so they run side by side.)
+#[test]
+fn a_helix_ending_above_a_blind_threads_end_passes() {
+    let (spec, inp) = blind();
+    let ok = thread_program(1.4, 1.0, -1.5 - c0(), 2, &[]);
     let r = run_files(&blind_bore(4.0), &ok, &inp, spec);
     assert!(r.pass, "{:?}", blocks(&r));
+    assert_eq!(r.count(code::UNEXPECTED_LEFTOVER), 0, "{:?}", r.findings);
+}
+
+/// The blind thread, the helix started a quarter turn later (in at 90°, the tooth's centre at
+/// −1.25, on the same screw): the groove left uncut reaches a quarter pitch past the runout
+/// band (−2 to −1), and that leftover is still reported, above the band.
+#[test]
+fn leftover_past_a_blind_threads_runout_band_is_reported() {
+    let (spec, inp) = blind();
+    let e = 1.4;
+    let z0 = -1.25 - c0();
+    let mut b = vec![
+        format!("G0 X{} Y{}", f(CX), f(CY)),
+        format!("G0 Z{}", f(z0 + 1.0)),
+        format!("G1 Z{} F300", f(z0)),
+        format!("G1 Y{} F300", f(CY + e)),
+    ];
+    for k in 1..=2 {
+        b.push(format!(
+            "G3 X{} Y{} Z{} I0 J{}",
+            f(CX),
+            f(CY + e),
+            f(z0 + f64::from(k)),
+            f(-e)
+        ));
+    }
+    b.push(format!("G1 Y{}", f(CY)));
+    b.push("G0 Z5".to_string());
+    let late = program(&b);
+    let r = run_files(&blind_bore(4.0), &late, &inp, spec);
+    assert!(r.pass, "{:?}", blocks(&r));
+    let left: Vec<_> = r
+        .findings
+        .iter()
+        .filter(|f| f.code == code::UNEXPECTED_LEFTOVER)
+        .collect();
+    assert_eq!(left.len(), 1, "{:?}", r.findings);
+    let z = left[0].at.unwrap()[2];
+    assert!(z > -1.0 && z <= -0.75 + 1e-6, "{z}");
+}
+
+/// The blind thread's runout band excuses leftover only: a quarter turn of a helix 0.0068 mm
+/// too wide (a flank gouge of 0.0106 mm, just past `tol.gouge`), the tooth's centre from −1.5
+/// at 0° to −1.25 at 90° on the thread's screw, is a gouge, found inside the band (−2 to −1).
+/// It starts at −1.5 because that is the lowest a full tooth can start: below it the tooth
+/// cuts the plain bore under the thread's end, which is a real gouge of its own.
+#[test]
+fn a_gouge_in_a_blind_threads_runout_band_is_reported() {
+    let (spec, inp) = blind();
+    let e = 1.4 + 0.0068;
+    let z0 = -1.5 - c0();
+    let wide = program(&[
+        format!("G0 X{} Y{}", f(CX), f(CY)),
+        format!("G0 Z{}", f(z0 + 1.0)),
+        format!("G1 Z{} F300", f(z0)),
+        format!("G1 X{} F300", f(CX + e)),
+        format!(
+            "G3 X{} Y{} Z{} I{} J0",
+            f(CX),
+            f(CY + e),
+            f(z0 + 0.25),
+            f(-e)
+        ),
+        format!("G1 X{} Y{}", f(CX), f(CY)),
+        "G0 Z5".to_string(),
+    ]);
+    let r = run_files(&blind_bore(4.0), &wide, &inp, spec);
+    assert!(!r.pass);
+    let helix = helix_lines(&wide)[0];
+    let gouges: Vec<_> = r
+        .findings
+        .iter()
+        .filter(|f| f.code == code::GOUGE)
+        .collect();
+    assert!(gouges.iter().any(|g| g.line == helix), "{:?}", blocks(&r));
+    for g in gouges {
+        let z = g.at.unwrap()[2];
+        assert!((-2.0..=-1.0).contains(&z), "{z}: {:?}", blocks(&r));
+    }
+}
+
+/// An end with no material beyond it has no band: the same M6 thread to −2, but through a block
+/// only 2 mm thick, its end at the block's bottom. Started one turn's runout above the end, as
+/// in [`a_helix_ending_above_a_blind_threads_end_passes`], its uncut groove is leftover, a
+/// warning, within one pitch of the end.
+#[test]
+fn a_thread_ending_in_air_has_no_runout_band() {
+    let spec = ThreadSpec { z_lo: -2.0, ..m6() };
+    let mut inp = setup();
+    inp.part = block_with_hole(0.5 * m6().minor_d(), 2.0);
+    inp.stock = pathcraft_oracle::StockShape::Box {
+        min: Vec3::new(0.0, 0.0, -2.0),
+        max: Vec3::new(20.0, 20.0, 0.0),
+    };
+    let ok = thread_program(1.4, 1.0, -1.5 - c0(), 2, &[]);
+    let r = run_files(&blind_bore(2.5), &ok, &inp, spec);
+    assert!(r.pass, "{:?}", blocks(&r));
+    let left: Vec<_> = r
+        .findings
+        .iter()
+        .filter(|f| f.code == code::UNEXPECTED_LEFTOVER)
+        .collect();
+    assert_eq!(left.len(), 1, "{:?}", r.findings);
+    let z = left[0].at.unwrap()[2];
+    assert!((-2.0..=-1.0).contains(&z), "{z}");
+}
+
+/// The blind thread above, the tooth started two turns lower: the helix runs past the thread's
+/// depth, so the tooth cuts the plain bore below −2, a gouge at the move in and the helices
+/// that go there, none later.
+#[test]
+fn a_helix_over_running_a_blind_thread_is_reported() {
+    let (spec, inp) = blind();
+    let e = 1.4;
     let over = thread_program(e, 1.0, -3.5 - c0(), 4, &[]);
     let r = run_files(&blind_bore(4.0), &over, &inp, spec);
     assert!(!r.pass);
@@ -717,6 +874,7 @@ fn thread_case(major: f64, p: f64, kind: ThreadKind, tool: Tool, deeper: f64) ->
     let Cutter::ThreadMill {
         d,
         crest_flat,
+        crest_r,
         neck_d,
         ..
     } = tool.cutter
@@ -724,7 +882,14 @@ fn thread_case(major: f64, p: f64, kind: ThreadKind, tool: Tool, deeper: f64) ->
         unreachable!()
     };
     let big_r = 0.5 * d;
-    let c0 = 0.5 * crest_flat.unwrap() + (big_r - 0.5 * neck_d) * m::tan(PI / 6.0);
+    let t30 = m::tan(PI / 6.0);
+    // e: the flank's axial distance from the centre plane at the crest radius.
+    let e_crest = match (crest_flat, crest_r) {
+        (Some(w), _) => 0.5 * w,
+        (None, Some(rc)) => rc * ((1.0 + t30 * t30).sqrt() - t30),
+        (None, None) => unreachable!(),
+    };
+    let c0 = e_crest + (big_r - 0.5 * neck_d) * t30;
     let (part, smin, smax, t1_prog, e, phase) = match kind {
         ThreadKind::Internal => (
             block_with_hole(r1, depth()),
@@ -821,6 +986,59 @@ fn correct_m6_and_m3_threads_pass_inside_and_out() {
     }
 }
 
+/// A single-form thread mill with a rounded crest of radius `crest_r`.
+fn mill_round(d: f64, crest_r: f64, neck_d: f64, shank_d: f64) -> Tool {
+    let mut t = mill(d, 0.0, neck_d, shank_d);
+    if let Cutter::ThreadMill {
+        crest_flat,
+        crest_r: r,
+        ..
+    } = &mut t.cutter
+    {
+        *crest_flat = None;
+        *r = Some(crest_r);
+    }
+    t
+}
+
+/// A rounded crest the radius `H/4` touches an external M6×1 thread's root flat at its middle,
+/// its flanks on the thread's: it cannot reach the root's corners, about 0.033 mm deep (past
+/// `tol.leftover`), and they are not leftover (oracle.md §2c item 5, M5.52). The excuse goes
+/// no further than the tooth's reach: the same tooth 0.023 mm shallow leaves 0.023 mm on the
+/// root's middle, which it could have reached, and that is reported just past `tol.leftover`
+/// (0.02 mm, times cos λ₁ = 0.998); 0.018 mm shallow is under it.
+#[test]
+fn a_rounded_crest_leaves_only_the_root_corners_it_cannot_reach() {
+    let rc = 0.25 * 0.75f64.sqrt();
+    let case = |deeper: f64| {
+        thread_case(
+            6.0,
+            1.0,
+            ThreadKind::External,
+            mill_round(3.2, rc, 2.0, 4.0),
+            deeper,
+        )
+    };
+    let r = case(0.0);
+    assert!(r.pass, "{:?}", blocks(&r));
+    assert_eq!(r.count(code::GOUGE), 0, "{:?}", blocks(&r));
+    assert_eq!(r.count(code::UNEXPECTED_LEFTOVER), 0, "{:?}", r.findings);
+    assert_eq!(r.metrics.coverage_pct, 100.0);
+    let r = case(-0.023);
+    assert_eq!(r.count(code::GOUGE), 0, "{:?}", blocks(&r));
+    let left: Vec<_> = r
+        .findings
+        .iter()
+        .filter(|f| f.code == code::UNEXPECTED_LEFTOVER)
+        .collect();
+    assert_eq!(left.len(), 1, "{:?}", r.findings);
+    let v = left[0].value.unwrap();
+    assert!((0.0201..0.0235).contains(&v), "{v}");
+    let r = case(-0.018);
+    assert_eq!(r.count(code::GOUGE), 0, "{:?}", blocks(&r));
+    assert_eq!(r.count(code::UNEXPECTED_LEFTOVER), 0, "{:?}", r.findings);
+}
+
 /// The external case is judged too: its helix 0.02 mm too close to the axis is a gouge.
 #[test]
 fn an_external_thread_cut_too_deep_is_a_gouge() {
@@ -878,7 +1096,7 @@ fn the_report_is_the_same_on_one_thread_and_on_four() {
 /// X and Y rays cross it and report the gouge at the step's line.
 #[test]
 fn a_sideways_nick_between_the_z_columns_is_reported_by_the_horizontal_rays() {
-    let (prog, inp, nick, (cx, cy)) = nick_program(true);
+    let (prog, nick, (cx, cy), r) = nicked();
     // No column centre lies where the nick is deeper than `tol.gouge`: inside the tooth's crest
     // disc at the stepped-out position and more than 0.01 mm beyond r₂ (the crescent's shallow
     // ends along the cylinder hold columns, but not deep enough to be a gouge).
@@ -894,15 +1112,14 @@ fn a_sideways_nick_between_the_z_columns_is_reported_by_the_horizontal_rays() {
             );
         }
     }
-    let r = run(&prog, &inp);
     assert!(!r.pass);
     assert_eq!(
-        lines_of(&r, code::GOUGE),
+        lines_of(r, code::GOUGE),
         vec![line_of(&prog, &nick)],
         "{:?}",
-        blocks(&r)
+        blocks(r)
     );
-    let d = deepest(&r);
+    let d = deepest(r);
     assert!((0.0104..=0.0109).contains(&d), "{d}");
 }
 
@@ -947,9 +1164,8 @@ fn nick_program(nick: bool) -> (Vec<String>, VerifyInput, String, (f64, f64)) {
 /// `a_ray_uncovers_every_cell_its_gouge_passes_the_limit_in` checks one ray's cells.)
 #[test]
 fn a_gouge_at_a_ring_edge_uncovers_every_column_it_reaches() {
-    let (prog, inp, nick, _) = nick_program(true);
-    let with = run(&prog, &inp);
-    assert_eq!(lines_of(&with, code::GOUGE), vec![line_of(&prog, &nick)]);
+    let (prog, nick, _, with) = nicked();
+    assert_eq!(lines_of(with, code::GOUGE), vec![line_of(&prog, &nick)]);
     let (prog, inp, _, _) = nick_program(false);
     let without = run(&prog, &inp);
     assert_eq!(without.count(code::GOUGE), 0, "{:?}", blocks(&without));
@@ -1001,12 +1217,11 @@ fn coverage_counts_no_region_cell_outside_the_stock() {
 /// ring's.
 #[test]
 fn coverage_and_leftover_area_count_every_column() {
-    let (e, z0, turns) = correct_start();
-    let r = run(&thread_program(e + 0.0068, 1.0, z0, turns, &[]), &setup());
+    let (_, r) = too_wide();
     assert!(r.count(code::GOUGE) > 0);
     assert!(r.metrics.coverage_pct < 100.0, "{}", r.metrics.coverage_pct);
-    let r = run(&thread_program(e, 1.0, z0, 2, &[]), &setup());
-    assert!(r.pass, "{:?}", blocks(&r));
+    let r = two_turns();
+    assert!(r.pass, "{:?}", blocks(r));
     let r1 = 0.5 * m6().minor_d();
     let ring = PI * (9.0 - r1 * r1);
     let area: f64 = r
@@ -1024,5 +1239,48 @@ fn coverage_and_leftover_area_count_every_column() {
     assert!(
         area >= 0.9 * ring,
         "{area} mm² of leftover against a ring of {ring} mm²"
+    );
+}
+
+/// A narrow disc pushed radially into the thread is a gouge, though no point of the wall lies
+/// deep in it (review of #512): a tooth 0.006 mm wide at its crest, 4° between its flanks,
+/// pushed 0.03 mm into the crest flat at θ = 0, z = −1. The wall's points in it lie at most
+/// its half-width, about 0.004 mm, inside it, so the exact check's depth stays under
+/// `tol.gouge`; the crest it cuts is 0.03 mm deep in the part, and the region's Z rays report
+/// it on the push.
+#[test]
+fn a_narrow_disc_pushed_into_the_thread_is_a_gouge() {
+    let mut inp = setup();
+    let mut disc = thread_mill(2);
+    disc.cutter = Cutter::ThreadMill {
+        d: 3.2,
+        form_angle: 4.0,
+        crest_flat: Some(0.006),
+        crest_r: None,
+        teeth: 1,
+        pitch: None,
+        neck_d: 2.0,
+        neck_len: 15.0,
+    };
+    inp.tools.insert(2, disc);
+    let c0 = 0.003 + 0.6 * m::tan(m::deg_to_rad(2.0));
+    let tip = -1.0 - c0;
+    let push = 0.03;
+    let end = CX + 0.5 * m6().minor_d() + push - 1.6;
+    let prog = program(&[
+        format!("G0 X{} Y{}", f(CX), f(CY)),
+        format!("G0 Z{}", f(tip + 1.0)),
+        format!("G1 Z{} F300", f(tip)),
+        format!("G1 X{} F300", f(end)),
+        format!("G1 X{}", f(CX)),
+        "G0 Z5".to_string(),
+    ]);
+    let r = run(&prog, &inp);
+    assert!(!r.pass);
+    let push_line = line_of(&prog, &format!("G1 X{} F300", f(end)));
+    assert!(
+        lines_of(&r, code::GOUGE).contains(&push_line),
+        "{:?}",
+        blocks(&r)
     );
 }

@@ -207,10 +207,8 @@ is a documented divergence between controllers; a post that ignores one can cras
       FluidNC machine without it, or with a value outside the documented 0.001 to 1.0, is an
       error of the post, and each file's header comment names the value the program relies
       on.
-      The engine posts nothing for a stated value above the oracle's gouge tolerance
-      (`gouge_mm` of `oracle/tolerances.json`): the verifier does not take the value, so
-      such a program could pass while the controller cuts inside the part
-      (`pipeline::arc_tolerance_within_gouge`).
+      The engine gives the stated value to the verifier, which blocks one above its gouge
+      tolerance (`arc_tolerance`, D94; [oracle.md](oracle.md) §2 step 1).
     - Split files only, so no `T` and no M6: every file starts its spindle with `M3 S…`
       itself, and item 12 cannot leave a spindle at S0. M4 only where the machine's spindle
       turns counter-clockwise; FluidNC accepts it only with a direction pin [V] FNC-SP.
@@ -464,7 +462,10 @@ Each v1 dialect's output is accepted only when the real controller or its offici
 runs it, in the owner's lab (roadmap M5 exit criterion). The parts of each dialect's set, and
 why they were chosen, are in `xtask/src/acceptance.rs` (`SETS`); its tests keep every dialect
 of the build with a set of at least three parts whose goldens hold every item below (a dialect
-added later, Smoothieware with M1.18, fails them until its set is chosen).
+added later, Makera with M1.20, fails them until its set is chosen). The stock `smoothieware`
+dialect is the exception (D100): no controller of the owner's runs it, so it has no acceptance
+run and is marked as not accepted on hardware; the Makera dialect is accepted on the owner's
+Makera Z1 Pro.
 
 **Getting the files.** `cargo xtask acceptance` posts each set with `pathcraft-cli`, verifies
 the written files again, checks that they equal their goldens byte for byte, and writes them

@@ -1,8 +1,12 @@
 # Three parts (docs/roadmap.md, "CI"; D80). A pull request that is ready for review runs the
-# quick check (`cargo xtask ci --no-deny --quick`: every gate but the full `cargo test` and the
-# STEP corpus; the golden and corpus gates still run the corpus). The full gate (the full
+# quick check (`cargo xtask ci --no-deny --quick --base <its base>`: every gate but the full
+# `cargo test`, verify-corpus and the STEP corpus, golden with 8 threads only, and golden not at
+# all when nothing the pull request changes shapes output; D111). The full gate (the full
 # `cargo xtask ci --no-deny` with the STEP corpus, plus cargo deny) runs once per batch in the
-# merge queue (.github/workflows/queue.yml), which lands a green batch itself (D83). Its push
+# merge queue (.github/workflows/queue.yml), for what the batch can affect (D111.7), and the
+# queue lands a green batch itself (D83). The nightly run on main is the full gate in full, the
+# safety net for what a selection missed: it runs only when main moved since the last green
+# nightly run, and a red one opens or updates an issue (`nightly-red`). Its push
 # uses the workflow's token and starts no push run here, and needs none: main's tree is then
 # exactly the tree the full gate passed. A push to main from a hand merge runs the full check and
 # cargo deny again as the fail-safe, unless the `gated` job finds that every merge since a batch's base
@@ -13,8 +17,8 @@
 # private) is read with the read-only deploy key in the CORPUS_DEPLOY_KEY secret; without it a
 # full run fails rather than skipping the gate.
 # Reduced CI (D46): while the Actions minutes are short, everything runs on Linux x86_64 only.
-# The other jobs, the other platforms and the nightly run come back when the repository variable
-# FULL_CI is set to "true"; reinstating the full CI is open in docs/roadmap.md.
+# The other jobs and the other platforms come back when the repository variable FULL_CI is set to
+# "true"; reinstating the full CI is open in docs/roadmap.md.
 # To save minutes, pull requests run CI only once they are ready for review (not as drafts), a new
 # push cancels the run it replaces (on a pull request, and on main, where the newest run covers
 # the commits before it), and a pull request or push to main that changes only Markdown runs
@@ -57,12 +61,13 @@ jobs:
   # request code in the queue's gate job) and reads the history through the REST API. When the
   # step fails, `full` is empty and everything runs.
   gated:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || github.event_name == 'schedule'
     runs-on: ubicloud-standard-2-ubuntu-2404
     permissions:
       contents: read
       pull-requests: read
       statuses: read
+      actions: read
     outputs:
       full: ${{ steps.decide.outputs.full }}
     steps:
@@ -70,14 +75,27 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup show active-toolchain
-      - name: already gated by the merge queue?
+      # The nightly run (D111.7): only when main moved since the last green nightly run, whose
+      # head the API names; a red or missing one leaves the full check to run.
+      - name: already gated by the merge queue, or by the last nightly run?
         id: decide
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
         run: |
-          cargo xtask queue gated --repo "$GITHUB_REPOSITORY" --head "$HEAD" > gated.json
+          if [ "$EVENT" = schedule ]; then
+            last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=schedule&status=success&branch=main&per_page=1" \
+              --jq '.workflow_runs[0].head_sha // ""')
+            if [[ "$last" =~ ^[0-9a-f]{40}$ ]] && [ "$last" = "$HEAD" ]; then
+              jq -n --arg s "${last:0:7}" '{full: false, reason: "main has not moved since the last green nightly run (\($s))"}' > gated.json
+            else
+              jq -n '{full: true, reason: "main moved since the last green nightly run"}' > gated.json
+            fi
+          else
+            cargo xtask queue gated --repo "$GITHUB_REPOSITORY" --head "$HEAD" > gated.json
+          fi
           full=$(jq -r 'if .full == false then "false" else "true" end' gated.json)
           echo "full=$full" >> "$GITHUB_OUTPUT"
           {
@@ -89,11 +107,12 @@ jobs:
   # Every gate of `cargo xtask ci` except cargo deny, which runs in its own job.
   gates:
     needs: gated
-    # Pull requests (quick), pushes to main that the queue did not gate and manual runs (full);
-    # the nightly run only with FULL_CI (D46). Never on drafts.
+    # Pull requests (quick), pushes to main that the queue did not gate, manual runs and the
+    # nightly run when main moved (full). Never on drafts.
     if: ${{ !cancelled() && needs.gated.outputs.full != 'false'
       && (vars.FULL_CI == 'true' || github.event_name == 'pull_request'
-      || github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      || github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+      || github.event_name == 'schedule')
       && github.event.pull_request.draft != true }}
     name: gates (${{ matrix.os }})
     strategy:
@@ -185,9 +204,12 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           path: local/corpus
+      # The golden gate only when the pull request changes what shapes output (D111.7).
       - name: quick check (pull request)
         if: github.event_name == 'pull_request' && steps.changes.outputs.markdown_only != 'true'
-        run: cargo xtask ci --no-deny --quick
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: cargo xtask ci --no-deny --quick --base "$BASE"
       # The full check on Linux x86_64 must not skip the STEP corpus; a skipped gate is named in
       # the output, which is kept and checked.
       - name: full check (main, nightly, manual)
@@ -256,12 +278,11 @@ jobs:
       - run: cargo xtask golden --wasi
 
   # Part of the full gate (D80): it runs in the merge queue for pull requests, here on pushes to
-  # main that the queue did not gate and on manual runs; the nightly run only with FULL_CI (D46).
+  # main that the queue did not gate, on manual runs and in the nightly run when main moved.
   deny:
     needs: gated
     if: ${{ !cancelled() && needs.gated.outputs.full != 'false'
-      && github.event_name != 'pull_request'
-      && (vars.FULL_CI == 'true' || github.event_name != 'schedule') }}
+      && github.event_name != 'pull_request' }}
     runs-on: ubicloud-standard-2-ubuntu-2404
     steps:
       - uses: actions/checkout@v7
@@ -269,3 +290,36 @@ jobs:
         with:
           command: check
           arguments: --locked
+
+  # The nightly full run is the safety net for what a batch's selection missed (D111.7). When it
+  # is red it opens an issue, or comments on the one still open, so that it is seen. It checks
+  # out and runs no repository code; its token can only write issues.
+  nightly-red:
+    needs: [gated, gates, deny]
+    if: ${{ always() && github.event_name == 'schedule'
+      && (needs.gates.result == 'failure' || needs.deny.result == 'failure') }}
+    runs-on: ubicloud-standard-2-ubuntu-2404
+    permissions:
+      issues: write
+    steps:
+      - name: open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Nightly full CI is red on main"
+          body="The nightly full run on main ${HEAD:0:7} failed: $RUN_URL
+
+          A red main comes first (AGENTS.md): the merge queue tested each batch only for what it changes (D111.7), so this is a failure a selection missed or something that changed outside the repository."
+          # The issue carries the label `nightly-red`, which this job sets when it opens it.
+          open=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&labels=nightly-red&per_page=100" \
+            | jq -r '[.[] | select(.pull_request | not)][0].number // empty')
+          if [[ "$open" =~ ^[0-9]+$ ]]; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$open/comments" -f body="$body" > /dev/null
+            echo "Commented on #$open" >> "$GITHUB_STEP_SUMMARY"
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues" -f title="$title" -f body="$body" \
+              -f "labels[]=nightly-red" --jq .number \
+              | sed 's/^/Opened #/' >> "$GITHUB_STEP_SUMMARY"
+          fi

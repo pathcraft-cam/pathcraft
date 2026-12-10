@@ -166,9 +166,9 @@ pub fn corpus_input(job: &Path) -> VerifyInput {
     )
     .unwrap();
     inp.dialect = match m["controller"]["dialect"].as_str().unwrap() {
-        "grbl" | "grbl-1.1" => Profile::grbl_1_1(),
-        "linuxcnc" => Profile::rs274ngc(),
-        d => panic!("{}: dialect {d}", job.display()),
+        "grbl" => Profile::grbl_1_1(),
+        d => Profile::for_dialect(d)
+            .unwrap_or_else(|| panic!("{}: no reader profile for dialect {d}", job.display())),
     };
     inp
 }
