@@ -25,6 +25,8 @@ mod rename;
 pub mod schema;
 mod validate;
 
+pub use validate::OpAt;
+
 pub use cutter::cutter_problem;
 pub use cutter::some_operation_takes;
 pub use demo_tools::DEMO_NOTE;
