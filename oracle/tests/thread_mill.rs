@@ -558,13 +558,8 @@ fn blind_bore(hd: f64) -> Vec<String> {
     ])
 }
 
-/// A blind M6 thread to −2 in a hole drilled to −4. Starting the tooth's centre at −1.5 (one
-/// turn's runout above the thread's end) passes, the groove's uncut start being leftover (a
-/// warning). Starting it two turns lower runs the helix past the thread's depth: the tooth
-/// cuts the plain bore below −2, a gouge at the move in and the helices that go there, none
-/// later.
-#[test]
-fn a_helix_over_running_a_blind_thread_is_reported() {
+/// A blind M6 thread to −2 in a hole drilled to −4: its spec and input.
+fn blind() -> (ThreadSpec, VerifyInput) {
     let spec = ThreadSpec { z_lo: -2.0, ..m6() };
     let mut inp = setup();
     inp.part = block_with_blind_hole(0.5 * m6().minor_d(), 4.0);
@@ -573,10 +568,27 @@ fn a_helix_over_running_a_blind_thread_is_reported() {
         min: Vec3::new(0.0, 0.0, -10.0),
         max: Vec3::new(20.0, 20.0, 0.0),
     };
-    let e = 1.4;
-    let ok = thread_program(e, 1.0, -1.5 - c0(), 2, &[]);
+    (spec, inp)
+}
+
+/// A blind M6 thread to −2 in a hole drilled to −4. Starting the tooth's centre at −1.5 (one
+/// turn's runout above the thread's end) passes, the groove's uncut start being leftover (a
+/// warning). (The two programs are two tests, so they run side by side.)
+#[test]
+fn a_helix_ending_above_a_blind_threads_end_passes() {
+    let (spec, inp) = blind();
+    let ok = thread_program(1.4, 1.0, -1.5 - c0(), 2, &[]);
     let r = run_files(&blind_bore(4.0), &ok, &inp, spec);
     assert!(r.pass, "{:?}", blocks(&r));
+}
+
+/// The blind thread above, the tooth started two turns lower: the helix runs past the thread's
+/// depth, so the tooth cuts the plain bore below −2, a gouge at the move in and the helices
+/// that go there, none later.
+#[test]
+fn a_helix_over_running_a_blind_thread_is_reported() {
+    let (spec, inp) = blind();
+    let e = 1.4;
     let over = thread_program(e, 1.0, -3.5 - c0(), 4, &[]);
     let r = run_files(&blind_bore(4.0), &over, &inp, spec);
     assert!(!r.pass);
