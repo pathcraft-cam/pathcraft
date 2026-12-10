@@ -158,6 +158,11 @@ impl Job {
                 "`{pid}` is not flat-bottom; an inlay's pocket is a flat-bottom `vcarve`, whose \
                  floor the plug's face sits above"
             ))
+        } else if pv.start_depth != 0.0 {
+            Some(format!(
+                "`{pid}` has a start depth; an inlay's pocket is carved from its stock top, so \
+                 that the plug's start depth `Df − glue_gap` meets its walls"
+            ))
         } else if !pocket.op.enabled {
             Some(format!(
                 "`{pid}` is disabled; the plug takes its values from it"

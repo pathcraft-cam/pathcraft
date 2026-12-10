@@ -1209,7 +1209,7 @@
           "format": "double"
         },
         "of": {
-          "description": "The pocket: the `operations[].id` of an enabled flat-bottom `vcarve` in another setup.",
+          "description": "The pocket: the `operations[].id` of an enabled flat-bottom `vcarve` in another setup,\ncarved from its stock top (`start_depth` 0).",
           "type": "string"
         }
       },

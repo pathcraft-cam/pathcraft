@@ -221,6 +221,12 @@ fn the_plugs_pocket_must_be_a_flat_bottom_carving_in_another_setup() {
             ("invalid_value", of.clone()),
         ]
     );
+    // A pocket with a start depth: the plug's `S = Df − glue_gap` holds for a carving from the
+    // stock top only.
+    assert_eq!(
+        errors(|j| pocket(j)["kind"]["vcarve"]["start_depth"] = json!(0.5)),
+        one("invalid_value", of.clone())
+    );
     // The plug's own name: in its own setup.
     assert_eq!(
         errors(|j| plug(j)["kind"]["vcarve"]["inlay"]["of"] = json!("plug")),

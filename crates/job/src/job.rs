@@ -1233,7 +1233,8 @@ pub struct Vcarve {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Inlay {
-    /// The pocket: the `operations[].id` of an enabled flat-bottom `vcarve` in another setup.
+    /// The pocket: the `operations[].id` of an enabled flat-bottom `vcarve` in another setup,
+    /// carved from its stock top (`start_depth` 0).
     pub of: String,
     /// The room left for glue between the plug's face and the pocket's floor (mm): above 0 and
     /// below the pocket's floor depth `Df`.
