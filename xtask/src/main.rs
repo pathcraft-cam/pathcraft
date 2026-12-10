@@ -10,6 +10,7 @@
 )]
 
 mod acceptance;
+mod affected;
 mod assets;
 mod attribution;
 mod corpus;
@@ -33,6 +34,7 @@ mod step_corpus;
 
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
@@ -43,15 +45,31 @@ usage: cargo xtask <command>
 
 commands:
   ci [--no-deny] [--quick] [--part checks|test|golden|corpus|test-a|test-b|test-c]
+     [--packages <p>[,<p>...]] [--base <sha>]
                    run every gate below plus fmt, clippy, test and cargo deny; --quick
-                   leaves out `cargo test` (the gates below still run their own tests):
-                   CI's pull request check, while `main` runs the full set; --part runs
+                   leaves out `cargo test` and verify-corpus and runs golden with 8
+                   threads only (D111): CI's pull request check, while the merge queue
+                   runs the full set; --part runs
                    one of four parts that together are every gate but cargo deny, for
-                   parallel CI jobs (D96): checks (fmt, clippy, layers, wasm-check, assets,
-                   attribution, docs, site --check), test, golden, corpus (floors --check,
-                   verify-corpus, step-corpus); test-a, test-b and test-c are `test` again in
-                   three parts by test binary, each binary in exactly one: test-a and test-b
-                   run the integration tests they name, test-c everything else
+                   parallel CI jobs (D96): checks (fmt, clippy, consistency, layers,
+                   wasm-check, assets, attribution, docs, site --check), test, golden,
+                   corpus (floors --check, verify-corpus, step-corpus); test-a, test-b and
+                   test-c are `test` again in three parts by test binary, each binary in
+                   exactly one: test-a and test-b run the integration tests they name,
+                   test-c everything else; --packages limits a test part to those packages'
+                   tests (the queue passes the selection of `affected`); --base skips the
+                   golden gate when nothing between <sha> and HEAD shapes output (the quick
+                   check)
+  affected --base <sha> [--head <sha>]
+                   what a change can affect (D111.7), as JSON: the changed workspace packages
+                   and their dependents, whether output-shaping code or data changed, and the
+                   merge queue's gate jobs that are needed; the change is <sha>..<head> (the
+                   queue: its base and the merged tree) or <sha>...HEAD (a pull request).
+                   Anything it cannot map selects everything
+  consistency      the tests that check one crate's tables against another's (report codes,
+                   commands, subcommands, the user guide's labels and command lines, the job
+                   format's enums), by name; a renamed test fails the gate instead of
+                   dropping out
   layers           crate layer rules, licence fields and lint headers (architecture §2)
   wasm-check       build the L0–L5 and L4½ crates for wasm32-unknown-unknown (§11), with
                    the optional features the gates check (`nest`)
@@ -128,10 +146,9 @@ const PENDING_GATES: &[&str] = &[];
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
-        Some("ci") => match flag_value(&args, "--part") {
-            Ok(part) => ci(has(&args, "--no-deny"), has(&args, "--quick"), part),
-            Err(e) => Err(e),
-        },
+        Some("ci") => ci_args(&args),
+        Some("affected") => workspace_root().and_then(|root| affected_cmd(&root, &args)),
+        Some("consistency") => workspace_root().and_then(|root| consistency(&root)),
         Some("layers") => workspace_root().and_then(|root| layers(&root)),
         Some("wasm-check") => workspace_root().and_then(|root| wasm_check(&root)),
         Some("assets") => workspace_root().and_then(|root| assets(&root)),
@@ -143,7 +160,7 @@ fn main() -> ExitCode {
             if has(&args, "--wasi") {
                 golden_wasi(&root)
             } else {
-                golden(&root, has(&args, "--bless"))
+                golden(&root, has(&args, "--bless"), GOLDEN_THREADS)
             }
         }),
         Some("dist") => workspace_root().and_then(|root| dist::run(&root, &metadata(&root)?)),
@@ -525,6 +542,7 @@ fn roadmap(root: &Path) -> Result<(), String> {
 const CI_GATES: &[&str] = &[
     "fmt",
     "clippy",
+    "consistency",
     "test",
     "layers",
     "wasm-check",
@@ -548,6 +566,7 @@ const CI_PARTS: &[(&str, &[&str])] = &[
         &[
             "fmt",
             "clippy",
+            "consistency",
             "layers",
             "wasm-check",
             "assets",
@@ -665,47 +684,253 @@ fn test_commands(
     ])
 }
 
-/// The names of the workspace's integration test targets and of its tested examples, from
-/// `cargo metadata`.
-fn test_targets(root: &Path) -> Result<(Vec<String>, Vec<String>), String> {
+/// The workspace's packages, from `cargo metadata --no-deps`.
+fn workspace_packages(root: &Path) -> Result<Vec<affected::Package>, String> {
     let mut cmd = cargo();
     cmd.args(["metadata", "--no-deps", "--format-version", "1", "--locked"]);
     let meta: Value = serde_json::from_str(&output(root, cmd)?)
         .map_err(|e| format!("cargo metadata: invalid JSON: {e}"))?;
-    let packages = meta["packages"]
-        .as_array()
-        .ok_or("cargo metadata: no packages")?;
-    let mut names = Vec::new();
-    let mut examples = Vec::new();
-    for target in packages
+    affected::packages(&meta, root)
+}
+
+/// The names of the workspace's integration test targets and of its tested examples.
+fn target_names(ws: &[affected::Package]) -> (Vec<String>, Vec<String>) {
+    let mut tests: Vec<String> = ws.iter().flat_map(|p| p.tests.iter().cloned()).collect();
+    let mut examples: Vec<String> = ws
         .iter()
-        .filter_map(|p| p["targets"].as_array())
-        .flatten()
-    {
-        let kind = |name: &str| {
-            target["kind"]
-                .as_array()
-                .is_some_and(|k| k.iter().any(|k| k == name))
-        };
-        let list = if kind("test") {
-            &mut names
-        } else if kind("example") && target["test"] == Value::Bool(true) {
-            &mut examples
-        } else {
-            continue;
-        };
-        list.push(
-            target["name"]
-                .as_str()
-                .ok_or("cargo metadata: a target without a name")?
-                .to_owned(),
-        );
-    }
-    for list in [&mut names, &mut examples] {
+        .flat_map(|p| p.tested_examples.iter().cloned())
+        .collect();
+    for list in [&mut tests, &mut examples] {
         list.sort_unstable();
         list.dedup();
     }
-    Ok((names, examples))
+    (tests, examples)
+}
+
+#[cfg(test)]
+fn test_targets(root: &Path) -> Result<(Vec<String>, Vec<String>), String> {
+    Ok(target_names(&workspace_packages(root)?))
+}
+
+/// A part of the test gate limited to the packages of a selection (`ci --part … --packages`,
+/// D111.7): the same `cargo test` arguments as [`test_commands`], with `-p` for the selected
+/// packages instead of `--workspace`, and only the targets those packages own. The gated
+/// feature is named only when a selected package depends on its crate (cargo refuses it
+/// otherwise). An empty list means that nothing in the part is affected.
+fn restricted_test_commands(
+    part: &str,
+    ws: &[affected::Package],
+    sel: &BTreeSet<String>,
+) -> Result<Vec<Vec<String>>, String> {
+    let Some((_, own)) = TEST_PARTS.iter().find(|(name, _)| *name == part) else {
+        return Err(format!("ci: {part:?} is no part of the test gate"));
+    };
+    if let Some(unknown) = sel.iter().find(|n| !ws.iter().any(|p| &p.name == *n)) {
+        return Err(format!(
+            "ci: --packages names {unknown:?}, which is no workspace package"
+        ));
+    }
+    let selected: Vec<&affected::Package> = ws.iter().filter(|p| sel.contains(&p.name)).collect();
+    let strs = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<String>>();
+    let with = |cmd: &str, pkgs: &BTreeSet<String>, targets: Vec<String>, own_args: bool| {
+        let mut a = strs(&[cmd, "--locked"]);
+        for p in pkgs {
+            a.extend(["-p".to_owned(), p.clone()]);
+        }
+        // Each command names the gated feature only when cargo takes it for its packages: a
+        // selection that reaches the gated crate through the engine builds it with the engine's
+        // default features anyway, as the whole gate does.
+        if affected::names_feature_of(ws, pkgs, "pathcraft-nest") {
+            a.extend(strs(&["--features", GATED_FEATURES]));
+        }
+        a.extend(targets);
+        if own_args {
+            a.push("--".to_owned());
+            for t in GOLDEN_TESTS {
+                a.extend(["--skip".to_owned(), (*t).to_owned()]);
+            }
+        }
+        a
+    };
+    let named = |names: &[&str]| -> Vec<String> {
+        names
+            .iter()
+            .flat_map(|n| ["--test".to_owned(), (*n).to_owned()])
+            .collect()
+    };
+    if part != TEST_REST {
+        let mut owners = BTreeSet::new();
+        let mut tests = Vec::new();
+        for t in *own {
+            let mine: Vec<&String> = selected
+                .iter()
+                .filter(|p| p.tests.iter().any(|x| x == t))
+                .map(|p| &p.name)
+                .collect();
+            if !mine.is_empty() {
+                tests.push(*t);
+                owners.extend(mine.into_iter().cloned());
+            }
+        }
+        if tests.is_empty() {
+            return Ok(Vec::new());
+        }
+        return Ok(vec![with("test", &owners, named(&tests), true)]);
+    }
+    if selected.is_empty() {
+        return Ok(Vec::new());
+    }
+    let elsewhere: Vec<&str> = TEST_PARTS
+        .iter()
+        .flat_map(|(_, members)| members.iter().copied())
+        .collect();
+    let mut targets = Vec::new();
+    if selected.iter().any(|p| p.has_lib) {
+        targets.push("--lib".to_owned());
+    }
+    if selected.iter().any(|p| p.has_bins) {
+        targets.push("--bins".to_owned());
+    }
+    let mut rest: Vec<&str> = selected
+        .iter()
+        .flat_map(|p| p.tests.iter().map(String::as_str))
+        .filter(|t| !elsewhere.contains(t))
+        .collect();
+    rest.sort_unstable();
+    rest.dedup();
+    let mut examples: Vec<&str> = selected
+        .iter()
+        .flat_map(|p| p.tested_examples.iter().map(String::as_str))
+        .collect();
+    examples.sort_unstable();
+    examples.dedup();
+    for e in examples {
+        targets.extend(["--example".to_owned(), e.to_owned()]);
+    }
+    targets.extend(named(&rest));
+    let mut commands = Vec::new();
+    if !targets.is_empty() {
+        commands.push(with("test", sel, targets, true));
+    }
+    // Doctests run only without another target selection, and only for libraries.
+    let libs: BTreeSet<String> = selected
+        .iter()
+        .filter(|p| p.has_lib)
+        .map(|p| p.name.clone())
+        .collect();
+    if !libs.is_empty() {
+        commands.push(with("test", &libs, vec!["--doc".to_owned()], true));
+    }
+    // The whole gate builds every example; so does this part for the selected packages.
+    let with_examples: BTreeSet<String> = selected
+        .iter()
+        .filter(|p| !p.examples.is_empty())
+        .map(|p| p.name.clone())
+        .collect();
+    if !with_examples.is_empty() {
+        commands.push(with(
+            "build",
+            &with_examples,
+            vec!["--examples".to_owned()],
+            false,
+        ));
+    }
+    Ok(commands)
+}
+
+/// Whether `s` names a commit by its hash (7 to 40 hex digits), so that it cannot reach git as
+/// an option.
+fn is_commit(s: &str) -> bool {
+    (7..=40).contains(&s.len()) && s.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// The changed files, both names of a rename: from `base` to `head` (`git diff base head`, the
+/// trees themselves, as the merge queue compares its base with the merged tree), or without
+/// `head` from where HEAD left `base` (`git diff base...HEAD`, a pull request's own changes).
+fn changed_files(root: &Path, base: &str, head: Option<&str>) -> Result<Vec<String>, String> {
+    if !is_commit(base) || head.is_some_and(|h| !is_commit(h)) {
+        return Err(format!("{base:?} or {head:?} is no commit"));
+    }
+    let mut cmd = Command::new("git");
+    cmd.args(["diff", "--name-only", "--no-renames", "-z"]);
+    match head {
+        Some(h) => cmd.args([base, h]),
+        None => cmd.arg(format!("{base}...HEAD")),
+    };
+    Ok(output(root, cmd)?
+        .split('\0')
+        .filter(|f| !f.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+/// For each file of a data directory, the packages whose Rust sources name it
+/// ([`affected::path_refs`]), data or another package's. xtask is left out: what it reads of the repository is what the
+/// gates of the `checks` job read (docs, site, assets, attribution), which every change runs,
+/// and a change of xtask itself selects everything.
+fn data_readers(
+    root: &Path,
+    ws: &[affected::Package],
+) -> Result<impl Fn(&str) -> BTreeSet<String>, String> {
+    let mut refs: Vec<(String, String)> = Vec::new();
+    for p in ws.iter().filter(|p| p.name != "xtask") {
+        let mut stack = vec![root.join(&p.dir)];
+        let mut seen = 0usize;
+        while let Some(dir) = stack.pop() {
+            seen = seen.saturating_add(1);
+            if seen > 100_000 {
+                return Err(format!("{}: too many directories", p.dir));
+            }
+            let entries = std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            for entry in entries {
+                let path = entry.map_err(|e| format!("{}: {e}", dir.display()))?.path();
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if path.is_dir() {
+                    if name != "target" && !name.starts_with('.') {
+                        stack.push(path);
+                    }
+                } else if name.ends_with(".rs") {
+                    let text = std::fs::read_to_string(&path)
+                        .map_err(|e| format!("{}: {e}", path.display()))?;
+                    for r in affected::path_refs(&text) {
+                        refs.push((p.name.clone(), r));
+                    }
+                    let file_dir = path
+                        .parent()
+                        .and_then(|d| d.strip_prefix(root).ok())
+                        .and_then(|d| d.to_str())
+                        .unwrap_or("")
+                        .replace('\\', "/");
+                    for r in affected::relative_refs(&text, &[&file_dir, &p.dir]) {
+                        refs.push((p.name.clone(), r));
+                    }
+                }
+            }
+        }
+    }
+    refs.sort();
+    refs.dedup();
+    Ok(move |f: &str| {
+        refs.iter()
+            .filter(|(_, r)| affected::covers(r, f))
+            .map(|(p, _)| p.clone())
+            .collect()
+    })
+}
+
+/// `cargo xtask affected --base <sha> [--head <sha>]`: the selection, as JSON.
+fn affected_cmd(root: &Path, args: &[String]) -> Result<(), String> {
+    let ws = workspace_packages(root)?;
+    let readers = data_readers(root, &ws)?;
+    let base =
+        flag_value(args, "--base")?.ok_or_else(|| "affected: --base <sha> is needed".to_owned())?;
+    let files = changed_files(root, base, flag_value(args, "--head")?)?;
+    let sel = affected::select(&ws, &readers, &files);
+    println!(
+        "{}",
+        affected::to_json(&sel, &affected::jobs(&sel, &ws, TEST_PARTS))
+    );
+    Ok(())
 }
 
 /// The gates a `ci` run takes, in order, and the ones its flags leave out (with the flag).
@@ -735,9 +960,9 @@ fn ci_gates(
     let mut skipped = Vec::new();
     for gate in CI_GATES {
         let in_part = members.is_none_or(|m| m.contains(gate));
-        if *gate == "test" && quick {
+        if (*gate == "test" || *gate == "verify-corpus") && quick {
             if in_part {
-                skipped.push("test (--quick)".to_owned());
+                skipped.push(format!("{gate} (--quick)"));
             }
         } else if *gate == "deny" && (no_deny || part.is_some()) {
             if no_deny {
@@ -745,6 +970,9 @@ fn ci_gates(
             }
         } else if in_part {
             run.push(*gate);
+            if *gate == "golden" && quick {
+                skipped.push("golden with 1 thread (--quick)".to_owned());
+            }
         }
     }
     if let Some(p) = part {
@@ -759,9 +987,57 @@ fn ci_gates(
 /// The gates of [`ci_gates`] in order; runs them all and reports each failure, so one run shows
 /// everything. `quick` leaves out the full `cargo test` and names it as not run; `part` runs one
 /// of [`CI_PARTS`].
-fn ci(no_deny: bool, quick: bool, part: Option<&str>) -> Result<(), String> {
-    let (gates, mut skipped) = ci_gates(no_deny, quick, part)?;
+/// `cargo xtask ci` with its flags.
+fn ci_args(args: &[String]) -> Result<(), String> {
+    let part = flag_value(args, "--part")?;
+    let packages: Option<BTreeSet<String>> = flag_value(args, "--packages")?.map(|p| {
+        p.split(',')
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect()
+    });
+    if packages.is_some() && !part.is_some_and(|p| TEST_PARTS.iter().any(|(n, _)| *n == p)) {
+        return Err("ci: --packages goes with --part test-a, test-b or test-c".to_owned());
+    }
+    let base = flag_value(args, "--base")?;
+    if let Some(b) = base
+        && !is_commit(b)
+    {
+        return Err(format!("ci: --base {b:?} is no commit"));
+    }
+    ci(
+        has(args, "--no-deny"),
+        has(args, "--quick"),
+        part,
+        packages.as_ref(),
+        base,
+    )
+}
+
+fn ci(
+    no_deny: bool,
+    quick: bool,
+    part: Option<&str>,
+    packages: Option<&BTreeSet<String>>,
+    base: Option<&str>,
+) -> Result<(), String> {
+    let (mut gates, mut skipped) = ci_gates(no_deny, quick, part)?;
     let root = workspace_root()?;
+    // The golden gate only when the change since `base` can alter output (D111.7).
+    if let Some(base) = base
+        && gates.contains(&"golden")
+    {
+        let ws = workspace_packages(&root)?;
+        let sel = affected::select(
+            &ws,
+            &data_readers(&root, &ws)?,
+            &changed_files(&root, base, None)?,
+        );
+        if sel.all.is_none() && !sel.output {
+            gates.retain(|g| *g != "golden");
+            skipped.push(format!("golden (nothing since {base} shapes output)"));
+        }
+    }
     let cargo_step = |args: &[&str]| {
         let mut cmd = cargo();
         cmd.args(args);
@@ -787,12 +1063,20 @@ fn ci(no_deny: bool, quick: bool, part: Option<&str>) -> Result<(), String> {
             ]),
             // Only a part of the gate needs the list of test targets.
             "test" => (if part.is_none_or(|p| p == "test") {
-                Ok((Vec::new(), Vec::new()))
+                test_commands(part, &[], &[])
             } else {
-                test_targets(&root)
+                workspace_packages(&root).and_then(|ws| match (part, packages) {
+                    (Some(p), Some(sel)) => restricted_test_commands(p, &ws, sel),
+                    _ => {
+                        let (tests, examples) = target_names(&ws);
+                        test_commands(part, &tests, &examples)
+                    }
+                })
             })
-            .and_then(|(tests, examples)| test_commands(part, &tests, &examples))
             .and_then(|commands| {
+                if commands.is_empty() {
+                    println!("test: nothing in this part is affected");
+                }
                 // Every command runs, so that one failure does not hide another.
                 let mut failed = 0usize;
                 for args in &commands {
@@ -811,13 +1095,14 @@ fn ci(no_deny: bool, quick: bool, part: Option<&str>) -> Result<(), String> {
                     ))
                 }
             }),
+            "consistency" => consistency(&root),
             "layers" => layers(&root),
             "wasm-check" => wasm_check(&root),
             "assets" => assets(&root),
             "attribution" => attribution(&root),
             "docs" => docs(&root),
             "site --check" => site(&root, true),
-            "golden" => golden(&root, false),
+            "golden" => golden(&root, false, golden_threads(quick)),
             "floors --check" => floors(&root, true, false),
             "verify-corpus" => verify_corpus(&root),
             "step-corpus" => step_corpus_gate(&root).map(|gate| {
@@ -851,6 +1136,128 @@ fn ci(no_deny: bool, quick: bool, part: Option<&str>) -> Result<(), String> {
     }
 }
 
+/// The `consistency` gate: the tests that check tables in one crate against those of another
+/// (every report code has an explanation and a sentence in the app, every command is documented
+/// and its examples run, every subcommand and guide label names a real one, every enum the job
+/// format has has words in the app, every command line of the user guide runs and answers as
+/// the guide says). All but the guide's command lines finish in seconds, and those take about
+/// 25 s; the quick check of a pull request runs them, so a batch of the merge queue does not fail
+/// on them alone. The full `test` gate runs them again. Each entry is a package, its test target and the tests, by exact name.
+/// The engine's entry is built as the `golden` gate builds it, so the two share one build.
+const CONSISTENCY_TESTS: &[(&str, &str, &[&str])] = &[
+    (
+        "pathcraft-engine",
+        "--lib",
+        &[
+            "corpus_tests::every_part_names_every_other_dialect",
+            "explain_tests::every_code_has_an_explanation",
+            "explain_tests::explanations_are_unique_and_complete",
+            "explain_tests::messages_read_in_plain_words",
+            "tests::documented_examples_run",
+            "tests::every_command_is_fully_documented",
+            "tests::every_command_survives_empty_and_garbage_params",
+        ],
+    ),
+    (
+        "pathcraft-ui-egui",
+        "--lib",
+        &[
+            "context_menu_tests::every_entry_is_an_action_with_a_home",
+            "findings::tests::every_oracle_finding_has_a_sentence_for_the_part",
+            "labels::tests::every_coordinate_origin_has_words",
+            "labels::tests::every_cut_direction_and_profile_side_has_words",
+            "labels::tests::every_cutter_has_words",
+            "labels::tests::every_drill_cycle_has_words",
+            "labels::tests::every_entry_lead_and_retract_has_words",
+            "labels::tests::every_geometry_selection_has_words",
+            "labels::tests::every_material_has_words",
+            "labels::tests::every_operation_kind_has_words",
+            "labels::tests::every_pattern_has_words",
+            "labels::tests::every_stock_shape_workholding_and_clearance_has_words",
+            "labels::tests::every_tool_axis_kind_has_words",
+            "labels::tests::every_unit_and_part_format_has_words",
+            "labels::tests::every_work_offset_has_words",
+            "messages::tests::the_shells_codes_are_explained",
+            "ribbon_tests::every_ribbon_button_says_what_it_does_and_which_commands_it_runs",
+        ],
+    ),
+    (
+        "pathcraft-mcp",
+        "--lib",
+        &["tests::tool_names_round_trip_for_every_registry_id"],
+    ),
+    (
+        "pathcraft-cli",
+        "--bins",
+        &[
+            "tests::every_subcommand_maps_to_a_registry_id",
+            "tests::mcp_is_a_front_end_not_a_registry_command",
+        ],
+    ),
+    (
+        "pathcraft-cli",
+        "--test=user_guide",
+        &[
+            "every_app_label_of_the_guide_is_in_the_app",
+            "every_command_line_of_the_guide_runs",
+            "the_guide_has_its_pages",
+        ],
+    ),
+];
+
+/// The names of `want` that a test binary's `--list` output does not list as a test: a test of
+/// [`CONSISTENCY_TESTS`] that was renamed or removed, which `--exact` would skip unseen.
+fn unlisted<'a>(listed: &str, want: &[&'a str]) -> Vec<&'a str> {
+    let tests: std::collections::BTreeSet<&str> = listed
+        .lines()
+        .filter_map(|l| l.strip_suffix(": test"))
+        .collect();
+    want.iter()
+        .copied()
+        .filter(|w| !tests.contains(w))
+        .collect()
+}
+
+/// Runs [`CONSISTENCY_TESTS`]: per entry, lists the binary's tests and fails if one named is not
+/// there, then runs the named ones. Every entry runs, so one failure does not hide another.
+fn consistency(root: &Path) -> Result<(), String> {
+    let mut failed = Vec::new();
+    for (package, target, tests) in CONSISTENCY_TESTS {
+        let base = || {
+            let mut cmd = cargo();
+            cmd.args(["test", "--locked", "--package", package, target, "--"]);
+            cmd
+        };
+        let mut list = base();
+        list.args(["--list", "--format", "terse"]);
+        let missing = match output(root, list) {
+            Ok(listed) => unlisted(&listed, tests),
+            Err(e) => {
+                failed.push(format!("{package} {target}: {e}"));
+                continue;
+            }
+        };
+        if !missing.is_empty() {
+            failed.push(format!(
+                "{package} {target} has no test {} (renamed? update CONSISTENCY_TESTS)",
+                missing.join(", ")
+            ));
+            continue;
+        }
+        let mut cmd = base();
+        cmd.args(*tests);
+        cmd.arg("--exact");
+        if let Err(e) = run(root, cmd) {
+            failed.push(format!("{package} {target}: {e}"));
+        }
+    }
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(failed.join("\n"))
+    }
+}
+
 /// The golden tests of the engine (`crates/engine/src/corpus_tests.rs`): the generated corpus
 /// parts and the posted G-code and verify report of every corpus job.
 const GOLDEN_TESTS: &[&str] = &[
@@ -879,7 +1286,17 @@ fn full_test_args() -> Vec<String> {
     args
 }
 
-fn golden(root: &Path, bless: bool) -> Result<(), String> {
+/// The thread counts the golden gate compares with: the output must not depend on them
+/// (architecture §10).
+const GOLDEN_THREADS: &[&str] = &["1", "8"];
+
+/// The thread counts of the golden gate in a `ci` run. The quick check compares with 8 threads
+/// only (D111); the merge queue's full gate, and `cargo xtask golden`, with both.
+fn golden_threads(quick: bool) -> &'static [&'static str] {
+    if quick { &["8"] } else { GOLDEN_THREADS }
+}
+
+fn golden(root: &Path, bless: bool, threads: &[&str]) -> Result<(), String> {
     let test = |threads: &str, bless: bool| {
         let mut cmd = cargo();
         cmd.args([
@@ -912,10 +1329,13 @@ fn golden(root: &Path, bless: bool) -> Result<(), String> {
             println!("golden: blessed; review these changes before committing:\n{changed}");
         }
     }
-    for threads in ["1", "8"] {
-        test(threads, false)?;
+    for t in threads {
+        test(t, false)?;
     }
-    println!("golden: every corpus golden matches with 1 and 8 threads");
+    println!(
+        "golden: every corpus golden matches with {} thread(s)",
+        threads.join(" and ")
+    );
     Ok(())
 }
 
@@ -1503,6 +1923,35 @@ mod tests {
         }
     }
 
+    /// D111: the quick check compares the goldens with 8 threads only and leaves out
+    /// verify-corpus; the full gate keeps both thread counts and verify-corpus.
+    #[test]
+    fn the_quick_check_runs_golden_with_8_threads_and_no_verify_corpus() {
+        let (quick, skipped) = ci_gates(true, true, None).unwrap();
+        assert!(quick.contains(&"golden") && quick.contains(&"floors --check"));
+        assert!(!quick.contains(&"verify-corpus"));
+        assert!(skipped.iter().any(|s| s == "verify-corpus (--quick)"));
+        assert!(
+            skipped
+                .iter()
+                .any(|s| s == "golden with 1 thread (--quick)")
+        );
+        assert_eq!(golden_threads(true), ["8"]);
+        let (full, skipped) = ci_gates(true, false, None).unwrap();
+        assert!(full.contains(&"verify-corpus") && full.contains(&"golden"));
+        assert!(
+            !skipped
+                .iter()
+                .any(|s| s.contains("golden") || s.contains("verify"))
+        );
+        assert_eq!(golden_threads(false), ["1", "8"]);
+        // The queue's parts are full runs: its golden and corpus jobs keep everything.
+        for part in ["golden", "corpus"] {
+            let (gates, _) = ci_gates(true, false, Some(part)).unwrap();
+            assert_eq!(gates, CI_PARTS.iter().find(|(p, _)| *p == part).unwrap().1);
+        }
+    }
+
     #[test]
     fn the_flags_of_ci_select_the_gates_and_name_what_they_leave_out() {
         let (all, skipped) = ci_gates(false, false, None).unwrap();
@@ -1510,8 +1959,16 @@ mod tests {
         assert!(skipped.is_empty());
         let (quick, skipped) = ci_gates(true, true, None).unwrap();
         assert!(!quick.contains(&"test") && !quick.contains(&"deny"));
-        assert_eq!(quick.len() + 2, CI_GATES.len());
-        assert_eq!(skipped, ["test (--quick)", "deny (--no-deny)"]);
+        assert_eq!(quick.len() + 3, CI_GATES.len());
+        assert_eq!(
+            skipped,
+            [
+                "test (--quick)",
+                "golden with 1 thread (--quick)",
+                "verify-corpus (--quick)",
+                "deny (--no-deny)"
+            ]
+        );
         // The quick check of a part; the test part has nothing left.
         let (checks, _) = ci_gates(true, true, Some("checks")).unwrap();
         assert_eq!(checks.first(), Some(&"fmt"));
@@ -1530,6 +1987,48 @@ mod tests {
         assert_eq!(flag_value(&args(&["ci", "--no-deny"]), "--part"), Ok(None));
         assert!(flag_value(&args(&["ci", "--part"]), "--part").is_err());
         assert!(flag_value(&args(&["ci", "--part", "--quick"]), "--part").is_err());
+    }
+
+    #[test]
+    fn a_consistency_test_that_is_not_listed_is_named() {
+        let listed = "explain_tests::every_code_has_an_explanation: test\n\
+                      explain_tests: module\n\
+                      tests::documented_examples_run: test\n\
+                      tests::documented_examples_run_twice: test\n";
+        assert!(
+            unlisted(
+                listed,
+                &[
+                    "explain_tests::every_code_has_an_explanation",
+                    "tests::documented_examples_run"
+                ]
+            )
+            .is_empty()
+        );
+        // Renamed, a prefix of another test, a module: each is missing.
+        assert_eq!(
+            unlisted(
+                listed,
+                &[
+                    "explain_tests::every_code_has_an_explanatio",
+                    "tests::documented_examples",
+                    "explain_tests",
+                ]
+            ),
+            [
+                "explain_tests::every_code_has_an_explanatio",
+                "tests::documented_examples",
+                "explain_tests",
+            ]
+        );
+        // The gate names each test once, and every package of it is a workspace member.
+        for (package, _, tests) in CONSISTENCY_TESTS {
+            let mut sorted = tests.to_vec();
+            sorted.sort_unstable();
+            sorted.dedup();
+            assert_eq!(sorted.len(), tests.len(), "{package}");
+            assert!(!tests.is_empty(), "{package}");
+        }
     }
 
     fn names(list: &[&str]) -> Vec<String> {
@@ -1634,6 +2133,239 @@ mod tests {
             rest_tests,
             ["a_new_slow_oracle_test", "laser", "user_guide"]
         );
+    }
+
+    fn pkg(name: &str, deps: &[&str], lib: bool, bins: bool, tests: &[&str]) -> affected::Package {
+        affected::Package {
+            name: name.to_owned(),
+            dir: format!("crates/{name}"),
+            deps: deps.iter().map(|s| (*s).to_owned()).collect(),
+            has_lib: lib,
+            has_bins: bins,
+            tests: tests.iter().map(|s| (*s).to_owned()).collect(),
+            tested_examples: Vec::new(),
+            examples: Vec::new(),
+        }
+    }
+
+    /// A workspace with the parts' named tests in an oracle-like package.
+    fn small_ws() -> Vec<affected::Package> {
+        let named: Vec<&str> = TEST_PARTS
+            .iter()
+            .flat_map(|(_, m)| m.iter().copied())
+            .collect();
+        let mut examples_pkg = pkg("ui", &["engine"], true, false, &[]);
+        examples_pkg.examples = vec!["bench".to_owned()];
+        vec![
+            pkg("geom", &[], true, false, &["geom_props"]),
+            pkg("pathcraft-nest", &["geom"], true, false, &[]),
+            pkg("oracle", &["geom"], true, false, &named),
+            pkg("engine", &["oracle", "pathcraft-nest"], true, false, &[]),
+            pkg("cli", &["engine"], false, true, &["user_guide"]),
+            examples_pkg,
+        ]
+    }
+
+    fn picked(sel: &[&str]) -> BTreeSet<String> {
+        sel.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    /// D111.7: a part limited to the selected packages runs their targets with `-p`, the same
+    /// test arguments, and nothing when none of its tests is selected.
+    #[test]
+    fn a_selected_test_part_runs_only_the_selected_packages() {
+        let ws = small_ws();
+        let full = full_test_args();
+        let own = |c: &[String]| c[c.iter().position(|a| a == "--").unwrap()..].to_vec();
+        // The oracle's long tests: test-a and test-b run them for the oracle alone.
+        let sel = picked(&["oracle", "engine", "cli", "ui"]);
+        for part in ["test-a", "test-b"] {
+            let cmds = restricted_test_commands(part, &ws, &sel).unwrap();
+            assert_eq!(cmds.len(), 1, "{part}");
+            let c = &cmds[0];
+            assert_eq!(c[..4], ["test", "--locked", "-p", "oracle"], "{part}");
+            assert!(!c.contains(&"--workspace".to_owned()));
+            assert_eq!(own(c), full[5..], "{part}");
+            // The oracle does not depend on the gated crate: no feature named.
+            assert!(!c.contains(&GATED_FEATURES.to_owned()), "{part}");
+        }
+        // A selection without the oracle: the named parts have nothing to run.
+        let ui_only = picked(&["ui", "cli"]);
+        for part in ["test-a", "test-b"] {
+            assert!(
+                restricted_test_commands(part, &ws, &ui_only)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        // The rest part: libraries, binaries, the rest tests, doctests of the libraries, and the
+        // examples built.
+        // Neither depends on the gated crate directly, so no command names its feature: cargo
+        // refuses `pathcraft-nest/nest` for packages that only reach it (the first restricted
+        // batch, 48580101659, failed on exactly that).
+        let cmds = restricted_test_commands(TEST_REST, &ws, &ui_only).unwrap();
+        assert_eq!(cmds.len(), 3, "{cmds:?}");
+        let joined: Vec<String> = cmds.iter().map(|c| c.join(" ")).collect();
+        assert!(
+            joined[0].starts_with("test --locked -p cli -p ui --lib --bins --test user_guide --")
+        );
+        assert_eq!(own(&cmds[0]), full[5..]);
+        assert!(joined[1].starts_with("test --locked -p ui --doc --"));
+        assert_eq!(joined[2], "build --locked -p ui --examples");
+        // With the engine, which depends on the gated crate, the commands that name the engine
+        // carry the feature; the examples build, which names only `ui`, does not.
+        let cmds = restricted_test_commands(TEST_REST, &ws, &picked(&["engine", "ui"])).unwrap();
+        let joined: Vec<String> = cmds.iter().map(|c| c.join(" ")).collect();
+        let feature = format!("--features {GATED_FEATURES}");
+        assert!(joined[0].starts_with(&format!("test --locked -p engine -p ui {feature} --lib")));
+        assert!(joined[1].starts_with(&format!("test --locked -p engine -p ui {feature} --doc")));
+        assert_eq!(joined[2], "build --locked -p ui --examples");
+        // The gated crate itself selected: its commands carry the feature.
+        let cmds = restricted_test_commands(TEST_REST, &ws, &picked(&["pathcraft-nest"])).unwrap();
+        assert!(
+            cmds.iter().all(|c| c.join(" ").contains(&feature)),
+            "{cmds:?}"
+        );
+        // Nothing selected: nothing to run.
+        assert!(
+            restricted_test_commands(TEST_REST, &ws, &picked(&[]))
+                .unwrap()
+                .is_empty()
+        );
+        // A library-only selection outside the gated crate's dependents: no feature, no --bins.
+        let cmds = restricted_test_commands(TEST_REST, &ws, &picked(&["geom"])).unwrap();
+        assert_eq!(
+            cmds[0].join(" "),
+            format!(
+                "test --locked -p geom --lib --test geom_props -- {}",
+                full[6..].join(" ")
+            )
+        );
+        // Unknown names and parts are errors.
+        assert!(restricted_test_commands(TEST_REST, &ws, &picked(&["nope"])).is_err());
+        assert!(restricted_test_commands("test-d", &ws, &sel).is_err());
+    }
+
+    /// Every package-restricted command cargo is given over the real tree accepts its packages
+    /// and features: the first restricted batch (48580101659, #510) selected pathcraft,
+    /// pathcraft-strategy and pathcraft-ui-egui for the examples build, and cargo refused
+    /// `--features pathcraft-nest/nest` for them. `cargo tree` resolves the same `-p` and
+    /// `--features` arguments without building.
+    #[test]
+    fn every_restricted_command_names_features_cargo_takes() {
+        let root = workspace_root().unwrap();
+        let ws = workspace_packages(&root).unwrap();
+        let mut selections: Vec<BTreeSet<String>> = ws
+            .iter()
+            .map(|p| BTreeSet::from([p.name.clone()]))
+            .collect();
+        selections.push(picked(&[
+            "pathcraft",
+            "pathcraft-strategy",
+            "pathcraft-ui-egui",
+        ]));
+        // #510's batch: pathcraft-job and every package that depends on it.
+        selections.push(picked(&[
+            "pathcraft",
+            "pathcraft-cli",
+            "pathcraft-engine",
+            "pathcraft-job",
+            "pathcraft-linking",
+            "pathcraft-mcp",
+            "pathcraft-post",
+            "pathcraft-reference",
+            "pathcraft-strategy",
+            "pathcraft-ui-egui",
+            "xtask",
+        ]));
+        let mut resolved = BTreeSet::new();
+        for sel in &selections {
+            for (part, _) in TEST_PARTS {
+                for cmd in restricted_test_commands(part, &ws, sel).unwrap() {
+                    let mut args = vec!["tree".to_owned(), "--locked".to_owned()];
+                    let mut it = cmd.iter().take_while(|a| *a != "--");
+                    while let Some(a) = it.next() {
+                        if a == "-p" || a == "--features" {
+                            args.push(a.clone());
+                            args.extend(it.next().cloned());
+                        }
+                    }
+                    args.extend(["--depth".to_owned(), "0".to_owned()]);
+                    if !resolved.insert(args.clone()) {
+                        continue;
+                    }
+                    let out = Command::new(env!("CARGO"))
+                        .args(&args)
+                        .current_dir(&root)
+                        .output()
+                        .unwrap();
+                    assert!(
+                        out.status.success(),
+                        "{part} for {sel:?}: cargo {} refused: {}",
+                        cmd.join(" "),
+                        String::from_utf8_lossy(&out.stderr)
+                    );
+                }
+            }
+        }
+        assert!(
+            resolved.len() > ws.len(),
+            "{} commands checked",
+            resolved.len()
+        );
+    }
+
+    /// The selection over the real tree (D111.7 review): cross-package source reads and the
+    /// path forms the tests use are found, and data no test reads fails closed.
+    #[test]
+    fn the_selection_finds_the_real_trees_readers() {
+        let root = workspace_root().unwrap();
+        let ws = workspace_packages(&root).unwrap();
+        let readers = data_readers(&root, &ws).unwrap();
+        let has = |f: &str, p: &str| readers(f).contains(p);
+        // The engine's explanation test scans other crates' sources, the mcp crate's among
+        // them, though the engine does not depend on it.
+        assert!(has("crates/mcp/src/lib.rs", "pathcraft-engine"));
+        // The user guide's label test scans the app's sources, which nothing depends on.
+        assert!(has("apps/pathcraft/src/main.rs", "pathcraft-cli"));
+        // `concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus")` in the app.
+        assert!(has("corpus/01-block/part.stl", "pathcraft"));
+        // `#[path = "../../../oracle/tests/common/mod.rs"]` in the reference's tests.
+        assert!(has("oracle/tests/common/mod.rs", "pathcraft-reference"));
+        assert!(has("schemas/pathcraft.job-1.json", "pathcraft-job"));
+        assert!(has("docs/guide/README.md", "pathcraft-cli"));
+        // xtask is no reader; most documentation has none.
+        assert!(!has("docs/workflow.md", "xtask") && readers("docs/workflow.md").is_empty());
+        let select = |f: &str| affected::select(&ws, &readers, &[f.to_owned()]);
+        let s = select("crates/mcp/src/lib.rs");
+        assert!(s.all.is_none() && s.packages.contains("pathcraft-engine"));
+        let s = select("apps/pathcraft/src/main.rs");
+        assert!(s.packages.contains("pathcraft-cli"));
+        let j = affected::jobs(&s, &ws, TEST_PARTS);
+        assert!(j["test-c"]);
+        assert!(select("docs/workflow.md").docs_only);
+        // Data no test reads selects every package's tests, Markdown excepted.
+        let s = select("fuzz/no-reader-here/x.bin");
+        assert_eq!(s.packages.len(), ws.len());
+    }
+
+    #[test]
+    fn a_commit_is_hex_and_never_an_option() {
+        assert!(is_commit("92534d3"));
+        assert!(is_commit(&"a".repeat(40)));
+        for bad in [
+            "--output=/x",
+            "HEAD~1",
+            "main",
+            "abc",
+            &"a".repeat(41),
+            "92534d3 ",
+        ] {
+            assert!(!is_commit(bad), "{bad}");
+        }
+        let root = workspace_root().unwrap();
+        assert!(changed_files(&root, "--output=/tmp/x", None).is_err());
+        assert!(changed_files(&root, "92534d3", Some("-p")).is_err());
     }
 
     #[test]

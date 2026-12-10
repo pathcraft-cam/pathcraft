@@ -173,7 +173,45 @@ on fresh stock would let a rapid through remaining material pass as a move throu
 
    Two things the profile cannot see are assumptions about the machine: `arc_tolerance_mm`
    lets the cut arc lie inside the programmed one by up to that value (0.002 mm by default, at
-   most 1 mm), and an `m6_macro` or `atc` moves the machine during M6.
+   most 1 mm), and an `m6_macro` or `atc` moves the machine during M6. A stated arc tolerance
+   (`Profile::arc_tolerance_mm`) above `tol.gouge` is `arc_tolerance`, a block (D94).
+
+   **The Smoothieware and Makera profiles** (`gcode::Profile::smoothieware`: stock Smoothieware
+   V1, CNC build, `grbl_mode` on; `gcode::Profile::makera`: Makera's branch of it on the Z1 and
+   Z1 Pro; D100, the values are the owner's). They hold what the controllers'
+   user documentation states and give an error for everything else; each rule's source is in
+   the `///` notes of the two functions, and the tests are `smoothieware_*` and `makera_*` in
+   `crates/gcode/src/tests.rs` and `oracle/tests/smoothieware.rs`. Sources, read 2026-12-09:
+   SMO ([gcode.md](gcode.md) §8) and its pages `/g2`, `/g3`, `/g28`, `/g30` and `/grbl-mode` on
+   smoothieware.org; Makera's code list, https://wiki.makera.com/en/supported-codes (written
+   for the Carvera; the Z1 firmware's README names it as its code list).
+
+   | Value | Smoothieware | Makera | Source and reason |
+   |---|---|---|---|
+   | Arc radius tolerance | **0.002 mm**, 0.0002 in | the same | The NIST value, as on the other profiles: neither documents a check of the end point's radius. |
+   | I/J/K | from the start point; G91.1 and G90.1 errors | the same | Both document "relative coordinates" and list no word for the mode. |
+   | Arc R word | read (`W-RARC` as on every profile) | error | Smoothieware V1 documents it (V2 refuses it); Makera's page does not have it. |
+   | Arc P word (turns) | error | error | Not documented. |
+   | Motion word | G0, G1, G2 or G3 in every motion block | the same | Smoothieware: G2/G3 "not modal", and a line under a modal code needs a leading space. Makera's page drops the notes on modal motion. |
+   | F word | only in a G1/G2/G3 block | the same | F on G0 "is remembered by subsequent commands" and G1 "takes the same F parameter": whether the two share one value is not stated, and the readings differ for a G1 after a `G0 … F`. |
+   | Comments | `;` to the end of the line; a parenthesis is an error, and after the program end it is unread words (`W-AFTEREND`); no `MSG` message | the same | Smoothieware documents `;` alone. Makera's page says nothing about comments: `;` is read on the strength of Smoothieware's page [J]. |
+   | Case, N numbers, `%` | uppercase only; N and `%` errors | the same | "Lowercase is reserved for commands"; N and `%` are not documented. |
+   | Program end | no end word is read: M2 is not listed, and **M30 is an error** ("Delete file from SD card"). A file ends without an end word: its text simply ends (D101). | **M30** ("End of the program, no action"); M2 an error | Documented. |
+   | G94 | read | error | Listed by Smoothieware only. |
+   | WCS | G54–G59.3 | G54; the others errors | As listed. |
+   | Coolant | M9; M7 and M8 errors | M7 ("Starts the airflow", read as the mist output) and M9; M8 an error | As listed. |
+   | G4 | P in seconds | P in seconds | Smoothieware: seconds "in grbl mode", which the profile assumes; Makera: `P<seconds>`. |
+   | G28 | `W-G28` (a block finding), G28.1 too | `W-G28`; G28.1 an error | It parks or homes by `grbl_mode` (Smoothieware) or goes to a "clearance position" (Makera). |
+   | G30, G53, T, M6 | errors | errors | G30 probes. G53 acts on "the directly following G0/G1", which may be the next line. T selects the tool "for the commands that follow" and "is not compatible with the G-code spec". M6 is not listed by Smoothieware; Makera lists it for the Carvera's tool magazine, and what it does on a Z1 is not documented. |
+   | G40, G49, G80, G93, G95, G61, G61.1, G64, G98/G99, M0, M1, M4, M60 | errors | errors | Not listed. A Smoothieware preamble carries neither G40 nor G80 (D102). |
+   | Units before G20/G21 | mm, with `W-NOUNITS` (a block finding) | the same | Documented start-up state. |
+   | Line length warning | 70 characters | 70 characters | Not documented; PathCraft's output limit [J]. |
+   | The controllers' own codes (G10, G29–G33, G38.x, G43.2, G92.x, M17–M999 of the printer, laser, probe and machine functions), console commands | errors | errors | Unknown codes, as on every profile. |
+
+   Assumptions about the machine the profiles cannot see: the controller cuts an arc as line
+   segments within a configured accuracy (Smoothieware V1's page names no setting or default;
+   Makera's says nothing), `grbl_mode` is on, and on a Makera machine no height map (G32) is
+   active, which would make the cut Z follow a probed surface.
 1b. **Forward kinematics** (`oracle::fk`, the oracle's own implementation). Every joint-space
    event becomes a `PoseSegment` (tool tip and axis in the workpiece frame). In v1 a move in
    which a rotary joint changes is the `block` finding `unsupported_axis_mode` (step 3), so this
@@ -581,7 +619,7 @@ pub trait HeightField: StockModel {
 
    | Severity | Effect | Findings |
    |---|---|---|
-   | **block** | The program fails. `job.run` returns the error `verification_failed` with every finding as a diagnostic, and writes no file (architecture §13). | `parse_error` and `unsupported_construct` (step 1), `unsupported_axis_mode`, `unsupported` (a construct or input this build cannot judge yet: keep-down rapids, an arc of too many chords, a machine-frame fixture without `wcs_origin`, a stock that needs more cells than the cap even at the coarsest cell size), `invalid_input` (malformed oracle input: non-finite limits, bad tool data or another cutter kind (§1), stock coordinates too large for the grid), `preamble`, `feed_limit`, `rpm_limit`, `feed_missing` (feed move without F), `unknown_tool`, `envelope`, `start_unknown`, `rapid_contact`, `rapid_clearance`, `shank_contact`, `fixture_contact`, `spindle_off_cut`, `ramp_angle`, `gouge` (either finder), `part_not_closed`; for a laser program (§2b) `beam_on_rapid`, `beam_on_at_end`, `power_limit`, `head_contact`, `burn_outside` |
+   | **block** | The program fails. `job.run` returns the error `verification_failed` with every finding as a diagnostic, and writes no file (architecture §13). | `parse_error` and `unsupported_construct` (step 1), `unsupported_axis_mode`, `unsupported` (a construct or input this build cannot judge yet: keep-down rapids, an arc of too many chords, a machine-frame fixture without `wcs_origin`, a stock that needs more cells than the cap even at the coarsest cell size), `invalid_input` (malformed oracle input: non-finite limits, bad tool data or another cutter kind (§1), stock coordinates too large for the grid), `preamble`, `feed_limit`, `rpm_limit`, `feed_missing` (feed move without F), `unknown_tool`, `envelope`, `start_unknown`, `rapid_contact`, `rapid_clearance`, `shank_contact`, `fixture_contact`, `spindle_off_cut`, `ramp_angle`, `gouge` (either finder), `part_not_closed`, `arc_tolerance` (the machine's stated controller arc tolerance is above `tol.gouge`, D94); for a laser program (§2b) `beam_on_rapid`, `beam_on_at_end`, `power_limit`, `head_contact`, `burn_outside` |
    | **warn** | The file is written. The warning stays visible until the job changes and can be acknowledged, not hidden (architecture §9.1). | `unexpected_leftover` (each region with location, area and max height), `engagement_over_target` (step 3c, D71), `envelope_span_only` (no `wcs_origin`), `grid_coarsened` (by the cell cap, §3, or an engraving region past its bounds, step 4), `gcode_warning` (a parser warning not listed in step 1, with its code), `part_not_held` (step 4b), `unburnt` (laser, §2b) |
    | **metric** | A number in the report; the corpus compares it with its floors (§5). | coverage, removed volume, max leftover, the radial engagement per operation (step 3c), measured scallop (`scallop_mm`: the highest stock above its target among the cells counted as covered outside ignore regions, normal to the part's surface; reported for programs with a ball or bull-nose cutter), `ignored_leftover` (leftover in a declared `ignore_region`, with its area), resolution and error bounds, the blind-spot statement, runtime; for a laser program `laser_coverage_pct` and `laser_off_track_mm` (§2b) |
 
@@ -642,7 +680,7 @@ drawing is reported, 0.04 mm is not), the reader's laser mode in `crates/gcode`,
 `oracle/tests/playback.rs`: simulation playback (`StockPlayer`, `stock_snapshots`) of a laser
 program leaves the stock bit for bit as it was at every line, the corpus's laser parts included.
 
-## 2c. Thread mills (M5.42; D89, D90, D91, D95)
+## 2c. Thread mills (M5.42; D89, D90, D91, D95, D103)
 
 A thread mill is a form tooth (a row of teeth on a multi-form tool) on a neck narrower than the
 tooth, then the shank. Its radius is not monotonic in height, and it cuts under material it
@@ -805,18 +843,65 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
      whole tool's section, the teeth, neck and shank as one solid of revolution, so the rule
      needs no separate search: the depth is exact at every point, corners included. Per feed
      move, a certified Lipschitz branch-and-bound over the part's surface (each thread's wall
-     over its Z range, and the mesh's triangles where no thread decides) maximises the depth of
-     a surface point in the tool over the move. On the thread's screw the move drops out (the
-     wall stands still), elsewhere an inner search over the move gives each point's maximum.
-     A move whose surface point lies deeper than `tol.gouge` is a `gouge`; one deeper than
-     `tol.gouge + DIST_EPS` is never missed. The search stops at the first certain gouge, so the
-     depth reported for a gouge only this check finds is a lower bound past `tol.gouge`, not the
-     deepest. It runs after the rays, on the moves they did not blame, and its gouges join
+     over its Z range, and every mesh triangle except where it lies in a thread's ring, the
+     ring taken within the thread's Z range) maximises the depth of a surface point in the tool over the move. On the thread's
+     screw the move drops out (the wall stands still), elsewhere an inner search over the move
+     gives each point's maximum. A posted helix's centre is rounded off the axis (up to about
+     0.003 mm at 3 decimals): such a helix is fitted to the screw, the coaxial helix through
+     its tool positions by polar angle and height, and the depth grown by how far the tool
+     strays from the fit, when that is at most `tol.gouge/4`.
+     - **The witness** (issues #494, #512). A drilled bore a little inside an internal
+       thread's minor diameter (outside an external one's major) leaves a skin the groove cuts
+       through, and a bore point's depth in the tool overstates the gouge there. So a point of
+       a *skin triangle* (its inward normal at least half radial into the thread's material),
+       lying within `tol.gouge` of the ring in the Z range, counts as `min(depth, witness)`.
+       The witness is the deepest point by the rays' measure (`gouge_distance`) on the
+       horizontal line from it along the normal's horizontal part, sampled every 0.5 µm for
+       as long as the line is inside the tool at that instant. The tool's section at one
+       height is a disc, so that is one chord, and every sample on it is removed: a reported
+       value is a removed point that deep by the rays' own definition. Every other mesh point
+       (a floor, a step, a box's edge away from a thread's skin, a bore outside the skin)
+       counts its depth, as without a thread (`a_box_edge_cut_past_the_limit_is_a_gouge`). An
+       edge inside the skin band is judged by the witness, on purpose
+       (`the_external_skin_is_judged_as_the_internal_one`,
+       `the_cap_prunes_only_points_with_a_witness`).
+     - **The prune.** A skin cell is capped at `max(s, tol.gouge)`, `s` the skin's thickness
+       over `cos β`, when the move holds the *certificate*: a wall search over the wall's
+       offset `tol.gouge` into the material, against a limit of `−2·DIST_EPS`, finds no point
+       inside the tool. The proof is in the module docs: along the chord the radius grows at
+       least `cos β` per mm; a skin sample is within `s` of the bore; a thread sample past
+       `tol.gouge` lies past the offset wall, so the chord would cross it inside the tool.
+       The certificate is a search result, not an assumption. Without it a skin cell is
+       bounded by its depth alone, and a budget it exhausts is `unsupported`
+       (`the_certificate_holds_off_the_offset_wall`,
+       `a_nick_at_the_witness_prunes_limit_is_reported`,
+       `the_witness_counts_the_chord_inside_the_tool_only`).
+     - **The thread's end faces** are the rays', as planes normal to the Z rays: the annulus
+       at `z_lo` and `z_hi` over the ring and the skin band (`tol.gouge`) on its air side.
+       Only horizontal triangles at exactly those heights count. Over a skin the groove opens
+       through the part's top there, and the band is the thread's end as much as the ring is.
+       This relaxes the exact check against judging every face. Over a skin thinner than
+       `tol.gouge`, removed material under the top lies within the skin of the bore, so its
+       depth by the rays' measure is under `tol.gouge`. Over a thicker skin the bore counts its
+       depth, and at one height a point's depth in the tool never falls toward the tool's axis.
+       So with the tool's axis inside the bore, the bore's top edge between a band point and
+       that axis is at least as deep as the band point. With the axis outside the bore the
+       argument does not hold, and the band is the Z rays' alone, as the ring's end face is
+       (`only_the_thread_end_face_over_the_skin_band_is_left_to_the_rays`,
+       `a_removal_under_the_thread_end_over_the_skin_band_is_judged_by_the_rays`).
+     - A move whose kept value passes `tol.gouge` is a `gouge`; one past
+       `tol.gouge + DIST_EPS` is never missed by the depth's bound (a skin point's witness,
+       sampled, may fall short of its chord's deepest point by under 0.0006 mm). A search
+       that runs out of its budget, witness samples and the certificate included, is
+       `unsupported`: a finding, never a pass. The search stops at the first certain gouge,
+       so the depth reported for a gouge only this check finds is a lower bound past
+       `tol.gouge`, not the deepest.
+     - It runs after the rays, on the moves they did not blame, and its gouges join
      theirs (the union, D91). One reporting rule keeps a gouge from being listed twice: a move of the same tool that starts at the previous gouging move's end
      is not reported again when no point past `tol.gouge` lies more than `FRESH` (1 µm) deeper
      than at its start, found by a second search of the same kind. A move that leaves that
      gouge and gouges anywhere else is reported, and so is one whose second search passes its
-     budget. The thread's end faces, planes normal to the Z rays, are the rays' alone.
+     budget.
      `oracle/tests/thread_exact.rs` holds a nick between every ray that only this check finds,
      and the cross-check: on the injected faults every move the region blames, this check
      blames too.
@@ -867,6 +952,24 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
      narrower or rounder than the ISO root cannot reach lies above it and is not leftover;
      below it, leftover is measured to it, which is never more than the axial distance to the
      wall. It is sampled at `P/2000` along the period, an error of at most 0.0004·P.
+   - **Runout bands** (D103). At a thread end that lies inside material, a disc tooth cannot
+     finish the groove without cutting past the end. This covers the bottom of a blind thread,
+     and a top below the part's top. So up to a pitch of partial groove stays there.
+     - **Where an end counts as inside material:** the mesh is material at every one of 16
+       angles on the ring's middle radius, a quarter pitch beyond the end. Where any of them
+       is in air, the end has no band.
+     - **What the band excuses:** a band one pitch wide from such an end into the thread.
+       Along the columns in the thread's ring, the leftover search leaves the band out, so
+       stock in the groove there is not leftover. The band is cut from the column's stock
+       intervals as the part is, so the measure is unchanged and stays 1-Lipschitz
+       everywhere searched.
+     - **What it does not excuse:** leftover past the band is reported as before. Gouges are
+       judged in the band as everywhere, so a cut outside the groove is still a gouge.
+     - Tests: `runout_bands_lie_at_the_ends_inside_material`,
+       `a_helix_ending_above_a_blind_threads_end_passes`,
+       `leftover_past_a_blind_threads_runout_band_is_reported`,
+       `a_gouge_in_a_blind_threads_runout_band_is_reported` and
+       `a_thread_ending_in_air_has_no_runout_band`.
    - **Coverage** counts the region's columns inside the stock, by area, with the main grid's
      cells; a column is covered when no ray finds it gouged and it holds no leftover. The
      removed volume is the Z rays'.

@@ -65,7 +65,7 @@ pub fn lex(text: &[u8], profile: &Profile, limits: &Limits) -> Result<Lexed, Dia
     let mut blocks = Vec::new();
     for item in Lines::new(text, limits.max_lines) {
         let (line, bytes) = item?;
-        if pct.on_line(line, bytes, profile.strict, &mut sink)? {
+        if pct.on_line(line, bytes, profile, &mut sink)? {
             let block = lex_line(bytes, line, profile, limits, &mut sink)?;
             if blocks.try_reserve(1).is_err() {
                 return Err(Diagnostic::new(
@@ -179,12 +179,13 @@ impl Percent {
         &mut self,
         line: usize,
         bytes: &[u8],
-        strict: bool,
+        profile: &Profile,
         sink: &mut Sink,
     ) -> Result<bool, Diagnostic> {
+        let strict = profile.strict;
         let t = trim(bytes);
         if self.state == PctState::Closed {
-            if has_code(t) && !self.after_end_warned {
+            if has_code(t, profile.paren_comments) && !self.after_end_warned {
                 self.after_end_warned = true;
                 sink.push(Diagnostic::new(
                     code::W_AFTEREND,
@@ -199,6 +200,14 @@ impl Percent {
             return Ok(false);
         }
         if t.first() == Some(&b'%') {
+            if !profile.percent {
+                return Err(Diagnostic::new(
+                    code::E_PERCENT,
+                    line,
+                    1,
+                    format!("% lines are not documented for {}", profile.id),
+                ));
+            }
             if t.len() == 1 {
                 self.state = match self.state {
                     PctState::Start => PctState::Open { line },
@@ -252,14 +261,15 @@ impl Percent {
 /// Whether a line past the program end holds more than blanks and comments: text a controller
 /// or a sender that does not stop at the end could run (`W-AFTEREND`). The line is not lexed,
 /// so anything that is not a closed `( … )` comment or a `;` comment counts, an unclosed `(`
-/// included.
-pub(crate) fn has_code(bytes: &[u8]) -> bool {
+/// included, and every `(` where the profile reads no comments in parentheses
+/// (`paren_comments` off: the controller may run what stands between them).
+pub(crate) fn has_code(bytes: &[u8], paren_comments: bool) -> bool {
     let mut i = 0usize;
     loop {
         i = skip_ws(bytes, i);
         match bytes.get(i) {
             None | Some(b';') => return false,
-            Some(b'(') => {
+            Some(b'(') if paren_comments => {
                 let Some(close) = bytes
                     .get(i..)
                     .and_then(|r| r.iter().position(|&b| b == b')'))
@@ -325,6 +335,13 @@ pub(crate) fn lex_line(
     }
     if bytes.get(i).is_some_and(|b| b.eq_ignore_ascii_case(&b'N')) {
         let col = i + 1;
+        if !profile.line_numbers {
+            return Err(err(
+                code::E_UNSUPPORTED,
+                col,
+                format!("N line numbers are not documented for {}", profile.id),
+            ));
+        }
         let n = read_number(bytes, i + 1, line, col, profile.strict)?;
         if n.signed {
             return Err(err(code::E_NUM, col, "line number with a sign".to_owned()));
@@ -351,6 +368,17 @@ pub(crate) fn lex_line(
         let Some(&c) = bytes.get(i) else { break };
         let col = i + 1;
         match c {
+            b'(' | b')' if !profile.paren_comments => {
+                return Err(err(
+                    code::E_PAREN,
+                    col,
+                    format!(
+                        "comments in parentheses are not documented for {}: write the comment \
+                         after ';'",
+                        profile.id
+                    ),
+                ));
+            }
             b'(' => {
                 let mut j = i + 1;
                 loop {
@@ -404,6 +432,16 @@ pub(crate) fn lex_line(
                     format!(
                         "'{}': expressions, parameters and checksums are not supported",
                         c as char
+                    ),
+                ));
+            }
+            _ if c.is_ascii_lowercase() && !profile.lowercase => {
+                return Err(err(
+                    code::E_WORD,
+                    col,
+                    format!(
+                        "lowercase '{}': {} reads G-code in uppercase only",
+                        c as char, profile.id
                     ),
                 ));
             }

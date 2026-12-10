@@ -38,6 +38,10 @@ pub mod code {
     pub const SPINDLE_OFF_CUT: &str = "spindle_off_cut";
     pub const RAMP_ANGLE: &str = "ramp_angle";
     pub const GOUGE: &str = "gouge";
+    /// The controller cuts arcs as line segments within a tolerance above the gouge tolerance
+    /// (`controller.arc_tolerance_mm`, D94): a cut arc could lie inside the part by more than
+    /// the verifier allows, and the text does not show it.
+    pub const ARC_TOLERANCE: &str = "arc_tolerance";
     pub const PART_NOT_CLOSED: &str = "part_not_closed";
     /// A part beside a declared profile tab whose material at the tab's top does not reach the
     /// stock's edge in the final stock: the program cuts it free (oracle.md §2 step 4b, #335).

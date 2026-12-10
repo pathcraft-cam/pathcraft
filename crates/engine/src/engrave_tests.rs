@@ -273,3 +273,23 @@ fn the_plate_model_catches_a_line_0_012_mm_off_its_curve() {
         assert!(!gouges.is_empty(), "{axis}: {:?}", v["diagnostics"]);
     }
 }
+
+/// Engraved text (`geometry.text`, D78) is in the job format before its layout is planned: the
+/// run refuses it at the field, writes nothing, and never engraves the job's part instead.
+#[test]
+fn engraved_text_is_refused_until_it_is_planned() {
+    let host = host_with(|j| {
+        j["setups"][0]["operations"][0]["geometry"] =
+            json!({ "text": { "content": "PC", "font": "any", "size": 5, "at": [5, 5] } });
+    });
+    let before = host.0.borrow().len();
+    let e = run(&host).unwrap_err();
+    assert_eq!(e.code, "unsupported", "{e:?}");
+    assert!(
+        matches!(&e.location, Some(Location::File { pointer: Some(p), .. })
+            if p == "/setups/0/operations/0/geometry/text"),
+        "{:?}",
+        e.location
+    );
+    assert_eq!(host.0.borrow().len(), before);
+}
