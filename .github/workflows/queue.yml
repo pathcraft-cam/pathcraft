@@ -13,16 +13,16 @@
 # merged heads, their order and the resulting tree. It runs no pull request code and pushes
 # nothing.
 #
-# The full gate on that tree is six jobs side by side (D96), so a batch takes as long as its
-# slowest part, not their sum: `checks` and `corpus` run two of the three parts of
+# The full gate on that tree is seven jobs side by side (D96), so a batch takes as long as its
+# slowest part, not their sum: `checks`, `golden` and `corpus` run three of the four parts of
 # `cargo xtask ci --no-deny` (`--part`; the STEP corpus is in `corpus`), `test-a`, `test-b` and
-# `test-c` run the third, `cargo test`, split by test binary, because cargo runs the binaries one
-# after another (each binary in exactly one job; one nobody names runs in `test-c`), and `deny`
-# runs cargo deny. Each job has its own runner, so each re-creates the merge job's merges of the
-# same heads in the same order (.github/queue/recreate-merge.sh, taken from the batch's base) and
-# stops unless its tree is the recorded one; it reports the tree it built. The batch is green
-# only when all six passed on that tree (`cargo xtask queue plan --gates`). The gate jobs push
-# nothing.
+# `test-c` run the fourth, `cargo test`, split by test binary, because cargo runs the binaries
+# one after another (each binary in exactly one job; one nobody names runs in `test-c`), and
+# `deny` runs cargo deny. Each job has its own runner, so each re-creates the merge job's merges
+# of the same heads in the same order (.github/queue/recreate-merge.sh, taken from the batch's
+# base) and stops unless its tree is the recorded one; it reports the tree it built. The batch is
+# green only when all seven passed on that tree (`cargo xtask queue plan --gates`). The gate jobs
+# push nothing.
 #
 # A batch is red as soon as one gate job fails (fail fast): that failure cancels the run
 # (`stop-after-*`), the other gate jobs stop, and the report job runs at once and reads one
@@ -67,7 +67,7 @@
 # when it starts, not from the event that started it; `select` does, and the first step's
 # exception above keeps it true for a run started after CI.
 #
-# Security: `pull_request_target` and `workflow_run` run with secrets, so only the six gate jobs
+# Security: `pull_request_target` and `workflow_run` run with secrets, so only the seven gate jobs
 # run pull request code, each with a read-only token (`contents: read`), and `corpus` alone with
 # the read-only corpus deploy key. What they pass on is their result and the tree they
 # re-created, a step output written before that code runs; the merge outcome itself comes from
@@ -269,15 +269,16 @@ jobs:
             git log --oneline --first-parent -n 7 | sed 's/^/    /'
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # The full gate, as six jobs side by side on the merged tree (D96). They run the pull
+  # The full gate, as seven jobs side by side on the merged tree (D96). They run the pull
   # requests' code: read-only token, no write permission. Each first re-creates the merge job's
   # tree from the batch's base and stops unless it is the recorded one; the script is a copy
   # taken before the merge, and the token is not left in the checkout.
   #
   # Runners (Ubicloud bills per core-minute): `test-b` and `test-c` get 8 vCPU, because their
   # time is test binaries whose tests fill every core. `test-a` keeps 4: most of its time is one
-  # test on one core. `checks` and `corpus` are shorter or do not spread (the goldens are one
-  # test at a time) and keep 4 vCPU; `merge` and `deny` take 2.
+  # test on one core. `checks` and `corpus` are shorter, and `golden` does not spread (the
+  # goldens are one test at a time, half of it on one thread); they keep 4 vCPU. `merge` and
+  # `deny` take 2.
   checks:
     needs: [select, merge]
     if: ${{ needs.merge.outputs.any == 'true' }}
@@ -417,6 +418,45 @@ jobs:
       - name: disk after the tests
         if: ${{ always() }}
         run: df -h / && du -sh target
+  # The goldens alone: the longest of the corpus gates, and none of the private corpus, so
+  # this job gets no deploy key.
+  golden:
+    needs: [select, merge]
+    if: ${{ needs.merge.outputs.any == 'true' }}
+    runs-on: ubicloud-standard-4-ubuntu-2404
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      tree: ${{ steps.tree.outputs.tree }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ fromJSON(needs.select.outputs.batch).base }}
+          # `git merge` needs the history; `xtask docs` reads the `Dn:` commits of all of it.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: re-create the merged tree
+        id: tree
+        env:
+          MERGE: ${{ needs.merge.outputs.merge }}
+          TOKEN: ${{ github.token }}
+        run: |
+          cp .github/queue/recreate-merge.sh "$RUNNER_TEMP/recreate-merge.sh"
+          bash "$RUNNER_TEMP/recreate-merge.sh"
+      # As in ci.yml: the full check's target directory outgrows a hosted runner's free disk.
+      - name: free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+      - name: golden
+        run: cargo xtask ci --no-deny --part golden
+      - name: disk after the checks
+        if: ${{ always() }}
+        run: df -h / && du -sh target
   corpus:
     needs: [select, merge]
     if: ${{ needs.merge.outputs.any == 'true' }}
@@ -465,7 +505,7 @@ jobs:
           fetch-depth: 0
           path: local/corpus
       # The full gate must not skip the STEP corpus; a skipped gate is named in the output.
-      - name: golden, floors, verify-corpus, step-corpus
+      - name: floors, verify-corpus, step-corpus
         shell: bash
         run: |
           cargo xtask ci --no-deny --part corpus 2>&1 | tee ci.log
@@ -578,6 +618,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"
 
+  stop-after-golden:
+    needs: golden
+    if: ${{ failure() && needs.golden.result == 'failure' }}
+    runs-on: ubicloud-standard-2-ubuntu-2404
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    concurrency:
+      group: queue-stop-${{ github.run_id }}
+      cancel-in-progress: false
+    steps:
+      - name: cancel the rest of the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"
+
   stop-after-corpus:
     needs: corpus
     if: ${{ failure() && needs.corpus.result == 'failure' }}
@@ -625,12 +681,14 @@ jobs:
       - test-a
       - test-b
       - test-c
+      - golden
       - corpus
       - deny
       - stop-after-checks
       - stop-after-test-a
       - stop-after-test-b
       - stop-after-test-c
+      - stop-after-golden
       - stop-after-corpus
       - stop-after-deny
     if: ${{ always() && needs.select.result == 'success' && needs.select.outputs.count != '' && needs.select.outputs.count != '0' }}

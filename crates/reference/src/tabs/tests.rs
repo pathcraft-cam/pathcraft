@@ -65,14 +65,22 @@ fn loops(
     direction: CutDirection,
     off: f64,
 ) -> Vec<Vec<Vec2>> {
-    tool_loops(curves, &Selection::All, side, direction, off, "/op")
-        .unwrap()
-        .into_iter()
-        .map(|l| {
-            assert!(l.owners.is_none(), "one region per loop here");
-            l.pts
-        })
-        .collect()
+    tool_loops(
+        curves,
+        &Selection::All,
+        pathcraft_job::Overlaps::Refuse,
+        side,
+        direction,
+        off,
+        "/op",
+    )
+    .unwrap()
+    .into_iter()
+    .map(|l| {
+        assert!(l.owners.is_none(), "one region per loop here");
+        l.pts
+    })
+    .collect()
 }
 
 #[test]
@@ -234,11 +242,19 @@ fn tabs_of(
     width: f64,
 ) -> Vec<Vec<Vec2>> {
     let mut work = 0;
-    tool_loops(curves, &Selection::All, side, direction, 3.001, "/op")
-        .unwrap()
-        .iter()
-        .flat_map(|l| seats::place_on_loop(l, 3.0, count, width, &mut work).unwrap())
-        .collect()
+    tool_loops(
+        curves,
+        &Selection::All,
+        pathcraft_job::Overlaps::Refuse,
+        side,
+        direction,
+        3.001,
+        "/op",
+    )
+    .unwrap()
+    .iter()
+    .flat_map(|l| seats::place_on_loop(l, 3.0, count, width, &mut work).unwrap())
+    .collect()
 }
 
 /// Whether span `s` runs straight from `a` to `b`.
@@ -262,6 +278,7 @@ fn two_close_parts_share_one_loop_and_each_keeps_its_tabs_on_its_own_stretch() {
     let ls = tool_loops(
         &parts,
         &Selection::All,
+        pathcraft_job::Overlaps::Refuse,
         ProfileSide::Outside,
         CutDirection::Climb,
         3.001,
@@ -457,6 +474,7 @@ fn verify_two_close_parts(tab_z: &dyn Fn(usize) -> f64) -> pathcraft_oracle::Rep
     let l = &tool_loops(
         &parts,
         &Selection::All,
+        pathcraft_job::Overlaps::Refuse,
         ProfileSide::Outside,
         CutDirection::Climb,
         3.001,

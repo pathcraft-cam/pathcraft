@@ -151,6 +151,7 @@ pub fn setup_tabs<'p>(
         let loops = tool_loops(
             curves,
             &op.geometry.select,
+            op.geometry.overlaps,
             p.side,
             p.direction,
             radius + allowance + WALL_MARGIN,
@@ -204,6 +205,7 @@ pub fn setup_tabs<'p>(
 pub fn tool_loops(
     curves: &[Polyline],
     selection: &pathcraft_job::Selection,
+    overlaps: pathcraft_job::Overlaps,
     side: ProfileSide,
     direction: CutDirection,
     off: f64,
@@ -217,7 +219,7 @@ pub fn tool_loops(
     match side {
         ProfileSide::Outside => {
             let mut regions = Vec::new();
-            for (ri, r) in select::regions(curves, selection, at)?
+            for (ri, r) in select::regions_with(curves, selection, overlaps, at)?
                 .into_iter()
                 .enumerate()
             {
@@ -267,7 +269,7 @@ pub fn tool_loops(
             }
         }
         ProfileSide::Inside => {
-            for (ri, r) in select::regions(curves, selection, at)?
+            for (ri, r) in select::regions_with(curves, selection, overlaps, at)?
                 .into_iter()
                 .enumerate()
             {

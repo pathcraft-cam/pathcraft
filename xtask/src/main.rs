@@ -42,13 +42,13 @@ const USAGE: &str = "\
 usage: cargo xtask <command>
 
 commands:
-  ci [--no-deny] [--quick] [--part checks|test|corpus|test-a|test-b|test-c]
+  ci [--no-deny] [--quick] [--part checks|test|golden|corpus|test-a|test-b|test-c]
                    run every gate below plus fmt, clippy, test and cargo deny; --quick
                    leaves out `cargo test` (the gates below still run their own tests):
                    CI's pull request check, while `main` runs the full set; --part runs
-                   one of three parts that together are every gate but cargo deny, for
+                   one of four parts that together are every gate but cargo deny, for
                    parallel CI jobs (D96): checks (fmt, clippy, layers, wasm-check, assets,
-                   attribution, docs, site --check), test, corpus (golden, floors --check,
+                   attribution, docs, site --check), test, golden, corpus (floors --check,
                    verify-corpus, step-corpus); test-a, test-b and test-c are `test` again in
                    three parts by test binary, each binary in exactly one: test-a and test-b
                    run the integration tests they name, test-c everything else
@@ -557,9 +557,10 @@ const CI_PARTS: &[(&str, &[&str])] = &[
         ],
     ),
     ("test", &["test"]),
+    ("golden", &["golden"]),
     (
         "corpus",
-        &["golden", "floors --check", "verify-corpus", "step-corpus"],
+        &["floors --check", "verify-corpus", "step-corpus"],
     ),
 ];
 
@@ -1706,5 +1707,23 @@ mod tests {
             queue.matches("cargo xtask ci --no-deny --part ").count(),
             parts.len()
         );
+        // Only the job that imports the STEP corpus reads its deploy key; the goldens run without.
+        // A job's text: from its `  name:` line to the next line indented like it.
+        let job = |name: &str| -> String {
+            queue
+                .lines()
+                .skip_while(|l| *l != format!("  {name}:"))
+                .enumerate()
+                .take_while(|(i, l)| {
+                    *i == 0 || !l.starts_with("  ") || l.starts_with("   ") || l.starts_with("  #")
+                })
+                .map(|(_, l)| l)
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        assert!(job("corpus").contains("secrets.CORPUS_DEPLOY_KEY"));
+        assert!(job("corpus").contains("--part corpus"));
+        assert!(job("golden").contains("--part golden"));
+        assert!(!job("golden").contains("CORPUS_DEPLOY_KEY"));
     }
 }

@@ -32,6 +32,7 @@
 
 pub mod carve;
 pub mod derive;
+mod join;
 pub mod select;
 mod sloped;
 pub mod tabs;
@@ -58,6 +59,10 @@ pub mod code {
     pub const TOO_LARGE: &str = "too_large";
     pub const UNSUPPORTED_AXIS_MODE: &str = "unsupported_axis_mode";
     pub const NOTHING_TO_CUT: &str = "nothing_to_cut";
+    /// Closed curves that cross or touch where they must not; the strategies' code of the same
+    /// name (`pathcraft_strategy::code::CROSSING_CURVES`, #470), written here as a literal
+    /// since the reference does not depend on the strategies.
+    pub const CROSSING_CURVES: &str = "crossing_curves";
 }
 
 /// Why no reference could be built, located by a JSON pointer into the job.
@@ -153,7 +158,9 @@ pub fn setup_cuts<'p>(
         // A region lies left of all its boundaries.
         let region_rings = |removed: Side| -> Result<Vec<Vec<Vec2>>, Error> {
             let mut out = Vec::new();
-            for r in select::regions(curves()?, &op.geometry.select, &at)? {
+            for r in
+                select::regions_with(curves()?, &op.geometry.select, op.geometry.overlaps, &at)?
+            {
                 for b in std::iter::once(&r.outer).chain(&r.holes) {
                     out.push(ring(b, removed)?);
                 }

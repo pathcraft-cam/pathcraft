@@ -50,11 +50,14 @@ has every package done.
 
 Agent time is not what limits progress; these items are (D39). In order:
 
-1. The Smoothieware hardware check (I/J mode, preamble words, firmware build, arc-radius check;
-   architecture §6), before the Smoothieware post (M1.18).
+1. The hardware check on your Makera Z1 Pro (I/J mode, preamble words, firmware build, arc-radius
+   check, and the arc chord error from the machine's own configuration; architecture §6),
+   before the Makera dialect (M1.20). The kit is in `p3rd1x/pathcraft-research`,
+   `hardware-checks/makera-z1/`. The stock Smoothieware post (M1.18) does not wait for it
+   (D100).
 2. Add your research notes to `p3rd1x/pathcraft-research` (D34), into the scaffold its README
    describes.
-3. At the end of M1: cut at least 3 corpus 2.5D parts on the Smoothieware machine for alpha
+3. At the end of M1: cut at least 3 corpus 2.5D parts on the Makera Z1 Pro for alpha
    ([stages](docs/roadmap.md#stages)).
 4. The M2 frame-rate criterion on the reference GPU (`view3d_bench` on the development machine;
    docs/roadmap.md, "Open"), and reinstating the full CI (D46), without which no exit criterion
@@ -96,8 +99,8 @@ Agent time is not what limits progress; these items are (D39). In order:
       yours, and whether the `drill` cutter kind's sweep joins M5.2;
     - how GRBL 1.1 is signed off without hardware (docs/roadmap.md, "Open"); FluidNC, v1.0's
       conditional controller (D88), is accepted on your ESP32 without a machine (M5.25, M5.26);
-    - whether the machine library (M5.27) may name real products or holds generic machines only
-      (rule 8), and which machines you want in it;
+    - which further machines you want in the machine library (M5.27); it may name real
+      products, as the Makera Z1 and Z1 Pro (D100);
     - the licence review of the objc2 crates and `dispatch` before a macOS package (M5.29), and
       where the docs site is hosted while the repository is private (M5.33).
 11. Open pull requests waiting for review or merge.
