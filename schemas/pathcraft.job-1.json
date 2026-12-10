@@ -1103,6 +1103,17 @@
           "description": "Default: `all`.",
           "$ref": "#/$defs/Selection",
           "default": "all"
+        },
+        "text": {
+          "description": "A line of text to engrave instead of a drawing's curves (`engrave` only, D78): laid out\nwith a single-line font into curves the operation follows as it follows a drawing's.\nWith `text`, `part`, `select` and `overlaps` stay unset. Default: none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false
@@ -2757,6 +2768,71 @@
         "count",
         "width",
         "height"
+      ]
+    },
+    "Text": {
+      "description": "A line of engraved text (architecture §3 \"Engraved text\", D78). It lies in the plane of the\nsetup's workpiece frame normal to the tool axis, at the stock top as a drawing's curves do.",
+      "type": "object",
+      "properties": {
+        "align": {
+          "description": "Which point of the line `at` places. Default: `left`.",
+          "$ref": "#/$defs/TextAlign"
+        },
+        "at": {
+          "description": "Where the line's alignment point lies on its baseline: x and y in the setup's workpiece\nframe (mm).",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "content": {
+          "description": "The line engraved: one line (no control characters), at most 4096 characters, not only\nspaces.",
+          "type": "string"
+        },
+        "font": {
+          "description": "A single-line font by its file stem: `<stem>.svg` (an SVG 1.1 font) or `<stem>.jhf` (a\nHershey font) in the directory `PATHCRAFT_FONTS_DIR` names. Fonts are never part of a\njob or of PathCraft (golden rule 8). ASCII letters, digits, `-` and `_`, at most 64.",
+          "type": "string"
+        },
+        "size": {
+          "description": "The height of the font's capital letters (mm); above 0 and at most 1000.",
+          "type": "number",
+          "format": "double"
+        },
+        "spacing": {
+          "description": "Space added between letters (mm), either sign, at most 1000 in size. Default: 0.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "content",
+        "font",
+        "size",
+        "at"
+      ]
+    },
+    "TextAlign": {
+      "description": "Which point of a line of text its `at` places.",
+      "oneOf": [
+        {
+          "description": "The start of the first letter.",
+          "type": "string",
+          "const": "left"
+        },
+        {
+          "description": "Halfway along the line.",
+          "type": "string",
+          "const": "center"
+        },
+        {
+          "description": "The end of the line (the last letter's advance).",
+          "type": "string",
+          "const": "right"
+        }
       ]
     },
     "Thread": {
