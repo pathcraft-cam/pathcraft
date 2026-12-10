@@ -1054,8 +1054,8 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "arc_tolerance",
         "Controller arc tolerance too coarse",
         "The controller cuts arcs as short straight lines that may stray from the arc by its arc \
-         tolerance, and the machine states one above the 0.01 mm gouge limit: a wall could be cut \
-         into.",
+         tolerance, and the machine states none or one above the 0.01 mm gouge limit: a wall could \
+         be cut into.",
         "Set the controller's arc tolerance and the machine's `controller.arc_tolerance_mm` to \
          0.01 mm or less.",
     ),
