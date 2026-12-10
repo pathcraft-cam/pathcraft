@@ -806,8 +806,8 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
      whole tool's section, the teeth, neck and shank as one solid of revolution, so the rule
      needs no separate search: the depth is exact at every point, corners included. Per feed
      move, a certified Lipschitz branch-and-bound over the part's surface (each thread's wall
-     over its Z range, and the mesh's triangles outside every thread's ring, within its Z
-     range) maximises the depth of a surface point in the tool over the move. On the thread's
+     over its Z range, and every mesh triangle except where it lies in a thread's ring, the
+     ring taken within the thread's Z range) maximises the depth of a surface point in the tool over the move. On the thread's
      screw the move drops out (the wall stands still), elsewhere an inner search over the move
      gives each point's maximum. A posted helix's centre is rounded off the axis (up to about
      0.003 mm at 3 decimals): such a helix is fitted to the screw, the coaxial helix through
@@ -823,8 +823,11 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
        as long as the line is inside the tool at that instant. The tool's section at one
        height is a disc, so that is one chord, and every sample on it is removed: a reported
        value is a removed point that deep by the rays' own definition. Every other mesh point
-       (a floor, a step, a box's edge, a bore outside the skin) counts its depth, as without a
-       thread (`a_box_edge_cut_past_the_limit_is_a_gouge`).
+       (a floor, a step, a box's edge away from a thread's skin, a bore outside the skin)
+       counts its depth, as without a thread (`a_box_edge_cut_past_the_limit_is_a_gouge`). An
+       edge inside the skin band is judged by the witness, on purpose
+       (`the_external_skin_is_judged_as_the_internal_one`,
+       `the_cap_prunes_only_points_with_a_witness`).
      - **The prune.** A skin cell is capped at `max(s, tol.gouge)`, `s` the skin's thickness
        over `cos β`, when the move holds the *certificate*: a wall search over the wall's
        offset `tol.gouge` into the material, against a limit of `−2·DIST_EPS`, finds no point
@@ -840,10 +843,13 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
        at `z_lo` and `z_hi` over the ring and the skin band (`tol.gouge`) on its air side.
        Only horizontal triangles at exactly those heights count. Over a skin the groove opens
        through the part's top there, and the band is the thread's end as much as the ring is.
-       This relaxes the exact check against judging every face. Over a skin thinner than `tol.gouge`, removed material under the top lies within
-       the skin of the bore, so its depth by the rays' measure is under `tol.gouge`. Over a
-       thicker skin the band's removal lies under the Z rays' own face, and the top nearer the
-       bore keeps its depth in the exact check
+       This relaxes the exact check against judging every face. Over a skin thinner than
+       `tol.gouge`, removed material under the top lies within the skin of the bore, so its
+       depth by the rays' measure is under `tol.gouge`. Over a thicker skin the bore counts its
+       depth, and at one height a point's depth in the tool never falls toward the tool's axis.
+       So with the tool's axis inside the bore, the bore's top edge between a band point and
+       that axis is at least as deep as the band point. With the axis outside the bore the
+       argument does not hold, and the band is the Z rays' alone, as the ring's end face is
        (`only_the_thread_end_face_over_the_skin_band_is_left_to_the_rays`,
        `a_removal_under_the_thread_end_over_the_skin_band_is_judged_by_the_rays`).
      - A move whose kept value passes `tol.gouge` is a `gouge`; one past

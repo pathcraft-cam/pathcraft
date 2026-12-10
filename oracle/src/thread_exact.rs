@@ -23,11 +23,17 @@
 //!   thread's end as much as the ring's is, and the groove opens through it. Only horizontal
 //!   triangles at exactly those heights count; a floor or a step anywhere else is judged by
 //!   its depth. This leaves less to the exact check than judging every face would, and what it
-//!   leaves cannot hide a gouge the exact check alone would see: over a skin thinner than
+//!   leaves cannot hide a gouge the exact check alone would see. Over a skin thinner than
 //!   `tol.gouge` every removed point under the top lies within the skin of the bore, under
-//!   `tol.gouge` by the rays' measure; over a thicker one the band's removal lies under the Z
-//!   rays' own face, judged by them, and the top nearer the bore (outside the band) keeps its
-//!   depth here. No G-code plunge can cut the band alone, so its limit is tested on the rays
+//!   `tol.gouge` by the rays' measure. Over a thicker one the bore is no skin triangle and
+//!   counts its depth, and at one height a point's depth in the tool never falls toward the
+//!   tool's axis (the section is the region under `ρ_U(h)`: shifting the nearest point outside
+//!   it outward keeps it outside, at the same distance). So with the tool's axis inside the
+//!   bore, the bore's top edge on the segment from a band point toward that axis lies at least
+//!   as deep as the band point, and is judged. With the axis outside the bore the argument
+//!   does not hold, and the band is the Z rays' alone, as the ring's end face is (and was on
+//!   main). An upward ledge at `z_lo`
+//!   (material below, outside the Z range) is the same plane and the same argument. No G-code plunge can cut the band alone, so its limit is tested on the rays
 //!   with a synthetic removal (`a_removal_under_the_thread_end_over_the_skin_band_is_judged_by_the_rays`).
 //! * **The witness** (issues #494, #512). A drilled bore a little inside an internal thread's
 //!   minor diameter (outside an external one's major) leaves a skin of material the groove
@@ -1096,10 +1102,10 @@ fn witness(sk: &Skin, tm: &TriMove, p: [f64; 3], d: f64, q: [f64; 3], budget: &m
 
 /// The prune of a skin cell `c ± h` whose move holds the certificate (module docs, "The
 /// witness"): every value in it is at most `max(s, band)`, `s` the skin's thickness over
-/// `cos β` there, when the whole cell lies in the skin; else `None`. The cell's image lies in
-/// the convex hull of its corners: its radii between the hull's distance from the axis and the
-/// farthest corner, its heights between theirs, and `cos β` within its centre's less the
-/// hull's radius over the least radius (the radial direction turns by at most that).
+/// `cos β` there, when every point of the cell lies in the skin and has a witness
+/// ([`Skin::holds`]); else `None`, and the cell keeps its depth's bound. The cell's image lies
+/// in the convex hull of its corners: its radii between the hull's distance from the axis and
+/// the farthest corner, its heights between theirs.
 fn skin_cap(sk: &Skin, tm: &TriMove, c: [f64; 2], h: [f64; 2]) -> Option<f64> {
     let corners = [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)]
         .map(|(i, j)| tm.at(c[0] + i * h[0], c[1] + j * h[1]));
@@ -1122,10 +1128,16 @@ fn skin_cap(sk: &Skin, tm: &TriMove, c: [f64; 2], h: [f64; 2]) -> Option<f64> {
         .iter()
         .map(|p| hypot(hypot(p[0] - mid[0], p[1] - mid[1]), p[2] - mid[2]))
         .fold(0.0, f64::max);
-    let cos = sk.cos_at(mid) - spread / rmin;
-    if cos.is_nan() || cos < SKIN_COS {
+    // Every point of the cell must be one `holds` gives a witness (review of #512, S5): the
+    // face's radial component, `inward·r̂`, changes by at most `|inward_xy|·spread/rmin` (the
+    // radial direction turns by at most `spread/rmin`), so its least over the cell is at least
+    // `face`. The line's component is the face's over `|inward_xy|`.
+    let flat = hypot(sk.inward.x, sk.inward.y);
+    let face = sk.face_cos(mid) - flat * spread / rmin;
+    if face.is_nan() || face < SKIN_COS || flat.is_nan() || flat <= 0.0 {
         return None;
     }
+    let cos = face / flat;
     let (r1, r2) = (0.5 * t.minor_d(), 0.5 * t.major_d);
     // The farthest a skin sample lies along the line. Inward from an internal thread's bore
     // the radius grows at least `cos β` per mm (`r(t)² = r² + 2rt·cos β + t² ≥ (r + t cos β)²`),

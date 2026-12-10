@@ -627,3 +627,118 @@ fn only_the_thread_end_face_over_the_skin_band_is_left_to_the_rays() {
         assert_eq!(best.is_some_and(|b| b.0 > 0.01), kept, "{z}: {best:?}");
     }
 }
+
+/// The cap prunes only points that have a witness (review of #512, S5). A facet in the band at
+/// z = −1.5, its normal 59° from the horizontal and turned off the radial so that the face's
+/// radial component crosses `SKIN_COS` inside it: some of its points have a witness and some
+/// count their depth. Wherever the cap prunes a cell, every point sampled in it has a witness;
+/// and a flat crest 0.015 mm into the facet, with the certificate holding, is a gouge by the
+/// depth of the points that have none.
+#[test]
+fn the_cap_prunes_only_points_with_a_witness() {
+    let t = [spec()];
+    let r1 = 0.5 * t[0].minor_d();
+    let rp = r1 - 0.005;
+    let p = Vec3::new(rp, 0.0, -1.5);
+    let tilt = m::deg_to_rad(59.0);
+    // The radial component at the centroid a hair over 1/2.
+    let phi = m::acos(0.50005 / m::cos(tilt));
+    let inward = Vec3::new(
+        m::cos(tilt) * m::cos(phi),
+        m::cos(tilt) * m::sin(phi),
+        m::sin(tilt),
+    );
+    // Two directions in the facet's plane, and a triangle about p 0.008 mm across.
+    let u = inward.cross(Vec3::new(0.0, 0.0, 1.0));
+    let u = u * (1.0 / u.length());
+    let w = inward.cross(u);
+    let a = 0.004;
+    let mut tri = [p + u * a, p + w * a, p - u * a - w * a];
+    // Outward normal −inward: (b − a) × (c − a) must point along −inward.
+    if (tri[1] - tri[0]).cross(tri[2] - tri[0]).dot(inward) > 0.0 {
+        tri.swap(1, 2);
+    }
+    let shape = mill(Some(0.125), None, 1, None);
+    let section = Section::new(&shape);
+    let c0 = 0.0625 + 0.6 * m::tan(std::f64::consts::PI / 6.0);
+    let q = [rp + 0.015 - 1.6, 0.0, -1.5 - c0];
+    let bvh = solid_box(Vec3::new(rp, -1.0, -3.0), Vec3::new(rp + 1.0, 1.0, 0.0));
+    let mut sk = some(Skin::of(&tri, &t, 0.01));
+    sk.certified = true;
+    let pr = TriMove {
+        tri,
+        tip: Tip {
+            path: MillPath::Line(q, q),
+        },
+        section: &section,
+        threads: &t,
+        bvh: &bvh,
+        reach: 2.0,
+        skin: Some(sk),
+        end: None,
+    };
+    // The facet straddles the threshold.
+    let held: Vec<bool> = tri.iter().map(|v| sk.holds([v.x, v.y, v.z])).collect();
+    assert!(held.contains(&true) && held.contains(&false), "{held:?}");
+    for n in [1, 2, 4, 8, 16, 32] {
+        let h = 0.5 / f64::from(n);
+        for i in 0..n {
+            for j in 0..n {
+                let c = [(2 * i + 1) as f64 * h, (2 * j + 1) as f64 * h];
+                if skin_cap(&sk, &pr, c, [h, h]).is_none() {
+                    continue;
+                }
+                for k in 0..=4 {
+                    for l in 0..=4 {
+                        let x = [
+                            c[0] - h + f64::from(k) * 0.5 * h,
+                            c[1] - h + f64::from(l) * 0.5 * h,
+                        ];
+                        assert!(sk.holds(pr.point(x)), "{n} {c:?} {x:?}");
+                    }
+                }
+            }
+        }
+    }
+    let mut best = None;
+    let mut budget = MOVE_EVALS;
+    assert!(search(&pr, 0.0, 0.01, &mut best, &mut budget));
+    assert!(best.is_some_and(|b| b.0 > 0.01), "{best:?}");
+}
+
+/// An upward ledge at the thread's bottom, `z_lo` (material below, outside the Z range), is an
+/// end face too (review of #512, nit): a horizontal triangle facing up at z = −3 over the skin
+/// band is left to the rays; the same triangle a hair above `z_lo` is not.
+#[test]
+fn an_upward_ledge_at_the_threads_bottom_is_an_end_face() {
+    let t = [spec()];
+    let r1 = 0.5 * t[0].minor_d();
+    let ledge = |z: f64| {
+        [
+            Vec3::new(r1 - 0.01, -0.1, z),
+            Vec3::new(r1 - 0.002, -0.1, z),
+            Vec3::new(r1 - 0.006, 0.1, z),
+        ]
+    };
+    let at = ledge(-3.0);
+    // Facing up: its outward normal is +Z.
+    assert!((at[1] - at[0]).cross(at[2] - at[0]).z > 0.0);
+    assert!(end_face(&at, &t, 0.01).is_some());
+    assert!(end_face(&ledge(-3.0 + 1e-6), &t, 0.01).is_none());
+    let shape = mill(Some(0.125), None, 1, None);
+    let section = Section::new(&shape);
+    let bvh = solid_box(Vec3::new(r1 - 0.01, -0.1, -4.0), Vec3::new(r1, 0.1, -3.0));
+    let pr = TriMove {
+        tri: at,
+        tip: Tip {
+            path: MillPath::Line([0.0; 3], [0.0; 3]),
+        },
+        section: &section,
+        threads: &t,
+        bvh: &bvh,
+        reach: 2.0,
+        skin: None,
+        end: end_face(&at, &t, 0.01),
+    };
+    assert!(pr.kept_u([0.5, 0.5]).is_none());
+}

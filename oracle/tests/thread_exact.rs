@@ -680,3 +680,117 @@ fn a_removal_under_the_thread_end_over_the_skin_band_is_judged_by_the_rays() {
         assert_eq!(r.gouges.contains_key(&2), gouge, "{depth}: {:?}", r.gouges);
     }
 }
+
+/// A boss of radius `r` about the axis, from −DEPTH to 0 (a circumscribed 256-gon).
+fn boss(r: f64) -> Mesh {
+    let n = 256usize;
+    let rc = r / m::cos(PI / n as f64);
+    let mut verts = Vec::new();
+    for z in [0.0, -DEPTH] {
+        for k in 0..n {
+            let th = TAU * k as f64 / n as f64;
+            verts.push(Vec3::new(CX + rc * m::cos(th), CY + rc * m::sin(th), z));
+        }
+    }
+    verts.push(Vec3::new(CX, CY, 0.0));
+    verts.push(Vec3::new(CX, CY, -DEPTH));
+    let (top, bot, tc, bc) = (0, n, 2 * n, 2 * n + 1);
+    let q = |a: usize| a as u32;
+    let mut tris: Vec<[u32; 3]> = Vec::new();
+    for k in 0..n {
+        let k1 = (k + 1) % n;
+        tris.push([q(bot + k), q(bot + k1), q(top + k1)]);
+        tris.push([q(bot + k), q(top + k1), q(top + k)]);
+        tris.push([q(tc), q(top + k), q(top + k1)]);
+        tris.push([q(bc), q(bot + k1), q(bot + k)]);
+    }
+    Mesh::new(verts, tris).unwrap()
+}
+
+/// The exact check's blamed moves and whether it passed its budget, for `paths` of the tool
+/// `tool` against the external M6×1 thread on a boss 0.0087 mm outside its major radius (the
+/// external side of #447's skin).
+fn on_boss(tool: pathcraft_oracle::thread::MillShape, paths: &[MillPath]) -> (Vec<u32>, bool) {
+    let tol = tolerances();
+    let ext = ThreadSpec {
+        kind: ThreadKind::External,
+        ..m6()
+    };
+    let mills = BTreeMap::from([(2, tool)]);
+    let moves: Vec<MillMove> = paths
+        .iter()
+        .enumerate()
+        .map(|(i, path)| MillMove {
+            tool: 2,
+            path: *path,
+            tag: i as u32 + 1,
+        })
+        .collect();
+    let bvh = Bvh::new(&boss(0.5 * ext.major_d + 0.0087));
+    let exact = exact_gouges(
+        &mills,
+        &moves,
+        &BTreeSet::new(),
+        &[ext],
+        &bvh,
+        tol.gouge_mm,
+        &Cancel::never(),
+    )
+    .unwrap();
+    (
+        exact.gouges.keys().copied().collect(),
+        exact.unsupported.is_none(),
+    )
+}
+
+/// The external side of the skin (review of #512, S6): on a boss 0.0087 mm outside an external
+/// M6's major radius, a sharp tooth pushed radially in to the crest (the major flat at θ = 0,
+/// z = −1.5) `push` past the major radius is reported at 0.012 and not at 0.0105, as on main;
+/// a correct helix through the skin (the M6 mill's tooth on the root's middle, one turn) is
+/// no gouge, where main reports the skin.
+#[test]
+fn the_external_skin_is_judged_as_the_internal_one() {
+    let r2 = 3.0;
+    let sharp = MillData {
+        d: 3.2,
+        form_angle: 60.0,
+        crest_flat: Some(0.0),
+        crest_r: None,
+        teeth: 1,
+        pitch: None,
+        neck_d: 2.0,
+        neck_len: 15.0,
+        shank_d: 4.0,
+    }
+    .shape()
+    .unwrap();
+    let tip = -1.5 - 0.6 * m::tan(PI / 6.0);
+    let far = CX + r2 + 1.7;
+    for (push, reported) in [(0.012, true), (0.0105, false)] {
+        let end = CX + r2 - push + 1.6;
+        let paths = [
+            MillPath::Line([far, CY, tip], [end, CY, tip]),
+            MillPath::Line([end, CY, tip], [far, CY, tip]),
+        ];
+        let (exact, ok) = on_boss(sharp.clone(), &paths);
+        assert!(ok, "{push}: passed its budget");
+        assert_eq!(exact.contains(&1), reported, "{push}: {exact:?}");
+    }
+    let r1 = 0.5 * m6().minor_d();
+    let c0 = 0.0625 + 0.6 * m::tan(PI / 6.0);
+    let helix = MillPath::Helix(
+        Helix {
+            cx: CX,
+            cy: CY,
+            e: r1 + 1.6,
+            alpha0: 0.0,
+            sweep: TAU,
+            z0: -2.0 - c0,
+            k: 1.0 / TAU,
+        },
+        0.0,
+    );
+    let (exact, ok) = on_boss(m6_mill(), &[helix]);
+    assert!(ok, "passed its budget");
+    assert!(exact.is_empty(), "{exact:?}");
+}
