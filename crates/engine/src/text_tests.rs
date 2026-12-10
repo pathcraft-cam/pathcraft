@@ -264,3 +264,40 @@ fn the_plan_is_kept_until_the_text_or_its_font_changes() {
     assert_eq!(again(&mut ctx), 1, "the font changed");
     assert_ne!(h.0.borrow()["out.nc"], first);
 }
+
+/// Engraved text reads no part (the lead's review of #509): in a job whose only part is the
+/// plate, the text operation's part is none wherever one is looked up (`Job::operation_part`,
+/// the strategy's context, the parts a setup machines), and every cut lies on the text, none on
+/// the plate's outline.
+#[test]
+fn text_in_a_one_part_job_never_reads_or_engraves_that_part() {
+    let h = host(text(), &[("test.svg", font())]);
+    let m = Machine::from_json(MACHINE).unwrap();
+    let job_text = String::from_utf8(h.0.borrow()["t/job.json"].clone()).unwrap();
+    let job =
+        pathcraft_job::Job::from_json(&job_text, &BTreeMap::from([(m.id.clone(), m)])).unwrap();
+    assert_eq!(job.parts.len(), 1);
+    let s = &job.setups[0];
+    let op = &s.operations[0];
+    assert_eq!(job.operation_part(op), None);
+    assert!(crate::nesting::machined(&job, s).is_empty());
+    let bbox = |_: &str| -> Option<pathcraft_geom::Aabb3> {
+        Some(pathcraft_geom::Aabb3 {
+            min: Vec3::new(0.0, 0.0, 0.0),
+            max: Vec3::new(50.0, 30.0, 4.7),
+        })
+    };
+    let c = pathcraft_strategy::Context::from_job(&job, 0, 0, &bbox).unwrap();
+    assert_eq!(c.part_top, None);
+    let v = run(&h, Some("fonts")).unwrap_or_else(|e| panic!("{e}: {:?}", e.diagnostics));
+    assert_eq!(v["value"]["report"]["pass"], json!(true));
+    let program = String::from_utf8(h.0.borrow()["out.nc"].clone()).unwrap();
+    let pts = cut_points(&program);
+    assert!(!pts.is_empty());
+    for (x, y) in pts {
+        assert!(
+            (15.0 - 1e-6..=35.0 + 1e-6).contains(&x) && (10.0 - 1e-6..=17.0 + 1e-6).contains(&y),
+            "a cut at ({x}, {y}) off the text"
+        );
+    }
+}

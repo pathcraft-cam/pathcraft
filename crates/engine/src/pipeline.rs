@@ -1032,15 +1032,7 @@ pub(crate) fn op_part<'a>(
     job: &'a pathcraft_job::Job,
     op: &'a pathcraft_job::Operation,
 ) -> Option<&'a str> {
-    if op.geometry.text.is_some() {
-        // Engraved text reads no part (D78).
-        return None;
-    }
-    match (&op.geometry.part, job.parts.as_slice()) {
-        (Some(id), _) => Some(id.as_str()),
-        (None, [only]) => Some(only.id.as_str()),
-        _ => None,
-    }
+    job.operation_part(op)
 }
 
 /// A drawing's curves moved into the workpiece frame (XY by minus the WCS origin); `None` for a

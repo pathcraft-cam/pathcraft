@@ -4120,18 +4120,48 @@ fn the_engraved_barrel_model_holds_the_grooves() {
     );
 }
 
-/// What `36-engrave-text`'s model catches: the line laid out wrong (each letter planned by the
-/// engine's layout, not the model's arithmetic) cuts where the model has no groove, a gouge, as
-/// does a line cut too deep. The job as it is passes (`goldens_match`, the floors).
+/// `program` cut down to its first stroke: its preamble, the move over the stroke's start, the
+/// plunge, the stroke's first cut, the retract and the end. The oracle's exact check of a
+/// gouging cone takes seconds a move, so a fault is judged on one stroke, as
+/// [`c22_engrave_plate_faults_are_gouges`] does.
+fn first_stroke(program: &str) -> String {
+    let lines: Vec<&str> = program.lines().collect();
+    let start = lines.iter().position(|l| l.starts_with("G0 X")).unwrap();
+    let plunge = start
+        + lines[start..]
+            .iter()
+            .position(|l| l.starts_with("G1 Z-"))
+            .unwrap();
+    let cut = plunge + 1;
+    assert!(
+        lines[cut].starts_with("G1 X") || lines[cut].starts_with("G1 Y"),
+        "{program}"
+    );
+    let mut out: String = lines[..=cut].iter().map(|l| format!("{l}\n")).collect();
+    out.push_str("G1 Z0 F150\nG0 Z5\nM5\nM9\nM30\n");
+    out
+}
+
+/// What `36-engrave-text`'s model catches: the line laid out otherwise (planned by the engine's
+/// layout, not the model's arithmetic) cuts where the model has no groove, a gouge, as does a
+/// line cut too deep; each judged on its program's first stroke, the bar of the first `T`. The
+/// same stroke of the job as it is passes, and so does its whole program.
 #[test]
 fn c36_engrave_text_faults_are_gouges() {
     use crate::corpus_3d_tests::job_value;
     let good = case(&ENTRIES_TEXT[0]);
-    let r = pathcraft_oracle::verify_sequence(&good.files, &good.input);
-    assert!(r.pass, "{:?}", blocks(&r));
-    assert_eq!(r.count(oc::GOUGE), 0);
-    // A layout fault: the job's text changed, so the engine lays it out (and plans and posts it)
-    // otherwise; the oracle judges the program against the unchanged model.
+    let whole = pathcraft_oracle::verify_sequence(&good.files, &good.input);
+    assert!(whole.pass, "{:?}", blocks(&whole));
+    let program = |c: &Case| String::from_utf8(c.files[0].text.clone()).unwrap();
+    let on_text = verify_with(&good, 0, &first_stroke(&program(&good)));
+    assert_eq!(on_text.count(oc::GOUGE), 0, "{:?}", blocks(&on_text));
+    let gouged = |what: &str, text: &str| {
+        let r = verify_with(&good, 0, text);
+        assert!(!r.pass, "{what} passes");
+        assert!(r.count(oc::GOUGE) > 0, "{what}: {:?}", blocks(&r));
+    };
+    // A layout fault: the job's text changed, so the engine lays it out, plans and posts it
+    // otherwise; the oracle judges the stroke against the unchanged model.
     let laid_out = |what: &str, edit: &dyn Fn(&mut Value)| {
         let mut job = job_value(ENTRIES_TEXT[0].name);
         edit(&mut job["setups"][0]["operations"][0]["geometry"]["text"]);
@@ -4143,26 +4173,18 @@ fn c36_engrave_text_faults_are_gouges() {
                 session: false,
             },
         );
-        let r = pathcraft_oracle::verify_sequence(&c.files, &good.input);
-        assert!(!r.pass, "{what} passes");
-        assert!(r.count(oc::GOUGE) > 0, "{what}: {:?}", blocks(&r));
+        gouged(what, &first_stroke(&program(&c)));
     };
+    laid_out("the line 0.05 mm up", &|t| t["at"][1] = json!(7.05));
     laid_out("the line 0.05 mm to the right", &|t| {
         t["at"][0] = json!(20.05)
     });
-    laid_out("the baseline 0.05 mm up", &|t| t["at"][1] = json!(7.05));
     laid_out("capitals 6.1 mm tall", &|t| t["size"] = json!(6.1));
     laid_out("letters 0.65 mm apart", &|t| t["spacing"] = json!(0.65));
     laid_out("the line left-aligned", &|t| t["align"] = json!("left"));
     laid_out("another word", &|t| t["content"] = json!("TEXE"));
-    // Too deep: the program's depth words 0.05 mm lower.
-    let deep = String::from_utf8(good.files[0].text.clone())
-        .unwrap()
-        .replace("Z-0.2 ", "Z-0.25 ");
-    let r = verify_with(&good, 0, &deep);
-    assert!(
-        !r.pass && r.count(oc::GOUGE) > 0,
-        "too deep: {:?}",
-        blocks(&r)
+    gouged(
+        "the stroke 0.05 mm too deep",
+        &first_stroke(&program(&good)).replace("G1 Z-0.2 ", "G1 Z-0.25 "),
     );
 }

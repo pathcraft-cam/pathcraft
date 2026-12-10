@@ -503,8 +503,12 @@ impl Job {
         }
     }
 
-    /// The id of the part an operation reads: its `geometry.part`, or the job's only part.
-    fn operation_part<'a>(&'a self, op: &'a Operation) -> Option<&'a str> {
+    /// The id of the part an operation reads: its `geometry.part`, or the job's only part;
+    /// none for engraved text (`geometry.text`, D78), which reads no part.
+    pub fn operation_part<'a>(&'a self, op: &'a Operation) -> Option<&'a str> {
+        if op.geometry.text.is_some() {
+            return None;
+        }
         match (&op.geometry.part, self.parts.as_slice()) {
             (Some(id), _) => Some(id.as_str()),
             (None, [only]) => Some(only.id.as_str()),
