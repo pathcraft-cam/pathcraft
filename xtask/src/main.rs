@@ -48,11 +48,16 @@ commands:
                    threads only (D111): CI's pull request check, while the merge queue
                    runs the full set; --part runs
                    one of four parts that together are every gate but cargo deny, for
-                   parallel CI jobs (D96): checks (fmt, clippy, layers, wasm-check, assets,
-                   attribution, docs, site --check), test, golden, corpus (floors --check,
-                   verify-corpus, step-corpus); test-a, test-b and test-c are `test` again in
-                   three parts by test binary, each binary in exactly one: test-a and test-b
-                   run the integration tests they name, test-c everything else
+                   parallel CI jobs (D96): checks (fmt, clippy, consistency, layers,
+                   wasm-check, assets, attribution, docs, site --check), test, golden,
+                   corpus (floors --check, verify-corpus, step-corpus); test-a, test-b and
+                   test-c are `test` again in three parts by test binary, each binary in
+                   exactly one: test-a and test-b run the integration tests they name,
+                   test-c everything else
+  consistency      the tests that check one crate's tables against another's (report codes,
+                   commands, subcommands, the user guide's labels and command lines, the job
+                   format's enums), by name; a renamed test fails the gate instead of
+                   dropping out
   layers           crate layer rules, licence fields and lint headers (architecture §2)
   wasm-check       build the L0–L5 and L4½ crates for wasm32-unknown-unknown (§11), with
                    the optional features the gates check (`nest`)
@@ -133,6 +138,7 @@ fn main() -> ExitCode {
             Ok(part) => ci(has(&args, "--no-deny"), has(&args, "--quick"), part),
             Err(e) => Err(e),
         },
+        Some("consistency") => workspace_root().and_then(|root| consistency(&root)),
         Some("layers") => workspace_root().and_then(|root| layers(&root)),
         Some("wasm-check") => workspace_root().and_then(|root| wasm_check(&root)),
         Some("assets") => workspace_root().and_then(|root| assets(&root)),
@@ -526,6 +532,7 @@ fn roadmap(root: &Path) -> Result<(), String> {
 const CI_GATES: &[&str] = &[
     "fmt",
     "clippy",
+    "consistency",
     "test",
     "layers",
     "wasm-check",
@@ -549,6 +556,7 @@ const CI_PARTS: &[(&str, &[&str])] = &[
         &[
             "fmt",
             "clippy",
+            "consistency",
             "layers",
             "wasm-check",
             "assets",
@@ -815,6 +823,7 @@ fn ci(no_deny: bool, quick: bool, part: Option<&str>) -> Result<(), String> {
                     ))
                 }
             }),
+            "consistency" => consistency(&root),
             "layers" => layers(&root),
             "wasm-check" => wasm_check(&root),
             "assets" => assets(&root),
@@ -852,6 +861,128 @@ fn ci(no_deny: bool, quick: bool, part: Option<&str>) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("ci: failed: {}", failed.join(", ")))
+    }
+}
+
+/// The `consistency` gate: the tests that check tables in one crate against those of another
+/// (every report code has an explanation and a sentence in the app, every command is documented
+/// and its examples run, every subcommand and guide label names a real one, every enum the job
+/// format has has words in the app, every command line of the user guide runs and answers as
+/// the guide says). All but the guide's command lines finish in seconds, and those take about
+/// 25 s; the quick check of a pull request runs them, so a batch of the merge queue does not fail
+/// on them alone. The full `test` gate runs them again. Each entry is a package, its test target and the tests, by exact name.
+/// The engine's entry is built as the `golden` gate builds it, so the two share one build.
+const CONSISTENCY_TESTS: &[(&str, &str, &[&str])] = &[
+    (
+        "pathcraft-engine",
+        "--lib",
+        &[
+            "corpus_tests::every_part_names_every_other_dialect",
+            "explain_tests::every_code_has_an_explanation",
+            "explain_tests::explanations_are_unique_and_complete",
+            "explain_tests::messages_read_in_plain_words",
+            "tests::documented_examples_run",
+            "tests::every_command_is_fully_documented",
+            "tests::every_command_survives_empty_and_garbage_params",
+        ],
+    ),
+    (
+        "pathcraft-ui-egui",
+        "--lib",
+        &[
+            "context_menu_tests::every_entry_is_an_action_with_a_home",
+            "findings::tests::every_oracle_finding_has_a_sentence_for_the_part",
+            "labels::tests::every_coordinate_origin_has_words",
+            "labels::tests::every_cut_direction_and_profile_side_has_words",
+            "labels::tests::every_cutter_has_words",
+            "labels::tests::every_drill_cycle_has_words",
+            "labels::tests::every_entry_lead_and_retract_has_words",
+            "labels::tests::every_geometry_selection_has_words",
+            "labels::tests::every_material_has_words",
+            "labels::tests::every_operation_kind_has_words",
+            "labels::tests::every_pattern_has_words",
+            "labels::tests::every_stock_shape_workholding_and_clearance_has_words",
+            "labels::tests::every_tool_axis_kind_has_words",
+            "labels::tests::every_unit_and_part_format_has_words",
+            "labels::tests::every_work_offset_has_words",
+            "messages::tests::the_shells_codes_are_explained",
+            "ribbon_tests::every_ribbon_button_says_what_it_does_and_which_commands_it_runs",
+        ],
+    ),
+    (
+        "pathcraft-mcp",
+        "--lib",
+        &["tests::tool_names_round_trip_for_every_registry_id"],
+    ),
+    (
+        "pathcraft-cli",
+        "--bins",
+        &[
+            "tests::every_subcommand_maps_to_a_registry_id",
+            "tests::mcp_is_a_front_end_not_a_registry_command",
+        ],
+    ),
+    (
+        "pathcraft-cli",
+        "--test=user_guide",
+        &[
+            "every_app_label_of_the_guide_is_in_the_app",
+            "every_command_line_of_the_guide_runs",
+            "the_guide_has_its_pages",
+        ],
+    ),
+];
+
+/// The names of `want` that a test binary's `--list` output does not list as a test: a test of
+/// [`CONSISTENCY_TESTS`] that was renamed or removed, which `--exact` would skip unseen.
+fn unlisted<'a>(listed: &str, want: &[&'a str]) -> Vec<&'a str> {
+    let tests: std::collections::BTreeSet<&str> = listed
+        .lines()
+        .filter_map(|l| l.strip_suffix(": test"))
+        .collect();
+    want.iter()
+        .copied()
+        .filter(|w| !tests.contains(w))
+        .collect()
+}
+
+/// Runs [`CONSISTENCY_TESTS`]: per entry, lists the binary's tests and fails if one named is not
+/// there, then runs the named ones. Every entry runs, so one failure does not hide another.
+fn consistency(root: &Path) -> Result<(), String> {
+    let mut failed = Vec::new();
+    for (package, target, tests) in CONSISTENCY_TESTS {
+        let base = || {
+            let mut cmd = cargo();
+            cmd.args(["test", "--locked", "--package", package, target, "--"]);
+            cmd
+        };
+        let mut list = base();
+        list.args(["--list", "--format", "terse"]);
+        let missing = match output(root, list) {
+            Ok(listed) => unlisted(&listed, tests),
+            Err(e) => {
+                failed.push(format!("{package} {target}: {e}"));
+                continue;
+            }
+        };
+        if !missing.is_empty() {
+            failed.push(format!(
+                "{package} {target} has no test {} (renamed? update CONSISTENCY_TESTS)",
+                missing.join(", ")
+            ));
+            continue;
+        }
+        let mut cmd = base();
+        cmd.args(*tests);
+        cmd.arg("--exact");
+        if let Err(e) = run(root, cmd) {
+            failed.push(format!("{package} {target}: {e}"));
+        }
+    }
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(failed.join("\n"))
     }
 }
 
@@ -1584,6 +1715,48 @@ mod tests {
         assert_eq!(flag_value(&args(&["ci", "--no-deny"]), "--part"), Ok(None));
         assert!(flag_value(&args(&["ci", "--part"]), "--part").is_err());
         assert!(flag_value(&args(&["ci", "--part", "--quick"]), "--part").is_err());
+    }
+
+    #[test]
+    fn a_consistency_test_that_is_not_listed_is_named() {
+        let listed = "explain_tests::every_code_has_an_explanation: test\n\
+                      explain_tests: module\n\
+                      tests::documented_examples_run: test\n\
+                      tests::documented_examples_run_twice: test\n";
+        assert!(
+            unlisted(
+                listed,
+                &[
+                    "explain_tests::every_code_has_an_explanation",
+                    "tests::documented_examples_run"
+                ]
+            )
+            .is_empty()
+        );
+        // Renamed, a prefix of another test, a module: each is missing.
+        assert_eq!(
+            unlisted(
+                listed,
+                &[
+                    "explain_tests::every_code_has_an_explanatio",
+                    "tests::documented_examples",
+                    "explain_tests",
+                ]
+            ),
+            [
+                "explain_tests::every_code_has_an_explanatio",
+                "tests::documented_examples",
+                "explain_tests",
+            ]
+        );
+        // The gate names each test once, and every package of it is a workspace member.
+        for (package, _, tests) in CONSISTENCY_TESTS {
+            let mut sorted = tests.to_vec();
+            sorted.sort_unstable();
+            sorted.dedup();
+            assert_eq!(sorted.len(), tests.len(), "{package}");
+            assert!(!tests.is_empty(), "{package}");
+        }
     }
 
     fn names(list: &[&str]) -> Vec<String> {
