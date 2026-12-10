@@ -175,6 +175,43 @@ on fresh stock would let a rapid through remaining material pass as a move throu
    lets the cut arc lie inside the programmed one by up to that value (0.002 mm by default, at
    most 1 mm), and an `m6_macro` or `atc` moves the machine during M6. A stated arc tolerance
    (`Profile::arc_tolerance_mm`) above `tol.gouge` is `arc_tolerance`, a block (D94).
+
+   **The Smoothieware and Makera profiles** (`gcode::Profile::smoothieware`: stock Smoothieware
+   V1, CNC build, `grbl_mode` on; `gcode::Profile::makera`: Makera's branch of it on the Z1 and
+   Z1 Pro; D100, the values are the owner's). They hold what the controllers'
+   user documentation states and give an error for everything else; each rule's source is in
+   the `///` notes of the two functions, and the tests are `smoothieware_*` and `makera_*` in
+   `crates/gcode/src/tests.rs` and `oracle/tests/smoothieware.rs`. Sources, read 2026-12-09:
+   SMO ([gcode.md](gcode.md) §8) and its pages `/g2`, `/g3`, `/g28`, `/g30` and `/grbl-mode` on
+   smoothieware.org; Makera's code list, https://wiki.makera.com/en/supported-codes (written
+   for the Carvera; the Z1 firmware's README names it as its code list).
+
+   | Value | Smoothieware | Makera | Source and reason |
+   |---|---|---|---|
+   | Arc radius tolerance | **0.002 mm**, 0.0002 in | the same | The NIST value, as on the other profiles: neither documents a check of the end point's radius. |
+   | I/J/K | from the start point; G91.1 and G90.1 errors | the same | Both document "relative coordinates" and list no word for the mode. |
+   | Arc R word | read (`W-RARC` as on every profile) | error | Smoothieware V1 documents it (V2 refuses it); Makera's page does not have it. |
+   | Arc P word (turns) | error | error | Not documented. |
+   | Motion word | G0, G1, G2 or G3 in every motion block | the same | Smoothieware: G2/G3 "not modal", and a line under a modal code needs a leading space. Makera's page drops the notes on modal motion. |
+   | F word | only in a G1/G2/G3 block | the same | F on G0 "is remembered by subsequent commands" and G1 "takes the same F parameter": whether the two share one value is not stated, and the readings differ for a G1 after a `G0 … F`. |
+   | Comments | `;` to the end of the line; a parenthesis is an error, and after the program end it is unread words (`W-AFTEREND`); no `MSG` message | the same | Smoothieware documents `;` alone. Makera's page says nothing about comments: `;` is read on the strength of Smoothieware's page [J]. |
+   | Case, N numbers, `%` | uppercase only; N and `%` errors | the same | "Lowercase is reserved for commands"; N and `%` are not documented. |
+   | Program end | no end word is read: M2 is not listed, and **M30 is an error** ("Delete file from SD card"). A file ends without an end word: its text simply ends (D101). | **M30** ("End of the program, no action"); M2 an error | Documented. |
+   | G94 | read | error | Listed by Smoothieware only. |
+   | WCS | G54–G59.3 | G54; the others errors | As listed. |
+   | Coolant | M9; M7 and M8 errors | M7 ("Starts the airflow", read as the mist output) and M9; M8 an error | As listed. |
+   | G4 | P in seconds | P in seconds | Smoothieware: seconds "in grbl mode", which the profile assumes; Makera: `P<seconds>`. |
+   | G28 | `W-G28` (a block finding), G28.1 too | `W-G28`; G28.1 an error | It parks or homes by `grbl_mode` (Smoothieware) or goes to a "clearance position" (Makera). |
+   | G30, G53, T, M6 | errors | errors | G30 probes. G53 acts on "the directly following G0/G1", which may be the next line. T selects the tool "for the commands that follow" and "is not compatible with the G-code spec". M6 is not listed by Smoothieware; Makera lists it for the Carvera's tool magazine, and what it does on a Z1 is not documented. |
+   | G40, G49, G80, G93, G95, G61, G61.1, G64, G98/G99, M0, M1, M4, M60 | errors | errors | Not listed. A Smoothieware preamble carries neither G40 nor G80 (D102). |
+   | Units before G20/G21 | mm, with `W-NOUNITS` (a block finding) | the same | Documented start-up state. |
+   | Line length warning | 70 characters | 70 characters | Not documented; PathCraft's output limit [J]. |
+   | The controllers' own codes (G10, G29–G33, G38.x, G43.2, G92.x, M17–M999 of the printer, laser, probe and machine functions), console commands | errors | errors | Unknown codes, as on every profile. |
+
+   Assumptions about the machine the profiles cannot see: the controller cuts an arc as line
+   segments within a configured accuracy (Smoothieware V1's page names no setting or default;
+   Makera's says nothing), `grbl_mode` is on, and on a Makera machine no height map (G32) is
+   active, which would make the cut Z follow a probed surface.
 1b. **Forward kinematics** (`oracle::fk`, the oracle's own implementation). Every joint-space
    event becomes a `PoseSegment` (tool tip and axis in the workpiece frame). In v1 a move in
    which a rotary joint changes is the `block` finding `unsupported_axis_mode` (step 3), so this
