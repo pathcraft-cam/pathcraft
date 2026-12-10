@@ -20,14 +20,18 @@ use pathcraft_oracle::verify_threads;
 use pathcraft_tool::Cutter;
 use pathcraft_tool::Tool;
 use std::f64::consts::PI;
+use std::sync::OnceLock;
 
 const CX: f64 = 10.0;
 const CY: f64 = 10.0;
 
+/// The suite's thread length and plate thickness (mm), which keeps it short.
+const SHORT: f64 = 3.0;
+
 thread_local! {
-    /// The thread's length and the plate's thickness (mm): 3 mm keeps the suite short; the
-    /// full-length test sets 10 mm on its own thread.
-    static DEPTH: std::cell::Cell<f64> = const { std::cell::Cell::new(3.0) };
+    /// The thread's length and the plate's thickness (mm): [`SHORT`]; the full-length test sets
+    /// 10 mm on its own thread.
+    static DEPTH: std::cell::Cell<f64> = const { std::cell::Cell::new(SHORT) };
 }
 
 fn depth() -> f64 {
@@ -259,6 +263,42 @@ fn run_files(bore: &[String], thread: &[String], inp: &VerifyInput, spec: Thread
         .0
 }
 
+/// A report several tests judge, verified once: the oracle's report is a function of its input
+/// alone (`the_report_is_the_same_on_one_thread_and_on_four`), so each test reads the report it
+/// would have computed itself. Only for the suite's own thread length.
+fn shared(cell: &'static OnceLock<Report>, verify: impl FnOnce() -> Report) -> &'static Report {
+    assert_eq!(depth(), SHORT, "a shared report is the short thread's");
+    cell.get_or_init(verify)
+}
+
+/// The helix 0.0068 mm too wide, a gouge at every turn
+/// (`a_flank_gouge_past_the_limit_is_reported_at_each_turn`): its program and its report.
+fn too_wide() -> (Vec<String>, &'static Report) {
+    static REPORT: OnceLock<Report> = OnceLock::new();
+    let (e, z0, turns) = correct_start();
+    let prog = thread_program(e + 0.0068, 1.0, z0, turns, &[]);
+    let r = shared(&REPORT, || run(&prog, &setup()));
+    (prog, r)
+}
+
+/// Two turns of the correct helix, then out to the centre: the upper thread stays uncut.
+fn two_turns() -> &'static Report {
+    static REPORT: OnceLock<Report> = OnceLock::new();
+    let (e, z0, _) = correct_start();
+    shared(&REPORT, || {
+        run(&thread_program(e, 1.0, z0, 2, &[]), &setup())
+    })
+}
+
+/// [`nick_program`] with the nick: the program, the nick's line, the stepped-out position and
+/// the report.
+fn nicked() -> (Vec<String>, String, (f64, f64), &'static Report) {
+    static REPORT: OnceLock<Report> = OnceLock::new();
+    let (prog, inp, nick, at) = nick_program(true);
+    let r = shared(&REPORT, || run(&prog, &inp));
+    (prog, nick, at, r)
+}
+
 /// The 1-based lines of the thread program's helices.
 fn helix_lines(prog: &[String]) -> Vec<usize> {
     (1..=prog.len())
@@ -418,16 +458,15 @@ fn correct_internal_thread_passes() {
 #[test]
 fn a_flank_gouge_past_the_limit_is_reported_at_each_turn() {
     let (e, z0, turns) = correct_start();
-    let prog = thread_program(e + 0.0068, 1.0, z0, turns, &[]);
-    let r = run(&prog, &setup());
+    let (prog, r) = too_wide();
     assert!(!r.pass);
     assert_eq!(
-        lines_of(&r, code::GOUGE),
+        lines_of(r, code::GOUGE),
         helix_lines(&prog),
         "{:?}",
-        blocks(&r)
+        blocks(r)
     );
-    let d = deepest(&r);
+    let d = deepest(r);
     assert!((0.0104..0.0108).contains(&d), "{d}");
     let r = run(&thread_program(e + 0.0045, 1.0, z0, turns, &[]), &setup());
     assert!(r.pass, "{:?}", blocks(&r));
@@ -462,8 +501,8 @@ fn a_tooth_retracted_into_the_wall_above_is_reported_at_the_retract() {
     assert!(!r.pass);
     assert_eq!(lines_of(&r, code::GOUGE), vec![line_of(&prog, "G1 Z2")]);
     assert!(deepest(&r) > 0.3, "{}", deepest(&r));
-    let r = run(&thread_program(e, 1.0, z0, 2, &[]), &setup());
-    assert!(r.pass, "{:?}", blocks(&r));
+    let r = two_turns();
+    assert!(r.pass, "{:?}", blocks(r));
     assert_eq!(r.count(code::UNEXPECTED_LEFTOVER), 1);
 }
 
@@ -878,7 +917,7 @@ fn the_report_is_the_same_on_one_thread_and_on_four() {
 /// X and Y rays cross it and report the gouge at the step's line.
 #[test]
 fn a_sideways_nick_between_the_z_columns_is_reported_by_the_horizontal_rays() {
-    let (prog, inp, nick, (cx, cy)) = nick_program(true);
+    let (prog, nick, (cx, cy), r) = nicked();
     // No column centre lies where the nick is deeper than `tol.gouge`: inside the tooth's crest
     // disc at the stepped-out position and more than 0.01 mm beyond r₂ (the crescent's shallow
     // ends along the cylinder hold columns, but not deep enough to be a gouge).
@@ -894,15 +933,14 @@ fn a_sideways_nick_between_the_z_columns_is_reported_by_the_horizontal_rays() {
             );
         }
     }
-    let r = run(&prog, &inp);
     assert!(!r.pass);
     assert_eq!(
-        lines_of(&r, code::GOUGE),
+        lines_of(r, code::GOUGE),
         vec![line_of(&prog, &nick)],
         "{:?}",
-        blocks(&r)
+        blocks(r)
     );
-    let d = deepest(&r);
+    let d = deepest(r);
     assert!((0.0104..=0.0109).contains(&d), "{d}");
 }
 
@@ -947,9 +985,8 @@ fn nick_program(nick: bool) -> (Vec<String>, VerifyInput, String, (f64, f64)) {
 /// `a_ray_uncovers_every_cell_its_gouge_passes_the_limit_in` checks one ray's cells.)
 #[test]
 fn a_gouge_at_a_ring_edge_uncovers_every_column_it_reaches() {
-    let (prog, inp, nick, _) = nick_program(true);
-    let with = run(&prog, &inp);
-    assert_eq!(lines_of(&with, code::GOUGE), vec![line_of(&prog, &nick)]);
+    let (prog, nick, _, with) = nicked();
+    assert_eq!(lines_of(with, code::GOUGE), vec![line_of(&prog, &nick)]);
     let (prog, inp, _, _) = nick_program(false);
     let without = run(&prog, &inp);
     assert_eq!(without.count(code::GOUGE), 0, "{:?}", blocks(&without));
@@ -1001,12 +1038,11 @@ fn coverage_counts_no_region_cell_outside_the_stock() {
 /// ring's.
 #[test]
 fn coverage_and_leftover_area_count_every_column() {
-    let (e, z0, turns) = correct_start();
-    let r = run(&thread_program(e + 0.0068, 1.0, z0, turns, &[]), &setup());
+    let (_, r) = too_wide();
     assert!(r.count(code::GOUGE) > 0);
     assert!(r.metrics.coverage_pct < 100.0, "{}", r.metrics.coverage_pct);
-    let r = run(&thread_program(e, 1.0, z0, 2, &[]), &setup());
-    assert!(r.pass, "{:?}", blocks(&r));
+    let r = two_turns();
+    assert!(r.pass, "{:?}", blocks(r));
     let r1 = 0.5 * m6().minor_d();
     let ring = PI * (9.0 - r1 * r1);
     let area: f64 = r
