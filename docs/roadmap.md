@@ -1137,10 +1137,15 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 **Thread milling (`strategy::thread`)**
 
-- thread: the strategy refuses a thread mill whose flank overcut on the helix (oracle.md §2c)
-  exceeds the gouge tolerance, rather than leaving it to the verifier. A disc tooth in a helical
-  groove cuts past its own section on the flanks, more for a larger tooth on a smaller circle:
-  a crest of Ø 4.8 on an M6 × 1 circle of 0.6 mm cuts 0.027 mm past it, Ø 3.2 on 1.4 mm 0.007 mm.
+- thread: the strategy computes the flank interference of its helix and refuses a thread mill
+  whose interference exceeds a strategy constant (proposed 0.008 mm, under the verifier's gouge
+  tolerance), rather than leaving it to the verifier. A disc tooth in a helical groove cuts past
+  its own section on the flanks, more for a larger tooth on a smaller circle. The interference
+  peaks where the tooth reaches full depth, and by screw invariance it is the depth of one tool
+  pose against the thread's wall over (θ, s), a two-dimensional maximum; a half-circle lead or a
+  radial entry reaches no deeper than the helix. Measured on M6 × 1 (the 2-D meridian depth of
+  the ISO 68-1 nut into the tool's solid of revolution): a crest of Ø 4.8 on a circle of 0.6 mm
+  0.027 mm, Ø 3.2 on 1.4 mm 0.0072 mm, Ø 2.4 on 1.8 mm 0.0042 mm.
 
 **Desktop UI, engine and front ends**
 
