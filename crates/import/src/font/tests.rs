@@ -322,3 +322,24 @@ fn malformed_hershey_fonts_are_errors() {
         Err(FontError::TooLarge { .. })
     ));
 }
+
+/// `size` is the cap height, in both formats and at every size: the top of `H` stands `size`
+/// mm above the baseline through `at` (not the em height, not the ascent).
+#[test]
+fn the_cap_height_is_the_size() {
+    let svg = svg_font::read(svg_font(None, "").as_bytes()).unwrap();
+    let stated = svg_font::read(svg_font(Some(700.0), "").as_bytes()).unwrap();
+    let jhf = hershey::read(jhf_font().as_bytes()).unwrap();
+    for f in [&svg, &stated, &jhf] {
+        for size in [0.5, 3.0, 7.0, 25.4, 100.0] {
+            let (d, _) = layout(f, "H", &at(3.0, -2.0, size, Align::Left)).unwrap();
+            let (lo, hi) = ys(&d);
+            assert!((lo + 2.0).abs() < 1e-9, "{size}: baseline {lo}");
+            assert!(
+                (hi - lo - size).abs() < 1e-9 * size.max(1.0),
+                "{size}: cap {}",
+                hi - lo
+            );
+        }
+    }
+}

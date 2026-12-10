@@ -59,7 +59,11 @@ pub(crate) fn ctx() -> Ctx {
             machines.insert(m.id.clone(), m);
         }
     }
-    Ctx::new(Box::new(RepoHost), machines)
+    let mut ctx = Ctx::new(Box::new(RepoHost), machines);
+    // The engraved-text part's font, generated (never committed, golden rule 8).
+    crate::test_font::write_corpus_font(&root()).unwrap();
+    ctx.fonts_dir = Some(crate::test_font::CORPUS_FONTS_DIR.to_owned());
+    ctx
 }
 
 /// A closed box mesh whose faces are split into `n[0] × n[1] × n[2]` lattice cells, every face
@@ -1785,6 +1789,85 @@ fn all_entries() -> impl Iterator<Item = &'static Entry> {
         .chain(ENTRIES_LASER)
         .chain(ENTRIES_PROJECTED)
         .chain(ENTRIES_PCB)
+        .chain(ENTRIES_TEXT)
+}
+
+/// The engraved-text corpus (M5.4, D78): a line of text in the corpus font (generated in code,
+/// `crate::test_font`, written under the build directory before a run) engraved into a plate
+/// with a sharp 90° V-bit; the setup's `verify_part` is the engraved plate, modelled in code
+/// from the font's strokes ([`engraved_text`]).
+const ENTRIES_TEXT: &[Entry] = &[Entry {
+    name: "36-engrave-text",
+    part: Source::Stl(engraved_text),
+}];
+
+/// The text of `36-engrave-text` as its job states it: the content, the cap height, the letter
+/// spacing and the point the line is centred on (mm), and the plate's size and the depth.
+const TEXT_CONTENT: &str = "TEXT";
+const TEXT_SIZE: f64 = 6.0;
+const TEXT_SPACING: f64 = 0.6;
+const TEXT_AT: (f64, f64) = (20.0, 7.0);
+const TEXT_PLATE: (f64, f64, f64) = (40.0, 20.0, 5.0);
+const TEXT_DEPTH: f64 = 0.2;
+
+/// The strokes of `36-engrave-text`'s line on its plate (mm), placed here by plain arithmetic on
+/// the corpus font's data, not by the engine's layout (`pathcraft_import::font::layout`), so
+/// the model checks the layout: each glyph scaled by `TEXT_SIZE / CAP`, the pen moving by its
+/// advance plus the spacing, the line centred on `TEXT_AT`, the baseline through it.
+fn text_strokes() -> Vec<Vec<(f64, f64)>> {
+    use crate::test_font::CAP;
+    use crate::test_font::GLYPHS;
+    let scale = TEXT_SIZE / CAP;
+    let glyph = |c: char| GLYPHS.iter().find(|g| g.0 == c).unwrap();
+    let chars: Vec<char> = TEXT_CONTENT.chars().collect();
+    let advances: f64 = chars.iter().map(|&c| glyph(c).1 * scale).sum();
+    let width = advances + TEXT_SPACING * (chars.len() - 1) as f64;
+    let mut pen = TEXT_AT.0 - width / 2.0;
+    let mut out = Vec::new();
+    for c in chars {
+        let (_, advance, strokes) = glyph(c);
+        for stroke in strokes.iter() {
+            out.push(
+                stroke
+                    .iter()
+                    .map(|&(x, y)| (pen + x * scale, TEXT_AT.1 + y * scale))
+                    .collect(),
+            );
+        }
+        pen += advance * scale + TEXT_SPACING;
+    }
+    out
+}
+
+/// The engraved plate of `36-engrave-text`, modelled as `29-engrave-plate`'s ([`engraved_plate`]):
+/// the plate minus a V-groove along every stroke, each a stair of [`ENGRAVE_V_STEPS`] steps as
+/// wide as the sharp 90° V-bit is at the step's top, grown by [`ENGRAVE_MODEL_TOL`].
+fn engraved_text() -> Mesh {
+    use pathcraft_geom::Vec2;
+    use pathcraft_reference::derive::Cut;
+    use pathcraft_reference::derive::Removal;
+    let (w, d, top) = TEXT_PLATE;
+    let stock = pathcraft_geom::Aabb3 {
+        min: Vec3::ZERO,
+        max: Vec3::new(w, d, top),
+    };
+    let step = TEXT_DEPTH / f64::from(ENGRAVE_V_STEPS);
+    let mut cuts = Vec::new();
+    for stroke in text_strokes() {
+        let pts: Vec<Vec2> = stroke.iter().map(|&(x, y)| Vec2::new(x, y)).collect();
+        for k in 1..=ENGRAVE_V_STEPS {
+            cuts.push(Cut {
+                removal: Removal::Inside(band_outline(
+                    &pts,
+                    false,
+                    step * f64::from(k) + ENGRAVE_MODEL_TOL,
+                )),
+                bottom: top - TEXT_DEPTH + step * f64::from(k - 1),
+                part: None,
+            });
+        }
+    }
+    pathcraft_reference::derive::derived_part(stock, &cuts).unwrap()
 }
 
 /// The projected engraving corpus (M5.14): a block with a cylindrical top (`barrel.stl`),
@@ -4034,5 +4117,52 @@ fn the_engraved_barrel_model_holds_the_grooves() {
         worst.1 <= 0.015,
         "the model lies {} mm below a groove",
         worst.1
+    );
+}
+
+/// What `36-engrave-text`'s model catches: the line laid out wrong (each letter planned by the
+/// engine's layout, not the model's arithmetic) cuts where the model has no groove, a gouge, as
+/// does a line cut too deep. The job as it is passes (`goldens_match`, the floors).
+#[test]
+fn c36_engrave_text_faults_are_gouges() {
+    use crate::corpus_3d_tests::job_value;
+    let good = case(&ENTRIES_TEXT[0]);
+    let r = pathcraft_oracle::verify_sequence(&good.files, &good.input);
+    assert!(r.pass, "{:?}", blocks(&r));
+    assert_eq!(r.count(oc::GOUGE), 0);
+    // A layout fault: the job's text changed, so the engine lays it out (and plans and posts it)
+    // otherwise; the oracle judges the program against the unchanged model.
+    let laid_out = |what: &str, edit: &dyn Fn(&mut Value)| {
+        let mut job = job_value(ENTRIES_TEXT[0].name);
+        edit(&mut job["setups"][0]["operations"][0]["geometry"]["text"]);
+        let c = case_of(
+            "36-engrave-text",
+            load::JobSource {
+                path: None,
+                job: Some(job),
+                session: false,
+            },
+        );
+        let r = pathcraft_oracle::verify_sequence(&c.files, &good.input);
+        assert!(!r.pass, "{what} passes");
+        assert!(r.count(oc::GOUGE) > 0, "{what}: {:?}", blocks(&r));
+    };
+    laid_out("the line 0.05 mm to the right", &|t| {
+        t["at"][0] = json!(20.05)
+    });
+    laid_out("the baseline 0.05 mm up", &|t| t["at"][1] = json!(7.05));
+    laid_out("capitals 6.1 mm tall", &|t| t["size"] = json!(6.1));
+    laid_out("letters 0.65 mm apart", &|t| t["spacing"] = json!(0.65));
+    laid_out("the line left-aligned", &|t| t["align"] = json!("left"));
+    laid_out("another word", &|t| t["content"] = json!("TEXE"));
+    // Too deep: the program's depth words 0.05 mm lower.
+    let deep = String::from_utf8(good.files[0].text.clone())
+        .unwrap()
+        .replace("Z-0.2 ", "Z-0.25 ");
+    let r = verify_with(&good, 0, &deep);
+    assert!(
+        !r.pass && r.count(oc::GOUGE) > 0,
+        "too deep: {:?}",
+        blocks(&r)
     );
 }

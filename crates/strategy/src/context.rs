@@ -170,6 +170,7 @@ impl Context {
             })
         };
 
+        // Engraved text (D78) reads no part.
         let part = o
             .geometry
             .part
@@ -177,7 +178,8 @@ impl Context {
             .or_else(|| match job.parts.as_slice() {
                 [only] => Some(only.id.clone()),
                 _ => None,
-            });
+            })
+            .filter(|_| o.geometry.text.is_none());
         let part_top = match &part {
             Some(p) => Some(to_wp(bbox(p, format!("{op_pointer}/geometry/part"))?).max.z),
             None => None,

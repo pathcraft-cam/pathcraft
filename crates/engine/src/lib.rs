@@ -34,6 +34,7 @@ pub mod preview;
 pub mod reuse;
 pub mod sha256;
 pub mod sim;
+mod text;
 pub mod transform;
 mod verified;
 
@@ -92,6 +93,14 @@ pub mod code {
     pub const NEST_LAYOUT: &str = "nest_layout";
     /// `job.nest` found no place on the stock for some instances.
     pub const DOES_NOT_FIT: &str = "does_not_fit";
+    /// Engraved text names a font that is not there: `PATHCRAFT_FONTS_DIR` unset, or no
+    /// `<stem>.svg` or `<stem>.jhf` in it (D78).
+    pub const FONT_MISSING: &str = "font_missing";
+    /// A font file that does not read as a single-line font, or a stem with a file of each
+    /// format (D78).
+    pub const FONT_INVALID: &str = "font_invalid";
+    /// Engraved text holds characters its font has no glyph for (D78).
+    pub const GLYPH_MISSING: &str = "glyph_missing";
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -301,6 +310,9 @@ pub struct Ctx {
     /// command runs. Never set by default. A command stopped by it returns `cancelled` and has
     /// changed nothing and written nothing ([`Ctx::checkpoint`]).
     pub cancel: Cancel,
+    /// The directory of single-line fonts engraved text names by stem (`PATHCRAFT_FONTS_DIR`,
+    /// set by the front end; D78). Read through `host`; unset, text cannot be engraved.
+    pub fonts_dir: Option<String>,
 }
 
 impl Ctx {
@@ -311,6 +323,7 @@ impl Ctx {
             machines,
             machine_sources: BTreeMap::new(),
             cancel: Cancel::never(),
+            fonts_dir: None,
         }
     }
 
@@ -505,6 +518,10 @@ mod crossing_tests;
 
 #[cfg(test)]
 mod explain_tests;
+#[cfg(test)]
+pub(crate) mod test_font;
+#[cfg(test)]
+mod text_tests;
 
 #[cfg(test)]
 mod laser_post_tests;
