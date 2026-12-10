@@ -228,3 +228,149 @@ fn a_projected_engraving_names_its_part_and_depth() {
     );
     assert!(Job::from_json(&v.to_string(), &machines()).is_err());
 }
+
+/// Engraved text (D78) in the format: `geometry.text` round-trips with its defaults left out,
+/// needs no part, and every field out of range, every operation kind but engrave, a projected
+/// engraving, a named part, a selection and `overlaps` beside it are refused at their field.
+#[test]
+fn engraved_text_is_a_line_in_the_geometry() {
+    let text = |op: &mut Value, t: Value| {
+        op["geometry"] = json!({ "text": t });
+    };
+    let ok = json!({ "content": "PathCraft 1.0", "font": "my_font-1", "size": 5, "at": [10, 20] });
+    let mut v = job();
+    text(&mut v["setups"][0]["operations"][0], ok.clone());
+    let j = Job::from_json(&v.to_string(), &machines()).unwrap();
+    let want = Text {
+        content: "PathCraft 1.0".to_owned(),
+        font: "my_font-1".to_owned(),
+        size: 5.0,
+        spacing: 0.0,
+        align: TextAlign::Left,
+        at: [10.0, 20.0],
+    };
+    assert_eq!(j.setups[0].operations[0].geometry.text, Some(want));
+    let written = j.to_json();
+    assert!(
+        !written.contains("\"spacing\"") && !written.contains("\"align\""),
+        "{written}"
+    );
+    assert_eq!(Job::from_json(&written, &machines()).unwrap(), j);
+    // Every field set, both alignments.
+    for align in ["center", "right"] {
+        let mut v = job();
+        text(
+            &mut v["setups"][0]["operations"][0],
+            json!({ "content": "A", "font": "f", "size": 1000, "spacing": -1000, "align": align, "at": [-5, 0] }),
+        );
+        let j = Job::from_json(&v.to_string(), &machines()).unwrap();
+        assert_eq!(Job::from_json(&j.to_json(), &machines()).unwrap(), j);
+    }
+
+    let at = |f: &str| format!("/setups/0/operations/0{f}");
+    let with = |change: &dyn Fn(&mut Value)| {
+        errors(|op| {
+            let mut t = ok.clone();
+            change(&mut t);
+            text(op, t);
+        })
+    };
+    let invalid = |f: &str| vec![(code::INVALID_VALUE, at(f))];
+    let long = "A".repeat(4097);
+    for (change, want) in [
+        (
+            Box::new(|t: &mut Value| t["content"] = json!("")) as Box<dyn Fn(&mut Value)>,
+            invalid("/geometry/text/content"),
+        ),
+        (
+            Box::new(|t: &mut Value| t["content"] = json!("   ")),
+            invalid("/geometry/text/content"),
+        ),
+        (
+            Box::new(|t: &mut Value| t["content"] = json!("A\nB")),
+            invalid("/geometry/text/content"),
+        ),
+        (
+            Box::new(move |t: &mut Value| t["content"] = json!(long)),
+            invalid("/geometry/text/content"),
+        ),
+        (
+            Box::new(|t: &mut Value| t["font"] = json!("")),
+            invalid("/geometry/text/font"),
+        ),
+        (
+            Box::new(|t: &mut Value| t["font"] = json!("f.svg")),
+            invalid("/geometry/text/font"),
+        ),
+        (
+            Box::new(|t: &mut Value| t["font"] = json!("../f")),
+            invalid("/geometry/text/font"),
+        ),
+        (
+            Box::new(|t: &mut Value| t["font"] = json!("f".repeat(65))),
+            invalid("/geometry/text/font"),
+        ),
+        (
+            Box::new(|t: &mut Value| t["size"] = json!(0)),
+            invalid("/geometry/text/size"),
+        ),
+        (
+            Box::new(|t: &mut Value| t["size"] = json!(-2)),
+            invalid("/geometry/text/size"),
+        ),
+        (
+            Box::new(|t: &mut Value| t["size"] = json!(1000.5)),
+            invalid("/geometry/text/size"),
+        ),
+        (
+            Box::new(|t: &mut Value| t["spacing"] = json!(1001)),
+            invalid("/geometry/text/spacing"),
+        ),
+    ] {
+        let got = with(&*change);
+        assert_eq!(got, want);
+    }
+
+    // Engraving only, into the stock top, without a part, a selection or `overlaps`.
+    let beside = |key: &str, value: Value| {
+        errors(|op| {
+            text(op, ok.clone());
+            op["geometry"][key] = value.clone();
+        })
+    };
+    assert_eq!(beside("part", json!("drawing")), invalid("/geometry/part"));
+    assert_eq!(
+        beside("select", json!({ "curves": [0] })),
+        invalid("/geometry/select")
+    );
+    assert_eq!(
+        beside("overlaps", json!("join")),
+        vec![(code::UNSUPPORTED, at("/geometry/overlaps"))]
+    );
+    assert_eq!(
+        errors(|op| {
+            text(op, ok.clone());
+            op["kind"] = json!({ "engrave": { "onto": { "part": "model", "depth": 0.2 } } });
+            op["heights"] = json!({});
+        }),
+        vec![(code::UNSUPPORTED, at("/geometry/text/content"))]
+    );
+    // A pocket (with the V-bit, which it refuses too) does not engrave text.
+    let pocket = errors(|op| {
+        text(op, ok.clone());
+        op["kind"] = json!({ "pocket": {} });
+        op["heights"] = json!({ "bottom": -1 });
+        op["linking"] = json!({});
+    });
+    assert!(
+        pocket.contains(&(code::UNSUPPORTED, at("/geometry/text"))),
+        "{pocket:?}"
+    );
+    // An unknown field of the text is refused.
+    let mut v = job();
+    text(
+        &mut v["setups"][0]["operations"][0],
+        json!({ "content": "A", "font": "f", "size": 5, "at": [0, 0], "kerning": true }),
+    );
+    assert!(Job::from_json(&v.to_string(), &machines()).is_err());
+}

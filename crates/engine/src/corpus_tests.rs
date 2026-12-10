@@ -2321,42 +2321,39 @@ fn ctx_on(dialect: Option<&str>) -> Ctx {
     ctx
 }
 
-/// D94, golden rule 1: the verifier does not know a controller's arc tolerance yet, so a
-/// FluidNC machine that states one above the oracle's gouge tolerance gets no program. The
-/// tolerance is read from the oracle, not copied: 0.002 and the gouge tolerance itself post,
-/// a value just past it is refused; a dialect without the setting is not asked.
+/// D94: the machine's `controller.arc_tolerance_mm` reaches the verifier, which judges it
+/// against its gouge tolerance. A FluidNC machine stating 0.0101 (just past the 0.01 of
+/// `oracle/tolerances.json`) fails `job.run` with `verification_failed` and an
+/// `arc_tolerance` finding, before any file is written; 0.002 passes, and so does the gouge
+/// tolerance itself, read from the oracle rather than copied.
 #[test]
-fn an_arc_tolerance_above_the_gouge_tolerance_is_refused() {
+fn the_verifier_judges_the_machines_arc_tolerance() {
     let gouge = pathcraft_oracle::Tolerances::owner().unwrap().gouge_mm;
-    let fluidnc = pathcraft_post::dialects::fluidnc();
-    let grbl = pathcraft_post::dialects::grbl_1_1();
-    let mut m = ctx().machines["generic-grbl-300x300"].clone();
-    for (stated, ok) in [
-        (Some(0.002), true),
-        (Some(gouge), true),
-        (Some(gouge + 0.0001), false),
-        (Some(1.0), false),
-        (None, true),
-    ] {
-        m.controller.arc_tolerance_mm = stated;
-        let r = crate::pipeline::arc_tolerance_within_gouge(&fluidnc, &m, gouge);
-        assert_eq!(r.is_ok(), ok, "{stated:?}: {r:?}");
-        assert!(crate::pipeline::arc_tolerance_within_gouge(&grbl, &m, gouge).is_ok());
-    }
-    // Through `job.run`: just past the tolerance nothing is posted, at it the job passes.
     let e = all_entries().find(|e| e.name == "01-block").unwrap();
-    let run = |t: f64| {
+    let run = |t: f64, output: bool| {
         let mut ctx = ctx_on(Some("fluidnc"));
         for m in ctx.machines.values_mut() {
             m.controller.arc_tolerance_mm = Some(t);
         }
-        Registry::new().invoke(&mut ctx, "job.run", json!({ "path": job_path(e) }))
+        let mut params = json!({ "path": job_path(e) });
+        if output {
+            params["output"] = json!("out.nc");
+        }
+        Registry::new().invoke(&mut ctx, "job.run", params)
     };
-    let err = run(gouge + 0.0001).unwrap_err();
-    assert_eq!(err.code, "unsupported", "{err}");
-    assert!(err.to_string().contains("arc_tolerance_mm"), "{err}");
-    let v = run(gouge).unwrap();
-    assert_eq!(v["value"]["report"]["pass"], json!(true));
+    // With an output path: the host refuses every write (`RepoHost`), so an error other than
+    // `verification_failed` would mean the run got as far as writing.
+    let err = run(0.0101, true).unwrap_err();
+    assert_eq!(err.code, "verification_failed", "{err}");
+    assert!(
+        err.diagnostics.iter().any(|d| d.code == "arc_tolerance"),
+        "{:#?}",
+        err.diagnostics
+    );
+    for t in [0.002, gouge] {
+        let v = run(t, false).unwrap();
+        assert_eq!(v["value"]["report"]["pass"], json!(true), "{t}");
+    }
 }
 
 /// One `job.run` of a corpus job, with every machine's controller set to `dialect` (`None`: as

@@ -12,6 +12,11 @@ use pathcraft_tool::Tool;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
+/// The most characters of an engraved text (`geometry.text.content`).
+pub const MAX_TEXT_CHARS: usize = 4_096;
+/// The largest cap height and letter spacing of an engraved text (mm).
+pub const MAX_TEXT_MM: f64 = 1_000.0;
+
 struct Errors(Vec<DataError>);
 
 impl Errors {
@@ -411,6 +416,89 @@ impl Job {
                     ),
                 );
                 return;
+            }
+        }
+    }
+
+    /// An operation's `geometry.text` (D78): engraving only, into the stock top, without a part
+    /// or a selection, and its fields in range.
+    fn check_text(&self, e: &mut Errors, geo: &str, op: &Operation, t: &crate::Text) {
+        let ta = ptr(geo, "text");
+        match &op.kind {
+            OpKind::Engrave(g) if g.onto.is_some() => e.push(
+                code::UNSUPPORTED,
+                ptr(&ta, "content"),
+                "engraved text is engraved into the stock top; projecting it onto a part \
+                 (`kind.engrave.onto`) is not implemented",
+            ),
+            OpKind::Engrave(_) => {}
+            other => e.push(
+                code::UNSUPPORTED,
+                ta.clone(),
+                format!("only `engrave` engraves text, not `{}`", other.name()),
+            ),
+        }
+        if op.geometry.part.is_some() {
+            e.invalid(
+                ptr(geo, "part"),
+                "engraved text reads no part; remove `part` or `text`",
+            );
+        }
+        if op.geometry.select != Selection::All {
+            e.invalid(
+                ptr(geo, "select"),
+                "engraved text is engraved whole; remove `select` or `text`",
+            );
+        }
+        // `overlaps` beside it: an engraving reads no regions, which the overlaps check says.
+        let chars = t.content.chars().count();
+        if t.content.chars().all(char::is_whitespace) {
+            e.invalid(ptr(&ta, "content"), "no character to engrave");
+        } else if chars > MAX_TEXT_CHARS {
+            e.invalid(
+                ptr(&ta, "content"),
+                format!("{chars} characters; at most {MAX_TEXT_CHARS}"),
+            );
+        } else if let Some(c) = t.content.chars().find(|c| c.is_control()) {
+            e.invalid(
+                ptr(&ta, "content"),
+                format!("the control character {c:?}: the text is one line"),
+            );
+        }
+        if t.font.is_empty()
+            || t.font.len() > 64
+            || !t
+                .font
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            e.invalid(
+                ptr(&ta, "font"),
+                format!(
+                    "`{}` is not a font file's stem: ASCII letters, digits, `-` and `_`, at \
+                     most 64, without its extension",
+                    t.font
+                ),
+            );
+        }
+        if !(t.size.is_finite() && t.size > 0.0 && t.size <= MAX_TEXT_MM) {
+            e.invalid(
+                ptr(&ta, "size"),
+                format!(
+                    "must be above 0 and at most {MAX_TEXT_MM} mm, is {}",
+                    t.size
+                ),
+            );
+        }
+        if !(t.spacing.is_finite() && t.spacing.abs() <= MAX_TEXT_MM) {
+            e.invalid(
+                ptr(&ta, "spacing"),
+                format!("must be within ±{MAX_TEXT_MM} mm, is {}", t.spacing),
+            );
+        }
+        for (k, v) in t.at.iter().enumerate() {
+            if !v.is_finite() {
+                e.invalid(ptr(&ptr(&ta, "at"), k.to_string()), format!("is {v}"));
             }
         }
     }
@@ -1363,7 +1451,12 @@ impl Job {
         };
 
         let geo = ptr(at, "geometry");
+        if let Some(t) = &op.geometry.text {
+            self.check_text(e, &geo, op, t);
+        }
         let part = match &op.geometry.part {
+            // Engraved text reads no part (`check_text` refuses one named).
+            _ if op.geometry.text.is_some() => None,
             Some(p) => {
                 let found = self.part(p);
                 if found.is_none() {
