@@ -618,7 +618,8 @@ fn every_pass_cuts_one_thread_on_the_targets_phase() {
                 let targets = targets(&t, &c).unwrap();
                 assert_eq!(targets.len(), 1);
                 let g = targets[0];
-                assert_eq!((g.curve, g.x, g.y), (1, 20.0, 20.0));
+                assert_eq!((g.curve, g.point.x, g.point.y), (1, 20.0, 20.0));
+                assert_eq!(g.axis, Vec3::new(0.0, 0.0, 1.0));
                 let c0 = c.tool.cutter.thread_form().unwrap().crest_height(0);
                 let want = match side {
                     ThreadSide::Internal => -10.0 + c0 + 0.5,
@@ -633,26 +634,55 @@ fn every_pass_cuts_one_thread_on_the_targets_phase() {
 }
 
 /// The profile is whole up to the thread's top at every angle, so the grooves centred above
-/// the top reach below it. With air above the top (the default top, the stock top) the top
-/// tooth's centre plane runs on to half a pitch above it; with material above (a top below
-/// the stock top) it stops at the top, which no tooth passes.
+/// the top reach below it: with air above the top (the default top, the stock top) the top
+/// tooth's centre plane runs on to half a pitch above it, and the whole helix rises past the
+/// top only in air. A top below the stock top (material above) is `unsupported`: no helix may
+/// stop there yet.
 #[test]
-fn the_helix_runs_half_a_pitch_past_an_open_top_and_stops_at_a_covered_one() {
+fn the_helix_runs_half_a_pitch_past_an_open_top_and_a_covered_top_is_refused() {
     let form = mill().cutter.thread_form().unwrap();
     let top_crest = form.crest_height(form.teeth() - 1);
     let full = 0.6;
-    let highest = |c: &Context| {
-        let plan = run(&m6(ThreadSide::Internal), c).unwrap();
-        let h = helix(&plan.toolpath.chains[0], full);
-        h.iter()
-            .flat_map(|&(a, b, _)| [a.z, b.z])
-            .fold(f64::NEG_INFINITY, f64::max)
-    };
-    let open = ctx(5.0);
-    let z = highest(&open);
+    let plan = run(&m6(ThreadSide::Internal), &ctx(5.0)).unwrap();
+    let h = helix(&plan.toolpath.chains[0], full);
+    let z = h
+        .iter()
+        .flat_map(|&(a, b, _)| [a.z, b.z])
+        .fold(f64::NEG_INFINITY, f64::max);
     assert!((z + top_crest - 0.5).abs() < 1e-9, "{z}");
-    let mut covered = ctx(5.0);
-    covered.heights.top = Some(-3.0);
-    let z = highest(&covered);
-    assert!((z + top_crest - (-3.0)).abs() < 1e-9, "{z}");
+    for top in [-3.0, -9.5] {
+        let mut covered = ctx(5.0);
+        covered.heights.top = Some(top);
+        let e = run(&m6(ThreadSide::Internal), &covered).unwrap_err();
+        assert_eq!(e.code, code::UNSUPPORTED, "{top}: {e:?}");
+        assert_eq!(e.pointer, "/setups/0/operations/0/heights/top");
+    }
+    // A top above the stock top is air above the thread.
+    let mut above = ctx(5.0);
+    above.heights.top = Some(1.0);
+    above.safe_z = 10.0;
+    assert!(run(&m6(ThreadSide::Internal), &above).is_ok());
+}
+
+/// The passes are bounded before anything is sized by them: many holes with many passes are
+/// `too_large` at the selection.
+#[test]
+fn many_holes_times_many_passes_are_too_large_before_planning() {
+    let mut c = ctx(5.0);
+    let mut curves = vec![square()];
+    for i in 0..2300 {
+        curves.push(circle(
+            10.0 + (i % 50) as f64 * 8.0,
+            10.0 + (i / 50) as f64 * 8.0,
+            5.0,
+        ));
+    }
+    c.planar = Some(curves);
+    let t = Thread {
+        passes: 100,
+        ..m6(ThreadSide::Internal)
+    };
+    let e = run(&t, &c).unwrap_err();
+    assert_eq!(e.code, code::TOO_LARGE, "{e:?}");
+    assert_eq!(e.pointer, "/setups/0/operations/0/geometry/select");
 }

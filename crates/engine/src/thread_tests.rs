@@ -340,6 +340,61 @@ fn the_strategys_errors_arrive_at_their_fields() {
     );
 }
 
+/// Nothing the operation cannot honour is dropped (rule 2): the allowances, a step-down and the
+/// lead and ramp feeds are refused at their fields by `job.validate`; a thread top below the
+/// stock top, a thread deeper than the tool's stickout and a stock top too close to `safe_z`
+/// are refused by the strategy at theirs.
+#[test]
+fn what_a_thread_cannot_honour_is_refused_at_its_field() {
+    let op = "/setups/0/operations/1";
+    for (field, value) in [
+        ("heights/allowance_xy", json!(0.3)),
+        ("heights/allowance_z", json!(0.1)),
+        ("heights/step_down", json!(0.5)),
+        ("feeds/ramp", json!(200)),
+        ("feeds/lead", json!(200)),
+    ] {
+        let (group, name) = field.split_once('/').unwrap();
+        let f = files(|j| j["setups"][0]["operations"][1][group][name] = value.clone());
+        let e = call(&f, "job.validate").unwrap_err();
+        assert_eq!(e.code, "invalid_job", "{field}: {e}");
+        let at = format!("{op}/{field}");
+        assert!(
+            e.diagnostics.iter().any(|d| d.code == "unsupported"
+                && matches!(&d.location, Some(Location::File { pointer: Some(p), .. }) if *p == at)),
+            "{field}: {:#?}",
+            e.diagnostics
+        );
+    }
+    let at = |e: &CommandError| match &e.location {
+        Some(Location::File { pointer, .. }) => pointer.clone().unwrap_or_default(),
+        _ => String::new(),
+    };
+    // A covered top: the helix would have to stop below it, which is not built.
+    let f = files(|j| j["setups"][0]["operations"][1]["heights"]["top"] = json!(-4));
+    let e = call(&f, "toolpath.generate").unwrap_err();
+    assert_eq!(e.code, "unsupported", "{e}");
+    assert_eq!(at(&e), format!("{op}/heights/top"), "{e}");
+    // Deeper than the tool's stickout: a Ø 2 shank passes the neck's end in the hole, so the
+    // holder is what meets the stock.
+    let f = files(|j| {
+        j["tools"][1]["tool"]["shank_d"] = json!(2);
+        j["tools"][1]["tool"]["stickout"] = json!(13);
+        j["setups"][0]["operations"][0]["heights"]["bottom"] = json!(-16);
+        j["setups"][0]["operations"][1]["heights"]["bottom"] = json!(-14);
+    });
+    let e = call(&f, "toolpath.generate").unwrap_err();
+    assert!(e.message.contains("stickout"), "{e}");
+    assert_eq!(at(&e), format!("{op}/heights/bottom"), "{e}");
+    // A safe_z less than 1 mm above the stock top, at the setup's clearance.
+    let f = files(|j| {
+        j["setups"][0]["clearance"] = json!({ "plane": { "safe_z": 0.5, "clearance_z": 0.5 } });
+    });
+    let e = call(&f, "toolpath.generate").unwrap_err();
+    assert!(e.message.contains("safe_z"), "{e}");
+    assert_eq!(at(&e), "/setups/0/clearance/plane/safe_z", "{e}");
+}
+
 /// A 20 × 20 × 15 block (in the job frame, from z = 0 to 15) with a blind hole of radius `r`,
 /// 12 deep from the top, at (10, 10): the hole a circumscribed 256-gon with a flat floor, so
 /// the mesh's bore holds the true circle.
@@ -538,15 +593,15 @@ fn assert_readings_agree(
     c.planar = pipeline::planar_in_workpiece(part, c.wcs_origin).unwrap();
     let mut targets = pathcraft_strategy::thread::targets(t, &c).unwrap();
     specs.sort_by(|a, b| a.axis_point[0].total_cmp(&b.axis_point[0]));
-    targets.sort_by(|a, b| a.x.total_cmp(&b.x));
+    targets.sort_by(|a, b| a.point.x.total_cmp(&b.point.x));
     assert_eq!(targets.len(), specs.len());
     for (s, g) in specs.iter().zip(&targets) {
         let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
         assert!(
-            close(s.axis_point[0], g.x) && close(s.axis_point[1], g.y),
+            close(s.axis_point[0], g.point.x) && close(s.axis_point[1], g.point.y),
             "{s:?} {g:?}"
         );
-        assert_eq!(s.axis_dir, [0.0, 0.0, 1.0]);
+        assert_eq!(s.axis_dir, [g.axis.x, g.axis.y, g.axis.z]);
         assert!(close(s.major_d, g.major_d) && close(s.pitch, g.pitch));
         assert_eq!(
             s.hand,

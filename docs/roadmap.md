@@ -1144,6 +1144,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 **Thread milling (`strategy::thread`)**
 
+- thread: a thread top below the stock top (material above the thread) is `unsupported`. The
+  helix would stop with the top tooth's groove at or below `heights.top` and leave radially, as
+  at the bottom; the one-pitch runout band there is excused by the verifier (D103).
 - thread: the strategy computes the flank interference of its helix and refuses a thread mill
   whose interference exceeds a strategy constant (proposed 0.008 mm, under the verifier's gouge
   tolerance), rather than leaving it to the verifier. A disc tooth in a helical groove cuts past

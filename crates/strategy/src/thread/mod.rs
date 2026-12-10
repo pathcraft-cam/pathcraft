@@ -30,9 +30,11 @@
 //! the lowest tooth's to the thread's top (`heights.top`, default the stock top), at least one
 //! full turn (a multi-form tool covers the length of its teeth in that turn, its shorter
 //! climb). The thread's profile is whole up to its top at every angle, so the grooves centred
-//! above the top reach below it: with air above the top (`heights.top` at or above the stock
-//! top) the top tooth's centre plane runs on to half a pitch above it, cutting them at full
-//! depth; with material above it the helix stops at the top, which it must not cut past. The passes split the radial depth evenly, from the tool's crest on the hole or boss
+//! above the top reach below it: the top tooth's centre plane runs on to half a pitch above the
+//! top, cutting them at full depth, and the last cut is in air. The top must therefore have air
+//! above it (`heights.top` at or above the stock top); a top below the stock top is
+//! `unsupported` (roadmap, Open): there the helix would have to stop with its groove below the
+//! top and leave radially, as at the bottom. The passes split the radial depth evenly, from the tool's crest on the hole or boss
 //! to the full depth.
 //!
 //! **Leads.** A pass's helix runs at full depth from the bottom, where the tip passes
@@ -342,7 +344,9 @@ impl Path {
 /// architecture §3 `thread` (the verifier is given the reference's, which an engine test holds
 /// equal to this one; oracle.md §2c item 4): the
 /// ISO 68-1 thread of the job's `major_d`, `pitch`, `hand` and `side` about the axis through
-/// (`x`, `y`) parallel to +Z, from `z_lo` to `z_hi`, in the workpiece frame. `phase_z` is the
+/// `point` along `axis`, from `z_lo` to `z_hi` (heights along the axis), in the workpiece frame.
+/// The axis is the tool axis, +Z, the only one the operation plans (any other is
+/// `unsupported_axis_mode`), so `point` is where the axis meets the plane z = 0. `phase_z` is the
 /// height at which the middle of the minor-diameter flat lies on the +X half-plane: the
 /// operation's phase anchor (every pass's tip passes `heights.bottom`, modulo P, at angle 0)
 /// carried to the tooth's centre plane, the groove's centre: half a pitch away from the flat
@@ -353,8 +357,8 @@ impl Path {
 pub struct ThreadTarget {
     /// The curve the thread is cut at.
     pub curve: usize,
-    pub x: f64,
-    pub y: f64,
+    pub point: Vec3,
+    pub axis: Vec3,
     pub major_d: f64,
     pub pitch: f64,
     pub hand: ThreadHand,
@@ -394,8 +398,8 @@ impl Targets for Thread {
             .iter()
             .map(|c| ThreadTarget {
                 curve: c.index,
-                x: c.x,
-                y: c.y,
+                point: Vec3::new(c.x, c.y, 0.0),
+                axis: Vec3::new(0.0, 0.0, 1.0),
                 major_d: self.major_d,
                 pitch: p,
                 hand: self.hand,
@@ -616,14 +620,42 @@ impl Strategy for Thread {
                 format!("{bottom} is not below the top {top}"),
             );
         }
+        // A top below the stock top has material above the thread: the helix would have to
+        // stop with its groove below the top and leave radially, which is not built (roadmap,
+        // Open); the half-circle exit and the one-turn floor would cut past the top.
+        if top < ctx.stock.max.z - TOP_AIR {
+            return err(
+                code::UNSUPPORTED,
+                "/heights/top",
+                format!(
+                    "a thread top {top} below the stock top {} (material above the thread) is \
+                     not supported yet: leave heights.top unset, at the stock top",
+                    ctx.stock.max.z
+                ),
+            );
+        }
         let material_top = ctx.stock.max.z.max(top);
         if material_top + 1.0 > ctx.safe_z {
-            return err(
+            return Err(StrategyError::new(
                 code::INVALID_VALUE,
-                "/heights/top",
+                format!("{}/clearance/plane/safe_z", ctx.setup_pointer),
                 format!(
                     "the stock top {material_top} must lie at least 1 mm below safe_z {}",
                     ctx.safe_z
+                ),
+            ));
+        }
+        // The holder stays above the material: the tool reaches from the stock top to the bottom.
+        if material_top - bottom > ctx.tool.stickout {
+            return err(
+                code::INVALID_VALUE,
+                "/heights/bottom",
+                format!(
+                    "the thread reaches {} mm below the stock top, more than the stickout {} mm \
+                     of {}: the holder would reach the stock",
+                    material_top - bottom,
+                    ctx.tool.stickout,
+                    tool_desc()
                 ),
             );
         }
@@ -635,6 +667,20 @@ impl Strategy for Thread {
                 code::NOTHING_TO_CUT,
                 "/geometry/select",
                 "no full circles to thread among the selected curves".to_owned(),
+            );
+        }
+        // Every pass is a handful of points beyond its helix: bound the passes before anything
+        // is sized by them.
+        if found
+            .len()
+            .saturating_mul(self.passes as usize)
+            .saturating_mul(9)
+            > MAX_POINTS
+        {
+            return err(
+                code::TOO_LARGE,
+                "/geometry/select",
+                format!("the passes would need more than {MAX_POINTS} points"),
             );
         }
         // The radius of every pass, from the first cut to the full depth, for each circle.
@@ -712,7 +758,7 @@ impl Strategy for Thread {
                 }
             };
             // Deeper than the neck reaches, the shank passes the hole's wall or the boss.
-            if top - bottom > mill.form.neck_top() {
+            if material_top - bottom > mill.form.neck_top() {
                 let shank_clear = match side {
                     ThreadSide::Internal => c_full + mill.shank_r < half,
                     ThreadSide::External => c_full - mill.shank_r > half,
@@ -724,7 +770,7 @@ impl Strategy for Thread {
                         format!(
                             "the thread is {} mm deep, and the neck of {} ends {:.4} mm above its \
                              tip: its shank (diameter {} mm) would meet the {} of curve {}",
-                            top - bottom,
+                            material_top - bottom,
                             tool_desc(),
                             mill.form.neck_top(),
                             ctx.tool.shank_d,
@@ -780,15 +826,10 @@ impl Strategy for Thread {
                 };
                 let dz_lead = slope * std::f64::consts::PI * lead_r;
                 // The helix, at least one turn, from the tip at `bottom` until the top tooth's
-                // centre plane reaches the thread's top; with air above it (the top at or above
-                // the stock top), half a pitch beyond, so the grooves centred above the top are
-                // cut at full depth down to it and the last cut is in air.
-                let beyond = if top >= ctx.stock.max.z - TOP_AIR {
-                    p / 2.0
-                } else {
-                    0.0
-                };
-                let rise = (top + beyond - top_crest - bottom).max(p);
+                // centre plane is half a pitch above the thread's top, which has air above it (a
+                // covered top is refused above): the grooves centred above the top are cut at
+                // full depth down to it, and the last cut and the exit lead are in air.
+                let rise = (top + p / 2.0 - top_crest - bottom).max(p);
                 let turns = rise / p;
                 if !(turns.is_finite() && turns <= MAX_TURNS) {
                     return err(
