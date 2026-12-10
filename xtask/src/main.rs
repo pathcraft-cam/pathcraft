@@ -47,23 +47,29 @@ commands:
   ci [--no-deny] [--quick] [--part checks|test|golden|corpus|test-a|test-b|test-c]
      [--packages <p>[,<p>...]] [--base <sha>]
                    run every gate below plus fmt, clippy, test and cargo deny; --quick
-                   leaves out `cargo test` (the gates below still run their own tests):
-                   CI's pull request check, while `main` runs the full set; --part runs
+                   leaves out `cargo test` and verify-corpus and runs golden with 8
+                   threads only (D111): CI's pull request check, while the merge queue
+                   runs the full set; --part runs
                    one of four parts that together are every gate but cargo deny, for
-                   parallel CI jobs (D96): checks (fmt, clippy, layers, wasm-check, assets,
-                   attribution, docs, site --check), test, golden, corpus (floors --check,
-                   verify-corpus, step-corpus); test-a, test-b and test-c are `test` again in
-                   three parts by test binary, each binary in exactly one: test-a and test-b
-                   run the integration tests they name, test-c everything else
-                   --packages limits a test part to those packages' tests (the queue passes
-                   the selection of `affected`); --base skips the golden gate when nothing
-                   between <sha> and HEAD shapes output (the quick check)
+                   parallel CI jobs (D96): checks (fmt, clippy, consistency, layers,
+                   wasm-check, assets, attribution, docs, site --check), test, golden,
+                   corpus (floors --check, verify-corpus, step-corpus); test-a, test-b and
+                   test-c are `test` again in three parts by test binary, each binary in
+                   exactly one: test-a and test-b run the integration tests they name,
+                   test-c everything else; --packages limits a test part to those packages'
+                   tests (the queue passes the selection of `affected`); --base skips the
+                   golden gate when nothing between <sha> and HEAD shapes output (the quick
+                   check)
   affected --base <sha> [--head <sha>]
                    what a change can affect (D111.7), as JSON: the changed workspace packages
                    and their dependents, whether output-shaping code or data changed, and the
                    merge queue's gate jobs that are needed; the change is <sha>..<head> (the
                    queue: its base and the merged tree) or <sha>...HEAD (a pull request).
                    Anything it cannot map selects everything
+  consistency      the tests that check one crate's tables against another's (report codes,
+                   commands, subcommands, the user guide's labels and command lines, the job
+                   format's enums), by name; a renamed test fails the gate instead of
+                   dropping out
   layers           crate layer rules, licence fields and lint headers (architecture §2)
   wasm-check       build the L0–L5 and L4½ crates for wasm32-unknown-unknown (§11), with
                    the optional features the gates check (`nest`)
@@ -142,6 +148,7 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("ci") => ci_args(&args),
         Some("affected") => workspace_root().and_then(|root| affected_cmd(&root, &args)),
+        Some("consistency") => workspace_root().and_then(|root| consistency(&root)),
         Some("layers") => workspace_root().and_then(|root| layers(&root)),
         Some("wasm-check") => workspace_root().and_then(|root| wasm_check(&root)),
         Some("assets") => workspace_root().and_then(|root| assets(&root)),
@@ -153,7 +160,7 @@ fn main() -> ExitCode {
             if has(&args, "--wasi") {
                 golden_wasi(&root)
             } else {
-                golden(&root, has(&args, "--bless"))
+                golden(&root, has(&args, "--bless"), GOLDEN_THREADS)
             }
         }),
         Some("dist") => workspace_root().and_then(|root| dist::run(&root, &metadata(&root)?)),
@@ -535,6 +542,7 @@ fn roadmap(root: &Path) -> Result<(), String> {
 const CI_GATES: &[&str] = &[
     "fmt",
     "clippy",
+    "consistency",
     "test",
     "layers",
     "wasm-check",
@@ -558,6 +566,7 @@ const CI_PARTS: &[(&str, &[&str])] = &[
         &[
             "fmt",
             "clippy",
+            "consistency",
             "layers",
             "wasm-check",
             "assets",
@@ -939,9 +948,9 @@ fn ci_gates(
     let mut skipped = Vec::new();
     for gate in CI_GATES {
         let in_part = members.is_none_or(|m| m.contains(gate));
-        if *gate == "test" && quick {
+        if (*gate == "test" || *gate == "verify-corpus") && quick {
             if in_part {
-                skipped.push("test (--quick)".to_owned());
+                skipped.push(format!("{gate} (--quick)"));
             }
         } else if *gate == "deny" && (no_deny || part.is_some()) {
             if no_deny {
@@ -949,6 +958,9 @@ fn ci_gates(
             }
         } else if in_part {
             run.push(*gate);
+            if *gate == "golden" && quick {
+                skipped.push("golden with 1 thread (--quick)".to_owned());
+            }
         }
     }
     if let Some(p) = part {
@@ -1071,13 +1083,14 @@ fn ci(
                     ))
                 }
             }),
+            "consistency" => consistency(&root),
             "layers" => layers(&root),
             "wasm-check" => wasm_check(&root),
             "assets" => assets(&root),
             "attribution" => attribution(&root),
             "docs" => docs(&root),
             "site --check" => site(&root, true),
-            "golden" => golden(&root, false),
+            "golden" => golden(&root, false, golden_threads(quick)),
             "floors --check" => floors(&root, true, false),
             "verify-corpus" => verify_corpus(&root),
             "step-corpus" => step_corpus_gate(&root).map(|gate| {
@@ -1111,6 +1124,128 @@ fn ci(
     }
 }
 
+/// The `consistency` gate: the tests that check tables in one crate against those of another
+/// (every report code has an explanation and a sentence in the app, every command is documented
+/// and its examples run, every subcommand and guide label names a real one, every enum the job
+/// format has has words in the app, every command line of the user guide runs and answers as
+/// the guide says). All but the guide's command lines finish in seconds, and those take about
+/// 25 s; the quick check of a pull request runs them, so a batch of the merge queue does not fail
+/// on them alone. The full `test` gate runs them again. Each entry is a package, its test target and the tests, by exact name.
+/// The engine's entry is built as the `golden` gate builds it, so the two share one build.
+const CONSISTENCY_TESTS: &[(&str, &str, &[&str])] = &[
+    (
+        "pathcraft-engine",
+        "--lib",
+        &[
+            "corpus_tests::every_part_names_every_other_dialect",
+            "explain_tests::every_code_has_an_explanation",
+            "explain_tests::explanations_are_unique_and_complete",
+            "explain_tests::messages_read_in_plain_words",
+            "tests::documented_examples_run",
+            "tests::every_command_is_fully_documented",
+            "tests::every_command_survives_empty_and_garbage_params",
+        ],
+    ),
+    (
+        "pathcraft-ui-egui",
+        "--lib",
+        &[
+            "context_menu_tests::every_entry_is_an_action_with_a_home",
+            "findings::tests::every_oracle_finding_has_a_sentence_for_the_part",
+            "labels::tests::every_coordinate_origin_has_words",
+            "labels::tests::every_cut_direction_and_profile_side_has_words",
+            "labels::tests::every_cutter_has_words",
+            "labels::tests::every_drill_cycle_has_words",
+            "labels::tests::every_entry_lead_and_retract_has_words",
+            "labels::tests::every_geometry_selection_has_words",
+            "labels::tests::every_material_has_words",
+            "labels::tests::every_operation_kind_has_words",
+            "labels::tests::every_pattern_has_words",
+            "labels::tests::every_stock_shape_workholding_and_clearance_has_words",
+            "labels::tests::every_tool_axis_kind_has_words",
+            "labels::tests::every_unit_and_part_format_has_words",
+            "labels::tests::every_work_offset_has_words",
+            "messages::tests::the_shells_codes_are_explained",
+            "ribbon_tests::every_ribbon_button_says_what_it_does_and_which_commands_it_runs",
+        ],
+    ),
+    (
+        "pathcraft-mcp",
+        "--lib",
+        &["tests::tool_names_round_trip_for_every_registry_id"],
+    ),
+    (
+        "pathcraft-cli",
+        "--bins",
+        &[
+            "tests::every_subcommand_maps_to_a_registry_id",
+            "tests::mcp_is_a_front_end_not_a_registry_command",
+        ],
+    ),
+    (
+        "pathcraft-cli",
+        "--test=user_guide",
+        &[
+            "every_app_label_of_the_guide_is_in_the_app",
+            "every_command_line_of_the_guide_runs",
+            "the_guide_has_its_pages",
+        ],
+    ),
+];
+
+/// The names of `want` that a test binary's `--list` output does not list as a test: a test of
+/// [`CONSISTENCY_TESTS`] that was renamed or removed, which `--exact` would skip unseen.
+fn unlisted<'a>(listed: &str, want: &[&'a str]) -> Vec<&'a str> {
+    let tests: std::collections::BTreeSet<&str> = listed
+        .lines()
+        .filter_map(|l| l.strip_suffix(": test"))
+        .collect();
+    want.iter()
+        .copied()
+        .filter(|w| !tests.contains(w))
+        .collect()
+}
+
+/// Runs [`CONSISTENCY_TESTS`]: per entry, lists the binary's tests and fails if one named is not
+/// there, then runs the named ones. Every entry runs, so one failure does not hide another.
+fn consistency(root: &Path) -> Result<(), String> {
+    let mut failed = Vec::new();
+    for (package, target, tests) in CONSISTENCY_TESTS {
+        let base = || {
+            let mut cmd = cargo();
+            cmd.args(["test", "--locked", "--package", package, target, "--"]);
+            cmd
+        };
+        let mut list = base();
+        list.args(["--list", "--format", "terse"]);
+        let missing = match output(root, list) {
+            Ok(listed) => unlisted(&listed, tests),
+            Err(e) => {
+                failed.push(format!("{package} {target}: {e}"));
+                continue;
+            }
+        };
+        if !missing.is_empty() {
+            failed.push(format!(
+                "{package} {target} has no test {} (renamed? update CONSISTENCY_TESTS)",
+                missing.join(", ")
+            ));
+            continue;
+        }
+        let mut cmd = base();
+        cmd.args(*tests);
+        cmd.arg("--exact");
+        if let Err(e) = run(root, cmd) {
+            failed.push(format!("{package} {target}: {e}"));
+        }
+    }
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(failed.join("\n"))
+    }
+}
+
 /// The golden tests of the engine (`crates/engine/src/corpus_tests.rs`): the generated corpus
 /// parts and the posted G-code and verify report of every corpus job.
 const GOLDEN_TESTS: &[&str] = &[
@@ -1139,7 +1274,17 @@ fn full_test_args() -> Vec<String> {
     args
 }
 
-fn golden(root: &Path, bless: bool) -> Result<(), String> {
+/// The thread counts the golden gate compares with: the output must not depend on them
+/// (architecture §10).
+const GOLDEN_THREADS: &[&str] = &["1", "8"];
+
+/// The thread counts of the golden gate in a `ci` run. The quick check compares with 8 threads
+/// only (D111); the merge queue's full gate, and `cargo xtask golden`, with both.
+fn golden_threads(quick: bool) -> &'static [&'static str] {
+    if quick { &["8"] } else { GOLDEN_THREADS }
+}
+
+fn golden(root: &Path, bless: bool, threads: &[&str]) -> Result<(), String> {
     let test = |threads: &str, bless: bool| {
         let mut cmd = cargo();
         cmd.args([
@@ -1172,10 +1317,13 @@ fn golden(root: &Path, bless: bool) -> Result<(), String> {
             println!("golden: blessed; review these changes before committing:\n{changed}");
         }
     }
-    for threads in ["1", "8"] {
-        test(threads, false)?;
+    for t in threads {
+        test(t, false)?;
     }
-    println!("golden: every corpus golden matches with 1 and 8 threads");
+    println!(
+        "golden: every corpus golden matches with {} thread(s)",
+        threads.join(" and ")
+    );
     Ok(())
 }
 
@@ -1763,6 +1911,35 @@ mod tests {
         }
     }
 
+    /// D111: the quick check compares the goldens with 8 threads only and leaves out
+    /// verify-corpus; the full gate keeps both thread counts and verify-corpus.
+    #[test]
+    fn the_quick_check_runs_golden_with_8_threads_and_no_verify_corpus() {
+        let (quick, skipped) = ci_gates(true, true, None).unwrap();
+        assert!(quick.contains(&"golden") && quick.contains(&"floors --check"));
+        assert!(!quick.contains(&"verify-corpus"));
+        assert!(skipped.iter().any(|s| s == "verify-corpus (--quick)"));
+        assert!(
+            skipped
+                .iter()
+                .any(|s| s == "golden with 1 thread (--quick)")
+        );
+        assert_eq!(golden_threads(true), ["8"]);
+        let (full, skipped) = ci_gates(true, false, None).unwrap();
+        assert!(full.contains(&"verify-corpus") && full.contains(&"golden"));
+        assert!(
+            !skipped
+                .iter()
+                .any(|s| s.contains("golden") || s.contains("verify"))
+        );
+        assert_eq!(golden_threads(false), ["1", "8"]);
+        // The queue's parts are full runs: its golden and corpus jobs keep everything.
+        for part in ["golden", "corpus"] {
+            let (gates, _) = ci_gates(true, false, Some(part)).unwrap();
+            assert_eq!(gates, CI_PARTS.iter().find(|(p, _)| *p == part).unwrap().1);
+        }
+    }
+
     #[test]
     fn the_flags_of_ci_select_the_gates_and_name_what_they_leave_out() {
         let (all, skipped) = ci_gates(false, false, None).unwrap();
@@ -1770,8 +1947,16 @@ mod tests {
         assert!(skipped.is_empty());
         let (quick, skipped) = ci_gates(true, true, None).unwrap();
         assert!(!quick.contains(&"test") && !quick.contains(&"deny"));
-        assert_eq!(quick.len() + 2, CI_GATES.len());
-        assert_eq!(skipped, ["test (--quick)", "deny (--no-deny)"]);
+        assert_eq!(quick.len() + 3, CI_GATES.len());
+        assert_eq!(
+            skipped,
+            [
+                "test (--quick)",
+                "golden with 1 thread (--quick)",
+                "verify-corpus (--quick)",
+                "deny (--no-deny)"
+            ]
+        );
         // The quick check of a part; the test part has nothing left.
         let (checks, _) = ci_gates(true, true, Some("checks")).unwrap();
         assert_eq!(checks.first(), Some(&"fmt"));
@@ -1790,6 +1975,48 @@ mod tests {
         assert_eq!(flag_value(&args(&["ci", "--no-deny"]), "--part"), Ok(None));
         assert!(flag_value(&args(&["ci", "--part"]), "--part").is_err());
         assert!(flag_value(&args(&["ci", "--part", "--quick"]), "--part").is_err());
+    }
+
+    #[test]
+    fn a_consistency_test_that_is_not_listed_is_named() {
+        let listed = "explain_tests::every_code_has_an_explanation: test\n\
+                      explain_tests: module\n\
+                      tests::documented_examples_run: test\n\
+                      tests::documented_examples_run_twice: test\n";
+        assert!(
+            unlisted(
+                listed,
+                &[
+                    "explain_tests::every_code_has_an_explanation",
+                    "tests::documented_examples_run"
+                ]
+            )
+            .is_empty()
+        );
+        // Renamed, a prefix of another test, a module: each is missing.
+        assert_eq!(
+            unlisted(
+                listed,
+                &[
+                    "explain_tests::every_code_has_an_explanatio",
+                    "tests::documented_examples",
+                    "explain_tests",
+                ]
+            ),
+            [
+                "explain_tests::every_code_has_an_explanatio",
+                "tests::documented_examples",
+                "explain_tests",
+            ]
+        );
+        // The gate names each test once, and every package of it is a workspace member.
+        for (package, _, tests) in CONSISTENCY_TESTS {
+            let mut sorted = tests.to_vec();
+            sorted.sort_unstable();
+            sorted.dedup();
+            assert_eq!(sorted.len(), tests.len(), "{package}");
+            assert!(!tests.is_empty(), "{package}");
+        }
     }
 
     fn names(list: &[&str]) -> Vec<String> {
