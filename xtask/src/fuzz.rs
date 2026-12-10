@@ -19,6 +19,7 @@ pub const TARGETS: &[(&str, &str)] = &[
     ("stl", "STL import, binary and ASCII (crates/mesh)"),
     ("dxf", "DXF import (crates/import)"),
     ("svg", "SVG import (crates/import)"),
+    ("font", "the SVG font and Hershey font readers and text layout (crates/import)"),
     ("threemf", "3MF import (crates/import)"),
     ("step", "STEP import (crates/import)"),
     ("job", "the job file loader (crates/job)"),
