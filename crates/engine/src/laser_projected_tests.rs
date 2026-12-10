@@ -153,3 +153,23 @@ fn curves_that_leave_the_dome_are_said() {
         "{v:#}"
     );
 }
+
+/// The laser head is judged against the stock box (`laser::verification_part`): with the stock
+/// 30 mm high, the dome's flat top lies 26 mm below the stock top, deeper than the 20 mm focus
+/// distance, so the head would be inside the stock there and the run is refused with
+/// `head_contact` (an open item of the roadmap: the conservative check is kept).
+#[test]
+fn a_surface_deeper_than_the_focus_distance_below_the_stock_top_is_head_contact() {
+    let host = host_with(|job| {
+        job["setups"][0]["stock"]["shape"]["box"]["max"] = json!([60, 40, 30]);
+        job["parts"][0]["transform"][2][3] = json!(30);
+    });
+    let e = run(&host, 800.0).unwrap_err();
+    assert_eq!(e.code, "verification_failed", "{e}");
+    assert!(
+        e.diagnostics.iter().any(|d| d.code == "head_contact"),
+        "{:?}",
+        e.diagnostics
+    );
+    assert!(!host.0.borrow().contains_key("out.nc"));
+}
