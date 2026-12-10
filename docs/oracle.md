@@ -193,7 +193,7 @@ on fresh stock would let a rapid through remaining material pass as a move throu
    | F word | only in a G1/G2/G3 block | the same | F on G0 "is remembered by subsequent commands" and G1 "takes the same F parameter": whether the two share one value is not stated, and the readings differ for a G1 after a `G0 … F`. |
    | Comments | `;` to the end of the line; a parenthesis is an error, and after the program end it is unread words (`W-AFTEREND`); no `MSG` message | the same | Smoothieware documents `;` alone. Makera's page says nothing about comments: `;` is read on the strength of Smoothieware's page [J]. |
    | Case, N numbers, `%` | uppercase only; N and `%` errors | the same | "Lowercase is reserved for commands"; N and `%` are not documented. |
-   | Program end | no end word is read: M2 is not listed, and **M30 is an error** ("Delete file from SD card"). A program that ends without an end word is an error at its last line too (`end_required`), so **the profile passes no program** Whether a file may end without one is the owner question D101 (#489). | **M30** ("End of the program, no action"); M2 an error | Documented. |
+   | Program end | no end word is read: M2 is not listed, and **M30 is an error** ("Delete file from SD card"). A program that ends without an end word is an error at its last line too (`end_required`), so **the profile passes no program**. Whether a file may end without one is the owner question D101 (#489). | **M30** ("End of the program, no action"); M2 an error | Documented. |
    | G94 | read | error | Listed by Smoothieware only. |
    | WCS | G54–G59.3 | G54; the others errors | As listed. |
    | Coolant | M9; M7 and M8 errors | M7 ("Starts the airflow", read as the mist output) and M9; M8 an error | As listed. |
