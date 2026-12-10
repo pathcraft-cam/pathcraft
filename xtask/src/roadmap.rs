@@ -262,12 +262,15 @@ fn queue_merge(subject: &str) -> Option<u32> {
 }
 
 /// The package of a pull request from its own commits, oldest first (`%s%x1f%b%x1e` records):
-/// the first subject `<ID>: …` that is not a shared change.
+/// the first subject `<ID>: …` of a commit that is not a shared change, by its subject or by its
+/// body starting with `Shared change` (AGENTS.md, "Picking work"). A pull request of shared
+/// changes only names no package.
 fn side_package(side: &str) -> Option<String> {
     side.split('\u{1e}')
-        .map(|r| r.split_once('\u{1f}').map_or(r, |(s, _)| s).trim())
-        .filter(|s| !shared_change(s))
-        .find_map(|s| {
+        .map(|r| r.split_once('\u{1f}').unwrap_or((r, "")))
+        .map(|(s, b)| (s.trim(), b.trim_start()))
+        .filter(|(s, b)| !shared_change(s) && !b.to_lowercase().starts_with("shared change"))
+        .find_map(|(s, _)| {
             package_id(s)
                 .filter(|(_, _, tail)| tail.starts_with(':'))
                 .map(|(_, id, _)| id)
@@ -513,6 +516,7 @@ Exit criteria:
             queue(476),
             queue(471),
             queue(999),
+            queue(510),
         ];
         let commits: Vec<(&str, &str)> = subjects.iter().map(|s| (s.as_str(), "")).collect();
         let log = log(&commits);
@@ -525,8 +529,8 @@ Exit criteria:
                     ("M5.52: review fixes", ""),
                 ]),
             ),
-            // A chore and a shared-change body before the package's commit: the subjects
-            // decide, as the title (`M5.13: laser engraving…`) did.
+            // A chore and a shared change (by its body) before the package's commits: the
+            // first package commit that is not a shared change names it (#383 on main).
             (
                 "h1",
                 side(&[
@@ -534,6 +538,10 @@ Exit criteria:
                     (
                         "M5.13: the laser operation kinds in the job format",
                         "Shared change: two operation kinds",
+                    ),
+                    (
+                        "M5.13: laser strategies and linking",
+                        "`pathcraft_strategy::…`",
                     ),
                 ]),
             ),
@@ -568,6 +576,15 @@ Exit criteria:
             ),
             // A decision's commits name no package.
             ("h6", side(&[("D97: the job field geometry.overlaps", "")])),
+            // A shared change whose subject does not say so: its body does (#510 on main, the
+            // shared change of M5.4, which is still open).
+            (
+                "h8",
+                side(&[(
+                    "M5.4: engraved text in the job format",
+                    "Shared change: an operation kind `engrave_text` …",
+                )]),
+            ),
         ]);
         // h7 (#999) is not in the clone.
         let m = merged(&log, &|h: &str| sides.get(h).cloned());
