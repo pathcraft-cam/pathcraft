@@ -11,35 +11,38 @@ platform ([architecture §2](architecture.md#platforms-and-toolchain)), plus the
 exit criterion counts only once that full run on `main` is green, and is ticked with the tests or
 gate that prove it.
 
-CI (GitHub Actions; the repository is private for now) has three parts (owner, 2026-12-06,
-D80). A pull request that is ready for review runs the **quick check**, `cargo xtask ci --quick`
-(every gate but the full `cargo test` and the STEP corpus; the golden and corpus gates still run
-every corpus job; `.github/workflows/ci.yml`). The **full gate**, the full `cargo xtask ci` with
-the STEP corpus (read with a read-only deploy key; the run fails when that gate cannot run) and
-cargo deny, runs once per batch in the label-driven **merge queue**
-(`.github/workflows/queue.yml`, [workflow.md](workflow.md#merge-queue)) on the batch merged onto
-`main` in the runner, as parallel jobs on one merged tree (D96), and lands a green batch itself, in one push of the re-created merges
-onto the batch's base, without force and only with the tested tree, so that `main` gets exactly
-the tested tree or nothing (owner, 2026-12-06, D83: the owner's `merge-queue` label is the approval, because GitHub's merge
-queue, auto-merge and approving reviews are not available here). The queue's push starts no
-push run and needs none, since `main`'s tree is then exactly the tree the full gate passed. A
-push to `main` that a hand merge starts runs the
-full gate again as the fail-safe, unless every merge since a batch's base came from that one
-tested batch. Before marking a pull request ready, its author runs
-`cargo xtask ci --quick` and the tests of the crates it changes. Why: the full suite takes about
-45 minutes on a 4-vCPU runner, the same as locally; running it once per batch instead of per pull
-request and again on `main` keeps runs from repeating, and a merge queue of GitHub's own is not
-available for a user account's private repository. The owner accepts that a partly merged batch
-leaves intermediate states of `main` untested. A red `main` is fixed before any other work. `owner-paths` refuses a pull request that
-mixes the oracle's paths with other files (D35). While the repository is private, pull requests
-run Linux x86_64, Windows x86_64 and wasm, and `main` plus a nightly run cover the full Tier 1
-and Tier 2 matrix. The Linux jobs run on Ubicloud's runners (4 vCPU; 8 for two of the merge queue's test jobs, D96;
-through the Ubicloud GitHub app), the Windows and macOS jobs on GitHub's; the check names stay those of GitHub's images.
+CI (GitHub Actions; the repository is private for now) has three parts (owner, 2026-12-06, D80). A
+pull request that is ready for review runs the **quick check**, `cargo xtask ci --quick` (every gate
+but the full `cargo test`, `verify-corpus` and the STEP corpus; the golden gate runs every corpus
+job with 8 threads only and not at all when nothing the pull request changes shapes output, D111;
+`.github/workflows/ci.yml`). The **full gate**, the full `cargo xtask ci` with the STEP corpus (read
+with a read-only deploy key; the run fails when that gate cannot run) and cargo deny, runs once per
+batch in the label-driven **merge queue** (`.github/workflows/queue.yml`,
+[workflow.md](workflow.md#merge-queue)) on the batch merged onto `main` in the runner, as parallel
+jobs on one merged tree (D96) and only for what the batch can affect (D111), and lands a green batch
+itself, in one push of the re-created merges onto the batch's base, without force and only with the
+tested tree, so that `main` gets exactly the tested tree or nothing (owner, 2026-12-06, D83: the
+owner's `merge-queue` label is the approval, because GitHub's merge queue, auto-merge and approving
+reviews are not available here). The queue's push starts no push run and needs none, since `main`'s
+tree is then exactly the tree the full gate passed. A push to `main` that a hand merge starts runs
+the full gate again as the fail-safe, unless every merge since a batch's base came from that one
+tested batch. Before marking a pull request ready, its author runs `cargo xtask ci --quick` and the
+tests of the crates it changes. Why: the full suite takes about 45 minutes on a 4-vCPU runner, the
+same as locally; running it once per batch instead of per pull request and again on `main` keeps
+runs from repeating, and a merge queue of GitHub's own is not available for a user account's private
+repository. The owner accepts that a partly merged batch leaves intermediate states of `main`
+untested. A red `main` is fixed before any other work. `owner-paths` refuses a pull request that
+mixes the oracle's paths with other files (D35). While the repository is private, pull requests run
+Linux x86_64, Windows x86_64 and wasm, and `main` plus a nightly run cover the full Tier 1 and Tier
+2 matrix. The Linux jobs run on Ubicloud's runners (4 vCPU; 8 for two of the merge queue's test
+jobs, D96; through the Ubicloud GitHub app), the Windows and macOS jobs on GitHub's; the check names
+stay those of GitHub's images.
 
-**Reduced CI (D46, temporary).** Until Actions minutes are available again, CI runs only the
-`gates` job on Linux x86_64 plus `owner-paths`; the repository variable `FULL_CI` set to `true`
-brings the other jobs back. Cargo deny is part of the full gate (D80): it runs in the merge queue
-and on pushes to `main` the queue did not gate. No exit criterion is ticked meanwhile.
+**Reduced CI (D46, temporary).** Until Actions minutes are available again, CI runs only the `gates`
+job on Linux x86_64 plus `owner-paths`; the repository variable `FULL_CI` set to `true` brings the
+other jobs back. Cargo deny is part of the full gate (D80): it runs in the merge queue when a batch
+selects everything, on pushes to `main` the queue did not gate, and in the nightly full run, which
+runs when `main` moved since the last green one (D111). No exit criterion is ticked meanwhile.
 
 Estimates are **agent-hours** (one coding agent with tool access, tests and review fixes
 included). So far they run 5–8× high: read them as relative sizes until they are recalibrated at

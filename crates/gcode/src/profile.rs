@@ -128,6 +128,11 @@ pub struct Profile {
     /// built-in profile. Stock Smoothieware documents no end word, and its files end without
     /// one (owner decision D101).
     pub end_required: bool,
+    /// How closely the controller, as the machine is set up, follows an arc with the line
+    /// segments it cuts it into (mm; FluidNC's `arc_tolerance_mm`, D94): the cut arc may lie
+    /// inside the programmed one by up to this value, which the text does not show. `None`:
+    /// not stated (every built-in profile; the engine sets it from the machine definition).
+    pub arc_tolerance_mm: Option<f64>,
 }
 
 const SMO_UNLISTED: &str = "not in Smoothieware's list of supported codes";
@@ -227,6 +232,7 @@ impl Profile {
             g_refused: &[],
             m_refused: &[],
             end_required: false,
+            arc_tolerance_mm: None,
         }
     }
 
@@ -413,6 +419,15 @@ impl Profile {
     pub fn laser_mode(self) -> Self {
         Profile {
             laser: true,
+            ..self
+        }
+    }
+
+    /// The same profile for a controller set up to cut arcs as line segments within `t` mm
+    /// of them (`controller.arc_tolerance_mm`, D94); `None` when the machine states none.
+    pub fn with_arc_tolerance(self, t: Option<f64>) -> Self {
+        Profile {
+            arc_tolerance_mm: t,
             ..self
         }
     }
