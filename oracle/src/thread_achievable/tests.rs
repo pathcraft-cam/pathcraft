@@ -140,3 +140,40 @@ fn the_leftover_is_at_most_the_axial_distance_and_lipschitz() {
         }
     }
 }
+
+/// The search for the nearest point of the profile stops at half a period either way (the
+/// profile repeats): the distance of a point far below it is the same as a search over two
+/// whole periods.
+#[test]
+fn the_half_period_cap_does_not_change_the_distance() {
+    for kind in [ThreadKind::Internal, ThreadKind::External] {
+        let t = spec(kind);
+        let a = achievable(&t, &shape(None, Some(0.15)));
+        let sign = if kind == ThreadKind::Internal {
+            1.0
+        } else {
+            -1.0
+        };
+        for (depth, s) in [(0.3, 0.1), (0.9, 0.37), (2.5, 0.81), (0.05, 0.5)] {
+            let r = sign * (sign * t.wall_radius(s) - depth);
+            let got = a.leftover(r, s);
+            // Brute force over two periods either side.
+            let rt = sign * r;
+            let n = 8000;
+            let mut brute = f64::INFINITY;
+            for i in -n..n {
+                let s0 = s + f64::from(i) * 2.0 / f64::from(n);
+                let s1 = s0 + 2.0 / f64::from(n);
+                brute = brute.min(seg_dist(
+                    (s, rt),
+                    (s0, a.reach_at(s0)),
+                    (s1, a.reach_at(s1)),
+                ));
+            }
+            assert!(
+                (got - brute).abs() < 1e-3,
+                "{kind:?} {depth} {s}: {got} against {brute}"
+            );
+        }
+    }
+}

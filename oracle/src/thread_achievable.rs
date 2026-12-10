@@ -163,9 +163,11 @@ impl Achievable {
         if gap <= 0.0 {
             return 0.0;
         }
-        // The nearest point of the curve lies within `gap` in s: search the segments there.
+        // The nearest point of the curve lies within `gap` in s, and within half a period (the
+        // curve repeats): search the segments there.
         let mut best = gap;
-        let span = (gap / self.step).ceil() as i64 + 1;
+        let half = (self.reach.len() / 2) as i64 + 1;
+        let span = ((gap / self.step).ceil() as i64 + 1).min(half);
         let base = (s / self.step).floor() as i64;
         for j in -span..=span {
             let s0 = (base + j) as f64 * self.step;
