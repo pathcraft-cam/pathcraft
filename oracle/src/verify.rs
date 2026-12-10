@@ -1432,6 +1432,7 @@ impl<'a> Run<'a> {
             index: 0,
             axis_set: [None; 3],
             ended: false,
+            arc_chords_reported: false,
         };
         match file.tool {
             Some(t) => match self.tools.get(&t) {
@@ -1551,14 +1552,19 @@ impl<'a> Run<'a> {
                 turns,
                 f,
                 feed_mode,
-            } => match ArcPath::new(from.xyz, to.xyz, *center, *normal, *ccw, *turns) {
-                Ok(arc) => self.motion(st, ev, from, to, Some((*f, *feed_mode)), Some(&arc), col),
-                Err(m) => {
-                    self.preamble(st, ev, col);
-                    self.envelope(st, ev, to, col);
-                    col.push(at(Finding::new(code::INVALID_INPUT, Severity::Block, m)));
+            } => {
+                self.arc_chords(st, ev, col);
+                match ArcPath::new(from.xyz, to.xyz, *center, *normal, *ccw, *turns) {
+                    Ok(arc) => {
+                        self.motion(st, ev, from, to, Some((*f, *feed_mode)), Some(&arc), col)
+                    }
+                    Err(m) => {
+                        self.preamble(st, ev, col);
+                        self.envelope(st, ev, to, col);
+                        col.push(at(Finding::new(code::INVALID_INPUT, Severity::Block, m)));
+                    }
                 }
-            },
+            }
             // G28/G30 motion: the W-G28 block finding covers it; the rapid to the intermediate
             // point came before as a Rapid event and was checked like any rapid.
             EventKind::ReferenceMove { .. }
@@ -1645,6 +1651,31 @@ impl<'a> Run<'a> {
             .at_line(st.fi, ev.line, ev.column)
             .point(t.x, t.y, t.z)
             .detail(format!("unset {}", unset.join(""))),
+        );
+    }
+
+    /// An arc for a controller that cuts it as line segments to an accuracy the machine does
+    /// not state (D94): the cut arc may lie inside the part by an amount nobody knows, so the
+    /// gouge check cannot hold for it. A block at the file's first arc.
+    fn arc_chords(&self, st: &mut FileState, ev: &gcode::Event, col: &mut Collector) {
+        let d = &self.input.dialect;
+        if !self.checks || st.arc_chords_reported || !d.arc_chords || d.arc_tolerance_mm.is_some() {
+            return;
+        }
+        st.arc_chords_reported = true;
+        col.push(
+            Finding::new(
+                code::ARC_TOLERANCE,
+                Severity::Block,
+                format!(
+                    "the {} controller cuts arcs as line segments and the machine states no arc \
+                     tolerance (`controller.arc_tolerance_mm`): a cut arc could lie inside the \
+                     part by an amount the verifier cannot know",
+                    d.id
+                ),
+            )
+            .at_line(st.fi, ev.line, ev.column)
+            .limit(self.tol.gouge_mm),
         );
     }
 
@@ -3298,4 +3329,6 @@ pub(crate) struct FileState {
     axis_set: [Option<usize>; 3],
     /// An M2/M30 was read.
     ended: bool,
+    /// The file's arcs were reported as cut to an unstated accuracy (D94): once per file.
+    arc_chords_reported: bool,
 }
