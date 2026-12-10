@@ -193,14 +193,14 @@ on fresh stock would let a rapid through remaining material pass as a move throu
    | F word | only in a G1/G2/G3 block | the same | F on G0 "is remembered by subsequent commands" and G1 "takes the same F parameter": whether the two share one value is not stated, and the readings differ for a G1 after a `G0 … F`. |
    | Comments | `;` to the end of the line; a parenthesis is an error, and after the program end it is unread words (`W-AFTEREND`); no `MSG` message | the same | Smoothieware documents `;` alone. Makera's page says nothing about comments: `;` is read on the strength of Smoothieware's page [J]. |
    | Case, N numbers, `%` | uppercase only; N and `%` errors | the same | "Lowercase is reserved for commands"; N and `%` are not documented. |
-   | Program end | no end word is read: M2 is not listed, and **M30 is an error** ("Delete file from SD card"). A program that ends without an end word is an error at its last line too (`end_required`), so **the profile passes no program**. Whether a file may end without one is the owner question D101 (#489). | **M30** ("End of the program, no action"); M2 an error | Documented. |
+   | Program end | no end word is read: M2 is not listed, and **M30 is an error** ("Delete file from SD card"). A file ends without an end word: its text simply ends (D101). | **M30** ("End of the program, no action"); M2 an error | Documented. |
    | G94 | read | error | Listed by Smoothieware only. |
    | WCS | G54–G59.3 | G54; the others errors | As listed. |
    | Coolant | M9; M7 and M8 errors | M7 ("Starts the airflow", read as the mist output) and M9; M8 an error | As listed. |
    | G4 | P in seconds | P in seconds | Smoothieware: seconds "in grbl mode", which the profile assumes; Makera: `P<seconds>`. |
    | G28 | `W-G28` (a block finding), G28.1 too | `W-G28`; G28.1 an error | It parks or homes by `grbl_mode` (Smoothieware) or goes to a "clearance position" (Makera). |
    | G30, G53, T, M6 | errors | errors | G30 probes. G53 acts on "the directly following G0/G1", which may be the next line. T selects the tool "for the commands that follow" and "is not compatible with the G-code spec". M6 is not listed by Smoothieware; Makera lists it for the Carvera's tool magazine, and what it does on a Z1 is not documented. |
-   | G40, G49, G80, G93, G95, G61, G61.1, G64, G98/G99, M0, M1, M4, M60 | errors | errors | Not listed. Whether a Smoothieware preamble carries G40 and G80 all the same is the owner question D102 (#490). |
+   | G40, G49, G80, G93, G95, G61, G61.1, G64, G98/G99, M0, M1, M4, M60 | errors | errors | Not listed. A Smoothieware preamble carries neither G40 nor G80 (D102). |
    | Units before G20/G21 | mm, with `W-NOUNITS` (a block finding) | the same | Documented start-up state. |
    | Line length warning | 70 characters | 70 characters | Not documented; PathCraft's output limit [J]. |
    | The controllers' own codes (G10, G29–G33, G38.x, G43.2, G92.x, M17–M999 of the printer, laser, probe and machine functions), console commands | errors | errors | Unknown codes, as on every profile. |

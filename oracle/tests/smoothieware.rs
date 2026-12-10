@@ -19,18 +19,8 @@ fn plate(profile: Profile) -> pathcraft_oracle::VerifyInput {
     inp
 }
 
-/// Smoothieware as it reads once a file may end without an end word: an open owner question
-/// (D101), until whose answer the profile passes no program
-/// (`smoothieware_passes_no_program_until_its_end_is_decided`).
-fn smoothieware_no_end() -> Profile {
-    Profile {
-        end_required: false,
-        ..Profile::smoothieware()
-    }
-}
-
 fn profiles() -> [Profile; 2] {
-    [smoothieware_no_end(), Profile::makera()]
+    [Profile::smoothieware(), Profile::makera()]
 }
 
 /// A program of the words `profile` documents: the modes, the spindle, a move over the plate,
@@ -144,7 +134,7 @@ fn what_the_documentation_does_not_state_fails_the_program_at_its_line() {
 /// at that line.
 #[test]
 fn m30_is_the_end_on_makera_and_a_finding_on_smoothieware() {
-    let p = smoothieware_no_end();
+    let p = Profile::smoothieware();
     let mut l = with(&p, &[]);
     l.push("M30".to_owned());
     let r = verify(&text(&l), &plate(p));
@@ -158,16 +148,17 @@ fn m30_is_the_end_on_makera_and_a_finding_on_smoothieware() {
     assert!(r.pass, "{:?}", blocks(&r));
 }
 
-/// Until D101 says how a stock Smoothieware file ends, the profile passes none: a file without
-/// an end word fails at its last line, and M2 and M30 fail at theirs.
+/// A stock Smoothieware file ends without an end word (owner decision D101): it passes, with
+/// no finding at its end, while M2 and M30 still fail at their lines.
 #[test]
-fn smoothieware_passes_no_program_until_its_end_is_decided() {
+fn a_smoothieware_program_without_an_end_word_passes() {
     let p = Profile::smoothieware();
     let l = with(&p, &[]);
+    assert_eq!(l.last().map(String::as_str), Some("M9"));
     let r = verify(&text(&l), &plate(p.clone()));
-    let (line, detail) = parse_error(&r, "no end word");
-    assert_eq!(line, l.len());
-    assert_eq!(detail, "E-UNSUPPORTED");
+    assert!(r.pass, "{:?}", blocks(&r));
+    assert_eq!(r.count(code::PARSE_ERROR), 0);
+    assert_eq!(r.count(code::UNSUPPORTED_CONSTRUCT), 0);
     for end in ["M2", "M30"] {
         let mut l = with(&p, &[]);
         l.push(end.to_owned());

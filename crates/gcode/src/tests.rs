@@ -1414,18 +1414,8 @@ fn fluidnc_laser_mode() {
 // ---- Smoothieware and Makera (M1.19): the profiles read what the documentation states, and
 // nothing else.
 
-/// Smoothieware as it reads once a file may end without an end word. That is an open owner
-/// question (D101), and until its answer the profile refuses every program at its end
-/// (`smoothieware_passes_no_program_without_an_end_word`); the other rules are tested on this.
-fn smoothieware_no_end() -> Profile {
-    Profile {
-        end_required: false,
-        ..Profile::smoothieware()
-    }
-}
-
 fn smo(text: &str) -> Program {
-    match run_with(text, &smoothieware_no_end(), &machine()) {
+    match run_with(text, &Profile::smoothieware(), &machine()) {
         Ok(p) => p,
         Err(e) => panic!("unexpected error {e}\n{text}"),
     }
@@ -1465,7 +1455,7 @@ fn first_arc(p: &Program) -> (Vec3, Vec3, Vec3, bool, u32) {
 }
 
 fn smoothie_profiles() -> [Profile; 2] {
-    [smoothieware_no_end(), Profile::makera()]
+    [Profile::smoothieware(), Profile::makera()]
 }
 
 /// A hand-written program of the words Smoothieware documents: `;` comments, the listed
@@ -1514,48 +1504,72 @@ M9
     assert!(!p.events.iter().any(|e| matches!(e.kind, EventKind::End(_))));
 }
 
-/// Smoothieware documents no program end word (M30 deletes a file, M2 is not listed), and
-/// whether a file may end without one is the owner's (D101): until then a program that ends
-/// without one fails at its last line, so the profile passes none. The other profiles read
-/// such a file as before.
+/// A stock Smoothieware file ends without an end word (owner decision D101): such a program
+/// passes the end check, line by line and at the end of the text, while M2 and M30 (which
+/// deletes a file) stay errors. The `end_required` switch itself still fails a program at its
+/// last line, for a profile that sets it.
 #[test]
-fn smoothieware_passes_no_program_without_an_end_word() {
+fn a_smoothieware_program_without_an_end_word_passes_the_end_check() {
     let p = Profile::smoothieware();
-    assert!(p.end_required);
+    assert!(!p.end_required);
     let text = "G21 G17 G90\nG0 X1\nM5\n";
-    let e = run_with(text, &p, &machine()).unwrap_err();
-    assert_eq!((e.code, e.line, e.column), (code::E_UNSUPPORTED, 3, 1));
-    assert!(e.message.contains("without a program end word"), "{e}");
-    // Trailing blank lines and comments: still at the end of the text.
-    let e = run_with("G21\nG0 X1\n\n; done\n", &p, &machine()).unwrap_err();
-    assert_eq!((e.code, e.line), (code::E_UNSUPPORTED, 4));
-    let e = run_with("", &p, &machine()).unwrap_err();
-    assert_eq!((e.code, e.line), (code::E_UNSUPPORTED, 0));
-    // No end word is read either, so nothing passes.
-    for end in ["M2", "M30"] {
-        let text = format!("G21 G17 G90\nG0 X1\n{end}\n");
-        assert_eq!(fails_at(&text, &p), (code::E_UNSUPPORTED, 3, 1), "{end}");
-    }
+    let prog = smo(text);
+    assert!(prog.warnings.is_empty(), "{:?}", prog.warnings);
+    assert_eq!(moves(&prog).len(), 1);
+    assert!(
+        !prog
+            .events
+            .iter()
+            .any(|e| matches!(e.kind, EventKind::End(_)))
+    );
+    // Trailing blank lines and comments, and an empty text.
+    assert!(smo("G21\nG0 X1\n\n; done\n").warnings.is_empty());
+    assert!(smo("").events.is_empty());
     // The reader line by line agrees with `read` of the text cut there.
     let m = machine();
     let lim = Limits::default();
     let mut r = Reader::new(text.as_bytes(), &p, &m, &lim).unwrap();
-    assert!(r.check_end().is_err());
+    assert!(r.check_end().is_ok());
     while r.next_line().unwrap().is_some() {
-        assert_eq!(r.check_end().unwrap_err().line, r.line());
+        assert!(r.check_end().is_ok(), "line {}", r.line());
     }
-    assert!(r.finish().is_err());
-    // With the switch off the same text reads; the other profiles never had the rule.
-    assert_eq!(moves(&smo(text)).len(), 1);
+    assert!(r.finish().is_ok());
+    // M2 and M30 stay refused.
+    for end in ["M2", "M30"] {
+        let t = format!("G21 G17 G90\nG0 X1\n{end}\n");
+        assert_eq!(fails_at(&t, &p), (code::E_UNSUPPORTED, 3, 1), "{end}");
+    }
+    // No built-in profile requires an end word.
     for p in [
         Profile::rs274ngc(),
         Profile::grbl_1_1(),
         Profile::fluidnc(),
+        Profile::smoothieware(),
         Profile::makera(),
     ] {
         assert!(!p.end_required, "{}", p.id);
         assert!(run_with(text, &p, &machine()).is_ok(), "{}", p.id);
     }
+    // The switch, on a profile that sets it: an error at the last line read, also after
+    // trailing comments, and at line 0 of an empty text; M30 ends such a program.
+    let strict = Profile {
+        end_required: true,
+        ..Profile::rs274ngc()
+    };
+    let e = run_with(text, &strict, &machine()).unwrap_err();
+    assert_eq!((e.code, e.line, e.column), (code::E_UNSUPPORTED, 3, 1));
+    assert!(e.message.contains("without a program end word"), "{e}");
+    let e = run_with("G21\nG0 X1\n\n; done\n", &strict, &machine()).unwrap_err();
+    assert_eq!((e.code, e.line), (code::E_UNSUPPORTED, 4));
+    let e = run_with("", &strict, &machine()).unwrap_err();
+    assert_eq!((e.code, e.line), (code::E_UNSUPPORTED, 0));
+    let mut r = Reader::new(text.as_bytes(), &strict, &m, &lim).unwrap();
+    assert!(r.check_end().is_err());
+    while r.next_line().unwrap().is_some() {
+        assert_eq!(r.check_end().unwrap_err().line, r.line());
+    }
+    assert!(r.finish().is_err());
+    assert!(run_with("G21\nG0 X1\nM30\n", &strict, &machine()).is_ok());
 }
 
 /// The words Makera's page lists: no G94, G54 alone, M7 for the air, M30 at the end.
