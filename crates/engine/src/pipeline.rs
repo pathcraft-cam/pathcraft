@@ -352,9 +352,12 @@ pub(crate) fn generate(
         ctx.checkpoint()?;
         // Engraved text (D78): its font, read through the host, before the plan's key, which
         // names the font's bytes.
-        let text_at = loaded.locate(&format!(
-            "/setups/{setup_index}/operations/{j}/geometry/text/font"
-        ));
+        let text_field = |field: &str| {
+            loaded.locate(&format!(
+                "/setups/{setup_index}/operations/{j}/geometry/text/{field}"
+            ))
+        };
+        let text_at = text_field("font");
         let text = match &op.geometry.text {
             Some(t) => Some((t, crate::text::load(ctx, t, &text_at)?)),
             None => None,
@@ -377,13 +380,21 @@ pub(crate) fn generate(
         // The 3D part an engraving is projected onto (M5.14): its surface is the strategy's
         // `solid` (its file is in the key, `op_key`).
         let onto = onto_part(op);
+        // The text's layout runs whether or not its plan is kept, so its warnings are reported
+        // on every run (the plan keeps only the strategy's). In the workpiece frame already:
+        // `at` is a point of it.
+        let text_curves = match &text {
+            Some((t, f)) => {
+                let (curves, notes) = crate::text::curves(f, t, &c.stock, &text_field)?;
+                diagnostics.extend(notes);
+                Some(curves)
+            }
+            None => None,
+        };
         let plan = match ctx.session.plan_cache.get(&key) {
             Some(plan) => plan,
             None => {
-                if let Some((t, f)) = &text {
-                    // In the workpiece frame already: `at` is a point of it.
-                    let (curves, notes) = crate::text::curves(f, t, &text_at)?;
-                    diagnostics.extend(notes);
+                if let Some(curves) = text_curves {
                     c.planar = Some(curves);
                 }
                 if let Some((id, p)) = part {
@@ -1100,6 +1111,26 @@ fn verification_part(
         .collect();
     ids.sort_unstable();
     ids.dedup();
+    // Engraved text has no part (`Job::operation_part`), and the reference derives none for an
+    // engraving (D75): a setup whose operations name no part but engrave text says so.
+    if ids.is_empty()
+        && let Some((j, op)) = s
+            .operations
+            .iter()
+            .enumerate()
+            .find(|(_, o)| o.enabled && o.geometry.text.is_some())
+    {
+        return Err(CommandError::new(
+            code::UNSUPPORTED,
+            format!(
+                "operation `{}` engraves text, and no part to verify engraved text against can \
+                 be derived; set the setup's `verify_part` to an STL, STEP or 3MF model of the \
+                 engraved shape. Without a part to verify against no G-code is written",
+                op.id
+            ),
+        )
+        .at(at(&format!("/operations/{j}/geometry/text"))));
+    }
     let drawing = |id: &&str| matches!(parts.get(*id), Some(PartGeom::Drawing { .. }));
     match ids.as_slice() {
         [one] if !drawing(one) => Ok((

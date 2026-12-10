@@ -45,6 +45,12 @@ impl Host for RepoHost {
     fn read(&self, path: &str) -> Result<Vec<u8>, String> {
         std::fs::read(root().join(path)).map_err(|e| e.to_string())
     }
+    fn absent(&self, path: &str) -> bool {
+        matches!(
+            std::fs::symlink_metadata(root().join(path)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound
+        )
+    }
     fn write(&mut self, _path: &str, _bytes: &[u8]) -> Result<(), String> {
         Err("the corpus tests write no files".to_owned())
     }

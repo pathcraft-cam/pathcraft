@@ -295,7 +295,10 @@ fn malformed_hershey_fonts_are_errors() {
         ("    1  0".to_owned(), "no extent pair"),
         ("    x  1MW\n".to_owned(), "a letter in the number"),
         ("       1MW\n".to_owned(), "no digits"),
-        ("    1999MW\n".to_owned(), "too many pairs"),
+        (
+            "    1999MW\n".to_owned(),
+            "more pairs than the record holds",
+        ),
         ("    1  1WM\n".to_owned(), "right before left"),
         ("    1  2MW\u{7f}R\n".to_owned(), "not printable"),
         (
@@ -341,5 +344,102 @@ fn the_cap_height_is_the_size() {
                 hi - lo
             );
         }
+    }
+}
+
+/// Review of #509, B1: a glyph is never dropped from the text unsaid. A glyph drawn by child
+/// elements is refused when the font is read; a glyph of moves only (SVG) or of lone points
+/// (Hershey) for a character that is not white space is refused when the text uses it.
+#[test]
+fn a_glyph_that_draws_nothing_is_never_dropped_unsaid() {
+    let children = svg_font(
+        None,
+        r#"<glyph unicode="A" horiz-adv-x="500"><path d="M0 0L250 700L500 0"/></glyph>"#,
+    );
+    match svg_font::read(children.as_bytes()) {
+        Err(FontError::Syntax { message, .. }) => assert!(message.contains("<path>"), "{message}"),
+        other => panic!("{other:?}"),
+    }
+    let f = svg_font::read(
+        svg_font(
+            None,
+            r#"<glyph unicode="." horiz-adv-x="200" d="M100 0"/><glyph unicode=" " horiz-adv-x="300"/>"#,
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    let e = layout(&f, "H.H.", &at(0.0, 0.0, 7.0, Align::Left)).unwrap_err();
+    assert_eq!(e, FontError::GlyphsEmpty { chars: vec!['.'] });
+    assert!(e.to_string().contains("'.'"), "{e}");
+    // A space glyph that draws nothing is a space.
+    assert!(layout(&f, "H H", &at(0.0, 0.0, 7.0, Align::Left)).is_ok());
+
+    // Hershey: '.' (the 15th record) a lone point.
+    let lines: Vec<String> = jhf_font().lines().map(str::to_owned).collect();
+    let mut out = lines.clone();
+    out[14] = jhf_record(15, "MWRR").trim_end().to_owned();
+    let f = hershey::read(out.join("\n").as_bytes()).unwrap();
+    assert_eq!(
+        layout(&f, "H.H", &at(0.0, 0.0, 21.0, Align::Left)).unwrap_err(),
+        FontError::GlyphsEmpty { chars: vec!['.'] }
+    );
+    assert!(layout(&f, "H H", &at(0.0, 0.0, 21.0, Align::Left)).is_ok());
+}
+
+/// Review of #509, S1 and nits: what the layout does not apply is a warning: kerning pairs, a
+/// glyph origin, a second `font-face`. A glyph with an empty `unicode` is no ligature, and a
+/// negative font-level advance is an error when the font is read.
+#[test]
+fn kerning_origins_and_extra_faces_are_warnings() {
+    let f = svg_font::read(
+        svg_font(
+            None,
+            r#"<hkern u1="H" u2="I" k="400"/><vkern u1="H" u2="I" k="1"/><glyph unicode="" d="M0 0L1 1"/>"#,
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(f.warnings.len(), 1, "{:?}", f.warnings);
+    assert!(
+        f.warnings[0].message.starts_with("2 kerning pairs"),
+        "{:?}",
+        f.warnings
+    );
+    let origin = svg_font(None, "").replace(
+        "<font id=\"t\" horiz-adv-x=\"500\">",
+        "<font id=\"t\" horiz-adv-x=\"500\" horiz-origin-x=\"20\">",
+    );
+    let f = svg_font::read(origin.as_bytes()).unwrap();
+    assert!(
+        f.warnings
+            .iter()
+            .any(|w| w.message.starts_with("horiz-origin-x")),
+        "{:?}",
+        f.warnings
+    );
+    let faces = svg_font(None, "<font-face font-family=\"u\" units-per-em=\"2000\"/>");
+    let f = svg_font::read(faces.as_bytes()).unwrap();
+    assert!(
+        f.warnings.iter().any(|w| w.message.contains("font-face")),
+        "{:?}",
+        f.warnings
+    );
+    let negative = svg_font(None, "").replace("horiz-adv-x=\"500\">", "horiz-adv-x=\"-5\">");
+    match svg_font::read(negative.as_bytes()) {
+        Err(FontError::Syntax { message, .. }) => assert!(message.contains("below 0")),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Review of #509, S4: a glyph that reaches beyond the coordinate bound because of the font
+/// (a tiny cap height) is the font's error, not the position's.
+#[test]
+fn a_tiny_cap_height_is_the_fonts_fault() {
+    let f = svg_font::read(svg_font(Some(1e-300), "").as_bytes()).unwrap();
+    match layout(&f, "H", &at(0.0, 0.0, 7.0, Align::Left)) {
+        Err(FontError::Path { message, .. }) => {
+            assert!(message.contains("cap height"), "{message}")
+        }
+        other => panic!("{other:?}"),
     }
 }

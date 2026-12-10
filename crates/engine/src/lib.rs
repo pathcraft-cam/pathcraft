@@ -99,8 +99,11 @@ pub mod code {
     /// A font file that does not read as a single-line font, or a stem with a file of each
     /// format (D78).
     pub const FONT_INVALID: &str = "font_invalid";
-    /// Engraved text holds characters its font has no glyph for (D78).
+    /// Engraved text holds characters its font has no glyph for, or whose glyph draws no
+    /// stroke (D78).
     pub const GLYPH_MISSING: &str = "glyph_missing";
+    /// Engraved text reaches beyond the stock's outline (a warning, D78).
+    pub const TEXT_OFF_STOCK: &str = "text_off_stock";
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -239,6 +242,13 @@ impl std::error::Error for CommandError {}
 /// (and, for MCP, confines them to the workspace roots, §9).
 pub trait Host {
     fn read(&self, path: &str) -> Result<Vec<u8>, String>;
+    /// Whether `path` names no file, as far as the host knows: `true` only when it is sure.
+    /// A file it may not read (outside a workspace root, no permission, too large) is not
+    /// absent; a read of it fails with its own reason. Engraved text tells a font that is not
+    /// there from one that cannot be read by it (`text::load`).
+    fn absent(&self, _path: &str) -> bool {
+        false
+    }
     /// Writes atomically (temporary file, then rename), so a failed command leaves no partial
     /// output (§13).
     fn write(&mut self, path: &str, bytes: &[u8]) -> Result<(), String>;

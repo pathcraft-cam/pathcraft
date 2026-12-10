@@ -30,8 +30,8 @@ mod app_icon;
 // PathCraft's own SHA-256 (FIPS 180-4), shared with the engine without a dependency on it.
 #[path = "../../crates/engine/src/sha256.rs"]
 mod sha256;
-// The engraved-text corpus part's font, generated in code (golden rule 8: never committed).
 mod step_corpus;
+// The engraved-text corpus part's font, generated in code (golden rule 8: never committed).
 #[path = "../../crates/engine/src/test_font.rs"]
 #[allow(dead_code)]
 mod test_font;

@@ -495,9 +495,18 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "glyph_missing",
         "Font has no letter for a character",
-        "The engraved text holds characters its font has no glyph for, named in the message. \
-         Nothing is engraved rather than a text with letters missing.",
-        "Remove or replace those characters, or choose a font that has them.",
+        "The engraved text holds characters its font has no glyph for, or whose glyph draws no \
+         stroke (only points or moves), named in the message. Nothing is engraved rather than a \
+         text with letters missing.",
+        "Remove or replace those characters, or choose a font that draws them.",
+    ),
+    e(
+        "text_off_stock",
+        "Text runs off the stock",
+        "Part of the engraved text lies outside the stock's outline, so those letters are cut in \
+         the air or not at all. The message gives the text's extent and the stock's.",
+        "Move the text (`at`), make it smaller (`size`, `spacing`), shorten it, or change its \
+         alignment so the whole line lies on the stock.",
     ),
     e(
         "verification_failed",

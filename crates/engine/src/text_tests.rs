@@ -171,6 +171,17 @@ fn a_hershey_font_is_read_by_its_extension() {
 }
 
 fn refused(host: &MemHost, fonts: Option<&str>, code: &str, words: &[&str]) {
+    refused_at(
+        host,
+        fonts,
+        code,
+        words,
+        "/setups/0/operations/0/geometry/text/font",
+    );
+}
+
+/// `job.run` fails with `code`, its message holding `words`, at `pointer`, and writes nothing.
+fn refused_at(host: &MemHost, fonts: Option<&str>, code: &str, words: &[&str], pointer: &str) {
     let before = host.0.borrow().len();
     let e = run(host, fonts).unwrap_err();
     assert_eq!(e.code, code, "{e:?}");
@@ -178,8 +189,7 @@ fn refused(host: &MemHost, fonts: Option<&str>, code: &str, words: &[&str]) {
         assert!(e.message.contains(w), "{w:?} not in {}", e.message);
     }
     assert!(
-        matches!(&e.location, Some(Location::File { pointer: Some(p), .. })
-            if p == "/setups/0/operations/0/geometry/text/font"),
+        matches!(&e.location, Some(Location::File { pointer: Some(p), .. }) if p == pointer),
         "{:?}",
         e.location
     );
@@ -221,11 +231,167 @@ fn a_missing_or_wrong_font_is_an_error_at_the_text() {
         json!({ "content": "HAL", "font": "test", "size": 7, "at": [5, 5] }),
         &[("test.svg", font())],
     );
-    refused(
+    refused_at(
         &unknown,
         Some("fonts"),
         code::GLYPH_MISSING,
         &["'A'", "'L'"],
+        "/setups/0/operations/0/geometry/text/content",
+    );
+}
+
+/// Review of #509, B1 and S4: a character whose glyph draws no stroke is `glyph_missing` at the
+/// text's `content`, not an engraving with the letter left out.
+#[test]
+fn a_glyph_that_draws_nothing_is_an_error_at_the_content() {
+    let dot = font().replace(
+        "</font>",
+        r#"<glyph unicode="." horiz-adv-x="200" d="M100 0"/></font>"#,
+    );
+    let h = host(
+        json!({ "content": "H.H", "font": "test", "size": 7, "at": [5, 5] }),
+        &[("test.svg", dot)],
+    );
+    refused_at(
+        &h,
+        Some("fonts"),
+        code::GLYPH_MISSING,
+        &["'.'", "no stroke"],
+        "/setups/0/operations/0/geometry/text/content",
+    );
+}
+
+/// A host that reads `inner`'s files but fails to read `denied`, a file it does not call absent.
+#[derive(Clone)]
+struct Denied {
+    inner: MemHost,
+    denied: &'static str,
+}
+
+impl Host for Denied {
+    fn read(&self, path: &str) -> Result<Vec<u8>, String> {
+        if path == self.denied {
+            return Err("permission denied".to_owned());
+        }
+        self.inner.read(path)
+    }
+    fn write(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        self.inner.write(path, bytes)
+    }
+    fn absent(&self, path: &str) -> bool {
+        path != self.denied && self.inner.absent(path)
+    }
+}
+
+/// Review of #509, S2: a font file that is there but cannot be read is `font_invalid` with the
+/// host's reason, never reported as missing and never passed over for the other format.
+#[test]
+fn an_unreadable_font_file_is_named_with_its_reason() {
+    let h = host(
+        text(),
+        &[
+            ("test.svg", font()),
+            ("test.jhf", "    1  1MW\n".to_owned()),
+        ],
+    );
+    let m = Machine::from_json(MACHINE).unwrap();
+    let mut ctx = Ctx::new(
+        Box::new(Denied {
+            inner: h.clone(),
+            denied: "fonts/test.svg",
+        }),
+        BTreeMap::from([(m.id.clone(), m)]),
+    );
+    ctx.fonts_dir = Some("fonts".to_owned());
+    let e = Registry::new()
+        .invoke(
+            &mut ctx,
+            "job.run",
+            json!({ "path": "t/job.json", "output": "out.nc" }),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, code::FONT_INVALID, "{e:?}");
+    assert!(
+        e.message.contains("fonts/test.svg") && e.message.contains("permission denied"),
+        "{}",
+        e.message
+    );
+    assert!(!h.0.borrow().contains_key("out.nc"));
+}
+
+/// Review of #509, S3: text that runs off the stock is a `text_off_stock` warning at the text's
+/// `at`, on every run, also when the plan is kept.
+#[test]
+fn text_off_the_stock_is_a_warning_at_its_position() {
+    let h = host(
+        json!({ "content": "HI H", "font": "test", "size": 7, "spacing": 1, "align": "center", "at": [45, 10] }),
+        &[("test.svg", font())],
+    );
+    let m = Machine::from_json(MACHINE).unwrap();
+    let mut ctx = Ctx::new(Box::new(h.clone()), BTreeMap::from([(m.id.clone(), m)]));
+    ctx.fonts_dir = Some("fonts".to_owned());
+    let params = json!({ "path": "t/job.json", "output": "out.nc" });
+    for pass in 0..2 {
+        let v = Registry::new()
+            .invoke(&mut ctx, "job.run", params.clone())
+            .unwrap_or_else(|e| panic!("{e}: {:?}", e.diagnostics));
+        let off: Vec<&Value> = v["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["code"] == json!(code::TEXT_OFF_STOCK))
+            .collect();
+        assert_eq!(off.len(), 1, "run {pass}: {:#}", v["diagnostics"]);
+        assert_eq!(off[0]["severity"], json!("warning"));
+        assert!(
+            off[0]
+                .to_string()
+                .contains("/setups/0/operations/0/geometry/text/at"),
+            "{}",
+            off[0]
+        );
+        // The line ends at x = 45 + 11 - 1 = 55 mm, the stock at 50.
+        assert!(
+            off[0]["message"].as_str().unwrap().contains("55"),
+            "{}",
+            off[0]
+        );
+        ctx.session.runs = Default::default();
+    }
+    // On the stock: no such warning.
+    let h = host(text(), &[("test.svg", font())]);
+    let v = run(&h, Some("fonts")).unwrap();
+    assert!(
+        !v["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["code"] == json!(code::TEXT_OFF_STOCK)),
+        "{:#}",
+        v["diagnostics"]
+    );
+}
+
+/// Review of #509, S4: a setup that only engraves text and names no `verify_part` is told so,
+/// at the text, not that its operations work on several parts.
+#[test]
+fn text_without_a_verify_part_says_what_is_missing() {
+    let h = host(text(), &[("test.svg", font())]);
+    let mut job: Value = serde_json::from_slice(&h.0.borrow()["t/job.json"]).unwrap();
+    job["setups"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("verify_part");
+    h.0.borrow_mut().insert(
+        "t/job.json".to_owned(),
+        serde_json::to_vec_pretty(&job).unwrap(),
+    );
+    refused_at(
+        &h,
+        Some("fonts"),
+        code::UNSUPPORTED,
+        &["engraves text", "verify_part"],
+        "/setups/0/operations/0/geometry/text",
     );
 }
 

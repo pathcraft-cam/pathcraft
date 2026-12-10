@@ -29,9 +29,6 @@ use crate::drawing::Warning;
 use crate::svg::Seg;
 use crate::svg::SubPath;
 
-/// The most coordinate pairs of one record (the glyphs of the distributed fonts have under 150).
-pub const MAX_PAIRS: usize = 4_096;
-
 /// The first character a `.jhf` record maps to, and how many records map to one.
 const FIRST: u32 = 32;
 const MAPPED: usize = 95;
@@ -182,12 +179,7 @@ impl Records<'_> {
                 message: "a glyph without its extent pair".to_owned(),
             });
         }
-        if pairs > MAX_PAIRS {
-            return Err(FontError::TooLarge {
-                what: "coordinate pairs in a glyph",
-                limit: MAX_PAIRS,
-            });
-        }
+        // Three columns bound the count to 999 pairs.
         let coord = |c: u8| f64::from(i32::from(c) - i32::from(b'R'));
         let left = coord(self.next()?);
         let right = coord(self.next()?);
@@ -219,7 +211,8 @@ impl Records<'_> {
                 }
             }
         }
-        // A lone point draws nothing.
+        // A lone point draws nothing; a glyph left with no stroke is refused by the layout when
+        // the text uses it (`FontError::GlyphsEmpty`).
         paths.retain(|sp| !sp.segs.is_empty());
         Ok(Glyph {
             advance: right - left,

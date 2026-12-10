@@ -14,6 +14,10 @@ impl Host for FsHost {
         read_capped(Path::new(path))
     }
 
+    fn absent(&self, path: &str) -> bool {
+        pathcraft_mcp::host::absent(Path::new(path))
+    }
+
     /// Writes a temporary file next to the target, then renames it over the target, so a failed
     /// or interrupted command never leaves a partial file behind.
     fn write(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {

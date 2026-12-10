@@ -27,6 +27,10 @@ impl Host for DesktopHost {
         read_capped(absolute(path)?)
     }
 
+    fn absent(&self, path: &str) -> bool {
+        absolute(path).is_ok_and(pathcraft_mcp::host::absent)
+    }
+
     /// Writes a temporary file next to the target, then renames it over the target, so a failed
     /// or interrupted command never leaves a partial file behind.
     fn write(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {

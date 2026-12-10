@@ -11,6 +11,11 @@
 //! second glyph for the same character neither: both are counted in the font's warnings. A
 //! space without a glyph advances by the font's `horiz-adv-x`. The cap height is `cap-height`
 //! when the font states it, else the top of the glyph of `H`.
+//!
+//! Only `d` draws a glyph: a glyph drawn by child elements (which §20.5 allows) is an error,
+//! never read as empty. What the layout does not apply is counted in the font's warnings, never
+//! dropped unsaid: kerning pairs (`hkern`, `vkern`), a glyph origin (`horiz-origin-x`,
+//! `horiz-origin-y`) and every `font-face` after the first.
 
 use std::collections::BTreeMap;
 
@@ -98,6 +103,12 @@ pub fn read(bytes: &[u8]) -> Result<Font, FontError> {
         Ok(Some(x))
     };
     let default_advance = number(&font, "horiz-adv-x")?;
+    if default_advance.is_some_and(|a| a < 0.0) {
+        return Err(FontError::Syntax {
+            line: line_of(&font),
+            message: "the font's horiz-adv-x is below 0".to_owned(),
+        });
+    }
     let faces: Vec<roxmltree::Node> = font.children().filter(|n| is(n, "font-face")).collect();
     let face = faces.first();
     let units_per_em = match face {
@@ -128,8 +139,17 @@ pub fn read(bytes: &[u8]) -> Result<Font, FontError> {
             });
         }
         let line = line_of(&g);
-        let Some(unicode) = g.attribute("unicode") else {
-            // A glyph without a character is reachable only by name, which text never uses.
+        if let Some(child) = g.children().find(roxmltree::Node::is_element) {
+            return Err(FontError::Syntax {
+                line: line_of(&child),
+                message: format!(
+                    "a glyph drawn by a <{}> element is not read: draw it with the glyph's `d`",
+                    child.tag_name().name()
+                ),
+            });
+        }
+        // A glyph without a character is reachable only by name, which text never uses.
+        let Some(unicode) = g.attribute("unicode").filter(|u| !u.is_empty()) else {
             continue;
         };
         let mut cs = unicode.chars();
@@ -182,6 +202,36 @@ pub fn read(bytes: &[u8]) -> Result<Font, FontError> {
         });
     }
     let mut warnings = Vec::new();
+    if faces.len() > 1 {
+        warnings.push(Warning {
+            line: faces.get(1).map(line_of),
+            message: format!(
+                "{} font-face elements: the first is used, the others not",
+                faces.len()
+            ),
+        });
+    }
+    let kerns = font
+        .children()
+        .filter(|n| is(n, "hkern") || is(n, "vkern"))
+        .count();
+    if kerns > 0 {
+        warnings.push(Warning {
+            line: None,
+            message: format!(
+                "{kerns} kerning pairs (hkern, vkern) are not applied: letters stand at their \
+                 glyphs' advances plus the spacing"
+            ),
+        });
+    }
+    for name in ["horiz-origin-x", "horiz-origin-y"] {
+        if number(&font, name)?.is_some_and(|v| v != 0.0) {
+            warnings.push(Warning {
+                line: Some(line_of(&font)),
+                message: format!("{name} is not applied: glyphs are drawn from their origin 0"),
+            });
+        }
+    }
     if ligatures > 0 {
         warnings.push(Warning {
             line: None,

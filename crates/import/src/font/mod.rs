@@ -10,7 +10,8 @@
 //!
 //! Fonts are a build input, never committed (golden rule 8), so nothing here holds font data.
 //! Every count, length and coordinate read from a font is bounded; a character the font has no
-//! glyph for is an error naming it, never left out (golden rule 2).
+//! glyph for, or whose glyph draws no stroke (only points or moves) though it is not white space,
+//! is an error naming it, never left out (golden rule 2).
 
 pub mod hershey;
 pub mod svg_font;
@@ -98,6 +99,11 @@ pub enum FontError {
     GlyphsMissing {
         chars: Vec<char>,
     },
+    /// Characters of the text, not white space, whose glyph draws no stroke (points or moves
+    /// only), each once, in text order.
+    GlyphsEmpty {
+        chars: Vec<char>,
+    },
     /// A layout parameter out of its range.
     BadValue {
         what: &'static str,
@@ -123,6 +129,15 @@ impl fmt::Display for FontError {
             FontError::GlyphsMissing { chars } => {
                 let list: Vec<String> = chars.iter().map(|c| format!("{c:?}")).collect();
                 write!(f, "the font has no glyph for {}", list.join(", "))
+            }
+            FontError::GlyphsEmpty { chars } => {
+                let list: Vec<String> = chars.iter().map(|c| format!("{c:?}")).collect();
+                write!(
+                    f,
+                    "the font's glyph for {} draws no stroke (only points or moves), so the \
+                     character would not be engraved",
+                    list.join(", ")
+                )
             }
             FontError::BadValue { what, message } => write!(f, "{what}: {message}"),
             FontError::Path { line, message } => write!(f, "line {line}: {message}"),
@@ -220,6 +235,19 @@ pub fn layout(
     if !missing.is_empty() {
         return Err(FontError::GlyphsMissing { chars: missing });
     }
+    let mut empty: Vec<char> = Vec::new();
+    for &c in &chars {
+        let draws = font
+            .glyphs
+            .get(&c)
+            .is_none_or(|g| g.paths.iter().any(|sp| !sp.segs.is_empty()));
+        if !draws && !c.is_whitespace() && !empty.contains(&c) {
+            empty.push(c);
+        }
+    }
+    if !empty.is_empty() {
+        return Err(FontError::GlyphsEmpty { chars: empty });
+    }
     let scale = layout.size / font.cap_height;
     // The pen in mm before each glyph, and the line's advance.
     let mut pens = Vec::with_capacity(chars.len());
@@ -254,7 +282,7 @@ pub fn layout(
             f: layout.at.y - font.baseline * scale,
         };
         r.subpaths(&t, &g.paths, g.line)
-            .map_err(|e| path_error(e, g.line))?;
+            .map_err(|e| path_error(e, g, scale, font.cap_height))?;
     }
     if r.c.curves == 0 {
         return Err(bad(
@@ -281,19 +309,56 @@ pub fn layout(
         })
 }
 
-/// A glyph path's failure, as the font's.
-fn path_error(e: SvgError, line: usize) -> FontError {
+/// A glyph path's failure. A coordinate out of range is the font's when the glyph alone, scaled,
+/// reaches beyond the bound (a tiny cap height or huge glyph coordinates), else the text's
+/// position (`at`, with the line's length).
+fn path_error(e: SvgError, g: &Glyph, scale: f64, cap_height: f64) -> FontError {
+    let alone = reach(g) * scale;
+    let the_fonts = alone.is_nan() || alone > MAX_COORD / 2.0;
     match e {
         SvgError::TooLarge { what, limit } => FontError::TooLarge { what, limit },
+        SvgError::OutOfRange { .. } if the_fonts => FontError::Path {
+            line: g.line,
+            message: format!(
+                "the glyph, scaled by {scale:e} (the size over the font's cap height of \
+                 {cap_height:e} units), reaches beyond {MAX_COORD} mm"
+            ),
+        },
         SvgError::OutOfRange { .. } => FontError::BadValue {
             what: "at",
             message: format!("the text reaches beyond {MAX_COORD} mm"),
         },
         other => FontError::Path {
-            line,
+            line: g.line,
             message: other.to_string(),
         },
     }
+}
+
+/// The largest coordinate of a glyph's path points (control points included), font units.
+fn reach(g: &Glyph) -> f64 {
+    use crate::svg::Seg;
+    let mut m = 0.0_f64;
+    let mut see = |p: Vec2| m = m.max(p.x.abs()).max(p.y.abs());
+    for sp in &g.paths {
+        see(sp.start);
+        for s in &sp.segs {
+            match *s {
+                Seg::Line(p) => see(p),
+                Seg::Cubic(a, b, p) => {
+                    see(a);
+                    see(b);
+                    see(p);
+                }
+                Seg::Quad(a, p) => {
+                    see(a);
+                    see(p);
+                }
+                Seg::Arc { to, .. } => see(to),
+            }
+        }
+    }
+    m
 }
 
 /// The lowest and highest y of a glyph's path points (control points included), font units.

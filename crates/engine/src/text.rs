@@ -10,6 +10,7 @@
 //! setup's workpiece frame normal to the tool axis; the engrave strategy refuses every tool axis
 //! but +Z (`unsupported_axis_mode`, golden rule 7).
 
+use pathcraft_geom::Aabb3;
 use pathcraft_geom::Polyline;
 use pathcraft_geom::Vec2;
 use pathcraft_import::font;
@@ -41,6 +42,9 @@ fn candidates(dir: &str, stem: &str) -> [(String, bool); 2] {
 }
 
 /// The font of `text`, read through the host; errors are located at `at` (the text's `font`).
+/// A candidate file the host says is absent is not there; one it cannot read for any other
+/// reason (outside a workspace root, no permission, too large) is `font_invalid` with the host's
+/// reason, never passed over for the other format (golden rule 2).
 pub(crate) fn load(ctx: &Ctx, text: &Text, at: &Location) -> Result<Loaded, CommandError> {
     let stem = &text.font;
     let Some(dir) = ctx.fonts_dir.as_deref().filter(|d| !d.is_empty()) else {
@@ -54,9 +58,18 @@ pub(crate) fn load(ctx: &Ctx, text: &Text, at: &Location) -> Result<Loaded, Comm
         .at(at.clone()));
     };
     let mut found: Vec<(String, bool, Vec<u8>)> = Vec::new();
+    let mut absent: Vec<String> = Vec::new();
     for (path, svg) in candidates(dir, stem) {
-        if let Ok(bytes) = ctx.host.read(&path) {
-            found.push((path, svg, bytes));
+        match ctx.host.read(&path) {
+            Ok(bytes) => found.push((path, svg, bytes)),
+            Err(_) if ctx.host.absent(&path) => absent.push(path),
+            Err(e) => {
+                return Err(CommandError::new(
+                    code::FONT_INVALID,
+                    format!("the font file {path} is there but cannot be read: {e}"),
+                )
+                .at(at.clone()));
+            }
         }
     }
     let (path, svg, bytes) = match found.len() {
@@ -65,7 +78,8 @@ pub(crate) fn load(ctx: &Ctx, text: &Text, at: &Location) -> Result<Loaded, Comm
                 code::FONT_MISSING,
                 format!(
                     "no font `{stem}` in PATHCRAFT_FONTS_DIR ({dir}): neither `{stem}.svg` nor \
-                     `{stem}.jhf` is there; fonts are never part of PathCraft"
+                     `{stem}.jhf` is there ({}); fonts are never part of PathCraft",
+                    absent.join(", ")
                 ),
             )
             .at(at.clone()));
@@ -98,11 +112,15 @@ pub(crate) fn load(ctx: &Ctx, text: &Text, at: &Location) -> Result<Loaded, Comm
 }
 
 /// The line of `text` in `loaded`'s font as curves in the setup's workpiece frame, and the
-/// font's and the layout's warnings as diagnostics at `at`.
+/// font's and the layout's warnings as diagnostics. `field` locates a field of the text
+/// (`content`, `size`, `spacing`, `at`, `font`): each error and warning points at the field
+/// that sets what it is about. Text reaching beyond the outline of `stock` is a
+/// `text_off_stock` warning at `at`.
 pub(crate) fn curves(
     loaded: &Loaded,
     text: &Text,
-    at: &Location,
+    stock: &Aabb3,
+    field: &dyn Fn(&str) -> Location,
 ) -> Result<(Vec<Polyline>, Vec<Diagnostic>), CommandError> {
     let layout = font::Layout {
         size: text.size,
@@ -115,17 +133,17 @@ pub(crate) fn curves(
         at: Vec2::new(text.at[0], text.at[1]),
     };
     let (drawing, warnings) = font::layout(&loaded.font, &text.content, &layout).map_err(|e| {
-        let c = match e {
-            font::FontError::GlyphsMissing { .. } => code::GLYPH_MISSING,
-            font::FontError::BadValue { .. } | font::FontError::TooLarge { .. } => {
-                code::INVALID_JOB
+        let (c, f) = match &e {
+            font::FontError::GlyphsMissing { .. } | font::FontError::GlyphsEmpty { .. } => {
+                (code::GLYPH_MISSING, "content")
             }
-            _ => code::FONT_INVALID,
+            font::FontError::BadValue { what, .. } => (code::INVALID_JOB, *what),
+            font::FontError::TooLarge { .. } => (code::INVALID_JOB, "content"),
+            _ => (code::FONT_INVALID, "font"),
         };
-        CommandError::new(c, format!("engraved text in the font {}: {e}", loaded.path))
-            .at(at.clone())
+        CommandError::new(c, format!("engraved text in the font {}: {e}", loaded.path)).at(field(f))
     })?;
-    let diagnostics = loaded
+    let mut diagnostics: Vec<Diagnostic> = loaded
         .font
         .warnings
         .iter()
@@ -135,15 +153,37 @@ pub(crate) fn curves(
                 Severity::Warning,
                 code::IMPORT_WARNING,
                 format!("the font {}: {w}", loaded.path),
-                Some(at.clone()),
+                Some(field("font")),
             )
         })
         .collect();
-    let polylines = drawing
+    let polylines: Vec<Polyline> = drawing
         .loops
         .into_iter()
         .chain(drawing.curves)
         .map(|c| c.polyline)
         .collect();
+    if let Some(b) = polylines
+        .iter()
+        .map(Polyline::bbox)
+        .reduce(pathcraft_geom::Aabb2::union)
+        && (b.min.x < stock.min.x
+            || b.min.y < stock.min.y
+            || b.max.x > stock.max.x
+            || b.max.y > stock.max.y)
+    {
+        diagnostics.push(Diagnostic::new(
+            Severity::Warning,
+            code::TEXT_OFF_STOCK,
+            format!(
+                "the engraved text spans {} to {} mm, beyond the stock's outline {} to {} mm",
+                b.min,
+                b.max,
+                Vec2::new(stock.min.x, stock.min.y),
+                Vec2::new(stock.max.x, stock.max.y)
+            ),
+            Some(field("at")),
+        ));
+    }
     Ok((polylines, diagnostics))
 }
