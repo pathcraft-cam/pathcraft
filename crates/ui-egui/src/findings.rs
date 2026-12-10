@@ -324,6 +324,11 @@ pub const PART_EFFECTS: &[(&str, &str)] = &[
         "The cutter would cut into the finished part: the part would be damaged there.",
     ),
     (
+        "arc_tolerance",
+        "The controller cuts arcs as short straight lines that may stray further than the gouge \
+         limit, so set its arc tolerance to 0.01 mm or less.",
+    ),
+    (
         "part_not_closed",
         "The part's mesh has holes, so cuts into the part cannot be found.",
     ),
