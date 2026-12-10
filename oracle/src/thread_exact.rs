@@ -11,14 +11,73 @@
 //!   inside-corner bound is needed; it is 1-Lipschitz in the point and in the tool's position.
 //! * **The surface** is the part's, where the thread decides and where the mesh does:
 //!   - each thread's wall `r = W(s)` over its Z range, parametrised by `(θ, z)`;
-//!   - the mesh's triangles, except where a thread decides the point (its ring and Z range):
-//!     there the wall is the part's surface, and the mesh's (an internal thread's plain bore,
-//!     an external one's major cylinder) is not.
+//!   - the mesh's triangles, except in a thread's ring within its Z range ([`in_ring`]). There
+//!     the wall is the part's surface and the mesh's (an internal thread's plain bore, an
+//!     external one's major cylinder) is not.
 //!
 //!   Every kept point is part material (its closure), so a kept point `d` inside the tool means
 //!   the tool holds a ball of radius `d` about a point of the part. The thread's end faces
-//!   (the annulus at `z_lo` and `z_hi`) are left to the region's rays: they are planes normal
-//!   to the Z rays.
+//!   are left to the region's rays: they are planes normal to the Z rays. An end face is the
+//!   annulus at `z_lo` and `z_hi` over the ring and the skin band on its air side
+//!   ([`end_face`]): where a drilled bore leaves a skin, the part's top over the skin is the
+//!   thread's end as much as the ring's is, and the groove opens through it. Only horizontal
+//!   triangles at exactly those heights count; a floor or a step anywhere else is judged by
+//!   its depth. This leaves less to the exact check than judging every face would, and what it
+//!   leaves cannot hide a gouge the exact check alone would see. Over a skin thinner than
+//!   `tol.gouge` every removed point under the top lies within the skin of the bore, under
+//!   `tol.gouge` by the rays' measure. Over a thicker one the bore is no skin triangle and
+//!   counts its depth, and at one height a point's depth in the tool never falls toward the
+//!   tool's axis (the section is the region under `ρ_U(h)`: shifting the nearest point outside
+//!   it outward keeps it outside, at the same distance). So with the tool's axis inside the
+//!   bore, the bore's top edge on the segment from a band point toward that axis lies at least
+//!   as deep as the band point, and is judged. With the axis outside the bore the argument
+//!   does not hold, and the band is the Z rays' alone, as the ring's end face is (and was on
+//!   main). An upward ledge at `z_lo`
+//!   (material below, outside the Z range) is the same plane and the same argument. No G-code plunge can cut the band alone, so its limit is tested on the rays
+//!   with a synthetic removal (`a_removal_under_the_thread_end_over_the_skin_band_is_judged_by_the_rays`).
+//! * **The witness** (issues #494, #512). A drilled bore a little inside an internal thread's
+//!   minor diameter (outside an external one's major) leaves a skin of material the groove
+//!   cuts through. A bore point's depth in the tool then overstates the gouge, which by the
+//!   rays' measure is no deeper than the skin. So a point of a *skin triangle* ([`Skin`]: its
+//!   inward normal at least half radial into the thread's material) that lies in the skin,
+//!   within `tol.gouge` of the ring and in the Z range, has the value `min(d, w)`, `w` its
+//!   witness ([`witness`]): the deepest removed point on the horizontal line from it along the
+//!   normal's horizontal part, for as long as the line is inside the tool. The tool's section
+//!   at one height is a disc, so that is one chord, every point of which the tool holds at
+//!   that instant: a reported value is a removed point that deep in the part by the rays' own
+//!   definition. Every other mesh point (a floor, a top face, a box's edge, a bore outside
+//!   the skin) has its depth as its value, as without a thread.
+//!   - **The prune.** A skin cell's values are at most `max(s, tol.gouge)`, `s` the skin's
+//!     thickness over `cos β` ([`skin_cap`]), when the move holds the *certificate*
+//!     ([`certified`]): no point of the offset wall `r = U(s)` ([`offset_radius`], on or
+//!     inside the wall's offset `tol.gouge` into its material) lies inside the tool anywhere
+//!     on the move. Proof, for a skin point `y` and a sample `x` on
+//!     its line (internal thread; the external one is the mirror, with the radius falling):
+//!     1. The line is horizontal and its direction has a radial component `cos β ≥ 1/2` at
+//!        `y`, so along it `r(t)² = r_y² + 2 r_y t cos β + t² ≥ (r_y + t cos β)²`: the radius
+//!        grows, at least `cos β` per mm, and the height stays the thread's.
+//!     2. A sample short of the minor radius is mesh material, and its measure is at most its
+//!        mesh distance, at most `|x − y| = t ≤ (r₁ − r_y)/cos β = s`.
+//!     3. A sample at `r ≥ r₁` in the Z range has the measure at most its distance to the wall
+//!        in its axial half-plane (`gouge_distance`'s wall term there, in the ring and beyond
+//!        the major radius alike). It passes `tol.gouge` only where that distance does, so
+//!        where `r ≥ U(s_x)`: on or past the offset wall.
+//!     4. Along the line `g(t) = r(t) − U(s(t))` is continuous (`U` is, and the phase is along
+//!        a line clear of the axis), negative at `y` (`r_y < r₁ ≤ W ≤ U`), and at least 0 at
+//!        such a sample: so the line crosses the offset wall between them, at a point of the
+//!        chord, inside the tool. The certificate says no such point exists.
+//!
+//!     So with the certificate every sample is under `max(s, tol.gouge)`, and so is
+//!     `min(d, w)`. Without it a skin cell is bounded by its depth alone. The offset, not a
+//!     radial shift, is what a correct helix needs: its flanks overlap the wall by up to the
+//!     lead angle's 0.007 mm, twice that radially on a 30° flank. The certificate is a
+//!     wall search over the offset wall (on the thread's screw for a coaxial helix, as the
+//!     wall's own), decided against `−2·DIST_EPS`: it rests on no assumption about the move
+//!     or the tool. Samples are `5e-4` mm apart along the chord, so a sampled witness falls
+//!     short of the line's deepest point by at most that times the measure's Lipschitz
+//!     constant (1 for the mesh's distance, `√(1 + (P/2πr)²)`, 1.0021 for M6×1 at its minor
+//!     radius, for a thread's axial distance): under 0.0006 mm. A value is noted at the move's
+//!     deepest instant for its point (the inner search's maximum of the depth).
 //! * **The search.** Per move and surface piece, an outer best-first branch and bound over the
 //!   two surface parameters, and per surface point an inner one over the move's `u` (S. A.
 //!   Piyavskii's bound, the tool's speed as the constant) for the largest depth over the move.
@@ -31,7 +90,9 @@
 //!     at 0 moved by the screw and then along the axis by `(k′ − c)·ψ`, and the screw leaves
 //!     the wall in place ([`WallScrew`]): the inner constant is `|k′ − c|·|sweep|`, 0 on the
 //!     thread's own lead, where one evaluation per wall point is exact and the search is
-//!     two-dimensional.
+//!     two-dimensional. A posted helix's centre is rounded off the axis; [`screw_fit`] fits
+//!     the coaxial helix through its tool positions and grows the depth by how far the tool
+//!     strays from it (on the safe side), when that is at most `tol.gouge/4`.
 //!   - **Deciding.** Below the limit, a cell whose bound does not pass `tol.gouge + DIST_EPS`
 //!     is dropped, so a gouge deeper than that is never missed. Once a kept point passes
 //!     `tol.gouge` the move is a gouge and its search stops: the reported depth is a true
@@ -452,9 +513,15 @@ fn reach_window(path: &MillPath, p: [f64; 3], reach: f64) -> Option<[f64; 2]> {
     }
 }
 
-/// The wall point of `t` at angle `th` and height `z`.
-fn wall_point(t: &ThreadSpec, th: f64, z: f64) -> [f64; 3] {
-    let r = t.wall_radius(t.phase(th, z));
+/// The wall point of `t` at angle `th` and height `z`, or with `shift > 0` the point of the
+/// offset wall ([`offset_radius`]) there.
+fn wall_point(t: &ThreadSpec, th: f64, z: f64, shift: f64) -> [f64; 3] {
+    let s = t.phase(th, z);
+    let r = if shift > 0.0 {
+        offset_radius(t, s, shift)
+    } else {
+        t.wall_radius(s)
+    };
     [
         t.axis_point[0] + r * m::cos(th),
         t.axis_point[1] + r * m::sin(th),
@@ -462,12 +529,44 @@ fn wall_point(t: &ThreadSpec, th: f64, z: f64) -> [f64; 3] {
     ]
 }
 
-/// The wall's Lipschitz constants in `θ` and `z`: `W` changes by `(r₂ − r₁)/(5P/16)` per mm
-/// of phase, and the phase by `P/2π` per radian and 1 per mm of `z`.
-fn wall_lip(t: &ThreadSpec) -> (f64, f64) {
+/// The wall's Lipschitz constants in `θ` and `z`, the wall moved `shift` into the material:
+/// `W` changes by `(r₂ − r₁)/(5P/16)` per mm of phase, and the phase by `P/2π` per radian and
+/// 1 per mm of `z`; the radius is at most `r₂ + shift`.
+fn wall_lip(t: &ThreadSpec, shift: f64) -> (f64, f64) {
     let (r1, r2) = (0.5 * t.minor_d(), 0.5 * t.major_d);
     let slope = (r2 - r1) / (5.0 * t.pitch / 16.0);
-    (r2 + slope * t.pitch / TAU, hypot(1.0, slope))
+    (r2 + shift.abs() + slope * t.pitch / TAU, hypot(1.0, slope))
+}
+
+/// The samples of [`offset_radius`] across `[−shift, shift]`.
+const OFFSET_SAMPLES: i32 = 8;
+
+/// The radius at phase `s` of a surface on or inside the wall's offset `shift` into the
+/// material in the axial half-plane (module docs, "The witness"). For an internal thread the
+/// material is `r ≥ W(s)`, so the points at least `shift` from the wall are those above every
+/// circle of radius `shift` about a wall point: `r ≥ max_{|δ| ≤ shift} W(s + δ) +
+/// √(shift² − δ²)`. The maximum over `2·OFFSET_SAMPLES + 1` values of `δ` is at most that,
+/// so every point `shift` deep or more lies on or beyond the surface returned. Mirrored (the
+/// minimum, less the root) for an external thread. Each term changes with `s` as `W` does, so
+/// the wall's Lipschitz constants hold.
+fn offset_radius(t: &ThreadSpec, s: f64, shift: f64) -> f64 {
+    let k = into_material(t);
+    let mut best = k * f64::NEG_INFINITY;
+    for i in -OFFSET_SAMPLES..=OFFSET_SAMPLES {
+        let d = shift * f64::from(i) / f64::from(OFFSET_SAMPLES);
+        let r = t.wall_radius(s + d) + k * (shift * shift - d * d).max(0.0).sqrt();
+        best = if k > 0.0 { best.max(r) } else { best.min(r) };
+    }
+    best
+}
+
+/// The radial direction into a thread's material: `+1` (outward) for an internal thread,
+/// `−1` for an external one.
+fn into_material(t: &ThreadSpec) -> f64 {
+    match t.kind {
+        crate::thread::ThreadKind::Internal => 1.0,
+        crate::thread::ThreadKind::External => -1.0,
+    }
 }
 
 /// The thread's screw: its rise per radian turned counter-clockwise, `±P/2π`.
@@ -504,6 +603,17 @@ trait Problem {
     fn cell_u(&self, c: [f64; 2], h: [f64; 2]) -> Option<[f64; 2]>;
     /// Where the point at `c` lies in the workpiece when the move is at `u`.
     fn world(&self, c: [f64; 2], u: f64) -> [f64; 3];
+    /// The value of the point at `c` held `d` deep in the tool with the move at `u`: `d`, or
+    /// where the point has a witness (module docs, "The witness"), at most the deepest removed
+    /// point on its witness line. Its samples count against `budget`.
+    fn value(&self, _c: [f64; 2], d: f64, _u: f64, _budget: &mut u64) -> f64 {
+        d
+    }
+    /// A certified upper bound of every value in the cell `c ± h` that holds without its
+    /// depth (module docs, "The witness", the prune), or `None`.
+    fn value_cap(&self, _c: [f64; 2], _h: [f64; 2]) -> Option<f64> {
+        None
+    }
 }
 
 /// The largest depth of `p` over `u ∈ [u0, u1]`, by Piyavskii's bound `f(mid) + L·w/2`:
@@ -577,12 +687,15 @@ impl Ord for Key {
 }
 
 /// A thread's wall against a move that is not on the thread's screw: `(θ, z)`, kept always.
+/// With `shift > 0` it is the wall moved that far into the material, the surface of the
+/// witness's certificate ([`certified`]).
 struct WallMove<'a> {
     t: &'a ThreadSpec,
     tip: Tip,
     section: &'a Section,
     /// The tool's widest radius, grown by the drift.
     reach: f64,
+    shift: f64,
 }
 
 impl Problem for WallMove<'_> {
@@ -590,14 +703,14 @@ impl Problem for WallMove<'_> {
         [[0.0, TAU], [self.t.z_lo, self.t.z_hi]]
     }
     fn lip(&self, _: [f64; 2], _: [f64; 2]) -> [f64; 2] {
-        let (lt, lz) = wall_lip(self.t);
+        let (lt, lz) = wall_lip(self.t, self.shift);
         [lt, lz]
     }
     fn lip_u(&self) -> f64 {
         self.tip.speed()
     }
     fn point(&self, c: [f64; 2]) -> [f64; 3] {
-        wall_point(self.t, c[0], c[1])
+        wall_point(self.t, c[0], c[1], self.shift)
     }
     fn depth(&self, p: [f64; 3], u: f64) -> f64 {
         depth_at(self.section, p, self.tip.at(u))
@@ -630,6 +743,11 @@ struct WallScrew<'a> {
     /// `k′ − c` and `c`.
     dk: f64,
     c: f64,
+    /// How far the move's tool axis strays from the fitted helix ([`screw_fit`]), added to
+    /// every depth.
+    off: f64,
+    /// As [`WallMove`]'s.
+    shift: f64,
 }
 
 impl WallScrew<'_> {
@@ -666,19 +784,19 @@ impl Problem for WallScrew<'_> {
         [[0.0, TAU], [self.t.z_lo - a.max(b), self.t.z_hi - a.min(b)]]
     }
     fn lip(&self, _: [f64; 2], _: [f64; 2]) -> [f64; 2] {
-        let (lt, lz) = wall_lip(self.t);
+        let (lt, lz) = wall_lip(self.t, self.shift);
         [lt, lz]
     }
     fn lip_u(&self) -> f64 {
         (self.dk * self.h.sweep).abs()
     }
     fn point(&self, c: [f64; 2]) -> [f64; 3] {
-        wall_point(self.t, c[0], c[1])
+        wall_point(self.t, c[0], c[1], self.shift)
     }
     fn depth(&self, p: [f64; 3], u: f64) -> f64 {
         let mut q = self.tip0();
         q[2] += self.dk * self.psi(u);
-        depth_at(self.section, p, q)
+        depth_at(self.section, p, q) + self.off
     }
     fn kept_u(&self, c: [f64; 2]) -> Option<[f64; 2]> {
         self.u_meeting(c[1], c[1])
@@ -688,7 +806,7 @@ impl Problem for WallScrew<'_> {
     }
     fn world(&self, c: [f64; 2], u: f64) -> [f64; 3] {
         let psi = self.psi(u);
-        wall_point(self.t, c[0] + psi, c[1] + self.c * psi)
+        wall_point(self.t, c[0] + psi, c[1] + self.c * psi, self.shift)
     }
 }
 
@@ -699,8 +817,133 @@ struct TriMove<'a> {
     tip: Tip,
     section: &'a Section,
     threads: &'a [ThreadSpec],
+    bvh: &'a Bvh,
     /// The tool's widest radius, grown by the drift.
     reach: f64,
+    /// The thread whose skin the triangle faces, where it has a witness ([`Skin::of`]).
+    skin: Option<Skin<'a>>,
+    /// The thread and skin band at whose end face the triangle lies, where it does
+    /// ([`end_face`]).
+    end: Option<(&'a ThreadSpec, f64)>,
+}
+
+/// The thread at whose end the triangle lies as part of its end face (module docs, "The
+/// surface"), with the skin band `band`: a horizontal triangle (its vertices at one height) at
+/// the thread's `z_lo` or `z_hi`.
+fn end_face<'a>(
+    tri: &[Vec3; 3],
+    threads: &'a [ThreadSpec],
+    band: f64,
+) -> Option<(&'a ThreadSpec, f64)> {
+    let [a, b, c] = *tri;
+    if a.z != b.z || b.z != c.z {
+        return None;
+    }
+    threads
+        .iter()
+        .find(|t| (a.z - t.z_lo).abs() <= RING_SLACK || (a.z - t.z_hi).abs() <= RING_SLACK)
+        .map(|t| (t, band))
+}
+
+/// The radii of a thread's end face: its ring and the skin band on its air side.
+fn end_radii(t: &ThreadSpec, band: f64) -> (f64, f64) {
+    let (lo, hi) = ring(t);
+    match t.kind {
+        crate::thread::ThreadKind::Internal => (lo - band, hi),
+        crate::thread::ThreadKind::External => (lo, hi + band),
+    }
+}
+
+/// A triangle of the mesh facing a thread's air side across a skin (module docs, "The
+/// witness"): its inward unit normal's component along the radial direction into the thread's
+/// material is at least [`SKIN_COS`] at its centroid (so not a floor, a top or a step face).
+#[derive(Clone, Copy)]
+struct Skin<'a> {
+    t: &'a ThreadSpec,
+    /// The triangle's inward unit normal (into the part).
+    inward: Vec3,
+    /// The witness line's direction: the inward normal's horizontal part, made a unit vector.
+    dir: (f64, f64),
+    /// The skin's thickness limit, `tol.gouge`: points within it of the thread's ring.
+    band: f64,
+    /// Whether the move's certificate holds for this thread ([`certified`]).
+    certified: bool,
+}
+
+/// The least radial component of a witness triangle's inward normal (`cos β`, β ≤ 60°).
+const SKIN_COS: f64 = 0.5;
+
+impl<'a> Skin<'a> {
+    /// The thread among `threads` whose skin the triangle faces, if any. Its certificate is
+    /// not yet known.
+    fn of(tri: &[Vec3; 3], threads: &'a [ThreadSpec], band: f64) -> Option<Self> {
+        let [a, b, c] = *tri;
+        let n = (b - a).cross(c - a);
+        let len = n.length();
+        if !(len > 0.0 && len.is_finite()) {
+            return None;
+        }
+        let inward = n * (-1.0 / len);
+        let flat = hypot(inward.x, inward.y);
+        if flat.is_nan() || flat <= 0.0 {
+            return None;
+        }
+        let dir = (inward.x / flat, inward.y / flat);
+        let g = (a + b + c) * (1.0 / 3.0);
+        threads.iter().find_map(|t| {
+            let sk = Skin {
+                t,
+                inward,
+                dir,
+                band,
+                certified: false,
+            };
+            let near = [a, b, c].iter().any(|v| {
+                let (r, _, z) = t.cylindrical([v.x, v.y, v.z]);
+                let (lo, hi) = sk.radii();
+                (t.z_lo..=t.z_hi).contains(&z) && r >= lo - band && r <= hi + band
+            });
+            (near && sk.face_cos([g.x, g.y, g.z]) >= SKIN_COS).then_some(sk)
+        })
+    }
+    /// The skin's radii: `[r₁ − band, r₁)` inside an internal thread's minor radius, `(r₂,
+    /// r₂ + band]` outside an external one's major radius, short of the ring by
+    /// [`RING_SLACK`].
+    fn radii(&self) -> (f64, f64) {
+        let (r1, r2) = (0.5 * self.t.minor_d(), 0.5 * self.t.major_d);
+        match self.t.kind {
+            crate::thread::ThreadKind::Internal => (r1 - self.band, r1 - RING_SLACK),
+            crate::thread::ThreadKind::External => (r2 + RING_SLACK, r2 + self.band),
+        }
+    }
+    /// The unit radial direction into the thread's material at `p`, or `None` on the axis.
+    fn radial(&self, p: [f64; 3]) -> Option<(f64, f64)> {
+        let (dx, dy) = (p[0] - self.t.axis_point[0], p[1] - self.t.axis_point[1]);
+        let r = hypot(dx, dy);
+        let k = into_material(self.t) / r;
+        (r > 0.0).then_some((dx * k, dy * k))
+    }
+    /// The inward normal's component along the radial direction into the material at `p`.
+    fn face_cos(&self, p: [f64; 3]) -> f64 {
+        self.radial(p)
+            .map_or(0.0, |(x, y)| self.inward.x * x + self.inward.y * y)
+    }
+    /// `cos β` at `p`: the witness line's component along the radial direction into the
+    /// material there. It is at least [`Self::face_cos`] (the line is the normal's horizontal
+    /// part, scaled up to a unit vector).
+    fn cos_at(&self, p: [f64; 3]) -> f64 {
+        self.radial(p)
+            .map_or(0.0, |(x, y)| self.dir.0 * x + self.dir.1 * y)
+    }
+    /// Whether `p` lies in the skin: within its radii and the thread's Z range, with the
+    /// normal at least [`SKIN_COS`] radial there.
+    fn holds(&self, p: [f64; 3]) -> bool {
+        let (r, _, z) = self.t.cylindrical(p);
+        let (lo, hi) = self.radii();
+        (self.t.z_lo..=self.t.z_hi).contains(&z)
+            && (lo..=hi).contains(&r)
+            && self.face_cos(p) >= SKIN_COS
+    }
 }
 
 impl TriMove<'_> {
@@ -712,6 +955,19 @@ impl TriMove<'_> {
 }
 
 impl Problem for TriMove<'_> {
+    fn value(&self, c: [f64; 2], d: f64, u: f64, budget: &mut u64) -> f64 {
+        let p = self.point(c);
+        match self.skin {
+            Some(sk) if d > 0.0 && sk.holds(p) => {
+                d.min(witness(&sk, self, p, d, self.tip.at(u), budget))
+            }
+            _ => d,
+        }
+    }
+    fn value_cap(&self, c: [f64; 2], h: [f64; 2]) -> Option<f64> {
+        let sk = self.skin.filter(|sk| sk.certified)?;
+        skin_cap(&sk, self, c, h)
+    }
     fn domain(&self) -> [[f64; 2]; 2] {
         [[0.0, 1.0], [0.0, 1.0]]
     }
@@ -737,8 +993,15 @@ impl Problem for TriMove<'_> {
     }
     fn kept_u(&self, c: [f64; 2]) -> Option<[f64; 2]> {
         let p = self.point(c);
-        if self.threads.iter().any(|t| decides_with_slack(t, p)) {
+        if self.threads.iter().any(|t| in_ring(t, p)) {
             return None;
+        }
+        if let Some((t, band)) = self.end {
+            let (r, _, _) = t.cylindrical(p);
+            let (lo, hi) = end_radii(t, band);
+            if (lo..=hi).contains(&r) {
+                return None;
+            }
         }
         reach_window(&self.tip.path, p, self.reach)
     }
@@ -758,12 +1021,20 @@ impl Problem for TriMove<'_> {
             let xy = corners.map(|p| (p[0] - ax, p[1] - ay));
             let rmax = xy.iter().map(|q| hypot(q.0, q.1)).fold(0.0, f64::max);
             let rmin = hull_distance(&xy);
+            let (r_in, r_out) = ring(t);
             zlo >= t.z_lo - RING_SLACK
                 && zhi <= t.z_hi + RING_SLACK
-                && rmin >= 0.5 * t.minor_d() - RING_SLACK
-                && rmax <= 0.5 * t.major_d + RING_SLACK
+                && rmin >= r_in
+                && rmax <= r_out
         });
-        if decided {
+        let end = self.end.is_some_and(|(t, band)| {
+            let (ax, ay) = (t.axis_point[0], t.axis_point[1]);
+            let xy = corners.map(|p| (p[0] - ax, p[1] - ay));
+            let rmax = xy.iter().map(|q| hypot(q.0, q.1)).fold(0.0, f64::max);
+            let (lo, hi) = end_radii(t, band);
+            hull_distance(&xy) >= lo && rmax <= hi
+        });
+        if decided || end {
             return None;
         }
         let l = self.lip(c, h);
@@ -776,6 +1047,115 @@ impl Problem for TriMove<'_> {
     fn world(&self, c: [f64; 2], _: f64) -> [f64; 3] {
         self.point(c)
     }
+}
+
+/// The witness's sampling step along its line (mm).
+const WITNESS_STEP: f64 = 5e-4;
+
+/// The witness of a skin point `p` held `d > 0` deep in the tool with the tip at `q` (module
+/// docs, "The witness"): the deepest the part reaches, by the rays' measure
+/// (`thread_region::gouge_distance`, 0 off the part), at the points `p + t·dir` along the
+/// horizontal witness line, `t = k·`[`WITNESS_STEP`], `k = 1, 2, …`, for as long as each is
+/// inside the tool. The tool's section at one height is a disc about its axis, so the line
+/// meets the tool in one chord, which begins at `p` (`d > 0`): every sample up to the first
+/// outside is one the tool holds at this instant, and where it is part material the tool
+/// removed it. A witness past `tol.gouge` is a removed point that deep in the part by the
+/// rays' own definition. For an external thread the line also stops where it comes nearest
+/// the axis, so that along it the radius only falls. The sampling stops early once a sample
+/// reaches `d`, where the value `min(d, witness)` is `d` exactly. The chord is at most the
+/// tool's width; each sample counts against `budget`.
+fn witness(sk: &Skin, tm: &TriMove, p: [f64; 3], d: f64, q: [f64; 3], budget: &mut u64) -> f64 {
+    let i = Vec3::new(sk.dir.0, sk.dir.1, 0.0);
+    let cos = sk.cos_at(p).max(SKIN_COS);
+    let (r0, _, _) = sk.t.cylindrical(p);
+    let turn = match sk.t.kind {
+        crate::thread::ThreadKind::Internal => f64::INFINITY,
+        crate::thread::ThreadKind::External => r0 * cos,
+    };
+    let chord = (2.0 * tm.reach).min(turn);
+    let count = (chord / WITNESS_STEP).ceil();
+    let count = if count.is_finite() { count as u64 } else { 0 };
+    let mut deepest = 0.0_f64;
+    for k in 1..=count {
+        if *budget == 0 {
+            return d;
+        }
+        *budget -= 1;
+        let t = WITNESS_STEP * k as f64;
+        let x = [p[0] + i.x * t, p[1] + i.y * t, p[2] + i.z * t];
+        if depth_at(tm.section, x, q) <= 0.0 {
+            break;
+        }
+        let material = match tm.threads.iter().find(|th| th.decides(x)) {
+            Some(th) => th.is_material(x),
+            None => tm.bvh.inside(Vec3::new(x[0], x[1], x[2])),
+        };
+        if material {
+            deepest = deepest.max(crate::thread_region::gouge_distance(tm.threads, tm.bvh, x));
+            if deepest >= d {
+                return d;
+            }
+        }
+    }
+    deepest
+}
+
+/// The prune of a skin cell `c ± h` whose move holds the certificate (module docs, "The
+/// witness"): every value in it is at most `max(s, band)`, `s` the skin's thickness over
+/// `cos β` there, when every point of the cell lies in the skin and has a witness
+/// ([`Skin::holds`]); else `None`, and the cell keeps its depth's bound. The cell's image lies
+/// in the convex hull of its corners: its radii between the hull's distance from the axis and
+/// the farthest corner, its heights between theirs.
+fn skin_cap(sk: &Skin, tm: &TriMove, c: [f64; 2], h: [f64; 2]) -> Option<f64> {
+    let corners = [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)]
+        .map(|(i, j)| tm.at(c[0] + i * h[0], c[1] + j * h[1]));
+    let t = sk.t;
+    let (ax, ay) = (t.axis_point[0], t.axis_point[1]);
+    let xy = corners.map(|p| (p[0] - ax, p[1] - ay));
+    let rmax = xy.iter().map(|q| hypot(q.0, q.1)).fold(0.0, f64::max);
+    let rmin = hull_distance(&xy);
+    let zlo = corners.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
+    let zhi = corners
+        .iter()
+        .map(|p| p[2])
+        .fold(f64::NEG_INFINITY, f64::max);
+    let (lo, hi) = sk.radii();
+    if !(rmin >= lo && rmax <= hi && zlo >= t.z_lo && zhi <= t.z_hi && rmin > 0.0) {
+        return None;
+    }
+    let mid = tm.point(c);
+    let spread = corners
+        .iter()
+        .map(|p| hypot(hypot(p[0] - mid[0], p[1] - mid[1]), p[2] - mid[2]))
+        .fold(0.0, f64::max);
+    // Every point of the cell must be one `holds` gives a witness (review of #512, S5): the
+    // face's radial component, `inward·r̂`, changes by at most `|inward_xy|·spread/rmin` (the
+    // radial direction turns by at most `spread/rmin`), so its least over the cell is at least
+    // `face`. The line's component is the face's over `|inward_xy|`.
+    let flat = hypot(sk.inward.x, sk.inward.y);
+    let face = sk.face_cos(mid) - flat * spread / rmin;
+    if face.is_nan() || face < SKIN_COS || flat.is_nan() || flat <= 0.0 {
+        return None;
+    }
+    let cos = face / flat;
+    let (r1, r2) = (0.5 * t.minor_d(), 0.5 * t.major_d);
+    // The farthest a skin sample lies along the line. Inward from an internal thread's bore
+    // the radius grows at least `cos β` per mm (`r(t)² = r² + 2rt·cos β + t² ≥ (r + t cos β)²`),
+    // so a sample short of `r₁` lies within `(r₁ − r)/cos β`. Toward an external thread's axis
+    // `r² − r(t)² = t(2r cos β − t)`, so `t ≤ (r − r(t))·2r/(2r cos β − t)`, which for `t` at
+    // most `2·thick/cos β` gives `t ≤ (thick/cos β)/(1 − thick/(r₂ cos² β))`.
+    let s = match t.kind {
+        crate::thread::ThreadKind::Internal => (r1 - rmin) / cos,
+        crate::thread::ThreadKind::External => {
+            let thick = rmax - r2;
+            let k = 1.0 - thick / (r2 * cos * cos);
+            if k.is_nan() || k < 0.5 {
+                return None;
+            }
+            thick / cos / k
+        }
+    };
+    Some(s.max(sk.band))
 }
 
 /// How far a mesh point may lie outside a thread's ring or range (mm) and still count as
@@ -810,11 +1190,17 @@ fn hull_distance(q: &[(f64, f64); 4]) -> f64 {
     best
 }
 
-/// Whether `t` decides `p`, its ring and range widened by [`RING_SLACK`].
-fn decides_with_slack(t: &ThreadSpec, p: [f64; 3]) -> bool {
+/// The radii a thread's ring spans, from `D₁/2` to `D/2`, each widened by [`RING_SLACK`].
+fn ring(t: &ThreadSpec) -> (f64, f64) {
+    let (r1, r2) = (0.5 * t.minor_d(), 0.5 * t.major_d);
+    (r1 - RING_SLACK, r2 + RING_SLACK)
+}
+
+/// Whether `p` lies in `t`'s ring, within its Z range.
+fn in_ring(t: &ThreadSpec, p: [f64; 3]) -> bool {
     let (r, _, z) = t.cylindrical(p);
-    (t.z_lo - RING_SLACK..=t.z_hi + RING_SLACK).contains(&z)
-        && (0.5 * t.minor_d() - RING_SLACK..=0.5 * t.major_d + RING_SLACK).contains(&r)
+    let (r_in, r_out) = ring(t);
+    (t.z_lo - RING_SLACK..=t.z_hi + RING_SLACK).contains(&z) && (r_in..=r_out).contains(&r)
 }
 
 /// The deepest kept point so far: its depth, where it lies and the move's `u` there.
@@ -886,26 +1272,35 @@ fn search(pr: &dyn Problem, grow: f64, tol: f64, best: &mut Best, budget: &mut u
         // The bound needs the inner maximum only to a share of the cell's spread. Each value
         // found is a true depth, and as cells shrink it comes within BEST_ETA of the maximum.
         let loose = (0.25 * spread).max(BEST_ETA);
+        // A kept point's value: its depth in the tool, at most its witness depth.
+        // A kept point's value: its depth (grown), at most its witness where it has one. The
+        // witness only lowers a value, so one whose depth cannot beat the best needs none.
+        let note = |d: f64, u: f64, best: &mut Best, budget: &mut u64| {
+            let d = d + grow;
+            if best.is_some_and(|b| d <= b.0) {
+                return;
+            }
+            let v = pr.value(c, d, u, budget);
+            if best.is_none_or(|b| v > b.0) {
+                *best = Some((v, pr.world(c, u), u));
+            }
+        };
         let up = if own == Some(range) {
             let (d, u, up) = inner(pr, p, range, stop, loose, budget);
-            if best.is_none_or(|b| d + grow > b.0) {
-                *best = Some((d + grow, pr.world(c, u), u));
-            }
+            note(d, u, best, budget);
             up
         } else {
             if let Some(own) = own {
                 let (d, u, _) = inner(pr, p, own, stop, loose, budget);
-                if best.is_none_or(|b| d + grow > b.0) {
-                    *best = Some((d + grow, pr.world(c, u), u));
-                }
+                note(d, u, best, budget);
             }
             inner(pr, p, range, stop, loose, budget).2
         };
-        Some(Cell2 {
-            c,
-            h,
-            bound: up + grow + spread,
-        })
+        let b = up + grow + spread;
+        // A certified skin cell's values are capped whatever their depth (module docs, "The
+        // witness").
+        let bound = pr.value_cap(c, h).map_or(b, |cap| b.min(cap));
+        Some(Cell2 { c, h, bound })
     };
     let centre = dom.map(|[a, b]| 0.5 * (a + b));
     let half = dom.map(|[a, b]| 0.5 * (b - a));
@@ -948,11 +1343,86 @@ fn search(pr: &dyn Problem, grow: f64, tol: f64, best: &mut Best, budget: &mut u
     *budget > 0
 }
 
-/// Whether a helix runs on the thread's screw axis (its centre on the axis to 1e-9 mm), and
-/// its rise per radian turned counter-clockwise.
-fn coaxial(h: &Helix, t: &ThreadSpec) -> Option<f64> {
-    let on_axis = hypot(h.cx - t.axis_point[0], h.cy - t.axis_point[1]) <= 1e-9 && h.sweep != 0.0;
-    on_axis.then(|| h.k * h.sweep.abs() / h.sweep)
+/// Samples of a helix when it is fitted to a thread's screw.
+const FIT_SAMPLES: u32 = 512;
+
+/// A helix fitted to the thread's screw (module docs): the coaxial helix through the move's
+/// tool positions, by their polar angle and height about the thread's axis, and how far the
+/// tool's axis strays from it, or `None` where that passes `tol/4` (a post rounds an arc's
+/// centre off the axis by up to about 0.003 mm; the stray is about 0.7 of that). The coaxial helix has the move's radius at the middle of the
+/// stray, runs from the first position's polar angle to the last's, and rises from the first
+/// height to the last in proportion; the stray is the largest radial plus axial difference at
+/// [`FIT_SAMPLES`] samples, plus their change over half a step. The depth is 1-Lipschitz in the
+/// tool's position, so it is at most the coaxial helix's plus the stray, which [`WallScrew`]
+/// adds on the safe side.
+fn screw_fit(h: &Helix, t: &ThreadSpec, tol: f64) -> Option<(Helix, f64)> {
+    if h.sweep == 0.0 || !h.sweep.is_finite() {
+        return None;
+    }
+    let (ax, ay) = (t.axis_point[0], t.axis_point[1]);
+    let (ox, oy) = (h.cx - ax, h.cy - ay);
+    let off = hypot(ox, oy);
+    // A centre this close to the axis: the stray below decides.
+    if off > tol || h.e <= 4.0 * off {
+        return None;
+    }
+    let n = FIT_SAMPLES;
+    let at = |u: f64| {
+        let a = h.alpha0 + u * h.sweep;
+        let (x, y) = (ox + h.e * m::cos(a), oy + h.e * m::sin(a));
+        (hypot(x, y), m::atan2(y, x), h.z0 + h.k * u * h.sweep.abs())
+    };
+    let (_, th0, z0) = at(0.0);
+    // The polar angle turns with the arc's own (the centre lies well inside the arc): unwrap
+    // it from the start, the same way round.
+    let mut prev = th0;
+    let mut pts = Vec::with_capacity(n as usize + 1);
+    for i in 0..=n {
+        let (r, th, z) = at(f64::from(i) / f64::from(n));
+        let mut a = th;
+        while a - prev > std::f64::consts::PI {
+            a -= TAU;
+        }
+        while a - prev < -std::f64::consts::PI {
+            a += TAU;
+        }
+        prev = a;
+        pts.push((r, a, z));
+    }
+    let (r_lo, r_hi) = pts
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+            (lo.min(p.0), hi.max(p.0))
+        });
+    let (_, th1, z1) = *pts.last()?;
+    let dth = th1 - th0;
+    if dth == 0.0 || dth.signum() != h.sweep.signum() {
+        return None;
+    }
+    let e = 0.5 * (r_lo + r_hi);
+    let k = (z1 - z0) / dth.abs();
+    let axial = pts
+        .iter()
+        .map(|p| (p.2 - (z0 + k * (p.1 - th0).abs())).abs())
+        .fold(0.0, f64::max);
+    // Between samples: the radius moves at most `off` per radian of the arc; the height's
+    // difference moves at `k_arc − k·dθ/dα`, and the polar angle turns at `dθ/dα` within
+    // `off/(e_h − off)` of the arc's, so at most `|k_arc − k| + |k|·off/(e_h − off)`.
+    let step = h.sweep.abs() / f64::from(n);
+    let slack = 0.5 * step * (off + (h.k - k).abs() + k.abs() * off / (h.e - off));
+    let stray = 0.5 * (r_hi - r_lo) + axial + slack;
+    (stray <= 0.25 * tol).then_some((
+        Helix {
+            cx: ax,
+            cy: ay,
+            e,
+            alpha0: th0,
+            sweep: dth,
+            z0,
+            k,
+        },
+        stray,
+    ))
 }
 
 /// A problem looked at for fresh gouge only (module docs): the depth `d(y, u)` counts where it
@@ -994,6 +1464,12 @@ impl Problem for Fresh<'_> {
     fn world(&self, c: [f64; 2], u: f64) -> [f64; 3] {
         self.inner.world(c, u)
     }
+    fn value(&self, c: [f64; 2], d: f64, u: f64, budget: &mut u64) -> f64 {
+        self.inner.value(c, d, u, budget)
+    }
+    fn value_cap(&self, c: [f64; 2], h: [f64; 2]) -> Option<f64> {
+        self.inner.value_cap(c, h)
+    }
 }
 
 /// The problems of one move: each nearby thread's wall (on its screw where the move is a helix
@@ -1004,9 +1480,10 @@ fn problems<'a>(
     section: &'a Section,
     reach: f64,
     threads: &'a [ThreadSpec],
-    bvh: &Bvh,
+    bvh: &'a Bvh,
     tol: f64,
     plain: bool,
+    budget: &mut u64,
 ) -> Vec<Box<dyn Problem + 'a>> {
     let tip = Tip { path: mv.path };
     let grow = tip.grow();
@@ -1041,35 +1518,100 @@ fn problems<'a>(
         if !near {
             continue;
         }
-        match mv.path {
-            MillPath::Helix(h, _) if !plain && let Some(k) = coaxial(&h, t) => {
-                let c = screw_rise(t);
-                out.push(Box::new(WallScrew {
-                    t,
-                    h,
-                    section,
-                    dk: k - c,
-                    c,
-                }));
-            }
-            _ => out.push(Box::new(WallMove {
-                t,
-                tip,
-                section,
-                reach: reach + grow,
-            })),
-        }
+        out.push(wall(mv, t, section, reach + grow, tol, plain, 0.0));
     }
-    bvh.for_each_overlapping(bmin, bmax, |tri| {
+    let mut tris = Vec::new();
+    bvh.for_each_overlapping(bmin, bmax, |tri| tris.push(*tri));
+    // The certificate, once per thread whose skin a nearby triangle faces.
+    let mut certs: Vec<Option<bool>> = vec![None; threads.len()];
+    let mut skins = Vec::with_capacity(tris.len());
+    for tri in &tris {
+        let mut sk = Skin::of(tri, threads, tol);
+        if let Some(sk) = sk.as_mut() {
+            let i = threads
+                .iter()
+                .position(|t| std::ptr::eq(t, sk.t))
+                .unwrap_or(0);
+            if let Some(slot) = certs.get_mut(i) {
+                let ok = *slot.get_or_insert_with(|| {
+                    certified(mv, sk.t, section, reach + grow, grow, tol, plain, budget)
+                });
+                sk.certified = ok;
+            }
+        }
+        skins.push(sk);
+    }
+    for (tri, skin) in tris.into_iter().zip(skins) {
         out.push(Box::new(TriMove {
-            tri: *tri,
+            tri,
             tip,
             section,
             threads,
+            bvh,
             reach: reach + grow,
-        }))
-    });
+            skin,
+            end: end_face(&tri, threads, tol),
+        }));
+    }
     out
+}
+
+/// A thread's wall against the move, on its screw where the move is a helix about the
+/// thread's axis (unless `plain`), moved `shift` into the material.
+fn wall<'a>(
+    mv: &MillMove,
+    t: &'a ThreadSpec,
+    section: &'a Section,
+    reach: f64,
+    tol: f64,
+    plain: bool,
+    shift: f64,
+) -> Box<dyn Problem + 'a> {
+    let tip = Tip { path: mv.path };
+    match mv.path {
+        MillPath::Helix(h, _) if !plain && let Some((fit, off)) = screw_fit(&h, t, tol) => {
+            let c = screw_rise(t);
+            let k = fit.k * fit.sweep.abs() / fit.sweep;
+            Box::new(WallScrew {
+                t,
+                h: fit,
+                section,
+                dk: k - c,
+                c,
+                off,
+                shift,
+            })
+        }
+        _ => Box::new(WallMove {
+            t,
+            tip,
+            section,
+            reach,
+            shift,
+        }),
+    }
+}
+
+/// The witness's certificate for a move and a thread (module docs, "The witness"): no point
+/// of the offset wall `tol` into the thread's material ([`offset_radius`]), over the thread's
+/// Z range, lies inside the tool anywhere on the move. It holds when the wall search over that surface, with
+/// `−2·DIST_EPS` as its limit, ends within the budget with no point past the limit: then
+/// every point lies at most `−DIST_EPS` deep (the search's own guarantee), outside the tool.
+#[allow(clippy::too_many_arguments)]
+fn certified(
+    mv: &MillMove,
+    t: &ThreadSpec,
+    section: &Section,
+    reach: f64,
+    grow: f64,
+    tol: f64,
+    plain: bool,
+    budget: &mut u64,
+) -> bool {
+    let pr = wall(mv, t, section, reach, tol, plain, tol);
+    let limit = -2.0 * DIST_EPS;
+    let mut best = None;
+    search(pr.as_ref(), grow, limit, &mut best, budget) && best.is_none_or(|b| b.0 <= limit)
 }
 
 /// The deepest kept point of the problems past `tol`, or `Err(())` when the budget ran out.
@@ -1125,12 +1667,8 @@ pub fn exact_gouges(
         };
         let grow = Tip { path: mv.path }.grow();
         let mut budget = MOVE_EVALS;
-        let found = deepest(
-            &problems(mv, section, *reach, threads, bvh, tol, false),
-            grow,
-            tol,
-            &mut budget,
-        );
+        let prs = problems(mv, section, *reach, threads, bvh, tol, false, &mut budget);
+        let found = deepest(&prs, grow, tol, &mut budget);
         out.evals = out.evals.saturating_add(MOVE_EVALS - budget);
         let Ok(found) = found else {
             over(&mut out);
@@ -1153,8 +1691,9 @@ pub fn exact_gouges(
             continue;
         }
         let tip = Tip { path: mv.path };
+        let mut budget = MOVE_EVALS;
         let fresh: Vec<Box<dyn Problem + '_>> =
-            problems(mv, section, *reach, threads, bvh, tol, true)
+            problems(mv, section, *reach, threads, bvh, tol, true, &mut budget)
                 .into_iter()
                 .map(|inner| {
                     Box::new(Fresh {
@@ -1165,7 +1704,6 @@ pub fn exact_gouges(
                     }) as Box<dyn Problem + '_>
                 })
                 .collect();
-        let mut budget = MOVE_EVALS;
         let again = deepest(&fresh, grow, tol, &mut budget);
         out.evals = out.evals.saturating_add(MOVE_EVALS - budget);
         // Past its budget the move is reported: a duplicate line is cheaper than a hidden one.
