@@ -350,6 +350,18 @@ pub(crate) fn generate(
             continue;
         }
         ctx.checkpoint()?;
+        // Engraved text (D78) is in the job format before its layout is planned (M5.4): it is
+        // refused, never engraved as the job's part instead (golden rule 2).
+        if op.geometry.text.is_some() {
+            return Err(CommandError::new(
+                code::UNSUPPORTED,
+                "engraved text (`geometry.text`) is not planned yet; this build reads it but \
+                 cannot engrave it",
+            )
+            .at(loaded.locate(&format!(
+                "/setups/{setup_index}/operations/{j}/geometry/text"
+            ))));
+        }
         let fail = |e: StrategyError| strategy_error(loaded, e);
         let mut c = Context::from_job(job, setup_index, j, &bbox).map_err(fail)?;
         c.cancel = ctx.cancel.clone();
