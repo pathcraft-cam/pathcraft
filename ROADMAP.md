@@ -21,7 +21,7 @@ agent-hours and so far run 5–8× high (D39). What each package changed is in i
 |---|---|
 | Corpus | **20 parts pass** the oracle: 0 gouges, 0 rapid or limit errors. Coverage is 100 % on the 16 2.5D parts (the tabs of 15-plate-two-tools excused, D47). The 4 3D parts are roughed with Z-level at a 0.3 mm allowance, so their coverage of the finished surface is a floor (30–99.9 %), not 100 %. Measured by `cargo xtask verify-corpus`, never estimated |
 | STEP corpus | **32 of 33** NIST files import (floor 32); the other one, a tessellated model without a B-rep solid, fails with an import error. Measured by `cargo xtask step-corpus` (D50) |
-| Owner questions open | **0** |
+| Owner questions open | **2**: D101, D102 (M1.18, the stock Smoothieware post: how its files end, and G40 and G80 in its preamble) |
 
 ## Milestones
 
@@ -32,7 +32,7 @@ has every package done.
 | Milestone | Scope | State | Blocked by |
 |---|---|---|---|
 | M0 | Walking skeleton: facing, GRBL post, G-code reader, heightmap oracle, CLI, MCP | complete | — |
-| M1 | 2.5D core: profile, pocket, drilling, entries, ordering, DXF/SVG, LinuxCNC and Smoothieware posts | under way | — |
+| M1 | 2.5D core: profile, pocket, drilling, entries, ordering, DXF/SVG, LinuxCNC and Smoothieware posts | under way | D101, D102 (M1.18 only) |
 | M2 | Desktop UI v1 | packages done; the exit criteria wait for the full CI (D46) and the reference-GPU frame rate | — |
 | M2b | UI usability, taken before the open M3 packages | packages done; closes with the owner's walkthrough sign-off | — |
 | M2c | UI review 2: names, stock by size, job tree structure and dragging, preferences, inch display, selection filter | packages done; closes with the owner's walkthrough sign-off | — |
@@ -50,11 +50,14 @@ has every package done.
 
 Agent time is not what limits progress; these items are (D39). In order:
 
-1. The Smoothieware hardware check (I/J mode, preamble words, firmware build, arc-radius check;
-   architecture §6), before the Smoothieware post (M1.18).
+1. The hardware check on your Makera Z1 Pro (I/J mode, preamble words, firmware build, arc-radius
+   check, and the arc chord error from the machine's own configuration; architecture §6),
+   before the Makera dialect (M1.20). The kit is in `p3rd1x/pathcraft-research`,
+   `hardware-checks/makera-z1/`. The stock Smoothieware post (M1.18) does not wait for it
+   (D100).
 2. Add your research notes to `p3rd1x/pathcraft-research` (D34), into the scaffold its README
    describes.
-3. At the end of M1: cut at least 3 corpus 2.5D parts on the Smoothieware machine for alpha
+3. At the end of M1: cut at least 3 corpus 2.5D parts on the Makera Z1 Pro for alpha
    ([stages](docs/roadmap.md#stages)).
 4. The M2 frame-rate criterion on the reference GPU (`view3d_bench` on the development machine;
    docs/roadmap.md, "Open"), and reinstating the full CI (D46), without which no exit criterion
@@ -96,8 +99,8 @@ Agent time is not what limits progress; these items are (D39). In order:
       yours, and whether the `drill` cutter kind's sweep joins M5.2;
     - how GRBL 1.1 is signed off without hardware (docs/roadmap.md, "Open"); FluidNC, v1.0's
       conditional controller (D88), is accepted on your ESP32 without a machine (M5.25, M5.26);
-    - whether the machine library (M5.27) may name real products or holds generic machines only
-      (rule 8), and which machines you want in it;
+    - which further machines you want in the machine library (M5.27); it may name real
+      products, as the Makera Z1 and Z1 Pro (D100);
     - the licence review of the objc2 crates and `dispatch` before a macOS package (M5.29), and
       where the docs site is hosted while the repository is private (M5.33).
 11. Open pull requests waiting for review or merge.
