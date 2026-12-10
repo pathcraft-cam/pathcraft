@@ -643,7 +643,7 @@ drawing is reported, 0.04 mm is not), the reader's laser mode in `crates/gcode`,
 `oracle/tests/playback.rs`: simulation playback (`StockPlayer`, `stock_snapshots`) of a laser
 program leaves the stock bit for bit as it was at every line, the corpus's laser parts included.
 
-## 2c. Thread mills (M5.42; D89, D90, D91, D95)
+## 2c. Thread mills (M5.42; D89, D90, D91, D95, D103)
 
 A thread mill is a form tooth (a row of teeth on a multi-form tool) on a neck narrower than the
 tooth, then the shank. Its radius is not monotonic in height, and it cuts under material it
@@ -868,6 +868,24 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
      narrower or rounder than the ISO root cannot reach lies above it and is not leftover;
      below it, leftover is measured to it, which is never more than the axial distance to the
      wall. It is sampled at `P/2000` along the period, an error of at most 0.0004·P.
+   - **Runout bands** (D103). At a thread end that lies inside material, a disc tooth cannot
+     finish the groove without cutting past the end. This covers the bottom of a blind thread,
+     and a top below the part's top. So up to a pitch of partial groove stays there.
+     - **Where an end counts as inside material:** the mesh is material at every one of 16
+       angles on the ring's middle radius, a quarter pitch beyond the end. Where any of them
+       is in air, the end has no band.
+     - **What the band excuses:** a band one pitch wide from such an end into the thread.
+       Along the columns in the thread's ring, the leftover search leaves the band out, so
+       stock in the groove there is not leftover. The band is cut from the column's stock
+       intervals as the part is, so the measure is unchanged and stays 1-Lipschitz
+       everywhere searched.
+     - **What it does not excuse:** leftover past the band is reported as before. Gouges are
+       judged in the band as everywhere, so a cut outside the groove is still a gouge.
+     - Tests: `runout_bands_lie_at_the_ends_inside_material`,
+       `a_helix_ending_above_a_blind_threads_end_passes`,
+       `leftover_past_a_blind_threads_runout_band_is_reported`,
+       `a_gouge_in_a_blind_threads_runout_band_is_reported` and
+       `a_thread_ending_in_air_has_no_runout_band`.
    - **Coverage** counts the region's columns inside the stock, by area, with the main grid's
      cells; a column is covered when no ray finds it gouged and it holds no leftover. The
      removed volume is the Z rays'.
