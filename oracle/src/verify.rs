@@ -2932,6 +2932,28 @@ impl<'a> Run<'a> {
                     .detail(format!("thread region {} mm", r.cell)),
                 );
             }
+            // The exact check (§2c item 4) reports the moves whose gouge no ray met, except a
+            // move that only continues the gouge of the move before it from their shared
+            // endpoint (thread_exact.rs, "Reporting").
+            for (tag, (depth, p)) in &r.exact_gouges {
+                if r.gouges.contains_key(tag) || r.exact_continued.contains(tag) {
+                    continue;
+                }
+                met.max_gouge_mm = met.max_gouge_mm.max(*depth);
+                let (fi, line, column) = blame(*tag);
+                col.push(
+                    Finding::new(
+                        code::GOUGE,
+                        Severity::Block,
+                        format!("the thread mill reaches {depth} mm past the part's surface"),
+                    )
+                    .at_line(fi, line, column)
+                    .point(p[0], p[1], p[2])
+                    .value(*depth)
+                    .limit(self.tol.gouge_mm)
+                    .detail("thread mill, exact check".to_string()),
+                );
+            }
             for (piece, map) in [("neck", &r.neck_gouges), ("shank", &r.shank_gouges)] {
                 for (tag, (depth, p)) in map {
                     met.max_gouge_mm = met.max_gouge_mm.max(*depth);

@@ -58,6 +58,9 @@ pub struct Tolerances {
     /// Largest number of material intervals on one dexel; more is an `unsupported` finding,
     /// never a truncation (oracle.md §3, D91).
     pub dexel_intervals_max: u32,
+    /// Closed curves of a drawing closer than this touch (mm): under `geometry.overlaps`
+    /// `join` they are joined, their gap closed (oracle.md §3, D97).
+    pub curve_touch_mm: f64,
 }
 
 impl Tolerances {

@@ -168,6 +168,14 @@ pub struct RegionResult {
     pub sweep_error_mm: f64,
     /// Set when the region could not be judged, with the reason.
     pub unsupported: Option<String>,
+    /// The exact check's gouges by tag (oracle.md §2c item 4, [`crate::thread_exact`]):
+    /// (depth of the part's surface in the tool, point).
+    pub exact_gouges: BTreeMap<u32, (f64, [f64; 3])>,
+    /// Moves whose exact gouge only continues the previous move's from their shared endpoint
+    /// ([`crate::thread_exact::ExactResult::continued`]).
+    pub exact_continued: BTreeSet<u32>,
+    /// The exact check's depth evaluations.
+    pub exact_evals: u64,
 }
 
 impl RegionLog {
@@ -337,9 +345,71 @@ impl RegionLog {
         })
     }
 
-    /// The replay and judgement (module docs).
+    /// The replay and judgement (module docs), then the exact check (oracle.md §2c item 4,
+    /// [`crate::thread_exact`]) of the moves the rays did not blame.
     #[allow(clippy::too_many_arguments)]
     pub fn judge(
+        &self,
+        stock: &StockShape,
+        bvh: &Bvh,
+        threads: &[ThreadSpec],
+        gouge_tol: f64,
+        leftover_tol: f64,
+        allowance: f64,
+        noise: f64,
+        cancel: &pathcraft_geom::Cancel,
+    ) -> Result<RegionResult, pathcraft_geom::Cancelled> {
+        let mut out = self.judge_rays(
+            stock,
+            bvh,
+            threads,
+            gouge_tol,
+            leftover_tol,
+            allowance,
+            noise,
+            cancel,
+        )?;
+        if out.unsupported.is_some() {
+            return Ok(out);
+        }
+        let moves: Vec<crate::thread_exact::MillMove> = self
+            .entries
+            .iter()
+            .filter_map(|e| match *e {
+                Entry::Mill {
+                    tool, path, tag, ..
+                } => Some(crate::thread_exact::MillMove { tool, path, tag }),
+                Entry::Convex { .. } => None,
+            })
+            .collect();
+        let blamed: BTreeSet<u32> = out
+            .gouges
+            .keys()
+            .chain(out.neck_gouges.keys())
+            .chain(out.shank_gouges.keys())
+            .copied()
+            .collect();
+        let exact = crate::thread_exact::exact_gouges(
+            &self.mills,
+            &moves,
+            &blamed,
+            threads,
+            bvh,
+            gouge_tol,
+            cancel,
+        )?;
+        out.exact_gouges = exact.gouges;
+        out.exact_continued = exact.continued;
+        out.exact_evals = exact.evals;
+        if let Some(why) = exact.unsupported {
+            out.unsupported = Some(why);
+        }
+        Ok(out)
+    }
+
+    /// The replay and the rays' judgement (module docs).
+    #[allow(clippy::too_many_arguments)]
+    fn judge_rays(
         &self,
         stock: &StockShape,
         bvh: &Bvh,
