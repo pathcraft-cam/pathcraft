@@ -18,7 +18,8 @@ every corpus job; `.github/workflows/ci.yml`). The **full gate**, the full `carg
 the STEP corpus (read with a read-only deploy key; the run fails when that gate cannot run) and
 cargo deny, runs once per batch in the label-driven **merge queue**
 (`.github/workflows/queue.yml`, [workflow.md](workflow.md#merge-queue)) on the batch merged onto
-`main` in the runner, as parallel jobs on one merged tree (D96), and lands a green batch itself, in one push of the re-created merges
+`main` in the runner, as parallel jobs on one merged tree (D96) and only for what the batch can
+affect (D111), and lands a green batch itself, in one push of the re-created merges
 onto the batch's base, without force and only with the tested tree, so that `main` gets exactly
 the tested tree or nothing (owner, 2026-12-06, D83: the owner's `merge-queue` label is the approval, because GitHub's merge
 queue, auto-merge and approving reviews are not available here). The queue's push starts no
@@ -39,7 +40,8 @@ through the Ubicloud GitHub app), the Windows and macOS jobs on GitHub's; the ch
 **Reduced CI (D46, temporary).** Until Actions minutes are available again, CI runs only the
 `gates` job on Linux x86_64 plus `owner-paths`; the repository variable `FULL_CI` set to `true`
 brings the other jobs back. Cargo deny is part of the full gate (D80): it runs in the merge queue
-and on pushes to `main` the queue did not gate. No exit criterion is ticked meanwhile.
+when a batch selects everything, on pushes to `main` the queue did not gate, and in the nightly
+full run, which runs when `main` moved since the last green one (D111). No exit criterion is ticked meanwhile.
 
 Estimates are **agent-hours** (one coding agent with tool access, tests and review fixes
 included). So far they run 5–8× high: read them as relative sizes until they are recalibrated at

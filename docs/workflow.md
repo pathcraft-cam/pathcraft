@@ -193,6 +193,13 @@ How the owner uses it:
 
    A pull request that does not merge cleanly in the runner is dropped with a comment and loses
    its label.
+   A batch runs only the jobs its change can affect (D111.7; `cargo xtask affected` maps the
+   pull requests' files): the test parts for the changed packages and every package that depends
+   on them, golden and corpus only when code or data that shapes output changed, cargo deny only
+   when everything is selected, and `checks` always, so a documentation-only batch runs `checks`
+   alone. The lockfile, any `Cargo.toml`, the toolchain and build configuration, `.github/`,
+   `xtask/` and every unknown path select everything. A job the selection skips passes. The
+   rules, the output-shaping set and the data directories are in `xtask/src/affected.rs`.
 3. A batch is red as soon as one of the seven jobs fails: the run stops the others and reports at
    once. A red batch of several gives each pull request `queue-single`, and the following runs
    test them one at a time; nothing is needed from the owner. A pull request with
@@ -200,7 +207,10 @@ How the owner uses it:
 4. **Decline:** close the pull request, or remove its label and say why in a comment.
 
 The queue pushes with the workflow's token, so its landings start no push run of `ci.yml`, and
-need none: `main`'s tree is then exactly the tree the full gate passed. A pull request
+need none: `main`'s tree is then the tree the full gate passed for what its batches changed. The
+nightly run of `ci.yml` runs the full gate in full on `main` when `main` moved since the last
+green nightly run, as the safety net for what a selection missed; a red one opens or updates the
+issue "Nightly full CI is red on main". A pull request
 the owner merges by hand starts the push run, which skips its full check only while every merge
 since a batch's base came from that one tested batch (`cargo xtask queue gated`); a merge from
 outside the batch in between, a head pushed after testing, or a second batch on the same base
