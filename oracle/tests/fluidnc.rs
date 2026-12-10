@@ -123,3 +123,33 @@ fn an_arc_past_the_radius_tolerance_fails_at_its_line() {
     assert_eq!(f[0].line, line);
     assert_eq!(f[0].detail.as_deref(), Some("E-ARC-RADIUS"));
 }
+
+/// The controller's arc tolerance (D94): a machine stating one above `tol.gouge` (0.01 mm) is
+/// blocked, since its controller could cut an arc inside the part by more than the verifier
+/// allows; at the limit the program passes as before; a value that is not finite and above 0
+/// is `invalid_input`; none stated, nothing is checked.
+#[test]
+fn an_arc_tolerance_above_the_gouge_tolerance_is_blocked() {
+    let l = with(&[], &["G1 Z1 F300", "G2 X15 Y5 I5 J0", "G0 Z5"]);
+    let run = |t: Option<f64>| {
+        let mut inp = plate();
+        inp.dialect = Profile::fluidnc().with_arc_tolerance(t);
+        verify(&text(&l), &inp)
+    };
+    let base = run(None);
+    assert!(base.pass, "{:?}", blocks(&base));
+    let at = run(Some(0.01));
+    assert!(at.pass, "{:?}", blocks(&at));
+    assert_eq!(at.count(code::ARC_TOLERANCE), 0);
+    let past = run(Some(0.0101));
+    assert!(!past.pass);
+    let f: Vec<_> = past.with_code(code::ARC_TOLERANCE).collect();
+    assert_eq!(f.len(), 1, "{:?}", blocks(&past));
+    assert_eq!(f[0].value, Some(0.0101));
+    assert_eq!(f[0].limit, Some(0.01));
+    for bad in [0.0, -0.001, f64::NAN, f64::INFINITY] {
+        let r = run(Some(bad));
+        assert!(!r.pass, "{bad}");
+        assert_eq!(r.count(code::INVALID_INPUT), 1, "{bad}: {:?}", blocks(&r));
+    }
+}
