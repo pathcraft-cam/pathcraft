@@ -1051,6 +1051,15 @@ pub const EXPLANATIONS: &[Explanation] = &[
          diameter, and where the part sits in the stock.",
     ),
     e(
+        "arc_tolerance",
+        "Controller arc tolerance too coarse",
+        "The controller cuts arcs as short straight lines that may stray from the arc by its arc \
+         tolerance, and the machine states one above the 0.01 mm gouge limit: a wall could be cut \
+         into.",
+        "Set the controller's arc tolerance and the machine's `controller.arc_tolerance_mm` to \
+         0.01 mm or less.",
+    ),
+    e(
         "part_not_closed",
         "Part mesh has holes",
         "The part's mesh is not closed, so inside and outside cannot be told apart and gouges \
