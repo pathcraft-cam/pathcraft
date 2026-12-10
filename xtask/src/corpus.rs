@@ -15,7 +15,10 @@
 //! The corpus runs on every dialect of the build (M5.21). `floors` are those of the job's
 //! machine's own dialect; `dialects` holds, for every other dialect, either the floors of the
 //! job on the same machine with that controller (`{ "floors": { ... } }`) or why the job does
-//! not apply there (`{ "skip": "<reason>" }`), so no part is dropped silently. The engine's
+//! not apply there (`{ "skip": "<reason>" }`), so no part is dropped silently. A floors entry
+//! may add `"golden": false`: the job still runs there and meets its floors here, but the
+//! engine's golden test stores no program for it (M1.18: a dialect's goldens on a few parts
+//! only, where the rest would repeat what other dialects' goldens test). The engine's
 //! `corpus_tests::every_part_names_every_other_dialect` checks the entries against the posts of
 //! the build; a dialect's floors name every metric, and `floors --raise` sets a missing one to
 //! the measured value (a dialect that is new to the corpus starts from `{ "floors": {} }`).
@@ -133,7 +136,17 @@ pub fn dialects(expect: &Value) -> Result<BTreeMap<String, OnDialect>, String> {
         let e = entry
             .as_object()
             .ok_or_else(|| format!("`dialects.{id}` is not an object"))?;
-        let on = match (e.get("floors"), e.get("skip"), e.len()) {
+        // `golden: false` may stand beside floors; the golden test reads it, not this file.
+        let golden = match e.get("golden") {
+            None => 0,
+            Some(Value::Bool(false)) if e.contains_key("floors") => 1,
+            Some(_) => {
+                return Err(format!(
+                    "`dialects.{id}.golden` may only be `false`, beside `floors`"
+                ));
+            }
+        };
+        let on = match (e.get("floors"), e.get("skip"), e.len() - golden) {
             (Some(f), None, 1) => OnDialect::Floors(
                 floors_in(Some(f)).map_err(|err| format!("`dialects.{id}`: {err}"))?,
             ),
@@ -568,9 +581,20 @@ mod tests {
             json!({ "dialects": { "x": { "floors": { "min_nonsense": 1 } } } }),
             json!({ "dialects": { "../x": { "skip": "why" } } }),
             json!({ "dialects": { "GRBL": { "skip": "why" } } }),
+            json!({ "dialects": { "x": { "skip": "why", "golden": false } } }),
+            json!({ "dialects": { "x": { "floors": {}, "golden": true } } }),
+            json!({ "dialects": { "x": { "floors": {}, "golden": "no" } } }),
+            json!({ "dialects": { "x": { "golden": false } } }),
         ] {
             assert!(dialects(&bad).is_err(), "{bad}");
         }
+        // Floors without a stored golden are floors all the same: verify-corpus checks them.
+        let g = json!({ "floors": {}, "dialects": { "x": { "floors": { "max_gouge_mm": 0.0 }, "golden": false } } });
+        assert_eq!(
+            dialects(&g).unwrap()["x"],
+            OnDialect::Floors(BTreeMap::from([("max_gouge_mm".into(), 0.0)]))
+        );
+        assert!(floor_sets(&g).unwrap().contains_key("dialects.x.floors"));
         assert!(is_dialect_id("grbl-1.1"));
         assert!(!is_dialect_id(".."));
         assert!(!is_dialect_id("a/b"));

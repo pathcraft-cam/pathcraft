@@ -2211,17 +2211,16 @@ fn own_dialect(e: &Entry) -> String {
     ctx().machines[id].controller.dialect.clone()
 }
 
-/// The other dialects of an entry, from its `expect.json` `dialects`: `None` where it runs,
-/// the reason where it is skipped.
-fn other_dialects(e: &Entry) -> BTreeMap<String, Option<String>> {
-    let expect = expect_json(e);
-    let Some(d) = expect.get("dialects") else {
-        return BTreeMap::new();
+/// The other dialects of an `expect.json` whose programs the golden test stores: those it runs
+/// on, less those marked `"golden": false` (`cargo xtask verify-corpus` still checks their
+/// floors).
+fn golden_dialects(expect: &Value) -> Vec<String> {
+    let Some(d) = expect.get("dialects").and_then(Value::as_object) else {
+        return Vec::new();
     };
-    d.as_object()
-        .unwrap()
-        .iter()
-        .map(|(id, on)| (id.clone(), on["skip"].as_str().map(str::to_owned)))
+    d.iter()
+        .filter(|(_, on)| on.get("skip").is_none() && on.get("golden") != Some(&json!(false)))
+        .map(|(id, _)| id.clone())
         .collect()
 }
 
@@ -2268,7 +2267,14 @@ fn dialect_entries_wrong(name: &str, own: &str, all: &[&str], expect: &Value) ->
     for (id, on) in entries.into_iter().flatten() {
         let floors = on.get("floors").is_some_and(Value::is_object);
         let skip = on["skip"].as_str().is_some_and(|r| !r.trim().is_empty());
-        if on.as_object().map(|o| o.len()) != Some(1) || !(floors || skip) {
+        // `"golden": false` may stand beside floors, and only there.
+        let golden = match on.get("golden") {
+            None => Some(0),
+            Some(g) if *g == json!(false) && floors => Some(1),
+            Some(_) => None,
+        };
+        let len = on.as_object().map(|o| o.len());
+        if golden.is_none_or(|g| len != Some(1 + g)) || !(floors || skip) {
             wrong.push(format!(
                 "corpus/{name}/expect.json: `dialects.{id}` holds neither floors nor a skip reason"
             ));
@@ -2298,9 +2304,28 @@ fn a_dialect_left_out_of_the_corpus_is_named() {
         json!({ "dialects": {
             "linuxcnc": { "floors": {}, "skip": "why" }, "smoothie": { "floors": {} }
         } }),
+        json!({ "dialects": {
+            "linuxcnc": { "floors": {}, "golden": true }, "smoothie": { "floors": {} }
+        } }),
+        json!({ "dialects": {
+            "linuxcnc": { "skip": "why", "golden": false }, "smoothie": { "floors": {} }
+        } }),
+        json!({ "dialects": {
+            "linuxcnc": { "golden": false }, "smoothie": { "floors": {} }
+        } }),
     ] {
         assert_eq!(check(bad.clone()).len(), 1, "{bad}");
     }
+    let no_golden = json!({ "dialects": {
+        "linuxcnc": { "floors": {}, "golden": false }, "smoothie": { "floors": {} }
+    } });
+    assert!(check(no_golden.clone()).is_empty());
+    // Only the dialects whose programs are stored have a golden directory.
+    assert_eq!(golden_dialects(&no_golden), ["smoothie"]);
+    let skipped = json!({ "dialects": {
+        "linuxcnc": { "skip": "why" }, "smoothie": { "floors": {} }
+    } });
+    assert_eq!(golden_dialects(&skipped), ["smoothie"]);
 }
 
 /// The machine library with every controller set to `dialect` (the machine's own for `None`):
@@ -2531,7 +2556,8 @@ fn par_items<I: Sync, T: Send>(items: &[I], f: impl Fn(&I) -> T + Sync) -> Vec<T
 
 /// Goldens: the posted G-code and the verify report of every corpus job, byte for byte, on its
 /// machine's own dialect in `tests/golden/<part>/` and on every other dialect it is not skipped
-/// on (`expect.json` `dialects`) in `tests/golden/<part>/<dialect>/` (M5.21). A subdirectory
+/// on (`expect.json` `dialects`) in `tests/golden/<part>/<dialect>/` (M5.21), except where the
+/// entry says `"golden": false`: there only `cargo xtask verify-corpus` runs it. A subdirectory
 /// keeps another dialect's programs apart from the `expected*.nc` beside them, which the
 /// oracle's tests read as the job's own program. Every run is independent (its own context),
 /// so they run on several threads ([`par_items`]); they are compared in order.
@@ -2546,10 +2572,7 @@ fn goldens_match() {
     let mut others: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for e in all_entries() {
         runs.push((e, None));
-        let run_on: Vec<String> = other_dialects(e)
-            .into_iter()
-            .filter_map(|(d, skip)| skip.is_none().then_some(d))
-            .collect();
+        let run_on = golden_dialects(&expect_json(e));
         runs.extend(run_on.iter().map(|d| (e, Some(d.clone()))));
         others.insert(e.name, run_on);
     }
