@@ -102,7 +102,7 @@ fn a_rounded_crest_leaves_the_root_corners() {
     let s = 0.3;
     let w = t.wall_radius(s);
     let d = a.leftover(w + 0.05, s);
-    let along = 0.05 * (std::f64::consts::PI / 3.0).cos();
+    let along = 0.05 * pathcraft_geom::m::cos(std::f64::consts::PI / 3.0);
     assert!((d - along).abs() < 2e-3, "{d} against {along}");
 }
 
