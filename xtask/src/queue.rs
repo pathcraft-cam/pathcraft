@@ -631,7 +631,10 @@ pub fn gate_result(
         // files changed after the batch was picked, say) tested too little: no verdict. The set
         // it ran is the job's step output, written before any pull request code ran.
         let covered = match (selection, entry.get("packages")) {
-            (None, _) => true,
+            // Without a selection (the report could not recompute it) a test part must have
+            // run for every package.
+            (None, Some(Value::String(p))) if job.starts_with("test-") => p == "all",
+            (None, _) => !job.starts_with("test-"),
             (Some(s), _) if !job.starts_with("test-") || s.jobs.get(*job) != Some(&true) => true,
             (Some(_), Some(Value::String(p))) if p == "all" => true,
             (Some(s), Some(Value::String(p))) => {
@@ -2420,7 +2423,12 @@ mod tests {
     fn gates(entries: &[(&str, &str, Option<&str>)]) -> Value {
         let mut map = serde_json::Map::new();
         for (job, result, tree) in entries {
-            map.insert((*job).to_owned(), json!({"result": result, "tree": tree}));
+            let mut e = json!({"result": result, "tree": tree});
+            if job.starts_with("test-") {
+                // A test part records the packages it ran: all of them here.
+                e["packages"] = json!("all");
+            }
+            map.insert((*job).to_owned(), e);
         }
         Value::Object(map)
     }
@@ -2728,6 +2736,16 @@ mod tests {
         assert!(v != "success" && v != "failure", "{v}");
         // A hostile package list is an error.
         assert!(gate_result(&Value::Object(run(Some("a;b"))), Some(&merge), Some(&need)).is_err());
+        // Without a selection (the report's recompute failed) only a run for every package
+        // covers a test part.
+        let bare = |g: serde_json::Map<String, Value>| {
+            gate_result(&Value::Object(g), Some(&merge), None).unwrap()
+        };
+        assert_eq!(bare(run(Some("all"))), "success");
+        for ran in [Some("a,b"), Some(""), None] {
+            let v = bare(run(ran));
+            assert!(v != "success" && v != "failure", "{ran:?}: {v}");
+        }
     }
 
     #[test]
@@ -2737,7 +2755,13 @@ mod tests {
         let good = || -> serde_json::Map<String, Value> {
             GATE_JOBS
                 .iter()
-                .map(|j| ((*j).to_owned(), json!({"result": "success", "tree": tree})))
+                .map(|j| {
+                    let mut e = json!({"result": "success", "tree": tree});
+                    if j.starts_with("test-") {
+                        e["packages"] = json!("all");
+                    }
+                    ((*j).to_owned(), e)
+                })
                 .collect()
         };
         assert_eq!(

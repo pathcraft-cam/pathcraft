@@ -261,7 +261,10 @@ pub fn path_refs(text: &str) -> Vec<String> {
                         .unwrap_or(rest.len());
                     refs.push(format!("{name}{}", rest.get(..stop).unwrap_or("")));
                 }
-                Some(b'"') if DATA_DIRS.contains(name) && *name != "docs" => {
+                Some(b'"')
+                    if DATA_DIRS.contains(name)
+                        && (*name != "docs" || joined(text, start, end)) =>
+                {
                     refs.push((*name).to_owned());
                 }
                 _ => {}
@@ -269,6 +272,59 @@ pub fn path_refs(text: &str) -> Vec<String> {
         }
     }
     refs
+}
+
+/// Whether the bare literal at `start..end` (without its quotes) is used as a path: the
+/// argument of `new(`, `from(` or `join(`, or joined right after (`"docs").join(`).
+fn joined(text: &str, start: usize, end: usize) -> bool {
+    let before = text.get(..start.saturating_sub(1)).unwrap_or("").trim_end();
+    let after = text.get(end.saturating_add(1)..).unwrap_or("").trim_start();
+    ["new(", "from(", "join("]
+        .iter()
+        .any(|c| before.ends_with(c))
+        || after.starts_with(").join(")
+}
+
+/// String literals that start with `../`, resolved against each of `bases` (repository-relative
+/// directories: the source file's own and its package's), for sibling paths such as
+/// `"../../mcp/src"` that [`path_refs`] does not see. A literal that is only `..` steps, or one
+/// that leaves the repository, gives nothing. A wrong base only adds readers, which runs more.
+pub fn relative_refs(text: &str, bases: &[&str]) -> Vec<String> {
+    let mut refs = Vec::new();
+    let mut from = 0;
+    while let Some(i) = text.get(from..).and_then(|t| t.find("\"../")) {
+        let at = from.saturating_add(i).saturating_add(1);
+        from = at;
+        let rest = text.get(at..).unwrap_or("");
+        let stop = rest
+            .find(|c: char| c == '"' || c == '{' || c.is_whitespace())
+            .unwrap_or(rest.len());
+        let lit = rest.get(..stop).unwrap_or("");
+        if lit.split('/').all(|c| matches!(c, "" | "." | "..")) {
+            continue;
+        }
+        for base in bases {
+            if let Some(p) = resolve(base, lit) {
+                refs.push(p);
+            }
+        }
+    }
+    refs
+}
+
+/// `rel` resolved against the repository-relative directory `base`; `None` above the root.
+fn resolve(base: &str, rel: &str) -> Option<String> {
+    let mut parts: Vec<&str> = base.split('/').filter(|c| !c.is_empty()).collect();
+    for c in rel.split('/') {
+        match c {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            c => parts.push(c),
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
 }
 
 /// Whether a path reference from [`path_refs`] covers the file `f`.
@@ -334,11 +390,13 @@ pub fn select(
         }
         if f.contains('/') && DATA_DIRS.contains(&top) {
             let readers = readers(f);
-            if OUTPUT_DATA.iter().any(|d| f.starts_with(d)) && !sel.output {
+            // Output data is judged by the golden and corpus gates, whatever reads it.
+            let is_output = OUTPUT_DATA.iter().any(|d| f.starts_with(d));
+            if is_output && !sel.output {
                 sel.output = true;
                 sel.notes.push(format!("{f}: output data"));
             }
-            if readers.is_empty() && !sel.output {
+            if readers.is_empty() && !is_output {
                 if f.ends_with(".md") {
                     // Markdown no test reads: documentation.
                     docs = docs.saturating_add(1);
@@ -743,6 +801,10 @@ mod tests {
         assert!(s.output);
         // A top-level file under a data name is no data directory.
         assert!(sel(&["corpus"]).all.is_some());
+        // Output data earlier in the list does not excuse later unread data.
+        let s = sel(&["corpus/01-block/job.json", "fuzz/x/y.bin"]);
+        assert_eq!(s.packages.len(), ws().len());
+        assert!(s.output);
     }
 
     #[test]
@@ -818,9 +880,28 @@ mod tests {
             (r#""corpusx/""#, &[]),
             (r#"label("oracle")"#, &[]),
             (r#""../src/worker.rs""#, &[]),
+            // A bare `docs` counts only where it is used as a path.
+            (r#"Path::new("docs").join(page)"#, &["docs"]),
+            (r#"root.join("docs")"#, &["docs"]),
+            (r#"x("docs").join(y)"#, &["docs"]),
+            (r#"section("docs")"#, &[]),
         ] {
             assert_eq!(path_refs(text), want, "{text}");
         }
+        // Sibling paths resolve against the file's and the package's directory.
+        let bases = ["crates/engine/tests", "crates/engine"];
+        assert_eq!(
+            relative_refs(r#"read("../../mcp/src")"#, &bases),
+            ["crates/mcp/src", "mcp/src"]
+        );
+        assert_eq!(
+            relative_refs(r#"include_str!("../src/lib.rs")"#, &bases),
+            ["crates/engine/src/lib.rs", "crates/src/lib.rs"]
+        );
+        assert!(relative_refs(r#""../../../../../x""#, &bases).is_empty());
+        assert!(relative_refs(r#"p.join("../..")"#, &bases).is_empty());
+        assert!(relative_refs(r#"format!("../{x}")"#, &bases).is_empty());
+        assert!(relative_refs(r#"// ../x"#, &bases).is_empty());
         assert!(covers("docs/guide", "docs/guide/start.md"));
         assert!(covers("docs/guide/", "docs/guide/start.md"));
         assert!(covers("docs", "docs/workflow.md"));

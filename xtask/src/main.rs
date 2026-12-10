@@ -892,6 +892,15 @@ fn data_readers(
                     for r in affected::path_refs(&text) {
                         refs.push((p.name.clone(), r));
                     }
+                    let file_dir = path
+                        .parent()
+                        .and_then(|d| d.strip_prefix(root).ok())
+                        .and_then(|d| d.to_str())
+                        .unwrap_or("")
+                        .replace('\\', "/");
+                    for r in affected::relative_refs(&text, &[&file_dir, &p.dir]) {
+                        refs.push((p.name.clone(), r));
+                    }
                 }
             }
         }
