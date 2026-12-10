@@ -262,12 +262,16 @@ fn an_internal_right_hand_climb_thread_rises_counter_clockwise_one_pitch_per_tur
         turned += da;
     }
     assert!(turned >= 2.0 * PI - 1e-9);
-    // The top tooth's centre plane reaches the top (0), the lowest one's starts a lead above
-    // the bottom (a quarter pitch inside a hole).
+    // The top tooth's centre plane reaches the top (0); the helix starts at full depth with
+    // the tip at the bottom on +X (the phase anchor), so it cuts the lowest turn from there,
+    // after a straight move in from the axis at the bottom.
     let form = mill().cutter.thread_form().unwrap();
     let z_top = h.last().unwrap().1.z;
     assert!(z_top + form.crest_height(0) >= -1e-9, "{z_top}");
-    assert!((h[0].0.z - (-10.0 + 0.25)).abs() < 1e-9, "{}", h[0].0.z);
+    assert!((h[0].0.z - (-10.0)).abs() < 1e-9, "{}", h[0].0.z);
+    assert!(angle(h[0].0).abs() < 1e-9, "{}", angle(h[0].0));
+    assert_eq!(ch.bends[0], Bend::Straight);
+    assert_eq!(ch.points[0].z, -10.0);
     // The lead's slope is the helix's: no move descends, and none rises more steeply.
     let slope = 1.0 / (2.0 * PI * full);
     for k in 0..n - 2 {
@@ -312,6 +316,26 @@ fn every_side_hand_and_direction_turns_and_climbs_as_it_should() {
                 };
                 let h = helix(ch, full);
                 assert!(!h.is_empty(), "{side:?} {hand:?} {direction:?}");
+                // The helix reaches the bottom at full depth on +X, where the tip passes the
+                // phase anchor, and the leads there are straight and level: no point lies below
+                // the bottom.
+                let low = h
+                    .iter()
+                    .flat_map(|&(a, b, _)| [a, b])
+                    .min_by(|a, b| a.z.total_cmp(&b.z))
+                    .unwrap();
+                assert!(
+                    (low.z - (-10.0)).abs() < 1e-9,
+                    "{side:?} {hand:?} {direction:?}"
+                );
+                assert!(angle(low).abs() < 1e-9, "{side:?} {hand:?} {direction:?}");
+                assert!(ch.points.iter().all(|q| q.z >= -10.0 - 1e-12));
+                let bottom_lead = if rises { 0 } else { ch.bends.len() - 2 };
+                assert_eq!(
+                    ch.bends[bottom_lead],
+                    Bend::Straight,
+                    "{side:?} {hand:?} {direction:?}"
+                );
                 for (a, b, arc_ccw) in h {
                     assert_eq!(arc_ccw, ccw, "{side:?} {hand:?} {direction:?}");
                     assert_eq!(b.z > a.z, rises, "{side:?} {hand:?} {direction:?}");

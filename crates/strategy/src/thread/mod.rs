@@ -32,12 +32,17 @@
 //! climb). The passes split the radial depth evenly, from the tool's crest on the hole or boss
 //! to the full depth.
 //!
-//! **Leads.** A pass enters and leaves on half circles tangent to the helix, rising or falling
-//! at the helix's own slope P/(2πc), so the tooth meets the flanks on the helix and its
-//! steepest descent is the helix's lead angle. Inside a hole the half circles of radius c/2 run
-//! from and back to the hole's axis, in the helix's turning sense; around a boss they run from
-//! and back to points outside the boss, against it. Each chain then leaves straight up along
-//! the axis to the stock top at feed (`feed_out`), inside the hole or beside the boss.
+//! **Leads.** A pass's helix runs at full depth from the bottom, where the tip passes
+//! `heights.bottom` on the +X half-plane (the phase anchor), so it cuts the thread's lowest
+//! turn from there. At that end the pass enters (or leaves) straight and level along +X: inside
+//! a hole from (back to) the hole's axis, around a boss from (back to) a point beyond it. A
+//! lead tangent to the helix there would have to start a fraction of a turn back along the
+//! helix, below `heights.bottom`. At the top the pass leaves (or enters) on a half circle
+//! tangent to the helix, rising or falling at the helix's own slope P/(2πc), so the tooth meets
+//! the flanks on the helix and its steepest descent is the helix's lead angle: inside a hole of
+//! radius c/2 to (from) the axis in the helix's turning sense, around a boss to (from) a point
+//! outside it, against it. Each chain then leaves straight up along the axis to the stock top
+//! at feed (`feed_out`), inside the hole or beside the boss.
 //!
 //! **What the operation assumes.** The hole is drilled (or the boss stands free) down to the
 //! lowest point of the tool, `heights.bottom`, which the operations before it must leave: the
@@ -410,6 +415,84 @@ fn on_circle(cx: f64, cy: f64, r: f64, phi: f64, z: f64) -> Vec3 {
     Vec3::new(cx + r * m::cos(phi), cy + r * m::sin(phi), z)
 }
 
+/// A half-circle lead tangent to the helix at angle `phi` and height `z` (the helix's start
+/// when `entering`, its end otherwise), at the helix's slope: inside a hole from or back to the
+/// axis in the helix's sense, around a boss from or back to a point beyond it, against the
+/// helix's sense. It lies above the helix's end (`dir` is +1 for a rising helix), so it is only
+/// used at the thread's top.
+#[allow(clippy::too_many_arguments)]
+fn lead_arc(
+    path: &mut Path,
+    side: ThreadSide,
+    ox: f64,
+    oy: f64,
+    c: f64,
+    lead_r: f64,
+    phi: f64,
+    z: f64,
+    dz_lead: f64,
+    dir: f64,
+    turn: f64,
+    ccw: bool,
+    scale: f64,
+    entering: bool,
+) {
+    let (ux, uy) = (m::cos(phi), m::sin(phi));
+    // The far end's height: before the start of a descending helix, after the end of a rising
+    // one, so above the helix either way.
+    let (z_far, z_mid) = if entering {
+        (z - dir * dz_lead, z - dir * dz_lead / 2.0)
+    } else {
+        (z + dir * dz_lead, z + dir * dz_lead / 2.0)
+    };
+    // The middle of the half circle lies a quarter turn back from the helix's start (in the
+    // helix's sense) or on from its end.
+    let back = if entering { -turn } else { turn };
+    match side {
+        ThreadSide::Internal => {
+            let (mx, my) = (ox + lead_r * ux, oy + lead_r * uy);
+            let mid = on_circle(
+                mx,
+                my,
+                lead_r,
+                phi + back * std::f64::consts::FRAC_PI_2,
+                z_mid,
+            );
+            let axis = Vec3::new(ox, oy, z_far);
+            if entering {
+                path.points.push(axis);
+                path.arc(mid, mx, my, ccw, scale);
+                path.arc(on_circle(ox, oy, c, phi, z), mx, my, ccw, scale);
+            } else {
+                path.arc(mid, mx, my, ccw, scale);
+                path.arc(axis, mx, my, ccw, scale);
+            }
+        }
+        ThreadSide::External => {
+            let (mx, my) = (ox + (c + lead_r) * ux, oy + (c + lead_r) * uy);
+            let mid_phi = if entering {
+                phi + back * std::f64::consts::FRAC_PI_2
+            } else {
+                phi + std::f64::consts::PI - turn * std::f64::consts::FRAC_PI_2
+            };
+            let mid = on_circle(mx, my, lead_r, mid_phi, z_mid);
+            let far = Vec3::new(
+                ox + (c + 2.0 * lead_r) * ux,
+                oy + (c + 2.0 * lead_r) * uy,
+                z_far,
+            );
+            if entering {
+                path.points.push(far);
+                path.arc(mid, mx, my, !ccw, scale);
+                path.arc(on_circle(ox, oy, c, phi, z), mx, my, !ccw, scale);
+            } else {
+                path.arc(mid, mx, my, !ccw, scale);
+                path.arc(far, mx, my, !ccw, scale);
+            }
+        }
+    }
+}
+
 impl Strategy for Thread {
     fn plan(&self, ctx: &Context) -> Result<Plan, StrategyError> {
         let op = ctx.op_pointer.as_str();
@@ -689,9 +772,9 @@ impl Strategy for Thread {
                     }
                 };
                 let dz_lead = slope * std::f64::consts::PI * lead_r;
-                // The helix, at least one turn, until the top tooth's centre plane reaches the
-                // thread's top.
-                let rise = (top - top_crest - bottom - dz_lead).max(p);
+                // The helix, at least one turn, from the tip at `bottom` until the top tooth's
+                // centre plane reaches the thread's top.
+                let rise = (top - top_crest - bottom).max(p);
                 let turns = rise / p;
                 if !(turns.is_finite() && turns <= MAX_TURNS) {
                     return err(
@@ -700,7 +783,7 @@ impl Strategy for Thread {
                         format!("a pass would need more than {MAX_TURNS} helix turns"),
                     );
                 }
-                let (z_lo, z_hi) = (bottom + dz_lead, bottom + dz_lead + rise);
+                let (z_lo, z_hi) = (bottom, bottom + rise);
                 let (z_start, z_end) = if rises { (z_lo, z_hi) } else { (z_hi, z_lo) };
                 let dir = if rises { 1.0 } else { -1.0 };
                 let turn = if ccw { 1.0 } else { -1.0 };
@@ -717,41 +800,29 @@ impl Strategy for Thread {
                 let s = on_circle(ox, oy, c, phi0, z_start);
                 let e = on_circle(ox, oy, c, phi_end, z_end);
                 let (u1x, u1y) = (m::cos(phi_end), m::sin(phi_end));
-                match side {
-                    ThreadSide::Internal => {
-                        // From the axis on the half circle about the middle of its way to the
-                        // helix's start, in the helix's sense.
-                        path.points.push(Vec3::new(ox, oy, z_start - dir * dz_lead));
-                        let (mx, my) = (ox + lead_r * u0x, oy + lead_r * u0y);
-                        let mid = on_circle(
-                            mx,
-                            my,
-                            lead_r,
-                            phi0 - turn * std::f64::consts::FRAC_PI_2,
-                            z_start - dir * dz_lead / 2.0,
-                        );
-                        path.arc(mid, mx, my, ccw, scale);
-                        path.arc(s, mx, my, ccw, scale);
-                    }
-                    ThreadSide::External => {
-                        // From beyond the boss on the half circle about c + lead_r out along the
-                        // helix's start, against the helix's sense.
-                        let (mx, my) = (ox + (c + lead_r) * u0x, oy + (c + lead_r) * u0y);
-                        path.points.push(Vec3::new(
-                            ox + (c + 2.0 * lead_r) * u0x,
-                            oy + (c + 2.0 * lead_r) * u0y,
-                            z_start - dir * dz_lead,
-                        ));
-                        let mid = on_circle(
-                            mx,
-                            my,
-                            lead_r,
-                            phi0 - turn * std::f64::consts::FRAC_PI_2,
-                            z_start - dir * dz_lead / 2.0,
-                        );
-                        path.arc(mid, mx, my, !ccw, scale);
-                        path.arc(s, mx, my, !ccw, scale);
-                    }
+                // Where the pass enters and leaves the material away from the helix: the axis
+                // inside a hole, beyond the boss outside one.
+                let away = |ux: f64, uy: f64, z: f64| match side {
+                    ThreadSide::Internal => Vec3::new(ox, oy, z),
+                    ThreadSide::External => Vec3::new(
+                        ox + (c + 2.0 * lead_r) * ux,
+                        oy + (c + 2.0 * lead_r) * uy,
+                        z,
+                    ),
+                };
+                if rises {
+                    // At the bottom, straight in along +X at `bottom`: the helix starts at full
+                    // depth where the tip passes the anchor, so it cuts the lowest turn from
+                    // there, and no lead dips below `bottom`.
+                    path.points.push(away(u0x, u0y, z_start));
+                    path.points.push(s);
+                    path.bends.push(Bend::Straight);
+                    path.feed_scale.push(1.0);
+                } else {
+                    lead_arc(
+                        &mut path, side, ox, oy, c, lead_r, phi0, z_start, dz_lead, dir, turn, ccw,
+                        scale, true,
+                    );
                 }
                 // The helix in quarter turns.
                 let pieces = (4.0 * turns).ceil().max(1.0);
@@ -779,37 +850,17 @@ impl Strategy for Thread {
                     };
                     path.arc(q, ox, oy, ccw, scale);
                 }
-                // Out on the mirrored half circle.
-                match side {
-                    ThreadSide::Internal => {
-                        let (mx, my) = (ox + lead_r * u1x, oy + lead_r * u1y);
-                        let mid = on_circle(
-                            mx,
-                            my,
-                            lead_r,
-                            phi_end + turn * std::f64::consts::FRAC_PI_2,
-                            z_end + dir * dz_lead / 2.0,
-                        );
-                        path.arc(mid, mx, my, ccw, scale);
-                        path.arc(Vec3::new(ox, oy, z_end + dir * dz_lead), mx, my, ccw, scale);
-                    }
-                    ThreadSide::External => {
-                        let (mx, my) = (ox + (c + lead_r) * u1x, oy + (c + lead_r) * u1y);
-                        let mid = on_circle(
-                            mx,
-                            my,
-                            lead_r,
-                            phi_end + std::f64::consts::PI - turn * std::f64::consts::FRAC_PI_2,
-                            z_end + dir * dz_lead / 2.0,
-                        );
-                        path.arc(mid, mx, my, !ccw, scale);
-                        let out = Vec3::new(
-                            ox + (c + 2.0 * lead_r) * u1x,
-                            oy + (c + 2.0 * lead_r) * u1y,
-                            z_end + dir * dz_lead,
-                        );
-                        path.arc(out, mx, my, !ccw, scale);
-                    }
+                if rises {
+                    // Out on the mirrored half circle above the thread.
+                    lead_arc(
+                        &mut path, side, ox, oy, c, lead_r, phi_end, z_end, dz_lead, dir, turn,
+                        ccw, scale, false,
+                    );
+                } else {
+                    // At the bottom, straight out along +X at `bottom`.
+                    path.points.push(away(u1x, u1y, z_end));
+                    path.bends.push(Bend::Straight);
+                    path.feed_scale.push(1.0);
                 }
                 let before = path.points.len();
                 feed_out(&mut path.points, &mut path.bends, material_top);

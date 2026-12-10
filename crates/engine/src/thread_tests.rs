@@ -190,6 +190,71 @@ fn the_program_cuts_each_hole_on_a_rising_helix() {
     assert_eq!(exits, 2, "{text}");
 }
 
+/// The lowest turn of the thread the reference derives (`pipeline::thread_specs`, architecture
+/// §3 `thread`) is cut at full depth from its start: on the M6 × 1 tapped block the first move
+/// about the hole's axis starts on +X on the full-depth circle with the lowest tooth's centre
+/// plane on the thread's lowest groove centre (`z_lo` + P/2) and turns from there, after a
+/// straight move in from the axis at the bottom.
+#[test]
+fn the_lowest_turn_is_cut_at_full_depth_from_the_anchor() {
+    let files = m6_block_files();
+    let ctx = ctx_with(&files);
+    let source = crate::load::JobSource {
+        path: Some("j/job.json".into()),
+        job: None,
+        session: false,
+    };
+    let loaded = crate::load::load_job(&ctx, &source).unwrap();
+    let g = pipeline::generate(&ctx, &loaded, None).unwrap();
+    let specs = pipeline::thread_specs(&loaded, g.setup_index, &g.context, &g.parts).unwrap();
+    assert_eq!(specs.len(), 1);
+    let spec = &specs[0];
+    // The example tool: a crest flat of 0.125 and 0.6 mm of tooth beyond the neck, so the
+    // lowest tooth's centre plane lies c0 = 0.0625 + 0.6 · tan 30° above the tip, and the
+    // full-depth circle is D/2 + H/8 − e/t − R = 3 − 1.6 = 1.4.
+    let c0 = 0.0625 + 0.6 * pathcraft_geom::m::tan(std::f64::consts::PI / 6.0);
+    let full = 1.4;
+    let text = posted(&files, 2);
+    let lines: Vec<&str> = text.lines().collect();
+    let (mut x, mut y, mut z) = (0.0, 0.0, 0.0);
+    let mut first = None;
+    for (k, l) in lines.iter().enumerate() {
+        let (nx, ny, nz) = (
+            word(l, 'X').unwrap_or(x),
+            word(l, 'Y').unwrap_or(y),
+            word(l, 'Z').unwrap_or(z),
+        );
+        if l.starts_with("G3") || l.starts_with("G2") {
+            let (i, j) = (word(l, 'I').unwrap_or(0.0), word(l, 'J').unwrap_or(0.0));
+            let on_axis = (x + i - spec.axis_point[0]).abs() < 5e-3
+                && (y + j - spec.axis_point[1]).abs() < 5e-3;
+            if on_axis && ((i * i + j * j).sqrt() - full).abs() < 5e-3 {
+                first = Some((k, x, y, z));
+                break;
+            }
+        }
+        (x, y, z) = (nx, ny, nz);
+    }
+    // The centres are posted with three decimals.
+    let (k, x, y, z) = first.unwrap_or_else(|| panic!("no move about the axis:\n{text}"));
+    // On +X of the axis, at full depth.
+    assert!(
+        (x - (spec.axis_point[0] + full)).abs() < 2e-3,
+        "{x}: {}",
+        lines[k]
+    );
+    assert!((y - spec.axis_point[1]).abs() < 2e-3, "{y}: {}", lines[k]);
+    // The lowest tooth's centre plane on the lowest groove's centre.
+    assert!(
+        (z + c0 - (spec.z_lo + spec.pitch / 2.0)).abs() < 2e-3,
+        "tip {z}, the thread from {}: {}",
+        spec.z_lo,
+        lines[k]
+    );
+    // Reached on a straight move in along +X at that height.
+    assert!(lines[k - 1].starts_with("G1 X"), "{}", lines[k - 1]);
+}
+
 /// A part derived from a drawing has no thread to judge one against (the reference derives
 /// none): the run says what it needs at the setup's `verify_part`, and writes nothing.
 #[test]
