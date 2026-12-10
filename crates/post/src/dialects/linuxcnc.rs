@@ -40,11 +40,17 @@ pub fn linuxcnc() -> Dialect {
         supports: Supports {
             g91_1: true,
             g49: true,
+            g94: true,
+            g40: true,
+            g80: true,
             g61: true,
             m6: true,
             m7: true,
             m8: true,
+            m4: true,
+            m30: true,
         },
         laser: None,
+        not_accepted: None,
     }
 }

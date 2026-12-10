@@ -1285,6 +1285,9 @@ pub(crate) fn verify_input(
         // FluidNC as its documentation gives it (gcode.md §2 items 12 and 13; the values are the
         // owner's, D94). Its post writes no laser work, so there is no laser mode to read.
         "fluidnc" if !laser => pathcraft_gcode::Profile::fluidnc(),
+        // Stock Smoothieware as its documentation gives it (oracle.md §2 step 1; D100, D101,
+        // D102). Its post writes no laser work.
+        "smoothieware" if !laser => pathcraft_gcode::Profile::smoothieware(),
         other if laser => {
             return Err(CommandError::new(
                 code::UNSUPPORTED,
