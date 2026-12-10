@@ -513,6 +513,9 @@ mod laser_post_tests;
 mod laser_ops_tests;
 
 #[cfg(test)]
+mod laser_projected_tests;
+
+#[cfg(test)]
 mod part_transform_tests;
 #[cfg(test)]
 mod pose_tests;

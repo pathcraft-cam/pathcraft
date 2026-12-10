@@ -32,6 +32,9 @@ fn ctx(curves: Vec<Polyline>) -> LaserContext {
         select: Selection::All,
         cancel: Cancel::never(),
         fixtures: vec![],
+        feed: 1500.0,
+        solid: None,
+        z_feed: None,
     }
 }
 
@@ -373,25 +376,4 @@ fn the_default_spacing_reaches_every_point_of_a_curved_region_within_half_the_sp
             0.1,
         );
     }
-}
-
-#[test]
-fn a_projected_laser_line_is_unsupported_until_planned() {
-    let c = ctx(vec![rect(0.0, 0.0, 10.0, 10.0)]);
-    let kind = OpKind::LaserLine(LaserLine {
-        power: 0.5,
-        passes: 1,
-        focus_step: 0.0,
-        onto: Some(pathcraft_job::LaserOnto {
-            part: "dome".to_owned(),
-            focus_tolerance: 0.3,
-        }),
-    });
-    let e = plan(&kind, &c).unwrap_err();
-    assert_eq!(e.code, code::UNSUPPORTED);
-    assert!(
-        e.pointer.ends_with("/kind/laser_line/onto"),
-        "{}",
-        e.pointer
-    );
 }

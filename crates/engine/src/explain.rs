@@ -763,6 +763,28 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Burn the open curves with a `laser_line` operation, or close them in the drawing.",
     ),
     e(
+        "focus_slope",
+        "Surface too steep for the Z axis at the beam feed",
+        "A laser line projected onto a part keeps its focus on the part's surface, but there \
+         the surface rises or falls faster than the machine's Z axis can follow while the head \
+         moves at the burn feed. The beam feed is never lowered (with dynamic power a lower \
+         feed burns more), so the focus is held above the surface there, never below it. The \
+         message gives the first place, the count, the most lift, the steepest slope and the \
+         fastest feed that would follow it. As an info: the machine's Z feed is not known.",
+        "Lower the burn feed to the one the message gives (and the power with it, for the same \
+         burn), or accept the line out of focus there; a focus error beyond the tolerance is \
+         reported separately.",
+    ),
+    e(
+        "focus_error",
+        "Line burnt out of focus",
+        "The focus of a laser line projected onto a part lies further from the part's surface \
+         than the operation's focus tolerance: on a slope the Z axis cannot follow, or on a step \
+         or ridge of the surface. The message gives the first place, the count and the most.",
+        "Lower the burn feed where the slope is the cause, raise `onto.focus_tolerance` if the \
+         laser's depth of focus allows it, or leave that stretch out of the drawing.",
+    ),
+    e(
         "crossing_curves",
         "Shapes in the drawing overlap",
         "Closed curves of the drawing cross or touch (two shapes that overlap, or one curve that \

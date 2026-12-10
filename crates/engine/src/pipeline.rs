@@ -888,10 +888,7 @@ fn op_key(
 
 /// The part an engraving is projected onto (`kind.engrave.onto`, M5.14), if any.
 fn onto_part(op: &pathcraft_job::Operation) -> Option<&str> {
-    match &op.kind {
-        pathcraft_job::OpKind::Engrave(g) => g.onto.as_ref().map(|o| o.part.as_str()),
-        _ => None,
-    }
+    op.kind.onto().map(|(part, _)| part)
 }
 
 /// Part `part` at `path` as a plan's key names it, with its instances' placements in `setup`.
