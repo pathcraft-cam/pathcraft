@@ -848,6 +848,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
   height); the desktop UI's way to add a laser to a job or copy one from the tool library (the
   laser operations' editor chooses among the job's lasers); and laser plans in the session's plan
   cache.
+- Projected laser lines (M5.15) leave open: the laser head is checked against the stock box
+  (the engine's verification part for a laser setup), so a projected surface deeper than
+  `focus_distance` below the stock top is `head_contact`; a projected `laser_fill`; editing
+  `laser_line.onto` in the desktop UI (a job file's `onto` is kept).
 - Owner review of [oracle.md](oracle.md), including the multi-axis changes.
 - Oracle (M0.7) points for the owner, where oracle.md leaves the implementation a choice: the
   per-triangle depth of the exact check (how deep the part surface reaches into the cutter; it

@@ -872,6 +872,47 @@ fn laser_tag_curves() -> Vec<Curve> {
     ]
 }
 
+/// The projected laser corpus (M5.15): a block with a domed top (`dome.stl`) and a drawing
+/// burnt on the dome with the focus following its surface.
+const ENTRIES_LASER_PROJECTED: &[Entry] = &[Entry {
+    name: "37-laser-dome",
+    part: Source::Sheet(&[
+        Source::Dxf(|| dxf_curves(4, &dome_curves())),
+        Source::StlNamed("dome.stl", dome),
+    ]),
+}];
+
+/// The dome of `37-laser-dome` (mm): a 60 × 40 block 4 mm high whose top rises within 25 mm of
+/// (30, 20) as a paraboloid to 10 mm at its centre (25.6° steep at its rim), on a 1 mm grid.
+pub(crate) fn dome_z(x: f64, y: f64) -> f64 {
+    let r2 = sq(x - 30.0) + sq(y - 20.0);
+    4.0 + 6.0 * (1.0 - r2 / 625.0).max(0.0)
+}
+
+fn dome() -> Mesh {
+    let grid = |n: u32| (0..=n).map(f64::from).collect::<Vec<f64>>();
+    barrel_mesh_with(&grid(60), &grid(40), &dome_z)
+}
+
+/// The drawing of `37-laser-dome` on its 60 × 40 mm block (mm): an open wave across the dome
+/// from the flat top on one side to the other (curve 0) and a circle of radius 12 about the
+/// dome's centre (curve 1).
+fn dome_curves() -> Vec<Curve> {
+    vec![
+        (
+            false,
+            vec![
+                (4.0, 20.0, 0.5),
+                (18.0, 20.0, -0.5),
+                (30.0, 20.0, 0.5),
+                (42.0, 20.0, -0.5),
+                (56.0, 20.0, 0.0),
+            ],
+        ),
+        (true, vec![(42.0, 20.0, 1.0), (18.0, 20.0, 1.0)]),
+    ]
+}
+
 /// The drawing of `29-engrave-plate` on its 60 × 40 mm plate (mm): an open zigzag, an open
 /// quarter arc of radius 12 running on into a line, a circle of 8 mm and a closed frame of
 /// 30 × 9 mm with 2 mm corners.
@@ -1794,6 +1835,7 @@ fn all_entries() -> impl Iterator<Item = &'static Entry> {
         .chain(ENTRIES_ENGRAVE)
         .chain(ENTRIES_LASER)
         .chain(ENTRIES_PROJECTED)
+        .chain(ENTRIES_LASER_PROJECTED)
         .chain(ENTRIES_PCB)
         .chain(ENTRIES_TEXT)
 }
@@ -1982,7 +2024,9 @@ fn barrel_mesh_with(xs: &[f64], ys: &[f64], top: &dyn Fn(f64, f64) -> f64) -> Me
         vertices.push(Vec3::new(xs[i], ys[j], 0.0));
     }
     let centre = vertices.len() as u32;
-    vertices.push(Vec3::new(BARREL_W / 2.0, BARREL_D / 2.0, 0.0));
+    let mid =
+        |v: &[f64]| (v.first().copied().unwrap_or(0.0) + v.last().copied().unwrap_or(0.0)) / 2.0;
+    vertices.push(Vec3::new(mid(xs), mid(ys), 0.0));
     let n = ring.len() as u32;
     for k in 0..n {
         let (a, b) = (ring[k as usize], ring[((k + 1) % n) as usize]);

@@ -864,6 +864,14 @@ limit, and a cutter has no beam. A job and the tool library list lasers in `lase
   stands in for the laser) and linked by `link_laser`: up to `safe_z`, across and down to the
   focus by rapids, the beam off; beam feeds are never lowered to the machine's limits (with
   dynamic power a lower programmed feed burns more), and one above them is an error.
+  `laser_line` with `onto` (a 3D part and a focus tolerance, M5.15,
+  `strategy::laser::projected`) projects the curves along the tool axis (+Z only) onto that
+  part and keeps the focus on its surface under them, `focus_step` below it after each pass.
+  Because the feed is never lowered, the focus climbs and falls only as fast as the machine's Z
+  axis follows at the beam feed: where the surface is steeper it is held above the surface,
+  never below it at the samples, every half spot along the curve (`focus_slope`). Where it lies further than the tolerance from the surface the
+  line is out of focus (`focus_error`), and where the curves leave the part nothing is burnt
+  (`off_part`); each is a warning with its places.
 * **One head per setup.** A setup's operations all work with the spindle, or all with one
   laser: its program runs on the controller in one mode (GRBL's laser mode is off for a
   spindle and on for a laser), and the oracle judges it as a cutter's or as a laser's. A setup

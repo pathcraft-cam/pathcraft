@@ -53,6 +53,7 @@ use pathcraft_strategy::StrategyError;
 use pathcraft_strategy::laser::LaserContext;
 use pathcraft_strategy::planar;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// The drawing handed to the oracle is linearised within this (mm), far below the laser track
 /// tolerance (oracle.md §3), so the oracle's distances measure the program, not the chords.
@@ -155,6 +156,11 @@ pub(crate) fn blocks(
         ctx.checkpoint()?;
         let mut c = context(loaded, setup, j, parts)?;
         c.cancel = ctx.cancel.clone();
+        c.z_feed = limits.and_then(z_feed);
+        if let Some((id, kind)) = op.kind.onto() {
+            let at = loaded.locate(&format!("{}/kind/{kind}/onto/part", c.op_pointer));
+            c.solid = Some(onto_solid(parts, id, c.wcs_origin).map_err(|e| e.at(at))?);
+        }
         let fail = |e: StrategyError| {
             crate::pipeline::drawing_error(loaded, setup, op, parts, c.wcs_origin, e)
         };
@@ -216,6 +222,34 @@ pub(crate) fn blocks(
         });
     }
     Ok(LaserBlocks { blocks, summaries })
+}
+
+/// The 3D part `id` a laser line is projected onto, in the workpiece frame: an error when the
+/// setup's parts hold no 3D part of that id (`Job::validate` refuses that before; this is the
+/// engine's own check).
+pub(crate) fn onto_solid(
+    parts: &BTreeMap<String, PartGeom>,
+    id: &str,
+    origin: Vec3,
+) -> Result<Arc<Mesh>, CommandError> {
+    let Some(PartGeom::Solid(m)) = parts.get(id) else {
+        return Err(CommandError::new(
+            code::INVALID_JOB,
+            format!("part `{id}` is not a 3D part to project the curves onto"),
+        ));
+    };
+    Ok(Arc::new(crate::pipeline::solid_in_workpiece(m, origin)?))
+}
+
+/// The fastest feed (mm/min) along the tool axis (+Z): the slowest `max_feed` of the
+/// machine's linear axes along Z. `None` when none runs along Z.
+fn z_feed(limits: &FeedLimits) -> Option<f64> {
+    limits
+        .axes
+        .iter()
+        .filter(|(_, dir, _)| dir.z.abs() > 1.0 - 1e-9)
+        .map(|(_, _, f)| *f)
+        .reduce(f64::min)
 }
 
 fn r3(x: f64) -> f64 {

@@ -143,6 +143,13 @@ pub mod code {
     /// Open curves a laser fill of the whole drawing does not fill: a fill needs closed curves
     /// (a warning, with the count and the first curve).
     pub const NOT_FILLED: &str = "not_filled";
+    /// A projected laser line's surface rises or falls faster than the machine's Z axis follows
+    /// at the beam feed, so the focus is held above it there (a warning, with the first place,
+    /// the count, the most lift and the steepest slope); an info when the Z feed is unknown.
+    pub const FOCUS_SLOPE: &str = "focus_slope";
+    /// A projected laser line's focus lies further than its focus tolerance from the surface
+    /// under the curve (a warning, with the first place, the count and the most).
+    pub const FOCUS_ERROR: &str = "focus_error";
     /// Closed curves of the drawing cross or touch (each other or themselves), so they bound no
     /// regions: an error that lists the places ([`crate::ErrorDetail`]), each with its curves
     /// and its point.

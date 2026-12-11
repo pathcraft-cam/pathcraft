@@ -36,6 +36,7 @@
 //! unburnt between the rows (`fill_gaps`, a warning); open curves among the whole drawing's
 //! are not filled (`not_filled`, a warning), never left out without a word.
 
+pub mod projected;
 #[cfg(test)]
 mod tests;
 
@@ -68,7 +69,9 @@ use pathcraft_job::LaserLine;
 use pathcraft_job::OpKind;
 use pathcraft_job::Selection;
 use pathcraft_job::ToolAxis;
+use pathcraft_mesh::Mesh;
 use pathcraft_tool::Laser;
+use std::sync::Arc;
 
 /// Lengths and heights closer than this are equal (mm).
 const EPS: f64 = 1e-9;
@@ -103,6 +106,15 @@ pub struct LaserContext {
     pub cancel: Cancel,
     /// The setup's fixtures as boxes in the workpiece frame.
     pub fixtures: Vec<Aabb3>,
+    /// The beam's feed (mm/min): the operation's cut feed.
+    pub feed: f64,
+    /// The 3D part a projected line follows (`laser_line.onto`, M5.15) in the workpiece frame;
+    /// set by the caller after `from_job`, as `planar`.
+    pub solid: Option<Arc<Mesh>>,
+    /// The fastest feed (mm/min) the machine moves along the tool axis (its Z axis's
+    /// `max_feed`); set by the caller after `from_job`. `None`: no limit is known, and a
+    /// projected line's focus follows the surface at any slope (an info says so).
+    pub z_feed: Option<f64>,
 }
 
 impl Drawing for LaserContext {
@@ -201,6 +213,9 @@ impl LaserContext {
             select: o.geometry.select.clone(),
             cancel: Cancel::never(),
             fixtures,
+            feed: o.feeds.cut,
+            solid: None,
+            z_feed: None,
         })
     }
 
@@ -274,13 +289,6 @@ fn plan_line(l: &LaserLine, ctx: &LaserContext) -> Result<Plan, StrategyError> {
     let axis = fixed_axis(&ctx.tool_axis, op)?;
     let power = checked_power(ctx, l.power, "laser_line")?;
     let kind_at = format!("{op}/kind/laser_line");
-    if l.onto.is_some() {
-        return Err(StrategyError::new(
-            code::UNSUPPORTED,
-            format!("{kind_at}/onto"),
-            "a laser line projected onto a part is not implemented yet",
-        ));
-    }
     if l.passes == 0 {
         return Err(StrategyError::new(
             code::INVALID_VALUE,
@@ -294,6 +302,9 @@ fn plan_line(l: &LaserLine, ctx: &LaserContext) -> Result<Plan, StrategyError> {
             format!("{kind_at}/focus_step"),
             format!("must be at least 0, is {}", l.focus_step),
         ));
+    }
+    if let Some(onto) = &l.onto {
+        return projected::plan(l, onto, power, ctx);
     }
     let levels: Vec<f64> = (0..l.passes)
         .map(|k| ctx.focus_z - f64::from(k) * l.focus_step)
