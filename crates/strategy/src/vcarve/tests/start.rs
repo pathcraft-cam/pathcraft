@@ -427,6 +427,7 @@ fn a_flat_floor_stays_put_and_its_walls_move_with_the_start_depth() {
     let kind = OpKind::Vcarve(Vcarve {
         flat_bottom: true,
         start_depth: S,
+        inlay: None,
     });
     let p = plan(&kind, &c).unwrap();
     let (t, _) = cone(&c);
@@ -545,7 +546,33 @@ fn a_start_depth_with_nothing_left_to_carve_is_an_error_at_its_field() {
         Vcarve {
             flat_bottom: true,
             start_depth: 2.5,
+            inlay: None,
         },
     );
     assert!(msg.contains("the flat floor (`heights.bottom`)"), "{msg}");
+}
+
+/// An inlay's plug (D79) carves what its link to the pocket resolves to (the engine's work): a
+/// plug that reaches the strategy with the link unresolved is refused at the link, never carved
+/// from its own unset values (golden rule 2).
+#[test]
+fn an_unresolved_inlay_link_is_refused_at_the_link() {
+    let c = ctx(plug_curves(), vbit(60.0, 0.0));
+    let kind = OpKind::Vcarve(Vcarve {
+        inlay: Some(pathcraft_job::Inlay {
+            of: "pocket".into(),
+            glue_gap: 0.5,
+            depth: 4.0,
+            margin: 5.0,
+        }),
+        ..Vcarve::default()
+    });
+    let e = plan(&kind, &c).unwrap_err();
+    assert_eq!(
+        (e.code, e.pointer.as_str()),
+        (
+            code::UNSUPPORTED,
+            format!("{OP}/kind/vcarve/inlay").as_str()
+        )
+    );
 }
