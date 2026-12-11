@@ -1298,6 +1298,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Rotary dialects that take the shortest way or read the sign as a direction (`Shortest`,
   `Signed`), and controllers without inverse-time feed, which need the feed of a mixed linear
   and rotary move in their own convention: each waits for a controller that is verified.
+- A machine's rotary joint direction comes from RS274's convention (−X for a part-side A,
+  [gcode.md](gcode.md) §2 item 15) or from a check on the machine (M6.2), never from
+  architecture §12.1's example of direction +X; a corpus machine defined from the example would
+  cut every rotary part mirrored.
 - A WCS origin off the rotary axis, a rotary axis on the tool side, and two rotary joints
   (3+2, "Later").
 - A wrapped operation plans with a round footprint and refuses a tool too large for the

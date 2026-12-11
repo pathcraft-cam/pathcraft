@@ -2148,7 +2148,8 @@ decisions behind it are D44 and D63–D69, each named at the rule it sets.
 
 **One rotary joint (`kin`, M6).** With the part-side motion `P(q)` (the turn about the joint's
 pivot line by its angle), `fk` gives the tip `P(q)⁻¹·x` and the axis `P(q)⁻¹·(+Z)` for linear
-values `x`: at A = +90° about +X the tool axis is workpiece +Y.
+values `x`: for a joint of direction +X, at A = +90° the tool axis is workpiece +Y. RS274's
+positive turn is the other way, a direction of −X ([gcode.md](gcode.md) §2 item 15).
 
 * `ik` for one part-side rotary joint of direction `d`: a pose with axis `u` has a solution
   only if `u·d = (+Z)·d` (within 1e-9), otherwise `KinError::Unreachable`; the angle is the

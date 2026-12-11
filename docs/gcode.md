@@ -513,7 +513,7 @@ Sources were last checked on 2026-10-22.
 | SMO-6AX | Smoothieware, 6 axis (checked 2026-12-11): https://smoothieware.org/6axis |
 | SMO-END | Smoothieware, Endstops (checked 2026-12-11): https://smoothieware.org/endstops |
 | SMO-CFG | Smoothieware, Configuration options (checked 2026-12-11): https://smoothieware.org/configuration-options |
-| MKR-FW | README of Makera's Smoothieware branch for the Z1 (the build line only; no file of the branch read): see the research repository's `controller-dialects.md`, "Makera Z1" |
+| MKR-FW | README of Makera's Smoothieware branch for the Z1 (the build line only; no source file of the branch read): see the research repository's `controller-dialects.md`, "Makera Z1" |
 | MASSO | MASSO supported G-codes: https://docs.masso.com.au/supported-g-codes |
 | CEN | Centroid CNC12 v5.40+ Mill Operator Manual: https://www.centroidcnc.com/centroid_diy/downloads/operator_manuals/centroid-cnc12-mill-operator-manual.pdf (index: https://www.centroidcnc.com/centroid_diy/centroid_manuals.html) |
 | C3D | Carbide 3D, Supported G-codes (Carbide Motion): https://guides.carbide3d.com/faq/supported-gcodes/ |
