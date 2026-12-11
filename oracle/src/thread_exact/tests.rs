@@ -742,3 +742,45 @@ fn an_upward_ledge_at_the_threads_bottom_is_an_end_face() {
     };
     assert!(pr.kept_u([0.5, 0.5]).is_none());
 }
+
+/// Two threads ending at one height (#538): a horizontal triangle at their common top, over
+/// the second thread's skin band, is that thread's end face and left to the rays, though the
+/// first thread listed also ends there. The same triangle over neither thread's band is kept.
+#[test]
+fn an_end_face_belongs_to_whichever_thread_ends_there() {
+    let near = spec();
+    let other = ThreadSpec {
+        axis_point: [-20.0, 0.0, 0.0],
+        ..spec()
+    };
+    let threads = [other, near];
+    let r1 = 0.5 * near.minor_d();
+    let top = |x0: f64| {
+        [
+            Vec3::new(x0 - 0.004, -0.1, 0.0),
+            Vec3::new(x0 + 0.004, -0.1, 0.0),
+            Vec3::new(x0, 0.1, 0.0),
+        ]
+    };
+    let shape = mill(Some(0.125), None, 1, None);
+    let section = Section::new(&shape);
+    let bvh = solid_box(Vec3::new(r1 - 0.02, -0.1, -1.0), Vec3::new(r1, 0.1, 0.0));
+    for (x0, kept) in [(r1 - 0.005, false), (r1 - 0.5, true)] {
+        let tri = top(x0);
+        let pr = TriMove {
+            tri,
+            tip: Tip {
+                path: MillPath::Line([0.0; 3], [0.0; 3]),
+            },
+            section: &section,
+            threads: &threads,
+            bvh: &bvh,
+            reach: 100.0,
+            skin: None,
+            end: end_face(&tri, &threads, 0.01),
+        };
+        assert!(pr.end.is_some());
+        assert_eq!(pr.kept_u([0.5, 0.5]).is_some(), kept, "{x0}");
+        assert_eq!(pr.cell_u([0.5, 0.5], [0.5, 0.5]).is_some(), kept, "{x0}");
+    }
+}
