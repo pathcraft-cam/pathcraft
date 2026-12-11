@@ -127,7 +127,7 @@ fn an_arc_past_the_radius_tolerance_fails_at_its_line() {
 /// The controller's arc tolerance (D94): a machine stating one above `tol.gouge` (0.01 mm) is
 /// blocked, since its controller could cut an arc inside the part by more than the verifier
 /// allows; at the limit the program passes as before; a value that is not finite and above 0
-/// is `invalid_input`; none stated, nothing is checked.
+/// is `invalid_input`. None stated: `a_chord_cutting_controller_needs_its_arc_tolerance`.
 #[test]
 fn an_arc_tolerance_above_the_gouge_tolerance_is_blocked() {
     let l = with(&[], &["G1 Z1 F300", "G2 X15 Y5 I5 J0", "G0 Z5"]);
@@ -136,8 +136,6 @@ fn an_arc_tolerance_above_the_gouge_tolerance_is_blocked() {
         inp.dialect = Profile::fluidnc().with_arc_tolerance(t);
         verify(&text(&l), &inp)
     };
-    let base = run(None);
-    assert!(base.pass, "{:?}", blocks(&base));
     let at = run(Some(0.01));
     assert!(at.pass, "{:?}", blocks(&at));
     assert_eq!(at.count(code::ARC_TOLERANCE), 0);
@@ -151,5 +149,82 @@ fn an_arc_tolerance_above_the_gouge_tolerance_is_blocked() {
         let r = run(Some(bad));
         assert!(!r.pass, "{bad}");
         assert_eq!(r.count(code::INVALID_INPUT), 1, "{bad}: {:?}", blocks(&r));
+    }
+}
+
+/// A controller that cuts arcs as line segments (`Profile::arc_chords`: FluidNC, Smoothieware,
+/// Makera) to an accuracy the machine does not state (D94): the first arc of the file is a
+/// block at its line, once however many arcs follow, since the cut arc could lie inside the
+/// part by any amount. Stated (at most `tol.gouge`), the arcs pass; a file without arcs passes
+/// with none stated. RS274NGC and GRBL 1.1 do not set `arc_chords` (GRBL: owner question D112).
+#[test]
+fn a_chord_cutting_controller_needs_its_arc_tolerance() {
+    let arcs = ["G1 Z1 F300", "G2 X15 Y5 I5 J0", "G3 X5 Y5 I-5 J0", "G0 Z5"];
+    let lines = |p: &Profile, body: &[&str]| {
+        let mut l = vec![
+            "; PathCraft test program".to_owned(),
+            "G21".to_owned(),
+            if p.id == "makera" {
+                "G17 G90"
+            } else {
+                "G17 G90 G94"
+            }
+            .to_owned(),
+            "G54".to_owned(),
+            "G0 Z5".to_owned(),
+            "M3 S18000".to_owned(),
+            "G0 X5 Y5".to_owned(),
+        ];
+        l.extend(body.iter().map(|s| s.to_string()));
+        l.extend(["G0 Z5", "M5", "M9", "M30"].iter().map(|s| s.to_string()));
+        if p.id == "smoothieware" {
+            l.pop(); // M30 deletes a file on Smoothieware (D101).
+        }
+        l
+    };
+    let run = |p: Profile, body: &[&str]| {
+        let l = lines(&p, body);
+        let mut inp = plate();
+        inp.dialect = p;
+        (verify(&text(&l), &inp), l)
+    };
+    for p in [
+        Profile::fluidnc(),
+        Profile::smoothieware(),
+        Profile::makera(),
+    ] {
+        assert!(p.arc_chords, "{}", p.id);
+        let (r, l) = run(p.clone(), &arcs);
+        assert!(!r.pass, "{}", p.id);
+        let f: Vec<_> = r.with_code(code::ARC_TOLERANCE).collect();
+        assert_eq!(f.len(), 1, "{}: {:?}", p.id, blocks(&r));
+        assert_eq!(f[0].line, line_of(&l, "G2 X15 Y5 I5 J0"), "{}", p.id);
+        assert_eq!(f[0].limit, Some(0.01));
+        assert!(
+            f[0].message.contains("arc_tolerance_mm"),
+            "{}",
+            f[0].message
+        );
+        assert_eq!(blocks(&r).len(), 1, "{}: {:?}", p.id, blocks(&r));
+        for t in [0.002, 0.01] {
+            let (r, _) = run(p.clone().with_arc_tolerance(Some(t)), &arcs);
+            assert!(r.pass, "{} {t}: {:?}", p.id, blocks(&r));
+            assert_eq!(r.count(code::ARC_TOLERANCE), 0);
+        }
+        let (r, _) = run(p.clone(), &["G1 Z1 F300", "G1 X15", "G0 Z5"]);
+        assert!(r.pass, "{} without arcs: {:?}", p.id, blocks(&r));
+    }
+    // D112 (owner question): GRBL 1.1 documents `$12` as its arc segments' accuracy, but whether
+    // its profile asks for the value is the owner's decision; until then it does not.
+    for p in [Profile::rs274ngc(), Profile::grbl_1_1()] {
+        assert!(!p.arc_chords, "{}", p.id);
+        let (r, _) = run(p.clone(), &arcs);
+        assert_eq!(
+            r.count(code::ARC_TOLERANCE),
+            0,
+            "{}: {:?}",
+            p.id,
+            blocks(&r)
+        );
     }
 }

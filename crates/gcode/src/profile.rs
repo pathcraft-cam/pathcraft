@@ -128,6 +128,12 @@ pub struct Profile {
     /// built-in profile. Stock Smoothieware documents no end word, and its files end without
     /// one (owner decision D101).
     pub end_required: bool,
+    /// The controller cuts G2/G3 as line segments within an accuracy it is set up with, which
+    /// the program text does not show (D94): FluidNC (`arc_tolerance_mm`, FNC-CFG),
+    /// Smoothieware (SMO-G2) and Makera's branch of it. Such a profile needs
+    /// [`Profile::arc_tolerance_mm`] stated before the oracle accepts an arc. Off on
+    /// RS274NGC and on GRBL 1.1 (owner question D112).
+    pub arc_chords: bool,
     /// How closely the controller, as the machine is set up, follows an arc with the line
     /// segments it cuts it into (mm; FluidNC's `arc_tolerance_mm`, D94): the cut arc may lie
     /// inside the programmed one by up to this value, which the text does not show. `None`:
@@ -232,6 +238,7 @@ impl Profile {
             g_refused: &[],
             m_refused: &[],
             end_required: false,
+            arc_chords: false,
             arc_tolerance_mm: None,
         }
     }
@@ -284,6 +291,7 @@ impl Profile {
         Profile {
             id: "fluidnc",
             line_len_warn: 70,
+            arc_chords: true,
             arc_turns: true,
             g90_1: false,
             g95: false,
@@ -337,6 +345,7 @@ impl Profile {
         Profile {
             id: "smoothieware",
             line_len_warn: 70,
+            arc_chords: true,
             arc_turns: false,
             g90_1: false,
             g93: false,
