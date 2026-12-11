@@ -1345,13 +1345,24 @@
       ]
     },
     "LaserLine": {
-      "description": "A laser follows the selected curves of a drawing on centre, at a fixed focus height\n(`heights.top`, default the stock top), at `power` and the operation's cut feed: engraving\nin one pass, cutting in several, with the focus lowered by `focus_step` after each. Open\ncurves run in the direction they are drawn, closed ones as loops from their first vertex.\nThe operation's tool is a laser of the job's `lasers`; `feeds.rpm` is 0 (a laser has no\nspindle speed) and `feeds.plunge` is the feed of the focus steps.",
+      "description": "A laser follows the selected curves of a drawing on centre, at a fixed focus height\n(`heights.top`, default the stock top), at `power` and the operation's cut feed: engraving\nin one pass, cutting in several, with the focus lowered by `focus_step` after each. Open\ncurves run in the direction they are drawn, closed ones as loops from their first vertex.\nThe operation's tool is a laser of the job's `lasers`; `feeds.rpm` is 0 (a laser has no\nspindle speed) and `feeds.plunge` is the feed of the focus steps.\n\nWith `onto`, the curves are projected along the tool axis (+Z) onto the surface of a 3D part\ninstead, and the focus follows that surface under them, as fast along Z as the machine's Z\naxis allows at the cut feed; `focus_step` lowers it below the surface after each pass, and\n`heights.top` does not apply.",
       "type": "object",
       "properties": {
         "focus_step": {
           "description": "How far (mm) the focus is lowered after each pass, to follow a cut into the material;\nat least 0. Default: 0 (every pass at the focus height).",
           "type": "number",
           "format": "double"
+        },
+        "onto": {
+          "description": "The 3D part whose surface the focus follows. Default: none, a fixed focus height.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LaserOnto"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "passes": {
           "description": "How many times each curve is burnt; at least 1. Default: 1.",
@@ -1369,6 +1380,26 @@
       "additionalProperties": false,
       "required": [
         "power"
+      ]
+    },
+    "LaserOnto": {
+      "description": "The surface a laser line is projected onto (M5.15).",
+      "type": "object",
+      "properties": {
+        "focus_tolerance": {
+          "description": "How far (mm) the focus may lie from the surface under the curve, along the tool axis,\nbefore the run warns that the line is burnt out of focus there; above 0. It is the\nlaser's depth of focus for the line it should burn, which the operator knows.",
+          "type": "number",
+          "format": "double"
+        },
+        "part": {
+          "description": "A `parts[].id` of a 3D part (STL, STEP or 3MF); the operation's `geometry.part` stays the\ndrawing whose curves are burnt.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "part",
+        "focus_tolerance"
       ]
     },
     "Lead": {

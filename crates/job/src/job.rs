@@ -677,6 +677,25 @@ impl OpKind {
             OpKind::Dropcutter(_) | OpKind::Waterline(_) | OpKind::Zlevel(_)
         )
     }
+
+    /// The 3D part the operation's curves are projected onto (`engrave.onto`, M5.14;
+    /// `laser_line.onto`, M5.15) and the field that names it, if any.
+    pub fn onto(&self) -> Option<(&str, &'static str)> {
+        match self {
+            OpKind::Engrave(g) => g.onto.as_ref().map(|o| (o.part.as_str(), "engrave")),
+            OpKind::LaserLine(l) => l.onto.as_ref().map(|o| (o.part.as_str(), "laser_line")),
+            _ => None,
+        }
+    }
+
+    /// The id of the part named by [`OpKind::onto`], to change it.
+    pub fn onto_part_mut(&mut self) -> Option<&mut String> {
+        match self {
+            OpKind::Engrave(g) => g.onto.as_mut().map(|o| &mut o.part),
+            OpKind::LaserLine(l) => l.onto.as_mut().map(|o| &mut o.part),
+            _ => None,
+        }
+    }
 }
 
 /// Flattens the stock top from `heights.top` down to `heights.bottom` over the stock outline.
@@ -935,6 +954,11 @@ pub enum ChamferSide {
 /// curves run in the direction they are drawn, closed ones as loops from their first vertex.
 /// The operation's tool is a laser of the job's `lasers`; `feeds.rpm` is 0 (a laser has no
 /// spindle speed) and `feeds.plunge` is the feed of the focus steps.
+///
+/// With `onto`, the curves are projected along the tool axis (+Z) onto the surface of a 3D part
+/// instead, and the focus follows that surface under them, as fast along Z as the machine's Z
+/// axis allows at the cut feed; `focus_step` lowers it below the surface after each pass, and
+/// `heights.top` does not apply.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LaserLine {
@@ -948,6 +972,22 @@ pub struct LaserLine {
     /// at least 0. Default: 0 (every pass at the focus height).
     #[serde(default, skip_serializing_if = "is_zero_f64")]
     pub focus_step: f64,
+    /// The 3D part whose surface the focus follows. Default: none, a fixed focus height.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub onto: Option<LaserOnto>,
+}
+
+/// The surface a laser line is projected onto (M5.15).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LaserOnto {
+    /// A `parts[].id` of a 3D part (STL, STEP or 3MF); the operation's `geometry.part` stays the
+    /// drawing whose curves are burnt.
+    pub part: String,
+    /// How far (mm) the focus may lie from the surface under the curve, along the tool axis,
+    /// before the run warns that the line is burnt out of focus there; above 0. It is the
+    /// laser's depth of focus for the line it should burn, which the operator knows.
+    pub focus_tolerance: f64,
 }
 
 fn one_pass() -> u32 {
