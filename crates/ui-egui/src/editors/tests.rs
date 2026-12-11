@@ -1134,7 +1134,7 @@ fn advanced_opens_on_an_error_inside() {
     assert!(shown(&h, "Allowance XY (mm)"));
     h.get_by_label("⚠ must not be negative, is -1");
 
-    // The setup: rotary workholding, which v1 cannot machine.
+    // The setup: rotary workholding on an axis this 3-axis machine does not have.
     click(&mut h, "Properties of top");
     click(&mut h, "Advanced setup fields");
     choose(&mut h, "Workholding", "On a rotary axis");
@@ -1144,7 +1144,7 @@ fn advanced_opens_on_an_error_inside() {
     click(&mut h, crate::editors::APPLY_PROPERTIES);
     assert_eq!(edits_sent(&h), sent);
     assert!(shown(&h, "Workholding"));
-    h.get_by_label_contains("⚠ unsupported_axis_mode: rotary workholding");
+    h.get_by_label_contains("the machine has no axis A");
 
     // The part: a transform that flattens it.
     click(&mut h, "Part plate");

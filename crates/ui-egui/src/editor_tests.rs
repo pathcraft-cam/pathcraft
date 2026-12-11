@@ -741,8 +741,9 @@ fn profile_drill_and_rotary_values_go_through_the_engine() {
     click(&mut h, crate::editors::APPLY_PROPERTIES);
     assert_eq!(h.state().job().cloned(), before);
     let m = h.state().problem_lines();
+    // The 3-axis machine has no axis A (a rotary setup validates since M6.3).
     assert!(
-        m.iter().any(|l| l.contains("unsupported_axis_mode")),
+        m.iter().any(|l| l.contains("the machine has no axis A")),
         "{m:?}"
     );
 }
