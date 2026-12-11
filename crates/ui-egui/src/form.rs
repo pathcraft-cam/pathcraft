@@ -2325,11 +2325,11 @@ impl Form {
         let unit = theme::split_unit(&field.label).1.unwrap_or("mm");
         let label = format!("{FIT_MARGIN} ({unit})");
         let mkey = format!("{key}/margin");
-        let mut text = self
-            .values
-            .get(&mkey)
-            .cloned()
-            .unwrap_or_else(|| "0".to_owned());
+        // The margin is the form's own: loaded as 0, so it changes nothing until it is used.
+        if !self.values.contains_key(&mkey) {
+            self.set_loaded(&mkey, "0".to_owned());
+        }
+        let mut text = self.values.get(&mkey).cloned().unwrap_or_default();
         let error = self.error_text(&mkey);
         let mut row = FieldRow::new(&label).error(error.as_deref());
         row.tooltip = Some(
@@ -2340,7 +2340,7 @@ impl Form {
         theme::field_row(ui, row, |ui, w| {
             ui.horizontal(|ui| {
                 theme::text_edit(ui, &mut text, &label, "0", (w - 110.0).max(60.0));
-                let b = theme::ActionButton::new("Fit to part");
+                let b = theme::ActionButton::new(FIT_TO_PART);
                 pressed = ui
                     .add(b)
                     .on_hover_text(
@@ -2584,6 +2584,9 @@ fn without_hints(fields: &[Field]) -> Vec<Field> {
 
 /// The label of *Fit to part*'s margin (M2h.7), before its unit.
 const FIT_MARGIN: &str = "Fit margin";
+
+/// *Fit to part*'s button (M2h.7).
+pub(crate) const FIT_TO_PART: &str = "Fit to part";
 
 /// The tooltip of a [`Kind::SizedBox`]'s placement choices.
 const PLACEMENT_TIP: &str = "Where the part sits in the stock along this axis of the job frame: \
