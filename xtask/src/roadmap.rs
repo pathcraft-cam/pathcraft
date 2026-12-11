@@ -277,6 +277,17 @@ fn side_package(side: &str) -> Option<String> {
         })
 }
 
+/// The package a pull request's title names (`Mn.k: …`); `None` for a shared change, a `chore:`
+/// or a `Dn:` title.
+pub fn title_package(title: &str) -> Option<String> {
+    if shared_change(title) {
+        return None;
+    }
+    package_id(title.trim())
+        .filter(|(_, _, tail)| tail.starts_with(':'))
+        .map(|(_, id, _)| id)
+}
+
 fn shared_change(title: &str) -> bool {
     title.to_lowercase().contains("shared change")
 }

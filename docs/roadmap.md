@@ -53,11 +53,13 @@ progress is the owner's time (oracle packages, reviews, decisions, hardware chec
 Work packages have IDs `Mn.k`. IDs are stable: a dropped package keeps its number unused, new
 packages get the next free k, and a milestone inserted between two others takes the earlier
 one's number and a letter (M2b). A milestone gets its package table when the one before it is
-under way. A package is done when its pull request is merged; the pull request that finishes a
-milestone's last package fills the **Done** column with `✓ #n (N h)` (D38) and updates
-ROADMAP.md. When every open package of a milestone waits on the owner, agents may start the next
-one (D41). **Blocked by** lists the open owner questions (`Dn`) that must be answered before the
-milestone starts; an agent never starts a milestone whose line is not empty.
+under way. A package is done when its pull request is merged; the pull request of a milestone's
+first package sets its state in ROADMAP.md to `under way` (`cargo xtask docs` counts a pull
+request's own package as done), and the pull request that finishes a milestone's last package
+fills the **Done** column with `✓ #n (N h)` (D38) and updates ROADMAP.md. When every open
+package of a milestone waits on the owner, agents may start the next one (D41). **Blocked by**
+lists the open owner questions (`Dn`) that must be answered before the milestone starts; an
+agent never starts a milestone whose line is not empty.
 
 Coverage means the share of target cells within tolerance of the target surface (part +
 allowance, or the achievable surface), as the oracle computes it ([oracle.md](oracle.md)).
