@@ -1393,11 +1393,34 @@ fn laser_fields(
 /// The stock's material field alone, for tests of its kinds (M2h.2).
 #[cfg(test)]
 pub(crate) fn stock_material_field() -> Field {
-    material("Material", "/material")
+    material("Material", "/material", Absent::Ask)
 }
 
-/// The material of a stock or a feed preset (no default in the format: it is chosen).
-fn material(label: &str, ptr: &str) -> Field {
+/// The preset material field alone, for tests of the tool's default preset (M2h.3).
+#[cfg(test)]
+pub(crate) fn preset_material_field() -> Field {
+    preset_material()
+}
+
+/// What the material choice of a preset shows for none: the tool's default (M2h.1).
+pub(crate) const DEFAULT_PRESET: &str = "default (any material)";
+
+/// A feed preset's material: one material, or none for the tool's default (M2h.3), which a
+/// new operation takes when the tool has no preset for the stock's material.
+fn preset_material() -> Field {
+    material("Preset material", "/material", Absent::Omit)
+        .default_text(DEFAULT_PRESET)
+        .hint("The stock material these feeds are for, or the tool's default")
+        .tooltip(
+            "A new operation on stock of this material takes these feeds. The default (no \
+             material, at most one per tool) is taken when the tool has no preset for the \
+             stock's material nor a close one.",
+        )
+}
+
+/// The material of a stock (no default in the format: it is chosen, `absent` [`Absent::Ask`])
+/// or a feed preset (none is the tool's default, [`Absent::Omit`]).
+fn material(label: &str, ptr: &str, absent: Absent) -> Field {
     let kind = |what: &str| {
         Field::new(
             &format!("{what} kind"),
@@ -1417,7 +1440,7 @@ fn material(label: &str, ptr: &str) -> Field {
         label,
         ptr,
         Kind::Variant {
-            absent: Absent::Ask,
+            absent,
             variants: vec![
                 Variant::unit("aluminium"),
                 Variant::with("plastic", vec![kind("Plastic")]),
@@ -1533,7 +1556,7 @@ pub(crate) fn setup_fields_in(parts: &[String], around: &Around, units: Units) -
          part's bounding box with a margin on every side. Cylinder: round stock, for rotary \
          work (not machinable in this build).",
     );
-    let material = material("Material", "/stock/material")
+    let material = material("Material", "/stock/material", Absent::Ask)
         .hint("What the stock is; it picks the tools' feed presets")
         .tooltip(
             "No default: choose it. A new operation takes its feeds from its tool's preset for \
@@ -1790,9 +1813,7 @@ pub(crate) fn part_fields() -> Vec<Field> {
 /// The fields of a feed preset of a tool, for one material.
 fn preset_fields() -> Vec<Field> {
     vec![
-        material("Preset material", "/material")
-            .hint("The stock material these feeds are for")
-            .tooltip("A new operation on stock of this material takes these feeds."),
+        preset_material(),
         Field::req("Preset spindle (rpm)", "/rpm")
             .hint("Spindle speed for this material")
             .tooltip("From the tool maker's data; above 0."),
@@ -1983,7 +2004,9 @@ pub(crate) fn tool_fields_in(units: Units) -> Vec<Field> {
                 .hint("Feeds and steps for each material, from the tool maker's data")
                 .tooltip(
                     "A new operation with this tool on stock of a preset's material starts \
-                     with that preset's spindle speed, feeds, step down and stepover.",
+                     with that preset's spindle speed, feeds, step down and stepover; on any \
+                     other material, with the tool's default preset (one without a material), \
+                     if it has one.",
                 ),
             ],
         ),

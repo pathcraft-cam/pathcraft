@@ -1881,7 +1881,9 @@ field in it is marked. Defaults are never made up: a new operation's feeds, step
 come from its tool's preset for the stock's material, saying so, or stay empty and required. The
 preset is the closest one (M2h.2, `editors::preset_for_material`, for the new operation and the
 library's feeds alike): the material's own, else one of its class (a plastic, a wood) without a
-kind, else one of its class with another kind, which a note names; never another class. An
+kind, else one of its class with another kind, which a note names; never another class. With
+none of these, the tool's default preset (one without a material, M2h.3) fills them, named as
+"from flat6's default". An
 empty field shows the default it stands for (tested against the strategies' constants and the job
 crate's). Enums show in words (`labels.rs`, each table tested against the job schema so no variant
 shows raw); the values written stay the format's. The tool axis is shown from the operation's own
