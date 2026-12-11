@@ -6,8 +6,12 @@
 //! - A package is done when its Done cell holds a ✓, or when a pull request for it is merged on
 //!   the current branch's first-parent history: a merge `Merge pull request #N from
 //!   <owner>/<ID>-<slug>` (the ID taken from the pull request's title, the merge's body, else
-//!   from the branch), or a squash `<ID>: … (#N)`. A pull request titled as a shared change
-//!   (AGENTS.md, "Picking work") lands before its package and does not count.
+//!   from the branch), a merge of the merge queue `Merge pull request #N (merge queue batch …)`
+//!   (no body: the ID taken from the pull request's own commits, the oldest `<ID>: …` subject
+//!   that is not a shared change, since every commit subject starts with its package ID), or a
+//!   squash `<ID>: … (#N)`. A pull request titled as a shared change (AGENTS.md, "Picking
+//!   work") lands before its package and does not count; for a queue merge, its commit
+//!   subjects stand in for the title.
 //! - Per milestone it prints the packages done of all, the open IDs and the open hours: the
 //!   open packages' estimates, or the heading's estimate for a milestone without a table. The
 //!   totals are the hours left to v1.0 (M1–M5) and to the 4th axis (M6–M7).
@@ -201,23 +205,76 @@ pub fn parse(detail: &str) -> Result<Vec<Milestone>, String> {
     Ok(out)
 }
 
-/// Package ID → the pull requests merged for it, from `git log --first-parent
-/// --format=%s%x1f%b%x1e` (subject and body of each commit, separated by U+001F, each commit
-/// ended by U+001E).
-pub fn merged(log: &str) -> BTreeMap<String, Vec<u32>> {
-    let mut out: BTreeMap<String, Vec<u32>> = BTreeMap::new();
+/// The merged pull requests of a first-parent history.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Merged {
+    /// Package ID → the pull requests merged for it.
+    pub packages: BTreeMap<String, Vec<u32>>,
+    /// Merge-queue merges whose pull request side could not be read (a shallow clone).
+    pub unread: Vec<u32>,
+}
+
+/// The merged pull requests, from `git log --first-parent --format=%H%x1f%s%x1f%b%x1e` (hash,
+/// subject and body of each commit, separated by U+001F, each commit ended by U+001E).
+/// `pr_side(hash)` gives, for a merge-queue merge, the pull request's own commits oldest first
+/// (`git log --reverse --no-merges --format=%s%x1f%b%x1e <hash>^1..<hash>^2`), or `None` when
+/// they are not in the clone.
+pub fn merged(log: &str, pr_side: &dyn Fn(&str) -> Option<String>) -> Merged {
+    let mut out = Merged::default();
     for record in log.split('\u{1e}') {
-        let (subject, body) = record.split_once('\u{1f}').unwrap_or((record, ""));
-        let subject = subject.trim();
-        if let Some((pr, id)) = merge_commit(subject, body).or_else(|| squash_commit(subject)) {
-            out.entry(id).or_default().push(pr);
+        let mut fields = record.splitn(3, '\u{1f}');
+        let (hash, subject, body) = (
+            fields.next().unwrap_or("").trim(),
+            fields.next().unwrap_or("").trim(),
+            fields.next().unwrap_or(""),
+        );
+        let found = if let Some(pr) = queue_merge(subject) {
+            match pr_side(hash) {
+                Some(side) => side_package(&side).map(|id| (pr, id)),
+                None => {
+                    out.unread.push(pr);
+                    None
+                }
+            }
+        } else {
+            merge_commit(subject, body).or_else(|| squash_commit(subject))
+        };
+        if let Some((pr, id)) = found {
+            out.packages.entry(id).or_default().push(pr);
         }
     }
-    for prs in out.values_mut() {
+    for prs in out.packages.values_mut() {
         prs.sort_unstable();
         prs.dedup();
     }
+    out.unread.sort_unstable();
     out
+}
+
+/// `Merge pull request #N (merge queue batch …)`, a merge the merge queue made (D80): no
+/// branch, no body.
+fn queue_merge(subject: &str) -> Option<u32> {
+    let rest = subject.strip_prefix("Merge pull request #")?;
+    let (n, rest) = rest.split_once(' ')?;
+    rest.starts_with("(merge queue batch ")
+        .then(|| n.parse().ok())
+        .flatten()
+}
+
+/// The package of a pull request from its own commits, oldest first (`%s%x1f%b%x1e` records):
+/// the first subject `<ID>: …` of a commit that is not a shared change, by its subject or by its
+/// body starting with `Shared change` (AGENTS.md, "Picking work"). A pull request of shared
+/// changes only names no package.
+fn side_package(side: &str) -> Option<String> {
+    side.split('\u{1e}')
+        .map(|r| r.split_once('\u{1f}').unwrap_or((r, "")))
+        .map(|(s, b)| (s.trim(), b.trim_start()))
+        .filter(|(s, b)| !shared_change(s) && !b.to_lowercase().starts_with("shared change"))
+        .find_map(|(s, _)| {
+            package_id(s)
+                .filter(|(_, _, tail)| tail.starts_with(':'))
+                .map(|(_, id, _)| id)
+        })
 }
 
 fn shared_change(title: &str) -> bool {
@@ -353,8 +410,21 @@ Exit criteria:
     fn log(commits: &[(&str, &str)]) -> String {
         commits
             .iter()
+            .enumerate()
+            .map(|(i, (s, b))| format!("h{i}\u{1f}{s}\u{1f}{b}\n\u{1e}\n"))
+            .collect()
+    }
+
+    /// A pull request side as `git log --reverse --no-merges --format=%s%x1f%b%x1e` gives it.
+    fn side(commits: &[(&str, &str)]) -> String {
+        commits
+            .iter()
             .map(|(s, b)| format!("{s}\u{1f}{b}\n\u{1e}\n"))
             .collect()
+    }
+
+    fn no_side(_: &str) -> Option<String> {
+        None
     }
 
     #[test]
@@ -419,7 +489,7 @@ Exit criteria:
             ),
             ("Merge pull request #10 from p3rd1x/M9.9-stray", ""),
         ]);
-        let m = merged(&log);
+        let m = merged(&log, &no_side).packages;
         let ids: Vec<(&str, &[u32])> = m.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
         assert_eq!(
             ids,
@@ -432,13 +502,128 @@ Exit criteria:
         );
     }
 
+    /// Merges of the merge queue (D80) carry no branch and no body: the package comes from the
+    /// pull request's own commits. The shapes are those on main (12-10).
+    #[test]
+    fn queue_merges_name_their_package_from_their_commits() {
+        let queue = |n: u32| format!("Merge pull request #{n} (merge queue batch 48554785064)");
+        let subjects = [
+            queue(483),
+            queue(383),
+            queue(458),
+            queue(475),
+            queue(504),
+            queue(476),
+            queue(471),
+            queue(999),
+            queue(510),
+        ];
+        let commits: Vec<(&str, &str)> = subjects.iter().map(|s| (s.as_str(), "")).collect();
+        let log = log(&commits);
+        let sides: BTreeMap<&str, String> = BTreeMap::from([
+            // A package's commits.
+            (
+                "h0",
+                side(&[
+                    ("M5.52: the achievable surface of a thread's root", "…"),
+                    ("M5.52: review fixes", ""),
+                ]),
+            ),
+            // A chore and a shared change (by its body) before the package's commits: the
+            // first package commit that is not a shared change names it (#383 on main).
+            (
+                "h1",
+                side(&[
+                    ("chore: corpus 29's derived model names no part", ""),
+                    (
+                        "M5.13: the laser operation kinds in the job format",
+                        "Shared change: two operation kinds",
+                    ),
+                    (
+                        "M5.13: laser strategies and linking",
+                        "`pathcraft_strategy::…`",
+                    ),
+                ]),
+            ),
+            // The merges of main into the branch are not listed (`--no-merges`).
+            ("h2", side(&[("M5.25: FluidNC dialect with goldens", "")])),
+            // A shared change lands before its package and does not count.
+            (
+                "h3",
+                side(&[(
+                    "M5.44: the thread operation in the job (shared change)",
+                    "Shared change: …",
+                )]),
+            ),
+            // A chore names no package.
+            (
+                "h4",
+                side(&[
+                    (
+                        "chore: the quick check runs the cross-crate consistency gate",
+                        "",
+                    ),
+                    ("chore: merge main", ""),
+                ]),
+            ),
+            // A sub-ID the roadmap does not have (its title said M5.50): not counted.
+            (
+                "h5",
+                side(&[(
+                    "M5.42b: the reference derives each thread for the oracle",
+                    "",
+                )]),
+            ),
+            // A decision's commits name no package.
+            ("h6", side(&[("D97: the job field geometry.overlaps", "")])),
+            // A shared change whose subject does not say so: its body does (#510 on main, the
+            // shared change of M5.4, which is still open).
+            (
+                "h8",
+                side(&[(
+                    "M5.4: engraved text in the job format",
+                    "Shared change: an operation kind `engrave_text` …",
+                )]),
+            ),
+        ]);
+        // h7 (#999) is not in the clone.
+        let m = merged(&log, &|h: &str| sides.get(h).cloned());
+        let ids: Vec<(&str, &[u32])> = m
+            .packages
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_slice()))
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                ("M5.13", &[383][..]),
+                ("M5.25", &[458][..]),
+                ("M5.52", &[483][..])
+            ]
+        );
+        assert_eq!(m.unread, [999]);
+        // The queue's form only: another parenthesis is no queue merge, and a queue merge is
+        // never read from its (empty) body or a branch.
+        assert_eq!(
+            queue_merge("Merge pull request #5 (merge queue batch 1)"),
+            Some(5)
+        );
+        assert_eq!(queue_merge("Merge pull request #5 (revert)"), None);
+        assert_eq!(
+            queue_merge("Merge pull request #x (merge queue batch 1)"),
+            None
+        );
+        assert_eq!(queue_merge("Merge pull request #5 from o/M1.1-x"), None);
+    }
+
     #[test]
     fn report_counts_and_totals() {
         let ms = parse(DETAIL).unwrap_or_default();
-        let m = merged(&log(&[(
-            "Merge pull request #12 from o/M2b.2-x",
-            "M2b.2: d",
-        )]));
+        let m = merged(
+            &log(&[("Merge pull request #12 from o/M2b.2-x", "M2b.2: d")]),
+            &no_side,
+        )
+        .packages;
         let r = report(&ms, &m).unwrap_or_default();
         assert!(
             r.contains("M0    2 of  2 packages done; every package done"),
