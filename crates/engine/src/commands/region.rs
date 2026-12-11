@@ -142,11 +142,8 @@ fn needed_parts(job: &pathcraft_job::Job, setup: usize, op: usize) -> Vec<String
     let part = s
         .operations
         .get(op)
-        .and_then(|o| o.geometry.part.clone())
-        .or_else(|| match job.parts.as_slice() {
-            [only] => Some(only.id.clone()),
-            _ => None,
-        });
+        .and_then(|o| job.operation_part(o))
+        .map(str::to_owned);
     ids.extend(part);
     if let StockShape::FromPart { part, .. } = &s.stock.shape {
         ids.push(part.clone());
@@ -385,14 +382,7 @@ impl Command for Region {
         let fail = |e: pathcraft_strategy::StrategyError| pipeline::strategy_error(&candidate, e);
         let mut c = pathcraft_strategy::Context::from_job(job, si, oi, &bbox).map_err(fail)?;
         c.feed_cap = pipeline::feed_cap(job.resolve_machine(&ctx.machines), o);
-        let part = o
-            .geometry
-            .part
-            .clone()
-            .or_else(|| match job.parts.as_slice() {
-                [only] => Some(only.id.clone()),
-                _ => None,
-            });
+        let part = job.operation_part(o).map(str::to_owned);
         if let Some(geom) = part.as_deref().and_then(|id| parts.get(id)) {
             c.planar = pipeline::planar_in_workpiece(geom, c.wcs_origin).map_err(|e| {
                 CommandError::new(

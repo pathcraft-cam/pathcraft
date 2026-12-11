@@ -350,31 +350,53 @@ pub(crate) fn generate(
             continue;
         }
         ctx.checkpoint()?;
-        // Engraved text (D78) is in the job format before its layout is planned (M5.4): it is
-        // refused, never engraved as the job's part instead (golden rule 2).
-        if op.geometry.text.is_some() {
-            return Err(CommandError::new(
-                code::UNSUPPORTED,
-                "engraved text (`geometry.text`) is not planned yet; this build reads it but \
-                 cannot engrave it",
-            )
-            .at(loaded.locate(&format!(
-                "/setups/{setup_index}/operations/{j}/geometry/text"
-            ))));
-        }
+        // Engraved text (D78): its font, read through the host, before the plan's key, which
+        // names the font's bytes.
+        let text_field = |field: &str| {
+            loaded.locate(&format!(
+                "/setups/{setup_index}/operations/{j}/geometry/text/{field}"
+            ))
+        };
+        let text_at = text_field("font");
+        let text = match &op.geometry.text {
+            Some(t) => Some((t, crate::text::load(ctx, t, &text_at)?)),
+            None => None,
+        };
         let fail = |e: StrategyError| strategy_error(loaded, e);
         let mut c = Context::from_job(job, setup_index, j, &bbox).map_err(fail)?;
         c.cancel = ctx.cancel.clone();
         c.feed_cap = feed_cap(job.resolve_machine(&ctx.machines), op);
         let reads = pathcraft_strategy::reads_material(&op.kind);
         let part = op_part(job, op).and_then(|id| parts.get(id).map(|p| (id, p)));
-        let key = op_key(loaded, setup, op, &c, &parts, &keys);
+        let key = op_key(
+            loaded,
+            setup,
+            op,
+            &c,
+            &parts,
+            &keys,
+            text.as_ref().map(|(_, f)| f.sha256.as_str()),
+        );
         // The 3D part an engraving is projected onto (M5.14): its surface is the strategy's
         // `solid` (its file is in the key, `op_key`).
         let onto = onto_part(op);
+        // The text's layout runs whether or not its plan is kept, so its warnings are reported
+        // on every run (the plan keeps only the strategy's). In the workpiece frame already:
+        // `at` is a point of it.
+        let text_curves = match &text {
+            Some((t, f)) => {
+                let (curves, notes) = crate::text::curves(f, t, &c.stock, &text_field)?;
+                diagnostics.extend(notes);
+                Some(curves)
+            }
+            None => None,
+        };
         let plan = match ctx.session.plan_cache.get(&key) {
             Some(plan) => plan,
             None => {
+                if let Some(curves) = text_curves {
+                    c.planar = Some(curves);
+                }
                 if let Some((id, p)) = part {
                     c.planar = planar_in_workpiece(p, c.wcs_origin).map_err(|e| {
                         CommandError::new(
@@ -860,6 +882,7 @@ fn op_key(
     c: &Context,
     parts: &BTreeMap<String, PartGeom>,
     earlier: &[plan_cache::Key],
+    font: Option<&str>,
 ) -> plan_cache::Key {
     let job = &loaded.job;
     let reads = pathcraft_strategy::reads_material(&op.kind);
@@ -883,6 +906,7 @@ fn op_key(
             .map(|(path, part)| part_source(setup, path, part))
             .as_ref(),
         reads.then_some(earlier),
+        op.geometry.text.as_ref().map(|t| (t, font)),
     )
 }
 
@@ -946,7 +970,20 @@ pub(crate) fn plan_states(
         let mut c =
             Context::from_job(job, setup_index, j, &bbox).map_err(|e| strategy_error(loaded, e))?;
         c.feed_cap = feed_cap(job.resolve_machine(&ctx.machines), op);
-        let key = op_key(loaded, setup, op, &c, &parts, &keys);
+        // Engraved text's font as `generate` keys it; one that does not read keys as none, so
+        // the operation shows to plan and the calculation reports why.
+        let font = op.geometry.text.as_ref().and_then(|t| {
+            crate::text::load(
+                ctx,
+                t,
+                &Location::Job {
+                    pointer: String::new(),
+                },
+            )
+            .ok()
+            .map(|f| f.sha256)
+        });
+        let key = op_key(loaded, setup, op, &c, &parts, &keys, font.as_deref());
         let state = if ctx.session.plan_cache.holds(&key) {
             PlanState::Held
         } else {
@@ -975,11 +1012,7 @@ pub(crate) fn op_part<'a>(
     job: &'a pathcraft_job::Job,
     op: &'a pathcraft_job::Operation,
 ) -> Option<&'a str> {
-    match (&op.geometry.part, job.parts.as_slice()) {
-        (Some(id), _) => Some(id.as_str()),
-        (None, [only]) => Some(only.id.as_str()),
-        _ => None,
-    }
+    job.operation_part(op)
 }
 
 /// A drawing's curves moved into the workpiece frame (XY by minus the WCS origin); `None` for a
@@ -1047,6 +1080,26 @@ fn verification_part(
         .collect();
     ids.sort_unstable();
     ids.dedup();
+    // Engraved text has no part (`Job::operation_part`), and the reference derives none for an
+    // engraving (D75): a setup whose operations name no part but engrave text says so.
+    if ids.is_empty()
+        && let Some((j, op)) = s
+            .operations
+            .iter()
+            .enumerate()
+            .find(|(_, o)| o.enabled && o.geometry.text.is_some())
+    {
+        return Err(CommandError::new(
+            code::UNSUPPORTED,
+            format!(
+                "operation `{}` engraves text, and no part to verify engraved text against can \
+                 be derived; set the setup's `verify_part` to an STL, STEP or 3MF model of the \
+                 engraved shape. Without a part to verify against no G-code is written",
+                op.id
+            ),
+        )
+        .at(at(&format!("/operations/{j}/geometry/text"))));
+    }
     let drawing = |id: &&str| matches!(parts.get(*id), Some(PartGeom::Drawing { .. }));
     match ids.as_slice() {
         [one] if !drawing(one) => Ok((
@@ -1069,6 +1122,26 @@ fn verification_part(
                          drawing has none (vertical walls and flat floors only); set the setup's \
                          `verify_part` to an STL, STEP or 3MF model of the finished, chamfered \
                          shape",
+                        o.id
+                    ),
+                )
+                .at(at("/verify_part")));
+            }
+            // Nor has it a thread (the reference derives none): the oracle judges a thread
+            // against the analytic thread it is given (`thread_specs`) inside its ring, and
+            // against the part's model everywhere else.
+            if let Some(o) = s
+                .operations
+                .iter()
+                .find(|o| o.enabled && matches!(o.kind, pathcraft_job::OpKind::Thread(_)))
+            {
+                return Err(CommandError::new(
+                    code::UNSUPPORTED,
+                    format!(
+                        "operation `{}` (thread) cuts a thread, and the part derived from a \
+                         drawing has none (vertical walls and flat floors only); set the setup's \
+                         `verify_part` to an STL, STEP or 3MF model of the finished, threaded \
+                         part",
                         o.id
                     ),
                 )
@@ -1569,6 +1642,52 @@ pub(crate) fn cycle_time(
     }
 }
 
+/// The threads setup `setup`'s enabled `thread` operations cut, as the oracle judges them
+/// (oracle.md §2c item 4): derived by `pathcraft-reference` from the job alone, by the contract
+/// of architecture §3 `thread` (D33), never from the strategy or the toolpaths. Empty for a
+/// setup without threads.
+pub(crate) fn thread_specs(
+    loaded: &Loaded,
+    setup: usize,
+    context: &SetupContext,
+    parts: &BTreeMap<String, PartGeom>,
+) -> Result<Vec<pathcraft_oracle::thread::ThreadSpec>, CommandError> {
+    use pathcraft_oracle::thread::Hand;
+    use pathcraft_oracle::thread::ThreadKind;
+    let origin = context.wcs_origin;
+    let drawings = drawings(parts, origin)?;
+    let view = |id: &str| -> Option<pathcraft_reference::PartView> {
+        let p = parts.get(id)?;
+        Some(pathcraft_reference::PartView {
+            curves: drawings.get(id).map(Vec::as_slice),
+            top: p.bbox().max.z - origin.z,
+        })
+    };
+    let threads =
+        pathcraft_reference::thread::setup_threads(&loaded.job, setup, &view, context.stock.max.z)
+            .map_err(|e| CommandError::new(e.code, e.message).at(loaded.locate(&e.pointer)))?;
+    Ok(threads
+        .into_iter()
+        .map(|t| pathcraft_oracle::thread::ThreadSpec {
+            axis_point: t.axis_point,
+            axis_dir: t.axis_dir,
+            major_d: t.major_d,
+            pitch: t.pitch,
+            hand: match t.hand {
+                pathcraft_job::ThreadHand::Right => Hand::Right,
+                pathcraft_job::ThreadHand::Left => Hand::Left,
+            },
+            kind: match t.side {
+                pathcraft_job::ThreadSide::Internal => ThreadKind::Internal,
+                pathcraft_job::ThreadSide::External => ThreadKind::External,
+            },
+            z_lo: t.z_lo,
+            z_hi: t.z_hi,
+            phase_z: t.phase_z,
+        })
+        .collect())
+}
+
 /// Generate, post and verify one setup (`job.run`, `sim.render_png`).
 pub(crate) fn check_setup(
     ctx: &Ctx,
@@ -1604,7 +1723,10 @@ pub(crate) fn check_setup(
     let files: Vec<(u32, String)> = posted.into_iter().map(|f| (f.tool, f.text)).collect();
     let judged = match crate::laser::laser_input(loaded, machine, g.setup_index, &g.parts)? {
         Some(laser) => crate::verified::judge_laser(files, &input, &laser, &ctx.cancel)?,
-        None => crate::verified::judge(files, &input, &spans, &ctx.cancel)?,
+        None => {
+            let threads = thread_specs(loaded, g.setup_index, &g.context, &g.parts)?;
+            crate::verified::judge_threads(files, &input, &spans, &threads, &ctx.cancel)?
+        }
     };
     ctx.checkpoint()?;
     g.diagnostics.push(note);

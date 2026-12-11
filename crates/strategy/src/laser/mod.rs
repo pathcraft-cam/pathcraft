@@ -274,6 +274,13 @@ fn plan_line(l: &LaserLine, ctx: &LaserContext) -> Result<Plan, StrategyError> {
     let axis = fixed_axis(&ctx.tool_axis, op)?;
     let power = checked_power(ctx, l.power, "laser_line")?;
     let kind_at = format!("{op}/kind/laser_line");
+    if l.onto.is_some() {
+        return Err(StrategyError::new(
+            code::UNSUPPORTED,
+            format!("{kind_at}/onto"),
+            "a laser line projected onto a part is not implemented yet",
+        ));
+    }
     if l.passes == 0 {
         return Err(StrategyError::new(
             code::INVALID_VALUE,

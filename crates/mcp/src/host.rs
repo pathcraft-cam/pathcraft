@@ -12,6 +12,11 @@ use std::path::PathBuf;
 /// The largest file a host reads (1 GiB); a bigger file is an error, not an allocation.
 pub const MAX_READ_BYTES: u64 = 1 << 30;
 
+/// Whether no file is at `path` (a dangling link is there, and fails to read).
+pub fn absent(path: &Path) -> bool {
+    matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// Reads a whole file, refusing files above `MAX_READ_BYTES`.
 pub fn read_capped(path: &Path) -> Result<Vec<u8>, String> {
     let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
@@ -149,6 +154,11 @@ impl RootedHost {
 impl Host for RootedHost {
     fn read(&self, path: &str) -> Result<Vec<u8>, String> {
         read_capped(&self.resolve_read(path)?)
+    }
+
+    /// Only inside a root: whether a file outside one exists is not the agent's to learn.
+    fn absent(&self, path: &str) -> bool {
+        self.resolve_write(path).is_ok_and(|p| absent(&p))
     }
 
     fn write(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {

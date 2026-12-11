@@ -1123,6 +1123,21 @@ Items that belong to no work package yet. Remove an item when a package takes it
   beside an edge is not avoided (as in `profile`).
 - `op.region` shows no cut area for `chamfer` (`unsupported`).
 
+**Thread milling (`strategy::thread`)**
+
+- thread: a thread top below the stock top (material above the thread) is `unsupported`. The
+  helix would stop with the top tooth's groove at or below `heights.top` and leave radially, as
+  at the bottom; the one-pitch runout band there is excused by the verifier (D103).
+- thread: the strategy computes the flank interference of its helix and refuses a thread mill
+  whose interference exceeds a strategy constant (proposed 0.008 mm, under the verifier's gouge
+  tolerance), rather than leaving it to the verifier. A disc tooth in a helical groove cuts past
+  its own section on the flanks, more for a larger tooth on a smaller circle. The interference
+  peaks where the tooth reaches full depth, and by screw invariance it is the depth of one tool
+  pose against the thread's wall over (θ, s), a two-dimensional maximum; a half-circle lead or a
+  radial entry reaches no deeper than the helix. Measured on M6 × 1 (the 2-D meridian depth of
+  the ISO 68-1 nut into the tool's solid of revolution): a crest of Ø 4.8 on a circle of 0.6 mm
+  0.027 mm, Ø 3.2 on 1.4 mm 0.0072 mm, Ø 2.4 on 1.8 mm 0.0042 mm.
+
 **Desktop UI, engine and front ends**
 
 - *Save as…* of a built-in example (M5.28) keeps its relative part paths and warns

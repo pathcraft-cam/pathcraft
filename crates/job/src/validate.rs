@@ -12,6 +12,9 @@ use pathcraft_tool::Tool;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
+mod links;
+pub use links::OpAt;
+
 /// The most characters of an engraved text (`geometry.text.content`).
 pub const MAX_TEXT_CHARS: usize = 4_096;
 /// The largest cap height and letter spacing of an engraved text (mm).
@@ -236,6 +239,7 @@ impl Job {
             }
             self.check_setup_heads(&mut e, &at, s);
         }
+        self.check_links(&mut e);
         e.0
     }
 
@@ -503,8 +507,12 @@ impl Job {
         }
     }
 
-    /// The id of the part an operation reads: its `geometry.part`, or the job's only part.
-    fn operation_part<'a>(&'a self, op: &'a Operation) -> Option<&'a str> {
+    /// The id of the part an operation reads: its `geometry.part`, or the job's only part;
+    /// none for engraved text (`geometry.text`, D78), which reads no part.
+    pub fn operation_part<'a>(&'a self, op: &'a Operation) -> Option<&'a str> {
+        if op.geometry.text.is_some() {
+            return None;
+        }
         match (&op.geometry.part, self.parts.as_slice()) {
             (Some(id), _) => Some(id.as_str()),
             (None, [only]) => Some(only.id.as_str()),
@@ -880,6 +888,39 @@ impl Job {
                     e.invalid(ptr(&la, "passes"), "at least 1");
                 }
                 e.non_negative(ptr(&la, "focus_step"), l.focus_step);
+                // Projected onto a 3D part (M5.15): that part, a focus tolerance, and no top
+                // (the focus follows the part's surface).
+                if let Some(onto) = &l.onto {
+                    let oa = ptr(&la, "onto");
+                    match self.part(&onto.part) {
+                        None => e.push(
+                            code::UNKNOWN_REFERENCE,
+                            ptr(&oa, "part"),
+                            format!("no part `{}`", onto.part),
+                        ),
+                        Some(p) if matches!(p.source.format, PartFormat::Dxf | PartFormat::Svg) => {
+                            e.push(
+                                code::UNSUPPORTED,
+                                ptr(&oa, "part"),
+                                format!(
+                                    "part `{}` is a 2D drawing; a laser line is projected onto \
+                                     a 3D part (STL, STEP or 3MF)",
+                                    p.id
+                                ),
+                            );
+                        }
+                        Some(_) => {}
+                    }
+                    e.positive(ptr(&oa, "focus_tolerance"), onto.focus_tolerance);
+                    if op.heights.top.is_some() {
+                        e.push(
+                            code::UNSUPPORTED,
+                            ptr(&ptr(at, "heights"), "top"),
+                            "a laser line projected onto a part keeps its focus on the part's \
+                             surface; `top` does not apply, remove it",
+                        );
+                    }
+                }
                 Some((ptr(&la, "power"), l.power))
             }
             OpKind::LaserFill(f) => {
@@ -1267,7 +1308,8 @@ impl Job {
             OpKind::Vcarve(v) => {
                 self.vcarve_fields(e, at, op);
                 e.non_negative(ptr(&ptr(&kind, "vcarve"), "start_depth"), v.start_depth);
-                if v.flat_bottom && op.heights.bottom.is_none() {
+                // A plug's floor is its `inlay.depth` (`validate/links.rs`).
+                if v.flat_bottom && op.heights.bottom.is_none() && v.inlay.is_none() {
                     e.invalid(
                         ptr(&ptr(at, "heights"), "bottom"),
                         "required with `flat_bottom`: the height of the carving's flat floor",
@@ -1335,6 +1377,42 @@ impl Job {
                             format!(
                                 "thread milling leads in and out on its own arcs and enters \
                                  through the hole or beside the boss; remove `{name}`"
+                            ),
+                        );
+                    }
+                }
+                // Nothing may be dropped silently (rule 2): the tooth cuts the thread's profile
+                // to full depth in one helix per pass, so there is no wall or floor to leave an
+                // allowance on, no levels to step down, and its leads and entry run at the cut
+                // feed with no ramp.
+                let ha = ptr(at, "heights");
+                for (name, v) in [
+                    ("allowance_xy", op.heights.allowance_xy),
+                    ("allowance_z", op.heights.allowance_z),
+                    ("step_down", op.heights.step_down),
+                ] {
+                    if v.is_some() {
+                        e.push(
+                            code::UNSUPPORTED,
+                            ptr(&ha, name),
+                            format!(
+                                "thread milling cuts the thread's profile to full depth on one \
+                                 helix per radial pass (`passes`); `{name}` does not apply, \
+                                 remove it"
+                            ),
+                        );
+                    }
+                }
+                let fa = ptr(at, "feeds");
+                for (name, v) in [("ramp", op.feeds.ramp), ("lead", op.feeds.lead)] {
+                    if v.is_some() {
+                        e.push(
+                            code::UNSUPPORTED,
+                            ptr(&fa, name),
+                            format!(
+                                "thread milling runs its helix and its own leads at the cut \
+                                 feed (scaled to the tooth's edge) and has no ramp; `{name}` \
+                                 does not apply, remove it"
                             ),
                         );
                     }
@@ -1454,9 +1532,13 @@ impl Job {
         if let Some(t) = &op.geometry.text {
             self.check_text(e, &geo, op, t);
         }
+        // A clearing pocket takes its part and floor from the V-carving it serves (D79,
+        // `validate/links.rs`).
+        let clears = matches!(&op.kind, OpKind::Pocket(p) if p.clears.is_some());
         let part = match &op.geometry.part {
             // Engraved text reads no part (`check_text` refuses one named).
             _ if op.geometry.text.is_some() => None,
+            None if clears => None,
             Some(p) => {
                 let found = self.part(p);
                 if found.is_none() {
@@ -1515,6 +1597,7 @@ impl Job {
             if op.heights.bottom.is_none()
                 && !projected
                 && !laser
+                && !clears
                 && !matches!(op.kind, OpKind::Vcarve(_) | OpKind::Chamfer(_))
             {
                 e.invalid(

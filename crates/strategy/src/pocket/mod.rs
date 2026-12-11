@@ -253,6 +253,17 @@ fn nearest(pts: &[Vec2], p: Vec2) -> Option<(f64, usize, Vec2)> {
 impl Strategy for Pocket {
     fn plan(&self, ctx: &Context) -> Result<Plan, StrategyError> {
         let op = ctx.op_pointer.as_str();
+        // A clearing pocket takes its regions, floor and allowance from the V-carving it
+        // serves (`clears`, D79): the engine resolves the link before planning. One that reaches
+        // the strategy unresolved is refused, never planned from its own (unset) values.
+        if self.clears.is_some() {
+            return Err(StrategyError::new(
+                crate::code::UNSUPPORTED,
+                format!("{op}/kind/pocket/clears"),
+                "a clearing pocket is planned through its link to the V-carving (job.run); the \
+                 strategy alone cannot resolve it",
+            ));
+        }
         let axis = fixed_axis(&ctx.tool_axis, op)?;
         let d = flat_end_mill(ctx, "pocket")?;
         let err = |code, field: &str, msg: String| {

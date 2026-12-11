@@ -398,6 +398,7 @@ fn profile_pocket_and_drill_parse_with_defaults() {
     assert_eq!(
         op(&planar(json!({ "pocket": {} }))),
         OpKind::Pocket(Pocket {
+            clears: None,
             stepover: 0.4,
             pattern: PocketPattern::Offset,
             angle: 0.0,

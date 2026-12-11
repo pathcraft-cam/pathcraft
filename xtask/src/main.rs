@@ -31,6 +31,10 @@ mod app_icon;
 #[path = "../../crates/engine/src/sha256.rs"]
 mod sha256;
 mod step_corpus;
+// The engraved-text corpus part's font, generated in code (golden rule 8: never committed).
+#[path = "../../crates/engine/src/test_font.rs"]
+#[allow(dead_code)]
+mod test_font;
 
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -524,11 +528,36 @@ fn site(root: &Path, check_only: bool) -> Result<(), String> {
     }
 }
 
-/// Package ID → the pull requests merged for it on this branch's first-parent history.
+/// Package ID → the pull requests merged for it on this branch's first-parent history. A
+/// merge-queue merge is read from its pull request's own commits; one whose commits a shallow
+/// clone lacks is named on stderr, as `docs` names its shallow history.
 fn merged_packages(root: &Path) -> Result<BTreeMap<String, Vec<u32>>, String> {
     let mut cmd = Command::new("git");
-    cmd.args(["log", "--first-parent", "--format=%s%x1f%b%x1e"]);
-    Ok(roadmap::merged(&output(root, cmd)?))
+    cmd.args(["log", "--first-parent", "--format=%H%x1f%s%x1f%b%x1e"]);
+    let log = output(root, cmd)?;
+    let pr_side = |hash: &str| -> Option<String> {
+        if !is_commit(hash) {
+            return None;
+        }
+        let mut cmd = Command::new("git");
+        cmd.args([
+            "log",
+            "--reverse",
+            "--no-merges",
+            "--format=%s%x1f%b%x1e",
+            &format!("{hash}^1..{hash}^2"),
+        ]);
+        output(root, cmd).ok()
+    };
+    let merged = roadmap::merged(&log, &pr_side);
+    if !merged.unread.is_empty() {
+        let prs: Vec<String> = merged.unread.iter().map(|n| format!("#{n}")).collect();
+        eprintln!(
+            "roadmap: shallow clone; the merge-queue merges of {} are not counted",
+            prs.join(", ")
+        );
+    }
+    Ok(merged.packages)
 }
 
 fn roadmap(root: &Path) -> Result<(), String> {
@@ -1530,6 +1559,9 @@ fn run_corpus(root: &Path) -> Result<(Vec<CorpusRun>, Vec<Skipped>), String> {
         machines: PathBuf,
     }
     let bin = build_cli(root)?;
+    // The font engraved text names in the corpus: generated, written under target/ and named
+    // to the CLI by PATHCRAFT_FONTS_DIR, as the engine's corpus tests do.
+    test_font::write_corpus_font(root).map_err(|e| format!("cannot write the corpus font: {e}"))?;
     let mut planned = Vec::new();
     let mut skipped = Vec::new();
     let mut libraries: BTreeMap<String, PathBuf> = BTreeMap::new();
@@ -1581,6 +1613,7 @@ fn run_corpus(root: &Path) -> Result<(Vec<CorpusRun>, Vec<Skipped>), String> {
         #[allow(clippy::disallowed_methods)]
         let t0 = std::time::Instant::now();
         let out = Command::new(&bin)
+            .env("PATHCRAFT_FONTS_DIR", test_font::CORPUS_FONTS_DIR)
             .arg("--machines")
             .arg(&p.machines)
             .args(["run", &p.job])

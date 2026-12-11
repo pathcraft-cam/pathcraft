@@ -177,3 +177,52 @@ fn the_half_period_cap_does_not_change_the_distance() {
         }
     }
 }
+
+/// The leftover query's scan over every segment within `gap` in phase (capped at half a
+/// period): the search `leftover` prunes by blocks.
+fn leftover_every_segment(a: &Achievable, r: f64, s: f64) -> f64 {
+    let rt = a.sign * r;
+    let gap = a.reach_at(s) - rt;
+    if gap <= 0.0 {
+        return 0.0;
+    }
+    let mut best = gap;
+    let half = (a.reach.len() / 2) as i64 + 1;
+    let span = ((gap / a.step).ceil() as i64 + 1).min(half);
+    let base = (s / a.step).floor() as i64;
+    for j in -span..=span {
+        let s0 = (base + j) as f64 * a.step;
+        let s1 = s0 + a.step;
+        best = best.min(seg_dist(
+            (s, rt),
+            (s0, a.reach_at(s0)),
+            (s1, a.reach_at(s1)),
+        ));
+    }
+    best
+}
+
+/// The block pruning skips only segments that cannot be nearer: over points at every phase and
+/// at depths from a hair to past the thread's height, inside and outside, with a sharp, a flat
+/// and a rounded crest, the distance is the one every segment gives, to the last bit.
+#[test]
+fn the_pruned_leftover_is_the_distance_over_every_segment() {
+    for kind in [ThreadKind::Internal, ThreadKind::External] {
+        let t = spec(kind);
+        for sh in [
+            shape(Some(0.0), None),
+            shape(Some(0.125), None),
+            shape(None, Some(0.15)),
+        ] {
+            let a = achievable(&t, &sh);
+            for i in 0..397 {
+                let s = -1.3 + f64::from(i) * 0.0173;
+                for depth in [1e-6, 0.004, 0.03, 0.2, 0.55, 1.4, 3.0] {
+                    let r = a.sign * (a.reach_at(s) - depth);
+                    let (got, want) = (a.leftover(r, s), leftover_every_segment(&a, r, s));
+                    assert_eq!(got.to_bits(), want.to_bits(), "{kind:?} {s} {depth}");
+                }
+            }
+        }
+    }
+}
