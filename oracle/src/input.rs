@@ -90,6 +90,12 @@ pub struct Expectations {
     pub rapid_policy: RapidPolicy,
     /// Regions whose leftover the job declares acceptable; reported as metrics, never hidden.
     pub ignore_regions: Vec<IgnoreRegion>,
+    /// The part's triangles the program is to finish, as a mask over `part`'s triangles
+    /// (`true`: target), from the faces the job selects (M2h.13, oracle.md §2 step 4;
+    /// `pathcraft_reference::faces::target_triangles`). Leftover whose nearest part point lies
+    /// on another triangle is `unselected_leftover`, a metric; every safety check, the gouge
+    /// included, stays on the whole part. `None`: the whole part is the target.
+    pub target_triangles: Option<Vec<bool>>,
 }
 
 /// The clearance surface (architecture §12).

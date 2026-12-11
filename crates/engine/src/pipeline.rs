@@ -1459,6 +1459,8 @@ pub(crate) fn verify_input(
             } else {
                 tab_regions(loaded, setup, context, parts)?
             },
+            // M2h.12 sets it from a face-limited waterline's selection.
+            target_triangles: None,
         },
         resolution: pathcraft_oracle::Resolution::owner(&tolerances),
         start: start.p,

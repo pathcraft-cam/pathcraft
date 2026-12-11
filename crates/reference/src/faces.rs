@@ -1,0 +1,162 @@
+//! The faces of a 3D part a setup is to finish (M2h.13; architecture §3 "Face selections";
+//! docs/oracle.md §2 step 4): the oracle's target triangles, read from the job alone.
+//!
+//! A face selection (`geometry.select.faces`) names faces of the part's file by index; each
+//! face is a run of the part's triangles, in face order (`face_runs`, as the import counts
+//! them). The target is the union of the faces the setup's enabled 3D operations on the part
+//! select. One such operation on the whole part (`select: all`) makes the whole part the target.
+//! Nothing here reads a toolpath or the engine's own reading of the selection
+//! (`engine::faces`), so a selection bug there cannot move the target with the cut (D36).
+//!
+//! Source: architecture §3 "Face selections" (the indices, `faces_sha256`, the runs).
+
+use crate::Error;
+use crate::code;
+use crate::op_part;
+use pathcraft_job::Job;
+use pathcraft_job::Selection;
+
+/// The target triangles of part `part` in setup `setup`, as a mask over its `triangles`
+/// triangles (`true`: of a selected face), or `None` when the whole part is the target: an
+/// enabled 3D operation on it selects `all`, or none selects faces.
+///
+/// `face_runs` are the part's faces as runs of its triangles, in face order, and must cover
+/// them exactly. An index past the faces, a selection counted in another file
+/// (`faces_sha256`), a part with several instances in the setup, another selection on a 3D
+/// operation, and selected faces without triangles are errors at the selection, never a
+/// clamp.
+pub fn target_triangles(
+    job: &Job,
+    setup: usize,
+    part: &str,
+    face_runs: &[usize],
+    triangles: usize,
+) -> Result<Option<Vec<bool>>, Error> {
+    let at_setup = format!("/setups/{setup}");
+    let s = job.setups.get(setup).ok_or_else(|| {
+        Error::new(
+            code::INVALID_VALUE,
+            at_setup.clone(),
+            format!("the job has no setup {setup}"),
+        )
+    })?;
+    let file = job.parts.iter().find(|p| p.id == part).ok_or_else(|| {
+        Error::new(
+            code::UNKNOWN_REFERENCE,
+            at_setup.clone(),
+            format!("the job has no part `{part}`"),
+        )
+    })?;
+    let mut mask: Option<Vec<bool>> = None;
+    for (j, op) in s.operations.iter().enumerate() {
+        if !op.enabled || !op.kind.needs_solid() || op_part(job, op) != Some(part) {
+            continue;
+        }
+        let at = format!("{at_setup}/operations/{j}/geometry/select");
+        let faces = match &op.geometry.select {
+            Selection::All => return Ok(None),
+            Selection::Faces(f) => f,
+            _ => {
+                return Err(Error::new(
+                    code::UNSUPPORTED,
+                    at,
+                    format!(
+                        "operation {} machines a 3D part, which it selects whole or by faces",
+                        op.id
+                    ),
+                ));
+            }
+        };
+        if op.geometry.faces_sha256.as_deref() != Some(file.source.sha256.as_str()) {
+            return Err(Error::new(
+                code::INVALID_JOB,
+                format!("{at_setup}/operations/{j}/geometry/faces_sha256"),
+                format!(
+                    "operation {}'s faces count in another file than part `{part}`'s; choose \
+                     them again",
+                    op.id
+                ),
+            ));
+        }
+        if s.instances_of(part).nth(1).is_some() {
+            return Err(Error::new(
+                code::UNSUPPORTED,
+                at,
+                format!(
+                    "part `{part}` has several instances in this setup; a face selection over \
+                     several instances is not defined"
+                ),
+            ));
+        }
+        let ends = runs_end(face_runs, triangles, &at)?;
+        let m = mask.get_or_insert_with(|| vec![false; triangles]);
+        for (i, &face) in faces.iter().enumerate() {
+            let range = usize::try_from(face)
+                .ok()
+                .and_then(|f| {
+                    let end = *ends.get(f)?;
+                    let start = match f.checked_sub(1) {
+                        Some(b) => *ends.get(b)?,
+                        None => 0,
+                    };
+                    Some(start..end)
+                })
+                .ok_or_else(|| {
+                    Error::new(
+                        code::INVALID_JOB,
+                        format!("{at}/faces/{i}"),
+                        format!(
+                            "operation {} selects face {face}, but part `{part}` has {} faces",
+                            op.id,
+                            ends.len()
+                        ),
+                    )
+                })?;
+            for t in m.get_mut(range).unwrap_or(&mut []) {
+                *t = true;
+            }
+        }
+        if !m.iter().any(|&t| t) {
+            return Err(Error::new(
+                code::INVALID_JOB,
+                at,
+                format!(
+                    "the faces operation {} selects have no triangles in part `{part}`'s mesh",
+                    op.id
+                ),
+            ));
+        }
+    }
+    Ok(mask)
+}
+
+/// The index after each face's last triangle; an error unless the runs cover `triangles`
+/// exactly.
+fn runs_end(face_runs: &[usize], triangles: usize, at: &str) -> Result<Vec<usize>, Error> {
+    let mut ends = Vec::with_capacity(face_runs.len());
+    let mut end = 0usize;
+    for &n in face_runs {
+        end = end
+            .checked_add(n)
+            .filter(|&e| e <= triangles)
+            .ok_or_else(|| {
+                Error::new(
+                    code::INVALID_VALUE,
+                    at,
+                    format!("the part's faces reach past its {triangles} triangles"),
+                )
+            })?;
+        ends.push(end);
+    }
+    if end != triangles {
+        return Err(Error::new(
+            code::INVALID_VALUE,
+            at,
+            format!("the part's faces hold {end} triangles, its mesh {triangles}"),
+        ));
+    }
+    Ok(ends)
+}
+
+#[cfg(test)]
+mod tests;
