@@ -166,6 +166,16 @@ pub(crate) enum Kind {
     SizedBox {
         around: Around,
     },
+    /// A cylinder `{axis, center, radius, length}` given by its diameter, length and an axis
+    /// chosen from X, Y and Z of the job frame (M2h.6), its centre over the part's box's, its
+    /// length along the axis. The axis is kept under `axis` (`x`, `y`, `z`, or `other` for a
+    /// loaded axis along none of them, shown as it is and not edited), the diameter and length
+    /// under `size/0` and `size/1`. A cylinder whose axis, diameter and length are as loaded
+    /// keeps the value's numbers exactly; a new axis is the positive unit vector, an axis
+    /// left as loaded keeps its own vector (−X stays −X).
+    SizedCylinder {
+        around: Around,
+    },
 }
 
 /// One button of a [`Kind::Buttons`] row.
@@ -518,6 +528,8 @@ pub(crate) struct Form {
     pub reveal: bool,
     /// The keys of the form's [`Kind::SizedBox`] fields, for [`Form::field_key`].
     pub sized: Vec<String>,
+    /// The keys of the form's [`Kind::SizedCylinder`] fields, for [`Form::field_key`].
+    pub cylinders: Vec<String>,
     /// The label of the [`Kind::Request`] button clicked this frame, for the editor to act on
     /// (it takes it).
     pub requested: Option<String>,
@@ -762,6 +774,9 @@ impl Form {
                     self.differs(&format!("{key}/size/{i}"))
                         || self.differs(&format!("{key}/at/{i}"))
                 })),
+                Kind::SizedCylinder { .. } => {
+                    add(cylinder_keys(&key).iter().any(|k| self.differs(k)))
+                }
                 Kind::Variant { absent, variants } => {
                     let none = field.placeholder.as_deref().unwrap_or("none");
                     add(self
@@ -924,6 +939,21 @@ impl Form {
                     self.values.insert(format!("{key}/at/{i}"), at.to_owned());
                 }
                 self.sized.push(key);
+            }
+            Kind::SizedCylinder { .. } => {
+                let axis = match v.and_then(|c| c.get("axis")) {
+                    None => "x",
+                    Some(a) => cylinder_axis(a).unwrap_or("other"),
+                };
+                self.values.insert(format!("{key}/axis"), axis.to_owned());
+                let d = v
+                    .and_then(|c| c.get("radius"))
+                    .and_then(Value::as_f64)
+                    .map(|r| number(2.0 * r));
+                let len = v.and_then(|c| c.get("length")).cloned();
+                self.load_num(format!("{key}/size/0"), d.as_ref(), scale(field));
+                self.load_num(format!("{key}/size/1"), len.as_ref(), scale(field));
+                self.cylinders.push(key);
             }
             Kind::List { fields, .. } => {
                 let n = v.and_then(Value::as_array).map_or(0, Vec::len);
@@ -1340,6 +1370,7 @@ impl Form {
                 }
             }
             Kind::SizedBox { around } => self.build_sized(field, &key, around, out),
+            Kind::SizedCylinder { around } => self.build_cylinder(field, &key, around, out),
             Kind::List { fields, .. } => {
                 let n = self.count(&key);
                 if n == 0 {
@@ -1456,6 +1487,92 @@ impl Form {
         set(out, &format!("{key}/max"), Value::Array(hi));
     }
 
+    /// Writes sized cylinder `key` ([`Kind::SizedCylinder`]) into `out`: as loaded when its
+    /// axis, diameter and length are (and always for an axis along none of X, Y and Z), else
+    /// worked out from them, its centre over the part's box's.
+    fn build_cylinder(&mut self, field: &Field, key: &str, around: &Around, out: &mut Value) {
+        let old = out.pointer(key).cloned();
+        let ak = format!("{key}/axis");
+        let axis = self.text(&ak).to_owned();
+        if axis == "other" {
+            return;
+        }
+        let keys = cylinder_keys(key);
+        if old.is_some() && !keys.iter().any(|k| self.touched(k)) {
+            return;
+        }
+        let mut read = |k: &str, what: &str| -> Option<f64> {
+            match self
+                .read_num(k, self.text(k), scale(field))
+                .map(|v| v.as_f64())
+            {
+                Ok(Some(x)) if x > 0.0 => Some(x),
+                Ok(Some(_)) => {
+                    self.fail(&field.label, k, &format!("the {what} must be above 0"));
+                    None
+                }
+                Ok(None) => {
+                    self.fail(&field.label, k, "not a number");
+                    None
+                }
+                Err(e) => {
+                    self.fail(&field.label, k, &e);
+                    None
+                }
+            }
+        };
+        let d = read(&keys[1], "diameter");
+        let len = read(&keys[2], "length");
+        let i = match axis.as_str() {
+            "x" => 0,
+            "y" => 1,
+            "z" => 2,
+            _ => {
+                self.fail(CYLINDER_AXIS, &ak, "required: choose X, Y or Z");
+                return;
+            }
+        };
+        let centre = match around {
+            Around::Part(b) => [0, 1, 2].map(|k| (b.min[k] + b.max[k]) / 2.0),
+            Around::NoPart => {
+                let c = old.as_ref().and_then(|c| c.get("center"));
+                [0, 1, 2].map(|k| {
+                    c.and_then(|c| c.get(k))
+                        .and_then(Value::as_f64)
+                        .unwrap_or(0.0)
+                })
+            }
+            Around::Unknown(why) => {
+                self.fail(
+                    CYLINDER_AXIS,
+                    &ak,
+                    &format!("the part's box is not known: {why}"),
+                );
+                return;
+            }
+        };
+        let (Some(d), Some(len)) = (d, len) else {
+            return;
+        };
+        // An axis left as loaded keeps its own vector; a new one is the positive unit vector.
+        let vector = match old.as_ref().and_then(|c| c.get("axis")) {
+            Some(a) if !self.touched(&ak) => a.clone(),
+            _ => {
+                let mut u = [0.0; 3];
+                u[i] = 1.0;
+                Value::Array(u.into_iter().map(number).collect())
+            }
+        };
+        set(out, &format!("{key}/axis"), vector);
+        set(
+            out,
+            &format!("{key}/center"),
+            Value::Array(centre.into_iter().map(round_number).collect()),
+        );
+        set(out, &format!("{key}/radius"), number(d / 2.0));
+        set(out, &format!("{key}/length"), number(len));
+    }
+
     fn fail(&mut self, label: &str, key: &str, message: &str) {
         if self.text(key).is_empty() {
             self.missing.insert(key.to_owned(), label.to_owned());
@@ -1474,6 +1591,22 @@ impl Form {
         }
         if let Some((k, _)) = self.sized_key(pointer) {
             return Some(k);
+        }
+        for b in &self.cylinders {
+            let at = |end: &str| {
+                pointer
+                    .strip_prefix(b.as_str())
+                    .is_some_and(|r| r.starts_with(end))
+            };
+            if at("/radius") {
+                return Some(format!("{b}/size/0"));
+            }
+            if at("/length") {
+                return Some(format!("{b}/size/1"));
+            }
+            if at("/axis") || at("/center") {
+                return Some(format!("{b}/axis"));
+            }
         }
         if self.values.contains_key(pointer) {
             return Some(pointer.to_owned());
@@ -1614,6 +1747,7 @@ impl Form {
                 let keys: Vec<String> = (0..3).map(|i| format!("{key}/size/{i}")).collect();
                 self.reset_keys(&keys);
             }
+            Kind::SizedCylinder { .. } => self.reset_keys(&cylinder_keys(key)),
             _ => self.reset_under(key),
         }
     }
@@ -2196,6 +2330,9 @@ impl Form {
                 }
             }
             Kind::SizedBox { around } => self.sized_ui(ui, salt, field, &key, hint, around),
+            Kind::SizedCylinder { around } => {
+                self.cylinder_ui(ui, salt, field, &key, hint, around);
+            }
             Kind::List { item, fields } => {
                 let (name, _) = theme::split_unit(&field.label);
                 let note = self.list_note(&key, item);
@@ -2297,6 +2434,79 @@ impl Form {
                 }
             }
         }
+        theme::hint(ui, stock_size::around_text(around, self.units));
+    }
+
+    /// Sized cylinder `key` ([`Kind::SizedCylinder`]): its axis from X, Y and Z, its diameter
+    /// and length side by side, and under them what the part's box is. A loaded axis along
+    /// none of X, Y and Z is shown as it is, with why it is not edited here.
+    fn cylinder_ui(
+        &mut self,
+        ui: &mut Ui,
+        salt: &str,
+        field: &Field,
+        key: &str,
+        hint: Option<&str>,
+        around: &Around,
+    ) {
+        let ak = format!("{key}/axis");
+        let current = self.text(&ak).to_owned();
+        if current == "other" {
+            let v = self.source.pointer(key).cloned().unwrap_or(Value::Null);
+            let row = FieldRow::new(CYLINDER_AXIS)
+                .error(Some("⚠ along none of X, Y and Z: not editable here"));
+            theme::field_row(ui, row, |ui, _| {
+                ui.label(format!(
+                    "axis {}, centre {}, radius {}, length {}",
+                    v["axis"], v["center"], v["radius"], v["length"]
+                ));
+            });
+            theme::hint(
+                ui,
+                "Round stock along another axis needs rotary work (roadmap M6). It stays as the \
+                 file has it; choose another stock shape to change it.",
+            );
+            return;
+        }
+        let mut chosen = current.clone();
+        let options: Vec<(String, &str)> = ["x", "y", "z"]
+            .into_iter()
+            .zip(["Along X", "Along Y", "Along Z"])
+            .map(|(n, w)| (n.to_owned(), w))
+            .collect();
+        let shown = options
+            .iter()
+            .find(|(n, _)| *n == current)
+            .map_or("choose one", |(_, w)| *w);
+        let error = self.error_text(&ak);
+        let note = self.note(&ak, |was| was.to_uppercase());
+        let mut row = FieldRow::new(CYLINDER_AXIS)
+            .error(error.as_deref())
+            .required(true)
+            .changed(note.as_deref());
+        row.tooltip = Some(
+            "The cylinder's axis, along X, Y or Z of the job frame; its centre is over the \
+             centre of the part's box, its length along the axis.",
+        );
+        let r = theme::field_row(ui, row, |ui, w| {
+            combo(
+                ui,
+                &format!("{salt}{ak}"),
+                CYLINDER_AXIS,
+                shown,
+                w,
+                &options,
+                &mut chosen,
+            )
+        });
+        let r = describe(ui, r, note.as_deref(), field);
+        self.take_focus(&ak, &r);
+        if chosen != current {
+            self.values.insert(ak.clone(), chosen);
+            self.left = true;
+        }
+        let keys = cylinder_keys(key);
+        self.parts_ui(ui, field, hint, true, &["diameter", "length"], &keys[1..]);
         theme::hint(ui, stock_size::around_text(around, self.units));
     }
 
@@ -2502,6 +2712,41 @@ fn without_hints(fields: &[Field]) -> Vec<Field> {
             f
         })
         .collect()
+}
+
+/// The label of a [`Kind::SizedCylinder`]'s axis choice (M2h.6).
+pub(crate) const CYLINDER_AXIS: &str = "Cylinder axis";
+
+/// The value keys of sized cylinder `key`: its axis, diameter and length.
+fn cylinder_keys(key: &str) -> [String; 3] {
+    [
+        format!("{key}/axis"),
+        format!("{key}/size/0"),
+        format!("{key}/size/1"),
+    ]
+}
+
+/// The name of the job frame's axis `a` lies along (`x`, `y` or `z`, either sense), if any.
+fn cylinder_axis(a: &Value) -> Option<&'static str> {
+    let c: Vec<f64> = a
+        .as_array()?
+        .iter()
+        .map(Value::as_f64)
+        .collect::<Option<_>>()?;
+    let [x, y, z] = c.as_slice() else {
+        return None;
+    };
+    match (*x != 0.0, *y != 0.0, *z != 0.0) {
+        (true, false, false) => Some("x"),
+        (false, true, false) => Some("y"),
+        (false, false, true) => Some("z"),
+        _ => None,
+    }
+}
+
+/// `x` rounded to the stock's grid ([`stock_size::GRID`]), as a JSON number.
+fn round_number(x: f64) -> Value {
+    number((x / stock_size::GRID).round() * stock_size::GRID)
 }
 
 /// The tooltip of a [`Kind::SizedBox`]'s placement choices.
