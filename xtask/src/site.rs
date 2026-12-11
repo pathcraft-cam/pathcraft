@@ -1128,7 +1128,11 @@ pub fn dialect_facts(d: &Dialect) -> Vec<(String, String)> {
                         Wrap::Shortest => "the shorter way",
                         Wrap::Signed => "the sign as the direction",
                     },
-                    if *inverse_time { "verified" } else { "not verified" }
+                    if *inverse_time {
+                        "verified"
+                    } else {
+                        "not verified"
+                    }
                 ),
             },
         ),
