@@ -373,11 +373,16 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
     };
     let (base, vertex, check, arc) = (new(&base_c)?, new(&vertex_c)?, new(&check_c)?, new(&arc_c)?);
     let needle = new(&shape(0.5 * narrow::NEEDLE_D, 0.0))?;
+    // The slope region's reach is the footprint of the cutter whose boundary the loops lie on,
+    // and one margin more for rounding: beside a vertical wall (90°, in every range that reaches
+    // 90°) the contact lies on the footprint's rim, and the loop two margins outside the base
+    // cutter's contour (the module note), so a reach of the base radius alone held no loop
+    // around a vertical wall.
     let region = match &w.slope {
         Some(s) => Some(SlopeRegion::new(
             part,
             s,
-            base_r,
+            base_r + 3.0 * margin,
             &format!("{op}/kind/waterline/slope"),
         )?),
         None => None,

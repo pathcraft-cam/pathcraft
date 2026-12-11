@@ -887,6 +887,57 @@ fn a_slope_limit_keeps_the_levels_whose_loops_reach_steep_facets() {
     assert_eq!(e.code, code::NOTHING_TO_CUT, "{e:?}");
 }
 
+#[test]
+fn a_slope_limit_up_to_vertical_keeps_the_loops_around_vertical_walls() {
+    // A box: its walls are vertical, 90° by D53 and so in every range that reaches 90°. A
+    // cutter beside a vertical wall touches it on the rim of its footprint, and its loop lies
+    // up to two wall margins outside the exact contour (the module note), so a region of
+    // exactly the cutter's radius left every such loop out: the walls stayed unfinished, or the
+    // operation was `nothing_to_cut`.
+    let mut b = Builder::default();
+    cuboid(&mut b, v3(-10.0, -10.0, 0.0), v3(10.0, 10.0, 10.0));
+    let part = b.mesh();
+    for (cutter, a) in [
+        (Cutter::Flat { d: 6.0 }, None),
+        (Cutter::Flat { d: 6.0 }, Some(0.3)),
+        (Cutter::Ball { d: 6.0 }, None),
+        (Cutter::Bull { d: 6.0, r: 1.0 }, None),
+    ] {
+        let heights = Heights {
+            allowance_xy: a,
+            allowance_z: a,
+            ..step(2.0)
+        };
+        let c = ctx(stock(20.0, 10.0), cutter, heights);
+        let full = super::plan(&Waterline::default(), &c, &part).unwrap();
+        for min in [0.0, 45.0, 90.0] {
+            let steep = Waterline {
+                slope: Some(Slope {
+                    min_deg: Some(min),
+                    max_deg: None,
+                }),
+                ..Waterline::default()
+            };
+            let p = super::plan(&steep, &c, &part).unwrap();
+            assert_eq!(p.toolpath.chains.len(), full.toolpath.chains.len(), "{min}");
+            for (kept, all) in p.toolpath.chains.iter().zip(&full.toolpath.chains) {
+                assert_eq!(kept.points, all.points, "{min}");
+            }
+        }
+        // A range that ends below vertical holds only the top (0°): the walls' loops go.
+        let shallow = Waterline {
+            slope: Some(Slope {
+                min_deg: None,
+                max_deg: Some(45.0),
+            }),
+            ..Waterline::default()
+        };
+        if let Ok(p) = super::plan(&shallow, &c, &part) {
+            assert!(p.toolpath.chains.len() <= full.toolpath.chains.len());
+        }
+    }
+}
+
 // ---- Several cores (M2e.12) ----
 
 #[test]
