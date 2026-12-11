@@ -577,7 +577,15 @@ pub fn post(input: &PostInput<'_>) -> Result<Vec<PostedFile>, PostError> {
 pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
     let d = input.dialect;
     let m = input.machine;
-    pathcraft_ir::validate(input.program, input.start).map_err(|errs| {
+    let rotary: Vec<&str> = m
+        .axes
+        .iter()
+        .filter_map(|a| match a {
+            pathcraft_job::Axis::Rotary { name, .. } => Some(name.as_str()),
+            pathcraft_job::Axis::Linear { .. } => None,
+        })
+        .collect();
+    pathcraft_ir::validate_with_joints(input.program, input.start, &rotary).map_err(|errs| {
         let e = errs.into_iter().next();
         PostError {
             code: e.as_ref().map_or(code::INVALID_IR, |e| e.code),
