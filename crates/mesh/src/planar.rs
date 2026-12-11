@@ -15,7 +15,11 @@
 //! an unwelded mesh (an STL's) share their edges. Triangles of no area (or with two corners on
 //! one point) belong to no group. The seeds are taken by area, largest first, ties by index; a
 //! seed's group takes every triangle reachable across shared edges whose normal is within
-//! [`FACE_ANGLE_DEG`] of the seed's and that no earlier group took.
+//! [`FACE_ANGLE_DEG`] of the seed's and that no earlier group took. Only an edge of exactly two
+//! triangles joins them: an edge of more (a non-manifold edge, two solids touching along it, or
+//! a hostile fan of thousands) is a boundary, crossed by neither the growth nor the smooth-edge
+//! test, so the work stays linear in the triangles whatever the mesh (the lead's review of
+//! M2h.8).
 //!
 //! **Curved.** A group is a facet of a curved surface ([`PlanarFace::curved`]) when it has a
 //! smooth edge to another group of at least [`NEIGHBOUR_SHARE`] of its own area. A cylinder's
@@ -43,8 +47,9 @@
 //! [`curved`]: PlanarFace::curved
 //!
 //! **Hostile input** (AGENTS.md rule 3). A [`crate::Mesh`] has finite coordinates and valid
-//! indices; the work is a loop over a work list, each triangle taken once (no recursion), and
-//! its memory is linear in the triangles. The caller bounds the mesh's size (a UI thread's
+//! indices; the work is a loop over a work list, each triangle taken once (no recursion), each
+//! edge looked at a bounded number of times (non-manifold edges are boundaries), and its memory
+//! is linear in the triangles. The caller bounds the mesh's size (a UI thread's
 //! budget); nothing here panics or indexes unchecked.
 //!
 //! Rule 7: a normal is a direction in the mesh's frame; nothing here knows a tool axis.
@@ -167,7 +172,11 @@ pub fn planar_faces(mesh: &crate::Mesh) -> PlanarFaces {
             area += *a;
             members.push(*index);
             for (p, q) in [(c[0], c[1]), (c[1], c[2]), (c[2], c[0])] {
-                for &j in edges.get(&(p.min(q), p.max(q))).into_iter().flatten() {
+                // Only across a manifold edge (two triangles); see the module docs.
+                let across = edges
+                    .get(&(p.min(q), p.max(q)))
+                    .filter(|list| list.len() == 2);
+                for &j in across.into_iter().flatten() {
                     let free = region_of.get(j).is_some_and(|r| r.is_none());
                     let near = tris.get(j).is_some_and(|u| u.2.dot(seed_n) >= cos_face);
                     if free && near {
@@ -198,7 +207,7 @@ pub fn planar_faces(mesh: &crate::Mesh) -> PlanarFaces {
     // of a curved surface.
     let cos_smooth = m::cos(m::deg_to_rad(SMOOTH_ANGLE_DEG));
     let mut curved = vec![false; regions.len()];
-    for list in edges.values() {
+    for list in edges.values().filter(|list| list.len() == 2) {
         for (k, &i) in list.iter().enumerate() {
             for &j in list.iter().skip(k + 1) {
                 let (Some(Some(ri)), Some(Some(rj))) = (region_of.get(i), region_of.get(j)) else {
@@ -304,6 +313,54 @@ mod tests {
         // Opposite triangles of one face fall in it together.
         assert_eq!(f.of_triangle[0], f.of_triangle[1]);
         assert_ne!(f.of_triangle[0], f.of_triangle[2]);
+    }
+
+    /// A fan of 4 000 triangles on one edge (hostile: each pair would be looked at) returns at
+    /// once, each triangle in a face; two cubes that share an edge keep their twelve faces apart.
+    #[test]
+    fn a_non_manifold_edge_is_a_boundary() {
+        let n = 4_000u32;
+        let mut vs = vec![v(0.0, 0.0, 0.0), v(0.0, 0.0, 1.0)];
+        let mut ts = Vec::new();
+        for k in 0..n {
+            let a = 2.0 * m::PI * f64::from(k) / f64::from(n);
+            vs.push(v(m::cos(a), m::sin(a), 0.5));
+            ts.push([0, 1, k + 2]);
+        }
+        let fan = Mesh::new(vs, ts).unwrap();
+        let f = planar_faces(&fan);
+        assert!(f.of_triangle.iter().all(Option::is_some));
+        assert!(f.faces.iter().all(|x| x.triangles.len() == 1));
+        // Cube A [0,1]³ and cube B [1,2]×[1,2]×[0,1] share the edge x = y = 1.
+        let cube = |o: Vec3, vs: &mut Vec<Vec3>, ts: &mut Vec<[u32; 3]>| {
+            let base = vs.len() as u32;
+            for k in 0..8u32 {
+                let b = |i: u32| if k & (1 << i) != 0 { 1.0 } else { 0.0 };
+                vs.push(o + v(b(0), b(1), b(2)));
+            }
+            for t in [
+                [0, 2, 3],
+                [0, 3, 1],
+                [4, 5, 7],
+                [4, 7, 6],
+                [0, 1, 5],
+                [0, 5, 4],
+                [2, 6, 7],
+                [2, 7, 3],
+                [0, 4, 6],
+                [0, 6, 2],
+                [1, 3, 7],
+                [1, 7, 5],
+            ] {
+                ts.push(t.map(|i| base + i));
+            }
+        };
+        let (mut vs, mut ts) = (Vec::new(), Vec::new());
+        cube(v(0.0, 0.0, 0.0), &mut vs, &mut ts);
+        cube(v(1.0, 1.0, 0.0), &mut vs, &mut ts);
+        let f = planar_faces(&Mesh::new(vs, ts).unwrap());
+        assert_eq!(f.faces.len(), 12);
+        assert!(f.faces.iter().all(|x| x.triangles.len() == 2 && !x.curved));
     }
 
     /// A 64-sided cylinder: its two ends are faces, its 64 flats curved; 8 sides are faces.
