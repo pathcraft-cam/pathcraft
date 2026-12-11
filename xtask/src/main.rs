@@ -1955,6 +1955,12 @@ mod tests {
             "M2h.14: the waterline's order field (shared change)",
             "M2h.14 without a colon",
             "M2h.14x: not an ID",
+            " M2h.14: leading space",
+            "m2h.14: lower case",
+            "M2H.14: capital letter",
+            "M2hh.14: two letters",
+            "M2h.: no number",
+            "[M2h.14]: brackets",
         ] {
             assert_eq!(event_package(&event(title)), None, "{title}");
         }

@@ -277,13 +277,14 @@ fn side_package(side: &str) -> Option<String> {
         })
 }
 
-/// The package a pull request's title names (`Mn.k: …`); `None` for a shared change, a `chore:`
-/// or a `Dn:` title.
+/// The package a pull request's title names: the title starts with exactly `M<digits>[a-z].<digits>:`
+/// (`^(M\d+[a-z]?\.\d+):`). `None` for anything else, a shared change, a `chore:` or a `Dn:`
+/// title; the title is untrusted input and nothing else of it is used.
 pub fn title_package(title: &str) -> Option<String> {
     if shared_change(title) {
         return None;
     }
-    package_id(title.trim())
+    package_id(title)
         .filter(|(_, _, tail)| tail.starts_with(':'))
         .map(|(_, id, _)| id)
 }
