@@ -190,6 +190,17 @@
           "description": "Turns about the line through `pivot` (machine coordinates) along `dir`, positive by the\nright-hand rule.",
           "type": "object",
           "properties": {
+            "body": {
+              "description": "The unit's housing and tailstock as a keep-out in machine coordinates (D44), which\ndoes not turn with the part. Default: none.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FixtureShape"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "dir": {
               "type": "array",
               "items": {
@@ -228,6 +239,10 @@
             },
             "range": {
               "$ref": "#/$defs/RotaryRange"
+            },
+            "removable": {
+              "description": "The axis is a unit that can be taken off the table (D44): a setup says whether it is\nmounted (`rotary_mounted`). Default: false.",
+              "type": "boolean"
             }
           },
           "additionalProperties": false,
@@ -278,6 +293,47 @@
     "DialectOverrides": {
       "type": "object",
       "additionalProperties": false
+    },
+    "FixtureShape": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "box": {
+              "type": "object",
+              "properties": {
+                "max": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "format": "double"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3
+                },
+                "min": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "format": "double"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "min",
+                "max"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "box"
+          ]
+        }
+      ]
     },
     "Kinematics": {
       "description": "The serial chain (architecture §5.1), each side ordered from the machine base outwards.\nLinear axes are listed on the tool side by G-code convention.",

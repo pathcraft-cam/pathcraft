@@ -2,7 +2,15 @@
 //!
 //! Coordinates are in the setup's workpiece frame, mm. Every position is a `Pose` (tip plus tool
 //! axis); the IR never holds joint values, units, dialect words or line numbers. `validate`
-//! checks the invariants of §4 and rejects what v1 cannot machine with `unsupported_axis_mode`.
+//! checks the invariants of §4 and rejects what this build cannot machine with
+//! `unsupported_axis_mode`.
+//!
+//! **Indexed work** (architecture §12.1). An `Indexed` block changes its tool axis only through
+//! `Item::Reorient`, which the post writes as a rotation on the clearance surface; between
+//! reorientations every move keeps the axis, and arcs lie normal to it. Hints name the
+//! machine's rotary joints (`validate_with_joints`). `Simultaneous` blocks are refused until M7.
+//! [`Program::moved`] carries a program into another frame (the operation frame of an index
+//! position and back).
 //!
 //! **Laser work.** `Item::Laser` puts a laser in the cutter's place until the next tool change,
 //! arms it and disarms it again. A laser's feed moves are `MoveKind::Beam`s with their power,
@@ -22,6 +30,7 @@
     clippy::unimplemented
 )]
 
+use pathcraft_geom::Iso3;
 use pathcraft_geom::Pose;
 use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec3;
@@ -224,11 +233,25 @@ pub const ARC_RADIUS_TOL: f64 = 1e-6;
 /// Tolerance for comparing unit vectors component-wise.
 const AXIS_TOL: f64 = 1e-12;
 
-/// Checks the invariants of architecture §4. `start` is the setup's start pose on its clearance
-/// surface. Returns every problem found.
+/// Checks the invariants of architecture §4 for a machine without rotary joints: every hint is
+/// an error. `start` is the setup's start pose on its clearance surface. Returns every problem
+/// found.
 pub fn validate(program: &Program, start: Pose) -> Result<(), Vec<IrError>> {
+    validate_with_joints(program, start, &[])
+}
+
+/// [`validate`] for a machine whose rotary joints are named `joints`: a hint in an `Indexed`
+/// block must name one of them with a finite angle.
+pub fn validate_with_joints(
+    program: &Program,
+    start: Pose,
+    joints: &[&str],
+) -> Result<(), Vec<IrError>> {
     let mut errs = Vec::new();
     let mut from = start;
+    // The pose after a reorientation has no known tip in the workpiece frame (the part turned
+    // under it), so the next motion must not be an arc measured from it.
+    let mut reoriented = false;
     let mut tool = false;
     let mut spindle_on = false;
     // A laser item puts the laser in the cutter's place until the next tool change; armed, its
@@ -245,17 +268,16 @@ pub fn validate(program: &Program, start: Pose) -> Result<(), Vec<IrError>> {
                 message,
             });
         };
-        // v1 machines in 3 axes: a fixed +Z axis, nothing else (architecture §12).
-        if block.axis_mode != AxisMode::Fixed {
+        // Fixed blocks hold +Z, Indexed ones turn by Reorient (M6); simultaneous work is M7's
+        // (architecture §12).
+        if block.axis_mode == AxisMode::Simultaneous {
             err(
                 0,
                 code::UNSUPPORTED_AXIS_MODE,
-                format!(
-                    "axis mode {:?} is not implemented yet (roadmap M6, M7)",
-                    block.axis_mode
-                ),
+                "axis mode Simultaneous is not implemented yet (roadmap M7)".to_owned(),
             );
         }
+        let indexed = block.axis_mode == AxisMode::Indexed;
         for (i, item) in block.items.iter().enumerate() {
             match item {
                 Item::ToolChange { tool: id, number } => {
@@ -319,11 +341,32 @@ pub fn validate(program: &Program, start: Pose) -> Result<(), Vec<IrError>> {
                         );
                     }
                 }
-                Item::Reorient { .. } => err(
-                    i,
-                    code::UNSUPPORTED_AXIS_MODE,
-                    "reorientation is not implemented yet (roadmap M6)".to_owned(),
-                ),
+                Item::Reorient { axis, hint } => {
+                    if !indexed {
+                        err(
+                            i,
+                            code::UNSUPPORTED_AXIS_MODE,
+                            format!(
+                                "a reorientation in a {:?} block (only Indexed blocks turn the \
+                                 axis this way)",
+                                block.axis_mode
+                            ),
+                        );
+                    }
+                    if !axis.get().is_finite() {
+                        err(
+                            i,
+                            code::INVALID_IR,
+                            format!("reorientation axis {} is not finite", axis.get()),
+                        );
+                    } else {
+                        from = Pose::new(from.p, *axis);
+                    }
+                    for e in check_hints(hint, joints) {
+                        err(i, code::INVALID_IR, e);
+                    }
+                    reoriented = true;
+                }
                 Item::Move(m) => {
                     match (m.kind, laser_head) {
                         // A laser moves without a spindle; its rapids never burn.
@@ -352,10 +395,17 @@ pub fn validate(program: &Program, start: Pose) -> Result<(), Vec<IrError>> {
                             }
                         }
                     }
-                    for e in check_move(m, from) {
-                        err(i, e.0, e.1);
+                    if indexed {
+                        for e in check_indexed_move(m, from, reoriented, joints) {
+                            err(i, e.0, e.1);
+                        }
+                    } else {
+                        for e in check_move(m, from) {
+                            err(i, e.0, e.1);
+                        }
                     }
                     from = m.to;
+                    reoriented = false;
                 }
                 Item::Cycle(c) => {
                     if laser_head {
@@ -387,6 +437,7 @@ pub fn validate(program: &Program, start: Pose) -> Result<(), Vec<IrError>> {
     if errs.is_empty() { Ok(()) } else { Err(errs) }
 }
 
+/// A move of a `Fixed` block: the axis +Z, no hints.
 fn check_move(m: &Move, from: Pose) -> Vec<(&'static str, String)> {
     let mut e = Vec::new();
     if !m.to.p.is_finite() {
@@ -402,9 +453,77 @@ fn check_move(m: &Move, from: Pose) -> Vec<(&'static str, String)> {
     if !m.hint.is_empty() {
         e.push((
             code::UNSUPPORTED_AXIS_MODE,
-            "joint hints need rotary axes (roadmap M6)".to_owned(),
+            "joint hints need an Indexed block (roadmap M6)".to_owned(),
         ));
     }
+    e.extend(check_motion(m, from));
+    e
+}
+
+/// A move of an `Indexed` block: the axis of the last reorientation (or the block's start),
+/// hints naming known joints, no arc straight after a reorientation.
+fn check_indexed_move(
+    m: &Move,
+    from: Pose,
+    reoriented: bool,
+    joints: &[&str],
+) -> Vec<(&'static str, String)> {
+    let mut e = Vec::new();
+    if !m.to.p.is_finite() {
+        e.push((code::INVALID_IR, format!("target {} is not finite", m.to.p)));
+        return e;
+    }
+    if !m.to.axis.approx_eq(from.axis, AXIS_TOL) {
+        e.push((
+            code::INVALID_IR,
+            format!(
+                "tool axis {} differs from {}: an Indexed block turns the axis only by a \
+                 reorientation",
+                m.to.axis.get(),
+                from.axis.get()
+            ),
+        ));
+    }
+    for h in check_hints(&m.hint, joints) {
+        e.push((code::INVALID_IR, h));
+    }
+    if reoriented && matches!(m.shape, Shape::Arc { .. }) {
+        e.push((
+            code::INVALID_IR,
+            "an arc straight after a reorientation (its start is not known in the workpiece \
+             frame)"
+                .to_owned(),
+        ));
+        return e;
+    }
+    e.extend(check_motion(m, from));
+    e
+}
+
+fn check_hints(hints: &[JointHint], joints: &[&str]) -> Vec<String> {
+    hints
+        .iter()
+        .filter_map(|h| {
+            if !joints.contains(&h.joint.as_str()) {
+                Some(format!(
+                    "hint for joint {:?}, which is not a rotary joint of the machine",
+                    h.joint
+                ))
+            } else if !h.deg.is_finite() {
+                Some(format!(
+                    "hint {} for joint {} is not finite",
+                    h.deg, h.joint
+                ))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// Feed, power and arc checks shared by every axis mode.
+fn check_motion(m: &Move, from: Pose) -> Vec<(&'static str, String)> {
+    let mut e = Vec::new();
     match m.kind {
         MoveKind::Rapid => {}
         MoveKind::Feed { f, .. } => {
@@ -483,9 +602,98 @@ fn check_cycle(c: &DrillCycle) -> Vec<String> {
     e
 }
 
+impl Program {
+    /// The program carried into another frame by the rigid motion `by`: every position, arc
+    /// centre, arc normal and tool axis is mapped, and a drill cycle's heights along the tool
+    /// axis shift by the motion's translation along the (mapped) axis. `start_axis` is the tool
+    /// axis before the first item (the setup's start pose). Hints are joint angles, which no
+    /// frame changes. A non-finite motion is an error.
+    pub fn moved(&self, by: &Iso3, start_axis: UnitVec3) -> Result<Program, IrError> {
+        let bad = |block: usize, item: usize, message: String| IrError {
+            code: code::INVALID_IR,
+            block,
+            item,
+            op_id: self
+                .blocks
+                .get(block)
+                .map(|b| b.source.op_id.clone())
+                .unwrap_or_default(),
+            message,
+        };
+        let finite = by.trans.is_finite() && by.rot.0.iter().flatten().all(|x| x.is_finite());
+        if !finite {
+            return Err(bad(0, 0, "the frame motion is not finite".to_owned()));
+        }
+        let mut axis = start_axis;
+        let mut blocks = Vec::with_capacity(self.blocks.len());
+        for (b, block) in self.blocks.iter().enumerate() {
+            let turn = |item: usize, v: UnitVec3| {
+                UnitVec3::new(by.vector(v.get()))
+                    .ok_or_else(|| bad(b, item, format!("direction {} maps to zero", v.get())))
+            };
+            let mut items = Vec::with_capacity(block.items.len());
+            for (i, item) in block.items.iter().enumerate() {
+                let moved = match item {
+                    Item::Move(m) => {
+                        axis = m.to.axis;
+                        let shape = match m.shape {
+                            Shape::Line => Shape::Line,
+                            Shape::Arc {
+                                center,
+                                normal,
+                                ccw,
+                                turns,
+                            } => Shape::Arc {
+                                center: by.point(center),
+                                normal: turn(i, normal)?,
+                                ccw,
+                                turns,
+                            },
+                        };
+                        Item::Move(Move {
+                            kind: m.kind,
+                            shape,
+                            to: Pose::new(by.point(m.to.p), turn(i, m.to.axis)?),
+                            hint: m.hint.clone(),
+                        })
+                    }
+                    Item::Reorient { axis: a, hint } => {
+                        axis = *a;
+                        Item::Reorient {
+                            axis: turn(i, *a)?,
+                            hint: hint.clone(),
+                        }
+                    }
+                    Item::Cycle(c) => {
+                        let shift = by.trans.dot(turn(i, axis)?.get());
+                        Item::Cycle(DrillCycle {
+                            holes: c.holes.iter().map(|&h| by.point(h)).collect(),
+                            r_plane: c.r_plane + shift,
+                            depth: c.depth + shift,
+                            ..c.clone()
+                        })
+                    }
+                    other => other.clone(),
+                };
+                items.push(moved);
+            }
+            blocks.push(Block {
+                source: block.source.clone(),
+                axis_mode: block.axis_mode,
+                items,
+            });
+        }
+        Ok(Program {
+            setup: self.setup.clone(),
+            blocks,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pathcraft_geom::m;
 
     fn at(x: f64, y: f64, z: f64) -> Pose {
         Pose::new(Vec3::new(x, y, z), UnitVec3::Z)
@@ -601,10 +809,10 @@ mod tests {
     }
 
     #[test]
-    fn multi_axis_content_is_unsupported() {
+    fn multi_axis_content_outside_indexed_blocks_is_unsupported() {
         assert_eq!(
             codes(&program(head(), AxisMode::Indexed)),
-            vec!["unsupported_axis_mode"]
+            Vec::<&str>::new()
         );
         assert_eq!(
             codes(&program(head(), AxisMode::Simultaneous)),
@@ -638,6 +846,204 @@ mod tests {
         assert_eq!(
             codes(&program(items, AxisMode::Fixed)),
             vec!["unsupported_axis_mode"]
+        );
+    }
+
+    fn y(x: f64, y: f64, z: f64) -> Pose {
+        Pose::new(Vec3::new(x, y, z), UnitVec3::Y)
+    }
+
+    fn hint(deg: f64) -> Vec<JointHint> {
+        vec![JointHint {
+            joint: "A".into(),
+            deg,
+        }]
+    }
+
+    fn reorient(axis: UnitVec3, deg: f64) -> Item {
+        Item::Reorient {
+            axis,
+            hint: hint(deg),
+        }
+    }
+
+    fn arc(center: Vec3, normal: UnitVec3, to: Pose) -> Item {
+        Item::Move(Move {
+            kind: MoveKind::Feed {
+                f: 500.0,
+                class: FeedClass::Cut,
+            },
+            shape: Shape::Arc {
+                center,
+                normal,
+                ccw: true,
+                turns: 0,
+            },
+            to,
+            hint: vec![],
+        })
+    }
+
+    /// Two faces of a part on a 4th axis about X: +Z, then +Y after A = 90 (architecture
+    /// §12.1), and back.
+    fn two_faces() -> Vec<Item> {
+        let mut items = head();
+        items.extend([
+            rapid(at(0.0, 0.0, 30.0)),
+            feed(at(0.0, 0.0, 10.0)),
+            feed(at(10.0, 0.0, 10.0)),
+            rapid(at(10.0, 0.0, 30.0)),
+            reorient(UnitVec3::Y, 90.0),
+            rapid(y(10.0, 30.0, 0.0)),
+            feed(y(10.0, 10.0, 0.0)),
+            arc(Vec3::new(15.0, 10.0, 0.0), UnitVec3::Y, y(20.0, 10.0, 0.0)),
+            arc(Vec3::new(15.0, 10.0, 0.0), -UnitVec3::Y, y(10.0, 10.0, 0.0)),
+            Item::Move(Move {
+                kind: MoveKind::Rapid,
+                shape: Shape::Line,
+                to: y(10.0, 30.0, 0.0),
+                hint: hint(90.0),
+            }),
+            reorient(UnitVec3::Z, 360.0),
+            rapid(at(0.0, 0.0, 30.0)),
+        ]);
+        items
+    }
+
+    fn indexed_codes(items: Vec<Item>) -> Vec<&'static str> {
+        validate_with_joints(
+            &program(items, AxisMode::Indexed),
+            at(0.0, 0.0, 30.0),
+            &["A"],
+        )
+        .err()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|e| e.code)
+        .collect()
+    }
+
+    #[test]
+    fn an_indexed_block_turns_its_axis_only_by_reorientation() {
+        assert_eq!(indexed_codes(two_faces()), Vec::<&str>::new());
+        // The axis changing on a move.
+        let mut items = two_faces();
+        items[13] = rapid(y(0.0, 30.0, 0.0));
+        assert_eq!(indexed_codes(items), vec!["invalid_ir"]);
+        // An arc whose normal is not along the current axis.
+        let mut items = two_faces();
+        items[9] = arc(Vec3::new(15.0, 10.0, 0.0), UnitVec3::Z, y(20.0, 10.0, 0.0));
+        assert_eq!(indexed_codes(items), vec!["invalid_ir"]);
+        // An arc straight after a reorientation has no known start.
+        let mut items = two_faces();
+        items[7] = arc(Vec3::new(15.0, 30.0, 0.0), UnitVec3::Y, y(20.0, 30.0, 0.0));
+        assert_eq!(indexed_codes(items), vec!["invalid_ir"]);
+        // The axis carries across blocks: a second Indexed block starts at +Y.
+        let mut p = program(two_faces()[..8].to_vec(), AxisMode::Indexed);
+        p.blocks.push(Block {
+            source: p.blocks[0].source.clone(),
+            axis_mode: AxisMode::Indexed,
+            items: vec![feed(y(15.0, 10.0, 0.0))],
+        });
+        assert_eq!(validate_with_joints(&p, at(0.0, 0.0, 30.0), &["A"]), Ok(()));
+        p.blocks[1].items = vec![feed(at(15.0, 10.0, 0.0))];
+        assert!(validate_with_joints(&p, at(0.0, 0.0, 30.0), &["A"]).is_err());
+    }
+
+    #[test]
+    fn hints_name_known_rotary_joints() {
+        let messages = |items: Vec<Item>, joints: &[&str]| -> Vec<String> {
+            validate_with_joints(
+                &program(items, AxisMode::Indexed),
+                at(0.0, 0.0, 30.0),
+                joints,
+            )
+            .err()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| {
+                assert_eq!(e.code, code::INVALID_IR);
+                e.message
+            })
+            .collect()
+        };
+        // Without the machine's joints every hint is unknown: reorientation and move.
+        let m = messages(two_faces(), &[]);
+        assert_eq!(m.len(), 3, "{m:?}");
+        assert!(m.iter().all(|m| m.contains("not a rotary joint")), "{m:?}");
+        assert_eq!(
+            codes(&program(two_faces(), AxisMode::Indexed)),
+            vec!["invalid_ir"; 3]
+        );
+        assert_eq!(messages(two_faces(), &["B"]).len(), 3);
+        let mut items = two_faces();
+        items[6] = reorient(UnitVec3::Y, f64::NAN);
+        assert_eq!(
+            messages(items, &["A"]),
+            vec!["hint NaN for joint A is not finite".to_owned()]
+        );
+    }
+
+    #[test]
+    fn a_program_moves_between_frames() {
+        // The operation frame of A = 90 about X through (0, 10, -5), and back.
+        let by = Iso3::rotation_about(UnitVec3::X, Vec3::new(0.0, 10.0, -5.0), m::PI / 2.0);
+        let mut items = two_faces();
+        items.push(Item::Cycle(DrillCycle {
+            holes: vec![Vec3::new(1.0, 2.0, 0.0)],
+            r_plane: 2.0,
+            depth: -5.0,
+            peck: None,
+            dwell: None,
+            retract: CycleRetract::ToR,
+        }));
+        let p = program(items, AxisMode::Indexed);
+        let moved = p.moved(&by, UnitVec3::Z).unwrap();
+        // Every pose is mapped: (0, 0, 30) is (0, -10, 35) from the pivot, R_x(90) of that is
+        // (0, -35, -10), so (0, -25, -15).
+        let Item::Move(first) = &moved.blocks[0].items[2] else {
+            panic!("a move");
+        };
+        assert!((first.to.p - Vec3::new(0.0, -25.0, -15.0)).length() < 1e-12);
+        assert!(first.to.axis.approx_eq(-UnitVec3::Y, 1e-12));
+        // A cycle's heights along the axis shift by the translation along the mapped axis:
+        // the axis +Z maps to -Y, the translation is (0, 10, -5) - (0, 5, 10) = (0, 5, -15), so
+        // by -5.
+        let Some(Item::Cycle(c)) = moved.blocks[0].items.last() else {
+            panic!("a cycle");
+        };
+        assert!((c.r_plane - (-3.0)).abs() < 1e-12 && (c.depth - (-10.0)).abs() < 1e-12);
+        assert!((c.holes[0] - by.point(Vec3::new(1.0, 2.0, 0.0))).length() < 1e-12);
+        // The moved program is valid from the moved start, and moving back restores it.
+        let start = at(0.0, 0.0, 30.0);
+        let moved_start = Pose::new(
+            by.point(start.p),
+            UnitVec3::new(by.vector(start.axis.get())).unwrap(),
+        );
+        assert_eq!(validate_with_joints(&moved, moved_start, &["A"]), Ok(()));
+        let back = moved.moved(&by.inverse(), -UnitVec3::Y).unwrap();
+        assert_eq!(back.blocks.len(), p.blocks.len());
+        for (a, b) in back.blocks[0].items.iter().zip(&p.blocks[0].items) {
+            match (a, b) {
+                (Item::Move(a), Item::Move(b)) => {
+                    assert!((a.to.p - b.to.p).length() < 1e-9);
+                    assert!(a.to.axis.approx_eq(b.to.axis, 1e-12));
+                    assert_eq!(a.hint, b.hint);
+                }
+                (Item::Cycle(a), Item::Cycle(b)) => {
+                    assert!((a.r_plane - b.r_plane).abs() < 1e-9);
+                    assert!((a.depth - b.depth).abs() < 1e-9);
+                }
+                (a, b) => assert_eq!(std::mem::discriminant(a), std::mem::discriminant(b)),
+            }
+        }
+        // The identity changes nothing.
+        assert_eq!(p.moved(&Iso3::IDENTITY, UnitVec3::Z).unwrap(), p);
+        // A non-finite motion is an error, not a program of NaNs.
+        let nan = Iso3::translation(Vec3::new(f64::NAN, 0.0, 0.0));
+        assert_eq!(
+            p.moved(&nan, UnitVec3::Z).unwrap_err().code,
+            code::INVALID_IR
         );
     }
 

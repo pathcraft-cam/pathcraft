@@ -302,6 +302,8 @@ fn a_move_that_turns_a_rotary_joint_is_refused() {
         range: pathcraft_job::RotaryRange::Continuous(pathcraft_job::Continuous::Continuous),
         max_feed: 7200.0,
         max_accel: 3600.0,
+        removable: false,
+        body: None,
     });
     m.kinematics.part_side = vec!["A".into()];
     let mut items = head(1);
@@ -344,6 +346,35 @@ fn a_move_that_turns_a_rotary_joint_is_refused() {
         .ik(Pose::new(Vec3::ZERO, UnitVec3::X), &prev, &[])
         .unwrap_err();
     assert_eq!(e.code, "unsupported_axis_mode");
+}
+
+/// `ir::validate` accepts Indexed blocks (M6.5), but no dialect writes a rotation yet: the post
+/// still refuses the reorientation, with the machine's rotary joints known to the IR check.
+#[test]
+fn an_indexed_block_is_refused_at_its_reorientation() {
+    let mut items = head(1);
+    items.push(Item::Reorient {
+        axis: UnitVec3::Y,
+        hint: vec![],
+    });
+    let mut p = program(items);
+    p.blocks[0].axis_mode = AxisMode::Indexed;
+    assert_eq!(
+        run(&p, &machine(), &grbl()).unwrap_err().code,
+        "unsupported_axis_mode"
+    );
+    // A hint for a joint the machine lacks is not valid IR.
+    p.blocks[0].items.pop();
+    p.blocks[0].items.push(Item::Move(Move {
+        kind: MoveKind::Rapid,
+        shape: Shape::Line,
+        to: at(0.0, 0.0, 5.0),
+        hint: vec![pathcraft_ir::JointHint {
+            joint: "A".into(),
+            deg: 90.0,
+        }],
+    }));
+    assert_eq!(run(&p, &machine(), &grbl()).unwrap_err().code, "invalid_ir");
 }
 
 #[test]

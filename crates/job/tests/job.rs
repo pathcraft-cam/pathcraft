@@ -222,16 +222,25 @@ fn multi_axis_readiness_tool_axis_indexed() {
     );
 }
 
+/// Rotary setups validate in full since M6.3 (crates/job/tests/rotary.rs; planning them
+/// answers `unsupported_axis_mode`): on this 3-axis machine rotary workholding names an axis it
+/// lacks and keeps the plane, and a table setup has no cylinder clearance.
 #[test]
 fn multi_axis_readiness_rotary_workholding() {
     assert_eq!(
         errors(|v| v["setups"][0]["workholding"] = json!({ "rotary": { "joint": "A" } })),
-        one("unsupported_axis_mode", "/setups/0/workholding/rotary")
+        vec![
+            ("invalid_value", "/setups/0/clearance/plane".to_owned()),
+            (
+                "unknown_reference",
+                "/setups/0/workholding/rotary/joint".to_owned()
+            ),
+        ]
     );
     assert_eq!(
         errors(|v| v["setups"][0]["clearance"] =
             json!({ "cylinder": { "clearance_r": 30, "safe_r": 35 } })),
-        one("unsupported_axis_mode", "/setups/0/clearance/cylinder")
+        one("invalid_value", "/setups/0/clearance/cylinder")
     );
     assert_eq!(
         errors(

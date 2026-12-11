@@ -327,12 +327,17 @@ fn job_validate_locates_problems_in_the_file() {
         .invoke(&mut ctx, "job.validate", json!({ "path": "bad.json" }))
         .unwrap_err();
     assert_eq!(e.code, "invalid_job");
-    assert_eq!(e.diagnostics[0].code, "unsupported_axis_mode");
+    // The 3-axis machine has no axis A.
+    let d = e
+        .diagnostics
+        .iter()
+        .find(|d| d.code == "unknown_reference")
+        .expect("the missing joint");
     assert_eq!(
-        e.diagnostics[0].location,
+        d.location,
         Some(Location::File {
             path: "bad.json".into(),
-            pointer: Some("/setups/0/workholding/rotary".into()),
+            pointer: Some("/setups/0/workholding/rotary/joint".into()),
             line: None,
             column: None
         })

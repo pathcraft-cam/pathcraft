@@ -210,6 +210,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_strategys_rounding_bound_is_the_feed_checks() {
+        // A projected laser line keeps its Z moves within the feed check (M5.15).
+        assert_eq!(
+            pathcraft_strategy::laser::projected::ROUND,
+            crate::feed::ROUND
+        );
+    }
+
     fn params() -> LaserLinkParams {
         LaserLinkParams {
             op_pointer: "/setups/0/operations/0".into(),

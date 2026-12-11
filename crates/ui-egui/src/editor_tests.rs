@@ -672,8 +672,8 @@ fn the_job_tree_picks_the_active_setup() {
     assert_eq!(h.state().selected_setup(), Some("second"));
 }
 
-/// Profile and drill editors write every field they show; a multi-axis value the build cannot
-/// machine is the engine's `unsupported_axis_mode`, shown, not hidden by the UI.
+/// Profile and drill editors write every field they show; a rotary setup the engine refuses
+/// (here: an axis the machine lacks) is the engine's error, shown, not hidden by the UI.
 #[test]
 fn profile_drill_and_rotary_values_go_through_the_engine() {
     let mut h = ui(shell_with(files()));
@@ -741,8 +741,9 @@ fn profile_drill_and_rotary_values_go_through_the_engine() {
     click(&mut h, crate::editors::APPLY_PROPERTIES);
     assert_eq!(h.state().job().cloned(), before);
     let m = h.state().problem_lines();
+    // The 3-axis machine has no axis A (a rotary setup validates since M6.3).
     assert!(
-        m.iter().any(|l| l.contains("unsupported_axis_mode")),
+        m.iter().any(|l| l.contains("the machine has no axis A")),
         "{m:?}"
     );
 }

@@ -272,12 +272,22 @@ fn adaptive_clearing_sweeps_the_pocket_area() {
     assert_eq!(a, cut_area(&pocket(), &c).unwrap());
 }
 
-/// An M6 × 1 thread job (M5.45): a single-form thread mill, 10 mm deep, on `curves`.
+/// An M6 × 1 thread job (M5.45): a single-form thread mill, 10 mm deep, on `curves`; its
+/// crest's flat is a nut's root flat, P/8 ([`bolt_ctx`] has the bolt's).
 fn thread_ctx(curves: Vec<Polyline>) -> Context {
+    thread_ctx_with(curves, 0.125)
+}
+
+/// [`thread_ctx`] with the crest's flat of a bolt's root, P/4: the tool for an external thread.
+fn bolt_ctx(curves: Vec<Polyline>) -> Context {
+    thread_ctx_with(curves, 0.25)
+}
+
+fn thread_ctx_with(curves: Vec<Polyline>, crest_flat: f64) -> Context {
     let mut c = ctx(curves);
     c.tool.cutter = serde_json::from_value(serde_json::json!({
-        "kind": "thread_mill", "d": 4.8, "form_angle": 60, "crest_flat": 0.125, "teeth": 1,
-        "neck_d": 3.4, "neck_len": 12
+        "kind": "thread_mill", "d": 4.8, "form_angle": 60, "crest_flat": crest_flat,
+        "teeth": 1, "neck_d": 3.4, "neck_len": 12
     }))
     .unwrap();
     c.tool.center_cutting = false;
@@ -323,7 +333,7 @@ fn thread_milling_shades_the_ring_of_each_thread() {
         );
 
         // A 5.9 mm boss, at most the major diameter.
-        let c = thread_ctx(vec![circle(10.0, 10.0, 2.95)]);
+        let c = bolt_ctx(vec![circle(10.0, 10.0, 2.95)]);
         let a = cut_area(&thread("external", hand), &c).unwrap();
         assert!(inside(&a, v(10.0 + (minor / 2.0 + 2.95) / 2.0, 10.0)));
         assert!(!inside(&a, v(10.0 + minor / 2.0 - 0.05, 10.0)));

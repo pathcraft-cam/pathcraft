@@ -7,7 +7,7 @@
 //!   every `## Mn` milestone of `docs/roadmap.md` and no other. A State starts with `complete`,
 //!   `packages done`, `under way` or `not started`; a milestone that is `complete` or has its
 //!   `packages done` has every package done (a ✓ in its Done column or a merged pull request,
-//!   as `cargo xtask roadmap` counts them).
+//!   as `cargo xtask roadmap` counts them), and one that is `not started` has none done.
 //! - Open owner questions: the `Dn` in **(proposed, open: Dn)** markers, in the "Blocked by" lines
 //!   of `docs/roadmap.md`, in the "Blocked by" column of `ROADMAP.md` and in its "Owner questions
 //!   open" row are the same set, and that row's count matches it.
@@ -187,6 +187,19 @@ fn states(
                 "ROADMAP.md: M{} is `{known}` but {} not done (cargo xtask roadmap)",
                 m.key,
                 open.join(", ")
+            ));
+        }
+        let done: Vec<&str> = m
+            .packages
+            .iter()
+            .map(|p| p.id.as_str())
+            .filter(|id| !open.contains(id))
+            .collect();
+        if *known == "not started" && !done.is_empty() {
+            errs.push(format!(
+                "ROADMAP.md: M{} is `not started` but {} done (cargo xtask roadmap)",
+                m.key,
+                done.join(", ")
             ));
         }
     }
@@ -469,6 +482,36 @@ Per-package progress: `cargo xtask roadmap`.
             errs.iter().any(|e| e.contains("`packages done` but M1.2")),
             "{errs:?}"
         );
+    }
+
+    /// The other direction: a milestone `not started` has no package done, ticked or merged.
+    #[test]
+    fn a_milestone_not_started_with_a_package_done_fails() {
+        // M2.1 is ticked (✓ #7).
+        let summary = SUMMARY.replace("| M2 | UI | under way |", "| M2 | UI | not started |");
+        let errs = run(&summary, DETAIL, &[]);
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(
+            errs[0].contains("M2 is `not started` but M2.1 done"),
+            "{errs:?}"
+        );
+        // A merged pull request counts as done too: M1.1 is ticked, M1.2 merged.
+        let summary = SUMMARY.replace("| M1 | core | under way |", "| M1 | core | not started |");
+        let errs = run(&summary, DETAIL, &[]);
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("M1 is `not started` but M1.1 done")),
+            "{errs:?}"
+        );
+        let merged = BTreeMap::from([("M1.2".to_owned(), vec![9])]);
+        let errs = run_with(&summary, DETAIL, &[], &merged);
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("M1 is `not started` but M1.1, M1.2 done")),
+            "{errs:?}"
+        );
+        // A milestone without a package table (M4) stays `not started`.
+        assert!(!errs.iter().any(|e| e.contains("M4")), "{errs:?}");
     }
 
     #[test]

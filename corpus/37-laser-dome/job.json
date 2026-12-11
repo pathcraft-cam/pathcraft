@@ -1,0 +1,129 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": {
+    "name": "37-laser-dome",
+    "notes": "A 60 x 40 mm block with a domed top (a paraboloid rising from 4 to 10 mm within 25 mm of its centre) and a drawing burnt on the dome with a 5 W diode laser, its curves projected along Z (laser_line onto): a wave across the dome from the flat top on one side to the other at 40 % power, and a circle of radius 12 about the dome's centre in two passes at 60 %, the focus lowered 0.2 mm after the first. The focus follows the dome's surface within the Z axis's 800 mm/min at the 1500 mm/min beam feed. Verified by the oracle's laser checks against the drawing."
+  },
+  "machine": {
+    "ref": {
+      "id": "generic-grbl-dc-laser-400x400"
+    }
+  },
+  "tools": [],
+  "lasers": [
+    {
+      "id": "diode",
+      "laser": {
+        "name": "5 W diode",
+        "spot_d": 0.2,
+        "focus_distance": 20
+      }
+    }
+  ],
+  "parts": [
+    {
+      "id": "drawing",
+      "source": {
+        "path": "part.dxf",
+        "sha256": "aa0b1a588848572b5c6a233ddae9be6766aec21e960ea6509ca48d29e60eedde",
+        "format": "dxf"
+      },
+      "transform": [
+        [1, 0, 0, 0],
+        [0, 1, 0, 0],
+        [0, 0, 1, 10]
+      ]
+    },
+    {
+      "id": "dome",
+      "source": {
+        "path": "dome.stl",
+        "sha256": "eb067f544cbc6de5c35380f6c69d33846a30303f41230a01e0ba847abed94bf1",
+        "format": "stl"
+      }
+    }
+  ],
+  "setups": [
+    {
+      "id": "top",
+      "stock": {
+        "shape": {
+          "box": {
+            "min": [0, 0, 0],
+            "max": [60, 40, 10]
+          }
+        },
+        "material": {
+          "wood": {
+            "kind": "beech"
+          }
+        }
+      },
+      "wcs": {
+        "register": "G54",
+        "origin": {
+          "stock_corner": {
+            "x": "min",
+            "y": "min",
+            "z": "top"
+          }
+        }
+      },
+      "operations": [
+        {
+          "id": "wave",
+          "name": "Burn the wave on the dome",
+          "tool": "diode",
+          "kind": {
+            "laser_line": {
+              "power": 0.4,
+              "onto": {
+                "part": "dome",
+                "focus_tolerance": 0.3
+              }
+            }
+          },
+          "geometry": {
+            "part": "drawing",
+            "select": {
+              "curves": [0]
+            }
+          },
+          "feeds": {
+            "rpm": 0,
+            "cut": 1500,
+            "plunge": 300
+          }
+        },
+        {
+          "id": "ring",
+          "name": "Burn the circle on the dome",
+          "tool": "diode",
+          "kind": {
+            "laser_line": {
+              "power": 0.6,
+              "passes": 2,
+              "focus_step": 0.2,
+              "onto": {
+                "part": "dome",
+                "focus_tolerance": 0.3
+              }
+            }
+          },
+          "geometry": {
+            "part": "drawing",
+            "select": {
+              "curves": [1]
+            }
+          },
+          "feeds": {
+            "rpm": 0,
+            "cut": 1500,
+            "plunge": 300
+          }
+        }
+      ]
+    }
+  ]
+}
