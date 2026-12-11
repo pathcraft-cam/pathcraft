@@ -1,6 +1,6 @@
 # Nesting
 
-> **Last reviewed:** 2026-11-23 (written in M5.34)
+> **Last reviewed:** 2026-12-10 (M2g close)
 
 Nesting packs copies of a setup's parts onto its stock: several parts, several copies of
 each, on one sheet. PathCraft places the copies, stores each copy's place in the job, and the
@@ -140,9 +140,10 @@ pathcraft-cli call job.nest @nest.json
 ```
 
 The answer names every copy with its place, the separation it used (6 mm tool plus 2 mm gap)
-and `min_gap`, the smallest distance it measured between two copies. The command writes
-nothing: the nested job comes back as `value.job`. Save it as the job to run, here with `jq`
-(or copy it out of the answer):
+and `min_gap`, the smallest distance it measured between two copies. Without an
+`output` the command writes nothing: the nested job comes back as `value.job`
+(`pathcraft-cli nest` with `-o` writes it in one step). Save it as the job to run, here with
+`jq` (or copy it out of the answer):
 
 ```sh
 pathcraft-cli call job.nest @nest.json | jq .value.job > nested.json
@@ -161,7 +162,8 @@ pathcraft-cli run nested.json -o sheet.nc
 
 In `nested.json` the setup has a `nesting` entry with the gap and the copies, each with an
 offset and a turn. You can edit a placement by hand; `run` checks the layout again and warns
-(`nest_layout`) where copies have come closer than the separation.
+(`nest_layout`) where copies have come closer than the separation, and refuses the setup where
+they come closer than the largest tool's diameter.
 
 ## Reading the result
 

@@ -1,6 +1,6 @@
 # Agent tutorial: from a part to verified G-code over MCP
 
-> **Last reviewed:** 2026-11-17 (written in M5.35)
+> **Last reviewed:** 2026-12-10 (M2g close)
 
 This tutorial takes an agent from a part to a verified G-code file through PathCraft's MCP
 server, `pathcraft-cli mcp`. It uses a built-in example (a 60 × 40 mm pocket in an aluminium
@@ -121,8 +121,8 @@ write no files, `destructiveHint` those that may.
 
 ## 2. Choose a machine
 
-`machine_list` gives the machine library: the built-in machines, and the user's own, which come
-first when they have the same id. Travel is in mm in machine coordinates. A job names its
+`machine_list` gives the machine library: the built-in machines, and the user's own, which hide a
+built-in machine of the same id (`shadows` names the files hidden). Travel is in mm in machine coordinates. A job names its
 machine by `id`; the example below uses `generic-grbl-300x300`, a GRBL 1.1 router.
 
 ```json mcp-request
