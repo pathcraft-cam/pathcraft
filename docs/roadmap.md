@@ -1137,6 +1137,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
   radial entry reaches no deeper than the helix. Measured on M6 × 1 (the 2-D meridian depth of
   the ISO 68-1 nut into the tool's solid of revolution): a crest of Ø 4.8 on a circle of 0.6 mm
   0.027 mm, Ø 3.2 on 1.4 mm 0.0072 mm, Ø 2.4 on 1.8 mm 0.0042 mm.
+- thread: picking a thread from a 3D part's coaxial cylindrical faces needs a shared job change
+  (a `thread` on a solid part's faces), strategy support and the reference deriving the thread
+  (oracle); M5.45 covers drawings' circles only (D114).
 
 **Desktop UI, engine and front ends**
 

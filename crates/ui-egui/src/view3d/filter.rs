@@ -14,8 +14,8 @@
 //! and not remembered afterwards (`crate::geometry_mode`). A chip switched off leaves its kind
 //! out of the click and the hover: its contours are greyed in the view, and a click passes
 //! through them to the nearest contour of a kind still on. With one usable kind there is no
-//! chip. A circle is its own kind only for an operation that can use circles (drill); for the
-//! others it is a contour like any other.
+//! chip. A circle is its own kind only for an operation that can use circles (drill, thread
+//! milling); for the others it is a contour like any other.
 
 use super::pick::Picked;
 
@@ -165,12 +165,12 @@ impl PickKinds {
 
 /// What an operation's geometry choice can use, by its kind (`profile`, `drill`): a profile's,
 /// pocket's, adaptive clearing's, chamfer's, engraving's and laser's are contours of a drawing; a
-/// drill's are its full circles and its contours (it drills the circles among them and says
-/// which others it leaves); facing and the 3D operations work on a whole part. Only the 2D
+/// drill's and a thread milling's are its full circles and its contours (it drills or threads
+/// the circles among them and says which others it leaves); facing and the 3D operations work on a whole part. Only the 2D
 /// kinds have a geometry choice in the 3D view today (`crate::geometry_mode`).
 pub fn usable_by(op_kind: &str) -> PickKinds {
     match op_kind {
-        "drill" => PickKinds::of(&[PickKind::Circle, PickKind::Contour]),
+        "drill" | "thread" => PickKinds::of(&[PickKind::Circle, PickKind::Contour]),
         "profile" | "pocket" | "adaptive" | "chamfer" | "engrave" | "vcarve" | "laser_line"
         | "laser_fill" => PickKinds::of(&[PickKind::Contour]),
         _ => PickKinds::of(&[PickKind::Part]),
