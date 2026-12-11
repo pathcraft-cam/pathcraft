@@ -555,6 +555,7 @@ pub const ROW_LABELS: &[&str] = &[
     "Operation ",
     NEW_OPERATION,
     "Program of ",
+    DISPLAY,
 ];
 
 /// The label of the properties group that holds the row labelled `label` (M2c.6), for a row
@@ -572,6 +573,9 @@ pub fn is_tree_label(label: &str) -> bool {
     label.starts_with(FOLD)
         || label.starts_with(UNFOLD)
         || ROW_LABELS.iter().any(|p| label.starts_with(p))
+        || pathcraft_engine::preview::MoveClass::ALL
+            .iter()
+            .any(|c| label.strip_suffix(" moves") == Some(crate::view3d::class_label(*c)))
 }
 
 /// The label of the row of `node` ("Setup top"; the Job's for [`Selection::None`], M2f.3).

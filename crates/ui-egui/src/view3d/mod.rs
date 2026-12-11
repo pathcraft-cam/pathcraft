@@ -17,7 +17,7 @@
 //! [`failed`] (M2b.13) draws a program the oracle failed dimmed, with its findings marked, and
 //! a toolpath an edit made stale dimmed. M2b.21 makes the preview readable: the view buttons
 //! carry their names, one operation can be shown alone, the others hidden
-//! ([`OperationFocus`], a mask like the legend's), and rapids are drawn dashed. The selection
+//! ([`OperationFocus`], a mask like the move classes' eyes), and rapids are drawn dashed. The selection
 //! [`filter`] (M2c.12) lives in the geometry mode: the kinds its banner's chips leave on are
 //! the ones a click, the hover and the keyboard pick ([`Choosing`]).
 //! While a part is laid flat (M2e.6), [`face`] picks and lights the face of it under the
@@ -967,7 +967,7 @@ impl View3d {
         self.focus = focus;
     }
 
-    /// The names the legend gives the operations, by id (the shell's, from the job); an
+    /// The names the view gives the operations, by id (the shell's, from the job); an
     /// operation without one is named by its id.
     pub fn set_op_labels(&mut self, labels: Vec<(String, String)>) {
         self.op_labels = labels;
