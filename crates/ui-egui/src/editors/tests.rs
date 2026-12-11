@@ -559,15 +559,16 @@ fn each_operation_shows_the_shared_fields_its_strategy_reads() {
             ],
         ),
         (
+            // Its faces are chosen in the 3D view (M2h.11): the Selection is essential.
             "waterline",
             &[
                 "/geometry/part",
+                "/geometry/select",
                 "/heights/bottom",
                 "/heights/step_down",
                 "/feeds/rpm",
             ],
             &[
-                "/geometry/select",
                 "/heights/top",
                 "/heights/allowance_xy",
                 "/heights/allowance_z",
@@ -983,9 +984,13 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
         ),
         (
             "Add waterline",
-            vec!["Geometry part", "Slope limit", "Step down (mm)"],
             vec![
+                "Geometry part",
                 "Selection",
+                "Slope limit",
+                "Step down (mm)",
+            ],
+            vec![
                 "Direction",
                 "Flat-area levels",
                 "Top (mm)",

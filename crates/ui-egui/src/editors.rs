@@ -20,7 +20,7 @@
 //! operation), one undo step; the selection, the active setup and its last calculation follow
 //! the new Name (`Shell::edit_renaming`).
 
-mod fields;
+pub(crate) mod fields;
 pub(crate) mod floor_clearing;
 
 #[cfg(test)]

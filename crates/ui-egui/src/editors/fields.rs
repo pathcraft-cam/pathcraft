@@ -175,6 +175,13 @@ pub(crate) fn new_op_name(fields: &mut [Field]) {
     }
 }
 
+/// The note under a waterline's *Select geometry* (M2h.11, [`Field::note`]): the faces are
+/// chosen and kept, and nothing cuts by them yet, so nobody meets Calculate's refusal by
+/// surprise.
+pub(crate) const FACES_NOT_CUT_YET: &str = "Faces are kept in the job but not cut by yet: \
+     Calculate refuses a waterline limited to faces until a later version (M2h.12). All of the \
+     part calculates.";
+
 /// The fields of an operation of `kind`.
 pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     let k = format!("/kind/{kind}");
@@ -284,6 +291,11 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                         Kind::Kept {
                             at: "/geometry/faces_sha256",
                         },
+                    )
+                    .hint("The part file the faces were chosen in; kept, not shown")
+                    .tooltip(
+                        "The SHA-256 of the part file the faces count in, recorded with them \
+                         (the job file's faces_sha256).",
                     ),
                 ],
             ),
@@ -322,13 +334,21 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         "Starts choosing in the 3D view: a click on a face of the part adds it, a click on a \
          chosen one removes it; Done puts the choice into this editor and its Apply sends it, \
          Cancel or Escape keeps what was chosen before. A STEP part has faces; a mesh (STL, \
-         3MF) states none."
+         3MF) states none. Not cut by yet: this version keeps the faces in the job, and \
+         Calculate refuses a waterline limited to faces as not supported (face-limited \
+         waterline, M2h.12) until a version that cuts by them; All of the part calculates."
     } else {
         "Starts choosing in the 3D view: a click on a contour of the part adds it, a click on \
          a chosen one removes it; Done puts the choice into this editor and its Apply sends \
          it, Cancel or Escape keeps what was chosen before. A drill drills the full circles \
          among them."
     });
+    // Said under the button, before anyone calculates (M2h.11).
+    let select_geometry = if by_face {
+        select_geometry.note(FACES_NOT_CUT_YET)
+    } else {
+        select_geometry
+    };
     let part = Field::new(
         "Geometry part",
         "/geometry/part",

@@ -158,6 +158,8 @@ fn faces_the_part_has_reach_the_strategy_which_refuses_them() {
         .unwrap_err();
     assert_eq!(e.code, code::UNSUPPORTED, "{e}");
     assert_eq!(e.location, at("/select/faces"));
+    // The refusal names what is missing.
+    assert!(e.message.contains("face-limited waterline (M2h.12)"), "{e}");
 }
 
 /// A selection on a mesh part, which has no faces, is an error that says why.
