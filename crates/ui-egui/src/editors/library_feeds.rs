@@ -141,7 +141,7 @@ fn preset_for<'a>(tool: &'a Value, material: &Value) -> Option<&'a Value> {
     tool["presets"]
         .as_array()?
         .iter()
-        .find(|p| p["material"] == *material)
+        .find(|p| super::same_material(&p["material"], material))
 }
 
 /// How the feeds of an operation of `kind` in setup `setup` of `job`, as its form holds them

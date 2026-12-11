@@ -200,6 +200,16 @@ pub(crate) enum MaterialMatch {
     OtherKind,
 }
 
+/// Whether two materials, as JSON, are the same once read: a plastic's or a wood's absent
+/// kind and a `null` one are the same, none (M2h.1; the lead's N1 on M2h.2).
+pub(crate) fn same_material(a: &Value, b: &Value) -> bool {
+    match (class_and_kind(a), class_and_kind(b)) {
+        (Some(x), Some(y)) => x == y,
+        (None, None) => a == b,
+        _ => false,
+    }
+}
+
 /// The class (`plastic`, `wood`) and the kind of a material that has a kind in the format.
 fn class_and_kind(m: &Value) -> Option<(&str, Option<&str>)> {
     let o = m.as_object().filter(|o| o.len() == 1)?;
@@ -221,7 +231,10 @@ pub(crate) fn preset_for_material<'a>(
     if material.is_null() {
         return None;
     }
-    if let Some(p) = presets.iter().find(|p| p["material"] == *material) {
+    if let Some(p) = presets
+        .iter()
+        .find(|p| same_material(&p["material"], material))
+    {
         return Some((p, MaterialMatch::Exact));
     }
     let (class, _) = class_and_kind(material)?;

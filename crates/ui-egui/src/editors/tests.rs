@@ -1877,3 +1877,39 @@ fn a_material_kind_left_empty_is_written_without_one() {
         );
     }
 }
+
+/// The lead's N1 on M2h.2: materials compare as read, not as JSON text: a hand-written `null`
+/// kind is the same as an absent one, on the stock's side and on the preset's.
+#[test]
+fn a_null_kind_is_the_same_material_as_none() {
+    use serde_json::json;
+    let null_kind = json!({ "plastic": { "kind": null } });
+    let none = json!({ "plastic": {} });
+    assert!(same_material(&null_kind, &none) && same_material(&none, &null_kind));
+    assert!(!same_material(
+        &none,
+        &json!({ "plastic": { "kind": "PMMA" } })
+    ));
+    assert!(!same_material(&none, &json!({ "wood": {} })));
+    assert!(same_material(&json!("aluminium"), &json!("aluminium")));
+    // Exact, not a class match, whichever side has the null.
+    let t = closest_tool(&[
+        p(json!({ "plastic": { "kind": "PMMA" } })),
+        p(null_kind.clone()),
+    ]);
+    assert_eq!(
+        preset_for_material(&t, &none).map(|(_, h)| h),
+        Some(MaterialMatch::Exact)
+    );
+    let t = closest_tool(&[p(json!({ "plastic": { "kind": "PMMA" } })), p(none.clone())]);
+    assert_eq!(
+        preset_for_material(&t, &null_kind).map(|(_, h)| h),
+        Some(MaterialMatch::Exact)
+    );
+    // Save to library replaces the null-kind preset rather than adding one beside it.
+    let lib = [serde_json::json!({ "id": "flat6", "presets": [p(null_kind)] })];
+    let mut saved = p(none);
+    saved["rpm"] = json!(2);
+    let out = crate::tool_library::with_library_preset(&lib, "flat6", &saved).expect("changed");
+    assert_eq!(out[0]["presets"].as_array().map(Vec::len), Some(1));
+}
