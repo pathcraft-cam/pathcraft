@@ -393,12 +393,17 @@ fn thread_milling_shows_a_ring_at_each_circle() {
         .iter()
         .map(|h| (h["at"][0].as_f64().unwrap(), h["at"][1].as_f64().unwrap()))
         .collect();
-    let tools = json!([{ "id": "tm", "tool": {
-        "number": 2, "name": "thread mill",
-        "cutter": { "kind": "thread_mill", "d": 4.8, "form_angle": 60, "crest_flat": 0.125,
-                    "teeth": 1, "neck_d": 3.4, "neck_len": 14 },
-        "flute_length": 1, "shank_d": 6, "stickout": 30, "gauge_length": 70, "flutes": 3,
-        "center_cutting": false, "max_ramp_angle": 30 } }]);
+    // The crest's flat is the mating root's: P/8 for a nut, P/4 for a bolt.
+    let tools_for = |side: &str| {
+        let crest = if side == "external" { 0.25 } else { 0.125 };
+        json!([{ "id": "tm", "tool": {
+            "number": 2, "name": "thread mill",
+            "cutter": { "kind": "thread_mill", "d": 4.8, "form_angle": 60, "crest_flat": crest,
+                        "teeth": 1, "neck_d": 3.4, "neck_len": 14 },
+            "flute_length": 1.5, "shank_d": 6, "stickout": 30, "gauge_length": 70, "flutes": 3,
+            "center_cutting": false, "max_ramp_angle": 30 } }])
+    };
+    let tools = tools_for("internal");
     let thread = |side: &str, hand: &str, major: f64| {
         op_of("09-drill-grid", 0, |op| {
             op["tool"] = json!("tm");
@@ -412,7 +417,7 @@ fn thread_milling_shows_a_ring_at_each_circle() {
         for (side, lo, hi) in [("internal", 3.25, 3.5), ("external", minor_r, 3.25)] {
             let r = region(
                 "09-drill-grid",
-                json!({ "op": thread(side, hand, 7.0), "tools": tools }),
+                json!({ "op": thread(side, hand, 7.0), "tools": tools_for(side) }),
             )
             .unwrap_or_else(|e| panic!("{side} {hand}: {e}"));
             let v = &r["value"];
