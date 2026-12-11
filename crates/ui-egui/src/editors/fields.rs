@@ -80,7 +80,7 @@ fn choices(label: &str, ptr: &str, table: &'static Table, default: &str) -> Fiel
 pub(crate) fn is_planar(kind: &str) -> bool {
     matches!(
         kind,
-        "profile" | "pocket" | "adaptive" | "drill" | "engrave"
+        "profile" | "pocket" | "adaptive" | "drill" | "thread" | "engrave"
     )
 }
 
@@ -191,7 +191,7 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
              profile, pocket, adaptive clearing and drill take flat end mills; Z-level \
              roughing, raster finishing and waterline also ball and bull-nose end mills; a \
              chamfer takes a chamfer mill or a V-bit; engraving takes end mills, V-bits and \
-             engravers; V-carving a V-bit.",
+             engravers; V-carving a V-bit; thread milling a thread mill.",
         );
     if kind == "adaptive" {
         tool = tool.note(ADAPTIVE_ENTRY_NOTE);
@@ -654,6 +654,72 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                     .tooltip("The R plane of the cycle, measured from the top height; above 0."),
             ],
         ),
+        // Thread milling (M5.45): the thread's size first (an M6 is 6 and 1), then where it
+        // is cut and which way it turns; the passes, the direction and the circles' range have
+        // good defaults.
+        "thread" => (
+            vec![
+                Field::req("Major diameter (mm)", &format!("{k}/major_d"))
+                    .hint("The thread's nominal diameter: 6 for M6")
+                    .tooltip(
+                        "Above 0. The ISO 68-1 basic profile of this diameter and the pitch is \
+                         cut, with 60° flanks. Internal: each selected circle is the drilled \
+                         hole, at least the minor diameter and below this one. External: each \
+                         circle is the boss, above the minor diameter and at most this one.",
+                    ),
+                Field::req("Pitch (mm)", &format!("{k}/pitch"))
+                    .hint("Distance between neighbouring crests: 1 for M6 coarse")
+                    .tooltip(
+                        "Above 0 and below the major diameter. The thread mill's teeth must \
+                         match it: a multi-form tool's pitch differs and is an error.",
+                    ),
+                choices(
+                    "Side",
+                    &format!("{k}/side"),
+                    &labels::THREAD_SIDE,
+                    "internal",
+                )
+                .hint("A tapped hole, or a thread around a boss")
+                .tooltip(
+                    "Internal: the tool runs inside each circle, which must be the drilled \
+                     hole. External: around each circle, which must be the boss, with room \
+                     around it for the tool.",
+                ),
+                choices("Hand", &format!("{k}/hand"), &labels::THREAD_HAND, "right")
+                    .hint("Which way the thread turns")
+                    .tooltip(
+                        "Right-hand: tightens turning clockwise, seen from the head (the usual \
+                         thread). Left-hand: the other way.",
+                    ),
+            ],
+            vec![
+                Field::new(
+                    "Passes",
+                    &format!("{k}/passes"),
+                    Kind::Int { required: false },
+                )
+                .default_text("1")
+                .hint("Radial passes the thread's depth is split into")
+                .tooltip(
+                    "1 to 100, the depth split evenly between them; each pass is one helix \
+                         turn per pitch over the thread's length.",
+                ),
+                dir(),
+                Field::new(
+                    "Hole diameters (mm)",
+                    &format!("{k}/diameters"),
+                    Kind::Nums {
+                        n: 2,
+                        required: false,
+                    },
+                )
+                .hint("Only circles with a diameter in [min, max] are threaded")
+                .tooltip(
+                    "Leave both empty to thread every full circle of the selection. Circles \
+                     outside the range are reported, never skipped silently.",
+                ),
+            ],
+        ),
         // The 3D operations (M3.10). Z-level roughing clears like a pocket, its stepover a
         // fraction of the diameter; a raster's stepover is in mm, chosen for the scallop it
         // leaves (architecture §3).
@@ -811,6 +877,13 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                 c.units.len(0.3),
                 c.units.num(-0.3)
             )),
+        "thread" => Field::req("Bottom (mm)", "/heights/bottom")
+            .hint("The lowest the tool tip goes: the thread's lower end")
+            .tooltip(
+                "Required: a drawing has no depth of its own. In the workpiece frame along the \
+                 tool axis. The thread runs from the top down to where the lowest tooth \
+                 reaches at this height; a blind hole must be drilled deeper.",
+            ),
         // A chamfer's depth comes from its width: the bottom is only the floor it must clear.
         "chamfer" => Field::num("Floor (mm)", "/heights/bottom")
             .default_text("none")
@@ -982,7 +1055,10 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     // V-carving plunges onto its centre lines, from the stock top, with the bit's flanks as the
     // walls (M5.7): no entry, leads, top, allowances or ramp feed (the validator refuses them).
     let carving = kind == "vcarve";
-    let levels = !matches!(kind, "drill" | "dropcutter");
+    // A thread mill cuts each thread in helix turns from its own leads (M5.44): no levels,
+    // allowances, entry, leads or ramp and lead feeds (the validator refuses them).
+    let helix = kind == "thread";
+    let levels = !matches!(kind, "drill" | "dropcutter" | "thread");
     // A chamfer leaves its cut straight up at feed: a lead-in only, as a waterline.
     let (lead_in, lead_out) = (walls || kind == "waterline", walls && !bevel);
     // The entry is essential where the tool goes down into material along the cut, a pocket's,
@@ -1040,6 +1116,19 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                 .tooltip(
                     "Default: the part's top, at most the stock top. In the workpiece frame \
                      along the tool axis; the bottom must lie below it.",
+                ),
+        ),
+        "thread" => heights.push(
+            Field::num("Top (mm)", "/heights/top")
+                .default_text(&match c.stock_top {
+                    Some(z) => format!("stock top = {}", c.units.num(z)),
+                    None => "stock top".to_owned(),
+                })
+                .hint("The thread's upper end")
+                .tooltip(
+                    "Default: the stock top. The thread is whole up to its top, so the top \
+                     needs air above it: a top below the stock top is not supported yet, and \
+                     Calculate reports it.",
                 ),
         ),
         _ => heights.push(
@@ -1132,7 +1221,7 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         .hint("Feed along lead-ins and lead-outs")
         .tooltip("Above 0 and at most the machine's max_cut feed.");
     match kind {
-        _ if kind == "drill" || own_entries || carving => {}
+        _ if kind == "drill" || helix || own_entries || carving => {}
         _ if lead_in || lead_out => advanced.push(Field::section("Feeds", vec![ramp, lead_feed])),
         _ => advanced.push(Field::section("Feeds", vec![ramp])),
     }
@@ -1171,7 +1260,7 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         )
     };
     let mut linking = Vec::new();
-    if !entry_first && kind != "drill" && !own_entries && !carving {
+    if !entry_first && kind != "drill" && !helix && !own_entries && !carving {
         linking.push(entry);
     }
     if lead_in {
@@ -1819,8 +1908,8 @@ pub(crate) fn tool_fields_in(units: Units) -> Vec<Field> {
              and bull-nose cut the 3D operations. V-bit, chamfer mill and engraver: a cone from \
              a tip flat to the body. Engraving takes V-bits and engravers (and end mills); \
              chamfering and V-carving are not in this version, and no operation takes a \
-             chamfer mill yet. Thread mill: form teeth on a neck narrower than them; no \
-             operation of this version cuts threads.",
+             chamfer mill yet. Thread mill: form teeth on a neck narrower than them; thread \
+             milling takes it, and only it.",
         ),
     ];
     let lengths = vec![

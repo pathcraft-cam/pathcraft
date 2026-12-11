@@ -108,6 +108,7 @@ pub(crate) fn kind_icon(kind: &str) -> Icon {
         "adaptive" => Icon::Adaptive,
         "chamfer" => Icon::Chamfer,
         "drill" => Icon::Drill,
+        "thread" => Icon::Thread,
         "engrave" => Icon::Engrave,
         "zlevel" => Icon::ZLevel,
         "dropcutter" => Icon::Raster,

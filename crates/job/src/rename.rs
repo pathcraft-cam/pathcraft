@@ -3,7 +3,8 @@
 //! An item's id is its one name (tools, parts, setups and operations; the UI shows it as
 //! "Name"). Ids are unique per kind, operations across the whole job. Only tools and parts are
 //! named by other fields: an operation's `tool`; a setup's `verify_part`, its `from_part` stock
-//! and `part_point` origin, its nesting instances' `part`, and its operations' `geometry.part`.
+//! and `part_point` origin, its nesting instances' `part`, and its operations' `geometry.part`
+//! and the `onto.part` of a projected engraving or laser line.
 //! Nothing names a setup or an operation. A rename changes the id and every one of those fields together, so the job stays
 //! valid; [`Job::references`] lists the fields, so that a front end can put the rename in the
 //! same edit as other changes (one undo step).
@@ -121,8 +122,15 @@ impl Job {
                 let oa = ptr(&ptr(&at, "operations"), j);
                 match kind {
                     ItemKind::Tool if op.tool == id => out.push(ptr(&oa, "tool")),
-                    ItemKind::Part if op.geometry.part.as_deref() == Some(id) => {
-                        out.push(ptr(&ptr(&oa, "geometry"), "part"));
+                    ItemKind::Part => {
+                        if op.geometry.part.as_deref() == Some(id) {
+                            out.push(ptr(&ptr(&oa, "geometry"), "part"));
+                        }
+                        if let Some((part, kind)) = op.kind.onto()
+                            && part == id
+                        {
+                            out.push(ptr(&ptr(&ptr(&ptr(&oa, "kind"), kind), "onto"), "part"));
+                        }
                     }
                     _ => {}
                 }
@@ -202,6 +210,9 @@ impl Job {
                     }
                     for o in &mut s.operations {
                         if let Some(p) = &mut o.geometry.part {
+                            rename(p);
+                        }
+                        if let Some(p) = o.kind.onto_part_mut() {
                             rename(p);
                         }
                     }

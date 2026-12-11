@@ -12,8 +12,8 @@
 //! [`crate::view3d::Choosing::pick`].
 //!
 //! The selection filter (M2c.12): between the banner's title and *Done* / *Cancel*, one chip
-//! per kind the operation can use ([`crate::view3d::filter::usable_by`]: a drill's circles and
-//! contours), all on when the mode starts and forgotten when it ends. A chip switched off
+//! per kind the operation can use ([`crate::view3d::filter::usable_by`]: a drill's or a thread
+//! milling's circles and contours), all on when the mode starts and forgotten when it ends. A chip switched off
 //! leaves its kind out of the click and the hover: the view greys its contours and a click
 //! passes through them to the nearest contour of a kind still on. With one usable kind there
 //! is no chip, and the banner says what a click adds ("Click contours to add or remove them").
@@ -241,8 +241,8 @@ impl Shell {
             .map_or(0, |d| d.curves.len());
         if count == 0 {
             return Err(format!(
-                "The 3D view shows no contours of {part}: profile, pocket and drill read a 2D \
-                 drawing (DXF or SVG)"
+                "The 3D view shows no contours of {part}: the 2D operations (profile, pocket, \
+                 drill, thread milling, …) read a 2D drawing (DXF or SVG)"
             ));
         }
         Ok((part, count))

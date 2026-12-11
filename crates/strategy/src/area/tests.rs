@@ -93,6 +93,7 @@ fn ctx(curves: Vec<Polyline>) -> Context {
 
 fn pocket() -> OpKind {
     OpKind::Pocket(Pocket {
+        clears: None,
         stepover: 0.4,
         pattern: PocketPattern::Offset,
         angle: 0.0,
@@ -269,4 +270,77 @@ fn adaptive_clearing_sweeps_the_pocket_area() {
     let c = ctx(vec![rect(0.0, 0.0, 40.0, 20.0), circle(20.0, 10.0, 4.0)]);
     let a = cut_area(&OpKind::Adaptive(pathcraft_job::Adaptive::default()), &c).unwrap();
     assert_eq!(a, cut_area(&pocket(), &c).unwrap());
+}
+
+/// An M6 × 1 thread job (M5.45): a single-form thread mill, 10 mm deep, on `curves`.
+fn thread_ctx(curves: Vec<Polyline>) -> Context {
+    let mut c = ctx(curves);
+    c.tool.cutter = serde_json::from_value(serde_json::json!({
+        "kind": "thread_mill", "d": 4.8, "form_angle": 60, "crest_flat": 0.125, "teeth": 1,
+        "neck_d": 3.4, "neck_len": 12
+    }))
+    .unwrap();
+    c.tool.center_cutting = false;
+    c.tool.max_ramp_angle = Some(30.0);
+    c.heights.bottom = Some(-10.0);
+    c
+}
+
+fn thread(side: &str, hand: &str) -> OpKind {
+    OpKind::Thread(
+        serde_json::from_value(serde_json::json!({
+            "major_d": 6, "pitch": 1, "side": side, "hand": hand
+        }))
+        .unwrap(),
+    )
+}
+
+/// Thread milling shades the ring each thread is cut in (M5.45): from a drilled hole's wall out
+/// to the major diameter, or from a boss's wall in to the minor diameter, whichever way the
+/// thread turns; a curve that is not a full circle is left, with the strategy's own
+/// `not_threaded`, and a thread that does not plan is the plan's error.
+#[test]
+fn thread_milling_shades_the_ring_of_each_thread() {
+    let minor = 6.0 - 1.25 * 3f64.sqrt() / 2.0;
+    for hand in ["right", "left"] {
+        // A 5 mm hole, at least the minor diameter.
+        let mut c = thread_ctx(vec![circle(10.0, 10.0, 2.5), rect(30.0, 0.0, 50.0, 20.0)]);
+        c.select = Selection::Curves(vec![0, 1]);
+        let a = cut_area(&thread("internal", hand), &c).unwrap();
+        assert_eq!(a.tool_diameter, 4.8);
+        assert!(a.holes.is_empty());
+        assert!(inside(&a, v(12.75, 10.0)), "{hand}");
+        assert!(!inside(&a, v(10.0, 10.0)) && !inside(&a, v(12.4, 10.0)));
+        assert!(!inside(&a, v(13.1, 10.0)) && !inside(&a, v(40.0, 10.0)));
+        let want = std::f64::consts::PI * (9.0 - 6.25);
+        assert!((area(&a) - want).abs() < 0.01 * want, "{}", area(&a));
+        assert!(
+            a.diagnostics
+                .iter()
+                .any(|d| d.code == code::NOT_THREADED && d.message.contains(": 1")),
+            "{:?}",
+            a.diagnostics
+        );
+
+        // A 5.9 mm boss, at most the major diameter.
+        let c = thread_ctx(vec![circle(10.0, 10.0, 2.95)]);
+        let a = cut_area(&thread("external", hand), &c).unwrap();
+        assert!(inside(&a, v(10.0 + (minor / 2.0 + 2.95) / 2.0, 10.0)));
+        assert!(!inside(&a, v(10.0 + minor / 2.0 - 0.05, 10.0)));
+        assert!(!inside(&a, v(13.0, 10.0)));
+        let want = std::f64::consts::PI * (2.95 * 2.95 - minor * minor / 4.0);
+        assert!((area(&a) - want).abs() < 0.01 * want, "{}", area(&a));
+    }
+    // A 4 mm hole is narrower than the minor diameter: the plan's error, not a ring.
+    let c = thread_ctx(vec![circle(10.0, 10.0, 2.0)]);
+    let t = thread("internal", "right");
+    let e = cut_area(&t, &c).unwrap_err();
+    assert_eq!(e, crate::plan(&t, &c).unwrap_err());
+    // A tool axis other than +Z is `unsupported_axis_mode`, never taken for +Z.
+    let mut tilted = thread_ctx(vec![circle(10.0, 10.0, 2.5)]);
+    tilted.tool_axis = ToolAxis::Fixed([1.0, 0.0, 0.0]);
+    assert_eq!(
+        cut_area(&t, &tilted).unwrap_err().code,
+        code::UNSUPPORTED_AXIS_MODE
+    );
 }

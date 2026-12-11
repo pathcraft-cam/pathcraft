@@ -1,6 +1,6 @@
 # User guide
 
-> **Last reviewed:** 2026-11-23 (written in M5.34)
+> **Last reviewed:** 2026-12-10 (M2g close)
 
 PathCraft turns a part into G-code for a CNC mill or router and writes a program only after its
 verifier has replayed it against the part, the stock and the machine. This guide takes you from
@@ -14,7 +14,7 @@ installing it to a verified program, in the desktop app and on the command line.
 | [3D machining](3d.md) | Solids (STL, 3MF, STEP): Z-level roughing, raster finishing, waterline, rest machining |
 | [Laser engraving and cutting](laser.md) | A laser module: a drawing's curves burnt, its regions filled, its outline cut out |
 | [Nesting](nesting.md) | Copies of several parts packed onto one sheet |
-| [Choosing a machine and controller](machines.md) | The machine library, your own machines, GRBL and LinuxCNC |
+| [Choosing a machine and controller](machines.md) | The machine library, your own machines, GRBL, LinuxCNC and FluidNC |
 
 The reference behind the guide is generated from the program itself: every
 [command](../../schemas/commands.json) with its parameters and errors, the
