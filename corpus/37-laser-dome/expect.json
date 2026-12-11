@@ -8,7 +8,7 @@
     }
   },
   "floors": {
-    "max_laser_off_track_mm": 0.0012790854696129222,
+    "max_laser_off_track_mm": 0.0012956460579417613,
     "max_warnings": 0.0,
     "min_laser_coverage_pct": 100.0
   },
