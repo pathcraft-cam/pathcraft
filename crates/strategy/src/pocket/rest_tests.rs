@@ -91,6 +91,7 @@ fn ctx(curves: Vec<Polyline>, d: f64, op: &str) -> Context {
 
 fn pocket(rest: bool, pattern: PocketPattern) -> OpKind {
     OpKind::Pocket(Pocket {
+        clears: None,
         stepover: 0.4,
         pattern,
         angle: 0.0,
@@ -430,6 +431,7 @@ fn modulated_rest() -> (Plan, Context) {
         vec![cut(0, 6.0, &rough.toolpath)],
     )));
     let kind = OpKind::Pocket(Pocket {
+        clears: None,
         stepover: 0.4,
         pattern: PocketPattern::Offset,
         angle: 0.0,
@@ -595,6 +597,7 @@ fn a_rest_pass_over_the_sample_cap_is_too_large() {
 fn rest_with_feed_modulation_plans() {
     let (_, c) = after_rough(vec![square()], 6.0, 2.0);
     let kind = OpKind::Pocket(Pocket {
+        clears: None,
         stepover: 0.4,
         pattern: PocketPattern::Offset,
         angle: 0.0,
@@ -636,6 +639,7 @@ fn a_rest_scale_is_never_above_the_true_scale_in_its_layer() {
         ));
         c.material = Some(ip.clone());
         let kind = OpKind::Pocket(Pocket {
+            clears: None,
             stepover: 0.4,
             pattern: PocketPattern::Offset,
             angle: 0.0,

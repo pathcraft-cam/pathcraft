@@ -1206,6 +1206,38 @@
         "d1"
       ]
     },
+    "Inlay": {
+      "description": "The plug of a V-carved inlay (D79): a pocket (female) and a plug (male) carved from the\nmirrored design and glued together, each on its own board, in two setups of one job.\n\nThe pocket is an ordinary flat-bottom `vcarve` of the design, with its floor `Df` below its\nstock top. The plug is a `vcarve` carrying this link and stores only its own values: at\nplanning time it takes the pocket's regions (mirrored, and inverted within `margin`), its\nV-bit and its floor depth `Df`, and carves with the start depth `S = Df − glue_gap`, so its\nwalls meet the drawn outline `S` below its top; an edit of the pocket moves the plug at the\nnext plan. Turned over into the pocket, the plug's walls meet the pocket's and its face\nstays `glue_gap` above the pocket's floor.",
+      "type": "object",
+      "properties": {
+        "depth": {
+          "description": "The plug's flat floor below its stock top (mm), the depth the plug's background is\ncleared to; deeper than the start depth `S`, so the plug's board stays clear of the\npocket's when the walls meet.",
+          "type": "number",
+          "format": "double"
+        },
+        "glue_gap": {
+          "description": "The room left for glue between the plug's face and the pocket's floor (mm): above 0 and\nbelow the pocket's floor depth `Df`.",
+          "type": "number",
+          "format": "double"
+        },
+        "margin": {
+          "description": "How far around the design the plug's background is carved (mm, above 0): the plug's\nregions are the design grown by `margin`, less the design.",
+          "type": "number",
+          "format": "double"
+        },
+        "of": {
+          "description": "The pocket: the `operations[].id` of an enabled flat-bottom `vcarve` in another setup,\ncarved from its stock top (`start_depth` 0).",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "of",
+        "glue_gap",
+        "depth",
+        "margin"
+      ]
+    },
     "Instance": {
       "description": "One instance of a part on the stock.",
       "type": "object",
@@ -1362,13 +1394,24 @@
       ]
     },
     "LaserLine": {
-      "description": "A laser follows the selected curves of a drawing on centre, at a fixed focus height\n(`heights.top`, default the stock top), at `power` and the operation's cut feed: engraving\nin one pass, cutting in several, with the focus lowered by `focus_step` after each. Open\ncurves run in the direction they are drawn, closed ones as loops from their first vertex.\nThe operation's tool is a laser of the job's `lasers`; `feeds.rpm` is 0 (a laser has no\nspindle speed) and `feeds.plunge` is the feed of the focus steps.",
+      "description": "A laser follows the selected curves of a drawing on centre, at a fixed focus height\n(`heights.top`, default the stock top), at `power` and the operation's cut feed: engraving\nin one pass, cutting in several, with the focus lowered by `focus_step` after each. Open\ncurves run in the direction they are drawn, closed ones as loops from their first vertex.\nThe operation's tool is a laser of the job's `lasers`; `feeds.rpm` is 0 (a laser has no\nspindle speed) and `feeds.plunge` is the feed of the focus steps.\n\nWith `onto`, the curves are projected along the tool axis (+Z) onto the surface of a 3D part\ninstead, and the focus follows that surface under them, as fast along Z as the machine's Z\naxis allows at the cut feed; `focus_step` lowers it below the surface after each pass, and\n`heights.top` does not apply.",
       "type": "object",
       "properties": {
         "focus_step": {
           "description": "How far (mm) the focus is lowered after each pass, to follow a cut into the material;\nat least 0. Default: 0 (every pass at the focus height).",
           "type": "number",
           "format": "double"
+        },
+        "onto": {
+          "description": "The 3D part whose surface the focus follows. Default: none, a fixed focus height.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LaserOnto"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "passes": {
           "description": "How many times each curve is burnt; at least 1. Default: 1.",
@@ -1386,6 +1429,26 @@
       "additionalProperties": false,
       "required": [
         "power"
+      ]
+    },
+    "LaserOnto": {
+      "description": "The surface a laser line is projected onto (M5.15).",
+      "type": "object",
+      "properties": {
+        "focus_tolerance": {
+          "description": "How far (mm) the focus may lie from the surface under the curve, along the tool axis,\nbefore the run warns that the line is burnt out of focus there; above 0. It is the\nlaser's depth of focus for the line it should burn, which the operator knows.",
+          "type": "number",
+          "format": "double"
+        },
+        "part": {
+          "description": "A `parts[].id` of a 3D part (STL, STEP or 3MF); the operation's `geometry.part` stays the\ndrawing whose curves are burnt.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "part",
+        "focus_tolerance"
       ]
     },
     "Lead": {
@@ -2230,6 +2293,13 @@
           "type": "number",
           "format": "double",
           "default": 0.0
+        },
+        "clears": {
+          "description": "Makes this pocket clear the flat floor of a V-carving (`vcarve` with `flat_bottom`, or\nan inlay's plug): the `operations[].id` of a carving later in the same setup. The\npocket then takes its part, regions, `heights.bottom` and `heights.allowance_xy` from\nthat carving at planning time: the carving's own (a plug's derived from its pocket, D79),\nits floor, and the wall allowance `(F − S) · tan(angle / 2)` that keeps the end mill off\nthe sloped walls (`F` the floor's depth, `S` the start depth), so they follow every edit\nof the carving. Default: none (the pocket's own geometry and heights).",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "direction": {
           "description": "Default: `climb`.",
@@ -3189,6 +3259,17 @@
         "flat_bottom": {
           "description": "Flat-bottom mode: `heights.bottom` (then required) is the carving's flat floor instead\nof a depth limit. Where a region is wider than the bit cuts at the floor's depth `F`\n(the stock top less `heights.bottom`), the bit follows the outline at the distance\n`tip_d / 2 + (F − start_depth) · tan(angle / 2)` with its tip on the floor, so its flank\ncuts the wall from the outline down to the floor; where the region is narrower (and into\nevery sharp corner) it follows the centre line at the depth it fits, as without the\nmode. The bit does not clear the floor. That is the work of the setup's operations\nbefore this one, with end mills on the same curves:\n\n- a `pocket` with the same `heights.bottom` and `heights.allowance_xy` of\n  `(F − start_depth) · tan(angle / 2)`, which keeps the end mill off the sloped walls;\n- for the corners that end mill cannot enter, a `pocket` with `rest` and a smaller end\n  mill, with the same bottom and allowance.\n\nThis operation comes last and reads the material the earlier ones left: every place of\nthe floor that still stands is an `unreachable` warning with its location. The floor\nmay not lie below the bit's cutting depth. With `heights.step_down` the levels are at\nmost half a step apart: a level's outline pass lies further in than the one before,\nwhere the material stands higher, and its tip cuts twice the levels' spacing, so no pass\ncuts deeper than the step. Default: false.",
           "type": "boolean"
+        },
+        "inlay": {
+          "description": "Makes this carving the plug of an inlay (D79): linked to the pocket, the flat-bottom\n`vcarve` of the design in another setup, from which it takes its regions, V-bit and\ndepths at planning time ([`Inlay`]). Default: none (an ordinary carving).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Inlay"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "start_depth": {
           "description": "How far below the stock top (mm, at least 0) the walls meet the regions' outlines; the\ncone cuts above that depth too, into the material beside the outline, up to the stock\ntop. With a start depth `S` the tip runs `S + (r − tip_d / 2) / tan(angle / 2)` deep\nwhere the region's clearance (the distance from the centre line to the outline) is `r`,\nand the carving at a depth `z` above `S` is the region grown by `(S − z) · tan(angle / 2)`:\nthe walls go on at the bit's angle past the outline up to the stock top. Below `S` it is\nthe region shrunk by `(z − S) · tan(angle / 2)`, as a carving from the top is. The depth\nlimits and the flat floor are measured from the stock top, so the start depth moves only\nthe walls; it must lie above both, else nothing is left to carve.\n\nThis is the plug of an inlay (D79): carved around the mirrored design (the design's\nshapes are islands of the region), the material that stands at the depth `z < S` is the\ndesign shrunk by `(S − z) · tan(angle / 2)`, which is the pocket's (a carving from the\ntop of the design, with a floor `Df` deep) at the depth `S − z`. With the plug's start\ndepth `S = Df − glue_gap` and the plug turned over into the pocket, the walls meet and\nthe plug's face stays `glue_gap` above the pocket's floor. Corners, for a sharp bit:\n\n- a sharp convex corner of the design stays sharp on the plug at every depth: the\n  region's reflex corner there stays sharp as the region grows (equally, a corner of the\n  design rounded with a radius below the shrinking comes out sharp), as the pocket's\n  convex corner stays sharp as it shrinks;\n- a concave corner of the design is rounded on the plug with the radius `(S − z) ·\n  tan(angle / 2)` about the drawn corner, the radius of the pocket's corner at the depth\n  `S − z`: the two meet as the walls do.\n\nA tip flat of radius `a` leaves material on the plug's concave corners where that radius\nis below `a`, and rounds the pocket's convex corners with `a` at every depth while the\nplug's stay sharp: a pocket and plug cut with a flat-tipped bit meet at the corners\nbefore the walls do. Default: 0.",
