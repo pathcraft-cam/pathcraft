@@ -427,8 +427,7 @@ app show a person and counts from 1 (`strategy::contour_number`): "contour 3" is
 **Engraved text (D78, M5.4).** An `engrave` operation's geometry may be a `text` selection
 instead of a drawing's curves (additive, D27): its content, `font`, `size` (the cap height in
 mm), spacing, alignment and position in the setup's workpiece frame. The text is laid out into
-curves that `engrave` follows as it follows a drawing's. The format carries it before its layout:
-planning it is `unsupported` until M5.4, which builds the font handling below.
+curves that `engrave` follows as it follows a drawing's (`engine/src/text.rs`).
 
 * `font` is a file stem. The engine resolves it under `PATHCRAFT_FONTS_DIR` through its host's
   file access, as `part.import` reads files, so the L0–L5 crates stay without `std::fs`. An

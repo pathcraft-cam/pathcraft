@@ -19,7 +19,7 @@ agent-hours and so far run 5–8× high (D39). What each package changed is in i
 
 | Number | Value |
 |---|---|
-| Corpus | **35 parts pass** the oracle on their machine's dialect, and their 68 runs on the other dialects of the build (2 laser runs skipped: those dialects write no laser work): 0 gouges, 0 rapid or limit errors. Coverage is 100 % on 31 parts (the tabs of 15-plate-two-tools excused, D47) and the laser coverage 100 % on 35-laser-tag; 25-adaptive-sharp covers 99.87 %, 20-freeform (Z-level roughing at an allowance) 55.9 % and 21-nest-sheet 17.3 %, each at or above its floor. Measured by `cargo xtask verify-corpus`, never estimated |
+| Corpus | **36 parts pass** the oracle on their machine's dialect, and their 70 runs on the other dialects of the build (2 laser runs skipped: those dialects write no laser work): 0 gouges, 0 rapid or limit errors. Coverage is 100 % on 32 parts (the tabs of 15-plate-two-tools excused, D47) and the laser coverage 100 % on 35-laser-tag; 25-adaptive-sharp covers 99.87 %, 20-freeform (Z-level roughing at an allowance) 55.9 % and 21-nest-sheet 17.3 %, each at or above its floor. Measured by `cargo xtask verify-corpus`, never estimated |
 | STEP corpus | **32 of 33** NIST files import (floor 32); the other one, a tessellated model without a B-rep solid, fails with an import error. Measured by `cargo xtask step-corpus` (D50) |
 | Owner questions open | **0** |
 

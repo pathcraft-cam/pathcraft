@@ -1247,9 +1247,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 **User guide** (M5.34; [docs/guide/](guide/README.md), architecture §9 "The user guide")
 
-- Three workflow pages of M5.34 are not written: V-carving (M5.7, M5.8), chamfering (M5.5) and
-  PCB (M5.9), whose operations exist, and engraved text, which waits for M5.4 (engraving a
-  drawing's curves, M5.3, is a section of the 2D page). The guide's index says these are
+- Four workflow pages of M5.34 are not written: V-carving (M5.7, M5.8), chamfering (M5.5),
+  PCB (M5.9) and engraved text (M5.4), whose operations exist (engraving a drawing's curves,
+  M5.3, is a section of the 2D page). The guide's index says these are
   missing; each page drops its sentence there.
 - The installing page describes the portable zip of `cargo xtask dist`, the only package there
   is. Its sections for the installers (M5.29) and the releases with their checksums (M5.30)
