@@ -2868,7 +2868,9 @@ fn last_lowest_feed(text: &str, pos: &[(Vec3, Vec3)]) -> (usize, f64) {
 }
 
 /// M0 exit criteria (a)–(d) on every corpus program: each fault is a `block` finding at the
-/// line it was injected on.
+/// line it was injected on. That the unmodified program passes is [`goldens_match`]'s: it
+/// verifies the same program (with the engagement measurement, which only adds findings) and
+/// asserts the pass.
 fn injected_faults(e: &Entry) {
     let mut checked = 0;
     let c = case(e);
@@ -2887,8 +2889,6 @@ fn injected_faults(e: &Entry) {
                 Vec3::new(0.0, 0.0, c.safe_z)
             };
             let pos = positions(&good, start);
-            let base = verify_with(&c, k, &good);
-            assert!(base.pass, "{} file {k}: {:?}", c.name, blocks(&base));
             let lines: Vec<&str> = good.lines().collect();
             let mut expect = |what: &str, text: String, codes: &[&str], line: usize| {
                 let rep = verify_with(&c, k, &text);
@@ -3000,7 +3000,8 @@ fn last_lowest_g1(text: &str, pos: &[(Vec3, Vec3)], part: &pathcraft_geom::Aabb3
 
 /// M1.14: faults injected into the 2D corpus programs are `block` findings at their line,
 /// judged against the part derived from the drawing: (a) the deepest feed pushed 0.5 mm into
-/// the floor, (b) the same move as a rapid, (c) a missing G21, (d) F above max_cut.
+/// the floor, (b) the same move as a rapid, (c) a missing G21, (d) F above max_cut. The
+/// unmodified program passes in [`goldens_match`].
 fn injected_faults_2d(e: &Entry) {
     let c = case(e);
     let mut checked = 0;
@@ -3012,8 +3013,6 @@ fn injected_faults_2d(e: &Entry) {
             Vec3::new(0.0, 0.0, c.safe_z)
         };
         let pos = positions(&good, start);
-        let base = verify_with(&c, k, &good);
-        assert!(base.pass, "{} file {k}: {:?}", c.name, blocks(&base));
         let lines: Vec<&str> = good.lines().collect();
         let mut expect = |what: &str, text: String, codes: &[&str], line: usize| {
             let rep = verify_with(&c, k, &text);
@@ -3384,7 +3383,9 @@ per_entry_m4! {
 /// On `17-hemisphere-r25` the program is the Z-level roughing of the part
 /// (`corpus_3d_tests::hemisphere_rough_job`), not its corpus job: the oracle takes about 40 s
 /// for each of the six verifications of the finishing program (40 000 moves of a ball against
-/// 36 000 triangles), and about 4 s for each of the roughing program.
+/// 36 000 triangles), and about 4 s for each of the roughing program. That the unmodified
+/// program passes is [`goldens_match`]'s for a corpus job; the roughing program, which no golden
+/// verifies, is verified here.
 fn injected_faults_3d(e: &Entry) {
     let c = if e.name == "17-hemisphere-r25" {
         case_of(
@@ -3413,8 +3414,11 @@ fn injected_faults_3d(e: &Entry) {
             Vec3::new(0.0, 0.0, c.safe_z)
         };
         let pos = positions(&good, start);
-        let base = verify_with(&c, k, &good);
-        assert!(base.pass, "{} file {k}: {:?}", c.name, blocks(&base));
+        // The hemisphere's roughing program is not its corpus job, so no golden verifies it.
+        if e.name == "17-hemisphere-r25" {
+            let base = verify_with(&c, k, &good);
+            assert!(base.pass, "{} file {k}: {:?}", c.name, blocks(&base));
+        }
         let lines: Vec<&str> = good.lines().collect();
         let mut expect = |what: &str, text: String, codes: &[&str], line: usize| {
             let rep = verify_with(&c, k, &text);
@@ -3988,11 +3992,10 @@ fn c34_pcb_model_keeps_the_copper() {
 
 #[test]
 fn c22_engrave_plate_faults_are_gouges() {
+    // The unmodified program passes without a finding: `tests/golden/29-engrave-plate`, which
+    // goldens_match compares.
     let c = case(&ENTRIES_ENGRAVE[0]);
     let text = |k: usize| String::from_utf8(c.files[k].text.clone()).unwrap();
-    let good = pathcraft_oracle::verify_sequence(&c.files, &c.input);
-    assert!(good.pass, "{:?}", blocks(&good));
-    assert_eq!(good.count(oc::GOUGE), 0);
     let gouged = |what: &str, r: &Report| {
         assert!(!r.pass, "{what} passes");
         assert!(r.count(oc::GOUGE) > 0, "{what}: {:?}", blocks(r));
@@ -4042,13 +4045,12 @@ fn c22_engrave_plate_faults_are_gouges() {
 /// blocking gouge: a V-bit line 0.05 mm too deep, and one 0.05 mm across the barrel from its
 /// curve (the long side at y = 3 lies on a 24° slope). Each is one move of 3 mm along that side,
 /// since the oracle's exact check of a gouging cone takes seconds a move; the same move on its
-/// curve at its depth passes, and so does the whole program.
+/// curve at its depth passes (the whole program passes in [`goldens_match`]).
 #[test]
 fn c23_engrave_barrel_faults_are_gouges() {
+    // The unmodified program passes without a finding: `tests/golden/33-engrave-barrel`, which
+    // goldens_match compares.
     let c = case(&ENTRIES_PROJECTED[0]);
-    let good = pathcraft_oracle::verify_sequence(&c.files, &c.input);
-    assert!(good.pass, "{:?}", blocks(&good));
-    assert_eq!(good.count(oc::GOUGE), 0);
     let bit = String::from_utf8(c.files[1].text.clone()).unwrap();
     assert!(
         bit.contains("(Tool T2: 60 degree V-bit, 3.175 mm)"),
@@ -4165,13 +4167,13 @@ fn first_stroke(program: &str) -> String {
 /// layout, not the model's arithmetic) cuts where the model has no groove, a gouge, as does a
 /// line cut too deep; each judged on the start of its program's first stroke, the bar of the
 /// first `T` (so each fault moves that start outward: left, up, or the line longer). The same
-/// cut of the job as it is passes, and so does its whole program.
+/// cut of the job as it is passes (its whole program passes in [`goldens_match`]).
 #[test]
 fn c36_engrave_text_faults_are_gouges() {
     use crate::corpus_3d_tests::job_value;
+    // The unmodified program passes: `tests/golden/36-engrave-text`, which goldens_match
+    // compares.
     let good = case(&ENTRIES_TEXT[0]);
-    let whole = pathcraft_oracle::verify_sequence(&good.files, &good.input);
-    assert!(whole.pass, "{:?}", blocks(&whole));
     let program = |c: &Case| String::from_utf8(c.files[0].text.clone()).unwrap();
     let on_text = verify_with(&good, 0, &first_stroke(&program(&good)));
     assert_eq!(on_text.count(oc::GOUGE), 0, "{:?}", blocks(&on_text));
