@@ -83,6 +83,7 @@ use pathcraft_mesh::DropError;
 use pathcraft_mesh::Mesh;
 use pathcraft_tool::Cutter;
 use refine::Probe;
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use tighten::Around;
 use tighten::Slack;
@@ -121,7 +122,7 @@ pub struct Waterline {
     /// (D53, [`crate::slope`]): a loop is kept where its vertices lie in the region, as open
     /// pieces where it leaves it; `None`: every loop whole.
     pub slope: Option<Slope>,
-    /// The order of the loops (M2h.14); only `level` is planned so far.
+    /// The order of the loops (M2h.14): level by level, or stack by stack ([`region_order`]).
     pub order: WaterlineOrder,
 }
 
@@ -222,14 +223,6 @@ struct Spot {
 pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyError> {
     let op = ctx.op_pointer.as_str();
     let axis = fixed_axis(&ctx.tool_axis, op)?;
-    // The order by region is M2h.14's; until then it is refused, never planned as levels.
-    if w.order == WaterlineOrder::Region {
-        return Err(StrategyError::new(
-            code::UNSUPPORTED,
-            format!("{op}/kind/waterline/order"),
-            "the waterline order `region` is not supported yet; use `level`".to_owned(),
-        ));
-    }
     let err =
         |code, field: &str, msg: String| Err(StrategyError::new(code, format!("{op}{field}"), msg));
     let geo_at = format!("{op}/geometry/part");
@@ -629,6 +622,8 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
     let mut slack: Vec<Spot> = Vec::new();
     let mut at: Option<Vec2> = None;
     let mut budget = MAX_POINTS;
+    // Each level's loops (index in `levels`, height, limit, pieces), in level order.
+    let mut per_level: Vec<(usize, f64, f64, Vec<Piece>)> = Vec::new();
     for (li, (level, done)) in levels.iter().zip(done).enumerate() {
         let (z, limit) = *level;
         let found = match done {
@@ -665,52 +660,52 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
                 .map(|&(p, area)| spot(p, area)),
         );
 
-        // Nearest first from where the previous loop ended, each entered at its vertex nearest
-        // to there.
-        ctx.checkpoint()?;
-        let mut left = loops;
-        while !left.is_empty() {
-            // A closed loop is entered at its nearest vertex, an open piece at its start.
-            let dist = |(ring, closed): &(Vec<Vec2>, bool)| {
-                at.map_or(0.0, |p| {
-                    let pts = if *closed {
-                        ring.as_slice()
-                    } else {
-                        ring.get(..1).unwrap_or(&[])
-                    };
-                    pts.iter()
-                        .map(|&q| (q - p).length())
-                        .fold(f64::INFINITY, f64::min)
-                })
-            };
-            let pick = left
+        per_level.push((li, z, limit, loops));
+    }
+
+    // The order of the loops: level by level (the default), or stack by stack (M2h.14). Either
+    // way each is entered at its vertex nearest to where the one before it ended.
+    ctx.checkpoint()?;
+    let order: Vec<(usize, usize)> = match w.order {
+        WaterlineOrder::Level => level_order(&per_level),
+        WaterlineOrder::Region => region_order(&per_level),
+    };
+    let mut taken: Vec<Vec<Option<Piece>>> = per_level
+        .iter_mut()
+        .map(|l| std::mem::take(&mut l.3).into_iter().map(Some).collect())
+        .collect();
+    for (k, i) in order {
+        let Some((li, z, limit, _)) = per_level.get(k) else {
+            continue;
+        };
+        let (li, z, limit) = (*li, *z, *limit);
+        let Some((mut ring, closed)) = taken
+            .get_mut(k)
+            .and_then(|l| l.get_mut(i))
+            .and_then(Option::take)
+        else {
+            continue;
+        };
+        if closed && let Some(p) = at {
+            let k = ring
                 .iter()
                 .enumerate()
-                .map(|(i, r)| (i, dist(r)))
+                .map(|(i, &q)| (i, (q - p).length()))
                 .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
                 .map_or(0, |(i, _)| i);
-            let (mut ring, closed) = left.remove(pick.min(left.len() - 1));
-            if closed && let Some(p) = at {
-                let k = ring
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &q)| (i, (q - p).length()))
-                    .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
-                    .map_or(0, |(i, _)| i);
-                ring.rotate_left(k);
-            }
-            let (Some(&start), Some(&end)) = (ring.first(), ring.last()) else {
-                continue;
-            };
-            at = Some(if closed { start } else { end });
-            chains.push(
-                chain(
-                    &probe, &ring, closed, z, limit, li, side, ctx, smin, smax, radius,
-                )
-                .map_err(drop_err)?,
-            );
-            chain_levels.push((li, z, limit));
+            ring.rotate_left(k);
         }
+        let (Some(&start), Some(&end)) = (ring.first(), ring.last()) else {
+            continue;
+        };
+        at = Some(if closed { start } else { end });
+        chains.push(
+            chain(
+                &probe, &ring, closed, z, limit, li, side, ctx, smin, smax, radius,
+            )
+            .map_err(drop_err)?,
+        );
+        chain_levels.push((li, z, limit));
     }
 
     diagnostics.extend(report(&missed, radius, spacing, &format!("{op}/geometry")));
@@ -831,6 +826,187 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
         },
         diagnostics,
     })
+}
+
+/// How far the tool travels from `at` into `piece`: to a closed loop's nearest vertex, to an open
+/// piece's start (0 with no `at`).
+fn entry_dist(piece: &Piece, at: Option<Vec2>) -> f64 {
+    let (ring, closed) = piece;
+    at.map_or(0.0, |p| {
+        let pts = if *closed {
+            ring.as_slice()
+        } else {
+            ring.get(..1).unwrap_or(&[])
+        };
+        pts.iter()
+            .map(|&q| (q - p).length())
+            .fold(f64::INFINITY, f64::min)
+    })
+}
+
+/// Where the tool leaves `piece` entered from `at`: a closed loop where it was entered (its vertex
+/// nearest to `at`, the first such; its first without `at`), an open piece at its end. `None`
+/// for an empty piece.
+fn leaves(piece: &Piece, at: Option<Vec2>) -> Option<Vec2> {
+    let (ring, closed) = piece;
+    if !*closed {
+        return ring.last().copied();
+    }
+    let p = match at {
+        Some(p) => p,
+        None => return ring.first().copied(),
+    };
+    ring.iter()
+        .enumerate()
+        .map(|(i, &q)| (i, (q - p).length()))
+        .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
+        .and_then(|(i, _)| ring.get(i).copied())
+}
+
+/// Level by level, top first; each level's pieces nearest first from where the one before
+/// ended (ties by index). By (position in `levels`, index among its pieces).
+fn level_order(levels: &[(usize, f64, f64, Vec<Piece>)]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut at: Option<Vec2> = None;
+    for (k, level) in levels.iter().enumerate() {
+        let pieces = &level.3;
+        let mut left: Vec<usize> = (0..pieces.len()).collect();
+        while !left.is_empty() {
+            let pick = left
+                .iter()
+                .enumerate()
+                .map(|(pos, &i)| {
+                    (
+                        pos,
+                        pieces.get(i).map_or(f64::INFINITY, |p| entry_dist(p, at)),
+                    )
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
+                .map_or(0, |(pos, _)| pos);
+            let i = left.remove(pick.min(left.len() - 1));
+            if let Some(next) = pieces.get(i).and_then(|p| leaves(p, at)) {
+                at = Some(next);
+            }
+            out.push((k, i));
+        }
+    }
+    out
+}
+
+/// The signed area of a closed ring (positive counter-clockwise).
+fn signed_area(ring: &[Vec2]) -> f64 {
+    let n = ring.len();
+    (0..n)
+        .filter_map(|k| {
+            let (a, b) = (ring.get(k)?, ring.get((k + 1) % n)?);
+            Some(a.x * b.y - b.x * a.y)
+        })
+        .sum::<f64>()
+        / 2.0
+}
+
+/// Stack by stack (M2h.14): a closed loop's parents are the closed loops of the level above that
+/// run the same way round (both around material, or both inside a hollow) and that it lies in or
+/// that lie in it, a stack of loops nested level to level; an open piece's (a slope limit's) are
+/// all the pieces of the level above, so open pieces keep level first. A piece is ready once its
+/// parents are cut. After each piece the nearest ready piece below it in its stack (one whose
+/// parents include it) comes next, so a stack is cut down to its bottom; when there is none, the
+/// nearest ready piece of the highest level left starts the next stack. Ties by index; each
+/// closed loop entered at its vertex nearest to where the one before ended.
+fn region_order(levels: &[(usize, f64, f64, Vec<Piece>)]) -> Vec<(usize, usize)> {
+    type Node = (usize, usize);
+    let bbox = |ring: &[Vec2]| {
+        ring.iter().fold(
+            (
+                Vec2::new(f64::INFINITY, f64::INFINITY),
+                Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
+            ),
+            |(lo, hi), p| {
+                (
+                    Vec2::new(lo.x.min(p.x), lo.y.min(p.y)),
+                    Vec2::new(hi.x.max(p.x), hi.y.max(p.y)),
+                )
+            },
+        )
+    };
+    let within = |a: (Vec2, Vec2), b: (Vec2, Vec2)| {
+        a.0.x >= b.0.x && a.0.y >= b.0.y && a.1.x <= b.1.x && a.1.y <= b.1.y
+    };
+    let inside = |ring: &Vec<Vec2>, p: Vec2| slice::inside_even_odd(std::slice::from_ref(ring), p);
+    let mut parents: BTreeMap<Node, Vec<Node>> = BTreeMap::new();
+    let mut children: BTreeMap<Node, Vec<Node>> = BTreeMap::new();
+    for k in 1..levels.len() {
+        let (Some(upper), Some(lower)) = (levels.get(k - 1), levels.get(k)) else {
+            continue;
+        };
+        for (i, (ring, closed)) in lower.3.iter().enumerate() {
+            let mut ps = Vec::new();
+            for (j, (up, up_closed)) in upper.3.iter().enumerate() {
+                let nested = if *closed && *up_closed {
+                    let same_way = (signed_area(ring) > 0.0) == (signed_area(up) > 0.0);
+                    let (b, ub) = (bbox(ring), bbox(up));
+                    same_way
+                        && ((within(b, ub) && ring.first().is_some_and(|&p| inside(up, p)))
+                            || (within(ub, b) && up.first().is_some_and(|&p| inside(ring, p))))
+                } else {
+                    // An open piece on either side: level first.
+                    !*closed || !*up_closed
+                };
+                if nested {
+                    ps.push((k - 1, j));
+                }
+            }
+            for &p in &ps {
+                children.entry(p).or_default().push((k, i));
+            }
+            parents.insert((k, i), ps);
+        }
+    }
+    let mut waiting: BTreeMap<Node, usize> = parents.iter().map(|(n, ps)| (*n, ps.len())).collect();
+    let mut ready: BTreeSet<Node> = BTreeSet::new();
+    for (k, level) in levels.iter().enumerate() {
+        for i in 0..level.3.len() {
+            if waiting.get(&(k, i)).is_none_or(|w| *w == 0) {
+                ready.insert((k, i));
+            }
+        }
+    }
+    let piece = |n: Node| levels.get(n.0).and_then(|l| l.3.get(n.1));
+    let nearest = |cands: &mut dyn Iterator<Item = Node>, at: Option<Vec2>| {
+        cands
+            .map(|n| (n, piece(n).map_or(f64::INFINITY, |p| entry_dist(p, at))))
+            .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
+            .map(|(n, _)| n)
+    };
+    let mut out = Vec::new();
+    let mut at: Option<Vec2> = None;
+    let mut last: Option<Node> = None;
+    while !ready.is_empty() {
+        let below = last.and_then(|l| {
+            let kids = children.get(&l)?;
+            nearest(&mut kids.iter().copied().filter(|n| ready.contains(n)), at)
+        });
+        let next = below.or_else(|| {
+            let top = ready.iter().next()?.0;
+            nearest(&mut ready.iter().copied().filter(|n| n.0 == top), at)
+        });
+        let Some(n) = next else { break };
+        ready.remove(&n);
+        if let Some(next_at) = piece(n).and_then(|p| leaves(p, at)) {
+            at = Some(next_at);
+        }
+        out.push(n);
+        last = Some(n);
+        for c in children.get(&n).into_iter().flatten() {
+            if let Some(w) = waiting.get_mut(c) {
+                *w = w.saturating_sub(1);
+                if *w == 0 {
+                    ready.insert(*c);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Loops (each with its point count and its pieces), the rooms that got none, and the moves

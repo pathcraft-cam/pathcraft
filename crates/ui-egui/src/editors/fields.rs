@@ -830,6 +830,21 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                          each horizontal upward face plus the Z allowance, so every floor keeps \
                          exactly the allowance.",
                     ),
+                // M2h.14: level first (the default) or each stack of contours down to its
+                // bottom before the next.
+                choices(
+                    "Order",
+                    &format!("{k}/order"),
+                    &labels::WATERLINE_ORDER,
+                    "level",
+                )
+                .hint("Level by level, or each region down to its bottom first")
+                .tooltip(
+                    "Level by level (the default): every contour of a level before the next level \
+                     down. Region by region: the contours stacked from one level to the next \
+                     around one feature are cut down to their bottom before the next feature, \
+                     which can save retracts between features.",
+                ),
             ],
         ),
         // V-carving (M5.7, M5.8): its flat-bottom switch and the floor's clearing pockets.

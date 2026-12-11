@@ -1204,6 +1204,8 @@ fn the_3d_operation_editors_add_and_change_zlevel_raster_and_waterline() {
     }
     advanced(&mut h, "Direction");
     choose(&mut h, "Direction", "Conventional");
+    // M2h.14: each region down to its bottom first.
+    choose(&mut h, "Order", "Region by region");
     type_into(&mut h, "Step down (mm)", "1");
     click(&mut h, "Slope limit");
     type_into(&mut h, "Least slope (deg)", "45");
@@ -1230,7 +1232,7 @@ fn the_3d_operation_editors_add_and_change_zlevel_raster_and_waterline() {
     assert_eq!(
         ops[2]["kind"],
         json!({ "waterline": { "direction": "conventional", "flat_levels": true,
-                               "slope": { "min_deg": 45.0 } } })
+                               "slope": { "min_deg": 45.0 }, "order": "region" } })
     );
     assert_eq!(ops[2]["heights"]["step_down"], json!(1.0));
     assert_eq!(
