@@ -244,6 +244,9 @@ pub const ROWS: &[Action] = &[
         &["part.import", "job.new", "job.edit"],
     ),
     act(crate::files::EXAMPLE, &["job.open"]),
+    // A row of *Lay flat*'s list of faces (M2h.8): one `part.transform` that turns that face
+    // down, as a click on it in the 3D view does.
+    act(crate::lay_flat::LAY_FACE, &["part.transform"]),
 ];
 
 /// Files dropped onto the window (M2b.5), no button: a job file opens; a part is imported into

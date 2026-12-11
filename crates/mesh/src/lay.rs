@@ -3,23 +3,9 @@
 //! one of them.
 //!
 //! Source: the hull, its merged facets and the resting test are [`crate::hull`]'s (quickhull and
-//! the statics of a rigid body on a plane, its `//! Source:` note). The planar faces are found
-//! by region growing with a smoothness constraint (T. Rabbani, F. A. van den Heuvel and
-//! G. Vosselman, "Segmentation of point clouds using smoothness constraint", ISPRS Archives
-//! 36(5), 2006, §2): a seed triangle, largest first, grows over the triangles across its edges
-//! whose normals are within an angle of the seed's. Here the angle is tight
-//! ([`FACE_ANGLE_DEG`]), so that a region is one plane: the facets of a tessellated curved
-//! surface turn by more than that from one to the next and stay apart. An edge between two
-//! regions is smooth when their normals differ by less than [`SMOOTH_ANGLE_DEG`] (the dihedral
-//! angle test for feature edges); such an edge joins the facets of one curved surface.
-//!
-//! **Planar faces.** A region is a planar face of the part unless it is a facet of a curved
-//! surface: it has a smooth edge to another region at least [`NEIGHBOUR_SHARE`] of its own area.
-//! A cylinder's flats (64 of them, 5.6° apart) are such facets; its ends are faces. A pocket's
-//! floor that runs into a fillet stays a face: the fillet's first flat is a sliver beside it,
-//! while each flat of the fillet has a flat of its own size next to it. Two equal planar faces
-//! that meet at less than [`SMOOTH_ANGLE_DEG`] read as a curved surface: a crease that shallow
-//! is a tessellation's, not a machined edge.
+//! the statics of a rigid body on a plane, its `//! Source:` note); the planar faces are
+//! [`crate::planar`]'s (region growing with a smoothness constraint, its note), a curved surface's
+//! facets left out.
 //!
 //! **Hull facets.** Every facet [`crate::hull::merge_facets`] gives, those that bridge hollows or
 //! curved faces included (the facet across an L's notch, a pocket's open top), unless it lies on
@@ -39,8 +25,8 @@
 //!
 //! **Hostile input** (AGENTS.md rule 3). Everything [`crate::hull::rest_facets`] refuses is
 //! refused the same way; more triangles than twice [`RestOptions::max_points`] are
-//! [`HullError::TooManyPoints`]. Triangles of no area take part in nothing. Nothing here panics
-//! or indexes unchecked; the region growing is a loop over a work list, each triangle taken once.
+//! [`HullError::TooManyPoints`] (before [`crate::planar::planar_faces`] runs). Nothing here
+//! panics or indexes unchecked.
 //!
 //! Rule 7: a face's normal is a direction in the mesh's frame; nothing here knows a table or a
 //! tool axis.
@@ -53,21 +39,11 @@ use crate::hull::clearance;
 use crate::hull::cmp_vec;
 use crate::hull::merge_facets;
 use crate::hull::rest_frame;
-use crate::hull::unit;
+use crate::planar::FACE_ANGLE_DEG;
+use crate::planar::PlanarFace;
+use crate::planar::planar_faces;
 use pathcraft_geom::Vec3;
 use pathcraft_geom::m;
-use std::collections::BTreeMap;
-
-/// Triangles whose normals are within this angle of a region's seed are one planar face,
-/// degrees: far above `f32` noise, far below a tessellation's step (5.6° for 64 segments).
-pub const FACE_ANGLE_DEG: f64 = 0.5;
-/// An edge between two regions whose normals differ by less than this is smooth (one curved
-/// surface), degrees; at this angle or more it is an edge of the part (an 18-sided prism's flats
-/// are its faces).
-pub const SMOOTH_ANGLE_DEG: f64 = 20.0;
-/// A region with a smooth edge to a region of at least this share of its own area is a facet of
-/// a curved surface.
-pub const NEIGHBOUR_SHARE: f64 = 0.25;
 
 /// How the part rests on a face laid down.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -122,16 +98,6 @@ pub struct LayFaces {
     pub faces: Vec<LayFace>,
 }
 
-/// A planar region of the mesh's triangles.
-#[derive(Debug, Clone)]
-struct Region {
-    normal: Vec3,
-    centroid: Vec3,
-    area: f64,
-    triangles: Vec<[Vec3; 3]>,
-    curved: bool,
-}
-
 /// Every face `mesh` can be laid down on, with its fit (see the module docs).
 pub fn lay_faces(mesh: &crate::Mesh, opts: &RestOptions) -> Result<LayFaces, HullError> {
     let limit = opts.max_points.saturating_mul(2);
@@ -142,7 +108,7 @@ pub fn lay_faces(mesh: &crate::Mesh, opts: &RestOptions) -> Result<LayFaces, Hul
     }
     let (hull, centre, margin) = rest_frame(mesh, opts)?;
     let c = centre.point();
-    let regions = regions(mesh);
+    let regions = planar_faces(mesh).faces;
     let merge = if opts.merge_angle_deg.is_finite() {
         opts.merge_angle_deg.clamp(0.0, 90.0)
     } else {
@@ -151,7 +117,7 @@ pub fn lay_faces(mesh: &crate::Mesh, opts: &RestOptions) -> Result<LayFaces, Hul
     let cos_merge = m::cos(m::deg_to_rad(merge.max(FACE_ANGLE_DEG)));
     let tol = 8.0 * hull.eps;
     // Whether a region lies in the plane `n · p = offset`.
-    let in_plane = |r: &Region, n: Vec3, offset: f64| {
+    let in_plane = |r: &PlanarFace, n: Vec3, offset: f64| {
         r.normal.dot(n) >= cos_merge && (n.dot(r.centroid) - offset).abs() <= tol
     };
     let mut hull_faces: Vec<LayFace> = Vec::new();
@@ -196,7 +162,11 @@ pub fn lay_faces(mesh: &crate::Mesh, opts: &RestOptions) -> Result<LayFaces, Hul
             LayFace {
                 normal: r.normal,
                 offset: r.normal.dot(r.centroid),
-                triangles: r.triangles,
+                triangles: r
+                    .triangles
+                    .iter()
+                    .filter_map(|&i| mesh.triangle(i))
+                    .collect(),
                 outline: Vec::new(),
                 area: r.area,
                 centroid: r.centroid,
@@ -235,135 +205,6 @@ fn hull_face(facet: HullFacet, fit: Fit) -> LayFace {
         centroid: facet.centroid,
         fit,
     }
-}
-
-/// A coordinate's bits, with −0 as 0, for welding corners by exact coordinates.
-fn key(p: Vec3) -> [u64; 3] {
-    [p.x, p.y, p.z].map(|x| if x == 0.0 { 0u64 } else { x.to_bits() })
-}
-
-/// The mesh's planar regions (see the module docs), each marked curved or not.
-fn regions(mesh: &crate::Mesh) -> Vec<Region> {
-    // Corners welded by exact coordinates, so that triangles of an unwelded mesh (an STL's)
-    // still share their edges.
-    let mut ids: BTreeMap<[u64; 3], u32> = BTreeMap::new();
-    let mut tris: Vec<([u32; 3], [Vec3; 3], Vec3, f64)> = Vec::new();
-    for t in mesh.iter_triangles() {
-        let mut c = [0u32; 3];
-        for (k, p) in t.iter().enumerate() {
-            let next = u32::try_from(ids.len()).unwrap_or(u32::MAX);
-            let id = *ids.entry(key(*p)).or_insert(next);
-            if let Some(ck) = c.get_mut(k) {
-                *ck = id;
-            }
-        }
-        let cross = (t[1] - t[0]).cross(t[2] - t[0]);
-        let Some(n) = unit(cross) else { continue };
-        if c[0] == c[1] || c[1] == c[2] || c[0] == c[2] {
-            continue;
-        }
-        tris.push((c, t, n, cross.length() / 2.0));
-    }
-    // The triangles on each undirected edge.
-    let mut edges: BTreeMap<(u32, u32), Vec<usize>> = BTreeMap::new();
-    for (i, (c, ..)) in tris.iter().enumerate() {
-        for (a, b) in [(c[0], c[1]), (c[1], c[2]), (c[2], c[0])] {
-            edges.entry((a.min(b), a.max(b))).or_default().push(i);
-        }
-    }
-    let cos_face = m::cos(m::deg_to_rad(FACE_ANGLE_DEG));
-    let mut order: Vec<usize> = (0..tris.len()).collect();
-    order.sort_by(|&a, &b| {
-        let area = |i: usize| tris.get(i).map_or(0.0, |t| t.3);
-        area(b).total_cmp(&area(a)).then(a.cmp(&b))
-    });
-    let mut region_of: Vec<Option<usize>> = vec![None; tris.len()];
-    let mut regions: Vec<Region> = Vec::new();
-    for &seed in &order {
-        if region_of.get(seed).is_none_or(|r| r.is_some()) {
-            continue;
-        }
-        let Some(&(_, _, seed_n, _)) = tris.get(seed) else {
-            continue;
-        };
-        let id = regions.len();
-        if let Some(r) = region_of.get_mut(seed) {
-            *r = Some(id);
-        }
-        let (mut sum_n, mut moment, mut area) = (Vec3::ZERO, Vec3::ZERO, 0.0);
-        let mut members = Vec::new();
-        let mut todo = vec![seed];
-        while let Some(i) = todo.pop() {
-            let Some((c, t, n, a)) = tris.get(i) else {
-                continue;
-            };
-            sum_n = sum_n + *n * *a;
-            moment = moment + (t[0] + t[1] + t[2]) * (*a / 3.0);
-            area += *a;
-            members.push(*t);
-            for (p, q) in [(c[0], c[1]), (c[1], c[2]), (c[2], c[0])] {
-                for &j in edges.get(&(p.min(q), p.max(q))).into_iter().flatten() {
-                    let free = region_of.get(j).is_some_and(|r| r.is_none());
-                    let near = tris.get(j).is_some_and(|u| u.2.dot(seed_n) >= cos_face);
-                    if free && near {
-                        if let Some(r) = region_of.get_mut(j) {
-                            *r = Some(id);
-                        }
-                        todo.push(j);
-                    }
-                }
-            }
-        }
-        let normal = unit(sum_n).unwrap_or(seed_n);
-        let centroid = if area > 0.0 {
-            moment * (1.0 / area)
-        } else {
-            Vec3::ZERO
-        };
-        regions.push(Region {
-            normal,
-            centroid,
-            area,
-            triangles: members,
-            curved: false,
-        });
-    }
-    // Smooth edges between regions: a region with one to a region of comparable area is a facet
-    // of a curved surface.
-    let cos_smooth = m::cos(m::deg_to_rad(SMOOTH_ANGLE_DEG));
-    let mut curved = vec![false; regions.len()];
-    for list in edges.values() {
-        for (k, &i) in list.iter().enumerate() {
-            for &j in list.iter().skip(k + 1) {
-                let (Some(Some(ri)), Some(Some(rj))) = (region_of.get(i), region_of.get(j)) else {
-                    continue;
-                };
-                if ri == rj {
-                    continue;
-                }
-                let (Some(a), Some(b)) = (regions.get(*ri), regions.get(*rj)) else {
-                    continue;
-                };
-                if a.normal.dot(b.normal) <= cos_smooth {
-                    continue;
-                }
-                if b.area >= NEIGHBOUR_SHARE * a.area
-                    && let Some(f) = curved.get_mut(*ri)
-                {
-                    *f = true;
-                }
-                if a.area >= NEIGHBOUR_SHARE * b.area
-                    && let Some(f) = curved.get_mut(*rj)
-                {
-                    *f = true;
-                }
-            }
-        }
-    }
-    for (r, f) in regions.iter_mut().zip(curved) {
-        r.curved = f;
-    }
-    regions
 }
 
 #[cfg(test)]
