@@ -3,7 +3,7 @@
   "schema": "pathcraft.job/1",
   "meta": {
     "name": "39-thread-stud",
-    "notes": "A 9.95 mm stud 5 mm tall on a 12 x 12 x 3 mm base, profiled from a 12 x 12 x 8 mm block with a 6 mm end mill, and threaded M10 x 1.5 right-hand (the external, coarse thread), climb, 4.5 mm down from its top with a single-form thread mill. Verified against a 3D model of the stud generated in code (verify_part) and the ISO 68-1 thread the reference derives from the job."
+    "notes": "A 10 mm stud (the major diameter: the profile keeps the thread's crests whole) 5 mm tall on a 12 x 12 x 3 mm base, profiled from a 12 x 12 x 8 mm block with a 6 mm end mill, and threaded M10 x 1.5 right-hand (the external, coarse thread), climb, 4.5 mm down from its top with a single-form thread mill. Verified against a 3D model of the stud generated in code (verify_part) and the ISO 68-1 thread the reference derives from the job."
   },
   "machine": {
     "ref": {
@@ -37,7 +37,7 @@
           "kind": "thread_mill",
           "d": 8,
           "form_angle": 60,
-          "crest_flat": 0.1875,
+          "crest_flat": 0.375,
           "teeth": 1,
           "neck_d": 4,
           "neck_len": 8
@@ -57,7 +57,7 @@
       "id": "drawing",
       "source": {
         "path": "part.dxf",
-        "sha256": "ccc7b5db371a6f01d203c557d6ad5a842f1543e4a99c3ca53f9ddbf59bf4569c",
+        "sha256": "a450311c7089c10402ef8df1d917cb0a4585f113a96f8fe9cabd3eda200266b4",
         "format": "dxf"
       },
       "transform": [
@@ -85,7 +85,7 @@
       "id": "stud",
       "source": {
         "path": "part.stl",
-        "sha256": "ccc7b5db371a6f01d203c557d6ad5a842f1543e4a99c3ca53f9ddbf59bf4569c",
+        "sha256": "d7f0c2fe5e4d0ddd2106620be6f22082cd27fb9f5c84a162e91e22a5d246dff3",
         "format": "stl"
       }
     }
