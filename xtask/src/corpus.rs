@@ -555,6 +555,22 @@ mod tests {
         assert_eq!(e["floors"]["max_leftover_mm"], json!(0.5));
     }
 
+    /// xtask reads the entry forms as the engine's golden test does: both hold to the shared list
+    /// of `corpus_entry_cases.json`.
+    #[test]
+    fn dialect_entries_are_read_as_the_engine_reads_them() {
+        let cases: Value = serde_json::from_str(include_str!("corpus_entry_cases.json")).unwrap();
+        for case in cases["cases"].as_array().unwrap() {
+            let expect = json!({ "floors": {}, "dialects": { "x": case["entry"].clone() } });
+            let read = dialects(&expect);
+            assert_eq!(
+                read.is_ok(),
+                case["valid"] == json!(true),
+                "{case}: {read:?}"
+            );
+        }
+    }
+
     #[test]
     fn dialect_entries_hold_floors_or_a_skip_reason() {
         let e = json!({ "floors": {}, "dialects": {

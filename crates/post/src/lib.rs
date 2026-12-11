@@ -435,6 +435,12 @@ fn laser_file<'a>(
         lo.mode_setting, lo.full_power_setting
     ))?;
     nw.comment("Fit the laser, then set Z zero at its focus before running")?;
+    if let Some(why) = d.not_accepted {
+        nw.comment(why)?;
+    }
+    if let Some(note) = d.config_note {
+        nw.comment(note)?;
+    }
     if let Some(note) = arc_segments_note(d, input.machine)? {
         nw.comment(&note)?;
     }
@@ -455,7 +461,13 @@ fn arm(out: &mut Writer<'_>, mode: LaserMode) -> Result<(), PostError> {
             "a laser item in a cutting tool's file",
         ));
     };
+    let m4 = out.d.supports.m4;
     match mode {
+        // A laser mode arms with M4; a dialect without M4 cannot run one.
+        LaserMode::Dynamic if !m4 => Err(err(
+            code::UNSUPPORTED,
+            format!("{id} has no M4 to arm a laser with dynamic power"),
+        )),
         LaserMode::Dynamic => {
             beam.armed = true;
             beam.written = Some("0".to_owned());
@@ -750,6 +762,9 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
                     nw.comment("Load this tool, then set Z zero for it before running")?;
                     if let Some(why) = d.not_accepted {
                         nw.comment(why)?;
+                    }
+                    if let Some(note) = d.config_note {
+                        nw.comment(note)?;
                     }
                     if let Some(note) = &arc_note {
                         nw.comment(note)?;

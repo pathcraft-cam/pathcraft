@@ -1004,6 +1004,7 @@ pub fn dialect_facts(d: &Dialect) -> Vec<(String, String)> {
         supports,
         laser,
         not_accepted,
+        config_note,
     } = d;
     let Decimals {
         mm,
@@ -1110,6 +1111,10 @@ pub fn dialect_facts(d: &Dialect) -> Vec<(String, String)> {
                 "none: the file ends after its postamble"
             }
             .to_owned(),
+        ),
+        (
+            "Controller setting the program relies on".to_owned(),
+            config_note.map_or_else(|| "none".to_owned(), str::to_owned),
         ),
         (
             "Accepted on hardware".to_owned(),

@@ -2274,13 +2274,44 @@ fn dialect_entries_wrong(name: &str, own: &str, all: &[&str], expect: &Value) ->
             Some(_) => None,
         };
         let len = on.as_object().map(|o| o.len());
-        if golden.is_none_or(|g| len != Some(1 + g)) || !(floors || skip) {
+        let Some(golden) = golden else {
             wrong.push(format!(
-                "corpus/{name}/expect.json: `dialects.{id}` holds neither floors nor a skip reason"
+                "corpus/{name}/expect.json: `dialects.{id}.golden` may only be `false`, beside \
+                 `floors`"
+            ));
+            continue;
+        };
+        if len != Some(1 + golden) || !(floors || skip) {
+            wrong.push(format!(
+                "corpus/{name}/expect.json: `dialects.{id}` must hold exactly one of floors or a \
+                 skip reason, and beside floors at most `\"golden\": false`"
             ));
         }
     }
     wrong
+}
+
+/// The engine reads the entry forms as xtask's `corpus::dialects` does: both hold to the shared
+/// list of `xtask/src/corpus_entry_cases.json`.
+#[test]
+fn dialect_entries_are_read_as_xtask_reads_them() {
+    let cases: Value =
+        serde_json::from_str(include_str!("../../../xtask/src/corpus_entry_cases.json")).unwrap();
+    for case in cases["cases"].as_array().unwrap() {
+        let expect = json!({ "dialects": { "x": case["entry"].clone() } });
+        let wrong = dialect_entries_wrong("p", "own", &["own", "x"], &expect);
+        assert_eq!(
+            wrong.is_empty(),
+            case["valid"] == json!(true),
+            "{case}: {wrong:?}"
+        );
+    }
+    let bad = json!({ "dialects": { "x": { "floors": {}, "golden": true } } });
+    let wrong = dialect_entries_wrong("p", "own", &["own", "x"], &bad);
+    assert!(
+        wrong[0].contains("`dialects.x.golden` may only be `false`"),
+        "{wrong:?}"
+    );
 }
 
 /// The check names a missing, extra or native dialect and an entry without floors or reason.

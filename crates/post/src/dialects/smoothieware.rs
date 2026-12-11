@@ -31,6 +31,10 @@
 //!   no T and no M6.
 //! - **Not written.** G28 (parks or homes by a setting), G30 (probes), G53 (acts on the next
 //!   G0/G1), G92, G10: the safe subset never writes them (gcode.md §1).
+//! - **grbl_mode.** The CNC build has `grbl_mode` on by default (SMO-GRBL), and in it `G4 P` is
+//!   float seconds; outside it P is milliseconds (SMO). The spin-up dwell is written as `G4 P`,
+//!   which the reader profile reads as seconds, so each file's header names the setting it relies
+//!   on (`; Controller config: grbl_mode true`).
 //! - **Lines.** No limit is documented; 70 characters is the safe-subset judgment of gcode.md §1.
 //! - **Laser.** None: the documentation gives no laser mode a header could name.
 
@@ -76,6 +80,9 @@ pub(crate) fn table() -> Dialect {
         },
         laser: None,
         not_accepted: None,
+        // `G4 P` is seconds only in grbl mode, milliseconds outside it (SMO): the spin-up dwell
+        // would wait a thousandth of its time (B1 of #523's review).
+        config_note: Some("Controller config: grbl_mode true"),
     }
 }
 

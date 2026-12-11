@@ -45,7 +45,7 @@ pub enum ToolChange {
 
 /// Words a controller documents (gcode.md §1–2). Mandatory preamble words a controller lacks are
 /// left out only where architecture §6 says "where supported", or where the owner decided it
-/// for that controller (`g94`, `g40`, `g80`: D102 for stock Smoothieware, D100 for Makera).
+/// for that controller (`g40`, `g80`: D102 for stock Smoothieware).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Supports {
     pub g91_1: bool,
@@ -90,6 +90,10 @@ pub struct Dialect {
     /// file's header says so, and the dialect has no acceptance set. `None` for a dialect that is
     /// accepted, or will be, on the owner's controller or its official simulator.
     pub not_accepted: Option<&'static str>,
+    /// A setting of the controller's configuration the program relies on and cannot show, named
+    /// in each file's header (`Controller config: …`), as the arc tolerance of `arc_segments`
+    /// is. `None` for a dialect whose programs rely on no such setting.
+    pub config_note: Option<&'static str>,
 }
 
 /// A controller that cuts an arc as line segments within a tolerance of its configuration

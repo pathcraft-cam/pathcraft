@@ -52,5 +52,6 @@ pub fn linuxcnc() -> Dialect {
         },
         laser: None,
         not_accepted: None,
+        config_note: None,
     }
 }

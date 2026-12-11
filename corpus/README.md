@@ -34,8 +34,8 @@ repository, with its source and licence (golden rule 8).
   (`{ "skip": "<reason>" }`). A floors entry may add `"golden": false`: the job still runs on
   that dialect and `cargo xtask verify-corpus` checks its floors, but no golden program is stored
   for it (`tests/golden/<part>/<dialect>/`), where the dialect's goldens on other parts already
-  test what it writes (stock Smoothieware keeps goldens on five parts, M1.18). An optional `lowered` list records each floor lowering the owner
-  approved (D86), for example
+  test what it writes (stock Smoothieware keeps goldens on five parts, M1.18). An optional
+  `lowered` list records each floor lowering the owner approved (D86), for example
   `{ "floor": "dialects.grbl.floors.max_warnings", "from": 1, "to": 4, "by": "D84" }`: the floor's
   path as the floor check names it (`floors.<key>` or `dialects.<id>.floors.<key>`), its old and
   new value, and the decision. Each entry holds exactly these four fields; the list holds at most

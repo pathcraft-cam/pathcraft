@@ -895,6 +895,7 @@ fn smoothieware_posts_a_small_program_exactly() {
 ; Tool T1: 6 mm flat _2F_
 ; Load this tool, then set Z zero for it before running
 ; Not accepted on hardware: written from Smoothieware's docs, D100
+; Controller config: grbl_mode true
 G21
 G17 G90 G94
 G54
@@ -1003,6 +1004,79 @@ fn smoothieware_refuses_what_it_does_not_document() {
     }
     let e = run(&laser_program(), &smoothieware_machine(), &d).unwrap_err();
     assert_eq!(e.code, "unsupported", "{e}");
+}
+
+/// B1 of #523's review: Smoothieware reads `G4 P` as seconds only in grbl mode (milliseconds
+/// outside it), and the spin-up dwell is written that way, so every file names the setting it
+/// relies on. Other dialects name none.
+#[test]
+fn smoothieware_names_grbl_mode_for_its_seconds_dwell() {
+    let mut items = head(1);
+    items.extend([
+        rapid(0.0, 0.0, 5.0),
+        plunge(300.0, 0.0, 0.0, -1.0),
+        rapid(0.0, 0.0, 5.0),
+    ]);
+    items.extend(head(2));
+    items.extend([rapid(0.0, 0.0, 5.0)]);
+    let files = run(
+        &program(items),
+        &smoothieware_machine(),
+        &dialects::smoothieware(),
+    )
+    .unwrap();
+    assert_eq!(files.len(), 2);
+    for f in &files {
+        let note = f.text.find("; Controller config: grbl_mode true\n");
+        let first_code = f.text.find("\nG21\n");
+        assert!(note.is_some() && note < first_code, "{}", f.text);
+        // The machine's spin-up of 3 s, as `G4 P` in seconds: never S, never milliseconds.
+        assert!(f.text.contains("\nM3 S18000\nG4 P3\n"), "{}", f.text);
+    }
+    for d in [grbl(), dialects::linuxcnc()] {
+        let text = &run(&small(), &machine(), &d).unwrap()[0].text;
+        assert!(!text.contains("Controller config"), "{}:\n{text}", d.id);
+        assert!(d.config_note.is_none(), "{}", d.id);
+    }
+}
+
+/// Stock Smoothieware has no M6: a machine that asks for M6 tool changes is refused before
+/// anything is written, never posted as split files behind its back.
+#[test]
+fn smoothieware_refuses_a_machine_with_m6_tool_changes() {
+    for procedure in [ToolChangeProcedure::M6, ToolChangeProcedure::M6ThenProbe] {
+        let mut m = smoothieware_machine();
+        m.tool_change.procedure = procedure;
+        let e = run(&small(), &m, &dialects::smoothieware()).unwrap_err();
+        assert_eq!(e.code, "machine", "{procedure:?}: {e}");
+        assert!(e.message.contains("M6"), "{e}");
+    }
+}
+
+/// A laser is armed with M4 (dynamic power): a dialect with a laser mode but no M4 refuses
+/// laser work instead of writing a word it does not have.
+#[test]
+fn a_laser_needs_m4_to_be_armed() {
+    let mut d = grbl();
+    d.supports.m4 = false;
+    let e = run(&laser_program(), &laser_machine(1000.0, 0.0, 1.0), &d).unwrap_err();
+    assert_eq!(e.code, "unsupported", "{e}");
+    assert!(e.message.contains("M4"), "{e}");
+}
+
+/// A laser file carries the dialect's header notes too: why it is not accepted on hardware and
+/// the controller setting it relies on.
+#[test]
+fn a_laser_file_carries_the_dialects_header_notes() {
+    let mut d = grbl();
+    d.not_accepted = Some("Not accepted on hardware: test");
+    d.config_note = Some("Controller config: test true");
+    let files = run(&laser_program(), &laser_machine(1000.0, 0.0, 1.0), &d).unwrap();
+    let text = &files[0].text;
+    assert!(
+        text.contains("(Not accepted on hardware: test)\n(Controller config: test true)\n"),
+        "{text}"
+    );
 }
 
 /// The words a dialect leaves out of its preamble and postamble are its own: the other

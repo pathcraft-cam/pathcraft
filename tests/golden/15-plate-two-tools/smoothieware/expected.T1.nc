@@ -2,6 +2,7 @@
 ; Tool T1: 10 mm flat
 ; Load this tool, then set Z zero for it before running
 ; Not accepted on hardware: written from Smoothieware's docs, D100
+; Controller config: grbl_mode true
 G21
 G17 G90 G94
 G54

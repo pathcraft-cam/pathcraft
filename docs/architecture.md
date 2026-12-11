@@ -1200,9 +1200,9 @@ Dialect {
   WCS select (`G54`…). A post cannot turn these off. The owner decides, per controller, where
   `G94`, `G40` or `G80` is left out (`Supports`): stock Smoothieware documents neither cutter
   compensation nor canned cycles and lists neither `G40` nor `G80`, so its preamble has no
-  cancel words (D102); the Makera dialect leaves out a word its controller refuses (D100).
-  Units, plane, absolute mode and the WCS are always written. The oracle independently
-  checks that units, plane and distance mode are set explicitly before the first motion.
+  cancel words (D102). Units, plane, absolute mode and the WCS are always written. The oracle
+  independently checks that units, plane and distance mode are set explicitly before the first
+  motion.
 * **Postamble**: spindle off, coolant off, retract to `safe_z` with `G0` in the WCS on every
   controller (never `G28`, and no `G53` in v1), `M30` (or `M2`) where the controller documents
   it as the program end. Stock Smoothieware documents `M30` as deleting a file from its SD card
