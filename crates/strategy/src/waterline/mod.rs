@@ -76,6 +76,7 @@ use pathcraft_geom::Vec3;
 use pathcraft_job::CutDirection;
 use pathcraft_job::Selection;
 use pathcraft_job::Slope;
+use pathcraft_job::WaterlineOrder;
 use pathcraft_mesh::Bvh;
 use pathcraft_mesh::DropCutter;
 use pathcraft_mesh::DropError;
@@ -120,6 +121,8 @@ pub struct Waterline {
     /// (D53, [`crate::slope`]): a loop is kept where its vertices lie in the region, as open
     /// pieces where it leaves it; `None`: every loop whole.
     pub slope: Option<Slope>,
+    /// The order of the loops (M2h.14); only `level` is planned so far.
+    pub order: WaterlineOrder,
 }
 
 impl Default for Waterline {
@@ -128,6 +131,7 @@ impl Default for Waterline {
             direction: CutDirection::default(),
             flat_levels: true,
             slope: None,
+            order: WaterlineOrder::default(),
         }
     }
 }
@@ -139,6 +143,7 @@ impl Waterline {
             direction: w.direction,
             flat_levels: w.flat_levels,
             slope: w.slope,
+            order: w.order,
         }
     }
 }
@@ -217,6 +222,14 @@ struct Spot {
 pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyError> {
     let op = ctx.op_pointer.as_str();
     let axis = fixed_axis(&ctx.tool_axis, op)?;
+    // The order by region is M2h.14's; until then it is refused, never planned as levels.
+    if w.order == WaterlineOrder::Region {
+        return Err(StrategyError::new(
+            code::UNSUPPORTED,
+            format!("{op}/kind/waterline/order"),
+            "the waterline order `region` is not supported yet; use `level`".to_owned(),
+        ));
+    }
     let err =
         |code, field: &str, msg: String| Err(StrategyError::new(code, format!("{op}{field}"), msg));
     let geo_at = format!("{op}/geometry/part");

@@ -988,8 +988,26 @@ fn the_3d_operations_parse_with_their_defaults_and_round_trip() {
             direction: CutDirection::Climb,
             flat_levels: true,
             slope: None,
+            order: WaterlineOrder::Level,
         })
     );
+    // The order by region (M2h.14): read, and written back; the default is left out.
+    let region = solid(json!({ "waterline": { "order": "region" } }));
+    assert!(matches!(
+        op(&region),
+        OpKind::Waterline(Waterline {
+            order: WaterlineOrder::Region,
+            ..
+        })
+    ));
+    let default = serde_json::to_value(Waterline::default()).unwrap();
+    assert!(default.get("order").is_none(), "{default}");
+    let written = serde_json::to_value(Waterline {
+        order: WaterlineOrder::Region,
+        ..Waterline::default()
+    })
+    .unwrap();
+    assert_eq!(written["order"], json!("region"));
     assert_eq!(
         op(&solid(json!({ "zlevel": {} }))),
         OpKind::Zlevel(Zlevel {
