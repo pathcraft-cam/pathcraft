@@ -897,13 +897,30 @@ struct MoveCtx<'a> {
 impl MoveCtx<'_> {
     /// Joint values for a pose (inverse kinematics; the envelope is checked).
     fn ik(&self, to: Pose, prev: &Joints, hints: &[(usize, f64)]) -> Result<Joints, PostError> {
-        pathcraft_kin::ik(self.chain, to, prev, hints).map_err(|e| match e {
+        let next = pathcraft_kin::ik(self.chain, to, prev, hints).map_err(|e| match e {
             pathcraft_kin::KinError::OutOfRange { .. } => err(code::ENVELOPE, e.to_string()),
-            pathcraft_kin::KinError::NeedsRotaryMotion => {
+            pathcraft_kin::KinError::NeedsRotaryMotion
+            | pathcraft_kin::KinError::Unreachable
+            | pathcraft_kin::KinError::BadHint { .. } => {
                 err(code::UNSUPPORTED_AXIS_MODE, e.to_string())
             }
             _ => err(code::INVALID_IR, e.to_string()),
-        })
+        })?;
+        // No dialect writes a rotary word yet (M6 brings the rotary output): a move that turns a
+        // rotary joint is refused, never written as its linear words alone.
+        let turns = self
+            .chain
+            .joints()
+            .iter()
+            .enumerate()
+            .any(|(i, j)| j.is_rotary() && next.0.get(i).copied() != prev.0.get(i).copied());
+        if turns {
+            return Err(err(
+                code::UNSUPPORTED_AXIS_MODE,
+                "the move turns a rotary joint, and rotary output is not written yet (M6)",
+            ));
+        }
+        Ok(next)
     }
 
     /// X, Y and Z of joint values.

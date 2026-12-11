@@ -1120,7 +1120,8 @@ Chain { part_side: [JointId], tool_side: [JointId] }    # each ordered from the 
 Joint { id, kind: Linear | Rotary, dir: UnitVec3, pivot: Vec3 (rotary only), range, max_feed, max_accel }
 fk(chain, joints) -> Result<Pose, KinError>              # tool tip and axis in the workpiece frame
 ik(chain, pose, prev: Joints, hints) -> Result<Joints, KinError>
-unwrap(chain, prev: Joints, next: Joints) -> Joints      # continuous rotaries: nearest equivalent angle
+part_motion(chain, joints) -> Result<Iso3, KinError>     # workpiece frame -> operation frame (§12.1)
+unwrap(chain, prev, next, hints) -> Result<Joints, KinError>  # continuous rotaries: nearest equivalent angle
 ```
 
 * By G-code convention, linear axis values are the tool's position relative to the workpiece,
@@ -1130,8 +1131,15 @@ unwrap(chain, prev: Joints, next: Joints) -> Joints      # continuous rotaries: 
   and then by the smaller angle. A singular pose (tool axis parallel to a rotary axis, where the
   angle is undefined) keeps the previous angle if that is a solution, and otherwise returns
   `KinError::Singular`. It never picks an arbitrary angle.
-* v1 builds the data types, the full `fk` and an `ik` for chains without rotary motion. `fk` is
-  tested against hand-computed 4- and 5-axis poses, so the oracle's interface is final before M6.
+* `ik` solves the rotary angle in closed form for a chain whose only rotary joint is on the
+  part side (§12.1, M6.4); on every other chain it keeps each rotary at its previous value and
+  returns `NeedsRotaryMotion` when the pose's tool axis would need another value. `fk` is tested
+  against hand-computed 4- and 5-axis poses, `ik` against hand-computed 4-axis poses for both
+  signs of the joint's direction and `fk` round trips (`crates/kin/src/tests.rs`).
+* Angles are hostile input: a joint value or hint that is NaN, infinite or more than a million
+  turns from zero is an error, so turn counts are closed forms that keep their precision.
+  `unwrap` moves a continuous joint to the turn nearest its hint (the hint carries the unwrapped
+  angle, §12.1), else nearest `prev`, the smaller angle on a tie.
 * **Conventions** (product of exponentials, each joint's screw given in the zero
   configuration). Joint values are what G-code commands: linear in mm relative to the WCS,
   rotary in radians in code (degrees in files). With every joint at 0 the tool tip is at the WCS
@@ -1139,8 +1147,7 @@ unwrap(chain, prev: Joints, next: Joints) -> Joints      # continuous rotaries: 
   a machine definition: the WCS origin in machine coordinates (from `wcs_hint` or a measurement)
   moves rotary pivots and linear travel limits into WCS terms; without it linear limits are
   unknown, and a machine with rotary axes is an error. v1 chains have exactly three linear joints
-  with independent directions. `ik` without rotary motion keeps every rotary at its previous
-  value and returns `NeedsRotaryMotion` when the pose's tool axis would need another value.
+  with independent directions.
 
 ---
 
