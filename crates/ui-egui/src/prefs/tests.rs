@@ -181,8 +181,9 @@ fn a_bad_value_is_left_at_its_default() {
             json!({ "new_job": { "material": "steel" } }),
             "default material",
         ),
+        // A wood without a kind is any wood (M2h.2); a field other than `kind` is not.
         (
-            json!({ "new_job": { "material": { "wood": {} } } }),
+            json!({ "new_job": { "material": { "wood": { "grain": 1 } } } }),
             "default material",
         ),
         (
@@ -335,8 +336,8 @@ fn the_dialog_applies_on_apply_and_drops_on_cancel() {
     s.click(HINTS);
     s.choose(MACHINE, LINUXCNC);
     s.choose(MATERIAL, "Plastic");
-    // A plastic needs its kind: Apply waits for it.
-    assert!(s.h.get_by_label(APPLY).accesskit_node().is_disabled());
+    // A plastic's kind is optional (M2h.2): Apply does not wait for it.
+    assert!(!s.h.get_by_label(APPLY).accesskit_node().is_disabled());
     s.type_into(MATERIAL_NAME, "PMMA");
     assert!(!s.h.get_by_label(APPLY).accesskit_node().is_disabled());
     s.click(APPLY);
