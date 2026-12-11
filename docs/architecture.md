@@ -67,7 +67,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L1 | `pathcraft-job` | Pure serde job model: parts, stock, setups, WCS, machine definition, tool library, operations (§3, §5) | L0 |
 | L1 | `pathcraft-ir` | Machine-neutral toolpath IR (§4) | L0 |
 | L1 | `pathcraft-import` | DXF, SVG, 3MF and STEP (§3) to geom/mesh; tessellation. Takes `&[u8]`, never touches the file system | L0 |
-| L2 | `pathcraft-strategy` | One module per operation kind (`facing`, `profile`, `pocket`, `adaptive`, `chamfer`, `drill`, `engrave`, `vcarve`, `dropcutter`, `waterline`, `zlevel`) behind a common `Strategy` trait, plus the shared selection, track, slope and unreachable-material code, the area an operation cuts (`area`), a setup's in-process material (`material`), engagement geometry (`engagement`), feed modulation (`feed`), 3D rest machining (`rest3d`), a part's outline for nesting (`outline`) and the order-preserving parallel map (`par`, §10) | L0, L1 |
+| L2 | `pathcraft-strategy` | One module per operation kind (`facing`, `profile`, `pocket`, `adaptive`, `chamfer`, `drill`, `engrave`, `vcarve`, `dropcutter`, `waterline`, `zlevel`, `laser`) behind a common `Strategy` trait, plus the shared selection, track, slope and unreachable-material code, the area an operation cuts (`area`), a setup's in-process material (`material`), engagement geometry (`engagement`), feed modulation (`feed`), 3D rest machining (`rest3d`), a part's outline for nesting (`outline`) and the order-preserving parallel map (`par`, §10) | L0, L1 |
 | L2 | `pathcraft-nest` | Nesting: an outline as the packer's polygon (`shape`, several regions joined by `bridge`), the packing onto a sheet with holes with sparrow on jagua-rs (`pack`, behind the `nest` feature, ATTRIBUTION.md "Nesting"), the layout check in `f64` (`check`) | L0, L1 |
 | L3 | `pathcraft-linking` | Entries (plunge, ramp, helix), leads, retract policy, ordering, keep-down links, feeds within the machine's limits (`crates/linking/src/`) | L0–L2 |
 | L4 | `pathcraft-post` | Post processors: IR to joint values (inverse kinematics) to text, driven by dialect data (§6) | L0–L3 |
@@ -77,7 +77,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L5 | `pathcraft-engine` | Command registry, session and undo, pipeline (strategy, linking, post, oracle), the session's caches of parts, plans and judged runs (§9, "Reuse"), diagnostics | everything below |
 | L6 | `pathcraft-ui-egui` (`crates/ui-egui`), `pathcraft-mcp` (`crates/mcp`) | Front-end libraries: the egui shell and the MCP server. No CAM logic; they parse input and call commands. The UI crate is swappable | engine and job; geom and mesh for display (UI) |
 | L7 | `pathcraft` (`apps/pathcraft`), `pathcraft-cli` (`apps/pathcraft-cli`) | Binaries: the desktop app, and the CLI (friendly subcommands for common commands, `call` for any registry id, `mcp` for the stdio MCP server). They provide the `Host` (§9) and the last-resort panic guard (§13); the desktop app runs the engine on a thread of its own (§9.1) | L6, engine, job (the machine library); eframe, winit and rfd (the desktop app) |
-| — | `xtask` | `ci` (runs every gate below), `layers`, `wasm-check`, `golden`, `verify-corpus`, `step-corpus`, `floors`, `assets`, `attribution`, `docs`, `site --check`; `roadmap` prints each milestone's progress; `site` writes the docs site to `target/site/` (§9, "The docs site") | anything (dev only) |
+| — | `xtask` | `ci` (runs every gate below plus fmt, clippy, test and cargo deny), `consistency`, `layers`, `wasm-check`, `golden`, `verify-corpus`, `step-corpus`, `floors`, `assets`, `attribution`, `docs`, `site --check`; `roadmap` prints each milestone's progress; `affected` what a change can affect, `queue` the merge queue's decisions; `acceptance` the controller acceptance sets; `fuzz` the fuzz targets; `dist` and `package` the portable zip and the installers; `site` writes the docs site to `target/site/` (§9, "The docs site") | anything (dev only) |
 
 Notes on the layers:
 
@@ -239,6 +239,7 @@ Job { schema: "pathcraft.job/1", $schema }
 ├─ meta: { name, notes }                       # no timestamps, no user names (determinism)
 ├─ machine: { ref: { id } } | { inline: Machine }   # §5; an inline copy keeps a job portable
 ├─ tools: [{ id, tool: Tool, presets: [FeedPreset] }]   # copied from the user's library
+├─ lasers: [{ id, laser: Laser }]                     # the laser operations' tools
 ├─ parts: [{ id, source: { path, sha256, format }, transform, units_in_file,
 │            anchor,                           # the point its pose is expressed by (D87)
 │            nest_rotations }]                 # the turns nesting may give its instances
@@ -256,11 +257,13 @@ Job { schema: "pathcraft.job/1", $schema }
      ├─ nesting: { gap, keep_outs, flaws: [{ name, shape: box { min, max } }],
      │             instances: [{ id, part, placement: { offset, rotation_deg, axis } }] }
      └─ operations: [Operation]
-          ├─ id (stable, user-visible, e.g. "op-3"), name, enabled, tool (a tools[].id)
+          ├─ id (stable, user-visible, e.g. "op-3"), name, enabled, tool (a tools[].id,
+          │                                        a lasers[].id for a laser operation)
           ├─ tool_axis: fixed [x, y, z] | indexed { joints } | wrapped { joint }
           │             | simultaneous { policy }   # default fixed +Z; §12
-          ├─ kind: facing | profile | pocket | adaptive | chamfer | drill | vcarve
-          │        | dropcutter | waterline | zlevel
+          ├─ kind: facing | profile | pocket | adaptive | chamfer | drill | engrave
+          │        | vcarve | thread | dropcutter | waterline | zlevel | laser_line
+          │        | laser_fill
           ├─ geometry: { part, select: all | faces | edges | curves | regions }
           ├─ feeds: { rpm, cut, plunge, ramp, lead }   # mm/min
           ├─ heights: { top, bottom, step_down, allowance_xy, allowance_z }
@@ -367,8 +370,9 @@ reading a job and an error when generating or running it.
 **`Operation.kind` is a closed, tagged enum.** A new strategy adds a variant and a module, and
 touches nothing else; the variant extends `pathcraft.job/1` (D27).
 
-**Geometry selection.** The 2D operations (profile, pocket, adaptive, chamfer, drill, vcarve) read the curves of a drawing
-(DXF or SVG), so their part must be one; the 3D operations (zlevel, waterline, dropcutter)
+**Geometry selection.** The 2D operations (profile, pocket, adaptive, chamfer, drill, engrave,
+vcarve, thread, laser_line, laser_fill) read the curves of a drawing (DXF or SVG), so their part
+must be one; the 3D operations (zlevel, waterline, dropcutter)
 machine a 3D part (STL, STEP or 3MF), the whole of it (`select` `all`; a drawing is
 `unsupported` at `geometry/part`). With several parts in the job, `geometry.part` names the
 part. `select` is `all`, `curves` (indices over every curve of the file, closed and open, in the
@@ -898,7 +902,12 @@ consumer. It is the interface the strategies share, so a change to it is a share
 ```text
 Toolpath { axis: UnitVec3,            # one tool axis for every chain (workpiece frame)
            chains: [Chain],
-           reorder: bool }            # linking may reorder the groups to shorten rapids
+           reorder: bool,             # linking may reorder the groups to shorten rapids
+           links: [Link] }            # keep-down links offered between consecutive chains, at
+                                      # most one after each; empty unless the operation asks
+Link     { after: usize,              # the chain it leaves; it leads onto the next one
+           exit: usize,               # that chain's last points it replaces (its exit)
+           points: [Vec3] }           # the link's points; the last is the next chain's first
 Chain    { points: [Vec3],            # tool-tip positions; entered at points[0], fed through all
            bends: [Straight | Arc { center: Vec3, ccw: bool }],
                                       # the shape of each move; an arc lies in the plane normal
@@ -1108,9 +1117,9 @@ with a 4th axis along X adds one axis and names it on the part side:
 ```text
 Chain { part_side: [JointId], tool_side: [JointId] }    # each ordered from the machine base outwards
 Joint { id, kind: Linear | Rotary, dir: UnitVec3, pivot: Vec3 (rotary only), range, max_feed, max_accel }
-fk(chain, joints) -> Pose                                # tool tip and axis in the workpiece frame
-ik(chain, pose, prev: Joints, hints) -> Result<Joints, IkError>
-unwrap(prev: Joints, next: Joints) -> Joints             # continuous rotaries: nearest equivalent angle
+fk(chain, joints) -> Result<Pose, KinError>              # tool tip and axis in the workpiece frame
+ik(chain, pose, prev: Joints, hints) -> Result<Joints, KinError>
+unwrap(chain, prev: Joints, next: Joints) -> Joints      # continuous rotaries: nearest equivalent angle
 ```
 
 * By G-code convention, linear axis values are the tool's position relative to the workpiece,
@@ -1119,7 +1128,7 @@ unwrap(prev: Joints, next: Joints) -> Joints             # continuous rotaries: 
   hints if present, otherwise the least rotary travel from `prev`, with ties broken by joint order
   and then by the smaller angle. A singular pose (tool axis parallel to a rotary axis, where the
   angle is undefined) keeps the previous angle if that is a solution, and otherwise returns
-  `IkError::Singular`. It never picks an arbitrary angle.
+  `KinError::Singular`. It never picks an arbitrary angle.
 * v1 builds the data types, the full `fk` and an `ik` for chains without rotary motion. `fk` is
   tested against hand-computed 4- and 5-axis poses, so the oracle's interface is final before M6.
 * **Conventions** (product of exponentials, each joint's screw given in the zero
@@ -1137,9 +1146,10 @@ unwrap(prev: Joints, next: Joints) -> Joints             # continuous rotaries: 
 ## 6. Post-processor design (`pathcraft-post`, L4)
 
 * **A single generic RS-274 writer** is configured by a `Dialect` table (data, in
-  `crates/post/src/dialects/`). Each controller is one `Dialect` value plus, when needed, a
-  small Rust `hook` for behaviour that cannot be expressed as data (e.g. GRBL tool-change
-  splitting). No user scripting in v1: it would be a determinism and safety hazard.
+  `crates/post/src/dialects/`). Each controller is one `Dialect` value; behaviour such as
+  GRBL's one file per tool is a data value the generic writer implements
+  (`ToolChange::SplitFiles`). No user scripting in v1: it would be a determinism and safety
+  hazard.
 
 The dialect table as designed (the struct in `crates/post/src/dialects/mod.rs` has the fields
 built so far; the rotary and canned-cycle entries come with M6 and with a dialect that opts in):
@@ -1345,7 +1355,8 @@ pub trait Command {
 pub struct Output<T> { pub value: T, pub diagnostics: Vec<Diagnostic> }   // warnings never vanish
 pub struct Diagnostic { severity, code, message, location: Option<Location> }
 pub enum Location { Param { pointer }, File { path, pointer | line, column }, Op { op_id },
-                    Point { at }, GcodeLine { line }, Job { pointer } }   // Job: into the session's open job
+                    Point { at }, GcodeLine { line }, Job { pointer },    // Job: into the session's open job
+                    Curves { part, curves, at } }        // curves of a drawing, and a point on them
 ```
 
 The commands of a build, each with its docs, params schema and output schema, are
@@ -1597,10 +1608,10 @@ so `job.validate` is `job_validate`), with the params schema as `inputSchema` an
 * **No machine control.** The registry has no command that talks to a machine (§1), so neither
   the MCP server nor the control channel can move one.
 * **Implementation:** a hand-rolled, synchronous stdio JSON-RPC loop with no dependency beyond
-  the engine, the job model and `serde_json`. The official SDK `rmcp`'s stdio transport enables
-  tokio's `net` feature, which `deny.toml` bans (§13), and the SDK pulls tokio, futures,
-  tracing, uuid and chrono for four methods; adopting it later only replaces `serve` behind the
-  same `Server`.
+  the engine, the job model, `serde_json` and `miniz_oxide` (which inflates the built-in machine
+  library and examples). The official SDK `rmcp`'s stdio transport enables tokio's `net`
+  feature, which `deny.toml` bans (§13), and the SDK pulls tokio, futures, tracing, uuid and
+  chrono for four methods; adopting it later only replaces `serve` behind the same `Server`.
 
 **Control channel** ([control-protocol.md](control-protocol.md)). The desktop app's local
 channel lets an agent run a registry command as if the user had clicked it (`command.run`,
@@ -2343,10 +2354,11 @@ checked on the owner's machine before its rotary post.
   an error, and leaves the output file unwritten. `--unsafe-skip-verify` does not exist.
   The types carry it: `job.run` writes or returns G-code only from a `Verified`
   (`engine/src/verified.rs`). Only a passing `Judged` hands one out, and only `verified::judge`
-  makes a `Judged`, by running the oracle on the exact text it keeps, so the report always
-  belongs to the text that goes out. A new G-code output (a UI export, an MCP tool) goes through
-  `write_if_verified` and so needs a `Judged`. `Host::write` itself still takes plain bytes
-  (`sim.render_png` writes images), so review keeps G-code away from it.
+  and `verified::judge_laser` (a laser setup's files) make a `Judged`, each by running the
+  oracle on the exact text it keeps, so the report always belongs to the text that goes out. A
+  new G-code output (a UI export, an MCP tool) goes through `write_if_verified` and so needs a
+  `Judged`. `Host::write` itself still takes plain bytes (`sim.render_png` writes images), so
+  review keeps G-code away from it.
 * **No network.** The app, the CLI and the MCP server make no network calls: no telemetry, no
   update check. `deny.toml` bans HTTP and network client crates (`reqwest`, `hyper`, `ureq`, …) in
   every PathCraft crate, and tokio, if a front end ever uses it, runs without its `net`
