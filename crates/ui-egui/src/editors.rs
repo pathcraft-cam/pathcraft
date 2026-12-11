@@ -1433,6 +1433,9 @@ impl Shell {
             .get(&key)
             .is_some_and(|f| f.source == view && f.changed());
         self.anchor_ui(ui, i, &part, dirty);
+        // *Align with stock* (M2h.9): the anchor onto the same point of the stock's box.
+        self.align_ui(ui);
+        ui.add_space(theme::space::XS);
         let built = self.form_ui(ui, &key, &view, &fields, &place, "Apply part");
         if let Some(new) = built {
             let new = self.part_from_view(&part, &new);

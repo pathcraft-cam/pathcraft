@@ -394,6 +394,9 @@ pub(crate) struct Workspace {
     /// Enter on a row of the tree: the inspector's first field or button takes the focus when
     /// next drawn.
     pub focus_inspector: bool,
+    /// The ribbon's *Align* (M2h.9): the part inspector's *Align with stock* is scrolled to and
+    /// takes the focus when next drawn.
+    pub focus_align: bool,
     /// The new operation's editor opened by a preset (M5.8: a flat-bottom carving's floor
     /// pockets): its starting value and the operation it goes before. Any other selection drops
     /// it.

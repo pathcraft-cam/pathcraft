@@ -24,6 +24,7 @@
 #![allow(clippy::result_large_err)]
 
 pub mod actions;
+pub mod align;
 pub mod anchor;
 pub mod arrange;
 pub mod basics;
@@ -859,6 +860,8 @@ pub fn apply_style(ctx: &egui::Context) {
 mod a11y_tests;
 #[cfg(test)]
 mod action_tests;
+#[cfg(test)]
+mod align_tests;
 #[cfg(test)]
 mod anchor_tests;
 #[cfg(test)]

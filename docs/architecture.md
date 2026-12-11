@@ -1858,9 +1858,11 @@ a Program's inspector shows its state, its files and, while export is locked, wh
 result of its setup, so its inspector changes nothing (`editors/nodes.rs`, `export_tests.rs`). A
 part's inspector holds what describes the part, its pose typed (position and rotation) and the
 anchor they are typed for (D87, §3): its *Position* is the anchor's, its rotation turns about it, and
-a new anchor, one `job.edit`, never moves the part (`anchor.rs`). The tools that place it act on the
-selected part from the Geometry tab (*Place* on the stock, *Arrange*, *Lay flat*, *Move / turn*),
-disabled with the reason without one (`placement.rs`, `arrange.rs`); they leave the anchor alone. What
+a new anchor, one `job.edit`, never moves the part (`anchor.rs`). Its *Align with stock* puts the
+anchor on the same point of the stock's box (a drawing's plane on its top), one `part.transform`
+(`align.rs`). The tools that arrange it act on the selected part from the Geometry tab (*Arrange*:
+*Align*, which opens the part's inspector at *Align with stock*, *Lay flat*, *Move / turn*),
+disabled with the reason without one (`arrange.rs`); they leave the anchor alone. What
 a field, a heading or a group is for is in its tooltip and description (a field's hint first in its
 label's tooltip), and only errors, warnings and states (out of date, switched off, linked or
 changed, unsaved) are lines of their own (`form.rs`, `ribbon_tests.rs`).
@@ -1977,7 +1979,7 @@ puts the choice into the editor's form, which the editor's *Apply* sends as one 
 the mode itself changes nothing. While it is on, the area the operation would cut with the contours
 chosen is shaded under them, read with `op.region` once per change of the choice, never every frame
 (`geometry_mode.rs`). **A part is arranged only by `part.transform`** (`arrange.rs`): the
-*Arrange* buttons, *Lay flat* (a click on a facet of the part's convex hull it rests on turns
+*Arrange* buttons, *Align with stock* (`align.rs`), *Lay flat* (a click on a facet of the part's convex hull it rests on turns
 it down, `lay_flat.rs`, `view3d/face.rs`, `mesh/src/hull.rs`) and *Move / turn* (handles
 dragged in the view under a ghost of the result, sent on *Done*, `move_turn.rs`,
 `view3d/handles.rs`) each send steps in the frame the view shows, never a matrix,
