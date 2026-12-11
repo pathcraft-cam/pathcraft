@@ -246,9 +246,9 @@ fn random_stars_and_circles_tile_the_square() {
     }
 }
 
-/// The cancellable arrangement checks its token while it intersects the segments and merges
-/// their split points: a cancel at any of its checkpoints stops it there, and an unset token
-/// gives what `arrange` gives.
+/// The cancellable arrangement checks its token while it intersects the segments, looks for
+/// the segments each vertex lies on and merges their split points: a cancel at any of its
+/// checkpoints stops it there, and an unset token gives what `arrange` gives.
 #[test]
 fn a_cancel_stops_the_arrangement_at_its_checkpoint() {
     // A grid of overlapping squares: enough segments for several checkpoints in both steps.
@@ -266,10 +266,16 @@ fn a_cancel_stops_the_arrangement_at_its_checkpoint() {
         arrange_cancellable(&rings, 1_000_000, &counter).unwrap(),
         plain
     );
-    // Both steps check every SEGMENTS_PER_CHECK segments, from the first.
+    // Two steps check every SEGMENTS_PER_CHECK segments and one every SEGMENTS_PER_CHECK
+    // vertices, from the first.
     let n = counter.checks();
     let segments = 4 * rings.len();
-    assert_eq!(n as usize, 2 * segments.div_ceil(SEGMENTS_PER_CHECK), "{n}");
+    assert_eq!(
+        n as usize,
+        2 * segments.div_ceil(SEGMENTS_PER_CHECK)
+            + plain.vertices.len().div_ceil(SEGMENTS_PER_CHECK),
+        "{n}"
+    );
     for k in 0..n {
         let c = Cancel::after(k);
         assert_eq!(
@@ -286,4 +292,72 @@ fn a_cancel_stops_the_arrangement_at_its_checkpoint() {
         arrange_cancellable(&[rect(0.0, 0.0, 1.0, 1.0)], 3, &Cancel::new()),
         Err(ArrangeError::Geom(GeomError::TooComplex { limit: 3 }))
     );
+}
+
+/// No edge of `a` has one face on both sides, and no boundary visits a vertex twice.
+fn simple_faces(a: &Arrangement) {
+    for e in &a.edges {
+        assert!(e.left != e.right, "{e:?}");
+    }
+    for f in &a.faces {
+        for ring in std::iter::once(&f.outer).chain(&f.holes) {
+            let mut seen = ring.clone();
+            seen.sort_unstable();
+            seen.dedup();
+            assert_eq!(seen.len(), ring.len(), "{ring:?}");
+        }
+    }
+}
+
+#[test]
+fn a_vertex_beside_an_edge_whose_end_was_merged_splits_it() {
+    // Z-level roughing of a part whose vertical cylinder wall runs tangentially into a tapered
+    // skirt: next to their common edge the sections of successive levels differ by a sliver
+    // that starts with no width, so the rings of a level's material meet at shallow angles
+    // (about 1e-3 rad) and run along each other. There a ring's corner `b` lay 1.5e-9 mm
+    // beside another ring's edge, ending just short of it, so no crossing was found; the edge's
+    // far end had been merged with a point 5e-8 mm away, which put the edge as drawn on the
+    // other side of the corner. The two edges into the corner crossed the drawn edge without a
+    // vertex, the faces' boundaries ran back and forth along each other, and offsetting such a
+    // boundary failed to close a curve.
+    let b = v(4.0, -2e-9);
+    let sliver = vec![v(0.0, -0.005), b, v(10.0, -5e-8)];
+    let triangle = vec![v(0.0, 0.0), v(10.0, 0.0), v(5.0, 5.0)];
+    for rings in [
+        [sliver.clone(), triangle.clone()],
+        [triangle.clone(), sliver.clone()],
+    ] {
+        let a = arrange(&rings, 1000).unwrap();
+        assert_eq!(a.faces.len(), 2);
+        check(&a, 25.0 + 0.015);
+        simple_faces(&a);
+        // The corner is a vertex of both faces: the triangle's edge runs through it.
+        let at_b = a
+            .vertices
+            .iter()
+            .position(|p| (*p - b).length() < 1e-12)
+            .unwrap() as u32;
+        assert!(a.faces.iter().all(|f| f.outer.contains(&at_b)));
+    }
+}
+
+#[test]
+fn a_vertex_within_the_tolerance_of_an_edge_splits_it_wherever_it_lies() {
+    // The corner of the sliver at every offset from the triangle's edge up to the merging
+    // tolerance, on either side, and at shallow and steep angles of the edge that ends there.
+    for dy in [
+        -9e-8, -2e-8, -1.5e-9, -1e-12, 0.0, 1e-12, 1.5e-9, 2e-8, 9e-8,
+    ] {
+        for depth in [0.005, 0.5, 3.0] {
+            for end in [-5e-8, 0.0, 5e-8] {
+                let b = v(4.0, dy);
+                let sliver = vec![v(0.0, -depth), b, v(10.0, end)];
+                let triangle = vec![v(0.0, 0.0), v(10.0, 0.0), v(5.0, 5.0)];
+                let a = arrange(&[sliver, triangle], 1000).unwrap();
+                assert_eq!(a.faces.len(), 2, "{dy} {depth} {end}");
+                check(&a, 25.0 + 3.0 * depth);
+                simple_faces(&a);
+            }
+        }
+    }
 }
