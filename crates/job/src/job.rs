@@ -696,6 +696,15 @@ impl OpKind {
         )
     }
 
+    /// Whether the operation takes a `faces` selection of its 3D part (`geometry.select`,
+    /// architecture §3 "Face selections"): the waterline, which then finishes only where the
+    /// cutter touches the selected faces. Every other kind refuses `faces` as `unsupported`.
+    /// This is what the job accepts; a strategy that does not read the faces yet refuses them
+    /// itself, located at the selection.
+    pub fn reads_faces(&self) -> bool {
+        matches!(self, OpKind::Waterline(_))
+    }
+
     /// The 3D part the operation's curves are projected onto (`engrave.onto`, M5.14;
     /// `laser_line.onto`, M5.15) and the field that names it, if any.
     pub fn onto(&self) -> Option<(&str, &'static str)> {
@@ -1493,6 +1502,14 @@ pub struct GeometrySel {
     /// Default: `all`.
     #[serde(default)]
     pub select: Selection,
+    /// With a `faces` selection, the part file its indices count in: the lower-case hex
+    /// SHA-256 of the file when the faces were chosen (`parts[].source.sha256` then). Required
+    /// with `faces` and unset otherwise. A face is known by its index alone, which says
+    /// nothing once the file is another one: when this differs from the part's `sha256`, the
+    /// selection is refused (`selection_stale`) until the faces are chosen again, never
+    /// counted in the new file. Default: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub faces_sha256: Option<String>,
     /// How closed curves that cross, overlap or touch are read where the operation reads
     /// regions (D97). Default: `refuse`.
     #[serde(default, skip_serializing_if = "Overlaps::is_refuse")]
@@ -1574,6 +1591,11 @@ impl Overlaps {
 pub enum Selection {
     #[default]
     All,
+    /// Faces of a 3D part by index, from 0 (architecture §3 "Face selections"): a STEP part's
+    /// B-rep faces, its solids in the order of the file's entity names and each solid's faces
+    /// in the order of its shell; an STL or 3MF part has none. With it,
+    /// `geometry.faces_sha256` names the file the indices count in. Only an operation that
+    /// reads faces takes it ([`OpKind::reads_faces`]).
     Faces(Vec<u32>),
     Edges(Vec<u32>),
     /// Curves of a 2D part by index: every curve of the file (closed and open) in the order it
