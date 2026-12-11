@@ -93,6 +93,7 @@ fn ctx(curves: Vec<Polyline>) -> Context {
 
 fn pocket() -> OpKind {
     OpKind::Pocket(Pocket {
+        clears: None,
         stepover: 0.4,
         pattern: PocketPattern::Offset,
         angle: 0.0,

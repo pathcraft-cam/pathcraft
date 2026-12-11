@@ -1063,6 +1063,15 @@ pub struct Pocket {
     /// enabled operation before it in the setup. Default: false.
     #[serde(default, skip_serializing_if = "is_false")]
     pub rest: bool,
+    /// Makes this pocket clear the flat floor of a V-carving (`vcarve` with `flat_bottom`, or
+    /// an inlay's plug): the `operations[].id` of a carving later in the same setup. The
+    /// pocket then takes its part, regions, `heights.bottom` and `heights.allowance_xy` from
+    /// that carving at planning time: the carving's own (a plug's derived from its pocket, D79),
+    /// its floor, and the wall allowance `(F − S) · tan(angle / 2)` that keeps the end mill off
+    /// the sloped walls (`F` the floor's depth, `S` the start depth), so they follow every edit
+    /// of the carving. Default: none (the pocket's own geometry and heights).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clears: Option<String>,
 }
 
 impl Default for Pocket {
@@ -1074,6 +1083,7 @@ impl Default for Pocket {
             direction: CutDirection::default(),
             feed_modulation: false,
             rest: false,
+            clears: None,
         }
     }
 }
@@ -1187,7 +1197,7 @@ impl Adaptive {
 /// place is a warning (`depth_limited`, `unreachable`). `heights.step_down` cuts in passes that
 /// far apart (default: one pass at full depth). The allowances do not apply, and the tool
 /// enters by plunging: a ramp or helix entry and leads are `unsupported`.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Vcarve {
     /// Flat-bottom mode: `heights.bottom` (then required) is the carving's flat floor instead
@@ -1243,6 +1253,39 @@ pub struct Vcarve {
     /// before the walls do. Default: 0.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub start_depth: f64,
+    /// Makes this carving the plug of an inlay (D79): linked to the pocket, the flat-bottom
+    /// `vcarve` of the design in another setup, from which it takes its regions, V-bit and
+    /// depths at planning time ([`Inlay`]). Default: none (an ordinary carving).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inlay: Option<Inlay>,
+}
+
+/// The plug of a V-carved inlay (D79): a pocket (female) and a plug (male) carved from the
+/// mirrored design and glued together, each on its own board, in two setups of one job.
+///
+/// The pocket is an ordinary flat-bottom `vcarve` of the design, with its floor `Df` below its
+/// stock top. The plug is a `vcarve` carrying this link and stores only its own values: at
+/// planning time it takes the pocket's regions (mirrored, and inverted within `margin`), its
+/// V-bit and its floor depth `Df`, and carves with the start depth `S = Df − glue_gap`, so its
+/// walls meet the drawn outline `S` below its top; an edit of the pocket moves the plug at the
+/// next plan. Turned over into the pocket, the plug's walls meet the pocket's and its face
+/// stays `glue_gap` above the pocket's floor.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Inlay {
+    /// The pocket: the `operations[].id` of an enabled flat-bottom `vcarve` in another setup,
+    /// carved from its stock top (`start_depth` 0).
+    pub of: String,
+    /// The room left for glue between the plug's face and the pocket's floor (mm): above 0 and
+    /// below the pocket's floor depth `Df`.
+    pub glue_gap: f64,
+    /// The plug's flat floor below its stock top (mm), the depth the plug's background is
+    /// cleared to; deeper than the start depth `S`, so the plug's board stays clear of the
+    /// pocket's when the walls meet.
+    pub depth: f64,
+    /// How far around the design the plug's background is carved (mm, above 0): the plug's
+    /// regions are the design grown by `margin`, less the design.
+    pub margin: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
