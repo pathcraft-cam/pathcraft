@@ -351,15 +351,16 @@ needs its own owner decision.
 `frame`, cylinder stock and rotary machine axes exist from the first file version, with defaults
 `fixed +Z`, `table`, `plane` and `workpiece`. A build that reads a value it cannot machine
 returns `unsupported_axis_mode` with the JSON pointer; 4-axis support then adds behaviour, not a
-file-format migration. v1 rejects so: a tool axis other than `{"fixed": [0, 0, 1]}`, rotary
-workholding, cylinder stock, cylindrical clearance, and a WCS orientation that tilts the tool
-axis (a turn about +Z keeps the axis but is `unsupported`: a rotated workpiece frame is not
-implemented yet).
+file-format migration. v1 rejects so: a tool axis other than `{"fixed": [0, 0, 1]}` and a WCS
+orientation that tilts the tool axis (a turn about +Z keeps the axis but is `unsupported`: a
+rotated workpiece frame is not implemented yet). A rotary setup (rotary workholding with its
+cylinder clearance, box or cylinder stock) is validated in full (§12.1) and its planning
+answers `unsupported_axis_mode` at `workholding.rotary` until M6 builds it; cylinder stock
+under table workholding is `unsupported_axis_mode`.
 
-**Removable rotary units (D44, M6).** Decided, added to the formats in M6 as an additive change:
-a machine's rotary axis may be `removable` and carry its `body` (a keep-out shape in machine
-coordinates: the unit's housing and tailstock), and a setup says whether it is
-`rotary_mounted` (default true). Table workholding with the unit mounted keeps the joint at 0,
+**Removable rotary units (D44).** A machine's rotary axis may be `removable` and carry its
+`body` (a keep-out box in machine coordinates: the unit's housing and tailstock), and a setup
+says whether it is `rotary_mounted` (default true; only a removable unit can be off). Table workholding with the unit mounted keeps the joint at 0,
 writes no rotary word and treats the body as a keep-out; with it not mounted a rotary word is an
 error. Rotary workholding requires it mounted.
 
@@ -1082,7 +1083,7 @@ with a 4th axis along X adds one axis and names it on the part side:
   override it with a measured value), `range` (`{ "min", "max" }` in degrees, or `"continuous"`),
   and feeds in deg/min. Linear axes carry `min` and `max` in mm. Axis letters are X, Y, Z for
   linear and A, B, C for rotary axes; every axis appears once in the chain, linear ones on the
-  tool side. A removable rotary unit (D44) is planned for M6 (§3). `controller.overrides`
+  tool side. A rotary axis may be a removable unit with a `body` (D44, §3). `controller.overrides`
   defines no keys yet, so any key is an error.
 * v1 reads and validates every machine definition, rotary axes included, so a 4-axis machine
   can run 3-axis jobs. v1 posts never emit rotary words. A job that would need a rotary joint to
@@ -1147,7 +1148,9 @@ unwrap(chain, prev: Joints, next: Joints) -> Joints      # continuous rotaries: 
   origin with axis +Z, and the workpiece frame is the WCS. `Machine::chain(wcs_origin)` converts
   a machine definition: the WCS origin in machine coordinates (from `wcs_hint` or a measurement)
   moves rotary pivots and linear travel limits into WCS terms; without it linear limits are
-  unknown, and a machine with rotary axes is an error. v1 chains have exactly three linear joints
+  unknown, and a machine with rotary axes is an error. `Machine::setup_chain(workholding,
+wcs_origin)` gives a setup's chain: under rotary workholding its joint turns about the WCS
+origin (D63) and needs no `wcs_hint`. v1 chains have exactly three linear joints
   with independent directions. `ik` without rotary motion keeps every rotary at its previous
   value and returns `NeedsRotaryMotion` when the pose's tool axis would need another value.
 
@@ -2190,7 +2193,8 @@ positive turn is the other way, a direction of −X ([gcode.md](gcode.md) §2 it
   the axis in machine coordinates, for the envelope and machine-frame keep-outs only. Reason: a
   program computed from an assumed distance between origin and axis is wrong by that distance,
   turned, when the operator zeroes elsewhere, and the oracle cannot see it (§5, the tool-change
-  note).
+  note). Where the machine's `wcs_hint` places the setup's origin, it must lie within 0.001 mm
+  of the pivot line in machine coordinates (`job::rotary::ON_AXIS_TOL`).
 
 **Removable units (D44)** enter the formats as §3 says (`removable`, `body`, `rotary_mounted`;
 additive, D27). The body is a machine-frame keep-out for linking and one of the oracle's

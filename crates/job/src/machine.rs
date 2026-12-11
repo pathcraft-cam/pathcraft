@@ -70,6 +70,14 @@ pub enum Axis {
         max_feed: f64,
         /// deg/s².
         max_accel: f64,
+        /// The axis is a unit that can be taken off the table (D44): a setup says whether it is
+        /// mounted (`rotary_mounted`). Default: false.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        removable: bool,
+        /// The unit's housing and tailstock as a keep-out in machine coordinates (D44), which
+        /// does not turn with the part. Default: none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<crate::job::FixtureShape>,
     },
 }
 
@@ -320,8 +328,19 @@ impl Machine {
                     range,
                     max_feed,
                     max_accel,
+                    body,
                     ..
                 } => {
+                    // D44: the unit's body, a box in machine coordinates.
+                    if let Some(crate::job::FixtureShape::Box { min, max }) = body
+                        && !(min.iter().chain(max).all(|v| v.is_finite())
+                            && (0..3).all(|k| min[k] < max[k]))
+                    {
+                        e.push(invalid(
+                            ptr(&ptr(&ptr(&at, "body"), "box"), "max"),
+                            format!("{max:?} is not finite and above min {min:?} on every axis"),
+                        ));
+                    }
                     if let RotaryRange::Limited { min, max } = range
                         && min >= max
                     {
@@ -466,6 +485,32 @@ impl Machine {
     /// travel limits into WCS terms. Without it, linear limits are unknown (the oracle then checks
     /// only the span, §5), and a machine with rotary axes is an error. Angles become radians.
     pub fn chain(&self, wcs_origin: Option<[f64; 3]>) -> Result<pathcraft_kin::Chain, DataError> {
+        self.chain_with(wcs_origin, None)
+    }
+
+    /// The kinematic chain of a setup held by `workholding` (architecture §12.1). For rotary
+    /// workholding the WCS origin lies on its joint's axis (D63), so that joint's pivot is the
+    /// origin in WCS terms and needs no `wcs_hint`; every other axis is placed as [`Self::chain`]
+    /// places it from `wcs_origin`. For table workholding it is [`Self::chain`].
+    pub fn setup_chain(
+        &self,
+        workholding: &crate::job::Workholding,
+        wcs_origin: Option<[f64; 3]>,
+    ) -> Result<pathcraft_kin::Chain, DataError> {
+        match workholding {
+            crate::job::Workholding::Table => self.chain(wcs_origin),
+            crate::job::Workholding::Rotary { joint, .. } => {
+                self.chain_with(wcs_origin, Some(joint.as_str()))
+            }
+        }
+    }
+
+    /// [`Self::chain`], with rotary joint `on_axis` (if any) turning about the WCS origin.
+    fn chain_with(
+        &self,
+        wcs_origin: Option<[f64; 3]>,
+        on_axis: Option<&str>,
+    ) -> Result<pathcraft_kin::Chain, DataError> {
         use pathcraft_geom::UnitVec3;
         use pathcraft_geom::Vec3;
         use pathcraft_kin::JointKind;
@@ -500,15 +545,21 @@ impl Machine {
                     range,
                     max_feed,
                     max_accel,
+                    ..
                 } => {
-                    let Some(o) = origin else {
-                        return Err(DataError::at(
-                            code::INVALID_VALUE,
-                            "/wcs_hint",
-                            format!(
-                                "rotary axis {name} needs the WCS origin in machine coordinates (wcs_hint) to place its pivot"
-                            ),
-                        ));
+                    let pivot = if on_axis == Some(name.as_str()) {
+                        Vec3::ZERO
+                    } else {
+                        let Some(o) = origin else {
+                            return Err(DataError::at(
+                                code::INVALID_VALUE,
+                                "/wcs_hint",
+                                format!(
+                                    "rotary axis {name} needs the WCS origin in machine coordinates (wcs_hint) to place its pivot"
+                                ),
+                            ));
+                        };
+                        v(*pivot) - o
                     };
                     let range = match range {
                         RotaryRange::Continuous(_) => pathcraft_kin::Range::Continuous,
@@ -517,15 +568,7 @@ impl Machine {
                             max: pathcraft_geom::m::deg_to_rad(*max),
                         },
                     };
-                    (
-                        dir,
-                        JointKind::Rotary {
-                            pivot: v(*pivot) - o,
-                            range,
-                        },
-                        max_feed,
-                        max_accel,
-                    )
+                    (dir, JointKind::Rotary { pivot, range }, max_feed, max_accel)
                 }
             };
             let dir = UnitVec3::new(v(*dir))

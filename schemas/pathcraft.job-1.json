@@ -203,6 +203,17 @@
           "description": "Turns about the line through `pivot` (machine coordinates) along `dir`, positive by the\nright-hand rule.",
           "type": "object",
           "properties": {
+            "body": {
+              "description": "The unit's housing and tailstock as a keep-out in machine coordinates (D44), which\ndoes not turn with the part. Default: none.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FixtureShape"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "dir": {
               "type": "array",
               "items": {
@@ -241,6 +252,10 @@
             },
             "range": {
               "$ref": "#/$defs/RotaryRange"
+            },
+            "removable": {
+              "description": "The axis is a unit that can be taken off the table (D44): a setup says whether it is\nmounted (`rotary_mounted`). Default: false.",
+              "type": "boolean"
             }
           },
           "additionalProperties": false,
@@ -356,26 +371,28 @@
           ]
         },
         {
-          "description": "About the rotary axis (roadmap M6).",
+          "description": "About the rotary axis of the setup's rotary workholding (architecture §12.1). Radii\nfrom the axis, mm. `safe_r` default: the largest distance from the axis of the stock,\nthe workpiece-frame fixtures and the tops of the machine's keep-outs, plus 5 mm;\n`clearance_r` default: `safe_r` (D64).",
           "type": "object",
           "properties": {
             "cylinder": {
               "type": "object",
               "properties": {
                 "clearance_r": {
-                  "type": "number",
+                  "type": [
+                    "number",
+                    "null"
+                  ],
                   "format": "double"
                 },
                 "safe_r": {
-                  "type": "number",
+                  "type": [
+                    "number",
+                    "null"
+                  ],
                   "format": "double"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "clearance_r",
-                "safe_r"
-              ]
+              "additionalProperties": false
             }
           },
           "additionalProperties": false,
@@ -2539,6 +2556,10 @@
           "items": {
             "$ref": "#/$defs/Operation"
           }
+        },
+        "rotary_mounted": {
+          "description": "Whether the machine's removable rotary unit (D44) is on the table for this setup. With\ntable workholding a mounted unit keeps its joint at 0 and its `body` is a keep-out;\nrotary workholding needs it mounted. A machine whose rotary axes are not `removable`\nalways has them mounted. Default: true.",
+          "type": "boolean"
         },
         "stock": {
           "$ref": "#/$defs/Stock"

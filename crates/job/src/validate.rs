@@ -228,6 +228,7 @@ impl Job {
             let at = ptr("/setups", i);
             e.id(ptr(&at, "id"), &s.id, &mut setup_ids, "setup");
             self.check_setup(&mut e, &at, s);
+            self.check_rotary(&mut e, i, s, machine);
             if let Some(n) = &s.nesting {
                 self.check_nesting(&mut e, &at, s, n, &mut instance_ids);
             }
@@ -524,11 +525,8 @@ impl Job {
         let shape = ptr(&ptr(at, "stock"), "shape");
         match &s.stock.shape {
             StockShape::Box { min, max } => e.box_(&ptr(&shape, "box"), *min, *max),
-            StockShape::Cylinder { .. } => e.push(
-                code::UNSUPPORTED_AXIS_MODE,
-                ptr(&shape, "cylinder"),
-                "cylinder stock needs rotary work (roadmap M6)",
-            ),
+            // Cylinder stock goes with rotary workholding (`check_rotary`).
+            StockShape::Cylinder { .. } => {}
             StockShape::FromPart { part, offset } => {
                 let pa = ptr(&shape, "from_part");
                 if self.part(part).is_none() {
@@ -605,27 +603,11 @@ impl Job {
                 Some(_) => {}
             }
         }
-        match &s.workholding {
-            Workholding::Table => {}
-            Workholding::Rotary { .. } => e.push(
-                code::UNSUPPORTED_AXIS_MODE,
-                ptr(&ptr(at, "workholding"), "rotary"),
-                "rotary workholding is not implemented yet (roadmap M6)",
-            ),
-        }
         for (i, f) in s.fixtures.iter().enumerate() {
             let fa = ptr(&ptr(at, "fixtures"), i);
             match f.shape {
                 FixtureShape::Box { min, max } => e.box_(&ptr(&ptr(&fa, "shape"), "box"), min, max),
             }
-        }
-        match s.clearance {
-            Clearance::Plane { .. } => {}
-            Clearance::Cylinder { .. } => e.push(
-                code::UNSUPPORTED_AXIS_MODE,
-                ptr(&ptr(at, "clearance"), "cylinder"),
-                "a cylindrical clearance surface needs rotary work (roadmap M6)",
-            ),
         }
     }
 
@@ -1726,6 +1708,198 @@ impl Job {
                 Some(Lead::Arc { r }) => e.positive(ptr(&ptr(&ptr(&la, name), "arc"), "r"), *r),
                 Some(Lead::Line { length }) => {
                     e.positive(ptr(&ptr(&ptr(&la, name), "line"), "length"), *length)
+                }
+            }
+        }
+    }
+}
+
+mod rotary_setup {
+    //! Rotary setups (architecture §12.1, D44, D63, D64): validated in full, so that a 4-axis
+    //! job reads and checks before its planning lands; planning still answers
+    //! `unsupported_axis_mode` (`pathcraft_strategy::setup_frame`).
+    use super::Errors;
+    use crate::error::code;
+    use crate::error::ptr;
+    use crate::job::*;
+    use crate::machine::Axis;
+    use crate::machine::Machine;
+    use crate::rotary::ON_AXIS_TOL;
+    use crate::rotary::StockSolid;
+    use crate::rotary::off_line;
+    use crate::rotary::unit;
+
+    impl Job {
+        pub(super) fn check_rotary(
+            &self,
+            e: &mut Errors,
+            i: usize,
+            s: &Setup,
+            machine: Option<&Machine>,
+        ) {
+            let at = format!("/setups/{i}");
+            let wa = ptr(&at, "workholding");
+            let cl = ptr(&at, "clearance");
+            let cyl = ptr(&cl, "cylinder");
+            if let Clearance::Cylinder {
+                clearance_r,
+                safe_r,
+            } = s.clearance
+            {
+                for (name, v) in [("clearance_r", clearance_r), ("safe_r", safe_r)] {
+                    if let Some(v) = v
+                        && !(v.is_finite() && v > 0.0)
+                    {
+                        e.invalid(
+                            ptr(&cyl, name),
+                            format!("must be a finite radius above 0 (mm), is {v}"),
+                        );
+                    }
+                }
+            }
+            let shape = ptr(&ptr(&at, "stock"), "shape");
+            if let StockShape::Cylinder {
+                axis,
+                center,
+                radius,
+                length,
+            } = s.stock.shape
+            {
+                let ca = ptr(&shape, "cylinder");
+                if unit(axis).is_none_or(|u| {
+                    let l2: f64 = axis.iter().map(|x| x * x).sum();
+                    (l2 - 1.0).abs() > 1e-9 || u.iter().any(|x| !x.is_finite())
+                }) {
+                    e.invalid(ptr(&ca, "axis"), format!("{axis:?} is not a unit vector"));
+                }
+                if center.iter().any(|x| !x.is_finite()) {
+                    e.invalid(ptr(&ca, "center"), "must be finite");
+                }
+                for (name, v) in [("radius", radius), ("length", length)] {
+                    if !(v.is_finite() && v > 0.0) {
+                        e.invalid(ptr(&ca, name), format!("must be above 0, is {v}"));
+                    }
+                }
+            }
+            // The rotary axes a machine can take off the table (D44).
+            let fixed = machine.and_then(|m| {
+                m.axes.iter().find_map(|a| match a {
+                    Axis::Rotary {
+                        name,
+                        removable: false,
+                        ..
+                    } => Some(name.clone()),
+                    _ => None,
+                })
+            });
+            match &s.workholding {
+                Workholding::Table => {
+                    if let StockShape::Cylinder { .. } = s.stock.shape {
+                        e.push(
+                            code::UNSUPPORTED_AXIS_MODE,
+                            ptr(&shape, "cylinder"),
+                            "cylinder stock is held by rotary workholding (`workholding.rotary`)",
+                        );
+                    }
+                    if let Clearance::Cylinder { .. } = s.clearance {
+                        e.invalid(
+                            cyl.clone(),
+                            "a cylindrical clearance surface goes with rotary workholding; a \
+                             table setup has a plane",
+                        );
+                    }
+                    if !s.rotary_mounted
+                        && let Some(name) = fixed
+                    {
+                        e.invalid(
+                            ptr(&at, "rotary_mounted"),
+                            format!(
+                                "rotary axis {name} is not `removable` on this machine: it is \
+                                 always mounted"
+                            ),
+                        );
+                    }
+                }
+                Workholding::Rotary { joint, pivot } => {
+                    let ra = ptr(&wa, "rotary");
+                    if let Some(p) = pivot
+                        && p.iter().any(|x| !x.is_finite())
+                    {
+                        e.invalid(ptr(&ra, "pivot"), "must be finite");
+                    }
+                    if !s.rotary_mounted {
+                        e.invalid(
+                            ptr(&at, "rotary_mounted"),
+                            "rotary workholding turns the part on the rotary unit: it must be \
+                             mounted",
+                        );
+                    }
+                    if let Clearance::Plane { .. } = s.clearance {
+                        e.invalid(
+                            ptr(&cl, "plane"),
+                            "rotary workholding needs a cylindrical clearance surface about \
+                             its axis (`clearance.cylinder`), the part turning under the tool",
+                        );
+                    }
+                    // The machine's absence is reported where it is named.
+                    let Some(m) = machine else {
+                        return;
+                    };
+                    let ja = ptr(&ra, "joint");
+                    match m.axis(joint) {
+                        None => {
+                            e.push(
+                                code::UNKNOWN_REFERENCE,
+                                ja,
+                                format!("the machine has no axis {joint}"),
+                            );
+                            return;
+                        }
+                        Some(Axis::Linear { .. }) => {
+                            e.invalid(
+                                ja,
+                                format!(
+                                    "{joint} is a linear axis; the part turns about a rotary one"
+                                ),
+                            );
+                            return;
+                        }
+                        Some(Axis::Rotary { .. }) => {
+                            if !m.kinematics.part_side.iter().any(|n| n == joint) {
+                                e.invalid(
+                                    ja,
+                                    format!(
+                                        "rotary axis {joint} turns the tool, not the part (it is \
+                                         not on the chain's `part_side`)"
+                                    ),
+                                );
+                                return;
+                            }
+                        }
+                    }
+                    // D63: the WCS origin lies on the axis. Where the machine places the origin
+                    // (`wcs_hint`), it must be on the axis line in machine coordinates.
+                    if let (Some(hint), Some((d, p))) = (
+                        m.wcs_hint.get(&s.wcs.register),
+                        crate::rotary::setup_axis(s, m),
+                    ) && let Some(off) = off_line(*hint, p, d)
+                        && off > ON_AXIS_TOL
+                    {
+                        e.invalid(
+                            ptr(&ptr(&at, "wcs"), "origin"),
+                            format!(
+                                "the machine places this WCS origin {} mm from the axis of \
+                                 {joint}; a rotary setup zeroes on the axis (D63), or its \
+                                 program turns about the wrong line",
+                                (off * 1000.0).round() / 1000.0
+                            ),
+                        );
+                    }
+                    if let Some(stock) = StockSolid::of(&s.stock.shape)
+                        && let Some(Err(err)) = self.cylinder_radii(i, m, &stock)
+                    {
+                        e.0.push(err);
+                    }
                 }
             }
         }

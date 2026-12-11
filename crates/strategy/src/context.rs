@@ -368,6 +368,14 @@ pub fn setup_frame(
         })
     };
 
+    // A rotary setup validates (crates/job, architecture §12.1); planning it comes with M6.
+    if let pathcraft_job::Workholding::Rotary { .. } = s.workholding {
+        return Err(StrategyError::new(
+            code::UNSUPPORTED_AXIS_MODE,
+            format!("{setup_pointer}/workholding/rotary"),
+            "planning a rotary setup is not implemented yet (roadmap M6)",
+        ));
+    }
     let shape_at = format!("{setup_pointer}/stock/shape");
     let stock = match &s.stock.shape {
         StockShape::Box { min, max } => Aabb3 {

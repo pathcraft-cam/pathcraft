@@ -239,3 +239,31 @@ fn the_setup_context_needs_no_operation_and_a_laser_kind_no_cutter_context() {
     let e = pathcraft_strategy::plan(kind, &cutter).unwrap_err();
     assert_eq!(e.code, "unsupported");
 }
+
+/// M6.3: a rotary setup validates (crates/job/tests/rotary.rs) but is not planned yet: its
+/// frame is `unsupported_axis_mode` at the workholding, before anything reads its stock.
+#[test]
+fn a_rotary_setup_is_not_planned_yet() {
+    let mut m: Value = serde_json::from_str(MACHINE).unwrap();
+    m.as_object_mut().unwrap().remove("$schema");
+    m["axes"].as_array_mut().unwrap().push(json!({
+        "kind": "rotary", "name": "A", "dir": [1, 0, 0], "pivot": [0, 150, -40],
+        "range": "continuous", "max_feed": 7200, "max_accel": 3600 }));
+    m["kinematics"]["part_side"] = json!(["A"]);
+    let j = job(|v| {
+        v["machine"] = json!({ "inline": m.clone() });
+        v["setups"][0]["stock"]["shape"] =
+            json!({ "box": { "min": [0, -15, -15], "max": [100, 15, 15] } });
+        v["setups"][0]["wcs"]["origin"] = json!({ "explicit": [0, 0, 0] });
+        v["setups"][0]["workholding"] = json!({ "rotary": { "joint": "A" } });
+        v["setups"][0]["clearance"] = json!({ "cylinder": {} });
+        v["setups"][0]["operations"][0]["heights"] = json!({ "bottom": 10 });
+    });
+    let e = pathcraft_strategy::setup_frame(&j, 0, &|_| None).unwrap_err();
+    assert_eq!(
+        (e.code, e.pointer.as_str()),
+        ("unsupported_axis_mode", "/setups/0/workholding/rotary")
+    );
+    let e = ctx(&j).unwrap_err();
+    assert_eq!(e.code, "unsupported_axis_mode");
+}
