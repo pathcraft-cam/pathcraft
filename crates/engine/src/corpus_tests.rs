@@ -1796,6 +1796,7 @@ fn all_entries() -> impl Iterator<Item = &'static Entry> {
         .chain(ENTRIES_PROJECTED)
         .chain(ENTRIES_PCB)
         .chain(ENTRIES_TEXT)
+        .chain(ENTRIES_THREAD)
 }
 
 /// The engraved-text corpus (M5.4, D78): a line of text in the corpus font (generated in code,
@@ -4209,6 +4210,52 @@ fn c36_engrave_text_faults_are_gouges() {
     );
 }
 
+/// The thread corpus (M5.46): a block with an M6 × 1 right-hand thread in a hole drilled
+/// through and an M8 × 1 left-hand (fine) thread in a blind hole, and a stud threaded
+/// M10 × 1.5 (external, coarse). Each job's `verify_part` is the drilled block or the profiled
+/// stud, modelled in code; the threads are the ones the reference derives from the job, so the
+/// verifier checks the flanks against the ISO 68-1 profile. Each thread is 2.5 to 3 turns long:
+/// a thread's verification takes seconds per turn.
+const ENTRIES_THREAD: &[Entry] = &[
+    Entry {
+        name: "38-thread-block",
+        part: Source::Sheet(&[
+            Source::Dxf(|| {
+                dxf(
+                    4,
+                    &[vec![
+                        (0.0, 0.0, 0.0),
+                        (32.0, 0.0, 0.0),
+                        (32.0, 16.0, 0.0),
+                        (0.0, 16.0, 0.0),
+                    ]],
+                    // The circles at the threads' minor diameters (4.9175 and 6.9175 mm).
+                    &[(8.0, 8.0, 2.46), (24.0, 8.0, 3.46)],
+                )
+            }),
+            Source::Stl(|| bored_tiles(16.0, 6.0, &[(2.45, None), (3.45, Some(1.5))])),
+        ]),
+    },
+    Entry {
+        name: "39-thread-stud",
+        part: Source::Sheet(&[
+            Source::Dxf(|| {
+                dxf(
+                    4,
+                    &[vec![
+                        (0.0, 0.0, 0.0),
+                        (12.0, 0.0, 0.0),
+                        (12.0, 12.0, 0.0),
+                        (0.0, 12.0, 0.0),
+                    ]],
+                    &[(6.0, 6.0, 4.975)],
+                )
+            }),
+            Source::Stl(|| stud_on_base(12.0, 3.0, 4.975, 8.0)),
+        ]),
+    },
+];
+
 /// The polygon sides of a corpus part's round holes and studs: a circumscribed 256-gon holds
 /// the true circle within a few ten-thousandths of a mm of its radius.
 const ROUND_SIDES: usize = 256;
@@ -4250,7 +4297,13 @@ fn bored_tiles(tile: f64, height: f64, bores: &[(f64, Option<f64>)]) -> Mesh {
         let edge = |k: usize, z: f64| {
             let (c, s) = dir(k);
             let t = h / c.abs().max(s.abs());
-            let snap = |v: f64| if (v.abs() - h).abs() < 1e-9 { v.signum() * h } else { v };
+            let snap = |v: f64| {
+                if (v.abs() - h).abs() < 1e-9 {
+                    v.signum() * h
+                } else {
+                    v
+                }
+            };
             Vec3::new(cx + snap(t * c), cy + snap(t * s), z)
         };
         let bottom = floor.unwrap_or(0.0);
@@ -4316,13 +4369,23 @@ fn stud_on_base(size: f64, base: f64, r: f64, top: f64) -> Mesh {
         }
         at
     };
-    let snap = |v: f64| if (v.abs() - h).abs() < 1e-9 { v.signum() * h } else { v };
+    let snap = |v: f64| {
+        if (v.abs() - h).abs() < 1e-9 {
+            v.signum() * h
+        } else {
+            v
+        }
+    };
     let square = |c: f64, s: f64, z: f64| {
         let t = h / c.abs().max(s.abs());
         Vec3::new(cx + snap(t * c), cy + snap(t * s), z)
     };
-    let ct = ring(&mut vertices, &|c, s| Vec3::new(cx + rc * c, cy + rc * s, top));
-    let cb = ring(&mut vertices, &|c, s| Vec3::new(cx + rc * c, cy + rc * s, base));
+    let ct = ring(&mut vertices, &|c, s| {
+        Vec3::new(cx + rc * c, cy + rc * s, top)
+    });
+    let cb = ring(&mut vertices, &|c, s| {
+        Vec3::new(cx + rc * c, cy + rc * s, base)
+    });
     let ot = ring(&mut vertices, &|c, s| square(c, s, base));
     let ob = ring(&mut vertices, &|c, s| square(c, s, 0.0));
     vertices.push(Vec3::new(cx, cy, top));
@@ -4363,6 +4426,10 @@ fn assert_closed(mesh: &Mesh) {
 
 #[test]
 fn the_thread_part_meshes_are_closed() {
-    assert_closed(&bored_tiles(20.0, 12.0, &[(2.46, None), (3.46, Some(2.0)), (4.2, None)]));
+    assert_closed(&bored_tiles(
+        20.0,
+        12.0,
+        &[(2.46, None), (3.46, Some(2.0)), (4.2, None)],
+    ));
     assert_closed(&stud_on_base(14.0, 3.0, 4.975, 12.0));
 }

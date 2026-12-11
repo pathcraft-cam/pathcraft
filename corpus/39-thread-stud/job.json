@@ -1,0 +1,179 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": {
+    "name": "39-thread-stud",
+    "notes": "A 9.95 mm stud 5 mm tall on a 12 x 12 x 3 mm base, profiled from a 12 x 12 x 8 mm block with a 6 mm end mill, and threaded M10 x 1.5 right-hand (the external, coarse thread), climb, 4.5 mm down from its top with a single-form thread mill. Verified against a 3D model of the stud generated in code (verify_part) and the ISO 68-1 thread the reference derives from the job."
+  },
+  "machine": {
+    "ref": {
+      "id": "generic-grbl-300x300"
+    }
+  },
+  "tools": [
+    {
+      "id": "flat6",
+      "tool": {
+        "number": 1,
+        "name": "6 mm flat",
+        "cutter": {
+          "kind": "flat",
+          "d": 6
+        },
+        "flute_length": 20,
+        "shank_d": 6,
+        "stickout": 30,
+        "gauge_length": 70,
+        "flutes": 2,
+        "center_cutting": true
+      }
+    },
+    {
+      "id": "thread-p15",
+      "tool": {
+        "number": 2,
+        "name": "Thread mill, pitch 1.5, 8 mm",
+        "cutter": {
+          "kind": "thread_mill",
+          "d": 8,
+          "form_angle": 60,
+          "crest_flat": 0.1875,
+          "teeth": 1,
+          "neck_d": 4,
+          "neck_len": 8
+        },
+        "flute_length": 3,
+        "shank_d": 6,
+        "stickout": 25,
+        "gauge_length": 65,
+        "flutes": 3,
+        "center_cutting": false,
+        "max_ramp_angle": 20
+      }
+    }
+  ],
+  "parts": [
+    {
+      "id": "drawing",
+      "source": {
+        "path": "part.dxf",
+        "sha256": "ccc7b5db371a6f01d203c557d6ad5a842f1543e4a99c3ca53f9ddbf59bf4569c",
+        "format": "dxf"
+      },
+      "transform": [
+        [
+          1,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1,
+          8
+        ]
+      ]
+    },
+    {
+      "id": "stud",
+      "source": {
+        "path": "part.stl",
+        "sha256": "ccc7b5db371a6f01d203c557d6ad5a842f1543e4a99c3ca53f9ddbf59bf4569c",
+        "format": "stl"
+      }
+    }
+  ],
+  "setups": [
+    {
+      "id": "top",
+      "stock": {
+        "shape": {
+          "box": {
+            "min": [
+              0,
+              0,
+              0
+            ],
+            "max": [
+              12,
+              12,
+              8
+            ]
+          }
+        },
+        "material": "aluminium"
+      },
+      "wcs": {
+        "register": "G54",
+        "origin": {
+          "stock_corner": {
+            "x": "min",
+            "y": "min",
+            "z": "top"
+          }
+        }
+      },
+      "verify_part": "stud",
+      "operations": [
+        {
+          "id": "profile",
+          "tool": "flat6",
+          "geometry": {
+            "part": "drawing",
+            "select": {
+              "curves": [
+                1
+              ]
+            }
+          },
+          "kind": {
+            "profile": {}
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 1000,
+            "plunge": 300
+          },
+          "heights": {
+            "bottom": -5,
+            "step_down": 2.5
+          }
+        },
+        {
+          "id": "thread-m10",
+          "tool": "thread-p15",
+          "geometry": {
+            "part": "drawing",
+            "select": {
+              "curves": [
+                1
+              ]
+            }
+          },
+          "kind": {
+            "thread": {
+              "major_d": 10,
+              "pitch": 1.5,
+              "side": "external"
+            }
+          },
+          "feeds": {
+            "rpm": 10000,
+            "cut": 500,
+            "plunge": 300
+          },
+          "heights": {
+            "bottom": -4.5
+          }
+        }
+      ]
+    }
+  ]
+}
