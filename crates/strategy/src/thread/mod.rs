@@ -412,6 +412,35 @@ impl Targets for Thread {
     }
 }
 
+/// The ring each thread of `t` occupies seen along the axis (`area::cut_area`, M5.45): its
+/// centre and its inner and outer radius, one per circle it threads, and the plan's
+/// diagnostics (the curves it leaves). An internal thread is cut from the drilled hole's wall
+/// out to the major diameter, an external one from the boss's wall in to the minor diameter.
+/// A circle within the size fit of the other limit (so that ring would be empty) shows the
+/// basic profile's whole ring, minor to major diameter. Every error is [`Strategy::plan`]'s,
+/// so the area is shown only for a thread that plans.
+pub(crate) fn rings(
+    t: &Thread,
+    ctx: &Context,
+) -> Result<(Vec<(f64, f64, f64, f64)>, Vec<Diagnostic>), StrategyError> {
+    let plan = t.plan(ctx)?;
+    let profile = IsoProfile::new(t.major_d, t.pitch);
+    let (found, _) = circles(t, ctx)?;
+    let (minor, major) = (profile.minor_d / 2.0, profile.major_d / 2.0);
+    let rings = found
+        .iter()
+        .map(|c| {
+            let (lo, hi) = match t.side {
+                ThreadSide::Internal => (c.d / 2.0, major),
+                ThreadSide::External => (minor, c.d / 2.0),
+            };
+            let (lo, hi) = if hi > lo { (lo, hi) } else { (minor, major) };
+            (c.x, c.y, lo, hi)
+        })
+        .collect();
+    Ok((rings, plan.diagnostics))
+}
+
 /// The angle (radians from +X) where a pass starts whose tip starts `above` mm above the phase
 /// anchor and moves along the axis by `sense` × P per counter-clockwise turn (+1 for a
 /// right-handed helix): the tip passes the anchor's height, modulo P, at angle 0.
