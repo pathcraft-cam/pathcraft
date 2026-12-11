@@ -786,6 +786,27 @@ pub fn contour_pos(shell: &Shell, part: &str, curve: usize) -> Option<egui::Pos2
     v.screen_pos([0, 1, 2].map(|k| (f64::from(a[k]) + f64::from(b[k])) / 2.0))
 }
 
+/// Where face `face` of solid `part` is on the 3D view's canvas, as drawn last frame, while an
+/// operation's faces are chosen (M2h.11): the middle of one of its triangles, where a pick
+/// finds that face. `None` when the face is not in front anywhere (turned away, or behind
+/// another part) or no faces are being chosen.
+pub fn solid_face_pos(shell: &mut Shell, part: &str, face: usize) -> Option<egui::Pos2> {
+    let middles: Vec<[f64; 3]> = shell
+        .view()
+        .pick_scene()?
+        .face_triangles(part, face)
+        .map(|[a, b, c]| [0, 1, 2].map(|k| (a[k] + b[k] + c[k]) / 3.0))
+        .collect();
+    let want = crate::view3d::pick::Picked::Face {
+        part: part.to_owned(),
+        face,
+    };
+    middles.into_iter().find_map(|m| {
+        let pos = shell.view().screen_pos(m)?;
+        (shell.view_mut().pick_at(pos).as_ref() == Some(&want)).then_some(pos)
+    })
+}
+
 /// Where the offered facet of solid `part` whose outward normal is `normal` (the scene's frame,
 /// snapped) is on the 3D view's canvas, as drawn last frame, while that part is laid flat
 /// (M2e.6, M2g.7): its centroid, when a pick there finds that facet. `None` when no offered

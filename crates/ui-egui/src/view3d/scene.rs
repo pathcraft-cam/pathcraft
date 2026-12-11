@@ -14,6 +14,8 @@ pub const MAX_TRIANGLES: usize = 50_000_000;
 pub const MAX_LINES: usize = 16_000_000;
 /// Most curves of a drawing.
 pub const MAX_CURVES: usize = MAX_LINES;
+/// Most faces of one solid (`face_triangles`); the STEP import reads no more.
+pub const MAX_FACES: usize = 200_000;
 /// Most instances of a part: the job format's cap on a setup's (`pathcraft_job::MAX_INSTANCES`,
 /// M5.17; a test keeps them equal).
 pub const MAX_INSTANCES: usize = 4096;
@@ -77,6 +79,12 @@ pub struct Solid {
     pub id: String,
     pub vertices: Vec<[f32; 3]>,
     pub triangles: Vec<[u32; 3]>,
+    /// The triangles of each face, in face order (`face_triangles`, the indices of
+    /// `geometry.select.faces`); they add up to `triangles.len()`. Empty for a part without
+    /// faces (a mesh) and when the scene does not say.
+    pub faces: Vec<usize>,
+    /// The SHA-256 of the part file the faces count in (`faces_sha256`); empty without faces.
+    pub faces_sha256: String,
 }
 
 /// A 2D drawing's curves as chords.
@@ -400,12 +408,60 @@ fn solid(v: &Value, path: &str, id: String, budget: &mut usize) -> Result<Solid,
             Ok(i)
         })
         .collect::<Result<Vec<u32>, String>>()?;
-    let triangles = indices.as_chunks::<3>().0.to_vec();
+    let triangles: Vec<[u32; 3]> = indices.as_chunks::<3>().0.to_vec();
+    let faces = face_triangles(v, path, triangles.len())?;
+    let faces_sha256 = match v.get("faces_sha256") {
+        Some(_) if faces.is_empty() => {
+            return Err(format!(
+                "{path}/faces_sha256: a file of faces, but no face_triangles"
+            ));
+        }
+        Some(_) => text(v, path, "faces_sha256")?.to_owned(),
+        None if faces.is_empty() => String::new(),
+        None => {
+            return Err(format!(
+                "{path}/face_triangles: faces, but no faces_sha256 says which file they count in"
+            ));
+        }
+    };
     Ok(Solid {
         id,
         vertices,
         triangles,
+        faces,
+        faces_sha256,
     })
+}
+
+/// A solid's `face_triangles` (absent: empty, a part without faces); they must add up to its
+/// triangles.
+fn face_triangles(p: &Value, path: &str, triangles: usize) -> Result<Vec<usize>, String> {
+    let Some(list) = p.get("face_triangles") else {
+        return Ok(Vec::new());
+    };
+    let at = format!("{path}/face_triangles");
+    let list = list
+        .as_array()
+        .ok_or_else(|| format!("{at} is not a list"))?;
+    if list.len() > MAX_FACES {
+        return Err(format!("{at}: more than {MAX_FACES} faces"));
+    }
+    let mut total = 0usize;
+    let mut out = Vec::with_capacity(list.len());
+    for (i, n) in list.iter().enumerate() {
+        let n = n
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or_else(|| format!("{at}/{i} is not a count"))?;
+        total = total.saturating_add(n);
+        out.push(n);
+    }
+    if total != triangles {
+        return Err(format!(
+            "{at}: {total} triangles, but the part has {triangles}"
+        ));
+    }
+    Ok(out)
 }
 
 fn toolpath(v: &Value) -> Result<Toolpath, String> {

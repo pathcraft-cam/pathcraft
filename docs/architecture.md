@@ -266,7 +266,7 @@ Job { schema: "pathcraft.job/1", $schema }
           │        | vcarve | thread | dropcutter | waterline | zlevel | laser_line
           │        | laser_fill
           ├─ geometry: { part, select: all | faces | edges | curves | regions,
-          │             overlaps: refuse | join, text }
+          │             faces_sha256, overlaps: refuse | join, text }
           ├─ feeds: { rpm, cut, plunge, ramp, lead }   # mm/min
           ├─ heights: { top, bottom, step_down, allowance_xy, allowance_z }
           │                                        # overrides along the tool axis
@@ -366,7 +366,8 @@ error. Rotary workholding requires it mounted.
 
 **References and unsupported values.** A reference to a missing tool, part or machine is
 `unknown_reference`. Values a build does not implement yet (STEP parts without the `step`
-feature, face and edge selections, stock from a mesh) are `unsupported`. A part is referenced by
+feature, edge selections, face selections for an operation that does not read faces, stock from
+a mesh) are `unsupported`. A part is referenced by
 path (relative to the job file) and sha256: a mismatched hash (`part_changed`) is a warning when
 reading a job and an error when generating or running it.
 
@@ -377,7 +378,8 @@ touches nothing else; the variant extends `pathcraft.job/1` (D27).
 vcarve, thread, laser_line, laser_fill) read the curves of a drawing (DXF or SVG), so their part
 must be one; the 3D operations (zlevel, waterline, dropcutter)
 machine a 3D part (STL, STEP or 3MF), the whole of it (`select` `all`; a drawing is
-`unsupported` at `geometry/part`). With several parts in the job, `geometry.part` names the
+`unsupported` at `geometry/part`) or, for the waterline, faces of it ("Face selections"
+below). With several parts in the job, `geometry.part` names the
 part. `select` is `all`, `curves` (indices over every curve of the file, closed and open, in the
 order they start in the file) or `regions` (indices over the regions the closed curves nest
 into, even-odd, in the order of their outer curves). The strategies (`strategy::planar`) and the
@@ -390,6 +392,32 @@ places (the first 20), each at a `curves` location: the curves' indices and the 
 workpiece frame. With a `regions` selection whose numbering does not depend on the crossing
 curves, the diagnostic `select_outer_curves` names the outer curves of the selected regions; a
 front end may offer them, and nothing selects them for the user.
+
+**Face selections (M2h.11).** `select: { "faces": [...] }` names faces of a 3D part by index,
+from 0, in any order, none twice. The faces are those the part's file states: a STEP part's
+B-rep faces, its solids in the order of the file's entity names and each solid's faces in the
+order of its shell (`import::step`, `StepReport::face_triangles`; each face is a run of the
+mesh's triangles, which a placement keeps). The order is read from the file and does not depend
+on the tessellation. A mesh part (STL, 3MF) states no faces and has none
+(`engine::faces::mesh_faces` is where a finder of its planar faces would plug in).
+
+A face is known by its index alone, so the selection records the file the indices count in:
+`geometry.faces_sha256`, the SHA-256 of the part file when the faces were chosen (additive,
+D27), required with `faces` and refused beside any other selection. **A selection is never
+counted in another file.** When `faces_sha256` differs from the part's `source.sha256`, the
+job is invalid with `selection_stale` at the selection, until the faces are chosen again or the
+selection is `all`; and a part file whose content is not the recorded one is `part_changed`
+before any face is looked up. Reading the same file again gives the same faces, whatever the
+part's transform. The check is on the file, not on a face's shape: a changed file invalidates
+every face selection on it, and a change of the tessellation invalidates none.
+
+Only an operation that reads faces takes the selection (`OpKind::reads_faces`: the waterline);
+every other operation returns `unsupported` at `geometry/select`, naming itself. Before
+planning, the engine checks every index against the part's faces (`engine::faces`): a face the
+part does not have, or any face of a part without faces, is `invalid_job` at the index. A
+selection over a part with several instances in the setup is `unsupported`, as every index
+selection is. `view.scene` gives a solid's `face_triangles` and `faces_sha256`, from which a
+front end picks faces and records their file.
 
 **Overlapping curves (D97).** That refusal is `geometry.overlaps` `refuse`, the default. With
 `overlaps: "join"` (additive, D27; not yet implemented: the job's validation refuses it as
@@ -1969,11 +1997,13 @@ Outside the geometry mode nothing filters what a click and the hover pick: the p
 The selection filter (owner, 2026-12-06) lives in the geometry mode: its banner shows one chip per
 kind of `view3d::filter::PickKind` the operation can use (a drill's circles and contours; circles
 are the drawing's full circles as `view.scene`'s `curve_circles` marks them, the ones drill
-drills), all on at the start of each choosing, none with one usable kind; a chip switched off
+drills; a waterline's faces of its 3D part, §3 "Face selections"), all on at the start of each choosing, none with one usable kind; a chip switched off
 leaves its kind out of the click, the hover and the keyboard
 (`view3d/filter.rs`). An operation's geometry is never typed: *Select geometry* in its editor starts
-a selection mode in which a click on a contour of its part adds or removes it, and the mode's *Done*
-puts the choice into the editor's form, which the editor's *Apply* sends as one edit, one undo step;
+a selection mode in which a click on a contour of its part adds or removes it (for an operation
+that reads faces, a click on a face of its solid, picked where the ray through the pointer meets
+the solid first), and the mode's *Done*
+puts the choice into the editor's form (faces with the file they count in), which the editor's *Apply* sends as one edit, one undo step;
 the mode itself changes nothing. While it is on, the area the operation would cut with the contours
 chosen is shaded under them, read with `op.region` once per change of the choice, never every frame
 (`geometry_mode.rs`). **A part is arranged only by `part.transform`** (`arrange.rs`): the

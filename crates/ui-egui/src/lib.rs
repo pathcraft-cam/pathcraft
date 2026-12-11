@@ -884,6 +884,8 @@ mod empty_state_tests;
 #[cfg(test)]
 mod export_tests;
 #[cfg(test)]
+mod face_selection_tests;
+#[cfg(test)]
 mod failed_view_tests;
 #[cfg(test)]
 mod file_tests;
