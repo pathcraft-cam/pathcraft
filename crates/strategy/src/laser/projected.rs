@@ -22,27 +22,35 @@
 //! **The Z axis at the beam feed.** A beam feed is never lowered (with dynamic power a lower
 //! programmed feed burns more, `pathcraft_linking`'s laser module), so the focus may climb or
 //! fall along a move only as fast as the machine's Z axis (`z_feed`) moves while the head runs
-//! at the beam feed along the move: `|dz| ≤ c(L)` for a move of length `L` across the axis, with
-//! the post's rounding of the written coordinates ([`ROUND`], linking's bound) taken off, so the
-//! engine's feed check (`beam_over_limit`) holds on every move. Where the surface rises or falls
-//! faster, the focus is held above it: the least path at or above every sample within the
-//! bound, which never puts the focus below the surface (the head stays its focus distance above
-//! the focus, so no closer to the part). The places where that lifts the focus are the warning
-//! `focus_slope`, with the first place, the count, the most lift, the steepest slope and the
-//! fastest cut feed at which the axis would follow it.
+//! at the beam feed along the move. With `s` the Z axis's share of the feed, that is the slope
+//! `s / √(1 − s²)`; the focus path keeps [`SLOPE_SHARE`] of it between the samples. Where the
+//! surface rises or falls faster, the focus is held above it: the least path at or above every
+//! sample within that slope, so at the samples the focus is never below the surface (the head
+//! stays its focus distance above the focus, so no closer to the part there). Each move the
+//! path keeps is then held to the feed check's own bound ([`max_rise`]: the post's rounding of
+//! the written coordinates, [`ROUND`], counted once per move, not per sample), raising a point
+//! where a short move would break it, so the engine's feed check (`beam_over_limit`) holds on
+//! every move. The places where either lifts the focus are the warning `focus_slope`, with the
+//! first place, the count, the most lift, the steepest slope and the fastest cut feed at which
+//! the axis would follow it.
 //!
 //! **The focus tolerance.** Points of a chord are dropped where the path through the rest stays
-//! within a quarter of `onto.focus_tolerance` of the envelope and keeps the Z bound. The focus
-//! is then compared with the surface at every sample and half-way between samples (a needle
-//! dropped there too): where it lies further than the tolerance from the surface, the line is
-//! burnt out of focus, the warning `focus_error` with the first place, the count and the most.
+//! at or above the envelope at every sample, and within a quarter of `onto.focus_tolerance` of
+//! it. The focus is then compared with the surface at every sample and half-way between
+//! samples (a needle dropped there too): where it lies further than the tolerance from the
+//! surface, above or below (a wall between two samples), the line is burnt out of focus, the
+//! warning `focus_error` with the first place, the count and the most.
 //!
 //! **What is not burnt is said.** The beam burns only where the part lies under the curve:
 //! where the curve leaves the part the run ends at the part's edge and the next starts where
 //! the curve meets the part again, linked above the clearance height with the beam off
-//! (`off_part`, with the first place and the count). A closed curve whose loop leaves the part
-//! is burnt as open runs; one that stays on the part is one chain with the focus steps at its
-//! start, as on a flat line.
+//! (`off_part`, with the first place and the count). A gap in the part narrower than the
+//! sample spacing, found only half-way between two samples, is burnt across, and said
+//! (`off_part` too). A closed curve whose loop leaves the part is burnt as open runs; one that
+//! stays on the part is one chain with the focus steps at its start, as on a flat line.
+//!
+//! **Bounds.** At most [`MAX_SAMPLES`] samples of all the curves (`too_large` before any is
+//! taken beyond it), with the cancellation token checked every [`CHECK_EVERY`] samples.
 
 use super::EPS;
 use super::LaserContext;
@@ -59,7 +67,6 @@ use crate::dropcutter;
 use crate::fixed_axis;
 use crate::planar;
 use crate::profile;
-use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec2;
 use pathcraft_geom::Vec3;
 use pathcraft_geom::m;
@@ -79,6 +86,10 @@ pub const NEEDLE: f64 = 0.001;
 pub const ROUND: f64 = 0.0013;
 /// The share of the Z axis's feed a move may use, below 1 for the floating point of the bound.
 const FEED_MARGIN: f64 = 0.999;
+/// The share of the steepest slope the Z axis follows at the beam feed that the focus path
+/// keeps between samples, so that most moves it keeps pass the feed check's rounding as they
+/// are (module note).
+pub const SLOPE_SHARE: f64 = 0.95;
 /// Lifts of the focus above the surface up to this (mm) are not reported.
 const LIFT_TOL: f64 = 0.001;
 /// Bisection steps that find where the part's edge crosses a chord: the sample spacing (at
@@ -86,6 +97,10 @@ const LIFT_TOL: f64 = 0.001;
 const EDGE_STEPS: usize = 40;
 /// Points of one curve's chords at most.
 const MAX_CURVE_POINTS: usize = 1_000_000;
+/// Samples of all the curves at most (about 50 MB held at once).
+pub const MAX_SAMPLES: usize = 2_000_000;
+/// The cancellation token is checked every this many samples.
+const CHECK_EVERY: usize = 4096;
 /// The most samples a dropped point may stand for when the path is simplified.
 const MAX_MERGE: usize = 256;
 /// The sample spacing's bounds (mm).
@@ -122,15 +137,31 @@ struct Sample {
     corner: bool,
 }
 
-/// The most the focus may climb or fall (mm) along a move of length `l` (mm) across the axis
-/// at the beam feed `feed` with the Z axis's `z_feed` (mm/min, module note): with `s` the Z
-/// axis's share of the feed and `b` the rounding the feed check allows for, the largest `d`
-/// with `d + b ≤ s · (√(l² + d²) − 2 ROUND √3)`. Unbounded when the axis is as fast as the feed.
-pub fn max_rise(l: f64, feed: f64, z_feed: f64) -> f64 {
+/// The Z axis's share of the beam feed, `FEED_MARGIN · z_feed / feed`; `None` when the axis is
+/// as fast as the feed (no bound).
+fn z_share(feed: f64, z_feed: f64) -> Option<f64> {
     let s = FEED_MARGIN * z_feed / feed;
-    if s.is_nan() || s >= 1.0 {
-        return f64::INFINITY;
+    (s < 1.0).then_some(s)
+}
+
+/// The steepest slope (|dz| per mm across the axis) the focus path keeps between samples:
+/// [`SLOPE_SHARE`] of `s / √(1 − s²)`, the slope at which the Z axis runs at its feed while the
+/// head moves at the beam feed. Unbounded when the axis is as fast as the feed.
+pub fn slope_limit(feed: f64, z_feed: f64) -> f64 {
+    match z_share(feed, z_feed) {
+        Some(s) => SLOPE_SHARE * s / (1.0 - s * s).sqrt(),
+        None => f64::INFINITY,
     }
+}
+
+/// The most the focus may climb or fall (mm) along one move of length `l` (mm) across the axis
+/// at the beam feed `feed` with the Z axis's `z_feed` (mm/min), as the feed check judges a
+/// written move: with `s` the Z axis's share of the feed, the largest `d` with
+/// `d + 2 ROUND ≤ s · (√(l² + d²) − 2 ROUND √3)`. Unbounded when the axis is as fast as the feed.
+pub fn max_rise(l: f64, feed: f64, z_feed: f64) -> f64 {
+    let Some(s) = z_share(feed, z_feed) else {
+        return f64::INFINITY;
+    };
     let b = s * 2.0 * ROUND * 3f64.sqrt() + 2.0 * ROUND;
     let q = 1.0 - s * s;
     ((-b + s * (b * b + q * l * l).sqrt()) / q).max(0.0)
@@ -211,8 +242,7 @@ pub fn plan(
         }
         e => StrategyError::new(e.code(), format!("{at_onto}/part"), e.to_string()),
     };
-    let needle =
-        DropCutter::new(&bvh, &Cutter::Ball { d: NEEDLE }, UnitVec3::Z).map_err(drop_err)?;
+    let needle = DropCutter::new(&bvh, &Cutter::Ball { d: NEEDLE }, axis).map_err(drop_err)?;
     let mut drops = dropcutter::MAX_DROPS;
     let mut under = |p: Vec2| -> Result<Option<f64>, StrategyError> {
         drops = drops.checked_sub(1).ok_or_else(|| {
@@ -233,6 +263,8 @@ pub fn plan(
     };
     let spacing = (ctx.laser.spot_d / 2.0).clamp(MIN_SPACING, MAX_SPACING);
     let simplify = tol / 4.0;
+    // The slope the focus path keeps between samples, and the feed check's bound on one move.
+    let k = ctx.z_feed.map_or(f64::INFINITY, |fz| slope_limit(feed, fz));
     let rise = |len: f64| {
         ctx.z_feed
             .map_or(f64::INFINITY, |fz| max_rise(len, feed, fz))
@@ -244,15 +276,27 @@ pub fn plan(
             severity: Severity::Info,
             code: code::FOCUS_SLOPE,
             pointer: format!("{at_onto}/part"),
-            message: "the machine's Z feed is not known, so the focus follows the surface at \
-                      any slope; the program's feed check judges every move"
+            message: "no Z feed of the machine is known (no machine, or no linear axis along \
+                      the tool axis), so the focus follows the surface at any slope and no \
+                      slope is held to the Z axis"
                 .to_owned(),
         });
     }
     let mut off_curve = Found::default();
+    let mut gaps = Found::default();
     let mut lifted = Found::default();
     let mut steepest = 0.0_f64;
     let mut defocused = Found::default();
+    let mut samples_left = MAX_SAMPLES;
+    let mut since_check = 0usize;
+    let mut tick = |n: usize| -> Result<(), StrategyError> {
+        since_check = since_check.saturating_add(n);
+        if since_check >= CHECK_EVERY {
+            since_check = 0;
+            ctx.checkpoint()?;
+        }
+        Ok(())
+    };
     // Runs on the part: their focus heights on the surface (pass 0) and whether a run is the
     // whole of a closed curve.
     let mut runs: Vec<(usize, Vec<Vec3>, bool)> = Vec::new();
@@ -292,29 +336,36 @@ pub fn plan(
         let mut open: Vec<Sample> = Vec::new();
         let mut prev: Option<(Vec2, Option<f64>)> = None;
         let mut left = false;
-        for (wi, w) in pts.windows(2).enumerate() {
+        for w in pts.windows(2) {
             let (Some(&a), Some(&b)) = (w.first(), w.get(1)) else {
                 continue;
             };
-            if wi % 64 == 0 {
-                ctx.checkpoint()?;
-            }
-            let k = ((b - a).length() / spacing).ceil().max(1.0);
-            if !(k.is_finite() && k <= dropcutter::MAX_DROPS as f64) {
-                return err(
+            let n = ((b - a).length() / spacing).ceil().max(1.0);
+            // The budget is checked before the chord is sampled.
+            let too_many = || {
+                StrategyError::new(
                     code::TOO_LARGE,
                     format!("{op}/geometry"),
-                    format!("contour {no} is too long", no = crate::contour_number(ci)),
-                );
+                    format!(
+                        "the curves need more than {MAX_SAMPLES} samples of the surface every \
+                         {} mm; select fewer or shorter curves",
+                        num(spacing)
+                    ),
+                )
+            };
+            if !(n.is_finite() && n < samples_left as f64) {
+                return Err(too_many());
             }
-            let k = k as usize;
-            for i in usize::from(prev.is_some())..=k {
-                let p = if i == k {
+            let n = n as usize;
+            samples_left = samples_left.checked_sub(n).ok_or_else(too_many)?;
+            tick(n)?;
+            for i in usize::from(prev.is_some())..=n {
+                let p = if i == n {
                     b
                 } else {
-                    a + (b - a) * (i as f64 / k as f64)
+                    a + (b - a) * (i as f64 / n as f64)
                 };
-                let corner = i == 0 || i == k;
+                let corner = i == 0 || i == n;
                 let z = under(p)?;
                 if let Some((q, zq)) = prev {
                     match (zq, z) {
@@ -363,8 +414,8 @@ pub fn plan(
             curve_runs.push(open);
         }
         curve_runs.retain(|r| r.len() >= 2);
-        // A closed curve that leaves the part: its last run goes on into its first.
         let whole = closed && !left && curve_runs.len() == 1;
+        // A closed curve that leaves the part: its last run goes on into its first.
         if closed && left && curve_runs.len() >= 2 {
             let starts = curve_runs
                 .first()
@@ -393,7 +444,8 @@ pub fn plan(
                     _ => 0.0,
                 })
                 .collect();
-            let bound: Vec<f64> = lens.iter().map(|&len| rise(len)).collect();
+            // The least path above the samples within the slope `k`.
+            let bound: Vec<f64> = lens.iter().map(|&len| k * len).collect();
             let mut focus = surface.clone();
             envelope(&mut focus, &bound);
             for (i, s) in run.iter().enumerate() {
@@ -410,8 +462,8 @@ pub fn plan(
                     steepest = steepest.max((zb - za).abs() / len);
                 }
             }
-            // The path's points: the samples, dropped where the rest stay within the
-            // simplification tolerance and the Z bound.
+            // The path's points: the samples, dropped where the chord through the rest stays at
+            // or above the envelope and within the simplification tolerance of it.
             let mut keep = vec![0usize];
             let mut i = 0usize;
             while i + 1 < n {
@@ -429,7 +481,7 @@ pub fn plan(
                         break;
                     };
                     let len = (b.p - a.p).length();
-                    if (zb - za).abs() > rise(len) || len <= 0.0 {
+                    if len <= 0.0 {
                         break;
                     }
                     let fits = (i + 1..cand).all(|m| {
@@ -437,7 +489,9 @@ pub fn plan(
                             return false;
                         };
                         let t = (s.p - a.p).length() / len;
-                        (za + (zb - za) * t - zm).abs() <= simplify
+                        let d = za + (zb - za) * t - zm;
+                        // At or above the envelope, but for its floating point.
+                        (-EPS..=simplify).contains(&d)
                     });
                     if !fits {
                         break;
@@ -445,15 +499,42 @@ pub fn plan(
                     j = cand;
                 }
                 keep.push(j);
+                tick(j - i)?;
                 i = j;
+            }
+            // Each kept move held to the feed check's bound: a short steep move raises its
+            // lower end (an envelope over the kept points), never lowers one.
+            let mut kz: Vec<f64> = keep
+                .iter()
+                .map(|&k| focus.get(k).copied().unwrap_or(0.0))
+                .collect();
+            let klens: Vec<f64> = keep
+                .windows(2)
+                .map(|w| match w {
+                    [i0, i1] => match (run.get(*i0), run.get(*i1)) {
+                        (Some(a), Some(b)) => (b.p - a.p).length(),
+                        _ => 0.0,
+                    },
+                    _ => 0.0,
+                })
+                .collect();
+            let before = kz.clone();
+            let kbound: Vec<f64> = klens.iter().map(|&len| rise(len)).collect();
+            envelope(&mut kz, &kbound);
+            for ((&k, &z0), &z1) in keep.iter().zip(&before).zip(&kz) {
+                if z1 - z0 > LIFT_TOL
+                    && let Some(s) = run.get(k)
+                {
+                    lifted.add(s.p, z1 - s.z);
+                }
             }
             // The focus between the kept points against the surface, at the samples and half
             // way between them.
-            for w in keep.windows(2) {
-                let [i0, i1] = *w else { continue };
-                let (Some(a), Some(b), Some(&za), Some(&zb)) =
-                    (run.get(i0), run.get(i1), focus.get(i0), focus.get(i1))
-                else {
+            for (w, zw) in keep.windows(2).zip(kz.windows(2)) {
+                let (&[i0, i1], &[za, zb]) = (w, zw) else {
+                    continue;
+                };
+                let (Some(a), Some(b)) = (run.get(i0), run.get(i1)) else {
                     continue;
                 };
                 let len = (b.p - a.p).length();
@@ -473,19 +554,25 @@ pub fn plan(
                         defocused.add(s.p, e);
                     }
                     let mid = (s.p + t.p) * 0.5;
-                    if let Some(zm) = under(mid)? {
-                        let e = (path(mid) - zm).abs();
-                        if e > tol {
-                            defocused.add(mid, e);
+                    match under(mid)? {
+                        Some(zm) => {
+                            let e = (path(mid) - zm).abs();
+                            if e > tol {
+                                defocused.add(mid, e);
+                            }
                         }
+                        // A gap in the part narrower than the spacing: burnt across.
+                        None => gaps.add(mid, 0.0),
                     }
                 }
+                tick(i1 - i0)?;
             }
             let points: Vec<Vec3> = keep
                 .iter()
-                .filter_map(|&k| {
+                .zip(&kz)
+                .filter_map(|(&k, &z)| {
                     let s = run.get(k)?;
-                    Some(Vec3::new(s.p.x, s.p.y, *focus.get(k)?))
+                    Some(Vec3::new(s.p.x, s.p.y, z))
                 })
                 .collect();
             for p in &points {
@@ -513,7 +600,7 @@ pub fn plan(
             code::INVALID_VALUE,
             format!("{at_onto}/part"),
             format!(
-                "the surface of part `{}` under the curves reaches z = {} at ({}, {}), at or \
+                "the focus over part `{}` under the curves reaches z = {} at ({}, {}), at or \
                  above the clearance height {}",
                 onto.part,
                 num(high.0),
@@ -606,16 +693,35 @@ pub fn plan(
             ),
         });
     }
+    if let Some(p) = gaps.first {
+        diagnostics.push(Diagnostic {
+            severity: Severity::Warning,
+            code: dropcutter::OFF_PART,
+            pointer: format!("{op}/geometry"),
+            message: format!(
+                "part `{}` has gaps narrower than the sample spacing {} mm under the curves at \
+                 {} places, the first at ({}, {}): the beam burns across them, with nothing \
+                 under the focus there",
+                onto.part,
+                num(spacing),
+                gaps.count,
+                num(p.x),
+                num(p.y)
+            ),
+        });
+    }
     if let (Some(p), Some(fz)) = (lifted.first, ctx.z_feed) {
-        // The fastest feed at which the axis would follow the steepest slope (without the
-        // rounding allowance).
-        let follows = if steepest > 0.0 {
+        // The steepest slope that lifted the focus, and the fastest feed at which the path
+        // would keep it: `SLOPE_SHARE · s / √(1 − s²) ≥ slope` for `s = FEED_MARGIN · fz / F`.
+        let steep = if steepest > 0.0 {
+            let t = steepest / SLOPE_SHARE;
             format!(
-                "; at most {} mm/min would follow it",
-                num(fz * (1.0 + steepest * steepest).sqrt() / steepest)
+                ", up to {:.1}° steep; at most {} mm/min would follow it",
+                m::atan(steepest) * 180.0 / m::PI,
+                num(FEED_MARGIN * fz * (1.0 + t * t).sqrt() / t)
             )
         } else {
-            String::new()
+            ", on moves too short for the feed check's rounding".to_owned()
         };
         diagnostics.push(Diagnostic {
             severity: Severity::Warning,
@@ -623,15 +729,14 @@ pub fn plan(
             pointer: format!("{op}/feeds/cut"),
             message: format!(
                 "the surface under the curves rises or falls faster than the machine's Z axis \
-                 ({} mm/min) follows at the beam feed {} mm/min at {} samples, the first at \
-                 ({}, {}), up to {:.1}° steep: the focus is held up to {} mm above the surface \
-                 there{follows} (a lower feed at the same power burns more)",
+                 ({} mm/min) follows at the beam feed {} mm/min at {} places, the first at \
+                 ({}, {}){steep}: the focus is held up to {} mm above the surface there (a \
+                 lower feed at the same power burns more)",
                 num(fz),
                 num(feed),
                 lifted.count,
                 num(p.x),
                 num(p.y),
-                m::atan(steepest) * 180.0 / m::PI,
                 num(lifted.most)
             ),
         });

@@ -859,7 +859,7 @@ limit, and a cutter has no beam. A job and the tool library list lasers in `lase
   part and keeps the focus on its surface under them, `focus_step` below it after each pass.
   Because the feed is never lowered, the focus climbs and falls only as fast as the machine's Z
   axis follows at the beam feed: where the surface is steeper it is held above the surface,
-  never below (`focus_slope`). Where it lies further than the tolerance from the surface the
+  never below it at the samples, every half spot along the curve (`focus_slope`). Where it lies further than the tolerance from the surface the
   line is out of focus (`focus_error`), and where the curves leave the part nothing is burnt
   (`off_part`); each is a warning with its places.
 * **One head per setup.** A setup's operations all work with the spindle, or all with one

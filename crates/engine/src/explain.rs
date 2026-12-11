@@ -768,7 +768,8 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "A laser line projected onto a part keeps its focus on the part's surface, but there \
          the surface rises or falls faster than the machine's Z axis can follow while the head \
          moves at the burn feed. The beam feed is never lowered (with dynamic power a lower \
-         feed burns more), so the focus is held above the surface there, never below it. The \
+         feed burns more), so the focus is held above the surface there, never below it where the surface is \
+         sampled (every half spot along the curve). The \
          message gives the first place, the count, the most lift, the steepest slope and the \
          fastest feed that would follow it. As an info: the machine's Z feed is not known.",
         "Lower the burn feed to the one the message gives (and the power with it, for the same \

@@ -175,3 +175,13 @@ fn a_surface_deeper_than_the_focus_distance_below_the_stock_top_is_head_contact(
     );
     assert!(!host.0.borrow().contains_key("out.nc"));
 }
+
+/// The engine's own check of the part a laser line is projected onto: a part id the setup's
+/// parts do not hold as a 3D part is `invalid_job` (the validator refuses it first in a job).
+#[test]
+fn the_part_projected_onto_must_be_a_loaded_3d_part() {
+    let parts = BTreeMap::new();
+    let e = crate::laser::onto_solid(&parts, "dome", pathcraft_geom::Vec3::ZERO).unwrap_err();
+    assert_eq!(e.code, "invalid_job");
+    assert!(e.message.contains("part `dome` is not a 3D part"), "{e}");
+}

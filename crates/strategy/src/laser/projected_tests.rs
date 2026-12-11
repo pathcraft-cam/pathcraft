@@ -25,12 +25,29 @@ fn v2(x: f64, y: f64) -> Vec2 {
 
 /// The height field `f` over `[0, 40]²` on an `n × n` grid.
 fn field(n: usize, f: &dyn Fn(f64, f64) -> f64) -> Mesh {
+    field_over(0.0, 40.0, n, f)
+}
+
+/// The height field `f` over `[x0, x1] × [0, 40]` on an `n × n` grid.
+fn field_over(x0: f64, x1: f64, n: usize, f: &dyn Fn(f64, f64) -> f64) -> Mesh {
+    let (vertices, triangles) = field_parts(x0, x1, n, f, 0);
+    Mesh::new(vertices, triangles).unwrap()
+}
+
+fn field_parts(
+    x0: f64,
+    x1: f64,
+    n: usize,
+    f: &dyn Fn(f64, f64) -> f64,
+    base: u32,
+) -> (Vec<Vec3>, Vec<[u32; 3]>) {
     let mut vertices = Vec::new();
     let mut triangles = Vec::new();
-    let id = |i: usize, j: usize| (i * (n + 1) + j) as u32;
+    let id = |i: usize, j: usize| base + (i * (n + 1) + j) as u32;
     for i in 0..=n {
         for j in 0..=n {
-            let (x, y) = (40.0 * i as f64 / n as f64, 40.0 * j as f64 / n as f64);
+            let x = x0 + (x1 - x0) * i as f64 / n as f64;
+            let y = 40.0 * j as f64 / n as f64;
             vertices.push(v3(x, y, f(x, y)));
         }
     }
@@ -40,7 +57,16 @@ fn field(n: usize, f: &dyn Fn(f64, f64) -> f64) -> Mesh {
             triangles.push([id(i, j), id(i + 1, j + 1), id(i, j + 1)]);
         }
     }
-    Mesh::new(vertices, triangles).unwrap()
+    (vertices, triangles)
+}
+
+/// The focus path's height at `x` along a chain that runs along X.
+fn path_z(ch: &Chain, x: f64) -> Option<f64> {
+    ch.points.windows(2).find_map(|w| {
+        let (a, b) = (w[0], w[1]);
+        let (lo, hi) = (a.x.min(b.x), a.x.max(b.x));
+        (lo <= x && x <= hi && hi > lo).then(|| a.z + (b.z - a.z) * (x - a.x) / (b.x - a.x))
+    })
 }
 
 /// A plane rising along X, `slope_deg` steep, 5 mm high at x = 0.
@@ -260,6 +286,17 @@ fn a_step_in_the_surface_is_burnt_out_of_focus_with_a_warning() {
     assert!(has(&p, code::FOCUS_SLOPE).is_some());
     let w = has(&p, code::FOCUS_ERROR).expect("focus_error");
     assert!(w.contains("tolerance 0.1 mm"), "{w}");
+    // At the samples (every 0.1 mm from x = 5) the focus is never below the surface; between
+    // them it may cut the wall only within one spacing of it.
+    let ch = &p.toolpath.chains[0];
+    for i in 0..=300 {
+        let x = 5.0 + 0.1 * i as f64;
+        if (x - 20.0).abs() < 0.1 + 1e-9 {
+            continue;
+        }
+        let z = path_z(ch, x).unwrap();
+        assert!(z >= f(x, 10.0) - 1e-9, "{x}: {z}");
+    }
     // A wide tolerance: the same lift, no focus error.
     let p = plan_op(&kind(1, 0.0, 10.0), &c).unwrap();
     assert!(has(&p, code::FOCUS_SLOPE).is_some());
@@ -335,4 +372,129 @@ fn the_rise_bound_holds_the_feed_check_with_the_rounding() {
     let mut z = vec![0.0, 0.0, 5.0, 0.0, 0.0];
     envelope(&mut z, &[1.0, 1.0, 2.0, 2.0]);
     assert_eq!(z, vec![3.0, 4.0, 5.0, 3.0, 1.0]);
+}
+
+#[test]
+fn the_slope_held_does_not_shrink_with_the_spot() {
+    // B1 of #526's review: the feed check's rounding is counted once per kept move, so the
+    // slope the focus keeps is about SLOPE_SHARE of the ideal whatever the sample spacing.
+    let (feed, fz) = (1500.0, 800.0);
+    let s = FEED_MARGIN * fz / feed;
+    let ideal = s / (1.0 - s * s).sqrt();
+    assert!((slope_limit(feed, fz) - SLOPE_SHARE * ideal).abs() < 1e-12);
+    for spot in [0.01, 0.02, 0.05, 0.1, 0.2] {
+        // A 20° plane, below the ideal 32.2° and SLOPE_SHARE of it.
+        let (mesh, f) = plane(20.0);
+        let mut c = ctx(mesh, vec![line((2.0, 20.0), (30.0, 20.0))]);
+        c.laser.spot_d = spot;
+        c.z_feed = Some(fz);
+        let p = plan_op(&kind(1, 0.0, 0.05), &c).unwrap();
+        assert!(
+            has(&p, code::FOCUS_SLOPE).is_none(),
+            "{spot}: {:?}",
+            p.diagnostics
+        );
+        assert!(
+            has(&p, code::FOCUS_ERROR).is_none(),
+            "{spot}: {:?}",
+            p.diagnostics
+        );
+        let ch = &p.toolpath.chains[0];
+        for w in ch.points.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let l = (b.xy() - a.xy()).length();
+            assert!((b.z - a.z).abs() <= max_rise(l, feed, fz) + 1e-12, "{spot}");
+        }
+        for q in &ch.points {
+            assert!((q.z - f(q.x, q.y)).abs() < 0.05, "{spot}: {q:?}");
+        }
+    }
+}
+
+#[test]
+fn simplification_keeps_the_focus_at_or_above_the_surface_at_the_samples() {
+    // S1 of #526's review: on a convex dome a wide tolerance once let the chord sink a quarter of
+    // it below the surface.
+    let f = |x: f64, y: f64| {
+        let r2 = (x - 20.0) * (x - 20.0) + (y - 20.0) * (y - 20.0);
+        (12.0 - r2 / 60.0).max(5.0)
+    };
+    let c = ctx(field(200, &f), vec![line((5.0, 20.0), (35.0, 20.0))]);
+    let p = plan_op(&kind(1, 0.0, 2.0), &c).unwrap();
+    let ch = &p.toolpath.chains[0];
+    // The samples lie every 0.1 mm from x = 5 (spot 0.2); the mesh is within 0.001 of f.
+    for i in 0..=300 {
+        let x = 5.0 + 0.1 * i as f64;
+        let z = path_z(ch, x).unwrap();
+        assert!(z >= f(x, 20.0) - 0.001, "{x}: {z} {}", f(x, 20.0));
+    }
+}
+
+#[test]
+fn a_gap_narrower_than_the_spacing_is_said() {
+    // S2 of #526's review: two flat fields 0.06 mm apart; the samples every 0.1 mm land on
+    // either side, the point half-way between them in the gap.
+    let flat = |_: f64, _: f64| 5.0;
+    let (mut v, mut t) = field_parts(0.0, 20.0, 20, &flat, 0);
+    let (v2, t2) = field_parts(20.06, 40.0, 20, &flat, v.len() as u32);
+    v.extend(v2);
+    t.extend(t2);
+    let c = ctx(
+        Mesh::new(v, t).unwrap(),
+        vec![line((1.0, 10.0), (39.0, 10.0))],
+    );
+    let p = plan_op(&kind(1, 0.0, 0.2), &c).unwrap();
+    let w = has(&p, crate::dropcutter::OFF_PART).expect("off_part");
+    assert!(w.contains("gaps narrower than the sample spacing"), "{w}");
+    assert!(w.contains("(20.05, 10)"), "{w}");
+}
+
+#[test]
+fn too_much_and_too_little_are_said() {
+    let (mesh, _) = plane(0.0);
+    // More samples than the budget: refused before any is taken.
+    let c = ctx(mesh.clone(), vec![line((-1.0e6, 1.0), (1.0e6, 1.0))]);
+    let e = plan_op(&kind(1, 0.0, 0.2), &c).unwrap_err();
+    assert_eq!(
+        (e.code, e.pointer.as_str()),
+        (code::TOO_LARGE, "/setups/0/operations/0/geometry")
+    );
+    // More pass points than the output allows.
+    let c = ctx(mesh.clone(), vec![line((5.0, 5.0), (35.0, 5.0))]);
+    let e = plan_op(&kind(u32::MAX, 0.0, 0.2), &c).unwrap_err();
+    assert_eq!(
+        (e.code, e.pointer.as_str()),
+        (
+            code::TOO_LARGE,
+            "/setups/0/operations/0/kind/laser_line/passes"
+        )
+    );
+    // A curve of no length beside one that is burnt.
+    let dot = Polyline::new(
+        vec![Vertex::line(v2(9.0, 9.0)), Vertex::line(v2(9.0, 9.0))],
+        false,
+    );
+    if let Ok(dot) = dot {
+        let c = ctx(mesh, vec![dot, line((5.0, 5.0), (35.0, 5.0))]);
+        let p = plan_op(&kind(1, 0.0, 0.2), &c).unwrap();
+        let w = has(&p, code::UNREACHABLE).expect("unreachable");
+        assert!(w.contains("contour 1 has no length"), "{w}");
+    }
+}
+
+#[test]
+fn the_sampling_checks_the_cancellation_token_as_it_goes() {
+    // S3 of #526's review: a fine spot gives about 10 000 samples, so the token is checked
+    // inside the sampling, not only once per curve.
+    let (mesh, _) = plane(10.0);
+    let mut c = ctx(mesh, vec![line((1.0, 1.0), (39.0, 39.0))]);
+    c.laser.spot_d = 0.01;
+    let token = Cancel::new();
+    c.cancel = token.clone();
+    plan_op(&kind(1, 0.0, 0.2), &c).unwrap();
+    assert!(token.checks() >= 4, "{}", token.checks());
+    // Set at the second checkpoint (the first inside the sampling): nothing is kept.
+    c.cancel = Cancel::after(1);
+    let e = plan_op(&kind(1, 0.0, 0.2), &c).unwrap_err();
+    assert_eq!(e.code, code::CANCELLED);
 }
