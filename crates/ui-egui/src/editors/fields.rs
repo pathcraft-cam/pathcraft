@@ -1390,16 +1390,28 @@ fn laser_fields(
     ]
 }
 
+/// The stock's material field alone, for tests of its kinds (M2h.2).
+#[cfg(test)]
+pub(crate) fn stock_material_field() -> Field {
+    material("Material", "/material")
+}
+
 /// The material of a stock or a feed preset (no default in the format: it is chosen).
 fn material(label: &str, ptr: &str) -> Field {
     let kind = |what: &str| {
         Field::new(
             &format!("{what} kind"),
             "/kind",
-            Kind::Text { required: true },
+            Kind::Text { required: false },
         )
-        .hint("Its name, as the tool presets name it")
-        .tooltip("Free text; a feed preset applies when its material is the same.")
+        .omit_empty()
+        .default_text(&format!("any {}", what.to_lowercase()))
+        .hint("Its name, as the tool presets name it; empty for any")
+        .tooltip(
+            "Free text, optional. A feed preset is found by the closest material: the preset \
+             for this kind, else one for the class without a kind, else one for the class with \
+             any kind (the editor names it); never one of another material.",
+        )
     };
     Field::new(
         label,

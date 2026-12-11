@@ -259,6 +259,9 @@ pub(crate) struct Field {
     /// passes): it shows on where the value is absent, such as in an optional group just
     /// switched on.
     pub absent_on: bool,
+    /// An optional text whose format leaves it out when there is none (a wood's or a
+    /// plastic's kind, M2h.2): left empty, it is written absent, never as an empty text.
+    pub omit_empty: bool,
 }
 
 /// A number field's value shown in a second unit as well (M2b.20): a stepover as a fraction of
@@ -321,7 +324,14 @@ impl Field {
             fallback: None,
             omit_false: false,
             absent_on: false,
+            omit_empty: false,
         }
+    }
+
+    /// An optional text the format leaves out when empty ([`Field::omit_empty`]).
+    pub fn omit_empty(mut self) -> Self {
+        self.omit_empty = true;
+        self
     }
 
     /// A switch that is on where its value is absent ([`Field::absent_on`]).
@@ -1156,6 +1166,7 @@ impl Form {
                 (true, true) => self.fail(&field.label, &key, "required"),
                 // An empty optional text stays empty where the value is written out (a name),
                 // and absent where it was absent.
+                (true, false) if field.omit_empty => remove(out, &key),
                 (true, false) => {
                     let other = field
                         .fallback

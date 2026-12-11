@@ -74,8 +74,11 @@ pub(crate) struct LibraryFeeds {
     pub tool: String,
     /// The setup's stock material.
     pub material: Value,
+    /// The material of the preset found when it is not the stock's own (M2h.2: one of the same
+    /// class without a kind, or with another kind); `None` for the stock's own preset or none.
+    pub preset_material: Option<Value>,
     /// The texts the library tool's preset for the material gives the form (field key → text);
-    /// `None` when it has no preset for the material.
+    /// `None` when it has no preset for the material nor a close one (M2h.2).
     pub preset: Option<BTreeMap<String, String>>,
     /// The labels of the fields whose values differ from the preset, in form order.
     pub differing: Vec<String>,
@@ -163,8 +166,13 @@ pub(crate) fn library_feeds(
         .as_f64()
         .or_else(|| entry["tool"]["cutter"]["d"].as_f64())
         .filter(|d| d.is_finite() && *d > 0.0);
-    let lib_preset = preset_for(lib, &material);
+    // The library tool's preset by the closest material (M2h.2), as a new operation takes it.
+    let found = super::preset_for_material(lib, &material);
+    let lib_preset = found.map(|(p, _)| p);
     let preset = lib_preset.map(|p| preset_texts(p, kind, d));
+    let preset_material = found
+        .filter(|(_, how)| *how != super::MaterialMatch::Exact)
+        .map(|(p, _)| p["material"].clone());
     let text = |key: &str| values.get(key).map_or("", |v| v.trim());
     let differing = match &preset {
         None => Vec::new(),
@@ -185,6 +193,7 @@ pub(crate) fn library_feeds(
     Some(LibraryFeeds {
         tool: id.to_owned(),
         material,
+        preset_material,
         preset,
         differing,
         save,
@@ -264,6 +273,11 @@ pub(crate) fn feeds_row(
     units: Units,
 ) -> crate::form::Field {
     let what = material_text(&feeds.material);
+    // The preset compared with: the stock material's own, or the closest one (M2h.2).
+    let found = feeds
+        .preset_material
+        .as_ref()
+        .map_or_else(|| what.clone(), material_text);
     let tool = &feeds.tool;
     let save_why = match (&kept, &feeds.save) {
         (Err(why), _) => Some((*why).to_owned()),
@@ -287,7 +301,7 @@ pub(crate) fn feeds_row(
             format!("Your library tool {tool} has no preset for {what}")
         }
         Some(_) if feeds.matches() => {
-            format!("The same as your library tool {tool}'s preset for {what}")
+            format!("The same as your library tool {tool}'s preset for {found}")
         }
         Some(_) => {
             buttons.push(FormButton {
@@ -295,8 +309,8 @@ pub(crate) fn feeds_row(
                 name: LOAD.to_owned(),
                 icon: Icon::Library,
                 tooltip: format!(
-                    "Puts your library tool {tool}'s preset for {what} into these fields; Apply \
-                     sends them, Reset all drops them"
+                    "Puts your library tool {tool}'s preset for {found} into these fields; \
+                     Apply sends them, Reset all drops them"
                 ),
                 why_not: None,
             });
@@ -304,16 +318,24 @@ pub(crate) fn feeds_row(
                 text: "Save to library".to_owned(),
                 name: SAVE.to_owned(),
                 icon: Icon::Save,
-                tooltip: format!(
-                    "Saves these values as your library tool {tool}'s preset for {what}, in \
-                     place of the one it has; asks first, since Undo does not take it back. \
-                     The job does not change."
-                ),
+                tooltip: if feeds.preset_material.is_some() {
+                    format!(
+                        "Saves these values as your library tool {tool}'s preset for {what}, a \
+                         new one beside its preset for {found}; asks first, since Undo does \
+                         not take it back. The job does not change."
+                    )
+                } else {
+                    format!(
+                        "Saves these values as your library tool {tool}'s preset for {what}, \
+                         in place of the one it has; asks first, since Undo does not take it \
+                         back. The job does not change."
+                    )
+                },
                 why_not: save_why,
             });
             let differing: Vec<String> = feeds.differing.iter().map(|l| units.label(l)).collect();
             format!(
-                "Not your library tool {tool}'s preset for {what}: {}",
+                "Not your library tool {tool}'s preset for {found}: {}",
                 differing.join(", ")
             )
         }

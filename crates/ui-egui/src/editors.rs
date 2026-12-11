@@ -187,6 +187,58 @@ pub(crate) fn material_text(m: &Value) -> String {
     }
 }
 
+/// How a tool's feed preset was found for the stock's material (M2h.2), closest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MaterialMatch {
+    /// The preset names the stock's material itself.
+    Exact,
+    /// The stock is a plastic or a wood of some kind, and the preset is one of the same class
+    /// without a kind (any plastic, any wood).
+    AnyKind,
+    /// The preset is a plastic or a wood of another kind (or the stock has none): the closest
+    /// the tool has, which the editor says.
+    OtherKind,
+}
+
+/// The class (`plastic`, `wood`) and the kind of a material that has a kind in the format.
+fn class_and_kind(m: &Value) -> Option<(&str, Option<&str>)> {
+    let o = m.as_object().filter(|o| o.len() == 1)?;
+    let (class, inner) = o.iter().next()?;
+    matches!(class.as_str(), "plastic" | "wood")
+        .then(|| (class.as_str(), inner.get("kind").and_then(Value::as_str)))
+}
+
+/// A tool's feed preset for the stock's `material` (M2h.2), found by the closest material: the
+/// preset for the material itself, else one of the same class (a plastic, a wood) without a
+/// kind, else the first of the same class with any kind; never one of another class, and never
+/// the tool's default (a preset without a material, M2h.3). One function serves the new
+/// operation's defaults ([`tool_defaults`]) and the tool library's feeds (`library_feeds`).
+pub(crate) fn preset_for_material<'a>(
+    tool: &'a Value,
+    material: &Value,
+) -> Option<(&'a Value, MaterialMatch)> {
+    let presets = tool["presets"].as_array()?;
+    if material.is_null() {
+        return None;
+    }
+    if let Some(p) = presets.iter().find(|p| p["material"] == *material) {
+        return Some((p, MaterialMatch::Exact));
+    }
+    let (class, _) = class_and_kind(material)?;
+    let same = |p: &&Value| class_and_kind(&p["material"]).is_some_and(|(c, _)| c == class);
+    if let Some(p) = presets
+        .iter()
+        .filter(same)
+        .find(|p| class_and_kind(&p["material"]).is_some_and(|(_, k)| k.is_none()))
+    {
+        return Some((p, MaterialMatch::AnyKind));
+    }
+    presets
+        .iter()
+        .find(same)
+        .map(|p| (p, MaterialMatch::OtherKind))
+}
+
 /// What a new operation's empty fields are filled with from its tool's feed preset for the
 /// stock's material (architecture §3: a tool library entry's `presets`): field key → value
 /// text, and where they came from. Nothing when the tool has no preset for the material; no
@@ -198,6 +250,9 @@ pub(crate) struct Defaults {
     pub source: String,
     /// Why there are none, for a note over the editor.
     pub missing: Option<String>,
+    /// Which preset was taken when it is not the stock material's own nor its class's
+    /// (M2h.2), for a note over the editor.
+    pub info: Option<String>,
 }
 
 /// The defaults for a new operation of `kind` with tool `tool` in setup `setup` of `job`.
@@ -225,10 +280,7 @@ pub(crate) fn tool_defaults(
         Some(id) => (format!("library tool {id}"), format!("Library tool {id}")),
         None => (tool.to_owned(), format!("Tool {tool}")),
     };
-    let Some(p) = entry["presets"]
-        .as_array()
-        .and_then(|p| p.iter().find(|p| p["material"] == *material))
-    else {
+    let Some((p, how)) = preset_for_material(&entry, material) else {
         return Defaults {
             missing: Some(format!(
                 "{title} has no feed preset for {what}: type the feeds, or add a preset \
@@ -247,10 +299,24 @@ pub(crate) fn tool_defaults(
     } else {
         String::new()
     };
+    // The preset taken, by its own material: the stock's, or the closest the tool has.
+    let taken = material_text(&p["material"]);
+    let info = (how == MaterialMatch::OtherKind).then(|| {
+        let (class, kind) = class_and_kind(material).unwrap_or(("", None));
+        let lacks = match kind {
+            Some(_) => format!("for {what} nor for {class} of any kind"),
+            None => format!("for {class} of any kind"),
+        };
+        format!(
+            "{title} has no feed preset {lacks}: its preset for {taken} is taken, the closest \
+             it has. Check the feeds, or add a preset for {what} to the tool"
+        )
+    });
     Defaults {
         values,
-        source: format!("from {tool}'s preset for {what}{demo}"),
+        source: format!("from {tool}'s preset for {taken}{demo}"),
         missing: None,
+        info,
     }
 }
 
@@ -1287,8 +1353,8 @@ impl Shell {
         let library = self.library.tools.clone();
         let form = self.form_mut("new-op", &template, &fields);
         let defaults = follow_tool(form, &job, &library, s, kind);
-        if let Some(why) = &defaults.missing {
-            theme::status(ui, theme::Severity::Info, why);
+        for note in [&defaults.missing, &defaults.info].into_iter().flatten() {
+            theme::status(ui, theme::Severity::Info, note);
         }
         ui.add_space(theme::space::XS);
         let (built, cancel) = self.form_ui_with(

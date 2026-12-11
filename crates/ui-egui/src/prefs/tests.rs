@@ -27,7 +27,7 @@ fn every_pref() -> Prefs {
         hints: false,
         units: Units::Mm,
         machine: Some(LINUXCNC.to_owned()),
-        material: Some(StockMaterial::Wood("MDF".to_owned())),
+        material: Some(StockMaterial::Wood(Some("MDF".to_owned()))),
         jobs_folder: Some("/home/u/jobs".to_owned()),
         parts_folder: Some("/home/u/parts".to_owned()),
     }
@@ -114,8 +114,8 @@ fn preferences_round_trip() {
     // Each material reads back as the job format writes it.
     for m in [
         StockMaterial::Aluminium,
-        StockMaterial::Plastic("PMMA".into()),
-        StockMaterial::Wood("oak".into()),
+        StockMaterial::Plastic(Some("PMMA".into())),
+        StockMaterial::Wood(Some("oak".into())),
         StockMaterial::Pcb,
         StockMaterial::Other("brass".into()),
     ] {
@@ -346,7 +346,7 @@ fn the_dialog_applies_on_apply_and_drops_on_cancel() {
         hints: false,
         units: Units::Mm,
         machine: Some(LINUXCNC.to_owned()),
-        material: Some(StockMaterial::Plastic("PMMA".to_owned())),
+        material: Some(StockMaterial::Plastic(Some("PMMA".to_owned()))),
         jobs_folder: None,
         parts_folder: None,
     };
@@ -575,4 +575,36 @@ fn unknown_display_units_are_reported() {
     );
     s.click(CANCEL);
     assert_eq!(f.stored().map(|p| p.units), Some(Units::Inch));
+}
+
+/// M2h.2: the default stock material's wood or plastic needs no kind: none reads and writes
+/// as `{}`, and an empty kind in the dialog is none; another material still needs its name.
+#[test]
+fn a_default_wood_or_plastic_needs_no_kind() {
+    use serde_json::json;
+    for (m, v) in [
+        (StockMaterial::Wood(None), json!({ "wood": {} })),
+        (StockMaterial::Plastic(None), json!({ "plastic": {} })),
+        (
+            StockMaterial::Wood(Some("oak".into())),
+            json!({ "wood": { "kind": "oak" } }),
+        ),
+    ] {
+        assert_eq!(m.to_value(), v);
+        assert_eq!(StockMaterial::from_value(&v), Some(m));
+    }
+    assert_eq!(
+        StockMaterial::of_choice("wood", " "),
+        Ok(StockMaterial::Wood(None))
+    );
+    assert_eq!(
+        StockMaterial::of_choice("plastic", "PMMA"),
+        Ok(StockMaterial::Plastic(Some("PMMA".into())))
+    );
+    assert!(StockMaterial::of_choice("other", "").is_err());
+    // An empty kind in a file is no valid name, as before.
+    assert_eq!(
+        StockMaterial::from_value(&json!({ "wood": { "kind": "" } })),
+        None
+    );
 }
