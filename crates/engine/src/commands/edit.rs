@@ -254,6 +254,76 @@ fn open_vcarve_example() -> Vec<Call> {
     }]
 }
 
+/// An open job with an inlay (D79): the pocket board, carving the design 2 mm deep after a
+/// pocket that clears its floor (`clears`), and the plug board, with the design placed mirrored
+/// and, with `plug`, the plug and the pocket clearing its floor.
+fn open_inlay_example(plug: bool) -> Vec<Call> {
+    let feeds = json!({ "rpm": 18000, "cut": 600, "plunge": 300 });
+    let source = json!({ "path": "design.dxf", "sha256": "0".repeat(64), "format": "dxf" });
+    let board = |id: &str, ops: Value| {
+        json!({
+            "id": id,
+            "stock": { "shape": { "box": { "min": [0, 0, 0], "max": [40, 30, 12] } },
+                       "material": { "wood": { "kind": "maple" } } },
+            "wcs": { "register": "G54", "origin": { "stock_corner": { "x": "min", "y": "min", "z": "top" } } },
+            "operations": ops
+        })
+    };
+    // The plug's clearing pocket comes with the plug: it clears the floor of the carving it names.
+    let plug_ops = if plug {
+        json!([
+            { "id": "plug-clear", "tool": "flat3", "kind": { "pocket": { "clears": "plug" } }, "feeds": feeds },
+            inlay_plug()
+        ])
+    } else {
+        json!([])
+    };
+    let job = crate::commands::job::example_job_with(|j| {
+        j["tools"] = json!([
+            { "id": "flat3", "tool": {
+                "number": 1, "name": "3 mm flat", "cutter": { "kind": "flat", "d": 3 },
+                "flute_length": 12, "shank_d": 3, "stickout": 20, "gauge_length": 50,
+                "flutes": 2, "center_cutting": true } },
+            { "id": "v60", "tool": {
+                "number": 2, "name": "60 degree V-bit",
+                "cutter": { "kind": "vbit", "d": 12, "angle": 60, "tip_d": 0 },
+                "flute_length": 12, "shank_d": 6, "stickout": 25, "gauge_length": 55,
+                "flutes": 2, "center_cutting": true } }
+        ]);
+        j["parts"] = json!([
+            { "id": "design", "source": source },
+            { "id": "design-mirrored", "source": source,
+              "transform": [[-1, 0, 0, 40], [0, 1, 0, 0], [0, 0, 1, 0]] }
+        ]);
+        j["setups"] = json!([
+            board(
+                "pocket-board",
+                json!([
+                    { "id": "pocket-clear", "tool": "flat3", "kind": { "pocket": { "clears": "pocket" } },
+                      "feeds": feeds },
+                    { "id": "pocket", "tool": "v60", "kind": { "vcarve": { "flat_bottom": true } },
+                      "geometry": { "part": "design" }, "feeds": feeds, "heights": { "bottom": -2 } }
+                ])
+            ),
+            board("plug-board", plug_ops.clone())
+        ]);
+    });
+    vec![Call {
+        command: "job.open".into(),
+        params: json!({ "job": job }),
+    }]
+}
+
+/// The plug of [`open_inlay_example`]'s inlay: a 0.5 mm glue gap, its floor 2.5 mm deep, a
+/// 3 mm margin around the mirrored design.
+fn inlay_plug() -> Value {
+    json!({
+        "id": "plug", "tool": "v60", "geometry": { "part": "design-mirrored" },
+        "kind": { "vcarve": { "inlay": { "of": "pocket", "glue_gap": 0.5, "depth": 2.5, "margin": 3 } } },
+        "feeds": { "rpm": 18000, "cut": 600, "plunge": 300 }
+    })
+}
+
 pub struct New;
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -790,6 +860,17 @@ impl Command for OpAdd {
                     }))),
                 },
                 Example {
+                    title: "Add the plug of an inlay (D79): it takes the regions, V-bit and \
+                            depths from its pocket `pocket` on the other board"
+                        .into(),
+                    before: open_inlay_example(false),
+                    params: json!({ "setup": "plug-board", "op": inlay_plug() }),
+                    expect: Expect::Ok(Some(json!({
+                        "changed": ["/setups/1/operations"], "modified": true,
+                        "undo": 1, "redo": 0, "op_id": "plug"
+                    }))),
+                },
+                Example {
                     title: "An operation with a tool the job does not have".into(),
                     before: open_example(),
                     params: json!({ "op": {
@@ -903,6 +984,29 @@ impl Command for OpUpdate {
                         "changed": ["/setups/0/operations/0/kind/vcarve/start_depth"],
                         "modified": true, "undo": 1, "redo": 0
                     }))),
+                },
+                Example {
+                    title: "A wider glue gap for an inlay's plug".into(),
+                    before: open_inlay_example(true),
+                    params: json!({
+                        "id": "plug",
+                        "changes": { "kind": { "vcarve": { "inlay": { "glue_gap": 0.3 } } } }
+                    }),
+                    expect: Expect::Ok(Some(json!({
+                        "changed": ["/setups/1/operations/1/kind/vcarve/inlay/glue_gap"],
+                        "modified": true, "undo": 1, "redo": 0
+                    }))),
+                },
+                Example {
+                    title: "An inlay's plug may not set the start depth it takes from its \
+                            pocket"
+                        .into(),
+                    before: open_inlay_example(true),
+                    params: json!({
+                        "id": "plug",
+                        "changes": { "kind": { "vcarve": { "start_depth": 1.5 } } }
+                    }),
+                    expect: Expect::Error(code::INVALID_JOB.into()),
                 },
                 Example {
                     title: "A negative start depth is rejected".into(),

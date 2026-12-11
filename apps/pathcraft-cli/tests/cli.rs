@@ -1174,3 +1174,152 @@ fn cli_and_mcp_run_a_laser_job_alike() {
     );
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+/// M5.39: an inlay (D79) through the CLI and MCP alike. The pocket board and the plug board are
+/// one job, and the plug is linked to the pocket. Both setups plan, and the plug's plan reports
+/// how it fits. Problems are errors at the plug's fields in both: a plug on the pocket's own
+/// part (the validator's), and a glue gap as deep as the pocket (the planner's, which needs
+/// the stock).
+#[test]
+fn cli_and_mcp_plan_an_inlay_alike() {
+    let d = tempdir("inlay");
+    let mut dxf = String::from(
+        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
+    );
+    dxf += "0\nLWPOLYLINE\n8\n0\n90\n4\n70\n1\n";
+    for (x, y) in [(0, 0), (16, 0), (16, 6), (0, 6)] {
+        dxf += &format!("10\n{x}\n20\n{y}\n");
+    }
+    dxf += "0\nENDSEC\n0\nEOF\n";
+    std::fs::write(d.join("design.dxf"), &dxf).unwrap();
+    let source =
+        json!({ "path": "design.dxf", "sha256": sha256::hex(dxf.as_bytes()), "format": "dxf" });
+    let feeds = json!({ "rpm": 18000, "cut": 600, "plunge": 300 });
+    let board = |id: &str, ops: Value| {
+        json!({
+            "id": id,
+            "stock": { "shape": { "box": { "min": [0, 0, 0], "max": [40, 30, 12] } },
+                       "material": { "wood": { "kind": "maple" } } },
+            "wcs": { "register": "G54", "origin": { "stock_corner": { "x": "min", "y": "min", "z": "top" } } },
+            "operations": ops
+        })
+    };
+    let job = example_job_with(|j| {
+        j["tools"] = json!([
+            { "id": "flat3", "tool": {
+                "number": 1, "name": "3 mm flat", "cutter": { "kind": "flat", "d": 3 },
+                "flute_length": 12, "shank_d": 3, "stickout": 20, "gauge_length": 50,
+                "flutes": 2, "center_cutting": true } },
+            { "id": "v60", "tool": {
+                "number": 2, "name": "60 degree V-bit",
+                "cutter": { "kind": "vbit", "d": 12, "angle": 60, "tip_d": 0 },
+                "flute_length": 12, "shank_d": 6, "stickout": 25, "gauge_length": 55,
+                "flutes": 2, "center_cutting": true } }
+        ]);
+        j["parts"] = json!([
+            { "id": "design", "source": source,
+              "transform": [[1, 0, 0, 12], [0, 1, 0, 12], [0, 0, 1, 12]] },
+            { "id": "design-mirrored", "source": source,
+              "transform": [[-1, 0, 0, 28], [0, 1, 0, 12], [0, 0, 1, 12]] }
+        ]);
+        j["setups"] = json!([
+            board(
+                "pocket-board",
+                json!([
+                    { "id": "pocket-clear", "tool": "flat3", "kind": { "pocket": { "clears": "pocket" } },
+                      "feeds": feeds },
+                    { "id": "pocket", "tool": "v60", "kind": { "vcarve": { "flat_bottom": true } },
+                      "geometry": { "part": "design" }, "feeds": feeds, "heights": { "bottom": -2 } }
+                ])
+            ),
+            board(
+                "plug-board",
+                json!([
+                    { "id": "plug-clear", "tool": "flat3", "kind": { "pocket": { "clears": "plug" } },
+                      "feeds": feeds },
+                    { "id": "plug", "tool": "v60", "geometry": { "part": "design-mirrored" },
+                      "kind": { "vcarve": { "inlay": { "of": "pocket", "glue_gap": 0.5, "depth": 2.5, "margin": 6 } } },
+                      "feeds": feeds }
+                ])
+            )
+        ]);
+    });
+    std::fs::write(d.join("job.json"), job.to_string()).unwrap();
+    let (code, v) = run(&d, &["validate", "job.json"]);
+    assert_eq!(code, 0, "{v}");
+    let (code, cli) = run(&d, &["generate", "job.json", "--setup", "plug-board"]);
+    assert_eq!(code, 0, "{cli}");
+    let fit = |v: &Value| {
+        v["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["code"] == json!("inlay_fit"))
+            .cloned()
+    };
+    let info = fit(&cli).unwrap_or_else(|| panic!("no inlay_fit in {cli}"));
+    assert_eq!(info["severity"], json!("info"), "{info}");
+    assert!(
+        info["message"]
+            .as_str()
+            .unwrap()
+            .contains("start depth S = 1.5 mm"),
+        "{info}"
+    );
+    let (code, r) = mcp(
+        &["--root", d.to_str().unwrap()],
+        &[
+            call_tool(
+                1,
+                "toolpath_generate",
+                json!({ "path": "job.json", "setup": "plug-board" }),
+            ),
+            call_tool(
+                2,
+                "toolpath_generate",
+                json!({ "path": "job.json", "setup": "pocket-board" }),
+            ),
+        ],
+    );
+    assert_eq!(code, 0);
+    let (err, v) = tool_result(&r[0]);
+    assert!(!err, "{v}");
+    assert_eq!(fit(&v), Some(info), "{v}");
+    let (err, v) = tool_result(&r[1]);
+    assert!(!err, "{v}");
+    assert_eq!(fit(&v), None, "{v}");
+
+    // The plug on the pocket's own part: the validator's error at the link.
+    let mut same = job.clone();
+    same["setups"][1]["operations"][1]["geometry"]["part"] = json!("design");
+    std::fs::write(d.join("same.json"), same.to_string()).unwrap();
+    let (code, v) = run(&d, &["validate", "same.json"]);
+    assert_eq!(code, 1, "{v}");
+    assert_eq!(
+        v["error"]["diagnostics"][0]["location"]["pointer"],
+        json!("/setups/1/operations/1/kind/vcarve/inlay/of"),
+        "{v}"
+    );
+    // A glue gap as deep as the pocket: the planner's error at the field, through both.
+    let mut deep = job.clone();
+    deep["setups"][1]["operations"][1]["kind"]["vcarve"]["inlay"]["glue_gap"] = json!(2);
+    std::fs::write(d.join("deep.json"), deep.to_string()).unwrap();
+    let field = "/setups/1/operations/1/kind/vcarve/inlay/glue_gap";
+    let (code, v) = run(&d, &["generate", "deep.json", "--setup", "plug-board"]);
+    assert_eq!(code, 1, "{v}");
+    assert_eq!(v["error"]["code"], json!("invalid_value"), "{v}");
+    assert_eq!(v["error"]["location"]["pointer"], json!(field), "{v}");
+    let (code, r) = mcp(
+        &["--root", d.to_str().unwrap()],
+        &[call_tool(
+            1,
+            "toolpath_generate",
+            json!({ "path": "deep.json", "setup": "plug-board" }),
+        )],
+    );
+    assert_eq!(code, 0);
+    let (err, v) = tool_result(&r[0]);
+    assert!(err, "{v}");
+    assert!(v.to_string().contains(field), "{v}");
+    std::fs::remove_dir_all(&d).unwrap();
+}

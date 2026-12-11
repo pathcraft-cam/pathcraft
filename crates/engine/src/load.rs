@@ -42,6 +42,9 @@ pub(crate) struct Loaded {
     pub path: Option<String>,
     /// The job open in the session: locations point into it (`Location::Job`).
     pub session: bool,
+    /// What resolving the job's links derived (`crate::inlay`), once they are resolved: the
+    /// plugs' drawings, which [`load_part`] returns for their parts, and each plug's fit.
+    pub inlays: Option<std::sync::Arc<crate::inlay::Inlays>>,
 }
 
 impl Loaded {
@@ -103,6 +106,7 @@ pub(crate) fn load_job(ctx: &Ctx, src: &JobSource) -> Result<Loaded, CommandErro
                 job: doc.job().clone(),
                 path: doc.path.clone(),
                 session: true,
+                inlays: None,
             });
         }
         (Some(p), None, false) => {
@@ -139,6 +143,7 @@ pub(crate) fn load_job(ctx: &Ctx, src: &JobSource) -> Result<Loaded, CommandErro
         job,
         path,
         session: false,
+        inlays: None,
     })
 }
 
@@ -176,6 +181,14 @@ pub(crate) fn load_part(
     part: &Part,
     strict: bool,
 ) -> Result<(PartGeom, Vec<Diagnostic>), CommandError> {
+    // A plug's drawing is derived from its pocket's design (`crate::inlay`), never read.
+    if let Some(g) = loaded
+        .inlays
+        .as_ref()
+        .and_then(|i| i.drawings.get(&part.id))
+    {
+        return Ok((g.clone(), Vec::new()));
+    }
     let path = sibling(loaded.path.as_deref(), &part.source.path);
     let at = format!("/parts/{index}/source");
     let bytes = ctx.read(&path)?;

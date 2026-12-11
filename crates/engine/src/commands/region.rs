@@ -338,7 +338,10 @@ impl Command for Region {
             job: crate::commands::edit::validate(ctx, &job, "/op")?,
             path: loaded.path,
             session: loaded.session,
+            inlays: None,
         };
+        // A clearing pocket shows the area it clears for its carving (D79, `crate::inlay`).
+        let candidate = crate::inlay::resolve(ctx, &candidate)?.unwrap_or(candidate);
         let job = &candidate.job;
         let o = job
             .setups

@@ -21,6 +21,7 @@ pub mod commands;
 pub mod cycle_time;
 pub mod edit;
 pub mod explain;
+mod inlay;
 mod laser;
 mod load;
 pub mod nesting;
@@ -66,6 +67,11 @@ pub mod code {
     /// Content an import ignored because it does not change the shape (3MF materials).
     pub const IMPORT_INFO: &str = "import_info";
     pub const INVALID_TOOLPATH: &str = "invalid_toolpath";
+    /// An inlay's plug that does not fit its pocket (D79, `inlay`): turned over into it, its
+    /// material stands past the pocket's walls by more than the oracle's gouge tolerance.
+    pub const INLAY_INTERFERENCE: &str = "inlay_interference";
+    /// How an inlay's plug fits its pocket (an info): the smallest gap between their walls.
+    pub const INLAY_FIT: &str = "inlay_fit";
     /// Which finished shape the oracle judged a setup against (D30).
     pub const VERIFY_PART: &str = "verify_part";
     /// Linking lowered the feed of moves to the machine's axis limits or `max_plunge` (an info).
@@ -562,6 +568,8 @@ mod engagement_tests;
 mod engrave_tests;
 #[cfg(test)]
 mod hemisphere_offset_tests;
+#[cfg(test)]
+mod inlay_tests;
 #[cfg(test)]
 mod isolation_tests;
 #[cfg(test)]
