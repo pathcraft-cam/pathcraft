@@ -431,9 +431,11 @@ fn read(root: &Path, path: &str) -> Result<(String, String), String> {
 }
 
 /// The package of the pull request under check, for the docs gate: `--as-merged <Mn.k>`, or on
-/// a GitHub `pull_request` run the package its title names (`Mn.k: …`). `None` on `main`, in
-/// the nightly run, in the merge queue (its batch already holds the pull requests' merges) and
-/// for a `chore:`, `Dn:` or shared-change title.
+/// a GitHub `pull_request` run the package its title names (`Mn.k: …`, a shared change's too).
+/// `None` for a `chore:` or `Dn:` title, on `main` and in the nightly run (`push`, `schedule`),
+/// and in the merge queue: queue.yml runs on `pull_request_target`, `workflow_run` and
+/// `workflow_dispatch`, and its batch already holds the pull requests' merges, which
+/// `merged_packages` counts.
 fn own_package(args: &[String]) -> Result<Option<String>, String> {
     if let Some(id) = flag_value(args, "--as-merged")? {
         return match roadmap::package_id(id) {
@@ -1949,10 +1951,17 @@ mod tests {
             Some("M2h.11")
         );
         assert_eq!(event_package(&event("M6.4: ik")).as_deref(), Some("M6.4"));
+        // A shared change may be its milestone's first pull request.
+        assert_eq!(
+            event_package(&event(
+                "M2h.14: the waterline's order field (shared change)"
+            ))
+            .as_deref(),
+            Some("M2h.14")
+        );
         for title in [
             "chore: roadmap",
             "D117: round bar",
-            "M2h.14: the waterline's order field (shared change)",
             "M2h.14 without a colon",
             "M2h.14x: not an ID",
             " M2h.14: leading space",

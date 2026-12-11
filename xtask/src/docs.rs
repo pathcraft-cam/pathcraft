@@ -44,8 +44,9 @@ pub struct Inputs<'a> {
     pub answered: &'a BTreeSet<u32>,
     /// Package ID → merged pull requests ([`roadmap::merged`]).
     pub merged: &'a BTreeMap<String, Vec<u32>>,
-    /// The package of the pull request under check (its title's `Mn.k`), counted as done for
-    /// a milestone `not started`; `None` on `main`, in the nightly run and for a shared change.
+    /// The package of the pull request under check (its title's `Mn.k`, a shared change's too),
+    /// counted as done for a milestone `not started`; `None` on `main`, in the nightly run and in
+    /// the merge queue.
     pub own: Option<&'a str>,
 }
 
@@ -574,9 +575,11 @@ Per-package progress: `cargo xtask roadmap`.
                 && errs[0].contains("own package M3.1 counts as merged"),
             "{errs:?}"
         );
-        // The same pull request with M3 `under way` passes.
+        // The same pull request with M3 `under way` passes, and so does `under way` with nothing
+        // done yet (a shared change's pull request may set it a little early).
         let started = summary.replace("| M3 | next | not started |", "| M3 | next | under way |");
         assert_eq!(with(&started, Some("M3.1")), Vec::<String>::new());
+        assert_eq!(with(&started, None), Vec::<String>::new());
         // The done direction counts only what is merged: M3.1's own pull request cannot set M3
         // `packages done`.
         let done = summary.replace(
