@@ -98,10 +98,7 @@ fn the_dome_job_burns_on_the_surface_and_passes() {
     let mut below = 0;
     for &(x, y, z) in &pts {
         let d = dome_z(x, y) - 10.0 - z;
-        assert!(
-            d.abs() < 0.02 || (d - 0.2).abs() < 0.02,
-            "{x} {y} {z}: {d}"
-        );
+        assert!(d.abs() < 0.02 || (d - 0.2).abs() < 0.02, "{x} {y} {z}: {d}");
         if (d - 0.2).abs() < 0.02 {
             below += 1;
         }
