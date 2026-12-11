@@ -412,6 +412,9 @@ impl Targets for Thread {
     }
 }
 
+/// A thread's ring seen along the axis: its centre's x and y and its inner and outer radius (mm).
+pub(crate) type Ring = (f64, f64, f64, f64);
+
 /// The ring each thread of `t` occupies seen along the axis (`area::cut_area`, M5.45): its
 /// centre and its inner and outer radius, one per circle it threads, and the plan's
 /// diagnostics (the curves it leaves). An internal thread is cut from the drilled hole's wall
@@ -422,7 +425,7 @@ impl Targets for Thread {
 pub(crate) fn rings(
     t: &Thread,
     ctx: &Context,
-) -> Result<(Vec<(f64, f64, f64, f64)>, Vec<Diagnostic>), StrategyError> {
+) -> Result<(Vec<Ring>, Vec<Diagnostic>), StrategyError> {
     let plan = t.plan(ctx)?;
     let profile = IsoProfile::new(t.major_d, t.pitch);
     let (found, _) = circles(t, ctx)?;

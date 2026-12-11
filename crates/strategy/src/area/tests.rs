@@ -334,10 +334,7 @@ fn thread_milling_shades_the_ring_of_each_thread() {
     let c = thread_ctx(vec![circle(10.0, 10.0, 2.0)]);
     let t = thread("internal", "right");
     let e = cut_area(&t, &c).unwrap_err();
-    let OpKind::Thread(th) = &t else {
-        unreachable!()
-    };
-    assert_eq!(e, crate::Strategy::plan(th, &c).unwrap_err());
+    assert_eq!(e, crate::plan(&t, &c).unwrap_err());
     // A tool axis other than +Z is `unsupported_axis_mode`, never taken for +Z.
     let mut tilted = thread_ctx(vec![circle(10.0, 10.0, 2.5)]);
     tilted.tool_axis = ToolAxis::Fixed([1.0, 0.0, 0.0]);

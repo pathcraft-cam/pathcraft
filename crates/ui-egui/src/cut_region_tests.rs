@@ -287,7 +287,8 @@ fn a_threads_ring_is_shaded_at_its_circle() {
     assert!((a - want).abs() < 0.05 * want, "{a} {want}");
     // The ring lies around the circle at the middle of the stock (40, 30), at the bottom.
     assert!(r.triangles.iter().flatten().all(|p| {
-        let d = ((p[0] - 40.0).powi(2) + (p[1] - 30.0).powi(2)).sqrt();
+        let (dx, dy) = (p[0] - 40.0, p[1] - 30.0);
+        let d = (dx * dx + dy * dy).sqrt();
         (9.9..=10.6).contains(&d) && p[2] == -3.0
     }));
 }
