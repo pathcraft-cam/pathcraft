@@ -398,4 +398,20 @@ fn round_stock_is_its_box_in_the_operation_frame() {
         c.stock
     );
     assert!((c.safe_z - 25.0).abs() < 1e-9, "{}", c.safe_z);
+    // Its round section for the material, turned with the frame: the axis stays the A axis.
+    let motion = pathcraft_strategy::operation_motion(&j, Some(machine_of(&j)), 0, 0).unwrap();
+    let r = pathcraft_strategy::round_stock(&j, 0, c.wcs_origin, &motion).unwrap();
+    assert!(
+        close(r.center, Vec3::new(50.0, 0.0, 0.0)) && close(r.axis.get(), Vec3::new(1.0, 0.0, 0.0))
+    );
+    assert_eq!((r.radius, r.length), (20.0, 100.0));
+    assert!(
+        pathcraft_strategy::round_stock(
+            &rotary_job(json!({ "fixed": [0, 0, 1] })),
+            0,
+            Vec3::ZERO,
+            &motion
+        )
+        .is_none()
+    );
 }

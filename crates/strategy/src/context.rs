@@ -569,6 +569,32 @@ pub fn operation_motion(
     })
 }
 
+/// The round stock of setup `setup` (D117) in the frame `motion` turns its workpiece frame
+/// into (`origin` the WCS origin in the job frame), for the in-process material's round section
+/// (`InProcess::with_round`); `None` for any other stock.
+pub fn round_stock(
+    job: &Job,
+    setup: usize,
+    origin: Vec3,
+    motion: &Iso3,
+) -> Option<crate::material::Round> {
+    let StockShape::Cylinder {
+        axis,
+        center,
+        radius,
+        length,
+    } = job.setups.get(setup)?.stock.shape
+    else {
+        return None;
+    };
+    Some(crate::material::Round {
+        center: motion.point(v(center) - origin),
+        axis: UnitVec3::new(motion.vector(v(axis)))?,
+        radius,
+        length,
+    })
+}
+
 /// The bounding box of the box `min`..`max` turned by `motion`.
 fn turned_box(min: Vec3, max: Vec3, motion: &Iso3) -> Aabb3 {
     if *motion == Iso3::IDENTITY {

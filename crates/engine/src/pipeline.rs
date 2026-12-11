@@ -461,14 +461,26 @@ pub(crate) fn generate(
                 // Only an operation that reads the material gets it, so a plan of any other
                 // is the same whatever came before it (its key leaves the material out).
                 if reads {
-                    c.material = Some(Arc::new(InProcess::new(
+                    let material = InProcess::new(
                         c.op_pointer.clone(),
                         c.stock,
                         cuts.iter()
                             .filter(|(f, _)| *f == frame)
                             .map(|(_, cut)| Arc::clone(cut))
                             .collect(),
-                    )));
+                    );
+                    // Round stock (D117): its round section where the material is read.
+                    c.material = Some(Arc::new(
+                        match pathcraft_strategy::round_stock(
+                            job,
+                            setup_index,
+                            c.wcs_origin,
+                            &motion,
+                        ) {
+                            Some(r) => material.with_round(r),
+                            None => material,
+                        },
+                    ));
                 }
                 #[cfg(test)]
                 tests_hook::record(&op.id, &c);

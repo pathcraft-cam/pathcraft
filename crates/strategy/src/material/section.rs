@@ -140,8 +140,18 @@ pub(super) fn regions_at(
             }
         }
     }
-    let rect =
-        rect_region(smin, smax).map_err(|e| ip.err(code::INVALID_VALUE, "", e.to_string()))?;
+    // Round stock (D117): the rectangle the plane cuts from the cylinder.
+    let rect = match ip.round {
+        Some(r) => match r.section(z) {
+            Some(corners) => {
+                Polyline::new(corners.iter().map(|&p| Vertex::line(p)).collect(), true)
+                    .and_then(|outer| Region::new(outer, Vec::new()))
+            }
+            None => return Ok(Vec::new()),
+        },
+        None => rect_region(smin, smax),
+    }
+    .map_err(|e| ip.err(code::INVALID_VALUE, "", e.to_string()))?;
     let geom = |e: GeomError| {
         let c = match e {
             GeomError::TooComplex { .. } | GeomError::TooManyPoints { .. } => code::TOO_LARGE,
