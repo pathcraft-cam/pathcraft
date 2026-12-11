@@ -2953,12 +2953,24 @@ impl<'a> Run<'a> {
                 self.tol.height_noise_mm,
                 cancel,
             )?;
+            let blame = |tag: u32| {
+                self.moves
+                    .get((tag as usize).wrapping_sub(1))
+                    .copied()
+                    .unwrap_or((0, 0, 0))
+            };
             if let Some(why) = &r.unsupported {
-                col.push(Finding::new(
+                // Located at the move to blame where there is one (#539: rule 2's locations).
+                let mut f = Finding::new(
                     code::UNSUPPORTED,
                     Severity::Block,
                     format!("{why}: the thread region cannot be judged"),
-                ));
+                );
+                if let Some(tag) = r.unsupported_tag {
+                    let (fi, line, column) = blame(tag);
+                    f = f.at_line(fi, line, column);
+                }
+                col.push(f);
             }
             let ra = r.cell * r.cell;
             cov_total += r.columns as f64 * ra;
@@ -2966,12 +2978,6 @@ impl<'a> Run<'a> {
             by_area = r.columns > 0;
             met.removed_volume_mm3 += r.removed_mm3;
             met.sweep_error_mm = met.sweep_error_mm.max(r.sweep_error_mm);
-            let blame = |tag: u32| {
-                self.moves
-                    .get((tag as usize).wrapping_sub(1))
-                    .copied()
-                    .unwrap_or((0, 0, 0))
-            };
             for (tag, (depth, p)) in &r.gouges {
                 met.max_gouge_mm = met.max_gouge_mm.max(*depth);
                 let (fi, line, column) = blame(*tag);

@@ -794,3 +794,122 @@ fn the_external_skin_is_judged_as_the_internal_one() {
     assert!(ok, "passed its budget");
     assert!(exact.is_empty(), "{exact:?}");
 }
+
+/// The external M10×1.5 thread of #539: a boss whose facets touch the major cylinder along
+/// their middles (its mesh at the major diameter), cut by an 8 mm thread mill with a P/4
+/// crest flat on a descending climb helix posted with 3 decimals (its centre 0.001 mm off the
+/// axis), as M5.46's part 39 is. Each facet runs from the thread's ring, whose points are not
+/// kept, into the skin band outside it; a cell across that line is capped as a skin cell, so
+/// the move is judged within its budget, with no gouge.
+#[test]
+fn a_boss_at_the_major_diameter_is_judged_within_the_budget() {
+    let tol = tolerances();
+    let m10 = ThreadSpec {
+        major_d: 10.0,
+        pitch: 1.5,
+        kind: ThreadKind::External,
+        ..m6()
+    };
+    let mill = MillData {
+        d: 8.0,
+        form_angle: 60.0,
+        crest_flat: Some(0.375),
+        crest_r: None,
+        teeth: 1,
+        pitch: None,
+        neck_d: 4.0,
+        neck_len: 8.0,
+        shank_d: 6.0,
+    }
+    .shape()
+    .unwrap();
+    let r1 = 0.5 * m10.minor_d();
+    let c0 = 0.1875 + 2.0 * m::tan(PI / 6.0);
+    // From θ = π (the tooth's centre on the root's middle there, z = −0.75), a quarter turn
+    // and a bit clockwise, down the right-hand screw.
+    let rise = 1.5 / TAU;
+    let path = MillPath::Helix(
+        Helix {
+            cx: CX - 0.001,
+            cy: CY,
+            e: r1 + 4.0,
+            alpha0: PI,
+            sweep: -1.5,
+            z0: -0.75 - c0,
+            // Turning clockwise, the tip falls: k is the rise per radian turned.
+            k: -rise,
+        },
+        0.0,
+    );
+    let mills = BTreeMap::from([(2, mill)]);
+    let moves = [MillMove {
+        tool: 2,
+        path,
+        tag: 1,
+    }];
+    let bvh = Bvh::new(&boss(0.5 * m10.major_d));
+    let exact = exact_gouges(
+        &mills,
+        &moves,
+        &BTreeSet::new(),
+        &[m10],
+        &bvh,
+        tol.gouge_mm,
+        &Cancel::never(),
+    )
+    .unwrap();
+    assert!(exact.unsupported.is_none(), "{:?}", exact.unsupported);
+    assert!(exact.gouges.is_empty(), "{:?}", exact.gouges);
+}
+
+/// A move past the exact check's budget is named (#539, rule 2's locations): the widened
+/// lead-in arcs of #508, which still run out of it, leave the first arc's tag on the result.
+#[test]
+fn a_move_past_the_budget_is_named() {
+    let r1 = 0.5 * m6().minor_d();
+    let tol = tolerances();
+    let mills = BTreeMap::from([(2, m6_mill())]);
+    let (e0, z_start, _) = correct();
+    let e = e0 + 0.0068;
+    let r = 0.5 * e;
+    let rise = 0.25;
+    let mut z = z_start;
+    let mut moves = Vec::new();
+    for q in 0..2 {
+        let a0 = -0.5 * PI + f64::from(q) * 0.5 * PI;
+        moves.push(MillMove {
+            tool: 2,
+            path: MillPath::Helix(
+                Helix {
+                    cx: CX,
+                    cy: CY + r,
+                    e: r,
+                    alpha0: a0,
+                    sweep: 0.5 * PI,
+                    z0: z,
+                    k: rise / PI,
+                },
+                0.0,
+            ),
+            tag: q + 1,
+        });
+        z += 0.5 * rise;
+    }
+    let bvh = Bvh::new(&block_with_hole(r1));
+    let exact = exact_gouges(
+        &mills,
+        &moves,
+        &BTreeSet::new(),
+        &[m6()],
+        &bvh,
+        tol.gouge_mm,
+        &Cancel::never(),
+    )
+    .unwrap();
+    assert!(exact.unsupported.is_some(), "{:?}", exact.gouges);
+    assert!(
+        matches!(exact.unsupported_tag, Some(1 | 2)),
+        "{:?}",
+        exact.unsupported_tag
+    );
+}
