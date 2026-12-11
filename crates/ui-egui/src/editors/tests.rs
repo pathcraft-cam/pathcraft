@@ -1892,6 +1892,12 @@ fn a_null_kind_is_the_same_material_as_none() {
     ));
     assert!(!same_material(&none, &json!({ "wood": {} })));
     assert!(same_material(&json!("aluminium"), &json!("aluminium")));
+    // An empty kind from an older file is no kind either.
+    assert!(same_material(&json!({ "plastic": { "kind": "" } }), &none));
+    assert!(same_material(
+        &json!({ "wood": { "kind": " " } }),
+        &json!({ "wood": {} })
+    ));
     // Exact, not a class match, whichever side has the null.
     let t = closest_tool(&[
         p(json!({ "plastic": { "kind": "PMMA" } })),

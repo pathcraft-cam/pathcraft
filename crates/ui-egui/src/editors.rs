@@ -214,8 +214,12 @@ pub(crate) fn same_material(a: &Value, b: &Value) -> bool {
 fn class_and_kind(m: &Value) -> Option<(&str, Option<&str>)> {
     let o = m.as_object().filter(|o| o.len() == 1)?;
     let (class, inner) = o.iter().next()?;
-    matches!(class.as_str(), "plastic" | "wood")
-        .then(|| (class.as_str(), inner.get("kind").and_then(Value::as_str)))
+    // An empty kind, as older files may hold, is no kind (the lead's N1 on #559).
+    let kind = inner
+        .get("kind")
+        .and_then(Value::as_str)
+        .filter(|k| !k.trim().is_empty());
+    matches!(class.as_str(), "plastic" | "wood").then(|| (class.as_str(), kind))
 }
 
 /// A tool's feed preset for the stock's `material` (M2h.2), found by the closest material: the
