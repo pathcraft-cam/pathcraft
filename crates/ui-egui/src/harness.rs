@@ -59,6 +59,10 @@ impl Host for MemHost {
             .ok_or_else(|| format!("{path}: no such file"))
     }
 
+    fn absent(&self, path: &str) -> bool {
+        !self.files.contains_key(path)
+    }
+
     fn write(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
         self.files.insert(path.to_owned(), bytes.to_vec());
         Ok(())
@@ -92,6 +96,10 @@ impl Host for SharedHost {
             .get(path)
             .cloned()
             .ok_or_else(|| format!("{path}: no such file"))
+    }
+
+    fn absent(&self, path: &str) -> bool {
+        !self.0.borrow().contains_key(path)
     }
 
     fn write(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {

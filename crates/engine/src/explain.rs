@@ -476,6 +476,39 @@ pub const EXPLANATIONS: &[Explanation] = &[
          search budget or another seed.",
     ),
     e(
+        "font_missing",
+        "Font not found",
+        "Engraved text names a font by its file stem, and PathCraft found no such font: no font \
+         directory is set (PATHCRAFT_FONTS_DIR), or it holds neither `<stem>.svg` nor \
+         `<stem>.jhf`. PathCraft ships no fonts, so there is nothing to fall back to.",
+        "Set PATHCRAFT_FONTS_DIR to the directory of your single-line fonts and check that the \
+         text's `font` is a file's name there without its extension.",
+    ),
+    e(
+        "font_invalid",
+        "Font does not read",
+        "The font file of engraved text is not a single-line font PathCraft reads (an SVG 1.1 \
+         font or a Hershey `.jhf` font), or the stem has both an `.svg` and a `.jhf` file, so \
+         which one is meant is unclear.",
+        "Check the file the message names, or keep one file of the stem.",
+    ),
+    e(
+        "glyph_missing",
+        "Font has no letter for a character",
+        "The engraved text holds characters its font has no glyph for, or whose glyph draws no \
+         stroke (only points or moves), named in the message. Nothing is engraved rather than a \
+         text with letters missing.",
+        "Remove or replace those characters, or choose a font that draws them.",
+    ),
+    e(
+        "text_off_stock",
+        "Text runs off the stock",
+        "Part of the engraved text lies outside the stock's outline, so those letters are cut in \
+         the air or not at all. The message gives the text's extent and the stock's.",
+        "Move the text (`at`), make it smaller (`size`, `spacing`), shorten it, or change its \
+         alignment so the whole line lies on the stock.",
+    ),
+    e(
         "verification_failed",
         "Program failed verification: nothing was written",
         "PathCraft's check of the G-code found at least one problem that makes the program unsafe \

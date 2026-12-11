@@ -31,6 +31,10 @@ mod app_icon;
 #[path = "../../crates/engine/src/sha256.rs"]
 mod sha256;
 mod step_corpus;
+// The engraved-text corpus part's font, generated in code (golden rule 8: never committed).
+#[path = "../../crates/engine/src/test_font.rs"]
+#[allow(dead_code)]
+mod test_font;
 
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -1530,6 +1534,9 @@ fn run_corpus(root: &Path) -> Result<(Vec<CorpusRun>, Vec<Skipped>), String> {
         machines: PathBuf,
     }
     let bin = build_cli(root)?;
+    // The font engraved text names in the corpus: generated, written under target/ and named
+    // to the CLI by PATHCRAFT_FONTS_DIR, as the engine's corpus tests do.
+    test_font::write_corpus_font(root).map_err(|e| format!("cannot write the corpus font: {e}"))?;
     let mut planned = Vec::new();
     let mut skipped = Vec::new();
     let mut libraries: BTreeMap<String, PathBuf> = BTreeMap::new();
@@ -1581,6 +1588,7 @@ fn run_corpus(root: &Path) -> Result<(Vec<CorpusRun>, Vec<Skipped>), String> {
         #[allow(clippy::disallowed_methods)]
         let t0 = std::time::Instant::now();
         let out = Command::new(&bin)
+            .env("PATHCRAFT_FONTS_DIR", test_font::CORPUS_FONTS_DIR)
             .arg("--machines")
             .arg(&p.machines)
             .args(["run", &p.job])

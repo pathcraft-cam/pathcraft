@@ -220,6 +220,9 @@ fn engine_ctx(
         machines,
     );
     ctx.machine_sources = sources;
+    // The directory of single-line fonts engraved text names (D78).
+    ctx.fonts_dir =
+        std::env::var_os("PATHCRAFT_FONTS_DIR").map(|d| d.to_string_lossy().into_owned());
     ctx
 }
 

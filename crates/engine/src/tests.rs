@@ -21,6 +21,9 @@ impl Host for MemHost {
             .cloned()
             .ok_or_else(|| "no such file".to_owned())
     }
+    fn absent(&self, path: &str) -> bool {
+        !self.0.borrow().contains_key(path)
+    }
     fn write(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
         self.0.borrow_mut().insert(path.to_owned(), bytes.to_vec());
         Ok(())
