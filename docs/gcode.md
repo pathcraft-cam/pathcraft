@@ -216,6 +216,58 @@ is a documented divergence between controllers; a post that ignores one can cras
     - No laser work: a FluidNC laser is a spindle type of the configuration [V] FNC-SP with no
       setting a header could name, and the FluidNC profile has no laser mode.
 
+15. **Rotary axes (M6.1; what architecture §12.1 relies on).** Documentation only, checked
+    2026-12-11; the full notes and quotes are in the research repository's
+    `controller-dialects.md` (LinuxCNC, Smoothieware, Makera Z1, grblHAL).
+    - **Word and units.** LinuxCNC: A, B, C turn about lines parallel to X, Y, Z, in degrees,
+      and G20/G21 change only X, Y, Z [V] LC-MC, LC-INI. grblHAL: an axis is in degrees only
+      when `$376` marks it rotary [V] GH-SET. Smoothieware: A exists only in a build made for
+      it, its steps may be "per degree" [V] SMO-6AX, SMO-CFG; whether G20 scales A [U].
+    - **Direction.** Positive rotation is counterclockwise seen from the positive end of the
+      parallel axis, "from the point of view of the workpiece"; on a turntable that is a turn
+      that looks clockwise to someone beside the machine [V] LC-MC. A part-side A joint that
+      follows it turns the part by −A about +X, a joint direction of −X in the machine's
+      chain [J]. On the other controllers the direction is a matter of wiring and
+      configuration [U]; each rotary machine definition states it from a check.
+    - **Wrap (D66).** LinuxCNC's default rotary axis is a "wrapped linear axis" whose position
+      grows without limit, so A720 is two turns: `Continuous` [V] LC-MC. With
+      `WRAPPED_ROTARY = 1` it moves within 0-359.999° and the word's sign gives the direction
+      [V] LC-INI: a `Signed` controller, which the posts do not write for (§12.1), so a
+      LinuxCNC machine definition must not have it on [J]. grblHAL: `$133=0` allows
+      unlimited rotation and `$538` makes `G28` of A take the shorter way [V] GH-SET; how an
+      ordinary move wraps [U]. Smoothieware: not stated [U].
+    - **Rapids (D64).** LinuxCNC: G0 is coordinated, at the rapid rate or slower, limited by
+      each axis's MAX_VELOCITY in machine units per second [V] LC-G, LC-INI. grblHAL: G0
+      ignores F, moves at the axes' max rates (`$113` in degrees per minute for A), all axes
+      ending together [V] GH-REF, GH-SET. Smoothieware: G0 takes F and remembers it, its
+      default `default_seek_rate` is in mm/min [V] SMO, SMO-CFG, and with the documented
+      build `PAXIS=3` A is outside the distance a rate applies to [V] SMO-6AX, MKR-FW; how
+      fast a G0 of A alone moves [U] (M6.2).
+    - **Feed of moves with rotary motion.** LinuxCNC (G94): with X, Y or Z moving, F is for
+      XYZ and A starts and stops with them; A alone is "pure rotary motion" and F is in
+      degrees per minute [V] LC-MC, LC-G. grblHAL: G1 moves all axes on one synchronized
+      line [V] GH-REF; which distance F is for [U]. Smoothieware: [U] (M6.2). M6 writes no
+      rotary feed (D67), so none of this reaches M6's output.
+    - **G93 (D67).** LinuxCNC: F means the move takes 1/F minutes, an F on every G1/G2/G3
+      line, an F on other lines ignored, G0 unaffected, a G1/G2/G3 without F an error, and a
+      switch back to G94 needs a new F [V] LC-G. grblHAL: F is "1 / minutes" [V] GH-REF, and
+      `$376` "affects feed rate calculations" in G93 [V] GH-SET. Smoothieware: not listed [V,
+      absence] SMO, so a Smoothieware machine has no verified G93 and M7's rotary feed moves
+      are errors there (§12.1).
+    - **Soft limits.** LinuxCNC: `MIN_LIMIT`/`MAX_LIMIT` in machine units abort motion once
+      the axis is homed; a rotary axis without them is unlimited [V] LC-INI. grblHAL: `$20`
+      checks moves against `$130`-`$135`, where 0 is unlimited [V] GH-SET. Smoothieware: soft
+      endstops have keys for X, Y, Z only [V, absence] SMO-END. The joint range of a machine
+      definition must lie within the controller's limits [J]: an unwrapped program angle
+      past them stops the job.
+    - **A's zero.** LinuxCNC's G10 L2 offsets A like any axis [V] LC-G. Smoothieware: "WCS
+      is not supported for ABC axis", `G92 A0` resets A [V] SMO-6AX; grblHAL zeroes A at the
+      current position [V] GH-COORD. PathCraft's posts write no G10 or G92 [J]: the operator
+      zeroes A as for any setup (D63 places only the linear origin).
+    - **Smoothieware on the owner's Z1** is checked by M6.2 from the test program written in
+      M6.1 (research repository, `hardware-checks/makera-z1/rotary.md`): direction, wrap,
+      the speed of G0 and G1 of A alone and with X, G93, G20 and offsets.
+
 ## 3. Lexical layer
 
 The `smoothieware` and `makera` profiles take away what their documentation lacks: lowercase
@@ -439,6 +491,8 @@ Sources were last checked on 2026-10-22.
 | LC-OV | LinuxCNC G-code overview: https://linuxcnc.org/docs/html/gcode/overview.html |
 | LC-G | LinuxCNC G-codes: https://linuxcnc.org/docs/html/gcode/g-code.html |
 | LC-M | LinuxCNC M-codes: https://linuxcnc.org/docs/html/gcode/m-code.html |
+| LC-MC | LinuxCNC, CNC Machine Overview (checked 2026-12-11): https://linuxcnc.org/docs/html/gcode/machining-center.html |
+| LC-INI | LinuxCNC, INI Configuration (checked 2026-12-11): https://linuxcnc.org/docs/html/config/ini-config.html |
 | GR-CMD | GRBL v1.1 Commands (wiki): https://github.com/gnea/grbl/wiki/Grbl-v1.1-Commands |
 | GR-IF | GRBL v1.1 Interface (wiki): https://github.com/gnea/grbl/wiki/Grbl-v1.1-Interface |
 | GR-CFG | GRBL v1.1 Configuration (wiki): https://github.com/gnea/grbl/wiki/Grbl-v1.1-Configuration |
@@ -447,6 +501,8 @@ Sources were last checked on 2026-10-22.
 | GR-LASER | GRBL v1.1 Laser Mode (wiki): https://github.com/gnea/grbl/wiki/Grbl-v1.1-Laser-Mode |
 | GR-CONF | GRBL v1.1 Configuration (wiki), `$30`–`$32`: https://github.com/gnea/grbl/wiki/Grbl-v1.1-Configuration |
 | GH-REF | grblHAL G-code & M-code reference: https://grblhal.org/docs/reference/gcode/ |
+| GH-SET | grblHAL settings reference (checked 2026-12-11): https://grblhal.org/docs/reference/settings |
+| GH-COORD | grblHAL, Coordinate systems (checked 2026-12-11): https://grblhal.org/docs/concepts/coordinates |
 | ESP32 | Grbl_Esp32 wiki, Supported GCodes (FluidNC predecessor): https://github.com/bdring/Grbl_Esp32/wiki/Supported-GCodes |
 | FNC-G | FluidNC wiki, Supported Gcodes (checked 2026-12-08, as are the other FNC keys): http://wiki.fluidnc.com/en/features/supported_gcodes |
 | FNC-CFG | FluidNC wiki, Top Level Keys: http://wiki.fluidnc.com/en/config/top_level_config_items |
@@ -459,6 +515,10 @@ Sources were last checked on 2026-10-22.
 | UC-MAN | UCCNC users manual, manual 1.0047 for software 1.2113: https://www.cncdrive.com/UCCNC/UCCNC_usersmanual.pdf |
 | MAR-xxx | Marlin G-code pages, e.g. https://marlinfw.org/docs/gcode/G002-G003.html (the individual page is cited each time) |
 | SMO | Smoothieware supported G-codes: https://smoothieware.org/supported-g-codes |
+| SMO-6AX | Smoothieware, 6 axis (checked 2026-12-11): https://smoothieware.org/6axis |
+| SMO-END | Smoothieware, Endstops (checked 2026-12-11): https://smoothieware.org/endstops |
+| SMO-CFG | Smoothieware, Configuration options (checked 2026-12-11): https://smoothieware.org/configuration-options |
+| MKR-FW | README of Makera's Smoothieware branch for the Z1 (the build line only; no source file of the branch read): see the research repository's `controller-dialects.md`, "Makera Z1" |
 | MASSO | MASSO supported G-codes: https://docs.masso.com.au/supported-g-codes |
 | CEN | Centroid CNC12 v5.40+ Mill Operator Manual: https://www.centroidcnc.com/centroid_diy/downloads/operator_manuals/centroid-cnc12-mill-operator-manual.pdf (index: https://www.centroidcnc.com/centroid_diy/centroid_manuals.html) |
 | C3D | Carbide 3D, Supported G-codes (Carbide Motion): https://guides.carbide3d.com/faq/supported-gcodes/ |
