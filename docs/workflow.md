@@ -1,6 +1,6 @@
 # Workflow procedures
 
-> **Last reviewed:** 2026-11-15 (M2f close)
+> **Last reviewed:** 2026-12-10 (M2g close)
 
 The procedures that [AGENTS.md](../AGENTS.md) names but does not spell out. AGENTS.md holds the
 rules; this file says how to carry out the ones that need steps.
@@ -162,7 +162,7 @@ the owner's account. Its labels:
 |---|---|---|
 | `merge-queue` | the owner | approved: test it and merge it when its batch passes |
 | `queue-single` | the queue | it failed in a batch of several; it is tested alone next, before any batch |
-| `queue-passed` | the queue | its batch passed and the queue merged it |
+| `queue-passed` | the queue | its batch passed: the queue merged it, or the owner merges it by hand when it changes `.github/workflows/` |
 | `queue-failed` | the queue | tested alone, it failed the full gate |
 
 How the owner uses it:
@@ -218,7 +218,7 @@ since a batch's base came from that one tested batch (`cargo xtask queue gated`)
 outside the batch in between, a head pushed after testing, or a second batch on the same base
 runs the full gate again, and a partly merged batch still counts as gated.
 
-The queue starts when one of its labels is added, when the CI run of a labelled pull request ends
+The queue starts when `merge-queue` or `queue-single` is added, when the CI run of a labelled pull request ends
 with a green `gates (ubuntu-24.04)` (D96), and by hand (Actions → queue → Run workflow, on
 `main`). After reporting a batch, a run starts the next one, which takes the next batch while
 labels remain. A start while a batch runs waits for it; of several waiting starts GitHub keeps
@@ -246,6 +246,6 @@ Bring in the latest `main` before you finish.
   workflow, so an owner-assigned oracle session still works but no other session changes them
   unnoticed (AGENTS.md, "Parallel agents"), and before a force-push, a push to `main` and
   `cargo xtask golden --bless`;
-- a hook runs `cargo fmt` after every edit of a `.rs` file (`.claude/hooks/fmt.sh`).
+- a hook formats every edited `.rs` file with `rustfmt` (`.claude/hooks/fmt.sh`).
 
-Personal additions go in `.claude/settings.local.json` (gitignored by Claude Code).
+Personal additions go in `.claude/settings.local.json` (gitignored).

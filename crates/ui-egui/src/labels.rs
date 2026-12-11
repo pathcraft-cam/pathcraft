@@ -134,6 +134,21 @@ pub(crate) const CHAMFER_SIDE: Table = Table {
     rows: &[("outside", "Outside"), ("inside", "Inside")],
 };
 
+/// Where a thread is cut (M5.44): in a hole or on a boss.
+pub(crate) const THREAD_SIDE: Table = Table {
+    def: "ThreadSide",
+    rows: &[
+        ("internal", "Internal (a tapped hole)"),
+        ("external", "External (a boss)"),
+    ],
+};
+
+/// Which way a thread turns.
+pub(crate) const THREAD_HAND: Table = Table {
+    def: "ThreadHand",
+    rows: &[("right", "Right-hand"), ("left", "Left-hand")],
+};
+
 /// The drill cycles, with the G-code cycle each one's moves follow.
 pub(crate) const CYCLE: Table = Table {
     def: "DrillKind",
@@ -273,6 +288,8 @@ pub(crate) const ALL: &[&Table] = &[
     &DIRECTION,
     &PROFILE_SIDE,
     &CHAMFER_SIDE,
+    &THREAD_SIDE,
+    &THREAD_HAND,
     &CYCLE,
     &ENTRY,
     &LEAD,
