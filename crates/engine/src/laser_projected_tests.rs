@@ -93,15 +93,16 @@ fn the_dome_job_burns_on_the_surface_and_passes() {
     let pts = burns(&program);
     assert!(pts.len() > 50, "{program}");
     // The WCS's Z zero is the stock top (10): each burning move ends on the dome, or 0.2 mm
-    // below it on the circle's second pass (the post writes 3 decimals).
+    // below it on the circle's second pass. The focus follows the dome's mesh, a 1 mm grid,
+    // which lies up to 0.02 mm from the analytic dome at its rim's kink.
     let mut below = 0;
     for &(x, y, z) in &pts {
         let d = dome_z(x, y) - 10.0 - z;
         assert!(
-            d.abs() < 0.002 || (d - 0.2).abs() < 0.002,
+            d.abs() < 0.02 || (d - 0.2).abs() < 0.02,
             "{x} {y} {z}: {d}"
         );
-        if (d - 0.2).abs() < 0.002 {
+        if (d - 0.2).abs() < 0.02 {
             below += 1;
         }
     }
@@ -110,7 +111,12 @@ fn the_dome_job_burns_on_the_surface_and_passes() {
 
 #[test]
 fn a_z_axis_too_slow_for_the_slopes_holds_the_focus_above_the_surface() {
-    let host = host_with(|_| {});
+    // One pass of the circle, so every burn has its focus at or above the surface.
+    let host = host_with(|job| {
+        let ring = &mut job["setups"][0]["operations"][1]["kind"]["laser_line"];
+        ring.as_object_mut().unwrap().remove("passes");
+        ring.as_object_mut().unwrap().remove("focus_step");
+    });
     let v = run(&host, 200.0).unwrap_or_else(|e| panic!("{e}: {:?}", e.diagnostics));
     assert_eq!(v["value"]["report"]["pass"], json!(true), "{v:#}");
     let w = codes(&v, "warning");
@@ -118,10 +124,9 @@ fn a_z_axis_too_slow_for_the_slopes_holds_the_focus_above_the_surface() {
     assert!(w.contains(&"focus_error".to_owned()), "{w:?}");
     let files = host.0.borrow();
     let program = String::from_utf8(files["out.nc"].clone()).unwrap();
-    // Never below the surface on the first passes (the wave's and the circle's).
-    let first = program.split("(ring").next().unwrap_or(&program);
-    for (x, y, z) in burns(first) {
-        assert!(z >= dome_z(x, y) - 10.0 - 0.002, "{x} {y} {z}");
+    // Never below the surface (the dome's mesh, within 0.02 mm of the analytic dome).
+    for (x, y, z) in burns(&program) {
+        assert!(z >= dome_z(x, y) - 10.0 - 0.02, "{x} {y} {z}");
     }
 }
 
