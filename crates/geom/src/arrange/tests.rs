@@ -361,3 +361,36 @@ fn a_vertex_within_the_tolerance_of_an_edge_splits_it_wherever_it_lies() {
         }
     }
 }
+
+#[test]
+fn a_vertex_across_a_grid_cell_edge_from_a_segment_splits_it() {
+    // Unit squares only, so the grid over the segments' boxes has unit cells and the first
+    // square's sides lie on cell edges. A second square's corner lies 1e-9 mm outside the
+    // middle of one of those sides, in the next cell, on every side in turn and at several
+    // places of the grid.
+    for k in [-3.0, 0.0, 1.0, 64.0] {
+        for (dx, dy) in [(-1.0f64, 0.0f64), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+            let a = rect(k, k, k + 1.0, k + 1.0);
+            // Half a side along the shared side, a side and 1e-9 mm away across it.
+            let (sx, sy): (f64, f64) = (
+                dx * (1.0 + 1e-9) + dy.abs() * 0.5,
+                dy * (1.0 + 1e-9) + dx.abs() * 0.5,
+            );
+            let b = rect(k + sx, k + sy, k + sx + 1.0, k + sy + 1.0);
+            for rings in [[a.clone(), b.clone()], [b.clone(), a.clone()]] {
+                let arr = arrange(&rings, 1000).unwrap();
+                assert_eq!(arr.faces.len(), 2, "{k} {dx} {dy}");
+                check(&arr, 2.0);
+                simple_faces(&arr);
+                // Each square's corner on the shared side is a vertex of both faces.
+                let shared = arr
+                    .vertices
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| arr.faces.iter().all(|f| f.outer.contains(&(*i as u32))))
+                    .count();
+                assert_eq!(shared, 2, "{k} {dx} {dy}");
+            }
+        }
+    }
+}

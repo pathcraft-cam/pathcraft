@@ -292,7 +292,12 @@ fn build<E: From<GeomError>>(
         if k.is_multiple_of(SEGMENTS_PER_CHECK) {
             check()?;
         }
-        for j in grid.query(Aabb2 { min: p, max: p }) {
+        // Padded like the intersection step's query, although the grid holds every box
+        // padded already: a point on a cell's edge finds the segments on either side.
+        for j in grid.query(Aabb2 {
+            min: p - pad,
+            max: p + pad,
+        }) {
             let j = j as usize;
             let Some(t) = segs.get(j) else { continue };
             if (p - t.a).length() <= POINT_EPS
