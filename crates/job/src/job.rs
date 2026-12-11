@@ -101,6 +101,10 @@ pub struct FeedPreset {
 }
 
 /// For `skip_serializing_if`: leaves a default `false` out of the file.
+fn is_true(b: &bool) -> bool {
+    *b
+}
+
 pub(crate) fn is_false(b: &bool) -> bool {
     !*b
 }
@@ -259,6 +263,12 @@ pub struct Setup {
     /// Default: `plane` with derived heights.
     #[serde(default)]
     pub clearance: Clearance,
+    /// Whether the machine's removable rotary unit (D44) is on the table for this setup. With
+    /// table workholding a mounted unit keeps its joint at 0 and its `body` is a keep-out;
+    /// rotary workholding needs it mounted. A machine whose rotary axes are not `removable`
+    /// always has them mounted. Default: true.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub rotary_mounted: bool,
     /// A 3D part (`parts[].id`, STL) of the finished shape that the oracle verifies this
     /// setup's programs against (D30). Default: the operations' part, or for 2D drawings a part
     /// derived from the drawing and the operations.
@@ -557,8 +567,16 @@ pub enum Clearance {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         safe_z: Option<f64>,
     },
-    /// About the rotary axis (roadmap M6).
-    Cylinder { clearance_r: f64, safe_r: f64 },
+    /// About the rotary axis of the setup's rotary workholding (architecture §12.1). Radii
+    /// from the axis, mm. `safe_r` default: the largest distance from the axis of the stock,
+    /// the workpiece-frame fixtures and the tops of the machine's keep-outs, plus 5 mm;
+    /// `clearance_r` default: `safe_r` (D64).
+    Cylinder {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clearance_r: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        safe_r: Option<f64>,
+    },
 }
 
 impl Default for Clearance {

@@ -22,6 +22,7 @@ mod job;
 mod library;
 mod machine;
 mod rename;
+pub mod rotary;
 pub mod schema;
 mod validate;
 
