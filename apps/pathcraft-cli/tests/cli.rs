@@ -1174,3 +1174,70 @@ fn cli_and_mcp_run_a_laser_job_alike() {
     );
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+/// A 60 × 40 × 15 plate with two 5 mm holes threaded M6 × 1 down to 10 mm with a thread mill
+/// (`major_d` as given), in `dir`.
+fn thread_job(dir: &Path, name: &str, major_d: f64) {
+    let mut dxf = String::from(
+        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n\
+         0\nLWPOLYLINE\n8\n0\n90\n4\n70\n1\n",
+    );
+    for (x, y) in [(0, 0), (60, 0), (60, 40), (0, 40)] {
+        dxf += &format!("10\n{x}\n20\n{y}\n");
+    }
+    for x in [20, 40] {
+        dxf += &format!("0\nCIRCLE\n8\n0\n10\n{x}\n20\n20\n40\n2.5\n");
+    }
+    dxf += "0\nENDSEC\n0\nEOF\n";
+    let job = example_job_with(|v| {
+        v["tools"][0] = pathcraft_engine::commands::job::thread_tool_example();
+        v["parts"] = json!([{
+            "id": "plate",
+            "source": { "path": "plate.dxf", "sha256": sha256::hex(dxf.as_bytes()), "format": "dxf" },
+            "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 15]]
+        }]);
+        v["setups"][0]["stock"]["shape"]["box"] = json!({ "min": [0, 0, 0], "max": [60, 40, 15] });
+        let op = &mut v["setups"][0]["operations"][0];
+        op["tool"] = json!("thread-m6");
+        op["kind"] = json!({ "thread": { "major_d": major_d, "pitch": 1 } });
+        op["heights"] = json!({ "bottom": -10.0 });
+    });
+    std::fs::write(dir.join("plate.dxf"), dxf).unwrap();
+    std::fs::write(dir.join(name), serde_json::to_vec_pretty(&job).unwrap()).unwrap();
+}
+
+/// M5.44: the CLI and MCP accept the `thread` kind like any other: the job validates and
+/// `generate` / `toolpath_generate` plan the same toolpath; a hole too small for the thread is
+/// the strategy's error at the selection through both.
+#[test]
+fn cli_and_mcp_generate_a_thread_alike() {
+    let d = tempdir("thread");
+    thread_job(&d, "job.json", 6.0);
+    thread_job(&d, "small.json", 6.5);
+    let (code, v) = run(&d, &["validate", "job.json"]);
+    assert_eq!(code, 0, "{v}");
+    let (code, cli) = run(&d, &["generate", "job.json"]);
+    assert_eq!(code, 0, "{cli}");
+    assert_eq!(cli["value"]["operations"][0]["chains"], json!(2), "{cli}");
+    let pointer = "/setups/0/operations/0/geometry/select";
+    let (code, v) = run(&d, &["generate", "small.json"]);
+    assert_ne!(code, 0, "{v}");
+    assert_eq!(v["error"]["code"], json!("invalid_value"), "{v}");
+    assert_eq!(v["error"]["location"]["pointer"], json!(pointer), "{v}");
+    let (code, r) = mcp(
+        &["--root", d.to_str().unwrap()],
+        &[
+            call_tool(1, "toolpath_generate", json!({ "path": "job.json" })),
+            call_tool(2, "toolpath_generate", json!({ "path": "small.json" })),
+        ],
+    );
+    assert_eq!(code, 0);
+    let (err, v) = tool_result(&r[0]);
+    assert!(!err, "{v}");
+    assert_eq!(v["value"], cli["value"]);
+    let (err, v) = tool_result(&r[1]);
+    assert!(err, "{v}");
+    assert_eq!(v["code"], json!("invalid_value"), "{v}");
+    assert_eq!(v["location"]["pointer"], json!(pointer), "{v}");
+    std::fs::remove_dir_all(&d).unwrap();
+}

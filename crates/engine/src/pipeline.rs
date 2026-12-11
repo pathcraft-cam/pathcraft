@@ -1127,6 +1127,26 @@ fn verification_part(
                 )
                 .at(at("/verify_part")));
             }
+            // Nor has it a thread (the reference derives none): the oracle judges a thread
+            // against the analytic thread it is given (`thread_specs`) inside its ring, and
+            // against the part's model everywhere else.
+            if let Some(o) = s
+                .operations
+                .iter()
+                .find(|o| o.enabled && matches!(o.kind, pathcraft_job::OpKind::Thread(_)))
+            {
+                return Err(CommandError::new(
+                    code::UNSUPPORTED,
+                    format!(
+                        "operation `{}` (thread) cuts a thread, and the part derived from a \
+                         drawing has none (vertical walls and flat floors only); set the setup's \
+                         `verify_part` to an STL, STEP or 3MF model of the finished, threaded \
+                         part",
+                        o.id
+                    ),
+                )
+                .at(at("/verify_part")));
+            }
             // The reference derives no part for an engraving (owner question D75): its own
             // error would speak of 3D operations, so the engine says what is missing.
             if let Some((j, op)) = s
@@ -1622,6 +1642,52 @@ pub(crate) fn cycle_time(
     }
 }
 
+/// The threads setup `setup`'s enabled `thread` operations cut, as the oracle judges them
+/// (oracle.md §2c item 4): derived by `pathcraft-reference` from the job alone, by the contract
+/// of architecture §3 `thread` (D33), never from the strategy or the toolpaths. Empty for a
+/// setup without threads.
+pub(crate) fn thread_specs(
+    loaded: &Loaded,
+    setup: usize,
+    context: &SetupContext,
+    parts: &BTreeMap<String, PartGeom>,
+) -> Result<Vec<pathcraft_oracle::thread::ThreadSpec>, CommandError> {
+    use pathcraft_oracle::thread::Hand;
+    use pathcraft_oracle::thread::ThreadKind;
+    let origin = context.wcs_origin;
+    let drawings = drawings(parts, origin)?;
+    let view = |id: &str| -> Option<pathcraft_reference::PartView> {
+        let p = parts.get(id)?;
+        Some(pathcraft_reference::PartView {
+            curves: drawings.get(id).map(Vec::as_slice),
+            top: p.bbox().max.z - origin.z,
+        })
+    };
+    let threads =
+        pathcraft_reference::thread::setup_threads(&loaded.job, setup, &view, context.stock.max.z)
+            .map_err(|e| CommandError::new(e.code, e.message).at(loaded.locate(&e.pointer)))?;
+    Ok(threads
+        .into_iter()
+        .map(|t| pathcraft_oracle::thread::ThreadSpec {
+            axis_point: t.axis_point,
+            axis_dir: t.axis_dir,
+            major_d: t.major_d,
+            pitch: t.pitch,
+            hand: match t.hand {
+                pathcraft_job::ThreadHand::Right => Hand::Right,
+                pathcraft_job::ThreadHand::Left => Hand::Left,
+            },
+            kind: match t.side {
+                pathcraft_job::ThreadSide::Internal => ThreadKind::Internal,
+                pathcraft_job::ThreadSide::External => ThreadKind::External,
+            },
+            z_lo: t.z_lo,
+            z_hi: t.z_hi,
+            phase_z: t.phase_z,
+        })
+        .collect())
+}
+
 /// Generate, post and verify one setup (`job.run`, `sim.render_png`).
 pub(crate) fn check_setup(
     ctx: &Ctx,
@@ -1657,7 +1723,10 @@ pub(crate) fn check_setup(
     let files: Vec<(u32, String)> = posted.into_iter().map(|f| (f.tool, f.text)).collect();
     let judged = match crate::laser::laser_input(loaded, machine, g.setup_index, &g.parts)? {
         Some(laser) => crate::verified::judge_laser(files, &input, &laser, &ctx.cancel)?,
-        None => crate::verified::judge(files, &input, &spans, &ctx.cancel)?,
+        None => {
+            let threads = thread_specs(loaded, g.setup_index, &g.context, &g.parts)?;
+            crate::verified::judge_threads(files, &input, &spans, &threads, &ctx.cancel)?
+        }
     };
     ctx.checkpoint()?;
     g.diagnostics.push(note);

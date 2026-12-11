@@ -36,6 +36,7 @@ pub mod profile;
 pub mod rest;
 pub mod rest3d;
 pub mod slope;
+pub mod thread;
 mod track;
 pub mod vcarve;
 pub mod waterline;
@@ -87,6 +88,11 @@ pub mod code {
     pub const CLEARED_LEVELS: &str = "cleared_levels";
     /// Selected curves a drill operation leaves out (not circles, outside the diameters).
     pub const NOT_DRILLED: &str = "not_drilled";
+    /// Selected curves a thread operation leaves out: not full circles, or outside its
+    /// diameter range (as `not_drilled`).
+    pub const NOT_THREADED: &str = "not_threaded";
+    /// A thread operation's ISO 68-1 profile and where its tool runs (an info).
+    pub const THREAD_PROFILE: &str = "thread_profile";
     /// A drawn hole is smaller than the tool that drills it.
     pub const HOLE_SMALLER_THAN_TOOL: &str = "hole_smaller_than_tool";
     /// A drawn hole is larger than the tool that drills it: it is cut at the tool's diameter
@@ -450,13 +456,7 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
         OpKind::Engrave(e) => e.plan(ctx),
         OpKind::Vcarve(v) => v.plan(ctx),
         OpKind::Chamfer(c) => c.plan(ctx),
-        // The job format carries the kind (M5.44's shared change); its strategy comes with the
-        // rest of M5.44.
-        OpKind::Thread(_) => Err(StrategyError::new(
-            code::UNSUPPORTED,
-            format!("{}/kind", ctx.op_pointer),
-            "the thread operation is not implemented yet (M5.44)",
-        )),
+        OpKind::Thread(t) => t.plan(ctx),
         OpKind::LaserLine(_) | OpKind::LaserFill(_) => Err(StrategyError::new(
             code::UNSUPPORTED,
             format!("{}/kind", ctx.op_pointer),

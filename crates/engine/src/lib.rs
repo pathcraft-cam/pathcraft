@@ -576,6 +576,8 @@ mod chamfer_tests;
 mod cleared_tests;
 #[cfg(test)]
 mod rest_tests;
+#[cfg(test)]
+mod thread_tests;
 
 #[cfg(test)]
 mod adaptive_level_tests;
