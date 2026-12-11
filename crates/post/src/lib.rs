@@ -1338,6 +1338,8 @@ fn angle_word(d: &Dialect, angle: f64) -> Result<String, PostError> {
     let deg = angle * 180.0 / pathcraft_geom::m::PI;
     let dec = d.decimals.deg;
     let s = fmt_fixed(deg, dec).ok_or_else(|| err(code::INVALID_IR, "angle is not finite"))?;
+    // 1e-7° covers the round-off of an exact degree value carried through radians and back
+    // (about 1e-14° for angles of a few turns), far below the 0.001° grid.
     let on_grid = rounded(deg, dec).is_some_and(|r| (r - deg).abs() <= 1e-7);
     if !on_grid {
         let mut scale = 1.0;
