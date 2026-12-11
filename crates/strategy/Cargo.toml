@@ -19,6 +19,7 @@ parallel = ["dep:rayon"]
 [dependencies]
 pathcraft-geom = { path = "../geom" }
 pathcraft-job = { path = "../job" }
+pathcraft-kin = { path = "../kin" }
 pathcraft-mesh = { path = "../mesh" }
 pathcraft-tool = { path = "../tool" }
 
