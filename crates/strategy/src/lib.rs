@@ -25,6 +25,8 @@ pub mod engrave;
 pub mod facing;
 pub mod feed;
 #[cfg(test)]
+mod flute_tests;
+#[cfg(test)]
 mod kind_tests;
 pub mod laser;
 pub mod material;
@@ -133,6 +135,10 @@ pub mod code {
     /// operation's maximum depth) where the walls would ask for more (an info, with the
     /// deepest place; the walls it leaves uncut there are an `unreachable` warning).
     pub const DEPTH_LIMITED: &str = "depth_limited";
+    /// The operation cuts walls deeper than the tool's flutes with a reduced neck, a shank
+    /// narrower than the cut, so the shank may pass where the flutes cut (an info, with the
+    /// depth and the flute length; the verifier judges the shank, `shank_contact`).
+    pub const DEEPER_THAN_FLUTES: &str = "deeper_than_flutes";
     /// The bevels of two edges facing each other across a wall narrower than twice the bevel
     /// width meet, so the wall's top is cut away (a warning, with the location, the wall's
     /// width and how far the edge drops).
@@ -611,6 +617,50 @@ pub fn flat_end_mill(ctx: &Context, operation: &str) -> Result<f64, StrategyErro
 }
 
 /// The fixed tool axis of a policy, or `unsupported_axis_mode` for everything v1 cannot machine.
+/// The deepest wall an operation cuts, `depth` mm (from the top of the material it enters to its
+/// lowest cut), against its tool's flute length (#556). Deeper than the flutes, a shank at least
+/// as wide as the cut would rub the walls the flutes cut, so the operation is refused with
+/// `invalid_value` at `heights/bottom`, naming both numbers, before the verifier would find the
+/// shank's contact. A reduced neck (a shank narrower than the cut) may pass where the flutes cut:
+/// the operation plans and reports the depth as an info (`deeper_than_flutes`), and the verifier
+/// judges the shank. `what` names the cut in the message ("the pocket"). Every tool has a flute
+/// length (`Tool::flute_length` is required data), so the check always applies.
+pub fn flute_depth(
+    ctx: &Context,
+    what: &str,
+    depth: f64,
+) -> Result<Option<Diagnostic>, StrategyError> {
+    let tool = &ctx.tool;
+    if depth.is_nan() || depth <= tool.flute_length {
+        return Ok(None);
+    }
+    let d = tool.effective_diameter();
+    let depth_s = format!("{}", (depth * 1000.0).round() / 1000.0);
+    if tool.shank_d < d {
+        return Ok(Some(Diagnostic {
+            severity: Severity::Info,
+            code: code::DEEPER_THAN_FLUTES,
+            pointer: format!("{}/heights/bottom", ctx.op_pointer),
+            message: format!(
+                "{what} is {depth_s} mm deep, more than the flute length {} mm of tool T{} \
+                 ({}); its neck ({} mm) is narrower than the cut ({d} mm), so the verifier \
+                 judges whether the shank clears the walls",
+                tool.flute_length, tool.number, tool.name, tool.shank_d
+            ),
+        }));
+    }
+    Err(StrategyError::new(
+        code::INVALID_VALUE,
+        format!("{}/heights/bottom", ctx.op_pointer),
+        format!(
+            "{what} is {depth_s} mm deep, more than the flute length {} mm of tool T{} ({}), \
+             and its shank ({} mm) is at least as wide as the cut ({d} mm): the shank would rub \
+             the walls; use a tool with longer flutes or a reduced neck, or cut less deep",
+            tool.flute_length, tool.number, tool.name, tool.shank_d
+        ),
+    ))
+}
+
 pub fn fixed_axis(policy: &ToolAxis, op_pointer: &str) -> Result<UnitVec3, StrategyError> {
     let at = format!("{op_pointer}/tool_axis");
     match policy {

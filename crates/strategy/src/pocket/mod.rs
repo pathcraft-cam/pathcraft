@@ -286,17 +286,7 @@ impl Strategy for Pocket {
                 format!("{bottom} (with allowance_z) is not below the top {top}"),
             );
         }
-        if top - bottom > ctx.tool.flute_length {
-            return err(
-                code::INVALID_VALUE,
-                "/heights/bottom",
-                format!(
-                    "the pocket is {} mm deep, more than the flute length {} mm",
-                    top - bottom,
-                    ctx.tool.flute_length
-                ),
-            );
-        }
+        let flute_note = crate::flute_depth(ctx, "the pocket", top - bottom)?;
         let step = h.step_down.unwrap_or(DEFAULT_STEP_DOWN * d);
         let n = ((top - bottom) / step - EPS).ceil().max(1.0);
         if !(n.is_finite() && n <= MAX_LEVELS as f64) {
@@ -338,6 +328,7 @@ impl Strategy for Pocket {
 
         let regions = planar::selected_regions(ctx, &ctx.select)?;
         let mut diagnostics = Vec::new();
+        diagnostics.extend(flute_note);
         // A plain pocket skips the top levels the setup's earlier operations cleared.
         let mut cleared = match regions
             .iter()

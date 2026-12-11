@@ -469,20 +469,7 @@ pub fn plan_with_report(
             ),
         );
     }
-    if depth > tool.flute_length && tool.shank_d > d {
-        return Err(StrategyError::new(
-            code::UNSUPPORTED,
-            format!("{op}/tool"),
-            format!(
-                "the roughing is {} mm deep, more than the flute length {} mm, and the shank \
-                 ({} mm) is wider than the cut ({d} mm): the shank would rub the walls of the \
-                 levels above",
-                num(depth),
-                tool.flute_length,
-                tool.shank_d
-            ),
-        ));
-    }
+    diagnostics.extend(crate::flute_depth(ctx, "the roughing", depth)?);
 
     let levels = levels(part, top, bottom, step, a_z)?;
     let levels: Vec<Level> = levels.into_iter().filter(|l| l.z < stock_top).collect();

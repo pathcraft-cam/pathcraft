@@ -787,6 +787,16 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Use a wider or blunter V-bit, or make the region narrower.",
     ),
     e(
+        "deeper_than_flutes",
+        "Walls deeper than the flutes",
+        "The operation cuts walls deeper than the tool's flutes reach. Its shank is narrower than \
+         the cut (a reduced neck), so it may pass where the flutes cut, and the operation is \
+         planned; the verifier checks that the shank clears the walls and stock. A tool whose \
+         shank is as wide as the cut is refused instead, because its shank would rub the walls.",
+        "Nothing to correct if the verifier passes. Otherwise use a tool with longer flutes or \
+         cut less deep.",
+    ),
+    e(
         "bevels_meet",
         "Bevels cut a wall's top away",
         "A wall between bevelled edges (a rib, a thin wall between two pockets, a sharp corner) \

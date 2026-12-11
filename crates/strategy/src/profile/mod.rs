@@ -407,18 +407,8 @@ impl Strategy for Profile {
                 format!("{bottom} (with allowance_z) is not below the top {top}"),
             );
         }
-        if top - bottom > ctx.tool.flute_length {
-            // Deeper than the flutes, the shank would rub the wall it just cut.
-            return err(
-                code::INVALID_VALUE,
-                "/heights/bottom",
-                format!(
-                    "the profile is {} mm deep, more than the flute length {} mm",
-                    top - bottom,
-                    ctx.tool.flute_length
-                ),
-            );
-        }
+        // Deeper than the flutes, a shank as wide as the cut would rub the wall it just cut.
+        let flute_note = crate::flute_depth(ctx, "the profile", top - bottom)?;
         // The cut's width: a flat end mill's diameter, or with isolation passes (M5.9) the
         // tool's width at the depth, which is also a V-bit's or an engraver's.
         let isolation = isolation::Passes::of(
@@ -499,6 +489,7 @@ impl Strategy for Profile {
 
         // The paths of the tool centre, oriented for the cut direction.
         let mut diagnostics = Vec::new();
+        diagnostics.extend(flute_note);
         if let Some(p) = &isolation {
             diagnostics.push(p.diagnostic(ctx, top - bottom));
         }

@@ -896,14 +896,38 @@ fn bad_parameters_and_unsupported_set_ups_are_errors() {
     let mut c = base.clone();
     c.tool.stickout = 8.0;
     check(&c, &d, code::INVALID_VALUE, at("/heights/bottom"));
-    // Deeper than the flutes with a shank wider than the cut.
+    // Deeper than the flutes (10 mm into the stock) with a shank at least as wide as the cut
+    // (#556): refused, naming both numbers, just under the depth; planned just over it.
     let mut c = base.clone();
+    for shank in [8.0, 6.0] {
+        c.tool.shank_d = shank;
+        c.tool.flute_length = 9.999;
+        check(&c, &d, code::INVALID_VALUE, at("/heights/bottom"));
+        let e = plan(&d, &c, &part).unwrap_err();
+        assert!(
+            e.message
+                .contains("10 mm deep, more than the flute length 9.999 mm"),
+            "{e}"
+        );
+        c.tool.flute_length = 10.001;
+        let p = plan(&d, &c, &part).unwrap();
+        assert!(
+            !p.diagnostics
+                .iter()
+                .any(|x| x.code == code::DEEPER_THAN_FLUTES)
+        );
+    }
+    // A reduced neck may go deeper than its flutes: planned, with an info.
+    c.tool.shank_d = 4.0;
     c.tool.flute_length = 5.0;
-    c.tool.shank_d = 8.0;
-    check(&c, &d, code::UNSUPPORTED, at("/tool"));
-    // With a shank no wider than the cut it plans: the levels above clear the shank's way.
-    c.tool.shank_d = 6.0;
-    assert!(plan(&d, &c, &part).is_ok());
+    let p = plan(&d, &c, &part).unwrap();
+    assert!(
+        p.diagnostics
+            .iter()
+            .any(|x| x.code == code::DEEPER_THAN_FLUTES && x.severity == Severity::Info),
+        "{:?}",
+        p.diagnostics
+    );
     // Selections of parts of the part are not implemented.
     let mut c = base.clone();
     c.select = Selection::Faces(vec![0]);

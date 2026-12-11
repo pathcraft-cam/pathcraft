@@ -2027,17 +2027,7 @@ pub fn plan_with_report(a: &Adaptive, ctx: &Context) -> Result<(Plan, Report), S
             format!("{bottom} (with allowance_z) is not below the top {top}"),
         );
     }
-    if top - bottom > ctx.tool.flute_length {
-        return err(
-            code::INVALID_VALUE,
-            "/heights/bottom",
-            format!(
-                "the pocket is {} mm deep, more than the flute length {} mm",
-                top - bottom,
-                ctx.tool.flute_length
-            ),
-        );
-    }
+    let flute_note = crate::flute_depth(ctx, "the pocket", top - bottom)?;
     let step = h.step_down.unwrap_or(DEFAULT_STEP_DOWN * d);
     if !(step.is_finite() && step > 0.0) {
         return err(
@@ -2078,6 +2068,7 @@ pub fn plan_with_report(a: &Adaptive, ctx: &Context) -> Result<(Plan, Report), S
     let regions = planar::selected_regions(ctx, &ctx.select)?;
     let mut report = Report::default();
     let mut diagnostics = Vec::new();
+    diagnostics.extend(flute_note);
     let mut plans: Vec<RegionPlan> = Vec::new();
     for (ri, region) in regions.iter().enumerate() {
         ctx.checkpoint()?;
