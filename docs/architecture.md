@@ -1037,9 +1037,14 @@ Invariants (checked by `ir::validate`, which runs in debug and in the pipeline):
    laser disarmed.
 2. `axis_mode` constrains the axis: `Fixed` ⇒ the axis is constant in the block. `Indexed` ⇒ it
    changes only through `Reorient`. `Simultaneous` ⇒ it may change on any move.
-   **v1 accepts only `Fixed` with `axis == +Z` and empty hints.** Anything else returns
-   `unsupported_axis_mode` from `ir::validate` and from the post; it is never silently dropped
-   or flattened.
+   **`Fixed` blocks hold `axis == +Z` with empty hints.** `Indexed` blocks turn the axis only by
+   `Reorient`, every move keeping the axis of the last one (or the block's start), and hints
+   name the machine's rotary joints (`ir::validate_with_joints`); an arc may not follow a
+   `Reorient` directly, since the tip's place in the workpiece frame after the turn is not in
+   the IR. `Simultaneous` blocks, and a `Reorient`, a tilted axis or a hint in a `Fixed`
+   block, return `unsupported_axis_mode` from `ir::validate` and from the post; nothing is
+   silently dropped or flattened. `Program::moved` carries a program into another frame
+   (§12.1, the operation frame).
 3. Arcs: `|to − center| ≈ |from − center|` within 1e-6 mm after projection onto the arc plane.
    `normal` is ±`axis` (the arc lies in the plane normal to the tool axis). The post emits G17
    when inverse kinematics maps that plane to the machine XY plane; otherwise it linearises the
