@@ -438,6 +438,66 @@ Exit criteria:
 - [ ] On `17-hemisphere-r25` no raster finishing line retracts between two pieces closer than the keep-down budget, and no waterline level retracts to the next; a test counts the retracts.
 - [ ] The owner's walkthrough of the review's points, signed off in the pull request that closes M2g.
 
+## M2h — UI review 5 (≈ 94 h)
+
+Blocked by: — (packages: M2h.4 and M2h.5 wait for D117; M2h.5, M2h.13 and M2h.15 for the
+oracle-only session the owner assigns and for its tolerance values; M2h.12 and M2h.16 come after
+them)
+
+Goal: the owner's review of 2026-12-11, taken before the open M5 packages.
+
+- **Material.** A stock's wood or plastic needs no kind: the kind is optional (additive, D27),
+  and a feed preset is found by the closest material, never only by an exact match (the owner,
+  2026-12-11).
+- **Feeds.** An operation's feeds stay input fields and `feeds` stays required in the format,
+  but a new operation's feeds are filled in from its tool: from the preset for the stock's
+  material, or else from the tool's own default (the owner, 2026-12-11).
+- **Stock.** A cylinder is given in the setup form by its diameter, length and axis (X, Y or
+  Z), placed against the part like the box; the format keeps its axis vector (rule 7). *Part
+  plus margins* leaves the shape chooser: the size form fills its X, Y and Z from the part's
+  box plus one margin (*Fit to part*). A job file with `from_part` still loads and shows (the
+  owner, 2026-12-11).
+- **Lay flat.** Every planar face of the part and every facet of its convex hull is offered,
+  hull facets that bridge curved faces included, a curved face never. The stable facets stay
+  marked as recommended; an unstable one is offered with the reason, never hidden (the owner,
+  2026-12-11).
+- **Align.** Placing a part moves from the ribbon to its inspector: *Align with stock* puts the
+  part's anchor on the same point of the stock's box. The ribbon keeps one *Align* button that
+  opens it (the owner, 2026-12-11).
+- **Toolpath display.** Which move classes are drawn is chosen in the job tree, beside the eyes;
+  the 3D view's heading row loses its checkboxes and its operations list, and keeps a colour key
+  (the owner, 2026-12-11).
+- **Waterline.** It may cut only the selected faces, and it may cut each stack of contours down
+  to its bottom before the next; level first stays the default (the owner, 2026-12-11).
+- **Retract.** `retract: minimum` lifts between two cuts only as high as the material in between
+  needs, not to `safe_z` (the owner, 2026-12-11).
+
+| ID | Work package | h | Done |
+|---|---|---|---|
+| M2h.1 | Shared change: a plastic's and a wood's `kind` optional (`Material`, additive, D27; an absent kind reads as none), and a feed preset without a material, the tool's default (`FeedPreset.material` optional, additive); the schema, the round trip of every old file, `Job::validate` and the tool library format follow | 3 | |
+| M2h.2 | Material kind optional in the app: the stock's and the preset's *Wood kind* and *Plastic kind* fields are optional. A preset is found for the stock's material by an exact match first, else a preset of the same class without a kind, else one of the same class with any kind, with an info naming the preset taken; never one of another class. One function serves the new operation's editor (`editors::tool_defaults`) and the tool library's feeds (`library_feeds`), with tests of each step of the order (after M2h.1) | 4 | |
+| M2h.3 | Feeds from the tool: when no preset matches the stock's material, a new operation's feeds and steps are filled in from the tool's default preset (M2h.1), its source named as now ("from flat6's default"); still no value is made up, and a tool with neither leaves the fields empty with the note it has now. The tool library editor adds, changes and removes a tool's default (after M2h.1) | 5 | |
+| M2h.4 | Shared change: a cylinder stock for 3-axis work. A cylinder whose axis is ±X, ±Y or ±Z is accepted (`Job::validate`); any other axis stays `unsupported_axis_mode` until M6 (rule 7). The strategies' stock (`strategy::context`, the in-process material) and the engine's stock views take it: its box for the plans, the round section where the material is read; `sim.stock` and `sim.render_png` show it (proposed, open: D117) | 6 | |
+| M2h.5 | Oracle (oracle-only session, D33; assigned by the owner): the heightmap's initial stock from a cylinder with its axis along X, Y or Z (each column's top and bottom from the circle), in place of today's `unsupported` (`oracle/src/heightmap.rs`), with analytic tests and an injected fault; the values are the owner's (proposed, open: D117) | 6 | |
+| M2h.6 | The cylinder in the setup form: diameter, length and an axis chosen from X, Y and Z, placed against the part like the box (its centre over the part's, its length along the axis), written as the format's axis vector, centre, radius and length; a cylinder with another axis is shown as it is and refused with the reason. Until M2h.4 and M2h.5 land, a cylinder entered here is refused for planning with today's reason | 4 | |
+| M2h.7 | *Fit to part*: *Part plus margins* leaves the stock shape chooser; the size form gets *Fit to part* with one margin, which fills X, Y and Z from the part's box plus the margin on every side. A setup whose file has `from_part` still loads, shows its shape as now and keeps it until the user changes it | 3 | |
+| M2h.8 | Lay flat, wider: the candidates are the part's planar faces (its coplanar triangles within a tight angle, a tessellated curved surface's facets never: their neighbours turn by more) and its hull's facets, those that bridge curved faces included (`mesh::hull`). A facet the part rests on stably (`rest_facets`) stays marked as recommended; any other is offered with the reason ("the part would tip over"; for a face inside the hull, that the part rests on other points), never hidden. Tests on a cube, a cylinder, a wedge, an L-shaped part and a part with a pocket | 8 | |
+| M2h.9 | *Align with stock* in the part inspector: it moves the part so that its anchor (D87) lies on the same of the 27 points of the stock's box, as one `part.transform` and one undo step. The ribbon's *Place* group (the X/Y and Z pickers and its buttons, `placement.rs`) leaves the Geometry tab; one *Align* button there opens the selected part's inspector at the alignment. `actions.rs`' homes, the action test and the user guide follow | 5 | |
+| M2h.10 | *Toolpath display* in the job tree: the move-class toggles (today the 3D view's heading row, `view3d/mod.rs`) become a group beside the eyes, and the *Operations shown* list goes (the eyes cover it). The 3D view keeps a colour key of the classes without checkboxes. `actions.rs`' homes and the area test follow | 5 | |
+| M2h.11 | Face selections of a 3D part (`geometry.select` `faces`, today refused by `Job::validate`, the strategies and the reference): the faces a selection names (a STEP part's B-rep faces; a mesh's planar faces as M2h.8 finds them, or none) and their picking in the geometry selection mode, with the selection filter's faces chip (M2c.12). Accepted by the job only for the operations that read them; every other refuses them as now. The thread operation's picking from a 3D part's cylindrical faces, should D114 keep it in v1.0, reuses this picking | 8 | |
+| M2h.12 | Waterline on selected faces: it cuts only where the cutter touches the selected faces, at every level, and says where a selected face gets no loop (after M2h.11 and M2h.13) | 6 | |
+| M2h.13 | Oracle (oracle-only session, D33; assigned by the owner): the reference (`pathcraft-reference`, D36) and the coverage target for a waterline limited to selected faces, so that what it leaves elsewhere is not reported as leftover and a gouge anywhere still is (after M2h.11) | 6 | |
+| M2h.14 | Waterline order by region: an option (additive, D27; its field a shared change first) to cut each stack of contours down to its bottom before the next, the stacks those of loops nested level to level; level first stays the default. The retracts and cycle time on `17-hemisphere-r25` measured both ways | 5 | |
+| M2h.15 | Oracle (oracle-only session, D33; assigned by the owner): the keep-down rapid policy (`RapidPolicy::KeepDown { clearance }`, oracle.md §3 "Rapid clearance", refused today): a rapid below the clearance plane is judged against the simulated stock with the stated clearance over its swept tool, and any closer stock is `rapid_contact`; its clearance value is the owner's. A defect just inside the clearance is still reported | 8 | |
+| M2h.16 | `retract: minimum` (`crates/linking`, `unsupported` today): between two cuts the tool lifts only to the lowest height clear of the material in between plus the policy's clearance, swept over the dog-leg of the rapid, instead of `safe_z`; checked as any link, and full retract where it cannot be shown clear. It relies on the oracle's keep-down rapid policy (M2h.15) and on the in-process material for the height (after M2h.15) | 12 | |
+
+Exit criteria:
+- [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id`, M2f.6's area check and the byte-identical pocket script pass.
+- [ ] A feed preset is found by the closest material: an exact kind wins over a preset of the same class, and one of the same class without a kind over one with any kind (M2h.2's tests).
+- [ ] A job file of every older form (a kind on every material, `from_part` stock, no default preset) loads and plans as before.
+- [ ] On `17-hemisphere-r25` with `retract: minimum`, no move retracts to `safe_z` between two cuts where the material between them is lower, and the oracle passes it.
+- [ ] The owner's walkthrough of the review's points, signed off in the pull request that closes M2h.
+
 ## M3 — 3D finishing and roughing (≈ 184 h)
 
 Blocked by: —
