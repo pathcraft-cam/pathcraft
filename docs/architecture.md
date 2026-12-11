@@ -247,7 +247,8 @@ Job { schema: "pathcraft.job/1", $schema }
 └─ setups: [Setup]
      ├─ id, name
      ├─ stock: { shape: box | cylinder | from_part { part, offset } | from_mesh { source },
-     │           material: aluminium | plastic { kind } | wood { kind } | pcb | other }
+     │           material: aluminium | plastic { kind? } | wood { kind? } | pcb | other }
+     │           # no kind: any plastic or wood (M2h.1)
      ├─ wcs: { register: G54..G59,
      │         origin: stock_corner { x, y, z } | stock_top_center | part_point | explicit,
      │         orientation }                   # defines the workpiece frame
@@ -781,7 +782,8 @@ tests and goldens use parts generated in code.
 `pathcraft-tool` holds a tool's physical data (`crates/tool/src/lib.rs`): T number, name, the
 cutter shape, `measured_d`, flute length, shank diameter, stickout, gauge length, flutes,
 `center_cutting`, `max_ramp_angle` and the holder stack. The job's tool entry adds `id` and the
-feed presets, because a preset names a job `material` and L0 cannot depend on L1. Cutters are
+feed presets, because a preset names a job `material` and L0 cannot depend on L1. A preset
+without a material is the tool's default (M2h.1), at most one per tool. Cutters are
 written `{"kind": "flat", "d": 6}`, `{"kind": "ball", "d": 6}` and
 `{"kind": "bull", "d": 6, "r": 1}`; a bull-nose's corner radius lies strictly between 0 and
 d/2, so each shape has one spelling. The cone kinds are a cone from a tip flat up to a body
