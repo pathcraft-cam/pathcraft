@@ -277,6 +277,7 @@ fn every_operation_kind_refuses_the_cutters_it_does_not_cut_with_at_its_tool() {
     ]
     .into_iter()
     .chain(cones().into_iter().map(|(_, c)| c))
+    .chain([thread_mill()])
     .map(|c| serde_json::from_value(c).unwrap())
     .collect();
     let kinds: Vec<OpKind> = every_kind()
@@ -349,7 +350,7 @@ fn tool_entry_flat() -> ToolEntry {
 /// since for the operations that cut with a cone are named here.
 #[test]
 fn files_from_before_the_cone_kinds_read_unchanged() {
-    const SINCE: [&str; 8] = [
+    const SINCE: [&str; 9] = [
         "22-vcarve-letters",
         "28-chamfered-block",
         "29-engrave-plate",
@@ -358,6 +359,7 @@ fn files_from_before_the_cone_kinds_read_unchanged() {
         "32-vcarve-flat-drawing",
         "33-engrave-barrel",
         "34-pcb-isolation",
+        "36-engrave-text",
     ];
     let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
     let mut read = 0;
@@ -408,12 +410,12 @@ fn thread_job_errors(edit: impl Fn(&mut Value)) -> Vec<DataError> {
 }
 
 /// Only `thread` cuts with a thread mill (M5.44): every other kind refuses it at its `tool`,
-/// with the reason, and a job that only lists one is valid. The verifier is not given it until
-/// `thread` is planned (M5.44, `some_operation_takes`).
+/// with the reason, and a job that only lists one is valid. The verifier is given it
+/// (`some_operation_takes`, M5.42).
 #[test]
 fn every_operation_kind_but_thread_refuses_a_thread_mill_with_the_reason() {
     let c: Cutter = serde_json::from_value(thread_mill()).unwrap();
-    assert!(!some_operation_takes(&c));
+    assert!(some_operation_takes(&c));
     let thread: OpKind =
         serde_json::from_value(json!({ "thread": { "major_d": 6, "pitch": 1 } })).unwrap();
     assert!(thread.takes_cutter(&c));

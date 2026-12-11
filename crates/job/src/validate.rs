@@ -503,8 +503,12 @@ impl Job {
         }
     }
 
-    /// The id of the part an operation reads: its `geometry.part`, or the job's only part.
-    fn operation_part<'a>(&'a self, op: &'a Operation) -> Option<&'a str> {
+    /// The id of the part an operation reads: its `geometry.part`, or the job's only part;
+    /// none for engraved text (`geometry.text`, D78), which reads no part.
+    pub fn operation_part<'a>(&'a self, op: &'a Operation) -> Option<&'a str> {
+        if op.geometry.text.is_some() {
+            return None;
+        }
         match (&op.geometry.part, self.parts.as_slice()) {
             (Some(id), _) => Some(id.as_str()),
             (None, [only]) => Some(only.id.as_str()),
@@ -1368,6 +1372,42 @@ impl Job {
                             format!(
                                 "thread milling leads in and out on its own arcs and enters \
                                  through the hole or beside the boss; remove `{name}`"
+                            ),
+                        );
+                    }
+                }
+                // Nothing may be dropped silently (rule 2): the tooth cuts the thread's profile
+                // to full depth in one helix per pass, so there is no wall or floor to leave an
+                // allowance on, no levels to step down, and its leads and entry run at the cut
+                // feed with no ramp.
+                let ha = ptr(at, "heights");
+                for (name, v) in [
+                    ("allowance_xy", op.heights.allowance_xy),
+                    ("allowance_z", op.heights.allowance_z),
+                    ("step_down", op.heights.step_down),
+                ] {
+                    if v.is_some() {
+                        e.push(
+                            code::UNSUPPORTED,
+                            ptr(&ha, name),
+                            format!(
+                                "thread milling cuts the thread's profile to full depth on one \
+                                 helix per radial pass (`passes`); `{name}` does not apply, \
+                                 remove it"
+                            ),
+                        );
+                    }
+                }
+                let fa = ptr(at, "feeds");
+                for (name, v) in [("ramp", op.feeds.ramp), ("lead", op.feeds.lead)] {
+                    if v.is_some() {
+                        e.push(
+                            code::UNSUPPORTED,
+                            ptr(&fa, name),
+                            format!(
+                                "thread milling runs its helix and its own leads at the cut \
+                                 feed (scaled to the tooth's edge) and has no ramp; `{name}` \
+                                 does not apply, remove it"
                             ),
                         );
                     }

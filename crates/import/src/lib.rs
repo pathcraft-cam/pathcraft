@@ -12,6 +12,7 @@
 
 mod drawing;
 pub mod dxf;
+pub mod font;
 #[cfg(feature = "step")]
 pub mod step;
 pub mod svg;

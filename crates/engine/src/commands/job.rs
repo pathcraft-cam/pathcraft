@@ -157,6 +157,30 @@ impl Command for Validate {
                     expect: Expect::Error(code::INVALID_JOB.into()),
                 },
                 Example { before: vec![],
+                    title: "An M6 × 1 thread milled in a drawing's 5 mm holes with a single-form thread mill, down to 10 mm deep".into(),
+                    params: serde_json::json!({ "job": example_job_with(|v| {
+                        v["tools"][0] = thread_tool_example();
+                        v["parts"][0] = serde_json::json!({ "id": "plate",
+                            "source": { "path": "plate.dxf", "sha256": "0".repeat(64), "format": "dxf" } });
+                        v["setups"][0]["operations"][0]["tool"] = serde_json::json!("thread-m6");
+                        v["setups"][0]["operations"][0]["kind"] =
+                            serde_json::json!({ "thread": { "major_d": 6, "pitch": 1, "passes": 2 } });
+                        v["setups"][0]["operations"][0]["heights"] = serde_json::json!({ "bottom": -10 });
+                    }) }),
+                    expect: Expect::Ok(None),
+                },
+                Example { before: vec![],
+                    title: "A thread is cut with a thread mill: a flat end mill is refused at the operation's tool".into(),
+                    params: serde_json::json!({ "job": example_job_with(|v| {
+                        v["parts"][0] = serde_json::json!({ "id": "plate",
+                            "source": { "path": "plate.dxf", "sha256": "0".repeat(64), "format": "dxf" } });
+                        v["setups"][0]["operations"][0]["kind"] =
+                            serde_json::json!({ "thread": { "major_d": 6, "pitch": 1 } });
+                        v["setups"][0]["operations"][0]["heights"] = serde_json::json!({ "bottom": -10 });
+                    }) }),
+                    expect: Expect::Error(code::INVALID_JOB.into()),
+                },
+                Example { before: vec![],
                     title: "Z-level roughing of a 3D part with adaptive passes on every level".into(),
                     params: serde_json::json!({ "job": example_job_with(|v| {
                         v["setups"][0]["operations"][0]["kind"] =
@@ -250,4 +274,23 @@ pub fn example_job_with(edit: impl Fn(&mut serde_json::Value)) -> serde_json::Va
     });
     edit(&mut v);
     v
+}
+
+/// A single-form thread mill for M6 × 1 (crest Ø 3.2, a flat of P/8, neck Ø 2 × 12) as a job's
+/// tool entry, ramping at up to 20°: the helix's lead angle on its circle (radius 1.4) is
+/// 6.5°. A larger tooth on a smaller circle cuts further past its section on the flanks (the
+/// lead angle, oracle.md §2c): Ø 4.8 on a circle of 0.6 mm is a 0.027 mm gouge.
+pub fn thread_tool_example() -> serde_json::Value {
+    serde_json::json!({
+        "id": "thread-m6",
+        "tool": {
+            "number": 2, "name": "M6 x 1 thread mill",
+            "cutter": {
+                "kind": "thread_mill", "d": 3.2, "form_angle": 60, "crest_flat": 0.125,
+                "teeth": 1, "neck_d": 2, "neck_len": 12
+            },
+            "flute_length": 2, "shank_d": 6, "stickout": 25, "gauge_length": 65,
+            "flutes": 3, "center_cutting": false, "max_ramp_angle": 20
+        }
+    })
 }

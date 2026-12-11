@@ -97,6 +97,10 @@ impl<H: Host> Host for WithBuiltins<H> {
         }
     }
 
+    fn absent(&self, path: &str) -> bool {
+        !is_builtin(path) && self.0.absent(path)
+    }
+
     fn write(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
         if is_builtin(path) {
             return Err(
