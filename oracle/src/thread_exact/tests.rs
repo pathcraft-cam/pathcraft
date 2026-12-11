@@ -765,7 +765,19 @@ fn an_end_face_belongs_to_whichever_thread_ends_there() {
     let shape = mill(Some(0.125), None, 1, None);
     let section = Section::new(&shape);
     let bvh = solid_box(Vec3::new(r1 - 0.02, -0.1, -1.0), Vec3::new(r1, 0.1, 0.0));
-    for (x0, kept) in [(r1 - 0.005, false), (r1 - 0.5, true)] {
+    // The point the test asks about, `(0.5, 0.5)`, lies at `(x0 − 0.001, −0.05)`: `x0` puts
+    // it `r` from the near thread's axis. The band runs from `lo` (air side) to `hi`.
+    let at = |r: f64| 0.001 + (r * r - 0.05 * 0.05).sqrt();
+    let band = 0.01;
+    let (lo, hi) = end_radii(&near, band);
+    let cases = [
+        (r1 - 0.005, false),
+        (r1 - 0.5, true),
+        (at(lo + 1e-3), false),
+        (at(lo - 1e-3), true),
+        (at(hi + 1e-3), true),
+    ];
+    for (i, (x0, kept)) in cases.into_iter().enumerate() {
         let tri = top(x0);
         let pr = TriMove {
             tri,
@@ -777,10 +789,13 @@ fn an_end_face_belongs_to_whichever_thread_ends_there() {
             bvh: &bvh,
             reach: 100.0,
             skin: None,
-            end: end_face(&tri, &threads, 0.01),
+            end: end_face(&tri, &threads, band),
         };
         assert!(pr.end.is_some());
         assert_eq!(pr.kept_u([0.5, 0.5]).is_some(), kept, "{x0}");
-        assert_eq!(pr.cell_u([0.5, 0.5], [0.5, 0.5]).is_some(), kept, "{x0}");
+        // The whole triangle lies in the band only in the first case, and past it in none.
+        if i < 2 || kept {
+            assert_eq!(pr.cell_u([0.5, 0.5], [0.5, 0.5]).is_some(), kept, "{x0}");
+        }
     }
 }
