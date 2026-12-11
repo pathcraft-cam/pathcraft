@@ -4208,3 +4208,161 @@ fn c36_engrave_text_faults_are_gouges() {
         &first_stroke(&program(&good)).replace("G1 Z-0.2 ", "G1 Z-0.25 "),
     );
 }
+
+/// The polygon sides of a corpus part's round holes and studs: a circumscribed 256-gon holds
+/// the true circle within a few ten-thousandths of a mm of its radius.
+const ROUND_SIDES: usize = 256;
+
+/// A closed mesh of a block made of square tiles in a row along +X, `tile` × `tile` each, from
+/// z = 0 to `height`, with one bore per tile about the tile's centre: radius `r` (the polygon
+/// circumscribes it), through the block, or blind with its flat floor at z = `floor`. The tiles
+/// share their boundary vertices (the ring of each tile's square boundary sits at the bore's
+/// angles, so neighbouring tiles' edges coincide), and every edge is shared by exactly two
+/// triangles of opposite orientation.
+fn bored_tiles(tile: f64, height: f64, bores: &[(f64, Option<f64>)]) -> Mesh {
+    use pathcraft_geom::m;
+    use std::f64::consts::PI;
+    let n = ROUND_SIDES;
+    let h = tile / 2.0;
+    let mut index: BTreeMap<[i64; 3], u32> = BTreeMap::new();
+    let mut vertices: Vec<Vec3> = Vec::new();
+    let mut vertex = |p: Vec3| -> u32 {
+        let key = [p.x, p.y, p.z].map(|v| (v * 1e6).round() as i64);
+        *index.entry(key).or_insert_with(|| {
+            vertices.push(p);
+            (vertices.len() - 1) as u32
+        })
+    };
+    let mut tris: Vec<[u32; 3]> = Vec::new();
+    let last = bores.len().saturating_sub(1);
+    for (i, &(r, floor)) in bores.iter().enumerate() {
+        let (cx, cy) = (h + tile * i as f64, h);
+        let rc = r / m::cos(PI / n as f64);
+        let dir = |k: usize| {
+            let th = 2.0 * PI * (k % n) as f64 / n as f64;
+            (m::cos(th), m::sin(th))
+        };
+        let hole = |k: usize, z: f64| {
+            let (c, s) = dir(k);
+            Vec3::new(cx + rc * c, cy + rc * s, z)
+        };
+        // The square boundary at the bore's angles; the sides and corners exactly.
+        let edge = |k: usize, z: f64| {
+            let (c, s) = dir(k);
+            let t = h / c.abs().max(s.abs());
+            let snap = |v: f64| if (v.abs() - h).abs() < 1e-9 { v.signum() * h } else { v };
+            Vec3::new(cx + snap(t * c), cy + snap(t * s), z)
+        };
+        let bottom = floor.unwrap_or(0.0);
+        for k in 0..n {
+            let k1 = k + 1;
+            let (ti, ti1) = (vertex(hole(k, height)), vertex(hole(k1, height)));
+            let (to, to1) = (vertex(edge(k, height)), vertex(edge(k1, height)));
+            let (bi, bi1) = (vertex(hole(k, bottom)), vertex(hole(k1, bottom)));
+            let (bo, bo1) = (vertex(edge(k, 0.0)), vertex(edge(k1, 0.0)));
+            // The top annulus.
+            tris.push([ti, to, to1]);
+            tris.push([ti, to1, ti1]);
+            // The bore's wall, facing the axis.
+            tris.push([bi, ti1, bi1]);
+            tris.push([bi, ti, ti1]);
+            match floor {
+                Some(_) => {
+                    // The bore's floor and the tile's bottom.
+                    let fc = vertex(Vec3::new(cx, cy, bottom));
+                    let bc = vertex(Vec3::new(cx, cy, 0.0));
+                    tris.push([fc, bi, bi1]);
+                    tris.push([bc, bo1, bo]);
+                }
+                None => {
+                    // The bottom annulus.
+                    tris.push([bi, bo1, bo]);
+                    tris.push([bi, bi1, bo1]);
+                }
+            }
+            // The block's outer wall where this boundary edge is not shared with a neighbour.
+            let mid_th = PI * (2 * k + 1) as f64 / n as f64;
+            let (c, s) = (m::cos(mid_th), m::sin(mid_th));
+            let shared = (c.abs() > s.abs()) && ((c > 0.0 && i < last) || (c < 0.0 && i > 0));
+            if !shared {
+                tris.push([bo, bo1, to1]);
+                tris.push([bo, to1, to]);
+            }
+        }
+    }
+    Mesh::new(vertices, tris).unwrap()
+}
+
+/// A closed mesh of a stud: a cylinder of radius `r` (the polygon circumscribes it) about
+/// (`size`/2, `size`/2) from z = `base` to `top`, standing on a `size` × `size` base from z = 0
+/// to `base`.
+fn stud_on_base(size: f64, base: f64, r: f64, top: f64) -> Mesh {
+    use pathcraft_geom::m;
+    use std::f64::consts::PI;
+    let n = ROUND_SIDES;
+    let h = size / 2.0;
+    let (cx, cy) = (h, h);
+    let rc = r / m::cos(PI / n as f64);
+    let dir = |k: usize| {
+        let th = 2.0 * PI * (k % n) as f64 / n as f64;
+        (m::cos(th), m::sin(th))
+    };
+    let mut vertices: Vec<Vec3> = Vec::new();
+    let ring = |vs: &mut Vec<Vec3>, f: &dyn Fn(f64, f64) -> Vec3| -> u32 {
+        let at = vs.len() as u32;
+        for k in 0..n {
+            let (c, s) = dir(k);
+            vs.push(f(c, s));
+        }
+        at
+    };
+    let snap = |v: f64| if (v.abs() - h).abs() < 1e-9 { v.signum() * h } else { v };
+    let square = |c: f64, s: f64, z: f64| {
+        let t = h / c.abs().max(s.abs());
+        Vec3::new(cx + snap(t * c), cy + snap(t * s), z)
+    };
+    let ct = ring(&mut vertices, &|c, s| Vec3::new(cx + rc * c, cy + rc * s, top));
+    let cb = ring(&mut vertices, &|c, s| Vec3::new(cx + rc * c, cy + rc * s, base));
+    let ot = ring(&mut vertices, &|c, s| square(c, s, base));
+    let ob = ring(&mut vertices, &|c, s| square(c, s, 0.0));
+    vertices.push(Vec3::new(cx, cy, top));
+    vertices.push(Vec3::new(cx, cy, 0.0));
+    let (tc, bc) = ((4 * n) as u32, (4 * n + 1) as u32);
+    let mut tris = Vec::new();
+    for k in 0..n {
+        let k1 = (k + 1) % n;
+        let (k, k1) = (k as u32, k1 as u32);
+        // The stud's top and wall, facing out.
+        tris.push([tc, ct + k, ct + k1]);
+        tris.push([cb + k, cb + k1, ct + k1]);
+        tris.push([cb + k, ct + k1, ct + k]);
+        // The base's top annulus, its side walls and its bottom.
+        tris.push([cb + k, ot + k, ot + k1]);
+        tris.push([cb + k, ot + k1, cb + k1]);
+        tris.push([ob + k, ob + k1, ot + k1]);
+        tris.push([ob + k, ot + k1, ot + k]);
+        tris.push([bc, ob + k1, ob + k]);
+    }
+    Mesh::new(vertices, tris).unwrap()
+}
+
+/// Every edge of `mesh` is shared by exactly two triangles, once in each direction: the mesh is
+/// closed and consistently oriented.
+fn assert_closed(mesh: &Mesh) {
+    let mut edges: BTreeMap<(u32, u32), i32> = BTreeMap::new();
+    for t in mesh.triangles() {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            *edges.entry((a, b)).or_insert(0) += 1;
+        }
+    }
+    for (&(a, b), &n) in &edges {
+        assert_eq!(n, 1, "edge {a}-{b} used {n} times");
+        assert_eq!(edges.get(&(b, a)), Some(&1), "edge {a}-{b} has no twin");
+    }
+}
+
+#[test]
+fn the_thread_part_meshes_are_closed() {
+    assert_closed(&bored_tiles(20.0, 12.0, &[(2.46, None), (3.46, Some(2.0)), (4.2, None)]));
+    assert_closed(&stud_on_base(14.0, 3.0, 4.975, 12.0));
+}
