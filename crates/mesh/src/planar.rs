@@ -32,6 +32,16 @@
 //! ([`PlanarFaces::of_triangle`]). The order is in BTreeMaps and sorts with explicit
 //! tie-breaks, no hashing, no threads.
 //!
+//! **A contract.** Which face a triangle falls in is part of this module's contract: a job's face
+//! selection on a mesh part names a face by one of its triangles (M2h.11), so a change of
+//! [`FACE_ANGLE_DEG`], of the seed order or of the welding changes which faces saved selections
+//! name. Such a change is deliberate, comes with a note of what it changes for saved jobs, and
+//! keeps the tests of this module's grouping passing or changes them on purpose. ([`curved`]'s
+//! rule, [`SMOOTH_ANGLE_DEG`] and [`NEIGHBOUR_SHARE`], decides which faces are offered, not
+//! which face a triangle is in.)
+//!
+//! [`curved`]: PlanarFace::curved
+//!
 //! **Hostile input** (AGENTS.md rule 3). A [`crate::Mesh`] has finite coordinates and valid
 //! indices; the work is a loop over a work list, each triangle taken once (no recursion), and
 //! its memory is linear in the triangles. The caller bounds the mesh's size (a UI thread's
