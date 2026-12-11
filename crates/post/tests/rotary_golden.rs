@@ -1,0 +1,227 @@
+//! Goldens of LinuxCNC's rotary output (M6.13): an indexed program written by hand in the IR (the
+//! shape M6.12's linking produces: a run of moves per index position in the workpiece frame, a
+//! `Reorient` between positions on the clearance surface), posted for a 4-axis machine (the
+//! library's LinuxCNC router with an A axis along X added in code) and compared byte for byte
+//! with `tests/golden/linuxcnc/<case>.nc`. `PATHCRAFT_BLESS=1 cargo test -p pathcraft-post --test
+//! rotary_golden` rewrites them; review the diff before committing.
+//!
+//! The A axis turns about -X: RS274's positive turn, counterclockwise seen from +X from the
+//! workpiece's point of view (gcode.md §2 item 15), so at A = +90 the tool axis is workpiece -Y.
+//! Every golden is also checked line by line: the rotary word is always alone on a `G0`, and only
+//! while the last Z written is at or above the clearance height.
+
+use pathcraft_geom::Pose;
+use pathcraft_geom::UnitVec3;
+use pathcraft_geom::Vec3;
+use pathcraft_ir::AxisMode;
+use pathcraft_ir::Block;
+use pathcraft_ir::FeedClass;
+use pathcraft_ir::Item;
+use pathcraft_ir::JointHint;
+use pathcraft_ir::Move;
+use pathcraft_ir::MoveKind;
+use pathcraft_ir::OpRef;
+use pathcraft_ir::Program;
+use pathcraft_ir::Shape;
+use pathcraft_ir::SpindleDir;
+use pathcraft_job::Axis;
+use pathcraft_job::Continuous;
+use pathcraft_job::Machine;
+use pathcraft_job::RotaryRange;
+use pathcraft_job::WcsRegister;
+use pathcraft_job::Workholding;
+use pathcraft_post::PostInput;
+use pathcraft_post::dialects;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+/// The clearance cylinder's radius: the tangent height along the tool axis.
+const SAFE_R: f64 = 30.0;
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn machine() -> Machine {
+    let text = std::fs::read_to_string(root().join("../../machines/generic-linuxcnc-400x300.json"))
+        .unwrap();
+    let mut m = Machine::from_json(&text).unwrap();
+    m.axes.push(Axis::Rotary {
+        name: "A".into(),
+        dir: [-1.0, 0.0, 0.0],
+        pivot: [0.0, 150.0, -40.0],
+        range: RotaryRange::Continuous(Continuous::Continuous),
+        max_feed: 3600.0,
+        max_accel: 600.0,
+        removable: false,
+        body: None,
+    });
+    m.kinematics.part_side = vec!["A".into()];
+    m
+}
+
+fn pose(p: (f64, f64, f64), axis: UnitVec3) -> Pose {
+    Pose::new(Vec3::new(p.0, p.1, p.2), axis)
+}
+
+fn mv(kind: MoveKind, to: Pose) -> Item {
+    Item::Move(Move {
+        kind,
+        shape: Shape::Line,
+        to,
+        hint: vec![],
+    })
+}
+
+fn rapid(to: Pose) -> Item {
+    mv(MoveKind::Rapid, to)
+}
+
+fn feed(to: Pose) -> Item {
+    mv(
+        MoveKind::Feed {
+            f: 800.0,
+            class: FeedClass::Cut,
+        },
+        to,
+    )
+}
+
+fn reorient(axis: UnitVec3, deg: f64) -> Item {
+    Item::Reorient {
+        axis,
+        hint: vec![JointHint {
+            joint: "A".into(),
+            deg,
+        }],
+    }
+}
+
+/// Three faces of a square bar on the A axis: the top (+Z, A = 0), the front (-Y, A = 90) with a
+/// half circle, and the bottom (-Z, A = 180). Each face: down to 10 above the axis, along X, up
+/// to the clearance height, which in the workpiece frame lies along that face's tool axis.
+fn three_faces() -> Vec<Item> {
+    let z = UnitVec3::Z;
+    let y = -UnitVec3::Y;
+    let b = -UnitVec3::Z;
+    vec![
+        Item::ToolChange {
+            tool: "flat6".into(),
+            number: 1,
+        },
+        Item::Spindle {
+            rpm: 18000.0,
+            dir: SpindleDir::Cw,
+        },
+        rapid(pose((10.0, 0.0, SAFE_R), z)),
+        feed(pose((10.0, 0.0, 10.0), z)),
+        feed(pose((40.0, 0.0, 10.0), z)),
+        rapid(pose((40.0, 0.0, SAFE_R), z)),
+        reorient(y, 90.0),
+        rapid(pose((10.0, -SAFE_R, 0.0), y)),
+        feed(pose((10.0, -10.0, 0.0), y)),
+        Item::Move(Move {
+            kind: MoveKind::Feed {
+                f: 600.0,
+                class: FeedClass::Cut,
+            },
+            shape: Shape::Arc {
+                center: Vec3::new(25.0, -10.0, 0.0),
+                normal: y,
+                ccw: true,
+                turns: 0,
+            },
+            to: pose((40.0, -10.0, 0.0), y),
+            hint: vec![],
+        }),
+        rapid(pose((40.0, -SAFE_R, 0.0), y)),
+        reorient(b, 180.0),
+        rapid(pose((10.0, 0.0, -SAFE_R), b)),
+        feed(pose((10.0, 0.0, -10.0), b)),
+        feed(pose((40.0, 0.0, -10.0), b)),
+        rapid(pose((40.0, 0.0, -SAFE_R), b)),
+    ]
+}
+
+fn cases() -> Vec<(&'static str, Vec<Item>)> {
+    vec![("indexed-three-faces", three_faces())]
+}
+
+/// The rotary word stands alone on a `G0`, with the last Z written at or above the clearance.
+fn check_rotary_file(name: &str, text: &str) {
+    let mut z: Option<f64> = None;
+    let mut rotations = 0;
+    for line in text.lines().filter(|l| !l.starts_with('(')) {
+        for w in line.split_whitespace() {
+            if let Some(v) = w.strip_prefix('Z') {
+                z = v.parse().ok();
+            }
+        }
+        if line.contains(" A") || line.starts_with('A') {
+            assert!(
+                line.starts_with("G0 A") && line.split_whitespace().count() == 2,
+                "{name}: a rotary word not alone on a G0: `{line}`"
+            );
+            assert!(
+                z.is_some_and(|z| z >= SAFE_R),
+                "{name}: a rotation below the clearance height: `{line}`"
+            );
+            rotations += 1;
+        }
+    }
+    assert!(rotations >= 1, "{name}: no rotary word");
+}
+
+#[test]
+fn linuxcnc_rotary_goldens_match() {
+    let bless = std::env::var_os("PATHCRAFT_BLESS").is_some();
+    let d = dialects::linuxcnc();
+    let m = machine();
+    let workholding = Workholding::Rotary {
+        joint: "A".into(),
+        pivot: None,
+    };
+    let mut diffs = Vec::new();
+    for (name, items) in cases() {
+        let p = Program {
+            setup: "bar".into(),
+            blocks: vec![Block {
+                source: OpRef {
+                    op_id: "op-1".into(),
+                    region: None,
+                },
+                axis_mode: AxisMode::Indexed,
+                items,
+            }],
+        };
+        let files = pathcraft_post::post(&PostInput {
+            program: &p,
+            start: pose((0.0, 0.0, SAFE_R), UnitVec3::Z),
+            safe_z: SAFE_R,
+            machine: &m,
+            workholding: &workholding,
+            dialect: &d,
+            wcs: WcsRegister::G54,
+            job_name: name,
+            tool_names: &BTreeMap::new(),
+        })
+        .unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(files.len(), 1, "{name}");
+        let text = &files[0].text;
+        check_rotary_file(name, text);
+        let path = root()
+            .join("tests/golden")
+            .join(d.id)
+            .join(format!("{name}.nc"));
+        if bless {
+            std::fs::write(&path, text).unwrap();
+        } else if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
+            diffs.push(path.display().to_string());
+        }
+    }
+    assert!(
+        diffs.is_empty(),
+        "rotary goldens out of date (review, then PATHCRAFT_BLESS=1 cargo test -p pathcraft-post \
+         --test rotary_golden): {diffs:?}"
+    );
+}

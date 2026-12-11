@@ -78,6 +78,7 @@ fn run(p: &Program, m: &Machine, d: &Dialect) -> Result<Vec<PostedFile>, PostErr
         start: at(0.0, 0.0, 5.0),
         safe_z: 5.0,
         machine: m,
+        workholding: &pathcraft_job::Workholding::Table,
         dialect: d,
         wcs: WcsRegister::G54,
         job_name: "block",
@@ -329,6 +330,7 @@ fn a_move_that_turns_a_rotary_joint_is_refused() {
         dec: 3,
         feed_dec: 1,
         safe_z: 5.0,
+        rotary: None,
     };
     let prev = Joints(vec![0.0; 4]);
     // The same angle: written as before.
@@ -995,6 +997,7 @@ fn the_line_map_names_the_lines_each_item_wrote() {
         start: at(0.0, 0.0, 5.0),
         safe_z: 5.0,
         machine: &m,
+        workholding: &pathcraft_job::Workholding::Table,
         dialect: &d,
         wcs: WcsRegister::G54,
         job_name: "map",
@@ -1183,6 +1186,7 @@ fn a_rapid_that_breaks_the_rapid_policy_is_an_error_never_output() {
         start: at(0.0, 0.0, 4.0),
         safe_z: 5.0,
         machine: &m,
+        workholding: &pathcraft_job::Workholding::Table,
         dialect: &d,
         wcs: WcsRegister::G54,
         job_name: "low",
@@ -1213,6 +1217,7 @@ fn comments_carry_no_real_time_characters() {
             start: at(0.0, 0.0, 5.0),
             safe_z: 5.0,
             machine: &m,
+            workholding: &pathcraft_job::Workholding::Table,
             dialect: &d,
             wcs: WcsRegister::G54,
             job_name: "hold! ~ what?",
@@ -1588,6 +1593,7 @@ fn milling_and_laser_work_go_to_separate_files() {
         start: at(0.0, 0.0, 5.0),
         safe_z: 5.0,
         machine: &m,
+        workholding: &pathcraft_job::Workholding::Table,
         dialect: &d,
         wcs: WcsRegister::G54,
         job_name: "block",
@@ -1663,6 +1669,236 @@ fn a_burning_arc_carries_its_power() {
     let text = &run(&p, &laser_machine(1000.0, 0.0, 1.0), &grbl()).unwrap()[0].text;
     assert!(
         text.contains("G0 Z0\nG3 X0 Y10 I-10 J0 F1200 S500\nS0\nG0 Z5\n"),
+        "{text}"
+    );
+}
+
+// Rotary output (M6.13, architecture §12.1).
+
+const LINUXCNC: &str = include_str!("../../../machines/generic-linuxcnc-400x300.json");
+
+/// The library's LinuxCNC router with an A axis along X added, turning about -X (RS274's
+/// positive turn, gcode.md §2 item 15).
+fn rotary_machine(range: pathcraft_job::RotaryRange) -> Machine {
+    let mut m = Machine::from_json(LINUXCNC).unwrap();
+    m.axes.push(pathcraft_job::Axis::Rotary {
+        name: "A".into(),
+        dir: [-1.0, 0.0, 0.0],
+        pivot: [0.0, 150.0, -40.0],
+        range,
+        max_feed: 3600.0,
+        max_accel: 600.0,
+        removable: false,
+        body: None,
+    });
+    m.kinematics.part_side = vec!["A".into()];
+    m
+}
+
+fn continuous() -> pathcraft_job::RotaryRange {
+    pathcraft_job::RotaryRange::Continuous(pathcraft_job::Continuous::Continuous)
+}
+
+fn on_a() -> pathcraft_job::Workholding {
+    pathcraft_job::Workholding::Rotary {
+        joint: "A".into(),
+        pivot: None,
+    }
+}
+
+const SAFE_R: f64 = 30.0;
+
+fn run_rotary(
+    items: Vec<Item>,
+    m: &Machine,
+    d: &Dialect,
+    workholding: &pathcraft_job::Workholding,
+) -> Result<Vec<PostedFile>, PostError> {
+    let mut p = program(items);
+    p.blocks[0].axis_mode = AxisMode::Indexed;
+    post(&PostInput {
+        program: &p,
+        start: at(0.0, 0.0, SAFE_R),
+        safe_z: SAFE_R,
+        machine: m,
+        workholding,
+        dialect: d,
+        wcs: WcsRegister::G54,
+        job_name: "bar",
+        tool_names: &BTreeMap::new(),
+    })
+}
+
+fn reorient_to(axis: UnitVec3, deg: f64) -> Item {
+    Item::Reorient {
+        axis,
+        hint: vec![pathcraft_ir::JointHint {
+            joint: "A".into(),
+            deg,
+        }],
+    }
+}
+
+/// The top face, then a quarter turn to the front (-Y) at the clearance height.
+fn top_then_front() -> Vec<Item> {
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        feed(500.0, 10.0, 0.0, 10.0),
+        rapid(10.0, 0.0, SAFE_R),
+        reorient_to(-UnitVec3::Y, 90.0),
+        mv(
+            MoveKind::Rapid,
+            Pose::new(Vec3::new(20.0, -SAFE_R, 0.0), -UnitVec3::Y),
+        ),
+    ]);
+    items
+}
+
+#[test]
+fn a_reorientation_is_a_rapid_of_the_rotary_word_alone_on_the_clearance_surface() {
+    let m = rotary_machine(continuous());
+    let files = run_rotary(top_then_front(), &m, &dialects::linuxcnc(), &on_a()).unwrap();
+    let text = &files[0].text;
+    let motion: Vec<&str> = text.lines().filter(|l| !l.starts_with('(')).collect();
+    // After the preamble: the retract, the file's own rotation, then the cut.
+    let from = motion.iter().position(|l| *l == "G54").unwrap();
+    assert_eq!(
+        &motion[from + 1..],
+        [
+            "G0 Z30",
+            "G0 A0",
+            "M3 S18000",
+            "G4 P3",
+            "G0 X10 Y0",
+            "G1 Z10 F500",
+            "G0 Z30",
+            "G0 A90",
+            "G0 X20",
+            "M5",
+            "M9",
+            "M30"
+        ]
+    );
+    assert!(text.contains("(Origin on the A axis: zero Y and Z on its centreline)"));
+    assert!(text.contains("(Controller config: [AXIS_A] WRAPPED_ROTARY = 0)"));
+}
+
+#[test]
+fn every_file_commands_the_rotary_joint_after_its_retract() {
+    let m = rotary_machine(continuous());
+    let mut items = top_then_front();
+    items.extend(head(2));
+    items.push(mv(
+        MoveKind::Rapid,
+        Pose::new(Vec3::new(30.0, -SAFE_R, 0.0), -UnitVec3::Y),
+    ));
+    let files = run_rotary(items, &m, &dialects::linuxcnc(), &on_a()).unwrap();
+    assert_eq!(files.len(), 2);
+    let second: Vec<&str> = files[1]
+        .text
+        .lines()
+        .filter(|l| !l.starts_with('('))
+        .collect();
+    let from = second.iter().position(|l| *l == "G54").unwrap();
+    // The joint may stand anywhere when a file starts: its angle comes before any motion.
+    assert_eq!(&second[from + 1..from + 3], ["G0 Z30", "G0 A90"]);
+}
+
+#[test]
+fn a_rotation_below_the_clearance_surface_is_refused() {
+    let m = rotary_machine(continuous());
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        feed(500.0, 10.0, 0.0, 10.0),
+        reorient_to(-UnitVec3::Y, 90.0),
+    ]);
+    let e = run_rotary(items, &m, &dialects::linuxcnc(), &on_a()).unwrap_err();
+    assert_eq!(e.code, "invalid_ir");
+    assert!(e.message.contains("below the clearance height"), "{e}");
+    assert_eq!((e.block, e.item), (Some(0), Some(5)));
+}
+
+#[test]
+fn an_index_angle_off_the_controllers_grid_is_an_error_naming_the_nearest() {
+    let m = rotary_machine(continuous());
+    let (s, c) = pathcraft_geom::m::sin_cos_deg(90.0004);
+    let axis = UnitVec3::new(Vec3::new(0.0, -s, c)).unwrap();
+    let mut items = head(1);
+    items.extend([rapid(10.0, 0.0, SAFE_R), reorient_to(axis, 90.0004)]);
+    let e = run_rotary(items, &m, &dialects::linuxcnc(), &on_a()).unwrap_err();
+    assert_eq!(e.code, "unsupported");
+    assert!(e.message.contains("90° and 90.001°"), "{e}");
+}
+
+#[test]
+fn the_rotary_range_is_the_envelope() {
+    let m = rotary_machine(pathcraft_job::RotaryRange::Limited {
+        min: -10.0,
+        max: 100.0,
+    });
+    let mut items = head(1);
+    items.extend([rapid(10.0, 0.0, SAFE_R), reorient_to(-UnitVec3::Z, 180.0)]);
+    let e = run_rotary(items, &m, &dialects::linuxcnc(), &on_a()).unwrap_err();
+    assert_eq!(e.code, "envelope");
+}
+
+#[test]
+fn a_rotary_setup_needs_a_dialect_and_machine_that_write_it() {
+    let m = rotary_machine(continuous());
+    // GRBL has no verified rotary entry.
+    let e = run_rotary(top_then_front(), &m, &grbl(), &on_a()).unwrap_err();
+    assert_eq!(e.code, "unsupported");
+    assert!(e.message.contains("no verified rotary output"), "{e}");
+    // The workholding names a joint the machine lacks.
+    let on_b = pathcraft_job::Workholding::Rotary {
+        joint: "B".into(),
+        pivot: None,
+    };
+    assert_eq!(
+        run_rotary(top_then_front(), &m, &dialects::linuxcnc(), &on_b)
+            .unwrap_err()
+            .code,
+        "unsupported_axis_mode"
+    );
+    // A table setup on the same machine does not turn the joint.
+    let e = run_rotary(
+        top_then_front(),
+        &m,
+        &dialects::linuxcnc(),
+        &pathcraft_job::Workholding::Table,
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "unsupported_axis_mode");
+    // Laser work in a rotary setup.
+    let mut items = vec![Item::Laser {
+        tool: "diode".into(),
+        mode: pathcraft_ir::LaserMode::Dynamic,
+    }];
+    items.push(Item::Laser {
+        tool: "diode".into(),
+        mode: pathcraft_ir::LaserMode::Off,
+    });
+    assert_eq!(
+        run_rotary(items, &m, &dialects::linuxcnc(), &on_a())
+            .unwrap_err()
+            .code,
+        "unsupported"
+    );
+}
+
+#[test]
+fn a_table_setup_writes_no_rotary_word() {
+    // The same machine, a 3-axis program: byte for byte what the post wrote before M6.13.
+    let m = rotary_machine(continuous());
+    let mut items = head(1);
+    items.extend([rapid(10.0, 0.0, 5.0), feed(500.0, 10.0, 0.0, 1.0)]);
+    let mut p = program(items);
+    p.blocks[0].axis_mode = AxisMode::Fixed;
+    let text = &run(&p, &m, &dialects::linuxcnc()).unwrap()[0].text;
+    assert!(
+        !text.contains(" A") && !text.contains("WRAPPED_ROTARY"),
         "{text}"
     );
 }

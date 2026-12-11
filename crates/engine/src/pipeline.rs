@@ -856,6 +856,7 @@ pub(crate) fn post_mapped(
         start: g.start,
         safe_z: g.context.safe_z,
         machine,
+        workholding: &setup.workholding,
         dialect: &dialect,
         wcs: setup.wcs.register,
         job_name: &loaded.job.meta.name,

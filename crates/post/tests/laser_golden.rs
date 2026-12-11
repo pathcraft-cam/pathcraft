@@ -224,6 +224,7 @@ fn grbl_laser_goldens_match() {
             start: at(0.0, 0.0, SAFE_Z),
             safe_z: SAFE_Z,
             machine: &m,
+            workholding: &pathcraft_job::Workholding::Table,
             dialect: &d,
             wcs: WcsRegister::G54,
             job_name: name,
