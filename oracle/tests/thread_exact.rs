@@ -683,12 +683,21 @@ fn a_removal_under_the_thread_end_over_the_skin_band_is_judged_by_the_rays() {
 
 /// A boss of radius `r` about the axis, from −DEPTH to 0 (a circumscribed 256-gon).
 fn boss(r: f64) -> Mesh {
-    let n = 256usize;
-    let rc = r / m::cos(PI / n as f64);
+    let rc = r / m::cos(PI / BOSS_N as f64);
+    boss_with(|_| rc)
+}
+
+/// The sides of [`boss`]: a 256-gon prism whose `k`-th vertical edge, at angle `2πk/256`,
+/// lies `radius(k)` from the axis.
+const BOSS_N: usize = 256;
+
+fn boss_with(radius: impl Fn(usize) -> f64) -> Mesh {
+    let n = BOSS_N;
     let mut verts = Vec::new();
     for z in [0.0, -DEPTH] {
         for k in 0..n {
             let th = TAU * k as f64 / n as f64;
+            let rc = radius(k);
             verts.push(Vec3::new(CX + rc * m::cos(th), CY + rc * m::sin(th), z));
         }
     }
@@ -803,6 +812,52 @@ fn the_external_skin_is_judged_as_the_internal_one() {
 /// the move is judged within its budget, with no gouge.
 #[test]
 fn a_boss_at_the_major_diameter_is_judged_within_the_budget() {
+    let exact = m10_climb(&boss(5.0));
+    assert!(exact.unsupported.is_none(), "{:?}", exact.unsupported);
+    assert!(exact.gouges.is_empty(), "{:?}", exact.gouges);
+}
+
+/// The cap of a skin cell that runs into the ring (#539) still finds a gouge in its skin part:
+/// on the boss above, one edge where the tooth passes stands `g` outside the major radius and
+/// the next one 1 µm inside it, so the facet between them runs from the ring into the skin. At
+/// `g` = the gouge limit + 1 µm, past the skin band (as wide as the limit), the move is
+/// reported at a point of that facet past the band; at the limit − 1 µm, the facet's outer
+/// part all skin, it is not.
+#[test]
+fn a_gouge_in_the_skin_part_of_a_facet_into_the_ring_is_reported() {
+    let limit = tolerances().gouge_mm;
+    let rc = 5.0 / m::cos(PI / BOSS_N as f64);
+    // The tooth's crest is at angle π − 0.75 halfway through the move.
+    let k0 = ((PI - 0.75) / TAU * BOSS_N as f64).round() as usize;
+    for (g, reported) in [(limit + 1e-3, true), (limit - 1e-3, false)] {
+        let part = boss_with(|k| match k {
+            _ if k == k0 => 5.0 + g,
+            _ if k == k0 + 1 => 5.0 - 1e-3,
+            _ => rc,
+        });
+        let exact = m10_climb(&part);
+        assert!(exact.unsupported.is_none(), "{g}: {:?}", exact.unsupported);
+        assert_eq!(
+            exact.gouges.contains_key(&1),
+            reported,
+            "{g}: {:?}",
+            exact.gouges
+        );
+        // Past the band the facet is no skin: its point counts its whole depth in the tool.
+        if let Some((d, p)) = exact.gouges.get(&1) {
+            let (dx, dy) = (p[0] - CX, p[1] - CY);
+            let r = (dx * dx + dy * dy).sqrt();
+            assert!(
+                *d > limit && r > 5.0 + limit && r <= 5.0 + g,
+                "{g}: {d} at r {r}"
+            );
+        }
+    }
+}
+
+/// The external M10×1.5 climb of [`a_boss_at_the_major_diameter_is_judged_within_the_budget`]
+/// (move tag 1) against `part`.
+fn m10_climb(part: &Mesh) -> pathcraft_oracle::thread_exact::ExactResult {
     let tol = tolerances();
     let m10 = ThreadSpec {
         major_d: 10.0,
@@ -847,19 +902,16 @@ fn a_boss_at_the_major_diameter_is_judged_within_the_budget() {
         path,
         tag: 1,
     }];
-    let bvh = Bvh::new(&boss(0.5 * m10.major_d));
-    let exact = exact_gouges(
+    exact_gouges(
         &mills,
         &moves,
         &BTreeSet::new(),
         &[m10],
-        &bvh,
+        &Bvh::new(part),
         tol.gouge_mm,
         &Cancel::never(),
     )
-    .unwrap();
-    assert!(exact.unsupported.is_none(), "{:?}", exact.unsupported);
-    assert!(exact.gouges.is_empty(), "{:?}", exact.gouges);
+    .unwrap()
 }
 
 /// A move past the exact check's budget is named (#539, rule 2's locations): the widened
