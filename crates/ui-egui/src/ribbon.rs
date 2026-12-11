@@ -64,13 +64,14 @@ use serde_json::Value;
 use serde_json::json;
 
 /// The operation kinds the Toolpaths tab adds, as the job format names them.
-pub const OP_KINDS: [(&str, &str); 13] = [
+pub const OP_KINDS: [(&str, &str); 14] = [
     ("facing", "Add facing"),
     ("profile", "Add profile"),
     ("pocket", "Add pocket"),
     ("adaptive", "Add adaptive clearing"),
     ("chamfer", "Add chamfer"),
     ("drill", "Add drill"),
+    ("thread", "Add thread milling"),
     ("engrave", "Add engraving"),
     ("vcarve", "Add V-carving"),
     ("zlevel", "Add Z-level roughing"),
@@ -161,6 +162,7 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         "Add adaptive clearing" => Icon::Adaptive,
         "Add chamfer" => Icon::Chamfer,
         "Add drill" => Icon::Drill,
+        "Add thread milling" => Icon::Thread,
         "Add engraving" => Icon::Engrave,
         "Add V-carving" => Icon::Vcarve,
         "Add Z-level roughing" => Icon::ZLevel,
@@ -231,6 +233,10 @@ pub fn what(label: &str) -> Option<&'static str> {
              mill or a V-bit"
         }
         "Add drill" => "Opens the editor of a new drill operation: drills the drawing's holes",
+        "Add thread milling" => {
+            "Opens the editor of a new thread milling operation: threads the drawing's holes or \
+             bosses with a thread mill"
+        }
         "Add engraving" => {
             "Opens the editor of a new engraving: follows the drawing's curves with the tool's \
              tip, with a V-bit, an engraver or an end mill"

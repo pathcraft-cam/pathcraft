@@ -183,8 +183,8 @@ impl Command for Region {
 
     fn docs() -> CommandDocs {
         CommandDocs {
-            summary: "The area an operation would cut, seen along its tool axis: a pocket's cleared area, a profile's band on its side, drilling's holes.".into(),
-            body: "For a profile, a pocket, adaptive clearing or drilling on a 2D drawing, without planning or \
+            summary: "The area an operation would cut, seen along its tool axis: a pocket's cleared area, a profile's band on its side, drilling's holes, thread milling's rings.".into(),
+            body: "For a profile, a pocket, adaptive clearing, drilling or thread milling on a 2D drawing, without planning or \
                    changing anything: the operation is given as it would be (an operation of \
                    the setup with its `id` is replaced by it for this call, otherwise it is \
                    added), the job is validated as a whole, and the area comes from the \
@@ -193,7 +193,10 @@ impl Command for Region {
                    regions (islands left standing) less the corners the round tool cannot \
                    reach; a profile sweeps a band as wide as the tool outside or inside its \
                    regions (allowance_xy away from them), or on both sides of its curves; \
-                   drilling cuts the tool's disc at each selected circle. What the operation \
+                   drilling cuts the tool's disc at each selected circle; thread milling cuts \
+                   the ring from each selected circle out to the thread's major diameter (a \
+                   hole) or in to its minor diameter (a boss), and gives the error its \
+                   calculation would for a thread it cannot cut. What the operation \
                    cannot cut (a region narrower than the tool, a curve that is not a circle) is \
                    a warning; what it cannot work on (an open curve in a pocket, crossing \
                    curves) is the error its calculation would give. Problems are located in the \
@@ -349,13 +352,17 @@ impl Command for Region {
         let kind = o.kind.clone();
         if !matches!(
             kind,
-            OpKind::Pocket(_) | OpKind::Adaptive(_) | OpKind::Profile(_) | OpKind::Drill(_)
+            OpKind::Pocket(_)
+                | OpKind::Adaptive(_)
+                | OpKind::Profile(_)
+                | OpKind::Drill(_)
+                | OpKind::Thread(_)
         ) {
             return Err(CommandError::new(
                 code::UNSUPPORTED,
                 format!(
-                    "the cut area is shown for profile, pocket, adaptive clearing and drilling, \
-                     not for {}",
+                    "the cut area is shown for profile, pocket, adaptive clearing, drilling and \
+                     thread milling, not for {}",
                     kind.name()
                 ),
             )
