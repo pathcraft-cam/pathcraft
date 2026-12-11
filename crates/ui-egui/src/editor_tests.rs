@@ -793,6 +793,90 @@ fn an_engraving_is_added_from_the_ribbon() {
     assert!(h.state().tree_row("Operation lettering").is_some());
 }
 
+/// The Toolpaths tab adds a thread milling operation (M5.45): its editor shows the thread's
+/// size, side and hand, a required bottom and a top, the passes, direction and the circles'
+/// range, and none of what the validator refuses for a thread (a step down, allowances, an
+/// entry, leads, ramp and lead feeds); the operation it adds is a `thread` with the thread
+/// mill, and a thread the tool cannot cut is the validator's error, shown at its field.
+#[test]
+fn a_thread_milling_operation_is_added_from_the_ribbon() {
+    let mut h = ui(shell_with(files()));
+    let mut job = expected_pocket_job();
+    job["tools"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "id": "tm6", "tool": {
+        "number": 2, "name": "M6 thread mill",
+        "cutter": { "kind": "thread_mill", "d": 4.8, "form_angle": 60, "crest_flat": 0.125,
+                    "teeth": 1, "neck_d": 3.4, "neck_len": 12 },
+        "flute_length": 1, "shank_d": 6, "stickout": 30, "gauge_length": 70, "flutes": 3,
+        "center_cutting": false } }));
+    let opened = h.state_mut().edit("job.open", json!({ "job": job }));
+    assert!(opened.is_some(), "{:?}", h.state().problem_lines());
+    h.run();
+    click(&mut h, "Toolpaths");
+    click(&mut h, "Add thread milling");
+    choose(&mut h, "Tool", "tm6");
+    for (label, text) in [
+        ("Operation name", "m6"),
+        ("Spindle (rpm)", "12000"),
+        ("Cut feed (mm/min)", "300"),
+        ("Plunge feed (mm/min)", "150"),
+        ("Major diameter (mm)", "6"),
+        ("Pitch (mm)", "1"),
+        ("Bottom (mm)", "-10"),
+    ] {
+        type_into(&mut h, label, text);
+    }
+    choose(&mut h, "Side", "Internal (a tapped hole)");
+    choose(&mut h, "Hand", "Left-hand");
+    if h.query_by_label("Retract").is_none() {
+        click(&mut h, "Advanced operation fields");
+    }
+    for shown in [
+        "Top (mm)",
+        "Passes",
+        "Direction",
+        "Hole diameters (mm) min",
+        "Retract",
+    ] {
+        assert!(h.query_by_label(shown).is_some(), "{shown}");
+    }
+    for absent in [
+        "Step down (mm)",
+        "Allowance XY (mm)",
+        "Allowance Z (mm)",
+        "Entry",
+        "Lead-in",
+        "Lead-out",
+        "Ramp feed (mm/min)",
+        "Lead feed (mm/min)",
+    ] {
+        assert!(h.query_by_label(absent).is_none(), "{absent}");
+    }
+    type_into(&mut h, "Passes", "2");
+    click(&mut h, "Add the operation");
+    let op = &h.state().job().unwrap()["setups"][0]["operations"][1];
+    assert_eq!(op["id"], "m6", "{:?}", h.state().problem_lines());
+    assert_eq!(op["tool"], "tm6");
+    assert_eq!(
+        op["kind"],
+        json!({ "thread": { "major_d": 6.0, "pitch": 1.0, "side": "internal", "hand": "left",
+                            "direction": "climb", "passes": 2 } })
+    );
+    assert_eq!(op["heights"], json!({ "bottom": -10.0 }));
+    assert!(h.state().tree_row("Operation m6").is_some());
+
+    // A pitch at the major diameter is the validator's error, at its field: nothing is sent
+    // and the job is unchanged.
+    let before = h.state().job().cloned();
+    type_into(&mut h, "Pitch (mm)", "6");
+    click(&mut h, "Apply operation");
+    let m = h.state().problem_lines();
+    assert!(m.iter().any(|l| l.contains("/kind/thread/pitch")), "{m:?}");
+    assert_eq!(h.state().job().cloned(), before);
+}
+
 /// The Toolpaths tab adds a laser line (M5.13) to a job with a laser on a machine with one: its
 /// editor chooses among the job's lasers and shows the power, the passes and the focus step,
 /// the burn and focus feeds and the focus height, and none of a cutter's fields (a spindle

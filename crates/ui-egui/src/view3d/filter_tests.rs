@@ -62,6 +62,7 @@ fn what_each_operation_kind_can_use() {
         assert_eq!(usable_by(kind), contours, "{kind}");
     }
     assert_eq!(usable_by("drill"), PickKinds::of(&[CIRCLE, CONTOUR]));
+    assert_eq!(usable_by("thread"), PickKinds::of(&[CIRCLE, CONTOUR]));
     let part = PickKinds::of(&[PART]);
     for kind in ["facing", "zlevel", "dropcutter", "waterline", ""] {
         assert_eq!(usable_by(kind), part, "{kind}");
