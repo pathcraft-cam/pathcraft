@@ -711,7 +711,7 @@ pub trait HeightField: StockModel {
    reported as leftover, a warning. On a part whose stock lies above its top alone, the rays
    and the heightmap agree: both cover it or both miss it, the same exact gouges and rapid
    findings line for line, the worst leftover and the deepest gouge within one cell (the
-   agreement test; its bounds are proposed in M6.8 for the owner). The report states the
+   agreement test; its bounds are the owner's decision in M6.8). The report states the
    tri-dexel's blind spot instead of the heightmap's (`metrics.tri_dexel`).
 4b. **Parts held by tabs** (issue #335). A job that declares profile tabs wants the parts beside
    them still joined to the stock when the program ends; a part cut free is thrown at the tool.
