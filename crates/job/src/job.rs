@@ -1413,6 +1413,30 @@ pub struct Waterline {
     /// beside a raster with `{"max_deg": 45}` for the shallow rest. Default: everywhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slope: Option<Slope>,
+    /// The order the loops are cut in (M2h.14): `level`, every loop of a level before the next
+    /// level down; `region`, each stack of loops nested level to level down to its bottom before
+    /// the next stack. Default: `level` (left out of the file).
+    #[serde(default, skip_serializing_if = "WaterlineOrder::is_level")]
+    pub order: WaterlineOrder,
+}
+
+/// The order of a waterline's loops (M2h.14).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WaterlineOrder {
+    /// Level by level, top first; each level's loops nearest first.
+    #[default]
+    Level,
+    /// Stack by stack: the loops nested from one level to the next form a stack, cut down to its
+    /// bottom before the next stack, nearest first.
+    Region,
+}
+
+impl WaterlineOrder {
+    /// The default, which the file leaves out.
+    pub fn is_level(&self) -> bool {
+        *self == WaterlineOrder::Level
+    }
 }
 
 impl Default for Waterline {
@@ -1421,6 +1445,7 @@ impl Default for Waterline {
             direction: CutDirection::default(),
             flat_levels: true,
             slope: None,
+            order: WaterlineOrder::default(),
         }
     }
 }

@@ -3310,6 +3310,10 @@
           "type": "boolean",
           "default": true
         },
+        "order": {
+          "description": "The order the loops are cut in (M2h.14): `level`, every loop of a level before the next\nlevel down; `region`, each stack of loops nested level to level down to its bottom before\nthe next stack. Default: `level` (left out of the file).",
+          "$ref": "#/$defs/WaterlineOrder"
+        },
         "slope": {
           "description": "Cut only where the part's slope lies in this range (D53), for example `{\"min_deg\": 45}`\nbeside a raster with `{\"max_deg\": 45}` for the shallow rest. Default: everywhere.",
           "anyOf": [
@@ -3323,6 +3327,21 @@
         }
       },
       "additionalProperties": false
+    },
+    "WaterlineOrder": {
+      "description": "The order of a waterline's loops (M2h.14).",
+      "oneOf": [
+        {
+          "description": "Level by level, top first; each level's loops nearest first.",
+          "type": "string",
+          "const": "level"
+        },
+        {
+          "description": "Stack by stack: the loops nested from one level to the next form a stack, cut down to its\nbottom before the next stack, nearest first.",
+          "type": "string",
+          "const": "region"
+        }
+      ]
     },
     "Wcs": {
       "description": "The workpiece frame (all rotary joints at 0).",
