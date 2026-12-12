@@ -542,3 +542,31 @@ fn a_hex_bar_from_round_stock_is_covered_on_every_face() {
         assert!(f.coverage_pct >= 99.5 && f.samples > 0, "{f:?}");
     }
 }
+
+/// The turned exact check cannot judge a move (here the part cannot be turned to the tool
+/// axis: a far vertex no triangle uses overflows in the turn at A = 45): that is its own
+/// block finding, and the move still cuts the stock, as a run without checks cuts it. Before
+/// the fix the failure ended the move, so the stock missed its cut.
+#[test]
+fn a_move_the_turned_exact_check_cannot_judge_still_cuts() {
+    let mut inp = bar();
+    let part = &inp.part;
+    let mut verts = part.vertices().to_vec();
+    verts.push(v(0.0, 1.7e308, 1.7e308));
+    inp.part = pathcraft_mesh::Mesh::new(verts, part.triangles().to_vec()).expect("a mesh");
+    let l = program(&faces(&[(45.0, 9.0)]));
+    let r = verify(&text(&l), &inp);
+    assert!(
+        r.with_code(code::UNSUPPORTED)
+            .any(|f| f.message.contains("cannot be turned")),
+        "{:?}",
+        blocks(&r)
+    );
+    assert!(!r.pass);
+    // The corners of the bar at 45° stand 14.1 mm from the axis: the face at 9 mm cuts them.
+    assert!(
+        r.metrics.removed_volume_mm3 > 100.0,
+        "the moves cut: {} mm³",
+        r.metrics.removed_volume_mm3
+    );
+}
