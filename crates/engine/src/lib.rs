@@ -21,6 +21,7 @@ pub mod commands;
 pub mod cycle_time;
 pub mod edit;
 pub mod explain;
+pub mod faces;
 mod laser;
 mod load;
 pub mod nesting;
@@ -549,6 +550,9 @@ mod pose_tests;
 
 #[cfg(test)]
 mod step_tests;
+
+#[cfg(test)]
+mod faces_tests;
 
 #[cfg(test)]
 mod threemf_tests;

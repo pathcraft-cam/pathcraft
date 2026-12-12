@@ -482,6 +482,36 @@ fn a_hemisphere_on_a_block_keeps_the_allowance() {
     assert_eq!(plan(&ZLevel::default(), &c, &part).unwrap(), p);
 }
 
+/// #556: the hemisphere rough (c17's shape) with a shank as wide as the cut and flutes shorter
+/// than its 26.7 mm into the stock plans, as on main, and now says that the shank runs below the
+/// flutes (a warning; the verifier judges contact).
+#[test]
+fn a_hemisphere_roughed_deeper_than_the_flutes_plans_with_a_warning() {
+    let (part, mut c) = dome_case();
+    c.tool.flute_length = 20.0;
+    c.tool.shank_d = 6.0;
+    let p = plan(&ZLevel::default(), &c, &part).unwrap();
+    let warn: Vec<_> = p
+        .diagnostics
+        .iter()
+        .filter(|x| x.code == code::DEEPER_THAN_FLUTES)
+        .collect();
+    assert_eq!(warn.len(), 1, "{:?}", p.diagnostics);
+    assert_eq!(warn[0].severity, Severity::Warning);
+    assert!(
+        warn[0].message.contains("more than the flute length 20 mm"),
+        "{}",
+        warn[0].message
+    );
+    // The path is the one planned without the warning: only the report changes.
+    let mut long = c.clone();
+    long.tool.flute_length = 40.0;
+    assert_eq!(
+        plan(&ZLevel::default(), &long, &part).unwrap().toolpath,
+        p.toolpath
+    );
+}
+
 #[test]
 fn levels_clear_the_stock_up_to_its_edges_and_measure_the_material_above_each_entry() {
     let part = cuboid(v3(0.0, 0.0, 0.0), v3(20.0, 10.0, 7.0));
@@ -896,14 +926,57 @@ fn bad_parameters_and_unsupported_set_ups_are_errors() {
     let mut c = base.clone();
     c.tool.stickout = 8.0;
     check(&c, &d, code::INVALID_VALUE, at("/heights/bottom"));
-    // Deeper than the flutes with a shank wider than the cut.
+    // Deeper than the flutes (10 mm into the stock), #556: a shank wider than the cut is
+    // refused, naming the numbers, just under the depth, and plans just over it.
     let mut c = base.clone();
-    c.tool.flute_length = 5.0;
     c.tool.shank_d = 8.0;
-    check(&c, &d, code::UNSUPPORTED, at("/tool"));
-    // With a shank no wider than the cut it plans: the levels above clear the shank's way.
+    c.tool.flute_length = 9.999;
+    check(&c, &d, code::INVALID_VALUE, at("/heights/bottom"));
+    let e = plan(&d, &c, &part).unwrap_err();
+    assert!(
+        e.message
+            .contains("10 mm deep, more than the flute length 9.999 mm"),
+        "{e}"
+    );
+    c.tool.flute_length = 10.001;
+    let p = plan(&d, &c, &part).unwrap();
+    assert!(
+        !p.diagnostics
+            .iter()
+            .any(|x| x.code == code::DEEPER_THAN_FLUTES)
+    );
+    // A shank as wide as the cut plans with a warning: the levels above cleared its way past
+    // sloped walls, but this block's walls are vertical above the levels, so it may rub; the
+    // verifier judges.
     c.tool.shank_d = 6.0;
-    assert!(plan(&d, &c, &part).is_ok());
+    c.tool.flute_length = 9.999;
+    let p = plan(&d, &c, &part).unwrap();
+    let warn: Vec<_> = p
+        .diagnostics
+        .iter()
+        .filter(|x| x.code == code::DEEPER_THAN_FLUTES)
+        .collect();
+    assert_eq!(warn.len(), 1);
+    assert_eq!(warn[0].severity, Severity::Warning);
+    assert!(warn[0].pointer.ends_with("/heights/bottom"));
+    assert!(
+        warn[0]
+            .message
+            .contains("shank (6 mm) runs below the flutes"),
+        "{}",
+        warn[0].message
+    );
+    // A reduced neck: planned, with an info.
+    c.tool.shank_d = 4.0;
+    c.tool.flute_length = 5.0;
+    let p = plan(&d, &c, &part).unwrap();
+    assert!(
+        p.diagnostics
+            .iter()
+            .any(|x| x.code == code::DEEPER_THAN_FLUTES && x.severity == Severity::Info),
+        "{:?}",
+        p.diagnostics
+    );
     // Selections of parts of the part are not implemented.
     let mut c = base.clone();
     c.select = Selection::Faces(vec![0]);

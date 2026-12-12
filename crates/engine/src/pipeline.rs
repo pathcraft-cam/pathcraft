@@ -10,7 +10,6 @@ use crate::Severity;
 use crate::code;
 use crate::load::Loaded;
 use crate::load::PartGeom;
-use crate::load::load_part;
 use crate::load::sibling;
 use crate::plan_cache;
 use pathcraft_geom::Aabb3;
@@ -211,14 +210,31 @@ pub(crate) fn load_parts(
     loaded: &Loaded,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<BTreeMap<String, PartGeom>, CommandError> {
+    load_parts_with_faces(ctx, loaded, diagnostics).map(|(parts, _)| parts)
+}
+
+/// The faces of a part and the SHA-256 of the file they count in (`crate::faces`).
+pub(crate) type PartFaces = (Arc<crate::faces::Faces>, String);
+
+/// A job's parts in the job frame, and each part's faces, by part id.
+pub(crate) type PartsWithFaces = (BTreeMap<String, PartGeom>, BTreeMap<String, PartFaces>);
+
+/// [`load_parts`], with each part's faces by its id.
+pub(crate) fn load_parts_with_faces(
+    ctx: &Ctx,
+    loaded: &Loaded,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<PartsWithFaces, CommandError> {
     let mut parts = BTreeMap::new();
+    let mut faces = BTreeMap::new();
     for (i, part) in loaded.job.parts.iter().enumerate() {
         ctx.checkpoint()?;
-        let (mesh, d) = load_part(ctx, loaded, i, part, true)?;
-        diagnostics.extend(d);
-        parts.insert(part.id.clone(), mesh);
+        let read = crate::load::load_part_with_faces(ctx, loaded, i, part, true)?;
+        diagnostics.extend(read.diagnostics);
+        parts.insert(part.id.clone(), read.geom);
+        faces.insert(part.id.clone(), (read.faces, read.sha256));
     }
-    Ok(parts)
+    Ok((parts, faces))
 }
 
 /// The parts of setup `setup` as it machines them, in the job frame: every part of the job,
@@ -377,6 +393,8 @@ pub(crate) fn generate(
         let frame = frame_key(&op.tool_axis);
         c.cancel = ctx.cancel.clone();
         c.feed_cap = feed_cap(job.resolve_machine(&ctx.machines), op);
+        // A face selection names faces the part has (M2h.11), before anything is planned.
+        crate::faces::check_selection(ctx, loaded, setup_index, j, op)?;
         let reads = pathcraft_strategy::reads_material(&op.kind);
         let part = op_part(job, op).and_then(|id| parts.get(id).map(|p| (id, p)));
         let key = op_key(

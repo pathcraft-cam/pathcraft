@@ -155,11 +155,8 @@ fn the_placed_actions_have_their_homes() {
         "Add pocket",
         "Import part…",
         crate::tool_library::OPEN,
-        // The Place group (M2g.14): the picker's cells and its two buttons.
-        crate::placement::CENTRE_ON_TOP,
-        crate::placement::ORIGIN,
-        crate::placement::BACK_RIGHT,
-        crate::placement::MIDDLE,
+        // The Arrange group's *Align* (M2h.9); *Align with stock* is the part inspector's own.
+        crate::align::ALIGN,
     ] {
         assert_eq!(home(label), Some(Area::Ribbon), "{label}");
     }
@@ -174,6 +171,7 @@ fn the_placed_actions_have_their_homes() {
     }
     for label in [
         "Apply operation",
+        crate::align::ALIGN_WITH_STOCK,
         crate::editors::SHOW_REPORT,
         crate::view3d::FIT_ALL,
     ] {
