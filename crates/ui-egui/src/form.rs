@@ -103,6 +103,16 @@ pub(crate) enum Kind {
         one: &'static str,
         many: &'static str,
     },
+    /// A text value the form keeps and never shows, written at the absolute pointer `at`
+    /// beside the value it belongs to (M2h.11: the part file an operation's faces were chosen
+    /// in, `geometry.faces_sha256`, which `crate::geometry_mode` sets with the faces). It is a
+    /// field of a [`Kind::Variant`]'s variant: its key lies under the variant's, so it is
+    /// reset with the variant's field, it is written while that variant is chosen, and it is
+    /// left out when another variant is (the value goes with what it describes). Empty leaves
+    /// it out.
+    Kept {
+        at: &'static str,
+    },
     /// A button in the form that asks its editor for what the form cannot do itself (M2d.1:
     /// *Select geometry*, choosing an operation's contours in the 3D view): it has no value,
     /// and a click sets [`Form::requested`] to the field's label. `why_not` says why it cannot
@@ -763,8 +773,9 @@ impl Form {
                 | Kind::Bool
                 | Kind::Choice(_)
                 | Kind::IntList { .. } => add(self.differs(&key)),
-                // A button, no value of its own (M2d.1).
-                Kind::Request { .. } | Kind::Buttons(_) => {}
+                // A button, no value of its own (M2d.1); a kept value is not shown, and
+                // changes only with the field it belongs to.
+                Kind::Request { .. } | Kind::Buttons(_) | Kind::Kept { .. } => {}
                 Kind::Nums { n, .. } => add((0..*n).any(|i| self.differs(&format!("{key}/{i}")))),
                 Kind::Matrix { rows, cols, .. } => add((0..*rows).any(|r| {
                     cols.clone()
@@ -830,6 +841,10 @@ impl Form {
             }
             // A button has no value.
             Kind::Request { .. } | Kind::Buttons(_) => {}
+            Kind::Kept { at } => {
+                let s = root.pointer(at).and_then(Value::as_str).unwrap_or_default();
+                self.values.insert(key, s.to_owned());
+            }
             Kind::IntList { first, .. } => {
                 let shown = |n: &Value| match n.as_u64() {
                     Some(i) => i.saturating_add(u64::from(*first)).to_string(),
@@ -1200,6 +1215,8 @@ impl Form {
                 }
             }
             Kind::Request { .. } | Kind::Buttons(_) => {}
+            Kind::Kept { at } if s.is_empty() => remove(out, at),
+            Kind::Kept { at } => set(out, at, Value::String(s)),
             Kind::IntList { .. } if s.is_empty() => {
                 self.fail(
                     &field.label,
@@ -1298,6 +1315,14 @@ impl Form {
                     }
                     return;
                 };
+                // A variant that is not chosen takes its kept values with it.
+                for other in variants.iter().filter(|v| v.name != chosen) {
+                    for sub in &other.fields {
+                        if let Kind::Kept { at } = &sub.kind {
+                            remove(out, at);
+                        }
+                    }
+                }
                 if var.fields.is_empty() {
                     return set(out, &key, Value::String(var.name.clone()));
                 }
@@ -1949,6 +1974,8 @@ impl Form {
                 let r = describe(ui, r, note.as_deref(), field);
                 self.take_focus(&key, &r);
             }
+            // Kept, never shown.
+            Kind::Kept { .. } => {}
             Kind::Request { why_not } => {
                 let row = Self::row(field, "", hint, None);
                 let r = theme::field_row(ui, row, |ui, _| {

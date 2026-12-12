@@ -251,11 +251,19 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
         Selection::Regions(_) => Some("regions"),
     };
     if let Some(kind) = select {
+        // The job takes a waterline's faces and keeps them (M2h.11); cutting by them is not
+        // built yet, and is refused here by name, never read as the whole part.
+        let message = if kind == "faces" {
+            "face-limited waterline (M2h.12): a waterline does not cut by its selected faces \
+             yet; it finishes the whole part (`all`). The faces stay in the job"
+        } else {
+            "waterline finishes the whole part (`all`); selecting parts of it is not \
+             implemented yet"
+        };
         return Err(StrategyError::new(
             code::UNSUPPORTED,
             format!("{op}/geometry/select/{kind}"),
-            "waterline finishes the whole part (`all`); selecting parts of it is not \
-             implemented yet",
+            message,
         ));
     }
     if part.triangle_count() == part.degenerate_count() {

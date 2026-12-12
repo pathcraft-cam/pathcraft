@@ -1112,6 +1112,13 @@
     "GeometrySel": {
       "type": "object",
       "properties": {
+        "faces_sha256": {
+          "description": "With a `faces` selection, the part file its indices count in: the lower-case hex\nSHA-256 of the file when the faces were chosen (`parts[].source.sha256` then). Required\nwith `faces` and unset otherwise. A face is known by its index alone, which says\nnothing once the file is another one: when this differs from the part's `sha256`, the\nselection is refused (`selection_stale`) until the faces are chosen again, never\ncounted in the new file. Default: none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "overlaps": {
           "description": "How closed curves that cross, overlap or touch are read where the operation reads\nregions (D97). Default: `refuse`.",
           "$ref": "#/$defs/Overlaps"
@@ -2453,6 +2460,7 @@
           ]
         },
         {
+          "description": "Faces of a 3D part by index, from 0 (architecture §3 \"Face selections\"): a STEP part's\nB-rep faces, its solids in the order of the file's entity names and each solid's faces\nin the order of its shell; an STL or 3MF part has none. With it,\n`geometry.faces_sha256` names the file the indices count in. Only an operation that\nreads faces takes it ([`OpKind::reads_faces`]).",
           "type": "object",
           "properties": {
             "faces": {
