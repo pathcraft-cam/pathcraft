@@ -421,13 +421,16 @@ fn l_stl() -> Vec<u8> {
     pathcraft_mesh::stl::write_binary(&pathcraft_mesh::Mesh::new(vs, ts).unwrap())
 }
 
-/// M2g.7: an L offers the facets of its hull it rests on: both sides, the back, the hull's facet
-/// across the notch and both ends but the short leg's (the centre falls far beside it). Seen
-/// from the front, the short leg's end is not offered and a click there runs nothing; the
-/// bridging facet lights up under the pointer and a click lays it down: one `part.transform`
-/// with its normal, which the matrix turns to −Z.
+/// M2h.8: an L offers every face it can be laid down on. The hull's facets it rests on are
+/// recommended (both sides, the back, the facet across the notch and the long leg's end); the
+/// short leg's end is offered as one it would tip over from; the notch's two faces, inside the
+/// hull, are offered as such. From the front, a hover on the short leg's end says it would tip
+/// over; the bridging facet lights up under the pointer and a click lays it down: one
+/// `part.transform` with its normal, which the matrix turns to −Z. The notch's faces lie
+/// behind the bridge; the banner's list reaches them, and a click on a row lays that face down.
 #[test]
-fn lay_flat_offers_the_hull_facets_an_l_rests_on() {
+fn lay_flat_offers_every_face_of_an_l_with_its_fit() {
+    use pathcraft_mesh::lay::Fit;
     let mut host = MemHost::default();
     host.files.insert("/w/l.stl".to_owned(), l_stl());
     let mut h = harness_sized(shell_with(host), TALL);
@@ -439,41 +442,47 @@ fn lay_flat_offers_the_hull_facets_an_l_rests_on() {
     let from = h.state().log().len();
     Script::new(&mut h).click(LAY_FLAT);
     assert_eq!(h.state_mut().view_mut().laying_problem(), None);
-    assert_eq!(h.state_mut().view_mut().offered_facets(), 6);
-    // The short leg's end faces the front (−Y) and is not offered.
     let view = h.state_mut().view_mut();
-    let offered: Vec<[f64; 3]> = (0..6)
-        .filter_map(|i| view.offered_facet(i))
-        .map(|f| f.0)
-        .collect();
-    assert!(!offered.contains(&[0.0, -1.0, 0.0]), "{offered:?}");
-    assert!(offered.contains(&[0.0, 1.0, 0.0]), "{offered:?}");
-    // The bridge: its normal is (1, −5, 0) / √26.
-    let bridge = (0..6)
+    assert_eq!(view.offered_facets(), 9);
+    let fits: Vec<Fit> = (0..9).filter_map(|i| view.facet_fit(i)).collect();
+    assert_eq!(fits.iter().filter(|f| f.recommended()).count(), 6);
+    assert_eq!(fits.iter().filter(|f| **f == Fit::Tips).count(), 1);
+    assert_eq!(
+        fits.iter()
+            .filter(|f| matches!(f, Fit::Inside { .. }))
+            .count(),
+        2
+    );
+    let with = |view: &mut crate::view3d::View3d, n: [f64; 3]| {
+        (0..9).find(|&i| view.offered_facet(i).is_some_and(|f| f.0 == n))
+    };
+    // The short leg's end (−Y) tips; the back (+Y) rests.
+    let end = with(view, [0.0, -1.0, 0.0]).unwrap();
+    assert_eq!(view.facet_fit(end), Some(Fit::Tips));
+    let back = with(view, [0.0, 1.0, 0.0]).unwrap();
+    assert!(view.facet_fit(back).is_some_and(|f| f.recommended()));
+    // The bridge: its normal is (1, −5, 0) / √26, recommended.
+    let bridge = (0..9)
         .find(|&i| {
             view.offered_facet(i)
                 .is_some_and(|f| f.0[0] > 0.0 && f.0[1] < 0.0)
         })
         .unwrap();
-    let (normal, centroid) = view.offered_facet(bridge).unwrap();
+    let (normal, _) = view.offered_facet(bridge).unwrap();
     let want = [1.0 / 26f64.sqrt(), -5.0 / 26f64.sqrt(), 0.0];
     assert!(
         (0..3).all(|k| (normal[k] - want[k]).abs() < 1e-12),
         "{normal:?}"
     );
-    // The short leg's end, at its middle: a hover says it would not rest there, a click runs
-    // nothing and says why.
-    let shift = [centroid[0] - 35.0, centroid[1] - 5.0, centroid[2] - 5.0];
-    let end = view
-        .screen_pos([5.0 + shift[0], 0.0 + shift[1], 5.0 + shift[2]])
-        .unwrap();
-    assert_eq!(view.face_at(end), FacePick::NotOffered);
-    Script::new(&mut h).click_at("click the short leg's end", end, egui::Modifiers::NONE);
-    assert_eq!(ran_since(&h, from), []);
-    assert_eq!(
-        h.state().lay_flat_mode().and_then(|m| m.note.as_deref()),
-        Some("The part would tip off that side: click a lit facet")
-    );
+    assert!(view.facet_fit(bridge).is_some_and(|f| f.recommended()));
+    // The short leg's end, at its middle: a hover says the part would tip over.
+    let at_end = crate::harness::face_pos(h.state_mut(), "l", [0.0, -1.0, 0.0]).unwrap();
+    Script::new(&mut h).hover_at("hover the short leg's end", at_end);
+    assert_eq!(h.state().view().lit_facet(), Some(end));
+    match h.state().view().face_hovered() {
+        Some(FacePick::Face(f)) => assert_eq!(f.fit, Fit::Tips),
+        other => panic!("{other:?}"),
+    }
     // The bridge under the pointer lights up; a click lays it down.
     let at = crate::harness::face_pos(h.state_mut(), "l", normal).unwrap();
     Script::new(&mut h).hover_at("hover the bridge", at);
@@ -495,6 +504,97 @@ fn lay_flat_offers_the_hull_facets_an_l_rests_on() {
         "{t:?}"
     );
     assert!(h.state().lay_flat_mode().is_none());
+    // Undone, and laid flat again: the list holds every face, the notch's among them, and a
+    // click on a row lays that face down.
+    let mut s = Script::new(&mut h);
+    s.click("Job");
+    s.click("Undo");
+    s.click("Geometry");
+    assert_eq!(transform(&h, 0), IDENTITY);
+    let from = h.state().log().len();
+    Script::new(&mut h).click(LAY_FLAT);
+    let rows = h.state_mut().lay_flat_rows();
+    assert_eq!(rows.len(), 9, "{rows:?}");
+    let inside = rows
+        .iter()
+        .find(|r| r.1.starts_with("Faces −Y: inside the part's hull"))
+        .cloned()
+        .unwrap();
+    assert_eq!(inside.2, [0.0, -1.0, 0.0]);
+    h.get_by_label(&inside.0);
+    Script::new(&mut h).click(&inside.0);
+    let ran = ran_since(&h, from);
+    assert_eq!(ran.len(), 1, "{ran:?}");
+    assert_eq!(
+        ran[0].1,
+        json!({ "part": "l", "setup": "top", "steps": [{ "lay_flat": { "face": [0.0, -1.0, 0.0] } }] })
+    );
+    assert!(h.state().lay_flat_mode().is_none());
+}
+
+/// M2h.8: a cylinder offers its two ends, never its curved side; a click on the side runs
+/// nothing and says why.
+#[test]
+fn lay_flat_never_offers_a_curved_face() {
+    use pathcraft_geom::Vec3;
+    let segments = 64u32;
+    let ring = |z: f64| {
+        (0..segments).map(move |k| {
+            let a = 2.0 * std::f64::consts::PI * f64::from(k) / f64::from(segments);
+            Vec3::new(
+                15.0 + 10.0 * pathcraft_geom::m::cos(a),
+                15.0 + 10.0 * pathcraft_geom::m::sin(a),
+                z,
+            )
+        })
+    };
+    let mut vs: Vec<Vec3> = ring(0.0).chain(ring(20.0)).collect();
+    let n = segments;
+    let mut ts = Vec::new();
+    for i in 0..n {
+        let j = (i + 1) % n;
+        ts.push([i, j, n + j]);
+        ts.push([i, n + j, n + i]);
+    }
+    vs.push(Vec3::new(15.0, 15.0, 0.0));
+    vs.push(Vec3::new(15.0, 15.0, 20.0));
+    let (bottom, top) = (2 * n, 2 * n + 1);
+    for i in 0..n {
+        let j = (i + 1) % n;
+        ts.push([bottom, j, i]);
+        ts.push([top, n + i, n + j]);
+    }
+    let stl = pathcraft_mesh::stl::write_binary(&pathcraft_mesh::Mesh::new(vs, ts).unwrap());
+    let mut host = MemHost::default();
+    host.files.insert("/w/rod.stl".to_owned(), stl);
+    let mut h = harness_sized(shell_with(host), TALL);
+    let mut s = Script::new(&mut h);
+    crate::harness::build_part_setup(&mut s, "/w/rod.stl").unwrap();
+    s.click("Part rod");
+    s.click("Geometry");
+    s.click("Front");
+    let from = h.state().log().len();
+    Script::new(&mut h).click(LAY_FLAT);
+    let view = h.state_mut().view_mut();
+    assert_eq!(view.offered_facets(), 2);
+    // The side, seen from the front: a curved face. Its front line, halfway between the ends'
+    // centres (where the setup placed the part), 10 mm towards the eye.
+    let (_, a) = view.offered_facet(0).unwrap();
+    let (_, b) = view.offered_facet(1).unwrap();
+    let side = view
+        .screen_pos([
+            (a[0] + b[0]) / 2.0,
+            (a[1] + b[1]) / 2.0 - 10.0,
+            (a[2] + b[2]) / 2.0,
+        ])
+        .unwrap();
+    assert_eq!(view.face_at(side), FacePick::NotOffered);
+    Script::new(&mut h).click_at("click the side", side, egui::Modifiers::NONE);
+    assert_eq!(ran_since(&h, from), []);
+    assert_eq!(
+        h.state().lay_flat_mode().and_then(|m| m.note.as_deref()),
+        Some("That is a curved face, never laid down: click a lit face")
+    );
 }
 
 /// M2g.7: an open box (a 40 × 30 × 20 tray without its lid) has no volume centroid: the banner
