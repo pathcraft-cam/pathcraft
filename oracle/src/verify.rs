@@ -831,6 +831,11 @@ fn finish(col: Collector, per_file: Vec<(String, f64, u64)>, metrics: Metrics) -
         })
         .collect();
     let (pass, findings, counts) = col.finish();
+    let blind_spot = if metrics.tri_dexel {
+        crate::report::BLIND_SPOT_TRI_DEXEL
+    } else {
+        BLIND_SPOT
+    };
     Report {
         pass,
         findings,
@@ -838,13 +843,15 @@ fn finish(col: Collector, per_file: Vec<(String, f64, u64)>, metrics: Metrics) -
         files,
         metrics,
         engagement: None,
-        blind_spot: BLIND_SPOT,
+        blind_spot,
     }
 }
 
 fn empty_metrics(cell: f64) -> Metrics {
     Metrics {
         coverage_pct: 0.0,
+        coverage_by_face: Vec::new(),
+        tri_dexel: false,
         removed_volume_mm3: 0.0,
         max_gouge_mm: 0.0,
         max_leftover_mm: 0.0,
@@ -1093,6 +1100,19 @@ impl<'a> Run<'a> {
                 format!(
                     "the ignore regions have {vertices} points, more than {}",
                     crate::input::MAX_IGNORE_VERTICES
+                ),
+            );
+            ok = false;
+        }
+        if let Some(ids) = &e.faces
+            && ids.len() != input.part.triangle_count()
+        {
+            bad(
+                col,
+                format!(
+                    "the faces name {} triangles, the part has {}",
+                    ids.len(),
+                    input.part.triangle_count()
                 ),
             );
             ok = false;
@@ -3291,6 +3311,97 @@ impl<'a> Run<'a> {
         false
     }
 
+    /// Step 4 on a rotary setup's tri-dexel rays (M6.8, D68; `crate::ray_judge`): gouge,
+    /// leftover and coverage, per face of the part. There is no achievable surface on this path
+    /// (an open item): leftover is judged against part + allowance alone, so material a cutter
+    /// cannot reach in an inside corner is reported as leftover, a warning, never hidden.
+    fn compare_rotary(&self, rot: &RotaryRun, col: &mut Collector, met: &mut Metrics) {
+        met.cell_mm = rot.tdx.grid.cell;
+        met.cell_coarsened = rot.tdx.coarsened;
+        met.grid_cells = rot.tdx.rays() as u64;
+        met.removed_volume_mm3 = rot.removed;
+        met.tri_dexel = true;
+        met.achievable_surface = false;
+        // An open part has no inside: `part_not_closed` has blocked already.
+        let Some(ex) = &self.exact else { return };
+        let e = &self.input.expect;
+        let faces = crate::ray_judge::Faces::new(&self.input.part, e.faces.as_deref());
+        let lim = crate::ray_judge::Limits {
+            gouge: self.tol.gouge_mm,
+            slack: e.scallop_max + self.tol.leftover_mm,
+            allowance: e.allowance_xy.max(e.allowance_z),
+        };
+        let j = crate::ray_judge::judge(&rot.tdx, &self.input.stock, ex.bvh(), faces.as_ref(), lim);
+        if let Some((d, p)) = j.gouge {
+            met.max_gouge_mm = met.max_gouge_mm.max(d);
+            col.push(
+                Finding::new(
+                    code::GOUGE,
+                    Severity::Block,
+                    format!(
+                        "the final stock lies {d} mm inside the part on {} rays",
+                        j.gouged_rays
+                    ),
+                )
+                .point(p.x, p.y, p.z)
+                .value(d)
+                .limit(self.tol.gouge_mm)
+                .detail("tri-dexel"),
+            );
+        }
+        let (mut samples, mut covered) = (0u64, 0u64);
+        let mut scallop = 0.0f64;
+        for (&face, t) in &j.faces {
+            samples += t.samples;
+            covered += t.covered;
+            scallop = scallop.max(t.scallop);
+            if faces.is_some() {
+                met.coverage_by_face.push(crate::report::FaceCoverage {
+                    face,
+                    coverage_pct: if t.samples > 0 {
+                        100.0 * t.covered as f64 / t.samples as f64
+                    } else {
+                        100.0
+                    },
+                    samples: t.samples,
+                });
+            }
+            if let Some((excess, p)) = t.worst {
+                met.max_leftover_mm = met.max_leftover_mm.max(excess);
+                let on = if faces.is_some() {
+                    format!(" on face {face}")
+                } else {
+                    String::new()
+                };
+                col.push(
+                    Finding::new(
+                        code::UNEXPECTED_LEFTOVER,
+                        Severity::Warn,
+                        format!(
+                            "unexpected leftover{on}: {} of {} stretches along the rays, up to {excess} mm above the target",
+                            t.leftover, t.samples
+                        ),
+                    )
+                    .point(p.x, p.y, p.z)
+                    .value(excess)
+                    .detail(format!("rays={}", t.leftover)),
+                );
+            }
+        }
+        met.coverage_pct = if samples > 0 {
+            100.0 * covered as f64 / samples as f64
+        } else {
+            100.0
+        };
+        if self
+            .tools
+            .values()
+            .any(|t| matches!(t.shape, CutterShape::Ball { .. } | CutterShape::Bull { .. }))
+        {
+            met.scallop_mm = Some(scallop);
+        }
+    }
+
     /// Step 4: final stock against part + allowance and the achievable surface; the metrics.
     /// `Err(Cancelled)` at a checkpoint that finds the token set.
     fn compare(&self, col: &mut Collector, profile_work: u64) -> Result<Metrics, Cancelled> {
@@ -3302,18 +3413,7 @@ impl<'a> Run<'a> {
         met.part_closed = self.part_closed;
         met.fk_subdivision_mm = self.fk_bound;
         if let Some(rot) = &self.rotary {
-            // The rotary setup's stock (M6.8, D68): its rays; leftover and coverage on them are
-            // judged with the rest of the package, and refused by name until then (rule 2).
-            met.cell_mm = rot.tdx.grid.cell;
-            met.cell_coarsened = rot.tdx.coarsened;
-            met.grid_cells = rot.tdx.rays() as u64;
-            met.removed_volume_mm3 = rot.removed;
-            col.push(Finding::new(
-                code::UNSUPPORTED,
-                Severity::Block,
-                "the leftover and coverage of a rotary setup are not judged yet (M6.8, on the \
-                 tri-dexel rays)",
-            ));
+            self.compare_rotary(rot, col, &mut met);
             return Ok(met);
         }
         let Some(hm) = &self.hm else { return Ok(met) };

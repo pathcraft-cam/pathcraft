@@ -90,6 +90,10 @@ pub struct Expectations {
     pub rapid_policy: RapidPolicy,
     /// Regions whose leftover the job declares acceptable; reported as metrics, never hidden.
     pub ignore_regions: Vec<IgnoreRegion>,
+    /// The face of each of `part`'s triangles (M6.8): a rotary setup's coverage and leftover
+    /// are reported per face (oracle.md §2 step 4, "On the tri-dexel rays"). `None`: the part is
+    /// one face.
+    pub faces: Option<Vec<u32>>,
 }
 
 /// The clearance surface (architecture §12).

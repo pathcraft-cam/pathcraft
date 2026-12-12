@@ -345,32 +345,7 @@ impl TriDexel {
     fn fill(&mut self, shape: &StockShape) {
         let (min, max) = (self.lo, self.hi);
         let g = self.grid;
-        let span = |d: Vec3, o: Vec3| -> [f32; 2] {
-            match *shape {
-                StockShape::Box { .. } => {
-                    let inside = |v: f64, a: f64, b: f64| (a..=b).contains(&v);
-                    if d.z != 0.0 {
-                        if inside(o.x, min.x, max.x) && inside(o.y, min.y, max.y) {
-                            return [min.z as f32, max.z as f32];
-                        }
-                    } else if d.x != 0.0 {
-                        if inside(o.y, min.y, max.y) && inside(o.z, min.z, max.z) {
-                            return [min.x as f32, max.x as f32];
-                        }
-                    } else if inside(o.x, min.x, max.x) && inside(o.z, min.z, max.z) {
-                        return [min.y as f32, max.y as f32];
-                    }
-                    EMPTY
-                }
-                StockShape::Cylinder {
-                    base,
-                    axis,
-                    radius,
-                    length,
-                } => tilted::line_cylinder(o, d, base, axis.get(), radius, length)
-                    .map_or(EMPTY, |(a, b)| [a as f32, b as f32]),
-            }
-        };
+        let span = |d: Vec3, o: Vec3| start_span(shape, min, max, d, o);
         let (ex, ey, ez) = (
             Vec3::new(1.0, 0.0, 0.0),
             Vec3::new(0.0, 1.0, 0.0),
@@ -682,6 +657,33 @@ impl TriDexel {
         }
     }
 
+    /// Every ray with material at the start (M6.8): its family (0 Z, 1 X, 2 Y), the ray, the
+    /// material it held at the start of `shape` (the stock this model was built for) and the
+    /// material it holds now, both sorted along it.
+    pub(crate) fn each_material(
+        &self,
+        shape: &StockShape,
+        mut f: impl FnMut(usize, &Ray, [f32; 2], &[[f32; 2]]),
+    ) {
+        let (lo, hi) = (self.lo, self.hi);
+        let mut rays: Vec<(usize, usize, Ray)> = Vec::new();
+        self.each_ray(lo, hi, |fam, n, r| rays.push((fam, n, r)));
+        let mut now: Vec<[f32; 2]> = Vec::new();
+        for (fam, n, ray) in rays {
+            let start = start_span(shape, lo, hi, ray.d, ray.o);
+            if start[0] > start[1] {
+                continue;
+            }
+            let rays = match fam {
+                0 => &self.z,
+                1 => &self.x,
+                _ => &self.y,
+            };
+            rays.read(n, &mut now);
+            f(fam, &ray, start, &now);
+        }
+    }
+
     fn family(&mut self, fam: usize) -> &mut Rays {
         match fam {
             0 => &mut self.z,
@@ -990,6 +992,35 @@ impl TriDexel {
     /// The stock's top `z` (the box's).
     pub fn stock_top(&self) -> f64 {
         self.top
+    }
+}
+
+/// The material a ray `o + s·d` (`d` a lattice direction) holds at the start: the stock box
+/// `[min, max]`'s extent along it, or its chord through the cylinder.
+fn start_span(shape: &StockShape, min: Vec3, max: Vec3, d: Vec3, o: Vec3) -> [f32; 2] {
+    match *shape {
+        StockShape::Box { .. } => {
+            let inside = |v: f64, a: f64, b: f64| (a..=b).contains(&v);
+            if d.z != 0.0 {
+                if inside(o.x, min.x, max.x) && inside(o.y, min.y, max.y) {
+                    return [min.z as f32, max.z as f32];
+                }
+            } else if d.x != 0.0 {
+                if inside(o.y, min.y, max.y) && inside(o.z, min.z, max.z) {
+                    return [min.x as f32, max.x as f32];
+                }
+            } else if inside(o.x, min.x, max.x) && inside(o.z, min.z, max.z) {
+                return [min.y as f32, max.y as f32];
+            }
+            EMPTY
+        }
+        StockShape::Cylinder {
+            base,
+            axis,
+            radius,
+            length,
+        } => tilted::line_cylinder(o, d, base, axis.get(), radius, length)
+            .map_or(EMPTY, |(a, b)| [a as f32, b as f32]),
     }
 }
 

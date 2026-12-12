@@ -43,6 +43,7 @@ pub mod laser;
 pub mod par;
 mod play;
 pub mod profile;
+mod ray_judge;
 pub mod ray_sweep;
 mod report;
 mod rotary;

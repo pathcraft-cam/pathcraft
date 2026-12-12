@@ -20,7 +20,6 @@ use pathcraft_oracle::Clearance;
 use pathcraft_oracle::FixtureFrame;
 use pathcraft_oracle::KeepOut;
 use pathcraft_oracle::Report;
-use pathcraft_oracle::Severity;
 use pathcraft_oracle::code;
 use pathcraft_oracle::verify;
 
@@ -106,15 +105,10 @@ fn run(body: &[&str], inp: &pathcraft_oracle::VerifyInput) -> (Report, Vec<Strin
     (verify(&text(&l), inp), l)
 }
 
-/// No block but the refusal of the leftover and coverage judging on the tri-dexel rays, which
-/// lands with the rest of M6.8.
+/// The report passes (kept as a helper: the tests read it as they did while the leftover and
+/// coverage judging on the rays was still refused).
 fn passes(r: &Report) -> bool {
-    r.findings.iter().all(|f| {
-        f.severity != Severity::Block
-            || (f.code == code::UNSUPPORTED
-                && f.message
-                    .contains("leftover and coverage of a rotary setup"))
-    })
+    r.pass
 }
 
 /// The one finding of `code` at the line `at` (there may be others elsewhere).

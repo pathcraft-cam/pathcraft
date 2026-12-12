@@ -657,6 +657,31 @@ pub trait HeightField: StockModel {
      (`reference::tabs`, D47), which rebuilds each profile's tool-centre loops from the job and
      the placement rule of architecture §3, and the engine passes them as `Tab` regions with
      the tab's top.
+4a. **On the tri-dexel rays** (a rotary setup, M6.8, D68; `oracle/src/ray_judge.rs`, tests
+   `oracle/tests/rotary_judging.rs`). Every ray of the three directions knows the material it
+   held at the start, the material it holds now and, from the part's crossings
+   (`Bvh::column_material`, `Bvh::line_material`), the part along it. Material removed where the
+   part is (start ∖ now ∩ part) is a gouge when its largest distance to the part's surface
+   exceeds `tol.gouge` (`gouge`, detail "tri-dexel", in the final stock and so at no line; the
+   exact check reports each move). Material left outside the part (now ∖ part) is leftover by
+   its largest distance to the part's surface less the allowance: D54's measure normal to the
+   surface, in three dimensions. The largest distance along a stretch is certified by
+   Piyavskii's method (the distance is 1-Lipschitz along a line), to a quarter of the
+   tolerance it is compared with, at most 4000 evaluations. **Coverage** is measured at the
+   part's surface: each stretch of the start outside the part that meets the part where a ray
+   crosses its surface is one sample, covered when nothing of it is left by more than
+   `scallop_max + tol.leftover`; a ray samples only the faces it crosses (the top of a part by
+   the Z rays alone, as the heightmap's columns sample it), and a stretch that meets no part
+   (waste stock) is judged for leftover but is no sample. A stretch belongs to the face nearest
+   its end at the part (`Expectations::faces`, a face per triangle; without it the part is one
+   face): `coverage_by_face` gives each face's share, and `unexpected_leftover` is reported per
+   face with its worst point. There is no achievable surface on this path yet (open): leftover
+   is judged against part + allowance, so material a cutter cannot reach in an inside corner is
+   reported as leftover, a warning. On a part whose stock lies above its top alone, the rays
+   and the heightmap agree: both cover it or both miss it, the same exact gouges and rapid
+   findings line for line, the worst leftover and the deepest gouge within one cell (the
+   agreement test; its bounds are proposed in M6.8 for the owner). The report states the
+   tri-dexel's blind spot instead of the heightmap's (`metrics.tri_dexel`).
 4b. **Parts held by tabs** (issue #335). A job that declares profile tabs wants the parts beside
    them still joined to the stock when the program ends; a part cut free is thrown at the tool.
    The check reads the
@@ -697,7 +722,7 @@ pub trait HeightField: StockModel {
    |---|---|---|
    | **block** | The program fails. `job.run` returns the error `verification_failed` with every finding as a diagnostic, and writes no file (architecture §13). | `parse_error` and `unsupported_construct` (step 1), `unsupported_axis_mode`, `unsupported` (a construct or input this build cannot judge yet: keep-down rapids, an arc of too many chords, a machine-frame fixture without `wcs_origin`, a stock that needs more cells than the cap even at the coarsest cell size), `invalid_input` (malformed oracle input: non-finite limits, bad tool data or another cutter kind (§1), stock coordinates too large for the grid), `preamble`, `feed_limit`, `rpm_limit`, `feed_missing` (feed move without F), `unknown_tool`, `envelope`, `start_unknown`, `rapid_contact`, `rapid_clearance`, `shank_contact`, `fixture_contact`, `spindle_off_cut`, `ramp_angle`, `gouge` (either finder), `part_not_closed`, `arc_tolerance` (the machine's stated controller arc tolerance is above `tol.gouge`, or an arc for a controller that cuts arcs as line segments and a machine that states none, D94); for a laser program (§2b) `beam_on_rapid`, `beam_on_at_end`, `power_limit`, `head_contact`, `burn_outside` |
    | **warn** | The file is written. The warning stays visible until the job changes and can be acknowledged, not hidden (architecture §9.1). | `unexpected_leftover` (each region with location, area and max height), `engagement_over_target` (step 3c, D71), `envelope_span_only` (no `wcs_origin`), `grid_coarsened` (by the cell cap, §3, or an engraving region past its bounds, step 4), `gcode_warning` (a parser warning not listed in step 1, with its code), `part_not_held` (step 4b), `unburnt` (laser, §2b) |
-   | **metric** | A number in the report; the corpus compares it with its floors (§5). | coverage, removed volume, max leftover, the radial engagement per operation (step 3c), measured scallop (`scallop_mm`: the highest stock above its target among the cells counted as covered outside ignore regions, normal to the part's surface; reported for programs with a ball or bull-nose cutter), `ignored_leftover` (leftover in a declared `ignore_region`, with its area), resolution and error bounds, the blind-spot statement, runtime; for a laser program `laser_coverage_pct` and `laser_off_track_mm` (§2b) |
+   | **metric** | A number in the report; the corpus compares it with its floors (§5). | coverage, removed volume, max leftover, the radial engagement per operation (step 3c), measured scallop (`scallop_mm`: the highest stock above its target among the cells counted as covered outside ignore regions, normal to the part's surface; reported for programs with a ball or bull-nose cutter), `ignored_leftover` (leftover in a declared `ignore_region`, with its area), `coverage_by_face` (a rotary setup's coverage per face, step 4a), resolution and error bounds, the blind-spot statement, runtime; for a laser program `laser_coverage_pct` and `laser_off_track_mm` (§2b) |
 
    Leftover is not a safety finding on its own: material that one file leaves and the next one
    hits is a `rapid_contact`, `shank_contact` or `gouge`, because a split job is verified as one

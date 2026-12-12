@@ -1441,6 +1441,8 @@ pub(crate) fn verify_input(
             } else {
                 tab_regions(loaded, setup, context, parts)?
             },
+            // M6.14 sets it for a rotary setup's part.
+            faces: None,
         },
         resolution: pathcraft_oracle::Resolution::owner(&tolerances),
         start: start.p,

@@ -593,6 +593,7 @@ fn verify_two_close_parts(tab_z: &dyn Fn(usize) -> f64) -> pathcraft_oracle::Rep
             clearance: o::Clearance::Plane { z: 5.0 },
             rapid_policy: o::RapidPolicy::Retract,
             ignore_regions: ignore,
+            faces: None,
         },
         resolution: o::Resolution::owner(&o::Tolerances::owner().unwrap()),
         start: pathcraft_geom::Vec3::new(0.0, 0.0, 5.0),

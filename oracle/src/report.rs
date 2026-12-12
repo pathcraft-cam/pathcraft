@@ -167,8 +167,17 @@ pub struct FileReport {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Metrics {
     /// Share of the initial stock cells whose final height is within tolerance of the target
-    /// (no gouge, no unexpected leftover), in %.
+    /// (no gouge, no unexpected leftover), in %. On the tri-dexel rays of a rotary setup
+    /// (M6.8): the share of the stretches of the start outside the part that are covered.
     pub coverage_pct: f64,
+    /// A rotary setup's coverage per face of its part (M6.8; `Expectations::faces`); omitted
+    /// when the part has no faces or the setup is judged on the heightmap.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub coverage_by_face: Vec<FaceCoverage>,
+    /// Judged on the tri-dexel rays (a rotary setup, M6.8, D68) rather than the heightmap;
+    /// omitted when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub tri_dexel: bool,
     pub removed_volume_mm3: f64,
     /// Deepest gouge of either finder (mm), 0 when none.
     pub max_gouge_mm: f64,
@@ -226,9 +235,22 @@ pub struct Metrics {
     pub runtime_ms: Option<f64>,
 }
 
+/// One face's coverage on the tri-dexel rays (M6.8).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FaceCoverage {
+    pub face: u32,
+    pub coverage_pct: f64,
+    /// The stretches of the start outside the part that belong to the face.
+    pub samples: u64,
+}
+
 fn is_zero(n: &u64) -> bool {
     *n == 0
 }
+
+/// The tri-dexel's blind spot, stated in the report of a rotary setup (M6.8).
+pub const BLIND_SPOT_TRI_DEXEL: &str = "Tri-dexel blind spot: a defect that no ray of the three \
+    directions crosses is not seen; the rays stand one cell apart in each direction.";
 
 /// The heightmap's blind spot, stated in every report (oracle.md §2, step 3).
 pub const BLIND_SPOT: &str = "Heightmap blind spot: a defect that contains no cell centre is \

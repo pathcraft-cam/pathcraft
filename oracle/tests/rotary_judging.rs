@@ -19,7 +19,6 @@ use pathcraft_oracle::Clearance;
 use pathcraft_oracle::FixtureFrame;
 use pathcraft_oracle::KeepOut;
 use pathcraft_oracle::Report;
-use pathcraft_oracle::Severity;
 use pathcraft_oracle::StockShape;
 use pathcraft_oracle::code;
 use pathcraft_oracle::verify;
@@ -78,15 +77,10 @@ fn bar() -> pathcraft_oracle::VerifyInput {
     inp
 }
 
-/// No block but the refusal of the leftover and coverage judging on the rays, which lands with
-/// the rest of M6.8.
+/// The report passes (kept as a helper: the tests read it as they did while the leftover and
+/// coverage judging on the rays was still refused).
 fn passes(r: &Report) -> bool {
-    r.findings.iter().all(|f| {
-        f.severity != Severity::Block
-            || (f.code == code::UNSUPPORTED
-                && f.message
-                    .contains("leftover and coverage of a rotary setup"))
-    })
+    r.pass
 }
 
 /// One face at the current index: a zigzag at the machine's `z` across the bar, from beside
@@ -169,7 +163,21 @@ fn a_gouge_at_a_turned_index_is_found_at_its_line() {
     let l = program(&faces(&[(90.0, 7.5)]));
     let r = verify(&text(&l), &bar());
     assert!(!r.pass);
-    let g: Vec<_> = r.with_code(code::GOUGE).collect();
+    // The rays find it too, in the final stock (no move to blame: line 0).
+    let rays: Vec<_> = r
+        .with_code(code::GOUGE)
+        .filter(|f| f.detail.as_deref() == Some("tri-dexel"))
+        .collect();
+    assert_eq!(rays.len(), 1, "{:?}", blocks(&r));
+    assert!(
+        (rays[0].value.expect("a depth") - 0.5).abs() < 0.01,
+        "{:?}",
+        rays[0]
+    );
+    let g: Vec<_> = r
+        .with_code(code::GOUGE)
+        .filter(|f| f.detail.as_deref() != Some("tri-dexel"))
+        .collect();
     assert!(!g.is_empty(), "{:?}", blocks(&r));
     let first = g.iter().map(|f| f.line).min().expect("a line");
     assert_eq!(
@@ -288,4 +296,225 @@ fn cylinder_stock_is_cut_at_a_turned_index() {
     let want = seg * 40.0;
     let removed = r.metrics.removed_volume_mm3;
     assert!((removed - want).abs() < 0.15 * want, "{removed} vs {want}");
+}
+
+/// The part's six faces (`box_mesh`: 0–1 bottom, 2–3 top, 4–5 y = −8, 6–7 y = +8, 8–9 x = 0,
+/// 10–11 x = 40), each its own face.
+fn six_faces() -> Option<Vec<u32>> {
+    Some((0..12u32).map(|t| t / 2).collect())
+}
+
+/// Coverage per face (M6.8): the four long faces of the square bar faced at 0, 90, 180 and 270
+/// degrees are covered; leave out the face at 270 and that face alone is reported, with its
+/// leftover, and its coverage drops.
+#[test]
+fn coverage_is_reported_per_face() {
+    let mut inp = bar();
+    inp.expect.faces = six_faces();
+    let all = program(&faces(&[
+        (0.0, 8.0),
+        (90.0, 8.0),
+        (180.0, 8.0),
+        (270.0, 8.0),
+    ]));
+    let r = verify(&text(&all), &inp);
+    assert!(r.pass, "{:?}", blocks(&r));
+    assert!(r.metrics.tri_dexel);
+    assert!(r.blind_spot.starts_with("Tri-dexel"));
+    let long: Vec<_> = r
+        .metrics
+        .coverage_by_face
+        .iter()
+        .filter(|f| f.face < 4)
+        .collect();
+    assert_eq!(long.len(), 4, "{:?}", r.metrics.coverage_by_face);
+    for f in &long {
+        assert!(f.coverage_pct >= 99.5, "{f:?}");
+    }
+    assert_eq!(r.count(code::UNEXPECTED_LEFTOVER), 0, "{:?}", r.findings);
+    let three = program(&faces(&[(0.0, 8.0), (90.0, 8.0), (180.0, 8.0)]));
+    let r = verify(&text(&three), &inp);
+    assert!(r.pass, "{:?}", blocks(&r));
+    let left: Vec<_> = r.with_code(code::UNEXPECTED_LEFTOVER).collect();
+    assert_eq!(left.len(), 1, "{:?}", r.findings);
+    let low: Vec<_> = r
+        .metrics
+        .coverage_by_face
+        .iter()
+        .filter(|f| f.coverage_pct < 99.5)
+        .collect();
+    assert_eq!(low.len(), 1, "{:?}", r.metrics.coverage_by_face);
+    assert!(
+        left[0].message.contains(&format!("face {}", low[0].face)),
+        "{}",
+        left[0].message
+    );
+    assert!(
+        (left[0].value.expect("an excess") - 2.0).abs() < 0.05,
+        "{:?}",
+        left[0]
+    );
+}
+
+/// A faces list that does not fit the part is `invalid_input`.
+#[test]
+fn faces_that_do_not_fit_the_part_are_invalid_input() {
+    let mut inp = bar();
+    inp.expect.faces = Some(vec![0; 11]);
+    let r = verify(&text(&program(&[])), &inp);
+    assert_eq!(r.count(code::INVALID_INPUT), 1, "{:?}", blocks(&r));
+}
+
+/// Agreement with the heightmap where the two can be compared exactly (oracle.md §2 step 4,
+/// "On the tri-dexel rays"): a bar whose only stock is a slab on top, faced at A = 0, judged as
+/// a rotary setup on the rays and as a table setup on the heightmap. Both cover it fully, or
+/// both miss it when the facing stops 0.05 mm high (past `scallop_max + tol.leftover`), with the
+/// same worst leftover within one cell; the exact check's gouges and the rapid findings are the
+/// same, line for line.
+#[test]
+fn the_rays_agree_with_the_heightmap_on_a_top_slab() {
+    let part = box_mesh(v(0.0, -8.0, -8.0), v(40.0, 8.0, 8.0));
+    let rotary = |z: f64| {
+        let mut inp = bar();
+        inp.part = part.clone();
+        inp.stock = StockShape::Box {
+            min: v(0.0, -8.0, -8.0),
+            max: v(40.0, 8.0, 10.0),
+        };
+        let l = program(&faces(&[(0.0, z)]));
+        verify(&text(&l), &inp)
+    };
+    let table = |z: f64| {
+        let mut inp = input(part.clone(), v(0.0, -8.0, -8.0), v(40.0, 8.0, 10.0));
+        inp.resolution.cell = 0.25;
+        inp.start = v(0.0, 0.0, 30.0);
+        inp.expect.clearance = Clearance::Plane { z: 20.0 };
+        let mut l: Vec<String> = [
+            "(PathCraft rotary judging test)",
+            "G21",
+            "G17 G90 G91.1 G94",
+            "G40 G80 G49",
+            "G54",
+            "G0 Z30",
+            "M3 S18000",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        l.extend(face(z));
+        l.extend(["G0 Z30", "M5", "M9", "M30"].iter().map(|s| s.to_string()));
+        verify(&text(&l), &inp)
+    };
+    for z in [8.0, 8.05, 7.8] {
+        let (rot, tab) = (rotary(z), table(z));
+        let key = |r: &Report, c: &str| -> Vec<(usize, String)> {
+            r.with_code(c)
+                .filter(|f| {
+                    f.detail.as_deref() == Some("exact")
+                        || f.detail.as_deref() == Some("exact, turned")
+                        || c != code::GOUGE
+                })
+                .map(|f| (f.line, f.code.to_string()))
+                .collect()
+        };
+        // The table program has neither the preamble's `G0 A0` nor the index's own `G0 A0.000`:
+        // its lines are two before the rotary program's.
+        let shift = |v: Vec<(usize, String)>| -> Vec<(usize, String)> {
+            v.into_iter().map(|(l, c)| (l - 2, c)).collect()
+        };
+        for c in [code::GOUGE, code::RAPID_CONTACT, code::RAPID_CLEARANCE] {
+            assert_eq!(shift(key(&rot, c)), key(&tab, c), "z = {z}, {c}");
+        }
+        if z >= 8.0 {
+            assert!(
+                (rot.metrics.coverage_pct - tab.metrics.coverage_pct).abs() < 0.5,
+                "z = {z}: {} vs {}",
+                rot.metrics.coverage_pct,
+                tab.metrics.coverage_pct
+            );
+            assert!(
+                (rot.metrics.max_leftover_mm - tab.metrics.max_leftover_mm).abs() <= 0.25,
+                "z = {z}: {} vs {}",
+                rot.metrics.max_leftover_mm,
+                tab.metrics.max_leftover_mm
+            );
+        } else {
+            assert!(rot.count(code::GOUGE) > 0 && tab.count(code::GOUGE) > 0);
+            assert!(
+                (rot.metrics.max_gouge_mm - tab.metrics.max_gouge_mm).abs() <= 0.25,
+                "z = {z}: {} vs {}",
+                rot.metrics.max_gouge_mm,
+                tab.metrics.max_gouge_mm
+            );
+        }
+    }
+}
+
+/// A hexagonal prism along X, its flats `d` from the axis, from x = 0 to `len`: faces 0–5 its
+/// sides (the side between the corners at 60k° and 60(k+1)°), 6 and 7 its ends.
+fn hex_bar(d: f64, len: f64) -> (pathcraft_mesh::Mesh, Vec<u32>) {
+    let r = d * 2.0 / 3.0f64.sqrt();
+    let h = 3.0f64.sqrt() / 2.0;
+    let corner = [
+        (1.0, 0.0),
+        (0.5, h),
+        (-0.5, h),
+        (-1.0, 0.0),
+        (-0.5, -h),
+        (0.5, -h),
+    ];
+    let mut verts = Vec::new();
+    for x in [0.0, len] {
+        for (c, s) in corner {
+            verts.push(v(x, r * c, r * s));
+        }
+    }
+    let mut tris = Vec::new();
+    let mut ids = Vec::new();
+    for k in 0..6u32 {
+        let k1 = (k + 1) % 6;
+        tris.push([k, k1, 6 + k1]);
+        tris.push([k, 6 + k1, 6 + k]);
+        ids.extend([k, k]);
+    }
+    for k in 1..5u32 {
+        tris.push([0, k + 1, k]);
+        ids.push(6);
+        tris.push([6, 6 + k, 6 + k + 1]);
+        ids.push(7);
+    }
+    (
+        pathcraft_mesh::Mesh::new(verts, tris).expect("a closed prism"),
+        ids,
+    )
+}
+
+/// The exit row's part in small (roadmap M6, M6.18): a hex bar from round stock, faced at six
+/// 60° indices down to its flats, covered on every side face (≥ 99.5 %), without a block.
+#[test]
+fn a_hex_bar_from_round_stock_is_covered_on_every_face() {
+    let (part, ids) = hex_bar(8.0, 40.0);
+    let mut inp = bar();
+    inp.part = part;
+    inp.expect.faces = Some(ids);
+    inp.stock = StockShape::Cylinder {
+        base: v(0.0, 0.0, 0.0),
+        axis: UnitVec3::X,
+        radius: 10.0,
+        length: 40.0,
+    };
+    let indices: Vec<(f64, f64)> = (0..6).map(|k| (60.0 * k as f64, 8.0)).collect();
+    let l = program(&faces(&indices));
+    let r = verify(&text(&l), &inp);
+    assert!(r.pass, "{:?}", blocks(&r));
+    let sides: Vec<_> = r
+        .metrics
+        .coverage_by_face
+        .iter()
+        .filter(|f| f.face < 6)
+        .collect();
+    assert_eq!(sides.len(), 6, "{:?}", r.metrics.coverage_by_face);
+    for f in sides {
+        assert!(f.coverage_pct >= 99.5 && f.samples > 0, "{f:?}");
+    }
 }
