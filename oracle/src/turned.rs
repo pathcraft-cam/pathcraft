@@ -123,46 +123,69 @@ pub(crate) struct Turned {
     pub fixtures: Vec<(usize, ExactPart)>,
 }
 
-/// The turned frames, by tool axis (its exact bits), newest last.
-#[derive(Debug, Clone, Default)]
+/// The turned frames, by tool axis (its exact bits), newest last. The cache holds what every
+/// frame is built from, the part (when closed) and the workpiece-frame boxes, so a frame is
+/// found by its axis alone and none can lack what another holds.
+#[derive(Debug, Clone)]
 pub(crate) struct TurnedCache {
+    part: Option<Mesh>,
+    /// `(fixture index, min, max)` per workpiece-frame fixture.
+    fixtures: Vec<(usize, Vec3, Vec3)>,
     items: Vec<Turned>,
 }
 
 impl TurnedCache {
-    /// The frame where `axis` is +Z, built on first use: `part` (when closed) and the boxes
-    /// `fixtures` `(index, min, max)` turned. It is found by the axis alone, so every caller
-    /// passes the same part and fixtures.
-    pub fn get(
-        &mut self,
-        axis: UnitVec3,
-        part: Option<&Mesh>,
-        fixtures: &[(usize, Vec3, Vec3)],
-    ) -> Option<&Turned> {
+    /// A cache for `part` (`None` when it is not closed: no exact check) and the boxes
+    /// `fixtures`.
+    pub fn new(part: Option<Mesh>, fixtures: Vec<(usize, Vec3, Vec3)>) -> Self {
+        TurnedCache {
+            part,
+            fixtures,
+            items: Vec::new(),
+        }
+    }
+
+    /// The frame where `axis` is +Z, built on first use. `Err` names what could not be turned
+    /// (a mesh the rotation makes invalid), never a frame without it: a frame's part is present
+    /// exactly when the cache holds one, and it holds every fixture.
+    pub fn get(&mut self, axis: UnitVec3) -> Result<&Turned, String> {
         if let Some(i) = self.items.iter().position(|t| t.axis == axis) {
             let t = self.items.remove(i);
             self.items.push(t);
         } else {
             let turn = Turn::to_z(axis.get());
             let solid = |m: &Mesh| turn.mesh(m).map(|tm| ExactPart::new(&tm));
-            let t = Turned {
-                axis,
-                turn,
-                part: part.and_then(solid),
-                fixtures: fixtures
-                    .iter()
-                    .filter_map(|&(i, lo, hi)| {
-                        box_mesh(lo, hi).as_ref().and_then(solid).map(|s| (i, s))
-                    })
-                    .collect(),
+            let part = match &self.part {
+                Some(m) => Some(solid(m).ok_or_else(|| {
+                    "the part cannot be turned to the tool axis for the exact check".to_owned()
+                })?),
+                None => None,
             };
+            let mut fixtures = Vec::new();
+            for &(i, lo, hi) in &self.fixtures {
+                let s = box_mesh(lo, hi)
+                    .as_ref()
+                    .and_then(solid)
+                    .ok_or_else(|| format!("fixture {i} cannot be turned to the tool axis"))?;
+                fixtures.push((i, s));
+            }
             if self.items.len() >= CACHE {
                 self.items.remove(0);
             }
-            self.items.push(t);
+            self.items.push(Turned {
+                axis,
+                turn,
+                part,
+                fixtures,
+            });
         }
-        // Just pushed or moved to the end.
-        self.items.last()
+        let t = self
+            .items
+            .last()
+            .ok_or_else(|| "no turned frame (internal)".to_owned())?;
+        debug_assert_eq!(t.part.is_some(), self.part.is_some());
+        debug_assert_eq!(t.fixtures.len(), self.fixtures.len());
+        Ok(t)
     }
 }
 
@@ -189,5 +212,33 @@ mod tests {
             assert!((t.back(t.apply(p)) - p).length() < 1e-13, "{u}");
             assert!((t.apply(p).length() - p.length()).abs() < 1e-13, "{u}");
         }
+    }
+
+    /// Every frame holds the part and every fixture whatever axis built it first: the frame
+    /// cannot be found without them (a frame built for the fixtures alone once hid the part).
+    #[test]
+    fn every_frame_holds_the_part_and_the_fixtures() {
+        let part = box_mesh(Vec3::new(0.0, -8.0, -8.0), Vec3::new(40.0, 8.0, 8.0));
+        let boxes = vec![(
+            0,
+            Vec3::new(50.0, -12.0, -12.0),
+            Vec3::new(53.0, 12.0, 12.0),
+        )];
+        let mut c = TurnedCache::new(part, boxes);
+        let r2 = std::f64::consts::FRAC_1_SQRT_2;
+        let axes = [
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, r2, r2),
+            Vec3::new(0.0, 0.0, 1.0),
+        ];
+        for u in axes {
+            let u = UnitVec3::new(u).expect("a unit axis");
+            let t = c.get(u).expect("a frame");
+            assert!(t.part.is_some() && t.fixtures.len() == 1, "{u:?}");
+        }
+        let mut none = TurnedCache::new(None, Vec::new());
+        let t = none.get(UnitVec3::Z).expect("a frame");
+        assert!(t.part.is_none() && t.fixtures.is_empty());
     }
 }

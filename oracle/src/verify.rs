@@ -1325,7 +1325,19 @@ impl<'a> Run<'a> {
                     }
                     Some(RotaryRun {
                         tdx,
-                        turned: TurnedCache::default(),
+                        turned: TurnedCache::new(
+                            part_closed.then(|| input.part.clone()),
+                            obstacles
+                                .iter()
+                                .filter(|o| {
+                                    input
+                                        .fixtures
+                                        .get(o.index)
+                                        .is_some_and(|f| f.frame == FixtureFrame::Workpiece)
+                                })
+                                .map(|o| (o.index, o.min, o.max))
+                                .collect(),
+                        ),
                         removed: 0.0,
                     })
                 }
@@ -2733,11 +2745,13 @@ impl<'a> Run<'a> {
         if boxes.is_empty() {
             return;
         }
-        // The frame is cached by axis alone, so it is always built with the part too.
-        let part = self.exact.is_some().then_some(&self.input.part);
         let Some(rot) = &mut self.rotary else { return };
-        let Some(t) = rot.turned.get(u, part, &boxes) else {
-            return;
+        let t = match rot.turned.get(u) {
+            Ok(t) => t,
+            Err(m) => {
+                out.push(Finding::new(code::UNSUPPORTED, Severity::Block, m));
+                return;
+            }
         };
         let z = pathcraft_geom::UnitVec3::Z;
         let fl = tool.shape.flute_length();
@@ -2927,17 +2941,22 @@ impl<'a> Run<'a> {
         }
         // The exact part check, turned.
         if self.exact.is_some() {
-            // The frame is cached by axis alone, so it is always built with the fixtures too.
-            let boxes = self.workpiece_fixtures();
-            let part = Some(&self.input.part);
             let shape = tool.shape.grown(grow);
             let gouge_tol = self.tol.gouge_mm;
             let Some(rot) = &mut self.rotary else {
                 return false;
             };
-            if let Some(t) = rot.turned.get(u, part, &boxes)
-                && let Some(ex) = &t.part
-            {
+            let t = match rot.turned.get(u) {
+                Ok(t) => t,
+                Err(m) => {
+                    out.push(Finding::new(code::UNSUPPORTED, Severity::Block, m));
+                    return true;
+                }
+            };
+            // `exact` is set exactly when the part is closed, and the cache was built with the
+            // part then: every frame holds it.
+            debug_assert!(t.part.is_some());
+            if let Some(ex) = &t.part {
                 let z = pathcraft_geom::UnitVec3::Z;
                 let low = |p: Vec3| t.turn.apply(p - ua * grow);
                 let seg = PoseSegment {
