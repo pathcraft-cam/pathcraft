@@ -20,7 +20,7 @@
 //! operation), one undo step; the selection, the active setup and its last calculation follow
 //! the new Name (`Shell::edit_renaming`).
 
-mod fields;
+pub(crate) mod fields;
 pub(crate) mod floor_clearing;
 
 #[cfg(test)]
@@ -214,8 +214,12 @@ pub(crate) fn same_material(a: &Value, b: &Value) -> bool {
 fn class_and_kind(m: &Value) -> Option<(&str, Option<&str>)> {
     let o = m.as_object().filter(|o| o.len() == 1)?;
     let (class, inner) = o.iter().next()?;
-    matches!(class.as_str(), "plastic" | "wood")
-        .then(|| (class.as_str(), inner.get("kind").and_then(Value::as_str)))
+    // An empty kind, as older files may hold, is no kind (the lead's N1 on #559).
+    let kind = inner
+        .get("kind")
+        .and_then(Value::as_str)
+        .filter(|k| !k.trim().is_empty());
+    matches!(class.as_str(), "plastic" | "wood").then(|| (class.as_str(), kind))
 }
 
 /// A tool's feed preset for the stock's `material` (M2h.2), found by the closest material: the
@@ -958,8 +962,22 @@ impl Shell {
                     Selection::Program(id) => self.program_inspector(ui, &id),
                     // A placeholder of the tree (M2b.18): where its step is done.
                     Selection::Todo(t) => self.todo_inspector(ui, &t),
+                    // Toolpath display (M2h.10): what its rows and eyes do.
+                    Selection::Display | Selection::MoveClass(_) => self.display_inspector(ui),
                 }
             });
+    }
+
+    /// The inspector of *Toolpath display* and its move classes (M2h.10): what they are and
+    /// what their eyes do. They are view state, edited by the eyes only.
+    fn display_inspector(&mut self, ui: &mut Ui) {
+        theme::heading(ui, crate::job_tree::DISPLAY);
+        theme::hint(
+            ui,
+            "The kinds of move the 3D view draws the toolpath with, each in its colour: the \
+             eye on a row hides or shows those moves, the eye on Toolpath display all of them. \
+             View only: the job and its program stay as they are, and there is no undo step.",
+        );
     }
 
     /// What an operation of setup `s` with tool `tool` (a tool choice: the job's, or one of
@@ -1531,6 +1549,9 @@ impl Shell {
             .get(&key)
             .is_some_and(|f| f.source == view && f.changed());
         self.anchor_ui(ui, i, &part, dirty);
+        // *Align with stock* (M2h.9): the anchor onto the same point of the stock's box.
+        self.align_ui(ui);
+        ui.add_space(theme::space::XS);
         let built = self.form_ui(ui, &key, &view, &fields, &place, "Apply part");
         if let Some(new) = built {
             let new = self.part_from_view(&part, &new);

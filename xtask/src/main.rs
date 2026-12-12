@@ -477,7 +477,7 @@ fn docs(root: &Path) -> Result<(), String> {
         summary,
         detail,
         answered: &answered,
-        merged: &merged_packages(root)?,
+        merged: &merged_packages(root, detail)?,
     });
     if errs.is_empty() {
         println!(
@@ -528,10 +528,11 @@ fn site(root: &Path, check_only: bool) -> Result<(), String> {
     }
 }
 
-/// Package ID → the pull requests merged for it on this branch's first-parent history. A
-/// merge-queue merge is read from its pull request's own commits; one whose commits a shallow
-/// clone lacks is named on stderr, as `docs` names its shallow history.
-fn merged_packages(root: &Path) -> Result<BTreeMap<String, Vec<u32>>, String> {
+/// Package ID → the pull requests merged for it on this branch's first-parent history, a
+/// shared change's only for a package that is one in the plan `detail` (`roadmap::Merged::
+/// counted`). A merge-queue merge is read from its pull request's own commits; one whose
+/// commits a shallow clone lacks is named on stderr, as `docs` names its shallow history.
+fn merged_packages(root: &Path, detail: &str) -> Result<BTreeMap<String, Vec<u32>>, String> {
     let mut cmd = Command::new("git");
     cmd.args(["log", "--first-parent", "--format=%H%x1f%s%x1f%b%x1e"]);
     let log = output(root, cmd)?;
@@ -557,13 +558,19 @@ fn merged_packages(root: &Path) -> Result<BTreeMap<String, Vec<u32>>, String> {
             prs.join(", ")
         );
     }
-    Ok(merged.packages)
+    // A plan that does not parse is the `docs` and `roadmap` errors' to report; here it only
+    // means no row is known as a shared change.
+    let milestones = roadmap::parse(detail).unwrap_or_default();
+    Ok(merged.counted(&milestones))
 }
 
 fn roadmap(root: &Path) -> Result<(), String> {
     let detail = read(root, "docs/roadmap.md")?.1;
     let milestones = roadmap::parse(&detail)?;
-    println!("{}", roadmap::report(&milestones, &merged_packages(root)?)?);
+    println!(
+        "{}",
+        roadmap::report(&milestones, &merged_packages(root, &detail)?)?
+    );
     Ok(())
 }
 

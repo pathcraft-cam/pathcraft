@@ -175,6 +175,13 @@ pub(crate) fn new_op_name(fields: &mut [Field]) {
     }
 }
 
+/// The note under a waterline's *Select geometry* (M2h.11, [`Field::note`]): the faces are
+/// chosen and kept, and nothing cuts by them yet, so nobody meets Calculate's refusal by
+/// surprise.
+pub(crate) const FACES_NOT_CUT_YET: &str = "Faces are kept in the job but not cut by yet: \
+     Calculate refuses a waterline limited to faces until a later version (M2h.12). All of the \
+     part calculates.";
+
 /// The fields of an operation of `kind`.
 pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     let k = format!("/kind/{kind}");
@@ -251,6 +258,49 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
             ],
         ));
     }
+    // An operation that reads faces (M2h.11: the waterline) chooses faces of its 3D part in
+    // the 3D view instead; with them goes the part file they count in, kept and never shown.
+    let by_face =
+        crate::view3d::filter::usable_by(kind).contains(crate::view3d::filter::PickKind::Face);
+    if by_face {
+        variants = vec![
+            Variant::unit("all"),
+            Variant::with(
+                "faces",
+                vec![
+                    Field::new(
+                        "Faces",
+                        "",
+                        Kind::IntList {
+                            first: 1,
+                            one: "face",
+                            many: "faces",
+                        },
+                    )
+                    .hint("Chosen in the 3D view with Select geometry")
+                    .tooltip(
+                        "The faces of the 3D part this operation works on: the faces of a STEP \
+                         file's solid, numbered from 1 in the file's order, as the 3D view \
+                         names them (Face 1). Select geometry chooses them in the 3D view. \
+                         The job file counts them from 0 and records the file they were \
+                         chosen in: after the part's file changes, they are chosen again.",
+                    ),
+                    Field::new(
+                        "",
+                        "#file",
+                        Kind::Kept {
+                            at: "/geometry/faces_sha256",
+                        },
+                    )
+                    .hint("The part file the faces were chosen in; kept, not shown")
+                    .tooltip(
+                        "The SHA-256 of the part file the faces count in, recorded with them \
+                         (the job file's faces_sha256).",
+                    ),
+                ],
+            ),
+        ];
+    }
     let selection = Field::new(
         "Selection",
         "/geometry/select",
@@ -263,8 +313,9 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     .hint("What of the part this operation works on")
     .tooltip(
         "All of the part: every contour or region. Contours: the ones chosen in the 3D view \
-         with Select geometry (open ones too). Facing, Z-level roughing, raster finishing and \
-         waterline work on the whole part only.",
+         with Select geometry (open ones too). Faces: the faces of a 3D part chosen in the 3D \
+         view (waterline). Facing, Z-level roughing and raster finishing work on the whole \
+         part only.",
     );
     // Profile, pocket and drill choose their contours in the 3D view (M2d.1).
     let select_geometry = Field::new(
@@ -274,13 +325,30 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
             why_not: c.choose.clone(),
         },
     )
-    .hint("Click contours in the 3D view to add or remove them")
-    .tooltip(
+    .hint(if by_face {
+        "Click faces of the part in the 3D view to add or remove them"
+    } else {
+        "Click contours in the 3D view to add or remove them"
+    })
+    .tooltip(if by_face {
+        "Starts choosing in the 3D view: a click on a face of the part adds it, a click on a \
+         chosen one removes it; Done puts the choice into this editor and its Apply sends it, \
+         Cancel or Escape keeps what was chosen before. A STEP part has faces; a mesh (STL, \
+         3MF) states none. Not cut by yet: this version keeps the faces in the job, and \
+         Calculate refuses a waterline limited to faces as not supported (face-limited \
+         waterline, M2h.12) until a version that cuts by them; All of the part calculates."
+    } else {
         "Starts choosing in the 3D view: a click on a contour of the part adds it, a click on \
          a chosen one removes it; Done puts the choice into this editor and its Apply sends \
          it, Cancel or Escape keeps what was chosen before. A drill drills the full circles \
-         among them.",
-    );
+         among them."
+    });
+    // Said under the button, before anyone calculates (M2h.11).
+    let select_geometry = if by_face {
+        select_geometry.note(FACES_NOT_CUT_YET)
+    } else {
+        select_geometry
+    };
     let part = Field::new(
         "Geometry part",
         "/geometry/part",
@@ -1069,6 +1137,11 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     let mut geometry_advanced = Vec::new();
     match kind {
         "facing" => geometry_advanced.extend([part, selection]),
+        // Its faces are chosen in the 3D view, as a 2D operation's contours are (M2h.11).
+        _ if by_face => out.push(Field::section(
+            "Geometry selection",
+            vec![part, selection, select_geometry],
+        )),
         _ if solid => {
             out.push(Field::section("Geometry selection", vec![part]));
             geometry_advanced.push(selection);
@@ -1514,6 +1587,8 @@ pub(crate) fn setup_fields_in(parts: &[String], around: &Around, units: Units) -
                         ),
                     ],
                 ),
+                // Retired (M2h.7): Fit to part under the size does it as a box. A file that has
+                // it shows it and keeps it until the user chooses another shape.
                 Variant::with(
                     "from_part",
                     vec![
@@ -1527,23 +1602,24 @@ pub(crate) fn setup_fields_in(parts: &[String], around: &Around, units: Units) -
                                  has one); not negative, 0 is the part's box itself.",
                             ),
                     ],
-                ),
+                )
+                .retired(),
                 Variant::with(
                     "cylinder",
                     vec![
-                        // A direction, not a length: shown alike in every display unit.
-                        point("Cylinder axis", "/axis")
-                            .hint("Direction of the round stock's axis (no unit)")
-                            .tooltip("Round stock needs rotary work (roadmap M6)."),
-                        point("Cylinder centre (mm)", "/center")
-                            .hint("A point on the axis")
-                            .tooltip("Round stock needs rotary work (roadmap M6)."),
-                        Field::req("Cylinder radius (mm)", "/radius")
-                            .hint("Radius of the round stock")
-                            .tooltip("Round stock needs rotary work (roadmap M6)."),
-                        Field::req("Cylinder length (mm)", "/length")
-                            .hint("Length along the axis")
-                            .tooltip("Round stock needs rotary work (roadmap M6)."),
+                        Field::new(
+                            "Cylinder size (mm)",
+                            "",
+                            Kind::SizedCylinder {
+                                around: around.clone(),
+                            },
+                        )
+                        .hint("Its diameter and its length along the axis, each above 0")
+                        .tooltip(
+                            "Round stock along X, Y or Z of the job frame, its centre over the \
+                             centre of the part's box. It needs rotary workholding, which this \
+                             build cannot plan for (roadmap M6).",
+                        ),
                     ],
                 ),
             ],
@@ -1552,9 +1628,10 @@ pub(crate) fn setup_fields_in(parts: &[String], around: &Around, units: Units) -
     .labels(&labels::STOCK_SHAPE)
     .hint("The raw material before the first operation")
     .tooltip(
-        "Size: a block of the sizes you give, placed around the part. Part plus margins: the \
-         part's bounding box with a margin on every side. Cylinder: round stock, for rotary \
-         work (not machinable in this build).",
+        "Size: a block of the sizes you give, placed around the part; Fit to part fills them \
+         from the part's box plus a margin on every side. Cylinder: round stock, for rotary \
+         work (not machinable in this build). Part plus margins, which older files use, is \
+         shown for them and kept until you choose another shape.",
     );
     let material = material("Material", "/stock/material", Absent::Ask)
         .hint("What the stock is; it picks the tools' feed presets")
