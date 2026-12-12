@@ -62,7 +62,7 @@ fn run(l: &[String], policy: RapidPolicy) -> Report {
 fn a_rapid_just_inside_its_clearance_is_reported() {
     let tol = tolerances();
     let c = tol.rapid_keep_down_min_mm;
-    assert_eq!(c, 1.0, "the test is set around the proposed value");
+    assert_eq!(c, 1.0, "the test is set around the owner's value");
     assert_eq!(tol.height_noise_mm, 0.0005);
     let clear = run(&across(1.001), keep(c));
     assert!(clear.pass, "{:?}", blocks(&clear));
