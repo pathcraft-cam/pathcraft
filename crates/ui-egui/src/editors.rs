@@ -181,6 +181,8 @@ pub(crate) fn material_text(m: &Value) -> String {
                 _ => k.clone(),
             })
             .unwrap_or_default(),
+        // A feed preset without a material: the tool's default (M2h.1).
+        Value::Null => "default (any material)".to_owned(),
         _ => String::new(),
     }
 }
