@@ -418,7 +418,9 @@ planning, the engine checks every index against the part's faces (`engine::faces
 part does not have, or any face of a part without faces, is `invalid_job` at the index. A
 selection over a part with several instances in the setup is `unsupported`, as every index
 selection is. `view.scene` gives a solid's `face_triangles` and `faces_sha256`, from which a
-front end picks faces and records their file.
+front end picks faces and records their file. The waterline cuts only where its cutter comes
+within a band of the selected faces, and warns at each selected face no loop reaches (M2h.12;
+the rule and the band in `strategy::waterline::faces`).
 
 **Overlapping curves (D97).** That refusal is `geometry.overlaps` `refuse`, the default. With
 `overlaps: "join"` (additive, D27; not yet implemented: the job's validation refuses it as

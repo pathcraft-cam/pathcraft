@@ -51,6 +51,8 @@ mod refine;
 mod tests;
 #[cfg(test)]
 mod tests_corners;
+#[cfg(test)]
+mod tests_faces;
 mod tighten;
 
 use crate::Chain;
@@ -412,18 +414,32 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
     };
     // The selected faces' test (M2h.12, `faces`): the vertex cutter grown by the band.
     let band = faces::band(step, radius);
-    let sel_bvh = match &selected {
-        Some(s) => Some(s.bvh(&select_at)?),
-        None => None,
-    };
-    let touch = match (&selected, &sel_bvh) {
-        (Some(s), Some(b)) => Some(
-            faces::Touch::new(s, b, base_r + 2.0 * margin, corner, band, axis)
-                .map_err(|e| StrategyError::new(e.code(), format!("{op}/tool"), e.to_string()))?,
-        ),
-        _ => None,
-    };
-
+    // Faces all turned down: no loop can reach them, each is said, and nothing is cut.
+    if let Some(sel) = selected.as_ref().filter(|s| s.untouchable()) {
+        let reach = faces::Reach {
+            top,
+            bottom,
+            d: band,
+            r: base_r + 2.0 * margin,
+            corner,
+            axis,
+            stock: (stock.min.xy(), stock.max.xy()),
+            radius,
+            kept: &[],
+            at: &select_at,
+        };
+        let mut notes = Vec::new();
+        faces::unreached(sel, &BTreeSet::new(), &reach, &mut notes)?;
+        let why: Vec<&str> = notes.iter().map(|d| d.message.as_str()).collect();
+        return err(
+            code::NOTHING_TO_CUT,
+            "/geometry/select/faces",
+            format!(
+                "every selected face is turned down, out of a +Z tool's reach: {}",
+                why.join("; ")
+            ),
+        );
+    }
     // The net over the stock, wide enough that every loop around material the tool can reach
     // lies inside it.
     let (smin, smax) = (stock.min.xy(), stock.max.xy());
@@ -533,6 +549,19 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
             .contours(&probe.cut, limit, &ctx.cancel)
             .map_err(place_err(z))?;
         let mut out = LevelLoops::default();
+        // The selected surface up to the band above the level, and the test over it (M2h.12,
+        // `faces`).
+        let surface = match &selected {
+            Some(s) => Some(s.below(limit + band, &select_at)?),
+            None => None,
+        };
+        let touch = match &surface {
+            Some(b) => Some(
+                faces::Touch::new(b, base_r + 2.0 * margin, corner, band, axis)
+                    .map_err(drop_err)?,
+            ),
+            None => None,
+        };
         // Where a loop is kept (`pieces`): in the slope region and on the selected faces. A
         // loop vertex on a face counts the face as reached (`faces::unreached`); the space
         // between the nodes is searched where the tool would be on the faces, without counting.
@@ -595,7 +624,7 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
             }
             // Closed loops, and open pieces of loops where they leave the slope region or the
             // selected faces.
-            let kept = if region.is_none() && touch.is_none() {
+            let kept = if region.is_none() && selected.is_none() {
                 vec![(ring, true)]
             } else {
                 let inside: Vec<bool> = ring.iter().map(|&p| keep(p)).collect();
@@ -710,7 +739,7 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
         if let Some(e) = found.failed {
             return Err(e);
         }
-        if touch.is_some() {
+        if selected.is_some() {
             touched.extend(found.touched.iter().copied());
             kept.extend(loops.iter().flat_map(|l| l.0.iter().map(|&p| (p, limit))));
         }

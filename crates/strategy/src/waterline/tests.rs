@@ -61,7 +61,7 @@ pub(super) fn stock(half: f64, top: f64) -> Aabb3 {
     }
 }
 
-fn step(s: f64) -> Heights {
+pub(super) fn step(s: f64) -> Heights {
     Heights {
         step_down: Some(s),
         ..Heights::default()
@@ -139,7 +139,7 @@ pub(super) fn cuboid(b: &mut Builder, min: Vec3, max: Vec3) {
 }
 
 /// A closed height field over `[-half, half]²` on `n × n` cells, from z = 0 up to `f`.
-fn height_field(half: f64, n: usize, f: impl Fn(f64, f64) -> f64) -> Mesh {
+pub(super) fn height_field(half: f64, n: usize, f: impl Fn(f64, f64) -> f64) -> Mesh {
     let mut b = Builder::default();
     let at = |i: usize| -half + 2.0 * half * i as f64 / n as f64;
     let top: Vec<Vec<u32>> = (0..=n)
@@ -338,7 +338,7 @@ fn a_freeform_bump_is_finished_without_entering_it() {
 
 /// A block `[-20, 20]² × [0, 10]` with a pocket (floor 4, walls from |x|, |y| = 9 to 10) and a
 /// boss in it (top 8, walls from 3 to 4), as a height field on 1 mm cells.
-fn pocket_with_island() -> Mesh {
+pub(super) fn pocket_with_island() -> Mesh {
     height_field(20.0, 40, |x, y| {
         let r = x.abs().max(y.abs());
         if r <= 3.0 + 1e-9 {
@@ -566,12 +566,18 @@ fn open_degenerate_and_bad_input_are_errors() {
         code_at(super::plan(&w, &tilted, &good)).0,
         code::UNSUPPORTED_AXIS_MODE
     );
-    // A selection.
+    // A face selection whose faces the caller did not give (M2h.12, `tests_faces`), and a
+    // selection of 2D geometry.
     let mut sel = c.clone();
     sel.select = Selection::Faces(vec![0]);
     assert_eq!(
         code_at(super::plan(&w, &sel, &good)),
-        (code::UNSUPPORTED, format!("{op}/geometry/select/faces"))
+        (code::INVALID_VALUE, format!("{op}/geometry/select/faces"))
+    );
+    sel.select = Selection::Curves(vec![0]);
+    assert_eq!(
+        code_at(super::plan(&w, &sel, &good)),
+        (code::UNSUPPORTED, format!("{op}/geometry/select/curves"))
     );
     // Bad heights.
     for (heights, field) in [

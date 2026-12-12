@@ -16,13 +16,14 @@ use serde_json::json;
 #[cfg(feature = "step")]
 use pathcraft_import::step::box_file;
 
-/// A waterline on the part `name` (its bytes `part`, a box of 100 x 60 x 20 mm) with
-/// `geometry`; the job inline, so its locations are `/job/…` params.
+/// A waterline on the part `name` (its bytes `part`, a box of 100 x 60 x 20 mm in a stock 10 mm
+/// wider on every side) with `geometry`; the job inline, so its locations are `/job/…` params.
 fn waterline_job(name: &str, format: &str, part: &[u8], geometry: Value) -> Value {
     let mut job = mesh_job(
         part,
-        [0.0, 0.0, 0.0],
-        [100.0, 60.0, 21.0],
+        // A margin round the box: the loops round it run over the stock.
+        [-10.0, -10.0, 0.0],
+        [110.0, 70.0, 21.0],
         json!({ "kind": "ball", "d": 6 }),
         json!([{
             "id": "finish", "tool": "finisher", "kind": { "waterline": {} },
@@ -134,32 +135,57 @@ fn a_face_beyond_the_parts_faces_is_an_error_at_its_index() {
     }
 }
 
-/// Faces the part has reach the waterline, which does not read them yet (M2h.12): it refuses
-/// them as `unsupported` at the selection. The job itself is valid (`job.validate`).
+/// Faces the part has reach the waterline, which cuts by them (M2h.12): two of the box's faces
+/// give a plan of their own, smaller than the whole part's; all six cut what the whole part
+/// cuts. The job itself is valid (`job.validate`).
 #[cfg(feature = "step")]
 #[test]
-fn faces_the_part_has_reach_the_strategy_which_refuses_them() {
+fn faces_the_part_has_reach_the_waterline_which_cuts_by_them() {
     let step = step_box();
-    let job = waterline_job(
-        "box.step",
-        "step",
-        &step,
-        json!({ "select": { "faces": [1, 5] }, "faces_sha256": sha256::hex(&step) }),
-    );
+    let hash = sha256::hex(&step);
     let r = Registry::new();
-    let mut ctx = ctx_with(&[("box.step", step)]);
-    let v = r
-        .invoke(&mut ctx, "job.validate", json!({ "job": job }))
-        .unwrap();
-    assert_eq!(v["diagnostics"], json!([]), "{v}");
-    assert_eq!(v["value"]["operations"], json!(1), "{v}");
-    let e = r
-        .invoke(&mut ctx, "toolpath.generate", json!({ "job": job }))
-        .unwrap_err();
-    assert_eq!(e.code, code::UNSUPPORTED, "{e}");
-    assert_eq!(e.location, at("/select/faces"));
-    // The refusal names what is missing.
-    assert!(e.message.contains("face-limited waterline (M2h.12)"), "{e}");
+    let generate = |geometry: Value| {
+        let job = waterline_job("box.step", "step", &step, geometry);
+        let mut ctx = ctx_with(&[("box.step", step.clone())]);
+        let v = r
+            .invoke(&mut ctx, "job.validate", json!({ "job": job }))
+            .unwrap();
+        assert_eq!(v["diagnostics"], json!([]), "{v}");
+        r.invoke(&mut ctx, "toolpath.generate", json!({ "job": job }))
+            .unwrap()
+    };
+    let length = |v: &Value| v["value"]["operations"][0]["feed_length"].as_f64().unwrap();
+    let whole = generate(json!({}));
+    // Face 5 is a wall, face 1 the top, which no waterline level comes near (its flat level
+    // leaves it free, the next one lies a step down): a warning at its entry.
+    let two = generate(json!({ "select": { "faces": [1, 5] }, "faces_sha256": hash }));
+    assert!(
+        length(&two) > 0.0 && length(&two) < length(&whole),
+        "{two:#}"
+    );
+    let warned: Vec<&Value> = two["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["code"] == "unreachable")
+        .collect();
+    assert_eq!(warned.len(), 1, "{two:#}");
+    assert_eq!(
+        warned[0]["location"]["pointer"],
+        "/job/setups/0/operations/0/geometry/select/faces/0"
+    );
+    assert!(
+        warned[0]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("selected face 1 gets no loop"),
+        "{two:#}"
+    );
+    let six = generate(json!({ "select": { "faces": [0, 1, 2, 3, 4, 5] }, "faces_sha256": hash }));
+    assert_eq!(
+        six["value"]["operations"][0],
+        whole["value"]["operations"][0]
+    );
 }
 
 /// A selection on a mesh part, which has no faces, is an error that says why.
@@ -227,11 +253,17 @@ fn a_changed_file_never_takes_over_the_selection() {
         &new,
         json!({ "select": { "faces": [0] }, "faces_sha256": sha256::hex(&new) }),
     );
+    // Face 0 of the new file reaches the waterline (M2h.12), which says it is the box's
+    // underside, out of a +Z tool's reach.
     let mut ctx = ctx_with(&[("box.step", new)]);
     let e = r
         .invoke(&mut ctx, "toolpath.generate", json!({ "job": job }))
         .unwrap_err();
-    assert_eq!(e.code, code::UNSUPPORTED, "{e}");
+    assert_eq!(e.code, code::NOTHING_TO_CUT, "{e}");
+    assert!(
+        e.message.contains("selected face 0") && e.message.contains("faces down"),
+        "{e}"
+    );
 }
 
 /// The stale selection is explained in plain words with what to do.
