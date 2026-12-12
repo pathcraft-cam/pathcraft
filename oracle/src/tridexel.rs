@@ -747,7 +747,8 @@ impl TriDexel {
             if let Some((l, h)) = tilted::chord(&shank, u, sa, sb, &ray, T_ACCURACY_MM) {
                 for &[m0, m1] in &buf {
                     let (p, q) = (f64::from(m0).max(l), f64::from(m1).min(h));
-                    if p > q {
+                    // A ray that only touches the shank's chord (zero length) meets nothing.
+                    if p >= q {
                         continue;
                     }
                     // The higher end along u of the overlap.
