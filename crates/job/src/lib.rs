@@ -26,6 +26,7 @@ pub mod rotary;
 pub mod schema;
 mod validate;
 
+pub use validate::MAX_SELECTED_FACES;
 pub use validate::OpAt;
 
 pub use cutter::cutter_problem;

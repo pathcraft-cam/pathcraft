@@ -240,6 +240,10 @@ pub enum Selection {
     Nest(String),
     /// The calculated program of a setup (its G-code and its export state).
     Program(String),
+    /// The job tree's *Toolpath display* group (M2h.10): which move classes the 3D view draws.
+    Display,
+    /// A move class under *Toolpath display* (M2h.10), its eye hiding that class in the view.
+    MoveClass(pathcraft_engine::preview::MoveClass),
     /// A placeholder row of the job tree for what the job still needs (M2b.18): the inspector
     /// shows where that is done, and selecting it shows the ribbon tab for it. It is no node
     /// of the job and runs nothing.
@@ -565,7 +569,9 @@ impl Shell {
                 | Selection::NewTool
                 | Selection::Machine
                 | Selection::Tools
-                | Selection::Parts,
+                | Selection::Parts
+                | Selection::Display
+                | Selection::MoveClass(_),
                 Some(_),
             ) => false,
             // A placeholder of a setup goes with the setup; the others give way to the node in

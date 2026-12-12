@@ -1139,9 +1139,18 @@ fn the_3d_operations_are_validated_at_their_fields() {
             one("unsupported", &format!("{op}/geometry/part")),
             "{k}"
         );
+        // A face selection: only the waterline takes one (`tests/faces.rs`).
+        if k.get("waterline").is_none() {
+            assert_eq!(
+                solid_errors(k.clone(), |v| v["setups"][0]["operations"][0]["geometry"] =
+                    json!({ "select": { "faces": [1] } })),
+                one("unsupported", &format!("{op}/geometry/select")),
+                "{k}"
+            );
+        }
         assert_eq!(
             solid_errors(k.clone(), |v| v["setups"][0]["operations"][0]["geometry"] =
-                json!({ "select": { "faces": [1] } })),
+                json!({ "select": { "edges": [1] } })),
             one("unsupported", &format!("{op}/geometry/select")),
             "{k}"
         );

@@ -70,6 +70,7 @@ use crate::theme;
 use crate::theme::FieldRow;
 use crate::units;
 use crate::units::Units;
+use crate::view3d::scene::Bounds;
 use egui::Ui;
 use serde_json::Map;
 use serde_json::Value;
@@ -101,6 +102,16 @@ pub(crate) enum Kind {
         first: u32,
         one: &'static str,
         many: &'static str,
+    },
+    /// A text value the form keeps and never shows, written at the absolute pointer `at`
+    /// beside the value it belongs to (M2h.11: the part file an operation's faces were chosen
+    /// in, `geometry.faces_sha256`, which `crate::geometry_mode` sets with the faces). It is a
+    /// field of a [`Kind::Variant`]'s variant: its key lies under the variant's, so it is
+    /// reset with the variant's field, it is written while that variant is chosen, and it is
+    /// left out when another variant is (the value goes with what it describes). Empty leaves
+    /// it out.
+    Kept {
+        at: &'static str,
     },
     /// A button in the form that asks its editor for what the form cannot do itself (M2d.1:
     /// *Select geometry*, choosing an operation's contours in the 3D view): it has no value,
@@ -200,6 +211,9 @@ pub(crate) struct Variant {
     /// The body's fields, pointers relative to the body (`""`: the body itself, a newtype).
     /// Empty: a unit variant, written as the bare name.
     pub fields: Vec<Field>,
+    /// Offered only to a value loaded with it: the editor no longer makes this choice, but a
+    /// file that has it shows it and keeps it until the user chooses another ([`Self::retired`]).
+    pub retired: bool,
 }
 
 impl Variant {
@@ -207,6 +221,7 @@ impl Variant {
         Variant {
             name: name.to_owned(),
             fields: Vec::new(),
+            retired: false,
         }
     }
 
@@ -214,7 +229,14 @@ impl Variant {
         Variant {
             name: name.to_owned(),
             fields,
+            retired: false,
         }
+    }
+
+    /// This variant, offered only while the value was loaded with it.
+    pub fn retired(mut self) -> Self {
+        self.retired = true;
+        self
     }
 }
 
@@ -751,8 +773,9 @@ impl Form {
                 | Kind::Bool
                 | Kind::Choice(_)
                 | Kind::IntList { .. } => add(self.differs(&key)),
-                // A button, no value of its own (M2d.1).
-                Kind::Request { .. } | Kind::Buttons(_) => {}
+                // A button, no value of its own (M2d.1); a kept value is not shown, and
+                // changes only with the field it belongs to.
+                Kind::Request { .. } | Kind::Buttons(_) | Kind::Kept { .. } => {}
                 Kind::Nums { n, .. } => add((0..*n).any(|i| self.differs(&format!("{key}/{i}")))),
                 Kind::Matrix { rows, cols, .. } => add((0..*rows).any(|r| {
                     cols.clone()
@@ -818,6 +841,10 @@ impl Form {
             }
             // A button has no value.
             Kind::Request { .. } | Kind::Buttons(_) => {}
+            Kind::Kept { at } => {
+                let s = root.pointer(at).and_then(Value::as_str).unwrap_or_default();
+                self.values.insert(key, s.to_owned());
+            }
             Kind::IntList { first, .. } => {
                 let shown = |n: &Value| match n.as_u64() {
                     Some(i) => i.saturating_add(u64::from(*first)).to_string(),
@@ -1188,6 +1215,8 @@ impl Form {
                 }
             }
             Kind::Request { .. } | Kind::Buttons(_) => {}
+            Kind::Kept { at } if s.is_empty() => remove(out, at),
+            Kind::Kept { at } => set(out, at, Value::String(s)),
             Kind::IntList { .. } if s.is_empty() => {
                 self.fail(
                     &field.label,
@@ -1286,6 +1315,14 @@ impl Form {
                     }
                     return;
                 };
+                // A variant that is not chosen takes its kept values with it.
+                for other in variants.iter().filter(|v| v.name != chosen) {
+                    for sub in &other.fields {
+                        if let Kind::Kept { at } = &sub.kind {
+                            remove(out, at);
+                        }
+                    }
+                }
                 if var.fields.is_empty() {
                     return set(out, &key, Value::String(var.name.clone()));
                 }
@@ -1937,6 +1974,8 @@ impl Form {
                 let r = describe(ui, r, note.as_deref(), field);
                 self.take_focus(&key, &r);
             }
+            // Kept, never shown.
+            Kind::Kept { .. } => {}
             Kind::Request { why_not } => {
                 let row = Self::row(field, "", hint, None);
                 let r = theme::field_row(ui, row, |ui, _| {
@@ -2081,9 +2120,11 @@ impl Form {
                 if *absent == Absent::Omit {
                     options.push((String::new(), none));
                 }
+                let loaded = self.loaded.get(&ckey).cloned().unwrap_or_default();
                 options.extend(
                     variants
                         .iter()
+                        .filter(|v| !v.retired || v.name == loaded)
                         .map(|v| (v.name.clone(), field.words(&v.name))),
                 );
                 let r = theme::field_row(ui, row, |ui, w| {
@@ -2297,7 +2338,71 @@ impl Form {
                 }
             }
         }
+        if let Around::Part(b) = around {
+            self.fit_ui(ui, field, key, b);
+        }
         theme::hint(ui, stock_size::around_text(around, self.units));
+    }
+
+    /// *Fit to part* (M2h.7) under sized box `key`: one margin, and a button that sets each
+    /// size to the part's box `b` plus the margin on both sides and centres the part along
+    /// every axis, so the margin lies on every side. The margin is the form's own; the job
+    /// keeps only the box it gives.
+    fn fit_ui(&mut self, ui: &mut Ui, field: &Field, key: &str, b: &Bounds) {
+        let unit = theme::split_unit(&field.label).1.unwrap_or("mm");
+        let label = format!("{FIT_MARGIN} ({unit})");
+        let mkey = format!("{key}/margin");
+        // The margin is the form's own: loaded as 0, so it changes nothing until it is used.
+        if !self.values.contains_key(&mkey) {
+            self.set_loaded(&mkey, "0".to_owned());
+        }
+        let mut text = self.values.get(&mkey).cloned().unwrap_or_default();
+        let error = self.error_text(&mkey);
+        let mut row = FieldRow::new(&label).error(error.as_deref());
+        row.tooltip = Some(
+            "Added on every side of the part's box when you press Fit to part: X and Y each \
+             side, Z top and bottom. Not negative; 0 is the part's box itself.",
+        );
+        let mut pressed = false;
+        theme::field_row(ui, row, |ui, w| {
+            ui.horizontal(|ui| {
+                theme::text_edit(ui, &mut text, &label, "0", (w - 110.0).max(60.0));
+                let b = theme::ActionButton::new(FIT_TO_PART);
+                pressed = ui
+                    .add(b)
+                    .on_hover_text(
+                        "Sets X, Y and Z to the part's box plus the margin on every side, the \
+                         part centred in the stock",
+                    )
+                    .clicked();
+            });
+        });
+        self.values.insert(mkey.clone(), text.clone());
+        if !pressed {
+            return;
+        }
+        let f = scale(field).unwrap_or(1.0);
+        let margin = match text.trim().parse::<f64>() {
+            Ok(m) if m.is_finite() && m >= 0.0 => m * f,
+            _ => {
+                self.errors.insert(mkey, "a number, 0 or more".to_owned());
+                return;
+            }
+        };
+        self.errors.remove(&mkey);
+        for i in 0..3 {
+            let mm = b.max[i] - b.min[i] + 2.0 * margin;
+            let k = format!("{key}/size/{i}");
+            let shown = match scale(field) {
+                Some(f) => units::trimmed(mm / f, units::INCH_DECIMALS),
+                None => stock_size::size_text(mm),
+            };
+            self.exact.remove(&k);
+            self.values.insert(k, shown);
+            self.values
+                .insert(format!("{key}/at/{i}"), At::Centre.name().to_owned());
+        }
+        self.left = true;
     }
 
     /// The parts of a point, a range or a matrix column side by side, each with its name
@@ -2503,6 +2608,12 @@ fn without_hints(fields: &[Field]) -> Vec<Field> {
         })
         .collect()
 }
+
+/// The label of *Fit to part*'s margin (M2h.7), before its unit.
+const FIT_MARGIN: &str = "Fit margin";
+
+/// *Fit to part*'s button (M2h.7).
+pub(crate) const FIT_TO_PART: &str = "Fit to part";
 
 /// The tooltip of a [`Kind::SizedBox`]'s placement choices.
 const PLACEMENT_TIP: &str = "Where the part sits in the stock along this axis of the job frame: \

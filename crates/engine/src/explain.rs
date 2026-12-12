@@ -340,6 +340,17 @@ pub const EXPLANATIONS: &[Explanation] = &[
          records it; otherwise restore the original file.",
     ),
     e(
+        "selection_stale",
+        "The faces were chosen in another file",
+        "The operation's faces were chosen in the part file as it was then. A face is known only \
+         by its number in that file, and the part now reads another file, where the same numbers \
+         may be other faces. So nothing is cut from them.",
+        "In the operation's editor, choose its faces again with Select geometry before you \
+         apply, or set its Selection to All of the part. In a job file, set the operation's \
+         select to all, or to the faces of the new file with that file's sha256 as \
+         faces_sha256.",
+    ),
+    e(
         "bounding_box",
         "Part size",
         "What the import read: how many triangles or curves the part has, and its size in mm.",

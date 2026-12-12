@@ -83,7 +83,10 @@ pub struct LaserEntry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FeedPreset {
-    pub material: Material,
+    /// The stock material these feeds are for. Default: none, the tool's default preset (M2h.1),
+    /// for a material no other preset of the tool names; a tool has at most one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<Material>,
     pub rpm: f64,
     /// mm/min.
     pub cut: f64,
@@ -113,8 +116,16 @@ pub(crate) fn is_false(b: &bool) -> bool {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Material {
     Aluminium,
-    Plastic { kind: String },
-    Wood { kind: String },
+    /// A plastic; `kind` names which (PMMA, POM). Default: none, any plastic (M2h.1).
+    Plastic {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<String>,
+    },
+    /// A wood; `kind` names which (oak, MDF). Default: none, any wood (M2h.1).
+    Wood {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<String>,
+    },
     Pcb,
     Other(String),
 }
@@ -694,6 +705,15 @@ impl OpKind {
             self,
             OpKind::Dropcutter(_) | OpKind::Waterline(_) | OpKind::Zlevel(_)
         )
+    }
+
+    /// Whether the operation takes a `faces` selection of its 3D part (`geometry.select`,
+    /// architecture §3 "Face selections"): the waterline, which then finishes only where the
+    /// cutter touches the selected faces. Every other kind refuses `faces` as `unsupported`.
+    /// This is what the job accepts; a strategy that does not read the faces yet refuses them
+    /// itself, located at the selection.
+    pub fn reads_faces(&self) -> bool {
+        matches!(self, OpKind::Waterline(_))
     }
 
     /// The 3D part the operation's curves are projected onto (`engrave.onto`, M5.14;
@@ -1518,6 +1538,14 @@ pub struct GeometrySel {
     /// Default: `all`.
     #[serde(default)]
     pub select: Selection,
+    /// With a `faces` selection, the part file its indices count in: the lower-case hex
+    /// SHA-256 of the file when the faces were chosen (`parts[].source.sha256` then). Required
+    /// with `faces` and unset otherwise. A face is known by its index alone, which says
+    /// nothing once the file is another one: when this differs from the part's `sha256`, the
+    /// selection is refused (`selection_stale`) until the faces are chosen again, never
+    /// counted in the new file. Default: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub faces_sha256: Option<String>,
     /// How closed curves that cross, overlap or touch are read where the operation reads
     /// regions (D97). Default: `refuse`.
     #[serde(default, skip_serializing_if = "Overlaps::is_refuse")]
@@ -1599,6 +1627,11 @@ impl Overlaps {
 pub enum Selection {
     #[default]
     All,
+    /// Faces of a 3D part by index, from 0 (architecture §3 "Face selections"): a STEP part's
+    /// B-rep faces, its solids in the order of the file's entity names and each solid's faces
+    /// in the order of its shell; an STL or 3MF part has none. With it,
+    /// `geometry.faces_sha256` names the file the indices count in. Only an operation that
+    /// reads faces takes it ([`OpKind::reads_faces`]).
     Faces(Vec<u32>),
     Edges(Vec<u32>),
     /// Curves of a 2D part by index: every curve of the file (closed and open) in the order it
