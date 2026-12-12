@@ -83,7 +83,10 @@ pub struct LaserEntry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FeedPreset {
-    pub material: Material,
+    /// The stock material these feeds are for. Default: none, the tool's default preset (M2h.1),
+    /// for a material no other preset of the tool names; a tool has at most one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<Material>,
     pub rpm: f64,
     /// mm/min.
     pub cut: f64,
@@ -113,8 +116,16 @@ pub(crate) fn is_false(b: &bool) -> bool {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Material {
     Aluminium,
-    Plastic { kind: String },
-    Wood { kind: String },
+    /// A plastic; `kind` names which (PMMA, POM). Default: none, any plastic (M2h.1).
+    Plastic {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<String>,
+    },
+    /// A wood; `kind` names which (oak, MDF). Default: none, any wood (M2h.1).
+    Wood {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<String>,
+    },
     Pcb,
     Other(String),
 }
