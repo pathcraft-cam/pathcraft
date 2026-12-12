@@ -1902,9 +1902,11 @@ a Program's inspector shows its state, its files and, while export is locked, wh
 result of its setup, so its inspector changes nothing (`editors/nodes.rs`, `export_tests.rs`). A
 part's inspector holds what describes the part, its pose typed (position and rotation) and the
 anchor they are typed for (D87, §3): its *Position* is the anchor's, its rotation turns about it, and
-a new anchor, one `job.edit`, never moves the part (`anchor.rs`). The tools that place it act on the
-selected part from the Geometry tab (*Place* on the stock, *Arrange*, *Lay flat*, *Move / turn*),
-disabled with the reason without one (`placement.rs`, `arrange.rs`); they leave the anchor alone. What
+a new anchor, one `job.edit`, never moves the part (`anchor.rs`). Its *Align with stock* puts the
+anchor on the same point of the stock's box (a drawing's plane on its top), one `part.transform`
+(`align.rs`). The tools that arrange it act on the selected part from the Geometry tab (*Arrange*:
+*Align*, which opens the part's inspector at *Align with stock*, *Lay flat*, *Move / turn*),
+disabled with the reason without one (`arrange.rs`); they leave the anchor alone. What
 a field, a heading or a group is for is in its tooltip and description (a field's hint first in its
 label's tooltip), and only errors, warnings and states (out of date, switched off, linked or
 changed, unsaved) are lines of their own (`form.rs`, `ribbon_tests.rs`).
@@ -1920,7 +1922,10 @@ listed in the Messages tab, and nothing is sent while there is one; leaving a fi
 check once per change, sending nothing. An existing item is deleted in the job tree, never in its
 editor. A required field is never hidden under "Advanced", and a collapsed section opens while a
 field in it is marked. Defaults are never made up: a new operation's feeds, step down and stepover
-come from its tool's preset for the stock's material, saying so, or stay empty and required; an
+come from its tool's preset for the stock's material, saying so, or stay empty and required. The
+preset is the closest one (M2h.2, `editors::preset_for_material`, for the new operation and the
+library's feeds alike): the material's own, else one of its class (a plastic, a wood) without a
+kind, else one of its class with another kind, which a note names; never another class. An
 empty field shows the default it stands for (tested against the strategies' constants and the job
 crate's). Enums show in words (`labels.rs`, each table tested against the job schema so no variant
 shows raw); the values written stay the format's. The tool axis is shown from the operation's own
@@ -2023,11 +2028,12 @@ puts the choice into the editor's form (faces with the file they count in), whic
 the mode itself changes nothing. While it is on, the area the operation would cut with the contours
 chosen is shaded under them, read with `op.region` once per change of the choice, never every frame
 (`geometry_mode.rs`). **A part is arranged only by `part.transform`** (`arrange.rs`): the
-*Arrange* buttons, *Lay flat* (a click on a facet of the part's convex hull or a planar face
-of its own, never a curved face, turns it down; the faces it rests on are recommended, every
-other is offered with its reason, M2h.8; `lay_flat.rs`, `view3d/face.rs`, `mesh/src/lay.rs`)
-and *Move / turn* (handles dragged in the view under a ghost of the result, sent on *Done*,
-`move_turn.rs`, `view3d/handles.rs`) each send steps in the frame the view shows, never a matrix,
+*Arrange* buttons, *Align with stock* (`align.rs`), *Lay flat* (a click on a facet of the
+part's convex hull or a planar face of its own, never a curved face, turns it down; the faces
+it rests on are recommended, every other is offered with its reason, M2h.8; `lay_flat.rs`,
+`view3d/face.rs`, `mesh/src/lay.rs`) and *Move / turn* (handles dragged in the view under a
+ghost of the result, sent on *Done*, `move_turn.rs`, `view3d/handles.rs`) each send steps in the
+frame the view shows, never a matrix,
 as one `part.transform`, one undo step. **Copies are placed only by `job.nest`** (`nest.rs`):
 the Geometry tab's *Nest parts…* opens the active setup's nesting editor in the inspector
 (copies and turns per part, the gap, attempts, seed), whose *Nest* is one `job.nest`, one undo
@@ -2209,7 +2215,7 @@ milestones add implementations, not file-format migrations.
 | Post (§6) | `rotary` dialect table, `deg` decimals, feed conversion | no rotary words | M6: rotary output, joint-space subdivision. M7: inverse-time feed |
 | G-code parser (§7) | joint-space events with A/B/C, `G93` | parsed; the oracle rejects axes the machine lacks | — |
 | Oracle (§8) | `kinematics` input, own FK, pose-based `StockModel::sweep` | FK runs (identity); `Heightmap` and v1's `TriDexel` (box stock, D90) reject axis ≠ +Z | M6: `TriDexel` for cylinder stock and any fixed axis, rotary rapid envelope, holder and shank collision |
-| Tool (§3) | holder stack, `gauge_length` | clearance warnings only | holder collision checks once the axis tilts |
+| Tool (§3) | holder stack, `gauge_length` | clearance warnings only | M6: holder collision checks on rotary setups (M6.9) and on table setups (M6.21, D118) |
 | Strategy trait | matches the operation's whole `ToolAxis` (`strategy::fixed_axis`), works in the workpiece frame | `Fixed(+Z)` | M6: indexed = the 3-axis strategies in a rotated frame. M7: wrapped strategies on an unrolled cylinder |
 | Strategy output (§3) | `Toolpath { axis, chains }`, one fixed axis per toolpath | axis +Z | M6: one `Toolpath` per index position. M7: a `Pose`-based chain type for simultaneous work |
 
@@ -2337,7 +2343,10 @@ generator it judges (D33):
 * rapids on a cylinder: a rapid that turns a rotary joint or crosses the part with any point
   of the tool inside the clearance cylinder is a `block` finding at its line;
 * shank and holder: the holder stack of the tool data as a solid of revolution above the
-  stickout, against stock, part and fixtures at every pose;
+  stickout, against stock, part and fixtures at every pose; on table setups too, on the
+  heightmap, in its own package after the rotary one (D118: golden rule 1, a holder wider than
+  the shank is checked on every setup; its own package because it changes corpus verdicts,
+  each reviewed);
 * M7: the swept volume of a move whose tool axis turns, the rotary feed limits, the tip speed
   of every move (inverse time included) and the reconstructed pose path in its result, which
   engine tests compare with the IR (the oracle never reads the IR).

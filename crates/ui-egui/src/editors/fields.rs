@@ -1465,16 +1465,28 @@ fn laser_fields(
     ]
 }
 
+/// The stock's material field alone, for tests of its kinds (M2h.2).
+#[cfg(test)]
+pub(crate) fn stock_material_field() -> Field {
+    material("Material", "/material")
+}
+
 /// The material of a stock or a feed preset (no default in the format: it is chosen).
 fn material(label: &str, ptr: &str) -> Field {
     let kind = |what: &str| {
         Field::new(
             &format!("{what} kind"),
             "/kind",
-            Kind::Text { required: true },
+            Kind::Text { required: false },
         )
-        .hint("Its name, as the tool presets name it")
-        .tooltip("Free text; a feed preset applies when its material is the same.")
+        .omit_empty()
+        .default_text(&format!("any {}", what.to_lowercase()))
+        .hint("Its name, as the tool presets name it; empty for any")
+        .tooltip(
+            "Free text, optional. A feed preset is found by the closest material: the preset \
+             for this kind, else one for the class without a kind, else one for the class with \
+             any kind (the editor names it); never one of another material.",
+        )
     };
     Field::new(
         label,
@@ -1574,19 +1586,19 @@ pub(crate) fn setup_fields_in(parts: &[String], around: &Around, units: Units) -
                 Variant::with(
                     "cylinder",
                     vec![
-                        // A direction, not a length: shown alike in every display unit.
-                        point("Cylinder axis", "/axis")
-                            .hint("Direction of the round stock's axis (no unit)")
-                            .tooltip("Round stock needs rotary work (roadmap M6)."),
-                        point("Cylinder centre (mm)", "/center")
-                            .hint("A point on the axis")
-                            .tooltip("Round stock needs rotary work (roadmap M6)."),
-                        Field::req("Cylinder radius (mm)", "/radius")
-                            .hint("Radius of the round stock")
-                            .tooltip("Round stock needs rotary work (roadmap M6)."),
-                        Field::req("Cylinder length (mm)", "/length")
-                            .hint("Length along the axis")
-                            .tooltip("Round stock needs rotary work (roadmap M6)."),
+                        Field::new(
+                            "Cylinder size (mm)",
+                            "",
+                            Kind::SizedCylinder {
+                                around: around.clone(),
+                            },
+                        )
+                        .hint("Its diameter and its length along the axis, each above 0")
+                        .tooltip(
+                            "Round stock along X, Y or Z of the job frame, its centre over the \
+                             centre of the part's box. It needs rotary workholding, which this \
+                             build cannot plan for (roadmap M6).",
+                        ),
                     ],
                 ),
             ],
