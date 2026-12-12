@@ -310,7 +310,10 @@ mod tests {
             Vec3::new(10.0, -30.0, 35.0),
             Vec3::new(10.0, 30.0, 35.0),
         );
-        assert!((d - 5.0).abs() < 1e-6 && at.y.abs() <= 5.0 + 1e-6, "{d} {at:?}");
+        assert!(
+            (d - 5.0).abs() < 1e-6 && at.y.abs() <= 5.0 + 1e-6,
+            "{d} {at:?}"
+        );
         // A segment 0.25 mm outside the swept side: depth −0.25.
         let (d, _) = f.segment_depth(
             u,

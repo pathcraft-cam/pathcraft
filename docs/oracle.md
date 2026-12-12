@@ -443,6 +443,33 @@ pub trait HeightField: StockModel {
      joints of every move, rotations included. Not judged yet on a rotary setup, each refused
      by name as `unsupported`: thread mills, cone cutters, ignore regions and tabs, and the
      radial engagement.
+   * **Shank and holder on a rotary setup** (M6.9; `oracle/src/holder.rs`, tests
+     `oracle/tests/holder.rs`). A tool with holder data is, above its flutes, a stack of closed
+     frusta about its axis: the shank (the shank radius from the flute length to the stickout),
+     each holder section, and above the last section a cylinder of its top radius continued
+     upward (the spindle is not modelled). A tool without holder data keeps the shank's column
+     without end of the other checks. The pieces never cut. At every move at a fixed tool
+     axis they are judged as the stock stands before it: material more than `height_noise_mm`
+     inside a holder piece (the depth: the distance to the piece's nearest face) is
+     `holder_contact`, the shank's being the column swept with the cut; the part more than
+     `gouge_mm` inside any piece, judged exactly in the turned frame, is `holder_contact` for a
+     holder piece and `gouge` for the shank; any overlap with a fixture is `fixture_contact`,
+     a workpiece-frame one in the turned frame, a machine-frame one in machine coordinates.
+     `detail` names the piece (`shank`, `holder[i]`, `above holder[i]`). A feed sweeps each
+     piece along its move exactly (a piece swept along a line is convex, so the depth along a
+     material interval is a concave maximum). A rapid takes each holder piece as the cylinder
+     of its larger radius over the box its axes span against the stock (it can only over-report,
+     by the piece's taper) and exactly along the box's twelve edges against the part and the
+     fixtures. Every contact blocks. Severity and thresholds are placeholders the owner decides
+     in M6.9 (`height_noise_mm` and `gouge_mm` are existing values in new uses). **Scope of
+     the clearance cylinder:** for one part-side rotary joint with the tool along machine Z,
+     every point of a holder piece lies further along the tool axis than the tip, so its
+     tangent height is at least the tip's. A rapid whose tip stays at or above `safe_r` keeps
+     the whole stack outside the cylinder, which holds the stock, the part and the
+     workpiece-frame fixtures, and needs no holder sweep. A rapid that does not come over the
+     part by the cutter's footprint but whose holder overhangs it is swept as above. A
+     tool-side or second rotary joint breaks this argument, as it breaks the subdivision
+     bound's.
    * A **feed move that removes material with the spindle off** is an error.
    * **Ramp angle.** A feed move that descends along the tool axis and lowers a cell below the
      tip height at the move's start is `ramp_angle` if its descent angle (measured from the plane
@@ -457,8 +484,9 @@ pub trait HeightField: StockModel {
    * Fixtures (`KeepOut`) are boxes, checked exactly, without the grid (a grid would have the
      blind spot above, and a clamp is a crash, not a quality issue). The tool is the cutter
      (radius `R` up to `flute_length`) and above it a column of the shank radius that reaches
-     up without end, because the holder is not modelled: any box part above the tip that the
-     column overlaps in XY counts, whatever the box's bottom. A feed move touches a box if,
+     up without end, because the holder is not modelled on a table setup (on a rotary setup it
+     is, M6.9 above): any box part above the tip that the column overlaps in XY counts,
+     whatever the box's bottom. A feed move touches a box if,
      where its tip is below the box top (or the flute top is, for the shank), its XY distance
      to the box's rectangle is at most the radius: an exact segment-to-rectangle distance.
      Rapids are swept over their dog-leg box at the lower tip height, as above. Any contact is
