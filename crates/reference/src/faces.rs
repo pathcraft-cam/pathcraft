@@ -1,36 +1,58 @@
 //! The faces of a 3D part a setup is to finish (M2h.13; architecture §3 "Face selections";
 //! docs/oracle.md §2 step 4): the oracle's target triangles, read from the job alone.
 //!
-//! A face selection (`geometry.select.faces`) names faces of the part's file by index; each
-//! face is a run of the part's triangles, in face order (`face_runs`, as the import counts
-//! them). The target is the union of the faces the setup's enabled 3D operations on the part
+//! A face selection (`geometry.select.faces`) names faces of the part's file:
+//! - **a STEP part** by face index; each face is a run of the part's triangles, in face order
+//!   (`face_runs`, as the import counts them);
+//! - **an STL or 3MF part** by triangle index: each entry names the planar face that holds that
+//!   triangle ([`pathcraft_mesh::planar`], read here from the mesh alone). The facets of a curved
+//!   surface are no face, and a selection names each face once.
+//!
+//! The target is the union of the faces the setup's enabled 3D operations on the part
 //! select. One such operation on the whole part (`select: all`) makes the whole part the target.
 //! Nothing here reads a toolpath or the engine's own reading of the selection
 //! (`engine::faces`), so a selection bug there cannot move the target with the cut (D36).
 //!
-//! Source: architecture §3 "Face selections" (the indices, `faces_sha256`, the runs).
+//! Source: architecture §3 "Face selections" (the indices, `faces_sha256`, the runs, a mesh
+//! part's faces by triangle).
 
 use crate::Error;
 use crate::code;
 use crate::op_part;
 use pathcraft_job::Job;
+use pathcraft_job::PartFormat;
 use pathcraft_job::Selection;
+use pathcraft_mesh::Mesh;
+use pathcraft_mesh::planar::PlanarFaces;
+use pathcraft_mesh::planar::planar_faces;
 
-/// The target triangles of part `part` in setup `setup`, as a mask over its `triangles`
-/// triangles (`true`: of a selected face), or `None` when the whole part is the target: an
-/// enabled 3D operation on it selects `all`, or none selects faces.
+/// The part's faces as the target needs them, by the part's format.
+#[derive(Debug, Clone, Copy)]
+pub enum PartFaces<'a> {
+    /// A STEP part: its faces as runs of its `triangles` triangles, in face order, covering
+    /// them exactly.
+    Step {
+        face_runs: &'a [usize],
+        triangles: usize,
+    },
+    /// An STL or 3MF part: its mesh, whose planar faces a selection names by triangle.
+    Mesh(&'a Mesh),
+}
+
+/// The target triangles of part `part` in setup `setup`, as a mask over its triangles (`true`:
+/// of a selected face), or `None` when the whole part is the target: an enabled 3D operation on
+/// it selects `all`, or none selects faces.
 ///
-/// `face_runs` are the part's faces as runs of its triangles, in face order, and must cover
-/// them exactly. An index past the faces, a selection counted in another file
-/// (`faces_sha256`), a part with several instances in the setup, another selection on a 3D
-/// operation, and selected faces without triangles are errors at the selection, never a
-/// clamp.
+/// `faces` must match the part's format (STEP: runs; STL, 3MF: the mesh). An index past the
+/// faces or triangles, a triangle of no area or on a curved surface's facet, two entries on
+/// one planar face, a selection counted in another file (`faces_sha256`), a part with several
+/// instances in the setup, another selection on a 3D operation, and selected faces without
+/// triangles are errors at the selection, never a clamp.
 pub fn target_triangles(
     job: &Job,
     setup: usize,
     part: &str,
-    face_runs: &[usize],
-    triangles: usize,
+    faces: PartFaces<'_>,
 ) -> Result<Option<Vec<bool>>, Error> {
     let at_setup = format!("/setups/{setup}");
     let s = job.setups.get(setup).ok_or_else(|| {
@@ -47,13 +69,35 @@ pub fn target_triangles(
             format!("the job has no part `{part}`"),
         )
     })?;
+    let mesh_part = matches!(file.source.format, PartFormat::Stl | PartFormat::ThreeMf);
+    let triangles = match faces {
+        PartFaces::Step { triangles, .. } => triangles,
+        PartFaces::Mesh(m) => m.triangle_count(),
+    };
+    if mesh_part != matches!(faces, PartFaces::Mesh(_)) {
+        return Err(Error::new(
+            code::INVALID_VALUE,
+            at_setup,
+            format!(
+                "part `{part}` is a {:?} file, but its faces were given as {}",
+                file.source.format,
+                if mesh_part {
+                    "STEP face runs"
+                } else {
+                    "a mesh"
+                }
+            ),
+        ));
+    }
+    // A mesh part's planar faces, grouped once when a selection needs them.
+    let mut planar: Option<PlanarFaces> = None;
     let mut mask: Option<Vec<bool>> = None;
     for (j, op) in s.operations.iter().enumerate() {
         if !op.enabled || !op.kind.needs_solid() || op_part(job, op) != Some(part) {
             continue;
         }
         let at = format!("{at_setup}/operations/{j}/geometry/select");
-        let faces = match &op.geometry.select {
+        let selected = match &op.geometry.select {
             Selection::All => return Ok(None),
             Selection::Faces(f) => f,
             _ => {
@@ -88,9 +132,24 @@ pub fn target_triangles(
                 ),
             ));
         }
-        let ends = runs_end(face_runs, triangles, &at)?;
         let m = mask.get_or_insert_with(|| vec![false; triangles]);
-        for (i, &face) in faces.iter().enumerate() {
+        let face_runs = match faces {
+            PartFaces::Step { face_runs, .. } => face_runs,
+            PartFaces::Mesh(mesh) => {
+                let p = planar.get_or_insert_with(|| planar_faces(mesh));
+                mesh_faces(p, selected, triangles, m, &at, &op.id, part)?;
+                if !m.iter().any(|&t| t) {
+                    return Err(Error::new(
+                        code::INVALID_JOB,
+                        at,
+                        format!("operation {} selects no face of part `{part}`", op.id),
+                    ));
+                }
+                continue;
+            }
+        };
+        let ends = runs_end(face_runs, triangles, &at)?;
+        for (i, &face) in selected.iter().enumerate() {
             let range = usize::try_from(face)
                 .ok()
                 .and_then(|f| {
@@ -128,6 +187,57 @@ pub fn target_triangles(
         }
     }
     Ok(mask)
+}
+
+/// Marks the planar faces a mesh part's selection `selected` names by triangle (#579's
+/// reading, architecture §3): each entry names the face holding that triangle. A triangle past
+/// the mesh, of no area or on a curved surface's facet, and two entries on one face are errors
+/// at the entry.
+fn mesh_faces(
+    p: &PlanarFaces,
+    selected: &[u32],
+    triangles: usize,
+    m: &mut [bool],
+    at: &str,
+    op: &str,
+    part: &str,
+) -> Result<(), Error> {
+    // The entry that named each face so far.
+    let mut named: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
+    for (i, &t) in selected.iter().enumerate() {
+        let bad = |why: String| Error::new(code::INVALID_JOB, format!("{at}/faces/{i}"), why);
+        let ti = usize::try_from(t).ok().filter(|&ti| ti < triangles).ok_or_else(|| {
+            bad(format!(
+                "operation {op} selects triangle {t}, but part `{part}` has {triangles} triangles"
+            ))
+        })?;
+        let g = p.of_triangle.get(ti).copied().flatten().ok_or_else(|| {
+            bad(format!(
+                "operation {op} selects triangle {t} of part `{part}`, which has no area and lies on no face"
+            ))
+        })?;
+        let face = p.faces.get(g).ok_or_else(|| {
+            bad(format!(
+                "triangle {t} of part `{part}` names no face (internal)"
+            ))
+        })?;
+        if face.curved {
+            return Err(bad(format!(
+                "operation {op} selects triangle {t} of part `{part}`, a facet of a curved surface, which is no face"
+            )));
+        }
+        if let Some(first) = named.insert(g, i) {
+            return Err(bad(format!(
+                "operation {op} names one face of part `{part}` twice: entries {first} and {i}"
+            )));
+        }
+        for &k in &face.triangles {
+            if let Some(x) = m.get_mut(k) {
+                *x = true;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The index after each face's last triangle; an error unless the runs cover `triangles`

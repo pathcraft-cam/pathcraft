@@ -602,7 +602,10 @@ pub trait HeightField: StockModel {
      exact part check and every safety check judge the whole part. The mask comes from the
      verification reference (`reference::faces::target_triangles`, D36), which reads the
      selected faces from the job alone: the union over the setup's enabled 3D operations on
-     the part, the whole part as soon as one selects `all`. A mask that does not fit the part,
+     the part, the whole part as soon as one selects `all`. A STEP part's entries are face
+     indices; an STL or 3MF part's are triangle indices, each naming the planar face holding it
+     (`pathcraft_mesh::planar`, grouped from the mesh in the reference), where a triangle of no
+     area or on a curved surface's facet, or two entries on one face, are errors at the entry. A mask that does not fit the part,
      or names no triangle, is `invalid_input` (`oracle/tests/target_faces.rs`).
 4b. **Parts held by tabs** (issue #335). A job that declares profile tabs wants the parts beside
    them still joined to the stock when the program ends; a part cut free is thrown at the tool.
