@@ -1,0 +1,301 @@
+//! The tri-dexel stock for cylinder stock and any fixed tool axis (M6.7; oracle.md §2 step 3,
+//! `TriDexel`): volumes against closed forms, a slot cut along +Y against the same slot cut
+//! along +Z, the order-dependent observations measured along the tool axis, and the rapid
+//! contact over a box in machine coordinates.
+
+use pathcraft_geom::Pose;
+use pathcraft_geom::UnitVec3;
+use pathcraft_geom::Vec3;
+use pathcraft_oracle::Resolution;
+use pathcraft_oracle::StockShape;
+use pathcraft_oracle::fk::PoseSegment;
+use pathcraft_oracle::profile::CutterShape;
+use pathcraft_oracle::tridexel::TriDexel;
+
+const CELL: f64 = 0.25;
+
+fn v(x: f64, y: f64, z: f64) -> Vec3 {
+    Vec3::new(x, y, z)
+}
+
+fn model(shape: StockShape, margin: f64) -> TriDexel {
+    TriDexel::from_stock_capped(
+        &shape,
+        &Resolution { cell: CELL },
+        margin,
+        50_000_000,
+        &[],
+        256,
+    )
+    .expect("a model")
+}
+
+fn flat(r: f64, flute: f64) -> CutterShape {
+    CutterShape::Flat {
+        radius: r,
+        flute_length: flute,
+        shank_radius: r,
+    }
+}
+
+fn seg(a: Vec3, b: Vec3, u: UnitVec3) -> PoseSegment {
+    PoseSegment {
+        from: Pose::new(a, u),
+        to: Pose::new(b, u),
+    }
+}
+
+/// The volume each ray family holds (mm³): Z, X, Y.
+fn volumes(t: &TriDexel) -> [f64; 3] {
+    let g = t.grid;
+    let area = g.cell * g.cell;
+    let len = |iv: Vec<[f32; 2]>| iv.iter().map(|i| f64::from(i[1] - i[0])).sum::<f64>();
+    let mut out = [0.0; 3];
+    for j in 0..g.ny {
+        for i in 0..g.nx {
+            out[0] += len(t.z_ray(i, j)) * area;
+        }
+    }
+    for k in 0..t.zl.nz {
+        for j in 0..g.ny {
+            out[1] += len(t.x_ray(j, k)) * area;
+        }
+        for i in 0..g.nx {
+            out[2] += len(t.y_ray(i, k)) * area;
+        }
+    }
+    out
+}
+
+/// Cylinder stock: every ray starts with its chord through the cylinder, so each family holds
+/// πr²L within the lattice's sampling of the round boundary (a ring one cell wide).
+#[test]
+fn cylinder_stock_holds_its_volume_in_every_direction() {
+    let (r, l) = (10.0, 40.0);
+    let t = model(
+        StockShape::Cylinder {
+            base: v(0.0, 0.0, 0.0),
+            axis: UnitVec3::X,
+            radius: r,
+            length: l,
+        },
+        3.0,
+    );
+    let want = std::f64::consts::PI * r * r * l;
+    let bound = 2.0 * std::f64::consts::PI * r * l * CELL;
+    for (n, got) in volumes(&t).into_iter().enumerate() {
+        assert!(
+            (got - want).abs() < bound,
+            "family {n}: {got} vs {want} ± {bound}"
+        );
+    }
+    // Hostile cylinders are errors, not panics.
+    for (radius, length) in [(0.0, 10.0), (-1.0, 10.0), (5.0, 0.0), (f64::NAN, 1.0)] {
+        let r = TriDexel::from_stock_capped(
+            &StockShape::Cylinder {
+                base: Vec3::ZERO,
+                axis: UnitVec3::X,
+                radius,
+                length,
+            },
+            &Resolution { cell: CELL },
+            3.0,
+            50_000_000,
+            &[],
+            256,
+        );
+        assert!(r.is_err(), "{radius} {length}");
+    }
+}
+
+/// A slot cut with the tool along +Y (an index of 90°) into the face y = 10 of a bar is the
+/// slot cut with the tool along +Z into the face z = 10 of the same bar turned: the band
+/// |z| ≤ 3 (|y| ≤ 3) to a depth of 3 over the bar's 40 mm, 720 mm³, in every ray family.
+#[test]
+fn a_slot_along_y_matches_the_slot_along_z() {
+    let bar = StockShape::Box {
+        min: v(0.0, -10.0, -10.0),
+        max: v(40.0, 10.0, 10.0),
+    };
+    let c = flat(3.0, 20.0);
+    let mut ty = model(bar, 3.0);
+    let cy = ty
+        .cut(
+            &c,
+            &seg(v(-5.0, 7.0, 0.0), v(45.0, 7.0, 0.0), UnitVec3::Y),
+            0.0,
+        )
+        .expect("a cut");
+    let mut tz = model(bar, 3.0);
+    let cz = tz
+        .cut(
+            &c,
+            &seg(v(-5.0, 0.0, 7.0), v(45.0, 0.0, 7.0), UnitVec3::Z),
+            0.0,
+        )
+        .expect("a cut");
+    let full = 40.0 * 20.0 * 20.0;
+    let want = 720.0;
+    let bound = 2.0 * 40.0 * CELL * 3.0 + 1e-6;
+    for (n, (gy, gz)) in volumes(&ty).into_iter().zip(volumes(&tz)).enumerate() {
+        assert!(
+            (full - gy - want).abs() < bound,
+            "+Y family {n}: removed {}",
+            full - gy
+        );
+        assert!(
+            (full - gz - want).abs() < bound,
+            "+Z family {n}: removed {}",
+            full - gz
+        );
+    }
+    // The observations along the tool axis: 3 mm deep, nothing below the start, the same as
+    // the +Z path's.
+    assert!(
+        (cy.contact.max_depth - 3.0).abs() < 1e-6,
+        "{:?}",
+        cy.contact
+    );
+    assert!(
+        (cz.contact.max_depth - 3.0).abs() < 1e-6,
+        "{:?}",
+        cz.contact
+    );
+    assert_eq!(cy.below_start, None);
+    assert_eq!(cz.below_start, None);
+    assert!(cy.contact.cells > 0 && cy.changed.is_some());
+}
+
+/// Below the start along u, and the shank: a move along +Y that goes 1 mm deeper than it
+/// starts removes material below its start; a tool with 2 mm of flute cutting 3 mm deep has
+/// 1 mm of material against its shank.
+#[test]
+fn below_start_and_shank_are_measured_along_the_tool_axis() {
+    let bar = StockShape::Box {
+        min: v(0.0, -10.0, -10.0),
+        max: v(40.0, 10.0, 10.0),
+    };
+    let mut t = model(bar, 3.0);
+    let ramp = t
+        .cut(
+            &flat(3.0, 20.0),
+            &seg(v(-5.0, 8.0, 0.0), v(20.0, 7.0, 0.0), UnitVec3::Y),
+            0.0,
+        )
+        .expect("a cut");
+    assert!(ramp.below_start.is_some(), "{ramp:?}");
+    let mut t = model(bar, 3.0);
+    let short = t
+        .cut(
+            &flat(3.0, 2.0),
+            &seg(v(-5.0, 7.0, 0.0), v(45.0, 7.0, 0.0), UnitVec3::Y),
+            0.0,
+        )
+        .expect("a cut");
+    let s = short.shank.expect("shank contact");
+    assert!((s[2] - 1.0).abs() < 1e-6, "{s:?}");
+}
+
+/// Rapid contact over the box a move spans in machine coordinates: at +Y with the machine's
+/// axes as the workpiece's, a rapid 2 mm off the face y = 10 is clear and one 0.5 mm into it
+/// touches, 0.5 mm deep; a turned frame turns the box.
+#[test]
+fn rapid_contact_over_the_machine_box() {
+    let bar = StockShape::Box {
+        min: v(0.0, -10.0, -10.0),
+        max: v(40.0, 10.0, 10.0),
+    };
+    let t = model(bar, 3.0);
+    let c = flat(3.0, 20.0);
+    let frame = [v(1.0, 0.0, 0.0), v(0.0, 1.0, 0.0), v(0.0, 0.0, 1.0)];
+    let clear = t
+        .rapid_contact_frame(
+            &c,
+            &seg(v(-5.0, 12.0, 0.0), v(45.0, 12.0, 0.0), UnitVec3::Y),
+            frame,
+            0.0005,
+        )
+        .expect("a check");
+    assert_eq!(clear.cells, 0);
+    let into = t
+        .rapid_contact_frame(
+            &c,
+            &seg(v(-5.0, 9.5, 0.0), v(45.0, 9.5, 0.0), UnitVec3::Y),
+            frame,
+            0.0005,
+        )
+        .expect("a check");
+    assert!(into.cells > 0);
+    let w = into.worst.expect("a worst point");
+    assert!((w[2] - 0.5).abs() < 1e-6, "{w:?}");
+    // The dog-leg: a rapid from beside the bar to over it, lowering on the way, is judged at
+    // its lowest corner, inside the stock.
+    let dog = t
+        .rapid_contact_frame(
+            &c,
+            &seg(v(-8.0, 9.0, 0.0), v(20.0, 12.0, 0.0), UnitVec3::Y),
+            frame,
+            0.0005,
+        )
+        .expect("a check");
+    assert!(dog.cells > 0);
+}
+
+/// A tool axis that turns during a move is M7.6: `unsupported_axis_mode`, never a guess.
+#[test]
+fn a_turning_axis_is_unsupported_axis_mode() {
+    let bar = StockShape::Box {
+        min: v(0.0, -10.0, -10.0),
+        max: v(40.0, 10.0, 10.0),
+    };
+    let mut t = model(bar, 3.0);
+    let turning = PoseSegment {
+        from: Pose::new(v(0.0, 12.0, 0.0), UnitVec3::Y),
+        to: Pose::new(v(0.0, 0.0, 12.0), UnitVec3::Z),
+    };
+    let e = t.cut(&flat(3.0, 20.0), &turning, 0.0).expect_err("refused");
+    assert_eq!(e.code, pathcraft_oracle::code::UNSUPPORTED_AXIS_MODE);
+}
+
+/// Cost of the general path (for M6.20's baseline, not a gate): a slot and a facing pass along
+/// +Y on a 100 × 100 × 50 mm block at the corpus cell (0.05 mm). Run with `--ignored`.
+#[test]
+#[ignore]
+#[allow(clippy::disallowed_methods)] // a measurement printed for people, never an output path
+fn tilted_sweep_cost() {
+    let block = StockShape::Box {
+        min: v(0.0, 0.0, 0.0),
+        max: v(100.0, 50.0, 100.0),
+    };
+    let res = Resolution { cell: 0.05 };
+    let mut t = TriDexel::from_stock_capped(&block, &res, 3.0, 16_000_000, &[0.1, 0.2], 256)
+        .expect("a model");
+    let c = flat(3.0, 20.0);
+    let start = std::time::Instant::now();
+    t.cut(
+        &c,
+        &seg(v(-5.0, 47.0, 50.0), v(105.0, 47.0, 50.0), UnitVec3::Y),
+        0.0,
+    )
+    .expect("a slot");
+    let slot = start.elapsed();
+    let start = std::time::Instant::now();
+    let mut z = 2.0;
+    while z <= 98.0 {
+        t.cut(
+            &c,
+            &seg(v(-5.0, 48.0, z), v(105.0, 48.0, z), UnitVec3::Y),
+            0.0,
+        )
+        .expect("a pass");
+        z += 4.0;
+    }
+    let facing = start.elapsed();
+    println!(
+        "tilted sweep at cell {}: {} rays; slot (110 mm) {:?}; facing (25 passes of 110 mm) {:?}",
+        t.grid.cell,
+        t.rays(),
+        slot,
+        facing
+    );
+}

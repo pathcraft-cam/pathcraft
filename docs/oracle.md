@@ -287,8 +287,9 @@ pub trait HeightField: StockModel {
    intervals (dexels) along rays in three directions, after Benouamer & Michelucci's triple ray
    representation (the dexel is Van Hook's). The Z rays stand at the heightmap's cell centres,
    the X and Y rays at the same lattice in XY and at `(k + ½)·cell` in Z, each storing `f32`
-   interval ends. M5.47 covers box stock and the +Z tool axis; cylinder stock and other fixed
-   axes follow in M6.7, tool axes that turn in M7.6.
+   interval ends. It holds box and cylinder stock (M6.7: each ray starts with its chord through
+   the cylinder) and sweeps any fixed tool axis; tool axes that turn are M7.6
+   (`unsupported_axis_mode`).
    * Every cutter the heightmap sweeps is convex, and reaches upward without end as the
      heightmap takes it, so a straight move sweeps a convex solid that meets every ray in one
      interval. A Z ray loses `[h, ∞)` with the heightmap's own `h`, so the Z rays hold the
@@ -298,6 +299,26 @@ pub trait HeightField: StockModel {
      plunges, golden section and bisection to 1e-7 mm of tip travel otherwise).
    * The order-dependent observations of a move (shank, start height, deepest, changed cells,
      contact) and the rapid contact are the heightmap's, taken on the Z rays.
+   * **Any fixed tool axis** `u` (M6.7, `oracle/src/tilted.rs`; tests
+     `oracle/tests/tridexel_tilted.rs`). The cutter is convex and reaches without end along
+     `u`, so for a ray `o + s·d` and a move `p(t)` the set `{(t, s) : o + s·d ∈ C + p(t)}` is an
+     affine preimage of a convex set: at fixed `t` the ray meets the cutter where the convex
+     `radial − section(h)` is at most 0, the stretch of the move whose cutter meets the ray is an
+     interval (`min_s` of a jointly convex function is convex), and over it the entry is convex
+     and the exit concave. Every search runs on a finite domain (the side of the tip `h ≥ 0`
+     within the ray's extent through the stock's box, which bounds the cutter's unbounded side),
+     to `sweep_search_mm` of travel and at most 200 steps. The +Z path keeps its own code, so
+     box-stock runs at +Z are unchanged; at `u = +Z` the general sweep matches it within
+     `sweep_search_mm`. At a fixed axis the observations are the +Z path's measured along `u`:
+     removed volume, cells and changed cells on the Z rays; deepest, the longest removed piece
+     of a ray times the cosine of its direction to `u`; below start, removed material lower
+     along `u` than the tip's start; shank, the shank swept the same way against the material
+     before the move, its excess the material's height along `u` above the shank's lowest
+     start. A rapid is judged over the box it spans in machine coordinates (a turned box in the
+     workpiece frame at a fixed rotary angle), from its lowest point along `u`
+     (`TriDexel::rapid_contact_frame`). The cell, the ray cap and `sweep_search_mm` are the
+     existing values, in new uses for the owner. The verifier judges rotary setups on this
+     stock from M6.8 (D68).
    * A ray of more than `dexel_intervals_max` intervals is `unsupported`, never truncated; more
      than `tridexel_rays_max` rays coarsens the cell along the heightmap's ladder.
    * `stock_agreement` runs a verification with both models and compares them move by move,

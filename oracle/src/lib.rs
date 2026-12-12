@@ -51,6 +51,7 @@ pub mod thread;
 pub mod thread_achievable;
 pub mod thread_exact;
 pub mod thread_region;
+mod tilted;
 mod tolerances;
 pub mod tridexel;
 mod verify;
