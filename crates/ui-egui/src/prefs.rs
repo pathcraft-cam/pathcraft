@@ -140,13 +140,13 @@ impl Tooltips {
     }
 }
 
-/// A stock material, as the job format writes it (`stock.material`): a name for the plastic,
-/// the wood and any other material.
+/// A stock material, as the job format writes it (`stock.material`): a kind for the plastic
+/// and the wood (optional, M2h.2: none is any), a name for any other material.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StockMaterial {
     Aluminium,
-    Plastic(String),
-    Wood(String),
+    Plastic(Option<String>),
+    Wood(Option<String>),
     Pcb,
     Other(String),
 }
@@ -160,8 +160,8 @@ impl StockMaterial {
         match self {
             StockMaterial::Aluminium => json!("aluminium"),
             StockMaterial::Pcb => json!("pcb"),
-            StockMaterial::Plastic(k) => json!({ "plastic": { "kind": k } }),
-            StockMaterial::Wood(k) => json!({ "wood": { "kind": k } }),
+            StockMaterial::Plastic(k) => json!({ "plastic": kind_object(k) }),
+            StockMaterial::Wood(k) => json!({ "wood": kind_object(k) }),
             StockMaterial::Other(n) => json!({ "other": n }),
         }
     }
@@ -182,8 +182,10 @@ impl StockMaterial {
             },
             Value::Object(o) if o.len() == 1 => {
                 let (k, inner) = o.iter().next()?;
+                // No kind is any (M2h.2); a kind given must be a valid name.
                 let kind = || match inner {
-                    Value::Object(b) if b.len() == 1 => b.get("kind").and_then(name),
+                    Value::Object(b) if b.is_empty() => Some(None),
+                    Value::Object(b) if b.len() == 1 => b.get("kind").and_then(name).map(Some),
                     _ => None,
                 };
                 match k.as_str() {
@@ -199,7 +201,7 @@ impl StockMaterial {
 
     /// The material from the dialog's choice (a value of [`StockMaterial::KEYS`]) and name.
     fn of_choice(key: &str, name: &str) -> Result<StockMaterial, String> {
-        let named = |f: fn(String) -> StockMaterial| {
+        let named = |f: &dyn Fn(String) -> StockMaterial| {
             if valid_name(name) {
                 Ok(f(name.trim().to_owned()))
             } else if name.trim().is_empty() {
@@ -210,12 +212,20 @@ impl StockMaterial {
                 ))
             }
         };
+        // A plastic's or a wood's kind may be left empty: any (M2h.2).
+        let kind = |f: fn(Option<String>) -> StockMaterial| {
+            if name.trim().is_empty() {
+                Ok(f(None))
+            } else {
+                named(&|n| f(Some(n)))
+            }
+        };
         match key {
             "aluminium" => Ok(StockMaterial::Aluminium),
             "pcb" => Ok(StockMaterial::Pcb),
-            "plastic" => named(StockMaterial::Plastic),
-            "wood" => named(StockMaterial::Wood),
-            "other" => named(StockMaterial::Other),
+            "plastic" => kind(StockMaterial::Plastic),
+            "wood" => kind(StockMaterial::Wood),
+            "other" => named(&StockMaterial::Other),
             _ => Err(format!("{key} is no material of the job format")),
         }
     }
@@ -231,12 +241,21 @@ impl StockMaterial {
         }
     }
 
-    /// The plastic's, the wood's or the other material's name.
+    /// The plastic's or the wood's kind, or the other material's name.
     pub fn name(&self) -> Option<&str> {
         match self {
-            StockMaterial::Plastic(n) | StockMaterial::Wood(n) | StockMaterial::Other(n) => Some(n),
+            StockMaterial::Plastic(n) | StockMaterial::Wood(n) => n.as_deref(),
+            StockMaterial::Other(n) => Some(n),
             StockMaterial::Aluminium | StockMaterial::Pcb => None,
         }
+    }
+}
+
+/// A material's kind in the job format: `{ "kind": … }`, or `{}` for none.
+fn kind_object(kind: &Option<String>) -> Value {
+    match kind {
+        Some(k) => json!({ "kind": k }),
+        None => json!({}),
     }
 }
 
@@ -963,17 +982,21 @@ fn new_job_group(ui: &mut Ui, draft: &mut Draft, ids: &[String]) {
         );
         choice(ui, MATERIAL, &options, &mut draft.material);
         if matches!(draft.material.as_str(), "plastic" | "wood" | "other") {
-            let hint = match draft.material.as_str() {
-                "other" => "The material's name, as the tool presets name it",
-                _ => "Its kind, as the tool presets name it: PMMA, MDF",
+            // A plastic's or a wood's kind is optional (M2h.2); another material needs a name.
+            let other = draft.material == "other";
+            let hint = if other {
+                "The material's name, as the tool presets name it"
+            } else {
+                "Its kind, as the tool presets name it: PMMA, MDF; empty for any"
             };
+            let placeholder = if other { "required" } else { "any" };
             theme::field_row(
                 ui,
                 theme::FieldRow::new(MATERIAL_NAME)
                     .about(hint)
-                    .required(true),
+                    .required(other),
                 |ui, w| {
-                    theme::text_edit(ui, &mut draft.material_name, MATERIAL_NAME, "required", w);
+                    theme::text_edit(ui, &mut draft.material_name, MATERIAL_NAME, placeholder, w);
                 },
             );
         }
