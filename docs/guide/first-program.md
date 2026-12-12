@@ -36,8 +36,8 @@ selected. The examples are read-only: *Save as…* keeps a copy of your own.
 2. **Machine.** A new job is for the *Default machine* of *Preferences…* (at first the library's first). Select *Machine* in the job
    tree on the left to choose yours ([Choosing a machine and controller](machines.md)).
 3. **Stock and origin.** Press *Choose the stock and origin*. Under *Stock and material*, give
-   the stock as a *Size* with the part's place in it, or as *Part plus margins*, and choose
-   the *Material*. Under *Origin*, click the corner of the stock where you will touch off, or
+   the stock as a *Size* with the part's place in it, or press *Fit to part* to take the
+   part's box plus the *Fit margin* on every side, and choose the *Material*. Under *Origin*, click the corner of the stock where you will touch off, or
    the middle of its top. Confirm with *Add the properties*.
 4. **Tool.** On the ribbon's *Job* tab, press *Add tool*. Enter the cutter and its lengths, or
    take one with *From your tool library…*, and confirm with *Add the tool*. A fresh
