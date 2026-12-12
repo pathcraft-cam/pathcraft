@@ -23,7 +23,8 @@
 //! part is one face). The largest distance along a stretch is found by Piyavskii's method: the
 //! distance to the surface is 1-Lipschitz along a line, so `(f(a) + f(b) + |b − a|)/2` bounds it
 //! on `[a, b]`, refined until the bound is within the accuracy of the best value, at most
-//! [`STEPS`] evaluations (AGENTS.md rule 3).
+//! [`STEPS`] evaluations (AGENTS.md rule 3). A search that runs out reports the largest bound
+//! still open, never a value below the true largest one, and its finding says it is a bound.
 //!
 //! Source: S. A. Piyavskii, "An algorithm for finding the absolute extremum of a function",
 //! USSR Comput. Math. and Math. Phys. 12(4), 1972; the part's crossings and distances in
@@ -36,7 +37,7 @@ use crate::tilted::Ray;
 use crate::tridexel::TriDexel;
 use pathcraft_geom::Vec3;
 use pathcraft_mesh::Mesh;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BinaryHeap};
 
 /// Most evaluations of one largest-distance search.
 pub(crate) const STEPS: usize = 4000;
@@ -86,6 +87,8 @@ pub(crate) struct Judged {
     /// The deepest gouge and its point, and the gouged rays.
     pub gouge: Option<(f64, Vec3)>,
     pub gouged_rays: u64,
+    /// The deepest gouge is an upper bound: its search ran out of evaluations.
+    pub gouge_bound: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -94,6 +97,8 @@ pub(crate) struct FaceTally {
     pub covered: u64,
     pub leftover: u64,
     pub worst: Option<(f64, Vec3)>,
+    /// The worst leftover is an upper bound: its search ran out of evaluations.
+    pub worst_bound: bool,
     pub scallop: f64,
 }
 
@@ -141,26 +146,83 @@ fn and(a: &[(f64, f64)], b: &[(f64, f64)]) -> Vec<(f64, f64)> {
     out
 }
 
-/// The largest value of the 1-Lipschitz `f` on `[a, b]` and where, to `acc` (module docs).
-fn max_lipschitz(f: &dyn Fn(f64) -> f64, a: f64, b: f64, acc: f64) -> (f64, f64) {
+/// The largest value of the 1-Lipschitz `f` on `[a, b]`, where, and whether it is a bound: to
+/// `acc`, in at most `steps` evaluations (module docs). The interval with the largest bound is
+/// split first, so the bound still open when the evaluations run out is as small as they allow;
+/// then the value is that bound, at the peak of its cone, and the flag is set: an upper bound,
+/// never a value below the true largest one.
+fn max_lipschitz(
+    f: &dyn Fn(f64) -> f64,
+    a: f64,
+    b: f64,
+    acc: f64,
+    steps: usize,
+) -> (f64, f64, bool) {
     let (fa, fb) = (f(a), f(b));
     let mut best = if fa >= fb { (fa, a) } else { (fb, b) };
-    let mut stack = vec![(a, b, fa, fb)];
+    let mut heap = BinaryHeap::new();
+    heap.push(Open::new(a, b, fa, fb));
     let mut evals = 2usize;
-    while let Some((l, h, fl, fh)) = stack.pop() {
-        if (fl + fh + (h - l)) / 2.0 <= best.0 + acc || evals >= STEPS {
-            continue;
+    while let Some(o) = heap.pop() {
+        if o.bound <= best.0 + acc {
+            break;
         }
-        let m = 0.5 * (l + h);
+        if evals >= steps {
+            let peak = (0.5 * (o.l + o.h) + 0.5 * (o.fh - o.fl)).clamp(o.l, o.h);
+            return (o.bound, peak, true);
+        }
+        let m = 0.5 * (o.l + o.h);
         let fm = f(m);
         evals += 1;
         if fm > best.0 {
             best = (fm, m);
         }
-        stack.push((l, m, fl, fm));
-        stack.push((m, h, fm, fh));
+        heap.push(Open::new(o.l, m, o.fl, fm));
+        heap.push(Open::new(m, o.h, fm, o.fh));
     }
-    (best.0, best.1)
+    (best.0, best.1, false)
+}
+
+/// An interval of [`max_lipschitz`] still open, ordered by its bound.
+struct Open {
+    bound: f64,
+    l: f64,
+    h: f64,
+    fl: f64,
+    fh: f64,
+}
+
+impl Open {
+    fn new(l: f64, h: f64, fl: f64, fh: f64) -> Self {
+        let bound = (fl + fh + (h - l)) / 2.0;
+        Self {
+            bound,
+            l,
+            h,
+            fl,
+            fh,
+        }
+    }
+}
+
+impl PartialEq for Open {
+    fn eq(&self, o: &Self) -> bool {
+        self.bound.total_cmp(&o.bound).is_eq()
+    }
+}
+
+impl Eq for Open {}
+
+impl PartialOrd for Open {
+    fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(o))
+    }
+}
+
+impl Ord for Open {
+    fn cmp(&self, o: &Self) -> std::cmp::Ordering {
+        self.bound.total_cmp(&o.bound)
+    }
 }
 
 /// The part along `ray` within `[lo, hi]`.
@@ -194,11 +256,12 @@ pub(crate) fn judge(
         let dist = |s: f64| part.distance(ray.at(s));
         // Gouges: removed where the part is.
         for (l, h) in and(&minus(&start, &now), &solid) {
-            let (d, at) = max_lipschitz(&dist, l, h, lim.gouge / 4.0);
+            let (d, at, bound) = max_lipschitz(&dist, l, h, lim.gouge / 4.0, STEPS);
             if d > lim.gouge {
                 out.gouged_rays += 1;
                 if out.gouge.is_none_or(|g| d > g.0) {
                     out.gouge = Some((d, ray.at(at)));
+                    out.gouge_bound = bound;
                 }
             }
         }
@@ -214,12 +277,12 @@ pub(crate) fn judge(
                 0.5 * (l + h)
             };
             let face = face_of(ray.at(anchor));
-            let mut worst: Option<(f64, f64)> = None;
+            let mut worst: Option<(f64, f64, bool)> = None;
             for (a, b) in and(&left, &[(l, h)]) {
-                let (d, at) = max_lipschitz(&dist, a, b, lim.slack / 4.0);
+                let (d, at, bound) = max_lipschitz(&dist, a, b, lim.slack / 4.0, STEPS);
                 let excess = d - lim.allowance;
                 if worst.is_none_or(|w| excess > w.0) {
-                    worst = Some((excess, at));
+                    worst = Some((excess, at, bound));
                 }
             }
             let sample = touches(l) || touches(h);
@@ -228,13 +291,14 @@ pub(crate) fn judge(
                 tally.samples += 1;
             }
             match worst {
-                Some((e, at)) if e > lim.slack => {
+                Some((e, at, bound)) if e > lim.slack => {
                     tally.leftover += 1;
                     if tally.worst.is_none_or(|w| e > w.0) {
                         tally.worst = Some((e, ray.at(at)));
+                        tally.worst_bound = bound;
                     }
                 }
-                Some((e, _)) if sample => {
+                Some((e, _, _)) if sample => {
                     tally.covered += 1;
                     tally.scallop = tally.scallop.max(e);
                 }
@@ -268,10 +332,33 @@ mod tests {
     fn the_largest_distance_is_found_to_the_accuracy() {
         // A tent: 1-Lipschitz, its top 3 at s = 4 on [0, 10].
         let f = |s: f64| 3.0 - (s - 4.0).abs();
-        let (v, at) = max_lipschitz(&f, 0.0, 10.0, 1e-4);
+        let (v, at, bound) = max_lipschitz(&f, 0.0, 10.0, 1e-4, STEPS);
         assert!(
-            (v - 3.0).abs() < 1e-4 && (at - 4.0).abs() < 1e-3,
-            "{v} {at}"
+            (v - 3.0).abs() < 1e-4 && (at - 4.0).abs() < 1e-3 && !bound,
+            "{v} {at} {bound}"
         );
+    }
+
+    #[test]
+    fn a_search_out_of_evaluations_reports_an_upper_bound() {
+        // A saw of slope 1, 10 000 teeth 1e-3 wide with tops off the bisection points: to 1e-9
+        // the search needs far more than the cap, so the value must be a bound at or above
+        // the true top, and flagged.
+        let f = |s: f64| 5e-4 - (s.rem_euclid(1e-3) - 5e-4).abs();
+        let truth = 5e-4;
+        for steps in [3, 10, 50, STEPS] {
+            let (v, _, bound) = max_lipschitz(&f, 0.0, 10.0, 1e-9, steps);
+            assert!(
+                v >= truth,
+                "steps {steps}: {v} below the true largest value {truth}"
+            );
+            assert!(
+                bound,
+                "steps {steps}: the cap was hit but the value is not flagged"
+            );
+        }
+        // With an accuracy the cap allows, the same search certifies its value.
+        let (v, _, bound) = max_lipschitz(&f, 0.0, 10.0, 1e-2, STEPS);
+        assert!(!bound && (v - truth).abs() <= 1e-2, "{v} {bound}");
     }
 }

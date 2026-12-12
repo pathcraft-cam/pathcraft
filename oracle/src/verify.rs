@@ -3346,7 +3346,11 @@ impl<'a> Run<'a> {
                 .point(p.x, p.y, p.z)
                 .value(d)
                 .limit(self.tol.gouge_mm)
-                .detail("tri-dexel"),
+                .detail(if j.gouge_bound {
+                    "tri-dexel, upper bound: the search ran out of evaluations"
+                } else {
+                    "tri-dexel"
+                }),
             );
         }
         let (mut samples, mut covered) = (0u64, 0u64);
@@ -3384,7 +3388,14 @@ impl<'a> Run<'a> {
                     )
                     .point(p.x, p.y, p.z)
                     .value(excess)
-                    .detail(format!("rays={}", t.leftover)),
+                    .detail(if t.worst_bound {
+                        format!(
+                            "rays={}, upper bound: the search ran out of evaluations",
+                            t.leftover
+                        )
+                    } else {
+                        format!("rays={}", t.leftover)
+                    }),
                 );
             }
         }

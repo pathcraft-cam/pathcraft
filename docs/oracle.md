@@ -667,7 +667,10 @@ pub trait HeightField: StockModel {
    its largest distance to the part's surface less the allowance: D54's measure normal to the
    surface, in three dimensions. The largest distance along a stretch is certified by
    Piyavskii's method (the distance is 1-Lipschitz along a line), to a quarter of the
-   tolerance it is compared with, at most 4000 evaluations. **Coverage** is measured at the
+   tolerance it is compared with, at most 4000 evaluations, the interval with the largest bound
+   split first. A search that runs out reports the largest bound still open, an upper bound,
+   never a value below the true largest distance, and the finding's `detail` says so.
+   **Coverage** is measured at the
    part's surface: each stretch of the start outside the part that meets the part where a ray
    crosses its surface is one sample, covered when nothing of it is left by more than
    `scallop_max + tol.leftover`; a ray samples only the faces it crosses (the top of a part by
