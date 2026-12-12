@@ -295,6 +295,15 @@ pub struct StepReport {
     pub scale: f64,
     pub solids: usize,
     pub faces: usize,
+    /// How many of the mesh's triangles each face of the B-rep gave, one entry per face
+    /// (`faces` of them), in the faces' order: solids in entity order, a solid's faces in the
+    /// order of its shell. The faces' triangles follow each other in the mesh in that order,
+    /// so face `k` is the run of `face_triangles[k]` triangles after the runs before it. The
+    /// order comes from the file alone, never from the tessellation: the index of a face is
+    /// the same wherever and whenever the same file is read (a job's `geometry.select.faces`
+    /// counts in it). A face whose triangles all collapsed when the vertices were merged has
+    /// a run of 0.
+    pub face_triangles: Vec<usize>,
     pub triangles: usize,
     pub vertices: usize,
     /// In millimetres.
@@ -380,7 +389,7 @@ fn import(
     let (solids, work) =
         tessellate::solids(&index, &part, tolerance_file, unit.scale, &limits, cancel)?;
     stop(cancel)?;
-    let mesh = validate::build(&part, &solids, unit.scale, &limits, cancel)?;
+    let (mesh, face_triangles) = validate::build(&part, &solids, unit.scale, &limits, cancel)?;
     stop(cancel)?;
     validate::bounding_boxes(&index, &part, &mesh, unit.scale)?;
 
@@ -422,6 +431,7 @@ fn import(
         scale: unit.scale,
         solids: part.solids.len(),
         faces: part.face_count(),
+        face_triangles,
         triangles: mesh.triangle_count(),
         vertices: mesh.vertices().len(),
         bbox: mesh.bbox(),

@@ -16,12 +16,14 @@
 //! held, caught by the front end's guard) is a miss, never a stale part.
 
 use crate::Diagnostic;
+use crate::faces::Faces;
 use crate::load::PartGeom;
 use pathcraft_job::Part;
 use pathcraft_job::PartFormat;
 use pathcraft_job::Units;
 use std::collections::VecDeque;
 use std::fmt;
+use std::sync::Arc;
 use std::sync::Mutex;
 
 /// The most parts kept.
@@ -55,6 +57,9 @@ impl Key {
 struct Entry {
     key: Key,
     geom: PartGeom,
+    /// The faces of a solid the import knows (`crate::faces`); a face is a run of triangles,
+    /// which a placement in the job frame keeps, so they are the entry's whatever its transform.
+    faces: Arc<Faces>,
     /// The import's own diagnostics (bounding box, import warnings).
     diagnostics: Vec<Diagnostic>,
     bytes: usize,
@@ -102,14 +107,14 @@ fn size_of(geom: &PartGeom) -> usize {
 
 impl Parts {
     /// The kept import for `key`, marked most recently used; `None` counts an import.
-    pub(crate) fn get(&self, key: &Key) -> Option<(PartGeom, Vec<Diagnostic>)> {
+    pub(crate) fn get(&self, key: &Key) -> Option<(PartGeom, Arc<Faces>, Vec<Diagnostic>)> {
         let Ok(mut inner) = self.inner.lock() else {
             return None;
         };
         match inner.entries.iter().position(|e| e.key == *key) {
             Some(i) => {
                 let e = inner.entries.remove(i)?;
-                let hit = (e.geom.clone(), e.diagnostics.clone());
+                let hit = (e.geom.clone(), Arc::clone(&e.faces), e.diagnostics.clone());
                 inner.entries.push_back(e);
                 Some(hit)
             }
@@ -121,8 +126,14 @@ impl Parts {
     }
 
     /// Keeps a successful import, dropping the least recently used parts beyond the bounds.
-    pub(crate) fn insert(&self, key: Key, geom: &PartGeom, diagnostics: &[Diagnostic]) {
-        self.insert_within(key, geom, diagnostics, MAX_PARTS, MAX_BYTES);
+    pub(crate) fn insert(
+        &self,
+        key: Key,
+        geom: &PartGeom,
+        faces: &Arc<Faces>,
+        diagnostics: &[Diagnostic],
+    ) {
+        self.insert_within(key, geom, faces, diagnostics, MAX_PARTS, MAX_BYTES);
     }
 
     /// [`Parts::insert`] with the bounds given (the tests' small ones).
@@ -130,11 +141,12 @@ impl Parts {
         &self,
         key: Key,
         geom: &PartGeom,
+        faces: &Arc<Faces>,
         diagnostics: &[Diagnostic],
         max_parts: usize,
         max_bytes: usize,
     ) {
-        let bytes = size_of(geom);
+        let bytes = size_of(geom).saturating_add(faces.len().saturating_mul(8));
         if bytes > max_bytes || max_parts == 0 {
             return;
         }
@@ -155,6 +167,7 @@ impl Parts {
         inner.entries.push_back(Entry {
             key,
             geom: geom.clone(),
+            faces: Arc::clone(faces),
             diagnostics: diagnostics.to_vec(),
             bytes,
         });
@@ -209,26 +222,27 @@ mod tests {
         let cache = Parts::default();
         let key = |i: usize| Key::of(&format!("p{i}.dxf"), "abc", &part("x.dxf"));
         let geom = drawing(9); // 10 vertices: 240 bytes
+        let none = Arc::new(Faces::default());
         for i in 0..3 {
             assert!(cache.get(&key(i)).is_none());
-            cache.insert_within(key(i), &geom, &[], 2, 10_000);
+            cache.insert_within(key(i), &geom, &none, &[], 2, 10_000);
         }
         assert_eq!(cache.len(), 2);
         assert_eq!(cache.imports(), 3);
         assert!(cache.get(&key(0)).is_none(), "the oldest went first");
         // A hit makes a part the most recently used: p1 stays, p2 goes.
         assert_eq!(cache.get(&key(1)).map(|h| h.0), Some(geom.clone()));
-        cache.insert_within(key(3), &geom, &[], 2, 10_000);
+        cache.insert_within(key(3), &geom, &none, &[], 2, 10_000);
         assert!(cache.get(&key(1)).is_some());
         assert!(cache.get(&key(2)).is_none());
         // The byte bound: two parts of 240 bytes do not fit in 400.
         let small = Parts::default();
-        small.insert_within(key(0), &geom, &[], 8, 400);
-        small.insert_within(key(1), &geom, &[], 8, 400);
+        small.insert_within(key(0), &geom, &none, &[], 8, 400);
+        small.insert_within(key(1), &geom, &none, &[], 8, 400);
         assert_eq!(small.len(), 1);
         assert!(small.get(&key(1)).is_some());
         // A part larger than the bound is not kept at all.
-        small.insert_within(key(2), &drawing(100), &[], 8, 400);
+        small.insert_within(key(2), &drawing(100), &none, &[], 8, 400);
         assert_eq!(small.len(), 1);
         assert!(small.get(&key(2)).is_none());
     }

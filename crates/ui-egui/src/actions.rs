@@ -138,24 +138,9 @@ pub const ACTIONS: &[Action] = &[
     op_apply("Add the operation", &["job.validate", "op.add"]),
     op_apply("Apply operation", &["job.validate", "op.update"]),
     act("Apply part", &["job.validate", "job.edit"]),
-    // The Geometry tab's *Place* group (M2b.16, M2g.14): the selected part's placement
-    // presets, each one `job.edit` of its transform. The picker (M2c.8) draws the nine places
-    // in X and Y and the three levels in Z; *Centre on the stock top* and *Part zero on the
-    // origin* are buttons beside it.
-    act(crate::placement::BACK_LEFT, &["job.edit"]),
-    act(crate::placement::BACK, &["job.edit"]),
-    act(crate::placement::BACK_RIGHT, &["job.edit"]),
-    act(crate::placement::LEFT, &["job.edit"]),
-    act(crate::placement::CENTRE, &["job.edit"]),
-    act(crate::placement::RIGHT, &["job.edit"]),
-    act(crate::placement::FRONT_LEFT, &["job.edit"]),
-    act(crate::placement::FRONT, &["job.edit"]),
-    act(crate::placement::FRONT_RIGHT, &["job.edit"]),
-    act(crate::placement::TOP, &["job.edit"]),
-    act(crate::placement::MIDDLE, &["job.edit"]),
-    act(crate::placement::BOTTOM, &["job.edit"]),
-    act(crate::placement::CENTRE_ON_TOP, &["job.edit"]),
-    act(crate::placement::ORIGIN, &["job.edit"]),
+    // The part inspector's *Align with stock* (M2h.9): the part's anchor onto the same point of
+    // the stock's box, one `part.transform` of a `place` step, one undo step.
+    act(crate::align::ALIGN_WITH_STOCK, &["part.transform"]),
     // The part's anchor (D87, M2g.15): the point its Position is typed for, one `job.edit` of
     // the part's `anchor`; it never moves the part. Reading where it is runs
     // [`crate::anchor::POSE`].
@@ -319,6 +304,8 @@ pub const OPENERS: &[(&str, &str)] = &[
     // The Arrange group's *Lay flat* (M2e.6): the mode in the 3D view; a click on a face of
     // the part applies it.
     (crate::arrange::LAY_FLAT, crate::lay_flat::CLICK_FACE),
+    // The Arrange group's *Align* (M2h.9): the part's inspector, at *Align with stock*.
+    (crate::align::ALIGN, crate::align::ALIGN_WITH_STOCK),
     // The Arrange group's *Move / turn* (M2e.7): the handles in the 3D view; *Done* applies
     // what they were dragged to.
     (crate::move_turn::MOVE_TURN, crate::move_turn::DONE),
@@ -516,6 +503,10 @@ pub const LOCAL_PREFIXES: &[&str] = &[
     crate::job_tree::SHOW_PROPERTIES,
     crate::job_tree::HIDE_SETUP,
     crate::job_tree::SHOW_SETUP,
+    crate::job_tree::HIDE_DISPLAY,
+    crate::job_tree::SHOW_DISPLAY,
+    crate::job_tree::HIDE_CLASS,
+    crate::job_tree::SHOW_CLASS,
     "Remove preset ",
     // An editor's *Reset all* ("Reset all: operation") and the reset arrow of a changed field
     // ("Reset Step down", M2g.5): the form's fields back to their last applied values.
@@ -674,6 +665,10 @@ pub const SHORTCUTS: &[Shortcut] = &[
             crate::job_tree::SHOW_PROPERTIES,
             crate::job_tree::HIDE_SETUP,
             crate::job_tree::SHOW_SETUP,
+            crate::job_tree::HIDE_DISPLAY,
+            crate::job_tree::SHOW_DISPLAY,
+            crate::job_tree::HIDE_CLASS,
+            crate::job_tree::SHOW_CLASS,
         ],
         When::UnfocusedOrTree,
     ),
@@ -834,17 +829,17 @@ pub fn home(label: &str) -> Option<Area> {
         crate::job_tree::SHOW_PROPERTIES,
         crate::job_tree::HIDE_SETUP,
         crate::job_tree::SHOW_SETUP,
+        crate::job_tree::HIDE_DISPLAY,
+        crate::job_tree::SHOW_DISPLAY,
+        crate::job_tree::HIDE_CLASS,
+        crate::job_tree::SHOW_CLASS,
     ];
     if tree.iter().any(|p| label.starts_with(p))
         || [crate::job_tree::MOVE_UP, crate::job_tree::MOVE_DOWN].contains(&label)
     {
         return Some(Area::Tree);
     }
-    // The placement picker's cells are drawn, not icon buttons (M2g.14).
-    if crate::ribbon::action_icon(label).is_some()
-        || label == "Open recent"
-        || crate::placement::Preset::all().any(|p| p.label() == label)
-    {
+    if crate::ribbon::action_icon(label).is_some() || label == "Open recent" {
         return Some(Area::Ribbon);
     }
     None

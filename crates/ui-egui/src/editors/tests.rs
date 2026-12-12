@@ -559,15 +559,16 @@ fn each_operation_shows_the_shared_fields_its_strategy_reads() {
             ],
         ),
         (
+            // Its faces are chosen in the 3D view (M2h.11): the Selection is essential.
             "waterline",
             &[
                 "/geometry/part",
+                "/geometry/select",
                 "/heights/bottom",
                 "/heights/step_down",
                 "/feeds/rpm",
             ],
             &[
-                "/geometry/select",
                 "/heights/top",
                 "/heights/allowance_xy",
                 "/heights/allowance_z",
@@ -983,9 +984,13 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
         ),
         (
             "Add waterline",
-            vec!["Geometry part", "Slope limit", "Step down (mm)"],
             vec![
+                "Geometry part",
                 "Selection",
+                "Slope limit",
+                "Step down (mm)",
+            ],
+            vec![
                 "Direction",
                 "Flat-area levels",
                 "Top (mm)",
@@ -1702,4 +1707,220 @@ fn materials_without_a_kind_and_default_presets_read_in_a_sentence() {
         material_text(&serde_json::Value::Null),
         "default (any material)"
     );
+}
+
+/// M2h.2: the closest material, step by step. A tool whose presets are, in this order, a wood
+/// of another kind (birch), a wood without a kind, a wood of the stock's kind (oak), a plastic
+/// and the tool's default (no material).
+fn closest_tool(presets: &[Value]) -> Value {
+    serde_json::json!({ "id": "flat6", "presets": presets })
+}
+
+fn p(material: Value) -> Value {
+    serde_json::json!({ "material": material, "rpm": 1, "cut": 1, "plunge": 1,
+                        "step_down": 1, "step_over": 1 })
+}
+
+#[test]
+fn a_preset_is_found_by_the_closest_material_in_order() {
+    use serde_json::json;
+    let birch = json!({ "wood": { "kind": "birch" } });
+    let any_wood = json!({ "wood": {} });
+    let oak = json!({ "wood": { "kind": "oak" } });
+    let pmma = json!({ "plastic": { "kind": "PMMA" } });
+    let default = json!({ "rpm": 1, "cut": 1, "plunge": 1, "step_down": 1, "step_over": 1 });
+    let all = closest_tool(&[
+        p(birch.clone()),
+        p(any_wood.clone()),
+        p(oak.clone()),
+        p(pmma.clone()),
+        default.clone(),
+    ]);
+    let found = |tool: &Value, m: &Value| {
+        preset_for_material(tool, m).map(|(p, how)| (p["material"].clone(), how))
+    };
+    // 1. The stock's own kind first, wherever it stands.
+    assert_eq!(found(&all, &oak), Some((oak.clone(), MaterialMatch::Exact)));
+    // 2. Else the class without a kind, ahead of an earlier preset of another kind.
+    let maple = json!({ "wood": { "kind": "maple" } });
+    assert_eq!(
+        found(&all, &maple),
+        Some((any_wood.clone(), MaterialMatch::AnyKind))
+    );
+    // 3. Else the first of the class with any kind.
+    let no_any = closest_tool(&[p(pmma.clone()), p(birch.clone()), p(oak.clone())]);
+    assert_eq!(
+        found(&no_any, &maple),
+        Some((birch.clone(), MaterialMatch::OtherKind))
+    );
+    // A stock without a kind: a preset without one is its own; else any kind.
+    assert_eq!(
+        found(&all, &any_wood),
+        Some((any_wood.clone(), MaterialMatch::Exact))
+    );
+    assert_eq!(
+        found(&no_any, &any_wood),
+        Some((birch, MaterialMatch::OtherKind))
+    );
+    // Never one of another class, and never the tool's default (M2h.3's).
+    let pom = json!({ "plastic": { "kind": "POM" } });
+    let woods = closest_tool(&[p(oak.clone()), default]);
+    assert_eq!(found(&woods, &pom), None);
+    assert_eq!(found(&woods, &json!("aluminium")), None);
+    // Aluminium, PCB and another named material are found only by themselves.
+    let brass = json!({ "other": "brass" });
+    let others = closest_tool(&[p(json!({ "other": "bronze" })), p(json!("pcb"))]);
+    assert_eq!(found(&others, &brass), None);
+    assert_eq!(
+        found(&others, &json!("pcb")),
+        Some((json!("pcb"), MaterialMatch::Exact))
+    );
+}
+
+/// The new operation's defaults by the closest material: the source names the preset taken,
+/// and only a preset of another kind adds the info; another class leaves the fields empty.
+#[test]
+fn new_operation_defaults_take_the_closest_preset_and_say_which() {
+    use serde_json::json;
+    let job = |stock: Value, presets: Vec<Value>| {
+        json!({
+            "tools": [{ "id": "flat6", "tool": { "cutter": { "kind": "flat", "d": 6 } },
+                        "presets": presets }],
+            "setups": [{ "stock": { "material": stock } }]
+        })
+    };
+    let oak = json!({ "wood": { "kind": "oak" } });
+    let birch = json!({ "wood": { "kind": "birch" } });
+    // Exact.
+    let d = preset_defaults(
+        &job(oak.clone(), vec![p(birch.clone()), p(oak.clone())]),
+        0,
+        "pocket",
+        "flat6",
+    );
+    assert_eq!(d.source, "from flat6's preset for wood (oak)");
+    assert_eq!((d.missing.clone(), d.info.clone()), (None, None));
+    // The class without a kind: named as the source, no info.
+    let d = preset_defaults(
+        &job(
+            oak.clone(),
+            vec![p(birch.clone()), p(json!({ "wood": {} }))],
+        ),
+        0,
+        "pocket",
+        "flat6",
+    );
+    assert_eq!(d.source, "from flat6's preset for wood");
+    assert_eq!(d.info, None);
+    assert_eq!(d.values.get("/feeds/rpm").map(String::as_str), Some("1"));
+    // Another kind: taken, with the info naming it.
+    let d = preset_defaults(
+        &job(oak.clone(), vec![p(birch.clone())]),
+        0,
+        "pocket",
+        "flat6",
+    );
+    assert_eq!(d.source, "from flat6's preset for wood (birch)");
+    let info = d.info.expect("info");
+    assert!(
+        info.starts_with("Tool flat6 has no feed preset for wood (oak) nor for wood of any kind: its preset for wood (birch) is taken"),
+        "{info}"
+    );
+    // A stock without a kind and only a kind among the presets.
+    let d = preset_defaults(
+        &job(json!({ "wood": {} }), vec![p(birch)]),
+        0,
+        "pocket",
+        "flat6",
+    );
+    assert!(
+        d.info
+            .unwrap()
+            .starts_with("Tool flat6 has no feed preset for wood of any kind:")
+    );
+    // Another class: nothing taken, the fields stay empty with the note of today.
+    let d = preset_defaults(
+        &job(json!({ "plastic": { "kind": "PMMA" } }), vec![p(oak)]),
+        0,
+        "pocket",
+        "flat6",
+    );
+    assert!(d.values.is_empty() && d.info.is_none());
+    assert!(
+        d.missing
+            .unwrap()
+            .contains("has no feed preset for plastic (PMMA)")
+    );
+}
+
+/// The stock's and the preset's *Wood kind* and *Plastic kind* are optional (M2h.2): left
+/// empty, the material is written without a kind.
+#[test]
+fn a_material_kind_left_empty_is_written_without_one() {
+    use crate::form::Form;
+    let fields = [fields::stock_material_field()];
+    for class in ["wood", "plastic"] {
+        let mut form = Form::load(
+            &fields,
+            &serde_json::json!({ "material": { class: { "kind": "oak" } } }),
+        );
+        form.values
+            .insert(format!("/material/{class}/kind"), String::new());
+        let built = form.build(&fields).expect("builds");
+        assert_eq!(
+            built["material"],
+            serde_json::json!({ class: {} }),
+            "{class}"
+        );
+        // A kind typed is written as before.
+        form.values
+            .insert(format!("/material/{class}/kind"), "MDF".to_owned());
+        let built = form.build(&fields).expect("builds");
+        assert_eq!(
+            built["material"],
+            serde_json::json!({ class: { "kind": "MDF" } })
+        );
+    }
+}
+
+/// The lead's N1 on M2h.2: materials compare as read, not as JSON text: a hand-written `null`
+/// kind is the same as an absent one, on the stock's side and on the preset's.
+#[test]
+fn a_null_kind_is_the_same_material_as_none() {
+    use serde_json::json;
+    let null_kind = json!({ "plastic": { "kind": null } });
+    let none = json!({ "plastic": {} });
+    assert!(same_material(&null_kind, &none) && same_material(&none, &null_kind));
+    assert!(!same_material(
+        &none,
+        &json!({ "plastic": { "kind": "PMMA" } })
+    ));
+    assert!(!same_material(&none, &json!({ "wood": {} })));
+    assert!(same_material(&json!("aluminium"), &json!("aluminium")));
+    // An empty kind from an older file is no kind either.
+    assert!(same_material(&json!({ "plastic": { "kind": "" } }), &none));
+    assert!(same_material(
+        &json!({ "wood": { "kind": " " } }),
+        &json!({ "wood": {} })
+    ));
+    // Exact, not a class match, whichever side has the null.
+    let t = closest_tool(&[
+        p(json!({ "plastic": { "kind": "PMMA" } })),
+        p(null_kind.clone()),
+    ]);
+    assert_eq!(
+        preset_for_material(&t, &none).map(|(_, h)| h),
+        Some(MaterialMatch::Exact)
+    );
+    let t = closest_tool(&[p(json!({ "plastic": { "kind": "PMMA" } })), p(none.clone())]);
+    assert_eq!(
+        preset_for_material(&t, &null_kind).map(|(_, h)| h),
+        Some(MaterialMatch::Exact)
+    );
+    // Save to library replaces the null-kind preset rather than adding one beside it.
+    let lib = [serde_json::json!({ "id": "flat6", "presets": [p(null_kind)] })];
+    let mut saved = p(none);
+    saved["rpm"] = json!(2);
+    let out = crate::tool_library::with_library_preset(&lib, "flat6", &saved).expect("changed");
+    assert_eq!(out[0]["presets"].as_array().map(Vec::len), Some(1));
 }
