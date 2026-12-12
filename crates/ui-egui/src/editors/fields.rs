@@ -1491,6 +1491,8 @@ pub(crate) fn setup_fields_in(parts: &[String], around: &Around, units: Units) -
                         ),
                     ],
                 ),
+                // Retired (M2h.7): Fit to part under the size does it as a box. A file that has
+                // it shows it and keeps it until the user chooses another shape.
                 Variant::with(
                     "from_part",
                     vec![
@@ -1504,7 +1506,8 @@ pub(crate) fn setup_fields_in(parts: &[String], around: &Around, units: Units) -
                                  has one); not negative, 0 is the part's box itself.",
                             ),
                     ],
-                ),
+                )
+                .retired(),
                 Variant::with(
                     "cylinder",
                     vec![
@@ -1529,9 +1532,10 @@ pub(crate) fn setup_fields_in(parts: &[String], around: &Around, units: Units) -
     .labels(&labels::STOCK_SHAPE)
     .hint("The raw material before the first operation")
     .tooltip(
-        "Size: a block of the sizes you give, placed around the part. Part plus margins: the \
-         part's bounding box with a margin on every side. Cylinder: round stock, for rotary \
-         work (not machinable in this build).",
+        "Size: a block of the sizes you give, placed around the part; Fit to part fills them \
+         from the part's box plus a margin on every side. Cylinder: round stock, for rotary \
+         work (not machinable in this build). Part plus margins, which older files use, is \
+         shown for them and kept until you choose another shape.",
     );
     let material = material("Material", "/stock/material")
         .hint("What the stock is; it picks the tools' feed presets")
