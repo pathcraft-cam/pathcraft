@@ -807,6 +807,100 @@ impl Heightmap {
     }
 
     /// Highest stock under a disc of radius `r` around `(x, y)`, if any stock is there.
+    /// The deepest stock point inside one of `pieces` (M6.21, [`crate::holder`]: the holder
+    /// stack of a +Z tool) swept while the tip moves from `a` to `b`, more than `noise` deep:
+    /// `(depth, point, piece index)`. Each column within a piece's reach is the vertical segment
+    /// of its material, from the stock's bottom (or the piece's lowest reach) to its height,
+    /// judged with [`crate::holder::Frustum::segment_depth`], the code the tri-dexel and the
+    /// exact check use. A column whose height stays within `noise` of the piece's bottom at the
+    /// lowest tip is skipped without a search.
+    pub(crate) fn probe_pieces(
+        &self,
+        pieces: &[crate::holder::Frustum],
+        a: Vec3,
+        b: Vec3,
+        noise: f64,
+    ) -> Option<(f64, Vec3, usize)> {
+        let g = self.grid;
+        let u = Vec3::new(0.0, 0.0, 1.0);
+        let tmin = a.z.min(b.z);
+        let flat = |p: Vec3| Vec3::new(p.x, p.y, 0.0);
+        let mut best: Option<(f64, Vec3, usize)> = None;
+        for (k, f) in pieces.iter().enumerate() {
+            let r = f.rmax();
+            let low = tmin + f.z0;
+            let (i_lo, i_hi) = g.i_range(a.x.min(b.x) - r, a.x.max(b.x) + r);
+            let (j_lo, j_hi) = g.j_range(a.y.min(b.y) - r, a.y.max(b.y) + r);
+            for j in j_lo..j_hi {
+                for i in i_lo..i_hi {
+                    let Some(&h32) = self.h.get(j * g.nx + i) else {
+                        continue;
+                    };
+                    let h = f64::from(h32);
+                    if h <= self.bottom || h - low <= noise {
+                        continue;
+                    }
+                    let c = Vec3::new(g.cx(i), g.cy(j), 0.0);
+                    if crate::tilted::segment_distance(flat(a), flat(b), c, c) > r {
+                        continue;
+                    }
+                    let p = Vec3::new(c.x, c.y, self.bottom.max(low));
+                    let q = Vec3::new(c.x, c.y, h);
+                    let (d, at) = f.segment_depth(u, a, b, p, q);
+                    if d > noise && best.is_none_or(|w| d > w.0) {
+                        best = Some((d, at, k));
+                    }
+                }
+            }
+        }
+        best
+    }
+
+    /// [`Heightmap::probe_pieces`] for a rapid whose tip may be anywhere in the axis-aligned box
+    /// from `lo` to `hi` (the dog-leg box): each piece taken as the cylinder of its larger
+    /// radius from its bottom over the box's lowest point to its top over the highest, around
+    /// the box's rectangle. That holds the piece at every tip in the box, so it can only
+    /// over-report, by at most the piece's taper. The depth of a column point is its distance
+    /// to the nearest face of that solid, largest at the column's top or the solid's middle.
+    pub(crate) fn probe_pieces_box(
+        &self,
+        pieces: &[crate::holder::Frustum],
+        lo: Vec3,
+        hi: Vec3,
+        noise: f64,
+    ) -> Option<(f64, Vec3, usize)> {
+        let g = self.grid;
+        let mut best: Option<(f64, Vec3, usize)> = None;
+        for (k, f) in pieces.iter().enumerate() {
+            let r = f.rmax();
+            let (z0, z1) = (lo.z + f.z0, hi.z + f.z1);
+            let mid = 0.5 * (z0 + z1);
+            let (i_lo, i_hi) = g.i_range(lo.x - r, hi.x + r);
+            let (j_lo, j_hi) = g.j_range(lo.y - r, hi.y + r);
+            for j in j_lo..j_hi {
+                for i in i_lo..i_hi {
+                    let Some(&h32) = self.h.get(j * g.nx + i) else {
+                        continue;
+                    };
+                    let h = f64::from(h32);
+                    if h <= self.bottom || h - z0 <= noise {
+                        continue;
+                    }
+                    let (x, y) = (g.cx(i), g.cy(j));
+                    let dx = (lo.x - x).max(x - hi.x).max(0.0);
+                    let dy = (lo.y - y).max(y - hi.y).max(0.0);
+                    let across = r - (dx * dx + dy * dy).sqrt();
+                    let z = h.min(mid);
+                    let d = (z - z0).min(z1 - z).min(across);
+                    if d > noise && best.is_none_or(|w| d > w.0) {
+                        best = Some((d, Vec3::new(x, y, z), k));
+                    }
+                }
+            }
+        }
+        best
+    }
+
     pub fn max_under(&self, x: f64, y: f64, r: f64) -> Option<f64> {
         let g = self.grid;
         let (i_lo, i_hi) = g.i_range(x - r, x + r);
