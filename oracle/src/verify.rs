@@ -3273,6 +3273,7 @@ impl<'a> Run<'a> {
         }
         // The exact part check, turned.
         if self.exact.is_some() {
+            // The frame is cached by axis alone, so it is always built with the fixtures too.
             let boxes = self.workpiece_fixtures();
             let part = Some(&self.input.part);
             let shape = tool.shape.grown(grow);

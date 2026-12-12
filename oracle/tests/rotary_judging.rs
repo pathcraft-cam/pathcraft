@@ -194,6 +194,30 @@ fn a_gouge_at_a_turned_index_is_found_at_its_line() {
     );
 }
 
+/// The turned frame is cached by axis, so it holds the part however it was first built: with a
+/// workpiece-frame clamp present, whose check builds the frame first, the injected gouge at
+/// A = 90 is still found by the exact check (before, the frame was built without the part and
+/// the exact check found nothing).
+#[test]
+fn a_gouge_beside_a_turned_clamp_is_found() {
+    let mut inp = bar();
+    inp.fixtures.push(KeepOut {
+        name: "far clamp".into(),
+        min: v(50.0, -12.0, -12.0),
+        max: v(53.0, 12.0, 12.0),
+        frame: FixtureFrame::Workpiece,
+    });
+    let l = program(&faces(&[(90.0, 7.5)]));
+    let r = verify(&text(&l), &inp);
+    let g: Vec<_> = r
+        .with_code(code::GOUGE)
+        .filter(|f| f.detail.as_deref() == Some("exact, turned"))
+        .collect();
+    assert!(!g.is_empty(), "{:?}", blocks(&r));
+    let depth = g.iter().filter_map(|f| f.value).fold(0.0f64, f64::max);
+    assert!((depth - 0.5).abs() < 1e-3, "{depth}");
+}
+
 /// A workpiece-frame clamp at the bar's end turns with the part: facing at A = 90 runs into
 /// it, `fixture_contact`; at a depth that stays above it, nothing.
 #[test]

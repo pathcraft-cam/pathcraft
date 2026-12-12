@@ -131,7 +131,8 @@ pub(crate) struct TurnedCache {
 
 impl TurnedCache {
     /// The frame where `axis` is +Z, built on first use: `part` (when closed) and the boxes
-    /// `fixtures` `(index, min, max)` turned.
+    /// `fixtures` `(index, min, max)` turned. It is found by the axis alone, so every caller
+    /// passes the same part and fixtures.
     pub fn get(
         &mut self,
         axis: UnitVec3,
