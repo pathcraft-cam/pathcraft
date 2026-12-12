@@ -244,6 +244,9 @@ pub const ROWS: &[Action] = &[
         &["part.import", "job.new", "job.edit"],
     ),
     act(crate::files::EXAMPLE, &["job.open"]),
+    // A row of *Lay flat*'s list of faces (M2h.8): one `part.transform` that turns that face
+    // down, as a click on it in the 3D view does.
+    act(crate::lay_flat::LAY_FACE, &["part.transform"]),
 ];
 
 /// Files dropped onto the window (M2b.5), no button: a job file opens; a part is imported into
@@ -361,6 +364,9 @@ pub const LOCAL: &[&str] = &[
     // *Use PCB board*, which fills the stock's fields; the editor's Apply sends them.
     crate::pcb::PCB_BOARD,
     crate::pcb::USE_PCB_BOARD,
+    // *Fit to part* under the stock's sizes (M2h.7): it fills the sizes and the placement from
+    // the part's box and its margin; the editor's Apply sends them.
+    crate::form::FIT_TO_PART,
     // The view cube's menu (M2g.12): the isometric view, the whole scene fitted (its key F,
     // or a double-click on the canvas), the selection fitted; it opens with *View options*.
     crate::view3d::VIEW_OPTIONS,
@@ -510,6 +516,10 @@ pub const LOCAL_PREFIXES: &[&str] = &[
     crate::job_tree::SHOW_PROPERTIES,
     crate::job_tree::HIDE_SETUP,
     crate::job_tree::SHOW_SETUP,
+    crate::job_tree::HIDE_DISPLAY,
+    crate::job_tree::SHOW_DISPLAY,
+    crate::job_tree::HIDE_CLASS,
+    crate::job_tree::SHOW_CLASS,
     "Remove preset ",
     // An editor's *Reset all* ("Reset all: operation") and the reset arrow of a changed field
     // ("Reset Step down", M2g.5): the form's fields back to their last applied values.
@@ -668,6 +678,10 @@ pub const SHORTCUTS: &[Shortcut] = &[
             crate::job_tree::SHOW_PROPERTIES,
             crate::job_tree::HIDE_SETUP,
             crate::job_tree::SHOW_SETUP,
+            crate::job_tree::HIDE_DISPLAY,
+            crate::job_tree::SHOW_DISPLAY,
+            crate::job_tree::HIDE_CLASS,
+            crate::job_tree::SHOW_CLASS,
         ],
         When::UnfocusedOrTree,
     ),
@@ -828,6 +842,10 @@ pub fn home(label: &str) -> Option<Area> {
         crate::job_tree::SHOW_PROPERTIES,
         crate::job_tree::HIDE_SETUP,
         crate::job_tree::SHOW_SETUP,
+        crate::job_tree::HIDE_DISPLAY,
+        crate::job_tree::SHOW_DISPLAY,
+        crate::job_tree::HIDE_CLASS,
+        crate::job_tree::SHOW_CLASS,
     ];
     if tree.iter().any(|p| label.starts_with(p))
         || [crate::job_tree::MOVE_UP, crate::job_tree::MOVE_DOWN].contains(&label)

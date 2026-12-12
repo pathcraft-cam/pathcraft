@@ -181,6 +181,8 @@ pub(crate) fn material_text(m: &Value) -> String {
                 _ => k.clone(),
             })
             .unwrap_or_default(),
+        // A feed preset without a material: the tool's default (M2h.1).
+        Value::Null => "default (any material)".to_owned(),
         _ => String::new(),
     }
 }
@@ -860,8 +862,22 @@ impl Shell {
                     Selection::Program(id) => self.program_inspector(ui, &id),
                     // A placeholder of the tree (M2b.18): where its step is done.
                     Selection::Todo(t) => self.todo_inspector(ui, &t),
+                    // Toolpath display (M2h.10): what its rows and eyes do.
+                    Selection::Display | Selection::MoveClass(_) => self.display_inspector(ui),
                 }
             });
+    }
+
+    /// The inspector of *Toolpath display* and its move classes (M2h.10): what they are and
+    /// what their eyes do. They are view state, edited by the eyes only.
+    fn display_inspector(&mut self, ui: &mut Ui) {
+        theme::heading(ui, crate::job_tree::DISPLAY);
+        theme::hint(
+            ui,
+            "The kinds of move the 3D view draws the toolpath with, each in its colour: the \
+             eye on a row hides or shows those moves, the eye on Toolpath display all of them. \
+             View only: the job and its program stay as they are, and there is no undo step.",
+        );
     }
 
     /// What an operation of setup `s` with tool `tool` (a tool choice: the job's, or one of

@@ -83,7 +83,10 @@ pub struct LaserEntry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FeedPreset {
-    pub material: Material,
+    /// The stock material these feeds are for. Default: none, the tool's default preset (M2h.1),
+    /// for a material no other preset of the tool names; a tool has at most one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<Material>,
     pub rpm: f64,
     /// mm/min.
     pub cut: f64,
@@ -113,8 +116,16 @@ pub(crate) fn is_false(b: &bool) -> bool {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Material {
     Aluminium,
-    Plastic { kind: String },
-    Wood { kind: String },
+    /// A plastic; `kind` names which (PMMA, POM). Default: none, any plastic (M2h.1).
+    Plastic {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<String>,
+    },
+    /// A wood; `kind` names which (oak, MDF). Default: none, any wood (M2h.1).
+    Wood {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<String>,
+    },
     Pcb,
     Other(String),
 }
@@ -1402,6 +1413,30 @@ pub struct Waterline {
     /// beside a raster with `{"max_deg": 45}` for the shallow rest. Default: everywhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slope: Option<Slope>,
+    /// The order the loops are cut in (M2h.14): `level`, every loop of a level before the next
+    /// level down; `region`, each stack of loops nested level to level down to its bottom before
+    /// the next stack. Default: `level` (left out of the file).
+    #[serde(default, skip_serializing_if = "WaterlineOrder::is_level")]
+    pub order: WaterlineOrder,
+}
+
+/// The order of a waterline's loops (M2h.14).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WaterlineOrder {
+    /// Level by level, top first; each level's loops nearest first.
+    #[default]
+    Level,
+    /// Stack by stack: the loops nested from one level to the next form a stack, cut down to its
+    /// bottom before the next stack, nearest first.
+    Region,
+}
+
+impl WaterlineOrder {
+    /// The default, which the file leaves out.
+    pub fn is_level(&self) -> bool {
+        *self == WaterlineOrder::Level
+    }
 }
 
 impl Default for Waterline {
@@ -1410,6 +1445,7 @@ impl Default for Waterline {
             direction: CutDirection::default(),
             flat_levels: true,
             slope: None,
+            order: WaterlineOrder::default(),
         }
     }
 }

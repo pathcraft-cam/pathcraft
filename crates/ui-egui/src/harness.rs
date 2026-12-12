@@ -932,9 +932,9 @@ pub fn build_part_setup(s: &mut Script<'_, '_>, part_path: &str) -> Result<(), S
     }
     s.click("Job");
     s.click("Add setup");
-    s.choose_combo("Stock", "Part plus margins");
-    s.choose("Stock part", &part);
-    s.type_into("Margin (mm)", "2");
+    // The part's box grown by 2 mm on every side, first as a box (M2h.7's Fit to part)...
+    s.type_into("Fit margin (mm)", "2");
+    s.click("Fit to part");
     s.choose("Material", "Aluminium");
     s.click("Origin: top front left corner");
     s.click(crate::editors::ADD_PROPERTIES);
@@ -944,6 +944,14 @@ pub fn build_part_setup(s: &mut Script<'_, '_>, part_path: &str) -> Result<(), S
             message(s)
         ));
     }
+    // ...then as the review had it, the format's `from_part`, which follows the part when it
+    // moves: the editor no longer offers it (M2h.7), but a file that has it keeps it.
+    s.h.state_mut().edit(
+        "job.edit",
+        serde_json::json!({ "patch": [{ "op": "replace", "path": "/setups/0/stock/shape",
+            "value": { "from_part": { "part": part, "offset": 2.0 } } }] }),
+    );
+    s.h.run();
     Ok(())
 }
 
