@@ -95,9 +95,9 @@ Agent time is not what limits progress; these items are (D39). In order:
 9. M4: review its work packages (docs/roadmap.md), and the logs of two machines' measured run
    times for the cycle-time criterion (M4.13).
 10. M5: review its work packages (docs/roadmap.md), then:
-    - assign the oracle-only session (D33) for M5.48 (the tri-dexel stock's playback, D92),
-      whose tolerance values are yours, and whether the oracle gains the `drill` cutter kind's
-      sweep (docs/roadmap.md, "Open");
+    - the values of M5.48 (the tri-dexel stock's playback, D92, assigned to the oracle-only
+      session), decided in its pull request, and whether the oracle gains the `drill` cutter
+      kind's sweep (docs/roadmap.md, "Open");
     - how GRBL 1.1 is signed off without hardware (docs/roadmap.md, "Open"); FluidNC, v1.0's
       conditional controller (D88), is accepted on your ESP32 without a machine (M5.25, M5.26);
     - which further machines you want in the machine library (M5.27); it may name real

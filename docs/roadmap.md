@@ -571,8 +571,8 @@ Exit criteria:
 
 ## M5 — v1.0 release (≈ 344 h)
 
-Blocked by: — (packages: M5.48 waits for the oracle-only session the owner assigns and for its
-tolerance values; M5.25 for the owner's acceptance run of
+Blocked by: — (packages: M5.48, assigned to the oracle-only session, waits only for its
+values, decided in its pull request; M5.25 for the owner's acceptance run of
 FluidNC (D88); M5.29's macOS package for the owner's licence review of the
 objc2 crates and `dispatch`; the Smoothieware and Makera columns of M5.21 and M5.26 for M1.18
 and M1.20)
@@ -766,7 +766,7 @@ numbered when they are added.
 | M6.11 | Indexed operations in the strategies: a `Context` resolved in the operation frame (part mesh, fixtures, the stock's bounding box there, heights and `safe_z` from the clearance cylinder); every operation kind accepts `indexed` on a one-rotary machine and plans as for +Z; a 2D operation reads its drawing in the operation frame; everything else stays `unsupported_axis_mode` (after M6.3–M6.5) | 12 | |
 | M6.12 | Linking for rotary setups: links at the tangent height of the clearance cylinder, fixtures of both frames and the unit's `body` avoided, a `Reorient` on the clearance surface between index positions, operations ordered by position as the job lists them, the IR written in the workpiece frame as `Indexed` blocks; the D44 keep-out in a table setup with the unit mounted (after M6.5, M6.11) | 12 | |
 | M6.13 | Post: rotary output for LinuxCNC: the dialect's `rotary` entry as M6.1 verified it, `Indexed` blocks and `Reorient` as a rapid with the rotary word alone, every rotary joint commanded in a file's first rapid on the clearance surface, exact index angles, the rotary range and the envelope, a rotary word on a dialect without the entry `unsupported`; goldens (after M6.1, M6.4, M6.5) | 12 | |
-| M6.14 | Engine, CLI and MCP: `job.run` and `gcode.verify` for rotary setups (the chain, the oracle's kinematics, clearance cylinder and fixtures of both frames; `verify_part` or a 3D part required), the round-trip test IR pose → post → reader → `oracle::fk`, cycle time with rotary rapids, `view.scene` with poses at an index, placement notices on a machine with a rotary axis, `explain` texts; a 4-axis LinuxCNC machine in `machines/` (original data, `ATTRIBUTION.md`) (after M6.6, M6.11–M6.13) | 14 | |
+| M6.14 | Engine, CLI and MCP: `job.run` and `gcode.verify` for rotary setups (the chain, the oracle's kinematics, clearance cylinder and fixtures of both frames; `verify_part` or a 3D part required), the round-trip test IR pose → post → reader → `oracle::fk`, cycle time with rotary rapids, `view.scene` with poses at an index, placement notices on a machine with a rotary axis, `explain` texts; a 4-axis LinuxCNC machine in `machines/` (original data, `ATTRIBUTION.md`) (after M6.6, M6.8: a cut at A ≠ 0 is judged only on the tri-dexel stock; M6.11–M6.13) | 14 | |
 | M6.15 | Post: rotary output for Smoothieware as the hardware check decides, goldens (after M6.2, M6.13 and M1.18) | 4 | |
 | M6.16 | Desktop UI: rotary workholding, cylinder stock, cylindrical clearance and `rotary_mounted` in the setup editor, the index angle in the operation editor, the 3D view with the rotary axis, the clearance cylinder and the part turned to the selected operation's index; every action a registry command (after M6.14) | 14 | |
 | M6.17 | Simulation of rotary programs: M5.49's tri-dexel mesh in `sim.stock`, `sim.advance` and `sim.render_png` for rotary setups, playback with the part turning (after M6.10, M6.14) | 6 | |
@@ -1351,6 +1351,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
   cut every rotary part mirrored.
 - A WCS origin off the rotary axis, a rotary axis on the tool side, and two rotary joints
   (3+2, "Later").
+- M6's rotary judging has no achievable surface: inside corners a cutter cannot reach in an
+  operation frame are reported as leftover warnings. A per-index achievable surface (a
+  heightmap closing in each operation frame) is open.
 - A wrapped operation plans with a round footprint and refuses a tool too large for the
   cylinder; offsetting by the true footprint on the unrolled plane would lift that limit.
 
