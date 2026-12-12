@@ -3287,57 +3287,52 @@ impl<'a> Run<'a> {
         if tool.thread {
             return false;
         }
-        // The exact part check, turned.
-        if self.exact.is_some() {
+        // The exact part check, turned. It never decides whether the move cuts: what it
+        // cannot judge is its own block finding, and the cut below runs.
+        if self.exact.is_some()
+            && let Some(rot) = &mut self.rotary
+        {
             let shape = tool.shape.grown(grow);
             let gouge_tol = self.tol.gouge_mm;
-            let Some(rot) = &mut self.rotary else {
-                return false;
-            };
-            let t = match rot.turned.get(u) {
-                Ok(t) => t,
-                Err(m) => {
-                    out.push(Finding::new(code::UNSUPPORTED, Severity::Block, m));
-                    return true;
-                }
-            };
-            // `exact` is set exactly when the part is closed, and the cache was built with the
-            // part then: every frame holds it.
-            debug_assert!(t.part.is_some());
-            if let Some(ex) = &t.part {
-                let z = pathcraft_geom::UnitVec3::Z;
-                let low = |p: Vec3| t.turn.apply(p - ua * grow);
-                let seg = PoseSegment {
-                    from: Pose::new(low(a), z),
-                    to: Pose::new(low(b), z),
-                };
-                match ex.gouge(&shape, &seg, gouge_tol) {
-                    Ok(Some(g)) => {
-                        let at = t.turn.back(g.at) + ua * grow;
-                        out.push(
-                            Finding::new(
-                                code::GOUGE,
-                                Severity::Block,
-                                format!(
-                                    "the cutter reaches {} mm into the part ({})",
-                                    g.depth,
-                                    if g.inside {
-                                        "tip inside the solid"
-                                    } else {
-                                        "surface inside the cutter"
-                                    }
-                                ),
-                            )
-                            .point(at.x, at.y, at.z)
-                            .value(g.depth)
-                            .limit(gouge_tol)
-                            .detail("exact, turned"),
-                        );
-                    }
-                    Ok(None) => {}
-                    Err(e) => {
-                        out.push(Finding::new(e.code, Severity::Block, e.message));
-                        return true;
+            match rot.turned.get(u) {
+                Err(m) => out.push(Finding::new(code::UNSUPPORTED, Severity::Block, m)),
+                Ok(t) => {
+                    // `exact` is set exactly when the part is closed, and the cache was built with the
+                    // part then: every frame holds it.
+                    debug_assert!(t.part.is_some());
+                    if let Some(ex) = &t.part {
+                        let z = pathcraft_geom::UnitVec3::Z;
+                        let low = |p: Vec3| t.turn.apply(p - ua * grow);
+                        let seg = PoseSegment {
+                            from: Pose::new(low(a), z),
+                            to: Pose::new(low(b), z),
+                        };
+                        match ex.gouge(&shape, &seg, gouge_tol) {
+                            Ok(Some(g)) => {
+                                let at = t.turn.back(g.at) + ua * grow;
+                                out.push(
+                                    Finding::new(
+                                        code::GOUGE,
+                                        Severity::Block,
+                                        format!(
+                                            "the cutter reaches {} mm into the part ({})",
+                                            g.depth,
+                                            if g.inside {
+                                                "tip inside the solid"
+                                            } else {
+                                                "surface inside the cutter"
+                                            }
+                                        ),
+                                    )
+                                    .point(at.x, at.y, at.z)
+                                    .value(g.depth)
+                                    .limit(gouge_tol)
+                                    .detail("exact, turned"),
+                                );
+                            }
+                            Ok(None) => {}
+                            Err(e) => out.push(Finding::new(e.code, Severity::Block, e.message)),
+                        }
                     }
                 }
             }
