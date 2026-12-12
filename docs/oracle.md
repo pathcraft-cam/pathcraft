@@ -397,9 +397,23 @@ pub trait HeightField: StockModel {
      not follow (its caps, an interval cap) gives a snapshot with no columns and the reason.
      The columns of all snapshots of one call count against `MAX_SNAPSHOT_CELLS`, an interval
      for a cell; past it the call is an error.
+   * **The rotary stock** (M6.10, D68): on a rotary setup the judged stock is the tri-dexel
+     (cylinder stock and any fixed tool axis included), and `tri_dexel_snapshots` and
+     `StockPlayer::tri_dexel` give it at a point, bit for bit the `TriDexel` of a run of the
+     sequence cut off there, every ray in all three directions, with the snapshot rules above.
+     Its lattice is fixed, so a snapshot is the full 3-D stock. On a table setup they give
+     nothing (the heightmap and the thread region are the judged stock there), and on a
+     rotary setup the heightmap and region calls give nothing. A snapshot run builds the
+     tri-dexel without the checks' data, and only `RotaryRun::cut` changes it: a check reads
+     the stock and never decides whether a move cuts, so a checking run and a snapshot run
+     step it alike (`verify_sequence_with_tri_dexel` returns the judged stock, which the
+     tests compare with the last snapshot). `take_changed_tri_dexel` gives a box in the
+     workpiece frame that every changed ray passes through: the cutting part of the tool
+     over the moves run. Snapshots × (rays + further intervals) count against
+     `MAX_SNAPSHOT_CELLS`.
    * **Cancellation** (issue #213): `verify_sequence_cancellable`, `stock_snapshots_cancellable`,
-     `region_snapshots`, `StockPlayer::advance_to_cancellable` and `StockPlayer::region` take
-     the command's `geom::Cancel` token. They check it between moves, between the pieces of a long move, every few thousand cells or
+     `region_snapshots`, `tri_dexel_snapshots`, `StockPlayer::advance_to_cancellable` and
+     `StockPlayer::region` take the command's `geom::Cancel` token. They check it between moves, between the pieces of a long move, every few thousand cells or
      items in the comparison with the part, in the closing of the achievable surface (once per
      row it filters, and every few hundred cells of a ball or bull-nose closing), and, in the
      player, every few thousand lines while it reads a file it enters. The rasterising of the

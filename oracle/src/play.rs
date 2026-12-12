@@ -24,6 +24,7 @@ use crate::report::code;
 use crate::thread_region::RegionRect;
 use crate::thread_region::RegionStock;
 use crate::tolerances::Tolerances;
+use crate::tridexel::TriDexel;
 use crate::verify::FileState;
 use crate::verify::InputRef;
 use crate::verify::Run;
@@ -32,6 +33,7 @@ use crate::verify::cancelled;
 use pathcraft_gcode as gcode;
 use pathcraft_geom::Cancel;
 use pathcraft_geom::Cancelled;
+use pathcraft_geom::Vec3;
 use std::sync::Arc;
 
 /// The oracle's stock simulation of a sequence, advanced forward on demand (simulation
@@ -61,6 +63,17 @@ pub struct StockPlayer {
     cur: Option<Current>,
     /// Cells changed since [`StockPlayer::take_changed`] was last called.
     changed: Option<CellRect>,
+    /// The box of tri-dexel rays changed since [`StockPlayer::take_changed_tri_dexel`].
+    tri_changed: Option<(Vec3, Vec3)>,
+}
+
+/// The smallest box holding both.
+fn union_box(a: Option<(Vec3, Vec3)>, b: Option<(Vec3, Vec3)>) -> Option<(Vec3, Vec3)> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some((a.0.min(b.0), a.1.max(b.1))),
+        (a, None) => a,
+        (None, b) => b,
+    }
 }
 
 /// The player inside one file.
@@ -75,6 +88,8 @@ struct Current {
     start: Option<Box<(Run<'static>, FileState)>>,
     /// Cells changed since the file started.
     touched: Option<CellRect>,
+    /// The box of tri-dexel rays changed since the file started.
+    tri_touched: Option<(Vec3, Vec3)>,
 }
 
 /// A file's reading, line by line.
@@ -187,7 +202,7 @@ impl StockPlayer {
                 false,
                 &Cancel::never(),
             );
-            run.stock().is_some().then_some(run)
+            (run.stock().is_some() || run.tri_dexel().is_some()).then_some(run)
         });
         StockPlayer {
             files,
@@ -195,6 +210,7 @@ impl StockPlayer {
             pos: SnapshotAt { file: 0, line: 0 },
             cur: None,
             changed: None,
+            tri_changed: None,
         }
     }
 
@@ -203,9 +219,30 @@ impl StockPlayer {
         self.pos
     }
 
-    /// The stock after the moves run so far; `None` where the oracle has no stock model.
+    /// The stock after the moves run so far; `None` where the oracle has no stock model, and
+    /// on a rotary setup, whose judged stock is [`StockPlayer::tri_dexel`].
     pub fn stock(&self) -> Option<&Heightmap> {
-        self.run.as_ref().and_then(|r| r.stock())
+        self.run
+            .as_ref()
+            .filter(|r| r.tri_dexel().is_none())
+            .and_then(|r| r.stock())
+    }
+
+    /// The tri-dexel stock of a rotary setup after the moves run so far, bit for bit
+    /// [`crate::tri_dexel_snapshots`]`(files, input, &[p])[0]` at the player's position `p`
+    /// (M6.10): the full 3-D stock, Z, X and Y rays. `None` on a table setup, where the
+    /// tri-dexel is not the judged stock ([`StockPlayer::stock`] and [`StockPlayer::region`]
+    /// are).
+    pub fn tri_dexel(&self) -> Option<&TriDexel> {
+        self.run.as_ref().and_then(|r| r.tri_dexel())
+    }
+
+    /// A box, in the workpiece frame, that every tri-dexel ray whose intervals changed since
+    /// the last call (or since the player was made) passes through; then it forgets it.
+    /// `None` when no feed move cut. Where a file stops reading, it covers the rays put back
+    /// to the stock from before it. Rays through it may be unchanged.
+    pub fn take_changed_tri_dexel(&mut self) -> Option<(Vec3, Vec3)> {
+        self.tri_changed.take()
     }
 
     /// The thread region's stock after the moves run so far, bit for bit
@@ -234,7 +271,11 @@ impl StockPlayer {
     /// cells put back to the stock from before it; cells inside it may be unchanged (it is one
     /// rectangle, not a list of cells).
     pub fn take_changed(&mut self) -> Option<CellRect> {
-        self.changed.take()
+        let c = self.changed.take();
+        if self.tri_dexel().is_some() {
+            return None; // a rotary setup has no heightmap to show
+        }
+        c
     }
 
     /// Runs the moves up to and including line `at.line` of file `at.file` (past its last
@@ -319,6 +360,7 @@ impl StockPlayer {
                     applied: 0,
                     start: None,
                     touched: None,
+                    tri_touched: None,
                 }
             }
         };
@@ -353,6 +395,9 @@ impl StockPlayer {
                 let c = run.changed.take();
                 cur.touched = union_rect(cur.touched, c);
                 self.changed = union_rect(self.changed, c);
+                let t = run.take_tri_changed();
+                cur.tri_touched = union_box(cur.tri_touched, t);
+                self.tri_changed = union_box(self.tri_changed, t);
             }
         } else if cur.applied > 0 {
             // The points from here on show the stock from before the file.
@@ -369,6 +414,7 @@ impl StockPlayer {
             cur.st = st;
             cur.applied = 0;
             self.changed = union_rect(self.changed, cur.touched.take());
+            self.tri_changed = union_box(self.tri_changed, cur.tri_touched.take());
         }
         self.cur = Some(cur);
         if let Some(line) = stopped {

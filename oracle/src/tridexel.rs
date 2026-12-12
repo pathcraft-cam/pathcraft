@@ -390,6 +390,15 @@ impl TriDexel {
         self.z.head.len() + self.x.head.len() + self.y.head.len()
     }
 
+    /// Rays in all three directions plus their further intervals: the model's size for the
+    /// snapshot cap (M6.10).
+    pub fn intervals(&self) -> u64 {
+        [&self.z, &self.x, &self.y]
+            .iter()
+            .map(|r| r.head.len() as u64 + r.pool.iter().map(|v| v.len() as u64).sum::<u64>())
+            .sum()
+    }
+
     /// The top of the material on the Z ray of cell `(i, j)`, if any.
     pub fn z_top(&self, i: usize, j: usize) -> Option<f32> {
         let k = j.checked_mul(self.grid.nx)?.checked_add(i)?;
