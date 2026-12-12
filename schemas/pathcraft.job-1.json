@@ -960,7 +960,15 @@
           "type": "boolean"
         },
         "material": {
-          "$ref": "#/$defs/Material"
+          "description": "The stock material these feeds are for. Default: none, the tool's default preset (M2h.1),\nfor a material no other preset of the tool names; a tool has at most one.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Material"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "plunge": {
           "description": "mm/min.",
@@ -984,7 +992,6 @@
       },
       "additionalProperties": false,
       "required": [
-        "material",
         "rpm",
         "cut",
         "plunge",
@@ -1771,19 +1778,20 @@
           ]
         },
         {
+          "description": "A plastic; `kind` names which (PMMA, POM). Default: none, any plastic (M2h.1).",
           "type": "object",
           "properties": {
             "plastic": {
               "type": "object",
               "properties": {
                 "kind": {
-                  "type": "string"
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "kind"
-              ]
+              "additionalProperties": false
             }
           },
           "additionalProperties": false,
@@ -1792,19 +1800,20 @@
           ]
         },
         {
+          "description": "A wood; `kind` names which (oak, MDF). Default: none, any wood (M2h.1).",
           "type": "object",
           "properties": {
             "wood": {
               "type": "object",
               "properties": {
                 "kind": {
-                  "type": "string"
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "kind"
-              ]
+              "additionalProperties": false
             }
           },
           "additionalProperties": false,
