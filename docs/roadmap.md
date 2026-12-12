@@ -732,7 +732,7 @@ Exit criteria:
 - [ ] Laser: injected faults (beam on during a rapid, power above the machine's range, a program ending with the beam on) are each caught at their line; the laser corpus part passes the oracle.
 - [ ] Tri-dexel and heightmap results agree within the [oracle.md](oracle.md) §3 bounds on every M0–M3 corpus case (the 3-axis corpus serves as known answers) (M5.47's test over the corpus).
 
-## M6 — Indexed 4th axis, 3+1 (≈ 189 h, ±100 %)
+## M6 — Indexed 4th axis, 3+1 (≈ 195 h, ±100 %)
 
 Blocked by: —
 
@@ -747,7 +747,7 @@ multi-axis research first (`local/research/controller-dialects.md`).
 
 The design is [architecture §12.1](architecture.md#121-the-4th-axis-m6-m7). A package that
 builds on text marked proposed there waits for the owner's answer (AGENTS.md, "Picking work").
-M6.6–M6.10 and M6.20 are the oracle's (D33): the owner assigns them to an oracle-only session, and each
+M6.6–M6.10, M6.20 and M6.21 are the oracle's (D33): the owner assigns them to an oracle-only session, and each
 lands before the generator packages it judges. The corpus parts are generated in code and
 numbered when they are added.
 
@@ -773,6 +773,7 @@ numbered when they are added.
 | M6.18 | Corpus: the hex bar from round stock (facing at six 60° indices, its `verify_part` a prism generated in code), a square bar with a pocket and holes on four faces, a 3D part machined from 0° and 180°, and a 3-axis job on the machine with its unit mounted; goldens, floors, the injected faults of the exit criteria (after M6.14) | 14 | |
 | M6.19 | Owner sign-off: the hex bar cut on the owner's Smoothieware machine with its A axis, and the rotary corpus programs run in LinuxCNC's simulator as the second reference; results in gcode.md (waits on the owner; after M6.15, M6.18) | 4 | |
 | M6.20 | Oracle: the tri-dexel sweep's run time (D93): rays that hold no material skipped, a single-interval fast path for the Z rays, a parallel sweep bit-identical to the serial one; it matches or comes close to the heightmap's run time on the M0–M3 corpus, before any table setup moves to the tri-dexel stock (D68) (D33; after M6.7; values (the run-time bound): owner decides in this package) | 8 | |
+| M6.21 | Oracle: the tool holder on the heightmap path (table setups, D118): M6.9's holder stack (`oracle::holder`) against stock, part and fixtures; each verify-corpus verdict that changes reviewed one by one and listed in the pull request; with injected faults (D33; after M6.9; values as M6.9's) | 6 | |
 
 Exit criteria:
 - [ ] Hex bar from round stock (6 faces at 60° indices): 0 errors; coverage ≥ 99.5 % on every face (M6.18's corpus part, judged by M6.8's per-face coverage; its floor in `expect.json`).
