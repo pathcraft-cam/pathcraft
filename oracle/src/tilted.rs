@@ -532,6 +532,14 @@ mod tests {
         Vec3::new(x, y, z)
     }
 
+    /// How closely two sweeps of the same chord must agree in these tests (mm): a test-only
+    /// constant, no tolerance of the oracle. Each search stops at `sweep_search_mm` (1e-7 mm)
+    /// of travel along the move, but a chord's end moves faster than the tip near tangency (the
+    /// end is a square root of the clearance, whose slope grows without bound there), a
+    /// bisection returns the outer end of its bracket, and the nested searches add their
+    /// errors; on these moves and rays the ends differ by under 1e-6 mm.
+    const AGREE: f64 = 2e-6;
+
     fn cutters() -> Vec<CutterShape> {
         vec![
             CutterShape::Flat {
@@ -588,7 +596,7 @@ mod tests {
                             (None, None) => {}
                             (Some(w), Some(g)) => {
                                 assert!(
-                                    (w.0 - g.0).abs() < 2e-6 && (w.1 - g.1).abs() < 2e-6,
+                                    (w.0 - g.0).abs() < AGREE && (w.1 - g.1).abs() < AGREE,
                                     "{c:?} {a} {b} ({y0}, {z0}): {w:?} vs {g:?}"
                                 );
                             }
@@ -700,7 +708,7 @@ mod tests {
                     match (fast, nested) {
                         (None, None) => {}
                         (Some(f), Some(n)) => assert!(
-                            (f.0 - n.0).abs() < 2e-6 && (f.1 - n.1).abs() < 2e-6,
+                            (f.0 - n.0).abs() < AGREE && (f.1 - n.1).abs() < AGREE,
                             "{c:?} {a} {b} {ray:?}: {f:?} vs {n:?}"
                         ),
                         (f, n) => panic!("{c:?} {a} {b} {ray:?}: {f:?} vs {n:?}"),
