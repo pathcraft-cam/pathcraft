@@ -15,7 +15,6 @@
 //! corpus and the goldens and writes nothing.
 
 #[path = "../tests/common/mod.rs"]
-#[allow(dead_code)]
 mod common;
 #[path = "../tests/corpus/mod.rs"]
 mod corpus;
