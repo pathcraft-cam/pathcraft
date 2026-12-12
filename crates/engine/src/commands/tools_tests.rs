@@ -224,7 +224,7 @@ fn sources() -> Vec<Source> {
         },
         Source {
             material: Material::Plastic {
-                kind: "acrylic".into(),
+                kind: Some("acrylic".into()),
             },
             vc_sfpm: (500.0, 1500.0),
             fz_in: 0.007,
@@ -275,7 +275,7 @@ fn demo_presets_follow_their_sources() {
             let p = t
                 .presets
                 .iter()
-                .find(|p| p.material == s.material)
+                .find(|p| p.material.as_ref() == Some(&s.material))
                 .unwrap_or_else(|| panic!("{}: {:?}", t.id, s.material));
             // n = Vc · 1000 / (π · D), the low end of the range, raised to the machines' least
             // speed; the cutting speed that gives stays inside the source's range.

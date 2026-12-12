@@ -1686,3 +1686,20 @@ fn keep_down_is_a_default_for_new_operations_only() {
         pathcraft_job::Retract::Full
     );
 }
+
+/// M2h.1: a wood or plastic without a kind reads as its class, and a feed preset without a
+/// material (the tool's default) is named as such wherever presets are listed.
+#[test]
+fn materials_without_a_kind_and_default_presets_read_in_a_sentence() {
+    use serde_json::json;
+    assert_eq!(material_text(&json!({ "wood": {} })), "wood");
+    assert_eq!(
+        material_text(&json!({ "plastic": { "kind": "PMMA" } })),
+        "plastic (PMMA)"
+    );
+    assert_eq!(material_text(&json!("aluminium")), "aluminium");
+    assert_eq!(
+        material_text(&serde_json::Value::Null),
+        "default (any material)"
+    );
+}

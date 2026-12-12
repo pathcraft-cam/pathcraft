@@ -107,8 +107,23 @@ pub(crate) fn tool_problems(at: &str, tool: &Tool, presets: &[FeedPreset]) -> Ve
     if tool.number == 0 {
         e.invalid(ptr(&tool_at, "number"), "T numbers start at 1");
     }
+    // The tool's default preset, the one without a material (M2h.1): at most one.
+    let mut default_at: Option<usize> = None;
     for (j, p) in presets.iter().enumerate() {
         let pa = ptr(&ptr(at, "presets"), j);
+        if p.material.is_none() {
+            match default_at {
+                Some(first) => e.push(
+                    code::INVALID_VALUE,
+                    ptr(&pa, "material"),
+                    format!(
+                        "preset {first} is already the tool's default (a preset without a \
+                         material); a tool has at most one, so give this one a material"
+                    ),
+                ),
+                None => default_at = Some(j),
+            }
+        }
         for (f, v) in [
             ("rpm", p.rpm),
             ("cut", p.cut),
