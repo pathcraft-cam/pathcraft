@@ -1584,19 +1584,19 @@ pub(crate) fn setup_fields_in(parts: &[String], around: &Around, units: Units) -
                 Variant::with(
                     "cylinder",
                     vec![
-                        // A direction, not a length: shown alike in every display unit.
-                        point("Cylinder axis", "/axis")
-                            .hint("Direction of the round stock's axis (no unit)")
-                            .tooltip("Round stock needs rotary work (roadmap M6)."),
-                        point("Cylinder centre (mm)", "/center")
-                            .hint("A point on the axis")
-                            .tooltip("Round stock needs rotary work (roadmap M6)."),
-                        Field::req("Cylinder radius (mm)", "/radius")
-                            .hint("Radius of the round stock")
-                            .tooltip("Round stock needs rotary work (roadmap M6)."),
-                        Field::req("Cylinder length (mm)", "/length")
-                            .hint("Length along the axis")
-                            .tooltip("Round stock needs rotary work (roadmap M6)."),
+                        Field::new(
+                            "Cylinder size (mm)",
+                            "",
+                            Kind::SizedCylinder {
+                                around: around.clone(),
+                            },
+                        )
+                        .hint("Its diameter and its length along the axis, each above 0")
+                        .tooltip(
+                            "Round stock along X, Y or Z of the job frame, its centre over the \
+                             centre of the part's box. It needs rotary workholding, which this \
+                             build cannot plan for (roadmap M6).",
+                        ),
                     ],
                 ),
             ],
