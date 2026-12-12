@@ -47,6 +47,8 @@ use crate::thread::ThreadError;
 use crate::thread::ThreadSpec;
 use crate::thread_region::MillPath;
 use crate::thread_region::RegionLog;
+use crate::thread_region::RegionRect;
+use crate::thread_region::RegionStock;
 use crate::tolerances::Tolerances;
 use crate::tridexel::TriDexel;
 use crate::turned::TurnedCache;
@@ -710,6 +712,47 @@ pub fn stock_snapshots_cancellable(
     at: &[SnapshotAt],
     cancel: &Cancel,
 ) -> Result<Vec<Option<Heightmap>>, Unsupported> {
+    Ok(snapshot_pass(files, input, at, cancel, false)?
+        .into_iter()
+        .map(|s| s.0)
+        .collect())
+}
+
+/// The thread region's stock after each point of `at` (simulation playback, M5.48): each
+/// exactly the region's stock ([`RegionStock`]) of a full run of [`prefix_files`]`(files,
+/// at[i])`, column for column and bit for bit, from the same pass as [`stock_snapshots`] and
+/// with its rules for a point whose cut-off text reads differently. `None` where that run has
+/// no region (no thread mill cut, or no stock model). Outside the region the stock is
+/// [`stock_snapshots`]' heightmap.
+///
+/// A snapshot holds the region's Z columns only, not a full 3-D stock: the region's X and Y
+/// rays judge it (oracle.md §2c item 2) but are not part of a snapshot.
+///
+/// Errors: a point names no file, or the columns of all snapshots hold more than
+/// [`MAX_SNAPSHOT_CELLS`] intervals.
+pub fn region_snapshots(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    at: &[SnapshotAt],
+    cancel: &Cancel,
+) -> Result<Vec<Option<RegionStock>>, Unsupported> {
+    Ok(snapshot_pass(files, input, at, cancel, true)?
+        .into_iter()
+        .map(|s| s.1)
+        .collect())
+}
+
+/// One snapshot of [`snapshot_pass`]: the heightmap and, when asked, the region's stock.
+type Snap = (Option<Heightmap>, Option<RegionStock>);
+
+/// The pass of [`stock_snapshots`] and [`region_snapshots`].
+fn snapshot_pass(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    at: &[SnapshotAt],
+    cancel: &Cancel,
+    region: bool,
+) -> Result<Vec<Snap>, Unsupported> {
     cancel.check().map_err(cancelled)?;
     let bad = |m: String| Unsupported {
         code: code::INVALID_INPUT,
@@ -722,7 +765,7 @@ pub fn stock_snapshots_cancellable(
             files.len()
         )));
     }
-    let mut out: Vec<Option<Heightmap>> = vec![None; at.len()];
+    let mut out: Vec<Snap> = vec![(None, None); at.len()];
     let Ok(tol) = Tolerances::owner() else {
         return Ok(out); // as verify_sequence_with_stock: no stock model
     };
@@ -731,7 +774,7 @@ pub fn stock_snapshots_cancellable(
     let Some(cells) = run.hm.as_ref().map(|h| h.grid.cells() as u64) else {
         return Ok(out);
     };
-    if cells.saturating_mul(at.len() as u64) > MAX_SNAPSHOT_CELLS {
+    if !region && cells.saturating_mul(at.len() as u64) > MAX_SNAPSHOT_CELLS {
         return Err(bad(format!(
             "{} snapshots of {cells} cells each are more than {MAX_SNAPSHOT_CELLS} cells",
             at.len()
@@ -740,6 +783,7 @@ pub fn stock_snapshots_cancellable(
     let mut order: Vec<(SnapshotAt, usize)> = at.iter().copied().zip(0..).collect();
     order.sort();
     let mut fallback: Vec<usize> = Vec::new();
+    let mut intervals = 0u64;
     let mut next = 0usize;
     for (fi, file) in files.iter().enumerate() {
         if next >= order.len() {
@@ -777,9 +821,7 @@ pub fn stock_snapshots_cancellable(
         let mut d = 0usize;
         for (k, ev) in events.iter().enumerate() {
             while let Some(&(_, i)) = direct.get(d).filter(|(dk, _)| *dk == k) {
-                if let Some(o) = out.get_mut(i) {
-                    o.clone_from(&run.hm);
-                }
+                grab(&mut run, &mut out, i, (region, cancel), &mut intervals)?;
                 d += 1;
             }
             if last && d >= direct.len() {
@@ -789,9 +831,7 @@ pub fn stock_snapshots_cancellable(
             run.go().map_err(cancelled)?;
         }
         for &(_, i) in direct.get(d..).unwrap_or(&[]) {
-            if let Some(o) = out.get_mut(i) {
-                o.clone_from(&run.hm);
-            }
+            grab(&mut run, &mut out, i, (region, cancel), &mut intervals)?;
         }
     }
     // Points whose cut-off text reads differently: the cut-off sequence itself, read whole
@@ -802,12 +842,52 @@ pub fn stock_snapshots_cancellable(
             file: a.file,
             line: usize::MAX,
         };
-        let stock = stock_snapshots_cancellable(&prefix_files(files, a), input, &[end], cancel)?;
+        let stock = snapshot_pass(&prefix_files(files, a), input, &[end], cancel, region)?;
+        let snap = stock.into_iter().next().unwrap_or((None, None));
+        add_intervals(&mut intervals, snap.1.as_ref())?;
         if let Some(o) = out.get_mut(i) {
-            *o = stock.into_iter().next().flatten();
+            *o = snap;
         }
     }
     Ok(out)
+}
+
+/// Counts a region snapshot's intervals against [`MAX_SNAPSHOT_CELLS`].
+fn add_intervals(total: &mut u64, r: Option<&RegionStock>) -> Result<(), Unsupported> {
+    *total = total.saturating_add(r.map_or(0, RegionStock::intervals));
+    if *total > MAX_SNAPSHOT_CELLS {
+        return Err(Unsupported {
+            code: code::INVALID_INPUT,
+            message: format!(
+                "the thread region's snapshots hold more than {MAX_SNAPSHOT_CELLS} column intervals"
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// Takes the snapshot `i` of the pass from the run as it stands.
+fn grab(
+    run: &mut Run<'_>,
+    out: &mut [Snap],
+    i: usize,
+    (region, cancel): (bool, &Cancel),
+    intervals: &mut u64,
+) -> Result<(), Unsupported> {
+    let r = if region {
+        run.region_stock(cancel).map_err(cancelled)?
+    } else {
+        None
+    };
+    add_intervals(intervals, r.as_ref())?;
+    if let Some(o) = out.get_mut(i) {
+        // A region pass returns no heightmaps, so it keeps none.
+        if !region {
+            o.0.clone_from(&run.hm);
+        }
+        o.1 = r;
+    }
+    Ok(())
 }
 
 /// The error a cancelled snapshot or playback call returns.
@@ -954,7 +1034,8 @@ pub(crate) struct Run<'a> {
     /// The feed-move log for the engraving region's fine cells, when a tool is a cone cutter
     /// (oracle.md §3; [`crate::fine`]).
     fine: Option<FineLog>,
-    /// The thread region's log, when a tool is a thread mill (oracle.md §2c).
+    /// The thread region's log, when a tool is a thread mill (oracle.md §2c); a snapshot run
+    /// keeps it too, for the region's stock (M5.48).
     region: Option<RegionLog>,
     /// The part's threads (oracle.md §2c item 4), checked at the start of the run.
     threads: Vec<ThreadSpec>,
@@ -1274,7 +1355,8 @@ impl<'a> Run<'a> {
                     .map(|sh| (n, sh))
             })
             .collect();
-        let region = (checks && hm.is_some() && !mills.is_empty()).then(|| {
+        // A snapshot run logs it too: the region's stock is a snapshot's (M5.48).
+        let region = (hm.is_some() && !mills.is_empty()).then(|| {
             RegionLog::new(
                 tol.cell_thread_mm,
                 tol.cell_cap,
@@ -1508,6 +1590,24 @@ impl<'a> Run<'a> {
     /// The stock model, if the run has one.
     pub(crate) fn stock(&self) -> Option<&Heightmap> {
         self.hm.as_ref()
+    }
+
+    /// The thread region's stock after the moves run so far ([`RegionLog::stock`]); `None`
+    /// when no thread mill has cut.
+    pub(crate) fn region_stock(
+        &mut self,
+        cancel: &Cancel,
+    ) -> Result<Option<RegionStock>, Cancelled> {
+        let input = self.input.clone();
+        match &mut self.region {
+            Some(r) => r.stock(&input.stock, cancel),
+            None => Ok(None),
+        }
+    }
+
+    /// [`RegionLog::take_changed`] of the run's region.
+    pub(crate) fn take_region_changed(&mut self) -> Option<RegionRect> {
+        self.region.as_mut().and_then(RegionLog::take_changed)
     }
 
     /// Runs one file; returns its removed volume and move count.

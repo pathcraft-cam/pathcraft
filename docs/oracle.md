@@ -381,9 +381,25 @@ pub trait HeightField: StockModel {
      reads it once; each call then costs the moves it runs. Memory is one stock model and the
      current file's events, plus, only inside a file whose reading fails after lines that cut,
      the stock from before that file.
-   * **Cancellation** (issue #213): `verify_sequence_cancellable`, `stock_snapshots_cancellable`
-     and `StockPlayer::advance_to_cancellable` take the command's `geom::Cancel` token. They
-     check it between moves, between the pieces of a long move, every few thousand cells or
+   * **The thread region's stock** (M5.48, D92): `region_snapshots` and `StockPlayer::region`
+     give the region's tri-dexel columns (§2c item 2) at a point, bit for bit those of a run of
+     the sequence cut off there, with the snapshot rules above; outside the region the stock is
+     the heightmap's, which a thread mill never cuts. The region is that of the cut-off run:
+     the tiles its thread-mill moves reach. A column is the stock below the heightmap's height
+     there, minus what the teeth of the moves so far removed. Capping and removal only copy
+     interval ends, so the columns do not depend on when a cap is applied. The judgement and
+     the snapshots step a tile with the same code (`TileStock`), the judgement watching each
+     step and the snapshots not: what a watcher sees cannot change the stock. A snapshot keeps
+     the region's tiles between points and steps them forward, so a pass costs about one
+     replay of the region; a tile the region gains replays the moves before it. The X and Y
+     rays are not part of a snapshot: they judge the region, and their span grows with it, so
+     a snapshot is the region's Z columns, not a full 3-D stock. A region the judgement could
+     not follow (its caps, an interval cap) gives a snapshot with no columns and the reason.
+     The columns of all snapshots of one call count against `MAX_SNAPSHOT_CELLS`, an interval
+     for a cell; past it the call is an error.
+   * **Cancellation** (issue #213): `verify_sequence_cancellable`, `stock_snapshots_cancellable`,
+     `region_snapshots`, `StockPlayer::advance_to_cancellable` and `StockPlayer::region` take
+     the command's `geom::Cancel` token. They check it between moves, between the pieces of a long move, every few thousand cells or
      items in the comparison with the part, in the closing of the achievable surface (once per
      row it filters, and every few hundred cells of a ball or bull-nose closing), and, in the
      player, every few thousand lines while it reads a file it enters. The rasterising of the

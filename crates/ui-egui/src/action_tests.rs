@@ -506,6 +506,15 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     .find_map(|n| crate::harness::face_pos(s.h.state_mut(), "block", n))
     .unwrap();
     s.click_at(crate::lay_flat::CLICK_FACE, face, egui::Modifiers::NONE);
+    // Lay flat again, by a row of the banner's list (M2h.8): one `part.transform`.
+    s.click(crate::arrange::LAY_FLAT);
+    let row =
+        s.h.state_mut()
+            .lay_flat_rows()
+            .first()
+            .map(|r| r.0.clone())
+            .unwrap();
+    s.click(&row);
     // Move / turn (M2e.7): the mode; a drag of the X arrow, which runs nothing; Done, one
     // `part.transform`; Escape and Cancel, which run nothing.
     s.click(crate::move_turn::MOVE_TURN);
