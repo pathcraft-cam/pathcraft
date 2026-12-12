@@ -196,6 +196,56 @@ fn below_start_and_shank_are_measured_along_the_tool_axis() {
     assert!((s[2] - 1.0).abs() < 1e-6, "{s:?}");
 }
 
+/// A ray that only touches the shank's chord at the wall a pass before left is not shank
+/// contact: a slot along +Y in two passes, the first 5.5 mm deep, the second 9 mm deep with
+/// 7.5 mm of flute. Above the second pass's flutes the first pass removed everything within the
+/// shank's radius; the rays across the slot end exactly at its walls, where the shank's chord
+/// ends too (a zero-length overlap, reported 1.375 mm deep before).
+#[test]
+fn a_shank_that_touches_the_slot_walls_is_not_contact() {
+    let bar = StockShape::Box {
+        min: v(0.0, -10.0, -10.0),
+        max: v(40.0, 10.0, 10.0),
+    };
+    let mut t = model(bar, 3.0);
+    let tool = flat(3.0, 7.5);
+    let first = t
+        .cut(
+            &tool,
+            &seg(v(-5.0, 4.5, 0.0), v(45.0, 4.5, 0.0), UnitVec3::Y),
+            0.0,
+        )
+        .expect("a cut");
+    assert_eq!(first.shank, None, "{first:?}");
+    let second = t
+        .cut(
+            &tool,
+            &seg(v(-5.0, 1.0, 0.0), v(45.0, 1.0, 0.0), UnitVec3::Y),
+            0.0,
+        )
+        .expect("a cut");
+    assert_eq!(second.shank, None, "{second:?}");
+    // 1.5 mm of flute short of the first pass's floor: real contact, 1 mm.
+    let mut t = model(bar, 3.0);
+    let short = flat(3.0, 2.5);
+    t.cut(
+        &short,
+        &seg(v(-5.0, 4.5, 0.0), v(45.0, 4.5, 0.0), UnitVec3::Y),
+        0.0,
+    )
+    .expect("a cut");
+    let s = t
+        .cut(
+            &short,
+            &seg(v(-5.0, 1.0, 0.0), v(45.0, 1.0, 0.0), UnitVec3::Y),
+            0.0,
+        )
+        .expect("a cut")
+        .shank
+        .expect("shank contact");
+    assert!((s[2] - 1.0).abs() < 1e-6, "{s:?}");
+}
+
 /// Rapid contact over the box a move spans in machine coordinates: at +Y with the machine's
 /// axes as the workpiece's, a rapid 2 mm off the face y = 10 is clear and one 0.5 mm into it
 /// touches, 0.5 mm deep; a turned frame turns the box.
