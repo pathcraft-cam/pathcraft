@@ -30,6 +30,10 @@ pub struct Tolerances {
     pub rapid_contact_cells: u64,
     /// How far above the simulated stock a vertical G0 descent must stop (mm).
     pub rapid_standoff_mm: f64,
+    /// The smallest clearance a keep-down rapid policy may state (mm, M2h.15): a rapid under
+    /// `RapidPolicy::KeepDown { clearance }` keeps its stated clearance from the stock, and a
+    /// clearance below this is `rapid_clearance` (oracle.md §2 step 3, §3).
+    pub rapid_keep_down_min_mm: f64,
     /// Height differences below this (mm) are noise, not contact: half the post resolution,
     /// far above the f32 rounding of stock heights (rapid checks, issue #12).
     pub height_noise_mm: f64,

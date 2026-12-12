@@ -904,6 +904,8 @@ pub(crate) struct Run<'a> {
     missing_axes: BTreeSet<char>,
     inputs_ok: bool,
     clearance_z: Option<f64>,
+    /// The keep-down rapid policy's clearance (M2h.15); `None`: rapids retract.
+    keep_down: Option<f64>,
     /// Fixtures in the WCS.
     obstacles: Vec<Obstacle>,
     /// Tools the program loads: the achievable surface is theirs.
@@ -1030,16 +1032,36 @@ impl<'a> Run<'a> {
                 None
             }
         };
-        if let RapidPolicy::KeepDown { clearance } = e.rapid_policy {
-            col.push(
-                Finding::new(
-                    code::UNSUPPORTED,
-                    Severity::Block,
-                    "keep-down rapids are a later, opt-in mode; this oracle checks retract rapids only",
-                )
-                .value(clearance),
-            );
-        }
+        // Keep-down rapids (M2h.15): the stated clearance, at least the owner's minimum.
+        let keep_down = match e.rapid_policy {
+            RapidPolicy::Retract => None,
+            RapidPolicy::KeepDown { clearance: c } if !(fin(c) && c > 0.0) => {
+                bad(
+                    col,
+                    format!("the keep-down clearance {c} mm is not a finite value above 0"),
+                );
+                ok = false;
+                None
+            }
+            RapidPolicy::KeepDown { clearance: c } => {
+                if c < tol.rapid_keep_down_min_mm {
+                    col.push(
+                        Finding::new(
+                            code::RAPID_CLEARANCE,
+                            Severity::Block,
+                            format!(
+                                "the keep-down rapids keep {c} mm from the stock, less than the \
+                                 {} mm the owner allows",
+                                tol.rapid_keep_down_min_mm
+                            ),
+                        )
+                        .value(c)
+                        .limit(tol.rapid_keep_down_min_mm),
+                    );
+                }
+                Some(c)
+            }
+        };
         let mut vertices = 0usize;
         for r in &e.ignore_regions {
             vertices = vertices.saturating_add(r.points().len());
@@ -1251,6 +1273,7 @@ impl<'a> Run<'a> {
             missing_axes: BTreeSet::new(),
             inputs_ok: ok,
             clearance_z,
+            keep_down,
             obstacles,
             used_tools: BTreeSet::new(),
             had_arcs: false,
@@ -2335,9 +2358,28 @@ impl<'a> Run<'a> {
             return false; // rapids never change the stock
         }
         let Some(hm) = &self.hm else { return false };
-        let rc = hm.rapid_contact(&tool.shape, s, self.tol.height_noise_mm);
+        // A keep-down rapid (M2h.15) keeps its clearance from the stock in every direction: the
+        // cutter grown by it and lowered by it, the construction of the arc chords
+        // (`CutterShape::grown`), swept as any rapid. A rapid straight up moves away from the
+        // stock and is swept as a retract rapid: it starts where the cut left the tool.
+        let up = a.x == b.x && a.y == b.y && b.z > a.z;
+        let keep_down = self.keep_down.filter(|_| !up);
+        let (shape, swept) = match keep_down {
+            Some(c) => {
+                let down = Vec3::new(0.0, 0.0, c);
+                (
+                    tool.shape.grown(c),
+                    PoseSegment {
+                        from: Pose::new(s.from.p - down, s.from.axis),
+                        to: Pose::new(s.to.p - down, s.to.axis),
+                    },
+                )
+            }
+            None => (tool.shape, *s),
+        };
+        let rc = hm.rapid_contact(&shape, &swept, self.tol.height_noise_mm);
         if let (Some(t), Ok(r)) = (&mut self.tri, &rc) {
-            t.rapid(&tool.shape, s, self.tol.height_noise_mm, r);
+            t.rapid(&shape, &swept, self.tol.height_noise_mm, r);
         }
         match rc {
             Err(u) => {
@@ -2346,8 +2388,9 @@ impl<'a> Run<'a> {
             }
             Ok(rc) if rc.cells > self.tol.rapid_contact_cells => {
                 let w = rc.worst.unwrap_or([s.to.p.x, s.to.p.y, 0.0]);
-                out.push(
-                    Finding::new(
+                let low = s.from.p.z.min(s.to.p.z);
+                let f = match keep_down {
+                    None => Finding::new(
                         code::RAPID_CONTACT,
                         Severity::Block,
                         format!(
@@ -2355,10 +2398,22 @@ impl<'a> Run<'a> {
                             rc.cells, w[2]
                         ),
                     )
-                    .point(w[0], w[1], s.from.p.z.min(s.to.p.z))
                     .value(w[2])
                     .limit(0.0),
-                );
+                    // The depth into the grown tool: the stock is `c - depth` from the rapid.
+                    Some(c) => Finding::new(
+                        code::RAPID_CONTACT,
+                        Severity::Block,
+                        format!(
+                            "keep-down rapid comes within {} mm of the stock in {} cells (swept conservatively over the dog-leg box), less than its clearance {c} mm",
+                            (c - w[2]).max(0.0),
+                            rc.cells
+                        ),
+                    )
+                    .value((c - w[2]).max(0.0))
+                    .limit(c),
+                };
+                out.push(f.point(w[0], w[1], low));
             }
             Ok(_) => {}
         }
@@ -2383,7 +2438,9 @@ impl<'a> Run<'a> {
                     .limit(self.tol.rapid_standoff_mm),
                 );
             }
-        } else if let Some(cz) = self.clearance_z {
+        } else if let (Some(cz), None) = (self.clearance_z, self.keep_down) {
+            // Under keep-down rapids a rapid may travel below the plane: the sweep above holds
+            // it to its clearance from the stock instead.
             let (x0, x1, y0, y1) = self.work;
             let over = a.x.min(b.x) - r <= x1
                 && a.x.max(b.x) + r >= x0
