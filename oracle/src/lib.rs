@@ -45,6 +45,7 @@ mod play;
 pub mod profile;
 pub mod ray_sweep;
 mod report;
+mod rotary;
 pub mod solid;
 pub mod thread;
 pub mod thread_achievable;

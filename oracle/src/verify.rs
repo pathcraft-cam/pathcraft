@@ -40,6 +40,8 @@ use crate::report::Metrics;
 use crate::report::Report;
 use crate::report::Severity;
 use crate::report::code;
+use crate::rotary::Cylinder;
+use crate::rotary::clearance_cylinder;
 use crate::solid::first_open_edge;
 use crate::thread::ThreadError;
 use crate::thread::ThreadSpec;
@@ -904,6 +906,15 @@ pub(crate) struct Run<'a> {
     missing_axes: BTreeSet<char>,
     inputs_ok: bool,
     clearance_z: Option<f64>,
+    /// The clearance cylinder of a rotary setup (M6.6), checked against the chain and the
+    /// stock; `None` under a plane.
+    cylinder: Option<Cylinder>,
+    /// Whether the move being run turns a rotary joint (M6.6), for its rapid's pieces, and the
+    /// move's end poses then: D64 judges such a rapid at its lower end.
+    rotating: bool,
+    move_ends: Option<(Pose, Pose)>,
+    /// The largest joint-space subdivision bound used (mm; the report's `fk_subdivision_mm`).
+    fk_bound: f64,
     /// Fixtures in the WCS.
     obstacles: Vec<Obstacle>,
     /// Tools the program loads: the achievable surface is theirs.
@@ -1021,14 +1032,24 @@ impl<'a> Run<'a> {
                 ok = false;
                 None
             }
-            Clearance::Cylinder { .. } => {
-                col.push(Finding::new(
-                    code::UNSUPPORTED_AXIS_MODE,
-                    Severity::Block,
-                    "a cylindrical clearance surface needs rotary work (roadmap M6)",
-                ));
-                None
-            }
+            Clearance::Cylinder { .. } => None,
+        };
+        let cylinder = match e.clearance {
+            Clearance::Plane { .. } => None,
+            Clearance::Cylinder {
+                point,
+                axis,
+                radius,
+            } => match clearance_cylinder(&input, point, axis, radius) {
+                Ok(c) => Some(c),
+                Err((code, m)) => {
+                    col.push(Finding::new(code, Severity::Block, m));
+                    if code == code::INVALID_INPUT {
+                        ok = false;
+                    }
+                    None
+                }
+            },
         };
         if let RapidPolicy::KeepDown { clearance } = e.rapid_policy {
             col.push(
@@ -1251,6 +1272,10 @@ impl<'a> Run<'a> {
             missing_axes: BTreeSet::new(),
             inputs_ok: ok,
             clearance_z,
+            cylinder,
+            rotating: false,
+            move_ends: None,
+            fk_bound: 0.0,
             obstacles,
             used_tools: BTreeSet::new(),
             had_arcs: false,
@@ -1386,6 +1411,7 @@ impl<'a> Run<'a> {
         }
         let mut st = self.begin_file(fi, file, col);
         st.axis_set = program.axis_set;
+        st.rotary_set = program.rotary_set;
         for ev in &program.events {
             if self.stop() {
                 break;
@@ -1431,6 +1457,7 @@ impl<'a> Run<'a> {
             tool_warned: false,
             index: 0,
             axis_set: [None; 3],
+            rotary_set: [None; 3],
             ended: false,
             arc_chords_reported: false,
         };
@@ -1628,7 +1655,14 @@ impl<'a> Run<'a> {
             f.z != t.z || (after[2] && !before[2]),
         ];
         let (xy_moves, z_moves) = (moves[0] || moves[1], moves[2]);
-        let on_clearance = |z: f64| self.clearance_z.is_some_and(|cz| z >= cz);
+        // Under the clearance cylinder (M6.6) the start is its top: rotary joints start at 0, so
+        // the tool axis is +Z and the tangent height is the cylinder's top.
+        let on_clearance = |z: f64| {
+            self.clearance_z.is_some_and(|cz| z >= cz)
+                || self
+                    .cylinder
+                    .is_some_and(|c| z >= c.point.z + c.radius - self.tol.height_noise_mm)
+        };
         let along_z = !xy_moves && after[2] && on_clearance(t.z);
         let in_xy = xy_moves && !z_moves && before[2] && on_clearance(t.z);
         if straight && (along_z || in_xy) {
@@ -1740,7 +1774,10 @@ impl<'a> Run<'a> {
                 continue;
             };
             let origin = self.input.limits.wcs_origin;
+            // A rotary value is a machine value (M6.6): the WCS origin offsets X, Y and Z only,
+            // so the rotary range is judged absolutely, with or without `wcs_origin`.
             let offset = match (origin, k) {
+                (_, 3) => Some(0.0),
                 (Some(o), 0) => Some(o.x),
                 (Some(o), 1) => Some(o.y),
                 (Some(o), 2) => Some(o.z),
@@ -1913,15 +1950,68 @@ impl<'a> Run<'a> {
                 }
             }
         }
-        // Rotary motion is M6/M7: the move is not simulated.
-        if from.a != to.a || from.b != to.b || from.c != to.c {
-            col.push(at(Finding::new(
-                code::UNSUPPORTED_AXIS_MODE,
-                Severity::Block,
-                "a rotary joint moves; rotary motion is not verified yet (roadmap M6)",
-            )));
-            return;
+        if self.checks
+            && let Some(cyl) = self.cylinder
+        {
+            self.rotary_known(st, ev, &cyl, from, to, col);
         }
+        // Rotary motion (M6.6): a rapid that turns a rotary joint under the clearance cylinder
+        // is judged (`rapid`); anything else that turns one is not verified yet.
+        let rotating = from.a != to.a || from.b != to.b || from.c != to.c;
+        if rotating {
+            let why = if feed.is_some() || arc.is_some() {
+                Some(
+                    "a rotary joint moves in a feed move: rotary joints turn in rapids only (D67), \
+                     rotary feeds come with M7",
+                )
+            } else if self.laser.is_some() {
+                Some("a rotary joint moves in a laser program, which is not verified yet")
+            } else if self.cylinder.is_none() {
+                Some(
+                    "a rotary joint moves under a plane clearance: rotary work needs the \
+                     clearance cylinder (architecture §12.1)",
+                )
+            } else if self
+                .input
+                .fixtures
+                .iter()
+                .any(|f| f.frame == FixtureFrame::Machine)
+            {
+                Some(
+                    "a rotary joint moves beside a machine-frame fixture or a rotary unit's body: \
+                     machine-frame fixtures during a rotation are judged from M6.8",
+                )
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                col.push(at(Finding::new(
+                    code::UNSUPPORTED_AXIS_MODE,
+                    Severity::Block,
+                    why,
+                )));
+                return;
+            }
+        }
+        self.rotating = rotating;
+        self.move_ends = if rotating {
+            match (
+                fk::pose_of(&self.input.kinematics, from),
+                fk::pose_of(&self.input.kinematics, to),
+            ) {
+                (Ok(a), Ok(b)) => Some((a, b)),
+                (Err(e), _) | (_, Err(e)) => {
+                    col.push(at(Finding::new(
+                        code::INVALID_INPUT,
+                        Severity::Block,
+                        e.to_string(),
+                    )));
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         if self.laser.is_some() {
             self.laser_motion(st, ev, from, to, feed.is_some(), arc, col);
             return;
@@ -2103,9 +2193,29 @@ impl<'a> Run<'a> {
             }
         }
         for (ja, jb, descent) in pieces {
+            // A rotary move is subdivided in joint space, as the controller interpolates it,
+            // until its pose path lies within cell/20 of the pieces (oracle.md §2 step 1b).
+            let bound = if self.rotating {
+                let cell = self
+                    .hm
+                    .as_ref()
+                    .map_or(self.input.resolution.cell, |h| h.grid.cell);
+                self.tol.arc_chord_cell_fraction * cell
+            } else {
+                0.0
+            };
+            self.fk_bound = self.fk_bound.max(bound);
             let seg = match (fk::values(chain, &ja), fk::values(chain, &jb)) {
-                (Ok(a), Ok(b)) => match fk::subdivide(chain, &a, &b, 0.0) {
+                (Ok(a), Ok(b)) => match fk::subdivide(chain, &a, &b, bound) {
                     Ok(s) => s,
+                    Err(e @ fk::FkError::TooManyPieces) => {
+                        col.push(at(Finding::new(
+                            code::UNSUPPORTED,
+                            Severity::Block,
+                            format!("{e}: the rotary move cannot be judged"),
+                        )));
+                        return;
+                    }
                     Err(e) => {
                         col.push(at(Finding::new(
                             code::INVALID_INPUT,
@@ -2322,9 +2432,150 @@ impl<'a> Run<'a> {
         Some(move |t: Vec3| ex * t.x + ey * t.y + ez * t.z)
     }
 
+    /// A rotary joint may stand anywhere when a file starts (D66): in a rotary setup, until the
+    /// program's first word for a rotary joint sets it, the angle is the reader's assumption
+    /// (0), not the program's statement. Before that, only a move along Z to the clearance
+    /// cylinder's top or above is verified, a height that does not depend on the angle; the
+    /// move that sets the angle may turn it there too, without moving in X or Y. Anything else
+    /// is `start_unknown` at its line, as a move before the linear axes are set is.
+    fn rotary_known(
+        &self,
+        st: &FileState,
+        ev: &gcode::Event,
+        cyl: &Cylinder,
+        from: &Joints,
+        to: &Joints,
+        col: &mut Collector,
+    ) {
+        let joints = [
+            (from.a.is_some(), st.rotary_set[0]),
+            (from.b.is_some(), st.rotary_set[1]),
+            (from.c.is_some(), st.rotary_set[2]),
+        ];
+        let unknown = joints
+            .iter()
+            .any(|&(on, set)| on && set.is_none_or(|i| st.index <= i));
+        if !unknown {
+            return;
+        }
+        let setting = joints.iter().any(|&(on, set)| on && set == Some(st.index));
+        let xy_still = from.xyz.x == to.xyz.x && from.xyz.y == to.xyz.y;
+        let turns = from.a != to.a || from.b != to.b || from.c != to.c;
+        let top = cyl.point.z + cyl.radius - self.tol.height_noise_mm;
+        let up_along_z = xy_still && !turns && to.xyz.z >= top;
+        if up_along_z || (setting && xy_still) {
+            return;
+        }
+        col.push(
+            Finding::new(
+                code::START_UNKNOWN,
+                Severity::Block,
+                "the rotary angle is unknown until the program commands it (a rotary joint may \
+                 stand anywhere when a file starts): before its first rotary word only a move \
+                 along Z to the clearance cylinder's top or above can be verified",
+            )
+            .at_line(st.fi, ev.line, ev.column),
+        );
+    }
+
+    /// The clearance cylinder's rules for one piece of a rapid (M6.6, D64): a rapid that turns a
+    /// rotary joint, or comes over the part, keeps the whole tool on or beyond the cylinder,
+    /// judged at its lower end, since its axes may move in any order. A rapid along the tool
+    /// axis alone (an approach or a retract) is the standoff's. A piece wholly beyond the
+    /// cylinder touches no stock (the stock lies within it), so it needs no stock sweep. A
+    /// piece below it at a tool axis other than +Z is judged on the tri-dexel stock (M6.7).
+    fn cylinder_rapid(
+        &self,
+        cyl: &Cylinder,
+        tool: &ToolModel,
+        s: &PoseSegment,
+        out: &mut Vec<Finding>,
+    ) -> CylinderRapid {
+        // A rotating rapid is judged at the lower end of the whole move (D64), once.
+        let (e0, e1) = match (self.rotating, self.move_ends) {
+            (true, Some((a, b))) => (a, b),
+            _ => (s.from, s.to),
+        };
+        let heights = (
+            cyl.height(&e0),
+            cyl.height(&e1),
+            cyl.height(&s.from),
+            cyl.height(&s.to),
+        );
+        let (Some(h0), Some(h1), Some(p0), Some(p1)) = heights else {
+            out.push(Finding::new(
+                code::UNSUPPORTED_AXIS_MODE,
+                Severity::Block,
+                "a tool axis not perpendicular to the rotary axis: only such axes are judged \
+                 against the clearance cylinder (architecture §12.1)",
+            ));
+            return CylinderRapid::Stop;
+        };
+        let low = h0.min(h1);
+        let u0 = s.from.axis.get();
+        let d = s.to.p - s.from.p;
+        let along_axis_only =
+            !self.rotating && s.from.axis == s.to.axis && (d - u0 * d.dot(u0)).length() == 0.0;
+        let r = tool.shape.radius().max(tool.shape.shank_radius());
+        let over = self.rotating || cyl.crossed_by(s.from.p, s.to.p, u0, r);
+        // The joint-space subdivision bound (`fk_subdivision_mm`) does not enter here. This
+        // holds for one part-side rotary joint with the tool along machine Z, the only chain a
+        // clearance cylinder is accepted with (`clearance_cylinder`); a tool-side or second
+        // rotary joint breaks it, and the bound must then be added. Here the
+        // height is invariant under the rotation (the tip and the tool axis turn together about
+        // the cylinder's axis) and linear in the linear joints, which the controller
+        // interpolates linearly, so its least value over the move is at the pieces' ends, which
+        // the forward kinematics gives exactly at the programmed joint values. Adding the bound
+        // would refuse a rotation at the tangent height itself, where linking indexes (M6.12).
+        let limit = cyl.radius - self.tol.height_noise_mm;
+        if over && !along_axis_only && low < limit {
+            let p = if h0 <= h1 { e0.p } else { e1.p };
+            let what = if self.rotating {
+                "rapid turns a rotary joint"
+            } else {
+                "rapid across the part"
+            };
+            out.push(
+                Finding::new(
+                    code::RAPID_CLEARANCE,
+                    Severity::Block,
+                    format!(
+                        "{what} with its tip {low} mm above the rotary axis along the tool axis, inside the clearance cylinder (safe_r {} mm)",
+                        cyl.radius
+                    ),
+                )
+                .point(p.x, p.y, p.z)
+                .value(low)
+                .limit(cyl.radius),
+            );
+            return CylinderRapid::Stop;
+        }
+        let plus_z = |p: &Pose| p.axis.get().z >= 1.0 - 1e-12;
+        if plus_z(&s.from) && plus_z(&s.to) {
+            return CylinderRapid::PlusZ;
+        }
+        if p0.min(p1) >= cyl.radius - self.tol.height_noise_mm {
+            return CylinderRapid::Beyond;
+        }
+        out.push(Finding::new(
+            code::UNSUPPORTED_AXIS_MODE,
+            Severity::Block,
+            "a rapid inside the clearance cylinder at a tool axis other than +Z: the stock there \
+             is judged on the tri-dexel stock (M6.7)",
+        ));
+        CylinderRapid::Stop
+    }
+
     /// Rapid checks of one piece; `true` stops the move (a model that cannot represent it).
     fn rapid(&mut self, tool: &ToolModel, s: &PoseSegment, out: &mut Vec<Finding>) -> bool {
         let (a, b) = (s.from.p, s.to.p);
+        if let Some(cyl) = self.cylinder {
+            match self.cylinder_rapid(&cyl, tool, s, out) {
+                CylinderRapid::Stop => return true,
+                CylinderRapid::Beyond => return false,
+                CylinderRapid::PlusZ => {}
+            }
+        }
         let column = column_of(tool, 0.0);
         for o in &self.obstacles {
             if let Some(h) = o.rapid_contact(&column, a, b) {
@@ -2582,6 +2833,7 @@ impl<'a> Run<'a> {
         met.tol_leftover_mm = self.tol.leftover_mm;
         met.tessellation_tol_mm = self.input.tessellation_tol.filter(|t| t.is_finite());
         met.part_closed = self.part_closed;
+        met.fk_subdivision_mm = self.fk_bound;
         let Some(hm) = &self.hm else { return Ok(met) };
         let g = hm.grid;
         met.cell_mm = g.cell;
@@ -3327,8 +3579,20 @@ pub(crate) struct FileState {
     index: usize,
     /// The reader's `Program::axis_set` (all `None` for a run without checks).
     axis_set: [Option<usize>; 3],
+    /// The reader's `Program::rotary_set` (M6.6; all `None` for a run without checks).
+    rotary_set: [Option<usize>; 3],
     /// An M2/M30 was read.
     ended: bool,
     /// The file's arcs were reported as cut to an unstated accuracy (D94): once per file.
     arc_chords_reported: bool,
+}
+
+/// What the clearance cylinder's rules leave of a rapid's piece (M6.6).
+enum CylinderRapid {
+    /// A finding stops the move.
+    Stop,
+    /// Wholly beyond the cylinder: no stock sweep.
+    Beyond,
+    /// At +Z: the heightmap's checks as at any 3-axis rapid.
+    PlusZ,
 }
