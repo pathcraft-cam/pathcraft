@@ -798,6 +798,18 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Use a wider or blunter V-bit, or make the region narrower.",
     ),
     e(
+        "deeper_than_flutes",
+        "Walls deeper than the flutes",
+        "The operation cuts deeper than the tool's flutes reach, so the shank runs below the \
+         top of the material. In Z-level roughing a shank as wide as the cut clears walls that \
+         slope away above each level, but rubs a wall that stands vertical above a level (a \
+         warning); a shank narrower than the cut, a reduced neck, may pass where the flutes cut \
+         (an info). The verifier checks whether the shank touches the walls or the stock. A 2D \
+         operation's walls are vertical, so there a shank as wide as the cut is refused.",
+        "Nothing to correct if the verifier passes. Otherwise use a tool with longer flutes or a \
+         reduced neck, or cut less deep.",
+    ),
+    e(
         "bevels_meet",
         "Bevels cut a wall's top away",
         "A wall between bevelled edges (a rib, a thin wall between two pockets, a sharp corner) \
