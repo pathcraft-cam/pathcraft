@@ -383,7 +383,9 @@ pub(crate) fn generate(
         c.cancel = ctx.cancel.clone();
         c.feed_cap = feed_cap(job.resolve_machine(&ctx.machines), op);
         // A face selection names faces the part has (M2h.11), before anything is planned.
-        crate::faces::check_selection(ctx, loaded, setup_index, j, op)?;
+        // The strategy cuts by the faces' triangles (M2h.12), in the mesh's order, which the
+        // workpiece frame keeps (`faces` module).
+        c.faces = crate::faces::check_selection(ctx, loaded, setup_index, j, op)?.map(Arc::from);
         let reads = pathcraft_strategy::reads_material(&op.kind);
         let part = op_part(job, op).and_then(|id| parts.get(id).map(|p| (id, p)));
         let key = op_key(

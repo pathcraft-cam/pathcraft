@@ -538,6 +538,7 @@ fn facing_end_to_end() {
         cancel: Default::default(),
         fixtures: Vec::new(),
         feed_cap: None,
+        faces: None,
     };
     let f = Facing {
         stepover: 0.6,

@@ -144,19 +144,42 @@ pub fn selected_triangles(
     Ok(mask)
 }
 
+/// The selected face each of the part's `triangles` triangles belongs to (`None`: none), for
+/// the faces `selected` (M2h.12, `Context::faces`), or the first index that names no face of
+/// the part. A triangle of two selected faces cannot be: the runs do not overlap.
+pub fn selected_face_of(
+    faces: &Faces,
+    selected: &[u32],
+    triangles: usize,
+) -> Result<Vec<Option<u32>>, (usize, u32)> {
+    let mut of = vec![None; triangles];
+    for (i, &face) in selected.iter().enumerate() {
+        let run = usize::try_from(face)
+            .ok()
+            .and_then(|f| faces.triangles(f))
+            .ok_or((i, face))?;
+        for t in of.get_mut(run).ok_or((i, face))? {
+            *t = Some(face);
+        }
+    }
+    Ok(of)
+}
+
 /// Checks the `faces` selection of operation `op` (operation `j` of setup `setup`) against the
 /// faces of its part, read again here (from the session's kept import when it has one): every
 /// index names a face of the part. An index beyond the part's faces, and a selection on a part
-/// without faces, are errors at the index; nothing is clamped or dropped (rule 2).
+/// without faces, are errors at the index; nothing is clamped or dropped (rule 2). Gives the
+/// selected face of each of the part's triangles ([`selected_face_of`]); `None` for another
+/// selection.
 pub(crate) fn check_selection(
     ctx: &Ctx,
     loaded: &Loaded,
     setup: usize,
     j: usize,
     op: &Operation,
-) -> Result<(), CommandError> {
+) -> Result<Option<Vec<Option<u32>>>, CommandError> {
     let Selection::Faces(selected) = &op.geometry.select else {
-        return Ok(());
+        return Ok(None);
     };
     let job = &loaded.job;
     let select = format!("/setups/{setup}/operations/{j}/geometry/select/faces");
@@ -195,8 +218,8 @@ pub(crate) fn check_selection(
         )
         .at(loaded.locate(&select)));
     }
-    selected_triangles(&read.faces, selected, triangles)
-        .map(|_| ())
+    selected_face_of(&read.faces, selected, triangles)
+        .map(Some)
         .map_err(|(i, face)| {
             CommandError::new(
                 code::INVALID_JOB,
