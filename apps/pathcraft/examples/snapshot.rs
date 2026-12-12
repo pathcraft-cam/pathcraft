@@ -120,9 +120,9 @@ const SCREENS: &[&str] = &[
     // step and the keys).
     "unsaved-prompt",
     "undone",
-    // Placement (M2b.16): the drawing where its file puts it (on the stock's bottom corner)
-    // with the Geometry tab's Place group, the same after "Centre on the stock top", a part sticking out of
-    // its stock, and the C28 stock larger than the machine's travel, with their notices.
+    // Placement (M2b.16): the drawing where its file puts it (on the stock's bottom corner),
+    // the same anchored at its top centre and aligned with the stock (M2h.9), a part sticking out
+    // of its stock, and the C28 stock larger than the machine's travel, with their notices.
     "placement",
     "placed",
     "part-outside",
@@ -177,10 +177,9 @@ const SCREENS: &[&str] = &[
     // Preferences (M2c.4): the dialog over the pocket job, the tooltips after a long delay, a
     // default machine and a default material with its kind chosen, not yet applied.
     "preferences",
-    // The placement picker (M2c.8): the drawing put on the stock's back right corner and at
-    // its half height, both filled on the picker, the pointer on the middle of the front with
-    // its tooltip.
-    "placement-picker",
+    // *Align* (M2h.9): the Geometry tab's button opened the part's inspector at *Align with
+    // stock*, the pointer on it with its tooltip.
+    "align",
     // The job tree's structure (M2c.6): the top-level nodes as headings; the calculated pocket
     // job's setup with its properties folded (showing the stock) and its operations' group
     // selected, its name and count in the inspector (M2f.4); the properties unfolded, the stock selected; and a
@@ -283,11 +282,11 @@ const SCREENS: &[&str] = &[
 /// screens open its popover over the canvas (M2c.12).
 fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
     match name {
-        "placement-picker" => {
-            let front = pathcraft_ui_egui::placement::FRONT;
-            s.h.get_by_label(front).scroll_to_me();
+        "align" => {
+            let align = pathcraft_ui_egui::align::ALIGN_WITH_STOCK;
+            s.h.get_by_label(align).scroll_to_me();
             s.h.run();
-            s.h.get_by_label(front).hover();
+            s.h.get_by_label(align).hover();
             s.h.run();
         }
         "keyboard-tree" => {
@@ -499,7 +498,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Messages");
             return Ok(());
         }
-        "placement" | "placed" | "part-outside" | "placement-picker" | "op-library-tool"
+        "placement" | "placed" | "part-outside" | "align" | "op-library-tool"
         | "tree-folded-group" => PocketStage::Setup,
         "geometry-region-profile" => {
             s.pick_file("Open…", PROFILE_PATH);
@@ -772,7 +771,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         }
         "part-editor" => s.click("Part plate"),
         "pocket-advanced" => s.click("Advanced operation fields"),
-        "placement" | "placed" | "part-outside" | "placement-picker" => {
+        "placement" | "placed" | "part-outside" | "align" => {
             s.click("Part plate");
             let x = if name == "part-outside" { "50" } else { "0" };
             let z = if name == "part-outside" { "15" } else { "0" };
@@ -784,14 +783,15 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
                 s.type_into(label, text);
             }
             s.click("Apply part");
-            // The presets are the Geometry tab's Place group (M2g.14).
+            // *Align with stock* is the part inspector's; the Geometry tab's *Align* opens it
+            // (M2h.9).
             s.click("Geometry");
             match name {
-                "placed" => s.click(pathcraft_ui_egui::placement::CENTRE_ON_TOP),
-                "placement-picker" => {
-                    s.click(pathcraft_ui_egui::placement::BACK_RIGHT);
-                    s.click(pathcraft_ui_egui::placement::MIDDLE);
+                "placed" => {
+                    s.click(pathcraft_ui_egui::anchor::GRID[1][1]);
+                    s.click(pathcraft_ui_egui::align::ALIGN_WITH_STOCK);
                 }
+                "align" => s.click(pathcraft_ui_egui::align::ALIGN),
                 "part-outside" => s.click("Messages"),
                 _ => {}
             }
