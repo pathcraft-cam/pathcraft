@@ -2733,8 +2733,10 @@ impl<'a> Run<'a> {
         if boxes.is_empty() {
             return;
         }
+        // The frame is cached by axis alone, so it is always built with the part too.
+        let part = self.exact.is_some().then_some(&self.input.part);
         let Some(rot) = &mut self.rotary else { return };
-        let Some(t) = rot.turned.get(u, None, &boxes) else {
+        let Some(t) = rot.turned.get(u, part, &boxes) else {
             return;
         };
         let z = pathcraft_geom::UnitVec3::Z;
@@ -2925,13 +2927,15 @@ impl<'a> Run<'a> {
         }
         // The exact part check, turned.
         if self.exact.is_some() {
-            let part = self.input.part.clone();
+            // The frame is cached by axis alone, so it is always built with the fixtures too.
+            let boxes = self.workpiece_fixtures();
+            let part = Some(&self.input.part);
             let shape = tool.shape.grown(grow);
             let gouge_tol = self.tol.gouge_mm;
             let Some(rot) = &mut self.rotary else {
                 return false;
             };
-            if let Some(t) = rot.turned.get(u, Some(&part), &[])
+            if let Some(t) = rot.turned.get(u, part, &boxes)
                 && let Some(ex) = &t.part
             {
                 let z = pathcraft_geom::UnitVec3::Z;
