@@ -469,7 +469,12 @@ pub fn plan_with_report(
             ),
         );
     }
-    diagnostics.extend(crate::flute_depth(ctx, "the roughing", depth)?);
+    diagnostics.extend(crate::flute_depth(
+        ctx,
+        "the roughing",
+        depth,
+        crate::Walls::Levels,
+    )?);
 
     let levels = levels(part, top, bottom, step, a_z)?;
     let levels: Vec<Level> = levels.into_iter().filter(|l| l.z < stock_top).collect();

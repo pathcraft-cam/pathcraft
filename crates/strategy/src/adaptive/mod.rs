@@ -2027,7 +2027,7 @@ pub fn plan_with_report(a: &Adaptive, ctx: &Context) -> Result<(Plan, Report), S
             format!("{bottom} (with allowance_z) is not below the top {top}"),
         );
     }
-    let flute_note = crate::flute_depth(ctx, "the pocket", top - bottom)?;
+    let flute_note = crate::flute_depth(ctx, "the pocket", top - bottom, crate::Walls::Vertical)?;
     let step = h.step_down.unwrap_or(DEFAULT_STEP_DOWN * d);
     if !(step.is_finite() && step > 0.0) {
         return err(

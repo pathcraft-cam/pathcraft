@@ -286,7 +286,8 @@ impl Strategy for Pocket {
                 format!("{bottom} (with allowance_z) is not below the top {top}"),
             );
         }
-        let flute_note = crate::flute_depth(ctx, "the pocket", top - bottom)?;
+        let flute_note =
+            crate::flute_depth(ctx, "the pocket", top - bottom, crate::Walls::Vertical)?;
         let step = h.step_down.unwrap_or(DEFAULT_STEP_DOWN * d);
         let n = ((top - bottom) / step - EPS).ceil().max(1.0);
         if !(n.is_finite() && n <= MAX_LEVELS as f64) {

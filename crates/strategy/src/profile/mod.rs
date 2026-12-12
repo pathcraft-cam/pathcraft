@@ -408,7 +408,8 @@ impl Strategy for Profile {
             );
         }
         // Deeper than the flutes, a shank as wide as the cut would rub the wall it just cut.
-        let flute_note = crate::flute_depth(ctx, "the profile", top - bottom)?;
+        let flute_note =
+            crate::flute_depth(ctx, "the profile", top - bottom, crate::Walls::Vertical)?;
         // The cut's width: a flat end mill's diameter, or with isolation passes (M5.9) the
         // tool's width at the depth, which is also a V-bit's or an engraver's.
         let isolation = isolation::Passes::of(

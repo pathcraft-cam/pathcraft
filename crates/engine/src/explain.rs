@@ -789,12 +789,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "deeper_than_flutes",
         "Walls deeper than the flutes",
-        "The operation cuts walls deeper than the tool's flutes reach. Its shank is narrower than \
-         the cut (a reduced neck), so it may pass where the flutes cut, and the operation is \
-         planned; the verifier checks that the shank clears the walls and stock. A tool whose \
-         shank is as wide as the cut is refused instead, because its shank would rub the walls.",
-        "Nothing to correct if the verifier passes. Otherwise use a tool with longer flutes or \
-         cut less deep.",
+        "The operation cuts deeper than the tool's flutes reach, so the shank runs below the \
+         top of the material. In Z-level roughing a shank as wide as the cut clears walls that \
+         slope away above each level, but rubs a wall that stands vertical above a level (a \
+         warning); a shank narrower than the cut, a reduced neck, may pass where the flutes cut \
+         (an info). The verifier checks whether the shank touches the walls or the stock. A 2D \
+         operation's walls are vertical, so there a shank as wide as the cut is refused.",
+        "Nothing to correct if the verifier passes. Otherwise use a tool with longer flutes or a \
+         reduced neck, or cut less deep.",
     ),
     e(
         "bevels_meet",
