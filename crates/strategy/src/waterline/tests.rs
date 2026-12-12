@@ -1530,3 +1530,49 @@ fn by_region_a_pocket_and_its_island_are_two_stacks() {
         last = Some((way(ch), z));
     }
 }
+
+/// The region order honours a cancel between level pairs (the lead's review of M2h.14): with a
+/// checkpoint that fails it returns the error, never a partial order; with one that passes it
+/// orders every loop once.
+#[test]
+fn region_order_stops_at_a_cancel() {
+    let square = |c: f64, r: f64| -> Piece {
+        (
+            vec![
+                Vec2::new(c - r, -r),
+                Vec2::new(c + r, -r),
+                Vec2::new(c + r, r),
+                Vec2::new(c - r, r),
+                Vec2::new(c - r, -r),
+            ],
+            true,
+        )
+    };
+    // Three levels, two stacks of squares growing downwards.
+    let levels: Vec<(usize, f64, f64, Vec<Piece>)> = (0..3)
+        .map(|k| {
+            let r = 2.0 + f64::from(k);
+            (
+                k as usize,
+                -f64::from(k),
+                0.0,
+                vec![square(-20.0, r), square(20.0, r)],
+            )
+        })
+        .collect();
+    let order = region_order(&levels, &|| Ok(())).unwrap();
+    assert_eq!(order.len(), 6);
+    let mut sorted = order.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(sorted.len(), 6, "{order:?}");
+    // Stack by stack: the first three loops are one stack's, top down.
+    let first: Vec<usize> = order.iter().take(3).map(|n| n.1).collect();
+    assert!(first.iter().all(|&i| i == first[0]), "{order:?}");
+    assert_eq!(
+        order.iter().take(3).map(|n| n.0).collect::<Vec<_>>(),
+        [0, 1, 2]
+    );
+    let e = region_order(&levels, &|| Err(crate::context::cancelled("/op"))).unwrap_err();
+    assert_eq!(e, crate::context::cancelled("/op"));
+}

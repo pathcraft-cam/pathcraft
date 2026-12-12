@@ -676,7 +676,7 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
     ctx.checkpoint()?;
     let order: Vec<(usize, usize)> = match w.order {
         WaterlineOrder::Level => level_order(&per_level),
-        WaterlineOrder::Region => region_order(&per_level),
+        WaterlineOrder::Region => region_order(&per_level, &|| ctx.checkpoint())?,
     };
     let mut taken: Vec<Vec<Option<Piece>>> = per_level
         .iter_mut()
@@ -921,7 +921,10 @@ fn signed_area(ring: &[Vec2]) -> f64 {
 /// parents include it) comes next, so a stack is cut down to its bottom; when there is none, the
 /// nearest ready piece of the highest level left starts the next stack. Ties by index; each
 /// closed loop entered at its vertex nearest to where the one before ended.
-fn region_order(levels: &[(usize, f64, f64, Vec<Piece>)]) -> Vec<(usize, usize)> {
+fn region_order(
+    levels: &[(usize, f64, f64, Vec<Piece>)],
+    checkpoint: &dyn Fn() -> Result<(), StrategyError>,
+) -> Result<Vec<(usize, usize)>, StrategyError> {
     type Node = (usize, usize);
     let bbox = |ring: &[Vec2]| {
         ring.iter().fold(
@@ -941,9 +944,21 @@ fn region_order(levels: &[(usize, f64, f64, Vec<Piece>)]) -> Vec<(usize, usize)>
         a.0.x >= b.0.x && a.0.y >= b.0.y && a.1.x <= b.1.x && a.1.y <= b.1.y
     };
     let inside = |ring: &Vec<Vec2>, p: Vec2| slice::inside_even_odd(std::slice::from_ref(ring), p);
+    // Each piece's box and orientation, once: the pairing below compares boxes only and runs
+    // the point-in-polygon test where they nest.
+    let shapes: Vec<Vec<((Vec2, Vec2), bool)>> = levels
+        .iter()
+        .map(|l| {
+            l.3.iter()
+                .map(|(ring, _)| (bbox(ring), signed_area(ring) > 0.0))
+                .collect()
+        })
+        .collect();
+    let shape = |k: usize, i: usize| shapes.get(k).and_then(|l| l.get(i)).copied();
     let mut parents: BTreeMap<Node, Vec<Node>> = BTreeMap::new();
     let mut children: BTreeMap<Node, Vec<Node>> = BTreeMap::new();
     for k in 1..levels.len() {
+        checkpoint()?;
         let (Some(upper), Some(lower)) = (levels.get(k - 1), levels.get(k)) else {
             continue;
         };
@@ -951,9 +966,11 @@ fn region_order(levels: &[(usize, f64, f64, Vec<Piece>)]) -> Vec<(usize, usize)>
             let mut ps = Vec::new();
             for (j, (up, up_closed)) in upper.3.iter().enumerate() {
                 let nested = if *closed && *up_closed {
-                    let same_way = (signed_area(ring) > 0.0) == (signed_area(up) > 0.0);
-                    let (b, ub) = (bbox(ring), bbox(up));
-                    same_way
+                    let (Some((b, way)), Some((ub, up_way))) = (shape(k, i), shape(k - 1, j))
+                    else {
+                        continue;
+                    };
+                    way == up_way
                         && ((within(b, ub) && ring.first().is_some_and(|&p| inside(up, p)))
                             || (within(ub, b) && up.first().is_some_and(|&p| inside(ring, p))))
                 } else {
@@ -990,6 +1007,10 @@ fn region_order(levels: &[(usize, f64, f64, Vec<Piece>)]) -> Vec<(usize, usize)>
     let mut at: Option<Vec2> = None;
     let mut last: Option<Node> = None;
     while !ready.is_empty() {
+        // Each pick looks over the ready loops: a cancel is honoured between picks.
+        if out.len() % 256 == 255 {
+            checkpoint()?;
+        }
         let below = last.and_then(|l| {
             let kids = children.get(&l)?;
             nearest(&mut kids.iter().copied().filter(|n| ready.contains(n)), at)
@@ -1014,7 +1035,7 @@ fn region_order(levels: &[(usize, f64, f64, Vec<Piece>)]) -> Vec<(usize, usize)>
             }
         }
     }
-    out
+    Ok(out)
 }
 
 /// Loops (each with its point count and its pieces), the rooms that got none, and the moves
