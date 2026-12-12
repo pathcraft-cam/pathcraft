@@ -21,6 +21,8 @@ use crate::input::ProgramFile;
 use crate::input::VerifyInput;
 use crate::report::Collector;
 use crate::report::code;
+use crate::thread_region::RegionRect;
+use crate::thread_region::RegionStock;
 use crate::tolerances::Tolerances;
 use crate::verify::FileState;
 use crate::verify::InputRef;
@@ -204,6 +206,26 @@ impl StockPlayer {
     /// The stock after the moves run so far; `None` where the oracle has no stock model.
     pub fn stock(&self) -> Option<&Heightmap> {
         self.run.as_ref().and_then(|r| r.stock())
+    }
+
+    /// The thread region's stock after the moves run so far, bit for bit
+    /// [`crate::region_snapshots`]`(files, input, &[p])[0]` at the player's position `p`
+    /// (M5.48); `None` where that has none. The region's tiles are kept between calls and
+    /// stepped by the moves run since, so a call costs the moves since the last one (a tile the
+    /// region gained replays the moves before it). Errors: [`code::CANCELLED`] once `cancel` is
+    /// set; the tiles stepped so far are kept.
+    pub fn region(&mut self, cancel: &Cancel) -> Result<Option<RegionStock>, Unsupported> {
+        let Some(run) = self.run.as_mut() else {
+            return Ok(None);
+        };
+        run.region_stock(cancel).map_err(cancelled)
+    }
+
+    /// The smallest rectangle of the region's cells holding every column whose material may
+    /// have changed between the last two [`StockPlayer::region`] results (or since the first);
+    /// then it forgets them. `None` when none changed.
+    pub fn take_changed_region(&mut self) -> Option<RegionRect> {
+        self.run.as_mut().and_then(|r| r.take_region_changed())
     }
 
     /// The smallest rectangle holding every cell whose height (or blame) changed since the last
