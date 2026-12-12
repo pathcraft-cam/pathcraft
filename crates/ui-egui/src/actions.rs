@@ -244,6 +244,9 @@ pub const ROWS: &[Action] = &[
         &["part.import", "job.new", "job.edit"],
     ),
     act(crate::files::EXAMPLE, &["job.open"]),
+    // A row of *Lay flat*'s list of faces (M2h.8): one `part.transform` that turns that face
+    // down, as a click on it in the 3D view does.
+    act(crate::lay_flat::LAY_FACE, &["part.transform"]),
 ];
 
 /// Files dropped onto the window (M2b.5), no button: a job file opens; a part is imported into
@@ -361,6 +364,9 @@ pub const LOCAL: &[&str] = &[
     // *Use PCB board*, which fills the stock's fields; the editor's Apply sends them.
     crate::pcb::PCB_BOARD,
     crate::pcb::USE_PCB_BOARD,
+    // *Fit to part* under the stock's sizes (M2h.7): it fills the sizes and the placement from
+    // the part's box and its margin; the editor's Apply sends them.
+    crate::form::FIT_TO_PART,
     // The view cube's menu (M2g.12): the isometric view, the whole scene fitted (its key F,
     // or a double-click on the canvas), the selection fitted; it opens with *View options*.
     crate::view3d::VIEW_OPTIONS,
