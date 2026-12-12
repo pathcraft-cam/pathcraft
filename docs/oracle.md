@@ -460,8 +460,8 @@ pub trait HeightField: StockModel {
      material interval is a concave maximum). A rapid takes each holder piece as the cylinder
      of its larger radius over the box its axes span against the stock (it can only over-report,
      by the piece's taper) and exactly along the box's twelve edges against the part and the
-     fixtures. Every contact blocks. Severity and thresholds are placeholders the owner decides
-     in M6.9 (`height_noise_mm` and `gouge_mm` are existing values in new uses). **Scope of
+     fixtures. Every contact blocks. Severity and thresholds are the owner's decisions in M6.9
+     (`height_noise_mm` and `gouge_mm` are existing values in new uses). **Scope of
      the clearance cylinder:** for one part-side rotary joint with the tool along machine Z,
      every point of a holder piece lies further along the tool axis than the tip, so its
      tangent height is at least the tip's. A rapid whose tip stays at or above `safe_r` keeps

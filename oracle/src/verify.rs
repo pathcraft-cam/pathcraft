@@ -2918,7 +2918,7 @@ impl<'a> Run<'a> {
     /// The holder and shank pieces (M6.9, [`crate::holder`]) of a move at the fixed axis `u`
     /// from `a` to `b` on a rotary setup, against the stock as it stands (the holder pieces;
     /// the shank's column is swept with the cut), the part and the workpiece-frame fixtures
-    /// (every piece, exactly, in the frame where `u` is +Z). Placeholders the owner decides
+    /// (every piece, exactly, in the frame where `u` is +Z). The owner's decisions
     /// (M6.9): every contact blocks; stock more than `height_noise_mm` inside a piece, part
     /// more than `gouge_mm`, a fixture at all.
     #[allow(clippy::too_many_arguments)]
@@ -3079,8 +3079,8 @@ impl<'a> Run<'a> {
     /// The holder pieces (M6.9) of a rapid on a rotary setup: against the stock over the box
     /// its machine axes span (`corners`; [`TriDexel::probe_pieces_box`], conservative by the
     /// pieces' taper), and against the part and the workpiece-frame fixtures exactly along the
-    /// box's twelve `edges`, as M6.8 sweeps the shank's column. Placeholders as
-    /// [`Run::holder_rotary`].
+    /// box's twelve `edges`, as M6.8 sweeps the shank's column. Thresholds and
+    /// severity as [`Run::holder_rotary`].
     fn holder_rapid(
         &mut self,
         tool: &ToolModel,
