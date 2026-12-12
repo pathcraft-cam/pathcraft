@@ -516,6 +516,10 @@ pub const LOCAL_PREFIXES: &[&str] = &[
     crate::job_tree::SHOW_PROPERTIES,
     crate::job_tree::HIDE_SETUP,
     crate::job_tree::SHOW_SETUP,
+    crate::job_tree::HIDE_DISPLAY,
+    crate::job_tree::SHOW_DISPLAY,
+    crate::job_tree::HIDE_CLASS,
+    crate::job_tree::SHOW_CLASS,
     "Remove preset ",
     // An editor's *Reset all* ("Reset all: operation") and the reset arrow of a changed field
     // ("Reset Step down", M2g.5): the form's fields back to their last applied values.
@@ -674,6 +678,10 @@ pub const SHORTCUTS: &[Shortcut] = &[
             crate::job_tree::SHOW_PROPERTIES,
             crate::job_tree::HIDE_SETUP,
             crate::job_tree::SHOW_SETUP,
+            crate::job_tree::HIDE_DISPLAY,
+            crate::job_tree::SHOW_DISPLAY,
+            crate::job_tree::HIDE_CLASS,
+            crate::job_tree::SHOW_CLASS,
         ],
         When::UnfocusedOrTree,
     ),
@@ -834,6 +842,10 @@ pub fn home(label: &str) -> Option<Area> {
         crate::job_tree::SHOW_PROPERTIES,
         crate::job_tree::HIDE_SETUP,
         crate::job_tree::SHOW_SETUP,
+        crate::job_tree::HIDE_DISPLAY,
+        crate::job_tree::SHOW_DISPLAY,
+        crate::job_tree::HIDE_CLASS,
+        crate::job_tree::SHOW_CLASS,
     ];
     if tree.iter().any(|p| label.starts_with(p))
         || [crate::job_tree::MOVE_UP, crate::job_tree::MOVE_DOWN].contains(&label)

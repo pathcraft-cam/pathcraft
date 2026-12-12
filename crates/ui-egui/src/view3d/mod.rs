@@ -17,7 +17,7 @@
 //! [`failed`] (M2b.13) draws a program the oracle failed dimmed, with its findings marked, and
 //! a toolpath an edit made stale dimmed. M2b.21 makes the preview readable: the view buttons
 //! carry their names, one operation can be shown alone, the others hidden
-//! ([`OperationFocus`], a mask like the legend's), and rapids are drawn dashed. The selection
+//! ([`OperationFocus`], a mask like the move classes' eyes), and rapids are drawn dashed. The selection
 //! [`filter`] (M2c.12) lives in the geometry mode: the kinds its banner's chips leave on are
 //! the ones a click, the hover and the keyboard pick ([`Choosing`]).
 //! While a part is laid flat (M2e.6), [`face`] picks and lights the face of it under the
@@ -100,9 +100,6 @@ pub const SIMULATE_ABOUT: &str = "Plays the program the bar shows back in the 3D
     cutting the stock as the verifier does; the playback bar over the canvas holds the program \
     by operation, play, step, speed and the simulated stock";
 
-/// The legend's choice of the operations shown (M2b.21), and its first entry.
-pub const OPERATIONS: &str = "Operations shown";
-pub const ALL_OPERATIONS: &str = "All operations";
 /// The job tree's menu on an operation's row (M2b.21).
 pub const SHOW_ONLY_OP: &str = "Show only this operation";
 pub const SHOW_ALL_OPS: &str = "Show all operations";
@@ -1048,7 +1045,7 @@ impl View3d {
         self.focus = focus;
     }
 
-    /// The names the legend gives the operations, by id (the shell's, from the job); an
+    /// The names the view gives the operations, by id (the shell's, from the job); an
     /// operation without one is named by its id.
     pub fn set_op_labels(&mut self, labels: Vec<(String, String)>) {
         self.op_labels = labels;
@@ -1273,6 +1270,9 @@ impl View3d {
         Some(loaded)
     }
 
+    /// The colour key of the toolpath's move classes (M2h.10): each class's line sample, name
+    /// and count in its colour, its length on hovering it. Which classes are drawn is chosen
+    /// in the job tree's *Toolpath display*, by the eyes; the key has no checkboxes.
     fn legend_ui(&mut self, ui: &mut Ui, l: &Loaded) {
         ui.horizontal_wrapped(|ui| {
             // Without a toolpath the empty state on the canvas says why (M2b.10).
@@ -1283,63 +1283,33 @@ impl View3d {
             for t in l.totals.iter().filter(|t| t.segments > 0) {
                 let [r, g, b, _] = buffers::class_color(t.class).map(|x| (x * 255.0) as u8);
                 let color = egui::Color32::from_rgb(r, g, b);
-                let mut shown = !self.is_hidden(t.class);
                 // A sample of the line as drawn: rapids dashed, so they differ by more than
                 // their colour (review K3).
                 line_sample(ui, color, t.class == MoveClass::Rapid);
-                let text =
+                let hidden = self.is_hidden(t.class);
+                let mut text =
                     egui::RichText::new(format!("{} ({})", class_label(t.class), t.segments))
                         .color(color);
+                if hidden {
+                    text = text.strikethrough();
+                }
                 // In the display units (M2c.5): one decimal in mm, as many as an inch takes.
                 let u = crate::units::of(ui.ctx());
                 let length = match u {
                     crate::units::Units::Mm => format!("{:.1} mm", t.length),
                     crate::units::Units::Inch => u.len(t.length),
                 };
-                let tip = match t.class {
-                    MoveClass::Rapid => {
-                        format!("{length} of rapid moves, drawn dashed; untick to hide them")
-                    }
+                let mut tip = match t.class {
+                    MoveClass::Rapid => format!("{length} of rapid moves, drawn dashed"),
                     _ => length,
                 };
-                if ui.checkbox(&mut shown, text).on_hover_text(tip).changed() {
-                    self.set_hidden(t.class, !shown);
-                }
+                tip.push_str(if hidden {
+                    "; hidden by its eye in the job tree's Toolpath display"
+                } else {
+                    "; the job tree's Toolpath display hides or shows them"
+                });
+                ui.label(text).on_hover_text(tip);
             }
-        });
-        self.operations_ui(ui, l);
-    }
-
-    /// The choice of the operations shown (M2b.21, review V3): all, or one alone. Only for a preview of more than one operation, and not while a
-    /// playback or a failing program is drawn (they are drawn whole).
-    fn operations_ui(&mut self, ui: &mut Ui, l: &Loaded) {
-        let ops = &l.buffers.ops;
-        if ops.len() < 2 || self.playback.is_some() || self.failed.is_some() {
-            return;
-        }
-        ui.horizontal_wrapped(|ui| {
-            let mut chosen = self.focus.as_ref().map(|f| f.op.clone());
-            let shown = chosen
-                .as_deref()
-                .map_or_else(|| ALL_OPERATIONS.to_owned(), |op| self.op_label(op));
-            crate::theme::label(ui, "Operations");
-            let r = egui::ComboBox::from_id_salt("view_operations")
-                .selected_text(shown.clone())
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut chosen, None, ALL_OPERATIONS);
-                    for o in ops {
-                        let text = format!("{} ({} segments)", self.op_label(&o.op), o.segments);
-                        ui.selectable_value(&mut chosen, Some(o.op.clone()), text);
-                    }
-                })
-                .response
-                .on_hover_text("Show one operation's toolpath alone, or all of them");
-            r.widget_info(move || {
-                let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, OPERATIONS);
-                info.current_text_value = Some(shown.clone());
-                info
-            });
-            self.focus = chosen.map(|op| OperationFocus { op });
         });
     }
 
