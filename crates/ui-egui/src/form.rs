@@ -70,6 +70,7 @@ use crate::theme;
 use crate::theme::FieldRow;
 use crate::units;
 use crate::units::Units;
+use crate::view3d::scene::Bounds;
 use egui::Ui;
 use serde_json::Map;
 use serde_json::Value;
@@ -210,6 +211,9 @@ pub(crate) struct Variant {
     /// The body's fields, pointers relative to the body (`""`: the body itself, a newtype).
     /// Empty: a unit variant, written as the bare name.
     pub fields: Vec<Field>,
+    /// Offered only to a value loaded with it: the editor no longer makes this choice, but a
+    /// file that has it shows it and keeps it until the user chooses another ([`Self::retired`]).
+    pub retired: bool,
 }
 
 impl Variant {
@@ -217,6 +221,7 @@ impl Variant {
         Variant {
             name: name.to_owned(),
             fields: Vec::new(),
+            retired: false,
         }
     }
 
@@ -224,7 +229,14 @@ impl Variant {
         Variant {
             name: name.to_owned(),
             fields,
+            retired: false,
         }
+    }
+
+    /// This variant, offered only while the value was loaded with it.
+    pub fn retired(mut self) -> Self {
+        self.retired = true;
+        self
     }
 }
 
@@ -2215,9 +2227,11 @@ impl Form {
                 if *absent == Absent::Omit {
                     options.push((String::new(), none));
                 }
+                let loaded = self.loaded.get(&ckey).cloned().unwrap_or_default();
                 options.extend(
                     variants
                         .iter()
+                        .filter(|v| !v.retired || v.name == loaded)
                         .map(|v| (v.name.clone(), field.words(&v.name))),
                 );
                 let r = theme::field_row(ui, row, |ui, w| {
@@ -2434,6 +2448,9 @@ impl Form {
                 }
             }
         }
+        if let Around::Part(b) = around {
+            self.fit_ui(ui, field, key, b);
+        }
         theme::hint(ui, stock_size::around_text(around, self.units));
     }
 
@@ -2508,6 +2525,67 @@ impl Form {
         let keys = cylinder_keys(key);
         self.parts_ui(ui, field, hint, true, &["diameter", "length"], &keys[1..]);
         theme::hint(ui, stock_size::around_text(around, self.units));
+    }
+
+    /// *Fit to part* (M2h.7) under sized box `key`: one margin, and a button that sets each
+    /// size to the part's box `b` plus the margin on both sides and centres the part along
+    /// every axis, so the margin lies on every side. The margin is the form's own; the job
+    /// keeps only the box it gives.
+    fn fit_ui(&mut self, ui: &mut Ui, field: &Field, key: &str, b: &Bounds) {
+        let unit = theme::split_unit(&field.label).1.unwrap_or("mm");
+        let label = format!("{FIT_MARGIN} ({unit})");
+        let mkey = format!("{key}/margin");
+        // The margin is the form's own: loaded as 0, so it changes nothing until it is used.
+        if !self.values.contains_key(&mkey) {
+            self.set_loaded(&mkey, "0".to_owned());
+        }
+        let mut text = self.values.get(&mkey).cloned().unwrap_or_default();
+        let error = self.error_text(&mkey);
+        let mut row = FieldRow::new(&label).error(error.as_deref());
+        row.tooltip = Some(
+            "Added on every side of the part's box when you press Fit to part: X and Y each \
+             side, Z top and bottom. Not negative; 0 is the part's box itself.",
+        );
+        let mut pressed = false;
+        theme::field_row(ui, row, |ui, w| {
+            ui.horizontal(|ui| {
+                theme::text_edit(ui, &mut text, &label, "0", (w - 110.0).max(60.0));
+                let b = theme::ActionButton::new(FIT_TO_PART);
+                pressed = ui
+                    .add(b)
+                    .on_hover_text(
+                        "Sets X, Y and Z to the part's box plus the margin on every side, the \
+                         part centred in the stock",
+                    )
+                    .clicked();
+            });
+        });
+        self.values.insert(mkey.clone(), text.clone());
+        if !pressed {
+            return;
+        }
+        let f = scale(field).unwrap_or(1.0);
+        let margin = match text.trim().parse::<f64>() {
+            Ok(m) if m.is_finite() && m >= 0.0 => m * f,
+            _ => {
+                self.errors.insert(mkey, "a number, 0 or more".to_owned());
+                return;
+            }
+        };
+        self.errors.remove(&mkey);
+        for i in 0..3 {
+            let mm = b.max[i] - b.min[i] + 2.0 * margin;
+            let k = format!("{key}/size/{i}");
+            let shown = match scale(field) {
+                Some(f) => units::trimmed(mm / f, units::INCH_DECIMALS),
+                None => stock_size::size_text(mm),
+            };
+            self.exact.remove(&k);
+            self.values.insert(k, shown);
+            self.values
+                .insert(format!("{key}/at/{i}"), At::Centre.name().to_owned());
+        }
+        self.left = true;
     }
 
     /// The parts of a point, a range or a matrix column side by side, each with its name
@@ -2748,6 +2826,12 @@ fn cylinder_axis(a: &Value) -> Option<&'static str> {
 fn round_number(x: f64) -> Value {
     number((x / stock_size::GRID).round() * stock_size::GRID)
 }
+
+/// The label of *Fit to part*'s margin (M2h.7), before its unit.
+const FIT_MARGIN: &str = "Fit margin";
+
+/// *Fit to part*'s button (M2h.7).
+pub(crate) const FIT_TO_PART: &str = "Fit to part";
 
 /// The tooltip of a [`Kind::SizedBox`]'s placement choices.
 const PLACEMENT_TIP: &str = "Where the part sits in the stock along this axis of the job frame: \

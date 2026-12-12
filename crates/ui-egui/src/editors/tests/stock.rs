@@ -91,31 +91,69 @@ fn sizes_and_a_placement_give_the_box_exactly() {
     assert_eq!(undo(&h), steps + 1);
 }
 
-/// Part plus margins is the format's `from_part` stock: the part and one margin for every
-/// side.
+/// *Fit to part* (M2h.7): one margin fills X, Y and Z from the part's box plus the margin on
+/// every side, the part centred along each axis; the job gets the box it gives. *Part plus
+/// margins* is no longer offered for a new setup.
 #[test]
-fn margins_give_the_from_part_stock() {
+fn fit_to_part_fills_the_sizes_from_the_part_plus_a_margin() {
     let mut h = pocket_job();
     let sent = edits_sent(&h);
     click(&mut h, "Job");
     click(&mut h, "Add setup");
-    type_into(&mut h, "Setup name", "margins");
-    Script::new(&mut h).choose_combo("Stock", "Part plus margins");
-    assert!(!shown(&h, "Stock size (mm) x"));
-    choose(&mut h, "Stock part", "plate");
-    type_into(&mut h, "Margin (mm)", "3");
+    type_into(&mut h, "Setup name", "fitted");
+    // The shape chooser offers the box and the cylinder, no longer the part plus margins.
+    let role = egui::accesskit::Role::ComboBox;
+    h.get_by_role_and_label(role, "Stock").click();
+    h.run();
+    assert!(h.query_by_label("Part plus margins").is_none());
+    h.get_by_label("Size").click();
+    h.run();
+    type_into(&mut h, "Fit margin (mm)", "3");
+    click(&mut h, "Fit to part");
+    // The plate's box is 60 × 40 × 0 mm.
+    for (axis, size) in [("x", "66"), ("y", "46"), ("z", "6")] {
+        let label = format!("Stock size (mm) {axis}");
+        assert_eq!(value(&h, &label).as_deref(), Some(size), "{axis}");
+    }
+    for l in crate::stock_size::LABELS {
+        assert_eq!(value(&h, l).as_deref(), Some("Centred"), "{l}");
+    }
     choose(&mut h, "Material", "Aluminium");
     click(&mut h, "Origin: top front left corner");
     click(&mut h, "Add the setup");
     assert_eq!(edits_sent(&h), sent + 1, "{:?}", h.state().problem_lines());
     assert_eq!(
         stock_box(&h, 1),
-        json!({ "from_part": { "part": "plate", "offset": 3.0 } })
+        json!({ "box": { "min": [7.0, 7.0, 12.0], "max": [73.0, 53.0, 18.0] } })
     );
-    // Shown again as such.
-    click(&mut h, "Setup margins");
+    // A negative margin is the margin's error, and the sizes stay as they are.
+    click(&mut h, "Setup fitted");
+    type_into(&mut h, "Fit margin (mm)", "-1");
+    click(&mut h, "Fit to part");
+    h.get_by_label_contains("a number, 0 or more");
+    assert_eq!(value(&h, "Stock size (mm) x").as_deref(), Some("66"));
+}
+
+/// A setup whose file has the part plus margins (`from_part`) still opens with it, its part
+/// and margin shown, and keeps it when applied: the shape is offered to it, and to no other.
+#[test]
+fn a_part_plus_margins_stock_from_a_file_is_kept() {
+    let mut h = pocket_job();
+    let from_part = json!({ "from_part": { "part": "plate", "offset": 3.0 } });
+    h.state_mut().edit(
+        "job.edit",
+        json!({ "patch": [{ "op": "replace", "path": "/setups/0/stock/shape", "value": from_part }] }),
+    );
+    h.run();
+    click(&mut h, "Properties of top");
     assert_eq!(value(&h, "Margin (mm)").as_deref(), Some("3"));
     assert!(!shown(&h, "Stock size (mm) x"));
+    type_into(&mut h, "Margin (mm)", "4");
+    click(&mut h, crate::editors::APPLY_PROPERTIES);
+    assert_eq!(
+        stock_box(&h, 0),
+        json!({ "from_part": { "part": "plate", "offset": 4.0 } })
+    );
 }
 
 /// An existing box that matches no placement opens with its size and a custom placement, and
