@@ -20,6 +20,7 @@ use pathcraft_oracle::Clearance;
 use pathcraft_oracle::FixtureFrame;
 use pathcraft_oracle::KeepOut;
 use pathcraft_oracle::Report;
+use pathcraft_oracle::Severity;
 use pathcraft_oracle::code;
 use pathcraft_oracle::verify;
 
@@ -105,6 +106,17 @@ fn run(body: &[&str], inp: &pathcraft_oracle::VerifyInput) -> (Report, Vec<Strin
     (verify(&text(&l), inp), l)
 }
 
+/// No block but the refusal of the leftover and coverage judging on the tri-dexel rays, which
+/// lands with the rest of M6.8.
+fn passes(r: &Report) -> bool {
+    r.findings.iter().all(|f| {
+        f.severity != Severity::Block
+            || (f.code == code::UNSUPPORTED
+                && f.message
+                    .contains("leftover and coverage of a rotary setup"))
+    })
+}
+
 /// The one finding of `code` at the line `at` (there may be others elsewhere).
 fn found_at(r: &Report, code: &str, l: &[String], at: &str) -> pathcraft_oracle::Finding {
     let line = line_of(l, at);
@@ -127,7 +139,7 @@ fn one_at(r: &Report, code: &str, l: &[String], at: &str) -> pathcraft_oracle::F
 fn an_index_rotation_below_the_clearance_cylinder_is_blocked_at_its_line() {
     let inp = bar(None);
     let (ok, _) = run(&["G0 X20 Y0", "G0 Z20", "G0 A90", "G0 A0"], &inp);
-    assert!(ok.pass, "{:?}", blocks(&ok));
+    assert!(passes(&ok), "{:?}", blocks(&ok));
     let (low, l) = run(&["G0 X20 Y0", "G0 Z15", "G0 A90", "G0 A45"], &inp);
     assert!(!low.pass);
     // Both rotations are below the cylinder; each is found at its line, at its lower end.
@@ -139,7 +151,7 @@ fn an_index_rotation_below_the_clearance_cylinder_is_blocked_at_its_line() {
     }
     // Two whole turns (D66: A720 is two turns) at the cylinder's height.
     let (turns, _) = run(&["G0 X20 Y0", "G0 Z20", "G0 A720", "G0 A0"], &inp);
-    assert!(turns.pass, "{:?}", blocks(&turns));
+    assert!(passes(&turns), "{:?}", blocks(&turns));
 }
 
 /// A rapid that turns A and drops Z is judged at its lower end, since the axes may move in any
@@ -157,7 +169,7 @@ fn a_rotary_rapid_is_judged_at_its_lower_end() {
         );
     }
     let (ok, _) = run(&["G0 X20 Y0", "G0 Z25", "G0 Z20 A90", "G0 Z30 A0"], &inp);
-    assert!(ok.pass, "{:?}", blocks(&ok));
+    assert!(passes(&ok), "{:?}", blocks(&ok));
 }
 
 /// A rapid across the part inside the cylinder is blocked; one along the tool axis alone (an
@@ -169,9 +181,9 @@ fn a_rapid_across_the_part_inside_the_cylinder_is_blocked() {
     let f = one_at(&r, code::RAPID_CLEARANCE, &l, "G0 Y30");
     assert!(f.message.contains("across the part"), "{}", f.message);
     let (approach, _) = run(&["G0 X20 Y0", "G0 Z15"], &inp);
-    assert!(approach.pass, "{:?}", blocks(&approach));
+    assert!(passes(&approach), "{:?}", blocks(&approach));
     let (beside, _) = run(&["G0 X60 Y-30", "G0 Z15", "G0 Y30"], &inp);
-    assert!(beside.pass, "{:?}", blocks(&beside));
+    assert!(passes(&beside), "{:?}", blocks(&beside));
 }
 
 /// The rotary range in `envelope`: A is a machine value, judged absolutely, whatever the WCS
@@ -189,25 +201,20 @@ fn a_outside_its_range_is_envelope_at_its_line() {
     }
 }
 
-/// What M6.6 does not judge yet is `unsupported_axis_mode` at its line: a feed that turns A
-/// (D67), a feed at a turned tool axis (the tri-dexel stock, M6.7), a rotary rapid under a
-/// plane clearance, and one beside a machine-frame fixture (M6.8).
+/// What stays `unsupported_axis_mode` at its line: a feed that turns A (D67) and a rotary
+/// rapid under a plane clearance. A feed at a turned tool axis is judged on the tri-dexel stock
+/// (M6.8), and so is a rotary rapid beside a machine-frame fixture.
 #[test]
-fn what_m6_6_does_not_judge_is_unsupported_axis_mode_at_its_line() {
+fn what_is_not_judged_is_unsupported_axis_mode_at_its_line() {
     let inp = bar(None);
     let (r, l) = run(&["G0 X20 Y0", "G1 A90 F360"], &inp);
     one_at(&r, code::UNSUPPORTED_AXIS_MODE, &l, "G1 A90 F360");
-    let (r, _) = run(&["G0 X20 Y0", "G0 A90", "G1 Z12 F300"], &inp);
-    assert!(!r.pass);
-    assert!(
-        r.count(code::UNSUPPORTED_AXIS_MODE) >= 1,
-        "{:?}",
-        blocks(&r)
-    );
+    let (r, _) = run(&["G0 X20 Y0", "G0 A90", "G1 Z12 F300", "G0 Z30"], &inp);
+    assert_eq!(r.count(code::UNSUPPORTED_AXIS_MODE), 0, "{:?}", blocks(&r));
+    assert!(passes(&r), "{:?}", blocks(&r));
     let mut plane = bar(None);
     plane.expect.clearance = Clearance::Plane { z: 25.0 };
     let (r, l) = run(&["G0 X20 Y0", "G0 A90"], &plane);
-    // The reader's state has A at 90 afterwards, so later moves are at a turned tool axis too.
     let at = line_of(&l, "G0 A90");
     assert!(
         r.with_code(code::UNSUPPORTED_AXIS_MODE)
@@ -222,14 +229,9 @@ fn what_m6_6_does_not_judge_is_unsupported_axis_mode_at_its_line() {
         max: v(-50.0, -50.0, -50.0),
         frame: FixtureFrame::Machine,
     });
-    let (r, l) = run(&["G0 X20 Y0", "G0 A90"], &fixture);
-    let at = line_of(&l, "G0 A90");
-    assert!(
-        r.with_code(code::UNSUPPORTED_AXIS_MODE)
-            .any(|f| f.line == at && f.message.contains("M6.8")),
-        "{:?}",
-        blocks(&r)
-    );
+    let (r, _) = run(&["G0 X20 Y0", "G0 A90"], &fixture);
+    assert_eq!(r.count(code::UNSUPPORTED_AXIS_MODE), 0, "{:?}", blocks(&r));
+    assert!(passes(&r), "{:?}", blocks(&r));
 }
 
 /// The cylinder is checked against the machine and the stock: on a machine without a
@@ -310,7 +312,7 @@ fn the_subdivision_bound_is_reported_and_capped() {
     let (still, _) = run(&["G0 X20 Y0"], &inp);
     assert_eq!(still.metrics.fk_subdivision_mm, 0.0);
     let (many, l) = run(&["G0 X20 Y0", "G0 A144000"], &inp);
-    one_at(&many, code::UNSUPPORTED, &l, "G0 A144000");
+    found_at(&many, code::UNSUPPORTED, &l, "G0 A144000");
 }
 
 /// A move of whole turns has its midpoint pose at its ends; the subdivision still splits it
@@ -358,7 +360,7 @@ fn motion_before_the_first_rotary_word_is_start_unknown() {
     found_at(&r, code::START_UNKNOWN, &l, "G0 X20 Y0");
     // The usual order: up to the cylinder, the angle, then XY.
     let (ok, _) = run(&["G0 X20 Y0", "G0 Z20"], &inp);
-    assert!(ok.pass, "{:?}", blocks(&ok));
+    assert!(passes(&ok), "{:?}", blocks(&ok));
     // The first A word turning with an XY move: the start angle is unknown during it.
     let mut l2 = l.clone();
     l2.retain(|x| x != "G0 X20 Y0" && x != "G0 A0");

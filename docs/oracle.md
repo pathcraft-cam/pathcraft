@@ -414,16 +414,35 @@ pub trait HeightField: StockModel {
      in a new use, for the owner). The joint-space bound does not enter: the move's ends hold
      the height's least value exactly. A rapid along the tool axis alone (an approach, a
      retract) is the standoff's. A piece wholly beyond the cylinder touches no stock and needs
-     no stock sweep; one inside it at a tool axis other than +Z, and any feed there, is
-     `unsupported_axis_mode` until the tri-dexel stock judges it (M6.7, M6.8, D68). A rotary
-     rapid under a plane clearance, in a laser program, or beside a machine-frame fixture or a
-     rotary unit's body (machine-frame fixtures during a rotation: M6.8) is
+     no stock sweep; one inside it, and every feed, is judged on the tri-dexel stock (below,
+     M6.8). A rotary rapid under a plane clearance or in a laser program is
      `unsupported_axis_mode`. Under the cylinder, a program's first moves are known from its top.
      A rotary joint may stand anywhere when a file starts (D66), so until the program's first
      word for it (`gcode::Program::rotary_set`, absolute mode) its angle is the reader's
      assumption: before then only a move along Z to the cylinder's top or above is verified, and
      the move that sets the angle may turn it without moving in X or Y; anything else is
      `start_unknown` at its line.
+   * **Rotary setups are judged on the tri-dexel stock** (M6.8, D68; `oracle/tests/
+     rotary_judging.rs`). Under the clearance cylinder the run builds a `TriDexel` (cell and
+     caps as §3) and no heightmap; a setup under a plane keeps the heightmap path unchanged.
+     Feed moves at a fixed tool axis cut the tri-dexel (`TriDexel::cut`); the spindle, shank and
+     below-start observations are its own, measured along the tool axis, and the ramp angle is
+     taken from the plane across the axis. A rapid's piece at a fixed axis inside the cylinder
+     is swept over the box its axes span in machine coordinates (`rapid_contact_frame`, the
+     machine's axes from the kinematics at the move's start), and a descent along the tool
+     axis keeps the standoff, measured along the axis. The exact part check runs in the frame
+     where the tool axis is +Z (`oracle/src/turned.rs`): the part turned there, the move with
+     it, the gouge point turned back; a rotation is rigid, so depths are unchanged. The turned
+     solids are kept per axis, at most eight. **Fixtures:** a workpiece-frame fixture turns with
+     the part, so it is a box mesh judged like the part in the turned frame, the cutter up to
+     its flutes and the shank's column above it without end, any overlap `fixture_contact`; a
+     rapid's piece checks it along the twelve edges of its machine box, which every order of its
+     axes runs along. A machine-frame fixture and a rotary unit's body do not turn: in machine
+     coordinates the tool stands along +Z with its tip at the joints' XYZ, which a rotation
+     does not move, so the vertical-column checks of a table setup judge them exactly on the
+     joints of every move, rotations included. Not judged yet on a rotary setup, each refused
+     by name as `unsupported`: thread mills, cone cutters, ignore regions and tabs, and the
+     radial engagement.
    * A **feed move that removes material with the spindle off** is an error.
    * **Ramp angle.** A feed move that descends along the tool axis and lowers a cell below the
      tip height at the move's start is `ramp_angle` if its descent angle (measured from the plane
