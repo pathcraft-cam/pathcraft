@@ -807,6 +807,163 @@ impl TriDexel {
         Ok(out)
     }
 
+    /// The holder and shank pieces (M6.9, [`crate::holder`]) against the stock as it stands,
+    /// while the tip moves from `a` to `b` at the fixed axis `u` (a unit vector): the deepest
+    /// point of any material interval inside a swept piece by more than `noise`, as
+    /// `(depth, point, piece index)`. The pieces do not cut, so nothing changes. An interval is
+    /// skipped when its heights along `u` miss the piece's range over the move or its distance
+    /// across `u` from the tip's path exceeds the piece's larger radius; the rest are measured
+    /// exactly ([`crate::holder::Frustum::segment_depth`]).
+    pub(crate) fn probe_pieces(
+        &self,
+        pieces: &[crate::holder::Frustum],
+        u: Vec3,
+        a: Vec3,
+        b: Vec3,
+        noise: f64,
+    ) -> Option<(f64, Vec3, usize)> {
+        let flat = |p: Vec3| p - u * p.dot(u);
+        let (ta, tb) = (a.dot(u), b.dot(u));
+        let mut best: Option<(f64, Vec3, usize)> = None;
+        let mut buf: Vec<[f32; 2]> = Vec::new();
+        for (i, f) in pieces.iter().enumerate() {
+            let r = f.rmax();
+            let pts = [a + u * f.z0, b + u * f.z0, a + u * f.z1, b + u * f.z1];
+            let (bl, bh) = self.reach_bounded(&pts, u, r);
+            let mut rays: Vec<(usize, usize, Ray)> = Vec::new();
+            self.each_ray(bl, bh, |fam, n, ray| rays.push((fam, n, ray)));
+            for (fam, n, ray) in rays {
+                let fam_rays = match fam {
+                    0 => &self.z,
+                    1 => &self.x,
+                    _ => &self.y,
+                };
+                fam_rays.read(n, &mut buf);
+                for &[m0, m1] in &buf {
+                    let (p, q) = (ray.at(f64::from(m0)), ray.at(f64::from(m1)));
+                    let (hp, hq) = (p.dot(u), q.dot(u));
+                    if hp.max(hq) - ta.min(tb) < f.z0 || hp.min(hq) - ta.max(tb) > f.z1 {
+                        continue;
+                    }
+                    if tilted::segment_distance(flat(a), flat(b), flat(p), flat(q)) > r {
+                        continue;
+                    }
+                    let (d, at) = f.segment_depth(u, a, b, p, q);
+                    if d > noise && best.is_none_or(|w| d > w.0) {
+                        best = Some((d, at, i));
+                    }
+                }
+            }
+        }
+        best
+    }
+
+    /// [`TriDexel::probe_pieces`] for a rapid whose tip may be anywhere in the box with the
+    /// corners `corners` (the box its machine axes span, M6.8): each piece taken as the cylinder
+    /// of its larger radius, from its bottom over the box's lowest point along `u` to its top
+    /// over the highest, around the box's outline across `u`. That holds the piece at every tip
+    /// in the box, so it can only over-report, by at most the piece's taper. The depth of a point
+    /// is its distance to the nearest face of that solid: concave along a material interval.
+    pub(crate) fn probe_pieces_box(
+        &self,
+        pieces: &[crate::holder::Frustum],
+        u: Vec3,
+        corners: &[Vec3],
+        noise: f64,
+    ) -> Option<(f64, Vec3, usize)> {
+        let flat = |p: Vec3| p - u * p.dot(u);
+        let fc: Vec<Vec3> = corners.iter().map(|&p| flat(p)).collect();
+        let inside = hull_contains(&fc, u);
+        let across = |q: Vec3| -> f64 {
+            let fq = flat(q);
+            if inside(fq) {
+                return 0.0;
+            }
+            let mut d = f64::INFINITY;
+            for (i, &p) in fc.iter().enumerate() {
+                for &s in fc.iter().skip(i + 1) {
+                    d = d.min(tilted::segment_distance(p, s, fq, fq));
+                }
+            }
+            d
+        };
+        let lo = corners
+            .iter()
+            .map(|p| p.dot(u))
+            .fold(f64::INFINITY, f64::min);
+        let hi = corners
+            .iter()
+            .map(|p| p.dot(u))
+            .fold(f64::NEG_INFINITY, f64::max);
+        let mut best: Option<(f64, Vec3, usize)> = None;
+        let mut buf: Vec<[f32; 2]> = Vec::new();
+        for (i, f) in pieces.iter().enumerate() {
+            let r = f.rmax();
+            let (h0, h1) = (lo + f.z0, hi + f.z1);
+            let pts: Vec<Vec3> = corners
+                .iter()
+                .flat_map(|&c| [c + u * f.z0, c + u * f.z1])
+                .collect();
+            let (bl, bh) = self.reach_bounded(&pts, u, r);
+            let mut rays: Vec<(usize, usize, Ray)> = Vec::new();
+            self.each_ray(bl, bh, |fam, n, ray| rays.push((fam, n, ray)));
+            for (fam, n, ray) in rays {
+                let fam_rays = match fam {
+                    0 => &self.z,
+                    1 => &self.x,
+                    _ => &self.y,
+                };
+                fam_rays.read(n, &mut buf);
+                for &[m0, m1] in &buf {
+                    let (p, q) = (ray.at(f64::from(m0)), ray.at(f64::from(m1)));
+                    let depth = |s: f64| {
+                        let x = p + (q - p) * s;
+                        let h = x.dot(u);
+                        (h - h0).min(h1 - h).min(r - across(x))
+                    };
+                    let (s, d) = crate::holder::max_concave(&depth, (q - p).length());
+                    if d > noise && best.is_none_or(|w| d > w.0) {
+                        best = Some((d, p + (q - p) * s, i));
+                    }
+                }
+            }
+        }
+        best
+    }
+
+    /// [`TriDexel::reach`] for a bounded solid: every point within `r` across `u` of the points
+    /// `pts`, clipped to the stock's box.
+    fn reach_bounded(&self, pts: &[Vec3], u: Vec3, r: f64) -> (Vec3, Vec3) {
+        let mut lo = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+        let mut hi = Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+        let across = |ui: f64| r * (1.0 - ui * ui).max(0.0).sqrt();
+        let e = Vec3::new(across(u.x), across(u.y), across(u.z));
+        for &p in pts {
+            lo = Vec3::new(
+                lo.x.min(p.x - e.x),
+                lo.y.min(p.y - e.y),
+                lo.z.min(p.z - e.z),
+            );
+            hi = Vec3::new(
+                hi.x.max(p.x + e.x),
+                hi.y.max(p.y + e.y),
+                hi.z.max(p.z + e.z),
+            );
+        }
+        (
+            Vec3::new(
+                lo.x.max(self.lo.x),
+                lo.y.max(self.lo.y),
+                lo.z.max(self.lo.z),
+            ),
+            Vec3::new(
+                hi.x.min(self.hi.x),
+                hi.y.min(self.hi.y),
+                hi.z.min(self.hi.z),
+            ),
+        )
+    }
+
     /// Rapid contact at any fixed tool axis (M6.7): the controller moves its linear axes
     /// independently, so the tip may be anywhere in the box the move spans in machine
     /// coordinates, whose axes in the workpiece frame are `frame` (unit vectors; at a fixed

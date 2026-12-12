@@ -38,6 +38,7 @@ pub mod fixture;
 pub mod fk;
 pub mod heightmap;
 mod hold;
+mod holder;
 mod input;
 pub mod laser;
 pub mod par;

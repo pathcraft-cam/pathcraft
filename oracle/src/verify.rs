@@ -1323,10 +1323,38 @@ impl<'a> Run<'a> {
                             .limit(res.cell),
                         );
                     }
+                    // The holder stacks (M6.9) and the machine-frame fixtures as solids for them.
+                    let mut pieces = BTreeMap::new();
+                    for (&n, t) in &input.tools {
+                        match crate::holder::pieces(t, 0.0) {
+                            Ok(p) if !p.is_empty() => {
+                                pieces.insert(n, p);
+                            }
+                            Ok(_) => {}
+                            Err(m) => {
+                                col.push(Finding::new(code::INVALID_INPUT, Severity::Block, m))
+                            }
+                        }
+                    }
+                    let machine_solids = obstacles
+                        .iter()
+                        .filter(|o| {
+                            input
+                                .fixtures
+                                .get(o.index)
+                                .is_some_and(|f| f.frame == FixtureFrame::Machine)
+                        })
+                        .filter_map(|o| {
+                            crate::turned::box_mesh(o.min, o.max)
+                                .map(|m| (o.index, ExactPart::new(&m)))
+                        })
+                        .collect();
                     Some(RotaryRun {
                         tdx,
                         turned: TurnedCache::default(),
                         removed: 0.0,
+                        pieces,
+                        machine_solids,
                     })
                 }
                 Err(u) => {
@@ -2713,6 +2741,97 @@ impl<'a> Run<'a> {
                 out.push(fixture_finding(o, &h, if feed { "feed" } else { "rapid" }));
             }
         }
+        self.machine_fixtures_holder(tool, ja, jb, feed, grow, out);
+    }
+
+    /// The holder pieces (M6.9) against the machine-frame fixtures: the tool is +Z in machine
+    /// coordinates, its tip the joints' XYZ (lowered by `grow` for a feed, the pieces grown by
+    /// it); a feed sweeps the segment, a rapid every edge of the box its axes span. Exact, 0 mm.
+    fn machine_fixtures_holder(
+        &self,
+        tool: &ToolModel,
+        ja: &Joints,
+        jb: &Joints,
+        feed: bool,
+        grow: f64,
+        out: &mut Vec<Finding>,
+    ) {
+        let Some(rot) = &self.rotary else { return };
+        let Some(pieces) = rot.pieces.get(&tool.number) else {
+            return;
+        };
+        if rot.machine_solids.is_empty() {
+            return;
+        }
+        let sections = self
+            .input
+            .tools
+            .get(&tool.number)
+            .map_or(0, |t| t.holder.len());
+        let grow = if feed { grow } else { 0.0 };
+        let down = Vec3::new(0.0, 0.0, grow);
+        let (a, b) = (ja.xyz - down, jb.xyz - down);
+        let paths: Vec<(Vec3, Vec3)> = if feed {
+            vec![(a, b)]
+        } else {
+            let corner = |m: usize| {
+                Vec3::new(
+                    if m & 1 == 0 { a.x } else { b.x },
+                    if m & 2 == 0 { a.y } else { b.y },
+                    if m & 4 == 0 { a.z } else { b.z },
+                )
+            };
+            (0..8usize)
+                .flat_map(|m| {
+                    [1usize, 2, 4]
+                        .into_iter()
+                        .filter(move |bit| m & bit == 0)
+                        .map(move |bit| (corner(m), corner(m | bit)))
+                })
+                .collect()
+        };
+        let z = pathcraft_geom::UnitVec3::Z;
+        for p in pieces
+            .iter()
+            .filter(|p| p.kind != crate::holder::Kind::Shank)
+        {
+            let p = crate::holder::Frustum {
+                r0: p.r0 + grow,
+                r1: p.r1 + grow,
+                ..*p
+            };
+            let name = p.kind.name(sections);
+            for (i, solid) in &rot.machine_solids {
+                let worst = paths
+                    .iter()
+                    .filter_map(|&(pa, pb)| {
+                        let seg = PoseSegment {
+                            from: Pose::new(pa, z),
+                            to: Pose::new(pb, z),
+                        };
+                        solid.piece_contact(&p, &seg, 0.0).ok().flatten()
+                    })
+                    .max_by(|x, y| x.depth.total_cmp(&y.depth));
+                if let Some(g) = worst {
+                    let fname = self.input.fixtures.get(*i).map_or("", |f| f.name.as_str());
+                    out.push(
+                        Finding::new(
+                            code::FIXTURE_CONTACT,
+                            Severity::Block,
+                            format!(
+                                "{} move: the {name} reaches {} mm into fixture {i} ({fname})",
+                                if feed { "feed" } else { "rapid" },
+                                g.depth
+                            ),
+                        )
+                        .point(g.at.x, g.at.y, g.at.z)
+                        .value(g.depth)
+                        .limit(0.0)
+                        .detail(name.clone()),
+                    );
+                }
+            }
+        }
     }
 
     /// The workpiece-frame fixtures against the tool moving from `a` to `b` at the axis `u`
@@ -2733,8 +2852,10 @@ impl<'a> Run<'a> {
         if boxes.is_empty() {
             return;
         }
+        // The frame is cached by axis alone, so it is always built with the part too.
+        let part = self.exact.is_some().then_some(&self.input.part);
         let Some(rot) = &mut self.rotary else { return };
-        let Some(t) = rot.turned.get(u, None, &boxes) else {
+        let Some(t) = rot.turned.get(u, part, &boxes) else {
             return;
         };
         let z = pathcraft_geom::UnitVec3::Z;
@@ -2778,6 +2899,228 @@ impl<'a> Run<'a> {
                 }
             }
         }
+    }
+
+    /// The holder and shank pieces (M6.9, [`crate::holder`]) of a move at the fixed axis `u`
+    /// from `a` to `b` on a rotary setup, against the stock as it stands (the holder pieces;
+    /// the shank's column is swept with the cut), the part and the workpiece-frame fixtures
+    /// (every piece, exactly, in the frame where `u` is +Z). Placeholders the owner decides
+    /// (M6.9): every contact blocks; stock more than `height_noise_mm` inside a piece, part
+    /// more than `gouge_mm`, a fixture at all.
+    #[allow(clippy::too_many_arguments)]
+    fn holder_rotary(
+        &mut self,
+        tool: &ToolModel,
+        u: pathcraft_geom::UnitVec3,
+        a: Vec3,
+        b: Vec3,
+        grow: f64,
+        what: &str,
+        out: &mut Vec<Finding>,
+    ) {
+        let Some(rot) = &self.rotary else { return };
+        let Some(pieces) = rot.pieces.get(&tool.number) else {
+            return;
+        };
+        let sections = self
+            .input
+            .tools
+            .get(&tool.number)
+            .map_or(0, |t| t.holder.len());
+        let pieces: Vec<crate::holder::Frustum> = pieces
+            .iter()
+            .map(|p| crate::holder::Frustum {
+                r0: p.r0 + grow,
+                r1: p.r1 + grow,
+                ..*p
+            })
+            .collect();
+        let ua = u.get();
+        let (la, lb) = (a - ua * grow, b - ua * grow);
+        let noise = self.tol.height_noise_mm;
+        let holders: Vec<crate::holder::Frustum> = pieces
+            .iter()
+            .copied()
+            .filter(|p| p.kind != crate::holder::Kind::Shank)
+            .collect();
+        if let Some((d, at, i)) = rot.tdx.probe_pieces(&holders, ua, la, lb, noise) {
+            let name = holders
+                .get(i)
+                .map_or(String::new(), |p| p.kind.name(sections));
+            out.push(
+                Finding::new(
+                    code::HOLDER_CONTACT,
+                    Severity::Block,
+                    format!("{what} move: stock lies {d} mm inside the tool's {name}"),
+                )
+                .point(at.x, at.y, at.z)
+                .value(d)
+                .limit(noise)
+                .detail(name),
+            );
+        }
+        self.holder_exact(tool, u, a, b, grow, sections, what, out);
+    }
+
+    /// Every piece (M6.9) of the move at `u` from `a` to `b` against the part and the
+    /// workpiece-frame fixtures, exactly, in the frame where `u` is +Z (part more than
+    /// `gouge_mm` inside, a fixture at all). The shank's column meets the fixtures already
+    /// (`workpiece_fixture_contact`), so only the holder pieces are taken there.
+    #[allow(clippy::too_many_arguments)]
+    fn holder_exact(
+        &mut self,
+        tool: &ToolModel,
+        u: pathcraft_geom::UnitVec3,
+        a: Vec3,
+        b: Vec3,
+        grow: f64,
+        sections: usize,
+        what: &str,
+        out: &mut Vec<Finding>,
+    ) {
+        let Some(rot) = &self.rotary else { return };
+        let Some(pieces) = rot.pieces.get(&tool.number) else {
+            return;
+        };
+        let pieces: Vec<crate::holder::Frustum> = pieces
+            .iter()
+            .map(|p| crate::holder::Frustum {
+                r0: p.r0 + grow,
+                r1: p.r1 + grow,
+                ..*p
+            })
+            .collect();
+        let ua = u.get();
+        let (la, lb) = (a - ua * grow, b - ua * grow);
+        let boxes = self.workpiece_fixtures();
+        let gouge_tol = self.tol.gouge_mm;
+        let part = self.exact.is_some().then_some(&self.input.part);
+        let fixture_names: Vec<&str> = self
+            .input
+            .fixtures
+            .iter()
+            .map(|f| f.name.as_str())
+            .collect();
+        let Some(rot) = &mut self.rotary else { return };
+        let Some(t) = rot.turned.get(u, part, &boxes) else {
+            return;
+        };
+        let z = pathcraft_geom::UnitVec3::Z;
+        let seg = PoseSegment {
+            from: Pose::new(t.turn.apply(la), z),
+            to: Pose::new(t.turn.apply(lb), z),
+        };
+        for p in &pieces {
+            let name = p.kind.name(sections);
+            if let Some(ex) = &t.part
+                && let Ok(Some(g)) = ex.piece_contact(p, &seg, gouge_tol)
+            {
+                let at = t.turn.back(g.at) + ua * grow;
+                let (code, text) = if p.kind == crate::holder::Kind::Shank {
+                    (code::GOUGE, "the shank reaches")
+                } else {
+                    (code::HOLDER_CONTACT, "the tool's holder reaches")
+                };
+                out.push(
+                    Finding::new(
+                        code,
+                        Severity::Block,
+                        format!("{what} move: {text} {} mm into the part ({name})", g.depth),
+                    )
+                    .point(at.x, at.y, at.z)
+                    .value(g.depth)
+                    .limit(gouge_tol)
+                    .detail(format!("{name}, exact, turned")),
+                );
+            }
+            if p.kind == crate::holder::Kind::Shank {
+                // The shank's column already meets the fixtures (`workpiece_fixture_contact`).
+                continue;
+            }
+            for (i, solid) in &t.fixtures {
+                if let Ok(Some(g)) = solid.piece_contact(p, &seg, 0.0) {
+                    let at = t.turn.back(g.at) + ua * grow;
+                    let fname = fixture_names.get(*i).copied().unwrap_or("");
+                    out.push(
+                        Finding::new(
+                            code::FIXTURE_CONTACT,
+                            Severity::Block,
+                            format!(
+                                "{what} move: the {name} reaches {} mm into fixture {i} ({fname})",
+                                g.depth
+                            ),
+                        )
+                        .point(at.x, at.y, at.z)
+                        .value(g.depth)
+                        .limit(0.0)
+                        .detail(name.clone()),
+                    );
+                }
+            }
+        }
+    }
+
+    /// The holder pieces (M6.9) of a rapid on a rotary setup: against the stock over the box
+    /// its machine axes span (`corners`; [`TriDexel::probe_pieces_box`], conservative by the
+    /// pieces' taper), and against the part and the workpiece-frame fixtures exactly along the
+    /// box's twelve `edges`, as M6.8 sweeps the shank's column. Placeholders as
+    /// [`Run::holder_rotary`].
+    fn holder_rapid(
+        &mut self,
+        tool: &ToolModel,
+        u: pathcraft_geom::UnitVec3,
+        corners: &[Vec3],
+        edges: &[(Vec3, Vec3)],
+        out: &mut Vec<Finding>,
+    ) {
+        let Some(rot) = &self.rotary else { return };
+        let Some(pieces) = rot.pieces.get(&tool.number) else {
+            return;
+        };
+        let sections = self
+            .input
+            .tools
+            .get(&tool.number)
+            .map_or(0, |t| t.holder.len());
+        let holders: Vec<crate::holder::Frustum> = pieces
+            .iter()
+            .copied()
+            .filter(|p| p.kind != crate::holder::Kind::Shank)
+            .collect();
+        let noise = self.tol.height_noise_mm;
+        if let Some((d, at, i)) = rot.tdx.probe_pieces_box(&holders, u.get(), corners, noise) {
+            let name = holders
+                .get(i)
+                .map_or(String::new(), |p| p.kind.name(sections));
+            out.push(
+                Finding::new(
+                    code::HOLDER_CONTACT,
+                    Severity::Block,
+                    format!(
+                        "rapid: stock lies {d} mm inside the tool's {name} (swept conservatively over the box its axes span)"
+                    ),
+                )
+                .point(at.x, at.y, at.z)
+                .value(d)
+                .limit(noise)
+                .detail(name),
+            );
+        }
+        // The deepest finding per code and piece over the edges.
+        let mut found: Vec<Finding> = Vec::new();
+        for &(p, q) in edges {
+            self.holder_exact(tool, u, p, q, 0.0, sections, "rapid", &mut found);
+        }
+        let mut kept: Vec<Finding> = Vec::new();
+        for f in found {
+            let same = |k: &Finding| k.code == f.code && k.detail == f.detail;
+            match kept.iter_mut().find(|k| same(k)) {
+                Some(k) if f.value.unwrap_or(0.0) > k.value.unwrap_or(0.0) => *k = f,
+                Some(_) => {}
+                None => kept.push(f),
+            }
+        }
+        out.extend(kept);
     }
 
     /// A rapid's piece on a rotary setup at a fixed tool axis (M6.8, D68): the workpiece-frame
@@ -2830,8 +3173,12 @@ impl<'a> Run<'a> {
                     .map(move |bit| (corner(m), corner(m | bit)))
             })
             .collect();
-        for (p, q) in edges {
+        for &(p, q) in &edges {
             self.workpiece_fixture_contact(tool, u, p, q, 0.0, "rapid", out);
+        }
+        if self.checks {
+            let corners: Vec<Vec3> = (0..8).map(corner).collect();
+            self.holder_rapid(tool, u, &corners, &edges, out);
         }
         let noise = self.tol.height_noise_mm;
         let Some(rot) = &self.rotary else {
@@ -2919,19 +3266,21 @@ impl<'a> Run<'a> {
         let (a, b) = (s.from.p, s.to.p);
         if self.checks {
             self.workpiece_fixture_contact(tool, u, a, b, grow, "feed", out);
+            self.holder_rotary(tool, u, a, b, grow, "feed", out);
         }
         if tool.thread {
             return false;
         }
         // The exact part check, turned.
         if self.exact.is_some() {
-            let part = self.input.part.clone();
+            let boxes = self.workpiece_fixtures();
+            let part = Some(&self.input.part);
             let shape = tool.shape.grown(grow);
             let gouge_tol = self.tol.gouge_mm;
             let Some(rot) = &mut self.rotary else {
                 return false;
             };
-            if let Some(t) = rot.turned.get(u, Some(&part), &[])
+            if let Some(t) = rot.turned.get(u, part, &boxes)
                 && let Some(ex) = &t.part
             {
                 let z = pathcraft_geom::UnitVec3::Z;
@@ -4198,4 +4547,8 @@ struct RotaryRun {
     tdx: TriDexel,
     turned: TurnedCache,
     removed: f64,
+    /// The holder and shank pieces of each tool with holder data (M6.9).
+    pieces: BTreeMap<u32, Vec<crate::holder::Frustum>>,
+    /// `(fixture index, solid)` per machine-frame fixture, in machine coordinates (M6.9).
+    machine_solids: Vec<(usize, ExactPart)>,
 }

@@ -30,6 +30,7 @@
 use crate::fk::PoseSegment;
 use crate::heightmap::Unsupported;
 use crate::heightmap::require_z;
+use crate::holder::Frustum;
 use crate::profile::Cone;
 use crate::profile::CutterShape;
 use crate::solid::Bvh;
@@ -153,6 +154,62 @@ impl ExactPart {
                     inside: true,
                 });
             }
+        }
+        Ok(best)
+    }
+
+    /// The deepest reach of a holder or shank piece (M6.9, [`crate::holder`]) into the solid
+    /// while the tip moves along `seg` (tool axis +Z; the caller turns the frame), if it exceeds
+    /// `tol`. As [`ExactPart::gouge`]: per triangle in the swept piece's box, the depth by
+    /// bisection on the shrunk piece (two discs, GJK) and golden section along the move; and
+    /// the piece wholly inside the solid, found at its axis point at the move's start.
+    pub(crate) fn piece_contact(
+        &self,
+        piece: &Frustum,
+        seg: &PoseSegment,
+        tol: f64,
+    ) -> Result<Option<ExactGouge>, Unsupported> {
+        require_z(seg)?;
+        let (a, b) = (seg.from.p, seg.to.p);
+        let r = piece.rmax();
+        let mut best: Option<ExactGouge> = None;
+        let mut take = |g: ExactGouge| {
+            if g.depth > tol && best.is_none_or(|b| g.depth > b.depth) {
+                best = Some(g);
+            }
+        };
+        let min = Vec3::new(
+            a.x.min(b.x) - r + tol,
+            a.y.min(b.y) - r + tol,
+            a.z.min(b.z) + piece.z0 + tol,
+        );
+        let max = Vec3::new(
+            a.x.max(b.x) + r - tol,
+            a.y.max(b.y) + r - tol,
+            a.z.max(b.z) + piece.z1 - tol,
+        );
+        if min.x <= max.x && min.y <= max.y && min.z <= max.z {
+            self.bvh.for_each_overlapping(min, max, |tri| {
+                let (t, d) = max_along(a, b, &|c: Vec3| depth_frustum(tri, c, piece));
+                take(ExactGouge {
+                    depth: d,
+                    at: a + (b - a) * t,
+                    inside: false,
+                });
+            });
+        }
+        let mid = a + Vec3::new(
+            0.0,
+            0.0,
+            0.5 * (piece.z0 + piece.z1.min(piece.z0 + 2.0 * r)),
+        );
+        let d = self.bvh.distance(mid);
+        if d > tol && self.bvh.inside(mid) {
+            take(ExactGouge {
+                depth: d.min(piece.rmax()),
+                at: a,
+                inside: true,
+            });
         }
         Ok(best)
     }
@@ -605,6 +662,62 @@ pub fn depth_cone(tri: &[Vec3; 3], c: Vec3, shape: &CutterShape) -> f64 {
     lo
 }
 
+/// How deep the triangle reaches into the piece with the tip at `c` (axis +Z): the largest `d`
+/// whose shrunk piece ([`Frustum::shrunk`], two discs) the triangle still meets, by bisection.
+/// Negative (a vertex's depth) when it does not meet the piece.
+pub(crate) fn depth_frustum(tri: &[Vec3; 3], c: Vec3, piece: &Frustum) -> f64 {
+    let z = Vec3::new(0.0, 0.0, 1.0);
+    let value = |y: Vec3| piece.depth_at(y, c, z);
+    let centroid = (tri[0] + tri[1] + tri[2]) * (1.0 / 3.0);
+    let mut lo = value(centroid)
+        .max(value(tri[0]))
+        .max(value(tri[1]))
+        .max(value(tri[2]));
+    let mut hi = piece.rmax().min((piece.z1 - piece.z0) / 2.0);
+    if lo >= hi {
+        return hi;
+    }
+    let feasible_at = |d: f64| -> bool {
+        piece.shrunk(d).is_some_and(|discs| {
+            let support = |v: Vec3| {
+                let h = (v.x * v.x + v.y * v.y).sqrt();
+                let (ux, uy) = if h > 0.0 {
+                    (v.x / h, v.y / h)
+                } else {
+                    (0.0, 0.0)
+                };
+                let mut best = c;
+                let mut bv = f64::NEG_INFINITY;
+                for &(zh, r) in &discs {
+                    let p = Vec3::new(c.x + r * ux, c.y + r * uy, c.z + zh);
+                    if p.dot(v) > bv {
+                        bv = p.dot(v);
+                        best = p;
+                    }
+                }
+                best
+            };
+            within_body(tri, &support, 0.0)
+        })
+    };
+    if !feasible_at(lo.max(0.0)) {
+        return lo;
+    }
+    lo = lo.max(0.0);
+    for _ in 0..BISECT_STEPS {
+        if hi - lo <= 1e-10 {
+            break;
+        }
+        let mid = 0.5 * (lo + hi);
+        if feasible_at(mid) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
+}
+
 /// `cos θ` and `sin θ` of the half angle whose tangent is `tan` (exact for 45°: both √½).
 fn cos_sin(tan: f64) -> (f64, f64) {
     let cos = 1.0 / (1.0 + tan * tan).sqrt();
@@ -914,4 +1027,55 @@ fn dist_to_polygon(x: f64, y: f64, poly: &[Vec3]) -> f64 {
         return 0.0;
     }
     best
+}
+
+#[cfg(test)]
+mod frustum_tests {
+    use super::*;
+    use crate::holder::Kind;
+
+    /// The depth of a triangle in a frustum, by bisection on the shrunk piece, against the
+    /// largest depth over a fine sampling of the triangle: never below it, and within the
+    /// sampling's reach above it, for a widening and a narrowing section.
+    #[test]
+    fn the_frustum_depth_matches_a_sampled_triangle() {
+        let c = Vec3::new(1.0, -2.0, 5.0);
+        let z = Vec3::new(0.0, 0.0, 1.0);
+        for (r0, r1) in [(4.0, 9.0), (9.0, 4.0), (6.0, 6.0)] {
+            let piece = Frustum {
+                kind: Kind::Holder(0),
+                z0: 10.0,
+                z1: 22.0,
+                r0,
+                r1,
+            };
+            for tri in [
+                [
+                    Vec3::new(-8.0, -4.0, 16.0),
+                    Vec3::new(9.0, -1.0, 17.0),
+                    Vec3::new(2.0, 6.0, 18.0),
+                ],
+                [
+                    Vec3::new(4.0, -2.0, 12.0),
+                    Vec3::new(4.5, -2.0, 30.0),
+                    Vec3::new(14.0, 3.0, 20.0),
+                ],
+            ] {
+                let d = depth_frustum(&tri, c, &piece);
+                let n = 300;
+                let mut sampled = f64::NEG_INFINITY;
+                for i in 0..=n {
+                    for j in 0..=(n - i) {
+                        let (a, b) = (f64::from(i) / f64::from(n), f64::from(j) / f64::from(n));
+                        let y = tri[0] + (tri[1] - tri[0]) * a + (tri[2] - tri[0]) * b;
+                        sampled = sampled.max(piece.depth_at(y, c, z));
+                    }
+                }
+                assert!(
+                    d >= sampled - 1e-9 && d <= sampled + 0.05,
+                    "{r0}->{r1}: {d} vs sampled {sampled}"
+                );
+            }
+        }
+    }
 }

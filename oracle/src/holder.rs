@@ -1,0 +1,324 @@
+//! The shank and the holder stack as pieces (M6.9; docs/oracle.md §2 step 3, "Shank and
+//! holder"): convex solids of revolution about the tool axis, each a closed frustum, that never
+//! cut and must not touch stock, part or fixtures.
+//!
+//! In the tool frame (heights `h` along the axis above the tip, `ρ` the distance from the axis)
+//! a frustum from `z0` (radius `r0`) to `z1` (radius `r1`) is the set `z0 ≤ h ≤ z1`,
+//! `ρ ≤ r(h)` with `r` linear. The depth of a point in it, its distance to the nearest of the
+//! section's edges in its meridian plane,
+//! `min(h − z0, z1 − h, (r(h) − ρ) cos φ)` (`φ` the flank's angle to the axis), is concave: two
+//! affine terms and an affine term less a convex one. Moving the tip along a line keeps it
+//! jointly concave in the point and the tip's place, so the deepest point of a segment or a
+//! triangle in the swept piece is a concave maximisation, and the piece shrunk by a depth `d`
+//! is again a frustum: the hull of two coaxial discs. This module needs neither a stock model
+//! nor a mesh; the tri-dexel and the exact check call it, and a heightmap check can.
+//!
+//! The pieces of a tool with holder data: the shank, a cylinder of the shank radius from the
+//! flute length to the stickout; each holder section; above the last section a cylinder of its
+//! top radius up to [`ABOVE`] (the spindle is not modelled, so the stack is continued instead of
+//! ending). A tool without holder data has none: its shank is the column without end that the
+//! other checks already sweep.
+//!
+//! Source: concavity of affine compositions and of the minimum of concave functions, S. Boyd
+//! and L. Vandenberghe, "Convex Optimization" (2004), §3.2.1–3.2.3; golden-section search,
+//! J. Kiefer, "Sequential minimax search for a maximum", Proc. AMS 4 (1953).
+
+use pathcraft_geom::Vec3;
+use pathcraft_tool::Tool;
+
+/// How far above the tip the last holder section is continued (mm): beyond any stock, part or
+/// fixture the oracle accepts (their sizes are capped far below it).
+pub(crate) const ABOVE: f64 = 1e5;
+
+/// Most steps of one golden-section search; each shrinks the bracket by 0.618, so 80 steps
+/// reach 1e-7 mm on a move of 1e10 mm.
+const STEPS: usize = 80;
+
+/// Accuracy of the searches along a move or a segment (mm).
+const ACC: f64 = 1e-7;
+
+/// Which piece of the tool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Shank,
+    Holder(usize),
+    /// The last holder section continued upward.
+    Above,
+}
+
+impl Kind {
+    /// The name in findings: `shank`, `holder[i]` or `above holder[i]`.
+    pub fn name(&self, sections: usize) -> String {
+        match self {
+            Kind::Shank => "shank".to_owned(),
+            Kind::Holder(i) => format!("holder[{i}]"),
+            Kind::Above => format!("above holder[{}]", sections.saturating_sub(1)),
+        }
+    }
+}
+
+/// A closed frustum about the tool axis, heights above the tip (module docs).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Frustum {
+    pub kind: Kind,
+    pub z0: f64,
+    pub z1: f64,
+    pub r0: f64,
+    pub r1: f64,
+}
+
+impl Frustum {
+    /// The larger of its two radii.
+    pub fn rmax(&self) -> f64 {
+        self.r0.max(self.r1)
+    }
+
+    /// The radius change per mm of height.
+    fn slope(&self) -> f64 {
+        (self.r1 - self.r0) / (self.z1 - self.z0)
+    }
+
+    /// `cos φ`, `φ` the flank's angle to the axis.
+    fn cos(&self) -> f64 {
+        let k = self.slope();
+        1.0 / (1.0 + k * k).sqrt()
+    }
+
+    /// Its radius at height `h` (extrapolated outside `[z0, z1]`).
+    pub fn radius_at(&self, h: f64) -> f64 {
+        self.r0 + self.slope() * (h - self.z0)
+    }
+
+    /// The depth of a point at height `h` above the tip and `rho` from the axis (module docs);
+    /// negative outside.
+    pub fn depth(&self, h: f64, rho: f64) -> f64 {
+        (h - self.z0)
+            .min(self.z1 - h)
+            .min((self.radius_at(h) - rho) * self.cos())
+    }
+
+    /// The depth of the point `q` with the tip at `tip` and the axis `u` (a unit vector).
+    pub fn depth_at(&self, q: Vec3, tip: Vec3, u: Vec3) -> f64 {
+        let v = q - tip;
+        let h = v.dot(u);
+        let rho = (v - u * h).length();
+        self.depth(h, rho)
+    }
+
+    /// The piece shrunk by `d` (every point at least `d` inside it): the discs
+    /// `(height, radius)` whose hull it is, or `None` when nothing lies `d` inside.
+    pub fn shrunk(&self, d: f64) -> Option<[(f64, f64); 2]> {
+        let (mut lo, mut hi) = (self.z0 + d, self.z1 - d);
+        if !(d >= 0.0 && lo <= hi) {
+            return None;
+        }
+        let inset = d / self.cos();
+        let rad = |h: f64| self.radius_at(h) - inset;
+        let k = self.slope();
+        // Where the shrunk radius reaches 0, if inside [lo, hi].
+        match (rad(lo) >= 0.0, rad(hi) >= 0.0) {
+            (true, true) => {}
+            (false, false) => return None,
+            (false, true) => lo = lo - rad(lo) / k,
+            (true, false) => hi = hi - rad(hi) / k,
+        }
+        Some([(lo, rad(lo).max(0.0)), (hi, rad(hi).max(0.0))])
+    }
+
+    /// The deepest point of the segment `p..q` in the piece swept while the tip moves from `a`
+    /// to `b` at the axis `u`: `(depth, point)`. Concave in both parameters (module docs): a
+    /// golden-section search along the segment of one along the move.
+    pub fn segment_depth(&self, u: Vec3, a: Vec3, b: Vec3, p: Vec3, q: Vec3) -> (f64, Vec3) {
+        let along = |x: Vec3| -> f64 {
+            let g = |t: f64| self.depth_at(x, a + (b - a) * t, u);
+            max_concave(&g, (b - a).length()).1
+        };
+        let (s, d) = max_concave(&|s: f64| along(p + (q - p) * s), (q - p).length());
+        (d, p + (q - p) * s)
+    }
+}
+
+/// The largest value of the concave `g` on `[0, 1]` and where: `(t, g(t))`, to [`ACC`] over a
+/// parameter range of `len` mm, the ends included.
+pub(crate) fn max_concave(g: &dyn Fn(f64) -> f64, len: f64) -> (f64, f64) {
+    let (g0, g1) = (g(0.0), g(1.0));
+    let mut best = if g1 > g0 { (1.0, g1) } else { (0.0, g0) };
+    if !(len.is_finite() && len > 0.0) {
+        return best;
+    }
+    let phi = (5.0f64.sqrt() - 1.0) / 2.0;
+    let (mut lo, mut hi) = (0.0f64, 1.0f64);
+    let mut x1 = hi - phi * (hi - lo);
+    let mut x2 = lo + phi * (hi - lo);
+    let (mut f1, mut f2) = (g(x1), g(x2));
+    for _ in 0..STEPS {
+        if (hi - lo) * len < ACC {
+            break;
+        }
+        if f1 < f2 {
+            lo = x1;
+            x1 = x2;
+            f1 = f2;
+            x2 = lo + phi * (hi - lo);
+            f2 = g(x2);
+        } else {
+            hi = x2;
+            x2 = x1;
+            f2 = f1;
+            x1 = hi - phi * (hi - lo);
+            f1 = g(x1);
+        }
+    }
+    for (t, f) in [(x1, f1), (x2, f2)] {
+        if f > best.1 {
+            best = (t, f);
+        }
+    }
+    best
+}
+
+/// The pieces of `tool` above its flutes, each grown by `grow` (module docs); empty without
+/// holder data. `Err` names the field of data the oracle cannot use (the tool's own validation
+/// refuses it first; the oracle does not rely on that).
+pub(crate) fn pieces(tool: &Tool, grow: f64) -> Result<Vec<Frustum>, String> {
+    if tool.holder.is_empty() {
+        return Ok(Vec::new());
+    }
+    let grow = if grow.is_finite() { grow.max(0.0) } else { 0.0 };
+    let fl = tool.flute_length;
+    let rs = tool.shank_d / 2.0;
+    let ok = |v: f64| v.is_finite() && v > 0.0;
+    if !(ok(fl) && ok(rs) && ok(tool.stickout) && tool.stickout >= fl) {
+        return Err(format!(
+            "tool {}: flute_length {fl}, shank_d {} and stickout {} do not give a shank",
+            tool.number, tool.shank_d, tool.stickout
+        ));
+    }
+    let mut out = Vec::new();
+    if tool.stickout > fl {
+        out.push(Frustum {
+            kind: Kind::Shank,
+            z0: fl,
+            z1: tool.stickout,
+            r0: rs + grow,
+            r1: rs + grow,
+        });
+    }
+    let mut below = tool.stickout;
+    for (i, h) in tool.holder.iter().enumerate() {
+        if !(h.z0.is_finite()
+            && h.z1.is_finite()
+            && h.z0 >= below
+            && h.z1 > h.z0
+            && h.z1 < ABOVE
+            && ok(h.d0)
+            && ok(h.d1))
+        {
+            return Err(format!(
+                "tool {}: holder[{i}] (z0 {}, z1 {}, d0 {}, d1 {}) is not a section above the last",
+                tool.number, h.z0, h.z1, h.d0, h.d1
+            ));
+        }
+        out.push(Frustum {
+            kind: Kind::Holder(i),
+            z0: h.z0,
+            z1: h.z1,
+            r0: h.d0 / 2.0 + grow,
+            r1: h.d1 / 2.0 + grow,
+        });
+        below = h.z1;
+    }
+    if let Some(last) = tool.holder.last() {
+        let r = last.d1 / 2.0 + grow;
+        out.push(Frustum {
+            kind: Kind::Above,
+            z0: last.z1,
+            z1: ABOVE,
+            r0: r,
+            r1: r,
+        });
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cone() -> Frustum {
+        // Narrowing: radius 10 at h = 30 to 5 at h = 40.
+        Frustum {
+            kind: Kind::Holder(0),
+            z0: 30.0,
+            z1: 40.0,
+            r0: 10.0,
+            r1: 5.0,
+        }
+    }
+
+    #[test]
+    fn depth_is_the_distance_to_the_nearest_edge() {
+        let f = cone();
+        assert!((f.depth(31.0, 0.0) - 1.0).abs() < 1e-12);
+        assert!((f.depth(39.0, 0.0) - 1.0).abs() < 1e-12);
+        // On the flank at mid height (radius 7.5): 0; 1 mm out across the axis: −cos φ.
+        assert!(f.depth(35.0, 7.5).abs() < 1e-12);
+        let c = 1.0 / (1.0f64 + 0.25).sqrt();
+        assert!((f.depth(35.0, 8.5) + c).abs() < 1e-12);
+        // Outside above and below.
+        assert!(f.depth(41.0, 0.0) < 0.0 && f.depth(29.0, 0.0) < 0.0);
+    }
+
+    #[test]
+    fn the_shrunk_piece_holds_exactly_the_points_that_deep() {
+        let f = cone();
+        for d in [0.0, 0.5, 1.0, 2.0, 3.0] {
+            let Some([(h0, q0), (h1, q1)]) = f.shrunk(d) else {
+                panic!("{d}: nothing that deep");
+            };
+            // Its discs' rims lie at depth d (or on the axis where the cone closes).
+            for (h, q) in [(h0, q0), (h1, q1)] {
+                let dep = f.depth(h, q);
+                assert!(dep >= d - 1e-9, "{d}: rim at ({h}, {q}) depth {dep}");
+                if q > 1e-9 {
+                    assert!((dep - d).abs() < 1e-9, "{d}: rim at ({h}, {q}) depth {dep}");
+                }
+            }
+        }
+        // Deeper than the half height: nothing.
+        assert!(f.shrunk(5.1).is_none());
+    }
+
+    #[test]
+    fn the_segment_depth_finds_the_deepest_point_of_a_sweep() {
+        // A cylinder of radius 10 from 30 to 40, the tip moving along X from 0 to 20; a segment
+        // across the move at x = 10, y from −30 to 30, at height 35 above the tip: its deepest
+        // points (the axis at the move's middle and around it, |y| ≤ 5) lie 5 mm inside, half
+        // the height.
+        let f = Frustum {
+            kind: Kind::Above,
+            z0: 30.0,
+            z1: 40.0,
+            r0: 10.0,
+            r1: 10.0,
+        };
+        let u = Vec3::new(0.0, 0.0, 1.0);
+        let (d, at) = f.segment_depth(
+            u,
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(20.0, 0.0, 0.0),
+            Vec3::new(10.0, -30.0, 35.0),
+            Vec3::new(10.0, 30.0, 35.0),
+        );
+        assert!((d - 5.0).abs() < 1e-6 && at.y.abs() <= 5.0 + 1e-6, "{d} {at:?}");
+        // A segment 0.25 mm outside the swept side: depth −0.25.
+        let (d, _) = f.segment_depth(
+            u,
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(20.0, 0.0, 0.0),
+            Vec3::new(-5.0, 10.25, 35.0),
+            Vec3::new(25.0, 10.25, 35.0),
+        );
+        assert!((d + 0.25).abs() < 1e-6, "{d}");
+    }
+}

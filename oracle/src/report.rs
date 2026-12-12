@@ -33,6 +33,9 @@ pub mod code {
     pub const RAPID_CONTACT: &str = "rapid_contact";
     pub const RAPID_CLEARANCE: &str = "rapid_clearance";
     pub const SHANK_CONTACT: &str = "shank_contact";
+    /// A holder section, or the stack continued above it, touches stock or the part (M6.9;
+    /// `detail` names the piece).
+    pub const HOLDER_CONTACT: &str = "holder_contact";
     /// The tool (cutter, shank or the column above it) touches a fixture.
     pub const FIXTURE_CONTACT: &str = "fixture_contact";
     pub const SPINDLE_OFF_CUT: &str = "spindle_off_cut";
