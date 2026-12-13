@@ -14,6 +14,9 @@ pub mod code {
     /// A value this build does not implement yet.
     pub const UNSUPPORTED: &str = "unsupported";
     pub const TOO_LARGE: &str = "too_large";
+    /// A `faces` selection counts in another part file than the part's
+    /// (`geometry.faces_sha256` differs from `parts[].source.sha256`).
+    pub const SELECTION_STALE: &str = "selection_stale";
     /// A command stopped by its cancellation token (`geom::cancel`).
     pub use pathcraft_geom::cancel::CANCELLED;
 }

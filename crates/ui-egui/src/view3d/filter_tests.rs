@@ -21,10 +21,10 @@ fn kinds_are_a_set_of_variants_named_for_the_chips() {
     let all = PickKinds::all();
     assert_eq!(all, PickKinds::default());
     assert_eq!(all.iter().collect::<Vec<_>>(), PickKind::ALL);
-    assert_eq!(all.len(), 4);
+    assert_eq!(all.len(), 5);
     assert_eq!(
         all.words(),
-        "parts, circles, contours and toolpath segments"
+        "parts, faces, circles, contours and toolpath segments"
     );
     let two = PickKinds::of(&[CONTOUR, CIRCLE]);
     assert_eq!(two.words(), "circles and contours");
@@ -64,9 +64,11 @@ fn what_each_operation_kind_can_use() {
     assert_eq!(usable_by("drill"), PickKinds::of(&[CIRCLE, CONTOUR]));
     assert_eq!(usable_by("thread"), PickKinds::of(&[CIRCLE, CONTOUR]));
     let part = PickKinds::of(&[PART]);
-    for kind in ["facing", "zlevel", "dropcutter", "waterline", ""] {
+    for kind in ["facing", "zlevel", "dropcutter", ""] {
         assert_eq!(usable_by(kind), part, "{kind}");
     }
+    // A waterline's faces (M2h.11, `faces_tests`).
+    assert_eq!(usable_by("waterline"), PickKinds::of(&[PickKind::Face]));
 }
 
 /// What `v` picks at `p` within `tol` mm (a 1:1 view).
