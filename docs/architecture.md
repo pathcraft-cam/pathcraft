@@ -239,8 +239,10 @@ serves files, CLI and MCP, which speaks the same JSON.
 Job { schema: "pathcraft.job/1", $schema }
 ├─ meta: { name, notes }                       # no timestamps, no user names (determinism)
 ├─ machine: { ref: { id } } | { inline: Machine }   # §5; an inline copy keeps a job portable
-├─ tools: [{ id, tool: Tool, presets: [FeedPreset] }]   # copied from the user's library
+├─ tools: [{ id, tool: Tool, presets: [FeedPreset],
+│            library? }]                       # copied from the library it names (D119)
 ├─ lasers: [{ id, laser: Laser }]                     # the laser operations' tools
+├─ libraries: [name]                           # the tool libraries the job uses (D119)
 ├─ parts: [{ id, source: { path, sha256, format }, transform, units_in_file,
 │            anchor,                           # the point its pose is expressed by (D87)
 │            nest_rotations }]                 # the turns nesting may give its instances
@@ -277,7 +279,10 @@ Job { schema: "pathcraft.job/1", $schema }
 ```
 
 The user's tool library (`pathcraft.tools/1`, D58; `crates/job/src/library.rs`) holds the job's
-tool entries with a demo mark and notes. A tool added to a job is copied into it, so a job stays
+tool entries with a demo mark, notes and an optional `group` (the user's folder under the tool's
+kind), under an optional `name`, the name a job's `libraries` and a tool's `library` give it. A
+tool's `library` need not be among the job's `libraries`: the library may be missing on another
+computer, and the job plans from its copies (D119). A tool added to a job is copied into it, so a job stays
 complete on its own. A preset marked `demo: true` is demo data PathCraft ships, to be checked
 against the tool maker's figures. T numbers are unique among a job's tools (`duplicate_id`); in
 the library a tool's `number` is optional and may repeat, since a T number is a slot of the

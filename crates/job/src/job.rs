@@ -36,6 +36,10 @@ pub struct Job {
     /// share their ids. Default: none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lasers: Vec<LaserEntry>,
+    /// The names of the tool libraries the job uses (D119), in the user's order; a tool's
+    /// `library` names one of them. Default: none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub libraries: Vec<String>,
     pub parts: Vec<Part>,
     pub setups: Vec<Setup>,
 }
@@ -69,6 +73,11 @@ pub struct ToolEntry {
     /// Feeds and speeds per material. Default: none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub presets: Vec<FeedPreset>,
+    /// The name of the tool library the tool came from (D119), if any. It need not be among
+    /// the job's `libraries`: the library may be missing on this computer, and the job plans
+    /// from its own copy either way. Default: none, the job's own tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library: Option<String>,
 }
 
 /// A laser head of the job: the laser's data under the id operations name it by.

@@ -20,6 +20,28 @@ pub const MAX_TEXT_CHARS: usize = 4_096;
 /// The largest cap height and letter spacing of an engraved text (mm).
 pub const MAX_TEXT_MM: f64 = 1_000.0;
 
+/// The most characters of a library's name, a tool's group and a job's library reference
+/// (D119).
+pub const MAX_NAME_CHARS: usize = 128;
+/// The most tool libraries a job lists (D119).
+pub const MAX_JOB_LIBRARIES: usize = 64;
+
+/// A library's name or a tool's group (`what`) that is blank, longer than [`MAX_NAME_CHARS`]
+/// or holds a control character (a name is one line of a list).
+pub(crate) fn name_problem(at: String, name: &str, what: &str) -> Option<DataError> {
+    let chars = name.chars().count();
+    let msg = if name.trim().is_empty() {
+        format!("an empty {what}; leave the field out instead")
+    } else if chars > MAX_NAME_CHARS {
+        format!("{chars} characters; a {what} has at most {MAX_NAME_CHARS}")
+    } else if let Some(c) = name.chars().find(|c| c.is_control()) {
+        format!("the control character {c:?}: a {what} is one line")
+    } else {
+        return None;
+    };
+    Some(DataError::at(code::INVALID_VALUE, at, msg))
+}
+
 struct Errors(Vec<DataError>);
 
 impl Errors {
@@ -187,12 +209,41 @@ impl Job {
             }
         };
 
+        if self.libraries.len() > MAX_JOB_LIBRARIES {
+            e.push(
+                code::TOO_LARGE,
+                "/libraries".into(),
+                format!(
+                    "{} libraries; a job uses at most {MAX_JOB_LIBRARIES}",
+                    self.libraries.len()
+                ),
+            );
+        } else {
+            let mut names = BTreeSet::new();
+            for (i, name) in self.libraries.iter().enumerate() {
+                let at = ptr("/libraries", i);
+                if let Some(p) = name_problem(at.clone(), name, "library name") {
+                    e.0.push(p);
+                } else if !names.insert(name.as_str()) {
+                    e.push(
+                        code::DUPLICATE_ID,
+                        at,
+                        format!("the library `{name}` is listed twice"),
+                    );
+                }
+            }
+        }
+
         let mut tool_ids = BTreeSet::new();
         let mut numbers = BTreeSet::new();
         for (i, t) in self.tools.iter().enumerate() {
             let at = ptr("/tools", i);
             e.id(ptr(&at, "id"), &t.id, &mut tool_ids, "tool");
             e.0.extend(tool_problems(&at, &t.tool, &t.presets));
+            // A library the job does not list is allowed: it may be missing here (D119).
+            if let Some(name) = &t.library {
+                e.0.extend(name_problem(ptr(&at, "library"), name, "library name"));
+            }
             let tool_at = ptr(&at, "tool");
             if t.tool.number != 0 && !numbers.insert(t.tool.number) {
                 e.push(
