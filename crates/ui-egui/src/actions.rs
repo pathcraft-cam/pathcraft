@@ -80,6 +80,7 @@ pub const ACTIONS: &[Action] = &[
     act("Open…", &["job.open"]),
     act("Save", &["job.save"]),
     act("Save as…", &["job.save"]),
+    act(crate::ribbon::CLOSE_JOB, &["job.close"]),
     act("Undo", &["job.undo"]),
     act("Redo", &["job.redo"]),
     // Ribbon, Geometry tab: the file is read and hashed, then added to the job.
@@ -193,15 +194,28 @@ pub const ACTIONS: &[Action] = &[
     locate(crate::messages::SHOW_PLACE),
     // The prompt before unsaved edits are replaced (M2b.14): *Save changes* runs `job.save`
     // (or *Save as…*'s dialog) and then what was asked for, *Don't save* runs that with
-    // `discard: true`: a new job, a job opened, or a drop that opens one and imports parts
-    // into it.
+    // `discard: true`: a new job, a job opened, a drop that opens one and imports parts
+    // into it, or the job closed.
     act(
         crate::basics::SAVE_CHANGES,
-        &["job.save", "job.new", "job.open", "part.import", "job.edit"],
+        &[
+            "job.save",
+            "job.new",
+            "job.open",
+            "part.import",
+            "job.edit",
+            "job.close",
+        ],
     ),
     act(
         crate::basics::DONT_SAVE,
-        &["job.new", "job.open", "part.import", "job.edit"],
+        &[
+            "job.new",
+            "job.open",
+            "part.import",
+            "job.edit",
+            "job.close",
+        ],
     ),
     // The 3D view's empty states (M2b.10): the same as the ribbon's Import part….
     act(crate::empty_state::IMPORT, &["part.import", "job.edit"]),
@@ -569,7 +583,7 @@ pub struct Shortcut {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum When {
     /// Also while a text field has focus: no text field uses the key (*Ctrl+N*, *Ctrl+O*,
-    /// *Ctrl+S*, *Ctrl+Shift+S*).
+    /// *Ctrl+W*, *Ctrl+S*, *Ctrl+Shift+S*).
     Always,
     /// While no text field has focus: a text field undoes and redoes its own typing with
     /// *Ctrl+Z* and *Ctrl+Y*; *Ctrl+,* (the Preferences) waits until the typing is done.
@@ -611,6 +625,12 @@ const ALT: egui::Modifiers = egui::Modifiers::ALT;
 pub const SHORTCUTS: &[Shortcut] = &[
     key(CTRL, egui::Key::N, &["New job"], When::Always),
     key(CTRL, egui::Key::O, &["Open…"], When::Always),
+    key(
+        CTRL,
+        egui::Key::W,
+        &[crate::ribbon::CLOSE_JOB],
+        When::Always,
+    ),
     key(CTRL_SHIFT, egui::Key::S, &["Save as…"], When::Always),
     Shortcut {
         otherwise: &["Save as…"],

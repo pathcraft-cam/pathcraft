@@ -97,6 +97,9 @@ fn add_group(kind: &str) -> &'static str {
     }
 }
 
+/// The ribbon's *Close job* (Ctrl+W): no job open afterwards, the start screen shows.
+pub const CLOSE_JOB: &str = "Close job";
+
 /// The start of *New job*'s note in its tooltip and description: "For generic-grbl-300x300"
 /// (M2d.3; a line beside the button before).
 pub const NEW_JOB_FOR: &str = "For ";
@@ -135,6 +138,7 @@ pub fn groups(tab: RibbonTab) -> Vec<&'static str> {
 pub(crate) fn action_icon(label: &str) -> Option<Icon> {
     Some(match label {
         "New job" => Icon::NewJob,
+        CLOSE_JOB => Icon::CloseJob,
         "Open…" => Icon::Open,
         "Save" => Icon::Save,
         "Save as…" => Icon::SaveAs,
@@ -557,6 +561,9 @@ impl Shell {
                 if ribbon_button(ui, "Save as…", Size::Small, has_job.and(dialog)) {
                     self.save_as_dialog();
                 }
+                if ribbon_button(ui, CLOSE_JOB, Size::Small, has_job) {
+                    self.close_job();
+                }
             });
             theme::ribbon_stack(ui, |ui| {
                 self.recent_menu(ui);
@@ -619,6 +626,14 @@ impl Shell {
         if self.act(id, params).is_none() {
             return false;
         }
+        self.job_replaced();
+        true
+    }
+
+    /// What follows a job opened, started or closed: the workspace of the old job (its
+    /// calculations, hidden items, last result, selection and editors) goes, and the shell
+    /// reads the session's job again.
+    pub(crate) fn job_replaced(&mut self) {
         self.msgs.new_job();
         self.ws.calcs.clear();
         self.ws.fit_pending.clear();
@@ -631,7 +646,6 @@ impl Shell {
 
         self.ws.forms.clear();
         self.refresh();
-        true
     }
 
     fn geometry_tab(&mut self, ui: &mut Ui) {
