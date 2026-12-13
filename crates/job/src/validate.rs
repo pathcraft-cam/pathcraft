@@ -75,6 +75,10 @@ impl Errors {
 }
 
 /// Whether two turns in degrees are the same up to full turns (within 1e-9°).
+/// The largest index angle (degrees, either sign): a thousand turns, far beyond any program and
+/// well inside the kinematics' own bound.
+pub const MAX_INDEX_DEG: f64 = 360_000.0;
+
 fn same_turn(a: f64, b: f64) -> bool {
     let d = (a - b).rem_euclid(360.0);
     d <= 1e-9 || 360.0 - d <= 1e-9
@@ -251,6 +255,7 @@ impl Job {
                 let oa = ptr(&ptr(&at, "operations"), j);
                 e.id(ptr(&oa, "id"), &op.id, &mut op_ids, "operation");
                 self.check_operation(&mut e, &oa, op, machine);
+                self.check_indexed(&mut e, &oa, s, op, machine);
                 self.isolation_top(&mut e, &oa, s, op);
             }
             self.check_setup_heads(&mut e, &at, s);
@@ -1041,6 +1046,96 @@ impl Job {
         }
     }
 
+    /// An indexed tool axis (architecture §12.1, M6.11): the operation is cut at one angle of
+    /// the setup's rotary joint, the part turned under a +Z tool. It needs rotary workholding
+    /// on a machine with one rotary axis, and names that joint, and only it, at a finite angle
+    /// inside its range. A table setup, or a machine with more rotary axes, is
+    /// `unsupported_axis_mode` (rule 7): never planned as +Z.
+    fn check_indexed(
+        &self,
+        e: &mut Errors,
+        at: &str,
+        s: &Setup,
+        op: &Operation,
+        machine: Option<&Machine>,
+    ) {
+        let ToolAxis::Indexed { joints } = &op.tool_axis else {
+            return;
+        };
+        let ia = ptr(&ptr(at, "tool_axis"), "indexed");
+        let Workholding::Rotary { joint, .. } = &s.workholding else {
+            e.push(
+                code::UNSUPPORTED_AXIS_MODE,
+                ia,
+                "an indexed tool axis turns the part on the setup's rotary axis: it needs rotary \
+                 workholding (`workholding.rotary`); a table setup machines with +Z only",
+            );
+            return;
+        };
+        let ja = ptr(&ia, "joints");
+        if joints.is_empty() {
+            e.invalid(ja, format!("names no joint; give the angle of `{joint}`"));
+            return;
+        }
+        for name in joints.keys().filter(|n| *n != joint) {
+            e.push(
+                code::UNSUPPORTED_AXIS_MODE,
+                ptr(&ja, name),
+                format!(
+                    "only the setup's rotary joint `{joint}` is indexed in this build: `{name}` \
+                     is not it"
+                ),
+            );
+        }
+        let Some(&deg) = joints.get(joint) else {
+            e.invalid(
+                ja,
+                format!("gives no angle for the setup's rotary joint `{joint}`"),
+            );
+            return;
+        };
+        let at_joint = ptr(&ja, joint);
+        if !(deg.is_finite() && deg.abs() <= MAX_INDEX_DEG) {
+            e.invalid(
+                at_joint,
+                format!("{deg} is not a finite angle within ±{MAX_INDEX_DEG}°"),
+            );
+            return;
+        }
+        // The machine's absence, or a joint that is not its rotary axis, is reported where the
+        // setup names it (`check_rotary`).
+        let Some(m) = machine else {
+            return;
+        };
+        let rotary = m
+            .axes
+            .iter()
+            .filter(|a| matches!(a, crate::machine::Axis::Rotary { .. }))
+            .count();
+        if rotary > 1 {
+            e.push(
+                code::UNSUPPORTED_AXIS_MODE,
+                ia,
+                format!(
+                    "the machine has {rotary} rotary axes; indexed work is planned on a machine \
+                     with one rotary axis in this build"
+                ),
+            );
+            return;
+        }
+        if let Some(crate::machine::Axis::Rotary {
+            range: crate::machine::RotaryRange::Limited { min, max },
+            ..
+        }) = m.axis(joint)
+            && !(*min..=*max).contains(&deg)
+        {
+            e.invalid(
+                at_joint,
+                format!("{deg}° is outside the range of `{joint}`, {min}° to {max}°"),
+            );
+        }
+    }
+
     fn check_operation(&self, e: &mut Errors, at: &str, op: &Operation, machine: Option<&Machine>) {
         if self.tool_ref(&op.tool).is_none() {
             e.push(
@@ -1105,11 +1200,8 @@ impl Job {
                     );
                 }
             }
-            ToolAxis::Indexed { .. } => e.push(
-                code::UNSUPPORTED_AXIS_MODE,
-                ptr(&axis, "indexed"),
-                "indexed tool axes are not implemented yet (roadmap M6)",
-            ),
+            // Checked with the setup it turns (`check_indexed`).
+            ToolAxis::Indexed { .. } => {}
             ToolAxis::Wrapped { .. } => e.push(
                 code::UNSUPPORTED_AXIS_MODE,
                 ptr(&axis, "wrapped"),

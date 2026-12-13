@@ -21,7 +21,10 @@
 //! states how far it may lie above the true material (its tolerance).
 //!
 //! The model is built lazily: [`InProcess`] holds the stock and the earlier cuts (shared, not
-//! copied), and each view computes on demand. Nothing below the tool axis +Z is implemented: a
+//! copied), and each view computes on demand. Round stock (D117, [`Round`]) is a cylinder whose
+//! axis lies across the tool axis, inside the stock box: a section at a height is the rectangle
+//! the plane cuts from it, and the heightfield starts from its round top (exact at each cell's
+//! centre, as the box's flat top). Nothing below the tool axis +Z is implemented: a
 //! cut or a query along any other axis is `unsupported_axis_mode` (golden rule 7).
 
 mod heightfield;
@@ -57,12 +60,71 @@ pub struct Cut {
     pub toolpath: Toolpath,
 }
 
-/// The material of a setup before one operation: the stock box minus everything the enabled
-/// operations before it in the setup cut, in order (architecture §3, strategy input).
+/// Round stock (D117) in the frame the material is read in: a cylinder about `axis` through
+/// `center`, `radius` and `length` (mm), its axis across the tool axis +Z.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Round {
+    pub center: Vec3,
+    pub axis: UnitVec3,
+    pub radius: f64,
+    pub length: f64,
+}
+
+impl Round {
+    /// The half-width of the section at height `z` across the axis; `None` above or below it,
+    /// and on the planes that only touch it (no area).
+    fn half_width(&self, z: f64) -> Option<f64> {
+        let dz = z - self.center.z;
+        let w2 = self.radius * self.radius - dz * dz;
+        (w2 > 0.0).then(|| w2.sqrt())
+    }
+
+    /// The axis's direction in the plane and the direction across it (both unit).
+    fn plane_axes(&self) -> (Vec2, Vec2) {
+        let a = self.axis.get().xy();
+        let a = a * (1.0 / a.length());
+        (a, Vec2::new(-a.y, a.x))
+    }
+
+    /// The section at height `z`: the rectangle the plane cuts from the cylinder, its corners
+    /// counter-clockwise; `None` where the plane misses it.
+    pub(crate) fn section(&self, z: f64) -> Option<[Vec2; 4]> {
+        let w = self.half_width(z)?;
+        let (a, n) = self.plane_axes();
+        let (c, h) = (self.center.xy(), self.length / 2.0);
+        Some([
+            c - a * h - n * w,
+            c + a * h - n * w,
+            c + a * h + n * w,
+            c - a * h + n * w,
+        ])
+    }
+
+    /// The top of the cylinder above `p`; `None` where it is not above `p`.
+    pub(crate) fn top_at(&self, p: Vec2) -> Option<f64> {
+        let (a, n) = self.plane_axes();
+        let d = p - self.center.xy();
+        let (along, across) = (d.dot(a), d.dot(n));
+        if along.abs() > self.length / 2.0 || across.abs() > self.radius {
+            return None;
+        }
+        Some(
+            self.center.z
+                + (self.radius * self.radius - across * across)
+                    .max(0.0)
+                    .sqrt(),
+        )
+    }
+}
+
+/// The material of a setup before one operation: the stock box (or the round stock in it)
+/// minus everything the enabled operations before it in the setup cut, in order (architecture
+/// §3, strategy input).
 #[derive(Debug, Clone, PartialEq)]
 pub struct InProcess {
     op_pointer: String,
     stock: Aabb3,
+    round: Option<Round>,
     cuts: Vec<Arc<Cut>>,
 }
 
@@ -74,8 +136,20 @@ impl InProcess {
         InProcess {
             op_pointer: op_pointer.into(),
             stock,
+            round: None,
             cuts,
         }
+    }
+
+    /// The same material of round stock `round` (D117), which lies in the stock box.
+    pub fn with_round(mut self, round: Round) -> Self {
+        self.round = Some(round);
+        self
+    }
+
+    /// The round stock, if the stock is round.
+    pub fn round(&self) -> Option<Round> {
+        self.round
     }
 
     pub fn op_pointer(&self) -> &str {
@@ -192,18 +266,41 @@ impl InProcess {
             && s.min.x < s.max.x
             && s.min.y < s.max.y
             && s.min.z < s.max.z;
-        if ok {
-            return Ok(());
+        if !ok {
+            return Err(self.err(
+                code::INVALID_VALUE,
+                "",
+                format!(
+                    "the in-process material needs a finite stock box with min below max, is \
+                     {:?} to {:?}",
+                    s.min, s.max
+                ),
+            ));
         }
-        Err(self.err(
-            code::INVALID_VALUE,
-            "",
-            format!(
-                "the in-process material needs a finite stock box with min below max, is {:?} \
-                 to {:?}",
-                s.min, s.max
-            ),
-        ))
+        if let Some(r) = self.round {
+            if !(r.center.is_finite()
+                && r.radius.is_finite()
+                && r.radius > 0.0
+                && r.length.is_finite()
+                && r.length > 0.0)
+            {
+                return Err(self.err(
+                    code::INVALID_VALUE,
+                    "",
+                    format!("the round stock needs a finite centre, radius and length, is {r:?}"),
+                ));
+            }
+            if r.axis.get().z.abs() > 1e-9 {
+                return Err(self.err(
+                    code::UNSUPPORTED_AXIS_MODE,
+                    "",
+                    "the in-process material of round stock is implemented for an axis across \
+                     the tool axis only"
+                        .to_owned(),
+                ));
+            }
+        }
+        Ok(())
     }
 }
 

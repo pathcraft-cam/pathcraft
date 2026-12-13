@@ -996,8 +996,9 @@ clearance as a surface; it gets its own chain type then. Until it exists, strate
 full tool-axis policy and return `unsupported_axis_mode` for the rest (golden rule 7, §12).
 
 **In-process material (strategy input).** A strategy's `Context` carries the setup's material
-before its operation (`strategy::material::InProcess`): the stock box and the cutting chains of
-the enabled operations before it in the same setup, in order, each with its tool. The engine's
+before its operation (`strategy::material::InProcess`): the stock box (round stock on a rotary
+axis, D117: the cylinder in it, read in its round section) and the cutting chains of the enabled
+operations before it in the same setup, in order, each with its tool. The engine's
 pipeline fills it for the operations that read it (`strategy::reads_material`: every pocket
 (the levels it skips, rest machining, feed modulation), adaptive clearing, as its own kind or as `zlevel`'s passes, and
 drop-cutter finishing, whose shank and holder clear the material, `zlevel` with `rest`, a
@@ -2284,7 +2285,7 @@ the oracle's input: a plane, or a cylinder (a point, the axis, `safe_r`) about t
   part mesh, the fixtures and the stock (its bounding box there, which holds at least the real
   material, so a plan may cut air and never meets material it does not expect). Every strategy
   then plans as for +Z and returns its `Toolpath` (§3); the strategies' in-process material
-  starts again from that box at each index position.
+  starts again from that box (round stock's cylinder, D117) at each index position.
 * Linking links in the operation frame and writes the IR in the workpiece frame (§4): one
   `Indexed` block per run of operations at one position, a `Reorient` (with the angle as its
   hint) between positions, on the clearance surface. `ir::validate` checks that the axis

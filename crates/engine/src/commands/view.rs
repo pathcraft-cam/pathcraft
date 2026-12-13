@@ -529,7 +529,12 @@ impl Command for Scene {
                 (Frame::Job, Vec3::new(0.0, 0.0, 0.0), None, None)
             }
             Some((index, s)) if !s.operations.is_empty() => {
-                let c = pipeline::setup_context(&loaded, index, &parts)?;
+                let c = pipeline::setup_context(
+                    &loaded,
+                    loaded.job.resolve_machine(&ctx.machines),
+                    index,
+                    &parts,
+                )?;
                 (
                     Frame::Workpiece,
                     c.wcs_origin,
