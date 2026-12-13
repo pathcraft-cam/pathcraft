@@ -438,11 +438,10 @@ Exit criteria:
 - [ ] On `17-hemisphere-r25` no raster finishing line retracts between two pieces closer than the keep-down budget, and no waterline level retracts to the next; a test counts the retracts.
 - [ ] The owner's walkthrough of the review's points, signed off in the pull request that closes M2g.
 
-## M2h — UI review 5 (≈ 94 h)
+## M2h — UI review 5 (≈ 82 h)
 
-Blocked by: — (packages: M2h.4 and M2h.5 wait for D117; M2h.5, M2h.13 and M2h.15 for the
-oracle-only session the owner assigns and for its tolerance values; M2h.12 and M2h.16 come after
-them)
+Blocked by: — (packages: M2h.13 and M2h.15 wait for the oracle-only session the owner assigns
+and for its tolerance values; M2h.12 and M2h.16 come after them)
 
 Goal: the owner's review of 2026-12-11, taken before the open M5 packages.
 
@@ -456,7 +455,8 @@ Goal: the owner's review of 2026-12-11, taken before the open M5 packages.
   Z), placed against the part like the box; the format keeps its axis vector (rule 7). *Part
   plus margins* leaves the shape chooser: the size form fills its X, Y and Z from the part's
   box plus one margin (*Fit to part*). A job file with `from_part` still loads and shows (the
-  owner, 2026-12-11).
+  owner, 2026-12-11). Round stock is machined with M6's rotary work, not in 3-axis: a cylinder
+  stays refused for planning until then (the owner, 2026-12-11, D117).
 - **Lay flat.** Every planar face of the part and every facet of its convex hull is offered,
   hull facets that bridge curved faces included, a curved face never. The stable facets stay
   marked as recommended; an unstable one is offered with the reason, never hidden (the owner,
@@ -477,9 +477,7 @@ Goal: the owner's review of 2026-12-11, taken before the open M5 packages.
 | M2h.1 | Shared change: a plastic's and a wood's `kind` optional (`Material`, additive, D27; an absent kind reads as none), and a feed preset without a material, the tool's default (`FeedPreset.material` optional, additive); the schema, the round trip of every old file, `Job::validate` and the tool library format follow | 3 | |
 | M2h.2 | Material kind optional in the app: the stock's and the preset's *Wood kind* and *Plastic kind* fields are optional. A preset is found for the stock's material by an exact match first, else a preset of the same class without a kind, else one of the same class with any kind, with an info naming the preset taken; never one of another class. One function serves the new operation's editor (`editors::tool_defaults`) and the tool library's feeds (`library_feeds`), with tests of each step of the order (after M2h.1) | 4 | |
 | M2h.3 | Feeds from the tool: when no preset matches the stock's material, a new operation's feeds and steps are filled in from the tool's default preset (M2h.1), its source named as now ("from flat6's default"); still no value is made up, and a tool with neither leaves the fields empty with the note it has now. The tool library editor adds, changes and removes a tool's default (after M2h.1) | 5 | |
-| M2h.4 | Shared change: a cylinder stock for 3-axis work. A cylinder whose axis is ±X, ±Y or ±Z is accepted (`Job::validate`); any other axis stays `unsupported_axis_mode` until M6 (rule 7). The strategies' stock (`strategy::context`, the in-process material) and the engine's stock views take it: its box for the plans, the round section where the material is read; `sim.stock` and `sim.render_png` show it (proposed, open: D117) | 6 | |
-| M2h.5 | Oracle (oracle-only session, D33; assigned by the owner): the heightmap's initial stock from a cylinder with its axis along X, Y or Z (each column's top and bottom from the circle), in place of today's `unsupported` (`oracle/src/heightmap.rs`), with analytic tests and an injected fault; the values are the owner's (proposed, open: D117) | 6 | |
-| M2h.6 | The cylinder in the setup form: diameter, length and an axis chosen from X, Y and Z, placed against the part like the box (its centre over the part's, its length along the axis), written as the format's axis vector, centre, radius and length; a cylinder with another axis is shown as it is and refused with the reason. Until M2h.4 and M2h.5 land, a cylinder entered here is refused for planning with today's reason | 4 | |
+| M2h.6 | The cylinder in the setup form: diameter, length and an axis chosen from X, Y and Z, placed against the part like the box (its centre over the part's, its length along the axis), written as the format's axis vector, centre, radius and length; a cylinder with another axis is shown as it is and refused with the reason. A cylinder entered here is refused for planning with today's reason: round stock needs M6's rotary work (D117) | 4 | |
 | M2h.7 | *Fit to part*: *Part plus margins* leaves the stock shape chooser; the size form gets *Fit to part* with one margin, which fills X, Y and Z from the part's box plus the margin on every side. A setup whose file has `from_part` still loads, shows its shape as now and keeps it until the user changes it | 3 | |
 | M2h.8 | Lay flat, wider: the candidates are the part's planar faces (its coplanar triangles within a tight angle, a tessellated curved surface's facets never: their neighbours turn by more) and its hull's facets, those that bridge curved faces included (`mesh::hull`). A facet the part rests on stably (`rest_facets`) stays marked as recommended; any other is offered with the reason ("the part would tip over"; for a face inside the hull, that the part rests on other points), never hidden. Tests on a cube, a cylinder, a wedge, an L-shaped part and a part with a pocket | 8 | |
 | M2h.9 | *Align with stock* in the part inspector: it moves the part so that its anchor (D87) lies on the same of the 27 points of the stock's box, as one `part.transform` and one undo step. The ribbon's *Place* group (the X/Y and Z pickers and its buttons, `placement.rs`) leaves the Geometry tab; one *Align* button there opens the selected part's inspector at the alignment. `actions.rs`' homes, the action test and the user guide follow | 5 | |
@@ -571,8 +569,8 @@ Exit criteria:
 
 ## M5 — v1.0 release (≈ 344 h)
 
-Blocked by: — (packages: M5.48 waits for the oracle-only session the owner assigns and for its
-tolerance values; M5.25 for the owner's acceptance run of
+Blocked by: — (packages: M5.48, assigned to the oracle-only session, waits only for its
+values, decided in its pull request; M5.25 for the owner's acceptance run of
 FluidNC (D88); M5.29's macOS package for the owner's licence review of the
 objc2 crates and `dispatch`; the Smoothieware and Makera columns of M5.21 and M5.26 for M1.18
 and M1.20)
@@ -732,7 +730,7 @@ Exit criteria:
 - [ ] Laser: injected faults (beam on during a rapid, power above the machine's range, a program ending with the beam on) are each caught at their line; the laser corpus part passes the oracle.
 - [ ] Tri-dexel and heightmap results agree within the [oracle.md](oracle.md) §3 bounds on every M0–M3 corpus case (the 3-axis corpus serves as known answers) (M5.47's test over the corpus).
 
-## M6 — Indexed 4th axis, 3+1 (≈ 189 h, ±100 %)
+## M6 — Indexed 4th axis, 3+1 (≈ 195 h, ±100 %)
 
 Blocked by: —
 
@@ -747,7 +745,7 @@ multi-axis research first (`local/research/controller-dialects.md`).
 
 The design is [architecture §12.1](architecture.md#121-the-4th-axis-m6-m7). A package that
 builds on text marked proposed there waits for the owner's answer (AGENTS.md, "Picking work").
-M6.6–M6.10 and M6.20 are the oracle's (D33): the owner assigns them to an oracle-only session, and each
+M6.6–M6.10, M6.20 and M6.21 are the oracle's (D33): the owner assigns them to an oracle-only session, and each
 lands before the generator packages it judges. The corpus parts are generated in code and
 numbered when they are added.
 
@@ -763,16 +761,17 @@ numbered when they are added.
 | M6.8 | Oracle: judging on the tri-dexel stock: the exact part and fixture checks at any pose (workpiece-frame fixtures turn with the part, machine-frame ones and a unit's `body` do not), target, leftover and coverage per face of an indexed part, the report (D33; after M6.7; values (comparison tolerances): owner decides in this package) | 14 | |
 | M6.9 | Oracle: shank and holder collision: the tool's holder stack as a solid of revolution above the stickout against stock, part and fixtures at every pose, with injected faults (D33; after M6.7; values (severity of a holder or shank finding): owner decides in this package) | 12 | |
 | M6.10 | Oracle: M5.48's snapshots and playback of the tri-dexel stock for cylinder stock and any fixed axis, bit for bit the stock of a full run (D33; after M6.7, before M6.17) | 3 | |
-| M6.11 | Indexed operations in the strategies: a `Context` resolved in the operation frame (part mesh, fixtures, the stock's bounding box there, heights and `safe_z` from the clearance cylinder); every operation kind accepts `indexed` on a one-rotary machine and plans as for +Z; a 2D operation reads its drawing in the operation frame; everything else stays `unsupported_axis_mode` (after M6.3–M6.5) | 12 | |
+| M6.11 | Indexed operations in the strategies: a `Context` resolved in the operation frame (part mesh, fixtures, the stock's bounding box there, heights and `safe_z` from the clearance cylinder); every operation kind accepts `indexed` on a one-rotary machine and plans as for +Z; a 2D operation reads its drawing in the operation frame; the in-process material (`strategy::material`) of a cylinder stock, its round section where the material is read; everything else stays `unsupported_axis_mode` (after M6.3–M6.5) | 12 | |
 | M6.12 | Linking for rotary setups: links at the tangent height of the clearance cylinder, fixtures of both frames and the unit's `body` avoided, a `Reorient` on the clearance surface between index positions, operations ordered by position as the job lists them, the IR written in the workpiece frame as `Indexed` blocks; the D44 keep-out in a table setup with the unit mounted (after M6.5, M6.11) | 12 | |
 | M6.13 | Post: rotary output for LinuxCNC: the dialect's `rotary` entry as M6.1 verified it, `Indexed` blocks and `Reorient` as a rapid with the rotary word alone, every rotary joint commanded in a file's first rapid on the clearance surface, exact index angles, the rotary range and the envelope, a rotary word on a dialect without the entry `unsupported`; goldens (after M6.1, M6.4, M6.5) | 12 | |
-| M6.14 | Engine, CLI and MCP: `job.run` and `gcode.verify` for rotary setups (the chain, the oracle's kinematics, clearance cylinder and fixtures of both frames; `verify_part` or a 3D part required), the round-trip test IR pose → post → reader → `oracle::fk`, cycle time with rotary rapids, `view.scene` with poses at an index, placement notices on a machine with a rotary axis, `explain` texts; a 4-axis LinuxCNC machine in `machines/` (original data, `ATTRIBUTION.md`) (after M6.6, M6.11–M6.13) | 14 | |
+| M6.14 | Engine, CLI and MCP: `job.run` and `gcode.verify` for rotary setups (the chain, the oracle's kinematics, clearance cylinder and fixtures of both frames; `verify_part` or a 3D part required), the round-trip test IR pose → post → reader → `oracle::fk`, cycle time with rotary rapids, `view.scene` with poses at an index, placement notices on a machine with a rotary axis, `explain` texts; a 4-axis LinuxCNC machine in `machines/` (original data, `ATTRIBUTION.md`) (after M6.6, M6.8: a cut at A ≠ 0 is judged only on the tri-dexel stock; M6.11–M6.13) | 14 | |
 | M6.15 | Post: rotary output for Smoothieware as the hardware check decides, goldens (after M6.2, M6.13 and M1.18) | 4 | |
 | M6.16 | Desktop UI: rotary workholding, cylinder stock, cylindrical clearance and `rotary_mounted` in the setup editor, the index angle in the operation editor, the 3D view with the rotary axis, the clearance cylinder and the part turned to the selected operation's index; every action a registry command (after M6.14) | 14 | |
 | M6.17 | Simulation of rotary programs: M5.49's tri-dexel mesh in `sim.stock`, `sim.advance` and `sim.render_png` for rotary setups, playback with the part turning (after M6.10, M6.14) | 6 | |
 | M6.18 | Corpus: the hex bar from round stock (facing at six 60° indices, its `verify_part` a prism generated in code), a square bar with a pocket and holes on four faces, a 3D part machined from 0° and 180°, and a 3-axis job on the machine with its unit mounted; goldens, floors, the injected faults of the exit criteria (after M6.14) | 14 | |
 | M6.19 | Owner sign-off: the hex bar cut on the owner's Smoothieware machine with its A axis, and the rotary corpus programs run in LinuxCNC's simulator as the second reference; results in gcode.md (waits on the owner; after M6.15, M6.18) | 4 | |
 | M6.20 | Oracle: the tri-dexel sweep's run time (D93): rays that hold no material skipped, a single-interval fast path for the Z rays, a parallel sweep bit-identical to the serial one; it matches or comes close to the heightmap's run time on the M0–M3 corpus, before any table setup moves to the tri-dexel stock (D68) (D33; after M6.7; values (the run-time bound): owner decides in this package) | 8 | |
+| M6.21 | Oracle: the tool holder on the heightmap path (table setups, D118): M6.9's holder stack (`oracle::holder`) against stock, part and fixtures; each verify-corpus verdict that changes reviewed one by one and listed in the pull request; with injected faults (D33; after M6.9; values as M6.9's) | 6 | |
 
 Exit criteria:
 - [ ] Hex bar from round stock (6 faces at 60° indices): 0 errors; coverage ≥ 99.5 % on every face (M6.18's corpus part, judged by M6.8's per-face coverage; its floor in `expect.json`).
@@ -1351,6 +1350,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
   cut every rotary part mirrored.
 - A WCS origin off the rotary axis, a rotary axis on the tool side, and two rotary joints
   (3+2, "Later").
+- M6's rotary judging has no achievable surface: inside corners a cutter cannot reach in an
+  operation frame are reported as leftover warnings. A per-index achievable surface (a
+  heightmap closing in each operation frame) is open.
 - A wrapped operation plans with a round footprint and refuses a tool too large for the
   cylinder; offsetting by the true footprint on the unrolled plane would lift that limit.
 

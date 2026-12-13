@@ -38,10 +38,9 @@
 //!   bin on its row in the job tree, D62), Tools
 //!   (Add tool, Tool library…: the window of [`crate::tool_library`], M2d.8), Preferences (Preferences…, the dialog of [`crate::prefs`]);
 //! * Geometry: Import (Import part… with the file dialog; the formats it reads in its
-//!   tooltip), Place (the placement picker, Centre on the stock top and Part zero on the
-//!   origin: the selected part on the selected setup's stock, each one `job.edit`,
-//!   [`crate::placement`]), Arrange (Lay flat, Move / turn, then Turn 90° about X, Y and Z, Mirror in X and
-//!   Y: the part selected in the job tree or the 3D view, each one `part.transform`,
+//!   tooltip), Arrange (Align, which opens the selected part's inspector at *Align with
+//!   stock*, [`crate::align`]; Lay flat, Move / turn, then Turn 90° about X, Y and Z, Mirror in
+//!   X and Y: the part selected in the job tree or the 3D view, each one `part.transform`,
 //!   [`crate::arrange`]), Nest (Nest parts…: the nesting editor of the active setup in the
 //!   inspector, whose *Nest* runs `job.nest`, [`crate::nest`]).
 //!   A part's position and rotation are typed in its inspector, which holds its pose only;
@@ -118,7 +117,7 @@ pub fn entry_point(tab: RibbonTab) -> &'static str {
 pub fn groups(tab: RibbonTab) -> Vec<&'static str> {
     match tab {
         RibbonTab::Job => vec!["New", "File", "History", "Setups", "Tools", "Preferences"],
-        RibbonTab::Geometry => vec!["Import", crate::placement::PLACE_GROUP, "Arrange", "Nest"],
+        RibbonTab::Geometry => vec!["Import", "Arrange", "Nest"],
         RibbonTab::Toolpaths => {
             let mut g = vec!["Add 2D"];
             if OP_KINDS.iter().any(|(k, _)| KINDS_3D.contains(k)) {
@@ -146,8 +145,7 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         crate::tool_library::OPEN => Icon::Library,
         crate::prefs::PREFERENCES => Icon::Preferences,
         "Import part…" => Icon::Import,
-        crate::placement::CENTRE_ON_TOP => Icon::Stock,
-        crate::placement::ORIGIN => Icon::Origin,
+        crate::align::ALIGN => Icon::Stock,
         crate::arrange::TURN_X => Icon::TurnX,
         crate::arrange::TURN_Y => Icon::TurnY,
         crate::arrange::TURN_Z => Icon::TurnZ,
@@ -182,7 +180,7 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
 pub fn what(label: &str) -> Option<&'static str> {
     if let Some(w) = crate::arrange::what(label)
         .or_else(|| crate::nest::what(label))
-        .or_else(|| crate::placement::what(label))
+        .or_else(|| (label == crate::align::ALIGN).then_some(crate::align::ALIGN_WHAT))
     {
         return Some(w);
     }
@@ -215,7 +213,7 @@ pub fn what(label: &str) -> Option<&'static str> {
         "Import part…" => {
             "Reads a part file chosen in the file dialog (STL, 3MF, STEP, DXF or SVG), in the \
              units the file states (STL in mm), and adds it to the job; a part's units are \
-             changed in its inspector, and the Place group puts it on the stock"
+             changed in its inspector, and Align puts it on the stock"
         }
         "Add facing" => "Opens the editor of a new facing operation: flattens the stock's top",
         "Add profile" => {
@@ -650,9 +648,8 @@ impl Shell {
                 self.import_dialog();
             }
         });
-        // The selected part placed on the stock (M2g.14, `crate::placement`).
-        self.place_group(ui);
-        // The selected part turned, mirrored or laid flat (M2e.6, `crate::arrange`).
+        // The selected part aligned with the stock in its inspector (M2h.9, `crate::align`),
+        // turned, mirrored or laid flat (M2e.6, `crate::arrange`).
         theme::ribbon_group(ui, "Arrange", |ui| {
             use crate::arrange::*;
             let mut clicked = None;
@@ -662,6 +659,13 @@ impl Shell {
                     clicked = Some(label);
                 }
             };
+            // *Align* opens the part's inspector at *Align with stock* (M2h.9).
+            button(
+                ui,
+                crate::align::ALIGN,
+                self.align_why_not().err(),
+                Size::Large,
+            );
             button(
                 ui,
                 LAY_FLAT,

@@ -548,6 +548,16 @@ fn open_degenerate_and_bad_input_are_errors() {
     let flat = Mesh::new(vec![v3(0.0, 0.0, 1.0); 3], vec![[0, 1, 2]]).unwrap();
     assert_eq!(code_at(super::plan(&w, &c, &flat)).0, code::INVALID_VALUE);
 
+    // The order by region (M2h.14): refused until it is planned, never cut as levels.
+    let region = Waterline {
+        order: WaterlineOrder::Region,
+        ..Waterline::default()
+    };
+    assert_eq!(
+        code_at(super::plan(&region, &c, &good)),
+        (code::UNSUPPORTED, format!("{op}/kind/waterline/order"))
+    );
+
     // Another tool axis.
     let mut tilted = c.clone();
     tilted.tool_axis = ToolAxis::Fixed([1.0, 0.0, 0.0]);
