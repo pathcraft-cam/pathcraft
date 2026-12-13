@@ -24,6 +24,7 @@
 #![allow(clippy::result_large_err)]
 
 pub mod actions;
+pub mod align;
 pub mod anchor;
 pub mod arrange;
 pub mod basics;
@@ -860,6 +861,8 @@ mod a11y_tests;
 #[cfg(test)]
 mod action_tests;
 #[cfg(test)]
+mod align_tests;
+#[cfg(test)]
 mod anchor_tests;
 #[cfg(test)]
 mod area_tests;
@@ -883,6 +886,8 @@ mod editor_tests;
 mod empty_state_tests;
 #[cfg(test)]
 mod export_tests;
+#[cfg(test)]
+mod face_selection_tests;
 #[cfg(test)]
 mod failed_view_tests;
 #[cfg(test)]

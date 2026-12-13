@@ -78,24 +78,28 @@ impl Weld {
 }
 
 /// Checks the face counts, merges each shell's vertices ([`Weld`]), checks that every shell is
-/// closed and outward, and returns the mesh in millimetres (`scale`: mm per file unit).
+/// closed and outward, and returns the mesh in millimetres (`scale`: mm per file unit) with
+/// the number of its triangles each face gave, in the faces' order (solids in entity order,
+/// faces in shell order): the faces' triangles follow each other in the mesh in that order.
 pub(super) fn build(
     part: &Part,
     solids: &[SolidMesh],
     scale: f64,
     limits: &Limits,
     cancel: &pathcraft_geom::Cancel,
-) -> Result<Mesh, StepError> {
+) -> Result<(Mesh, Vec<usize>), StepError> {
     let stop = || cancel.check().map_err(|_| StepError::Cancelled);
     check_faces(part, solids)?;
     let mut vertices: Vec<Vec3> = Vec::new();
     let mut triangles: Vec<[u32; 3]> = Vec::new();
+    let mut face_triangles: Vec<usize> = Vec::with_capacity(part.face_count());
     for (solid, meshed) in part.solids.iter().zip(solids) {
         let first_vertex = vertices.len();
         let first_triangle = triangles.len();
         let mut weld = Weld::new();
         for face in meshed.faces.iter().flatten() {
             stop()?;
+            let face_first = triangles.len();
             let mut local = Vec::with_capacity(face.positions.len());
             for p in &face.positions {
                 let v = Vec3::new(p[0], p[1], p[2]) * scale;
@@ -128,6 +132,7 @@ pub(super) fn build(
                 }
                 triangles.push([a, b, c]);
             }
+            face_triangles.push(triangles.len().saturating_sub(face_first));
         }
         let origin = vertices.get(first_vertex).copied();
         let shell_triangles = triangles.get(first_triangle..).unwrap_or_default();
@@ -139,10 +144,11 @@ pub(super) fn build(
         }
     }
     stop()?;
-    Mesh::new(vertices, triangles).map_err(|e| StepError::Malformed {
+    let mesh = Mesh::new(vertices, triangles).map_err(|e| StepError::Malformed {
         id: None,
         message: format!("the tessellation is not a valid mesh: {e}"),
-    })
+    })?;
+    Ok((mesh, face_triangles))
 }
 
 /// Every declared face was meshed with at least one triangle.
