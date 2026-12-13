@@ -6,8 +6,9 @@
 //! `unsupported_axis_mode`.
 //!
 //! **Indexed work** (architecture §12.1). An `Indexed` block changes its tool axis only through
-//! `Item::Reorient`, which the post writes as a rotation on the clearance surface; between
-//! reorientations every move keeps the axis, and arcs lie normal to it. Hints name the
+//! `Item::Reorient`, which the post writes as a rotation on the clearance surface and which
+//! holds where the turn leaves the tip; between reorientations every move keeps the axis, and
+//! arcs lie normal to it. Hints name the
 //! machine's rotary joints (`validate_with_joints`). `Simultaneous` blocks are refused until M7.
 //! [`Program::moved`] carries a program into another frame (the operation frame of an index
 //! position and back).
@@ -93,10 +94,14 @@ pub enum Item {
         mode: LaserMode,
     },
     Move(Move),
-    /// Indexed rotation; starts and ends on the clearance surface.
+    /// Indexed rotation; starts and ends on the clearance surface. `axis` is the tool axis
+    /// after the turn and `to` the tip's position after it, both in the workpiece frame (mm):
+    /// a rotary joint turning alone carries the tip round its axis, so the next move starts
+    /// at `to`.
     Reorient {
         axis: UnitVec3,
         hint: Vec<JointHint>,
+        to: Vec3,
     },
     /// High level; the post emits a canned cycle or expands it to G0/G1.
     Cycle(DrillCycle),
@@ -251,7 +256,6 @@ pub fn validate_with_joints(
     let mut from = start;
     // The pose after a reorientation has no known tip in the workpiece frame (the part turned
     // under it), so the next motion must not be an arc measured from it.
-    let mut reoriented = false;
     let mut tool = false;
     let mut spindle_on = false;
     // A laser item puts the laser in the cutter's place until the next tool change; armed, its
@@ -341,7 +345,7 @@ pub fn validate_with_joints(
                         );
                     }
                 }
-                Item::Reorient { axis, hint } => {
+                Item::Reorient { axis, hint, to } => {
                     if !indexed {
                         err(
                             i,
@@ -359,13 +363,19 @@ pub fn validate_with_joints(
                             code::INVALID_IR,
                             format!("reorientation axis {} is not finite", axis.get()),
                         );
-                    } else {
+                    } else if !to.is_finite() {
+                        err(
+                            i,
+                            code::INVALID_IR,
+                            format!("position {to} after the reorientation is not finite"),
+                        );
                         from = Pose::new(from.p, *axis);
+                    } else {
+                        from = Pose::new(*to, *axis);
                     }
                     for e in check_hints(hint, joints) {
                         err(i, code::INVALID_IR, e);
                     }
-                    reoriented = true;
                 }
                 Item::Move(m) => {
                     match (m.kind, laser_head) {
@@ -396,7 +406,7 @@ pub fn validate_with_joints(
                         }
                     }
                     if indexed {
-                        for e in check_indexed_move(m, from, reoriented, joints) {
+                        for e in check_indexed_move(m, from, joints) {
                             err(i, e.0, e.1);
                         }
                     } else {
@@ -405,7 +415,6 @@ pub fn validate_with_joints(
                         }
                     }
                     from = m.to;
-                    reoriented = false;
                 }
                 Item::Cycle(c) => {
                     if laser_head {
@@ -461,11 +470,10 @@ fn check_move(m: &Move, from: Pose) -> Vec<(&'static str, String)> {
 }
 
 /// A move of an `Indexed` block: the axis of the last reorientation (or the block's start),
-/// hints naming known joints, no arc straight after a reorientation.
+/// hints naming known joints.
 fn check_indexed_move(
     m: &Move,
     from: Pose,
-    reoriented: bool,
     joints: &[&str],
 ) -> Vec<(&'static str, String)> {
     let mut e = Vec::new();
@@ -486,15 +494,6 @@ fn check_indexed_move(
     }
     for h in check_hints(&m.hint, joints) {
         e.push((code::INVALID_IR, h));
-    }
-    if reoriented && matches!(m.shape, Shape::Arc { .. }) {
-        e.push((
-            code::INVALID_IR,
-            "an arc straight after a reorientation (its start is not known in the workpiece \
-             frame)"
-                .to_owned(),
-        ));
-        return e;
     }
     e.extend(check_motion(m, from));
     e
@@ -605,7 +604,8 @@ fn check_cycle(c: &DrillCycle) -> Vec<String> {
 impl Program {
     /// The program carried into another frame by the rigid motion `by`: every position, arc
     /// centre, arc normal and tool axis is mapped, and a drill cycle's heights along the tool
-    /// axis shift by the motion's translation along the (mapped) axis. `start_axis` is the tool
+    /// axis shift by the motion's translation along the (mapped) axis; a reorientation's `to` is
+    /// a position like any other. `start_axis` is the tool
     /// axis before the first item (the setup's start pose). Hints are joint angles, which no
     /// frame changes. A non-finite motion is an error.
     pub fn moved(&self, by: &Iso3, start_axis: UnitVec3) -> Result<Program, IrError> {
@@ -657,11 +657,12 @@ impl Program {
                             hint: m.hint.clone(),
                         })
                     }
-                    Item::Reorient { axis: a, hint } => {
+                    Item::Reorient { axis: a, hint, to } => {
                         axis = *a;
                         Item::Reorient {
                             axis: turn(i, *a)?,
                             hint: hint.clone(),
+                            to: by.point(*to),
                         }
                     }
                     Item::Cycle(c) => {
@@ -822,6 +823,7 @@ mod tests {
         items.push(Item::Reorient {
             axis: UnitVec3::X,
             hint: vec![],
+            to: Vec3::new(0.0, 30.0, 0.0),
         });
         assert_eq!(
             codes(&program(items, AxisMode::Fixed)),
@@ -860,10 +862,11 @@ mod tests {
         }]
     }
 
-    fn reorient(axis: UnitVec3, deg: f64) -> Item {
+    fn reorient(axis: UnitVec3, deg: f64, to: Vec3) -> Item {
         Item::Reorient {
             axis,
             hint: hint(deg),
+            to,
         }
     }
 
@@ -885,7 +888,7 @@ mod tests {
     }
 
     /// Two faces of a part on a 4th axis about X: +Z, then +Y after A = 90 (architecture
-    /// §12.1), and back.
+    /// §12.1), and back. Each turn carries the tip round X: (10, 0, 30) to (10, 30, 0) and back.
     fn two_faces() -> Vec<Item> {
         let mut items = head();
         items.extend([
@@ -893,7 +896,7 @@ mod tests {
             feed(at(0.0, 0.0, 10.0)),
             feed(at(10.0, 0.0, 10.0)),
             rapid(at(10.0, 0.0, 30.0)),
-            reorient(UnitVec3::Y, 90.0),
+            reorient(UnitVec3::Y, 90.0, Vec3::new(10.0, 30.0, 0.0)),
             rapid(y(10.0, 30.0, 0.0)),
             feed(y(10.0, 10.0, 0.0)),
             arc(Vec3::new(15.0, 10.0, 0.0), UnitVec3::Y, y(20.0, 10.0, 0.0)),
@@ -904,7 +907,7 @@ mod tests {
                 to: y(10.0, 30.0, 0.0),
                 hint: hint(90.0),
             }),
-            reorient(UnitVec3::Z, 360.0),
+            reorient(UnitVec3::Z, 360.0, Vec3::new(10.0, 0.0, 30.0)),
             rapid(at(0.0, 0.0, 30.0)),
         ]);
         items
@@ -934,9 +937,18 @@ mod tests {
         let mut items = two_faces();
         items[9] = arc(Vec3::new(15.0, 10.0, 0.0), UnitVec3::Z, y(20.0, 10.0, 0.0));
         assert_eq!(indexed_codes(items), vec!["invalid_ir"]);
-        // An arc straight after a reorientation has no known start.
+        // An arc straight after a reorientation starts at its `to`: the half circle from
+        // (10, 30, 0) about (15, 30, 0) is continuous, one about (16, 30, 0) is not.
         let mut items = two_faces();
         items[7] = arc(Vec3::new(15.0, 30.0, 0.0), UnitVec3::Y, y(20.0, 30.0, 0.0));
+        items[8] = feed(y(20.0, 10.0, 0.0));
+        assert_eq!(indexed_codes(items.clone()), Vec::<&str>::new());
+        items[7] = arc(Vec3::new(16.0, 30.0, 0.0), UnitVec3::Y, y(22.0, 30.0, 0.0));
+        items[8] = feed(y(22.0, 10.0, 0.0));
+        assert_eq!(indexed_codes(items), vec!["invalid_ir"]);
+        // A position after the turn that is not finite.
+        let mut items = two_faces();
+        items[6] = reorient(UnitVec3::Y, 90.0, Vec3::new(10.0, f64::NAN, 0.0));
         assert_eq!(indexed_codes(items), vec!["invalid_ir"]);
         // The axis carries across blocks: a second Indexed block starts at +Y.
         let mut p = program(two_faces()[..8].to_vec(), AxisMode::Indexed);
@@ -977,7 +989,7 @@ mod tests {
         );
         assert_eq!(messages(two_faces(), &["B"]).len(), 3);
         let mut items = two_faces();
-        items[6] = reorient(UnitVec3::Y, f64::NAN);
+        items[6] = reorient(UnitVec3::Y, f64::NAN, Vec3::new(10.0, 30.0, 0.0));
         assert_eq!(
             messages(items, &["A"]),
             vec!["hint NaN for joint A is not finite".to_owned()]
@@ -1006,6 +1018,11 @@ mod tests {
         };
         assert!((first.to.p - Vec3::new(0.0, -25.0, -15.0)).length() < 1e-12);
         assert!(first.to.axis.approx_eq(-UnitVec3::Y, 1e-12));
+        // A reorientation's position after the turn is mapped like any other.
+        let Item::Reorient { to, .. } = &moved.blocks[0].items[6] else {
+            panic!("a reorientation");
+        };
+        assert!((*to - by.point(Vec3::new(10.0, 30.0, 0.0))).length() < 1e-12);
         // A cycle's heights along the axis shift by the translation along the mapped axis:
         // the axis +Z maps to -Y, the translation is (0, 10, -5) - (0, 5, 10) = (0, 5, -15), so
         // by -5.
@@ -1029,6 +1046,22 @@ mod tests {
                     assert!((a.to.p - b.to.p).length() < 1e-9);
                     assert!(a.to.axis.approx_eq(b.to.axis, 1e-12));
                     assert_eq!(a.hint, b.hint);
+                }
+                (
+                    Item::Reorient {
+                        axis: a,
+                        hint: ha,
+                        to: ta,
+                    },
+                    Item::Reorient {
+                        axis: b,
+                        hint: hb,
+                        to: tb,
+                    },
+                ) => {
+                    assert!((*ta - *tb).length() < 1e-9);
+                    assert!(a.approx_eq(*b, 1e-12));
+                    assert_eq!(ha, hb);
                 }
                 (Item::Cycle(a), Item::Cycle(b)) => {
                     assert!((a.r_plane - b.r_plane).abs() < 1e-9);
