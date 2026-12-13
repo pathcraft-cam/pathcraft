@@ -28,15 +28,15 @@ use std::process::Command;
 
 /// The commit of `p3rd1x/pathcraft-corpus` this repository uses. Pins only move forward (the
 /// corpus repository's README, rule 5).
-pub const PIN: &str = "69d369ef78ac53ddb5126eb6d445246791bc2795";
+pub const PIN: &str = "35adead04176172022d5a4f70a5db81fe42e6fef";
 
 /// Where a missing `local/corpus` is cloned from, unless `$PATHCRAFT_CORPUS_URL` names another.
 pub const URL: &str = "https://github.com/p3rd1x/pathcraft-corpus.git";
 
-/// STEP files of the pinned corpus that must import. The M3 criterion is 30 of the 33 files;
-/// this is the floor measured at the pin (32: the one failure, a tessellated model without a
-/// B-rep solid, is an error), and floors only rise (AGENTS.md golden rule 4).
-pub const MIN_IMPORTED: usize = 32;
+/// STEP files of the pinned corpus that must import. The M3 criterion is 30 of the 33 NIST
+/// files; this is the floor measured at the pin (33 of 34: the one failure, a tessellated model
+/// without a B-rep solid, is an error), and floors only rise (AGENTS.md golden rule 4).
+pub const MIN_IMPORTED: usize = 33;
 
 /// No corpus file is read beyond this size (the STEP reader's own cap is the same).
 const MAX_FILE_BYTES: u64 = 256 << 20;

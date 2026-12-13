@@ -308,6 +308,17 @@ fn side_package(side: &str) -> Option<(String, bool)> {
         .cloned()
 }
 
+/// The package a pull request's title names: the title starts with exactly `M<digits>[a-z].<digits>:`
+/// (`^(M\d+[a-z]?\.\d+):`). `None` for anything else, a `chore:` or a `Dn:` title; the title
+/// is untrusted input and nothing else of it is used. A shared change names its package too: it
+/// may be the first pull request of its milestone, and `under way` with nothing done yet is no
+/// error.
+pub fn title_package(title: &str) -> Option<String> {
+    package_id(title)
+        .filter(|(_, _, tail)| tail.starts_with(':'))
+        .map(|(_, id, _)| id)
+}
+
 fn shared_change(title: &str) -> bool {
     title.to_lowercase().contains("shared change")
 }

@@ -49,7 +49,7 @@ usage: cargo xtask <command>
 
 commands:
   ci [--no-deny] [--quick] [--part checks|test|golden|corpus|test-a|test-b|test-c]
-     [--packages <p>[,<p>...]] [--base <sha>]
+     [--packages <p>[,<p>...]] [--base <sha>] [--as-merged <Mn.k>]
                    run every gate below plus fmt, clippy, test and cargo deny; --quick
                    leaves out `cargo test` and verify-corpus and runs golden with 8
                    threads only (D111): CI's pull request check, while the merge queue
@@ -63,7 +63,7 @@ commands:
                    test-c everything else; --packages limits a test part to those packages'
                    tests (the queue passes the selection of `affected`); --base skips the
                    golden gate when nothing between <sha> and HEAD shapes output (the quick
-                   check)
+                   check); --as-merged goes to the docs gate
   affected --base <sha> [--head <sha>]
                    what a change can affect (D111.7), as JSON: the changed workspace packages
                    and their dependents, whether output-shaping code or data changed, and the
@@ -81,7 +81,11 @@ commands:
   attribution      every third-party crate that `cargo metadata` resolves for a release target
                    (the workspace with the gated features, and fuzz/) has a row in
                    ATTRIBUTION.md with the locked version (golden rule 5)
-  docs             status lines, open owner questions and milestone states agree (golden rule 6)
+  docs [--as-merged <Mn.k>]
+                   status lines, open owner questions and milestone states agree (golden
+                   rule 6); a milestone `not started` may have no package done, counting the
+                   pull request's own package as done: --as-merged names it, and on a
+                   GitHub pull request run it is read from the title in $GITHUB_EVENT_PATH
   site [--check]   the docs site from the repository (commands, formats, machines, dialects,
                    docs) written to target/site/; --check builds it in memory only: every
                    internal link and anchor resolves, every command, format, machine, dialect
@@ -157,7 +161,9 @@ fn main() -> ExitCode {
         Some("wasm-check") => workspace_root().and_then(|root| wasm_check(&root)),
         Some("assets") => workspace_root().and_then(|root| assets(&root)),
         Some("attribution") => workspace_root().and_then(|root| attribution(&root)),
-        Some("docs") => workspace_root().and_then(|root| docs(&root)),
+        Some("docs") => {
+            workspace_root().and_then(|root| docs(&root, own_package(&args)?.as_deref()))
+        }
         Some("roadmap") => workspace_root().and_then(|root| roadmap(&root)),
         Some("site") => workspace_root().and_then(|root| site(&root, has(&args, "--check"))),
         Some("golden") => workspace_root().and_then(|root| {
@@ -424,7 +430,35 @@ fn read(root: &Path, path: &str) -> Result<(String, String), String> {
         .map_err(|e| format!("cannot read {path}: {e}"))
 }
 
-fn docs(root: &Path) -> Result<(), String> {
+/// The package of the pull request under check, for the docs gate: `--as-merged <Mn.k>`, or on
+/// a GitHub `pull_request` run the package its title names (`Mn.k: …`, a shared change's too).
+/// `None` for a `chore:` or `Dn:` title, on `main` and in the nightly run (`push`, `schedule`),
+/// and in the merge queue: queue.yml runs on `pull_request_target`, `workflow_run` and
+/// `workflow_dispatch`, and its batch already holds the pull requests' merges, which
+/// `merged_packages` counts.
+fn own_package(args: &[String]) -> Result<Option<String>, String> {
+    if let Some(id) = flag_value(args, "--as-merged")? {
+        return match roadmap::package_id(id) {
+            Some((_, parsed, "")) if parsed == id => Ok(Some(parsed)),
+            _ => Err(format!("--as-merged {id:?} is no package ID (Mn.k)")),
+        };
+    }
+    if std::env::var("GITHUB_EVENT_NAME").ok().as_deref() != Some("pull_request") {
+        return Ok(None);
+    }
+    let path = std::env::var("GITHUB_EVENT_PATH")
+        .map_err(|_| "a pull_request run without $GITHUB_EVENT_PATH".to_owned())?;
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {path}: {e}"))?;
+    Ok(event_package(&text))
+}
+
+/// The package a `pull_request` event's title names.
+fn event_package(event: &str) -> Option<String> {
+    let event: serde_json::Value = serde_json::from_str(event).ok()?;
+    roadmap::title_package(event.get("pull_request")?.get("title")?.as_str()?)
+}
+
+fn docs(root: &Path, own: Option<&str>) -> Result<(), String> {
     let mut names: Vec<String> = std::fs::read_dir(root.join("docs"))
         .map_err(|e| format!("cannot read docs/: {e}"))?
         .filter_map(Result::ok)
@@ -478,7 +512,11 @@ fn docs(root: &Path) -> Result<(), String> {
         detail,
         answered: &answered,
         merged: &merged_packages(root, detail)?,
+        own,
     });
+    if let Some(id) = own {
+        println!("docs: this pull request's {id} counts as done for the milestone states");
+    }
     if errs.is_empty() {
         println!(
             "docs: {} docs, status lines, open questions and milestone states agree",
@@ -1047,6 +1085,7 @@ fn ci_args(args: &[String]) -> Result<(), String> {
         part,
         packages.as_ref(),
         base,
+        own_package(args)?.as_deref(),
     )
 }
 
@@ -1056,6 +1095,7 @@ fn ci(
     part: Option<&str>,
     packages: Option<&BTreeSet<String>>,
     base: Option<&str>,
+    own: Option<&str>,
 ) -> Result<(), String> {
     let (mut gates, mut skipped) = ci_gates(no_deny, quick, part)?;
     let root = workspace_root()?;
@@ -1136,7 +1176,7 @@ fn ci(
             "wasm-check" => wasm_check(&root),
             "assets" => assets(&root),
             "attribution" => attribution(&root),
-            "docs" => docs(&root),
+            "docs" => docs(&root, own),
             "site --check" => site(&root, true),
             "golden" => golden(&root, false, golden_threads(quick)),
             "floors --check" => floors(&root, true, false),
@@ -1905,6 +1945,61 @@ fn floors(root: &Path, check_only: bool, raise: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The docs gate reads the pull request's package from its `pull_request` event.
+    #[test]
+    fn a_pull_request_event_names_its_package() {
+        let event = |title: &str| {
+            serde_json::json!({"action": "synchronize", "pull_request": {"number": 7, "title": title}})
+                .to_string()
+        };
+        assert_eq!(
+            event_package(&event("M2h.11: mesh faces by seed triangle")).as_deref(),
+            Some("M2h.11")
+        );
+        assert_eq!(event_package(&event("M6.4: ik")).as_deref(), Some("M6.4"));
+        // A shared change may be its milestone's first pull request.
+        assert_eq!(
+            event_package(&event(
+                "M2h.14: the waterline's order field (shared change)"
+            ))
+            .as_deref(),
+            Some("M2h.14")
+        );
+        for title in [
+            "chore: roadmap",
+            "D117: round bar",
+            "M2h.14 without a colon",
+            "M2h.14x: not an ID",
+            " M2h.14: leading space",
+            "m2h.14: lower case",
+            "M2H.14: capital letter",
+            "M2hh.14: two letters",
+            "M2h.: no number",
+            "[M2h.14]: brackets",
+        ] {
+            assert_eq!(event_package(&event(title)), None, "{title}");
+        }
+        assert_eq!(event_package("{}"), None);
+        assert_eq!(event_package("not json"), None);
+        assert_eq!(event_package(r#"{"pull_request": {"title": 3}}"#), None);
+    }
+
+    #[test]
+    fn as_merged_takes_a_package_id_only() {
+        let args = |v: &[&str]| -> Vec<String> { v.iter().map(|s| (*s).to_owned()).collect() };
+        assert_eq!(
+            own_package(&args(&["docs", "--as-merged", "M2h.11"])),
+            Ok(Some("M2h.11".to_owned()))
+        );
+        for bad in ["M2h", "M2h.11:", "x", "M2h.11a"] {
+            assert!(
+                own_package(&args(&["docs", "--as-merged", bad])).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(own_package(&args(&["docs", "--as-merged"])).is_err());
+    }
 
     /// The `test` gate leaves out exactly the golden tests, which the `golden` gate runs.
     #[test]

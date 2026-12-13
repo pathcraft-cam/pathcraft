@@ -377,3 +377,21 @@ fn the_default_spacing_reaches_every_point_of_a_curved_region_within_half_the_sp
         );
     }
 }
+
+/// An indexed laser operation is `unsupported_axis_mode` (M6.11): a laser's context is never
+/// resolved in an operation frame, so it is never burnt as +Z.
+#[test]
+fn an_indexed_laser_operation_is_unsupported() {
+    let mut c = ctx(vec![rect(-10.0, -10.0, 10.0, 10.0)]);
+    c.tool_axis = ToolAxis::Indexed {
+        joints: [("A".to_owned(), 90.0)].into(),
+    };
+    let e = laser_axis(&c).unwrap_err();
+    assert_eq!(
+        (e.code, e.pointer.as_str()),
+        (
+            code::UNSUPPORTED_AXIS_MODE,
+            "/setups/0/operations/0/tool_axis/indexed"
+        )
+    );
+}

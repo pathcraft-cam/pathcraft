@@ -847,6 +847,8 @@ fn empty_metrics(cell: f64) -> Metrics {
         tol_leftover_mm: 0.0,
         tessellation_tol_mm: None,
         ignored_leftover_area_mm2: 0.0,
+        unselected_leftover_area_mm2: 0.0,
+        unselected_leftover_max_mm: 0.0,
         achievable_surface: false,
         achievable_skipped_cells: 0,
         scallop_mm: None,
@@ -1084,6 +1086,27 @@ impl<'a> Run<'a> {
                 ),
             );
             ok = false;
+        }
+        if let Some(mask) = &e.target_triangles {
+            let n = input.part.triangle_count();
+            if mask.len() != n {
+                bad(
+                    col,
+                    format!(
+                        "the target triangles name {} triangles, the part has {n}",
+                        mask.len()
+                    ),
+                );
+                ok = false;
+            } else if !mask.iter().any(|&t| t) {
+                bad(
+                    col,
+                    "the target triangles name none of the part's triangles: nothing would be \
+                     judged for leftover"
+                        .to_owned(),
+                );
+                ok = false;
+            }
         }
         if !input.start.is_finite() {
             bad(col, "start position is not finite".to_owned());
@@ -2934,6 +2957,15 @@ impl<'a> Run<'a> {
                 }
             }
         }
+        // The target faces (M2h.13): leftover nearer a face the job does not ask for is
+        // `unselected_leftover`, a metric, and leaves the coverage share. Built only when
+        // there is leftover to attribute; the input check has matched the mask to the part.
+        let targets = match &e.target_triangles {
+            Some(m) if !high.is_empty() && m.len() == self.input.part.triangle_count() => Some(
+                crate::targets::Targets::new(&self.input.part, m, self.tol.gouge_mm),
+            ),
+            _ => None,
+        };
         // Leftover mask: 0 none, 1 unexpected, 2 inside an ignore region; plus excess.
         let mut mask = vec![0u8; g.cells()];
         let mut excess = vec![0f32; g.cells()];
@@ -2960,6 +2992,17 @@ impl<'a> Run<'a> {
             // top, the excess of unexpected leftover is measured from that top.
             let (x, y) = (g.cx(i), g.cy(j));
             let ignored = e.ignore_regions.iter().any(|r| r.excuses(x, y, h, slack));
+            if !ignored
+                && targets
+                    .as_ref()
+                    .is_some_and(|tg| tg.excuses(Vec3::new(x, y, h)))
+            {
+                total = total.saturating_sub(1);
+                met.unselected_leftover_area_mm2 += area;
+                met.unselected_leftover_max_mm =
+                    met.unselected_leftover_max_mm.max(normal(k, h - t));
+                continue;
+            }
             let t = if ignored {
                 t
             } else {

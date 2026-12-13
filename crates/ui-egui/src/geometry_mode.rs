@@ -51,13 +51,15 @@
 //!
 //! **Faces (M2h.11).** An operation that reads faces (a waterline,
 //! `view3d::filter::usable_by`) chooses faces of its 3D part the same way: the mode's part is
-//! the solid, its indices are the solid's faces as `view.scene` gives them (a STEP part's
-//! B-rep faces; a mesh has none, and *Select geometry* says so), a click on a face adds or
-//! removes it, and the chosen faces are filled in the view where they face the eye. A face is
+//! the solid, its faces are the solid's faces as `view.scene` gives them (a STEP part's
+//! B-rep faces; a mesh's planar faces, without the facets of curved surfaces, and a mesh with
+//! none makes *Select geometry* say so), a click on a face adds or removes it, and the chosen faces are filled in the view where they face the eye. A face is
 //! picked where the ray through the pointer meets the solid first, so the faces behind are
 //! reached by orbiting, never through the part or another part. *All of the part* starts with
 //! no face chosen (faces are added, not taken away from all of them). *Done* writes the
-//! Selection *Faces* with the chosen ones and, kept with them and never shown, the part file
+//! Selection *Faces* with the chosen ones (a STEP face by its index, a mesh face by its first
+//! triangle, the entries `geometry.select.faces` takes) and, kept with them and never shown,
+//! the part file
 //! they count in (`geometry.faces_sha256`, the scene's `faces_sha256`); faces the form holds
 //! from another file are not started with, and the banner says the choice replaces them. No
 //! cut region is shaded: no operation cuts by its faces yet.
@@ -286,9 +288,9 @@ impl Shell {
             let count = scene.map_or(0, |s| s.face_count(&part));
             return match (count, scene) {
                 (0, Some(s)) if s.has_solid(&part) => Err(format!(
-                    "{part} has no faces to choose: it is a mesh (STL or 3MF), which states \
-                     none. The operation works on the whole part; a STEP file of the part has \
-                     faces"
+                    "{part} has no faces to choose: it is a mesh (STL or 3MF) without a planar \
+                     face, and the facets of curved surfaces are not offered. The operation \
+                     works on the whole part; a STEP file of the part has its faces"
                 )),
                 (0, Some(s)) if s.drawing(&part).is_some() => Err(format!(
                     "{part} is a 2D drawing: faces are chosen on a 3D part (a STEP file)"
@@ -355,9 +357,12 @@ impl Shell {
         } else {
             None
         };
-        let (start, replaces) = match &faces {
-            Some(sha) => start_of_faces(form, count, sha),
-            None => start_of(form, count),
+        let (start, replaces) = match (&faces, self.view.pick_scene()) {
+            (Some(sha), Some(scene)) => {
+                start_of_faces(form, sha, |entry| scene.face_named(&part, entry))
+            }
+            (Some(_), None) => return,
+            (None, _) => start_of(form, count),
         };
         // A whole part's faces are not all chosen to start with: the faces are added.
         let from_all = faces.is_none()
@@ -409,12 +414,28 @@ impl Shell {
             return;
         };
         if let Some(sha) = &m.faces {
-            // The faces with the file they count in, which goes wherever they go.
+            // The faces with the file they count in, which goes wherever they go; a mesh
+            // part's face is recorded by its first triangle (M2h.11).
+            let Some(scene) = self.view.pick_scene() else {
+                return;
+            };
+            let Some(mut entries) = m
+                .chosen
+                .iter()
+                .map(|&f| scene.face_entry(&m.part, f))
+                .collect::<Option<Vec<usize>>>()
+            else {
+                return;
+            };
+            entries.sort_unstable();
+            let Some(form) = self.ws.forms.get_mut(&m.form) else {
+                return;
+            };
             form.values
                 .insert(SELECT_CHOICE.to_owned(), "faces".to_owned());
             form.values.insert(
                 SELECT_FACES.to_owned(),
-                crate::labels::contour_list(&m.chosen),
+                crate::labels::contour_list(&entries),
             );
             form.values.insert(FACES_FILE.to_owned(), sha.clone());
         } else if m.from_all && m.chosen.len() == m.count {
@@ -745,11 +766,16 @@ fn reads_faces(op: &Value) -> bool {
     crate::view3d::filter::usable_by(&crate::editors::op_kind(op)).contains(PickKind::Face)
 }
 
-/// What the mode starts with for a form over a solid of `count` faces whose file is `sha256`:
-/// its faces when they were chosen in that file; none for *All of the part* (faces are added
+/// What the mode starts with for a form over a solid whose file is `sha256` and whose faces
+/// the selection's entries name through `named` (an index, or a mesh face's triangle): its
+/// faces when they were chosen in that file; none for *All of the part* (faces are added
 /// to an empty choice), and none for faces chosen in another file, which the choice then
 /// replaces (named): their numbers say nothing in this file.
-fn start_of_faces(form: &Form, count: usize, sha256: &str) -> (Vec<usize>, Option<String>) {
+fn start_of_faces(
+    form: &Form,
+    sha256: &str,
+    named: impl Fn(usize) -> Option<usize>,
+) -> (Vec<usize>, Option<String>) {
     let text = |k: &str| form.values.get(k).map_or("", |s| s.trim());
     if text(SELECT_CHOICE) != "faces" {
         return (Vec::new(), None);
@@ -763,7 +789,7 @@ fn start_of_faces(form: &Form, count: usize, sha256: &str) -> (Vec<usize>, Optio
     let mut c: Vec<usize> = shown_curves(text(SELECT_FACES))
         .unwrap_or_default()
         .into_iter()
-        .filter(|&i| i < count)
+        .filter_map(named)
         .collect();
     c.sort_unstable();
     c.dedup();

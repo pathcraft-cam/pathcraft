@@ -278,7 +278,7 @@ fn the_oracle_is_given_the_tools_a_program_can_call() {
     assert_eq!(loaded.job.tools.len(), 4);
     let mut d = Vec::new();
     let parts = crate::pipeline::load_parts(&ctx, &loaded, &mut d).unwrap();
-    let c = crate::pipeline::setup_context(&loaded, 0, &parts).unwrap();
+    let c = crate::pipeline::setup_context(&loaded, None, 0, &parts).unwrap();
     let m = ctx.machines.get("generic-grbl-300x300").unwrap().clone();
     let start = pathcraft_geom::Pose::new(
         pathcraft_geom::Vec3::new(0.0, 0.0, 30.0),
