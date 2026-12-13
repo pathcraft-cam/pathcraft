@@ -182,7 +182,7 @@ pub(crate) fn material_text(m: &Value) -> String {
             })
             .unwrap_or_default(),
         // A feed preset without a material: the tool's default (M2h.1).
-        Value::Null => "default (any material)".to_owned(),
+        Value::Null => fields::DEFAULT_PRESET.to_owned(),
         _ => String::new(),
     }
 }
@@ -297,7 +297,11 @@ pub(crate) fn tool_defaults(
         Some(id) => (format!("library tool {id}"), format!("Library tool {id}")),
         None => (tool.to_owned(), format!("Tool {tool}")),
     };
-    let Some((p, how)) = preset_for_material(&entry, material) else {
+    // The preset by the closest material (M2h.2), else the tool's default (M2h.3).
+    let found = preset_for_material(&entry, material)
+        .map(|(p, how)| (p, Some(how)))
+        .or_else(|| default_preset(&entry).map(|p| (p, None)));
+    let Some((p, how)) = found else {
         return Defaults {
             missing: Some(format!(
                 "{title} has no feed preset for {what}: type the feeds, or add a preset \
@@ -316,9 +320,10 @@ pub(crate) fn tool_defaults(
     } else {
         String::new()
     };
-    // The preset taken, by its own material: the stock's, or the closest the tool has.
+    // The preset taken, by its own material: the stock's, the closest the tool has, or the
+    // tool's default.
     let taken = material_text(&p["material"]);
-    let info = (how == MaterialMatch::OtherKind).then(|| {
+    let info = (how == Some(MaterialMatch::OtherKind)).then(|| {
         let (class, kind) = class_and_kind(material).unwrap_or(("", None));
         let lacks = match kind {
             Some(_) => format!("for {what} nor for {class} of any kind"),
@@ -329,12 +334,24 @@ pub(crate) fn tool_defaults(
              it has. Check the feeds, or add a preset for {what} to the tool"
         )
     });
+    let source = match how {
+        Some(_) => format!("from {tool}'s preset for {taken}{demo}"),
+        None => format!("from {tool}'s default{demo}"),
+    };
     Defaults {
         values,
-        source: format!("from {tool}'s preset for {taken}{demo}"),
+        source,
         missing: None,
         info,
     }
+}
+
+/// A tool's default preset: the one without a material (M2h.1; at most one, `Job::validate`).
+pub(crate) fn default_preset(tool: &Value) -> Option<&Value> {
+    tool["presets"]
+        .as_array()?
+        .iter()
+        .find(|p| p.get("material").is_none_or(Value::is_null))
 }
 
 /// The form's keys a feed preset fills for an operation of `kind`, each with the preset's
