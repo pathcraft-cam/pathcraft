@@ -297,6 +297,15 @@ pub const HIDE_PROPERTIES: &str = "Hide Properties of ";
 pub const SHOW_PROPERTIES: &str = "Show Properties of ";
 pub const HIDE_SETUP: &str = "Hide Setup ";
 pub const SHOW_SETUP: &str = "Show Setup ";
+/// The job tree's *Toolpath display* group (M2h.10): one row per move class the 3D view's
+/// toolpath has, each with an eye; the group's eye hides every class.
+pub const DISPLAY: &str = "Toolpath display";
+/// The eyes on *Toolpath display* and on its move classes (M2h.10): "Hide Toolpath display",
+/// "Hide moves Rapid", "Show moves Rapid".
+pub const HIDE_DISPLAY: &str = "Hide Toolpath display";
+pub const SHOW_DISPLAY: &str = "Show Toolpath display";
+pub const HIDE_CLASS: &str = "Hide moves ";
+pub const SHOW_CLASS: &str = "Show moves ";
 /// Every eye's label start, hiding and showing: view state, no command.
 pub const EYES: &[&str] = &[
     HIDE_OP,
@@ -313,6 +322,10 @@ pub const EYES: &[&str] = &[
     SHOW_PROPERTIES,
     HIDE_SETUP,
     SHOW_SETUP,
+    HIDE_DISPLAY,
+    SHOW_DISPLAY,
+    HIDE_CLASS,
+    SHOW_CLASS,
 ];
 /// What a switched-off operation's status means (M2d.4), in its row's tooltip.
 pub(crate) const OP_DISABLED: &str = "Not calculated and not in the program; its stock is left \
@@ -328,6 +341,8 @@ pub enum EyeKind {
     Part,
     Stock,
     Group,
+    /// A move class of the toolpath (M2h.10).
+    Class,
 }
 
 /// The eye of `node`'s row while it is `hidden` by its own eye: the start of its label by what
@@ -349,6 +364,13 @@ pub fn eye_label(node: &Selection, hidden: bool) -> Option<(&'static str, String
             (HIDE_PROPERTIES, SHOW_PROPERTIES, s.clone(), EyeKind::Group)
         }
         Selection::Setup(s) => (HIDE_SETUP, SHOW_SETUP, s.clone(), EyeKind::Group),
+        Selection::Display => (HIDE_DISPLAY, SHOW_DISPLAY, String::new(), EyeKind::Group),
+        Selection::MoveClass(c) => (
+            HIDE_CLASS,
+            SHOW_CLASS,
+            crate::view3d::class_label(*c).to_owned(),
+            EyeKind::Class,
+        ),
         _ => return None,
     };
     Some((if hidden { show } else { hide }, name, kind))
@@ -533,6 +555,7 @@ pub const ROW_LABELS: &[&str] = &[
     "Operation ",
     NEW_OPERATION,
     "Program of ",
+    DISPLAY,
 ];
 
 /// The label of the properties group that holds the row labelled `label` (M2c.6), for a row
@@ -550,6 +573,9 @@ pub fn is_tree_label(label: &str) -> bool {
     label.starts_with(FOLD)
         || label.starts_with(UNFOLD)
         || ROW_LABELS.iter().any(|p| label.starts_with(p))
+        || pathcraft_engine::preview::MoveClass::ALL
+            .iter()
+            .any(|c| label.strip_suffix(" moves") == Some(crate::view3d::class_label(*c)))
 }
 
 /// The label of the row of `node` ("Setup top"; the Job's for [`Selection::None`], M2f.3).
@@ -569,6 +595,8 @@ pub fn label(node: &Selection) -> Option<String> {
         Selection::Op(id) => format!("Operation {id}"),
         Selection::NewOp(_) => NEW_OPERATION.to_owned(),
         Selection::Program(id) => format!("Program of {id}"),
+        Selection::Display => DISPLAY.to_owned(),
+        Selection::MoveClass(c) => format!("{} moves", crate::view3d::class_label(*c)),
         Selection::Todo(t) => t.label(),
         // The nesting editor (M5.20) is opened from the ribbon and has no row.
         Selection::Nest(_) => return None,
@@ -1086,6 +1114,7 @@ impl Shell {
         };
         match node {
             Selection::Tool(_) | Selection::NewTool => vec![TOOLS.to_owned()],
+            Selection::MoveClass(_) => vec![DISPLAY.to_owned()],
             Selection::Part(_) => vec![PARTS.to_owned()],
             Selection::SetupItem(s, _) => setup(s, Some(SetupGroup::Properties)),
             Selection::Group(s, _) | Selection::Program(s) => setup(s, None),
@@ -1100,6 +1129,7 @@ impl Shell {
                 Some(s) => setup(s, Some(SetupGroup::Operations)),
                 None => Vec::new(),
             },
+            Selection::Display => Vec::new(),
             Selection::None
             | Selection::Machine
             | Selection::Tools
@@ -1454,6 +1484,46 @@ impl Shell {
         }
         if let Some(i) = todo(&|t| *t == Todo::Setup) {
             rows.push(Row::todo(0, i));
+        }
+        // Toolpath display (M2h.10): the move classes the 3D view's toolpath has, each with
+        // its eye, under a group whose eye hides them all. Without a toolpath shown, none.
+        if let crate::view3d::ViewState::Ready(l) = self.view.state() {
+            let classes: Vec<_> = l.totals.iter().filter(|t| t.segments > 0).collect();
+            if !classes.is_empty() {
+                let mut g = Row::new(0, Selection::Display, Icon::Shown, DISPLAY)
+                    .value(count(classes.len(), "kind of move"))
+                    .heading();
+                g.tooltip = Some(
+                    "The kinds of move the 3D view draws the toolpath with, each in its \
+                     colour; their eyes hide or show them (view only)"
+                        .to_owned(),
+                );
+                let open = fold(&mut g, true);
+                rows.push(g);
+                if open {
+                    let u = self.units();
+                    for t in classes {
+                        let mut r = Row::new(
+                            1,
+                            Selection::MoveClass(t.class),
+                            Icon::Operation,
+                            crate::view3d::class_label(t.class),
+                        )
+                        .value(format!(
+                            "{}, {}",
+                            count(t.segments, "segment"),
+                            u.len(t.length)
+                        ));
+                        r.tooltip = Some(format!(
+                            "{} moves of the toolpath: {} segments, {} long",
+                            crate::view3d::class_label(t.class),
+                            t.segments,
+                            u.len(t.length)
+                        ));
+                        rows.push(r);
+                    }
+                }
+            }
         }
         // The eyes (M2g.2): each row's own, and the group above it that hides it in the view.
         for r in &mut rows {
@@ -2030,6 +2100,10 @@ fn row_ui(ui: &mut Ui, row: &Row, look: &RowLook<'_>) -> RowEvents {
                 "Hidden in the 3D view with everything under it: click to show again what \
                  their own eyes show"
             }
+            (EyeKind::Class, false) => {
+                "Hides these moves of the toolpath in the 3D view; the program stays as it is"
+            }
+            (EyeKind::Class, true) => "Hidden in the 3D view: click to show these moves again",
         };
         let what = crate::actions::with_shortcut(ui.ctx(), what, start);
         let by = match &row.hidden_by {

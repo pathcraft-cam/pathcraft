@@ -267,7 +267,7 @@ Job { schema: "pathcraft.job/1", $schema }
           │        | vcarve | thread | dropcutter | waterline | zlevel | laser_line
           │        | laser_fill
           ├─ geometry: { part, select: all | faces | edges | curves | regions,
-          │             overlaps: refuse | join, text }
+          │             faces_sha256, overlaps: refuse | join, text }
           ├─ feeds: { rpm, cut, plunge, ramp, lead }   # mm/min
           ├─ heights: { top, bottom, step_down, allowance_xy, allowance_z }
           │                                        # overrides along the tool axis
@@ -367,7 +367,8 @@ error. Rotary workholding requires it mounted.
 
 **References and unsupported values.** A reference to a missing tool, part or machine is
 `unknown_reference`. Values a build does not implement yet (STEP parts without the `step`
-feature, face and edge selections, stock from a mesh) are `unsupported`. A part is referenced by
+feature, edge selections, face selections for an operation that does not read faces, stock from
+a mesh) are `unsupported`. A part is referenced by
 path (relative to the job file) and sha256: a mismatched hash (`part_changed`) is a warning when
 reading a job and an error when generating or running it.
 
@@ -378,7 +379,8 @@ touches nothing else; the variant extends `pathcraft.job/1` (D27).
 vcarve, thread, laser_line, laser_fill) read the curves of a drawing (DXF or SVG), so their part
 must be one; the 3D operations (zlevel, waterline, dropcutter)
 machine a 3D part (STL, STEP or 3MF), the whole of it (`select` `all`; a drawing is
-`unsupported` at `geometry/part`). With several parts in the job, `geometry.part` names the
+`unsupported` at `geometry/part`) or, for the waterline, faces of it ("Face selections"
+below). With several parts in the job, `geometry.part` names the
 part. `select` is `all`, `curves` (indices over every curve of the file, closed and open, in the
 order they start in the file) or `regions` (indices over the regions the closed curves nest
 into, even-odd, in the order of their outer curves). The strategies (`strategy::planar`) and the
@@ -391,6 +393,32 @@ places (the first 20), each at a `curves` location: the curves' indices and the 
 workpiece frame. With a `regions` selection whose numbering does not depend on the crossing
 curves, the diagnostic `select_outer_curves` names the outer curves of the selected regions; a
 front end may offer them, and nothing selects them for the user.
+
+**Face selections (M2h.11).** `select: { "faces": [...] }` names faces of a 3D part by index,
+from 0, in any order, none twice. The faces are those the part's file states: a STEP part's
+B-rep faces, its solids in the order of the file's entity names and each solid's faces in the
+order of its shell (`import::step`, `StepReport::face_triangles`; each face is a run of the
+mesh's triangles, which a placement keeps). The order is read from the file and does not depend
+on the tessellation. A mesh part (STL, 3MF) states no faces and has none
+(`engine::faces::mesh_faces` is where a finder of its planar faces would plug in).
+
+A face is known by its index alone, so the selection records the file the indices count in:
+`geometry.faces_sha256`, the SHA-256 of the part file when the faces were chosen (additive,
+D27), required with `faces` and refused beside any other selection. **A selection is never
+counted in another file.** When `faces_sha256` differs from the part's `source.sha256`, the
+job is invalid with `selection_stale` at the selection, until the faces are chosen again or the
+selection is `all`; and a part file whose content is not the recorded one is `part_changed`
+before any face is looked up. Reading the same file again gives the same faces, whatever the
+part's transform. The check is on the file, not on a face's shape: a changed file invalidates
+every face selection on it, and a change of the tessellation invalidates none.
+
+Only an operation that reads faces takes the selection (`OpKind::reads_faces`: the waterline);
+every other operation returns `unsupported` at `geometry/select`, naming itself. Before
+planning, the engine checks every index against the part's faces (`engine::faces`): a face the
+part does not have, or any face of a part without faces, is `invalid_job` at the index. A
+selection over a part with several instances in the setup is `unsupported`, as every index
+selection is. `view.scene` gives a solid's `face_triangles` and `faces_sha256`, from which a
+front end picks faces and records their file.
 
 **Overlapping curves (D97).** That refusal is `geometry.overlaps` `refuse`, the default. With
 `overlaps: "join"` (additive, D27; not yet implemented: the job's validation refuses it as
@@ -1867,9 +1895,11 @@ a Program's inspector shows its state, its files and, while export is locked, wh
 result of its setup, so its inspector changes nothing (`editors/nodes.rs`, `export_tests.rs`). A
 part's inspector holds what describes the part, its pose typed (position and rotation) and the
 anchor they are typed for (D87, §3): its *Position* is the anchor's, its rotation turns about it, and
-a new anchor, one `job.edit`, never moves the part (`anchor.rs`). The tools that place it act on the
-selected part from the Geometry tab (*Place* on the stock, *Arrange*, *Lay flat*, *Move / turn*),
-disabled with the reason without one (`placement.rs`, `arrange.rs`); they leave the anchor alone. What
+a new anchor, one `job.edit`, never moves the part (`anchor.rs`). Its *Align with stock* puts the
+anchor on the same point of the stock's box (a drawing's plane on its top), one `part.transform`
+(`align.rs`). The tools that arrange it act on the selected part from the Geometry tab (*Arrange*:
+*Align*, which opens the part's inspector at *Align with stock*, *Lay flat*, *Move / turn*),
+disabled with the reason without one (`arrange.rs`); they leave the anchor alone. What
 a field, a heading or a group is for is in its tooltip and description (a field's hint first in its
 label's tooltip), and only errors, warnings and states (out of date, switched off, linked or
 changed, unsaved) are lines of their own (`form.rs`, `ribbon_tests.rs`).
@@ -1885,7 +1915,10 @@ listed in the Messages tab, and nothing is sent while there is one; leaving a fi
 check once per change, sending nothing. An existing item is deleted in the job tree, never in its
 editor. A required field is never hidden under "Advanced", and a collapsed section opens while a
 field in it is marked. Defaults are never made up: a new operation's feeds, step down and stepover
-come from its tool's preset for the stock's material, saying so, or stay empty and required; an
+come from its tool's preset for the stock's material, saying so, or stay empty and required. The
+preset is the closest one (M2h.2, `editors::preset_for_material`, for the new operation and the
+library's feeds alike): the material's own, else one of its class (a plastic, a wood) without a
+kind, else one of its class with another kind, which a note names; never another class. An
 empty field shows the default it stands for (tested against the strategies' constants and the job
 crate's). Enums show in words (`labels.rs`, each table tested against the job schema so no variant
 shows raw); the values written stay the format's. The tool axis is shown from the operation's own
@@ -1978,18 +2011,22 @@ Outside the geometry mode nothing filters what a click and the hover pick: the p
 The selection filter (owner, 2026-12-06) lives in the geometry mode: its banner shows one chip per
 kind of `view3d::filter::PickKind` the operation can use (a drill's circles and contours; circles
 are the drawing's full circles as `view.scene`'s `curve_circles` marks them, the ones drill
-drills), all on at the start of each choosing, none with one usable kind; a chip switched off
+drills; a waterline's faces of its 3D part, §3 "Face selections"), all on at the start of each choosing, none with one usable kind; a chip switched off
 leaves its kind out of the click, the hover and the keyboard
 (`view3d/filter.rs`). An operation's geometry is never typed: *Select geometry* in its editor starts
-a selection mode in which a click on a contour of its part adds or removes it, and the mode's *Done*
-puts the choice into the editor's form, which the editor's *Apply* sends as one edit, one undo step;
+a selection mode in which a click on a contour of its part adds or removes it (for an operation
+that reads faces, a click on a face of its solid, picked where the ray through the pointer meets
+the solid first), and the mode's *Done*
+puts the choice into the editor's form (faces with the file they count in), which the editor's *Apply* sends as one edit, one undo step;
 the mode itself changes nothing. While it is on, the area the operation would cut with the contours
 chosen is shaded under them, read with `op.region` once per change of the choice, never every frame
 (`geometry_mode.rs`). **A part is arranged only by `part.transform`** (`arrange.rs`): the
-*Arrange* buttons, *Lay flat* (a click on a facet of the part's convex hull it rests on turns
-it down, `lay_flat.rs`, `view3d/face.rs`, `mesh/src/hull.rs`) and *Move / turn* (handles
-dragged in the view under a ghost of the result, sent on *Done*, `move_turn.rs`,
-`view3d/handles.rs`) each send steps in the frame the view shows, never a matrix,
+*Arrange* buttons, *Align with stock* (`align.rs`), *Lay flat* (a click on a facet of the
+part's convex hull or a planar face of its own, never a curved face, turns it down; the faces
+it rests on are recommended, every other is offered with its reason, M2h.8; `lay_flat.rs`,
+`view3d/face.rs`, `mesh/src/lay.rs`) and *Move / turn* (handles dragged in the view under a
+ghost of the result, sent on *Done*, `move_turn.rs`, `view3d/handles.rs`) each send steps in the
+frame the view shows, never a matrix,
 as one `part.transform`, one undo step. **Copies are placed only by `job.nest`** (`nest.rs`):
 the Geometry tab's *Nest parts…* opens the active setup's nesting editor in the inspector
 (copies and turns per part, the gap, attempts, seed), whose *Nest* is one `job.nest`, one undo
@@ -2171,7 +2208,7 @@ milestones add implementations, not file-format migrations.
 | Post (§6) | `rotary` dialect table, `deg` decimals, feed conversion | no rotary words | M6: rotary output, joint-space subdivision. M7: inverse-time feed |
 | G-code parser (§7) | joint-space events with A/B/C, `G93` | parsed; the oracle rejects axes the machine lacks | — |
 | Oracle (§8) | `kinematics` input, own FK, pose-based `StockModel::sweep` | FK runs (identity); `Heightmap` and v1's `TriDexel` (box stock, D90) reject axis ≠ +Z | M6: `TriDexel` for cylinder stock and any fixed axis, rotary rapid envelope, holder and shank collision |
-| Tool (§3) | holder stack, `gauge_length` | clearance warnings only | holder collision checks once the axis tilts |
+| Tool (§3) | holder stack, `gauge_length` | clearance warnings only | M6: holder collision checks on rotary setups (M6.9) and on table setups (M6.21, D118) |
 | Strategy trait | matches the operation's whole `ToolAxis` (`strategy::fixed_axis`), works in the workpiece frame | `Fixed(+Z)` | M6: indexed = the 3-axis strategies in a rotated frame. M7: wrapped strategies on an unrolled cylinder |
 | Strategy output (§3) | `Toolpath { axis, chains }`, one fixed axis per toolpath | axis +Z | M6: one `Toolpath` per index position. M7: a `Pose`-based chain type for simultaneous work |
 
@@ -2299,7 +2336,10 @@ generator it judges (D33):
 * rapids on a cylinder: a rapid that turns a rotary joint or crosses the part with any point
   of the tool inside the clearance cylinder is a `block` finding at its line;
 * shank and holder: the holder stack of the tool data as a solid of revolution above the
-  stickout, against stock, part and fixtures at every pose;
+  stickout, against stock, part and fixtures at every pose; on table setups too, on the
+  heightmap, in its own package after the rotary one (D118: golden rule 1, a holder wider than
+  the shank is checked on every setup; its own package because it changes corpus verdicts,
+  each reviewed);
 * M7: the swept volume of a move whose tool axis turns, the rotary feed limits, the tip speed
   of every move (inverse time included) and the reconstructed pose path in its result, which
   engine tests compare with the IR (the oracle never reads the IR).
