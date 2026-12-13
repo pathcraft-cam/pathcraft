@@ -1113,7 +1113,7 @@
       "type": "object",
       "properties": {
         "faces_sha256": {
-          "description": "With a `faces` selection, the part file its indices count in: the lower-case hex\nSHA-256 of the file when the faces were chosen (`parts[].source.sha256` then). Required\nwith `faces` and unset otherwise. A face is known by its index alone, which says\nnothing once the file is another one: when this differs from the part's `sha256`, the\nselection is refused (`selection_stale`) until the faces are chosen again, never\ncounted in the new file. Default: none.",
+          "description": "With a `faces` selection, the part file its indices count in: the lower-case hex\nSHA-256 of the file when the faces were chosen (`parts[].source.sha256` then). Required\nwith `faces` and unset otherwise. A face is known by its index (or a mesh's by one of\nits triangles) alone, which says nothing once the file is another one: when this\ndiffers from the part's `sha256`, the selection is refused (`selection_stale`) until\nthe faces are chosen again, never counted in the new file. Default: none.",
           "type": [
             "string",
             "null"
@@ -2460,7 +2460,7 @@
           ]
         },
         {
-          "description": "Faces of a 3D part by index, from 0 (architecture §3 \"Face selections\"): a STEP part's\nB-rep faces, its solids in the order of the file's entity names and each solid's faces\nin the order of its shell; an STL or 3MF part has none. With it,\n`geometry.faces_sha256` names the file the indices count in. Only an operation that\nreads faces takes it ([`OpKind::reads_faces`]).",
+          "description": "Faces of a 3D part (architecture §3 \"Face selections\"). For a STEP part the entries are\nface indices, from 0: its B-rep faces, its solids in the order of the file's entity names\nand each solid's faces in the order of its shell. For an STL or 3MF part the entries are\ntriangle indices, from 0 in the file's order: each names the planar face that holds that\ntriangle (any triangle of it, each face once; the facets of curved surfaces are none).\nWith it, `geometry.faces_sha256` names the file the entries count in. Only an operation that\nreads faces takes it ([`OpKind::reads_faces`]).",
           "type": "object",
           "properties": {
             "faces": {

@@ -1,8 +1,8 @@
 //! M2h.11 through the headless harness: a waterline's *Select geometry* chooses faces of its
 //! STEP part in the 3D view. A click on a face adds or removes it, the keyboard does the same,
 //! *Done* puts the faces into the editor's form with the file they count in and *Apply* sends
-//! one command; *All of the part* takes the file with it; a mesh part offers no faces and the
-//! button says why.
+//! one command; *All of the part* takes the file with it. A mesh part offers its planar faces,
+//! each recorded by its first triangle; a mesh without one offers none and the button says why.
 
 use crate::Selection;
 use crate::Shell;
@@ -265,12 +265,107 @@ fn cancel_keeps_the_form() {
     assert_eq!(geometry(s.h), json!({ "select": "all" }));
 }
 
-/// A mesh states no faces: the button is there and says why it cannot start; the operation
-/// works on the whole part.
+/// A mesh part offers its planar faces (M2h.11): a click on the corpus block's top chooses it,
+/// *Done* records it by its first triangle with the file, *Apply* sends it, the engine takes
+/// it, and the mode starts again with that face chosen, from any triangle of it.
 #[test]
-fn a_mesh_part_offers_no_faces_and_says_why() {
+fn a_mesh_parts_planar_face_is_recorded_by_its_first_triangle() {
     let stl = include_bytes!("../../../corpus/01-block/part.stl");
+    let hash = sha256::hex(stl);
     let mut h = open("part.stl", "stl", stl);
+    Script::new(&mut h).click("Operation finish");
+    let mut s = Script::new(&mut h);
+    s.click(SELECT_GEOMETRY);
+    let m = s.shell().geometry_mode().cloned().unwrap();
+    assert_eq!(
+        (m.part.as_str(), m.count),
+        ("block", 6),
+        "a block's six sides"
+    );
+    assert_eq!(m.faces.as_deref(), Some(hash.as_str()));
+    // The top: the face whose triangles face up, highest.
+    let scene = s.shell().view().pick_scene().unwrap().clone();
+    let top = (0..6)
+        .max_by(|&a, &b| {
+            let z = |f: usize| {
+                scene
+                    .face_triangles("block", f)
+                    .flat_map(|t| t.map(|p| p[2]))
+                    .fold(f64::NEG_INFINITY, f64::max)
+                    + if scene.face_triangles("block", f).all(|[a, b, c]| {
+                        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) > 0.0
+                    }) {
+                        1000.0
+                    } else {
+                        0.0
+                    }
+            };
+            z(a).total_cmp(&z(b))
+        })
+        .unwrap();
+    let entry = scene.face_entry("block", top).unwrap();
+    // Every triangle of the face names it; the first is what is recorded.
+    let tris: Vec<usize> = (0..12)
+        .filter(|&t| scene.face_named("block", t) == Some(top))
+        .collect();
+    assert_eq!(tris.first(), Some(&entry));
+    assert!(tris.len() >= 2, "{tris:?}");
+    let pos = solid_face_pos(s.h.state_mut(), "block", top).expect("the top in front");
+    s.click_at("click the top", pos, Modifiers::NONE);
+    assert_eq!(chosen(s.h), Some(vec![top]));
+    s.click(DONE);
+    s.click("Apply operation");
+    let stored = json!({ "select": { "faces": [entry] }, "faces_sha256": hash });
+    assert_eq!(geometry(s.h), stored);
+    // The engine takes the selection: the job is valid.
+    let job_now = s.h.state().job().unwrap().clone();
+    let v =
+        s.h.state_mut()
+            .call("job.validate", json!({ "job": job_now }))
+            .unwrap();
+    assert_eq!(v["diagnostics"], json!([]), "{v}");
+    s.click(SELECT_GEOMETRY);
+    assert_eq!(chosen(s.h), Some(vec![top]));
+    s.click(CANCEL);
+    // A selection that names the face by another of its triangles starts with it too.
+    let other = *tris.last().unwrap();
+    let mut v = job("part.stl", "stl", stl);
+    v["setups"][0]["operations"][0]["geometry"] =
+        json!({ "select": { "faces": [other] }, "faces_sha256": hash });
+    let mut host = MemHost::default();
+    host.files
+        .insert("/w/job.json".into(), serde_json::to_vec(&v).unwrap());
+    host.files.insert("/w/part.stl".into(), stl.to_vec());
+    let mut h = harness_sized(shell_with(host), TALL);
+    h.state_mut()
+        .call("job.open", json!({ "path": "/w/job.json" }))
+        .unwrap();
+    h.state_mut().refresh();
+    h.run();
+    let mut s = Script::new(&mut h);
+    s.click("Operation finish");
+    s.click(SELECT_GEOMETRY);
+    assert_eq!(chosen(s.h), Some(vec![top]));
+}
+
+/// A mesh without a planar face (a shallow tent's two roof halves read as one curved surface)
+/// offers none: the button is there and says why it cannot start; the operation works on the
+/// whole part.
+#[test]
+fn a_mesh_without_planar_faces_offers_none_and_says_why() {
+    use pathcraft_geom::Vec3;
+    let h10 = 50.0 * pathcraft_geom::m::tan(10f64.to_radians());
+    let v = vec![
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(50.0, 0.0, h10),
+        Vec3::new(100.0, 0.0, 0.0),
+        Vec3::new(0.0, 60.0, 0.0),
+        Vec3::new(50.0, 60.0, h10),
+        Vec3::new(100.0, 60.0, 0.0),
+    ];
+    let t = vec![[0, 1, 4], [0, 4, 3], [1, 2, 5], [1, 5, 4]];
+    let stl = pathcraft_mesh::stl::write_binary(&pathcraft_mesh::Mesh::new(v, t).unwrap());
+    let mut h = open("part.stl", "stl", &stl);
     Script::new(&mut h).click("Operation finish");
     let button = h.get_by_label(SELECT_GEOMETRY);
     assert!(button.accesskit_node().is_disabled());
@@ -281,7 +376,10 @@ fn a_mesh_part_offers_no_faces_and_says_why() {
             &h.state().job().unwrap()["setups"][0]["operations"][0],
         )
         .unwrap();
-    assert!(why.contains("mesh") && why.contains("STEP"), "{why}");
+    assert!(
+        why.contains("mesh") && why.contains("planar") && why.contains("STEP"),
+        "{why}"
+    );
     assert!(h.state().geometry_mode().is_none());
 }
 

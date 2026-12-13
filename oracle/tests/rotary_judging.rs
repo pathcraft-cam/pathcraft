@@ -389,6 +389,25 @@ fn faces_that_do_not_fit_the_part_are_invalid_input() {
     assert_eq!(r.count(code::INVALID_INPUT), 1, "{:?}", blocks(&r));
 }
 
+/// Target faces (M2h.13) are judged on the heightmap only: on a rotary setup the mask is
+/// `unsupported`, never silently dropped, while the same program without it passes.
+#[test]
+fn target_faces_on_a_rotary_setup_are_unsupported() {
+    let l = program(&faces(&[
+        (0.0, 8.0),
+        (90.0, 8.0),
+        (180.0, 8.0),
+        (270.0, 8.0),
+    ]));
+    let mut inp = bar();
+    let n = inp.part.triangle_count();
+    inp.expect.target_triangles = Some(vec![true; n]);
+    let r = verify(&text(&l), &inp);
+    assert_eq!(r.count(code::UNSUPPORTED), 1, "{:?}", blocks(&r));
+    assert!(!r.pass);
+    assert!(passes(&verify(&text(&l), &bar())));
+}
+
 /// Agreement with the heightmap where the two can be compared exactly (oracle.md §2 step 4,
 /// "On the tri-dexel rays"): a bar whose only stock is a slab on top, faced at A = 0, judged as
 /// a rotary setup on the rays and as a table setup on the heightmap. Both cover it fully, or

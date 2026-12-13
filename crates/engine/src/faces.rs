@@ -6,9 +6,16 @@
 //! (`pathcraft_import::step::StepReport::face_triangles`): the solids in the order of the
 //! file's entity names, each solid's faces in the order of its shell. That order is read from
 //! the file and does not depend on the tessellation, so a face's index is the same wherever
-//! and whenever the same file is read. A mesh part (STL, 3MF) has no faces here: nothing in
-//! the file says which triangles belong together ([`mesh_faces`] is where a finder of its
-//! planar faces plugs in).
+//! and whenever the same file is read.
+//!
+//! A mesh part (STL, 3MF) states no faces, so its faces are its planar faces as
+//! `pathcraft_mesh::planar::planar_faces` groups its triangles ([`mesh_faces`]): the groups of
+//! coplanar triangles, without the facets of curved surfaces, which are not offered. Their
+//! triangles are not runs, and the group order is the grouping's, so a selection does not count
+//! them: it names a face by one of its triangles, any of them, by the triangle's index in the
+//! file ([`Faces::is_by_triangle`]). Which group a triangle falls in depends on the mesh alone
+//! (the planar module's contract), so the name holds wherever and whenever the same file is
+//! read; a front end records each face's first triangle.
 //!
 //! A placement in the job frame, the workpiece frame and a mirror keep the triangles' order
 //! (`load::transform`, `pipeline::solid_in_workpiece`), so the runs hold for the part wherever
@@ -32,11 +39,19 @@ use pathcraft_job::Selection;
 use pathcraft_mesh::Mesh;
 use std::ops::Range;
 
-/// The faces of a solid: each a run of its triangles, in face order.
+/// The faces of a solid: a STEP part's as runs of its triangles in face order, or a mesh's
+/// planar faces as sets of its triangles.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Faces {
     /// The index after each face's last triangle, ascending: face `k` is `ends[k-1]..ends[k]`.
+    /// Empty for a mesh's faces.
     ends: Vec<usize>,
+    /// A mesh's planar faces: each its triangles, ascending, the faces in the order of their
+    /// first triangles. Empty for a STEP part's faces.
+    sets: Vec<Vec<usize>>,
+    /// With `sets`: for each triangle, its face (an index into `sets`), `None` for a triangle of
+    /// a curved surface.
+    of_set: Vec<Option<usize>>,
 }
 
 impl Faces {
@@ -60,20 +75,89 @@ impl Faces {
                 "the faces hold {end} triangles, the mesh {triangles}"
             ));
         }
-        Ok(Faces { ends })
+        Ok(Faces {
+            ends,
+            ..Faces::default()
+        })
+    }
+
+    /// The faces that are the triangle sets `sets` of a mesh of `triangles` triangles: each set
+    /// one face, none twice, no triangle past the mesh (anything else is an error). The faces
+    /// are ordered by their first triangles; an empty set is dropped.
+    pub fn from_sets(mut sets: Vec<Vec<usize>>, triangles: usize) -> Result<Faces, String> {
+        sets.retain(|s| !s.is_empty());
+        for s in &mut sets {
+            s.sort_unstable();
+            s.dedup();
+        }
+        sets.sort_unstable_by_key(|s| s.first().copied());
+        let mut of_set = vec![None; triangles];
+        for (k, set) in sets.iter().enumerate() {
+            for &t in set {
+                match of_set.get_mut(t) {
+                    Some(slot @ None) => *slot = Some(k),
+                    Some(Some(_)) => {
+                        return Err(format!("triangle {t} is in two faces"));
+                    }
+                    None => {
+                        return Err(format!(
+                            "triangle {t} of a face is past the mesh's {triangles} triangles"
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(Faces {
+            ends: Vec::new(),
+            sets,
+            of_set,
+        })
+    }
+
+    /// Whether a selection names these faces by a triangle of each (a mesh's planar faces)
+    /// rather than by their indices (a STEP part's faces).
+    pub fn is_by_triangle(&self) -> bool {
+        !self.sets.is_empty()
+    }
+
+    /// A mesh's faces as sets of triangles, in the order of their first triangles
+    /// (`view.scene`'s `planar_faces`); empty for a STEP part's faces.
+    pub fn sets(&self) -> &[Vec<usize>] {
+        &self.sets
+    }
+
+    /// How many triangles the mesh these faces count in has; `None` without faces.
+    pub fn mesh_triangles(&self) -> Option<usize> {
+        if self.is_by_triangle() {
+            return Some(self.of_set.len());
+        }
+        self.ends.last().copied()
     }
 
     /// How many faces the part has.
     pub fn len(&self) -> usize {
-        self.ends.len()
+        self.ends.len().max(self.sets.len())
     }
 
     pub fn is_empty(&self) -> bool {
-        self.ends.is_empty()
+        self.len() == 0
     }
 
-    /// The triangles of face `face` (indices into the part's mesh); `None` when the part has
-    /// no such face. A face may be empty (its triangles collapsed in the import).
+    /// The triangles of the face that the selection entry `entry` names: for a STEP part face
+    /// `entry`, for a mesh the face that holds triangle `entry`; with the face's index. `None`
+    /// when the part has no such face (an index past its faces, a triangle past its mesh or on a
+    /// curved surface).
+    pub fn named(&self, entry: usize) -> Option<(usize, Vec<usize>)> {
+        if self.is_by_triangle() {
+            let k = (*self.of_set.get(entry)?)?;
+            return Some((k, self.sets.get(k)?.clone()));
+        }
+        Some((entry, self.triangles(entry)?.collect()))
+    }
+
+    /// The triangles of a STEP part's face `face` (indices into the part's mesh); `None` when
+    /// the part has no such face, and for a mesh's faces (see [`Faces::named`]). A face may be
+    /// empty (its triangles collapsed in the import).
     pub fn triangles(&self, face: usize) -> Option<Range<usize>> {
         let end = *self.ends.get(face)?;
         let start = match face.checked_sub(1) {
@@ -85,11 +169,15 @@ impl Faces {
 
     /// The face triangle `triangle` belongs to; `None` when no face holds it.
     pub fn face_of(&self, triangle: usize) -> Option<usize> {
+        if self.is_by_triangle() {
+            return *self.of_set.get(triangle)?;
+        }
         let face = self.ends.partition_point(|&end| end <= triangle);
         (face < self.ends.len()).then_some(face)
     }
 
-    /// How many triangles each face has, in face order (`view.scene`'s `face_triangles`).
+    /// How many triangles each face has, in face order (`view.scene`'s `face_triangles`);
+    /// empty for a mesh's faces.
     pub fn runs(&self) -> Vec<usize> {
         let mut before = 0usize;
         self.ends
@@ -103,10 +191,18 @@ impl Faces {
     }
 }
 
-/// The faces of a mesh part (STL, 3MF): none. A mesh states no faces; its planar faces (its
-/// coplanar triangles, M2h.8) would be found here, in an order that the file alone fixes.
-pub(crate) fn mesh_faces(_mesh: &Mesh) -> Faces {
-    Faces::default()
+/// The faces of a mesh part (STL, 3MF): its planar faces (`pathcraft_mesh::planar`), without
+/// the facets of curved surfaces. Which face holds a triangle depends on the mesh alone.
+pub(crate) fn mesh_faces(mesh: &Mesh) -> Faces {
+    let planar = pathcraft_mesh::planar::planar_faces(mesh);
+    let sets = planar
+        .faces
+        .into_iter()
+        .filter(|f| !f.curved)
+        .map(|f| f.triangles)
+        .collect();
+    // The grouping gives every triangle one face at most, inside the mesh.
+    Faces::from_sets(sets, mesh.triangle_count()).unwrap_or_default()
 }
 
 /// Why a part of `format` offers no faces to select, for a message; `None` for a format whose
@@ -115,8 +211,8 @@ pub fn no_faces_reason(format: PartFormat) -> Option<&'static str> {
     match format {
         PartFormat::Step => None,
         PartFormat::Stl | PartFormat::ThreeMf => Some(
-            "it is a mesh (STL or 3MF), which states no faces; a STEP file of the part has \
-             them",
+            "it is a mesh (STL or 3MF) without a planar face (the facets of curved surfaces \
+             are not offered); a STEP file of the part has its faces",
         ),
         PartFormat::Dxf | PartFormat::Svg => {
             Some("it is a 2D drawing, which has curves and regions")
@@ -124,21 +220,39 @@ pub fn no_faces_reason(format: PartFormat) -> Option<&'static str> {
     }
 }
 
-/// The triangles of the part that the faces `selected` name, as a mask over the part's
-/// triangles (`true`: of a selected face), or the first index that names no face of the part.
+/// Why a selection's entry names no face ([`selected_triangles`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BadEntry {
+    /// Entry `.0` (value `.1`) names no face of the part.
+    NoFace(usize, u32),
+    /// Entry `.0` (value `.1`) names the same face as entry `.2` (two triangles of one mesh
+    /// face).
+    SameFace(usize, u32, usize),
+}
+
+/// The triangles of the part that the selection entries `selected` name, as a mask over the
+/// part's triangles (`true`: of a selected face), or the first entry that names no face of the
+/// part or one an earlier entry names.
 pub fn selected_triangles(
     faces: &Faces,
     selected: &[u32],
     triangles: usize,
-) -> Result<Vec<bool>, (usize, u32)> {
+) -> Result<Vec<bool>, BadEntry> {
     let mut mask = vec![false; triangles];
-    for (i, &face) in selected.iter().enumerate() {
-        let run = usize::try_from(face)
+    let mut named: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
+    for (i, &entry) in selected.iter().enumerate() {
+        let (face, tris) = usize::try_from(entry)
             .ok()
-            .and_then(|f| faces.triangles(f))
-            .ok_or((i, face))?;
-        for t in mask.get_mut(run).ok_or((i, face))? {
-            *t = true;
+            .and_then(|e| faces.named(e))
+            .ok_or(BadEntry::NoFace(i, entry))?;
+        // A face index twice is the job's to refuse (`Job::validate`, none twice); two
+        // triangles of one mesh face are only seen here.
+        if let Some(&before) = named.get(&face).filter(|_| faces.is_by_triangle()) {
+            return Err(BadEntry::SameFace(i, entry, before));
+        }
+        named.insert(face, i);
+        for t in tris {
+            *mask.get_mut(t).ok_or(BadEntry::NoFace(i, entry))? = true;
         }
     }
     Ok(mask)
@@ -195,20 +309,44 @@ pub(crate) fn check_selection(
         )
         .at(loaded.locate(&select)));
     }
+    let by_triangle = read.faces.is_by_triangle();
     selected_triangles(&read.faces, selected, triangles)
         .map(|_| ())
-        .map_err(|(i, face)| {
-            CommandError::new(
-                code::INVALID_JOB,
-                format!(
-                    "operation {} selects face {face}, but part `{}` has {} faces (0 to {})",
-                    op.id,
-                    part.id,
-                    read.faces.len(),
-                    read.faces.len().saturating_sub(1)
+        .map_err(|bad| {
+            let (i, message) = match bad {
+                BadEntry::NoFace(i, entry) if by_triangle => (
+                    i,
+                    format!(
+                        "operation {} selects the face of triangle {entry}, but part `{}` \
+                         (a mesh) has {triangles} triangles (0 to {}) and that one lies on no \
+                         planar face: past the mesh or on a curved surface, whose facets are \
+                         not offered",
+                        op.id,
+                        part.id,
+                        triangles.saturating_sub(1)
+                    ),
                 ),
-            )
-            .at(loaded.locate(&format!("{select}/{i}")))
+                BadEntry::NoFace(i, face) => (
+                    i,
+                    format!(
+                        "operation {} selects face {face}, but part `{}` has {} faces (0 to {})",
+                        op.id,
+                        part.id,
+                        read.faces.len(),
+                        read.faces.len().saturating_sub(1)
+                    ),
+                ),
+                BadEntry::SameFace(i, entry, before) => (
+                    i,
+                    format!(
+                        "operation {} selects the face of triangle {entry}, which entry {before} \
+                         already selects: a mesh's face is named once, by one of its triangles",
+                        op.id
+                    ),
+                ),
+            };
+            CommandError::new(code::INVALID_JOB, message)
+                .at(loaded.locate(&format!("{select}/{i}")))
         })
 }
 
@@ -244,7 +382,6 @@ mod tests {
         assert!(none.is_empty());
         assert_eq!(none.face_of(0), None);
         assert_eq!(none.triangles(0), None);
-        assert_eq!(none, mesh_faces(&unit_triangle()));
     }
 
     fn unit_triangle() -> Mesh {
@@ -271,10 +408,102 @@ mod tests {
             selected_triangles(&f, &[1, 1], 6),
             Ok(vec![false, false, true, false, false, false])
         );
-        assert_eq!(selected_triangles(&f, &[0, 3, 9], 6), Err((1, 3)));
-        assert_eq!(selected_triangles(&f, &[u32::MAX], 6), Err((0, u32::MAX)));
+        assert_eq!(
+            selected_triangles(&f, &[0, 3, 9], 6),
+            Err(BadEntry::NoFace(1, 3))
+        );
+        assert_eq!(
+            selected_triangles(&f, &[u32::MAX], 6),
+            Err(BadEntry::NoFace(0, u32::MAX))
+        );
         // Runs of another mesh than the one masked: an error, never an index out of range.
-        assert_eq!(selected_triangles(&f, &[2], 4), Err((0, 2)));
-        assert_eq!(selected_triangles(&Faces::default(), &[0], 6), Err((0, 0)));
+        assert_eq!(selected_triangles(&f, &[2], 4), Err(BadEntry::NoFace(0, 2)));
+        assert_eq!(
+            selected_triangles(&Faces::default(), &[0], 6),
+            Err(BadEntry::NoFace(0, 0))
+        );
+    }
+
+    /// A mesh's faces are sets of triangles; a selection names each by any one of its
+    /// triangles, once.
+    #[test]
+    fn a_mesh_face_is_named_by_a_triangle_of_it() {
+        // Triangles 0 and 3 one face, 1 and 4 another; 2 on a curved surface; 5 past them.
+        let f = Faces::from_sets(vec![vec![4, 1], vec![], vec![3, 0]], 5).unwrap();
+        assert!(f.is_by_triangle());
+        assert_eq!(f.len(), 2);
+        assert_eq!(f.sets(), &[vec![0, 3], vec![1, 4]]);
+        assert_eq!(f.named(3), Some((0, vec![0, 3])));
+        assert_eq!(f.named(1), Some((1, vec![1, 4])));
+        assert_eq!(f.named(2), None);
+        assert_eq!(f.named(5), None);
+        assert_eq!(f.named(usize::MAX), None);
+        assert_eq!(f.face_of(4), Some(1));
+        assert_eq!(f.face_of(2), None);
+        assert_eq!(f.triangles(0), None);
+        assert!(f.runs().is_empty());
+        assert_eq!(
+            selected_triangles(&f, &[4], 5),
+            Ok(vec![false, true, false, false, true])
+        );
+        assert_eq!(
+            selected_triangles(&f, &[0, 1], 5).map(|m| m.iter().filter(|t| **t).count()),
+            Ok(4)
+        );
+        assert_eq!(
+            selected_triangles(&f, &[0, 2], 5),
+            Err(BadEntry::NoFace(1, 2))
+        );
+        assert_eq!(
+            selected_triangles(&f, &[1, 0, 4], 5),
+            Err(BadEntry::SameFace(2, 4, 0))
+        );
+        assert_eq!(selected_triangles(&f, &[9], 5), Err(BadEntry::NoFace(0, 9)));
+        // Sets that overlap or reach past the mesh are an error, never a face.
+        assert!(Faces::from_sets(vec![vec![0, 1], vec![1]], 5).is_err());
+        assert!(Faces::from_sets(vec![vec![5]], 5).is_err());
+        assert!(Faces::from_sets(vec![vec![usize::MAX]], 5).is_err());
+    }
+
+    /// A mesh's faces are its planar faces: a cube's six sides, every triangle on one; the
+    /// facets of a curved surface are none.
+    #[test]
+    fn mesh_faces_are_the_planar_faces_without_curved_ones() {
+        use pathcraft_geom::Vec3;
+        let v: Vec<Vec3> = (0..8)
+            .map(|i| {
+                Vec3::new(
+                    f64::from(i & 1) * 10.0,
+                    f64::from((i >> 1) & 1) * 10.0,
+                    f64::from((i >> 2) & 1) * 10.0,
+                )
+            })
+            .collect();
+        let quads: [[u32; 4]; 6] = [
+            [0, 2, 3, 1],
+            [4, 5, 7, 6],
+            [0, 1, 5, 4],
+            [2, 6, 7, 3],
+            [0, 4, 6, 2],
+            [1, 3, 7, 5],
+        ];
+        let tris: Vec<[u32; 3]> = quads
+            .iter()
+            .flat_map(|q| [[q[0], q[1], q[2]], [q[0], q[2], q[3]]])
+            .collect();
+        let cube = Mesh::new(v, tris).unwrap();
+        let f = mesh_faces(&cube);
+        assert!(f.is_by_triangle());
+        assert_eq!(f.len(), 6);
+        for (k, set) in f.sets().iter().enumerate() {
+            assert_eq!(set.len(), 2, "{set:?}");
+            // Each side's two triangles, wherever in the file the side's triangles are.
+            assert!(set.iter().all(|&t| f.face_of(t) == Some(k)));
+        }
+        assert_eq!(f.sets()[0], vec![0, 1]);
+        // The same mesh, the same faces.
+        assert_eq!(mesh_faces(&cube), f);
+        // A single triangle is a planar face of its own.
+        assert_eq!(mesh_faces(&unit_triangle()).len(), 1);
     }
 }

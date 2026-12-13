@@ -2198,6 +2198,7 @@ version = "0.0.0"
 dependencies = [
  "pathcraft-geom",
  "pathcraft-job",
+ "pathcraft-kin",
  "pathcraft-mesh",
  "pathcraft-tool",
  "rayon",

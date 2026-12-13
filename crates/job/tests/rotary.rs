@@ -458,3 +458,76 @@ fn a_rotary_setups_chain_turns_about_the_origin() {
         m.chain(Some([150.0, 150.0, -40.0]))
     );
 }
+
+/// Indexed operations (M6.11): an operation of a rotary setup states the angle of the setup's
+/// joint and validates; a table setup, another joint, a machine with two rotary axes are
+/// `unsupported_axis_mode` (rule 7); an angle outside the axis's range, not finite or missing is
+/// an error at its pointer.
+#[test]
+fn an_indexed_operation_names_the_setups_joint_at_an_angle_in_its_range() {
+    let indexed = |joints: Value| {
+        move |v: &mut Value| {
+            v["setups"][0]["operations"][0]["tool_axis"] =
+                json!({ "indexed": { "joints": joints } })
+        }
+    };
+    let at = "/setups/0/operations/0/tool_axis/indexed";
+    for deg in [0.0, 90.0, -45.0, 270.0] {
+        let v = job(machine(|_| {}), indexed(json!({ "A": deg })));
+        assert_eq!(errors(&v), vec![], "{deg}");
+        let j = parse(&v).unwrap();
+        assert_eq!(
+            j.setups[0].operations[0].tool_axis,
+            ToolAxis::Indexed {
+                joints: BTreeMap::from([("A".to_owned(), deg)])
+            }
+        );
+    }
+    // A table setup machines with +Z only.
+    let table = job(machine(|_| {}), |v| {
+        indexed(json!({ "A": 90 }))(v);
+        v["setups"][0]["workholding"] = json!("table");
+        v["setups"][0]["clearance"] = json!({ "plane": {} });
+    });
+    assert_eq!(errors(&table), one("unsupported_axis_mode", at));
+    // Another joint than the setup's, besides it or instead of it.
+    let b = job(machine(|_| {}), indexed(json!({ "A": 90, "B": 10 })));
+    assert_eq!(
+        errors(&b),
+        one("unsupported_axis_mode", &format!("{at}/joints/B"))
+    );
+    let only_b = job(machine(|_| {}), indexed(json!({ "B": 10 })));
+    let e = errors(&only_b);
+    assert!(
+        e.contains(&("unsupported_axis_mode", format!("{at}/joints/B")))
+            && e.contains(&("invalid_value", format!("{at}/joints"))),
+        "{e:?}"
+    );
+    assert_eq!(
+        errors(&job(machine(|_| {}), indexed(json!({})))),
+        one("invalid_value", &format!("{at}/joints"))
+    );
+    // Outside a limited range, or beyond any program.
+    let limited = machine(|m| m["axes"][3]["range"] = json!({ "min": -90, "max": 90 }));
+    assert_eq!(
+        errors(&job(limited.clone(), indexed(json!({ "A": 120 })))),
+        one("invalid_value", &format!("{at}/joints/A"))
+    );
+    assert_eq!(errors(&job(limited, indexed(json!({ "A": -90 })))), vec![]);
+    assert_eq!(
+        errors(&job(machine(|_| {}), indexed(json!({ "A": 1e12 })))),
+        one("invalid_value", &format!("{at}/joints/A"))
+    );
+    // A machine with a second rotary axis.
+    let five = machine(|m| {
+        m["axes"].as_array_mut().unwrap().push(json!({
+            "kind": "rotary", "name": "C", "dir": [0, 0, 1], "pivot": [0, 150, -40],
+            "range": "continuous", "max_feed": 7200, "max_accel": 3600
+        }));
+        m["kinematics"]["part_side"] = json!(["A", "C"]);
+    });
+    assert_eq!(
+        errors(&job(five, indexed(json!({ "A": 90 })))),
+        one("unsupported_axis_mode", at)
+    );
+}
