@@ -396,7 +396,7 @@ fn corpus_job(name: &str) -> (VerifyInput, Limits) {
     .unwrap();
     let mut diagnostics = Vec::new();
     let parts = crate::pipeline::load_parts(&ctx, &loaded, &mut diagnostics).unwrap();
-    let context = crate::pipeline::setup_context(&loaded, 0, &parts).unwrap();
+    let context = crate::pipeline::setup_context(&loaded, None, 0, &parts).unwrap();
     let machine = crate::pipeline::machine(&ctx, &loaded).unwrap();
     let start = crate::pipeline::start_pose(&context);
     let (input, _) =

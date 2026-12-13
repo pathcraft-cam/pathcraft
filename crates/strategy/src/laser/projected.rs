@@ -64,7 +64,6 @@ use crate::StrategyError;
 use crate::Toolpath;
 use crate::code;
 use crate::dropcutter;
-use crate::fixed_axis;
 use crate::planar;
 use crate::profile;
 use pathcraft_geom::Vec2;
@@ -195,7 +194,7 @@ pub fn plan(
     ctx: &LaserContext,
 ) -> Result<Plan, StrategyError> {
     let op = ctx.op_pointer.as_str();
-    let axis = fixed_axis(&ctx.tool_axis, op)?;
+    let axis = super::laser_axis(ctx)?;
     let at_onto = format!("{op}/kind/laser_line/onto");
     let err = |code, at: String, msg: String| Err(StrategyError::new(code, at, msg));
     let tol = onto.focus_tolerance;

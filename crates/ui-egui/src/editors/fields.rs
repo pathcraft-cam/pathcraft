@@ -281,8 +281,10 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                     .tooltip(
                         "The faces of the 3D part this operation works on: the faces of a STEP \
                          file's solid, numbered from 1 in the file's order, as the 3D view \
-                         names them (Face 1). Select geometry chooses them in the 3D view. \
-                         The job file counts them from 0 and records the file they were \
+                         names them (Face 1), or the flat faces of an STL or 3MF mesh, each \
+                         numbered by its first triangle in the file (from 1); curved surfaces \
+                         of a mesh are not offered. Select geometry chooses them in the 3D \
+                         view. The job file counts from 0 and records the file they were \
                          chosen in: after the part's file changes, they are chosen again.",
                     ),
                     Field::new(
@@ -898,6 +900,21 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                          each horizontal upward face plus the Z allowance, so every floor keeps \
                          exactly the allowance.",
                     ),
+                // M2h.14: level first (the default) or each stack of contours down to its
+                // bottom before the next.
+                choices(
+                    "Order",
+                    &format!("{k}/order"),
+                    &labels::WATERLINE_ORDER,
+                    "level",
+                )
+                .hint("Level by level, or each region down to its bottom first")
+                .tooltip(
+                    "Level by level (the default): every contour of a level before the next level \
+                     down. Region by region: the contours stacked from one level to the next \
+                     around one feature are cut down to their bottom before the next feature, \
+                     which can save retracts between features.",
+                ),
             ],
         ),
         // V-carving (M5.7, M5.8): its flat-bottom switch and the floor's clearing pockets.
@@ -1466,11 +1483,34 @@ fn laser_fields(
 /// The stock's material field alone, for tests of its kinds (M2h.2).
 #[cfg(test)]
 pub(crate) fn stock_material_field() -> Field {
-    material("Material", "/material")
+    material("Material", "/material", Absent::Ask)
 }
 
-/// The material of a stock or a feed preset (no default in the format: it is chosen).
-fn material(label: &str, ptr: &str) -> Field {
+/// The preset material field alone, for tests of the tool's default preset (M2h.3).
+#[cfg(test)]
+pub(crate) fn preset_material_field() -> Field {
+    preset_material()
+}
+
+/// What the material choice of a preset shows for none: the tool's default (M2h.1).
+pub(crate) const DEFAULT_PRESET: &str = "default (any material)";
+
+/// A feed preset's material: one material, or none for the tool's default (M2h.3), which a
+/// new operation takes when the tool has no preset for the stock's material.
+fn preset_material() -> Field {
+    material("Preset material", "/material", Absent::Omit)
+        .default_text(DEFAULT_PRESET)
+        .hint("The stock material these feeds are for, or the tool's default")
+        .tooltip(
+            "A new operation on stock of this material takes these feeds. The default (no \
+             material, at most one per tool) is taken when the tool has no preset for the \
+             stock's material nor a close one.",
+        )
+}
+
+/// The material of a stock (no default in the format: it is chosen, `absent` [`Absent::Ask`])
+/// or a feed preset (none is the tool's default, [`Absent::Omit`]).
+fn material(label: &str, ptr: &str, absent: Absent) -> Field {
     let kind = |what: &str| {
         Field::new(
             &format!("{what} kind"),
@@ -1490,7 +1530,7 @@ fn material(label: &str, ptr: &str) -> Field {
         label,
         ptr,
         Kind::Variant {
-            absent: Absent::Ask,
+            absent,
             variants: vec![
                 Variant::unit("aluminium"),
                 Variant::with("plastic", vec![kind("Plastic")]),
@@ -1610,7 +1650,7 @@ pub(crate) fn setup_fields_in(parts: &[String], around: &Around, units: Units) -
          work (not machinable in this build). Part plus margins, which older files use, is \
          shown for them and kept until you choose another shape.",
     );
-    let material = material("Material", "/stock/material")
+    let material = material("Material", "/stock/material", Absent::Ask)
         .hint("What the stock is; it picks the tools' feed presets")
         .tooltip(
             "No default: choose it. A new operation takes its feeds from its tool's preset for \
@@ -1867,9 +1907,7 @@ pub(crate) fn part_fields() -> Vec<Field> {
 /// The fields of a feed preset of a tool, for one material.
 fn preset_fields() -> Vec<Field> {
     vec![
-        material("Preset material", "/material")
-            .hint("The stock material these feeds are for")
-            .tooltip("A new operation on stock of this material takes these feeds."),
+        preset_material(),
         Field::req("Preset spindle (rpm)", "/rpm")
             .hint("Spindle speed for this material")
             .tooltip("From the tool maker's data; above 0."),
@@ -2060,7 +2098,9 @@ pub(crate) fn tool_fields_in(units: Units) -> Vec<Field> {
                 .hint("Feeds and steps for each material, from the tool maker's data")
                 .tooltip(
                     "A new operation with this tool on stock of a preset's material starts \
-                     with that preset's spindle speed, feeds, step down and stepover.",
+                     with that preset's spindle speed, feeds, step down and stepover; on any \
+                     other material, with the tool's default preset (one without a material), \
+                     if it has one.",
                 ),
             ],
         ),
