@@ -1355,6 +1355,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - M6's rotary judging has no achievable surface: inside corners a cutter cannot reach in an
   operation frame are reported as leftover warnings. A per-index achievable surface (a
   heightmap closing in each operation frame) is open.
+- A thread mill on a rotary setup is refused (`unsupported`, M6.8): the oracle judges threads
+  only in a table setup's thread region (M5.42–M5.48). Judging a thread milled at an index is
+  open.
 - A wrapped operation plans with a round footprint and refuses a tool too large for the
   cylinder; offsetting by the true footprint on the unrolled plane would lift that limit.
 
