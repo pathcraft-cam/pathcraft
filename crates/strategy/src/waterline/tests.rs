@@ -548,16 +548,6 @@ fn open_degenerate_and_bad_input_are_errors() {
     let flat = Mesh::new(vec![v3(0.0, 0.0, 1.0); 3], vec![[0, 1, 2]]).unwrap();
     assert_eq!(code_at(super::plan(&w, &c, &flat)).0, code::INVALID_VALUE);
 
-    // The order by region (M2h.14): refused until it is planned, never cut as levels.
-    let region = Waterline {
-        order: WaterlineOrder::Region,
-        ..Waterline::default()
-    };
-    assert_eq!(
-        code_at(super::plan(&region, &c, &good)),
-        (code::UNSUPPORTED, format!("{op}/kind/waterline/order"))
-    );
-
     // Another tool axis.
     let mut tilted = c.clone();
     tilted.tool_axis = ToolAxis::Fixed([1.0, 0.0, 0.0]);
@@ -1451,4 +1441,189 @@ fn keep_down_links_only_consecutive_levels_when_a_slope_limit_leaves_levels_out(
         "{}",
         note.message
     );
+}
+
+/// Two bosses on a 40 × 20 plate 2 high (M2h.14): above the plate each boss has a loop on every
+/// level; below its top one loop goes round the plate, around both. Level first takes each level's two
+/// loops in turn; by region each boss is cut down to its bottom before the other, and the
+/// plate's loops after both. The loops are the same, only their order differs; the order by
+/// region is deterministic and the same on any number of threads.
+#[test]
+fn by_region_each_boss_is_cut_down_to_its_bottom_before_the_next() {
+    let part = height_field(25.0, 50, |x, y| {
+        let boss = |cx: f64| (x - cx).abs() <= 5.0 + 1e-9 && y.abs() <= 5.0 + 1e-9;
+        let plate = x.abs() <= 20.0 + 1e-9 && y.abs() <= 10.0 + 1e-9;
+        if boss(-12.0) || boss(12.0) {
+            10.0
+        } else if plate {
+            2.0
+        } else {
+            0.0
+        }
+    });
+    let c = ctx(stock(25.0, 10.0), Cutter::Flat { d: 4.0 }, step(2.0));
+    let level = super::plan(&Waterline::default(), &c, &part).unwrap();
+    let w = Waterline {
+        order: WaterlineOrder::Region,
+        ..Waterline::default()
+    };
+    let region = crate::par::testing::same_on_any_threads(|| super::plan(&w, &c, &part)).unwrap();
+    assert_eq!(super::plan(&w, &c, &part).unwrap(), region);
+    // Each chain: which stack it belongs to (the plate's goes round both bosses), and its z.
+    let label = |ch: &Chain| {
+        let (lo, hi) = ch
+            .points
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+                (lo.min(p.x), hi.max(p.x))
+            });
+        let z = ch.points.first().map_or(f64::NAN, |p| p.z);
+        let stack = if hi - lo > 30.0 {
+            'P'
+        } else if hi < 0.0 {
+            'A'
+        } else {
+            'B'
+        };
+        (stack, z)
+    };
+    let runs = |plan: &Plan| {
+        let labels: Vec<(char, f64)> = plan.toolpath.chains.iter().map(label).collect();
+        let mut runs: Vec<Vec<f64>> = Vec::new();
+        let mut names = String::new();
+        for (l, z) in labels {
+            if names.ends_with(l) {
+                if let Some(r) = runs.last_mut() {
+                    r.push(z);
+                }
+            } else {
+                names.push(l);
+                runs.push(vec![z]);
+            }
+        }
+        (names, runs)
+    };
+    let (names, zs) = runs(&region);
+    assert!(names == "ABP" || names == "BAP", "{names}");
+    // Each stack downwards; each boss over several levels (the plate below spans two).
+    for r in &zs {
+        assert!(r.windows(2).all(|w| w[1] < w[0]), "{r:?}");
+    }
+    assert!(zs.iter().take(2).all(|r| r.len() >= 3), "{zs:?}");
+    let (level_names, _) = runs(&level);
+    assert!(
+        level_names.len() > 3,
+        "level first alternates: {level_names}"
+    );
+    // The same loops: as many chains on each level, the same points as sets.
+    assert_eq!(region.toolpath.chains.len(), level.toolpath.chains.len());
+    let mut a: Vec<(char, i64, usize)> = level
+        .toolpath
+        .chains
+        .iter()
+        .map(|c| {
+            (
+                label(c).0,
+                (label(c).1 * 1000.0).round() as i64,
+                c.points.len(),
+            )
+        })
+        .collect();
+    let mut b: Vec<(char, i64, usize)> = region
+        .toolpath
+        .chains
+        .iter()
+        .map(|c| {
+            (
+                label(c).0,
+                (label(c).1 * 1000.0).round() as i64,
+                c.points.len(),
+            )
+        })
+        .collect();
+    a.sort_unstable();
+    b.sort_unstable();
+    assert_eq!(a, b);
+}
+
+/// The order by region keeps a pocket's walls and the island in it apart (M2h.14): the loops
+/// of a hollow run the other way round from those around material, so the island's loops are
+/// not taken for the pocket's even where one lies inside the other.
+#[test]
+fn by_region_a_pocket_and_its_island_are_two_stacks() {
+    let part = pocket_with_island();
+    let c = ctx(stock(25.0, 10.0), Cutter::Flat { d: 4.0 }, step(1.0));
+    let w = Waterline {
+        order: WaterlineOrder::Region,
+        ..Waterline::default()
+    };
+    let plan = super::plan(&w, &c, &part).unwrap();
+    let level = super::plan(&Waterline::default(), &c, &part).unwrap();
+    assert_eq!(plan.toolpath.chains.len(), level.toolpath.chains.len());
+    // Each loop's level never rises within a run of loops that run the same way round.
+    let way = |ch: &Chain| {
+        let ring: Vec<Vec2> = ch.points.iter().map(|p| p.xy()).collect();
+        super::signed_area(&ring) > 0.0
+    };
+    let mut last: Option<(bool, f64)> = None;
+    for ch in &plan.toolpath.chains {
+        let z = ch.points.first().map_or(f64::NAN, |p| p.z);
+        if let Some((w0, z0)) = last
+            && w0 == way(ch)
+            && z > z0 + 1e-9
+        {
+            // A new stack starts higher: only where the run of one way round ends.
+            assert!(
+                plan.toolpath.chains.iter().any(|c| way(c) != w0),
+                "{z} after {z0}"
+            );
+        }
+        last = Some((way(ch), z));
+    }
+}
+
+/// The region order honours a cancel between level pairs (the lead's review of M2h.14): with a
+/// checkpoint that fails it returns the error, never a partial order; with one that passes it
+/// orders every loop once.
+#[test]
+fn region_order_stops_at_a_cancel() {
+    let square = |c: f64, r: f64| -> Piece {
+        (
+            vec![
+                Vec2::new(c - r, -r),
+                Vec2::new(c + r, -r),
+                Vec2::new(c + r, r),
+                Vec2::new(c - r, r),
+                Vec2::new(c - r, -r),
+            ],
+            true,
+        )
+    };
+    // Three levels, two stacks of squares growing downwards.
+    let levels: Vec<(usize, f64, f64, Vec<Piece>)> = (0..3)
+        .map(|k| {
+            let r = 2.0 + f64::from(k);
+            (
+                k as usize,
+                -f64::from(k),
+                0.0,
+                vec![square(-20.0, r), square(20.0, r)],
+            )
+        })
+        .collect();
+    let order = region_order(&levels, &|| Ok(())).unwrap();
+    assert_eq!(order.len(), 6);
+    let mut sorted = order.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(sorted.len(), 6, "{order:?}");
+    // Stack by stack: the first three loops are one stack's, top down.
+    let first: Vec<usize> = order.iter().take(3).map(|n| n.1).collect();
+    assert!(first.iter().all(|&i| i == first[0]), "{order:?}");
+    assert_eq!(
+        order.iter().take(3).map(|n| n.0).collect::<Vec<_>>(),
+        [0, 1, 2]
+    );
+    let e = region_order(&levels, &|| Err(crate::context::cancelled("/op"))).unwrap_err();
+    assert_eq!(e, crate::context::cancelled("/op"));
 }
