@@ -471,11 +471,7 @@ fn check_move(m: &Move, from: Pose) -> Vec<(&'static str, String)> {
 
 /// A move of an `Indexed` block: the axis of the last reorientation (or the block's start),
 /// hints naming known joints.
-fn check_indexed_move(
-    m: &Move,
-    from: Pose,
-    joints: &[&str],
-) -> Vec<(&'static str, String)> {
+fn check_indexed_move(m: &Move, from: Pose, joints: &[&str]) -> Vec<(&'static str, String)> {
     let mut e = Vec::new();
     if !m.to.p.is_finite() {
         e.push((code::INVALID_IR, format!("target {} is not finite", m.to.p)));
