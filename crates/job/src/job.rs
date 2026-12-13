@@ -1540,10 +1540,10 @@ pub struct GeometrySel {
     pub select: Selection,
     /// With a `faces` selection, the part file its indices count in: the lower-case hex
     /// SHA-256 of the file when the faces were chosen (`parts[].source.sha256` then). Required
-    /// with `faces` and unset otherwise. A face is known by its index alone, which says
-    /// nothing once the file is another one: when this differs from the part's `sha256`, the
-    /// selection is refused (`selection_stale`) until the faces are chosen again, never
-    /// counted in the new file. Default: none.
+    /// with `faces` and unset otherwise. A face is known by its index (or a mesh's by one of
+    /// its triangles) alone, which says nothing once the file is another one: when this
+    /// differs from the part's `sha256`, the selection is refused (`selection_stale`) until
+    /// the faces are chosen again, never counted in the new file. Default: none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub faces_sha256: Option<String>,
     /// How closed curves that cross, overlap or touch are read where the operation reads
@@ -1627,10 +1627,12 @@ impl Overlaps {
 pub enum Selection {
     #[default]
     All,
-    /// Faces of a 3D part by index, from 0 (architecture §3 "Face selections"): a STEP part's
-    /// B-rep faces, its solids in the order of the file's entity names and each solid's faces
-    /// in the order of its shell; an STL or 3MF part has none. With it,
-    /// `geometry.faces_sha256` names the file the indices count in. Only an operation that
+    /// Faces of a 3D part (architecture §3 "Face selections"). For a STEP part the entries are
+    /// face indices, from 0: its B-rep faces, its solids in the order of the file's entity names
+    /// and each solid's faces in the order of its shell. For an STL or 3MF part the entries are
+    /// triangle indices, from 0 in the file's order: each names the planar face that holds that
+    /// triangle (any triangle of it, each face once; the facets of curved surfaces are none).
+    /// With it, `geometry.faces_sha256` names the file the entries count in. Only an operation that
     /// reads faces takes it ([`OpKind::reads_faces`]).
     Faces(Vec<u32>),
     Edges(Vec<u32>),

@@ -107,6 +107,7 @@ fn input(m: &Machine) -> VerifyInput {
             rapid_policy: pathcraft_oracle::RapidPolicy::Retract,
             ignore_regions: vec![],
             faces: None,
+            target_triangles: None,
         },
         resolution: pathcraft_oracle::Resolution::owner(&tolerances),
         start: Vec3::new(0.0, 0.0, 5.0),

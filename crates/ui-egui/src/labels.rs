@@ -118,6 +118,12 @@ pub(crate) const DIRECTION: Table = Table {
     rows: &[("climb", "Climb"), ("conventional", "Conventional")],
 };
 
+/// The order of a waterline's loops (M2h.14).
+pub(crate) const WATERLINE_ORDER: Table = Table {
+    def: "WaterlineOrder",
+    rows: &[("level", "Level by level"), ("region", "Region by region")],
+};
+
 /// The side a profile cuts on.
 pub(crate) const PROFILE_SIDE: Table = Table {
     def: "ProfileSide",
@@ -286,6 +292,7 @@ pub(crate) const ALL: &[&Table] = &[
     &PASS_PATTERN,
     &AREA_PATTERN,
     &DIRECTION,
+    &WATERLINE_ORDER,
     &PROFILE_SIDE,
     &CHAMFER_SIDE,
     &THREAD_SIDE,
