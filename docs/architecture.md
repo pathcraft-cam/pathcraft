@@ -2069,6 +2069,20 @@ tools of a fresh installation take their presets from cited public sources
 as demo data to check against the tool maker's figures. An unreadable library is kept aside, never
 overwritten unread (`tool_library.rs`, `tool_library/tests.rs`).
 
+**The library as the one source of a job's tools** (D119, the owner, 2026-12-13; built in M2i).
+A tool is edited in its library, and a job keeps a copy of each of its tools with the library it came
+from: the copy is what the job plans from, so one job file gives one program on every computer,
+which verification and its receipts (D104) rely on; a live link without the copy was rejected for
+that reason. On opening a job, and when a library changes while it is open, the app refreshes the
+linked tools from their library, with a notice naming each tool and each field that changed, as one
+undo step that leaves the job changed until it is saved; nothing changes a job's tools unseen
+(rule 2). Editing a linked tool in a job edits the library tool; *Detach from library* makes a tool
+the job's alone. A library missing on another computer leaves the job on its copies, with a notice.
+The CLI and MCP plan from the job file alone and refresh only through `tools.sync`. The libraries are
+files in the configuration directory's `tool-libraries/`, beside the other settings; a job lists the
+libraries it uses, and a new job starts with the Preferences' default ones. This replaces the
+copies with a "linked" status and the modal window described above as M2i lands.
+
 **Files and dialogs** (`files.rs`; the app's `dialog.rs`, `settings.rs`, `folder.rs`). Dialogs,
 drops and recent files only pick paths; opening, saving, importing and exporting stay commands. The
 app's `FileDialog` is rfd: on Linux the XDG desktop portal only (feature `xdg-portal`, libdbus
