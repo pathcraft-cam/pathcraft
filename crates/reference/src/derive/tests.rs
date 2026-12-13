@@ -458,6 +458,7 @@ fn the_oracle_reports_a_cut_into_a_neighbouring_instance() {
                 clearance: o::Clearance::Plane { z: 5.0 },
                 rapid_policy: o::RapidPolicy::Retract,
                 ignore_regions: vec![],
+                target_triangles: None,
             },
             resolution: o::Resolution::owner(&o::Tolerances::owner().unwrap()),
             start: Vec3::new(0.0, 0.0, 5.0),

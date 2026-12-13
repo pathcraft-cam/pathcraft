@@ -335,6 +335,19 @@ pub(super) fn build(
         tops: vec![stock.max.z; n],
         bounds: bounded.then(|| vec![stock.max.z; n]),
     };
+    // Round stock (D117): its top at each cell's centre, the floor where it is not above it;
+    // the bounds keep the box's top, which no material passes.
+    if let Some(r) = ip.round {
+        for iy in 0..ny {
+            for ix in 0..nx {
+                let p = hf.origin
+                    + Vec2::new((ix as f64 + 0.5) * hf.cell.x, (iy as f64 + 0.5) * hf.cell.y);
+                if let Some(t) = hf.tops.get_mut(iy * nx + ix) {
+                    *t = r.top_at(p).map_or(stock.min.z, |top| top.min(stock.max.z));
+                }
+            }
+        }
+    }
     let mut work: u64 = 0;
     for cut in &ip.cuts {
         let (big_r, paths) = cut_paths(cut)?;

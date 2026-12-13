@@ -153,6 +153,7 @@ fn a_face_behind_another_part_is_not_picked() {
         vertices,
         triangles: s.solids[0].triangles.clone(),
         faces: Vec::new(),
+        planar_faces: Vec::new(),
         faces_sha256: String::new(),
     });
     let mut v = view_of(s);
@@ -304,6 +305,117 @@ fn the_scene_reads_a_solids_faces_or_refuses_them() {
         (
             json!({ "face_triangles": [1, 1], "faces_sha256": 7 }),
             "faces_sha256",
+        ),
+    ] {
+        let e = Scene::from_value(&value(bad.clone())).unwrap_err();
+        assert!(e.contains(what), "{bad}: {e}");
+    }
+}
+
+/// A mesh part's `planar_faces` are sets of triangles; a selection names a face by any of
+/// them and records the first (M2h.11). Sets that do not fit the part are an error of the
+/// scene, never faces: past the triangles, out of order, in two faces, empty, beside
+/// `face_triangles`, without their file, not lists.
+#[test]
+fn the_scene_reads_a_meshs_planar_faces_or_refuses_them() {
+    let sha = "0f".repeat(32);
+    let s = Scene::from_value(&value(
+        json!({ "planar_faces": [[0], [1]], "faces_sha256": sha }),
+    ))
+    .unwrap();
+    assert_eq!(s.solids[0].planar_faces, vec![vec![0], vec![1]]);
+    assert!(s.solids[0].faces.is_empty());
+    let p = PickScene::new(s);
+    assert_eq!(p.face_count("p"), 2);
+    assert_eq!(p.faces_sha256("p"), Some(sha.as_str()));
+    assert_eq!(p.face_triangles("p", 1).count(), 1);
+    assert_eq!(p.face_triangles("p", 2).count(), 0);
+    assert_eq!(
+        (p.face_entry("p", 1), p.face_entry("p", 2)),
+        (Some(1), None)
+    );
+    assert_eq!(
+        (p.face_named("p", 0), p.face_named("p", 2)),
+        (Some(0), None)
+    );
+    // One face of both triangles: either names it, the first is recorded.
+    let p = PickScene::new(
+        Scene::from_value(&value(
+            json!({ "planar_faces": [[0, 1]], "faces_sha256": sha }),
+        ))
+        .unwrap(),
+    );
+    assert_eq!(p.face_count("p"), 1);
+    assert_eq!(p.face_triangles("p", 0).count(), 2);
+    assert_eq!(
+        (p.face_named("p", 0), p.face_named("p", 1)),
+        (Some(0), Some(0))
+    );
+    assert_eq!(p.face_entry("p", 0), Some(0));
+    // A triangle on no planar face (a curved surface's facet) names none.
+    let p = PickScene::new(
+        Scene::from_value(&value(
+            json!({ "planar_faces": [[1]], "faces_sha256": sha }),
+        ))
+        .unwrap(),
+    );
+    assert_eq!(
+        (p.face_named("p", 0), p.face_entry("p", 0)),
+        (None, Some(1))
+    );
+    // A STEP part's entries are the faces' indices.
+    let p = PickScene::new(
+        Scene::from_value(&value(
+            json!({ "face_triangles": [1, 1], "faces_sha256": sha }),
+        ))
+        .unwrap(),
+    );
+    assert_eq!(
+        (p.face_entry("p", 1), p.face_named("p", 1)),
+        (Some(1), Some(1))
+    );
+    assert_eq!((p.face_entry("p", 2), p.face_named("p", 2)), (None, None));
+    for (bad, what) in [
+        (
+            json!({ "planar_faces": [[2]], "faces_sha256": sha }),
+            "no triangle",
+        ),
+        (
+            json!({ "planar_faces": [[1, 0]], "faces_sha256": sha }),
+            "out of order",
+        ),
+        (
+            json!({ "planar_faces": [[0], [0]], "faces_sha256": sha }),
+            "two faces",
+        ),
+        (
+            json!({ "planar_faces": [[1], [0]], "faces_sha256": sha }),
+            "out of the order",
+        ),
+        (
+            json!({ "planar_faces": [[]], "faces_sha256": sha }),
+            "without triangles",
+        ),
+        (
+            json!({ "planar_faces": [[-1]], "faces_sha256": sha }),
+            "no triangle",
+        ),
+        (
+            json!({ "planar_faces": [[0.5]], "faces_sha256": sha }),
+            "no triangle",
+        ),
+        (
+            json!({ "planar_faces": [0], "faces_sha256": sha }),
+            "not a list",
+        ),
+        (
+            json!({ "planar_faces": "0", "faces_sha256": sha }),
+            "not a list",
+        ),
+        (json!({ "planar_faces": [[0]] }), "faces_sha256"),
+        (
+            json!({ "planar_faces": [[0]], "face_triangles": [2], "faces_sha256": sha }),
+            "both",
         ),
     ] {
         let e = Scene::from_value(&value(bad.clone())).unwrap_err();

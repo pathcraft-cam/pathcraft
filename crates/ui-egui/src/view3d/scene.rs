@@ -79,10 +79,14 @@ pub struct Solid {
     pub id: String,
     pub vertices: Vec<[f32; 3]>,
     pub triangles: Vec<[u32; 3]>,
-    /// The triangles of each face, in face order (`face_triangles`, the indices of
-    /// `geometry.select.faces`); they add up to `triangles.len()`. Empty for a part without
-    /// faces (a mesh) and when the scene does not say.
+    /// The triangles of each face of a STEP part, in face order (`face_triangles`, the
+    /// indices of `geometry.select.faces`); they add up to `triangles.len()`. Empty for a mesh
+    /// part, a part without faces and when the scene does not say.
     pub faces: Vec<usize>,
+    /// The planar faces of a mesh part (`planar_faces`): each its triangles, ascending, the
+    /// faces in the order of their first triangles. A selection names a face by one of its
+    /// triangles; the view records the first. Empty for a STEP part and without faces.
+    pub planar_faces: Vec<Vec<u32>>,
     /// The SHA-256 of the part file the faces count in (`faces_sha256`); empty without faces.
     pub faces_sha256: String,
 }
@@ -410,17 +414,24 @@ fn solid(v: &Value, path: &str, id: String, budget: &mut usize) -> Result<Solid,
         .collect::<Result<Vec<u32>, String>>()?;
     let triangles: Vec<[u32; 3]> = indices.as_chunks::<3>().0.to_vec();
     let faces = face_triangles(v, path, triangles.len())?;
+    let planar_faces = planar_faces(v, path, triangles.len())?;
+    if !faces.is_empty() && !planar_faces.is_empty() {
+        return Err(format!(
+            "{path}: both face_triangles and planar_faces; a part has one kind of faces"
+        ));
+    }
+    let none = faces.is_empty() && planar_faces.is_empty();
     let faces_sha256 = match v.get("faces_sha256") {
-        Some(_) if faces.is_empty() => {
+        Some(_) if none => {
             return Err(format!(
-                "{path}/faces_sha256: a file of faces, but no face_triangles"
+                "{path}/faces_sha256: a file of faces, but no face_triangles or planar_faces"
             ));
         }
         Some(_) => text(v, path, "faces_sha256")?.to_owned(),
-        None if faces.is_empty() => String::new(),
+        None if none => String::new(),
         None => {
             return Err(format!(
-                "{path}/face_triangles: faces, but no faces_sha256 says which file they count in"
+                "{path}: faces, but no faces_sha256 says which file they count in"
             ));
         }
     };
@@ -429,6 +440,7 @@ fn solid(v: &Value, path: &str, id: String, budget: &mut usize) -> Result<Solid,
         vertices,
         triangles,
         faces,
+        planar_faces,
         faces_sha256,
     })
 }
@@ -460,6 +472,56 @@ fn face_triangles(p: &Value, path: &str, triangles: usize) -> Result<Vec<usize>,
         return Err(format!(
             "{at}: {total} triangles, but the part has {triangles}"
         ));
+    }
+    Ok(out)
+}
+
+/// A mesh solid's `planar_faces` (absent: empty): lists of triangle indices, each ascending and
+/// below `triangles`, no triangle in two faces, the faces ordered by their first triangles.
+fn planar_faces(p: &Value, path: &str, triangles: usize) -> Result<Vec<Vec<u32>>, String> {
+    let Some(list) = p.get("planar_faces") else {
+        return Ok(Vec::new());
+    };
+    let at = format!("{path}/planar_faces");
+    let list = list
+        .as_array()
+        .ok_or_else(|| format!("{at} is not a list"))?;
+    if list.len() > MAX_FACES {
+        return Err(format!("{at}: more than {MAX_FACES} faces"));
+    }
+    let mut seen = vec![false; triangles];
+    let mut out: Vec<Vec<u32>> = Vec::with_capacity(list.len());
+    for (k, face) in list.iter().enumerate() {
+        let face = face
+            .as_array()
+            .ok_or_else(|| format!("{at}/{k} is not a list"))?;
+        let mut tris = Vec::with_capacity(face.len().min(triangles));
+        for (i, t) in face.iter().enumerate() {
+            let t = t
+                .as_u64()
+                .and_then(|t| u32::try_from(t).ok())
+                .filter(|&t| (t as usize) < triangles)
+                .ok_or_else(|| format!("{at}/{k}/{i} is no triangle of the {triangles}"))?;
+            let slot = seen
+                .get_mut(t as usize)
+                .ok_or_else(|| format!("{at}/{k}/{i} is no triangle of the {triangles}"))?;
+            if std::mem::replace(slot, true) || tris.last().is_some_and(|&l| l >= t) {
+                return Err(format!(
+                    "{at}/{k}/{i}: triangle {t} out of order or in two faces"
+                ));
+            }
+            tris.push(t);
+        }
+        match (tris.first(), out.last().and_then(|f| f.first())) {
+            (None, _) => return Err(format!("{at}/{k}: a face without triangles")),
+            (Some(a), Some(b)) if a <= b => {
+                return Err(format!(
+                    "{at}/{k}: the faces out of the order of their first triangles"
+                ));
+            }
+            _ => {}
+        }
+        out.push(tris);
     }
     Ok(out)
 }
