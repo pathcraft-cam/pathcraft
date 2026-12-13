@@ -281,15 +281,20 @@ fn allowance_raises_the_default_bottom() {
 #[test]
 fn other_tool_axes_are_unsupported() {
     let mut c = ctx();
+    // An indexed operation's context is resolved in its operation frame (M6.11), where the
+    // tool axis is +Z: it plans as the +Z one.
+    let z = plan(&facing(), &c).unwrap();
     c.tool_axis = ToolAxis::Indexed {
-        joints: Default::default(),
+        joints: [("A".to_owned(), 90.0)].into(),
     };
+    assert_eq!(plan(&facing(), &c).unwrap().toolpath, z.toolpath);
+    c.tool_axis = ToolAxis::Wrapped { joint: "A".into() };
     let e = plan(&facing(), &c).unwrap_err();
     assert_eq!(
         (e.code, e.pointer.as_str()),
         (
             "unsupported_axis_mode",
-            "/setups/0/operations/0/tool_axis/indexed"
+            "/setups/0/operations/0/tool_axis/wrapped"
         )
     );
     c.tool_axis = ToolAxis::Fixed([0.0, 1.0, 0.0]);

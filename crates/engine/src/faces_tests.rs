@@ -1,7 +1,7 @@
 //! Face selections end to end (M2h.11, `crate::faces`): `view.scene` says which triangles each
-//! face of a STEP part has and which file they count in; a selection is checked against the
-//! part's faces before anything is planned; a mesh part has none; a changed file is an error,
-//! and no index is ever read in another file.
+//! face of a STEP part, and which planar faces a mesh part has, and which file they count in; a
+//! selection is checked against the part's faces before anything is planned (a mesh part's by a
+//! triangle of each); a changed file is an error, and no index is ever read in another file.
 
 use crate::Location;
 use crate::Registry;
@@ -89,22 +89,175 @@ fn view_scene_names_each_faces_triangles_and_their_file() {
     assert_eq!(scene(&mut fresh, &job), part);
 }
 
-/// A mesh states no faces: `view.scene` gives none for an STL part.
-#[test]
-fn a_mesh_part_shows_no_faces() {
-    let stl = crate::tests::box_stl(
+fn box_stl() -> Vec<u8> {
+    crate::tests::box_stl(
         pathcraft_geom::Vec3::new(0.0, 0.0, 0.0),
         pathcraft_geom::Vec3::new(100.0, 60.0, 20.0),
-    );
-    let job = waterline_job("dome.stl", "stl", &stl, json!({}));
-    let mut ctx = ctx_with(&[("dome.stl", stl)]);
-    let v = Registry::new()
-        .invoke(&mut ctx, "view.scene", json!({ "job": job }))
-        .unwrap();
-    let part = &v["value"]["parts"][0];
+    )
+}
+
+/// A cylinder of radius 30 and height 20 on the origin as an STL: 48 flats round its side (a
+/// curved surface, whose facets are not planar faces) and its two ends fanned from their
+/// centres, the ends' triangles last.
+fn cylinder_stl() -> Vec<u8> {
+    use pathcraft_geom::Vec3;
+    let n = 48u32;
+    let mut v = Vec::new();
+    for i in 0..n {
+        let a = std::f64::consts::TAU * f64::from(i) / f64::from(n);
+        let (s, c) = (pathcraft_geom::m::sin(a), pathcraft_geom::m::cos(a));
+        v.push(Vec3::new(30.0 * c, 30.0 * s, 0.0));
+        v.push(Vec3::new(30.0 * c, 30.0 * s, 20.0));
+    }
+    let (bottom, top) = (2 * n, 2 * n + 1);
+    v.push(Vec3::new(0.0, 0.0, 0.0));
+    v.push(Vec3::new(0.0, 0.0, 20.0));
+    let mut t = Vec::new();
+    for i in 0..n {
+        let j = (i + 1) % n;
+        t.push([2 * i, 2 * j, 2 * j + 1]);
+        t.push([2 * i, 2 * j + 1, 2 * i + 1]);
+    }
+    for i in 0..n {
+        let j = (i + 1) % n;
+        t.push([bottom, 2 * j, 2 * i]);
+        t.push([top, 2 * i + 1, 2 * j + 1]);
+    }
+    pathcraft_mesh::stl::write_binary(&pathcraft_mesh::Mesh::new(v, t).unwrap())
+}
+
+/// A mesh states no faces: `view.scene` gives an STL part's planar faces as sets of its
+/// triangles, with the file they count in. A box's six sides, wherever the job places it and
+/// in a new session; a cylinder's two ends and none of the flats of its side.
+#[test]
+fn a_mesh_part_shows_its_planar_faces() {
+    let stl = box_stl();
+    let job = waterline_job("box.stl", "stl", &stl, json!({}));
+    let r = Registry::new();
+    let mut ctx = ctx_with(&[("box.stl", stl.clone())]);
+    let scene = |ctx: &mut crate::Ctx, job: &Value| {
+        r.invoke(ctx, "view.scene", json!({ "job": job })).unwrap()["value"]["parts"][0].clone()
+    };
+    let part = scene(&mut ctx, &job);
     assert_eq!(part["triangles"], json!(12));
+    assert_eq!(
+        part["planar_faces"],
+        json!([[0, 1], [2, 3], [4, 5], [6, 7], [8, 9], [10, 11]])
+    );
+    assert_eq!(part["faces_sha256"], json!(sha256::hex(&stl)));
     assert!(part.get("face_triangles").is_none(), "{part}");
-    assert!(part.get("faces_sha256").is_none(), "{part}");
+    let mut moved = job.clone();
+    moved["parts"][0]["transform"] = json!([[0, -1, 0, 60], [1, 0, 0, 0], [0, 0, 1, 0]]);
+    moved["setups"][0]["stock"]["shape"] =
+        json!({ "box": { "min": [-10, -10, 0], "max": [140, 110, 23] } });
+    assert_eq!(
+        scene(&mut ctx, &moved)["planar_faces"],
+        part["planar_faces"]
+    );
+    let mut fresh = ctx_with(&[("box.stl", stl)]);
+    assert_eq!(scene(&mut fresh, &job), part);
+
+    let cyl = cylinder_stl();
+    let job = waterline_job("cyl.stl", "stl", &cyl, json!({}));
+    let mut ctx = ctx_with(&[("cyl.stl", cyl)]);
+    let part = scene(&mut ctx, &job);
+    assert_eq!(part["triangles"], json!(192));
+    let faces = part["planar_faces"].as_array().unwrap();
+    assert_eq!(faces.len(), 2, "{part}");
+    // The ends: every triangle after the side's 96, alternating bottom and top.
+    let bottom: Vec<Value> = (96..192).step_by(2).map(|t| json!(t)).collect();
+    let top: Vec<Value> = (97..192).step_by(2).map(|t| json!(t)).collect();
+    assert_eq!(faces[0], json!(bottom));
+    assert_eq!(faces[1], json!(top));
+}
+
+/// A mesh part's face is named by any one of its triangles: the selection passes the check and
+/// reaches the waterline, which refuses faces until M2h.12; the job is valid.
+#[test]
+fn a_mesh_face_named_by_a_triangle_reaches_the_strategy() {
+    let stl = box_stl();
+    let r = Registry::new();
+    // The top (triangles 2 and 3) by either triangle, with a side.
+    for faces in [json!([2]), json!([3, 4])] {
+        let job = waterline_job(
+            "box.stl",
+            "stl",
+            &stl,
+            json!({ "select": { "faces": faces }, "faces_sha256": sha256::hex(&stl) }),
+        );
+        let mut ctx = ctx_with(&[("box.stl", stl.clone())]);
+        let v = r
+            .invoke(&mut ctx, "job.validate", json!({ "job": job }))
+            .unwrap();
+        assert_eq!(v["diagnostics"], json!([]), "{v}");
+        let e = r
+            .invoke(&mut ctx, "toolpath.generate", json!({ "job": job }))
+            .unwrap_err();
+        assert_eq!(e.code, code::UNSUPPORTED, "{faces}: {e}");
+        assert!(e.message.contains("face-limited waterline (M2h.12)"), "{e}");
+    }
+}
+
+/// A mesh selection's entry that names no planar face (a triangle past the mesh, a facet of a
+/// curved surface), or a face an earlier entry names, is an error at the entry; a mesh with no
+/// planar face at all says why. Nothing is clamped, merged or left out.
+#[test]
+fn a_mesh_selection_names_planar_faces_once() {
+    let r = Registry::new();
+    let stl = box_stl();
+    let cyl = cylinder_stl();
+    // (part file, its bytes, the entries, the bad entry, words of the message)
+    type Case<'a> = (&'a str, &'a [u8], Value, usize, &'a [&'a str]);
+    let cases: [Case<'_>; 4] = [
+        (
+            "box.stl",
+            &stl,
+            json!([0, 12]),
+            1,
+            &["triangle 12", "12 triangles (0 to 11)"],
+        ),
+        (
+            "box.stl",
+            &stl,
+            json!([4, 0, 5]),
+            2,
+            &["triangle 5", "entry 0 already"],
+        ),
+        // A flat of the cylinder's side.
+        (
+            "cyl.stl",
+            &cyl,
+            json!([96, 7]),
+            1,
+            &["triangle 7", "curved surface"],
+        ),
+        (
+            "box.stl",
+            &stl,
+            json!([u32::MAX]),
+            0,
+            &["no", "planar face"],
+        ),
+    ];
+    for (name, bytes, faces, bad, words) in cases {
+        let job = waterline_job(
+            name,
+            "stl",
+            bytes,
+            json!({ "select": { "faces": faces }, "faces_sha256": sha256::hex(bytes) }),
+        );
+        let mut ctx = ctx_with(&[(name, bytes.to_vec())]);
+        for command in ["toolpath.generate", "job.run"] {
+            let e = r
+                .invoke(&mut ctx, command, json!({ "job": job }))
+                .unwrap_err();
+            assert_eq!(e.code, code::INVALID_JOB, "{faces} {command}: {e}");
+            assert_eq!(e.location, at(&format!("/select/faces/{bad}")), "{faces}");
+            for w in words {
+                assert!(e.message.contains(w), "{faces}: {w:?} in {e}");
+            }
+        }
+    }
 }
 
 /// A face the part does not have is an error at its index, before anything is planned; the
@@ -162,27 +315,38 @@ fn faces_the_part_has_reach_the_strategy_which_refuses_them() {
     assert!(e.message.contains("face-limited waterline (M2h.12)"), "{e}");
 }
 
-/// A selection on a mesh part, which has no faces, is an error that says why.
+/// A selection on a mesh part without any planar face (a cut-off pyramid's sides, each next to
+/// an equal one at a shallow angle, read as one curved surface) is an error that says why.
 #[test]
-fn faces_of_a_mesh_part_are_an_error() {
-    let stl = crate::tests::box_stl(
-        pathcraft_geom::Vec3::new(0.0, 0.0, 0.0),
-        pathcraft_geom::Vec3::new(100.0, 60.0, 20.0),
-    );
+fn faces_of_a_mesh_without_planar_faces_are_an_error() {
+    use pathcraft_geom::Vec3;
+    // A shallow tent: two equal roof halves 10° apart, open below. Each reads as a facet of a
+    // curved surface beside the other, so the mesh offers no face.
+    let h = 50.0 * pathcraft_geom::m::tan(10f64.to_radians());
+    let v = vec![
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(50.0, 0.0, h),
+        Vec3::new(100.0, 0.0, 0.0),
+        Vec3::new(0.0, 60.0, 0.0),
+        Vec3::new(50.0, 60.0, h),
+        Vec3::new(100.0, 60.0, 0.0),
+    ];
+    let t = vec![[0, 1, 4], [0, 4, 3], [1, 2, 5], [1, 5, 4]];
+    let stl = pathcraft_mesh::stl::write_binary(&pathcraft_mesh::Mesh::new(v, t).unwrap());
     let job = waterline_job(
-        "dome.stl",
+        "tent.stl",
         "stl",
         &stl,
         json!({ "select": { "faces": [0] }, "faces_sha256": sha256::hex(&stl) }),
     );
-    let mut ctx = ctx_with(&[("dome.stl", stl)]);
+    let mut ctx = ctx_with(&[("tent.stl", stl)]);
     let e = Registry::new()
         .invoke(&mut ctx, "toolpath.generate", json!({ "job": job }))
         .unwrap_err();
     assert_eq!(e.code, code::INVALID_JOB, "{e}");
     assert_eq!(e.location, at("/select/faces"));
     assert!(
-        e.message.contains("has none") && e.message.contains("mesh"),
+        e.message.contains("has none") && e.message.contains("without a planar face"),
         "{e}"
     );
 }

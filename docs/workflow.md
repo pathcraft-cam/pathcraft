@@ -73,6 +73,8 @@ git clone git@github.com:p3rd1x/pathcraft-corpus.git local/corpus
   AP242, exported by several CAD programs; NIST: "can be used without any restrictions", with an
   acknowledgement in its README). HTC and MTC are not included: NIST publishes no STEP files for
   them.
+- It also holds parts the owner made and released under CC0 (`step/owner/`), each as handed
+  over.
 - PathCraft uses it at the commit pinned in `xtask/src/step_corpus.rs` (`PIN`).
   `cargo xtask step-corpus` clones it into `local/corpus` when that is missing, fetches the
   pinned commit when the checkout lacks it, checks every file against the pinned commit's

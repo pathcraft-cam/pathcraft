@@ -113,7 +113,12 @@ fn box_dist2(min: Vec3, max: Vec3, p: Vec3) -> f64 {
 
 impl Bvh {
     pub fn new(mesh: &Mesh) -> Bvh {
-        let mut tris: Vec<[Vec3; 3]> = mesh.iter_triangles().collect();
+        Bvh::from_triangles(mesh.iter_triangles().collect())
+    }
+
+    /// The tree over `tris`, which need not form a closed surface (for distance queries; the
+    /// inside test needs a closed one).
+    pub fn from_triangles(mut tris: Vec<[Vec3; 3]>) -> Bvh {
         let mut nodes = vec![Node {
             min: Vec3::ZERO,
             max: Vec3::ZERO,

@@ -1924,3 +1924,100 @@ fn a_null_kind_is_the_same_material_as_none() {
     let out = crate::tool_library::with_library_preset(&lib, "flat6", &saved).expect("changed");
     assert_eq!(out[0]["presets"].as_array().map(Vec::len), Some(1));
 }
+
+/// M2h.3: with no preset for the stock's material nor a close one, a new operation's feeds and
+/// steps come from the tool's default preset (one without a material), its source named as
+/// "from flat6's default"; any material match comes first; a tool with neither keeps the
+/// fields empty with the note of before.
+#[test]
+fn new_operation_feeds_fall_back_to_the_tools_default() {
+    use serde_json::json;
+    let job = |stock: Value, presets: Vec<Value>| {
+        json!({
+            "tools": [{ "id": "flat6", "tool": { "cutter": { "kind": "flat", "d": 6 } },
+                        "presets": presets }],
+            "setups": [{ "stock": { "material": stock } }]
+        })
+    };
+    let default = json!({ "rpm": 9000, "cut": 900, "plunge": 300, "step_down": 1.2,
+                          "step_over": 3 });
+    let oak = json!({ "wood": { "kind": "oak" } });
+    // Only the default: taken for aluminium, with its steps.
+    let d = preset_defaults(
+        &job(json!("aluminium"), vec![p(oak.clone()), default.clone()]),
+        0,
+        "pocket",
+        "flat6",
+    );
+    assert_eq!(d.source, "from flat6's default");
+    assert_eq!((d.missing.clone(), d.info.clone()), (None, None));
+    let v = |k: &str| d.values.get(k).cloned();
+    assert_eq!(v("/feeds/rpm").as_deref(), Some("9000"));
+    assert_eq!(v("/heights/step_down").as_deref(), Some("1.2"));
+    assert_eq!(v("/kind/pocket/stepover").as_deref(), Some("0.5"));
+    // A material match, even one of another kind, comes before the default.
+    let birch = json!({ "wood": { "kind": "birch" } });
+    let d = preset_defaults(
+        &job(oak.clone(), vec![default.clone(), p(birch)]),
+        0,
+        "pocket",
+        "flat6",
+    );
+    assert_eq!(d.source, "from flat6's preset for wood (birch)");
+    let d = preset_defaults(
+        &job(oak.clone(), vec![default, p(oak.clone())]),
+        0,
+        "pocket",
+        "flat6",
+    );
+    assert_eq!(d.source, "from flat6's preset for wood (oak)");
+    // Neither: empty, with the note of before.
+    let d = preset_defaults(&job(json!("aluminium"), vec![p(oak)]), 0, "pocket", "flat6");
+    assert!(d.values.is_empty());
+    assert_eq!(
+        d.missing.as_deref(),
+        Some(
+            "Tool flat6 has no feed preset for aluminium: type the feeds, or add a preset to \
+             the tool (tool library, Advanced) to have them filled in"
+        )
+    );
+}
+
+/// M2h.3: a preset's material may be the tool's default: the choice shows it as "default (any
+/// material)" and writes the preset without a material; a material chosen is written as before.
+#[test]
+fn a_preset_without_a_material_is_edited_as_the_default() {
+    use crate::form::Form;
+    use serde_json::json;
+    let fields = [fields::preset_material_field()];
+    // A default read and written back stays without a material.
+    let mut form = Form::load(&fields, &json!({ "rpm": 1 }));
+    assert_eq!(
+        form.values
+            .get("/material#")
+            .map(String::as_str)
+            .unwrap_or(""),
+        ""
+    );
+    let built = form.build(&fields).expect("builds");
+    assert_eq!(built, json!({ "rpm": 1 }));
+    // A material chosen; then the default again (Remove a default: choose a material; add
+    // one: choose the default).
+    form.values
+        .insert("/material#".to_owned(), "aluminium".to_owned());
+    assert_eq!(
+        form.build(&fields).expect("builds")["material"],
+        json!("aluminium")
+    );
+    form.values.insert("/material#".to_owned(), String::new());
+    assert!(
+        form.build(&fields)
+            .expect("builds")
+            .get("material")
+            .is_none()
+    );
+    assert_eq!(
+        fields[0].placeholder.as_deref(),
+        Some(fields::DEFAULT_PRESET)
+    );
+}
