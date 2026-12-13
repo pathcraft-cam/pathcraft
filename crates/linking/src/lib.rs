@@ -51,6 +51,7 @@
 
 mod entry;
 pub mod feed;
+pub mod keep_out;
 pub mod laser;
 pub mod order;
 
