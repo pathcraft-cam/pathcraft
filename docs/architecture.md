@@ -394,18 +394,24 @@ workpiece frame. With a `regions` selection whose numbering does not depend on t
 curves, the diagnostic `select_outer_curves` names the outer curves of the selected regions; a
 front end may offer them, and nothing selects them for the user.
 
-**Face selections (M2h.11).** `select: { "faces": [...] }` names faces of a 3D part by index,
-from 0, in any order, none twice. The faces are those the part's file states: a STEP part's
-B-rep faces, its solids in the order of the file's entity names and each solid's faces in the
-order of its shell (`import::step`, `StepReport::face_triangles`; each face is a run of the
-mesh's triangles, which a placement keeps). The order is read from the file and does not depend
-on the tessellation. A mesh part (STL, 3MF) states no faces and has none
-(`engine::faces::mesh_faces` is where a finder of its planar faces would plug in).
+**Face selections (M2h.11).** `select: { "faces": [...] }` names faces of a 3D part, in any
+order, none twice. A STEP part's entries are face indices, from 0: the B-rep faces the file
+states, its solids in the order of the file's entity names and each solid's faces in the order
+of its shell (`import::step`, `StepReport::face_triangles`; each face is a run of the mesh's
+triangles, which a placement keeps). The order is read from the file and does not depend on the
+tessellation. A mesh part (STL, 3MF) states no faces; its faces are its planar faces
+(`mesh::planar`, M2h.8), the groups of coplanar triangles without the facets of curved surfaces,
+which are not offered. Their order is the grouping's, so a mesh part's entries are triangle
+indices, from 0 in the file's order: an entry names the planar face that holds that triangle,
+any triangle of it. A triangle on no planar face, and a second entry on a face already named,
+are `invalid_job` at the entry. Which face holds a triangle depends on the mesh alone (the
+contract in `mesh::planar`), and a placement keeps the triangles' order; a front end records
+each face's first triangle.
 
-A face is known by its index alone, so the selection records the file the indices count in:
-`geometry.faces_sha256`, the SHA-256 of the part file when the faces were chosen (additive,
-D27), required with `faces` and refused beside any other selection. **A selection is never
-counted in another file.** When `faces_sha256` differs from the part's `source.sha256`, the
+A face is known by its index (a mesh's by one of its triangles) alone, so the selection records
+the file the entries count in: `geometry.faces_sha256`, the SHA-256 of the part file when the
+faces were chosen (additive, D27), required with `faces` and refused beside any other
+selection. **A selection is never counted in another file.** When `faces_sha256` differs from the part's `source.sha256`, the
 job is invalid with `selection_stale` at the selection, until the faces are chosen again or the
 selection is `all`; and a part file whose content is not the recorded one is `part_changed`
 before any face is looked up. Reading the same file again gives the same faces, whatever the
@@ -417,8 +423,9 @@ every other operation returns `unsupported` at `geometry/select`, naming itself.
 planning, the engine checks every index against the part's faces (`engine::faces`): a face the
 part does not have, or any face of a part without faces, is `invalid_job` at the index. A
 selection over a part with several instances in the setup is `unsupported`, as every index
-selection is. `view.scene` gives a solid's `face_triangles` and `faces_sha256`, from which a
-front end picks faces and records their file.
+selection is. `view.scene` gives a STEP solid's `face_triangles`, a mesh solid's `planar_faces`
+(each face's triangles) and `faces_sha256`, from which a front end picks faces and records their
+file.
 
 **Overlapping curves (D97).** That refusal is `geometry.overlaps` `refuse`, the default. With
 `overlaps: "join"` (additive, D27; not yet implemented: the job's validation refuses it as

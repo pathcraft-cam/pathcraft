@@ -281,8 +281,10 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                     .tooltip(
                         "The faces of the 3D part this operation works on: the faces of a STEP \
                          file's solid, numbered from 1 in the file's order, as the 3D view \
-                         names them (Face 1). Select geometry chooses them in the 3D view. \
-                         The job file counts them from 0 and records the file they were \
+                         names them (Face 1), or the flat faces of an STL or 3MF mesh, each \
+                         numbered by its first triangle in the file (from 1); curved surfaces \
+                         of a mesh are not offered. Select geometry chooses them in the 3D \
+                         view. The job file counts from 0 and records the file they were \
                          chosen in: after the part's file changes, they are chosen again.",
                     ),
                     Field::new(

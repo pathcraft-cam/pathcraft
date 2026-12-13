@@ -180,8 +180,14 @@ struct Solid {
     /// Built when the part is first outlined (M2g.6).
     edges: Option<super::outline::Edges>,
     /// The index after each face's last triangle (`scene::Solid::faces` summed up): face `k`
-    /// is the triangles `face_ends[k-1]..face_ends[k]`. Empty for a part without faces.
+    /// is the triangles `face_ends[k-1]..face_ends[k]`. Empty for a mesh part and a part
+    /// without faces.
     face_ends: Vec<usize>,
+    /// A mesh part's planar faces (`scene::Solid::planar_faces`): face `k` is the triangles
+    /// `face_sets[k]`, and a selection names it by its first triangle. Empty for a STEP part.
+    face_sets: Vec<Vec<u32>>,
+    /// With `face_sets`: each triangle's face, `None` for a triangle on no planar face.
+    face_of_set: Vec<Option<u32>>,
     /// The file the faces count in (`scene::Solid::faces_sha256`).
     faces_sha256: String,
     /// Each face's boundary, worked out when it is first outlined.
@@ -404,14 +410,39 @@ impl PickScene {
                         .collect(),
                     None => Vec::new(),
                 };
+                let face_sets = if mesh.is_some() {
+                    s.planar_faces
+                } else {
+                    Vec::new()
+                };
+                let mut face_of_set = vec![
+                    None;
+                    if face_sets.is_empty() {
+                        0
+                    } else {
+                        mesh.as_ref().map_or(0, Mesh::triangle_count)
+                    }
+                ];
+                for (k, set) in face_sets.iter().enumerate() {
+                    for &t in set {
+                        if let (Some(slot), Ok(k)) =
+                            (face_of_set.get_mut(t as usize), u32::try_from(k))
+                        {
+                            *slot = Some(k);
+                        }
+                    }
+                }
+                let count = face_ends.len().max(face_sets.len());
                 Solid {
                     id: s.id,
                     bounds,
                     mesh,
                     bvh: None,
                     edges: None,
-                    face_edges: face_ends.iter().map(|_| OnceLock::new()).collect(),
+                    face_edges: (0..count).map(|_| OnceLock::new()).collect(),
                     face_ends,
+                    face_sets,
+                    face_of_set,
                     faces_sha256: s.faces_sha256,
                 }
             })
@@ -702,14 +733,27 @@ impl PickScene {
     /// How many faces the solid `part` has (M2h.11): 0 for a part without faces (a mesh), a
     /// drawing or no such part.
     pub fn face_count(&self, part: &str) -> usize {
-        self.solid(part).map_or(0, |s| s.face_ends.len())
+        self.solid(part).map_or(0, Solid::face_count)
+    }
+
+    /// What a `geometry.select.faces` selection records for face `face` of solid `part`: the
+    /// face's index for a STEP part, its first triangle for a mesh part (M2h.11); `None` for no
+    /// such face.
+    pub fn face_entry(&self, part: &str, face: usize) -> Option<usize> {
+        self.solid(part)?.face_entry(face)
+    }
+
+    /// The face of solid `part` that the selection entry `entry` names (see
+    /// [`Self::face_entry`]): any triangle of a mesh part's face names it.
+    pub fn face_named(&self, part: &str, entry: usize) -> Option<usize> {
+        self.solid(part)?.face_named(entry)
     }
 
     /// The SHA-256 of the part file the faces of solid `part` count in; `None` for a part
     /// without faces.
     pub fn faces_sha256(&self, part: &str) -> Option<&str> {
         self.solid(part)
-            .filter(|s| !s.face_ends.is_empty())
+            .filter(|s| s.face_count() > 0)
             .map(|s| s.faces_sha256.as_str())
     }
 
@@ -726,9 +770,10 @@ impl PickScene {
     /// for no such face.
     pub fn face_triangles(&self, part: &str, face: usize) -> impl Iterator<Item = [V3; 3]> + '_ {
         let solid = self.solid(part);
-        let run = solid.and_then(|s| s.face_run(face)).unwrap_or(0..0);
+        let run = solid.map(|s| s.face_tris(face)).unwrap_or_default();
         let mesh = solid.and_then(|s| s.mesh.as_ref());
-        run.filter_map(move |t| mesh?.triangle(t))
+        run.into_iter()
+            .filter_map(move |t| mesh?.triangle(t))
             .map(|c| c.map(|v| [v.x, v.y, v.z]))
     }
 
@@ -880,34 +925,72 @@ impl PickScene {
 }
 
 impl Solid {
-    /// The triangles of face `face`.
-    fn face_run(&self, face: usize) -> Option<std::ops::Range<usize>> {
-        let end = *self.face_ends.get(face)?;
+    fn face_count(&self) -> usize {
+        self.face_ends.len().max(self.face_sets.len())
+    }
+
+    /// The triangles of face `face`; empty for no such face.
+    fn face_tris(&self, face: usize) -> Vec<usize> {
+        if !self.face_sets.is_empty() {
+            return self
+                .face_sets
+                .get(face)
+                .map(|set| set.iter().map(|&t| t as usize).collect())
+                .unwrap_or_default();
+        }
+        let Some(&end) = self.face_ends.get(face) else {
+            return Vec::new();
+        };
         let start = match face.checked_sub(1) {
-            Some(before) => *self.face_ends.get(before)?,
+            Some(before) => self.face_ends.get(before).copied().unwrap_or(end),
             None => 0,
         };
-        Some(start..end)
+        (start..end).collect()
     }
 
     /// The face that holds triangle `triangle`.
     fn face_of(&self, triangle: usize) -> Option<usize> {
+        if !self.face_sets.is_empty() {
+            return self
+                .face_of_set
+                .get(triangle)
+                .copied()
+                .flatten()
+                .map(|k| k as usize);
+        }
         let face = self.face_ends.partition_point(|&end| end <= triangle);
         (face < self.face_ends.len()).then_some(face)
+    }
+
+    /// What a selection records for face `face`: its index (a STEP part), or its first
+    /// triangle (a mesh part).
+    fn face_entry(&self, face: usize) -> Option<usize> {
+        if self.face_sets.is_empty() {
+            return (face < self.face_ends.len()).then_some(face);
+        }
+        self.face_sets.get(face)?.first().map(|&t| t as usize)
+    }
+
+    /// The face a selection's entry `entry` names: face `entry` (a STEP part), or the face that
+    /// holds triangle `entry` (a mesh part).
+    fn face_named(&self, entry: usize) -> Option<usize> {
+        if self.face_sets.is_empty() {
+            return (entry < self.face_ends.len()).then_some(entry);
+        }
+        self.face_of(entry)
     }
 
     /// The boundary of face `face`: the edges that exactly one of its triangles has (an edge
     /// two of them share lies inside the face).
     fn face_boundary(&self, face: usize) -> Vec<[V3; 2]> {
-        let (Some(mesh), Some(run)) = (&self.mesh, self.face_run(face)) else {
+        let Some(mesh) = &self.mesh else {
             return Vec::new();
         };
-        let mut edges: Vec<(u32, u32)> = mesh
-            .triangles()
-            .get(run)
-            .unwrap_or_default()
-            .iter()
-            .flat_map(|&[a, b, c]| [(a, b), (b, c), (c, a)])
+        let mut edges: Vec<(u32, u32)> = self
+            .face_tris(face)
+            .into_iter()
+            .filter_map(|t| mesh.triangles().get(t).copied())
+            .flat_map(|[a, b, c]| [(a, b), (b, c), (c, a)])
             .map(|(a, b)| (a.min(b), a.max(b)))
             .collect();
         edges.sort_unstable();
