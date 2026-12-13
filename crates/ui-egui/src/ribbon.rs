@@ -542,6 +542,12 @@ impl Shell {
             if ribbon_button_note(ui, "New job", Size::Large, tone, machine, note.as_deref()) {
                 self.new_job();
             }
+            // Beside it (M2i.1): back to the start screen, after the prompt for unsaved edits.
+            theme::ribbon_stack(ui, |ui| {
+                if ribbon_button(ui, CLOSE_JOB, Size::Small, has_job) {
+                    self.close_job();
+                }
+            });
         });
         theme::ribbon_group(ui, "File", |ui| {
             // The native dialogs (M2b.5); a path is never typed (M2c.9).
@@ -560,9 +566,6 @@ impl Shell {
                 }
                 if ribbon_button(ui, "Save as…", Size::Small, has_job.and(dialog)) {
                     self.save_as_dialog();
-                }
-                if ribbon_button(ui, CLOSE_JOB, Size::Small, has_job) {
-                    self.close_job();
                 }
             });
             theme::ribbon_stack(ui, |ui| {
