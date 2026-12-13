@@ -49,7 +49,10 @@ pub use context::SetupContext;
 pub use context::SetupFrame;
 pub use context::cancelled;
 pub use context::checkpoint;
+pub use context::operation_motion;
+pub use context::round_stock;
 pub use context::setup_context;
+pub use context::setup_context_on;
 pub use context::setup_frame;
 use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec2;
@@ -705,7 +708,10 @@ pub fn flute_depth(
     ))
 }
 
-/// The fixed tool axis of a policy, or `unsupported_axis_mode` for everything v1 cannot machine.
+/// The tool axis a strategy plans with, in its context's frame: +Z for the fixed +Z axis, and
+/// +Z for an indexed one, whose context is resolved in the operation frame where the tool axis
+/// is +Z (`Context::from_job_on`, architecture §12.1); `unsupported_axis_mode` for everything
+/// else this build cannot machine (a fixed axis other than +Z, wrapped, simultaneous).
 pub fn fixed_axis(policy: &ToolAxis, op_pointer: &str) -> Result<UnitVec3, StrategyError> {
     let at = format!("{op_pointer}/tool_axis");
     match policy {
@@ -715,11 +721,7 @@ pub fn fixed_axis(policy: &ToolAxis, op_pointer: &str) -> Result<UnitVec3, Strat
             format!("{at}/fixed"),
             "this build machines with the tool axis +Z only",
         )),
-        ToolAxis::Indexed { .. } => Err(StrategyError::new(
-            code::UNSUPPORTED_AXIS_MODE,
-            format!("{at}/indexed"),
-            "indexed tool axes are not implemented yet",
-        )),
+        ToolAxis::Indexed { .. } => Ok(UnitVec3::Z),
         ToolAxis::Wrapped { .. } => Err(StrategyError::new(
             code::UNSUPPORTED_AXIS_MODE,
             format!("{at}/wrapped"),

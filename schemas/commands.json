@@ -22681,7 +22681,7 @@
               ]
             },
             "face_triangles": {
-              "description": "The triangles of each face of a solid that has faces (a STEP part's B-rep faces), in\nface order (the indices of `geometry.select.faces`): face 0 is the first\n`face_triangles[0]` triangles of `triangles_u32`, and so on; a face may have none.\nAbsent for a part without faces (a mesh: STL, 3MF) and for a part shown as several\ninstances, whose faces no index selects.",
+              "description": "The triangles of each face of a STEP part (its B-rep faces), in face order (the indices\nof `geometry.select.faces`): face 0 is the first `face_triangles[0]` triangles of\n`triangles_u32`, and so on; a face may have none. Absent for a mesh part (see\n`planar_faces`), a part without faces and a part shown as several instances, whose faces\nno index selects.",
               "items": {
                 "format": "uint",
                 "minimum": 0,
@@ -22693,7 +22693,7 @@
               ]
             },
             "faces_sha256": {
-              "description": "With `face_triangles`: the SHA-256 of the part file the faces count in, which a\nselection of them records (`geometry.faces_sha256`).",
+              "description": "With `face_triangles` or `planar_faces`: the SHA-256 of the part file the faces count\nin, which a selection of them records (`geometry.faces_sha256`).",
               "type": [
                 "string",
                 "null"
@@ -22727,6 +22727,21 @@
               "description": "The curves of a drawing as chords: base64 of little-endian `f32`, two points (x, y, z\neach) per chord.",
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "planar_faces": {
+              "description": "The planar faces of a mesh part (STL, 3MF; `pathcraft_mesh::planar`, without the facets\nof curved surfaces): each the indices of its triangles in `triangles_u32`, ascending, the\nfaces in the order of their first triangles. A selection names a face by any one of its\ntriangles (`geometry.select.faces` holds triangle indices for a mesh part); a front end\nrecords the first. Absent for a STEP part, a mesh without planar faces and a part shown\nas several instances.",
+              "items": {
+                "items": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "type": [
+                "array",
                 "null"
               ]
             },
