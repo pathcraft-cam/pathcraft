@@ -1331,3 +1331,52 @@ fn a_cancel_inside_the_material_subtraction_stops_the_plan() {
 }
 
 mod adaptive;
+
+#[test]
+fn rings_that_run_along_each_other_leave_a_material_that_can_be_offset() {
+    // What the rings of a level's material are next to a vertical edge where a tapered skirt
+    // leaves a vertical cylinder wall tangentially (the sections of successive levels differ
+    // there by slivers that start with no width): a sliver whose corner lies 2e-9 mm beside
+    // the edge of the polygon next to it, and whose far end is 5e-8 mm from that edge's end.
+    // The arrangement left the edge unsplit at the corner (`pathcraft_geom::arrange`, its
+    // module note) and its faces came out wrong: here it found none between the rings, so the
+    // material was the whole stock, the polygons included; on a part with such an edge the
+    // material's boundary ran back and forth along itself, and the level failed: "the material
+    // at z = …: offsetting failed to close a curve".
+    let stock = material::grown_rect(Vec2::new(-20.0, -20.0), Vec2::new(30.0, 20.0), 1.0).unwrap();
+    let sliver = vec![
+        Vec2::new(0.0, -0.005),
+        Vec2::new(4.0, -2e-9),
+        Vec2::new(10.0, -5e-8),
+    ];
+    let triangle = vec![
+        Vec2::new(0.0, 0.0),
+        Vec2::new(10.0, 0.0),
+        Vec2::new(5.0, 5.0),
+    ];
+    let whole = 50.0 * 40.0 + 2.0 * 90.0 + m::PI;
+    for slab in [
+        vec![sliver.clone(), triangle.clone()],
+        vec![triangle.clone(), sliver.clone()],
+    ] {
+        let left = material::subtract(
+            std::slice::from_ref(&stock),
+            &slab,
+            &[],
+            1_000_000,
+            &Cancel::never(),
+        )
+        .unwrap();
+        assert_eq!(left.len(), 1);
+        let r = &left[0];
+        assert!((r.area() - (whole - 25.015)).abs() < 1e-3, "{}", r.area());
+        assert!(!r.contains(Vec2::new(5.0, 1.0)));
+        assert!(r.contains(Vec2::new(5.0, -1.0)));
+        // The allowance and the cutter radius go off it as on any level.
+        for d in [0.3, 3.0] {
+            let inner = r.offset(-d, OffsetLimits::default()).unwrap();
+            assert_eq!(inner.len(), 1, "{d}");
+            assert!(inner[0].area() < r.area());
+        }
+    }
+}

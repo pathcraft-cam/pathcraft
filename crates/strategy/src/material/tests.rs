@@ -1109,3 +1109,88 @@ fn a_cut_with_a_thread_mill_is_unsupported_in_both_views() {
         assert!(e.message.contains("thread mill"), "{}", e.message);
     }
 }
+
+/// Round stock (D117): a cylinder of radius 10 about an axis along x at y = 30, z = −10, 100 mm
+/// long, inside the stock box (z −20 to 0).
+fn round() -> Round {
+    Round {
+        center: v(50.0, 30.0, -10.0),
+        axis: UnitVec3::X,
+        radius: 10.0,
+        length: 100.0,
+    }
+}
+
+/// Round stock's section at a height is the rectangle the plane cuts from the cylinder, minus
+/// what the cuts swept; above or below the cylinder it is empty.
+#[test]
+fn round_stock_is_read_in_its_round_section() {
+    let ip = material(vec![]).with_round(round());
+    assert_eq!(ip.round(), Some(round()));
+    for (z, half) in [(-10.0, 10.0), (-4.0, 8.0), (-18.0, 6.0)] {
+        let regions = ip.regions_at(UnitVec3::Z, z, TOL).unwrap();
+        assert!(
+            (area(&regions) - 100.0 * 2.0 * half).abs() < 1e-6,
+            "z = {z}: {}",
+            area(&regions)
+        );
+        assert!(holds(&regions, p2(50.0, 30.0 + half - 0.01)), "z = {z}");
+        assert!(!holds(&regions, p2(50.0, 30.0 + half + 0.01)), "z = {z}");
+    }
+    // The planes that only touch it, its top and bottom, hold no material.
+    assert!(ip.regions_at(UnitVec3::Z, 0.0, TOL).unwrap().is_empty());
+    assert!(ip.regions_at(UnitVec3::Z, -20.0, TOL).unwrap().is_empty());
+    // A slot through its top at z = −4 leaves its section there minus the stadium.
+    let ip = material(vec![slot(flat(6.0), -4.0)]).with_round(round());
+    let a = area(&ip.regions_at(UnitVec3::Z, -4.0, TOL).unwrap());
+    let stadium = 60.0 * 6.0 + m::PI * 9.0;
+    assert!(
+        a >= 1600.0 - stadium - 1e-6 && a <= 1600.0 - stadium + 1.0,
+        "{a}"
+    );
+}
+
+/// Round stock's heightfield starts from its round top at each cell's centre, the stock's
+/// bottom (no material) beside it; a cut lowers it as on a box.
+#[test]
+fn round_stock_has_its_round_top_in_the_heightfield() {
+    let ip = material(vec![]).with_round(round());
+    let hf = ip.heightfield(UnitVec3::Z, 1.0, TOL).unwrap();
+    for (y, top) in [
+        (30.5, -10.0 + (100.0f64 - 0.25).sqrt()),
+        (36.5, -10.0 + (100.0f64 - 42.25).sqrt()),
+    ] {
+        let h = hf.height_at(p2(50.5, y)).unwrap();
+        assert!((h - top).abs() < 1e-9, "y = {y}: {h} vs {top}");
+    }
+    // Beside the cylinder: the stock's bottom.
+    assert_eq!(hf.height_at(p2(50.5, 5.5)), Some(-20.0));
+    // A slot at −4 lowers the top along it to −4.
+    let ip = material(vec![slot(flat(6.0), -4.0)]).with_round(round());
+    let hf = ip.heightfield(UnitVec3::Z, 1.0, TOL).unwrap();
+    assert!(hf.height_at(p2(50.5, 30.5)).unwrap() <= -4.0 + TOL);
+}
+
+/// Round stock whose axis is not across the tool axis is `unsupported_axis_mode`; a bad radius
+/// is an error, never a box in its place.
+#[test]
+fn round_stock_along_the_tool_axis_or_bad_is_refused() {
+    let upright = Round {
+        axis: UnitVec3::Z,
+        ..round()
+    };
+    let e = material(vec![])
+        .with_round(upright)
+        .regions_at(UnitVec3::Z, -5.0, TOL)
+        .unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED_AXIS_MODE);
+    let bad = Round {
+        radius: f64::NAN,
+        ..round()
+    };
+    let e = material(vec![])
+        .with_round(bad)
+        .heightfield(UnitVec3::Z, 1.0, TOL)
+        .unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE);
+}

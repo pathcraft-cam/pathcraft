@@ -149,7 +149,7 @@ fn the_island_wall_alone_keeps_only_the_loops_beside_it() {
     let cutter = Cutter::Flat { d: 4.0 };
     let all = super::plan(
         &Waterline::default(),
-        &ctx(stock(25.0, 10.0), cutter.clone(), step(2.0)),
+        &ctx(stock(25.0, 10.0), cutter, step(2.0)),
         &part,
     )
     .unwrap();

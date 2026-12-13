@@ -394,18 +394,24 @@ workpiece frame. With a `regions` selection whose numbering does not depend on t
 curves, the diagnostic `select_outer_curves` names the outer curves of the selected regions; a
 front end may offer them, and nothing selects them for the user.
 
-**Face selections (M2h.11).** `select: { "faces": [...] }` names faces of a 3D part by index,
-from 0, in any order, none twice. The faces are those the part's file states: a STEP part's
-B-rep faces, its solids in the order of the file's entity names and each solid's faces in the
-order of its shell (`import::step`, `StepReport::face_triangles`; each face is a run of the
-mesh's triangles, which a placement keeps). The order is read from the file and does not depend
-on the tessellation. A mesh part (STL, 3MF) states no faces and has none
-(`engine::faces::mesh_faces` is where a finder of its planar faces would plug in).
+**Face selections (M2h.11).** `select: { "faces": [...] }` names faces of a 3D part, in any
+order, none twice. A STEP part's entries are face indices, from 0: the B-rep faces the file
+states, its solids in the order of the file's entity names and each solid's faces in the order
+of its shell (`import::step`, `StepReport::face_triangles`; each face is a run of the mesh's
+triangles, which a placement keeps). The order is read from the file and does not depend on the
+tessellation. A mesh part (STL, 3MF) states no faces; its faces are its planar faces
+(`mesh::planar`, M2h.8), the groups of coplanar triangles without the facets of curved surfaces,
+which are not offered. Their order is the grouping's, so a mesh part's entries are triangle
+indices, from 0 in the file's order: an entry names the planar face that holds that triangle,
+any triangle of it. A triangle on no planar face, and a second entry on a face already named,
+are `invalid_job` at the entry. Which face holds a triangle depends on the mesh alone (the
+contract in `mesh::planar`), and a placement keeps the triangles' order; a front end records
+each face's first triangle.
 
-A face is known by its index alone, so the selection records the file the indices count in:
-`geometry.faces_sha256`, the SHA-256 of the part file when the faces were chosen (additive,
-D27), required with `faces` and refused beside any other selection. **A selection is never
-counted in another file.** When `faces_sha256` differs from the part's `source.sha256`, the
+A face is known by its index (a mesh's by one of its triangles) alone, so the selection records
+the file the entries count in: `geometry.faces_sha256`, the SHA-256 of the part file when the
+faces were chosen (additive, D27), required with `faces` and refused beside any other
+selection. **A selection is never counted in another file.** When `faces_sha256` differs from the part's `source.sha256`, the
 job is invalid with `selection_stale` at the selection, until the faces are chosen again or the
 selection is `all`; and a part file whose content is not the recorded one is `part_changed`
 before any face is looked up. Reading the same file again gives the same faces, whatever the
@@ -417,10 +423,11 @@ every other operation returns `unsupported` at `geometry/select`, naming itself.
 planning, the engine checks every index against the part's faces (`engine::faces`): a face the
 part does not have, or any face of a part without faces, is `invalid_job` at the index. A
 selection over a part with several instances in the setup is `unsupported`, as every index
-selection is. `view.scene` gives a solid's `face_triangles` and `faces_sha256`, from which a
-front end picks faces and records their file. The waterline cuts only where its cutter comes
-within a band of the selected faces, and warns at each selected face no loop reaches (M2h.12;
-the rule and the band in `strategy::waterline::faces`).
+selection is. `view.scene` gives a STEP solid's `face_triangles`, a mesh solid's `planar_faces`
+(each face's triangles) and `faces_sha256`, from which a front end picks faces and records their
+file. The waterline cuts only where its cutter comes within a band of the selected faces, and
+warns at each selected face no loop reaches (M2h.12; the rule and the band in
+`strategy::waterline::faces`).
 
 **Overlapping curves (D97).** That refusal is `geometry.overlaps` `refuse`, the default. With
 `overlaps: "join"` (additive, D27; not yet implemented: the job's validation refuses it as
@@ -998,8 +1005,9 @@ clearance as a surface; it gets its own chain type then. Until it exists, strate
 full tool-axis policy and return `unsupported_axis_mode` for the rest (golden rule 7, §12).
 
 **In-process material (strategy input).** A strategy's `Context` carries the setup's material
-before its operation (`strategy::material::InProcess`): the stock box and the cutting chains of
-the enabled operations before it in the same setup, in order, each with its tool. The engine's
+before its operation (`strategy::material::InProcess`): the stock box (round stock on a rotary
+axis, D117: the cylinder in it, read in its round section) and the cutting chains of the enabled
+operations before it in the same setup, in order, each with its tool. The engine's
 pipeline fills it for the operations that read it (`strategy::reads_material`: every pocket
 (the levels it skips, rest machining, feed modulation), adaptive clearing, as its own kind or as `zlevel`'s passes, and
 drop-cutter finishing, whose shank and holder clear the material, `zlevel` with `rest`, a
@@ -1920,7 +1928,9 @@ field in it is marked. Defaults are never made up: a new operation's feeds, step
 come from its tool's preset for the stock's material, saying so, or stay empty and required. The
 preset is the closest one (M2h.2, `editors::preset_for_material`, for the new operation and the
 library's feeds alike): the material's own, else one of its class (a plastic, a wood) without a
-kind, else one of its class with another kind, which a note names; never another class. An
+kind, else one of its class with another kind, which a note names; never another class. With
+none of these, the tool's default preset (one without a material, M2h.3) fills them, named as
+"from flat6's default". An
 empty field shows the default it stands for (tested against the strategies' constants and the job
 crate's). Enums show in words (`labels.rs`, each table tested against the job schema so no variant
 shows raw); the values written stay the format's. The tool axis is shown from the operation's own
@@ -2210,7 +2220,7 @@ milestones add implementations, not file-format migrations.
 | Post (§6) | `rotary` dialect table, `deg` decimals, feed conversion | no rotary words | M6: rotary output, joint-space subdivision. M7: inverse-time feed |
 | G-code parser (§7) | joint-space events with A/B/C, `G93` | parsed; the oracle rejects axes the machine lacks | — |
 | Oracle (§8) | `kinematics` input, own FK, pose-based `StockModel::sweep` | FK runs (identity); `Heightmap` and v1's `TriDexel` (box stock, D90) reject axis ≠ +Z | M6: `TriDexel` for cylinder stock and any fixed axis, rotary rapid envelope, holder and shank collision |
-| Tool (§3) | holder stack, `gauge_length` | clearance warnings only | holder collision checks once the axis tilts |
+| Tool (§3) | holder stack, `gauge_length` | clearance warnings only | M6: holder collision checks on rotary setups (M6.9) and on table setups (M6.21, D118) |
 | Strategy trait | matches the operation's whole `ToolAxis` (`strategy::fixed_axis`), works in the workpiece frame | `Fixed(+Z)` | M6: indexed = the 3-axis strategies in a rotated frame. M7: wrapped strategies on an unrolled cylinder |
 | Strategy output (§3) | `Toolpath { axis, chains }`, one fixed axis per toolpath | axis +Z | M6: one `Toolpath` per index position. M7: a `Pose`-based chain type for simultaneous work |
 
@@ -2284,7 +2294,7 @@ the oracle's input: a plane, or a cylinder (a point, the axis, `safe_r`) about t
   part mesh, the fixtures and the stock (its bounding box there, which holds at least the real
   material, so a plan may cut air and never meets material it does not expect). Every strategy
   then plans as for +Z and returns its `Toolpath` (§3); the strategies' in-process material
-  starts again from that box at each index position.
+  starts again from that box (round stock's cylinder, D117) at each index position.
 * Linking links in the operation frame and writes the IR in the workpiece frame (§4): one
   `Indexed` block per run of operations at one position, a `Reorient` (with the angle as its
   hint) between positions, on the clearance surface. `ir::validate` checks that the axis
@@ -2338,7 +2348,10 @@ generator it judges (D33):
 * rapids on a cylinder: a rapid that turns a rotary joint or crosses the part with any point
   of the tool inside the clearance cylinder is a `block` finding at its line;
 * shank and holder: the holder stack of the tool data as a solid of revolution above the
-  stickout, against stock, part and fixtures at every pose;
+  stickout, against stock, part and fixtures at every pose; on table setups too, on the
+  heightmap, in its own package after the rotary one (D118: golden rule 1, a holder wider than
+  the shank is checked on every setup; its own package because it changes corpus verdicts,
+  each reviewed);
 * M7: the swept volume of a move whose tool axis turns, the rotary feed limits, the tip speed
   of every move (inverse time included) and the reconstructed pose path in its result, which
   engine tests compare with the IR (the oracle never reads the IR).

@@ -192,6 +192,14 @@ pub struct Metrics {
     pub tessellation_tol_mm: Option<f64>,
     /// Area of leftover inside declared ignore regions (mm²).
     pub ignored_leftover_area_mm2: f64,
+    /// Leftover on the faces the job does not ask the program to finish (M2h.13,
+    /// [`crate::VerifyInput`]'s `expect.target_triangles`): its area (mm²), left out of the
+    /// coverage share; omitted when 0.
+    #[serde(skip_serializing_if = "is_zero_f64")]
+    pub unselected_leftover_area_mm2: f64,
+    /// Its highest stock above the target, normal to the part's surface (mm); omitted when 0.
+    #[serde(skip_serializing_if = "is_zero_f64")]
+    pub unselected_leftover_max_mm: f64,
     /// Whether leftover was judged against the achievable surface of the program's tools
     /// (false when the program loads no tool: then against part + allowance alone).
     pub achievable_surface: bool,
@@ -228,6 +236,10 @@ pub struct Metrics {
 
 fn is_zero(n: &u64) -> bool {
     *n == 0
+}
+
+fn is_zero_f64(n: &f64) -> bool {
+    *n == 0.0
 }
 
 /// The heightmap's blind spot, stated in every report (oracle.md §2, step 3).

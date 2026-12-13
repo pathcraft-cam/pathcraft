@@ -284,9 +284,24 @@ fn chain(points: Vec<Vec3>, bends: Vec<Bend>, power: Vec<f64>, group: usize, top
     }
 }
 
+/// The laser's beam axis: +Z, as [`fixed_axis`] gives it, but an indexed laser operation is
+/// `unsupported_axis_mode`: a laser's context is never resolved in an operation frame (rule 7;
+/// a rotary laser setup is refused before this, at its clearance cylinder).
+pub(crate) fn laser_axis(ctx: &LaserContext) -> Result<pathcraft_geom::UnitVec3, StrategyError> {
+    if let ToolAxis::Indexed { .. } = ctx.tool_axis {
+        return Err(StrategyError::new(
+            code::UNSUPPORTED_AXIS_MODE,
+            format!("{}/tool_axis/indexed", ctx.op_pointer),
+            "indexed laser work is not implemented: a laser operation burns along +Z of a table \
+             setup",
+        ));
+    }
+    fixed_axis(&ctx.tool_axis, &ctx.op_pointer)
+}
+
 fn plan_line(l: &LaserLine, ctx: &LaserContext) -> Result<Plan, StrategyError> {
     let op = ctx.op_pointer.as_str();
-    let axis = fixed_axis(&ctx.tool_axis, op)?;
+    let axis = laser_axis(ctx)?;
     let power = checked_power(ctx, l.power, "laser_line")?;
     let kind_at = format!("{op}/kind/laser_line");
     if l.passes == 0 {
@@ -434,7 +449,7 @@ fn turned(pl: &Polyline, sc: (f64, f64)) -> Result<Polyline, String> {
 
 fn plan_fill(f: &LaserFill, ctx: &LaserContext) -> Result<Plan, StrategyError> {
     let op = ctx.op_pointer.as_str();
-    let axis = fixed_axis(&ctx.tool_axis, op)?;
+    let axis = laser_axis(ctx)?;
     let power = checked_power(ctx, f.power, "laser_fill")?;
     let kind_at = format!("{op}/kind/laser_fill");
     let spot = ctx.laser.spot_d;
