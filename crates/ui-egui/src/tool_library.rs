@@ -541,7 +541,7 @@ pub fn with_library_preset(tools: &[Value], id: &str, preset: &Value) -> Option<
     let mut list = t["presets"].as_array().cloned().unwrap_or_default();
     match list
         .iter()
-        .position(|p| p["material"] == preset["material"])
+        .position(|p| crate::editors::same_material(&p["material"], &preset["material"]))
     {
         Some(i) if list.get(i) == Some(preset) => return None,
         Some(i) => {

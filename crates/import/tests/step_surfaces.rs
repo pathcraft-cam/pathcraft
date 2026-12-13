@@ -11,6 +11,7 @@ use pathcraft_import::step::Limits;
 use pathcraft_import::step::StepError;
 use pathcraft_import::step::TOLERANCE_MM;
 use pathcraft_import::step::block_file;
+use pathcraft_import::step::box_file;
 use pathcraft_import::step::bspline_top_file;
 use pathcraft_import::step::cone_file;
 use pathcraft_import::step::cylinder_file;
@@ -377,5 +378,71 @@ fn mutated_solids_never_panic() {
             }
             let _ = read(&bytes, MM, Limits::default());
         }
+    }
+}
+
+/// The triangles of face `k` of an import: the run `face_triangles[k]` after the runs before it.
+fn face_run(m: &Mesh, runs: &[usize], k: usize) -> Vec<[Vec3; 3]> {
+    let first: usize = runs[..k].iter().sum();
+    (first..first + runs[k])
+        .map(|i| m.triangle(i).unwrap())
+        .collect()
+}
+
+/// M2h.11: the import says which of the mesh's triangles each B-rep face gave, in the shell's
+/// order. A box's six faces are two triangles each, every one on its face's plane and facing
+/// its way, in the order the file lists the faces: -Z, +Z, -Y, +Y, -X, +X.
+#[test]
+fn a_boxs_faces_are_runs_of_its_triangles_in_shell_order() {
+    let (m, report) = read(
+        box_file([30.0, 20.0, 10.0], false).as_bytes(),
+        MM,
+        Limits::default(),
+    )
+    .unwrap();
+    assert_eq!(report.faces, 6);
+    assert_eq!(report.face_triangles, vec![2; 6]);
+    assert_eq!(
+        report.face_triangles.iter().sum::<usize>(),
+        m.triangle_count()
+    );
+    let normals = [
+        Vec3::new(0.0, 0.0, -1.0),
+        Vec3::new(0.0, 0.0, 1.0),
+        Vec3::new(0.0, -1.0, 0.0),
+        Vec3::new(0.0, 1.0, 0.0),
+        Vec3::new(-1.0, 0.0, 0.0),
+        Vec3::new(1.0, 0.0, 0.0),
+    ];
+    let size = Vec3::new(30.0, 20.0, 10.0);
+    for (k, n) in normals.iter().enumerate() {
+        // The plane's offset: 0 for a face through the origin, else the box's size along it.
+        let d = n.dot(size).max(0.0);
+        for [a, b, c] in face_run(&m, &report.face_triangles, k) {
+            let normal = (b - a).cross(c - a);
+            assert!(normal.dot(*n) > 0.0, "face {k}");
+            for p in [a, b, c] {
+                assert!((p.dot(*n) - d).abs() < 1e-9, "face {k}: {p}");
+            }
+        }
+    }
+}
+
+/// The runs cover the mesh on curved solids too, one entry per face and none empty, and the
+/// same bytes give the same runs: a cylinder's three faces (seamless) and a torus.
+#[test]
+fn every_faces_run_is_stated_and_the_same_for_the_same_bytes() {
+    for text in [
+        cylinder_file(5.0, 7.0, false),
+        cylinder_file(5.0, 7.0, true),
+        torus_file(10.0, 3.0),
+        block_file([40.0, 30.0, 12.0], 3.0, &[[12.0, 15.0, 2.5]]),
+    ] {
+        let (m, r) = read(text.as_bytes(), MM, Limits::default()).unwrap();
+        assert_eq!(r.face_triangles.len(), r.faces);
+        assert!(r.face_triangles.iter().all(|&n| n > 0));
+        assert_eq!(r.face_triangles.iter().sum::<usize>(), m.triangle_count());
+        let (_, again) = read(text.as_bytes(), MM, Limits::default()).unwrap();
+        assert_eq!(again.face_triangles, r.face_triangles);
     }
 }

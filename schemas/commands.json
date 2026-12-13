@@ -22680,6 +22680,25 @@
                 "null"
               ]
             },
+            "face_triangles": {
+              "description": "The triangles of each face of a solid that has faces (a STEP part's B-rep faces), in\nface order (the indices of `geometry.select.faces`): face 0 is the first\n`face_triangles[0]` triangles of `triangles_u32`, and so on; a face may have none.\nAbsent for a part without faces (a mesh: STL, 3MF) and for a part shown as several\ninstances, whose faces no index selects.",
+              "items": {
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "faces_sha256": {
+              "description": "With `face_triangles`: the SHA-256 of the part file the faces count in, which a\nselection of them records (`geometry.faces_sha256`).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "id": {
               "type": "string"
             },

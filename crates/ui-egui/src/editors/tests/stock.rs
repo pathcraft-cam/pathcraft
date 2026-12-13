@@ -392,3 +392,33 @@ fn the_work_offset_is_under_the_origin() {
         "G54"
     );
 }
+
+/// The cylinder in the setup form (M2h.6): an axis from X, Y and Z, a diameter and a length,
+/// never the format's vector, centre or radius. Until round stock can be planned (D117) the
+/// job refuses it with today's reason, and nothing is sent.
+#[test]
+fn a_cylinder_is_given_by_axis_diameter_and_length_and_refused_for_now() {
+    let mut h = pocket_job();
+    let sent = edits_sent(&h);
+    click(&mut h, "Job");
+    click(&mut h, "Add setup");
+    type_into(&mut h, "Setup name", "round");
+    Script::new(&mut h).choose_combo("Stock", "Cylinder");
+    for l in [
+        "Cylinder centre (mm) x",
+        "Cylinder radius (mm)",
+        "Stock size (mm) x",
+    ] {
+        assert!(!shown(&h, l), "{l}");
+    }
+    choose(&mut h, crate::form::CYLINDER_AXIS, "Along X");
+    type_into(&mut h, "Cylinder size (mm) diameter", "30");
+    type_into(&mut h, "Cylinder size (mm) length", "90");
+    h.get_by_label_contains("Placed against the part's box");
+    choose(&mut h, "Material", "Aluminium");
+    click(&mut h, "Origin: top front left corner");
+    click(&mut h, "Add the setup");
+    assert_eq!(edits_sent(&h), sent);
+    let problems = h.state().problem_lines().join("\n");
+    assert!(problems.contains("rotary workholding"), "{problems}");
+}

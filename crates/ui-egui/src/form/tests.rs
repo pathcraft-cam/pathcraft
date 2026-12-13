@@ -271,3 +271,103 @@ fn locating_a_field_in_a_collapsed_advanced_section_opens_it() {
     // Locating marks the field; it does not change the value.
     assert_eq!(form.values["/feeds/lead"], "300");
 }
+
+/// The cylinder in the setup form (M2h.6): diameter, length and an axis from X, Y and Z, written
+/// as the format's axis vector, centre (over the part's box's), radius and length.
+mod cylinder {
+    use super::*;
+    use crate::view3d::scene::Bounds;
+
+    const PART: Bounds = Bounds {
+        min: [10.0, 10.0, 0.0],
+        max: [70.0, 50.0, 15.0],
+    };
+
+    fn fields(around: Around) -> Vec<Field> {
+        vec![Field::new(
+            "Cylinder size (mm)",
+            "/c",
+            Kind::SizedCylinder { around },
+        )]
+    }
+
+    #[test]
+    fn a_new_cylinder_is_centred_on_the_part_along_the_axis_chosen() {
+        let f = fields(Around::Part(PART));
+        let mut form = Form::load(&f, &json!({}));
+        // A new cylinder's axis is X.
+        assert_eq!(form.values["/c/axis"], "x");
+        form.values.insert("/c/size/0".into(), "30".into());
+        form.values.insert("/c/size/1".into(), "90".into());
+        assert_eq!(
+            form.build(&f),
+            Some(json!({ "c": {
+                "axis": [1.0, 0.0, 0.0], "center": [40.0, 30.0, 7.5],
+                "radius": 15.0, "length": 90.0
+            } }))
+        );
+        form.values.insert("/c/axis".into(), "y".into());
+        assert_eq!(form.build(&f).unwrap()["c"]["axis"], json!([0.0, 1.0, 0.0]));
+        // A diameter not above 0 is the diameter's error.
+        form.values.insert("/c/size/0".into(), "0".into());
+        assert_eq!(form.build(&f), None);
+        assert!(
+            form.errors["/c/size/0"].contains("above 0"),
+            "{:?}",
+            form.errors
+        );
+    }
+
+    #[test]
+    fn a_loaded_cylinder_keeps_its_numbers_and_its_axis_sense() {
+        let f = fields(Around::Part(PART));
+        let v = json!({ "c": {
+            "axis": [0, 0, -1], "center": [1.5, 2.5, 3.5], "radius": 12.5, "length": 40
+        } });
+        let mut form = Form::load(&f, &v);
+        assert_eq!(form.values["/c/axis"], "z");
+        assert_eq!(form.values["/c/size/0"], "25");
+        assert_eq!(form.values["/c/size/1"], "40");
+        // Untouched: exactly as loaded.
+        assert_eq!(form.build(&f), Some(v.clone()));
+        // A new length: the axis keeps its sense, the centre goes over the part's.
+        form.values.insert("/c/size/1".into(), "50".into());
+        assert_eq!(
+            form.build(&f),
+            Some(json!({ "c": {
+                "axis": [0, 0, -1], "center": [40.0, 30.0, 7.5],
+                "radius": 12.5, "length": 50.0
+            } }))
+        );
+        // The validator's problems land on the fields that show them.
+        assert_eq!(form.field_key("/c/radius").as_deref(), Some("/c/size/0"));
+        assert_eq!(form.field_key("/c/length").as_deref(), Some("/c/size/1"));
+        assert_eq!(form.field_key("/c/axis/1").as_deref(), Some("/c/axis"));
+    }
+
+    #[test]
+    fn a_cylinder_along_another_axis_is_kept_as_it_is() {
+        let f = fields(Around::Part(PART));
+        let v = json!({ "c": {
+            "axis": [1, 1, 0], "center": [0, 0, 0], "radius": 5, "length": 20
+        } });
+        let mut form = Form::load(&f, &v);
+        assert_eq!(form.values["/c/axis"], "other");
+        form.values.insert("/c/size/1".into(), "99".into());
+        assert_eq!(form.build(&f), Some(v));
+    }
+
+    #[test]
+    fn a_new_cylinder_needs_the_parts_box() {
+        let f = fields(Around::Unknown("the 3D view is being updated".into()));
+        let mut form = Form::load(&f, &json!({}));
+        form.values.insert("/c/size/0".into(), "30".into());
+        form.values.insert("/c/size/1".into(), "90".into());
+        assert_eq!(form.build(&f), None);
+        assert!(
+            form.errors["/c/axis"].contains("not known"),
+            "{:?}",
+            form.errors
+        );
+    }
+}
