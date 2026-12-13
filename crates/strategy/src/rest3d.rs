@@ -71,13 +71,23 @@ impl<'a> Rest<'a> {
         option: &str,
     ) -> Result<Rest<'a>, StrategyError> {
         let at = format!("{}{option}", ctx.op_pointer);
+        // At an index position the material starts again from the stock's box (architecture
+        // §12.1): only the earlier operations at the same angle count.
+        let indexed = matches!(ctx.tool_axis, pathcraft_job::ToolAxis::Indexed { .. });
         let none = || {
             StrategyError::new(
                 code::INVALID_VALUE,
                 at.clone(),
-                "rest machining cuts what the earlier operations of the setup left, and no \
-                 enabled operation comes before this one; turn `rest` off to machine the whole \
-                 stock, or enable the operation that comes first",
+                if indexed {
+                    "rest machining at an index position cuts what the earlier operations at the \
+                     same angle left (the material starts again from the stock's box at each \
+                     index position), and none comes before this one at its angle; turn `rest` \
+                     off, or put an operation at this angle before it"
+                } else {
+                    "rest machining cuts what the earlier operations of the setup left, and no \
+                     enabled operation comes before this one; turn `rest` off to machine the \
+                     whole stock, or enable the operation that comes first"
+                },
             )
         };
         let material = ctx.material.as_deref().ok_or_else(none)?;

@@ -49,6 +49,7 @@ pub mod ray_sweep;
 mod report;
 mod rotary;
 pub mod solid;
+mod targets;
 pub mod thread;
 pub mod thread_achievable;
 pub mod thread_exact;
