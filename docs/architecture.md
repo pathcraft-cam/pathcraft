@@ -2093,7 +2093,10 @@ failure (shown, rule 2) from a cancel. Settings live in `$PATHCRAFT_CONFIG_DIR`,
 configuration directory; `recent.json` (`pathcraft.recent/1`), `tools.json`, `ui.json` and
 `prefs.json` (`pathcraft.prefs/1`, the Preferences: tooltips, display units, the defaults of a new
 job, the folders the dialogs start in; `prefs.rs`) are the app's own files, and a malformed one is a
-start-up notice, never a panic. A job with unsaved edits is replaced (New, Open, a drop, closing the
+start-up notice, never a panic. **A preference never changes a program** (D120, the owner, 2026-12-13): it
+changes how the app behaves and what it shows, and it may set a default that a new job or operation
+starts with, which is then the job's own value; how a job becomes G-code is the job's and the
+machine definition's alone, so one job file gives the same program on every computer. A job with unsaved edits is replaced (New, Open, a drop, closing the
 window) only after *Save changes* / *Don't save* (`discard: true`, as CLI and MCP send it) /
 *Cancel* (`basics.rs`). The start screen's examples are the built-in ones, or the jobs of
 `$PATHCRAFT_EXAMPLES` (§9, "Where the data comes from"); a built-in example is saved only with
