@@ -7,9 +7,9 @@
 //!
 //! **Placement.** Along each axis of the job frame (the frame the box is given in) the part
 //! sits at the stock's low side, in its middle or at its high side: left, centred or right
-//! in X, front, centred or back in Y, bottom, centred or top in Z, the words of M2b.16's
-//! placement presets and the origin corner picker. The default of a new stock is M2b.16's
-//! "Centre on the stock top": centred in X and Y, the part's top on the stock's top. A
+//! in X, front, centred or back in Y, bottom, centred or top in Z, the words of the origin
+//! corner picker. The default of a new stock has the part centred in X and Y, its top on the
+//! stock's top. A
 //! stock whose box is none of these along an axis is *custom* there; it keeps its low side
 //! when its size changes, as an axis does when the job has no part (a new stock then starts
 //! at the job frame's zero). An axis whose size and placement the user leaves as loaded keeps
@@ -69,7 +69,8 @@ pub enum At {
     Custom,
 }
 
-/// The default placement of a new stock (M2b.16's "Centre on the stock top").
+/// The default placement of a new stock: the part centred in X and Y, its top on the stock's
+/// top.
 pub const DEFAULT: [At; 3] = [At::Centre, At::Centre, At::Max];
 
 /// The accessibility labels of the placement's three choices.

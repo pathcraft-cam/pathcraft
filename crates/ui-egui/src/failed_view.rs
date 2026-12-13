@@ -136,6 +136,11 @@ impl Shell {
             .as_ref()
             .is_none_or(|s| self.eye_shows(&Selection::SetupItem(s.clone(), SetupItem::Stock)));
         self.view.set_shown(parts, stock);
+        // Toolpath display (M2h.10): a move class hidden by its own eye or by the group's.
+        for c in pathcraft_engine::preview::MoveClass::ALL {
+            let shown = self.eye_shows(&Selection::MoveClass(c));
+            self.view.set_hidden(c, !shown);
+        }
     }
 
     /// *Locate* into playback: opens the selected setup's program paused at the step of oracle

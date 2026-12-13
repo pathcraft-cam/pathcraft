@@ -103,7 +103,6 @@ pub mod code {
     /// A setup's stock is larger than the machine's travel: a notice (D59, M2b.16).
     pub const STOCK_OVER_TRAVEL: &str = "stock_over_travel";
     /// A placement preset could not work out the part's new place (M2b.16).
-    pub const CANNOT_PLACE: &str = "cannot_place";
     /// The panel layout could not be stored (M2b.9).
     pub const LAYOUT_NOT_SAVED: &str = "layout_not_saved";
     /// The file manager could not show the folder of exported files (M2b.23).
@@ -120,7 +119,7 @@ pub mod code {
     /// smaller than the clearing pocket's for the corners.
     pub const NO_FLOOR_TOOL: &str = "no_floor_tool";
 
-    pub const ALL: [&str; 32] = [
+    pub const ALL: [&str; 31] = [
         START_UP,
         INVALID_FIELD,
         NOTHING_CHANGED,
@@ -146,7 +145,6 @@ pub mod code {
         FIELDS_TO_FIX,
         PART_OUTSIDE_STOCK,
         STOCK_OVER_TRAVEL,
-        CANNOT_PLACE,
         LAYOUT_NOT_SAVED,
         SHOW_FOLDER_FAILED,
         PREFS_NOT_SAVED,
@@ -343,8 +341,9 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
         "The part, as it is placed, does not lie wholly inside the stock of the selected setup, \
          so the program cuts air or the part is not where the material is. This is a notice: \
          the job stays valid, and verification still judges what the program does.",
-        "Place the part on the stock: select it and use the Geometry tab's Place group (Centre on the stock top, a \
-         corner), or check its move and the stock's size.",
+        "Place the part on the stock: select it, choose its anchor in its inspector and use \
+         Align with stock (the Geometry tab's Align opens it), or check its move and the stock's \
+         size.",
     ),
     ui(
         code::STOCK_OVER_TRAVEL,
@@ -355,13 +354,6 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
          limits.",
         "Check the stock's size and the machine; cut the part in several setups or on a larger \
          machine.",
-    ),
-    ui(
-        code::CANNOT_PLACE,
-        "Part not placed",
-        "A placement preset could not work out where to put the part (the message says why), \
-         so nothing was sent.",
-        "Try again once the 3D view shows the part, or type the part's move in its editor.",
     ),
     ui(
         code::LAYOUT_NOT_SAVED,

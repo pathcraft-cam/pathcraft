@@ -2,7 +2,8 @@
 //! X, Y or Z, mirrored in X or Y, *Lay flat*, the mode in which a click on a facet of the part's
 //! convex hull that it rests on turns that facet down (`crate::lay_flat`), and *Move / turn*, the mode in which handles in the
 //! 3D view move and turn it (`crate::move_turn`, M2e.7). Each change is one `part.transform`
-//! (`crate::actions`), one undo step. The transform belongs to the job, so the part moves in
+//! (`crate::actions`), one undo step. Its *Align* (M2h.9) only opens the part's inspector at
+//! *Align with stock* (`crate::align`). The transform belongs to the job, so the part moves in
 //! every setup.
 //!
 //! **Frames (rule 7).** The steps are given in the selected setup's workpiece frame
@@ -102,7 +103,7 @@ pub struct Target {
     pub drawing: bool,
     /// The part's transform and the frame's rotation from the job frame, for the engine's rule
     /// on drawings.
-    transform: [[f64; 4]; 3],
+    pub(crate) transform: [[f64; 4]; 3],
     rotation: [[f64; 3]; 3],
 }
 
@@ -219,6 +220,10 @@ impl Shell {
 
     /// The Arrange button `label` clicked: its step, one `part.transform`.
     pub(crate) fn arrange(&mut self, label: &str) {
+        if label == crate::align::ALIGN {
+            self.open_align();
+            return;
+        }
         if label == LAY_FLAT {
             self.start_lay_flat();
             return;
