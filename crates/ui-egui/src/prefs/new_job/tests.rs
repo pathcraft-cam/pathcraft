@@ -42,6 +42,15 @@ fn with(f: impl FnOnce(&mut Prefs)) -> Vec<u8> {
 /// The shell over corpus 07 at [`JOB`] with `prefs` and `recent` in its settings store; no job
 /// open unless the preferences open one.
 fn shell(prefs: Option<&[u8]>, recent: Option<&str>) -> Harness<'static, Shell> {
+    shell_args(prefs, recent, Vec::new())
+}
+
+/// [`shell`] started with `args` named on the command line.
+fn shell_args(
+    prefs: Option<&[u8]>,
+    recent: Option<&str>,
+    args: Vec<Result<String, String>>,
+) -> Harness<'static, Shell> {
     let files = SharedHost::with(&[(JOB, POCKET_JOB), ("/w/part.dxf", POCKET_DXF)]);
     let settings = MemSettings::over(&files);
     if let Some(p) = prefs {
@@ -59,7 +68,9 @@ fn shell(prefs: Option<&[u8]>, recent: Option<&str>) -> Harness<'static, Shell> 
             .insert(RECENT_NAME.into(), list.to_bytes());
     }
     let engine = EngineDispatch::over(Box::new(files), library());
-    let shell = Shell::new(Box::new(engine)).with_settings(Box::new(settings));
+    let shell = Shell::new(Box::new(engine))
+        .with_settings(Box::new(settings))
+        .with_files_to_open(args);
     let mut h = harness_sized(shell, TALL);
     h.run();
     h
@@ -282,6 +293,18 @@ fn the_last_job_opens_at_start() {
     assert_eq!(opens(&h), 1);
     assert!(h.state().job().is_none());
     assert!(!h.state().problem_lines().is_empty());
+
+    // A job named on the command line goes first: only it opens.
+    let h = shell_args(Some(&on), Some("/w/gone.json"), vec![Ok(JOB.to_owned())]);
+    let paths: Vec<Value> = h
+        .state()
+        .log()
+        .iter()
+        .filter(|r| r.id == "job.open")
+        .map(|r| r.params["path"].clone())
+        .collect();
+    assert_eq!(paths, [json!(JOB)]);
+    assert!(h.state().job().is_some());
 }
 
 /// The dialog's new controls: the origin's choice, the margin in the dialog's units and the

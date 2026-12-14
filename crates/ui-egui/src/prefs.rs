@@ -828,9 +828,11 @@ impl Shell {
     }
 
     /// At start, once the recent files are read (M2i.12): the newest recent job, when the
-    /// preferences ask for it and no job is open, through the usual `job.open`.
+    /// preferences ask for it and no job is open, through the usual `job.open`. Files named on
+    /// the command line (opened on the first frame as a drop is) go first: with any, nothing
+    /// opens here.
     pub(crate) fn open_last_job(&mut self) {
-        if !self.prefs.prefs.open_last || self.ws.job.is_some() {
+        if !self.prefs.prefs.open_last || self.ws.job.is_some() || !self.dropped.is_empty() {
             return;
         }
         let Some(path) = self
