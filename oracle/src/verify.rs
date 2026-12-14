@@ -44,9 +44,11 @@ use crate::solid::first_open_edge;
 use crate::thread::ThreadError;
 use crate::thread::ThreadSpec;
 use crate::thread_region::MillPath;
+use crate::thread_region::RegionBudget;
 use crate::thread_region::RegionLog;
 use crate::thread_region::RegionRect;
 use crate::thread_region::RegionStock;
+use crate::thread_region::RegionStop;
 use crate::tolerances::Tolerances;
 use crate::tridexel::TriDexel;
 use pathcraft_gcode as gcode;
@@ -702,10 +704,12 @@ pub fn stock_snapshots_cancellable(
     at: &[SnapshotAt],
     cancel: &Cancel,
 ) -> Result<Vec<Option<Heightmap>>, Unsupported> {
-    Ok(snapshot_pass(files, input, at, cancel, false)?
-        .into_iter()
-        .map(|s| s.0)
-        .collect())
+    Ok(
+        snapshot_pass(files, input, at, cancel, false, &mut RegionBudget::new())?
+            .into_iter()
+            .map(|s| s.0)
+            .collect(),
+    )
 }
 
 /// The thread region's stock after each point of `at` (simulation playback, M5.48): each
@@ -718,30 +722,34 @@ pub fn stock_snapshots_cancellable(
 /// A snapshot holds the region's Z columns only, not a full 3-D stock: the region's X and Y
 /// rays judge it (oracle.md §2c item 2) but are not part of a snapshot.
 ///
-/// Errors: a point names no file, or the columns of all snapshots hold more than
-/// [`MAX_SNAPSHOT_CELLS`] intervals.
+/// Errors: a point names no file, or the snapshots (a column and each of its intervals an
+/// entry), or the tiles kept to make them, would hold more than [`MAX_SNAPSHOT_CELLS`] entries.
 pub fn region_snapshots(
     files: &[ProgramFile],
     input: &VerifyInput,
     at: &[SnapshotAt],
     cancel: &Cancel,
 ) -> Result<Vec<Option<RegionStock>>, Unsupported> {
-    Ok(snapshot_pass(files, input, at, cancel, true)?
-        .into_iter()
-        .map(|s| s.1)
-        .collect())
+    Ok(
+        snapshot_pass(files, input, at, cancel, true, &mut RegionBudget::new())?
+            .into_iter()
+            .map(|s| s.1)
+            .collect(),
+    )
 }
 
 /// One snapshot of [`snapshot_pass`]: the heightmap and, when asked, the region's stock.
 type Snap = (Option<Heightmap>, Option<RegionStock>);
 
-/// The pass of [`stock_snapshots`] and [`region_snapshots`].
+/// The pass of [`stock_snapshots`] and [`region_snapshots`]; the region's snapshots of the
+/// whole call, its fallback points included, share `budget`.
 fn snapshot_pass(
     files: &[ProgramFile],
     input: &VerifyInput,
     at: &[SnapshotAt],
     cancel: &Cancel,
     region: bool,
+    budget: &mut RegionBudget,
 ) -> Result<Vec<Snap>, Unsupported> {
     cancel.check().map_err(cancelled)?;
     let bad = |m: String| Unsupported {
@@ -773,7 +781,6 @@ fn snapshot_pass(
     let mut order: Vec<(SnapshotAt, usize)> = at.iter().copied().zip(0..).collect();
     order.sort();
     let mut fallback: Vec<usize> = Vec::new();
-    let mut intervals = 0u64;
     let mut next = 0usize;
     for (fi, file) in files.iter().enumerate() {
         if next >= order.len() {
@@ -811,7 +818,7 @@ fn snapshot_pass(
         let mut d = 0usize;
         for (k, ev) in events.iter().enumerate() {
             while let Some(&(_, i)) = direct.get(d).filter(|(dk, _)| *dk == k) {
-                grab(&mut run, &mut out, i, (region, cancel), &mut intervals)?;
+                grab(&mut run, &mut out, i, (region, cancel), budget)?;
                 d += 1;
             }
             if last && d >= direct.len() {
@@ -821,7 +828,7 @@ fn snapshot_pass(
             run.go().map_err(cancelled)?;
         }
         for &(_, i) in direct.get(d..).unwrap_or(&[]) {
-            grab(&mut run, &mut out, i, (region, cancel), &mut intervals)?;
+            grab(&mut run, &mut out, i, (region, cancel), budget)?;
         }
     }
     // Points whose cut-off text reads differently: the cut-off sequence itself, read whole
@@ -832,28 +839,20 @@ fn snapshot_pass(
             file: a.file,
             line: usize::MAX,
         };
-        let stock = snapshot_pass(&prefix_files(files, a), input, &[end], cancel, region)?;
+        let stock = snapshot_pass(
+            &prefix_files(files, a),
+            input,
+            &[end],
+            cancel,
+            region,
+            budget,
+        )?;
         let snap = stock.into_iter().next().unwrap_or((None, None));
-        add_intervals(&mut intervals, snap.1.as_ref())?;
         if let Some(o) = out.get_mut(i) {
             *o = snap;
         }
     }
     Ok(out)
-}
-
-/// Counts a region snapshot's intervals against [`MAX_SNAPSHOT_CELLS`].
-fn add_intervals(total: &mut u64, r: Option<&RegionStock>) -> Result<(), Unsupported> {
-    *total = total.saturating_add(r.map_or(0, RegionStock::intervals));
-    if *total > MAX_SNAPSHOT_CELLS {
-        return Err(Unsupported {
-            code: code::INVALID_INPUT,
-            message: format!(
-                "the thread region's snapshots hold more than {MAX_SNAPSHOT_CELLS} column intervals"
-            ),
-        });
-    }
-    Ok(())
 }
 
 /// Takes the snapshot `i` of the pass from the run as it stands.
@@ -862,14 +861,13 @@ fn grab(
     out: &mut [Snap],
     i: usize,
     (region, cancel): (bool, &Cancel),
-    intervals: &mut u64,
+    budget: &mut RegionBudget,
 ) -> Result<(), Unsupported> {
     let r = if region {
-        run.region_stock(cancel).map_err(cancelled)?
+        run.region_stock(cancel, budget).map_err(region_stop)?
     } else {
         None
     };
-    add_intervals(intervals, r.as_ref())?;
     if let Some(o) = out.get_mut(i) {
         // A region pass returns no heightmaps, so it keeps none.
         if !region {
@@ -878,6 +876,17 @@ fn grab(
         o.1 = r;
     }
     Ok(())
+}
+
+/// The error a region snapshot or playback call returns when it stops without a stock.
+pub(crate) fn region_stop(s: RegionStop) -> Unsupported {
+    match s {
+        RegionStop::Cancelled(c) => cancelled(c),
+        RegionStop::TooLarge(m) => Unsupported {
+            code: code::INVALID_INPUT,
+            message: m,
+        },
+    }
 }
 
 /// The error a cancelled snapshot or playback call returns.
@@ -1464,10 +1473,11 @@ impl<'a> Run<'a> {
     pub(crate) fn region_stock(
         &mut self,
         cancel: &Cancel,
-    ) -> Result<Option<RegionStock>, Cancelled> {
+        budget: &mut RegionBudget,
+    ) -> Result<Option<RegionStock>, RegionStop> {
         let input = self.input.clone();
         match &mut self.region {
-            Some(r) => r.stock(&input.stock, cancel),
+            Some(r) => r.stock(&input.stock, cancel, budget),
             None => Ok(None),
         }
     }
