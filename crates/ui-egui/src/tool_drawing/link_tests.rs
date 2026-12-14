@@ -240,3 +240,27 @@ fn the_lit_field_is_painted_behind_its_row_and_no_other() {
     // The cutter's diameter, a field of the chosen kind.
     assert_eq!(rows(Some("/tool/cutter/d")).len(), 1);
 }
+
+/// A value typed while the drawing changes its shape under the pointer's field (a note comes,
+/// the picture goes) keeps the keyboard focus: the drawing's widgets have an id scope of their
+/// own, so the fields after it keep their ids.
+#[test]
+fn typing_keeps_the_focus_while_the_drawing_gains_a_note_or_goes() {
+    let mut h = tool_editor();
+    // A stickout shorter than the flutes: the drawing gains a note.
+    Script::new(&mut h).type_into("Stickout (mm)", "5");
+    h.get_by_label("The stickout is shorter than the flute length: the shank is not drawn");
+    // Typed over in one go: emptied (the picture goes), then the new value.
+    Script::new(&mut h).type_into("Stickout (mm)", "7");
+    assert_eq!(
+        h.get_by_label("Stickout (mm)").value().as_deref(),
+        Some("7")
+    );
+    assert!(h.get_by_label("Stickout (mm)").is_focused());
+    Script::new(&mut h).type_into("Stickout (mm)", "30");
+    assert_eq!(
+        h.get_by_label("Stickout (mm)").value().as_deref(),
+        Some("30")
+    );
+    h.get_by_label("Dimension: Stickout 30 mm");
+}
