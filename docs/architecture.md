@@ -240,7 +240,8 @@ Job { schema: "pathcraft.job/1", $schema }
 ├─ meta: { name, notes }                       # no timestamps, no user names (determinism)
 ├─ machine: { ref: { id } } | { inline: Machine }   # §5; an inline copy keeps a job portable
 ├─ tools: [{ id, tool: Tool, presets: [FeedPreset],
-│            library? }]                       # copied from the library it names (D119)
+│            library?,                         # copied from the library it names (D119)
+│            library_id? }]                    # its id there, where not `id`; needs `library`
 ├─ lasers: [{ id, laser: Laser }]                     # the laser operations' tools
 ├─ libraries: [name]                           # the tool libraries the job uses (D119)
 ├─ parts: [{ id, source: { path, sha256, format }, transform, units_in_file,

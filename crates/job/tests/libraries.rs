@@ -1,8 +1,9 @@
 //! M2i.3: the fields of several tool libraries (D119, additive, D27): a library file's optional
-//! `name`, a library tool's optional `group`, a job tool's optional `library` and a job's
-//! optional `libraries`. Old files read and write as before; the new fields round-trip; a bad
-//! name is refused at its pointer; a tool's `library` need not be among the job's `libraries`
-//! (the library may be missing on this computer).
+//! `name`, a library tool's optional `group`, a job tool's optional `library` (and `library_id`,
+//! the linked library tool's id where it differs) and a job's optional `libraries`. Old files read
+//! and write as before; the new fields round-trip; a bad name is refused at its pointer; a tool's
+//! `library` need not be among the job's `libraries` (the library may be missing on this
+//! computer).
 
 use pathcraft_job::*;
 use serde_json::Value;
@@ -271,4 +272,50 @@ fn the_new_fields_have_their_types() {
     let mut v = library();
     v["tools"][0]["group"] = json!(["a"]);
     assert!(ToolLibrary::from_json(&v.to_string()).is_err());
+}
+
+/// A job tool renamed on its way into the job (`flat6` became `flat6-2`) keeps the id of the
+/// library tool it is linked to in `library_id`; absent, the id is the same.
+#[test]
+fn a_library_id_round_trips_and_needs_a_library() {
+    let mut v = job();
+    v["libraries"] = json!(["Shop"]);
+    v["tools"][1]["library"] = json!("Shop");
+    v["tools"][1]["library_id"] = json!("flat6");
+    let j = Job::from_json(&v.to_string(), &machines()).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(j.tools[1].library_id.as_deref(), Some("flat6"));
+    assert_eq!(j.tools[0].library_id, None);
+    let out: Value = serde_json::from_str(&j.to_json()).unwrap();
+    assert_eq!(out["tools"][1]["library_id"], json!("flat6"));
+    assert!(out["tools"][0].get("library_id").is_none());
+    // Old files and a copy from the library have none.
+    assert_eq!(demo_library().tools[0].entry(1).library_id, None);
+
+    // Without the library it is in: refused at the id.
+    let mut v = job();
+    v["tools"][1]["library_id"] = json!("flat6");
+    assert_eq!(
+        job_errors(&v),
+        vec![(code::INVALID_VALUE, "/tools/1/library_id".to_owned())]
+    );
+    let errs = Job::from_json(&v.to_string(), &machines()).unwrap_err();
+    assert!(errs[0].message.contains("`library`"), "{}", errs[0].message);
+
+    // A bad id, as every other name.
+    for (bad, says) in bad_names() {
+        let mut v = job();
+        v["tools"][1]["library"] = json!("Shop");
+        v["tools"][1]["library_id"] = bad.clone();
+        let errs = Job::from_json(&v.to_string(), &machines()).unwrap_err();
+        let got: Vec<_> = errs
+            .iter()
+            .map(|e| (e.code, e.location.to_string()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![(code::INVALID_VALUE, "/tools/1/library_id".to_owned())],
+            "{bad}"
+        );
+        assert!(errs[0].message.contains(says), "{}", errs[0].message);
+    }
 }

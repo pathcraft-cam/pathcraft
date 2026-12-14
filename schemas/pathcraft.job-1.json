@@ -3259,6 +3259,13 @@
             "null"
           ]
         },
+        "library_id": {
+          "description": "The id of the library tool it is linked to, given only where it differs from the job\ntool's `id` (a copy renamed because the job had another tool of that id). Needs\n`library`. Default: none, the same id.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "presets": {
           "description": "Feeds and speeds per material. Default: none.",
           "type": "array",

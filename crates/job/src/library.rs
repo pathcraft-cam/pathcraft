@@ -257,13 +257,14 @@ impl LibraryTool {
     /// The tool as a job's tool entry with T number `number` ([`job_number`]): id, tool and
     /// presets (each keeps its demo mark). The library's notes, group and the tool's demo mark
     /// stay in the library; the entry names no library (the caller, which knows the library's
-    /// name, sets `library`).
+    /// name and whether the id changes in the job, sets `library` and `library_id`).
     pub fn entry(&self, number: u32) -> ToolEntry {
         ToolEntry {
             id: self.id.clone(),
             tool: self.tool.in_job(number),
             presets: self.presets.clone(),
             library: None,
+            library_id: None,
         }
     }
 

@@ -78,6 +78,11 @@ pub struct ToolEntry {
     /// from its own copy either way. Default: none, the job's own tool.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library: Option<String>,
+    /// The id of the library tool it is linked to, given only where it differs from the job
+    /// tool's `id` (a copy renamed because the job had another tool of that id). Needs
+    /// `library`. Default: none, the same id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library_id: Option<String>,
 }
 
 /// A laser head of the job: the laser's data under the id operations name it by.

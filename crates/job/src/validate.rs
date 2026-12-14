@@ -244,6 +244,14 @@ impl Job {
             if let Some(name) = &t.library {
                 e.0.extend(name_problem(ptr(&at, "library"), name, "library name"));
             }
+            if let Some(id) = &t.library_id {
+                let id_at = ptr(&at, "library_id");
+                if let Some(p) = name_problem(id_at.clone(), id, "library tool id") {
+                    e.0.push(p);
+                } else if t.library.is_none() {
+                    e.invalid(id_at, "a library tool id needs the `library` it is in");
+                }
+            }
             let tool_at = ptr(&at, "tool");
             if t.tool.number != 0 && !numbers.insert(t.tool.number) {
                 e.push(
