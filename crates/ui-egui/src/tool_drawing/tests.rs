@@ -145,6 +145,12 @@ fn the_outline_follows_the_section_at_every_height() {
             let h = d.cutter_top * f64::from(i) / 1000.0;
             let want = c.section_radius(h).unwrap();
             let got = d.outline_radius(h).unwrap();
+            // Never narrower than the tool by more than that: the drawing must not suggest a
+            // smaller tool than the data says.
+            assert!(
+                got >= want - 0.01 * big_r,
+                "{name}: at h = {h} the outline at {got} lies inside the section at {want}"
+            );
             assert!(
                 (got - want).abs() <= 0.01 * big_r,
                 "{name}: at h = {h} the outline is at {got}, the section at {want}"
