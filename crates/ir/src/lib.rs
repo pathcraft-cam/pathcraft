@@ -254,8 +254,6 @@ pub fn validate_with_joints(
 ) -> Result<(), Vec<IrError>> {
     let mut errs = Vec::new();
     let mut from = start;
-    // The pose after a reorientation has no known tip in the workpiece frame (the part turned
-    // under it), so the next motion must not be an arc measured from it.
     let mut tool = false;
     let mut spindle_on = false;
     // A laser item puts the laser in the cutter's place until the next tool change; armed, its

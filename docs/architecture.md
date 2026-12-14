@@ -1088,10 +1088,10 @@ Invariants (checked by `ir::validate`, which runs in debug and in the pipeline):
    `Reorient`, every move keeping the axis of the last one (or the block's start), and hints
    name the machine's rotary joints (`ir::validate_with_joints`). A rotary joint turning alone
    carries the tip round its axis, so a `Reorient` holds the tip's position after the turn
-   (`to`, workpiece frame) and the next move starts there. `Simultaneous` blocks, and a `Reorient`, a tilted axis or a hint in a `Fixed`
-   block, return `unsupported_axis_mode` from `ir::validate` and from the post; nothing is
-   silently dropped or flattened. `Program::moved` carries a program into another frame
-   (§12.1, the operation frame).
+   (`to`, workpiece frame) and the next move starts there. `Simultaneous` blocks, and a
+   `Reorient`, a tilted axis or a hint in a `Fixed` block, return `unsupported_axis_mode` from
+   `ir::validate` and from the post; nothing is silently dropped or flattened.
+   `Program::moved` carries a program into another frame (§12.1, the operation frame).
 3. Arcs: `|to − center| ≈ |from − center|` within 1e-6 mm after projection onto the arc plane.
    `normal` is ±`axis` (the arc lies in the plane normal to the tool axis). The post emits G17
    when inverse kinematics maps that plane to the machine XY plane; otherwise it linearises the
