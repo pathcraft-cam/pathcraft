@@ -2069,6 +2069,20 @@ tools of a fresh installation take their presets from cited public sources
 as demo data to check against the tool maker's figures. An unreadable library is kept aside, never
 overwritten unread (`tool_library.rs`, `tool_library/tests.rs`).
 
+**The library as the one source of a job's tools** (D119, the owner, 2026-12-13; built in M2i).
+A tool is edited in its library, and a job keeps a copy of each of its tools with the library it came
+from: the copy is what the job plans from, so one job file gives one program on every computer,
+which verification and its receipts (D104) rely on; a live link without the copy was rejected for
+that reason. On opening a job, and when a library changes while it is open, the app refreshes the
+linked tools from their library, with a notice naming each tool and each field that changed, as one
+undo step that leaves the job changed until it is saved; nothing changes a job's tools unseen
+(rule 2). Editing a linked tool in a job edits the library tool; *Detach from library* makes a tool
+the job's alone. A library missing on another computer leaves the job on its copies, with a notice.
+The CLI and MCP plan from the job file alone and refresh only through `tools.sync`. The libraries are
+files in the configuration directory's `tool-libraries/`, beside the other settings; a job lists the
+libraries it uses, and a new job starts with the Preferences' default ones. This replaces the
+copies with a "linked" status and the modal window described above as M2i lands.
+
 **Files and dialogs** (`files.rs`; the app's `dialog.rs`, `settings.rs`, `folder.rs`). Dialogs,
 drops and recent files only pick paths; opening, saving, importing and exporting stay commands. The
 app's `FileDialog` is rfd: on Linux the XDG desktop portal only (feature `xdg-portal`, libdbus
@@ -2079,8 +2093,12 @@ failure (shown, rule 2) from a cancel. Settings live in `$PATHCRAFT_CONFIG_DIR`,
 configuration directory; `recent.json` (`pathcraft.recent/1`), `tools.json`, `ui.json` and
 `prefs.json` (`pathcraft.prefs/1`, the Preferences: tooltips, display units, the defaults of a new
 job, the folders the dialogs start in; `prefs.rs`) are the app's own files, and a malformed one is a
-start-up notice, never a panic. A job with unsaved edits is replaced (New, Open, a drop, *Close job*
-(`job.close`, back to the start screen), closing the window) only after *Save changes* / *Don't save* (`discard: true`, as CLI and MCP send it) /
+start-up notice, never a panic. **A preference never changes a program** (D120, the owner, 2026-12-13): it
+changes how the app behaves and what it shows, and it may set a default that a new job or operation
+starts with, which is then the job's own value; how a job becomes G-code is the job's and the
+machine definition's alone, so one job file gives the same program on every computer. A job with
+unsaved edits is replaced (New, Open, a drop, *Close job* (`job.close`, back to the start screen),
+closing the window) only after *Save changes* / *Don't save* (`discard: true`, as CLI and MCP send it) /
 *Cancel* (`basics.rs`). The start screen's examples are the built-in ones, or the jobs of
 `$PATHCRAFT_EXAMPLES` (§9, "Where the data comes from"); a built-in example is saved only with
 *Save as…*. Wayland drops are open
