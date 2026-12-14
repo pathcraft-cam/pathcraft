@@ -27,6 +27,7 @@ pub mod actions;
 pub mod align;
 pub mod anchor;
 pub mod arrange;
+pub mod autosave;
 pub mod basics;
 mod bottom_panel;
 pub mod busy;
@@ -66,6 +67,7 @@ mod simulation;
 pub mod status_bar;
 mod stock_size;
 pub mod theme;
+pub mod tool_drawing;
 pub mod tool_library;
 pub mod units;
 pub mod view3d;
@@ -282,6 +284,7 @@ pub struct Shell {
     crossings: crossings::Crossings,
     /// The preferences and their dialog (M2c.4).
     prefs: prefs::PrefsState,
+    autosave: autosave::Autosave,
     /// An operation's contours being chosen in the 3D view (M2d.1).
     geometry_mode: Option<geometry_mode::GeometryMode>,
     /// A part being laid flat by a click on one of its faces (M2e.6).
@@ -367,6 +370,7 @@ impl Shell {
             export_ui: export::ExportUi::default(),
             crossings: crossings::Crossings::default(),
             prefs: prefs::PrefsState::default(),
+            autosave: autosave::Autosave::default(),
             geometry_mode: None,
             lay_flat: None,
             anchors: anchor::Anchors::default(),
@@ -579,6 +583,8 @@ impl Shell {
         self.load_layout();
         // The user's tool libraries (M2i.6), or the demo tools of a fresh installation.
         self.reload_libraries();
+        // The jobs a PathCraft that did not close left written aside (M2i.10).
+        self.load_autosave();
     }
 
     /// Draws the whole window into `ui` (the root `Ui` of the frame).
@@ -597,6 +603,8 @@ impl Shell {
         // The window's close button and the keyboard (M2b.14), before anything is drawn.
         self.close_request(ui.ctx());
         self.shortcuts(ui.ctx());
+        // The open job written aside while it has unsaved edits (M2i.10).
+        self.autosave_frame(ui.ctx());
         // Playback's clock and the stock at its step, before anything shows the step (M2e.2).
         // While a long command runs the clock waits: the stock could not follow it.
         if !self.busy() {
@@ -814,9 +822,12 @@ impl Shell {
         self.reselect_prompt_ui(ui.ctx());
         // The tool library window (M2d.8), then the prompts that open over it.
         self.library_window_ui(ui.ctx());
+        self.delete_prompt_ui(ui.ctx());
+        self.library_leave_ui(ui.ctx());
         self.import_prompt_ui(ui.ctx());
         self.feeds_prompt_ui(ui.ctx());
         self.prefs_ui(ui.ctx());
+        self.recovery_ui(ui.ctx());
         self.title_ui(ui.ctx());
         // The keyboard focus, visible on whatever widget has it (M2b.24).
         theme::focus_ring(ui.ctx());

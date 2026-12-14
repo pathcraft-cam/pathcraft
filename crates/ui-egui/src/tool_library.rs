@@ -33,9 +33,8 @@
 //! Library tools beside the job's (M2d.8, the owner's UI review 3): the library is no node of
 //! the job tree, since a library gets long. It is browsed where a tool is chosen (an
 //! operation's Tool choice, M2b.18) and managed in the **tool library window**, opened from the
-//! Job tab's *Tool library…* ([`OPEN`]) and the new tool editor's *From your tool library…*: modal like the Preferences dialog, its tools listed
-//! with the one shown beside them (*Add to job*, *Remove from library*, the T number) under
-//! *Import library…* and *Export library…*. A job keeps a copy of each of its tools and the
+//! Job tab's *Tool library…* ([`OPEN`]) and the new tool editor's *From your tool library…*
+//! (M2i.5: not modal; `editors::library_ui`, `tool_library::edit`). A job keeps a copy of each of its tools and the
 //! library it came from (D119): how a job tool stands to the libraries is its [`Link`]
 //! ([`link_status`]), and what follows from it (the refresh, editing the library tool through
 //! the job's, *Detach from library*) is `library_link.rs`.
@@ -55,6 +54,9 @@ use pathcraft_engine::Severity;
 use serde_json::Value;
 use serde_json::json;
 use std::collections::BTreeSet;
+
+pub mod edit;
+pub mod window;
 
 /// The settings name of the first library of an installation: where the old `tools.json` is
 /// copied to, and where the demo tools are stored with their first change (`libraries.rs`).
@@ -84,10 +86,6 @@ pub const KEEP_BOTH: &str = "Keep both";
 
 /// The most clashing ids the import's prompt names.
 pub const MAX_NAMED: usize = 8;
-
-/// A library tool's T number field and its button (M2d.7).
-pub const NUMBER_FIELD: &str = "Library tool number (T)";
-pub const APPLY_NUMBER: &str = "Apply T number";
 
 /// The buttons that open the tool library window (M2d.8): the Job tab's and the new tool
 /// editor's.
@@ -245,7 +243,7 @@ pub enum Origin {
 
 /// The library as the shell shows it: its tools as `tools.load` and `tools.check` hand them
 /// out (`{ id, tool, presets, demo, notes }`).
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 pub struct ToolLibrary {
     pub tools: Vec<Value>,
     /// The library's laser heads (`{ id, laser, demo, notes }`, M5.10). Nothing edits them
@@ -255,12 +253,30 @@ pub struct ToolLibrary {
     pub origin: Origin,
     /// An import waiting on the prompt (M2d.7).
     pub import: Option<PendingImport>,
-    /// The T number field of the library tool shown (M2d.7): its id, the number stored when
-    /// the text was started from it, and the text typed.
-    pub number_edit: Option<(String, Option<u64>, String)>,
-    /// The tool library window (M2d.8), while it is open: the library tool shown beside the
-    /// list, if one is.
-    pub window: Option<Option<String>>,
+    /// The libraries as the window shows them ([`Shell::libraries`]): this one, under its
+    /// name. Made when the tools change, not every frame.
+    pub(crate) views: Vec<window::LibraryView>,
+    /// Counts the changes of the tools: what the window worked out from them is kept until it
+    /// moves on.
+    pub(crate) revision: u64,
+    /// The window's tree and the order of its list, kept while the tools, the node, the search
+    /// and the sort stay ([`edit::Listing`]).
+    pub(crate) listing: Option<edit::Listing>,
+    /// How often the listing was worked out (for tests: not every frame).
+    pub listings: u64,
+    /// The tool library window (M2i.5), while it is open.
+    pub window: Option<edit::WindowState>,
+    /// The forms of the library tools edited in the window, by [`edit::form_key`]; they stay
+    /// while the window is closed.
+    pub(crate) forms: std::collections::BTreeMap<String, crate::form::Form>,
+    /// The new tool the window shows, in no library until it is applied.
+    pub draft: Option<Value>,
+    /// The tool waiting on the delete prompt: its library and its id.
+    pub delete: Option<(String, String)>,
+    /// The prompt before PathCraft closes with unapplied library edits is open.
+    pub leaving: bool,
+    /// That prompt answered this close.
+    pub left: bool,
     /// An operation's feeds waiting on the prompt before they become a library preset (M2d.9).
     pub feeds: Option<PendingFeeds>,
 }
@@ -669,23 +685,6 @@ impl Shell {
         }
     }
 
-    /// *Remove from library*: the library tool `id` removed (jobs keep their copies).
-    pub(crate) fn remove_from_library(&mut self, id: &str) {
-        self.begin(scope());
-        let tools: Vec<Value> = self
-            .library
-            .tools
-            .iter()
-            .filter(|t| t["id"] != id)
-            .cloned()
-            .collect();
-        if self.store_library(tools, format!("tool {id} removed from the tool library"))
-            && let Some(shown) = self.library.window.as_mut()
-        {
-            *shown = None;
-        }
-    }
-
     /// Whether the tool library window is open (M2d.8).
     pub fn library_window_open(&self) -> bool {
         self.library.window.is_some()
@@ -693,38 +692,86 @@ impl Shell {
 
     /// The library tool the window shows beside its list.
     pub fn library_window_tool(&self) -> Option<&str> {
-        self.library.window.as_ref()?.as_deref()
+        self.library.window.as_ref()?.shown.as_deref()
     }
 
-    /// *Tool library…* (the Job tab, the Tools node, the new tool editor): the window, showing
-    /// the library's first tool.
+    /// *Tool library…* (the Job tab, the Tools node, the new tool editor): the window, at the
+    /// first library, showing its first tool.
     pub(crate) fn open_library_window(&mut self) {
         if self.library.window.is_none() {
+            // The library shown so far, else the first.
             let first = self
-                .library
-                .tools
-                .first()
+                .library(&self.first_library_name())
+                .or_else(|| self.libraries().first());
+            let shown = first
+                .and_then(|l| l.tools.first())
                 .and_then(|t| t["id"].as_str())
                 .map(str::to_owned);
-            self.library.window = Some(first);
+            let name = first.map(|l| l.name.clone()).unwrap_or_default();
+            self.library.window = Some(edit::WindowState {
+                node: window::Node::library(&name),
+                shown,
+                ..edit::WindowState::default()
+            });
         }
         self.repaint = true;
     }
 
-    /// A library's row of the job tree (M2i.8): the window, at that library.
+    /// A library's row of the job tree (M2i.8): the window, at that library's node, with its
+    /// first tool shown.
     pub(crate) fn open_library_at(&mut self, library: &str) {
-        if self.library(library).is_some() {
-            self.show_library(library);
-            self.library.window = None;
-        }
         self.open_library_window();
+        let first = self.library(library).map(|l| {
+            l.tools
+                .first()
+                .and_then(|t| t["id"].as_str())
+                .map(str::to_owned)
+        });
+        if let (Some(first), Some(w)) = (first, self.library.window.as_mut()) {
+            w.node = window::Node::library(library);
+            w.shown = first;
+            self.show_library(library);
+        }
     }
 
-    /// *Close tool library*, Escape or a click beside the window.
+    /// *Close tool library* or the window's own close button. Edits that are not applied stay
+    /// with their tools, and the Messages tab says so.
     pub(crate) fn close_library_window(&mut self) {
-        self.library.window = None;
-        self.library.number_edit = None;
+        if self.library.window.take().is_none() {
+            return;
+        }
         self.repaint = true;
+        self.prune_library_forms(None);
+        let edits = self.library_unapplied();
+        if !edits.is_empty() {
+            let names: Vec<&str> = edits
+                .iter()
+                .take(MAX_NAMED)
+                .map(|(_, id)| {
+                    if id == edit::NEW_TOOL {
+                        "a new tool"
+                    } else {
+                        id.as_str()
+                    }
+                })
+                .collect();
+            self.msgs.push(
+                Severity::Info,
+                code::NOTHING_CHANGED,
+                format!(
+                    "Edits of library tools are not applied yet ({}{}): they are kept until you \
+                     apply or reset them in the tool library, and PathCraft asks before it \
+                     closes",
+                    names.join(", "),
+                    match edits.len().saturating_sub(names.len()) {
+                        0 => String::new(),
+                        more => format!(" and {more} more"),
+                    }
+                ),
+                None,
+                None,
+            );
+        }
     }
 
     /// How the job tool `id` stands to the libraries ([`Link`]); `None` without such a tool.
@@ -960,35 +1007,6 @@ impl Shell {
         }
     }
 
-    /// *Apply T number*: the library tool `id`'s T number set to `number`, or removed.
-    pub(crate) fn set_library_number(&mut self, id: &str, number: Option<u64>) {
-        self.begin(scope());
-        let mut tools = self.library.tools.clone();
-        let Some(t) = tools.iter_mut().find(|t| t["id"] == id) else {
-            return;
-        };
-        if t["tool"]["number"].as_u64() == number {
-            self.nothing_to_save(format!("tool {id} has this T number already"));
-            return;
-        }
-        let Some(physical) = t.get_mut("tool").and_then(Value::as_object_mut) else {
-            return;
-        };
-        let done = match number {
-            Some(n) => {
-                physical.insert("number".to_owned(), json!(n));
-                format!("library tool {id} is T{n} now")
-            }
-            None => {
-                physical.remove("number");
-                format!("library tool {id} has no T number now")
-            }
-        };
-        if self.store_library(tools, done) {
-            self.library.number_edit = None;
-        }
-    }
-
     pub(crate) fn nothing_to_save(&mut self, why: String) {
         self.msgs.push(
             Severity::Info,
@@ -1011,6 +1029,9 @@ mod tests;
 
 #[cfg(test)]
 mod files_tests;
+
+#[cfg(test)]
+mod window_tests;
 
 #[cfg(test)]
 mod link_tests;

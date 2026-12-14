@@ -555,6 +555,8 @@ impl Shell {
     /// `job.close` closed it, which needs no `job.get` to know).
     pub(crate) fn refresh_from(&mut self, job: Option<JobState>) {
         self.view_stale = true;
+        // Autosave (M2i.10) writes the job once its interval has passed, or removes its file.
+        self.autosave_changed();
         self.ws.job = job;
         // The setup selector and the selection follow the job.
         self.setups = self

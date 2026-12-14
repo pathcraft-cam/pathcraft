@@ -560,13 +560,24 @@ fn a_librarys_row_opens_the_window_at_it() {
         f.h.state().tool_library().tools[0]["tool"]["name"],
         "bench end mill"
     );
+    // The window's tree is at the library, with its first tool shown.
+    let window = f.h.state().library_window().unwrap();
+    assert_eq!(
+        window.node,
+        crate::tool_library::window::Node::library("Bench")
+    );
+    assert_eq!(window.shown.as_deref(), Some("flat6"));
     assert_eq!(f.ran().len(), n);
-    f.click(crate::tool_library::CLOSE);
+    // The window is not modal: the tree's row moves it to the other library while it is open.
     f.click("Tool library Shop");
     assert!(f.h.state().library_window_open());
     assert_eq!(
         f.h.state().tool_library().tools[0]["tool"]["name"],
         "6 mm flat"
+    );
+    assert_eq!(
+        f.h.state().library_window().unwrap().node,
+        crate::tool_library::window::Node::library("Shop")
     );
     // Again on the same row: the window opens each time.
     f.click(crate::tool_library::CLOSE);

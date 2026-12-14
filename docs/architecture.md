@@ -431,7 +431,9 @@ part does not have, or any face of a part without faces, is `invalid_job` at the
 selection over a part with several instances in the setup is `unsupported`, as every index
 selection is. `view.scene` gives a STEP solid's `face_triangles`, a mesh solid's `planar_faces`
 (each face's triangles) and `faces_sha256`, from which a front end picks faces and records their
-file.
+file. The waterline cuts only where its cutter comes within a band of the selected faces, and
+warns at each selected face no loop reaches (M2h.12; the rule and the band in
+`strategy::waterline::faces`).
 
 **Overlapping curves (D97).** That refusal is `geometry.overlaps` `refuse`, the default. With
 `overlaps: "join"` (additive, D27; not yet implemented: the job's validation refuses it as
@@ -2061,11 +2063,14 @@ rewritten (`view3d/playback.rs`, `simulation.rs`). The G-code tab's current line
 validator's tool checks through `tools.load` and `tools.check`, the parser CLI and MCP share. A tool
 added to a job is copied into it with the library it came from, so a job stays complete on its own
 (`tool_library::Link` is how a copy stands to the libraries; the paragraph below says what follows
-from it). The libraries the job names are browsed where a tool is chosen (an operation's Tool choice offers
-their tools, each copy linked and its library named in the job; a job that names none is offered
-the library the window shows) and a library is managed in its own modal window (Job
-tab, *Tool library…*), never as a node of the job tree, since a library gets long
-(`tool_library/link_tests.rs`). An operation's editor compares its feeds and speeds with its library
+from it). The libraries the job names are browsed where a tool is chosen (an operation's Tool choice
+offers their tools, each copy linked and its library named in the job; a job that names none is
+offered the library the window shows) and a library is managed in its own window (Job
+tab, *Tool library…*), which is not modal, never as a node of the job tree, since a library gets
+long (`tool_library/link_tests.rs`). There every value of a library tool is edited and checked by
+`tools.check` before it is stored, and edits that are not applied are never dropped unseen: they
+stay with their tool, and closing PathCraft asks about them first (`tool_library/edit.rs`).
+An operation's editor compares its feeds and speeds with its library
 tool's preset for the stock material and, where they differ, loads the preset into its fields
 (applied as any edit) or saves its values as that preset (after a prompt, outside the job's undo;
 the refresh below then brings it to the job's copy), the one place a single preset is saved (`editors/library_feeds.rs`).
@@ -2114,8 +2119,7 @@ same library tool take the values in that edit when the job is valid with them, 
 message otherwise. The library is outside the
 job's undo: Undo puts the job's copy back, which then shows as *not refreshed*
 (`library_link.rs`, `library_link/tests.rs`; the CLI's `tests/tool_libraries.rs` holds one job
-file to one program across a library's change). The window described above is modal until M2i's
-library window replaces it.
+file to one program across a library's change).
 
 **Files and dialogs** (`files.rs`; the app's `dialog.rs`, `settings.rs`, `folder.rs`). Dialogs,
 drops and recent files only pick paths; opening, saving, importing and exporting stay commands. The
@@ -2133,7 +2137,16 @@ starts with, which is then the job's own value; how a job becomes G-code is the 
 machine definition's alone, so one job file gives the same program on every computer. A job with
 unsaved edits is replaced (New, Open, a drop, *Close job* (`job.close`, back to the start screen),
 closing the window) only after *Save changes* / *Don't save* (`discard: true`, as CLI and MCP send it) /
-*Cancel* (`basics.rs`). The start screen's examples are the built-in ones, or the jobs of
+*Cancel* (`basics.rs`). **Autosave** (`autosave.rs`; the app's `autosave.rs`): while the job has
+unsaved edits it is written at the Preferences' interval, off the UI thread and atomically, to
+`autosave/<slot>.json` (`pathcraft.autosave/1`: the job, its file's path, when) in the configuration
+directory, never over the job's file, and removed once nothing is unsaved or the app closes; each
+running app holds a lock on its slot, so only files of an app that is gone are offered at the next
+start (*Recover*, opened unsaved for its file by `job.open` with `job` and `path`; *Discard*;
+*Later*); one that cannot be recovered (over 16 MiB and 8 KiB, the job format's cap and room for
+the rest, not JSON, not an autosave, a job that does not open) is a start-up notice and is renamed
+`<name>.bad-<time>`, never deleted unread nor offered again.
+The start screen's examples are the built-in ones, or the jobs of
 `$PATHCRAFT_EXAMPLES` (§9, "Where the data comes from"); a built-in example is saved only with
 *Save as…*. Wayland drops are open
 (roadmap, "Open"). Tests: `file_tests.rs` with the harness's `FakeDialog` and `MemSettings`.

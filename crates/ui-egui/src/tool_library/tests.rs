@@ -138,30 +138,27 @@ fn a_fresh_installation_shows_the_demo_tools() {
     f.h.get_by_label_contains("Demo tools: demo values: check against your tool maker's figures");
     f.click(FLAT);
     f.h.get_by_label("Demo tool: demo values: check against your tool maker's figures");
-    f.h.get_by_label("aluminium (demo values)");
-    f.h.get_by_label("plastic (acrylic) (demo values)");
+    f.h.get_by_label_contains("aluminium (demo values)");
+    f.h.get_by_label_contains("plastic (acrylic) (demo values)");
     // The 3 mm end mill says why it has no presets.
     f.click("Library tool flat3");
     f.h.get_by_label("None: the feeds are typed in each operation.");
     f.h.get_by_label_contains("cover end mills from 1/4 in");
-    // The cone kinds show their angle and tip, and say what they are for: the V-bit and the
-    // engraver engrave (M5.3), no operation takes the chamfer mill yet.
-    for (row, shape) in [
-        (
-            "vbit90",
-            "T5, 90° V-bit Ø 6.35 mm, tip 0 mm, 2 flutes, centre cutting",
-        ),
-        (
-            "chamfer90",
-            "T6, 90° chamfer mill Ø 12.7 mm, tip 1 mm, 2 flutes",
-        ),
-        (
-            "engraver30",
-            "T7, 30° engraver Ø 3.175 mm, tip 0.2 mm, 1 flute, centre cutting",
-        ),
+    // The cone kinds show their angle and tip as fields, and say what they are for: the V-bit
+    // and the engraver engrave (M5.3), no operation takes the chamfer mill yet.
+    for (row, angle, tip, tip_value) in [
+        ("vbit90", "90", "Tip diameter (mm)", "0"),
+        ("chamfer90", "90", "Tip diameter (mm)", "1"),
+        ("engraver30", "30", "Tip flat (mm)", "0.2"),
     ] {
         f.click(&format!("Library tool {row}"));
-        f.h.get_by_label(shape);
+        let value = |label: &str| f.h.get_by_label(label).value();
+        assert_eq!(
+            value("Included angle (deg)").as_deref(),
+            Some(angle),
+            "{row}"
+        );
+        assert_eq!(value(tip).as_deref(), Some(tip_value), "{row}");
         f.h.get_by_label_contains(if row == "chamfer90" {
             "every operation refuses it"
         } else {
@@ -186,11 +183,7 @@ fn without_a_store_the_library_is_not_kept() {
     Script::new(&mut h).click(OPEN);
     h.get_by_label_contains("the tool library cannot be kept");
     Script::new(&mut h).click(FLAT);
-    assert!(
-        h.get_by_label("Remove from library")
-            .accesskit_node()
-            .is_disabled()
-    );
+    assert!(h.get_by_label(edit::DELETE).accesskit_node().is_disabled());
 }
 
 /// The library round trip: a demo tool copied into the job (from the library) and changed in
