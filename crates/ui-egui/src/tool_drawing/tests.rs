@@ -356,7 +356,7 @@ fn a_thread_mills_dimensions_come_from_its_form() {
     let c0 = form.crest_height(0);
     assert_eq!((lower, upper), ([3.0, 0.0], [3.0, 2.0 * c0]));
     assert!(apex[0] > 4.5 && apex[1] == c0, "{apex:?}");
-    let half = (c0 / (apex[0] - 3.0)).atan().to_degrees();
+    let half = pathcraft_geom::m::atan2(c0, apex[0] - 3.0).to_degrees();
     assert!((half - 30.0).abs() < 1e-9, "{half}");
     let p = dim(&t, Dim::Pitch);
     assert_eq!((p.value, p.field), (1.5, "/tool/cutter/pitch"));

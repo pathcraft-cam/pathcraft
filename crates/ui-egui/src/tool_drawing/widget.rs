@@ -277,10 +277,10 @@ fn in_place(f: &Frame, d: &Dimension) -> (Vec<Pos2>, Vec<[Pos2; 2]>, Pos2) {
             let arc: Vec<Pos2> = (0..=STEPS)
                 .map(|i| {
                     let t = ta + sweep * f32::from(i) / f32::from(STEPS);
-                    p + radius * vec2(t.cos(), t.sin())
+                    p + radius * unit(t)
                 })
                 .collect();
-            let ray = |t: f32| [p, p + (radius + 4.0) * vec2(t.cos(), t.sin())];
+            let ray = |t: f32| [p, p + (radius + 4.0) * unit(t)];
             let anchor = arc
                 .iter()
                 .copied()
@@ -295,6 +295,20 @@ fn in_place(f: &Frame, d: &Dimension) -> (Vec<Pos2>, Vec<[Pos2; 2]>, Pos2) {
     }
 }
 
+/// The unit vector at the angle `t` (radians, from +x towards +y).
+fn unit(t: f32) -> Vec2 {
+    let t = f64::from(t);
+    // On the screen: a few dozen points long, f32 holds it.
+    vec2(
+        pathcraft_geom::m::cos(t) as f32,
+        pathcraft_geom::m::sin(t) as f32,
+    )
+}
+
+/// What is marked in place, waiting for its name's place in the column: the dimension, its
+/// mark, the mark's other lines, where the leader ends, and its text.
+type Named = (Dimension, Vec<Pos2>, Vec<[Pos2; 2]>, Pos2, String);
+
 /// The rectangle around `points`.
 fn bounds(points: &[Pos2]) -> Rect {
     let mut rect = Rect::NOTHING;
@@ -308,7 +322,7 @@ fn bounds(points: &[Pos2]) -> Rect {
 fn place(ui: &Ui, f: &Frame, d: &Drawing, rect: Rect, units: Units) -> Vec<(Dimension, Placed)> {
     let mut out = Vec::new();
     // Marked in place: the mark, where the leader ends, the text.
-    let mut named: Vec<(Dimension, Vec<Pos2>, Vec<[Pos2; 2]>, Pos2, String)> = Vec::new();
+    let mut named: Vec<Named> = Vec::new();
     // The lanes at the left: a thread mill's pitch and neck length.
     let left_lanes = if d.dims.iter().any(|x| x.dim == Dim::NeckLength) {
         2.0
