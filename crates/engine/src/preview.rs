@@ -47,8 +47,9 @@ pub enum MoveClass {
     Link,
     /// The feed into a hole of a drill cycle.
     Drill,
-    /// An indexed rotation of the tool axis (`Item::Reorient`); zero length in the workpiece
-    /// frame, the axis changes.
+    /// An indexed rotation of the tool axis (`Item::Reorient`): one segment from the tip before
+    /// the turn to its `to`, ending on the new axis. The straight segment stands for the turn
+    /// round the rotary axis, which the IR does not name.
     Reorient,
 }
 
@@ -353,8 +354,8 @@ pub fn segments(
                         } => b.arc(mv.to, center, normal, ccw, turns, tol, class | ARC_FLAG),
                     }
                 }
-                Item::Reorient { axis, .. } => {
-                    b.push(Pose::new(b.at.p, *axis), MoveClass::Reorient.id())
+                Item::Reorient { axis, to, .. } => {
+                    b.push(Pose::new(*to, *axis), MoveClass::Reorient.id())
                 }
                 Item::Cycle(c) => {
                     let initial = b.at.p.dot(b.at.axis.get());
@@ -546,15 +547,16 @@ mod tests {
     }
 
     #[test]
-    fn a_reorientation_keeps_the_tip_and_turns_the_axis() {
+    fn a_reorientation_ends_at_its_position_on_the_new_axis() {
         let x = UnitVec3::new(Vec3::new(1.0, 0.0, 0.0)).unwrap();
         let p = program(vec![Item::Reorient {
             axis: x,
             hint: vec![],
+            to: Vec3::new(5.0, 0.0, 0.0),
         }]);
         let s = segments(&p, pose(0.0, 0.0, 5.0), 0.01, 100).unwrap();
         assert_eq!(s.classes, [MoveClass::Reorient.id()]);
-        assert_eq!(s.points[1], Pose::new(Vec3::new(0.0, 0.0, 5.0), x));
+        assert_eq!(s.points[1], Pose::new(Vec3::new(5.0, 0.0, 0.0), x));
     }
 
     #[test]

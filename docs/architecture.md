@@ -1041,7 +1041,7 @@ Item =
   | Dwell      { seconds: f64 }
   | Laser      { tool: ToolId, mode: Dynamic | Constant | Off }   # arms or disarms a laser
   | Move(Move)
-  | Reorient { axis: UnitVec3, hint: [JointHint] }   # indexed rotation; starts and ends on the clearance surface
+  | Reorient { axis: UnitVec3, hint: [JointHint], to: Vec3 }   # indexed rotation; starts and ends on the clearance surface; `to` is the tip after the turn
   | Cycle(DrillCycle)          # high level; post emits G81/G83 or expands to G0/G1
   | Pause { reason }           # optional stop / manual tool change
   | Comment(String)            # ASCII-sanitised by the post
@@ -1086,12 +1086,12 @@ Invariants (checked by `ir::validate`, which runs in debug and in the pipeline):
    changes only through `Reorient`. `Simultaneous` ⇒ it may change on any move.
    **`Fixed` blocks hold `axis == +Z` with empty hints.** `Indexed` blocks turn the axis only by
    `Reorient`, every move keeping the axis of the last one (or the block's start), and hints
-   name the machine's rotary joints (`ir::validate_with_joints`); an arc may not follow a
-   `Reorient` directly, since the tip's place in the workpiece frame after the turn is not in
-   the IR. `Simultaneous` blocks, and a `Reorient`, a tilted axis or a hint in a `Fixed`
-   block, return `unsupported_axis_mode` from `ir::validate` and from the post; nothing is
-   silently dropped or flattened. `Program::moved` carries a program into another frame
-   (§12.1, the operation frame).
+   name the machine's rotary joints (`ir::validate_with_joints`). A rotary joint turning alone
+   carries the tip round its axis, so a `Reorient` holds the tip's position after the turn
+   (`to`, workpiece frame) and the next move starts there. `Simultaneous` blocks, and a
+   `Reorient`, a tilted axis or a hint in a `Fixed` block, return `unsupported_axis_mode` from
+   `ir::validate` and from the post; nothing is silently dropped or flattened.
+   `Program::moved` carries a program into another frame (§12.1, the operation frame).
 3. Arcs: `|to − center| ≈ |from − center|` within 1e-6 mm after projection onto the arc plane.
    `normal` is ±`axis` (the arc lies in the plane normal to the tool axis). The post emits G17
    when inverse kinematics maps that plane to the machine XY plane; otherwise it linearises the
@@ -2311,8 +2311,8 @@ the oracle's input: a plane, or a cylinder (a point, the axis, `safe_r`) about t
   then plans as for +Z and returns its `Toolpath` (§3); the strategies' in-process material
   starts again from that box (round stock's cylinder, D117) at each index position.
 * Linking links in the operation frame and writes the IR in the workpiece frame (§4): one
-  `Indexed` block per run of operations at one position, a `Reorient` (with the angle as its
-  hint) between positions, on the clearance surface. `ir::validate` checks that the axis
+  `Indexed` block per run of operations at one position, a `Reorient` (the angle as its hint,
+  the tip's position after the turn as `to`) between positions, on the clearance surface. `ir::validate` checks that the axis
   changes only there and that arcs lie normal to it.
 * **Drawings (D65).** A 2D operation at an index reads its drawing in the
   operation frame: the drawing's plane is the plane normal to the tool axis, through the

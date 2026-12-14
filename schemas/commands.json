@@ -22632,7 +22632,7 @@
             },
             {
               "const": "reorient",
-              "description": "An indexed rotation of the tool axis (`Item::Reorient`); zero length in the workpiece\nframe, the axis changes.",
+              "description": "An indexed rotation of the tool axis (`Item::Reorient`): one segment from the tip before\nthe turn to its `to`, ending on the new axis. The straight segment stands for the turn\nround the rotary axis, which the IR does not name.",
               "type": "string"
             }
           ]
