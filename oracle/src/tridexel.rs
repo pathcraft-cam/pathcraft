@@ -74,6 +74,10 @@ struct Rays {
 
 const EMPTY: [f32; 2] = [f32::INFINITY, f32::NEG_INFINITY];
 
+/// How far the machine's axes at a rapid may be from orthonormal (dot products from 0 or 1):
+/// the forward kinematics' rounding, not a tolerance on motion.
+const FRAME_ROUNDING: f64 = 1e-9;
+
 /// How far a chord's end, searched to `T_ACCURACY_MM` of travel along the move, may lie from
 /// the same surface's end on a ray (mm): the measured agreement of the general sweep with the
 /// +Z path, where a chord's end moves faster than the tip near tangency (`tilted`'s tests).
@@ -852,6 +856,25 @@ impl TriDexel {
             return Err(Unsupported {
                 code: crate::code::UNSUPPORTED_AXIS_MODE,
                 message: "a tool axis that turns during a rapid (roadmap M7.6)".to_owned(),
+            });
+        }
+        // The machine's axes in the workpiece frame, from the forward kinematics: finite and
+        // orthonormal within its rounding (review of #601, N4). Any other frame would turn the
+        // box into one that misses the stock: an error, never a silent pass.
+        let ortho = (0..3).all(|i| {
+            (0..3).all(|j| {
+                let (Some(fi), Some(fj)) = (frame.get(i), frame.get(j)) else {
+                    return false;
+                };
+                let want = if i == j { 1.0 } else { 0.0 };
+                fi.is_finite() && (fi.dot(*fj) - want).abs() <= FRAME_ROUNDING
+            })
+        });
+        if !ortho {
+            return Err(Unsupported {
+                code: crate::code::INVALID_INPUT,
+                message: "the machine's axes at a rapid are not a finite orthonormal frame"
+                    .to_owned(),
             });
         }
         let u = seg.from.axis.get();

@@ -357,6 +357,33 @@ fn rapid_contact_over_the_machine_box() {
         )
         .expect("a check");
     assert!(dog.cells > 0);
+    // A turned frame turns the box (review of #601, N6): a rapid along the workpiece's X at
+    // y = 12 is clear with the machine's axes as the workpiece's, but with them turned 45°
+    // about Z the machine moves its X and Y apart, and the box reaches y = 7: 3 mm deep.
+    let along = seg(v(15.0, 12.0, 0.0), v(25.0, 12.0, 0.0), UnitVec3::Y);
+    let straight = t
+        .rapid_contact_frame(&c, &along, frame, 0.0005)
+        .expect("a check");
+    assert_eq!(straight.cells, 0);
+    let h = std::f64::consts::FRAC_1_SQRT_2;
+    let turned = [v(h, h, 0.0), v(-h, h, 0.0), v(0.0, 0.0, 1.0)];
+    let skew = t
+        .rapid_contact_frame(&c, &along, turned, 0.0005)
+        .expect("a check");
+    assert!(skew.cells > 0);
+    let w = skew.worst.expect("a worst point");
+    assert!((w[2] - 3.0).abs() < 1e-6, "{w:?}");
+    // A frame that is not finite and orthonormal is an error, never a silent pass (review of
+    // #601, N4).
+    let nan = [v(f64::NAN, 0.0, 0.0), v(0.0, 1.0, 0.0), v(0.0, 0.0, 1.0)];
+    let zero = [v(0.0, 0.0, 0.0); 3];
+    let sheared = [v(1.0, 0.0, 0.0), v(0.1, 1.0, 0.0), v(0.0, 0.0, 1.0)];
+    for bad in [nan, zero, sheared] {
+        let e = t
+            .rapid_contact_frame(&c, &along, bad, 0.0005)
+            .expect_err("a bad frame");
+        assert_eq!(e.code, pathcraft_oracle::code::INVALID_INPUT, "{bad:?}");
+    }
 }
 
 /// A tool axis that turns during a move is M7.6: `unsupported_axis_mode`, never a guess.
