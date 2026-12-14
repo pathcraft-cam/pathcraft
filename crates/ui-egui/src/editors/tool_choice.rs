@@ -119,9 +119,19 @@ pub(crate) fn with_library_tool(
         return Ok(None);
     };
     let Some(tool) = chosen_library_tool(library, choice) else {
-        return Err(format!(
-            "your tool library has no tool {id} (any more): choose another tool"
-        ));
+        let name = choice.split_once('@').map_or("", |(_, name)| name);
+        // Its library is still offered but lost the tool, or is no longer offered (it left
+        // the job's libraries, by an undo for one, or this computer).
+        return Err(if name.is_empty() {
+            format!("your tool library has no tool {id} (any more): choose another tool")
+        } else if library.iter().any(|t| library_of(t) == name) {
+            format!("the tool library {name} has no tool {id} (any more): choose another tool")
+        } else {
+            format!(
+                "the tool library {name} is no longer offered to this job, so its tool {id} \
+                 cannot be copied: choose another tool"
+            )
+        });
     };
     let entry = crate::tool_library::entry_for_job(job, library_of(tool), tool);
     let mut op = op.clone();
@@ -257,7 +267,16 @@ mod tests {
         let own = json!({ "tool": "flat6" });
         assert_eq!(with_library_tool(&job, &library, &own), Ok(None));
         let gone = json!({ "tool": "library:nope@Shop" });
-        assert!(with_library_tool(&job, &library, &gone).is_err());
+        assert_eq!(
+            with_library_tool(&job, &library, &gone).unwrap_err(),
+            "the tool library Shop has no tool nope (any more): choose another tool"
+        );
+        let unoffered = json!({ "tool": "library:flat6@Bench" });
+        assert_eq!(
+            with_library_tool(&job, &library, &unoffered).unwrap_err(),
+            "the tool library Bench is no longer offered to this job, so its tool flat6 \
+             cannot be copied: choose another tool"
+        );
         assert_eq!(
             chosen_tool(&job, &library, "library:flat6@Shop").map(|t| t["id"].clone()),
             Some(json!("flat6-2"))

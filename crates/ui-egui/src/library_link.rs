@@ -82,8 +82,9 @@ impl Shell {
     }
 
     /// The libraries an operation's Tool choice offers (M2i.8): those the job's `libraries`
-    /// name that are on this computer, in the job's order; for a job that names none of
-    /// them, the library the tool library's window shows.
+    /// name that are on this computer, in the job's order. A job that names none, or none
+    /// that is on this computer, is offered the library the tool library's window shows; a
+    /// copy from it is linked to that library, which the job then names too.
     pub(crate) fn offered_libraries(&self) -> Vec<&crate::libraries::LibraryView> {
         let listed: Vec<&crate::libraries::LibraryView> = self
             .ws
@@ -113,9 +114,16 @@ impl Shell {
     }
 
     /// The tools of the offered libraries, each with its library's name under `library`
-    /// (`editors/tool_choice.rs`).
-    pub(crate) fn offered_tools(&self) -> Vec<Value> {
-        self.offered_libraries()
+    /// (`editors/tool_choice.rs`), as last worked out ([`Shell::update_offered`]).
+    pub(crate) fn offered_tools(&self) -> std::sync::Arc<Vec<Value>> {
+        self.offered.clone()
+    }
+
+    /// Works the offered tools out again: after the libraries, the library shown or the job
+    /// changed.
+    pub(crate) fn update_offered(&mut self) {
+        let tools: Vec<Value> = self
+            .offered_libraries()
             .into_iter()
             .flat_map(|l| {
                 l.tools.iter().map(|t| {
@@ -124,7 +132,10 @@ impl Shell {
                     t
                 })
             })
-            .collect()
+            .collect();
+        if *self.offered != tools {
+            self.offered = std::sync::Arc::new(tools);
+        }
     }
 
     /// Refreshes the open job's linked tools from the libraries (`tools.sync`), within the

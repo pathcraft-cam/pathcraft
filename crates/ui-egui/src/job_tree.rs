@@ -166,8 +166,9 @@
 //!
 //! Tests: `job_tree/switch_tests.rs`.
 //!
-//! **Library tools beside the job's** (M2d.8, the owner's review 3): the user's tool library
-//! is no node of the tree, since a library gets long; it is browsed where a tool is chosen (an
+//! **Library tools beside the job's** (M2d.8, the owner's review 3; M2i.8): a library's own
+//! tools are no nodes of the tree, since a library gets long: the tree has a row for each
+//! library the job uses, over the job's tools from it. A library is browsed where a tool is chosen (an
 //! operation's Tool choice, M2b.18) and managed in its own window ([`crate::tool_library`]:
 //! the Job tab's *Tool library…* and the new tool editor's
 //! *From your tool library…*). A job keeps its own copy of every tool (D119). The job's tools
@@ -1587,6 +1588,7 @@ impl Shell {
         let focus_id = rows.get(focus_at).map(|r| row_id(&r.label));
         self.ws.tree_focus = focus_id;
         let mut select = None;
+        let mut open_library = None;
         let mut toggle = None;
         // The rows' menus (M2f.5, [`crate::context_menu`]), opened after the rows are drawn.
         let mut menus: Vec<(egui::Response, Selection)> = Vec::new();
@@ -1670,6 +1672,12 @@ impl Shell {
                     }
                     if clicked {
                         select = Some(row.node.clone());
+                        // A library's row opens the library's window when it is pressed (a
+                        // click, or Enter on the focused row; M2i.8); walking the tree with
+                        // the arrow keys only selects.
+                        if let Selection::ToolGroup(Some(name)) = &row.node {
+                            open_library = Some(name.clone());
+                        }
                     }
                     if folded {
                         toggle = Some(row.label.clone());
@@ -1729,12 +1737,6 @@ impl Shell {
         {
             self.ws.fold_toggled.insert(label);
         }
-        // A library's row opens the tool library's window at it (M2i.8), each time it is
-        // clicked.
-        let library = match &select {
-            Some(Selection::ToolGroup(Some(name))) => Some(name.clone()),
-            _ => None,
-        };
         if let Some(node) = select
             && node != self.ws.selection
         {
@@ -1742,7 +1744,7 @@ impl Shell {
         } else if nothing {
             self.select_nothing();
         }
-        if let Some(name) = library {
+        if let Some(name) = open_library {
             self.open_library_at(&name);
         }
         // A row's menu (M2f.5): the node's actions from their homes ([`Shell::node_menu`]).

@@ -661,14 +661,25 @@ impl Shell {
         self.begin(scope());
         let id = &pending.tool;
         let what = crate::editors::material_text(&pending.preset["material"]);
-        // The tool's own library (M2i.8), else the one the window shows.
-        let named = pending
-            .library
-            .as_deref()
-            .and_then(|n| self.library(n))
-            .map(|l| (l.name.clone(), l.tools.clone()));
-        let (library, tools) = match named {
-            Some((name, tools)) => (Some(name), tools),
+        // The tool's own library (M2i.8); a preset that names none goes to the one the window
+        // shows. A named library that is gone gets nothing written anywhere else.
+        let (library, tools) = match &pending.library {
+            Some(name) => match self.library(name) {
+                Some(l) => (Some(name.clone()), l.tools.clone()),
+                None => {
+                    self.msgs.push(
+                        Severity::Error,
+                        code::LIBRARY_NOT_SAVED,
+                        format!(
+                            "the feeds were not saved: the tool library {name} is not there \
+                             any more"
+                        ),
+                        None,
+                        None,
+                    );
+                    return;
+                }
+            },
             None => (None, self.library.tools.clone()),
         };
         match with_library_preset(&tools, id, &pending.preset) {
@@ -676,7 +687,12 @@ impl Shell {
                 "the library holds tool {id}'s preset for {what} as it is"
             )),
             Some(tools) => {
-                let done = format!("the feeds saved as library tool {id}'s preset for {what}");
+                let done = match &library {
+                    Some(name) => format!(
+                        "the feeds saved as tool {id}'s preset for {what} in the library {name}"
+                    ),
+                    None => format!("the feeds saved as library tool {id}'s preset for {what}"),
+                };
                 match library {
                     Some(name) => self.store_library_tools(&name, tools, done),
                     None => self.store_library(tools, done),
@@ -717,21 +733,36 @@ impl Shell {
         self.repaint = true;
     }
 
-    /// A library's row of the job tree (M2i.8): the window, at that library's node, with its
-    /// first tool shown.
+    /// A library's row of the job tree, clicked (M2i.8): the window, at that library's node,
+    /// with its first tool shown. A library that is not on this computer has no window to
+    /// open: a message says so, and nothing else changes.
     pub(crate) fn open_library_at(&mut self, library: &str) {
-        self.open_library_window();
-        let first = self.library(library).map(|l| {
+        let Some(first) = self.library(library).map(|l| {
             l.tools
                 .first()
                 .and_then(|t| t["id"].as_str())
                 .map(str::to_owned)
-        });
-        if let (Some(first), Some(w)) = (first, self.library.window.as_mut()) {
+        }) else {
+            self.begin(scope());
+            self.msgs.push(
+                Severity::Info,
+                code::NOTHING_CHANGED,
+                format!(
+                    "The tool library {library} is not on this computer, so there is nothing \
+                     to open: the job plans from its own copies of the tools from it. Put the \
+                     library's file into the tool-libraries folder to use it here"
+                ),
+                None,
+                None,
+            );
+            return;
+        };
+        self.open_library_window();
+        if let Some(w) = self.library.window.as_mut() {
             w.node = window::Node::library(library);
             w.shown = first;
-            self.show_library(library);
         }
+        self.show_library(library);
     }
 
     /// *Close tool library* or the window's own close button. Edits that are not applied stay

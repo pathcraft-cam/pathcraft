@@ -148,7 +148,9 @@ fn preset_for<'a>(tool: &'a Value, material: &Value) -> Option<&'a Value> {
 
 /// How the feeds of an operation of `kind` in setup `setup` of `job`, as its form holds them
 /// (`values`, field key → text, its tool under `/tool`), stand to the user's `library`;
-/// `None` when its tool is not in the library or the stock has no material.
+/// `None` when its tool has no library tool (a job tool from a library: the one it is linked
+/// to; a job tool of the job's own: the one offered library tool of its id, none when several
+/// libraries hold it) or the stock has no material.
 pub(crate) fn library_feeds(
     job: &Value,
     library: &[Value],
@@ -170,7 +172,16 @@ pub(crate) fn library_feeds(
                         .iter()
                         .find(|l| l["library"] == name && l["id"] == id)?
                 }
-                None => library.iter().find(|t| t["id"] == choice)?,
+                // A tool of the job's own: the one offered library tool of its id. With
+                // several (two libraries hold the id) it is no one's, and there is no row:
+                // Save to library in the tool's inspector links it to one first.
+                None => {
+                    let mut same = library.iter().filter(|t| t["id"] == choice);
+                    match (same.next(), same.next()) {
+                        (Some(only), None) => only,
+                        _ => return None,
+                    }
+                }
             }
         }
     };
@@ -441,6 +452,11 @@ impl Shell {
             len = u.length(),
         );
         let tool = &pending.tool;
+        // Two libraries may hold a tool of one id: the prompt names the library.
+        let library = match &pending.library {
+            Some(name) => format!(" of the library {name}"),
+            None => String::new(),
+        };
         let mut answer = None;
         let modal = egui::Modal::new(egui::Id::unique("save_feeds_prompt"))
             .frame(crate::tool_library::prompt_frame())
@@ -449,8 +465,9 @@ impl Shell {
                 theme::heading(ui, format!("Save the preset for {what} to {tool}?"));
                 ui.add_space(theme::space::S);
                 ui.label(format!(
-                    "Your library tool {tool}'s preset for {what} becomes: {values}. Its other \
-                     presets stay; the job and its tools do not change."
+                    "The preset for {what} of tool {tool}{library} becomes: {values}. Its \
+                     other presets stay; a job tool from that library tool takes it with the \
+                     refresh that follows."
                 ));
                 theme::hint(
                     ui,

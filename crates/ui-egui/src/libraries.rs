@@ -144,6 +144,8 @@ impl Shell {
                 self.library_shown = None;
             }
         }
+        // What the Tool choice offers follows the libraries and the one shown (M2i.8).
+        self.update_offered();
     }
 
     /// The demo tools of a fresh installation as the library "My tools", not stored yet.

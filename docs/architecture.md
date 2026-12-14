@@ -2064,10 +2064,13 @@ validator's tool checks through `tools.load` and `tools.check`, the parser CLI a
 added to a job is copied into it with the library it came from, so a job stays complete on its own
 (`tool_library::Link` is how a copy stands to the libraries; the paragraph below says what follows
 from it). The libraries the job names are browsed where a tool is chosen (an operation's Tool choice
-offers their tools, each copy linked and its library named in the job; a job that names none is
-offered the library the window shows) and a library is managed in its own window (Job
-tab, *Tool library…*), which is not modal, never as a node of the job tree, since a library gets
-long (`tool_library/link_tests.rs`). There every value of a library tool is edited and checked by
+offers their tools, each copy linked and its library named in the job; a job that names none, or
+none that is on this computer, is offered the library the window shows, and a copy from it is
+linked to that library, which the job then names too) and a library is managed in its own window
+(Job tab, *Tool library…*), which is not modal. A library's own tools are never nodes of the job
+tree, since a library gets long: the tree has one row per library the job uses, over the job's
+tools from it, and a click on it opens the window at that library
+(`tool_library/link_tests.rs`, `library_link/tests.rs`). There every value of a library tool is edited and checked by
 `tools.check` before it is stored, and edits that are not applied are never dropped unseen: they
 stay with their tool, and closing PathCraft asks about them first (`tool_library/edit.rs`).
 An operation's editor compares its feeds and speeds with its library

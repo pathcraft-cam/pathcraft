@@ -558,6 +558,8 @@ impl Shell {
         // Autosave (M2i.10) writes the job once its interval has passed, or removes its file.
         self.autosave_changed();
         self.ws.job = job;
+        // What the Tool choice offers follows the job's libraries (M2i.8).
+        self.update_offered();
         // The setup selector and the selection follow the job.
         self.setups = self
             .ws
