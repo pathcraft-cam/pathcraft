@@ -8,7 +8,6 @@ use crate::harness::EngineDispatch;
 use crate::harness::FakeDialog;
 use crate::harness::Harness;
 use crate::harness::MemSettings;
-use crate::harness::NodeT;
 use crate::harness::Queryable;
 use crate::harness::Script;
 use crate::harness::SharedHost;
@@ -24,7 +23,7 @@ const JOB: &str = "/w/07/job.json";
 /// The library tool's T number field in the window.
 const T_NUMBER: &str = "Tool number (T)";
 
-fn lib_tool(id: &str, number: Option<u64>, d: f64) -> Value {
+pub(super) fn lib_tool(id: &str, number: Option<u64>, d: f64) -> Value {
     let mut tool = json!({
         "name": format!("{d} mm flat"), "cutter": { "kind": "flat", "d": d },
         "flute_length": 12.0, "shank_d": d, "stickout": 20.0, "gauge_length": 60.0,
@@ -36,11 +35,11 @@ fn lib_tool(id: &str, number: Option<u64>, d: f64) -> Value {
     json!({ "id": id, "tool": tool })
 }
 
-fn library_text(tools: &[Value]) -> Vec<u8> {
+pub(super) fn library_text(tools: &[Value]) -> Vec<u8> {
     serde_json::to_vec_pretty(&json!({ "schema": TOOLS_SCHEMA, "tools": tools })).unwrap()
 }
 
-fn ids(tools: &[Value]) -> Vec<&str> {
+pub(super) fn ids(tools: &[Value]) -> Vec<&str> {
     tools.iter().map(|t| t["id"].as_str().unwrap()).collect()
 }
 
@@ -131,8 +130,8 @@ fn a_copy_into_a_job_gets_a_free_t_number() {
 // ---------------------------------------------------------------------------------------------
 // Through the shell.
 
-struct Fixture {
-    h: Harness<'static, Shell>,
+pub(super) struct Fixture {
+    pub(super) h: Harness<'static, Shell>,
     files: SharedHost,
     settings: MemSettings,
     dialog: FakeDialog,
@@ -141,7 +140,7 @@ struct Fixture {
 impl Fixture {
     /// The shell over the corpus 07 files, `extra` files and a store holding `stored` as the
     /// library (nothing: the demo tools), with the library's node selected.
-    fn new(stored: Option<&[u8]>, extra: &[(&str, &[u8])]) -> Fixture {
+    pub(super) fn new(stored: Option<&[u8]>, extra: &[(&str, &[u8])]) -> Fixture {
         let mut all = vec![(JOB, POCKET_JOB), ("/w/07/part.dxf", POCKET_DXF)];
         all.extend_from_slice(extra);
         let files = SharedHost::with(&all);
@@ -178,19 +177,19 @@ impl Fixture {
         f
     }
 
-    fn click(&mut self, label: &str) {
+    pub(super) fn click(&mut self, label: &str) {
         Script::new(&mut self.h).click(label);
     }
 
-    fn tools(&self) -> Vec<Value> {
+    pub(super) fn tools(&self) -> Vec<Value> {
         self.h.state().tool_library().tools.clone()
     }
 
-    fn stored(&self) -> Option<Vec<u8>> {
+    pub(super) fn stored(&self) -> Option<Vec<u8>> {
         self.settings.store.borrow().get(LIBRARY_NAME).cloned()
     }
 
-    fn ran(&self) -> Vec<String> {
+    pub(super) fn ran(&self) -> Vec<String> {
         self.h
             .state()
             .log()
@@ -200,7 +199,7 @@ impl Fixture {
             .collect()
     }
 
-    fn codes(&self) -> Vec<String> {
+    pub(super) fn codes(&self) -> Vec<String> {
         self.h
             .state()
             .messages()
@@ -210,7 +209,7 @@ impl Fixture {
             .collect()
     }
 
-    fn import(&mut self, path: &str) {
+    pub(super) fn import(&mut self, path: &str) {
         assert!(self.h.state().library_window_open());
         self.dialog.pick(path);
         self.click(IMPORT);

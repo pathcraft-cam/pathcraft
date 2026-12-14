@@ -1232,4 +1232,7 @@ mod tests;
 mod files_tests;
 
 #[cfg(test)]
+mod window_tests;
+
+#[cfg(test)]
 mod link_tests;

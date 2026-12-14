@@ -635,62 +635,61 @@ fn presets_table(ui: &mut Ui, form: &mut Form, presets: &Field, salt: &str) {
         let open_id = egui::Id::unique((salt, "preset-material"));
         let mut open: Option<usize> = ui.data(|d| d.get_temp(open_id));
         let mut remove = None;
-        let cell = (ui.available_width() / 7.5).clamp(52.0, 92.0);
-        egui::ScrollArea::horizontal()
-            .id_salt((salt, "presets"))
-            .show(ui, |ui| {
-                egui::Grid::new((salt, "presets-grid"))
-                    .striped(true)
-                    .min_col_width(cell)
-                    .show(ui, |ui| {
-                        if n > 0 {
-                            theme::hint(ui, "Material");
-                            for f in &numbers {
-                                theme::hint(ui, heading_of(&f.label))
-                                    .on_hover_text(f.tooltip.clone().unwrap_or_default());
-                            }
-                            ui.end_row();
-                        }
-                        for i in 0..n {
-                            let item = format!("{key}/{i}");
-                            let material =
-                                material_text(&built[key.trim_start_matches('/')][i]["material"]);
-                            let demo = is_demo(&form.source[key.trim_start_matches('/')][i]);
-                            let text = if demo {
-                                format!("{material} (demo values)")
-                            } else {
-                                material
-                            };
-                            let name = format!("{}: {text}", material_label(i + 1));
-                            let r = ui
-                                .add(ActionButton::new(&text).named(&name))
-                                .on_hover_text("Shows the material's fields under the table");
-                            if r.clicked() {
-                                open = if open == Some(i) { None } else { Some(i) };
-                            }
-                            for f in &numbers {
-                                let k = format!("{item}{}", f.ptr);
-                                let mut s = form.values.get(&k).cloned().unwrap_or_default();
-                                let label = cell_label(&f.label, i + 1);
-                                let r = theme::text_edit(ui, &mut s, &label, "required", cell);
-                                if let Some(e) = form.errors.get(&k) {
-                                    r.on_hover_text(e.as_str());
-                                }
-                                form.values.insert(k, s);
-                            }
-                            if theme::icon_button(
-                                ui,
-                                Icon::Remove,
-                                &format!("Remove preset {}", i + 1),
-                            )
-                            .clicked()
-                            {
-                                remove = Some(i);
-                            }
-                            ui.end_row();
-                        }
+        let cell = (ui.available_width() / 8.0).clamp(40.0, 92.0);
+        // Rows of cells of fixed widths (no grid, which settles over several frames, and no
+        // scroll area of its own): the cells narrow with the window, and the tool's own scroll
+        // area brings a cell into view.
+        let gap = ui.spacing().item_spacing.x;
+        let columns = numbers.len() as f32;
+        let first = (ui.available_width() - columns * (cell + gap) - 30.0).clamp(64.0, 220.0);
+        let height = ui.spacing().interact_size.y;
+        if n > 0 {
+            ui.horizontal(|ui| {
+                ui.allocate_ui(egui::vec2(first, height), |ui| theme::hint(ui, "Material"));
+                for f in &numbers {
+                    ui.allocate_ui(egui::vec2(cell, height), |ui| {
+                        theme::hint(ui, heading_of(&f.label))
+                            .on_hover_text(f.tooltip.clone().unwrap_or_default());
                     });
+                }
             });
+        }
+        for i in 0..n {
+            let item = format!("{key}/{i}");
+            let material = material_text(&built[key.trim_start_matches('/')][i]["material"]);
+            let demo = is_demo(&form.source[key.trim_start_matches('/')][i]);
+            let text = if demo {
+                format!("{material} (demo values)")
+            } else {
+                material
+            };
+            let name = format!("{}: {text}", material_label(i + 1));
+            ui.horizontal(|ui| {
+                let r = ui
+                    .add_sized([first, height], ActionButton::new(&text).named(&name))
+                    .on_hover_text(format!(
+                        "{text}: shows the material's fields under the table"
+                    ));
+                if r.clicked() {
+                    open = if open == Some(i) { None } else { Some(i) };
+                }
+                for f in &numbers {
+                    let k = format!("{item}{}", f.ptr);
+                    let mut s = form.values.get(&k).cloned().unwrap_or_default();
+                    let label = cell_label(&f.label, i + 1);
+                    let r = theme::text_edit(ui, &mut s, &label, "required", cell);
+                    if let Some(e) = form.errors.get(&k) {
+                        r.on_hover_text(e.as_str());
+                    }
+                    form.values.insert(k, s);
+                }
+                if theme::icon_button(ui, Icon::Remove, &format!("Remove preset {}", i + 1))
+                    .clicked()
+                {
+                    remove = Some(i);
+                }
+            });
+        }
         // What does not read, by row: a cell has no room for it.
         for i in 0..n {
             for f in &numbers {

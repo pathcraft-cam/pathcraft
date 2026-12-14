@@ -530,6 +530,21 @@ pub fn show(
     units: Units,
     lit: Option<&str>,
 ) -> Shown {
+    // In a scope of its own: the picture, its notes and the refusal are different numbers of
+    // widgets, and the widgets after the drawing take their ids from their place among their
+    // siblings. Without the scope a field under the drawing would lose the keyboard focus the
+    // moment a typed value adds a note or takes the picture away.
+    ui.push_id("tool-drawing-scope", |ui| show_in(ui, drawing, units, lit))
+        .inner
+}
+
+/// [`show`], in the drawing's own scope.
+fn show_in(
+    ui: &mut Ui,
+    drawing: &Result<Drawing, String>,
+    units: Units,
+    lit: Option<&str>,
+) -> Shown {
     let d = match drawing {
         Ok(d) => d,
         Err(why) => {
