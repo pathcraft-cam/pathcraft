@@ -441,7 +441,7 @@ fn a_feed_preset_goes_before_the_preference() {
 /// `job.run` result, and stays the same job, under every default of new operations, with each
 /// of its operations' editors opened, as without them.
 #[test]
-fn no_default_changes_an_existing_jobs_program() {
+fn preferences_never_change_a_program() {
     // Not the hemisphere: its 3D operations take long to calculate, and they are no other
     // case for D120 than the others' (no existing operation's editor reads the defaults).
     for (n, (name, ..)) in CORPUS.iter().enumerate().filter(|(_, c)| c.0 != "17") {
