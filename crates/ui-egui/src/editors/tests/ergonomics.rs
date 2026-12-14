@@ -462,7 +462,11 @@ fn every_editor_of_the_job_tree_has_the_footer_mark_and_checks() {
     click(&mut h, crate::job_tree::MACHINE);
     assert!(h.query_by_label_contains("Inspector: Machine").is_some());
     assert!(h.query_by_label_contains("Reset all").is_none());
-    assert!(h.query_by_label_contains("Close").is_none());
+    // No Close but the ribbon's *Close job* (M2i.1).
+    assert_eq!(
+        h.query_all_by_label_contains("Close").count(),
+        h.query_all_by_label(crate::ribbon::CLOSE_JOB).count()
+    );
     assert!(!shown(&h, SAVED));
     assert!(changed_fields(&h).is_empty());
 }

@@ -1041,7 +1041,7 @@ Item =
   | Dwell      { seconds: f64 }
   | Laser      { tool: ToolId, mode: Dynamic | Constant | Off }   # arms or disarms a laser
   | Move(Move)
-  | Reorient { axis: UnitVec3, hint: [JointHint] }   # indexed rotation; starts and ends on the clearance surface
+  | Reorient { axis: UnitVec3, hint: [JointHint], to: Vec3 }   # indexed rotation; starts and ends on the clearance surface; `to` is the tip after the turn
   | Cycle(DrillCycle)          # high level; post emits G81/G83 or expands to G0/G1
   | Pause { reason }           # optional stop / manual tool change
   | Comment(String)            # ASCII-sanitised by the post
@@ -1086,12 +1086,12 @@ Invariants (checked by `ir::validate`, which runs in debug and in the pipeline):
    changes only through `Reorient`. `Simultaneous` ⇒ it may change on any move.
    **`Fixed` blocks hold `axis == +Z` with empty hints.** `Indexed` blocks turn the axis only by
    `Reorient`, every move keeping the axis of the last one (or the block's start), and hints
-   name the machine's rotary joints (`ir::validate_with_joints`); an arc may not follow a
-   `Reorient` directly, since the tip's place in the workpiece frame after the turn is not in
-   the IR. `Simultaneous` blocks, and a `Reorient`, a tilted axis or a hint in a `Fixed`
-   block, return `unsupported_axis_mode` from `ir::validate` and from the post; nothing is
-   silently dropped or flattened. `Program::moved` carries a program into another frame
-   (§12.1, the operation frame).
+   name the machine's rotary joints (`ir::validate_with_joints`). A rotary joint turning alone
+   carries the tip round its axis, so a `Reorient` holds the tip's position after the turn
+   (`to`, workpiece frame) and the next move starts there. `Simultaneous` blocks, and a
+   `Reorient`, a tilted axis or a hint in a `Fixed` block, return `unsupported_axis_mode` from
+   `ir::validate` and from the post; nothing is silently dropped or flattened.
+   `Program::moved` carries a program into another frame (§12.1, the operation frame).
 3. Arcs: `|to − center| ≈ |from − center|` within 1e-6 mm after projection onto the arc plane.
    `normal` is ±`axis` (the arc lies in the plane normal to the tool axis). The post emits G17
    when inverse kinematics maps that plane to the machine XY plane; otherwise it linearises the
@@ -2069,6 +2069,20 @@ tools of a fresh installation take their presets from cited public sources
 as demo data to check against the tool maker's figures. An unreadable library is kept aside, never
 overwritten unread (`tool_library.rs`, `tool_library/tests.rs`).
 
+**The library as the one source of a job's tools** (D119, the owner, 2026-12-13; built in M2i).
+A tool is edited in its library, and a job keeps a copy of each of its tools with the library it came
+from: the copy is what the job plans from, so one job file gives one program on every computer,
+which verification and its receipts (D104) rely on; a live link without the copy was rejected for
+that reason. On opening a job, and when a library changes while it is open, the app refreshes the
+linked tools from their library, with a notice naming each tool and each field that changed, as one
+undo step that leaves the job changed until it is saved; nothing changes a job's tools unseen
+(rule 2). Editing a linked tool in a job edits the library tool; *Detach from library* makes a tool
+the job's alone. A library missing on another computer leaves the job on its copies, with a notice.
+The CLI and MCP plan from the job file alone and refresh only through `tools.sync`. The libraries are
+files in the configuration directory's `tool-libraries/`, beside the other settings; a job lists the
+libraries it uses, and a new job starts with the Preferences' default ones. This replaces the
+copies with a "linked" status and the modal window described above as M2i lands.
+
 **Files and dialogs** (`files.rs`; the app's `dialog.rs`, `settings.rs`, `folder.rs`). Dialogs,
 drops and recent files only pick paths; opening, saving, importing and exporting stay commands. The
 app's `FileDialog` is rfd: on Linux the XDG desktop portal only (feature `xdg-portal`, libdbus
@@ -2078,9 +2092,13 @@ used: GTK is LGPL and links a C library at build time, which the Linux build nee
 failure (shown, rule 2) from a cancel. Settings live in `$PATHCRAFT_CONFIG_DIR`, else the platform's
 configuration directory; `recent.json` (`pathcraft.recent/1`), `tools.json`, `ui.json` and
 `prefs.json` (`pathcraft.prefs/1`, the Preferences: tooltips, display units, the defaults of a new
-job, the folders the dialogs start in; `prefs.rs`) are the app's own files, and a malformed one is a
-start-up notice, never a panic. A job with unsaved edits is replaced (New, Open, a drop, closing the
-window) only after *Save changes* / *Don't save* (`discard: true`, as CLI and MCP send it) /
+job and of new operations, the folders the dialogs start in; `prefs.rs`) are the app's own files, and a malformed one is a
+start-up notice, never a panic. **A preference never changes a program** (D120, the owner, 2026-12-13): it
+changes how the app behaves and what it shows, and it may set a default that a new job or operation
+starts with, which is then the job's own value; how a job becomes G-code is the job's and the
+machine definition's alone, so one job file gives the same program on every computer. A job with
+unsaved edits is replaced (New, Open, a drop, *Close job* (`job.close`, back to the start screen),
+closing the window) only after *Save changes* / *Don't save* (`discard: true`, as CLI and MCP send it) /
 *Cancel* (`basics.rs`). The start screen's examples are the built-in ones, or the jobs of
 `$PATHCRAFT_EXAMPLES` (§9, "Where the data comes from"); a built-in example is saved only with
 *Save as…*. Wayland drops are open
@@ -2294,8 +2312,8 @@ the oracle's input: a plane, or a cylinder (a point, the axis, `safe_r`) about t
   then plans as for +Z and returns its `Toolpath` (§3); the strategies' in-process material
   starts again from that box (round stock's cylinder, D117) at each index position.
 * Linking links in the operation frame and writes the IR in the workpiece frame (§4): one
-  `Indexed` block per run of operations at one position, a `Reorient` (with the angle as its
-  hint) between positions, on the clearance surface. `ir::validate` checks that the axis
+  `Indexed` block per run of operations at one position, a `Reorient` (the angle as its hint,
+  the tip's position after the turn as `to`) between positions, on the clearance surface. `ir::validate` checks that the axis
   changes only there and that arcs lie normal to it.
 * **Drawings (D65).** A 2D operation at an index reads its drawing in the
   operation frame: the drawing's plane is the plane normal to the tool axis, through the
