@@ -164,6 +164,8 @@ impl crate::files::FileDialog for FakeDialog {
 pub struct FakeFolders {
     pub shown: Rc<RefCell<Vec<String>>>,
     pub fail: Rc<RefCell<Option<String>>>,
+    /// Names whose load fails for now.
+    pub unreadable: Rc<RefCell<Vec<String>>>,
     /// Folders of the store that are there without a file in them.
     pub folders: Rc<RefCell<Vec<String>>>,
 }
@@ -185,6 +187,8 @@ pub struct MemSettings {
     pub store: Rc<RefCell<BTreeMap<String, Vec<u8>>>>,
     pub files: SharedHost,
     pub fail: Rc<RefCell<Option<String>>>,
+    /// Names whose load fails for now.
+    pub unreadable: Rc<RefCell<Vec<String>>>,
     /// Folders of the store that are there without a file in them.
     pub folders: Rc<RefCell<Vec<String>>>,
 }
@@ -201,6 +205,9 @@ impl MemSettings {
 
 impl crate::files::Settings for MemSettings {
     fn load(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
+        if self.unreadable.borrow().iter().any(|n| n == name) {
+            return Err(format!("{name}: permission denied"));
+        }
         Ok(self.store.borrow().get(name).cloned())
     }
 

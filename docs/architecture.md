@@ -2090,10 +2090,14 @@ libraries it uses, and a new job starts with the Preferences' default ones. A li
 loaded: of two files with one name the first by file name is used, and a notice names both; a file
 that is no valid library is a notice and is left as it is. One implementation decides this for
 every front end (`pathcraft_engine::libraries`; the front end hands in the files' bytes, so the
-engine reads no directory), and `tools.list` shows the result. The `tools.json` of installations
-older than the folder is copied into it once by the desktop app, as "My tools" unless it has a
-name, with a notice, and is never written or removed; the CLI and MCP write nothing there and read
-it where it is while the folder does not exist. A job tool is linked to the library tool whose
+engine reads no directory), and `tools.list` shows the result. Names are compared as written
+(`Shop` and `shop` are two libraries) and carry no outer white space. The `tools.json` of
+installations older than the folder is copied into it once by the desktop app, as "My tools" unless
+it has a name, to a file and under a name no library there has, with a notice, and is never written
+or removed. That the copy was made is a note beside it (`tools.json.copied`), not the folder's
+existence: while the old file is there without the note, every start of the app makes the copy or
+says why it could not, and the CLI and MCP, which write nothing there, read it where it is as one
+more library. A job tool is linked to the library tool whose
 library its `library` names and whose id is its `library_id`, or its own `id` without one.
 `tools.sync` gives a linked tool the library tool's data and presets and leaves its T number, its
 id, the link and the job's `libraries` alone; it reports every changed value, and a library tool

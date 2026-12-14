@@ -187,6 +187,8 @@ fn bad_names() -> Vec<(Value, &'static str)> {
     vec![
         (json!(""), "an empty"),
         (json!("   "), "an empty"),
+        (json!(" Shop"), "start or end with a space"),
+        (json!("Shop "), "start or end with a space"),
         (json!("x".repeat(MAX_NAME_CHARS + 1)), "characters"),
         (json!("two\nlines"), "control character"),
     ]

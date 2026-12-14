@@ -29,7 +29,7 @@
 //!   link, and names the library among the job's `libraries`; a library tool the job holds
 //!   already is selected instead. **Save to library** ([`Shell::save_tool_to_library`]) stores
 //!   a tool of the job's own in a library (the first of the job's that is loaded, else the
-//!   first) and links it.
+//!   one the window shows) and links it.
 
 use crate::Shell;
 use crate::editors::Place;
@@ -168,7 +168,7 @@ impl Shell {
     }
 
     /// The library a tool of the job's own is saved to: the first of the job's `libraries`
-    /// that is loaded, else the first library; `None` when there is none yet (the first store
+    /// that is loaded, else the library the window shows; `None` when there is none yet (the first store
     /// makes "My tools").
     fn save_target(&self) -> Option<String> {
         let listed = self.ws.job.as_ref().and_then(|j| {
@@ -179,7 +179,10 @@ impl Shell {
                 .find(|n| self.library(n).is_some())
                 .map(str::to_owned)
         });
-        listed.or_else(|| self.libraries.first().map(|l| l.name.clone()))
+        listed.or_else(|| {
+            self.library(&self.first_library_name())
+                .map(|l| l.name.clone())
+        })
     }
 
     /// *Save to library*: the job tool `id`, as applied in the job, saved to a library in

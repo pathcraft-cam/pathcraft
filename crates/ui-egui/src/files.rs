@@ -148,11 +148,9 @@ pub trait Settings {
     fn store(&mut self, name: &str, bytes: &[u8]) -> Result<(), String>;
     fn exists(&self, path: &str) -> bool;
     /// The names of the files stored in the folder `dir` of the store (`a.json`, without the
-    /// folder), in any order; `None` when there is no such folder. A store without folders
-    /// has none.
-    fn names(&self, _dir: &str) -> Result<Option<Vec<String>>, String> {
-        Ok(None)
-    }
+    /// folder), in any order; `None` when there is no such folder. Every store answers for
+    /// itself: there is no default, since "no folder" starts the tool libraries anew.
+    fn names(&self, dir: &str) -> Result<Option<Vec<String>>, String>;
 }
 
 /// What a file is, by its extension.

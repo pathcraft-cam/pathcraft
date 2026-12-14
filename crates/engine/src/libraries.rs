@@ -10,8 +10,9 @@
 //! hold; a file without one is called by its file name without the extension. Names are unique
 //! among the libraries loaded: of two files with one name the first by file name is used, and
 //! a notice names both. A file that is no valid library is a notice and is left alone. Before
-//! there is a `tool-libraries/`, the one library is the `tools.json` beside it, called
-//! [`LEGACY_NAME`] unless it has a name ([`legacy`]).
+//! the desktop app has copied it into the folder ([`LEGACY_MARKER`]), the `tools.json` beside
+//! the folder is a library too, called [`LEGACY_NAME`] unless it has a name ([`legacy`],
+//! [`with_legacy`]). Names are compared as written: `Shop` and `shop` are two libraries.
 //!
 //! A job tool is linked to the library tool whose library its `library` names and whose id is
 //! its `library_id`, or its own `id` without one. A refresh ([`plan`]) gives it the library
@@ -34,6 +35,16 @@ pub const LEGACY_FILE: &str = "tools.json";
 
 /// What the library of [`LEGACY_FILE`] is called when it has no name.
 pub const LEGACY_NAME: &str = "My tools";
+
+/// The note the desktop app leaves beside [`LEGACY_FILE`] once it has copied it into
+/// [`LIBRARY_DIR`]: while there is a [`LEGACY_FILE`] and no note, the copy is still to be
+/// made (the app makes it, or says at every start why it could not), and the CLI and MCP
+/// server read the old file where it is.
+pub const LEGACY_MARKER: &str = "tools.json.copied";
+
+/// What [`LEGACY_MARKER`] holds, for a person who finds it.
+pub const LEGACY_MARKER_TEXT: &str =
+    "PathCraft copied tools.json into tool-libraries/ and does not read it any more.\n";
 
 /// The most library files read from the folder (as many as a job lists libraries).
 pub const MAX_LIBRARY_FILES: usize = pathcraft_job::MAX_JOB_LIBRARIES;
@@ -80,6 +91,8 @@ fn name_problem(name: &str) -> Option<String> {
     let chars = name.chars().count();
     if name.trim().is_empty() {
         Some("it is empty".to_owned())
+    } else if name.trim() != name {
+        Some("it starts or ends with a space".to_owned())
     } else if chars > MAX_NAME_CHARS {
         Some(format!(
             "it has {chars} characters; a library name has at most {MAX_NAME_CHARS}"
@@ -170,9 +183,63 @@ pub fn legacy(file: LibraryFile) -> Result<LoadedLibrary, String> {
     read(file, LEGACY_NAME)
 }
 
+/// `set` with the library of a [`LEGACY_FILE`] that has not been copied into the folder yet:
+/// under its name, or `<name> (tools.json)` (then `… 2`, `… 3`) while a library of the folder
+/// has it. A folder library with its name and contents is the copy already, and nothing is
+/// added.
+pub fn with_legacy(mut set: LibrarySet, mut legacy: LoadedLibrary) -> LibrarySet {
+    if set
+        .libraries
+        .iter()
+        .any(|l| l.name == legacy.name && l.library == legacy.library)
+    {
+        return set;
+    }
+    let taken = |n: &str| set.libraries.iter().any(|l| l.name == n);
+    match legacy_name(&legacy.name, &taken) {
+        Some(n) => {
+            legacy.library.name = Some(n.clone());
+            legacy.name = n;
+        }
+        None => {
+            set.notices.push(format!(
+                "{}: the tool library is not used: its name `{}` is taken, and no other is \
+                 free; give it a `name`",
+                legacy.source, legacy.name
+            ));
+            return set;
+        }
+    }
+    set.libraries.push(legacy);
+    set
+}
+
+/// The name the library of a [`LEGACY_FILE`] called `name` goes by beside libraries whose
+/// names are `taken`: `name`, or `<name> (tools.json)`, then `… 2`, `… 3`. `None` when none
+/// of them is free or a name.
+pub fn legacy_name(name: &str, taken: &dyn Fn(&str) -> bool) -> Option<String> {
+    if !taken(name) {
+        return Some(name.to_owned());
+    }
+    let base = format!("{name} ({LEGACY_FILE})");
+    std::iter::once(base.clone())
+        .chain((2..=MAX_LIBRARY_FILES.saturating_add(2)).map(|n| format!("{base} {n}")))
+        .find(|n| !taken(n))
+        .filter(|n| name_problem(n).is_none())
+}
+
+/// File names Windows keeps for its devices, whatever their extension.
+fn reserved(stem: &str) -> bool {
+    matches!(stem, "con" | "prn" | "aux" | "nul")
+        || (stem.len() == 4
+            && (stem.starts_with("com") || stem.starts_with("lpt"))
+            && stem.ends_with(|c: char| c.is_ascii_digit()))
+}
+
 /// A file name (without `.json`) for a library called `name` that `taken` does not hold yet:
 /// its letters and digits in lower case with `-` between them (`My tools` → `my-tools`), then
-/// `-2`, `-3`, … while taken. `None` when no such name is free.
+/// `-2`, `-3`, … while taken or a name Windows keeps for a device (`con`, `aux`, `com1`).
+/// `None` when no such name is free.
 pub fn file_stem(name: &str, taken: &dyn Fn(&str) -> bool) -> Option<String> {
     let mut slug = String::new();
     for c in name.chars().take(MAX_NAME_CHARS) {
@@ -184,6 +251,8 @@ pub fn file_stem(name: &str, taken: &dyn Fn(&str) -> bool) -> Option<String> {
     }
     let slug = slug.trim_end_matches('-');
     let base = if slug.is_empty() { "library" } else { slug };
+    // A name Windows keeps for a device is never a file's.
+    let taken = |s: &str| reserved(s) || taken(s);
     if !taken(base) {
         return Some(base.to_owned());
     }
@@ -316,13 +385,14 @@ fn diff_presets(old: &[FeedPreset], new: &[FeedPreset], out: &mut Vec<FieldChang
         return;
     }
     let before = out.len();
-    for (i, o) in old.iter().enumerate() {
-        match new.iter().find(|n| n.material == o.material) {
+    // A changed value is located where the refreshed job has it: in the library's order.
+    for (i, n) in new.iter().enumerate() {
+        match old.iter().find(|o| o.material == n.material) {
             None => out.push(FieldChange {
                 pointer: "/presets".to_owned(),
-                text: format!("the preset for {} removed", preset_name(o)),
+                text: format!("the preset for {} added", preset_name(n)),
             }),
-            Some(n) => {
+            Some(o) => {
                 let mut ov = value(o);
                 let mut nv = value(n);
                 for v in [&mut ov, &mut nv] {
@@ -334,17 +404,17 @@ fn diff_presets(old: &[FeedPreset], new: &[FeedPreset], out: &mut Vec<FieldChang
                     Some(&ov),
                     Some(&nv),
                     &format!("/presets/{i}"),
-                    &format!("presets[{}]", preset_name(o)),
+                    &format!("presets[{}]", preset_name(n)),
                     out,
                 );
             }
         }
     }
-    for n in new {
-        if !old.iter().any(|o| o.material == n.material) {
+    for o in old {
+        if !new.iter().any(|n| n.material == o.material) {
             out.push(FieldChange {
                 pointer: "/presets".to_owned(),
-                text: format!("the preset for {} added", preset_name(n)),
+                text: format!("the preset for {} removed", preset_name(o)),
             });
         }
     }

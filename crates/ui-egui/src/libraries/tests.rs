@@ -106,11 +106,134 @@ fn the_old_tools_json_is_copied_once_with_a_notice_and_kept() {
     assert!(h.state().notices().is_empty(), "{:?}", h.state().notices());
 }
 
+/// The first start cannot read tools.json (a permission, a lock, a network home): a notice.
+/// The user saves a tool, which makes the folder. The next start still copies the old
+/// library, beside the one saved since, under a name of its own.
+#[test]
+fn a_first_start_that_cannot_read_the_old_library_copies_it_later() {
+    let old = library_bytes(None, vec![tool("flat6", 20.0)]);
+    let settings = MemSettings::default();
+    settings
+        .store
+        .borrow_mut()
+        .insert("tools.json".into(), old.clone());
+    settings.unreadable.borrow_mut().push("tools.json".into());
+    let mut h = restart(&settings);
+    assert!(names(&h).is_empty());
+    assert_eq!(h.state().tool_library().origin, Origin::Unreadable);
+    let notice = h.state().notices().join("\n");
+    assert!(
+        notice.contains("tools.json")
+            && notice.contains("permission denied")
+            && notice.contains("the next start tries again"),
+        "{notice}"
+    );
+    // A tool saved meanwhile makes the folder and a library "My tools".
+    assert!(
+        h.state_mut()
+            .store_first_library(vec![tool("mine", 9.0)], "saved".into())
+    );
+    assert!(stored(&settings, MY_TOOLS).is_some());
+    assert!(settings.store.borrow().get("tools.json.copied").is_none());
+    // Still unreadable: said again at every start.
+    let h = restart(&settings);
+    assert_eq!(names(&h), ["My tools"]);
+    assert!(h.state().notices().join("\n").contains("permission denied"));
+
+    settings.unreadable.borrow_mut().clear();
+    let h = restart(&settings);
+    // In the order of their files (`my-tools-tools-json.json`, `my-tools.json`).
+    assert_eq!(names(&h), ["My tools (tools.json)", "My tools"]);
+    let copy = h.state().library("My tools (tools.json)").unwrap();
+    assert_eq!(copy.tools[0]["id"], "flat6");
+    assert_eq!(
+        copy.file.as_deref(),
+        Some("tool-libraries/my-tools-tools-json.json")
+    );
+    assert_eq!(
+        h.state().library("My tools").unwrap().tools[0]["id"],
+        "mine"
+    );
+    assert!(h.state().notices().join("\n").contains("was copied"));
+    assert!(settings.store.borrow().get("tools.json.copied").is_some());
+    assert_eq!(settings.store.borrow().get("tools.json"), Some(&old));
+    // Once: the next start copies nothing and says nothing.
+    let h = restart(&settings);
+    assert_eq!(names(&h).len(), 2);
+    assert!(h.state().notices().is_empty(), "{:?}", h.state().notices());
+}
+
+/// A folder that is there without the copy (made by hand, or by a start that stopped between
+/// making it and writing the copy) does not skip the copy; a folder that holds the copy
+/// without the note is only noted, not copied twice.
+#[test]
+fn a_folder_without_the_copy_does_not_skip_it() {
+    let old = library_bytes(None, vec![tool("flat6", 20.0)]);
+    let (h, settings) = start(&[]);
+    drop(h);
+    settings
+        .store
+        .borrow_mut()
+        .insert("tools.json".into(), old.clone());
+    settings.folders.borrow_mut().push("tool-libraries".into());
+    let h = restart(&settings);
+    assert_eq!(names(&h), ["My tools"]);
+    assert_eq!(h.state().libraries()[0].file.as_deref(), Some(MY_TOOLS));
+    assert!(settings.store.borrow().get("tools.json.copied").is_some());
+
+    // The note lost (the start stopped before writing it): the copy is there, so it is
+    // noted, and nothing is copied again.
+    settings.store.borrow_mut().remove("tools.json.copied");
+    let h = restart(&settings);
+    assert_eq!(names(&h), ["My tools"]);
+    assert!(h.state().notices().is_empty(), "{:?}", h.state().notices());
+    assert!(settings.store.borrow().get("tools.json.copied").is_some());
+    assert_eq!(
+        settings.names(LIBRARY_DIR).unwrap().unwrap(),
+        ["my-tools.json"]
+    );
+}
+
+/// The library the single-library actions work on stays the same one when a library whose
+/// file sorts before it is added.
+#[test]
+fn the_library_shown_stays_when_another_is_added() {
+    let (mut h, settings) = start(&[(
+        "tool-libraries/my-tools.json",
+        library_bytes(Some("My tools"), vec![tool("flat6", 20.0)]),
+    )]);
+    assert!(h.state_mut().add_library("Aluminium"));
+    assert_eq!(names(&h), ["Aluminium", "My tools"]);
+    assert_eq!(h.state().tool_library().tools.len(), 1);
+    assert!(
+        h.state_mut()
+            .store_first_library(vec![tool("flat6", 20.0), tool("b", 3.0)], "s".into())
+    );
+    assert_eq!(
+        stored(&settings, MY_TOOLS).unwrap()["tools"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        stored(&settings, "tool-libraries/aluminium.json").unwrap()["tools"],
+        json!([])
+    );
+    // A rename keeps it shown.
+    assert!(h.state_mut().rename_library("My tools", "Bench"));
+    assert_eq!(h.state().tool_library().tools.len(), 2);
+}
+
 #[test]
 fn an_old_library_with_a_name_keeps_it() {
     let (h, settings) = start(&[("tools.json", library_bytes(Some("Bench"), vec![]))]);
     assert_eq!(names(&h), ["Bench"]);
-    assert_eq!(stored(&settings, MY_TOOLS).unwrap()["name"], "Bench");
+    // Its file is named after it.
+    assert_eq!(
+        stored(&settings, "tool-libraries/bench.json").unwrap()["name"],
+        "Bench"
+    );
 }
 
 #[test]
@@ -203,8 +326,9 @@ fn the_folders_libraries_load_under_unique_names() {
         ("tool-libraries/c.json", library_bytes(Some("Shop"), vec![])),
         ("tool-libraries/readme.txt", b"not a library".to_vec()),
         ("tool-libraries/broken.json", b"[]".to_vec()),
-        // The old file is not read once the folder is there.
+        // The old file is not read once it is noted as copied.
         ("tools.json", library_bytes(Some("Old"), vec![])),
+        ("tools.json.copied", b"copied".to_vec()),
     ]);
     assert_eq!(names(&h), ["a", "Shop"]);
     assert_eq!(

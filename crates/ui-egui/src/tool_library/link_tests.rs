@@ -36,7 +36,6 @@ fn lib_tool(id: &str, number: Option<u64>, d: f64) -> Value {
 
 struct Fixture {
     h: Harness<'static, Shell>,
-    settings: MemSettings,
 }
 
 impl Fixture {
@@ -62,7 +61,7 @@ impl Fixture {
         assert!(r.is_ok(), "{r:?}");
         h.state_mut().refresh();
         h.run();
-        Fixture { h, settings }
+        Fixture { h }
     }
 
     fn click(&mut self, label: &str) {
@@ -125,15 +124,6 @@ impl Fixture {
             .map(|r| r.id.clone())
             .filter(|id| id != "job.get" && id != "view.scene")
             .collect()
-    }
-
-    fn stored(&self) -> Option<Value> {
-        let b = self.settings.store.borrow().get(LIBRARY_NAME).cloned()?;
-        serde_json::from_slice(&b).ok()
-    }
-
-    fn undo_steps(&self) -> usize {
-        self.h.state().ws.job.as_ref().map_or(0, |j| j.undo.len())
     }
 }
 

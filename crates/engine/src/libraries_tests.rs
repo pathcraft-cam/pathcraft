@@ -299,8 +299,8 @@ fn preset_changes_are_told_by_material() {
         texts,
         [
             ("/presets/0/cut", "presets[aluminium].cut 1500.0 → 1800.0"),
-            ("/presets", "the preset for wood (oak) removed"),
             ("/presets", "the preset for default added"),
+            ("/presets", "the preset for wood (oak) removed"),
         ]
     );
     assert_eq!(plan.changes[0].entry.presets.len(), 2);
@@ -322,4 +322,112 @@ fn a_changed_cutter_kind_and_holder_are_told_field_by_field() {
         .map(|f| f.text.as_str())
         .collect();
     assert_eq!(texts, ["cutter.kind flat → ball", "measured_d none → 5.96"]);
+}
+
+#[test]
+fn an_old_library_not_copied_yet_joins_the_folders_under_a_free_name() {
+    let folder = || {
+        assemble(vec![file(
+            "d/my-tools.json",
+            &library_text(Some("My tools"), 22.0),
+        )])
+    };
+    let old = |flute| legacy(file("/c/tools.json", &library_text(None, flute))).unwrap();
+    // Another library has its name: it is told apart by where it came from.
+    let set = with_legacy(folder(), old(20.0));
+    assert_eq!(names(&set), ["My tools", "My tools (tools.json)"]);
+    assert_eq!(
+        set.libraries[1].library.name.as_deref(),
+        Some("My tools (tools.json)")
+    );
+    assert!(set.notices.is_empty());
+    // The folder's library is its copy already: nothing is added.
+    assert_eq!(with_legacy(folder(), old(22.0)), folder());
+    // No clash: its own name.
+    assert_eq!(
+        names(&with_legacy(LibrarySet::default(), old(20.0))),
+        ["My tools"]
+    );
+    let taken = |n: &str| n == "My tools" || n == "My tools (tools.json)";
+    assert_eq!(
+        legacy_name("My tools", &taken).as_deref(),
+        Some("My tools (tools.json) 2")
+    );
+    assert_eq!(legacy_name("My tools", &|_| true), None);
+}
+
+#[test]
+fn names_are_compared_as_written_and_carry_no_outer_space() {
+    let set = assemble(vec![
+        file("d/a.json", &library_text(Some("Shop"), 20.0)),
+        file("d/b.json", &library_text(Some("shop"), 20.0)),
+        file("d/c.json", &library_text(Some("Shop "), 20.0)),
+        file("d/ d.json", &library_text(None, 20.0)),
+    ]);
+    assert_eq!(names(&set), ["Shop", "shop"]);
+    assert_eq!(set.notices.len(), 2, "{:?}", set.notices);
+    assert!(set.notices.iter().any(|n| n.contains("d/c.json")));
+    assert!(
+        set.notices
+            .iter()
+            .any(|n| n.contains("d/ d.json") && n.contains("space"))
+    );
+}
+
+#[test]
+fn a_library_file_is_never_named_after_a_windows_device() {
+    let none = |_: &str| false;
+    for (name, stem) in [
+        ("CON", "con-2"),
+        ("aux", "aux-2"),
+        ("Com1", "com1-2"),
+        ("LPT9", "lpt9-2"),
+        ("nul", "nul-2"),
+    ] {
+        assert_eq!(file_stem(name, &none).as_deref(), Some(stem), "{name}");
+    }
+    assert_eq!(file_stem("com", &none).as_deref(), Some("com"));
+    assert_eq!(file_stem("com10", &none).as_deref(), Some("com10"));
+}
+
+#[test]
+fn a_changed_preset_is_located_where_the_refreshed_job_has_it() {
+    let mut t = job_tool("flat6", 20.0);
+    t["library"] = json!("Shop");
+    // The job has the default preset first; the library has aluminium first.
+    t["presets"] = json!([
+        { "rpm": 10000, "cut": 900, "plunge": 300, "step_down": 1, "step_over": 2 },
+        { "material": "aluminium", "rpm": 12000, "cut": 1500, "plunge": 500,
+          "step_down": 1.5, "step_over": 2.4 }
+    ]);
+    let mut lib: serde_json::Value =
+        serde_json::from_str(&library_text(Some("Shop"), 20.0)).unwrap();
+    lib["tools"][0]["presets"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!(
+            { "rpm": 10000, "cut": 900, "plunge": 300, "step_down": 1, "step_over": 2 }
+        ));
+    let libs = assemble(vec![file("d/shop.json", &lib.to_string())]).libraries;
+    let plan = plan(&job(json!([t])), &libs);
+    assert_eq!(
+        plan.changes[0].fields,
+        [FieldChange {
+            pointer: "/presets/0/cut".into(),
+            text: "presets[aluminium].cut 1500.0 → 1800.0".into(),
+        }]
+    );
+    assert_eq!(plan.changes[0].entry.presets[0].cut, 1800.0);
+
+    // The same presets in another order are one change.
+    let mut t = job_tool("flat6", 20.0);
+    t["library"] = json!("Shop");
+    t["presets"] = json!([
+        { "rpm": 10000, "cut": 900, "plunge": 300, "step_down": 1, "step_over": 2 },
+        { "material": "aluminium", "rpm": 12000, "cut": 1800, "plunge": 500,
+          "step_down": 1.5, "step_over": 2.4 }
+    ]);
+    let plan = super::plan(&job(json!([t])), &libs);
+    assert_eq!(plan.changes[0].fields.len(), 1);
+    assert_eq!(plan.changes[0].fields[0].text, "the order of the presets");
 }
