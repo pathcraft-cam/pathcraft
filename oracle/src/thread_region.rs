@@ -1027,7 +1027,7 @@ pub struct RegionRect {
 }
 
 impl RegionRect {
-    fn union(self, o: RegionRect) -> RegionRect {
+    pub(crate) fn union(self, o: RegionRect) -> RegionRect {
         RegionRect {
             i0: self.i0.min(o.i0),
             j0: self.j0.min(o.j0),
@@ -1221,8 +1221,10 @@ impl RegionLog {
         let synced = cache.sync(self, stock, bottom, cancel);
         let out = match synced {
             Err(c) => {
-                // A cancelled sync keeps the tiles it stepped: each is still a replay prefix.
-                self.cache = Some(Box::new(cache));
+                // A cancelled sync may stop inside an entry (a mill move checks the token at
+                // every row) after counting it applied, so its tiles are no replay prefix: drop
+                // them. The next call replays every tile, and its changed rectangle covers them.
+                self.cache = None;
                 return Err(c);
             }
             Ok(Err(m)) => RegionStock::failed(self.cell, m),
@@ -1240,6 +1242,27 @@ impl RegionLog {
     /// may have changed since this was last called; then it forgets them.
     pub fn take_changed(&mut self) -> Option<RegionRect> {
         self.cache.as_mut().and_then(|c| c.changed.take())
+    }
+
+    /// The smallest rectangle holding every tile of the region; `None` when it has none.
+    pub(crate) fn rect(&self) -> Option<RegionRect> {
+        let n = TILE as i64;
+        self.region
+            .iter()
+            .map(|&(tx, ty)| RegionRect {
+                i0: tx.saturating_mul(n),
+                j0: ty.saturating_mul(n),
+                i1: tx.saturating_mul(n).saturating_add(n),
+                j1: ty.saturating_mul(n).saturating_add(n),
+            })
+            .reduce(RegionRect::union)
+    }
+
+    /// Adds `r` to the rectangle [`RegionLog::take_changed`] reports next (a playback that
+    /// puts back an earlier run reports the columns that went back).
+    pub(crate) fn mark_changed(&mut self, r: RegionRect) {
+        let c = self.cache.get_or_insert_with(Box::default);
+        c.changed = Some(c.changed.map_or(r, |c| c.union(r)));
     }
 }
 

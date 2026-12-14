@@ -365,7 +365,18 @@ impl StockPlayer {
                 });
             };
             let (r, st) = *start;
+            // The region's columns go back too: the restored run's cache knows nothing of the
+            // file's moves, so it reports both regions, the abandoned one and its own.
+            let gone = run.region_rect();
             *run = r;
+            let back = run.region_rect();
+            let both = match (gone, back) {
+                (Some(a), Some(b)) => Some(a.union(b)),
+                (a, b) => a.or(b),
+            };
+            if let Some(both) = both {
+                run.mark_region_changed(both);
+            }
             cur.st = st;
             cur.applied = 0;
             self.changed = union_rect(self.changed, cur.touched.take());

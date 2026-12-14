@@ -1477,6 +1477,18 @@ impl<'a> Run<'a> {
         self.region.as_mut().and_then(RegionLog::take_changed)
     }
 
+    /// The rectangle of the run's region tiles ([`RegionLog::rect`]).
+    pub(crate) fn region_rect(&self) -> Option<RegionRect> {
+        self.region.as_ref().and_then(RegionLog::rect)
+    }
+
+    /// [`RegionLog::mark_changed`] of the run's region, if it has one.
+    pub(crate) fn mark_region_changed(&mut self, r: RegionRect) {
+        if let Some(g) = self.region.as_mut() {
+            g.mark_changed(r);
+        }
+    }
+
     /// Runs one file; returns its removed volume and move count.
     fn file(&mut self, fi: usize, file: &ProgramFile, col: &mut Collector) -> (f64, u64) {
         let program = match self.read(&file.text) {
