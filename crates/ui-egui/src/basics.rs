@@ -3,8 +3,8 @@
 //! ribbon, the inspector and the keyboard share ([`crate::shortcuts`]).
 //!
 //! **The prompt.** A new job, a job opened (typed, with the dialog, a recent one, an example,
-//! a dropped one) or closing the window would replace a job with unsaved edits (`job.get`'s
-//! `modified`; the engine refuses the replacing command without `discard: true`). The shell
+//! a dropped one), *Close job* or closing the window would replace a job with unsaved
+//! edits (`job.get`'s `modified`; the engine refuses the replacing command without `discard: true`). The shell
 //! asks first, *Save changes* / *Don't save* / *Cancel*, and does nothing else meanwhile:
 //!
 //! * *Save changes* runs `job.save` (or *Save as…*'s dialog when the job has no file); once
@@ -46,6 +46,8 @@ pub enum Replace {
     Open(String),
     /// Files dropped onto the window, among them a job file: the whole drop waits.
     Drop(Vec<Result<String, String>>),
+    /// *Close job* (the ribbon's button and Ctrl+W).
+    CloseJob,
     /// The window's close button.
     Close,
 }
@@ -57,6 +59,7 @@ impl Replace {
             Replace::NewJob => "Starting a new job closes this one".to_owned(),
             Replace::Open(p) => format!("Opening {} closes this job", crate::files::file_name(p)),
             Replace::Drop(_) => "Opening the dropped job file closes this one".to_owned(),
+            Replace::CloseJob => "Closing the job".to_owned(),
             Replace::Close => "Closing PathCraft closes the job".to_owned(),
         }
     }
@@ -164,6 +167,23 @@ impl Shell {
             "discard": self.ws.discard,
         });
         self.open_job("job.new", p);
+    }
+
+    /// *Close job* (the ribbon's button and Ctrl+W): `job.close`, after the prompt when the
+    /// job has unsaved edits; afterwards no job is open and the start screen shows. Nothing
+    /// without a job.
+    pub(crate) fn close_job(&mut self) {
+        if self.ws.job.is_none() || self.ask_first(Replace::CloseJob) {
+            return;
+        }
+        self.begin(Scope::Job);
+        if self
+            .act("job.close", json!({ "discard": self.ws.discard }))
+            .is_none()
+        {
+            return;
+        }
+        self.job_replaced(false);
     }
 
     /// *Undo* (the ribbon's button and Ctrl+Z): `job.undo`, and a note naming the step.
@@ -388,6 +408,7 @@ impl Shell {
             Replace::NewJob => self.new_job(),
             Replace::Open(path) => self.open_job_file(&path),
             Replace::Drop(paths) => self.open_dropped(paths),
+            Replace::CloseJob => self.close_job(),
             Replace::Close => {
                 self.basics.closing = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);

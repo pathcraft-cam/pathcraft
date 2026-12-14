@@ -515,9 +515,14 @@ impl Shell {
 
     /// Reads the open job (`job.get`) and everything shown from it.
     pub(crate) fn refresh(&mut self) {
-        self.view_stale = true;
+        let job = self.read_job();
+        self.refresh_from(job);
+    }
+
+    /// The open job as `job.get` reads it; `None` when none is open.
+    fn read_job(&mut self) -> Option<JobState> {
         let got = self.call("job.get", json!({}));
-        self.ws.job = match got {
+        match got {
             Ok(v) => {
                 let v = &v["value"];
                 let summaries = |list: &Value| -> Vec<String> {
@@ -543,7 +548,14 @@ impl Shell {
                 }
                 None
             }
-        };
+        }
+    }
+
+    /// Everything shown from the open job `job` (as [`Shell::refresh`] read it, or `None` once
+    /// `job.close` closed it, which needs no `job.get` to know).
+    pub(crate) fn refresh_from(&mut self, job: Option<JobState>) {
+        self.view_stale = true;
+        self.ws.job = job;
         // The setup selector and the selection follow the job.
         self.setups = self
             .ws
