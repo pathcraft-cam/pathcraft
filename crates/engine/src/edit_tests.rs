@@ -695,6 +695,71 @@ fn a_rename_is_one_step_with_its_references() {
     assert_eq!(bytes(&ctx), text);
 }
 
+/// `job.open` with a job and a path (M2i.10, the app's recovery of an autosaved job): the
+/// inline job opens unsaved for that file, which is not read, and `job.save` writes it.
+#[test]
+fn an_inline_job_opens_unsaved_for_its_file() {
+    let r = Registry::new();
+    let (mut ctx, host, text) = open_ctx();
+    let mut job = base_job();
+    job["meta"]["name"] = json!("recovered");
+    let v = r
+        .invoke(
+            &mut ctx,
+            "job.open",
+            json!({ "job": job, "path": JOB_PATH, "discard": true }),
+        )
+        .unwrap();
+    assert_eq!(v["value"]["path"], json!(JOB_PATH));
+    assert_eq!(v["value"]["modified"], json!(true));
+    assert_eq!(v["value"]["job"]["meta"]["name"], json!("recovered"));
+    // The file was not read, nor written.
+    assert_eq!(host.0.borrow()[JOB_PATH], text.as_bytes());
+    r.invoke(&mut ctx, "job.save", json!({})).unwrap();
+    assert!(!ctx.session.job.as_ref().unwrap().modified());
+    let saved = String::from_utf8(host.0.borrow()[JOB_PATH].clone()).unwrap();
+    assert!(saved.contains("\"recovered\""), "{saved}");
+    // A path that is not there is fine: the job is the inline one.
+    let v = r
+        .invoke(
+            &mut ctx,
+            "job.open",
+            json!({ "job": base_job(), "path": "jobs/new.pcjob.json" }),
+        )
+        .unwrap();
+    assert_eq!(v["value"]["modified"], json!(true));
+}
+
+/// A recovered job whose part file changed since it was autosaved (M2i.10): the part is found
+/// beside the job's file and its hash is checked as for the job opened from that file, with
+/// the same error.
+#[test]
+fn a_recovered_job_checks_its_changed_part_as_its_file_would() {
+    let r = Registry::new();
+    let dxf = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
+    let generate = |inline: bool| {
+        let (mut ctx, host, _) = open_ctx();
+        // The part beside the job's file, not the one whose hash the job recorded.
+        host.0
+            .borrow_mut()
+            .insert("jobs/part.dxf".into(), dxf.to_vec());
+        let params = if inline {
+            json!({ "job": base_job(), "path": JOB_PATH, "discard": true })
+        } else {
+            json!({ "path": JOB_PATH, "discard": true })
+        };
+        r.invoke(&mut ctx, "job.open", params).unwrap();
+        r.invoke(&mut ctx, "toolpath.generate", json!({ "session": true }))
+            .unwrap_err()
+    };
+    let recovered = generate(true);
+    let from_file = generate(false);
+    assert_eq!(recovered.code, code::PART_CHANGED, "{recovered}");
+    assert_eq!(recovered.code, from_file.code);
+    assert_eq!(recovered.message, from_file.message);
+    assert!(recovered.message.contains("jobs/part.dxf"), "{recovered}");
+}
+
 /// `job.close` leaves no job open and the file as it was: an unchanged job closes, one with
 /// unsaved edits is refused until `discard`, which says the edits were dropped; closing again
 /// changes nothing; afterwards `job.get` is `no_open_job` and `job.open` opens again without

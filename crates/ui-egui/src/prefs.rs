@@ -23,6 +23,9 @@
 //!   the job's file, else in the jobs folder. A folder that is not set leaves the dialogs where
 //!   they started before: beside the open job or the newest recent file.
 //!
+//! * **Autosave** (M2i.10, [`crate::autosave`]): how often a job with unsaved edits is written
+//!   aside for recovery after a crash, in minutes, or never.
+//!
 //! Nothing applies while the dialog is open: *Apply preferences* applies and stores what it
 //! shows, *Cancel preferences* (or Escape, or a click beside the dialog) drops it.
 //!
@@ -60,10 +63,11 @@ use new_op::OpDraft;
 pub const PREFS_NAME: &str = "prefs.json";
 
 /// The schema id of the preferences (`{"schema", "tooltips", "hints", "units", "new_job":
-/// {"machine", "material"}, "new_operation": {…}, "folders": {"jobs", "parts"}}`, every key but
-/// the schema optional; `units`, M2c.5, and `new_operation`, M2i.11 ([`new_op`]), are additive
-/// keys: a file without them is in mm and sets no defaults of new operations, and a shell that
-/// does not know them ignores them).
+/// {"machine", "material"}, "new_operation": {…}, "folders": {"jobs", "parts"},
+/// "autosave_minutes"}`, every key but the schema optional; `units`, M2c.5, `new_operation`,
+/// M2i.11 ([`new_op`]), and `autosave_minutes`, M2i.10, are additive keys: a file without them is
+/// in mm, sets no defaults of new operations and autosaves every [`DEFAULT_AUTOSAVE_MINUTES`],
+/// and a shell that does not know them ignores them).
 pub const PREFS_SCHEMA: &str = "pathcraft.prefs/1";
 
 /// The largest preferences file read; a larger one is not one this shell wrote.
@@ -74,6 +78,13 @@ pub const MAX_PATH_BYTES: usize = 4096;
 
 /// The longest machine id or material name kept, in characters.
 pub const MAX_NAME_CHARS: usize = 128;
+
+/// How often a job with unsaved edits is written aside by default, in minutes (M2i.10).
+pub const DEFAULT_AUTOSAVE_MINUTES: u32 = 5;
+/// The longest autosave interval kept, in minutes.
+pub const MAX_AUTOSAVE_MINUTES: u32 = 60;
+/// The dialog's autosave choices, in minutes; 0 is off.
+pub const AUTOSAVE_CHOICES: [u32; 7] = [0, 1, 2, 5, 10, 15, 30];
 
 /// The ribbon's button (Job tab) and the key's action that open the dialog.
 pub const PREFERENCES: &str = "Preferences…";
@@ -91,6 +102,7 @@ pub const MACHINE: &str = "Default machine";
 pub const MATERIAL: &str = "Default material";
 pub const MATERIAL_NAME: &str = "Default material name";
 pub const UNITS: &str = "Display units";
+pub const AUTOSAVE: &str = "Autosave interval";
 
 /// The default machine's choice that sets none: the library's first machine.
 pub const FIRST_MACHINE: &str = "The library's first machine";
@@ -295,6 +307,8 @@ pub struct Prefs {
     pub jobs_folder: Option<String>,
     /// Where *Import part…* starts, absolute.
     pub parts_folder: Option<String>,
+    /// How often a job with unsaved edits is written aside, in minutes; 0: never (M2i.10).
+    pub autosave_minutes: u32,
     /// What a new operation's editor starts with (M2i.11).
     pub new_op: OpDefaults,
 }
@@ -309,6 +323,7 @@ impl Default for Prefs {
             material: None,
             jobs_folder: None,
             parts_folder: None,
+            autosave_minutes: DEFAULT_AUTOSAVE_MINUTES,
             new_op: OpDefaults::default(),
         }
     }
@@ -347,6 +362,9 @@ impl Prefs {
         }
         if !folders.is_empty() {
             v["folders"] = Value::Object(folders);
+        }
+        if self.autosave_minutes != DEFAULT_AUTOSAVE_MINUTES {
+            v["autosave_minutes"] = json!(self.autosave_minutes);
         }
         let mut s = serde_json::to_string_pretty(&v).unwrap_or_default();
         s.push('\n');
@@ -474,7 +492,32 @@ impl Prefs {
                 }
             }
         }
+        match v.get("autosave_minutes") {
+            None => {}
+            Some(x) => match x
+                .as_u64()
+                .and_then(|m| u32::try_from(m).ok())
+                .filter(|m| *m <= MAX_AUTOSAVE_MINUTES)
+            {
+                Some(m) => prefs.autosave_minutes = m,
+                None => problems.push(format!(
+                    "the preferences' autosave interval (`autosave_minutes`) is {}, not a whole \
+                     number of minutes from 0 (off) to {MAX_AUTOSAVE_MINUTES}; a job with \
+                     unsaved edits is written aside every {DEFAULT_AUTOSAVE_MINUTES} minutes",
+                    shown(x)
+                )),
+            },
+        }
         (prefs, problems)
+    }
+}
+
+/// The words of an autosave interval in the dialog.
+pub fn autosave_text(minutes: u32) -> String {
+    match minutes {
+        0 => "Off".to_owned(),
+        1 => "Every minute".to_owned(),
+        m => format!("Every {m} minutes"),
     }
 }
 
@@ -515,6 +558,7 @@ struct Draft {
     material_name: String,
     jobs_folder: Option<String>,
     parts_folder: Option<String>,
+    autosave_minutes: u32,
     /// The defaults of new operations, lengths in `units`.
     op: OpDraft,
     /// Why the last folder choice was not taken.
@@ -542,6 +586,7 @@ impl Draft {
                 .to_owned(),
             jobs_folder: p.jobs_folder.clone(),
             parts_folder: p.parts_folder.clone(),
+            autosave_minutes: p.autosave_minutes,
             op: OpDraft::of(&p.new_op, p.units),
             error: None,
         }
@@ -566,6 +611,7 @@ impl Draft {
             material,
             jobs_folder: self.jobs_folder.clone(),
             parts_folder: self.parts_folder.clone(),
+            autosave_minutes: self.autosave_minutes,
             new_op: self.op.read(self.units)?,
         })
     }
@@ -852,6 +898,7 @@ impl Shell {
                 new_job_group(ui, &mut draft, &ids);
                 new_op_group(ui, &mut draft);
                 answer = folders_group(ui, &mut draft, dialog).or(answer);
+                autosave_group(ui, &mut draft);
                 if let Some(e) = &draft.error {
                     theme::status(ui, theme::Severity::Error, e);
                 }
@@ -1022,6 +1069,27 @@ fn new_job_group(ui: &mut Ui, draft: &mut Draft, ids: &[String]) {
                     theme::text_edit(ui, &mut draft.material_name, MATERIAL_NAME, placeholder, w);
                 },
             );
+        }
+    });
+}
+
+fn autosave_group(ui: &mut Ui, draft: &mut Draft) {
+    let about = "A job with unsaved edits is written aside in the settings folder this often, \
+                 never over its own file; after a crash PathCraft offers to recover it.";
+    theme::group_about(ui, Some(Icon::Save), "Autosave", Some(about), |ui| {
+        let mut options: Vec<(String, String)> = AUTOSAVE_CHOICES
+            .iter()
+            .map(|m| (m.to_string(), autosave_text(*m)))
+            .collect();
+        // A stored interval that is not one of the choices stays one.
+        if !AUTOSAVE_CHOICES.contains(&draft.autosave_minutes) {
+            let m = draft.autosave_minutes;
+            options.push((m.to_string(), autosave_text(m)));
+        }
+        let mut key = draft.autosave_minutes.to_string();
+        choice(ui, AUTOSAVE, &options, &mut key);
+        if let Ok(m) = key.parse() {
+            draft.autosave_minutes = m;
         }
     });
 }

@@ -502,7 +502,7 @@ impl Shell {
     /// the contours chosen; `None` while nothing is chosen.
     fn cut_region_request(&self) -> Option<Value> {
         let m = self.geometry_mode.as_ref()?;
-        // Faces have no cut region: no operation cuts by them yet (M2h.12).
+        // Faces have no cut region: `op.region` shows a 2D selection's.
         if m.chosen.is_empty() || m.faces.is_some() {
             return None;
         }
