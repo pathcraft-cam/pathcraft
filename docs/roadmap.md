@@ -1436,6 +1436,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
   open.
 - A wrapped operation plans with a round footprint and refuses a tool too large for the
   cylinder; offsetting by the true footprint on the unrolled plane would lift that limit.
+- The default `safe_r` (D64, `job::rotary`) counts the tops of the rotary units' bodies but
+  not those of the setup's machine-frame fixtures, so linking refuses a rapid into a tall
+  machine-frame fixture instead of clearing it; counting them needs a job-crate change.
 
 **Code structure** (tech-debt review of `main` at #286, 2026-11-18)
 
