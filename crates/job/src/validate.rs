@@ -34,10 +34,9 @@ pub(crate) fn name_problem(at: String, name: &str, what: &str) -> Option<DataErr
         format!("an empty {what}; leave the field out instead")
     } else if chars > MAX_NAME_CHARS {
         format!("{chars} characters; a {what} has at most {MAX_NAME_CHARS}")
-    } else if let Some(c) = name.chars().find(|c| c.is_control()) {
-        format!("the control character {c:?}: a {what} is one line")
     } else {
-        return None;
+        let c = name.chars().find(|c| c.is_control())?;
+        format!("the control character {c:?}: a {what} is one line")
     };
     Some(DataError::at(code::INVALID_VALUE, at, msg))
 }
