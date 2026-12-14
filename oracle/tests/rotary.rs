@@ -560,3 +560,33 @@ fn the_cylinder_limit_holds_just_past_its_margin() {
         blocks(&low)
     );
 }
+
+/// The rotary unit's body stays put while the part turns (review of #595, M6.8): with the part
+/// at A90, a workpiece-frame clamp on it turns with it, and the tailstock, a machine-frame
+/// fixture 35 mm above the axis at x 100 to 110, does not. A rapid at the cylinder's height
+/// through the tailstock is `fixture_contact` with the tailstock, and only with it; above the
+/// tailstock the same program passes.
+#[test]
+fn the_body_stays_put_while_the_part_turns() {
+    let mut inp = bar(None);
+    inp.fixtures.push(KeepOut {
+        name: "clamp".into(),
+        min: v(36.0, -2.0, 8.0),
+        max: v(39.0, 2.0, 9.9),
+        frame: FixtureFrame::Workpiece,
+    });
+    inp.fixtures.push(KeepOut {
+        name: "tailstock".into(),
+        min: v(100.0, -15.0, -40.0),
+        max: v(110.0, 15.0, 35.0),
+        frame: FixtureFrame::Machine,
+    });
+    let (r, l) = run(&["G0 X20 Y0", "G0 Z20", "G0 A90", "G0 X120"], &inp);
+    let f = one_at(&r, code::FIXTURE_CONTACT, &l, "G0 X120");
+    assert!(f.message.contains("tailstock"), "{}", f.message);
+    let (ok, _) = run(
+        &["G0 X20 Y0", "G0 Z40", "G0 A90", "G0 X120", "G0 X20"],
+        &inp,
+    );
+    assert!(passes(&ok), "{:?}", blocks(&ok));
+}
