@@ -154,10 +154,14 @@ fn at_tip(c: &CutterShape, u: Vec3, p: Vec3, ray: &Ray, acc: f64) -> (f64, Optio
     (fm, Some((sl, sr)))
 }
 
-/// How far from 1 or from 0 the cosine of a ray's direction to the tool axis may be for the
-/// ray to be taken as along or across the axis: the forward kinematics' rounding of a quarter
-/// turn (about 1e-16), not a tolerance on motion. Over the stock's extent the angle moves a
-/// point by far less than `sweep_search_mm`.
+/// How small the sine (along) or the cosine (across) of the angle between a ray's direction
+/// and the tool axis may be for the ray to be taken as along or across the axis: the forward
+/// kinematics' rounding of a quarter turn (about 1e-16), not a tolerance on motion. Both bound
+/// the angle itself by 1e-12 rad. A ray taken as along the axis has its distance from the
+/// cutter's axis measured at the middle of its extent, so the angle moves its points by at
+/// most half the extent times 1e-12, far less than `sweep_search_mm` on any stock the oracle
+/// accepts. (A bound on `1 − |cos|` would let the angle reach √(2e-12) ≈ 1.4e-6 rad: review
+/// of #601, B1.)
 const ALIGNED: f64 = 1e-12;
 
 /// The interval of `s` on `ray` that the cutter `c` with the fixed axis `u` (a unit vector)
@@ -183,7 +187,7 @@ pub(crate) fn chord(
         return None;
     }
     let du = ray.d.dot(u);
-    if (du.abs() - 1.0).abs() <= ALIGNED {
+    if ray.d.cross(u).length() <= ALIGNED {
         along_axis(c, u, a, b, ray, du.signum(), acc)
     } else if du.abs() <= ALIGNED {
         across_axis(c, u, a, b, ray, acc)
@@ -233,7 +237,9 @@ fn along_axis(
     let len = e.length().max(acc);
     let tip = |t: f64| a + e * t;
     let flat = |p: Vec3| p - u * p.dot(u);
-    let rad = |t: f64| flat(ray.o - tip(t)).length();
+    // The ray's distance from the cutter's axis, taken at the middle of its extent (`ALIGNED`).
+    let mid = ray.at(0.5 * (ray.lo + ray.hi));
+    let rad = |t: f64| flat(mid - tip(t)).length();
     let r = c.radius();
     let tm = golden(0.0, 1.0, len, acc, &rad);
     let tm = [0.0, 1.0, tm]
@@ -539,6 +545,36 @@ mod tests {
     /// bisection returns the outer end of its bracket, and the nested searches add their
     /// errors; on these moves and rays the ends differ by under 1e-6 mm.
     const AGREE: f64 = 2e-6;
+
+    /// A ray along the tool axis is taken as along it only within an angle of `ALIGNED` (review
+    /// of #601, B1): a flat cutter of radius 3 with its tip at z 450, the stock from z 440 to
+    /// 460 far from z = 0, and a Z ray 2e-4 mm inside the cutter's edge. At every tilt of the
+    /// axis from 0 to 1.5e-6 rad, just inside and outside the threshold included, the cutter
+    /// holds the ray from about its tip up. Before the fix the closed form took 1.3e-6 rad as
+    /// along the axis, measured the ray at z = 0, and missed it.
+    #[test]
+    fn a_ray_is_along_the_axis_only_within_the_threshold() {
+        let c = CutterShape::Flat {
+            radius: 3.0,
+            flute_length: 20.0,
+            shank_radius: 3.0,
+        };
+        let ray = Ray {
+            o: v(3.0 - 2e-4, 0.0, 0.0),
+            d: v(0.0, 0.0, 1.0),
+            lo: 440.0,
+            hi: 460.0,
+        };
+        let tip = v(0.0, 0.0, 450.0);
+        for theta in [0.0, 0.9e-12, 1.1e-12, 1e-9, 1.3e-6, 1.5e-6] {
+            let u = v(f64::sin(theta), 0.0, f64::cos(theta));
+            let got = chord(&c, u, tip, tip, &ray, 1e-7);
+            let Some((lo, hi)) = got else {
+                panic!("{theta}: the cutter misses the ray");
+            };
+            assert!((lo - 450.0).abs() < 1e-5 && hi == 460.0, "{theta}: {got:?}");
+        }
+    }
 
     fn cutters() -> Vec<CutterShape> {
         vec![
