@@ -143,8 +143,14 @@ pub trait FileManager {
 pub trait Settings {
     /// The stored bytes, `None` when nothing was stored yet.
     fn load(&self, name: &str) -> Result<Option<Vec<u8>>, String>;
+    /// Stores under `name`, which may lie in a folder of the store (`tool-libraries/a.json`):
+    /// the folder is made with its first file.
     fn store(&mut self, name: &str, bytes: &[u8]) -> Result<(), String>;
     fn exists(&self, path: &str) -> bool;
+    /// The names of the files stored in the folder `dir` of the store (`a.json`, without the
+    /// folder), in any order; `None` when there is no such folder. Every store answers for
+    /// itself: there is no default, since "no folder" starts the tool libraries anew.
+    fn names(&self, dir: &str) -> Result<Option<Vec<String>>, String>;
 }
 
 /// What a file is, by its extension.

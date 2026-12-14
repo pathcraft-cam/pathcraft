@@ -36,7 +36,11 @@ pub(super) fn lib_tool(id: &str, number: Option<u64>, d: f64) -> Value {
 }
 
 pub(super) fn library_text(tools: &[Value]) -> Vec<u8> {
-    serde_json::to_vec_pretty(&json!({ "schema": TOOLS_SCHEMA, "tools": tools })).unwrap()
+    // Named as the installation's first library is (`libraries.rs`).
+    serde_json::to_vec_pretty(&json!({
+        "schema": TOOLS_SCHEMA, "name": "My tools", "tools": tools
+    }))
+    .unwrap()
 }
 
 pub(super) fn ids(tools: &[Value]) -> Vec<&str> {
@@ -241,8 +245,9 @@ fn an_exported_library_imports_as_it_was() {
     let tools = f.tools();
     let back = f.h.state_mut().call(
         "tools.check",
-        json!({ "library": { "schema": TOOLS_SCHEMA, "tools": tools } }),
+        json!({ "library": { "schema": TOOLS_SCHEMA, "name": "My tools", "tools": tools } }),
     );
+    // The file carries the library's name.
     assert_eq!(
         back.unwrap()["value"]["text"].as_str().unwrap().as_bytes(),
         &written[..]
