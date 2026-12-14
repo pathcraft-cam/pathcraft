@@ -266,6 +266,7 @@ fn command_list_and_describe() {
             "command.describe",
             "command.list",
             "gcode.verify",
+            "job.close",
             "job.edit",
             "job.get",
             "job.nest",
