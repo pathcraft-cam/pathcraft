@@ -271,6 +271,9 @@ pub(crate) struct Defaults {
     /// Which preset was taken when it is not the stock material's own nor its class's
     /// (M2h.2), for a note over the editor.
     pub info: Option<String>,
+    /// The keys among `values` that the preferences gave (M2i.11): what the tool's preset
+    /// leaves empty, named [`crate::prefs::new_op::SOURCE`].
+    pub from_prefs: std::collections::BTreeSet<String>,
 }
 
 /// The defaults for a new operation of `kind` with tool `tool` in setup `setup` of `job`.
@@ -311,10 +314,7 @@ pub(crate) fn tool_defaults(
             ..Defaults::default()
         };
     };
-    let d = entry["tool"]["measured_d"]
-        .as_f64()
-        .or_else(|| entry["tool"]["cutter"]["d"].as_f64());
-    let values = preset_texts(p, kind, d);
+    let values = preset_texts(p, kind, effective_d(&entry));
     // A demo preset (M2b.25) says so wherever its values are shown.
     let demo = if crate::tool_library::is_demo(p) {
         format!(" ({})", crate::tool_library::DEMO_NOTE)
@@ -344,7 +344,15 @@ pub(crate) fn tool_defaults(
         source,
         missing: None,
         info,
+        ..Defaults::default()
     }
+}
+
+/// A tool entry's effective diameter: its measured one, else its cutter's.
+fn effective_d(entry: &Value) -> Option<f64> {
+    entry["tool"]["measured_d"]
+        .as_f64()
+        .or_else(|| entry["tool"]["cutter"]["d"].as_f64())
 }
 
 /// A tool's default preset: the one without a material (M2h.1; at most one, `Job::validate`).
@@ -410,15 +418,24 @@ pub(crate) fn preset_texts(p: &Value, kind: &str, d: Option<f64>) -> BTreeMap<St
 /// Fills a new operation's form from the preset of the tool chosen in it, again whenever the
 /// user picks another tool: a field still empty or still holding the previous tool's value
 /// takes the new one (or is emptied when the new tool has none); a value the user typed stays.
+/// `prefs` gives the preferences' values for that tool (M2i.11), taken where the preset gives
+/// none: the preset is the more particular, for the stock's material.
 pub(crate) fn follow_tool(
     form: &mut Form,
     job: &Value,
     library: &[Value],
     setup: usize,
     kind: &str,
+    prefs: &dyn Fn(&str) -> BTreeMap<String, String>,
 ) -> Defaults {
     let tool = form.values.get("/tool").cloned().unwrap_or_default();
-    let new = tool_defaults(job, library, setup, kind, &tool);
+    let mut new = tool_defaults(job, library, setup, kind, &tool);
+    for (key, value) in prefs(&tool) {
+        if !new.values.contains_key(&key) {
+            new.values.insert(key.clone(), value);
+            new.from_prefs.insert(key);
+        }
+    }
     if form.sources_for.as_deref() == Some(tool.as_str()) {
         return new;
     }
@@ -443,7 +460,12 @@ pub(crate) fn follow_tool(
         .iter()
         .map(|(k, v)| {
             let shown = form.shown_of(k, v).unwrap_or_else(|| v.clone());
-            (k.clone(), (shown, new.source.clone()))
+            let source = if new.from_prefs.contains(k) {
+                crate::prefs::new_op::SOURCE.to_owned()
+            } else {
+                new.source.clone()
+            };
+            (k.clone(), (shown, source))
         })
         .collect();
     form.sources_for = Some(tool);
@@ -963,22 +985,8 @@ impl Shell {
                     Selection::Program(id) => self.program_inspector(ui, &id),
                     // A placeholder of the tree (M2b.18): where its step is done.
                     Selection::Todo(t) => self.todo_inspector(ui, &t),
-                    // Toolpath display (M2h.10): what its rows and eyes do.
-                    Selection::Display | Selection::MoveClass(_) => self.display_inspector(ui),
                 }
             });
-    }
-
-    /// The inspector of *Toolpath display* and its move classes (M2h.10): what they are and
-    /// what their eyes do. They are view state, edited by the eyes only.
-    fn display_inspector(&mut self, ui: &mut Ui) {
-        theme::heading(ui, crate::job_tree::DISPLAY);
-        theme::hint(
-            ui,
-            "The kinds of move the 3D view draws the toolpath with, each in its colour: the \
-             eye on a row hides or shows those moves, the eye on Toolpath display all of them. \
-             View only: the job and its program stay as they are, and there is no undo step.",
-        );
     }
 
     /// What an operation of setup `s` with tool `tool` (a tool choice: the job's, or one of
@@ -1333,6 +1341,20 @@ impl Shell {
                 template["heights"] = h.clone();
             }
         }
+        // The preferences' defaults of a new operation (M2i.11, D120), where its form has
+        // their fields; a preset's operation starts from its own value alone.
+        let filled = match &preset {
+            Some(_) => BTreeMap::new(),
+            None => {
+                let probe = op_fields(kind, &self.op_context(s, tool.as_str().unwrap_or_default()));
+                let mut ptrs = std::collections::BTreeSet::new();
+                crate::form::walk(&probe, false, &mut |f, _| {
+                    ptrs.insert(f.ptr.clone());
+                });
+                let defaults = self.prefs().new_op;
+                defaults.apply(&mut template, kind, &|p| ptrs.contains(p))
+            }
+        };
         // The setup it goes into only once there are two (M2c.10).
         let heading = if self.quiet_setup() {
             format!("New operation · {}", crate::labels::op_kind(kind))
@@ -1400,8 +1422,28 @@ impl Shell {
         // A new operation's name may be left empty: the engine gives it the first free one.
         fields::new_op_name(&mut fields);
         let library = self.library.tools.clone();
+        let op_defaults = match &preset {
+            Some(_) => crate::prefs::new_op::OpDefaults::default(),
+            None => self.prefs().new_op,
+        };
+        let prefs = |tool: &str| {
+            let d = tool_choice::chosen_tool(&job, &library, tool)
+                .as_ref()
+                .and_then(effective_d);
+            op_defaults.stepover_for(kind, d)
+        };
         let form = self.form_mut("new-op", &template, &fields);
-        let defaults = follow_tool(form, &job, &library, s, kind);
+        let defaults = follow_tool(form, &job, &library, s, kind, &prefs);
+        // Where the preferences filled a field, the line under it says so while it keeps the
+        // value.
+        for key in filled.keys() {
+            if !form.sources.contains_key(key)
+                && let Some(v) = form.loaded.get(key).cloned()
+            {
+                form.sources
+                    .insert(key.clone(), (v, crate::prefs::new_op::SOURCE.to_owned()));
+            }
+        }
         for note in [&defaults.missing, &defaults.info].into_iter().flatten() {
             theme::status(ui, theme::Severity::Info, note);
         }

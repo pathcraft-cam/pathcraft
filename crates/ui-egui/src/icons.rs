@@ -26,6 +26,8 @@ use std::f32::consts::PI;
 pub enum Icon {
     // Job and files.
     NewJob,
+    // Close job: a sheet with a cross on it.
+    CloseJob,
     Open,
     Save,
     SaveAs,
@@ -139,8 +141,9 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 81] = [
+    pub const ALL: [Icon; 82] = [
         Icon::NewJob,
+        Icon::CloseJob,
         Icon::Open,
         Icon::Save,
         Icon::SaveAs,
@@ -252,6 +255,11 @@ impl Icon {
             Icon::NewJob => {
                 g.page();
                 g.plus(8.0, 10.0, 2.5);
+            }
+            Icon::CloseJob => {
+                g.page();
+                g.line((5.5, 7.5), (10.5, 12.5));
+                g.line((10.5, 7.5), (5.5, 12.5));
             }
             Icon::Open => {
                 // A folder, its flap open towards the viewer.

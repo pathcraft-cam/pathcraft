@@ -356,6 +356,7 @@ fn an_indexed_block_is_refused_at_its_reorientation() {
     items.push(Item::Reorient {
         axis: UnitVec3::Y,
         hint: vec![],
+        to: Vec3::new(0.0, 30.0, 0.0),
     });
     let mut p = program(items);
     p.blocks[0].axis_mode = AxisMode::Indexed;

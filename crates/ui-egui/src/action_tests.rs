@@ -651,6 +651,25 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("G-code");
     s.click("Commands");
     s.click("Verify");
+
+    // *Close job* (M2i.1): over the unsaved import it waits on the prompt, whose Save changes
+    // saves the job to its file and closes it; a saved job closes at once; Don't save closes
+    // one with an unsaved import, its edits dropped.
+    s.click("Job");
+    s.click(crate::ribbon::CLOSE_JOB);
+    s.click(crate::basics::SAVE_CHANGES);
+    dialog.pick("/w/job.json");
+    s.click("Open…");
+    s.click(crate::ribbon::CLOSE_JOB);
+    dialog.pick("/w/job.json");
+    s.click("Open…");
+    s.drop_files("Drop a part file", &[BLOCK_PATH]);
+    s.click("Job");
+    s.click(crate::ribbon::CLOSE_JOB);
+    s.click(crate::basics::DONT_SAVE);
+    // A job open again, which the replay below compares with the shell's.
+    dialog.pick("/w/job.json");
+    s.click("Open…");
 }
 
 /// A button whose label is built from data: a row of a list (tools, parts, operations: they

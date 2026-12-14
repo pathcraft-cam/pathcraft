@@ -135,25 +135,63 @@ fn every_point_of_the_outline_lies_on_the_cutters_shape() {
     }
 }
 
+/// The heights the outline is compared with the section at: evenly over the cutter, and
+/// closing in on the tip, where a rounding leaves the axis level and a coarse outline would
+/// cut inside it.
+fn probe_heights(top: f64) -> Vec<f64> {
+    let mut heights: Vec<f64> = (0..=1000).map(|i| top * f64::from(i) / 1000.0).collect();
+    let mut h = top;
+    for _ in 0..400 {
+        h *= 0.9;
+        heights.push(h);
+    }
+    heights
+}
+
 #[test]
 fn the_outline_follows_the_section_at_every_height() {
-    for (name, t) in kinds() {
+    let mut tools = kinds();
+    // A ball whose flutes end below its full diameter, and bull-noses from a small corner to
+    // nearly a ball.
+    let mut short = tool(Cutter::Ball { d: 20.0 });
+    short.flute_length = 5.0;
+    short.shank_d = 20.0;
+    tools.push(("ball cut short", short));
+    for r in [0.05, 2.9, 2.999] {
+        tools.push(("bull", tool(Cutter::Bull { d: 6.0, r })));
+    }
+    for (name, t) in tools {
         let d = drawing(&t).unwrap();
         let c = t.effective_cutter();
         let big_r = c.diameter() / 2.0;
-        for i in 0..=1000 {
-            let h = d.cutter_top * f64::from(i) / 1000.0;
+        let tolerance = 0.001 * big_r;
+        for h in probe_heights(d.cutter_top) {
             let want = c.section_radius(h).unwrap();
             let got = d.outline_radius(h).unwrap();
             // Never narrower than the tool by more than that: the drawing must not suggest a
             // smaller tool than the data says.
             assert!(
-                got >= want - 0.01 * big_r,
+                got >= want - tolerance,
                 "{name}: at h = {h} the outline at {got} lies inside the section at {want}"
             );
             assert!(
-                (got - want).abs() <= 0.01 * big_r,
+                (got - want).abs() <= tolerance,
                 "{name}: at h = {h} the outline is at {got}, the section at {want}"
+            );
+        }
+        // The middle of every segment lies on the shape: at its radius the envelope's height,
+        // or at its height the section's radius.
+        for w in d.cutter.windows(2) {
+            let (rho, h) = ((w[0][0] + w[1][0]) / 2.0, (w[0][1] + w[1][1]) / 2.0);
+            let along = c.profile(rho).map(|z| (z - h).abs());
+            let across = c.section_radius(h).map(|r| (r - rho).abs());
+            let off = along
+                .into_iter()
+                .chain(across)
+                .fold(f64::INFINITY, f64::min);
+            assert!(
+                off <= tolerance,
+                "{name}: the middle ({rho}, {h}) of a segment is {off} off"
             );
         }
     }
@@ -468,29 +506,30 @@ fn a_value_that_leaves_no_shape_refuses_the_drawing_by_its_fields_name() {
     };
     assert_eq!(
         refused(&|t| t.flute_length = f64::NAN),
-        "Flute length must be a finite number above 0, is NaN"
+        "Flute length must be a number above 0"
     );
     assert_eq!(
         refused(&|t| t.cutter = Cutter::Flat { d: 0.0 }),
-        "Cutter diameter must be a finite number above 0, is 0"
+        "Cutter diameter must be a number above 0"
     );
     assert_eq!(
         refused(&|t| t.measured_d = Some(f64::INFINITY)),
-        "Measured diameter must be a finite number above 0, is inf"
+        "Measured diameter must be a number above 0"
     );
     assert_eq!(
         refused(&|t| t.shank_d = -6.0),
-        "Shank diameter must be a finite number above 0, is -6"
+        "Shank diameter must be a number above 0"
     );
     assert_eq!(
         refused(&|t| t.stickout = f64::NEG_INFINITY),
-        "Stickout must be a finite number above 0, is -inf"
+        "Stickout must be a number above 0"
     );
-    // A cutter that is none: the tool's own check names the field.
+    // A cutter that is none: the field at fault by its label, without machine names or
+    // values (the field shows them, in the user's units).
     let why = refused(&|t| t.cutter = Cutter::Bull { d: 6.0, r: 4.0 });
-    assert!(
-        why.starts_with("cutter.r: 4 is not below half the diameter"),
-        "{why}"
+    assert_eq!(
+        why,
+        "Corner radius gives the bull-nose end mill no shape (see the field)"
     );
     let why = refused(&|t| {
         t.cutter = Cutter::Vbit {
@@ -499,7 +538,18 @@ fn a_value_that_leaves_no_shape_refuses_the_drawing_by_its_fields_name() {
             tip_d: 0.0,
         };
     });
-    assert!(why.starts_with("cutter.angle: "), "{why}");
+    assert_eq!(
+        why,
+        "Included angle gives the V-bit no shape (see the field)"
+    );
+    let why = refused(&|t| {
+        t.cutter = Cutter::Engraver {
+            d: 3.0,
+            angle: 30.0,
+            tip_flat: 5.0,
+        };
+    });
+    assert_eq!(why, "Tip flat gives the engraver no shape (see the field)");
     let why = refused(&|t| {
         let mut c = single();
         if let Cutter::ThreadMill { neck_d, .. } = &mut c {
@@ -507,7 +557,22 @@ fn a_value_that_leaves_no_shape_refuses_the_drawing_by_its_fields_name() {
         }
         t.cutter = c;
     });
-    assert!(why.starts_with("cutter.neck_d: "), "{why}");
+    assert_eq!(
+        why,
+        "Neck diameter gives the thread mill no shape (see the field)"
+    );
+    // No refusal holds a number or a machine name.
+    for (_, t) in kinds() {
+        for x in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            for p in poisoned(&t, x) {
+                if let Err(why) = drawing(&p) {
+                    for part in ["cutter.", "_", "NaN", "inf", "-1", "is 0"] {
+                        assert!(!why.contains(part), "{why}");
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -606,7 +671,7 @@ fn more_teeth_than_are_drawn_show_as_a_block_with_a_note() {
           diameter"
         ]
     );
-    assert!(d.cutter.len() < 200, "{}", d.cutter.len());
+    assert!(d.cutter.len() < 600, "{}", d.cutter.len());
     let form = t.cutter.thread_form().unwrap();
     assert_eq!(d.outline_radius(form.teeth_height() / 2.0), Some(4.5));
     assert_eq!(d.cutter.last(), Some(&[3.0, form.neck_top()]));
@@ -639,7 +704,7 @@ fn flutes_that_end_below_the_full_diameter_are_drawn_as_far_as_they_go() {
 }
 
 /// Every numeric value of `t` set to `x`, one at a time and all at once.
-fn poisoned(t: &Tool, x: f64) -> Vec<Tool> {
+pub(crate) fn poisoned(t: &Tool, x: f64) -> Vec<Tool> {
     let mut out = Vec::new();
     let mut with = |change: &dyn Fn(&mut Tool)| {
         let mut p = t.clone();
@@ -729,12 +794,26 @@ fn hostile_values_are_refused_or_drawn_finite_and_never_panic() {
                     }
                     Ok(d) => {
                         assert!(d.all_finite(), "{name} with {x}: {d:?}");
-                        assert!(d.cutter.len() <= 4096, "{name} with {x}");
-                        // On the screen too, where it fits a frame at all.
+                        assert!(d.cutter.len() <= 8192, "{name} with {x}");
+                        // On the screen too, where it fits a frame at all: every point of the
+                        // outline and of every dimension is finite, and a dimension that is
+                        // marked lies within reach of the picture.
                         if let Some(f) = Frame::fit(&d, rect) {
-                            for q in &d.cutter {
-                                let at = f.at(*q);
+                            let far = f64::from(widget::REACH * rect.width().max(rect.height()));
+                            let spans = d.dims.iter().flat_map(|x| x.span.points());
+                            for q in d.cutter.iter().copied().chain(spans) {
+                                let at = f.at(q);
                                 assert!(at.x.is_finite() && at.y.is_finite(), "{name} with {x}");
+                            }
+                            for dim in d.dims.iter().filter(|x| f.reaches(&x.span, rect)) {
+                                for q in dim.span.points() {
+                                    let at = f.at(q) - rect.center();
+                                    assert!(
+                                        f64::from(at.x.abs().max(at.y.abs())) <= far * 1.001,
+                                        "{name} with {x}: {:?} at {at:?}",
+                                        dim.dim
+                                    );
+                                }
                             }
                         }
                         drawn += 1;
@@ -759,7 +838,7 @@ fn hostile_tooth_counts_are_refused_or_drawn_as_a_block() {
             Err(why) => assert!(!why.is_empty(), "{teeth}"),
             Ok(d) => {
                 assert!(d.all_finite(), "{teeth}");
-                assert!(d.cutter.len() <= 4096, "{teeth}: {}", d.cutter.len());
+                assert!(d.cutter.len() <= 8192, "{teeth}: {}", d.cutter.len());
                 assert_eq!(
                     d.notes.iter().any(|n| n.contains("teeth are too many")),
                     teeth > MAX_TEETH
@@ -792,4 +871,48 @@ fn the_frame_has_one_scale_and_keeps_the_tool_inside_its_margins() {
         ),
         None
     );
+}
+
+#[test]
+fn a_dimension_far_outside_the_picture_is_not_marked() {
+    let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(320.0, widget::HEIGHT));
+    // The flanks of a very slender cone with a tip flat meet far under the tip.
+    for angle in [1e-300, 1e-12, 1e-9, 1e-3] {
+        let mut t = tool(Cutter::Vbit {
+            d: 6.0,
+            angle,
+            tip_d: 0.5,
+        });
+        t.holder.clear();
+        let d = drawing(&t).unwrap();
+        let f = Frame::fit(&d, rect).unwrap();
+        let a = d.dims.iter().find(|x| x.dim == Dim::Angle).unwrap();
+        assert!(!f.reaches(&a.span, rect), "{angle}");
+        for q in a.span.points() {
+            let at = f.at(q);
+            assert!(at.x.is_finite() && at.y.is_finite(), "{angle}: {at:?}");
+        }
+        // The others are.
+        for x in d.dims.iter().filter(|x| x.dim != Dim::Angle) {
+            assert!(f.reaches(&x.span, rect), "{angle}: {:?}", x.dim);
+        }
+        assert_eq!(
+            widget::far_note(a),
+            "Included angle is not marked: at this scale its mark lies far outside the picture"
+        );
+    }
+    // An ordinary cone's is.
+    let t = tool(Cutter::Vbit {
+        d: 6.0,
+        angle: 60.0,
+        tip_d: 0.5,
+    });
+    let d = drawing(&t).unwrap();
+    let f = Frame::fit(&d, rect).unwrap();
+    assert!(d.dims.iter().all(|x| f.reaches(&x.span, rect)));
+    // A length that is not a number or too long is drawn nowhere far.
+    assert_eq!(f.len(f64::NAN), 0.0);
+    assert_eq!(f.len(f64::INFINITY), 0.0);
+    assert_eq!(f.len(1e300), 1.0e6);
+    assert_eq!(f.len(-1e300), -1.0e6);
 }
