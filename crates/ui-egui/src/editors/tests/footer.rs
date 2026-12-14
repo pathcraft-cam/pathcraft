@@ -130,7 +130,8 @@ fn the_footer_shows_short_texts_under_specific_names() {
     h.get_by_label(SAVED);
     assert!(h.query_by_label(crate::editors::APPLY_JOB).is_none());
     assert!(h.query_by_label("Reset all: job").is_none());
-    assert!(h.query_by_label("Close job").is_none());
+    // The ribbon's *Close job* (M2i.1) is the one of that name: the editor has none.
+    assert_eq!(h.query_all_by_label("Close job").count(), 1);
     assert!(h.query_by_label_contains("Delete").is_none());
     type_into(&mut h, "Job name", "renamed");
     assert_eq!(shown_text(&h, crate::editors::APPLY_JOB), ["Apply"]);

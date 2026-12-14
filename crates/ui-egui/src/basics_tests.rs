@@ -15,6 +15,7 @@ use crate::harness::EngineDispatch;
 use crate::harness::FakeDialog;
 use crate::harness::Harness;
 use crate::harness::MemSettings;
+use crate::harness::NodeT;
 use crate::harness::Queryable;
 use crate::harness::Script;
 use crate::harness::SharedHost;
@@ -376,17 +377,21 @@ enum Path {
     CtrlO,
     Recent,
     Drop,
+    CloseJob,
+    CtrlW,
     Close,
 }
 
 impl Path {
-    const ALL: [Path; 7] = [
+    const ALL: [Path; 9] = [
         Path::NewJob,
         Path::CtrlN,
         Path::OpenDialog,
         Path::CtrlO,
         Path::Recent,
         Path::Drop,
+        Path::CloseJob,
+        Path::CtrlW,
         Path::Close,
     ];
 
@@ -415,6 +420,11 @@ impl Path {
             Path::Drop => {
                 Script::new(&mut f.h).drop_files("drop", &[JOB, "/w/block.stl"]);
             }
+            Path::CloseJob => {
+                f.click("Job");
+                f.click(crate::ribbon::CLOSE_JOB);
+            }
+            Path::CtrlW => f.key(CTRL, Key::W),
             Path::Close => {
                 let input = f.h.input_mut();
                 if let Some(v) = input.viewports.get_mut(&egui::ViewportId::ROOT) {
@@ -436,6 +446,7 @@ impl Path {
         match self {
             Path::NewJob | Path::CtrlN => &["job.new"],
             Path::Drop => &["job.open", "part.import", "job.edit"],
+            Path::CloseJob | Path::CtrlW => &["job.close"],
             Path::Close => &[],
             _ => &["job.open"],
         }
@@ -445,6 +456,7 @@ impl Path {
         match self {
             Path::NewJob | Path::CtrlN => Replace::NewJob,
             Path::Drop => Replace::Drop(vec![Ok(JOB.into()), Ok("/w/block.stl".into())]),
+            Path::CloseJob | Path::CtrlW => Replace::CloseJob,
             Path::Close => Replace::Close,
             _ => Replace::Open(JOB.into()),
         }
@@ -502,6 +514,11 @@ fn the_prompt_asks_before_unsaved_edits_are_replaced() {
                     assert!(f.modified(), "{at}");
                 }
             }
+            // The job closed: none open, the start screen.
+            if answer != CANCEL && matches!(path, Path::CloseJob | Path::CtrlW) {
+                assert!(f.shell().job().is_none(), "{at}");
+                f.h.get_by_label("Start a new job");
+            }
             // The job file opened again, as it is on disk.
             let opened = matches!(path, Path::OpenDialog | Path::CtrlO | Path::Recent);
             if answer != CANCEL && opened {
@@ -522,6 +539,46 @@ fn the_prompt_asks_before_unsaved_edits_are_replaced() {
             }
         }
     }
+}
+
+/// *Close job* (the ribbon's button and Ctrl+W) closes a saved job at once: `job.close`, no
+/// job open, the start screen, the window's title PathCraft alone. Without a job the button
+/// waits and Ctrl+W runs nothing.
+#[test]
+fn close_job_leaves_the_start_screen() {
+    let mut f = Fx::new();
+    f.dialog.pick(JOB);
+    f.click("Open…");
+    assert!(f.shell().job().is_some());
+    f.click("Job");
+    let from = f.log_len();
+    f.click(crate::ribbon::CLOSE_JOB);
+    assert_eq!(f.shell().unsaved_prompt(), None);
+    assert_eq!(
+        f.calls(from),
+        [("job.close".into(), json!({ "discard": false }))]
+    );
+    assert!(f.shell().job().is_none());
+    assert_eq!(f.shell().selection(), &Selection::None);
+    assert_eq!(f.shell().window_title(), "PathCraft");
+    f.h.get_by_label("Start a new job");
+    f.click("Job");
+    assert!(
+        f.h.get_by_label(crate::ribbon::CLOSE_JOB)
+            .accesskit_node()
+            .is_disabled()
+    );
+    let from = f.log_len();
+    f.key(CTRL, Key::W);
+    assert!(f.ran(from).is_empty());
+    // Opened again by Ctrl+O, closed by Ctrl+W.
+    f.dialog.pick(JOB);
+    f.key(CTRL, Key::O);
+    assert!(f.shell().job().is_some());
+    let from = f.log_len();
+    f.key(CTRL, Key::W);
+    assert_eq!(f.ran(from), ["job.close"]);
+    assert!(f.shell().job().is_none());
 }
 
 /// Without unsaved edits nothing asks: a close is not cancelled, a job opens at once.
