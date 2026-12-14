@@ -31,6 +31,7 @@
 use pathcraft_tool::Cutter;
 use pathcraft_tool::Tool;
 
+mod link;
 pub mod widget;
 
 /// A point of the side view in mm: ρ (the distance from the axis) and h (the height above the
@@ -593,4 +594,8 @@ impl Drawing {
 }
 
 #[cfg(test)]
+mod link_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod widget_tests;

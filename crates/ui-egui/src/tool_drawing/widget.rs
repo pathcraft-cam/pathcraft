@@ -4,7 +4,7 @@
 //! * The cutter, the shank and the holder's sections are filled bands between the outline's
 //!   points, mirrored about the axis, with the outline stroked over them.
 //! * The lengths along the axis (flute length, stickout) stand on lanes to the right, their
-//!   texts turned along them; a thread mill's pitch and neck length on a lane to the left. The
+//!   texts turned along them; a thread mill's pitch and neck length on lanes to the left. The
 //!   cutter diameter is under the tip. What is too small to write into (the shank, tip and neck
 //!   diameters, a corner radius, an angle) is marked where it is and named at the left, a
 //!   leader between the two.
@@ -173,7 +173,8 @@ fn tick(p: Pos2, upright: bool) -> [Pos2; 2] {
     }
 }
 
-/// A length along the axis on a lane: right of the tool (`lane` 0 and 1) or left of it.
+/// A length along the axis on a lane beside the tool: lane 0 nearest it, on the right
+/// (`right`) or on the left.
 fn along(
     ui: &Ui,
     f: &Frame,
@@ -181,12 +182,12 @@ fn along(
     rect: Rect,
     text: String,
     span: [f64; 3],
-    lane: Option<u8>,
+    (right, lane): (bool, u8),
 ) -> Placed {
     let [h0, h1, rho] = span;
-    let side = if lane.is_some() { 1.0 } else { -1.0 };
+    let side = if right { 1.0 } else { -1.0 };
     let edge = f.tip.x + side * f.len(d.radius);
-    let x = edge + side * (LANE_GAP + LANE_STEP * f32::from(lane.unwrap_or(0)));
+    let x = edge + side * (LANE_GAP + LANE_STEP * f32::from(lane));
     let (p0, p1) = (f.at([rho, h0]), f.at([rho, h1]));
     let from = |p: Pos2| pos2(f.tip.x + side * (p.x - f.tip.x) + side * 2.0, p.y);
     let (a, b) = (pos2(x, p0.y), pos2(x, p1.y));
@@ -308,22 +309,35 @@ fn place(ui: &Ui, f: &Frame, d: &Drawing, rect: Rect, units: Units) -> Vec<(Dime
     let mut out = Vec::new();
     // Marked in place: the mark, where the leader ends, the text.
     let mut named: Vec<(Dimension, Vec<Pos2>, Vec<[Pos2; 2]>, Pos2, String)> = Vec::new();
-    let left_lane = d
-        .dims
-        .iter()
-        .any(|x| matches!(x.dim, Dim::Pitch | Dim::NeckLength));
+    // The lanes at the left: a thread mill's pitch and neck length.
+    let left_lanes = if d.dims.iter().any(|x| x.dim == Dim::NeckLength) {
+        2.0
+    } else {
+        0.0
+    };
     for dim in &d.dims {
         let text = label(dim, units);
         match (dim.dim, dim.span) {
             (Dim::Diameter, Span::Across { r, h }) => out.push((*dim, below(ui, f, text, r, h))),
             (Dim::FluteLength, Span::Along { h0, h1, rho }) => {
-                out.push((*dim, along(ui, f, d, rect, text, [h0, h1, rho], Some(0))));
+                out.push((*dim, along(ui, f, d, rect, text, [h0, h1, rho], (true, 0))));
             }
             (Dim::Stickout, Span::Along { h0, h1, rho }) => {
-                out.push((*dim, along(ui, f, d, rect, text, [h0, h1, rho], Some(1))));
+                out.push((*dim, along(ui, f, d, rect, text, [h0, h1, rho], (true, 1))));
             }
             (_, Span::Along { h0, h1, rho }) => {
-                out.push((*dim, along(ui, f, d, rect, text, [h0, h1, rho], None)));
+                out.push((
+                    *dim,
+                    along(
+                        ui,
+                        f,
+                        d,
+                        rect,
+                        text,
+                        [h0, h1, rho],
+                        (false, u8::from(dim.dim == Dim::NeckLength)),
+                    ),
+                ));
             }
             _ => {
                 let (main, lines, anchor) = in_place(f, dim);
@@ -334,7 +348,9 @@ fn place(ui: &Ui, f: &Frame, d: &Drawing, rect: Rect, units: Units) -> Vec<(Dime
     // The names in a column at the left, from the top down, none on another.
     named.sort_by(|a, b| a.3.y.total_cmp(&b.3.y));
     let line = theme::size::SMALL + 3.0;
-    let column = f.tip.x - f.len(d.radius) - if left_lane { 46.0 } else { 14.0 };
+    let column = f.tip.x
+        - f.len(d.radius)
+        - (14.0 + left_lanes * LANE_STEP + if left_lanes > 0.0 { LANE_GAP } else { 0.0 });
     let mut ys: Vec<f32> = Vec::with_capacity(named.len());
     let mut next = rect.top() + TOP;
     for n in &named {
