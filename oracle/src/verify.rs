@@ -1062,8 +1062,21 @@ impl<'a> Run<'a> {
                 point,
                 axis,
                 radius,
-            } => match clearance_cylinder(&input, point, axis, radius) {
-                Ok(c) => Some(c),
+                unit_body_in_fixtures,
+            } => match clearance_cylinder(&input, point, axis, radius, tol.height_noise_mm) {
+                Ok(c) => {
+                    if !unit_body_in_fixtures {
+                        col.push(Finding::new(
+                            code::UNSUPPORTED_AXIS_MODE,
+                            Severity::Block,
+                            "the input does not state that its fixtures carry the rotary unit's \
+                             body (D44: housing and tailstock), so a rapid could pass through it \
+                             unseen: rotary setups are verified only with the body among the \
+                             machine-frame fixtures, or the statement that the unit has none",
+                        ));
+                    }
+                    Some(c)
+                }
                 Err((code, m)) => {
                     col.push(Finding::new(code, Severity::Block, m));
                     if code == code::INVALID_INPUT {
@@ -2076,14 +2089,14 @@ impl<'a> Run<'a> {
                 }
             }
         }
-        if self.checks
-            && let Some(cyl) = self.cylinder
-        {
-            self.rotary_known(st, ev, &cyl, from, to, col);
-        }
+        let sets_angle = match (self.checks, self.cylinder) {
+            (true, Some(cyl)) => self.rotary_known(st, ev, &cyl, from, to, col),
+            _ => false,
+        };
         // Rotary motion (M6.6): a rapid that turns a rotary joint under the clearance cylinder
-        // is judged (`rapid`); anything else that turns one is not verified yet.
-        let rotating = from.a != to.a || from.b != to.b || from.c != to.c;
+        // is judged (`rapid`); anything else that turns one is not verified yet. The move that
+        // first sets an angle turns the joint from wherever it stood (D66).
+        let rotating = sets_angle || from.a != to.a || from.b != to.b || from.c != to.c;
         if rotating {
             let why = if feed.is_some() || arc.is_some() {
                 Some(
@@ -2567,10 +2580,15 @@ impl<'a> Run<'a> {
 
     /// A rotary joint may stand anywhere when a file starts (D66): in a rotary setup, until the
     /// program's first word for a rotary joint sets it, the angle is the reader's assumption
-    /// (0), not the program's statement. Before that, only a move along Z to the clearance
-    /// cylinder's top or above is verified, a height that does not depend on the angle; the
-    /// move that sets the angle may turn it there too, without moving in X or Y. Anything else
-    /// is `start_unknown` at its line, as a move before the linear axes are set is.
+    /// (0), not the program's statement. Before that, only moves whose tip stays at or above
+    /// the clearance cylinder's top (a height that does not depend on the angle, with the tool
+    /// along machine Z) and moves along Z up to it are verified; the move that sets the angle
+    /// may turn it without moving in X or Y. Anything else is `start_unknown` at its line, as a
+    /// move before the linear axes are set is.
+    ///
+    /// Returns whether this move sets an angle that was unknown before it: it may turn the
+    /// joint from anywhere, even when its word equals the assumed 0, so the caller judges it
+    /// as a rotation (at its lower end, D64).
     fn rotary_known(
         &self,
         st: &FileState,
@@ -2579,7 +2597,7 @@ impl<'a> Run<'a> {
         from: &Joints,
         to: &Joints,
         col: &mut Collector,
-    ) {
+    ) -> bool {
         let joints = [
             (from.a.is_some(), st.rotary_set[0]),
             (from.b.is_some(), st.rotary_set[1]),
@@ -2589,15 +2607,16 @@ impl<'a> Run<'a> {
             .iter()
             .any(|&(on, set)| on && set.is_none_or(|i| st.index <= i));
         if !unknown {
-            return;
+            return false;
         }
         let setting = joints.iter().any(|&(on, set)| on && set == Some(st.index));
         let xy_still = from.xyz.x == to.xyz.x && from.xyz.y == to.xyz.y;
         let turns = from.a != to.a || from.b != to.b || from.c != to.c;
         let top = cyl.point.z + cyl.radius - self.tol.height_noise_mm;
         let up_along_z = xy_still && !turns && to.xyz.z >= top;
-        if up_along_z || (setting && xy_still) {
-            return;
+        let above = from.xyz.z >= top && to.xyz.z >= top;
+        if up_along_z || above || (setting && xy_still) {
+            return setting;
         }
         col.push(
             Finding::new(
@@ -2605,10 +2624,12 @@ impl<'a> Run<'a> {
                 Severity::Block,
                 "the rotary angle is unknown until the program commands it (a rotary joint may \
                  stand anywhere when a file starts): before its first rotary word only a move \
-                 along Z to the clearance cylinder's top or above can be verified",
+                 along Z to the clearance cylinder's top, or one at that height or above, can \
+                 be verified",
             )
             .at_line(st.fi, ev.line, ev.column),
         );
+        setting
     }
 
     /// The clearance cylinder's rules for one piece of a rapid (M6.6, D64): a rapid that turns a
@@ -2635,7 +2656,8 @@ impl<'a> Run<'a> {
             cyl.height(&s.from),
             cyl.height(&s.to),
         );
-        let (Some(h0), Some(h1), Some(p0), Some(p1)) = heights else {
+        // The pieces' heights only check their tool axes; the rule reads the move's ends.
+        let (Some(h0), Some(h1), Some(_), Some(_)) = heights else {
             out.push(Finding::new(
                 code::UNSUPPORTED_AXIS_MODE,
                 Severity::Block,
@@ -2687,7 +2709,9 @@ impl<'a> Run<'a> {
         if plus_z(&s.from) && plus_z(&s.to) {
             return CylinderRapid::PlusZ;
         }
-        if p0.min(p1) >= cyl.radius - self.tol.height_noise_mm {
+        // Beyond is decided from the move's ends, as the rule above is: the pieces' forward
+        // kinematics round, and the height is exact at the ends (see above).
+        if low >= limit {
             return CylinderRapid::Beyond;
         }
         if self.rotary.is_some() {
@@ -3094,7 +3118,40 @@ impl<'a> Run<'a> {
         if let Some(cyl) = self.cylinder {
             match self.cylinder_rapid(&cyl, tool, s, out) {
                 CylinderRapid::Stop => return true,
-                CylinderRapid::Beyond => return false,
+                // Beyond the cylinder the tool touches no stock, part or workpiece-frame
+                // fixture (all lie within it), but a machine-frame fixture, such as the rotary
+                // unit's body, may stand anywhere. On the tri-dexel run `machine_fixtures`
+                // judges those on the joints of every piece (M6.8). Otherwise, with the tool
+                // along +Z they are checked here as on the table; at a turned tool axis they are
+                // not verified.
+                CylinderRapid::Beyond if self.rotary.is_some() => return false,
+                CylinderRapid::Beyond => {
+                    let machine = self.obstacles.iter().any(|o| {
+                        self.input
+                            .fixtures
+                            .get(o.index)
+                            .is_some_and(|f| f.frame == FixtureFrame::Machine)
+                    });
+                    let plus_z = |p: &Pose| p.axis.get().z >= 1.0 - 1e-12;
+                    if plus_z(&s.from) && plus_z(&s.to) {
+                        let column = column_of(tool, 0.0);
+                        for o in &self.obstacles {
+                            if let Some(h) = o.rapid_contact(&column, a, b) {
+                                out.push(fixture_finding(o, &h, "rapid"));
+                            }
+                        }
+                    } else if machine {
+                        out.push(Finding::new(
+                            code::UNSUPPORTED_AXIS_MODE,
+                            Severity::Block,
+                            "a rapid at a tool axis other than +Z beside a machine-frame fixture \
+                             or the rotary unit's body, without the tri-dexel stock that judges \
+                             them",
+                        ));
+                        return true;
+                    }
+                    return false;
+                }
                 CylinderRapid::PlusZ => {}
             }
             if self.rotary.is_some() {
