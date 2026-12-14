@@ -100,6 +100,13 @@ pub const SIMULATE_ABOUT: &str = "Plays the program the bar shows back in the 3D
     cutting the stock as the verifier does; the playback bar over the canvas holds the program \
     by operation, play, step, speed and the simulated stock";
 
+/// The colour key's entries (M2i.2): a click on a move class's entry hides that class in the
+/// view, or shows it again ("Hide moves Rapid", "Show moves Rapid"). View state only.
+pub const KEY_HIDE: &str = "Hide moves ";
+pub const KEY_SHOW: &str = "Show moves ";
+/// The colour key folded to one chip (M2i.2), and the chip that unfolds it.
+pub const KEY_FOLD: &str = "Fold the colour key";
+pub const KEY_UNFOLD: &str = "Colour key";
 /// The job tree's menu on an operation's row (M2b.21).
 pub const SHOW_ONLY_OP: &str = "Show only this operation";
 pub const SHOW_ALL_OPS: &str = "Show all operations";
@@ -405,6 +412,11 @@ pub struct View3d {
     state: ViewState,
     camera: Camera,
     hidden: Vec<MoveClass>,
+    /// The colour key folded to one chip (M2i.2).
+    key_folded: bool,
+    /// The move class whose entry in the colour key was clicked this frame (M2i.2), for the
+    /// shell ([`View3d::take_key_click`]).
+    key_click: Option<MoveClass>,
     show_part: bool,
     show_stock: bool,
     /// The diagnostics of the last `view.scene` that the shell's empty states do not say
@@ -517,6 +529,8 @@ impl View3d {
             state: ViewState::NoJob,
             camera: Camera::default(),
             hidden: Vec::new(),
+            key_folded: false,
+            key_click: None,
             show_part: true,
             show_stock: true,
             notes: Vec::new(),
@@ -602,6 +616,17 @@ impl View3d {
 
     pub fn is_hidden(&self, c: MoveClass) -> bool {
         self.hidden.contains(&c)
+    }
+
+    /// The move class whose entry in the colour key was clicked (M2i.2), once: the shell
+    /// keeps which classes are hidden and hides it ([`crate::Shell::toggle_class`]).
+    pub fn take_key_click(&mut self) -> Option<MoveClass> {
+        self.key_click.take()
+    }
+
+    /// Whether the colour key is folded to its chip (M2i.2).
+    pub fn key_folded(&self) -> bool {
+        self.key_folded
     }
 
     pub fn set_hidden(&mut self, c: MoveClass, hidden: bool) {
@@ -1270,26 +1295,59 @@ impl View3d {
         Some(loaded)
     }
 
-    /// The colour key of the toolpath's move classes (M2h.10): each class's line sample, name
-    /// and count in its colour, its length on hovering it. Which classes are drawn is chosen
-    /// in the job tree's *Toolpath display*, by the eyes; the key has no checkboxes.
+    /// The colour key of the toolpath's move classes, the switch of what is drawn (M2i.2):
+    /// each class's entry (its line sample, name and count in its colour, its length on
+    /// hovering it) hides that class on a click and shows it again on the next; a hidden entry
+    /// is dimmed and struck through. The shell keeps which classes are hidden
+    /// ([`View3d::take_key_click`]). The key folds to one chip, [`KEY_UNFOLD`].
     fn legend_ui(&mut self, ui: &mut Ui, l: &Loaded) {
+        // Without a toolpath the empty state on the canvas says why (M2b.10).
+        if l.segments == 0 {
+            return;
+        }
+        let classes: Vec<_> = l.totals.iter().filter(|t| t.segments > 0).collect();
         ui.horizontal_wrapped(|ui| {
-            // Without a toolpath the empty state on the canvas says why (M2b.10).
-            if l.segments == 0 {
+            if self.key_folded {
+                let hidden = classes.iter().filter(|t| self.is_hidden(t.class)).count();
+                let mut tip = format!(
+                    "Show the colour key: {} segments in {} kinds of move",
+                    l.segments,
+                    classes.len()
+                );
+                if hidden > 0 {
+                    tip.push_str(&format!(", {hidden} of them hidden"));
+                }
+                let chip = crate::theme::ActionButton::new(KEY_UNFOLD)
+                    .icon(crate::icons::Icon::ChevronRight)
+                    .small();
+                if ui.add(chip).on_hover_text(tip).clicked() {
+                    self.key_folded = false;
+                }
                 return;
             }
+            let fold =
+                crate::theme::ActionButton::icon_only(crate::icons::Icon::ChevronLeft, KEY_FOLD)
+                    .small();
+            if ui
+                .add(fold)
+                .on_hover_text("Fold the colour key to one chip")
+                .clicked()
+            {
+                self.key_folded = true;
+            }
             ui.label(format!("{} segments", l.segments));
-            for t in l.totals.iter().filter(|t| t.segments > 0) {
+            for t in classes {
+                let hidden = self.is_hidden(t.class);
                 let [r, g, b, _] = buffers::class_color(t.class).map(|x| (x * 255.0) as u8);
-                let color = egui::Color32::from_rgb(r, g, b);
+                let mut color = egui::Color32::from_rgb(r, g, b);
+                if hidden {
+                    color = color.gamma_multiply(0.4);
+                }
                 // A sample of the line as drawn: rapids dashed, so they differ by more than
                 // their colour (review K3).
                 line_sample(ui, color, t.class == MoveClass::Rapid);
-                let hidden = self.is_hidden(t.class);
-                let mut text =
-                    egui::RichText::new(format!("{} ({})", class_label(t.class), t.segments))
-                        .color(color);
+                let name = class_label(t.class);
+                let mut text = egui::RichText::new(format!("{name} ({})", t.segments)).color(color);
                 if hidden {
                     text = text.strikethrough();
                 }
@@ -1299,16 +1357,24 @@ impl View3d {
                     crate::units::Units::Mm => format!("{:.1} mm", t.length),
                     crate::units::Units::Inch => u.len(t.length),
                 };
-                let mut tip = match t.class {
-                    MoveClass::Rapid => format!("{length} of rapid moves, drawn dashed"),
-                    _ => length,
-                };
-                tip.push_str(if hidden {
-                    "; hidden by its eye in the job tree's Toolpath display"
-                } else {
-                    "; the job tree's Toolpath display hides or shows them"
+                let verb = if hidden { "Show" } else { "Hide" };
+                let mut tip = format!("{verb} the {} moves: {length}", name.to_lowercase());
+                if t.class == MoveClass::Rapid {
+                    tip.push_str(", drawn dashed");
+                }
+                // Named by what a click does, its value what it shows ("Cut (12)").
+                let action = format!("{}{name}", if hidden { KEY_SHOW } else { KEY_HIDE });
+                let shown = format!("{name} ({})", t.segments);
+                let r = ui.add(egui::Button::new(text).frame(false));
+                r.widget_info(|| {
+                    let mut info =
+                        egui::WidgetInfo::labeled(egui::Role::Button, true, action.clone());
+                    info.current_text_value = Some(shown.clone());
+                    info
                 });
-                ui.label(text).on_hover_text(tip);
+                if r.on_hover_text(tip).clicked() {
+                    self.key_click = Some(t.class);
+                }
             }
         });
     }
