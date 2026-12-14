@@ -2109,7 +2109,9 @@ on the open job: it runs when a job is opened and when a library changes, never 
 that, so a refresh the user undid stays undone until the next of the two. *Apply tool* on a tool
 from a library is all or nothing and one undo step: the job the edit would leave is validated, the
 library tool is checked and written (it keeps its own id, T number, notes and group; the tool's
-Name and T number in the job are the job's own), then the job is edited. The library is outside the
+Name and T number in the job are the job's own), then the job is edited; its other copies of the
+same library tool take the values in that edit when the job is valid with them, and are named in a
+message otherwise. The library is outside the
 job's undo: Undo puts the job's copy back, which then shows as *not refreshed*
 (`library_link.rs`, `library_link/tests.rs`; the CLI's `tests/tool_libraries.rs` holds one job
 file to one program across a library's change). The window described above is modal until M2i's

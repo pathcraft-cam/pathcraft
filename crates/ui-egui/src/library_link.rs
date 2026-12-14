@@ -20,7 +20,10 @@
 //!   undo step. The tool's Name and T number are the job's own and go to the job only. It is
 //!   all or nothing: the job the edit would leave is validated first, then the library is
 //!   checked and written, then the job is edited; when the validation or the store fails,
-//!   neither the library nor the job changes. The library is outside the job's undo: Undo
+//!   neither the library nor the job changes. The job's other copies of the same library
+//!   tool take the values in the same edit when the job is valid with them; when it is not
+//!   (or the edit renames the tool), a message names them, and they show as *not refreshed*.
+//!   The library is outside the job's undo: Undo
 //!   puts the job's copy back, not the library tool, and the copy then shows as *not
 //!   refreshed* until the library next changes or the job is opened again.
 //! - **Detach from library** ([`Shell::detach_tool`]) makes a tool the job's alone: one
@@ -29,7 +32,8 @@
 //!   link, and names the library among the job's `libraries`; a library tool the job holds
 //!   already is selected instead. **Save to library** ([`Shell::save_tool_to_library`]) stores
 //!   a tool of the job's own in a library (the first of the job's that is loaded, else the
-//!   one the window shows) and links it.
+//!   one the window shows) and links it; should the link fail after the store, a message says
+//!   that the tool is stored but not linked.
 
 use crate::Shell;
 use crate::editors::Place;
@@ -285,13 +289,26 @@ impl Shell {
             patch.push(json!({ "op": "remove", "path": format!("/tools/{i}/library_id") }));
         }
         patch.extend(name_library(&job, &library));
-        self.edit(
+        let linked = self.edit(
             "job.edit",
             json!({
                 "patch": patch,
                 "summary": format!("tool {id} linked to the tool library {library}"),
             }),
         );
+        if linked.is_none() {
+            // The store is done and outside the job's undo: say what state that leaves.
+            self.msgs.push(
+                Severity::Warning,
+                code::LIBRARY_SAVED,
+                format!(
+                    "tool {id} is stored in the tool library {library} but could not be \
+                     linked to it (the error above): the job's tool stays the job's own"
+                ),
+                None,
+                None,
+            );
+        }
     }
 
     /// *Detach from library*: the job tool `id` is the job's alone from here on; one
@@ -385,14 +402,89 @@ impl Shell {
         } else {
             format!("tool {old_id}")
         };
+        // The job's other copies of the library tool take the values in the same edit, when
+        // the job is valid with them; otherwise they stay as they are, and a message says so.
+        let others = self.other_copies(old_id, &library, &lib_id, &new, &for_library);
         self.patch_checked_after(key, fields, place, old, &new, &summary, |shell| {
-            let Some(tools) = tools else { return true };
+            let Some(tools) = tools else {
+                return Some(Vec::new());
+            };
             // The job takes the values in the edit that follows, as its one undo step.
             shell.linking = true;
             let ok = shell.store_library_tools(&library, tools, done);
             shell.linking = false;
-            ok
+            ok.then_some(others)
         });
+    }
+}
+
+impl Shell {
+    /// The patch operations that give the job's other copies of the library tool `lib_id` of
+    /// `library` the values `for_library` (the library tool as the edit of the job tool
+    /// `edited` into `new` leaves it). They are part of the edit only when the job is valid
+    /// with them (`job.validate` on the job the whole edit would leave); when it is not, or
+    /// the edit renames the tool, none is returned, and a message names the copies left as
+    /// they are.
+    fn other_copies(
+        &mut self,
+        edited: &str,
+        library: &str,
+        lib_id: &str,
+        new: &Value,
+        for_library: &Value,
+    ) -> Vec<Value> {
+        let Some(job) = self.ws.job.as_ref().map(|j| j.job.clone()) else {
+            return Vec::new();
+        };
+        let tools = job["tools"].as_array().cloned().unwrap_or_default();
+        let mut candidate = job.clone();
+        let mut ops = Vec::new();
+        let mut ids = Vec::new();
+        for (i, t) in tools.iter().enumerate() {
+            if t["id"] == edited {
+                candidate["tools"][i] = new.clone();
+                continue;
+            }
+            if t["library"] != library || library_tool_id(t) != lib_id {
+                continue;
+            }
+            let fresh = crate::tool_library::refreshed_entry(t, for_library);
+            if fresh == *t {
+                continue;
+            }
+            candidate["tools"][i] = fresh.clone();
+            ops.push(json!({ "op": "replace", "path": format!("/tools/{i}"), "value": fresh }));
+            ids.push(t["id"].as_str().unwrap_or_default().to_owned());
+        }
+        if ops.is_empty() {
+            return ops;
+        }
+        let renamed = new["id"] != edited;
+        if !renamed
+            && self
+                .call("job.validate", json!({ "job": candidate }))
+                .is_ok()
+        {
+            return ops;
+        }
+        self.msgs.push(
+            Severity::Warning,
+            code::TOOLS_REFRESHED,
+            format!(
+                "the job's other copies of library tool {lib_id} ({}) are not refreshed with \
+                 this edit{}; they show as not refreshed until the library next changes or \
+                 the job is opened again",
+                ids.join(", "),
+                if renamed {
+                    " (it renames the tool)"
+                } else {
+                    " (the job would not be valid with them)"
+                }
+            ),
+            None,
+            None,
+        );
+        Vec::new()
     }
 }
 
