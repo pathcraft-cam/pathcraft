@@ -89,6 +89,21 @@ pub struct WindowState {
     pub adding: bool,
 }
 
+/// What the window shows of the libraries, worked out once for a state of the tools
+/// (`revision`) and of the window, not every frame: a library of the format's 1000 tools is
+/// filtered and sorted when something changes, and a frame lays out the rows in view.
+#[derive(Debug, Clone, Default)]
+pub struct Listing {
+    pub(crate) revision: u64,
+    pub(crate) node: Node,
+    pub(crate) search: String,
+    pub(crate) sort: Sort,
+    /// The tree's rows.
+    pub tree: Vec<super::window::TreeRow>,
+    /// The places, in their library's tools, of the list's tools, in the list's order.
+    pub order: Vec<usize>,
+}
+
 /// The key of the form of tool `id` of `library`.
 pub(crate) fn form_key(library: &str, id: &str) -> String {
     format!("{library}\n{id}")
@@ -117,11 +132,47 @@ fn inside_tool(location: Option<&Location>, i: usize) -> Option<&str> {
 
 impl Shell {
     /// The libraries, in the order the window's tree shows them.
-    pub fn libraries(&self) -> Vec<LibraryView> {
-        vec![LibraryView {
-            name: MY_TOOLS.to_owned(),
-            tools: self.library.tools.clone(),
-        }]
+    pub fn libraries(&self) -> &[LibraryView] {
+        &self.library.views
+    }
+
+    /// The window's tree and the places of the list's tools in their library, for the window
+    /// as `state` has it: worked out when the tools, the node, the search or the sort changed,
+    /// and kept between ([`Listing`]).
+    pub(crate) fn library_listing(&mut self, state: &WindowState) -> &Listing {
+        let revision = self.library.revision;
+        let fresh = self.library.listing.as_ref().is_some_and(|l| {
+            l.revision == revision
+                && l.node == state.node
+                && l.search == state.search
+                && l.sort == state.sort
+        });
+        if !fresh {
+            let views = &self.library.views;
+            let order = views
+                .iter()
+                .find(|l| l.name == state.node.library)
+                .map(|l| super::window::order(l, &state.node, &state.search, state.sort))
+                .unwrap_or_default();
+            self.library.listing = Some(Listing {
+                revision,
+                node: state.node.clone(),
+                search: state.search.clone(),
+                sort: state.sort,
+                tree: super::window::tree(views),
+                order,
+            });
+            self.library.listings = self.library.listings.wrapping_add(1);
+        }
+        self.library.listing.get_or_insert_with(Listing::default)
+    }
+
+    /// Drops the forms that hold no edits, but the one of the tool `keep`: a form is kept for
+    /// its edits, not for every tool that was looked at.
+    pub(crate) fn prune_library_forms(&mut self, keep: Option<&str>) {
+        self.library.forms.retain(|key, form| {
+            form.changed() || key.split_once('\n').is_some_and(|(_, id)| Some(id) == keep)
+        });
     }
 
     /// Checks `tools` as the library `library` (`tools.check`) and stores them; the library
@@ -165,23 +216,35 @@ impl Shell {
 
     /// The tool `id` of `library` as its form loads it: the library's, or the new tool's
     /// start for [`NEW_TOOL`].
-    pub(crate) fn library_source(&self, library: &str, id: &str) -> Option<Value> {
+    pub(crate) fn library_source(&self, library: &str, id: &str) -> Option<&Value> {
         if id == NEW_TOOL {
-            return self.library.draft.clone();
+            return self.library.draft.as_ref();
         }
         self.libraries()
-            .into_iter()
+            .iter()
             .find(|l| l.name == library)?
             .tools
-            .into_iter()
+            .iter()
             .find(|t| t["id"] == id)
+    }
+
+    /// Whether the form of tool `id` of `library` holds edits of a tool that has changed in
+    /// the library since: they can no longer be applied.
+    pub(crate) fn library_form_stale(&self, library: &str, id: &str) -> bool {
+        let Some(form) = self.library.forms.get(&form_key(library, id)) else {
+            return false;
+        };
+        form.changed()
+            && self
+                .library_source(library, id)
+                .is_some_and(|s| form.source != *s)
     }
 
     /// The form of tool `id` of `library`: the one kept, or a new one loaded from the tool. A
     /// tool that changed in the library under a form with edits takes the form with it, with
     /// a notice (module docs).
     pub(crate) fn library_form(&mut self, library: &str, id: &str) -> Option<&mut Form> {
-        let source = self.library_source(library, id)?;
+        let source = self.library_source(library, id)?.clone();
         let all = self.library_fields_all();
         let units = self.units();
         let key = form_key(library, id);
@@ -208,7 +271,8 @@ impl Shell {
     }
 
     /// The tools with edits that are not applied, as (library, id), the new tool as
-    /// [`NEW_TOOL`]; a form whose tool is gone counts no more.
+    /// [`NEW_TOOL`] once something was typed into it; a form whose tool is gone counts no
+    /// more.
     pub fn library_unapplied(&self) -> Vec<(String, String)> {
         let mut out = Vec::new();
         for (key, form) in &self.library.forms {
@@ -216,11 +280,17 @@ impl Shell {
                 continue;
             };
             let there = self.library_source(library, id).is_some();
-            if there && (form.changed() || id == NEW_TOOL) {
+            if there && form.changed() {
                 out.push((library.to_owned(), id.to_owned()));
             }
         }
         out
+    }
+
+    /// How many forms of library tools are kept (for tests: those with edits, and the one
+    /// shown).
+    pub fn library_forms_kept(&self) -> usize {
+        self.library.forms.len()
     }
 
     /// Whether tool `id` of `library` has edits that are not applied.
@@ -228,7 +298,7 @@ impl Shell {
         self.library
             .forms
             .get(&form_key(library, id))
-            .is_some_and(|f| f.changed() || id == NEW_TOOL)
+            .is_some_and(Form::changed)
     }
 
     /// Shows tool `id` beside the window's list.
@@ -236,6 +306,7 @@ impl Shell {
         if let Some(w) = self.library.window.as_mut() {
             w.shown = Some(id.to_owned());
         }
+        self.prune_library_forms(Some(id));
         self.repaint = true;
     }
 
@@ -243,9 +314,28 @@ impl Shell {
     /// library (`tools.check`) and stored. Returns whether it was stored.
     pub(crate) fn apply_library_tool(&mut self, library: &str, id: &str) -> bool {
         let all = self.library_fields_all();
-        let Some(old) = self.library_source(library, id) else {
+        let Some(old) = self.library_source(library, id).cloned() else {
             return false;
         };
+        // Edits of a tool that changed in the library since cannot be applied: they are
+        // dropped where the user sees it, and nothing is stored.
+        if self.library_form_stale(library, id) {
+            self.library.forms.remove(&form_key(library, id));
+            self.msgs.push(
+                Severity::Error,
+                code::LIBRARY_NOT_SAVED,
+                format!(
+                    "The edits of library tool {id} were not applied and are dropped: the tool \
+                     changed in the library {library} after they were typed. It is shown as the \
+                     library holds it; type them again if you still want them"
+                ),
+                None,
+                None,
+            );
+            self.open_library_window();
+            self.show_library_tool(id);
+            return false;
+        }
         let Some(form) = self.library_form(library, id) else {
             return false;
         };
@@ -284,10 +374,10 @@ impl Shell {
         {
             m.remove("presets");
         }
-        let Some(view) = self.libraries().into_iter().find(|l| l.name == library) else {
+        let Some(view) = self.libraries().iter().find(|l| l.name == library) else {
             return false;
         };
-        let mut tools = view.tools;
+        let mut tools = view.tools.clone();
         let at = match tools.iter().position(|t| id != NEW_TOOL && t["id"] == id) {
             Some(i) => {
                 if let Some(slot) = tools.get_mut(i) {
@@ -346,9 +436,32 @@ impl Shell {
         self.repaint = true;
     }
 
+    /// Why no new tool can be started: one is, and something was typed into it. It is applied
+    /// or reset first, so that a kind's button never drops what was typed.
+    pub fn library_new_blocked(&self) -> Option<&'static str> {
+        let library = &self.library.window.as_ref()?.node.library;
+        self.library_edited(library, NEW_TOOL).then_some(
+            "A new tool is being typed in: apply it, or reset it to drop it, before starting \
+             another",
+        )
+    }
+
     /// A kind's button under *Add library tool*: a new tool of `kind` in the library and
-    /// folder selected, shown and in no library until it is applied.
+    /// folder selected, shown and in no library until it is applied. Refused, with the reason
+    /// in the Messages tab, while another new tool holds typed values
+    /// ([`Shell::library_new_blocked`]); one nothing was typed into is replaced.
     pub(crate) fn new_library_tool(&mut self, kind: &str) {
+        if let Some(why) = self.library_new_blocked() {
+            self.msgs.push(
+                Severity::Info,
+                code::NOTHING_CHANGED,
+                why.to_owned(),
+                None,
+                None,
+            );
+            self.show_library_tool(NEW_TOOL);
+            return;
+        }
         let Some(w) = self.library.window.as_mut() else {
             return;
         };
@@ -367,9 +480,9 @@ impl Shell {
     }
 
     /// *Duplicate library tool*: tool `id` of `library` as the library holds it, stored again
-    /// under a free id and shown. The copy is the user's: no demo mark of its own.
+    /// under a free id and shown. The copy is as its original, a demo tool's demo mark too.
     pub(crate) fn duplicate_library_tool(&mut self, library: &str, id: &str) {
-        let Some(view) = self.libraries().into_iter().find(|l| l.name == library) else {
+        let Some(view) = self.libraries().iter().find(|l| l.name == library) else {
             return;
         };
         let Some(mut copy) = view.tools.iter().find(|t| t["id"] == id).cloned() else {
@@ -383,7 +496,7 @@ impl Shell {
         // The id is taken, so the first free one is `<id>-2` or later.
         let new_id = free_id(id, &taken);
         copy["id"] = json!(new_id);
-        let mut tools = view.tools;
+        let mut tools = view.tools.clone();
         tools.push(copy);
         let done = format!("library tool {id} duplicated as {new_id}");
         if self.store_library_tools(library, tools, done) {
@@ -415,10 +528,15 @@ impl Shell {
         if !delete {
             return;
         }
-        let Some(view) = self.libraries().into_iter().find(|l| l.name == library) else {
+        let Some(view) = self.libraries().iter().find(|l| l.name == library) else {
             return;
         };
-        let tools: Vec<Value> = view.tools.into_iter().filter(|t| t["id"] != id).collect();
+        let tools: Vec<Value> = view
+            .tools
+            .iter()
+            .filter(|t| t["id"] != id)
+            .cloned()
+            .collect();
         let done = format!("tool {id} deleted from the tool library {library}");
         if self.store_library_tools(&library, tools, done) {
             self.library.forms.remove(&form_key(&library, &id));

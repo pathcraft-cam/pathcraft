@@ -2066,7 +2066,8 @@ by the user. The library is browsed where a tool is chosen and managed in its ow
 tab, *Tool library…*), which is not modal, never as a node of the job tree, since a library gets
 long (`tool_library/link_tests.rs`). There every value of a library tool is edited and checked by
 `tools.check` before it is stored, and edits that are not applied are never dropped unseen: they
-stay with their tool, and closing PathCraft asks about them first (`tool_library/edit.rs`). An operation's editor compares its feeds and speeds with its library
+stay with their tool, and closing PathCraft asks about them first (`tool_library/edit.rs`).
+An operation's editor compares its feeds and speeds with its library
 tool's preset for the stock material and, where they differ, loads the preset into its fields
 (applied as any edit) or saves its values as that preset (after a prompt, outside the job's undo;
 the job does not change), the one place a single preset is saved (`editors/library_feeds.rs`).

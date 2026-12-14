@@ -265,6 +265,17 @@ pub struct ToolLibrary {
     pub origin: Origin,
     /// An import waiting on the prompt (M2d.7).
     pub import: Option<PendingImport>,
+    /// The libraries as the window shows them ([`Shell::libraries`]): this one, under its
+    /// name. Made when the tools change, not every frame.
+    pub(crate) views: Vec<window::LibraryView>,
+    /// Counts the changes of the tools: what the window worked out from them is kept until it
+    /// moves on.
+    pub(crate) revision: u64,
+    /// The window's tree and the order of its list, kept while the tools, the node, the search
+    /// and the sort stay ([`edit::Listing`]).
+    pub(crate) listing: Option<edit::Listing>,
+    /// How often the listing was worked out (for tests: not every frame).
+    pub listings: u64,
     /// The tool library window (M2i.5), while it is open.
     pub window: Option<edit::WindowState>,
     /// The forms of the library tools edited in the window, by [`edit::form_key`]; they stay
@@ -312,6 +323,11 @@ impl ToolLibrary {
     fn take(&mut self, library: &Value) {
         let list = |key: &str| library[key].as_array().cloned().unwrap_or_default();
         self.tools = list("tools");
+        self.views = vec![window::LibraryView {
+            name: edit::MY_TOOLS.to_owned(),
+            tools: self.tools.clone(),
+        }];
+        self.revision = self.revision.wrapping_add(1);
         self.lasers = list("lasers");
     }
 }
@@ -585,6 +601,8 @@ impl Shell {
     /// with none stored yet or no settings store, the demo tools (`tools.load` without one).
     /// A library that cannot be read is a start-up notice and the library starts empty.
     pub(crate) fn load_tool_library(&mut self) {
+        // The library is there, empty, whatever the store holds.
+        self.library.take(&json!({}));
         let stored = match &self.files.settings {
             None => Ok(None),
             Some(s) => s.load(LIBRARY_NAME),
@@ -754,14 +772,14 @@ impl Shell {
     /// first library, showing its first tool.
     pub(crate) fn open_library_window(&mut self) {
         if self.library.window.is_none() {
-            let first = self.libraries().into_iter().next();
+            let first = self.libraries().first();
             let shown = first
-                .as_ref()
                 .and_then(|l| l.tools.first())
                 .and_then(|t| t["id"].as_str())
                 .map(str::to_owned);
+            let name = first.map(|l| l.name.clone()).unwrap_or_default();
             self.library.window = Some(edit::WindowState {
-                node: window::Node::library(first.map(|l| l.name).as_deref().unwrap_or_default()),
+                node: window::Node::library(&name),
                 shown,
                 ..edit::WindowState::default()
             });
@@ -776,6 +794,7 @@ impl Shell {
             return;
         }
         self.repaint = true;
+        self.prune_library_forms(None);
         let edits = self.library_unapplied();
         if !edits.is_empty() {
             let names: Vec<&str> = edits
@@ -793,10 +812,14 @@ impl Shell {
                 Severity::Info,
                 code::NOTHING_CHANGED,
                 format!(
-                    "Edits of library tools are not applied yet ({}): they are kept until you \
+                    "Edits of library tools are not applied yet ({}{}): they are kept until you \
                      apply or reset them in the tool library, and PathCraft asks before it \
                      closes",
-                    names.join(", ")
+                    names.join(", "),
+                    match edits.len().saturating_sub(names.len()) {
+                        0 => String::new(),
+                        more => format!(" and {more} more"),
+                    }
                 ),
                 None,
                 None,

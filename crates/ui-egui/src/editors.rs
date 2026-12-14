@@ -41,6 +41,7 @@ pub(crate) use fields::tool_fields;
 pub(crate) use fields::tool_fields_in;
 #[cfg(test)]
 pub(crate) use fields::{OVERRUN_PAST_RADIUS, STEP_DOWN_OF_D};
+pub(crate) use library_ui::MATERIAL_OF_PRESET;
 #[cfg(test)]
 pub(crate) use library_ui::cell_label as preset_cell_label;
 

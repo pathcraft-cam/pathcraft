@@ -433,8 +433,9 @@ pub const LOCAL: &[&str] = &[
     // job's own editor (M2c.11, M2f.3); so does a click on the 3D view's canvas that picks
     // nothing, which is no button.
     crate::job_tree::SPACE,
-    // The tool library window (M2d.8): opened from the Job tab and the new tool editor, closed with its button (or Escape, or a click beside it); its rows show a
-    // library tool ([`LOCAL_PREFIXES`]). The update prompt's *Cancel update* saves nothing.
+    // The tool library window (M2i.5): opened from the Job tab and the new tool editor,
+    // closed with its button; its rows show a library tool ([`LOCAL_PREFIXES`]). The update
+    // prompt's *Cancel update* saves nothing.
     crate::tool_library::OPEN,
     crate::tool_library::FROM_LIBRARY,
     crate::tool_library::CLOSE,
@@ -558,7 +559,7 @@ pub const LOCAL_PREFIXES: &[&str] = &[
     crate::tool_library::edit::NEW_KIND,
     crate::tool_library::edit::SHOW_NODE,
     crate::tool_library::edit::SORT_BY,
-    "Material of preset ",
+    crate::editors::MATERIAL_OF_PRESET,
 ];
 
 /// What the shell reads back after an action changed what it shows: the job (`job.get`), the

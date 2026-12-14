@@ -43,7 +43,6 @@ use crate::tool_library::edit::WindowState;
 use crate::tool_library::is_demo;
 use crate::tool_library::window;
 use crate::tool_library::window::Column;
-use crate::tool_library::window::LibraryView;
 use crate::tool_library::window::TreeRow;
 use egui::Ui;
 use serde_json::Value;
@@ -72,16 +71,22 @@ impl Shell {
         let Some(mut state) = self.library.window.clone() else {
             return;
         };
-        let libraries = self.libraries();
         // A library gone meanwhile: the first one.
-        if !libraries.iter().any(|l| l.name == state.node.library) {
-            state.node = window::Node::library(libraries.first().map_or("", |l| l.name.as_str()));
+        if !self
+            .libraries()
+            .iter()
+            .any(|l| l.name == state.node.library)
+        {
+            let first = self.libraries().first().map(|l| l.name.clone());
+            state.node = window::Node::library(first.as_deref().unwrap_or_default());
         }
         let library = state.node.library.clone();
         // A tool gone meanwhile (deleted, or renamed by an import) is shown no more.
         state.shown = state
             .shown
             .filter(|id| self.library_source(&library, id).is_some());
+        // The tree and the list's order, worked out when something changed, not every frame.
+        let listing = self.library_listing(&state).clone();
         let mut asks: Vec<Ask> = Vec::new();
         let mut open = true;
         let screen = ctx.content_rect();
@@ -111,9 +116,9 @@ impl Shell {
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 ui.spacing_mut().item_spacing.y = 1.0;
-                                for row in window::tree(&libraries) {
+                                for row in &listing.tree {
                                     let on = row.node == state.node;
-                                    if tree_row(ui, &row, on).clicked() && !on {
+                                    if tree_row(ui, row, on).clicked() && !on {
                                         asks.push(Ask::Node(row.node.clone()));
                                     }
                                 }
@@ -124,7 +129,7 @@ impl Shell {
                     .default_size(280.0)
                     .size_range(180.0..=460.0)
                     .show(ui, |ui| {
-                        self.library_list(ui, &libraries, &mut state, &mut asks)
+                        self.library_list(ui, &listing.order, &mut state, &mut asks)
                     });
                 egui::ScrollArea::vertical()
                     .id_salt("tool_library_tool")
@@ -254,14 +259,19 @@ impl Shell {
         if state.adding {
             ui.horizontal_wrapped(|ui| {
                 theme::hint(ui, "A new");
+                // Never over a new tool that holds typed values.
+                let blocked = self.library_new_blocked();
                 for (kind, _) in window::KINDS {
-                    if theme::button(ui, &edit::new_kind_label(kind))
-                        .on_hover_text(
+                    let label = edit::new_kind_label(kind);
+                    let r = ui.add_enabled(blocked.is_none(), ActionButton::new(&label));
+                    let r = match blocked {
+                        Some(why) => r.on_disabled_hover_text(why),
+                        None => r.on_hover_text(
                             "Starts a new tool of this kind here; it is in the library once \
                              you apply it",
-                        )
-                        .clicked()
-                    {
+                        ),
+                    };
+                    if r.clicked() {
                         asks.push(Ask::New(kind));
                     }
                 }
@@ -353,13 +363,16 @@ impl Shell {
     fn library_list(
         &mut self,
         ui: &mut Ui,
-        libraries: &[LibraryView],
+        order: &[usize],
         state: &mut WindowState,
         asks: &mut Vec<Ask>,
     ) {
+        let before = state.search.clone();
         theme::text_field(ui, edit::SEARCH, &mut state.search, "Search").on_hover_text(
             "Every word typed must be in a tool's name, description, kind, folder or notes",
         );
+        // The list follows the search with the next frame.
+        self.repaint |= state.search != before;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = theme::space::XS;
             for column in Column::ALL {
@@ -369,29 +382,41 @@ impl Shell {
             }
         });
         let library = state.node.library.clone();
-        let mut tools = window::listed(libraries, &state.node, &state.search, state.sort);
-        // The new tool heads the list of its library until it is applied.
-        let draft = self.library_source(&library, NEW_TOOL);
-        if let Some(d) = &draft {
-            tools.insert(0, d);
+        // The new tool heads the list while the node and the search hold it, until it is
+        // applied.
+        let draft = self
+            .library_source(&library, NEW_TOOL)
+            .filter(|d| state.node.holds(&library, d) && window::matches(d, &state.search));
+        let lead = usize::from(draft.is_some());
+        let total = order.len().saturating_add(lead);
+        if total == 0 {
+            theme::hint(
+                ui,
+                if state.search.trim().is_empty() {
+                    "No tools here yet."
+                } else {
+                    "No tool here matches the search."
+                },
+            );
         }
+        let tools = self
+            .libraries()
+            .iter()
+            .find(|l| l.name == library)
+            .map_or(&[][..], |l| l.tools.as_slice());
         let units = self.units();
+        ui.spacing_mut().item_spacing.y = 1.0;
+        // Only the rows in view are laid out: a library may hold a thousand tools.
         egui::ScrollArea::vertical()
             .id_salt("tool_library_list_rows")
             .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 1.0;
-                if tools.is_empty() {
-                    theme::hint(
-                        ui,
-                        if state.search.trim().is_empty() {
-                            "No tools here yet."
-                        } else {
-                            "No tool here matches the search."
-                        },
-                    );
-                }
-                for t in tools {
+            .show_rows(ui, ROW, total, |ui, rows| {
+                for row in rows {
+                    let tool = match row.checked_sub(lead) {
+                        None => draft,
+                        Some(at) => order.get(at).and_then(|i| tools.get(*i)),
+                    };
+                    let Some(t) = tool else { continue };
                     let id = t["id"].as_str().unwrap_or(NEW_TOOL);
                     let on = state.shown.as_deref() == Some(id);
                     let edited = self.library_edited(&library, id);
@@ -405,7 +430,7 @@ impl Shell {
     /// The tool shown: its title, whether the job holds it, its buttons, its drawing, its
     /// form, and the table of its feeds.
     fn library_tool_ui(&mut self, ui: &mut Ui, library: &str, id: &str, asks: &mut Vec<Ask>) {
-        let Some(t) = self.library_source(library, id) else {
+        let Some(t) = self.library_source(library, id).cloned() else {
             return;
         };
         let new = id == NEW_TOOL;
@@ -605,8 +630,11 @@ pub fn cell_label(label: &str, n: usize) -> String {
 
 /// The label of the button of row `n` (from 1) that shows its material's fields.
 pub fn material_label(n: usize) -> String {
-    format!("Material of preset {n}")
+    format!("{MATERIAL_OF_PRESET}{n}")
 }
+
+/// How [`material_label`] starts.
+pub const MATERIAL_OF_PRESET: &str = "Material of preset ";
 
 /// The table's heading.
 pub const FEEDS: &str = "Feeds and speeds per material";

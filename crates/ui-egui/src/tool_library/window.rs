@@ -218,54 +218,53 @@ fn id_of(tool: &Value) -> &str {
     tool["id"].as_str().unwrap_or_default()
 }
 
-fn text_cmp(a: &str, b: &str) -> Ordering {
-    a.to_lowercase()
-        .cmp(&b.to_lowercase())
-        .then_with(|| a.cmp(b))
+/// What a tool is sorted by, worked out once a tool (the comparator would lower-case the same
+/// strings at every comparison): the column's text in lower case and as it is, or its number,
+/// and the tool's id the same way, by which tools that tie stand.
+struct SortKey {
+    text: (String, String),
+    number: Option<f64>,
+    id: (String, String),
 }
 
-/// A value that may be missing: the missing ones last, whichever way the rest is sorted.
-fn some_first<T>(
-    a: Option<T>,
-    b: Option<T>,
-    cmp: impl Fn(&T, &T) -> Ordering,
-    descending: bool,
-) -> Ordering {
-    match (a, b) {
-        (Some(a), Some(b)) => {
-            let o = cmp(&a, &b);
-            if descending { o.reverse() } else { o }
-        }
-        (Some(_), None) => Ordering::Less,
-        (None, Some(_)) => Ordering::Greater,
-        (None, None) => Ordering::Equal,
+fn both(text: &str) -> (String, String) {
+    (text.to_lowercase(), text.to_owned())
+}
+
+fn sort_key(tool: &Value, column: Column) -> SortKey {
+    let text = match column {
+        Column::Name => id_of(tool),
+        Column::Description => tool["tool"]["name"].as_str().unwrap_or_default(),
+        Column::Kind => kind_words(kind_of(tool)),
+        Column::Diameter | Column::Number => "",
+    };
+    let number = match column {
+        Column::Diameter => tool["tool"]["cutter"]["d"].as_f64().filter(|x| !x.is_nan()),
+        // A T number is a u32 in the format: exact as an f64.
+        Column::Number => tool["tool"]["number"].as_u64().map(|n| n as f64),
+        Column::Name | Column::Description | Column::Kind => None,
+    };
+    SortKey {
+        text: both(text),
+        number,
+        id: both(id_of(tool)),
     }
 }
 
-fn compare(a: &Value, b: &Value, sort: Sort) -> Ordering {
-    let d = sort.descending;
-    let text = |x: &str, y: &str| {
-        let o = text_cmp(x, y);
-        if d { o.reverse() } else { o }
-    };
+fn compare(a: &SortKey, b: &SortKey, sort: Sort) -> Ordering {
+    let turned = |o: Ordering| if sort.descending { o.reverse() } else { o };
     let by = match sort.column {
-        Column::Name => text(id_of(a), id_of(b)),
-        Column::Description => text(
-            a["tool"]["name"].as_str().unwrap_or_default(),
-            b["tool"]["name"].as_str().unwrap_or_default(),
-        ),
-        Column::Kind => text(kind_words(kind_of(a)), kind_words(kind_of(b))),
-        Column::Diameter => {
-            let of = |t: &Value| t["tool"]["cutter"]["d"].as_f64().filter(|x| !x.is_nan());
-            some_first(of(a), of(b), f64::total_cmp, d)
-        }
-        Column::Number => {
-            let of = |t: &Value| t["tool"]["number"].as_u64();
-            some_first(of(a), of(b), u64::cmp, d)
-        }
+        Column::Name | Column::Description | Column::Kind => turned(a.text.cmp(&b.text)),
+        // A value that may be missing: the missing ones last, whichever way the rest is sorted.
+        Column::Diameter | Column::Number => match (a.number, b.number) {
+            (Some(x), Some(y)) => turned(x.total_cmp(&y)),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        },
     };
     // Tools that tie stand by name, so the order is the same every time.
-    by.then_with(|| text_cmp(id_of(a), id_of(b)))
+    by.then_with(|| a.id.cmp(&b.id))
 }
 
 /// Whether `tool` matches `search`: every word of it is in the tool's id, description, kind
@@ -285,6 +284,19 @@ pub fn matches(tool: &Value, search: &str) -> bool {
         .all(|word| hay.contains(&word.to_lowercase()))
 }
 
+/// The places in `library`'s tools of those under `node` that match `search`, sorted.
+pub fn order(library: &LibraryView, node: &Node, search: &str, sort: Sort) -> Vec<usize> {
+    let mut keyed: Vec<(SortKey, usize)> = library
+        .tools
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| node.holds(&library.name, t) && matches(t, search))
+        .map(|(i, t)| (sort_key(t, sort.column), i))
+        .collect();
+    keyed.sort_by(|a, b| compare(&a.0, &b.0, sort));
+    keyed.into_iter().map(|(_, i)| i).collect()
+}
+
 /// The tools of `node` among the libraries that match `search`, sorted.
 pub fn listed<'a>(
     libraries: &'a [LibraryView],
@@ -292,14 +304,15 @@ pub fn listed<'a>(
     search: &str,
     sort: Sort,
 ) -> Vec<&'a Value> {
-    let mut tools: Vec<&Value> = libraries
+    libraries
         .iter()
         .filter(|lib| lib.name == node.library)
-        .flat_map(|lib| lib.tools.iter().filter(|t| node.holds(&lib.name, t)))
-        .filter(|t| matches(t, search))
-        .collect();
-    tools.sort_by(|a, b| compare(a, b, sort));
-    tools
+        .flat_map(|lib| {
+            order(lib, node, search, sort)
+                .into_iter()
+                .filter_map(|i| lib.tools.get(i))
+        })
+        .collect()
 }
 
 #[cfg(test)]

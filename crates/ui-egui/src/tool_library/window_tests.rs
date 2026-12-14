@@ -511,3 +511,181 @@ fn a_tools_folder_puts_it_under_its_kind_in_the_tree() {
     assert!(tool(&f.tools(), "flat3").get("group").is_none());
     assert!(f.h.query_by_label_contains("finishing (").is_none());
 }
+
+/// Edits of a tool that changed in the library since cannot be applied: *Apply library edits*
+/// at close says so and keeps PathCraft open, the tool shown as the library holds it.
+#[test]
+fn stale_edits_are_not_applied_at_close_and_pathcraft_stays_open() {
+    let mut theirs = lib_tool("flat3", Some(1), 3.0);
+    theirs["tool"]["flute_length"] = json!(9.0);
+    let file = library_text(&[theirs, lib_tool("flat6", Some(2), 6.0)]);
+    let start = library_text(&[
+        lib_tool("flat3", Some(1), 3.0),
+        lib_tool("flat6", Some(2), 6.0),
+    ]);
+    let mut f = Fixture::new(Some(&start), &[("/w/theirs.json", &file)]);
+    f.click(&row("flat3"));
+    type_into(&mut f, "Stickout (mm)", "25");
+    // Another tool shown, then the file's flat3 taken over mine.
+    f.click(&row("flat6"));
+    f.import("/w/theirs.json");
+    f.click(TAKE_THEIRS);
+    assert_eq!(tool(&f.tools(), "flat3")["tool"]["flute_length"], 9.0);
+    assert_eq!(
+        f.h.state().library_unapplied(),
+        [(MY_TOOLS.to_owned(), "flat3".to_owned())]
+    );
+    f.click(CLOSE);
+    close_pathcraft(&mut f);
+    f.h.get_by_label(edit::APPLY_EDITS).click();
+    f.h.step();
+    assert!(!commands(&f).contains(&ViewportCommand::Close));
+    f.h.run();
+    // Nothing of the edit was stored, PathCraft is open, and the Messages tab says why.
+    assert_eq!(tool(&f.tools(), "flat3")["tool"]["stickout"], 20.0);
+    assert!(f.h.state().library_window_open());
+    assert_eq!(f.h.state().library_window_tool(), Some("flat3"));
+    let said = f.h.state().messages().current().iter().any(|m| {
+        m.text
+            .starts_with("The edits of library tool flat3 were not applied and are dropped")
+    });
+    assert!(said, "{:?}", f.codes());
+    assert_eq!(value(&f, "Stickout (mm)").as_deref(), Some("20"));
+    assert_eq!(value(&f, "Flute length (mm)").as_deref(), Some("9"));
+    // Dropped where it was seen: the next close has nothing to ask.
+    assert!(f.h.state().library_unapplied().is_empty());
+    let cmds = close_pathcraft(&mut f);
+    assert!(!cmds.contains(&ViewportCommand::CancelClose), "{cmds:?}");
+}
+
+#[test]
+fn a_new_tool_that_holds_typed_values_is_not_replaced_by_another() {
+    let mut f = fixture();
+    f.click(edit::ADD);
+    f.click(&edit::new_kind_label("flat"));
+    // Nothing typed yet: it counts as no edit, and another kind takes its place.
+    assert!(f.h.state().library_unapplied().is_empty());
+    assert_eq!(f.h.state().library_new_blocked(), None);
+    f.click(edit::ADD);
+    f.click(&edit::new_kind_label("ball"));
+    assert_eq!(value(&f, "Cutter").as_deref(), Some("Ball end mill"));
+    // Typed into: the kinds are disabled, saying why, and the tool stays as typed.
+    type_into(&mut f, "Tool name", "ball8");
+    assert_eq!(
+        f.h.state().library_unapplied(),
+        [(MY_TOOLS.to_owned(), NEW_TOOL.to_owned())]
+    );
+    f.click(edit::ADD);
+    for (kind, _) in KINDS {
+        let label = edit::new_kind_label(kind);
+        assert!(
+            f.h.get_by_label(&label).accesskit_node().is_disabled(),
+            "{kind}"
+        );
+    }
+    assert!(f.h.state().library_new_blocked().is_some());
+    // Asked for all the same (not through the disabled button): refused, the tool kept.
+    f.h.state_mut().new_library_tool("vbit");
+    f.h.run();
+    assert_eq!(value(&f, "Tool name").as_deref(), Some("ball8"));
+    assert_eq!(value(&f, "Cutter").as_deref(), Some("Ball end mill"));
+    assert!(f.codes().contains(&code::NOTHING_CHANGED.to_owned()));
+    // Reset drops it, and a kind starts a new one again.
+    f.click(edit::RESET_EDIT);
+    assert!(
+        !f.h.get_by_label(&edit::new_kind_label("vbit"))
+            .accesskit_node()
+            .is_disabled()
+    );
+}
+
+/// The new tool heads the list only under a node that holds it and a search that matches it.
+#[test]
+fn the_new_tool_is_listed_where_it_belongs() {
+    let mut f = fixture();
+    let new = format!("{TOOL_ROW}(new)");
+    f.click(edit::ADD);
+    f.click(&edit::new_kind_label("ball"));
+    f.h.get_by_label(&new);
+    f.click("Show My tools, Flat end mills (2)");
+    assert!(f.h.query_by_label(&new).is_none());
+    f.click("Show My tools, Ball end mills (1)");
+    f.h.get_by_label(&new);
+    f.click("Show My tools (4)");
+    type_into(&mut f, edit::SEARCH, "flat");
+    assert!(f.h.query_by_label(&new).is_none());
+    type_into(&mut f, edit::SEARCH, "ball");
+    f.h.get_by_label(&new);
+}
+
+/// The window is not modal: the job behind it keeps its keys.
+#[test]
+fn the_jobs_shortcuts_work_behind_the_window() {
+    let mut f = fixture();
+    // A job edit to take back.
+    f.click(&row("flat3"));
+    f.click("Add to job");
+    let tools = |f: &Fixture| {
+        f.h.state().job().unwrap()["tools"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    assert_eq!(tools(&f), 2);
+    assert!(f.h.state().library_window_open());
+    // Nothing focused: Ctrl+Z undoes it with the window open.
+    crate::harness::click_tree_space(&mut Script::new(&mut f.h));
+    f.h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    f.h.run();
+    assert_eq!(tools(&f), 1);
+    assert!(f.h.state().library_window_open());
+    // While the window's delete prompt is open, the keys wait.
+    f.h.key_press_modifiers(
+        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+        egui::Key::Z,
+    );
+    f.h.run();
+    assert_eq!(tools(&f), 2);
+    f.click(&row("flat6"));
+    f.click(edit::DELETE);
+    f.h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    f.h.run();
+    assert_eq!(tools(&f), 2);
+    f.click(edit::CANCEL_DELETE);
+}
+
+/// A library of the format's most tools: a frame lays out the rows in view, and the list is
+/// filtered and sorted when something changes, not every frame.
+#[test]
+fn a_library_of_a_thousand_tools_lays_out_the_rows_in_view_only() {
+    let many: Vec<Value> = (0..pathcraft_job::MAX_LIBRARY_TOOLS)
+        .map(|i| lib_tool(&format!("t{i:04}"), None, 1.0 + (i % 40) as f64 / 4.0))
+        .collect();
+    let mut f = Fixture::new(Some(&library_text(&many)), &[]);
+    assert_eq!(f.tools().len(), 1000);
+    f.h.get_by_label("Show My tools (1000)");
+    let rows = |f: &Fixture| f.h.query_all_by_label_contains(TOOL_ROW).count();
+    let in_view = rows(&f);
+    assert!((5..80).contains(&in_view), "{in_view} rows laid out");
+    // Frames that change nothing work the listing out no more.
+    let built = f.h.state().tool_library().listings;
+    f.h.run_steps(20);
+    assert_eq!(f.h.state().tool_library().listings, built);
+    // A search and a sort each work it out once, and the rows stay those in view.
+    type_into(&mut f, edit::SEARCH, "t09");
+    assert_eq!(listed(&f).first().map(String::as_str), Some("t0900"));
+    assert!(rows(&f) < 80);
+    type_into(&mut f, edit::SEARCH, "");
+    f.click("Sort by Name");
+    assert_eq!(listed(&f).first().map(String::as_str), Some("t0999"));
+    let after = f.h.state().tool_library().listings;
+    assert!(after > built && after <= built + 12, "{built} to {after}");
+    f.h.run_steps(20);
+    assert_eq!(f.h.state().tool_library().listings, after);
+    // No form is kept for a tool that was only looked at.
+    for id in ["t0999", "t0998", "t0997"] {
+        f.click(&row(id));
+    }
+    assert!(f.h.state().library_unapplied().is_empty());
+    assert!(f.h.state().library_forms_kept() <= 1);
+}
