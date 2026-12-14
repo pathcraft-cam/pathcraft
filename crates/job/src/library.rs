@@ -25,6 +25,7 @@ use crate::error::ptr;
 use crate::job::is_false;
 use crate::validate::id_problem;
 use crate::validate::laser_problem;
+use crate::validate::name_problem;
 use crate::validate::tool_problems;
 use pathcraft_tool::Cutter;
 use pathcraft_tool::HolderSection;
@@ -56,6 +57,10 @@ pub struct ToolLibrary {
     pub json_schema: Option<String>,
     /// Always `pathcraft.tools/1`.
     pub schema: String,
+    /// The library's name, as the user sees it and a job's `libraries` and a job tool's
+    /// `library` name it (D119). Default: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// The tools, in the order the user keeps them; ids are unique.
     pub tools: Vec<LibraryTool>,
     /// The laser heads, in the order the user keeps them; ids are unique among tools and
@@ -118,6 +123,10 @@ pub struct LibraryTool {
     /// Free text: where the data come from, what the tool is for. Default: empty.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub notes: String,
+    /// The user's folder for the tool under its kind (D119), such as "roughing". Default: none,
+    /// the kind itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 /// A tool's physical data, as a job's tool has it (architecture §3, "Tool"), but its T number
@@ -246,18 +255,21 @@ pub fn job_number(own: Option<u32>, used: &BTreeSet<u32>) -> u32 {
 
 impl LibraryTool {
     /// The tool as a job's tool entry with T number `number` ([`job_number`]): id, tool and
-    /// presets (each keeps its demo mark). The library's notes and the tool's demo mark stay in
-    /// the library.
+    /// presets (each keeps its demo mark). The library's notes, group and the tool's demo mark
+    /// stay in the library; the entry names no library (the caller, which knows the library's
+    /// name and whether the id changes in the job, sets `library` and `library_id`).
     pub fn entry(&self, number: u32) -> ToolEntry {
         ToolEntry {
             id: self.id.clone(),
             tool: self.tool.in_job(number),
             presets: self.presets.clone(),
+            library: None,
+            library_id: None,
         }
     }
 
-    /// A job's tool entry as a library tool of the user's: not demo data, no notes; it keeps
-    /// the job tool's T number.
+    /// A job's tool entry as a library tool of the user's: not demo data, no notes, no group;
+    /// it keeps the job tool's T number (the entry's `library` stays with the job).
     pub fn from_entry(entry: ToolEntry) -> LibraryTool {
         LibraryTool {
             id: entry.id,
@@ -265,6 +277,7 @@ impl LibraryTool {
             presets: entry.presets,
             demo: false,
             notes: String::new(),
+            group: None,
         }
     }
 }
@@ -275,6 +288,7 @@ impl Default for ToolLibrary {
         ToolLibrary {
             json_schema: None,
             schema: TOOLS_SCHEMA.to_owned(),
+            name: None,
             tools: Vec::new(),
             lasers: Vec::new(),
         }
@@ -314,6 +328,9 @@ impl ToolLibrary {
                 format!("expected `{TOOLS_SCHEMA}`, found `{}`", self.schema),
             ));
         }
+        if let Some(name) = &self.name {
+            errs.extend(name_problem("/name".to_owned(), name, "library name"));
+        }
         if self.tools.len() > MAX_LIBRARY_TOOLS {
             errs.push(DataError::at(
                 code::TOO_LARGE,
@@ -340,6 +357,9 @@ impl ToolLibrary {
         for (i, t) in self.tools.iter().enumerate() {
             let at = ptr("/tools", i);
             errs.extend(id_problem(ptr(&at, "id"), &t.id, &mut ids, "tool"));
+            if let Some(group) = &t.group {
+                errs.extend(name_problem(ptr(&at, "group"), group, "group"));
+            }
             if t.presets.len() > MAX_PRESETS {
                 errs.push(DataError::at(
                     code::TOO_LARGE,
