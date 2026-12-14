@@ -731,6 +731,10 @@ impl Shell {
                 // The selected part's anchor (D87, M2g.15): the view marks it.
                 self.sync_anchor_mark();
                 self.view.ui(ui);
+                // The colour key is the switch of the move classes drawn (M2i.2).
+                if let Some(c) = self.view.take_key_click() {
+                    self.toggle_class(c);
+                }
                 // The selected node's menu on a right click in the view (M2f.5), which first
                 // selected what it was on; none while an operation's contours are chosen.
                 if self.geometry_mode.is_none()

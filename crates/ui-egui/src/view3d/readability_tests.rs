@@ -210,10 +210,12 @@ fn levels_of_detail_keep_the_operations_apart() {
 }
 
 /// Rapids are drawn dashed (K3: not by colour alone), the preview's and the playback's, and
-/// the eye of the Rapid row in the job tree's Toolpath display hides them and shows them again,
-/// and the group's eye hides every class (M2h.10); nothing is rebuilt.
+/// a click on their entry in the 3D view's colour key hides them, dimmed and struck through,
+/// and the next shows them again (M2i.2); nothing is rebuilt and no command runs. The key
+/// folds to one chip and unfolds again, and what it hid stays hidden meanwhile.
 #[test]
-fn rapids_are_dashed_and_their_eye_hides_and_shows_them() {
+fn rapids_are_dashed_and_their_key_entry_hides_and_shows_them() {
+    use crate::view3d::{KEY_FOLD, KEY_HIDE, KEY_SHOW, KEY_UNFOLD};
     let dashed = buffers::dashed_mask();
     assert_eq!(
         dashed,
@@ -225,13 +227,10 @@ fn rapids_are_dashed_and_their_eye_hides_and_shows_them() {
     let ViewState::Ready(l) = h.state().view().state().clone() else {
         panic!("{:?}", h.state().view().state());
     };
-    let rapids = l
-        .totals
-        .iter()
-        .find(|t| t.class == MoveClass::Rapid)
-        .unwrap()
-        .segments;
-    assert!(rapids > 0);
+    let total = |c: MoveClass| l.totals.iter().find(|t| t.class == c).unwrap().segments;
+    let rapids = total(MoveClass::Rapid);
+    let cuts = total(MoveClass::Cut);
+    assert!(rapids > 0 && cuts > 0);
     let count_hidden = |h: &Harness<'_, Shell>| -> usize {
         shades(
             &l.buffers,
@@ -245,30 +244,31 @@ fn rapids_are_dashed_and_their_eye_hides_and_shows_them() {
     };
     assert_eq!(count_hidden(&h), 0);
     let commands = h.state().log().len();
-    // The key has no checkbox (M2h.10): the eye on the class's row in the job tree's Toolpath
-    // display hides it, and the group's eye hides every class.
-    h.get_by_label(&format!("Rapid ({rapids})"));
-    let eye = |hidden: bool| {
-        let start = if hidden {
-            crate::job_tree::SHOW_CLASS
-        } else {
-            crate::job_tree::HIDE_CLASS
-        };
-        format!("{start}Rapid")
-    };
-    h.get_by_label(&eye(false)).click();
+    // The job tree has no row for the move classes: the key is their switch.
+    assert!(h.query_by_label("Toolpath display").is_none());
+    h.get_by_label(&format!("{KEY_HIDE}Rapid")).click();
     h.run();
     assert!(h.state().view().is_hidden(MoveClass::Rapid));
     assert_eq!(count_hidden(&h), rapids);
-    h.get_by_label(&eye(true)).click();
+    // The hidden entry says what a click does now; the other classes' still hide.
+    assert!(h.query_by_label(&format!("{KEY_HIDE}Rapid")).is_none());
+    h.get_by_label(&format!("{KEY_HIDE}Cut")).click();
+    h.run();
+    assert_eq!(count_hidden(&h), rapids + cuts);
+    // Folded to its chip, the key hides nothing more and nothing less.
+    h.get_by_label(KEY_FOLD).click();
+    h.run();
+    assert!(h.state().view().key_folded());
+    assert!(h.query_by_label(&format!("{KEY_SHOW}Rapid")).is_none());
+    assert_eq!(count_hidden(&h), rapids + cuts);
+    h.get_by_label(KEY_UNFOLD).click();
+    h.run();
+    assert!(!h.state().view().key_folded());
+    h.get_by_label(&format!("{KEY_SHOW}Rapid")).click();
+    h.run();
+    h.get_by_label(&format!("{KEY_SHOW}Cut")).click();
     h.run();
     assert!(!h.state().view().is_hidden(MoveClass::Rapid));
-    assert_eq!(count_hidden(&h), 0);
-    h.get_by_label(crate::job_tree::HIDE_DISPLAY).click();
-    h.run();
-    assert_eq!(count_hidden(&h), l.segments);
-    h.get_by_label(crate::job_tree::SHOW_DISPLAY).click();
-    h.run();
     assert_eq!(count_hidden(&h), 0);
     // A mask: no command, and the same buffers.
     assert_eq!(h.state().log().len(), commands);

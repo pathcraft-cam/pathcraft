@@ -517,10 +517,12 @@ pub const LOCAL_PREFIXES: &[&str] = &[
     crate::job_tree::SHOW_PROPERTIES,
     crate::job_tree::HIDE_SETUP,
     crate::job_tree::SHOW_SETUP,
-    crate::job_tree::HIDE_DISPLAY,
-    crate::job_tree::SHOW_DISPLAY,
-    crate::job_tree::HIDE_CLASS,
-    crate::job_tree::SHOW_CLASS,
+    // The 3D view's colour key (M2i.2): a class's entry hides or shows those moves, and the
+    // key folds to one chip; view state with no command and no undo step.
+    crate::view3d::KEY_HIDE,
+    crate::view3d::KEY_SHOW,
+    crate::view3d::KEY_FOLD,
+    crate::view3d::KEY_UNFOLD,
     "Remove preset ",
     // An editor's *Reset all* ("Reset all: operation") and the reset arrow of a changed field
     // ("Reset Step down", M2g.5): the form's fields back to their last applied values.
@@ -685,10 +687,6 @@ pub const SHORTCUTS: &[Shortcut] = &[
             crate::job_tree::SHOW_PROPERTIES,
             crate::job_tree::HIDE_SETUP,
             crate::job_tree::SHOW_SETUP,
-            crate::job_tree::HIDE_DISPLAY,
-            crate::job_tree::SHOW_DISPLAY,
-            crate::job_tree::HIDE_CLASS,
-            crate::job_tree::SHOW_CLASS,
         ],
         When::UnfocusedOrTree,
     ),
@@ -816,17 +814,29 @@ pub enum Area {
     Ribbon,
     Tree,
     ProgramBar,
+    /// The 3D view's panel: its colour key's entries and fold (M2i.2).
+    View,
 }
 
 /// The home of the action labelled `label`, for the actions D62 places (M2f.6, M2g.10): the
 /// job tree's structure edits (a row's bin, eye and switch, the run order), the program bar's
-/// *Calculate setup*, *Calculate all*, *Simulate* and *Export G-code…*, and the ribbon's tools.
-/// `None` for the rest: an editor's own buttons, the 3D view's and the bottom panel's controls,
+/// *Calculate setup*, *Calculate all*, *Simulate* and *Export G-code…*, the ribbon's tools, and
+/// the 3D view's colour key (M2i.2). `None` for the rest: an editor's own buttons, the 3D view's
+/// other controls and the bottom panel's,
 /// windows and prompts. A button of a placed action stands in its home only; its secondary
 /// routes (keys, context menus) are no buttons of an area.
 pub fn home(label: &str) -> Option<Area> {
     if crate::program_bar::ACTIONS.contains(&label) {
         return Some(Area::ProgramBar);
+    }
+    // The colour key is the switch of the move classes drawn (M2i.2): it stands in the 3D
+    // view, not in the job tree.
+    if [crate::view3d::KEY_HIDE, crate::view3d::KEY_SHOW]
+        .iter()
+        .any(|p| label.starts_with(p))
+        || [crate::view3d::KEY_FOLD, crate::view3d::KEY_UNFOLD].contains(&label)
+    {
+        return Some(Area::View);
     }
     let tree = [
         crate::job_tree::REMOVE_OP,
@@ -849,10 +859,6 @@ pub fn home(label: &str) -> Option<Area> {
         crate::job_tree::SHOW_PROPERTIES,
         crate::job_tree::HIDE_SETUP,
         crate::job_tree::SHOW_SETUP,
-        crate::job_tree::HIDE_DISPLAY,
-        crate::job_tree::SHOW_DISPLAY,
-        crate::job_tree::HIDE_CLASS,
-        crate::job_tree::SHOW_CLASS,
     ];
     if tree.iter().any(|p| label.starts_with(p))
         || [crate::job_tree::MOVE_UP, crate::job_tree::MOVE_DOWN].contains(&label)
