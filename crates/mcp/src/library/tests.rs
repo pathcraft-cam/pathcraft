@@ -247,3 +247,96 @@ fn built_in_files_are_read_only_and_unknown_ones_are_errors() {
     // Other paths go to the host behind (here: no roots, so refused).
     assert!(h.read("job.json").is_err());
 }
+
+fn tool_library(name: Option<&str>) -> String {
+    let mut v = json!({
+        "schema": "pathcraft.tools/1",
+        "tools": [{
+            "id": "flat6",
+            "tool": {
+                "name": "6 mm flat", "cutter": { "kind": "flat", "d": 6 },
+                "flute_length": 20, "shank_d": 6, "stickout": 30, "gauge_length": 70,
+                "flutes": 2, "center_cutting": true
+            }
+        }]
+    });
+    if let Some(n) = name {
+        v["name"] = json!(n);
+    }
+    v.to_string()
+}
+
+#[test]
+fn the_tool_libraries_are_the_files_of_the_configuration_folder() {
+    let config = tempdir("tool-libraries");
+    let dir = config.join("tool-libraries");
+    write(&dir, "b.json", &tool_library(Some("Shop")));
+    write(&dir, "a.json", &tool_library(None));
+    write(&dir, "c.json", &tool_library(Some("Shop")));
+    write(&dir, "broken.json", "{");
+    write(&dir, "notes.txt", "not a library");
+    std::fs::create_dir_all(dir.join("folder.json")).unwrap();
+    // The old file is not read once the folder is there.
+    write(&config, "tools.json", &tool_library(Some("Old")));
+    let get = env(&[("PATHCRAFT_CONFIG_DIR", config.display().to_string())]);
+    let set = load_tool_libraries(&get);
+    let names: Vec<&str> = set.libraries.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(names, ["a", "Shop"]);
+    assert_eq!(
+        set.libraries[1].source,
+        dir.join("b.json").display().to_string()
+    );
+    assert_eq!(set.notices.len(), 2, "{:?}", set.notices);
+    assert!(set.notices[0].contains("broken.json"), "{}", set.notices[0]);
+    assert!(
+        set.notices[1].contains("c.json") && set.notices[1].contains("b.json"),
+        "{}",
+        set.notices[1]
+    );
+
+    // The engine lists them for the CLI and MCP.
+    let mut ctx = Ctx::new(
+        Box::new(crate::host::RootedHost::new::<&str>(&[]).unwrap()),
+        BTreeMap::new(),
+    );
+    ctx.tool_libraries = set.libraries;
+    let v = Registry::new()
+        .invoke(&mut ctx, "tools.list", json!({}))
+        .unwrap();
+    assert_eq!(v["value"][1]["name"], json!("Shop"));
+    assert_eq!(v["value"][1]["tools"], json!(1));
+    std::fs::remove_dir_all(&config).unwrap();
+}
+
+#[test]
+fn before_the_folder_exists_the_old_tools_json_is_read_where_it_is() {
+    let config = tempdir("tool-libraries-legacy");
+    assert_eq!(tool_libraries_in(&config), LibrarySet::default());
+    let text = tool_library(None);
+    write(&config, "tools.json", &text);
+    let set = tool_libraries_in(&config);
+    assert!(set.notices.is_empty(), "{:?}", set.notices);
+    assert_eq!(set.libraries.len(), 1);
+    assert_eq!(set.libraries[0].name, "My tools");
+    assert_eq!(
+        set.libraries[0].source,
+        config.join("tools.json").display().to_string()
+    );
+    // Nothing was written: no folder, the old file as it was.
+    assert!(!config.join("tool-libraries").exists());
+    assert_eq!(
+        std::fs::read_to_string(config.join("tools.json")).unwrap(),
+        text
+    );
+
+    write(&config, "tools.json", "not a library");
+    let set = tool_libraries_in(&config);
+    assert!(set.libraries.is_empty());
+    assert!(set.notices[0].contains("tools.json"), "{}", set.notices[0]);
+    std::fs::remove_dir_all(&config).unwrap();
+}
+
+#[test]
+fn no_configuration_directory_means_no_tool_libraries() {
+    assert_eq!(load_tool_libraries(&env(&[])), LibrarySet::default());
+}

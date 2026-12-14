@@ -239,8 +239,9 @@ fn an_exported_library_imports_as_it_was() {
     let tools = f.tools();
     let back = f.h.state_mut().call(
         "tools.check",
-        json!({ "library": { "schema": TOOLS_SCHEMA, "tools": tools } }),
+        json!({ "library": { "schema": TOOLS_SCHEMA, "name": "My tools", "tools": tools } }),
     );
+    // The file carries the library's name.
     assert_eq!(
         back.unwrap()["value"]["text"].as_str().unwrap().as_bytes(),
         &written[..]

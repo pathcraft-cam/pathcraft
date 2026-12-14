@@ -245,10 +245,15 @@ impl Job {
             }
             if let Some(id) = &t.library_id {
                 let id_at = ptr(&at, "library_id");
-                if let Some(p) = name_problem(id_at.clone(), id, "library tool id") {
-                    e.0.push(p);
+                if let Err(m) = check_id(id) {
+                    e.invalid(id_at, m);
                 } else if t.library.is_none() {
                     e.invalid(id_at, "a library tool id needs the `library` it is in");
+                } else if *id == t.id {
+                    e.invalid(
+                        id_at,
+                        "the library tool's id is the tool's own; leave the field out instead",
+                    );
                 }
             }
             let tool_at = ptr(&at, "tool");

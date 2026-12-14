@@ -24,6 +24,9 @@ use crate::host::MAX_READ_BYTES;
 use crate::host::read_capped;
 use pathcraft_engine::Host;
 use pathcraft_engine::MachineSource;
+use pathcraft_engine::libraries;
+use pathcraft_engine::libraries::LibraryFile;
+use pathcraft_engine::libraries::LibrarySet;
 use pathcraft_job::Machine;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -267,6 +270,79 @@ pub fn load_library(given: Option<String>, get: &dyn Fn(&str) -> Option<String>)
         lib.layer(mine);
     }
     lib
+}
+
+/// The user's tool libraries (D119, architecture §9.1) for the CLI and the MCP server, which
+/// only read them: the `.json` files of `tool-libraries/` in the configuration directory
+/// ([`config_dir_from`]), decided on by the engine (`pathcraft_engine::libraries::assemble`:
+/// names, their uniqueness, the files that are no library). While that folder does not exist,
+/// the one library is the `tools.json` beside it, read where it is as "My tools" (the desktop
+/// app copies it into the folder once; nothing here writes). Without a configuration
+/// directory, or with neither, there are no libraries. The notices name each file not used.
+pub fn load_tool_libraries(get: &dyn Fn(&str) -> Option<String>) -> LibrarySet {
+    match config_dir_from(get) {
+        Ok(dir) => tool_libraries_in(&dir),
+        Err(_) => LibrarySet::default(),
+    }
+}
+
+/// [`load_tool_libraries`] for the configuration directory `config`.
+pub fn tool_libraries_in(config: &Path) -> LibrarySet {
+    let file = |p: &Path| LibraryFile {
+        source: p.display().to_string(),
+        bytes: read_capped(p),
+    };
+    let dir = config.join(libraries::LIBRARY_DIR);
+    if !dir.exists() {
+        let old = config.join(libraries::LEGACY_FILE);
+        if !old.is_file() {
+            return LibrarySet::default();
+        }
+        return match libraries::legacy(file(&old)) {
+            Ok(lib) => LibrarySet {
+                libraries: vec![lib],
+                notices: Vec::new(),
+            },
+            Err(why) => LibrarySet {
+                libraries: Vec::new(),
+                notices: vec![format!("{why}; the file is left as it is and not used")],
+            },
+        };
+    }
+    let mut paths: Vec<PathBuf> = match std::fs::read_dir(&dir) {
+        Ok(rd) => rd
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.is_file())
+            .filter(|p| {
+                p.extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+            })
+            .collect(),
+        Err(e) => {
+            return LibrarySet {
+                libraries: Vec::new(),
+                notices: vec![format!("tool libraries {}: {e}", dir.display())],
+            };
+        }
+    };
+    // In the order the engine reads them, so that no file past its cap is opened; the engine
+    // says how many there are.
+    paths.sort_by_cached_key(|p| p.display().to_string());
+    let files: Vec<LibraryFile> = paths
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            if i < libraries::MAX_LIBRARY_FILES {
+                file(p)
+            } else {
+                LibraryFile {
+                    source: p.display().to_string(),
+                    bytes: Err("not read".to_owned()),
+                }
+            }
+        })
+        .collect();
+    libraries::assemble(files)
 }
 
 /// One example: a job and what it shows.

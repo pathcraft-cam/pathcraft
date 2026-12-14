@@ -164,6 +164,8 @@ impl crate::files::FileDialog for FakeDialog {
 pub struct FakeFolders {
     pub shown: Rc<RefCell<Vec<String>>>,
     pub fail: Rc<RefCell<Option<String>>>,
+    /// Folders of the store that are there without a file in them.
+    pub folders: Rc<RefCell<Vec<String>>>,
 }
 
 impl crate::files::FileManager for FakeFolders {
@@ -183,6 +185,8 @@ pub struct MemSettings {
     pub store: Rc<RefCell<BTreeMap<String, Vec<u8>>>>,
     pub files: SharedHost,
     pub fail: Rc<RefCell<Option<String>>>,
+    /// Folders of the store that are there without a file in them.
+    pub folders: Rc<RefCell<Vec<String>>>,
 }
 
 impl MemSettings {
@@ -212,6 +216,21 @@ impl crate::files::Settings for MemSettings {
 
     fn exists(&self, path: &str) -> bool {
         self.files.0.borrow().contains_key(path)
+    }
+
+    /// A folder is there once a file is stored in it, or it is among `folders`.
+    fn names(&self, dir: &str) -> Result<Option<Vec<String>>, String> {
+        let prefix = format!("{dir}/");
+        let names: Vec<String> = self
+            .store
+            .borrow()
+            .keys()
+            .filter_map(|k| k.strip_prefix(&prefix).map(str::to_owned))
+            .collect();
+        if names.is_empty() && !self.folders.borrow().iter().any(|f| f == dir) {
+            return Ok(None);
+        }
+        Ok(Some(names))
     }
 }
 

@@ -316,6 +316,38 @@ pub const EXPLANATIONS: &[Explanation] = &[
          own tools to the library from a job.",
     ),
     e(
+        "tool_synced",
+        "Tool refreshed from its library",
+        "A tool of the job is linked to a tool of a tool library, and the library tool had \
+         another value than the job's copy. The job's copy took the library's value; the \
+         message names the tool, the value and both numbers.",
+        "Check the change, then calculate the job again: a changed tool changes the program. \
+         Undo takes the refresh back.",
+    ),
+    e(
+        "library_missing",
+        "Tool library not on this computer",
+        "Tools of the job name a tool library that is not among this computer's libraries. \
+         The job keeps its own copies of those tools and plans from them as before.",
+        "Nothing to do to run the job. To refresh the tools from their library, put the \
+         library file into the configuration directory's tool-libraries folder.",
+    ),
+    e(
+        "library_tool_missing",
+        "Tool not in its library any more",
+        "A tool of the job is linked to a library tool that the library does not hold (it \
+         was removed or renamed there). The job keeps its own copy.",
+        "Nothing to do to run the job. Save the job's tool to the library again to link it.",
+    ),
+    e(
+        "tool_not_synced",
+        "Tool not refreshed from its library",
+        "The library's tool differs from the job's copy, but the job would not be valid \
+         with it (for example, an operation cannot cut with its new cutter), so the job \
+         kept its copy. The message gives the reason.",
+        "Change the operation or the library tool so that they fit, then refresh again.",
+    ),
+    e(
         "import_failed",
         "Part file not readable",
         "The file is not a valid STL, STEP, 3MF, DXF or SVG file, or uses something PathCraft \

@@ -265,7 +265,9 @@ fn the_library_is_kept_and_read_back() {
     let again = Fixture::new(Some(&bytes));
     assert_eq!(again.lib().origin, Origin::Stored);
     assert_eq!(again.lib().tools, f.lib().tools);
-    assert_eq!(again.ran(), crate::actions::START);
+    // The stored files are read with the engine's library reader (`libraries.rs`); only a
+    // fresh installation asks `tools.load` for the demo tools.
+    assert_eq!(again.ran(), ["command.list", "machine.list"]);
 }
 
 /// A library tool copied into the job keeps M2b.4's defaults working: the job validates, and a
@@ -315,39 +317,35 @@ fn a_copied_tool_feeds_new_operations() {
     );
 }
 
-/// A library that is not one (not text, too large, not JSON, another schema, a bad tool) is a
-/// start-up notice and the library starts empty; nothing panics. The first save keeps the
-/// unreadable file as tools-unreadable.json.
+/// A library file that is not one (not text, too large, not JSON, another schema, a bad tool)
+/// is a start-up notice naming it and the library starts empty; nothing panics. The first save
+/// goes to a file of its own, and the unreadable file stays as it is.
 #[test]
 fn unreadable_libraries_are_notices() {
     let big = vec![b' '; MAX_LIBRARY_BYTES + 1];
     let bad_tool = br#"{"schema": "pathcraft.tools/1", "tools": [{"id": "x", "tool": {}}]}"#;
-    let cases: [(&[u8], &str, bool); 6] = [
-        (&[0xff, 0xfe, 0x00], "it is not text", false),
-        (&big, "larger than", false),
-        (b"{ not json", "parse", true),
-        (b"", "parse", true),
+    let cases: [(&[u8], &str); 6] = [
+        (&[0xff, 0xfe, 0x00], "it is not UTF-8 text"),
+        (&big, "limited to"),
+        (b"{ not json", "parse"),
+        (b"", "parse"),
         (
             br#"{"schema": "pathcraft.recent/1", "files": []}"#,
             "schema_version",
-            true,
         ),
-        (bad_tool, "parse", true),
+        (bad_tool, "parse"),
     ];
-    for (bytes, why, loaded) in cases {
+    for (bytes, why) in cases {
         let mut f = Fixture::new(Some(bytes));
         assert_eq!(f.lib().origin, Origin::Unreadable, "{why}");
         assert!(f.lib().tools.is_empty());
+        assert!(f.h.state().libraries().is_empty());
         let notice = f.h.state().notices().join("\n");
-        assert!(
-            notice.contains("the tool library (tools.json) cannot be read"),
-            "{notice}"
-        );
+        assert!(notice.contains(LIBRARY_NAME), "{notice}");
+        assert!(notice.contains("left as it is and not used"), "{notice}");
         assert!(notice.contains(why), "{why}: {notice}");
-        // Too large or not text: refused unread, no command.
-        assert_eq!(f.ran().contains(&"tools.load".to_owned()), loaded, "{why}");
 
-        // The first save keeps the unreadable file, then stores the new library.
+        // The first save goes to a new file; the unreadable one is not touched.
         f.open_job();
         f.window();
         f.h.get_by_label_contains("The stored library could not be read");
@@ -356,11 +354,17 @@ fn unreadable_libraries_are_notices() {
         f.click("Save to library");
         let store = f.settings.store.borrow().clone();
         assert_eq!(
-            store.get(UNREADABLE_NAME).map(Vec::as_slice),
+            store.get(LIBRARY_NAME).map(Vec::as_slice),
             Some(bytes),
             "{why}"
         );
-        let stored = f.stored().unwrap();
+        let stored: Value = serde_json::from_slice(
+            store
+                .get("tool-libraries/my-tools-2.json")
+                .unwrap_or_else(|| panic!("{why}: {:?}", store.keys())),
+        )
+        .unwrap();
+        assert_eq!(stored["name"], "My tools");
         assert_eq!(stored["tools"][0]["id"], "flat6");
         assert_eq!(f.lib().origin, Origin::Stored);
     }
