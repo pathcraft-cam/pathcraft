@@ -566,6 +566,8 @@ impl Shell {
         self.load_layout();
         // The user's tool library (M2b.25), or the demo tools of a fresh installation.
         self.load_tool_library();
+        // The last job, when the preferences ask for it (M2i.12).
+        self.open_last_job();
     }
 
     /// Draws the whole window into `ui` (the root `Ui` of the frame).
