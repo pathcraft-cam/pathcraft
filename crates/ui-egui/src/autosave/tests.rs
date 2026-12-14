@@ -193,6 +193,18 @@ fn a_failed_write_is_one_warning() {
             .collect();
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(warnings[0].contains("disk full"), "{warnings:?}");
+    // Saved, then edited again: a write that fails again is said again.
+    f.h.state_mut().save_job();
+    f.h.run();
+    f.rename("third");
+    f.after(301.0);
+    let warnings =
+        f.h.state()
+            .messages()
+            .all()
+            .filter(|m| m.code == code::AUTOSAVE_FAILED)
+            .count();
+    assert_eq!(warnings, 2);
 }
 
 #[test]
@@ -291,6 +303,70 @@ fn several_files_are_offered_one_at_a_time_oldest_first() {
     assert!(f.modified());
     assert!(f.store.files.borrow().contains_key("a.json"));
     assert!(!f.store.files.borrow().contains_key("b.json"));
+}
+
+/// After one recovery the other files wait for the next start (review of #590): recovering a
+/// second would replace the first's unsaved edits, whose file is already gone.
+#[test]
+fn after_one_recovery_the_others_wait_for_the_next_start() {
+    let store = MemAutosave::new();
+    let job: Value = serde_json::from_slice(POCKET_JOB).unwrap();
+    for (id, name, at) in [("a.json", "first", 100), ("b.json", "second", 200)] {
+        let mut j = job.clone();
+        j["meta"]["name"] = json!(name);
+        let snap = Snapshot {
+            job: j,
+            path: Some(JOB.into()),
+        };
+        store
+            .files
+            .borrow_mut()
+            .insert(id.into(), snap.to_bytes(at).unwrap());
+    }
+    let files = SharedHost::with(&[(JOB, POCKET_JOB), ("/w/07/part.dxf", POCKET_DXF)]);
+    let mut f = Fixture::start(store.next_session(), files, None, &[]);
+    Script::new(&mut f.h).click(RECOVER);
+    assert_eq!(f.job_name().as_deref(), Some("first"));
+    assert!(f.h.state().recovery_offer().is_none());
+    let notices = f.h.state().notices().join("\n");
+    assert!(
+        notices.contains("1 more autosave file(s) wait"),
+        "{notices}"
+    );
+    // The first's edits are this session's file; the second's file is untouched.
+    let own = parse("x", &f.store.own().unwrap()).unwrap();
+    assert_eq!(own.job["meta"]["name"], json!("first"));
+    assert!(f.store.files.borrow().contains_key("b.json"));
+    assert!(!f.store.files.borrow().contains_key("a.json"));
+    // A crash now: the next start offers both, the second's and the recovered first's.
+    let mut g = f.next(&[]);
+    let mut names = vec![g.h.state().recovery_offer().unwrap().name()];
+    Script::new(&mut g.h).click(LATER);
+    names.push(g.h.state().recovery_offer().unwrap().name());
+    names.sort();
+    assert_eq!(names, ["first", "second"]);
+}
+
+#[test]
+fn what_the_store_could_not_do_at_start_is_a_notice() {
+    let store = MemAutosave::new().next_session();
+    store
+        .failures
+        .borrow_mut()
+        .push("1-1.lock: permission denied".into());
+    let files = SharedHost::with(&[(JOB, POCKET_JOB), ("/w/07/part.dxf", POCKET_DXF)]);
+    let f = Fixture::start(store, files, None, &[]);
+    let notices = f.h.state().notices().join("\n");
+    assert!(
+        notices.contains("the autosave folder: 1-1.lock: permission denied"),
+        "{notices}"
+    );
+    assert!(
+        !f.h.state()
+            .messages()
+            .all()
+            .any(|m| m.code == code::AUTOSAVE_FAILED)
+    );
 }
 
 #[test]

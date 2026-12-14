@@ -230,7 +230,8 @@ pub struct MemAutosave {
     pub slot: String,
     /// Files [`AutosaveStore::left`](crate::autosave::AutosaveStore::left) cannot read, with why.
     pub unreadable: Rc<RefCell<BTreeMap<String, String>>>,
-    failures: Rc<RefCell<Vec<String>>>,
+    /// What failed, until the shell asks.
+    pub failures: Rc<RefCell<Vec<String>>>,
 }
 
 impl MemAutosave {

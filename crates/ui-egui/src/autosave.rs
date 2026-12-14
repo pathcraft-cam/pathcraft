@@ -7,14 +7,17 @@
 //! beside the settings ([`AUTOSAVE_SCHEMA`]), never over the job's file. Nothing is written
 //! while the job has no unsaved edits, and the store's file goes as soon as there are none: the
 //! job saved, closed or replaced (*Don't save*), its edits undone, autosave turned off, or
-//! PathCraft closed ([`Shell::exit`]). A write that fails is a warning, once until one works.
+//! PathCraft closed ([`Shell::exit`]). A write that fails is a warning, once while the job's
+//! edits stay unsaved (again after it was saved or replaced).
 //!
 //! **Recovery.** A file a PathCraft that did not close left behind (the store hands over only
 //! those whose writer is gone, [`AutosaveStore::left`]) is offered on the next start, one at a
 //! time, in a modal: the job's name, its file (or none) and when it was written. *Recover*
 //! opens it (`job.open` with the job and its file's path: unsaved, *Save* writes its file) and
-//! writes it at once as this session's own autosave, then removes the old one; *Discard*
-//! removes it; *Later* keeps it for the next start. Files named on the command line wait until
+//! writes it at once as this session's own autosave, then removes the old one; the other files
+//! wait for the next start then (a notice says so), so a second recovery never replaces the
+//! first's unsaved edits. *Discard* removes it; *Later* keeps it for the next start. What the
+//! store could not do while it looked for the files (a lock, the folder) is a start-up notice. Files named on the command line wait until
 //! the offers are answered. A file that is too large, not JSON, not an autosave or holds a job
 //! the engine does not open is a start-up notice and is set aside under another name, never
 //! deleted unread and never offered again.
@@ -168,7 +171,7 @@ pub(crate) struct Autosave {
     pub changed: bool,
     /// When (the UI's clock) the first change not yet written was seen.
     pub since: Option<f64>,
-    /// A failure was reported, and no write worked since.
+    /// A failure was reported while the job's edits stay unsaved.
     pub failed: bool,
 }
 
@@ -275,6 +278,11 @@ impl Shell {
                 }
             }
         }
+        notices.extend(
+            s.failures()
+                .into_iter()
+                .map(|e| format!("the autosave folder: {e}")),
+        );
         for n in notices {
             self.notice(n);
         }
@@ -324,6 +332,7 @@ impl Shell {
             _ => {
                 self.autosave.changed = false;
                 self.autosave.since = None;
+                self.autosave.failed = false;
                 if self.autosave.written {
                     store.remove();
                     self.autosave.written = false;
@@ -425,7 +434,21 @@ impl Shell {
         self.repaint = true;
         self.autosave.offer = self.autosave.queue.pop();
         match answer {
-            RECOVER => self.recover(offer),
+            RECOVER => {
+                if self.recover(offer) {
+                    // The others wait for the next start: recovering one more would replace
+                    // this job's unsaved edits and its file here.
+                    let waiting = self.autosave.queue.len()
+                        + usize::from(self.autosave.offer.take().is_some());
+                    self.autosave.queue.clear();
+                    if waiting > 0 {
+                        self.notice(format!(
+                            "{waiting} more autosave file(s) wait: PathCraft offers them at its \
+                             next start, once this job is saved or closed"
+                        ));
+                    }
+                }
+            }
             DISCARD => {
                 if let Some(s) = self.autosave.store.as_mut() {
                     s.discard(&offer.id);
@@ -438,7 +461,7 @@ impl Shell {
     /// *Recover*: the job opens with its file's path and its edits unsaved, and is written at
     /// once as this session's file before the old one goes. A job the engine does not open is
     /// set aside, with why.
-    fn recover(&mut self, offer: Found) {
+    fn recover(&mut self, offer: Found) -> bool {
         let mut params = json!({ "job": offer.job, "discard": true });
         if let Some(p) = &offer.path {
             params["path"] = json!(p);
@@ -460,7 +483,7 @@ impl Shell {
             if let Some(s) = self.autosave.store.as_mut() {
                 s.discard(&offer.id);
             }
-            return;
+            return true;
         }
         // The engine's error is in the Messages tab; the file is kept aside.
         let kept = self
@@ -480,6 +503,7 @@ impl Shell {
             None,
             None,
         );
+        false
     }
 }
 

@@ -168,9 +168,11 @@ fn writer(
                 Work::Write(..) if matches!(batch.peek(), Some(Work::Write(..))) => Ok(()),
                 Work::Write(s, target) => write(dir, &target, &s, max_bytes),
                 Work::Remove(target) => remove(&target),
+                // The file before its lock, so no start finds the file without one.
                 Work::Discard(file, lock) => {
+                    let r = remove(&file);
                     let _ = std::fs::remove_file(lock);
-                    remove(&file)
+                    r
                 }
             };
             if let Err(e) = result {
