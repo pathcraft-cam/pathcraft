@@ -516,6 +516,7 @@ impl Shell {
     /// Reads the open job (`job.get`) and everything shown from it.
     pub(crate) fn refresh(&mut self) {
         self.view_stale = true;
+        self.autosave_changed();
         let got = self.call("job.get", json!({}));
         self.ws.job = match got {
             Ok(v) => {

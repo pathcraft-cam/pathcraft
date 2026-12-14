@@ -694,3 +694,38 @@ fn a_rename_is_one_step_with_its_references() {
     assert_eq!(e.code, code::DUPLICATE_ID);
     assert_eq!(bytes(&ctx), text);
 }
+
+/// `job.open` with a job and a path (M2i.10, the app's recovery of an autosaved job): the
+/// inline job opens unsaved for that file, which is not read, and `job.save` writes it.
+#[test]
+fn an_inline_job_opens_unsaved_for_its_file() {
+    let r = Registry::new();
+    let (mut ctx, host, text) = open_ctx();
+    let mut job = base_job();
+    job["meta"]["name"] = json!("recovered");
+    let v = r
+        .invoke(
+            &mut ctx,
+            "job.open",
+            json!({ "job": job, "path": JOB_PATH, "discard": true }),
+        )
+        .unwrap();
+    assert_eq!(v["value"]["path"], json!(JOB_PATH));
+    assert_eq!(v["value"]["modified"], json!(true));
+    assert_eq!(v["value"]["job"]["meta"]["name"], json!("recovered"));
+    // The file was not read, nor written.
+    assert_eq!(host.0.borrow()[JOB_PATH], text.as_bytes());
+    r.invoke(&mut ctx, "job.save", json!({})).unwrap();
+    assert!(!ctx.session.job.as_ref().unwrap().modified());
+    let saved = String::from_utf8(host.0.borrow()[JOB_PATH].clone()).unwrap();
+    assert!(saved.contains("\"recovered\""), "{saved}");
+    // A path that is not there is fine: the job is the inline one.
+    let v = r
+        .invoke(
+            &mut ctx,
+            "job.open",
+            json!({ "job": base_job(), "path": "jobs/new.pcjob.json" }),
+        )
+        .unwrap();
+    assert_eq!(v["value"]["modified"], json!(true));
+}

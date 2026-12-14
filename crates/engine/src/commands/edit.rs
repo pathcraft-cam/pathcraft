@@ -333,10 +333,11 @@ pub struct Open;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OpenParams {
-    /// Path of a `*.pcjob.json` file. Give this or `job`.
+    /// Path of a `*.pcjob.json` file. Give this or `job`; with `job`, the file the job is
+    /// saved to, which is not read.
     #[serde(default)]
     pub path: Option<String>,
-    /// The job itself. Give this or `path`.
+    /// The job itself. Give this or `path`, or both to open it unsaved for that file.
     #[serde(default)]
     pub job: Option<Value>,
     /// True: replace an open job even if it has unsaved edits. Default: false.
@@ -355,7 +356,9 @@ impl Command for Open {
             body: "Call it before editing a job (`job.edit`, `op.add`, `op.update`, …) or \
                    running it with `session: true`. Give a `path` (a built-in example is \
                    `builtin:examples/<name>/job.json`, readable but never writable) or an \
-                   inline `job`. The job is validated as `job.validate` does; an invalid job is \
+                   inline `job`. Both open the inline job as the unsaved state of that file, \
+                   which is not read: its parts are found beside it and `job.save` writes it \
+                   (the desktop app recovers an autosaved job so). The job is validated as `job.validate` does; an invalid job is \
                    not opened. It replaces the open job and its history. The result is the job \
                    in its canonical form, as `job.save` writes it, with every default written \
                    out.\n\n\
@@ -370,6 +373,12 @@ impl Command for Open {
                     title: "Open an inline job".into(),
                     before: vec![],
                     params: json!({ "job": example_job() }),
+                    expect: Expect::Ok(None),
+                },
+                Example {
+                    title: "An inline job for a file, opened unsaved".into(),
+                    before: vec![],
+                    params: json!({ "job": example_job(), "path": "recovered.pcjob.json" }),
                     expect: Expect::Ok(None),
                 },
                 Example {
@@ -396,16 +405,27 @@ impl Command for Open {
 
     fn run(ctx: &mut Ctx, p: OpenParams) -> Result<Output<JobView>, CommandError> {
         guard_unsaved(ctx, p.discard)?;
+        // Both: the inline job, unsaved, for the file at `path` (which is not read).
+        let (path, unsaved_for) = match (p.path, &p.job) {
+            (Some(path), Some(_)) => (None, Some(path)),
+            (path, _) => (path, None),
+        };
         let loaded = load_job(
             ctx,
             &JobSource {
-                path: p.path,
+                path,
                 job: p.job,
                 session: false,
             },
         )?;
-        let saved = loaded.path.is_some();
-        Ok(open(ctx, JobDoc::new(loaded.job, loaded.path, saved)))
+        let doc = match unsaved_for {
+            Some(path) => JobDoc::new(loaded.job, Some(path), false),
+            None => {
+                let saved = loaded.path.is_some();
+                JobDoc::new(loaded.job, loaded.path, saved)
+            }
+        };
+        Ok(open(ctx, doc))
     }
 }
 
