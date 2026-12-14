@@ -74,8 +74,8 @@ impl Shell {
         };
         let libraries = self.libraries();
         // A library gone meanwhile: the first one.
-        if !libraries.iter().any(|l| l.key == state.node.library) {
-            state.node = window::Node::library(libraries.first().map_or("", |l| l.key.as_str()));
+        if !libraries.iter().any(|l| l.name == state.node.library) {
+            state.node = window::Node::library(libraries.first().map_or("", |l| l.name.as_str()));
         }
         let library = state.node.library.clone();
         // A tool gone meanwhile (deleted, or renamed by an import) is shown no more.

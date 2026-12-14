@@ -761,7 +761,7 @@ impl Shell {
                 .and_then(|t| t["id"].as_str())
                 .map(str::to_owned);
             self.library.window = Some(edit::WindowState {
-                node: window::Node::library(first.map(|l| l.key).as_deref().unwrap_or_default()),
+                node: window::Node::library(first.map(|l| l.name).as_deref().unwrap_or_default()),
                 shown,
                 ..edit::WindowState::default()
             });

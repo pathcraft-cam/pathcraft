@@ -1,7 +1,7 @@
 //! Editing the library in its window (M2i.5): the window's state, the form of each library
 //! tool, and the actions over them. How it is drawn is `editors::library_ui`'s.
 //!
-//! A library is addressed by its name ([`LibraryView::key`], the string a job's `library`
+//! A library is addressed by its name ([`LibraryView::name`], the string a job's `library`
 //! names): [`Shell::libraries`] lists them and [`Shell::store_library_tools`] stores one's
 //! tools, the two places that know how many libraries there are (one, [`MY_TOOLS`]).
 //!
@@ -119,7 +119,6 @@ impl Shell {
     /// The libraries, in the order the window's tree shows them.
     pub fn libraries(&self) -> Vec<LibraryView> {
         vec![LibraryView {
-            key: MY_TOOLS.to_owned(),
             name: MY_TOOLS.to_owned(),
             tools: self.library.tools.clone(),
         }]
@@ -172,7 +171,7 @@ impl Shell {
         }
         self.libraries()
             .into_iter()
-            .find(|l| l.key == library)?
+            .find(|l| l.name == library)?
             .tools
             .into_iter()
             .find(|t| t["id"] == id)
@@ -285,7 +284,7 @@ impl Shell {
         {
             m.remove("presets");
         }
-        let Some(view) = self.libraries().into_iter().find(|l| l.key == library) else {
+        let Some(view) = self.libraries().into_iter().find(|l| l.name == library) else {
             return false;
         };
         let mut tools = view.tools;
@@ -370,7 +369,7 @@ impl Shell {
     /// *Duplicate library tool*: tool `id` of `library` as the library holds it, stored again
     /// under a free id and shown. The copy is the user's: no demo mark of its own.
     pub(crate) fn duplicate_library_tool(&mut self, library: &str, id: &str) {
-        let Some(view) = self.libraries().into_iter().find(|l| l.key == library) else {
+        let Some(view) = self.libraries().into_iter().find(|l| l.name == library) else {
             return;
         };
         let Some(mut copy) = view.tools.iter().find(|t| t["id"] == id).cloned() else {
@@ -416,7 +415,7 @@ impl Shell {
         if !delete {
             return;
         }
-        let Some(view) = self.libraries().into_iter().find(|l| l.key == library) else {
+        let Some(view) = self.libraries().into_iter().find(|l| l.name == library) else {
             return;
         };
         let tools: Vec<Value> = view.tools.into_iter().filter(|t| t["id"] != id).collect();

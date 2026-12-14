@@ -3,7 +3,7 @@
 //! and the user's folders under a kind, with their counts), and the tools of the node
 //! selected, searched and sorted, for the list in its middle.
 //!
-//! The window addresses a library by its [`LibraryView::key`], and the tree is built from a
+//! The window addresses a library by its [`LibraryView::name`], and the tree is built from a
 //! list of views, so a second library is one more view and nothing here changes with it.
 
 use crate::labels;
@@ -25,9 +25,8 @@ pub const KINDS: [(&str, &str); 7] = [
 /// One library as the window shows it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LibraryView {
-    /// What the window's actions address the library by; unique among the views.
-    pub key: String,
-    /// Its name in the tree.
+    /// Its name: what the tree shows, what the window's actions address the library by, and
+    /// what a job's `libraries` and a job tool's `library` hold; unique among the views.
     pub name: String,
     /// Its tools as `tools.load` and `tools.check` hand them out.
     pub tools: Vec<Value>,
@@ -102,7 +101,7 @@ pub fn kind_words(kind: &str) -> &str {
 pub fn tree(libraries: &[LibraryView]) -> Vec<TreeRow> {
     let mut rows = Vec::new();
     for lib in libraries {
-        let node = Node::library(&lib.key);
+        let node = Node::library(&lib.name);
         rows.push(TreeRow {
             node: node.clone(),
             depth: 0,
@@ -295,8 +294,8 @@ pub fn listed<'a>(
 ) -> Vec<&'a Value> {
     let mut tools: Vec<&Value> = libraries
         .iter()
-        .filter(|lib| lib.key == node.library)
-        .flat_map(|lib| lib.tools.iter().filter(|t| node.holds(&lib.key, t)))
+        .filter(|lib| lib.name == node.library)
+        .flat_map(|lib| lib.tools.iter().filter(|t| node.holds(&lib.name, t)))
         .filter(|t| matches(t, search))
         .collect();
     tools.sort_by(|a, b| compare(a, b, sort));
@@ -324,7 +323,6 @@ mod tests {
 
     fn mine() -> LibraryView {
         LibraryView {
-            key: "tools.json".to_owned(),
             name: "My tools".to_owned(),
             tools: vec![
                 tool("flat6", "flat", 6.0, Some(1), Some("roughing")),
@@ -344,7 +342,6 @@ mod tests {
     #[test]
     fn the_tree_lists_libraries_kinds_and_folders_with_their_counts() {
         let second = LibraryView {
-            key: "shop.json".to_owned(),
             name: "Shop".to_owned(),
             tools: vec![
                 tool("e30", "engraver", 3.0, None, None),
@@ -374,7 +371,6 @@ mod tests {
         );
         // An empty library is a row of its own.
         let empty = LibraryView {
-            key: "e".to_owned(),
             name: "Empty".to_owned(),
             tools: vec![],
         };
@@ -390,7 +386,7 @@ mod tests {
     #[test]
     fn a_node_lists_its_own_tools_only() {
         let libs = [mine()];
-        let all = Node::library("tools.json");
+        let all = Node::library("My tools");
         assert_eq!(listed(&libs, &all, "", Sort::default()).len(), 6);
         let flats = Node {
             kind: Some("flat".to_owned()),
@@ -419,7 +415,7 @@ mod tests {
         }
         // Another library's node lists none of them.
         assert_eq!(
-            listed(&libs, &Node::library("shop.json"), "", Sort::default()).len(),
+            listed(&libs, &Node::library("Shop"), "", Sort::default()).len(),
             0
         );
     }
@@ -427,7 +423,7 @@ mod tests {
     #[test]
     fn the_search_takes_every_word_in_any_case() {
         let libs = [mine()];
-        let all = Node::library("tools.json");
+        let all = Node::library("My tools");
         let found = |s: &str| ids(&listed(&libs, &all, s, Sort::default()));
         assert_eq!(found("BALL"), ["ball6"]);
         assert_eq!(found("flat rough"), ["flat10", "flat6"]);
@@ -446,7 +442,7 @@ mod tests {
     #[test]
     fn every_column_sorts_both_ways_and_ties_stand_by_name() {
         let libs = [mine()];
-        let all = Node::library("tools.json");
+        let all = Node::library("My tools");
         let sorted = |column: Column, descending: bool| {
             ids(&listed(&libs, &all, "", Sort { column, descending }))
         };
@@ -508,7 +504,6 @@ mod tests {
     #[test]
     fn hostile_tools_are_listed_not_fatal() {
         let odd = LibraryView {
-            key: "k".to_owned(),
             name: "Odd".to_owned(),
             tools: vec![
                 json!(null),
@@ -523,7 +518,7 @@ mod tests {
                 assert_eq!(
                     listed(
                         std::slice::from_ref(&odd),
-                        &Node::library("k"),
+                        &Node::library("Odd"),
                         "",
                         Sort { column, descending }
                     )
