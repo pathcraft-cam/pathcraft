@@ -60,6 +60,8 @@ use serde_json::Value;
 use serde_json::json;
 use std::collections::BTreeSet;
 
+pub mod window;
+
 /// The settings name of the library.
 pub const LIBRARY_NAME: &str = "tools.json";
 
