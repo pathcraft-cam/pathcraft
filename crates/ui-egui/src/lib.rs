@@ -261,6 +261,9 @@ pub struct Shell {
     library: tool_library::ToolLibrary,
     /// The user's tool libraries (M2i.6, `libraries.rs`); `library` shows the first.
     libraries: Vec<libraries::LibraryView>,
+    /// The name of the library `library` shows: it stays the same one while it is there,
+    /// whatever libraries are added beside it.
+    library_shown: Option<String>,
     /// Where the 3D view was drawn last frame, for the toast over it.
     central: egui::Rect,
     /// Where each region of the layout was drawn last frame (the layout guard rails, M2b.8).
@@ -351,6 +354,7 @@ impl Shell {
             msgs: messages::Messages::default(),
             library: tool_library::ToolLibrary::default(),
             libraries: Vec::new(),
+            library_shown: None,
             central: egui::Rect::NOTHING,
             regions: Regions::default(),
             basics: basics::Basics::default(),

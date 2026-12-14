@@ -276,8 +276,9 @@ fn the_tool_libraries_are_the_files_of_the_configuration_folder() {
     write(&dir, "broken.json", "{");
     write(&dir, "notes.txt", "not a library");
     std::fs::create_dir_all(dir.join("folder.json")).unwrap();
-    // The old file is not read once the folder is there.
+    // The old file is not read once the app has copied it.
     write(&config, "tools.json", &tool_library(Some("Old")));
+    write(&config, "tools.json.copied", "copied");
     let get = env(&[("PATHCRAFT_CONFIG_DIR", config.display().to_string())]);
     let set = load_tool_libraries(&get);
     let names: Vec<&str> = set.libraries.iter().map(|l| l.name.as_str()).collect();
@@ -333,6 +334,43 @@ fn before_the_folder_exists_the_old_tools_json_is_read_where_it_is() {
     let set = tool_libraries_in(&config);
     assert!(set.libraries.is_empty());
     assert!(set.notices[0].contains("tools.json"), "{}", set.notices[0]);
+    std::fs::remove_dir_all(&config).unwrap();
+}
+
+/// The folder is there but the app has not copied the old file (its first read failed and a
+/// tool was saved since, or the folder was made by hand): the old tools are still read, under
+/// a name of their own where the folder has theirs, and nothing is written.
+#[test]
+fn an_old_tools_json_not_copied_yet_is_read_beside_the_folder() {
+    let config = tempdir("tool-libraries-uncopied");
+    let dir = config.join("tool-libraries");
+    std::fs::create_dir_all(&dir).unwrap();
+    write(&config, "tools.json", &tool_library(None));
+    let names = |set: &LibrarySet| -> Vec<String> {
+        set.libraries.iter().map(|l| l.name.clone()).collect()
+    };
+    // An empty folder.
+    let set = tool_libraries_in(&config);
+    assert_eq!(names(&set), ["My tools"]);
+    assert!(set.notices.is_empty(), "{:?}", set.notices);
+    // A library of the folder has the name, with other tools.
+    let mut other: serde_json::Value =
+        serde_json::from_str(&tool_library(Some("My tools"))).unwrap();
+    other["tools"][0]["id"] = json!("other");
+    write(&dir, "my-tools.json", &other.to_string());
+    let set = tool_libraries_in(&config);
+    assert_eq!(names(&set), ["My tools", "My tools (tools.json)"]);
+    assert_eq!(set.libraries[1].library.tools[0].id, "flat6");
+    // The folder holds the copy already (the app stopped before it noted the copy): once.
+    write(&dir, "my-tools.json", &tool_library(Some("My tools")));
+    assert_eq!(names(&tool_libraries_in(&config)), ["My tools"]);
+    // Noted as copied: the folder alone.
+    write(&config, "tools.json.copied", "copied");
+    write(&dir, "my-tools.json", &other.to_string());
+    let set = tool_libraries_in(&config);
+    assert_eq!(names(&set), ["My tools"]);
+    assert_eq!(set.libraries[0].library.tools[0].id, "other");
+    assert!(!dir.join("my-tools-2.json").exists());
     std::fs::remove_dir_all(&config).unwrap();
 }
 

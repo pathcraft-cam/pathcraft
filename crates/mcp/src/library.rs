@@ -275,10 +275,11 @@ pub fn load_library(given: Option<String>, get: &dyn Fn(&str) -> Option<String>)
 /// The user's tool libraries (D119, architecture §9.1) for the CLI and the MCP server, which
 /// only read them: the `.json` files of `tool-libraries/` in the configuration directory
 /// ([`config_dir_from`]), decided on by the engine (`pathcraft_engine::libraries::assemble`:
-/// names, their uniqueness, the files that are no library). While that folder does not exist,
-/// the one library is the `tools.json` beside it, read where it is as "My tools" (the desktop
-/// app copies it into the folder once; nothing here writes). Without a configuration
-/// directory, or with neither, there are no libraries. The notices name each file not used.
+/// names, their uniqueness, the files that are no library). A `tools.json` beside the folder
+/// that the desktop app has not copied into it yet (no `tools.json.copied` beside it) is read
+/// where it is as one more library, "My tools" unless it has a name; nothing here writes.
+/// Without a configuration directory, or with neither, there are no libraries. The notices
+/// name each file not used.
 pub fn load_tool_libraries(get: &dyn Fn(&str) -> Option<String>) -> LibrarySet {
     match config_dir_from(get) {
         Ok(dir) => tool_libraries_in(&dir),
@@ -293,23 +294,27 @@ pub fn tool_libraries_in(config: &Path) -> LibrarySet {
         bytes: read_capped(p),
     };
     let dir = config.join(libraries::LIBRARY_DIR);
-    if !dir.exists() {
-        let old = config.join(libraries::LEGACY_FILE);
-        if !old.is_file() {
-            return LibrarySet::default();
+    let mut set = if dir.exists() {
+        folder_libraries(&dir, &file)
+    } else {
+        LibrarySet::default()
+    };
+    let old = config.join(libraries::LEGACY_FILE);
+    let copied = config.join(libraries::LEGACY_MARKER);
+    if !crate::host::absent(&old) && crate::host::absent(&copied) {
+        match libraries::legacy(file(&old)) {
+            Ok(lib) => set = libraries::with_legacy(set, lib),
+            Err(why) => set
+                .notices
+                .push(format!("{why}; the file is left as it is and not used")),
         }
-        return match libraries::legacy(file(&old)) {
-            Ok(lib) => LibrarySet {
-                libraries: vec![lib],
-                notices: Vec::new(),
-            },
-            Err(why) => LibrarySet {
-                libraries: Vec::new(),
-                notices: vec![format!("{why}; the file is left as it is and not used")],
-            },
-        };
     }
-    let mut paths: Vec<PathBuf> = match std::fs::read_dir(&dir) {
+    set
+}
+
+/// The libraries among the `.json` files of the folder `dir`.
+fn folder_libraries(dir: &Path, file: &dyn Fn(&Path) -> LibraryFile) -> LibrarySet {
+    let mut paths: Vec<PathBuf> = match std::fs::read_dir(dir) {
         Ok(rd) => rd
             .filter_map(|e| e.ok().map(|e| e.path()))
             .filter(|p| p.is_file())

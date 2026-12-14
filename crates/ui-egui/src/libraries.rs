@@ -10,18 +10,21 @@
 //! library's file is named after it (`My tools` → `tool-libraries/my-tools.json`).
 //!
 //! **The one library of older installations** (`tools.json`, beside the folder) is copied
-//! into the folder once, as `my-tools.json` and called "My tools" unless it has a name, with
-//! a notice; the old file is never written or removed. "Once" is the folder's existence: a
-//! user who later empties the folder does not get the copy back. When the copy cannot be
-//! written the library is still shown, and the next start tries again; an old file that is no
-//! library is a notice and nothing is copied.
+//! into the folder once, called "My tools" unless it has a name, to a file and under a name no
+//! library of the folder has, with a notice; the old file is never written or removed. That
+//! the copy was made is noted beside it (`tools.json.copied`), not read off the folder: while
+//! the old file is there without the note, every start makes the copy, or says in a notice why
+//! it could not (the file cannot be read, or is no library), so its tools never drop out of
+//! sight without a word. A copy that cannot be written is still shown, and the next start
+//! tries again; a folder that already holds the copy is only noted.
 //!
 //! **A fresh installation** (neither the folder nor the old file) shows the demo tools
 //! (`tools.load` without a library) as the library "My tools", stored with its first change.
 //!
 //! The shell's API over them: [`Shell::libraries`], [`Shell::library`],
 //! `store_library_tools`, `add_library`, `rename_library` and `reload_libraries`. The
-//! single-library actions of `tool_library` work on the first library.
+//! single-library actions of `tool_library` work on one library, the first until another is
+//! shown, and stay on it when libraries are added.
 
 use crate::Shell;
 use crate::messages::code;
@@ -29,6 +32,8 @@ use crate::tool_library::Origin;
 use crate::tool_library::TOOLS_SCHEMA;
 use pathcraft_engine::Severity;
 use pathcraft_engine::libraries::LEGACY_FILE;
+use pathcraft_engine::libraries::LEGACY_MARKER;
+use pathcraft_engine::libraries::LEGACY_MARKER_TEXT;
 use pathcraft_engine::libraries::LEGACY_NAME;
 use pathcraft_engine::libraries::LIBRARY_DIR;
 use pathcraft_engine::libraries::LibraryFile;
@@ -97,17 +102,28 @@ impl Shell {
         }
     }
 
-    /// The first library as the single-library actions and the window see it.
+    /// The library the single-library actions and the window work on: the one shown so far
+    /// while it is there, else the first.
+    fn shown_library(&self) -> Option<&LibraryView> {
+        self.library_shown
+            .as_deref()
+            .and_then(|n| self.library(n))
+            .or_else(|| self.libraries.first())
+    }
+
+    /// Shows that library to the single-library actions and the window.
     fn show_first(&mut self) {
-        match self.libraries.first() {
+        match self.shown_library().cloned() {
             Some(l) => {
-                self.library.tools = l.tools.clone();
-                self.library.lasers = l.lasers.clone();
+                self.library.tools = l.tools;
+                self.library.lasers = l.lasers;
                 self.library.origin = l.origin;
+                self.library_shown = Some(l.name);
             }
             None => {
                 self.library.tools.clear();
                 self.library.lasers.clear();
+                self.library_shown = None;
             }
         }
     }
@@ -134,8 +150,9 @@ impl Shell {
         }
     }
 
-    /// Reads the libraries: the folder's files, the old `tools.json` copied into it once, or
-    /// the demo tools of a fresh installation. What is not used is a notice.
+    /// Reads the libraries: the folder's files, the old `tools.json` copied into it if that
+    /// is still to be done, or the demo tools of a fresh installation. What is not used is a
+    /// notice.
     pub fn reload_libraries(&mut self) {
         self.libraries.clear();
         self.library.origin = Origin::Stored;
@@ -144,92 +161,149 @@ impl Shell {
             self.show_first();
             return;
         };
-        let names = match settings.names(LIBRARY_DIR) {
-            Err(e) => {
-                self.library.origin = Origin::Unreadable;
-                self.notice(format!(
-                    "the tool libraries ({LIBRARY_DIR}) cannot be read: {e}"
-                ));
-                return;
+        let old = settings.load(LEGACY_FILE);
+        let copied = settings.load(LEGACY_MARKER);
+        let (files, has_folder, folder_error) = match settings.names(LIBRARY_DIR) {
+            Err(e) => (Vec::new(), true, Some(e)),
+            Ok(None) => (Vec::new(), false, None),
+            Ok(Some(mut names)) => {
+                names.retain(|n| {
+                    n.rsplit_once('.')
+                        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("json"))
+                });
+                names.sort();
+                // The engine reads at most its cap and says how many there are; none past it
+                // is loaded.
+                let files: Vec<LibraryFile> = names
+                    .iter()
+                    .enumerate()
+                    .map(|(i, n)| {
+                        let source = in_folder(n);
+                        let bytes = if i < pathcraft_engine::libraries::MAX_LIBRARY_FILES {
+                            settings
+                                .load(&source)
+                                .and_then(|b| b.ok_or_else(|| "the file is gone".to_owned()))
+                        } else {
+                            Err("not read".to_owned())
+                        };
+                        LibraryFile { source, bytes }
+                    })
+                    .collect();
+                (files, true, None)
             }
-            Ok(None) => {
-                match settings.load(LEGACY_FILE) {
-                    Ok(None) => self.demo_library(),
-                    old => self.copy_old_library(old),
-                }
-                self.show_first();
-                return;
-            }
-            Ok(Some(names)) => names,
         };
-        let mut names = names;
-        names.retain(|n| {
-            n.rsplit_once('.')
-                .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("json"))
-        });
-        names.sort();
-        // The engine reads at most its cap and says how many there are; none past it is
-        // loaded.
-        let files: Vec<LibraryFile> = names
-            .iter()
-            .enumerate()
-            .map(|(i, n)| {
-                let source = in_folder(n);
-                let bytes = if i < pathcraft_engine::libraries::MAX_LIBRARY_FILES {
-                    settings
-                        .load(&source)
-                        .and_then(|b| b.ok_or_else(|| "the file is gone".to_owned()))
-                } else {
-                    Err("not read".to_owned())
-                };
-                LibraryFile { source, bytes }
-            })
-            .collect();
-        let unusable = !files.is_empty();
+        let mut unusable = !files.is_empty();
+        if let Some(e) = folder_error {
+            unusable = true;
+            self.notice(format!(
+                "the tool libraries ({LIBRARY_DIR}) cannot be read: {e}"
+            ));
+        }
         let set = pathcraft_engine::libraries::assemble(files);
         for lib in set.libraries {
             let file = lib.source.clone();
             let view = self.library_view(lib, Some(file));
             self.libraries.push(view);
         }
-        if self.libraries.is_empty() && unusable {
-            self.library.origin = Origin::Unreadable;
-        }
         for n in set.notices {
             self.notice(n);
+        }
+        // The old tools.json, while it is there and not noted as copied: the copy is made
+        // now, or a notice says at every start why it could not be.
+        let fresh = !has_folder && matches!(old, Ok(None));
+        match (old, copied) {
+            (Ok(None), _) | (_, Ok(Some(_))) => {}
+            (Ok(Some(bytes)), Ok(None)) => {
+                if !self.copy_old_library(bytes) {
+                    unusable = true;
+                }
+            }
+            (Err(e), _) | (_, Err(e)) => {
+                unusable = true;
+                self.notice(format!(
+                    "the tool library {LEGACY_FILE} of an older PathCraft cannot be read \
+                     ({e}): its tools are not shown and not copied to {LIBRARY_DIR}; the \
+                     file is left as it is, and the next start tries again"
+                ));
+            }
+        }
+        if self.libraries.is_empty() {
+            if fresh {
+                self.demo_library();
+            } else if unusable {
+                self.library.origin = Origin::Unreadable;
+            }
         }
         self.show_first();
     }
 
-    /// The old `tools.json` (as the settings store read it) becomes the first library of the
-    /// folder: copied once, the old file left as it is.
-    fn copy_old_library(&mut self, old: Result<Option<Vec<u8>>, String>) {
-        let bytes = old.and_then(|b| b.ok_or_else(|| "the file is gone".to_owned()));
-        let lib = match pathcraft_engine::libraries::legacy(LibraryFile {
+    /// Notes beside the old `tools.json` that it was copied, so no later start copies it
+    /// again.
+    fn note_copied(&mut self) {
+        let noted = match self.files.settings.as_mut() {
+            Some(s) => s.store(LEGACY_MARKER, LEGACY_MARKER_TEXT.as_bytes()),
+            None => Ok(()),
+        };
+        if let Err(e) = noted {
+            self.notice(format!(
+                "the copy of {LEGACY_FILE} could not be noted ({LEGACY_MARKER}: {e}); the \
+                 next start may copy it again, under another name"
+            ));
+        }
+    }
+
+    /// The old `tools.json` (its bytes) becomes a library of the folder: copied to a file no
+    /// library has, under a name no library has, and noted as copied; the old file is left
+    /// as it is. False when its tools are not shown (it is no library).
+    fn copy_old_library(&mut self, bytes: Vec<u8>) -> bool {
+        let mut lib = match pathcraft_engine::libraries::legacy(LibraryFile {
             source: LEGACY_FILE.to_owned(),
-            bytes,
+            bytes: Ok(bytes),
         }) {
             Ok(lib) => lib,
             Err(why) => {
-                self.library.origin = Origin::Unreadable;
                 self.notice(format!(
-                    "the tool library cannot be read: {why}; it is not copied to \
-                     {LIBRARY_DIR}, the file is left as it is, and the library starts empty"
+                    "the tool library of an older PathCraft cannot be read: {why}; it is \
+                     not copied to {LIBRARY_DIR}, the file is left as it is, and the next \
+                     start tries again"
                 ));
-                return;
+                return false;
             }
         };
-        let file = in_folder("my-tools.json");
-        let text = lib.library.to_json();
-        let stored = match self.files.settings.as_mut() {
-            Some(s) => s.store(&file, text.as_bytes()),
-            None => Err("no settings store".to_owned()),
+        // The folder holds the copy already (a start that stopped before noting it).
+        let probe = self.library_view(lib.clone(), None);
+        if self
+            .libraries
+            .iter()
+            .any(|l| l.name == probe.name && l.tools == probe.tools && l.lasers == probe.lasers)
+        {
+            self.note_copied();
+            return true;
+        }
+        let taken = |n: &str| self.libraries.iter().any(|l| l.name == n);
+        let Some(name) = pathcraft_engine::libraries::legacy_name(&lib.name, &taken) else {
+            self.notice(format!(
+                "the tool library {LEGACY_FILE} is not copied to {LIBRARY_DIR}: its name \
+                 `{}` is taken there; the next start tries again",
+                lib.name
+            ));
+            return false;
         };
-        let name = lib.name.clone();
+        lib.library.name = Some(name.clone());
+        lib.name = name.clone();
+        let text = lib.library.to_json();
+        let stored = self
+            .free_file(&name)
+            .and_then(|file| match self.files.settings.as_mut() {
+                Some(s) => s.store(&file, text.as_bytes()).map(|()| file),
+                None => Err("no settings store".to_owned()),
+            });
         match stored {
-            Ok(()) => {
+            Ok(file) => {
                 let view = self.library_view(lib, Some(file.clone()));
                 self.libraries.push(view);
+                self.libraries.sort_by(|a, b| a.file.cmp(&b.file));
+                self.note_copied();
                 self.notice(format!(
                     "the tool library {LEGACY_FILE} was copied to {file} as the library \
                      `{name}`: tool libraries are the files of {LIBRARY_DIR} from here on. \
@@ -239,13 +313,15 @@ impl Shell {
             Err(e) => {
                 // Shown all the same; its first store, or the next start, writes the copy.
                 let view = self.library_view(lib, None);
-                self.libraries.push(view);
+                self.libraries.insert(0, view);
                 self.notice(format!(
-                    "the tool library {LEGACY_FILE} could not be copied to {file} ({e}); it \
-                     is shown as the library `{name}`, and the next start tries again"
+                    "the tool library {LEGACY_FILE} could not be copied to {LIBRARY_DIR} \
+                     ({e}); it is shown as the library `{name}`, and the next start tries \
+                     again"
                 ));
             }
         }
+        true
     }
 
     fn library_error(&mut self, text: String) {
@@ -339,7 +415,7 @@ impl Shell {
     /// The first library as a library file's JSON (the export's); an empty library when there
     /// is none.
     pub(crate) fn first_library_document(&self) -> Value {
-        match self.libraries.first() {
+        match self.shown_library() {
             Some(l) => l.document(&l.name, &l.tools),
             None => json!({ "schema": TOOLS_SCHEMA, "name": LEGACY_NAME, "tools": [] }),
         }
@@ -348,7 +424,7 @@ impl Shell {
     /// Stores `tools` as the first library's, making "My tools" when there is none yet (the
     /// single-library actions' store).
     pub(crate) fn store_first_library(&mut self, tools: Vec<Value>, done: String) -> bool {
-        match self.libraries.first().map(|l| l.name.clone()) {
+        match self.shown_library().map(|l| l.name.clone()) {
             Some(name) => self.store_library_tools(&name, tools, done),
             None => {
                 let document = json!({
@@ -404,12 +480,19 @@ impl Shell {
             Some(l) => l.document(new, &l.tools),
             None => return false,
         };
-        self.write_library(
+        if self.library_shown.as_deref() == Some(old) {
+            self.library_shown = Some(new.to_owned());
+        }
+        let renamed = self.write_library(
             index,
             new,
             document,
             format!("tool library `{old}` renamed to `{new}`"),
-        )
+        );
+        if !renamed && self.library_shown.as_deref() == Some(new) {
+            self.library_shown = Some(old.to_owned());
+        }
+        renamed
     }
 }
 
