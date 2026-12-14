@@ -256,6 +256,56 @@ fn open_vcarve_example() -> Vec<Call> {
 
 pub struct New;
 
+/// `job.new`'s `libraries` (M2i.9): each a name a job can hold (not empty, at most
+/// `MAX_NAME_CHARS` characters, none twice, at most `MAX_JOB_LIBRARIES`), and, when the front
+/// end handed its libraries over (CLI, MCP), one of them. A name is never dropped: each problem
+/// is an `invalid_value` at the param.
+fn check_library_names(ctx: &Ctx, names: &[String]) -> Result<(), CommandError> {
+    let bad = |pointer: String, message: String| {
+        Err(CommandError::new(code::INVALID_VALUE, message).at(param(&pointer)))
+    };
+    if names.len() > pathcraft_job::MAX_JOB_LIBRARIES {
+        return bad(
+            "/libraries".to_owned(),
+            format!(
+                "{} libraries; a job uses at most {}",
+                names.len(),
+                pathcraft_job::MAX_JOB_LIBRARIES
+            ),
+        );
+    }
+    for (i, name) in names.iter().enumerate() {
+        let at = format!("/libraries/{i}");
+        if name.trim().is_empty() {
+            return bad(at, "a library name is empty".to_owned());
+        }
+        if name.chars().count() > pathcraft_job::MAX_NAME_CHARS {
+            return bad(
+                at,
+                format!(
+                    "the library name is longer than {} characters",
+                    pathcraft_job::MAX_NAME_CHARS
+                ),
+            );
+        }
+        if names.get(..i).is_some_and(|before| before.contains(name)) {
+            return bad(at, format!("the library `{name}` is listed twice"));
+        }
+        // A library the front end did not load is no library here.
+        if !ctx.tool_libraries.is_empty() && !ctx.tool_libraries.iter().any(|l| &l.name == name) {
+            let known: Vec<&str> = ctx.tool_libraries.iter().map(|l| l.name.as_str()).collect();
+            return bad(
+                at,
+                format!(
+                    "`{name}` is not one of the tool libraries here ({}); tools.list lists them",
+                    known.join(", ")
+                ),
+            );
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewParams {
@@ -288,12 +338,15 @@ impl Command for New {
                    replaces the open job and its history.\n\n\
                    `libraries` names the tool libraries the job uses (D119; `tools.list` lists \
                    them): the job's `libraries`, names only, so the job still has no tools.\n\n\
+                   A front end that hands its libraries to the engine (the CLI and the MCP \
+                   server) has each name checked against them; the desktop app's engine has no \
+                   list to check against, so the app says at start when a default library of \
+                   its preferences is gone, and never sends it.\n\n\
                    Errors: `invalid_job` when `machine` is not an id of the machine library \
-                   (`machine.list` lists them) or a library name is not one a job can hold \
-                   (empty, too long, listed twice, too many); `invalid_params` when a library \
-                   is not one of the libraries loaded here; `unsaved_changes` when the open job \
-                   has unsaved edits: save them with `job.save`, or pass `discard: true` to \
-                   drop them."
+                   (`machine.list` lists them); `invalid_value` when a library name is empty, \
+                   too long or listed twice, there are too many, or a name is not one of the \
+                   libraries loaded here; `unsaved_changes` when the open job has unsaved \
+                   edits: save them with `job.save`, or pass `discard: true` to drop them."
                 .into(),
             read_only: true,
             examples: vec![
@@ -319,7 +372,7 @@ impl Command for New {
                         "machine": "generic-grbl-300x300",
                         "libraries": ["Shop", "Shop"]
                     }),
-                    expect: Expect::Error(code::INVALID_JOB.into()),
+                    expect: Expect::Error(code::INVALID_VALUE.into()),
                 },
                 Example {
                     title: "A machine that is not in the library".into(),
@@ -333,24 +386,7 @@ impl Command for New {
 
     fn run(ctx: &mut Ctx, p: NewParams) -> Result<Output<JobView>, CommandError> {
         guard_unsaved(ctx, p.discard)?;
-        // A library the front end did not load is no library here; a name is never dropped.
-        if !ctx.tool_libraries.is_empty()
-            && let Some((i, name)) = p
-                .libraries
-                .iter()
-                .enumerate()
-                .find(|(_, n)| !ctx.tool_libraries.iter().any(|l| &l.name == *n))
-        {
-            let known: Vec<&str> = ctx.tool_libraries.iter().map(|l| l.name.as_str()).collect();
-            return Err(CommandError::new(
-                code::INVALID_PARAMS,
-                format!(
-                    "`{name}` is not one of the tool libraries here ({}); tools.list lists them",
-                    known.join(", ")
-                ),
-            )
-            .at(param(&format!("/libraries/{i}"))));
-        }
+        check_library_names(ctx, &p.libraries)?;
         let mut v = json!({
             "schema": JOB_SCHEMA,
             "meta": { "name": p.name },

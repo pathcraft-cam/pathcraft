@@ -439,9 +439,10 @@ fn the_loaded_libraries_are_listed_read_and_synced_from() {
     assert_eq!(v["value"]["missing"], json!(["Shop"]));
 }
 
-/// M2i.9: `job.new`'s `libraries` become the job's `libraries`, names only (no tool comes in);
-/// a name that is not a library loaded here is refused, never dropped; a name a job cannot
-/// hold is refused at the param.
+/// M2i.9: `job.new`'s `libraries` become the job's `libraries`, names only (no tool comes in).
+/// Each name's form is checked (`invalid_value` at the param: empty, too long, twice, too
+/// many); a name that is not a library loaded here is refused when the front end loaded some,
+/// and taken when it loaded none (the desktop app, which checks its own). Never dropped.
 #[test]
 fn job_new_takes_the_libraries_the_job_uses() {
     let new = |ctx: &mut Ctx, libraries: Value| {
@@ -451,25 +452,36 @@ fn job_new_takes_the_libraries_the_job_uses() {
             json!({ "machine": "generic-grbl-300x300", "libraries": libraries, "discard": true }),
         )
     };
-    // No libraries loaded (the desktop app checks its own): the names are taken.
+    let at = |e: &crate::CommandError| match &e.location {
+        Some(crate::Location::Param { pointer }) => pointer.clone(),
+        other => format!("{other:?}"),
+    };
+    // No libraries loaded: the names are taken as they are.
     let mut ctx = ctx_with(&[]);
-    let v = new(&mut ctx, json!(["Shop", "Router bits"])).expect("job.new");
-    let job = &invoke(&mut ctx, "job.get", json!({})).expect("job.get")["value"]["job"];
-    assert_eq!(job["libraries"], json!(["Shop", "Router bits"]), "{v}");
+    new(&mut ctx, json!(["Shop", "Router bits"])).expect("job.new");
+    let job = invoke(&mut ctx, "job.get", json!({})).expect("job.get")["value"]["job"].clone();
+    assert_eq!(job["libraries"], json!(["Shop", "Router bits"]));
     assert_eq!(job["tools"], json!([]));
     // Without them: no `libraries`, the same tools.
     new(&mut ctx, json!([])).expect("job.new");
-    let plain = &invoke(&mut ctx, "job.get", json!({})).expect("job.get")["value"]["job"];
+    let plain = invoke(&mut ctx, "job.get", json!({})).expect("job.get")["value"]["job"].clone();
     assert!(plain.get("libraries").is_none(), "{plain}");
     assert_eq!(plain["tools"], job["tools"]);
-    // A name twice, or an empty one: the job's rule, at the param.
-    for bad in [json!(["Shop", "Shop"]), json!([""])] {
+    // Each form error.
+    let long = "x".repeat(pathcraft_job::MAX_NAME_CHARS + 1);
+    let many: Vec<String> = (0..=pathcraft_job::MAX_JOB_LIBRARIES)
+        .map(|i| format!("L{i}"))
+        .collect();
+    for (bad, pointer) in [
+        (json!(["Shop", ""]), "/libraries/1"),
+        (json!(["  "]), "/libraries/0"),
+        (json!([long]), "/libraries/0"),
+        (json!(["Shop", "Bench", "Shop"]), "/libraries/2"),
+        (json!(many), "/libraries"),
+    ] {
         let e = new(&mut ctx, bad.clone()).expect_err("refused");
-        assert_eq!(e.code, code::INVALID_JOB, "{bad}");
-        assert!(
-            matches!(&e.location, Some(crate::Location::Param { pointer }) if pointer.starts_with("/libraries/")),
-            "{bad}: {e:?}"
-        );
+        assert_eq!(e.code, code::INVALID_VALUE, "{bad}");
+        assert_eq!(at(&e), pointer, "{bad}");
     }
     // Libraries loaded here (CLI, MCP): one that is not among them is refused, by name.
     let file = |name: &str| LibraryFile {
@@ -479,12 +491,10 @@ fn job_new_takes_the_libraries_the_job_uses() {
     ctx.tool_libraries = assemble(vec![file("Shop")]).libraries;
     new(&mut ctx, json!(["Shop"])).expect("a loaded library");
     let e = new(&mut ctx, json!(["Shop", "Lathe"])).expect_err("unknown");
-    assert_eq!(e.code, code::INVALID_PARAMS);
+    assert_eq!(e.code, code::INVALID_VALUE);
     assert!(e.message.contains("`Lathe`"), "{}", e.message);
-    assert_eq!(
-        e.location,
-        Some(crate::Location::Param {
-            pointer: "/libraries/1".into()
-        })
-    );
+    assert_eq!(at(&e), "/libraries/1");
+    // The same name with no libraries loaded: taken.
+    ctx.tool_libraries.clear();
+    new(&mut ctx, json!(["Shop", "Lathe"])).expect("taken");
 }
