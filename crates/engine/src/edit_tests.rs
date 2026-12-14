@@ -759,3 +759,48 @@ fn a_recovered_job_checks_its_changed_part_as_its_file_would() {
     assert_eq!(recovered.message, from_file.message);
     assert!(recovered.message.contains("jobs/part.dxf"), "{recovered}");
 }
+
+/// `job.close` leaves no job open and the file as it was: an unchanged job closes, one with
+/// unsaved edits is refused until `discard`, which says the edits were dropped; closing again
+/// changes nothing; afterwards `job.get` is `no_open_job` and `job.open` opens again without
+/// `discard`.
+#[test]
+fn close_leaves_no_job_open_and_guards_unsaved_edits() {
+    let r = Registry::new();
+    let (mut ctx, host, text) = open_ctx();
+    let v = r.invoke(&mut ctx, "job.close", json!({})).unwrap();
+    assert_eq!(v["value"], json!({ "closed": true, "path": JOB_PATH }));
+    assert_eq!(v["diagnostics"], json!([]));
+    let e = r.invoke(&mut ctx, "job.get", json!({})).unwrap_err();
+    assert_eq!(e.code, code::NO_OPEN_JOB);
+    let again = r.invoke(&mut ctx, "job.close", json!({})).unwrap();
+    assert_eq!(again["value"], json!({ "closed": false }));
+
+    r.invoke(&mut ctx, "job.open", json!({ "path": JOB_PATH }))
+        .unwrap();
+    r.invoke(
+        &mut ctx,
+        "job.edit",
+        json!({ "patch": [{ "op": "replace", "path": "/meta/name", "value": "changed" }] }),
+    )
+    .unwrap();
+    let e = r.invoke(&mut ctx, "job.close", json!({})).unwrap_err();
+    assert_eq!(e.code, code::UNSAVED_CHANGES);
+    assert!(
+        r.invoke(&mut ctx, "job.get", json!({})).is_ok(),
+        "still open"
+    );
+    let v = r
+        .invoke(&mut ctx, "job.close", json!({ "discard": true }))
+        .unwrap();
+    assert_eq!(v["value"]["closed"], json!(true));
+    assert_eq!(v["diagnostics"][0]["code"], json!(code::UNSAVED_CHANGES));
+    assert_eq!(v["diagnostics"][0]["severity"], json!("warning"));
+    // The file is untouched; nothing is open to guard the next open.
+    assert_eq!(
+        host.0.borrow().get(JOB_PATH).cloned(),
+        Some(text.into_bytes())
+    );
+    r.invoke(&mut ctx, "job.open", json!({ "path": JOB_PATH }))
+        .unwrap();
+}
