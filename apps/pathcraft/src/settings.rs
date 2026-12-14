@@ -88,6 +88,22 @@ impl Settings for ConfigStore {
         ))
     }
 
+    fn rename(&mut self, from: &str, to: &str) -> Result<(), String> {
+        let (from, to) = (self.path(from)?, self.path(to)?);
+        if !Path::new(&from).is_file() {
+            return Err(format!("{from}: the file is not there"));
+        }
+        // Never over a file that is there (the caller picks a free name).
+        if Path::new(&to).exists() {
+            return Err(format!("{to}: there is a file of that name already"));
+        }
+        std::fs::rename(&from, &to).map_err(|e| format!("{from}: {e}"))
+    }
+
+    fn folder(&self) -> Option<String> {
+        self.dir.to_str().map(str::to_owned)
+    }
+
     /// A built-in example is there whenever its file is in the binary.
     fn exists(&self, path: &str) -> bool {
         match path.strip_prefix(pathcraft_mcp::library::BUILTIN) {

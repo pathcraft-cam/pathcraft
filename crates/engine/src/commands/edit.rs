@@ -267,6 +267,11 @@ pub struct NewParams {
     /// True: replace an open job even if it has unsaved edits. Default: false.
     #[serde(default)]
     pub discard: bool,
+    /// The tool libraries the job uses (D119), in the user's order: names, no tools (a tool
+    /// comes into the job as its own copy). Each must be a library the front end loaded, when
+    /// it loaded any. Default: none.
+    #[serde(default)]
+    pub libraries: Vec<String>,
 }
 
 impl Command for New {
@@ -281,9 +286,14 @@ impl Command for New {
                    built-in example, use `job.open`. The job has no tools, parts or setups yet; \
                    add them with `job.edit` and `op.add`. Returns the job as `job.get` does. It \
                    replaces the open job and its history.\n\n\
+                   `libraries` names the tool libraries the job uses (D119; `tools.list` lists \
+                   them): the job's `libraries`, names only, so the job still has no tools.\n\n\
                    Errors: `invalid_job` when `machine` is not an id of the machine library \
-                   (`machine.list` lists them); `unsaved_changes` when the open job has unsaved \
-                   edits: save them with `job.save`, or pass `discard: true` to drop them."
+                   (`machine.list` lists them) or a library name is not one a job can hold \
+                   (empty, too long, listed twice, too many); `invalid_params` when a library \
+                   is not one of the libraries loaded here; `unsaved_changes` when the open job \
+                   has unsaved edits: save them with `job.save`, or pass `discard: true` to \
+                   drop them."
                 .into(),
             read_only: true,
             examples: vec![
@@ -292,6 +302,24 @@ impl Command for New {
                     before: vec![],
                     params: json!({ "machine": "generic-grbl-300x300", "name": "bracket" }),
                     expect: Expect::Ok(None),
+                },
+                Example {
+                    title: "A new job that uses two tool libraries".into(),
+                    before: vec![],
+                    params: json!({
+                        "machine": "generic-grbl-300x300",
+                        "libraries": ["Shop", "Router bits"]
+                    }),
+                    expect: Expect::Ok(None),
+                },
+                Example {
+                    title: "A library name listed twice".into(),
+                    before: vec![],
+                    params: json!({
+                        "machine": "generic-grbl-300x300",
+                        "libraries": ["Shop", "Shop"]
+                    }),
+                    expect: Expect::Error(code::INVALID_JOB.into()),
                 },
                 Example {
                     title: "A machine that is not in the library".into(),
@@ -305,20 +333,44 @@ impl Command for New {
 
     fn run(ctx: &mut Ctx, p: NewParams) -> Result<Output<JobView>, CommandError> {
         guard_unsaved(ctx, p.discard)?;
-        let v = json!({
+        // A library the front end did not load is no library here; a name is never dropped.
+        if !ctx.tool_libraries.is_empty()
+            && let Some((i, name)) = p
+                .libraries
+                .iter()
+                .enumerate()
+                .find(|(_, n)| !ctx.tool_libraries.iter().any(|l| &l.name == *n))
+        {
+            let known: Vec<&str> = ctx.tool_libraries.iter().map(|l| l.name.as_str()).collect();
+            return Err(CommandError::new(
+                code::INVALID_PARAMS,
+                format!(
+                    "`{name}` is not one of the tool libraries here ({}); tools.list lists them",
+                    known.join(", ")
+                ),
+            )
+            .at(param(&format!("/libraries/{i}"))));
+        }
+        let mut v = json!({
             "schema": JOB_SCHEMA,
             "meta": { "name": p.name },
             "machine": { "ref": { "id": p.machine } },
             "tools": [], "parts": [], "setups": [],
         });
+        if !p.libraries.is_empty() {
+            v["libraries"] = json!(p.libraries);
+        }
         let job = validate(ctx, &v, "").map_err(|mut e| {
             for d in &mut e.diagnostics {
-                if d.location
-                    == Some(Location::Job {
-                        pointer: "/machine/ref/id".into(),
-                    })
-                {
-                    d.location = Some(param("/machine"));
+                match &d.location {
+                    Some(Location::Job { pointer }) if pointer == "/machine/ref/id" => {
+                        d.location = Some(param("/machine"));
+                    }
+                    // A library name's problem is the param's.
+                    Some(Location::Job { pointer }) if pointer.starts_with("/libraries") => {
+                        d.location = Some(param(pointer));
+                    }
+                    _ => {}
                 }
             }
             e.location = e.diagnostics.first().and_then(|d| d.location.clone());

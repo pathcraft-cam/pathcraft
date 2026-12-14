@@ -438,3 +438,53 @@ fn the_loaded_libraries_are_listed_read_and_synced_from() {
     .unwrap();
     assert_eq!(v["value"]["missing"], json!(["Shop"]));
 }
+
+/// M2i.9: `job.new`'s `libraries` become the job's `libraries`, names only (no tool comes in);
+/// a name that is not a library loaded here is refused, never dropped; a name a job cannot
+/// hold is refused at the param.
+#[test]
+fn job_new_takes_the_libraries_the_job_uses() {
+    let new = |ctx: &mut Ctx, libraries: Value| {
+        invoke(
+            ctx,
+            "job.new",
+            json!({ "machine": "generic-grbl-300x300", "libraries": libraries, "discard": true }),
+        )
+    };
+    // No libraries loaded (the desktop app checks its own): the names are taken.
+    let mut ctx = ctx_with(&[]);
+    let v = new(&mut ctx, json!(["Shop", "Router bits"])).expect("job.new");
+    let job = &invoke(&mut ctx, "job.get", json!({})).expect("job.get")["value"]["job"];
+    assert_eq!(job["libraries"], json!(["Shop", "Router bits"]), "{v}");
+    assert_eq!(job["tools"], json!([]));
+    // Without them: no `libraries`, the same tools.
+    new(&mut ctx, json!([])).expect("job.new");
+    let plain = &invoke(&mut ctx, "job.get", json!({})).expect("job.get")["value"]["job"];
+    assert!(plain.get("libraries").is_none(), "{plain}");
+    assert_eq!(plain["tools"], job["tools"]);
+    // A name twice, or an empty one: the job's rule, at the param.
+    for bad in [json!(["Shop", "Shop"]), json!([""])] {
+        let e = new(&mut ctx, bad.clone()).expect_err("refused");
+        assert_eq!(e.code, code::INVALID_JOB, "{bad}");
+        assert!(
+            matches!(&e.location, Some(crate::Location::Param { pointer }) if pointer.starts_with("/libraries/")),
+            "{bad}: {e:?}"
+        );
+    }
+    // Libraries loaded here (CLI, MCP): one that is not among them is refused, by name.
+    let file = |name: &str| LibraryFile {
+        source: format!("tool-libraries/{name}.json"),
+        bytes: Ok(library(name, vec![]).to_string().into_bytes()),
+    };
+    ctx.tool_libraries = assemble(vec![file("Shop")]).libraries;
+    new(&mut ctx, json!(["Shop"])).expect("a loaded library");
+    let e = new(&mut ctx, json!(["Shop", "Lathe"])).expect_err("unknown");
+    assert_eq!(e.code, code::INVALID_PARAMS);
+    assert!(e.message.contains("`Lathe`"), "{}", e.message);
+    assert_eq!(
+        e.location,
+        Some(crate::Location::Param {
+            pointer: "/libraries/1".into()
+        })
+    );
+}
