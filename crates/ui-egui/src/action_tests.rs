@@ -833,7 +833,19 @@ const START_SCREEN: [StartScript; 10] = [
         s.click(crate::prefs::PREFERENCES);
         s.click(crate::prefs::CANCEL);
         s.click(crate::prefs::PREFERENCES);
+        // The Tool libraries group's *Add library* runs tools.check on the new library's file.
+        s.click(&crate::prefs::groups::group_label(
+            crate::prefs::groups::Group::ToolLibraries,
+        ));
+        s.type_into(crate::prefs::groups::NEW_LIBRARY, "Bench");
+        s.click(crate::prefs::groups::ADD_LIBRARY);
+        s.click(&crate::prefs::groups::group_label(
+            crate::prefs::groups::Group::Machines,
+        ));
         s.choose(crate::prefs::MACHINE, PREFS_MACHINE);
+        s.click(&crate::prefs::groups::group_label(
+            crate::prefs::groups::Group::Files,
+        ));
         d.pick("/w");
         s.click(crate::prefs::CHOOSE_JOBS);
         s.click(crate::prefs::CLEAR_JOBS);

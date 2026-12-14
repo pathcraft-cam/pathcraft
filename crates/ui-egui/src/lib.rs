@@ -578,6 +578,8 @@ impl Shell {
         self.load_layout();
         // The user's tool libraries (M2i.6), or the demo tools of a fresh installation.
         self.reload_libraries();
+        // A default tool library of a new job that is not one here (M2i.9).
+        self.check_default_libraries();
         // The jobs a PathCraft that did not close left written aside (M2i.10).
         self.load_autosave();
     }

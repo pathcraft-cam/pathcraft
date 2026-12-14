@@ -2119,7 +2119,8 @@ used: GTK is LGPL and links a C library at build time, which the Linux build nee
 failure (shown, rule 2) from a cancel. Settings live in `$PATHCRAFT_CONFIG_DIR`, else the platform's
 configuration directory; `recent.json` (`pathcraft.recent/1`), the tool libraries of `tool-libraries/`, `ui.json` and
 `prefs.json` (`pathcraft.prefs/1`, the Preferences: tooltips, display units, the defaults of a new
-job and of new operations, the folders the dialogs start in; `prefs.rs`) are the app's own files, and a malformed one is a
+job (its tool libraries among them) and of new operations, the order the tool libraries are listed
+in, the folders the dialogs start in; in groups with a search, `prefs.rs`, `prefs/groups.rs`) are the app's own files, and a malformed one is a
 start-up notice, never a panic. **A preference never changes a program** (D120, the owner, 2026-12-13): it
 changes how the app behaves and what it shows, and it may set a default that a new job or operation
 starts with, which is then the job's own value; how a job becomes G-code is the job's and the

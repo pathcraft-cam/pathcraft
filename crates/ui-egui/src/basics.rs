@@ -162,10 +162,15 @@ impl Shell {
         if self.ws.new_machine.is_empty() || self.ask_first(Replace::NewJob) {
             return;
         }
-        let p = json!({
+        let mut p = json!({
             "machine": self.ws.new_machine,
             "discard": self.ws.discard,
         });
+        // The Preferences' default tool libraries (M2i.9): names, never tools.
+        let libraries = self.new_job_libraries();
+        if !libraries.is_empty() {
+            p["libraries"] = json!(libraries);
+        }
         self.open_job("job.new", p);
     }
 

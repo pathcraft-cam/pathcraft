@@ -1,5 +1,6 @@
 //! M2c.4: the Preferences.
 
+use super::groups::Group;
 use super::*;
 use crate::harness::FakeDialog;
 use crate::harness::Harness;
@@ -32,6 +33,7 @@ fn every_pref() -> Prefs {
         parts_folder: Some("/home/u/parts".to_owned()),
         autosave_minutes: 10,
         new_op: OpDefaults::default(),
+        ..Prefs::default()
     }
 }
 
@@ -329,7 +331,9 @@ fn the_dialog_applies_on_apply_and_drops_on_cancel() {
     let mut s = f.script();
     s.click(PREFERENCES);
     assert!(s.shell().prefs_open());
+    s.click(&groups::group_label(Group::Appearance));
     s.choose(TOOLTIPS, Tooltips::AtOnce.text());
+    s.click(&groups::group_label(Group::Machines));
     s.choose(MACHINE, LINUXCNC);
     s.click(CANCEL);
     assert!(!s.shell().prefs_open());
@@ -340,14 +344,18 @@ fn the_dialog_applies_on_apply_and_drops_on_cancel() {
         crate::harness::Queryable::query_by_label(&*s.h, MATERIAL_NAME).map(|_| ()),
         None
     );
+    s.click(&groups::group_label(Group::Appearance));
     s.choose(TOOLTIPS, Tooltips::AtOnce.text());
     s.click(HINTS);
+    s.click(&groups::group_label(Group::Machines));
     s.choose(MACHINE, LINUXCNC);
+    s.click(&groups::group_label(Group::NewJobs));
     s.choose(MATERIAL, "Plastic");
     // A plastic's kind is optional (M2h.2): Apply does not wait for it.
     assert!(!s.h.get_by_label(APPLY).accesskit_node().is_disabled());
     s.type_into(MATERIAL_NAME, "PMMA");
     assert!(!s.h.get_by_label(APPLY).accesskit_node().is_disabled());
+    s.click(&groups::group_label(Group::General));
     s.choose(AUTOSAVE, "Every 15 minutes");
     s.click(APPLY);
     assert!(!s.shell().prefs_open());
@@ -361,6 +369,7 @@ fn the_dialog_applies_on_apply_and_drops_on_cancel() {
         parts_folder: None,
         autosave_minutes: 15,
         new_op: OpDefaults::default(),
+        ..Prefs::default()
     };
     assert_eq!(s.shell().prefs(), &expect);
     assert_eq!(s.h.ctx.global_style().interaction.tooltip_delay, 0.0);
@@ -393,6 +402,7 @@ fn hidden_hints_leave_the_fields() {
     assert!(s.h.query_by_label(HINT).is_none(), "a hint under the field");
     assert!(crate::harness::description(s.h, FIELD).starts_with(HINT));
     s.click(PREFERENCES);
+    s.click(&groups::group_label(Group::Appearance));
     s.click(HINTS);
     s.click(APPLY);
     assert!(!crate::harness::description(s.h, FIELD).contains(HINT));
@@ -408,6 +418,7 @@ fn the_folders_start_the_file_dialogs() {
     let dialog = f.dialog.clone();
     let mut s = f.script();
     s.click(PREFERENCES);
+    s.click(&groups::group_label(Group::Files));
     dialog.pick("/w/jobs");
     s.click(CHOOSE_JOBS);
     dialog.pick("relative/parts");
@@ -440,6 +451,7 @@ fn the_folders_start_the_file_dialogs() {
     }
     // Choose… starts in the folder set; Clear sets none.
     s.click(PREFERENCES);
+    s.click(&groups::group_label(Group::Files));
     s.click(CHOOSE_PARTS);
     assert_eq!(
         dialog.folders_asked.borrow()[3].directory.as_deref(),
@@ -476,6 +488,7 @@ fn ctrl_comma_opens_the_dialog_when_not_typing() {
     assert!(s.shell().prefs_open());
     s.key("collapse", Modifiers::COMMAND, Key::B);
     assert!(!s.shell().is_collapsed(crate::panels::Pane::Tree));
+    s.click(&groups::group_label(Group::Appearance));
     s.choose(TOOLTIPS, Tooltips::Long.text());
     s.key("Escape", Modifiers::NONE, Key::Escape);
     assert!(!s.shell().prefs_open());
@@ -497,6 +510,7 @@ fn preferences_that_cannot_be_stored_are_a_warning() {
     *f.settings.fail.borrow_mut() = Some("disk full".to_owned());
     let mut s = f.script();
     s.click(PREFERENCES);
+    s.click(&groups::group_label(Group::Appearance));
     s.choose(TOOLTIPS, Tooltips::Long.text());
     s.click(APPLY);
     assert_eq!(s.shell().prefs().tooltips, Tooltips::Long);
@@ -514,7 +528,9 @@ fn preferences_that_cannot_be_stored_are_a_warning() {
     s.click(PREFERENCES);
     s.h.get_by_label_contains("No settings store here");
     // Without a file dialog the folders cannot be chosen.
+    s.click(&groups::group_label(Group::Files));
     assert!(s.h.get_by_label(CHOOSE_JOBS).accesskit_node().is_disabled());
+    s.click(&groups::group_label(Group::Machines));
     s.choose(MACHINE, LINUXCNC);
     s.click(APPLY);
     s.click("New job");
@@ -571,12 +587,14 @@ fn unknown_display_units_are_reported() {
     assert_eq!(f.h.state().units(), Units::Mm);
     let mut s = f.script();
     s.click(PREFERENCES);
+    s.click(&groups::group_label(Group::Units));
     s.h.get_by_label_contains("The stored display units value (`units`) is \"furlong\"");
     // Applied as they are (mm), the units are written over the unknown ones.
     s.click(APPLY);
     assert_eq!(f.stored().map(|p| p.units), Some(Units::Mm));
     let mut s = f.script();
     s.click(PREFERENCES);
+    s.click(&groups::group_label(Group::Units));
     s.choose(UNITS, "Inches");
     s.click(APPLY);
     assert_eq!(s.shell().units(), Units::Inch);

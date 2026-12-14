@@ -55,7 +55,11 @@ use serde_json::Value;
 use serde_json::json;
 use std::path::Path;
 
+pub mod groups;
 pub mod new_op;
+use groups::Filter;
+use groups::Group;
+use groups::LibraryAction;
 use new_op::OpDefaults;
 use new_op::OpDraft;
 
@@ -291,6 +295,24 @@ fn valid_folder(s: &str) -> bool {
         && !s.chars().any(char::is_control)
 }
 
+/// A list of tool library names as the preferences keep them: at most as many as a job
+/// lists, each a name a library can have, none twice.
+fn library_names(x: &Value) -> Option<Vec<String>> {
+    let list = x.as_array()?;
+    if list.len() > pathcraft_engine::libraries::MAX_LIBRARY_FILES {
+        return None;
+    }
+    let mut names: Vec<String> = Vec::new();
+    for n in list {
+        let n = n.as_str().filter(|n| valid_name(n))?.trim().to_owned();
+        if names.contains(&n) {
+            return None;
+        }
+        names.push(n);
+    }
+    Some(names)
+}
+
 /// The preferences, as [`PREFS_NAME`] keeps them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Prefs {
@@ -311,6 +333,10 @@ pub struct Prefs {
     pub autosave_minutes: u32,
     /// What a new operation's editor starts with (M2i.11).
     pub new_op: OpDefaults,
+    /// The order the app lists the tool libraries in, by name (M2i.9; the others after them).
+    pub library_order: Vec<String>,
+    /// The tool libraries a new job uses, by name (M2i.9; its `libraries`, never its tools).
+    pub libraries: Vec<String>,
 }
 
 impl Default for Prefs {
@@ -325,6 +351,8 @@ impl Default for Prefs {
             parts_folder: None,
             autosave_minutes: DEFAULT_AUTOSAVE_MINUTES,
             new_op: OpDefaults::default(),
+            library_order: Vec::new(),
+            libraries: Vec::new(),
         }
     }
 }
@@ -347,6 +375,9 @@ impl Prefs {
         if let Some(m) = &self.material {
             new_job.insert("material".into(), m.to_value());
         }
+        if !self.libraries.is_empty() {
+            new_job.insert("libraries".into(), json!(self.libraries));
+        }
         if !new_job.is_empty() {
             v["new_job"] = Value::Object(new_job);
         }
@@ -365,6 +396,9 @@ impl Prefs {
         }
         if self.autosave_minutes != DEFAULT_AUTOSAVE_MINUTES {
             v["autosave_minutes"] = json!(self.autosave_minutes);
+        }
+        if !self.library_order.is_empty() {
+            v["tool_libraries"] = json!({ "order": self.library_order });
         }
         let mut s = serde_json::to_string_pretty(&v).unwrap_or_default();
         s.push('\n');
@@ -448,7 +482,29 @@ impl Prefs {
                 None
             }
         };
+        if let Some(o) = section("tool_libraries", &mut problems)
+            && let Some(x) = o.get("order")
+        {
+            match library_names(x) {
+                Some(names) => prefs.library_order = names,
+                None => problems.push(format!(
+                    "the preferences' order of the tool libraries is {}, not a list of library \
+                     names; they are listed by file",
+                    shown(x)
+                )),
+            }
+        }
         if let Some(new_job) = section("new_job", &mut problems) {
+            if let Some(x) = new_job.get("libraries") {
+                match library_names(x) {
+                    Some(names) => prefs.libraries = names,
+                    None => problems.push(format!(
+                        "the preferences' default tool libraries of a new job are {}, not a \
+                         list of library names; a new job uses none",
+                        shown(x)
+                    )),
+                }
+            }
             if let Some(x) = new_job.get("machine") {
                 match x.as_str().filter(|s| valid_name(s)) {
                     Some(m) => prefs.machine = Some(m.trim().to_owned()),
@@ -563,6 +619,20 @@ struct Draft {
     op: OpDraft,
     /// Why the last folder choice was not taken.
     error: Option<String>,
+    /// The group shown (M2i.9).
+    group: Group,
+    /// The search.
+    search: String,
+    /// The libraries in the order shown, by name.
+    lib_order: Vec<String>,
+    /// Their order without a preference (by file): an order that is this one is not stored.
+    file_order: Vec<String>,
+    /// The libraries a new job uses, by name.
+    new_job_libraries: Vec<String>,
+    /// The name typed for *Add library*.
+    new_library: String,
+    /// The library whose removal waits for its confirmation.
+    confirm_remove: Option<String>,
 }
 
 impl Draft {
@@ -589,6 +659,13 @@ impl Draft {
             autosave_minutes: p.autosave_minutes,
             op: OpDraft::of(&p.new_op, p.units),
             error: None,
+            group: Group::default(),
+            search: String::new(),
+            lib_order: p.library_order.clone(),
+            file_order: Vec::new(),
+            new_job_libraries: p.libraries.clone(),
+            new_library: String::new(),
+            confirm_remove: None,
         }
     }
 
@@ -613,6 +690,19 @@ impl Draft {
             parts_folder: self.parts_folder.clone(),
             autosave_minutes: self.autosave_minutes,
             new_op: self.op.read(self.units)?,
+            // An order that is the files' needs no preference.
+            library_order: if self.lib_order == self.file_order {
+                Vec::new()
+            } else {
+                self.lib_order.clone()
+            },
+            // In the order the libraries are listed.
+            libraries: self
+                .lib_order
+                .iter()
+                .filter(|n| self.new_job_libraries.contains(n))
+                .cloned()
+                .collect(),
         })
     }
 }
@@ -629,6 +719,8 @@ pub(crate) struct PrefsState {
     /// Why the stored display units were not taken (an unknown value), shown under the
     /// dialog's choice until units are applied.
     pub units_problem: Option<String>,
+    /// The rows the dialog drew last frame, by label (M2i.9, for the tests).
+    pub drawn: Vec<&'static str>,
 }
 
 /// Which folder of the preferences.
@@ -639,11 +731,12 @@ enum Folder {
 }
 
 /// What the dialog's user did this frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Answer {
     Apply,
     Cancel,
     Choose(Folder),
+    Library(LibraryAction),
 }
 
 impl Shell {
@@ -661,7 +754,14 @@ impl Shell {
     /// force.
     pub(crate) fn open_prefs(&mut self) {
         if self.prefs.draft.is_none() {
-            self.prefs.draft = Some(Draft::of(&self.prefs.prefs));
+            let mut d = Draft::of(&self.prefs.prefs);
+            d.lib_order = self
+                .ordered_libraries()
+                .iter()
+                .map(|l| l.name.clone())
+                .collect();
+            d.file_order = self.libraries().iter().map(|l| l.name.clone()).collect();
+            self.prefs.draft = Some(d);
         }
         self.repaint = true;
     }
@@ -862,17 +962,31 @@ impl Shell {
     }
 
     /// The Preferences dialog, while it is open (a modal: nothing behind it takes clicks or
-    /// keys).
+    /// keys): the search, the groups and the chosen group's rows (M2i.9, [`groups`]).
     pub(crate) fn prefs_ui(&mut self, ctx: &egui::Context) {
         let Some(mut draft) = self.prefs.draft.clone() else {
             return;
         };
-        let ids = self.machine_ids();
+        let machines = self.ws.machines.clone();
         let dialog = self.dialog_ready();
         let kept = self.files.settings.is_some();
+        let config = self.files.settings.as_ref().and_then(|s| s.folder());
+        let libraries: Vec<groups::LibraryRow> = self
+            .libraries()
+            .iter()
+            .map(|l| groups::LibraryRow {
+                name: l.name.clone(),
+                tools: l.tools.len(),
+                file: l.file.clone(),
+            })
+            .collect();
         let units_problem = self.prefs.units_problem.clone();
         let blocked = self.units_blocked(draft.units);
         let mut answer = None;
+        let mut drawn = Vec::new();
+        let width = 760.0f32.min(ctx.content_rect().width() - 64.0).max(320.0);
+        // One height for every group, so the dialog keeps its size and place as groups change.
+        let height = (ctx.content_rect().height() - 260.0).clamp(160.0, 520.0);
         let modal = egui::Modal::new(egui::Id::unique("prefs_dialog"))
             .frame(
                 egui::Frame::new()
@@ -882,23 +996,100 @@ impl Shell {
                     .inner_margin(egui::Margin::same(theme::space::L as i8)),
             )
             .show(ctx, |ui| {
-                ui.set_width(460.0f32.min(ctx.content_rect().width() - 64.0).max(240.0));
+                ui.set_width(width);
                 // What the dialog is for, in the heading's tooltip (M2d.3).
                 theme::heading(ui, "Preferences").on_hover_text(
                     "How PathCraft behaves between jobs. Nothing changes in the open job; Apply \
                      preferences applies them.",
                 );
                 ui.add_space(theme::space::S);
-                let before = draft.units;
-                units_group(ui, &mut draft, units_problem.as_deref());
-                if draft.units != before {
-                    draft.op.convert(before, draft.units);
+                theme::text_edit(
+                    ui,
+                    &mut draft.search,
+                    groups::SEARCH,
+                    "Search preferences",
+                    width,
+                );
+                ui.add_space(theme::space::S);
+                let shown = groups::groups_matching(&draft.search);
+                if !shown.contains(&draft.group)
+                    && let Some(g) = shown.first()
+                {
+                    draft.group = *g;
                 }
-                tooltips_group(ui, &mut draft);
-                new_job_group(ui, &mut draft, &ids);
-                new_op_group(ui, &mut draft);
-                answer = folders_group(ui, &mut draft, dialog).or(answer);
-                autosave_group(ui, &mut draft);
+                if shown.is_empty() {
+                    ui.allocate_ui(egui::vec2(width, height), |ui| {
+                        ui.set_min_size(egui::vec2(width, height));
+                        ui.weak(groups::NO_MATCH);
+                    });
+                } else {
+                    ui.horizontal_top(|ui| {
+                        groups::group_list(ui, &shown, &mut draft.group);
+                        // A separator of the group area's height: one that spans what is
+                        // available would grow the modal every frame.
+                        ui.add_sized([8.0, height], egui::Separator::default().vertical());
+                        ui.vertical(|ui| {
+                            ui.set_min_height(height);
+                            egui::ScrollArea::vertical()
+                                .id_salt("prefs_group")
+                                .min_scrolled_height(height)
+                                .max_height(height)
+                                .show(ui, |ui| {
+                                    let search = draft.search.clone();
+                                    let mut f = Filter::new(&search, &mut drawn);
+                                    let group = draft.group;
+                                    groups::heading(ui, group);
+                                    match group {
+                                        Group::General => general_rows(ui, &mut f, &mut draft),
+                                        Group::Appearance => {
+                                            appearance_rows(ui, &mut f, &mut draft)
+                                        }
+                                        Group::Units => {
+                                            let before = draft.units;
+                                            units_rows(
+                                                ui,
+                                                &mut f,
+                                                &mut draft,
+                                                units_problem.as_deref(),
+                                            );
+                                            if draft.units != before {
+                                                draft.op.convert(before, draft.units);
+                                            }
+                                        }
+                                        Group::NewJobs => {
+                                            new_job_rows(ui, &mut f, &mut draft);
+                                            new_op_rows(ui, &mut f, &mut draft);
+                                        }
+                                        Group::ToolLibraries => {
+                                            if let Some(a) = groups::libraries_ui(
+                                                ui,
+                                                &mut f,
+                                                &mut draft,
+                                                &libraries,
+                                                config.as_deref(),
+                                            ) {
+                                                answer = Some(Answer::Library(a));
+                                            }
+                                        }
+                                        Group::Machines => {
+                                            machine_rows(ui, &mut f, &mut draft, &machines)
+                                        }
+                                        Group::Files => {
+                                            if let Some(a) = folder_rows(
+                                                ui,
+                                                &mut f,
+                                                &mut draft,
+                                                dialog,
+                                                config.as_deref(),
+                                            ) {
+                                                answer = Some(a);
+                                            }
+                                        }
+                                    }
+                                });
+                        });
+                    });
+                }
                 if let Some(e) = &draft.error {
                     theme::status(ui, theme::Severity::Error, e);
                 }
@@ -943,6 +1134,7 @@ impl Shell {
         if answer.is_none() && modal.should_close() {
             answer = Some(Answer::Cancel);
         }
+        self.prefs.drawn = drawn;
         self.prefs.draft = Some(draft.clone());
         match answer {
             None => {}
@@ -960,6 +1152,102 @@ impl Shell {
                 self.choose_folder(which);
                 self.repaint = true;
             }
+            Some(Answer::Library(a)) => {
+                self.library_action(a);
+                self.repaint = true;
+            }
+        }
+    }
+
+    /// What the *Tool libraries* group asked: a library added or removed at once (the
+    /// dialog's order follows), a folder shown in the file manager.
+    fn library_action(&mut self, a: LibraryAction) {
+        match a {
+            LibraryAction::Add(name) => {
+                if self.add_library(&name)
+                    && let Some(d) = self.prefs.draft.as_mut()
+                    && !d.lib_order.contains(&name)
+                {
+                    d.lib_order.push(name);
+                }
+                let files: Vec<String> = self.libraries().iter().map(|l| l.name.clone()).collect();
+                if let Some(d) = self.prefs.draft.as_mut() {
+                    d.file_order = files;
+                }
+            }
+            LibraryAction::Remove(name) => {
+                if self.remove_library(&name)
+                    && let Some(d) = self.prefs.draft.as_mut()
+                {
+                    d.lib_order.retain(|n| n != &name);
+                    d.file_order.retain(|n| n != &name);
+                    d.new_job_libraries.retain(|n| n != &name);
+                }
+            }
+            LibraryAction::OpenFolder(dir) => {
+                let shown = match self.files.folders.as_mut() {
+                    Some(f) => f.show_folder(&dir),
+                    None => Err("no file manager is available here".to_owned()),
+                };
+                if let Err(e) = shown {
+                    self.msgs.push(
+                        Severity::Error,
+                        code::SHOW_FOLDER_FAILED,
+                        format!("{dir}: the folder cannot be shown: {e}"),
+                        None,
+                        None,
+                    );
+                }
+            }
+        }
+    }
+
+    /// The tool libraries in the Preferences' order (M2i.9): those it names, then the others
+    /// as they are listed (by file).
+    pub fn ordered_libraries(&self) -> Vec<&crate::libraries::LibraryView> {
+        let all = self.libraries();
+        let mut out: Vec<&crate::libraries::LibraryView> = self
+            .prefs
+            .prefs
+            .library_order
+            .iter()
+            .filter_map(|n| all.iter().find(|l| &l.name == n))
+            .collect();
+        for l in all {
+            if !out.iter().any(|o| o.name == l.name) {
+                out.push(l);
+            }
+        }
+        out
+    }
+
+    /// The `libraries` a new job starts with (M2i.9): the Preferences' defaults that are
+    /// libraries here, in the libraries' order. A default that is not is a start-up notice
+    /// ([`Shell::check_default_libraries`]) and is left out.
+    pub(crate) fn new_job_libraries(&self) -> Vec<String> {
+        self.ordered_libraries()
+            .into_iter()
+            .filter(|l| self.prefs.prefs.libraries.contains(&l.name))
+            .map(|l| l.name.clone())
+            .collect()
+    }
+
+    /// At start, once the libraries are read: a default library of a new job that is not one
+    /// here is a notice (a new job starts without it).
+    pub(crate) fn check_default_libraries(&mut self) {
+        let missing: Vec<String> = self
+            .prefs
+            .prefs
+            .libraries
+            .iter()
+            .filter(|n| self.library(n).is_none())
+            .cloned()
+            .collect();
+        for name in missing {
+            self.notice(format!(
+                "the default tool library `{name}` of a new job is not one of your tool \
+                 libraries; a new job starts without it until the default is changed"
+            ));
         }
     }
 }
@@ -990,28 +1278,26 @@ fn choice(ui: &mut Ui, label: &str, options: &[(String, String)], chosen: &mut S
     });
 }
 
-fn units_group(ui: &mut Ui, draft: &mut Draft, problem: Option<&str>) {
-    let about = "Lengths and feeds in the editors, the status bar, the job tree and the 3D view; \
-                 the job, its commands and its G-code stay in mm, and the program's units are \
-                 the machine's.";
-    theme::group_about(ui, Some(Icon::Info), "Units", Some(about), |ui| {
-        let options: Vec<(String, String)> = Units::ALL
-            .iter()
-            .map(|u| (u.key().to_owned(), u.text().to_owned()))
-            .collect();
-        let mut key = draft.units.key().to_owned();
-        choice(ui, UNITS, &options, &mut key);
-        if let Some(u) = Units::of_key(&key) {
-            draft.units = u;
-        }
-        if let Some(p) = problem {
-            theme::status(ui, theme::Severity::Error, p);
-        }
-    });
+fn units_rows(ui: &mut Ui, f: &mut Filter<'_>, draft: &mut Draft, problem: Option<&str>) {
+    if !f.show(UNITS) {
+        return;
+    }
+    let options: Vec<(String, String)> = Units::ALL
+        .iter()
+        .map(|u| (u.key().to_owned(), u.text().to_owned()))
+        .collect();
+    let mut key = draft.units.key().to_owned();
+    choice(ui, UNITS, &options, &mut key);
+    if let Some(u) = Units::of_key(&key) {
+        draft.units = u;
+    }
+    if let Some(p) = problem {
+        theme::status(ui, theme::Severity::Error, p);
+    }
 }
 
-fn tooltips_group(ui: &mut Ui, draft: &mut Draft) {
-    theme::group_with(ui, Some(Icon::Info), "Tooltips and hints", |ui| {
+fn appearance_rows(ui: &mut Ui, f: &mut Filter<'_>, draft: &mut Draft) {
+    if f.show(TOOLTIPS) {
         let options: Vec<(String, String)> = Tooltips::ALL
             .iter()
             .map(|t| (t.key().to_owned(), t.text().to_owned()))
@@ -1021,6 +1307,8 @@ fn tooltips_group(ui: &mut Ui, draft: &mut Draft) {
         if let Some(t) = Tooltips::of_key(&key) {
             draft.tooltips = t;
         }
+    }
+    if f.show(HINTS) {
         theme::field_row(
             ui,
             theme::FieldRow::new(HINTS)
@@ -1033,65 +1321,75 @@ fn tooltips_group(ui: &mut Ui, draft: &mut Draft) {
                 });
             },
         );
-    });
+    }
 }
 
-fn new_job_group(ui: &mut Ui, draft: &mut Draft, ids: &[String]) {
-    let about = "New job starts a job for the default machine; a new setup's editor starts with \
-                 the default material.";
-    theme::group_about(ui, Some(Icon::NewJob), "New jobs", Some(about), |ui| {
+fn machine_rows(ui: &mut Ui, f: &mut Filter<'_>, draft: &mut Draft, machines: &[Value]) {
+    if f.show(MACHINE) {
+        let ids: Vec<String> = machines
+            .iter()
+            .filter_map(|m| m["id"].as_str().map(str::to_owned))
+            .collect();
         let first = ids.first().map(String::as_str).unwrap_or("none");
         let mut options = vec![(String::new(), format!("{FIRST_MACHINE} ({first})"))];
         options.extend(ids.iter().map(|id| (id.clone(), id.clone())));
         choice(ui, MACHINE, &options, &mut draft.machine);
-        let mut options = vec![(String::new(), NO_MATERIAL.to_owned())];
-        options.extend(
-            StockMaterial::KEYS
-                .iter()
-                .map(|k| ((*k).to_owned(), crate::labels::MATERIAL.text(k).to_owned())),
-        );
-        choice(ui, MATERIAL, &options, &mut draft.material);
-        if matches!(draft.material.as_str(), "plastic" | "wood" | "other") {
-            // A plastic's or a wood's kind is optional (M2h.2); another material needs a name.
-            let other = draft.material == "other";
-            let hint = if other {
-                "The material's name, as the tool presets name it"
-            } else {
-                "Its kind, as the tool presets name it: PMMA, MDF; empty for any"
-            };
-            let placeholder = if other { "required" } else { "any" };
-            theme::field_row(
-                ui,
-                theme::FieldRow::new(MATERIAL_NAME)
-                    .about(hint)
-                    .required(other),
-                |ui, w| {
-                    theme::text_edit(ui, &mut draft.material_name, MATERIAL_NAME, placeholder, w);
-                },
-            );
-        }
-    });
+    }
+    if f.show(groups::MACHINE_LIST) {
+        groups::machine_list(ui, machines);
+    }
 }
 
-fn autosave_group(ui: &mut Ui, draft: &mut Draft) {
-    let about = "A job with unsaved edits is written aside in the settings folder this often, \
-                 never over its own file; after a crash PathCraft offers to recover it.";
-    theme::group_about(ui, Some(Icon::Save), "Autosave", Some(about), |ui| {
-        let mut options: Vec<(String, String)> = AUTOSAVE_CHOICES
+fn new_job_rows(ui: &mut Ui, f: &mut Filter<'_>, draft: &mut Draft) {
+    if !f.show(MATERIAL) {
+        return;
+    }
+    let mut options = vec![(String::new(), NO_MATERIAL.to_owned())];
+    options.extend(
+        StockMaterial::KEYS
             .iter()
-            .map(|m| (m.to_string(), autosave_text(*m)))
-            .collect();
-        // A stored interval that is not one of the choices stays one.
-        if !AUTOSAVE_CHOICES.contains(&draft.autosave_minutes) {
-            let m = draft.autosave_minutes;
-            options.push((m.to_string(), autosave_text(m)));
-        }
-        let mut key = draft.autosave_minutes.to_string();
-        choice(ui, AUTOSAVE, &options, &mut key);
-        if let Ok(m) = key.parse() {
-            draft.autosave_minutes = m;
-        }
-    });
+            .map(|k| ((*k).to_owned(), crate::labels::MATERIAL.text(k).to_owned())),
+    );
+    choice(ui, MATERIAL, &options, &mut draft.material);
+    if matches!(draft.material.as_str(), "plastic" | "wood" | "other") {
+        // A plastic's or a wood's kind is optional (M2h.2); another material needs a name.
+        let other = draft.material == "other";
+        let hint = if other {
+            "The material's name, as the tool presets name it"
+        } else {
+            "Its kind, as the tool presets name it: PMMA, MDF; empty for any"
+        };
+        let placeholder = if other { "required" } else { "any" };
+        theme::field_row(
+            ui,
+            theme::FieldRow::new(MATERIAL_NAME)
+                .about(hint)
+                .required(other),
+            |ui, w| {
+                theme::text_edit(ui, &mut draft.material_name, MATERIAL_NAME, placeholder, w);
+            },
+        );
+    }
+}
+
+fn general_rows(ui: &mut Ui, f: &mut Filter<'_>, draft: &mut Draft) {
+    if !f.show(AUTOSAVE) {
+        return;
+    }
+    let mut options: Vec<(String, String)> = AUTOSAVE_CHOICES
+        .iter()
+        .map(|m| (m.to_string(), autosave_text(*m)))
+        .collect();
+    // A stored interval that is not one of the choices stays one.
+    if !AUTOSAVE_CHOICES.contains(&draft.autosave_minutes) {
+        let m = draft.autosave_minutes;
+        options.push((m.to_string(), autosave_text(m)));
+    }
+    let mut key = draft.autosave_minutes.to_string();
+    choice(ui, AUTOSAVE, &options, &mut key);
+    if let Ok(m) = key.parse() {
+        draft.autosave_minutes = m;
+    }
 }
 
 /// A number typed in a field row labelled `label`, its unit after it.
@@ -1102,137 +1400,179 @@ fn number_row(ui: &mut Ui, label: &str, unit: &str, about: &str, text: &mut Stri
     });
 }
 
-fn new_op_group(ui: &mut Ui, draft: &mut Draft) {
-    let about = "What a new operation's editor starts with, where the operation has the field; \
-                 each such field says \"from your preferences\". The job keeps the values: an \
-                 operation already in a job and its program never change with them.";
+/// The defaults of new operations (M2i.11), under the *New jobs* group.
+fn new_op_rows(ui: &mut Ui, f: &mut Filter<'_>, draft: &mut Draft) {
     let length = draft.units.length();
     let op = &mut draft.op;
-    theme::group_about(
-        ui,
-        Some(Icon::Operation),
-        "New operations",
-        Some(about),
-        |ui| {
-            let mut options = vec![(String::new(), new_op::KIND_DEFAULT.to_owned())];
-            options.extend(new_op::RetractPref::ALL.iter().map(|r| {
-                (
-                    r.key().to_owned(),
-                    crate::labels::RETRACT.text(r.key()).to_owned(),
-                )
-            }));
-            choice(ui, new_op::RETRACT, &options, &mut op.retract);
-            for (label, size_label, kind, size) in [
-                (
-                    new_op::LEAD_IN,
-                    new_op::LEAD_IN_SIZE,
-                    &mut op.lead_in,
-                    &mut op.lead_in_size,
-                ),
-                (
-                    new_op::LEAD_OUT,
-                    new_op::LEAD_OUT_SIZE,
-                    &mut op.lead_out,
-                    &mut op.lead_out_size,
-                ),
-            ] {
-                let mut options = vec![(String::new(), "None".to_owned())];
-                options.extend(
-                    ["arc", "line"]
-                        .iter()
-                        .map(|k| ((*k).to_owned(), crate::labels::LEAD.text(k).to_owned())),
-                );
-                choice(ui, label, &options, kind);
-                if !kind.is_empty() {
-                    let what = if kind == "arc" {
-                        "The tangent arc's radius"
-                    } else {
-                        "The tangent line's length"
-                    };
-                    number_row(ui, size_label, length, what, size);
-                }
-            }
-            number_row(
-                ui,
-                new_op::ALLOWANCE_XY,
-                length,
-                "Material left on the walls; empty: 0",
-                &mut op.allowance_xy,
-            );
-            number_row(
-                ui,
-                new_op::ALLOWANCE_Z,
-                length,
-                "Material left on the floors; empty: 0",
-                &mut op.allowance_z,
-            );
-            theme::field_row(
-                ui,
-                theme::FieldRow::new(new_op::STEPOVER).about(
-                    "A share of the tool diameter, for facing, pocket, Z-level roughing and raster \
+    let any = [
+        new_op::RETRACT,
+        new_op::LEAD_IN,
+        new_op::LEAD_OUT,
+        new_op::ALLOWANCE_XY,
+        new_op::ALLOWANCE_Z,
+        new_op::STEPOVER,
+    ]
+    .iter()
+    .any(|l| {
+        groups::ROWS
+            .iter()
+            .any(|r| r.label == *l && groups::matches(f.query(), r))
+    });
+    if !any {
+        return;
+    }
+    ui.add_space(theme::space::S);
+    ui.label(egui::RichText::new("New operations").strong())
+        .on_hover_text(
+            "What a new operation's editor starts with, where the operation has the field; each \
+             such field says \"from your preferences\". The job keeps the values: an operation \
+             already in a job and its program never change with them.",
+        );
+    if f.show(new_op::RETRACT) {
+        let mut options = vec![(String::new(), new_op::KIND_DEFAULT.to_owned())];
+        options.extend(new_op::RetractPref::ALL.iter().map(|r| {
+            (
+                r.key().to_owned(),
+                crate::labels::RETRACT.text(r.key()).to_owned(),
+            )
+        }));
+        choice(ui, new_op::RETRACT, &options, &mut op.retract);
+    }
+    for (label, size_label, kind, size) in [
+        (
+            new_op::LEAD_IN,
+            new_op::LEAD_IN_SIZE,
+            &mut op.lead_in,
+            &mut op.lead_in_size,
+        ),
+        (
+            new_op::LEAD_OUT,
+            new_op::LEAD_OUT_SIZE,
+            &mut op.lead_out,
+            &mut op.lead_out_size,
+        ),
+    ] {
+        if !f.show(label) {
+            continue;
+        }
+        let mut options = vec![(String::new(), "None".to_owned())];
+        options.extend(
+            ["arc", "line"]
+                .iter()
+                .map(|k| ((*k).to_owned(), crate::labels::LEAD.text(k).to_owned())),
+        );
+        choice(ui, label, &options, kind);
+        if !kind.is_empty() {
+            let what = if kind == "arc" {
+                "The tangent arc's radius"
+            } else {
+                "The tangent line's length"
+            };
+            number_row(ui, size_label, length, what, size);
+        }
+    }
+    if f.show(new_op::ALLOWANCE_XY) {
+        number_row(
+            ui,
+            new_op::ALLOWANCE_XY,
+            length,
+            "Material left on the walls; empty: 0",
+            &mut op.allowance_xy,
+        );
+    }
+    if f.show(new_op::ALLOWANCE_Z) {
+        number_row(
+            ui,
+            new_op::ALLOWANCE_Z,
+            length,
+            "Material left on the floors; empty: 0",
+            &mut op.allowance_z,
+        );
+    }
+    if f.show(new_op::STEPOVER) {
+        theme::field_row(
+            ui,
+            theme::FieldRow::new(new_op::STEPOVER).about(
+                "A share of the tool diameter, for facing, pocket, Z-level roughing and raster \
                  finishing; a tool's feed preset for the stock material goes first",
-                ),
-                |ui, w| {
-                    theme::text_edit(ui, &mut op.stepover, new_op::STEPOVER, "none", w);
-                },
-            );
-        },
-    );
+            ),
+            |ui, w| {
+                theme::text_edit(ui, &mut op.stepover, new_op::STEPOVER, "none", w);
+            },
+        );
+    }
 }
 
-/// The folders' group; the button clicked, if one was.
-fn folders_group(ui: &mut Ui, draft: &mut Draft, dialog: Result<(), &str>) -> Option<Answer> {
+/// The *Files and folders* group's rows; the button clicked, if one was.
+fn folder_rows(
+    ui: &mut Ui,
+    f: &mut Filter<'_>,
+    draft: &mut Draft,
+    dialog: Result<(), &str>,
+    config: Option<&str>,
+) -> Option<Answer> {
     let mut answer = None;
-    theme::group_with(ui, Some(Icon::Open), "Folders", |ui| {
-        let rows = [
-            (
-                Folder::Jobs,
-                "Jobs",
-                CHOOSE_JOBS,
-                CLEAR_JOBS,
-                "Open… and Save as… of a new job start here",
-            ),
-            (
-                Folder::Parts,
-                "Parts",
-                CHOOSE_PARTS,
-                CLEAR_PARTS,
-                "Import part… starts here",
-            ),
-        ];
-        for (which, label, choose, clear, what) in rows {
-            let slot = match which {
-                Folder::Jobs => &mut draft.jobs_folder,
-                Folder::Parts => &mut draft.parts_folder,
-            };
-            let shown = slot
-                .clone()
-                .unwrap_or_else(|| "Not set: beside the last file used".to_owned());
-            theme::field_row(ui, theme::FieldRow::new(label).about(what), |ui, _| {
-                ui.vertical(|ui| {
-                    ui.add(egui::Label::new(&shown).wrap());
-                    ui.horizontal(|ui| {
-                        let r = ui.add_enabled(dialog.is_ok(), ActionButton::new(choose).small());
-                        let r = match dialog {
-                            Ok(()) => r.on_hover_text("Picks the folder in the folder dialog"),
-                            Err(why) => r.on_disabled_hover_text(why),
-                        };
-                        if r.clicked() {
-                            answer = Some(Answer::Choose(which));
-                        }
-                        let set = slot.is_some();
-                        let r = ui
-                            .add_enabled(set, ActionButton::new(clear).small())
-                            .on_hover_text("The dialogs start beside the last file used again")
-                            .on_disabled_hover_text("No folder is set");
-                        if r.clicked() {
-                            *slot = None;
-                        }
-                    });
+    let rows = [
+        (
+            Folder::Jobs,
+            groups::JOBS_FOLDER,
+            CHOOSE_JOBS,
+            CLEAR_JOBS,
+            "Open… and Save as… of a new job start here",
+        ),
+        (
+            Folder::Parts,
+            groups::PARTS_FOLDER,
+            CHOOSE_PARTS,
+            CLEAR_PARTS,
+            "Import part… starts here",
+        ),
+    ];
+    for (which, label, choose, clear, what) in rows {
+        if !f.show(label) {
+            continue;
+        }
+        let slot = match which {
+            Folder::Jobs => &mut draft.jobs_folder,
+            Folder::Parts => &mut draft.parts_folder,
+        };
+        let shown = slot
+            .clone()
+            .unwrap_or_else(|| "Not set: beside the last file used".to_owned());
+        theme::field_row(ui, theme::FieldRow::new(label).about(what), |ui, _| {
+            ui.vertical(|ui| {
+                ui.add(egui::Label::new(&shown).wrap());
+                ui.horizontal(|ui| {
+                    let r = ui.add_enabled(dialog.is_ok(), ActionButton::new(choose).small());
+                    let r = match dialog {
+                        Ok(()) => r.on_hover_text("Picks the folder in the folder dialog"),
+                        Err(why) => r.on_disabled_hover_text(why),
+                    };
+                    if r.clicked() {
+                        answer = Some(Answer::Choose(which));
+                    }
+                    let set = slot.is_some();
+                    let r = ui
+                        .add_enabled(set, ActionButton::new(clear).small())
+                        .on_hover_text("The dialogs start beside the last file used again")
+                        .on_disabled_hover_text("No folder is set");
+                    if r.clicked() {
+                        *slot = None;
+                    }
                 });
             });
-        }
-    });
+        });
+    }
+    if f.show(groups::CONFIG_FOLDER)
+        && let Some(a) = groups::folder_row(
+            ui,
+            groups::CONFIG_FOLDER,
+            groups::OPEN_CONFIG_FOLDER,
+            config.map(str::to_owned),
+        )
+    {
+        answer = Some(Answer::Library(a));
+    }
     answer
 }
 

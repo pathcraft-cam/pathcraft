@@ -852,11 +852,16 @@ impl Shell {
         if let Some(read) = read {
             let path = im.path.clone();
             let opened = self.ws.job.is_some() || {
-                let p = json!({
+                let mut p = json!({
                     "machine": self.ws.new_machine,
                     "name": stem(&path),
                     "discard": im.discard,
                 });
+                // The Preferences' default tool libraries (M2i.9).
+                let libraries = self.new_job_libraries();
+                if !libraries.is_empty() {
+                    p["libraries"] = json!(libraries);
+                }
                 self.open_job_in("job.new", p)
             };
             if opened && self.add_part(&path, &read) {
