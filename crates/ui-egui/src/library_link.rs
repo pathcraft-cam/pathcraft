@@ -77,6 +77,52 @@ impl Shell {
             .unwrap_or_default()
     }
 
+    /// The libraries an operation's Tool choice offers (M2i.8): those the job's `libraries`
+    /// name that are on this computer, in the job's order; for a job that names none of
+    /// them, the library the tool library's window shows.
+    pub(crate) fn offered_libraries(&self) -> Vec<&crate::libraries::LibraryView> {
+        let listed: Vec<&crate::libraries::LibraryView> = self
+            .ws
+            .job
+            .as_ref()
+            .and_then(|j| j.job["libraries"].as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter_map(|n| self.library(n))
+            .collect();
+        if !listed.is_empty() {
+            return listed;
+        }
+        self.library(&self.first_library_name())
+            .into_iter()
+            .collect()
+    }
+
+    /// The patch operations that name the library of the job tool `entry`, a copy about to
+    /// be added, among the open job's `libraries`, if it is from one and not named yet.
+    pub(crate) fn names_library_of(&self, entry: &Value) -> Vec<Value> {
+        match (entry["library"].as_str(), &self.ws.job) {
+            (Some(library), Some(j)) => name_library(&j.job, library),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The tools of the offered libraries, each with its library's name under `library`
+    /// (`editors/tool_choice.rs`).
+    pub(crate) fn offered_tools(&self) -> Vec<Value> {
+        self.offered_libraries()
+            .into_iter()
+            .flat_map(|l| {
+                l.tools.iter().map(|t| {
+                    let mut t = t.clone();
+                    t["library"] = json!(l.name);
+                    t
+                })
+            })
+            .collect()
+    }
+
     /// Refreshes the open job's linked tools from the libraries (`tools.sync`), within the
     /// action under way: one undo step, a message per changed value and one that sums them
     /// up. Nothing runs for a job without linked tools, and nothing is said when no tool

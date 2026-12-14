@@ -70,6 +70,8 @@ pub(crate) const ROW: &str = "Feeds from your tool library";
 /// How an operation's feeds stand to its library tool's preset for the stock material.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LibraryFeeds {
+    /// The library the tool is in, when the offered tool names it.
+    pub library: Option<String>,
     /// The library tool's id.
     pub tool: String,
     /// The setup's stock material.
@@ -155,8 +157,24 @@ pub(crate) fn library_feeds(
     values: &BTreeMap<String, String>,
 ) -> Option<LibraryFeeds> {
     let choice = values.get("/tool")?.trim();
-    let id = tool_choice::library_id(choice).unwrap_or(choice);
-    let lib = library.iter().find(|t| t["id"] == id)?;
+    // The library tool chosen; for a tool of the job, the one it is linked to (M2i.8), and
+    // for a tool of the job's own, the library tool of its id.
+    let lib = match tool_choice::library_id(choice) {
+        Some(_) => tool_choice::chosen_library_tool(library, choice)?,
+        None => {
+            let own = job["tools"].as_array()?.iter().find(|t| t["id"] == choice);
+            match own.and_then(|t| Some((t["library"].as_str()?, t))) {
+                Some((name, t)) => {
+                    let id = crate::tool_library::library_tool_id(t);
+                    library
+                        .iter()
+                        .find(|l| l["library"] == name && l["id"] == id)?
+                }
+                None => library.iter().find(|t| t["id"] == choice)?,
+            }
+        }
+    };
+    let id = lib["id"].as_str()?;
     let material = job["setups"].get(setup)?["stock"]["material"].clone();
     if material.is_null() {
         return None;
@@ -191,6 +209,7 @@ pub(crate) fn library_feeds(
         preset_for(&entry, &material),
     );
     Some(LibraryFeeds {
+        library: lib["library"].as_str().map(str::to_owned),
         tool: id.to_owned(),
         material,
         preset_material,
@@ -361,7 +380,7 @@ impl Shell {
         fields: &[crate::form::Field],
     ) -> Option<LibraryFeeds> {
         let job = self.ws.job.as_ref()?.job.clone();
-        let library = self.library.tools.clone();
+        let library = self.offered_tools();
         let form = self.form_mut(key, op, fields);
         // In mm, as the library holds them (M2c.5).
         library_feeds(&job, &library, setup, kind, &form.mm_values())
@@ -389,6 +408,7 @@ impl Shell {
             SAVE => {
                 if let Ok(preset) = &feeds.save {
                     self.library.feeds = Some(PendingFeeds {
+                        library: feeds.library.clone(),
                         tool: feeds.tool.clone(),
                         preset: preset.clone(),
                     });

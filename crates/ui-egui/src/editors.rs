@@ -753,14 +753,11 @@ impl Shell {
         // An operation with a tool of the library (M2b.18): its copy is in the job too, as the
         // edit will add it.
         let resolved = match place {
-            Place::NewOp(_) | Place::At(_) => tool_choice::with_library_tool(
-                &job,
-                &self.first_library_name(),
-                &self.library.tools,
-                value,
-            )
-            .ok()
-            .flatten(),
+            Place::NewOp(_) | Place::At(_) => {
+                tool_choice::with_library_tool(&job, &self.offered_tools(), value)
+                    .ok()
+                    .flatten()
+            }
             Place::Append(_) | Place::Params => None,
         };
         let value = match resolved {
@@ -967,7 +964,7 @@ impl Shell {
                     // The Job: the job's own editor (M2c.9, M2f.3).
                     Selection::None => self.job_inspector(ui),
                     Selection::Machine => self.machine_editor(ui),
-                    Selection::Tools => self.tools_overview(ui),
+                    Selection::Tools | Selection::ToolGroup(_) => self.tools_overview(ui),
                     Selection::Tool(id) => self.tool_editor(ui, &id),
                     Selection::NewTool => self.new_tool_editor(ui),
                     Selection::Parts => self.parts_overview(ui),
@@ -997,7 +994,7 @@ impl Shell {
         let Some(j) = &self.ws.job else {
             return OpContext::default();
         };
-        let library = &self.library.tools;
+        let library = &self.offered_tools();
         let entry = tool_choice::chosen_tool(&j.job, library, tool);
         let tool_d = entry.as_ref().and_then(|t| {
             t["tool"]["measured_d"]
@@ -1014,8 +1011,7 @@ impl Shell {
             }
             _ => None,
         };
-        let (tools, tool_texts) =
-            tool_choice::tool_choices(&j.job, &self.first_library_name(), library);
+        let (tools, tool_texts) = tool_choice::tool_choices(&j.job, library);
         OpContext {
             tools,
             tool_texts,
@@ -1055,12 +1051,7 @@ impl Shell {
         let mut probe = form.clone();
         let op = probe.build_all(&fields);
         Some(
-            match tool_choice::with_library_tool(
-                &j.job,
-                &self.first_library_name(),
-                &self.library.tools,
-                &op,
-            ) {
+            match tool_choice::with_library_tool(&j.job, &self.offered_tools(), &op) {
                 Ok(Some((op, entry))) => (op, setup, vec![entry]),
                 // A library tool gone from the library: the engine names the missing tool.
                 _ => (op, setup, Vec::new()),
@@ -1159,7 +1150,9 @@ impl Shell {
                 return;
             };
             let ptr = format!("/setups/{s}/operations/{o}");
+            let named = self.names_library_of(&entry);
             let mut patch = vec![json!({ "op": "add", "path": "/tools/-", "value": entry })];
+            patch.extend(named);
             patch.extend(json_patch(&ptr, &op, &changed));
             let summary = format!("change {id}, with {copied}");
             let rename = self.rename_of(&place, &changed);
@@ -1299,7 +1292,7 @@ impl Shell {
         let no_tools = if laser {
             j.ids("lasers").is_empty()
         } else {
-            j.ids("tools").is_empty() && self.library.tools.is_empty()
+            j.ids("tools").is_empty() && self.offered_tools().is_empty()
         };
         // A preset's operation (M5.8, `floor_clearing`) starts from its own value and goes
         // before the operation it was made for.
@@ -1429,7 +1422,7 @@ impl Shell {
         let mut fields = op_fields(kind, &ctx);
         // A new operation's name may be left empty: the engine gives it the first free one.
         fields::new_op_name(&mut fields);
-        let library = self.library.tools.clone();
+        let library = self.offered_tools();
         let op_defaults = match &preset {
             Some(_) => crate::prefs::new_op::OpDefaults::default(),
             None => self.prefs().new_op,
@@ -1493,10 +1486,12 @@ impl Shell {
             };
             op["id"] = json!(id);
             let place = at.map_or("-".to_owned(), |o| o.to_string());
-            let patch = json!([
-                { "op": "add", "path": "/tools/-", "value": entry },
-                { "op": "add", "path": format!("/setups/{s}/operations/{place}"), "value": op },
-            ]);
+            let named = self.names_library_of(&entry);
+            let mut patch = vec![json!({ "op": "add", "path": "/tools/-", "value": entry })];
+            patch.extend(named);
+            patch.push(json!({
+                "op": "add", "path": format!("/setups/{s}/operations/{place}"), "value": op
+            }));
             let summary = format!("add {id}, with {copied}");
             if self
                 .edit("job.edit", json!({ "patch": patch, "summary": summary }))
@@ -1547,12 +1542,7 @@ impl Shell {
     fn library_tool_of(&mut self, op: &Value) -> Option<(Value, Value, String)> {
         let job = self.ws.job.as_ref().map(|j| j.job.clone())?;
         let choice = op["tool"].as_str().unwrap_or_default().to_owned();
-        match tool_choice::with_library_tool(
-            &job,
-            &self.first_library_name(),
-            &self.library.tools,
-            op,
-        ) {
+        match tool_choice::with_library_tool(&job, &self.offered_tools(), op) {
             Ok(Some((op, entry))) => {
                 let copied = tool_choice::copied_text(&choice, &entry);
                 Some((op, entry, copied))

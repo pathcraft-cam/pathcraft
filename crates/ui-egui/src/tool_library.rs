@@ -268,6 +268,8 @@ pub struct ToolLibrary {
 /// An operation's feeds as *Save to library* saves them (M2d.9), waiting on the prompt.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PendingFeeds {
+    /// The library the tool is in; `None` for the library the window shows.
+    pub library: Option<String>,
     /// The library tool.
     pub tool: String,
     /// The preset: `{ material, rpm, cut, plunge, step_down, step_over }`.
@@ -484,9 +486,13 @@ pub fn entry_for_job(job: &Value, library: &str, tool: &Value) -> Value {
     let mut physical = tool["tool"].clone();
     let number = job_number(physical["number"].as_u64(), &numbers);
     physical["number"] = json!(number);
-    let mut entry = json!({ "id": id, "tool": physical, "library": library });
-    if id != own {
-        entry["library_id"] = json!(own);
+    let mut entry = json!({ "id": id, "tool": physical });
+    // A tool that names no library gives a copy of the job's own.
+    if !library.is_empty() {
+        entry["library"] = json!(library);
+        if id != own {
+            entry["library_id"] = json!(own);
+        }
     }
     if let Some(p) = tool["presets"].as_array().filter(|p| !p.is_empty()) {
         entry["presets"] = Value::Array(p.clone());
@@ -639,15 +645,26 @@ impl Shell {
         self.begin(scope());
         let id = &pending.tool;
         let what = crate::editors::material_text(&pending.preset["material"]);
-        match with_library_preset(&self.library.tools, id, &pending.preset) {
+        // The tool's own library (M2i.8), else the one the window shows.
+        let named = pending
+            .library
+            .as_deref()
+            .and_then(|n| self.library(n))
+            .map(|l| (l.name.clone(), l.tools.clone()));
+        let (library, tools) = match named {
+            Some((name, tools)) => (Some(name), tools),
+            None => (None, self.library.tools.clone()),
+        };
+        match with_library_preset(&tools, id, &pending.preset) {
             None => self.nothing_to_save(format!(
                 "the library holds tool {id}'s preset for {what} as it is"
             )),
             Some(tools) => {
-                self.store_library(
-                    tools,
-                    format!("the feeds saved as library tool {id}'s preset for {what}"),
-                );
+                let done = format!("the feeds saved as library tool {id}'s preset for {what}");
+                match library {
+                    Some(name) => self.store_library_tools(&name, tools, done),
+                    None => self.store_library(tools, done),
+                };
             }
         }
     }
@@ -692,6 +709,15 @@ impl Shell {
             self.library.window = Some(first);
         }
         self.repaint = true;
+    }
+
+    /// A library's row of the job tree (M2i.8): the window, at that library.
+    pub(crate) fn open_library_at(&mut self, library: &str) {
+        if self.library(library).is_some() {
+            self.show_library(library);
+            self.library.window = None;
+        }
+        self.open_library_window();
     }
 
     /// *Close tool library*, Escape or a click beside the window.

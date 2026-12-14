@@ -170,12 +170,15 @@
 //! is no node of the tree, since a library gets long; it is browsed where a tool is chosen (an
 //! operation's Tool choice, M2b.18) and managed in its own window ([`crate::tool_library`]:
 //! the Job tab's *Tool library…* and the new tool editor's
-//! *From your tool library…*). A job keeps its own copy of every tool (D119), so a tool's row
-//! shows how that copy stands to the libraries, as a status with an icon drawn in code
-//! ([`crate::tool_library::Link`]): **from <library>** (a chain), **not refreshed** (the chain
-//! with a dot: the library tool has other values than the copy), **library <name> missing**
-//! and **not in <library> any more** (the chain broken: the copy is edited as the job's own)
-//! or **not in a library**. The words are
+//! *From your tool library…*). A job keeps its own copy of every tool (D119). The job's tools
+//! stand under the library each comes from (M2i.8: the job's `libraries` in their order, then
+//! libraries only its tools name, each a row that opens the library's window at it and says
+//! when the library is not on this computer), then under *Not in a library*. Only the job's
+//! tools are rows, so a long library does not make the tree long. A tool's row adds a status
+//! with an icon drawn in code ([`crate::tool_library::Link`]) only where its copy is not as
+//! its group says: **not refreshed** (the library tool has other values), **library <name>
+//! missing** or **not in <library> any more** (the copy is edited as the job's own). The words
+//! are
 //! the row's accessibility text and its tooltip says what it means.
 //!
 //! Each row's accessibility label names its node ("Setup top", "Operation pocket",
@@ -217,6 +220,11 @@ pub const TOOLS: &str = "Tools of the job";
 pub const PARTS: &str = "Parts of the job";
 /// The rows of items being added (selected while their editor is open).
 pub const NEW_TOOL: &str = "New tool";
+/// The start of the label of the row of the job's tools from one library (M2i.8): "Tool
+/// library Shop"; a click opens the library's window at it.
+pub const TOOL_LIBRARY_ROW: &str = "Tool library ";
+/// The row of the job's tools that are in no library (M2i.8).
+pub const NOT_IN_A_LIBRARY: &str = "Not in a library";
 pub const NEW_SETUP: &str = "New setup";
 pub const NEW_OPERATION: &str = "New operation";
 /// The start of the label of a row's fold button: "Fold Tools of the job", "Unfold Setup top".
@@ -520,6 +528,7 @@ pub const ROW_LABELS: &[&str] = &[
     TOOLS,
     "Tool ",
     NEW_TOOL,
+    NOT_IN_A_LIBRARY,
     PARTS,
     "Part ",
     "Setup ",
@@ -560,6 +569,8 @@ pub fn label(node: &Selection) -> Option<String> {
         Selection::Tools => TOOLS.to_owned(),
         Selection::Tool(id) => format!("Tool {id}"),
         Selection::NewTool => NEW_TOOL.to_owned(),
+        Selection::ToolGroup(Some(name)) => format!("{TOOL_LIBRARY_ROW}{name}"),
+        Selection::ToolGroup(None) => NOT_IN_A_LIBRARY.to_owned(),
         Selection::Parts => PARTS.to_owned(),
         Selection::Part(id) => format!("Part {id}"),
         Selection::Setup(id) => format!("Setup {id}"),
@@ -1108,6 +1119,7 @@ impl Shell {
             | Selection::NewSetup
             | Selection::Nest(_)
             | Selection::Todo(Todo::Machine | Todo::Part | Todo::Setup) => Vec::new(),
+            Selection::ToolGroup(_) => vec![TOOLS.to_owned()],
         }
     }
 
@@ -1221,23 +1233,87 @@ impl Shell {
         let open = fold(&mut t, !tools.is_empty() || new_tool);
         rows.push(t);
         if open {
+            // Under the library each comes from, then those not in a library (M2i.8): the
+            // job's libraries in its order, then libraries only its tools name.
+            let mut groups: Vec<Option<String>> = job["libraries"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|n| n.as_str().map(|n| Some(n.to_owned())))
+                .collect();
             for tool in &tools {
-                let id = tool["id"].as_str().unwrap_or_default();
-                let name = match tool["tool"]["number"].as_u64() {
-                    Some(n) => format!("T{n} {id}"),
-                    None => id.to_owned(),
+                let group = tool["library"].as_str().map(str::to_owned);
+                if !groups.contains(&group) {
+                    groups.push(group);
+                }
+            }
+            // "Not in a library" comes last.
+            groups.sort_by_key(Option::is_none);
+            for group in groups {
+                let of_group: Vec<&Value> = tools
+                    .iter()
+                    .filter(|t| t["library"].as_str() == group.as_deref())
+                    .collect();
+                let node = Selection::ToolGroup(group.clone());
+                let mut g = match &group {
+                    Some(name) => {
+                        let mut g = Row::new(1, node, Icon::Linked, name.clone());
+                        if self.library(name).is_some() {
+                            g.tooltip = Some(format!(
+                                "Your tool library {name}: the job's tools from it are \
+                                 refreshed from it when the job is opened. Click to open it \
+                                 in the tool library's window."
+                            ));
+                        } else {
+                            g.status = Some(Status {
+                                icon: Icon::Warning,
+                                color: theme::color::INFO,
+                                text: "not on this computer".to_owned(),
+                            });
+                            g.tooltip = Some(format!(
+                                "The tool library {name} is not on this computer: the job \
+                                 plans from its own copies of the tools from it."
+                            ));
+                        }
+                        g
+                    }
+                    None => {
+                        let mut g = Row::new(1, node, Icon::Unlinked, NOT_IN_A_LIBRARY);
+                        g.tooltip = Some(
+                            "Tools that are this job's alone. Save to library in a tool's \
+                             inspector keeps it for other jobs."
+                                .to_owned(),
+                        );
+                        g
+                    }
                 };
-                let value = tool["tool"]["name"].as_str().unwrap_or_default();
-                let mut r =
-                    Row::new(1, Selection::Tool(id.to_owned()), Icon::Tool, name).value(value);
-                let link = crate::tool_library::link_status(&self.libraries, tool);
-                r.status = Some(Status {
-                    icon: link.icon(),
-                    color: link.color(),
-                    text: link.text(),
-                });
-                r.tooltip = Some(link.meaning(id));
-                rows.push(r);
+                g = g.value(count(of_group.len(), "tool"));
+                rows.push(g);
+                for tool in of_group {
+                    let id = tool["id"].as_str().unwrap_or_default();
+                    let name = match tool["tool"]["number"].as_u64() {
+                        Some(n) => format!("T{n} {id}"),
+                        None => id.to_owned(),
+                    };
+                    let value = tool["tool"]["name"].as_str().unwrap_or_default();
+                    let mut r =
+                        Row::new(2, Selection::Tool(id.to_owned()), Icon::Tool, name).value(value);
+                    let link = crate::tool_library::link_status(&self.libraries, tool);
+                    // Its group says where it is from; the row says what is not as expected.
+                    if !matches!(
+                        link,
+                        crate::tool_library::Link::From { .. }
+                            | crate::tool_library::Link::NotInLibrary
+                    ) {
+                        r.status = Some(Status {
+                            icon: link.icon(),
+                            color: link.color(),
+                            text: link.text(),
+                        });
+                    }
+                    r.tooltip = Some(link.meaning(id));
+                    rows.push(r);
+                }
             }
             if new_tool {
                 rows.push(Row::new(1, Selection::NewTool, Icon::Add, "New tool…"));
@@ -1653,12 +1729,21 @@ impl Shell {
         {
             self.ws.fold_toggled.insert(label);
         }
+        // A library's row opens the tool library's window at it (M2i.8), each time it is
+        // clicked.
+        let library = match &select {
+            Some(Selection::ToolGroup(Some(name))) => Some(name.clone()),
+            _ => None,
+        };
         if let Some(node) = select
             && node != self.ws.selection
         {
             self.select(node);
         } else if nothing {
             self.select_nothing();
+        }
+        if let Some(name) = library {
+            self.open_library_at(&name);
         }
         // A row's menu (M2f.5): the node's actions from their homes ([`Shell::node_menu`]).
         for (response, node) in menus {

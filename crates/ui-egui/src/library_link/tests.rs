@@ -482,3 +482,154 @@ fn adding_a_library_tool_links_the_copy() {
     let v = f.h.state_mut().call("job.validate", json!({ "job": job }));
     assert!(v.is_ok(), "{v:?}");
 }
+
+/// A second library, "Bench", holding a tool of the id Shop has too.
+const BENCH: &str = "tool-libraries/bench.json";
+
+fn bench() -> Vec<u8> {
+    let mut tool = shop_tool(12.0);
+    tool["tool"]["name"] = json!("bench end mill");
+    json!({ "schema": "pathcraft.tools/1", "name": "Bench", "tools": [tool] })
+        .to_string()
+        .into_bytes()
+}
+
+/// M2i.8: the job tree's Tools stand under the library each comes from, in the job's order
+/// of its libraries, then those in no library; a library that is not on this computer says
+/// so; a library the job names without a tool from it has its row too.
+#[test]
+fn the_tree_lists_the_jobs_tools_by_library() {
+    let mut job: Value = serde_json::from_slice(&linked_job("Shop")).unwrap();
+    let mut own = job["tools"][0].clone();
+    own.as_object_mut().unwrap().remove("library");
+    own["id"] = json!("own");
+    own["tool"]["number"] = json!(2);
+    let mut far = own.clone();
+    far["id"] = json!("far");
+    far["tool"]["number"] = json!(3);
+    far["library"] = json!("Elsewhere");
+    job["tools"].as_array_mut().unwrap().extend([own, far]);
+    job["libraries"] = json!(["Bench", "Shop"]);
+    let job = serde_json::to_vec_pretty(&job).unwrap();
+    let mut f = Fixture::new(&job, Some(shop(vec![shop_tool(20.0)])));
+    f.settings.store.borrow_mut().insert(BENCH.into(), bench());
+    f.h.state_mut().reload_libraries();
+    f.open();
+    let rows: Vec<String> =
+        f.h.state()
+            .tree_rows()
+            .iter()
+            .skip_while(|r| r.label != crate::job_tree::TOOLS)
+            .skip(1)
+            .take_while(|r| r.label != crate::job_tree::PARTS)
+            .map(|r| format!("{} | {}", r.label, r.text()))
+            .collect();
+    assert_eq!(
+        rows,
+        [
+            "Tool library Bench | Bench, 0 tools",
+            "Tool library Shop | Shop, 1 tool",
+            "Tool flat6 | T1 flat6, 6 mm flat",
+            "Tool library Elsewhere | Elsewhere, 1 tool, not on this computer",
+            "Tool far | T3 far, 6 mm flat, library Elsewhere missing",
+            "Not in a library | Not in a library, 1 tool",
+            "Tool own | T2 own, 6 mm flat",
+        ]
+    );
+}
+
+/// A library's row opens the tool library's window at that library, running nothing.
+#[test]
+fn a_librarys_row_opens_the_window_at_it() {
+    let mut job: Value = serde_json::from_slice(&linked_job("Shop")).unwrap();
+    job["libraries"] = json!(["Bench", "Shop"]);
+    let job = serde_json::to_vec_pretty(&job).unwrap();
+    let mut f = Fixture::new(&job, Some(shop(vec![shop_tool(20.0)])));
+    f.settings.store.borrow_mut().insert(BENCH.into(), bench());
+    f.h.state_mut().reload_libraries();
+    f.open();
+    // The window stays on the library it showed (Shop) until a row says otherwise.
+    assert_eq!(
+        f.h.state().tool_library().tools[0]["tool"]["name"],
+        "6 mm flat"
+    );
+    let n = f.ran().len();
+    f.click("Tool library Bench");
+    assert!(f.h.state().library_window_open());
+    assert_eq!(
+        f.h.state().tool_library().tools[0]["tool"]["name"],
+        "bench end mill"
+    );
+    assert_eq!(f.ran().len(), n);
+    f.click(crate::tool_library::CLOSE);
+    f.click("Tool library Shop");
+    assert!(f.h.state().library_window_open());
+    assert_eq!(
+        f.h.state().tool_library().tools[0]["tool"]["name"],
+        "6 mm flat"
+    );
+    // Again on the same row: the window opens each time.
+    f.click(crate::tool_library::CLOSE);
+    f.click("Tool library Shop");
+    assert!(f.h.state().library_window_open());
+}
+
+/// An operation's Tool choice offers the tools of the job's libraries, each naming its
+/// library; the one chosen is copied with its link, and a library the job did not name yet
+/// (the fallback for a job that names none) is named with the copy.
+#[test]
+fn the_tool_choice_offers_the_jobs_libraries() {
+    let mut job: Value = serde_json::from_slice(POCKET_JOB).unwrap();
+    job["libraries"] = json!(["Shop", "Bench", "Elsewhere"]);
+    let job = serde_json::to_vec_pretty(&job).unwrap();
+    let mut f = Fixture::new(&job, Some(shop(vec![shop_tool(25.0)])));
+    f.settings.store.borrow_mut().insert(BENCH.into(), bench());
+    f.h.state_mut().reload_libraries();
+    f.open();
+    let offered: Vec<(String, String)> =
+        f.h.state()
+            .offered_tools()
+            .iter()
+            .map(|t| {
+                (
+                    t["library"].as_str().unwrap().to_owned(),
+                    t["id"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect();
+    assert_eq!(
+        offered,
+        [
+            ("Shop".to_owned(), "flat6".to_owned()),
+            ("Bench".to_owned(), "flat6".to_owned())
+        ]
+    );
+    f.click("Operation pocket");
+    let steps = f.undo_steps();
+    Script::new(&mut f.h).choose("Tool", "flat6 (from Bench, added as flat6-2)");
+    f.click("Apply operation");
+    let copy = f.tool("flat6-2");
+    assert_eq!(
+        (&copy["library"], &copy["library_id"], &copy["tool"]["name"]),
+        (&json!("Bench"), &json!("flat6"), &json!("bench end mill"))
+    );
+    assert_eq!(f.job()["setups"][0]["operations"][0]["tool"], "flat6-2");
+    assert_eq!(f.undo_steps(), steps + 1);
+    assert_eq!(
+        f.h.state().tool_link("flat6-2"),
+        Some(Link::From {
+            library: "Bench".into()
+        })
+    );
+
+    // A job that names no library is offered the library the window shows, and names it
+    // with the first copy.
+    let mut f = Fixture::new(POCKET_JOB, Some(shop(vec![shop_tool(25.0)])));
+    f.open();
+    assert!(f.job().get("libraries").is_none_or(|l| l == &json!([])));
+    f.click("Operation pocket");
+    Script::new(&mut f.h).choose("Tool", "flat6 (from your tool library, added as flat6-2)");
+    f.click("Apply operation");
+    assert_eq!(f.tool("flat6-2")["library"], "Shop");
+    assert_eq!(f.job()["libraries"], json!(["Shop"]));
+}

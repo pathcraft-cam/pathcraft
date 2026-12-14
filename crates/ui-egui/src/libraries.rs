@@ -111,6 +111,14 @@ impl Shell {
             .or_else(|| self.libraries.first())
     }
 
+    /// Makes `name` the library the single-library actions and the window work on.
+    pub(crate) fn show_library(&mut self, name: &str) {
+        if self.library(name).is_some() {
+            self.library_shown = Some(name.to_owned());
+            self.show_first();
+        }
+    }
+
     /// Shows that library to the single-library actions and the window.
     fn show_first(&mut self) {
         match self.shown_library().cloned() {

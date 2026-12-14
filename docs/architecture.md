@@ -1846,8 +1846,9 @@ the program bar's. It has no button: what clears a state is the program bar's (*
 *Calculate setup*) or the job tree's.
 
 **The job tree** (`job_tree.rs`, D56) is the navigation model and the setup selector, in the order
-work is done in the shop: the Job; Machine; Tools, each marked with the tool library it is from, or as
-not in a library (the library itself is no node); Parts; then each setup with its properties
+work is done in the shop: the Job; Machine; Tools, the job's own under the library each comes from and
+under *Not in a library* (a library's row opens the library's window at it; a library's other
+tools are no rows, so a long library does not make the tree long); Parts; then each setup with its properties
 (Stock, Origin, Workholding, Clearance) in one group, its operations in run order in a group of
 their own, and its Program after both, each row with its status in the Verify tab's words. The
 top-level nodes are headings; a node selected while a fold hides it unfolds the rows above it
@@ -2060,7 +2061,9 @@ rewritten (`view3d/playback.rs`, `simulation.rs`). The G-code tab's current line
 validator's tool checks through `tools.load` and `tools.check`, the parser CLI and MCP share. A tool
 added to a job is copied into it with the library it came from, so a job stays complete on its own
 (`tool_library::Link` is how a copy stands to the libraries; the paragraph below says what follows
-from it). The library is browsed where a tool is chosen and managed in its own modal window (Job
+from it). The libraries the job names are browsed where a tool is chosen (an operation's Tool choice offers
+their tools, each copy linked and its library named in the job; a job that names none is offered
+the library the window shows) and a library is managed in its own modal window (Job
 tab, *Tool library…*), never as a node of the job tree, since a library gets long
 (`tool_library/link_tests.rs`). An operation's editor compares its feeds and speeds with its library
 tool's preset for the stock material and, where they differ, loads the preset into its fields
