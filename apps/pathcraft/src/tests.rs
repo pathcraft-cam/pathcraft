@@ -293,8 +293,11 @@ fn the_tool_library_persists_in_the_config_directory() {
     s.click("Tool flat6");
     s.click("Save to library");
     let log: Vec<&str> = h.state().log().iter().map(|r| r.id.as_str()).collect();
-    let stored = std::fs::read_to_string(config.join("tools.json"))
+    // The first change stores the demo tools as the library "My tools" in the folder.
+    let stored = std::fs::read_to_string(config.join("tool-libraries").join("my-tools.json"))
         .unwrap_or_else(|e| panic!("{e}: {log:?} {:?}", h.state().problem_lines()));
+    assert!(stored.contains("\"name\": \"My tools\""), "{stored}");
+    assert!(!config.join("tools.json").exists());
     assert!(
         stored.contains("\"schema\": \"pathcraft.tools/1\""),
         "{stored}"
@@ -305,6 +308,8 @@ fn the_tool_library_persists_in_the_config_directory() {
     let h = harness(app(&dialog));
     assert_eq!(h.state().tool_library().origin, Origin::Stored);
     assert!(h.state().tool_library().tool("flat6").is_some());
+    assert_eq!(h.state().libraries().len(), 1);
+    assert_eq!(h.state().libraries()[0].name, "My tools");
     drop(h);
     std::fs::remove_dir_all(&dir).unwrap();
 }
