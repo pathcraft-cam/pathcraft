@@ -118,8 +118,12 @@ pub mod code {
     /// `editors::floor_clearing`): none leaves every region of the drawing cut, or none is
     /// smaller than the clearing pocket's for the corners.
     pub const NO_FLOOR_TOOL: &str = "no_floor_tool";
+    /// The open job could not be autosaved (M2i.10).
+    pub const AUTOSAVE_FAILED: &str = "autosave_failed";
+    /// An autosave file offered for recovery did not open (M2i.10).
+    pub const RECOVERY_FAILED: &str = "recovery_failed";
 
-    pub const ALL: [&str; 31] = [
+    pub const ALL: [&str; 33] = [
         START_UP,
         INVALID_FIELD,
         NOTHING_CHANGED,
@@ -151,6 +155,8 @@ pub mod code {
         COMMAND_RUNNING,
         NESTED,
         NO_FLOOR_TOOL,
+        AUTOSAVE_FAILED,
+        RECOVERY_FAILED,
     ];
 }
 
@@ -401,6 +407,22 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
          mill (for Add corner pocket, none smaller than the clearing pocket's).",
         "Add a smaller flat end mill to the job (Add tool, or from your tool library), or add \
          the pocket yourself with Add pocket.",
+    ),
+    ui(
+        code::AUTOSAVE_FAILED,
+        "Not autosaved",
+        "The open job's unsaved edits could not be written aside for recovery after a crash \
+         (the message says why). The job itself is as it was.",
+        "Save the job to keep its edits, and check that PathCraft's settings directory can be \
+         written.",
+    ),
+    ui(
+        code::RECOVERY_FAILED,
+        "Not recovered",
+        "An autosave file a PathCraft that did not close left behind holds a job that does not \
+         open (the message before it says why). The file is kept aside under the name the \
+         message gives and is not offered again.",
+        "Open the kept file in a text editor to copy what you need, or delete it.",
     ),
 ];
 

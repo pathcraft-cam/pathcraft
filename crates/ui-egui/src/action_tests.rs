@@ -703,6 +703,15 @@ struct Session {
 /// Runs `script` on a fresh shell over the recording engine, the input files, a fake dialog
 /// and a settings store holding `recent`.
 fn session(recent: &RecentFiles, script: impl FnOnce(&mut Script<'_, '_>, &FakeDialog)) -> Session {
+    session_with(recent, None, script)
+}
+
+/// [`session`] with an autosave store (M2i.10).
+fn session_with(
+    recent: &RecentFiles,
+    autosave: Option<crate::harness::MemAutosave>,
+    script: impl FnOnce(&mut Script<'_, '_>, &FakeDialog),
+) -> Session {
     let files = input_files();
     let seen = Rc::new(RefCell::new(Vec::new()));
     let recorder = Recorder {
@@ -728,6 +737,10 @@ fn session(recent: &RecentFiles, script: impl FnOnce(&mut Script<'_, '_>, &FakeD
         .with_settings(Box::new(settings))
         .with_file_manager(Box::new(folders.clone()))
         .with_examples(vec![example], None);
+    let shell = match autosave {
+        Some(a) => shell.with_autosave(Box::new(a)),
+        None => shell,
+    };
     let mut h: Harness<'_, Shell> = harness_sized(shell, TALL);
     let start = h.state().log().len();
     let mut s = Script::new(&mut h);
@@ -832,6 +845,24 @@ const START_SCREEN: [StartScript; 10] = [
     },
 ];
 
+/// Three autosave files of the example job left by PathCraft sessions that crashed (M2i.10),
+/// for the recovery prompt's buttons.
+fn left_after_crash() -> crate::harness::MemAutosave {
+    let store = crate::harness::MemAutosave::new();
+    let job: Value = serde_json::from_slice(POCKET_JOB).unwrap();
+    for (i, id) in ["a.json", "b.json", "c.json"].into_iter().enumerate() {
+        let snap = crate::autosave::Snapshot {
+            job: job.clone(),
+            path: Some(EXAMPLE_JOB.into()),
+        };
+        store
+            .files
+            .borrow_mut()
+            .insert(id.into(), snap.to_bytes(i as u64).unwrap());
+    }
+    store.next_session()
+}
+
 /// The default machine the Preferences session chooses ([`START_SCREEN`]).
 const PREFS_MACHINE: &str = "generic-linuxcnc-400x300";
 
@@ -851,6 +882,16 @@ fn every_ui_action_maps_to_a_registry_id() {
     for script in START_SCREEN {
         sessions.push(session(&recent, script));
     }
+    // The recovery prompt (M2i.10), second, so the start screen's last sessions stay last.
+    sessions.insert(
+        1,
+        session_with(&RecentFiles::default(), Some(left_after_crash()), |s, _| {
+            s.wait(1);
+            s.click(crate::autosave::DISCARD);
+            s.click(crate::autosave::LATER);
+            s.click(crate::autosave::RECOVER);
+        }),
+    );
     let mut ran: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     let mut buttons: BTreeSet<String> = BTreeSet::new();
     for (i, run) in sessions.iter().enumerate() {
