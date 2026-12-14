@@ -843,16 +843,16 @@ fn every_ui_action_maps_to_a_registry_id() {
     for script in START_SCREEN {
         sessions.push(session(&recent, script));
     }
-    sessions.push(session_with(
-        &RecentFiles::default(),
-        Some(left_after_crash()),
-        |s, _| {
+    // The recovery prompt (M2i.10), second, so the start screen's last sessions stay last.
+    sessions.insert(
+        1,
+        session_with(&RecentFiles::default(), Some(left_after_crash()), |s, _| {
             s.wait(1);
             s.click(crate::autosave::DISCARD);
             s.click(crate::autosave::LATER);
             s.click(crate::autosave::RECOVER);
-        },
-    ));
+        }),
+    );
     let mut ran: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     let mut buttons: BTreeSet<String> = BTreeSet::new();
     for (i, run) in sessions.iter().enumerate() {

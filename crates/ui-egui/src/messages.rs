@@ -383,22 +383,6 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
         "Check that PathCraft's settings directory (in the user's configuration directory) can be written.",
     ),
     ui(
-        code::AUTOSAVE_FAILED,
-        "Not autosaved",
-        "The open job's unsaved edits could not be written aside for recovery after a crash \
-         (the message says why). The job itself is as it was.",
-        "Save the job to keep its edits, and check that PathCraft's settings directory can be \
-         written.",
-    ),
-    ui(
-        code::RECOVERY_FAILED,
-        "Not recovered",
-        "An autosave file a PathCraft that did not close left behind holds a job that does not \
-         open (the message before it says why). The file is kept aside under the name the \
-         message gives and is not offered again.",
-        "Open the kept file in a text editor to copy what you need, or delete it.",
-    ),
-    ui(
         code::COMMAND_RUNNING,
         "Waiting for a command",
         "A long command (a calculation, an export or opening a playback) was running, so this \
@@ -423,6 +407,22 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
          mill (for Add corner pocket, none smaller than the clearing pocket's).",
         "Add a smaller flat end mill to the job (Add tool, or from your tool library), or add \
          the pocket yourself with Add pocket.",
+    ),
+    ui(
+        code::AUTOSAVE_FAILED,
+        "Not autosaved",
+        "The open job's unsaved edits could not be written aside for recovery after a crash \
+         (the message says why). The job itself is as it was.",
+        "Save the job to keep its edits, and check that PathCraft's settings directory can be \
+         written.",
+    ),
+    ui(
+        code::RECOVERY_FAILED,
+        "Not recovered",
+        "An autosave file a PathCraft that did not close left behind holds a job that does not \
+         open (the message before it says why). The file is kept aside under the name the \
+         message gives and is not offered again.",
+        "Open the kept file in a text editor to copy what you need, or delete it.",
     ),
 ];
 
