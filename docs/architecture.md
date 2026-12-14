@@ -2056,9 +2056,11 @@ validator's tool checks through `tools.load` and `tools.check`, the parser CLI a
 added to a job is copied into it, so a job stays complete on its own; "linked" is a status, not a
 live link (`tool_library::Link`: the same id and values, the T number aside), and a changed tool is
 updated into the library (after a prompt, outside the job's undo) or reset from it (one `job.edit`)
-by the user. The library is browsed where a tool is chosen and managed in its own modal window (Job
-tab, *Tool library…*), never as a node of the job tree, since a library gets long
-(`tool_library/link_tests.rs`). An operation's editor compares its feeds and speeds with its library
+by the user. The library is browsed where a tool is chosen and managed in its own window (Job
+tab, *Tool library…*), which is not modal, never as a node of the job tree, since a library gets
+long (`tool_library/link_tests.rs`). There every value of a library tool is edited and checked by
+`tools.check` before it is stored, and edits that are not applied are never dropped unseen: they
+stay with their tool, and closing PathCraft asks about them first (`tool_library/edit.rs`). An operation's editor compares its feeds and speeds with its library
 tool's preset for the stock material and, where they differ, loads the preset into its fields
 (applied as any edit) or saves its values as that preset (after a prompt, outside the job's undo;
 the job does not change), the one place a single preset is saved (`editors/library_feeds.rs`).

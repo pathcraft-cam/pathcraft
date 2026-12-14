@@ -494,7 +494,7 @@ mod tests {
                 descending: false
             }
         );
-        assert_eq!(s.clicked(Column::Diameter).descending, true);
+        assert!(s.clicked(Column::Diameter).descending);
         assert_eq!(
             s.clicked(Column::Diameter).clicked(Column::Name),
             Sort::default()

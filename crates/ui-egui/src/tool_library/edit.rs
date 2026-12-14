@@ -107,7 +107,7 @@ fn template(kind: &str, group: Option<&str>) -> Value {
 }
 
 /// The pointer of a `tools.check` problem inside tool `i` of the library, if it is in it.
-fn inside_tool<'a>(location: Option<&'a Location>, i: usize) -> Option<&'a str> {
+fn inside_tool(location: Option<&Location>, i: usize) -> Option<&str> {
     let Some(Location::Param { pointer }) = location else {
         return None;
     };
