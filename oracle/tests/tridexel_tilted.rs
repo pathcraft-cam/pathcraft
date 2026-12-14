@@ -314,6 +314,84 @@ fn a_plunge_through_a_tunnel_removes_what_is_there() {
     );
 }
 
+/// Cylinder stock too thin for the lattice (review of #601, N7): a bar 0.1 mm in diameter at a
+/// cell of 0.25 mm, its axis midway between the rays (0.125 mm from each), misses a whole
+/// family of rays, and the model refuses it as `unsupported`
+/// instead of holding no material.
+#[test]
+fn cylinder_stock_too_thin_for_the_lattice_is_unsupported() {
+    let thin = StockShape::Cylinder {
+        base: v(0.0, 0.25, 0.25),
+        axis: UnitVec3::X,
+        radius: 0.05,
+        length: 40.0,
+    };
+    let e =
+        TriDexel::from_stock_capped(&thin, &Resolution { cell: CELL }, 0.0, 50_000_000, &[], 256)
+            .expect_err("too thin");
+    assert_eq!(e.code, pathcraft_oracle::code::UNSUPPORTED, "{e:?}");
+}
+
+/// The +Z path on cylinder stock (review of #601, N6): a bar of radius 10 along X faced at
+/// z = 7 by +Z passes loses the circular segment above the cut along its 40 mm,
+/// (100 acos 0.7 − 7√51)·40 ≈ 1182 mm³, in every ray family within the lattice's sampling.
+#[test]
+fn the_plus_z_path_cuts_cylinder_stock() {
+    let bar = StockShape::Cylinder {
+        base: v(0.0, 0.0, 0.0),
+        axis: UnitVec3::X,
+        radius: 10.0,
+        length: 40.0,
+    };
+    let mut t = model(bar, 3.0);
+    let before = volumes(&t);
+    let c = flat(3.0, 20.0);
+    for y in [-10.0, -5.0, 0.0, 5.0, 10.0] {
+        t.cut(&c, &seg(v(-5.0, y, 7.0), v(45.0, y, 7.0), UnitVec3::Z), 0.0)
+            .expect("a pass");
+    }
+    let after = volumes(&t);
+    let want = (100.0 * pathcraft_geom::m::acos(0.7) - 7.0 * 51f64.sqrt()) * 40.0;
+    for n in 0..3 {
+        let removed = before[n] - after[n];
+        assert!(
+            (removed - want).abs() < 0.05 * want,
+            "family {n}: {removed} against {want}"
+        );
+    }
+}
+
+/// An oblique axis end to end (review of #601, N6): a flat cutter of radius 3 standing with its
+/// tip at the bar's centre and its axis along (0, 1, 1)/√2 removes the half-cylinder up to the
+/// faces y = 10 and z = 10. Along the line through a point w of the disc it reaches
+/// √2·(10 − max(w_y, w_z)), so the volume is √2·(10·9π − 4·27/(3√2)) = √2·90π − 36 ≈ 363.9 mm³,
+/// in every ray family within the lattice's sampling.
+#[test]
+fn an_oblique_axis_removes_the_closed_form() {
+    let bar = StockShape::Box {
+        min: v(0.0, -10.0, -10.0),
+        max: v(40.0, 10.0, 10.0),
+    };
+    let mut t = model(bar, 3.0);
+    let before = volumes(&t);
+    let u = UnitVec3::new(v(0.0, 1.0, 1.0)).expect("a direction");
+    t.cut(
+        &flat(3.0, 30.0),
+        &seg(v(20.0, 0.0, 0.0), v(20.0, 0.0, 0.0), u),
+        0.0,
+    )
+    .expect("a cut");
+    let after = volumes(&t);
+    let want = 2f64.sqrt() * 90.0 * std::f64::consts::PI - 36.0;
+    for n in 0..3 {
+        let removed = before[n] - after[n];
+        assert!(
+            (removed - want).abs() < 0.05 * want,
+            "family {n}: {removed} against {want}"
+        );
+    }
+}
+
 /// Rapid contact over the box a move spans in machine coordinates: at +Y with the machine's
 /// axes as the workpiece's, a rapid 2 mm off the face y = 10 is clear and one 0.5 mm into it
 /// touches, 0.5 mm deep; a turned frame turns the box.
@@ -442,5 +520,26 @@ fn tilted_sweep_cost() {
         t.rays(),
         slot,
         facing
+    );
+    // An oblique axis (review of #601, N5): no lattice ray runs along or across it, so every
+    // ray takes the nested searches. A 50 mm slot at 45° in the same block at 0.25 mm.
+    let mut t = TriDexel::from_stock_capped(
+        &block,
+        &Resolution { cell: 0.25 },
+        3.0,
+        16_000_000,
+        &[],
+        256,
+    )
+    .expect("a model");
+    let u = UnitVec3::new(v(0.0, 1.0, 1.0)).expect("a direction");
+    let start = std::time::Instant::now();
+    t.cut(&c, &seg(v(25.0, 45.0, 45.0), v(75.0, 45.0, 45.0), u), 0.0)
+        .expect("an oblique slot");
+    println!(
+        "oblique sweep at cell {}: {} rays; slot (50 mm at 45°) {:?}",
+        t.grid.cell,
+        t.rays(),
+        start.elapsed()
     );
 }

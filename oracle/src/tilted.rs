@@ -567,7 +567,11 @@ mod tests {
         };
         let tip = v(0.0, 0.0, 450.0);
         for theta in [0.0, 0.9e-12, 1.1e-12, 1e-9, 1.3e-6, 1.5e-6] {
-            let u = v(f64::sin(theta), 0.0, f64::cos(theta));
+            let u = v(
+                pathcraft_geom::m::sin(theta),
+                0.0,
+                pathcraft_geom::m::cos(theta),
+            );
             let got = chord(&c, u, tip, tip, &ray, 1e-7);
             let Some((lo, hi)) = got else {
                 panic!("{theta}: the cutter misses the ray");
