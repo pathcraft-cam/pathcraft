@@ -240,10 +240,6 @@ pub enum Selection {
     Nest(String),
     /// The calculated program of a setup (its G-code and its export state).
     Program(String),
-    /// The job tree's *Toolpath display* group (M2h.10): which move classes the 3D view draws.
-    Display,
-    /// A move class under *Toolpath display* (M2h.10), its eye hiding that class in the view.
-    MoveClass(pathcraft_engine::preview::MoveClass),
     /// A placeholder row of the job tree for what the job still needs (M2b.18): the inspector
     /// shows where that is done, and selecting it shows the ribbon tab for it. It is no node
     /// of the job and runs nothing.
@@ -383,7 +379,8 @@ pub(crate) struct Workspace {
     /// The other rows hidden with their eye: a setup's stock and the groups (the parts, a
     /// setup, its properties, its operations), by row label ("Stock of top", "Parts of the
     /// job"). The same view state: a group hidden hides what is under it in the view, and
-    /// each row under it keeps its own eye.
+    /// each row under it keeps its own eye. The move classes the 3D view's colour key hides
+    /// are kept here too ("Rapid moves", M2i.2, [`crate::basics::class_key`]).
     pub hidden_rows: std::collections::BTreeSet<String>,
     /// What `toolpath.plans` said of each setup whose program is not current (M2g.3), by setup
     /// id ([`Shell::ask_plans`]).
@@ -572,9 +569,7 @@ impl Shell {
                 | Selection::NewTool
                 | Selection::Machine
                 | Selection::Tools
-                | Selection::Parts
-                | Selection::Display
-                | Selection::MoveClass(_),
+                | Selection::Parts,
                 Some(_),
             ) => false,
             // A placeholder of a setup goes with the setup; the others give way to the node in

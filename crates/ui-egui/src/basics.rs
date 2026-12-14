@@ -286,6 +286,17 @@ impl Shell {
         self.repaint = true;
     }
 
+    /// A click on move class `c`'s entry in the 3D view's colour key (M2i.2): those moves
+    /// hidden in the view, or shown again. View state as an eye's: no command, no undo step.
+    pub(crate) fn toggle_class(&mut self, c: pathcraft_engine::preview::MoveClass) {
+        let key = class_key(c);
+        if !self.ws.hidden_rows.remove(&key) {
+            self.ws.hidden_rows.insert(key);
+        }
+        self.sync_hidden();
+        self.repaint = true;
+    }
+
     /// *H* (M2g.2): the selected node hidden or shown by its eye ([`Shell::hide_node`]).
     pub(crate) fn hide_selected(&mut self) {
         let node = self.ws.selection.clone();
@@ -573,6 +584,12 @@ impl Shell {
             None => (None, None),
         }
     }
+}
+
+/// The key under which a hidden move class is kept among the workspace's hidden rows
+/// (M2h.10, M2i.2): "Rapid moves".
+pub(crate) fn class_key(c: pathcraft_engine::preview::MoveClass) -> String {
+    format!("{} moves", crate::view3d::class_label(c))
 }
 
 #[cfg(test)]
