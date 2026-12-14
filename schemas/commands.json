@@ -4426,7 +4426,7 @@
   },
   {
     "docs": {
-      "body": "Call it to start a job from nothing; to start from an existing job or a built-in example, use `job.open`. The job has no tools, parts or setups yet; add them with `job.edit` and `op.add`. Returns the job as `job.get` does. It replaces the open job and its history.\n\n`libraries` names the tool libraries the job uses (D119; `tools.list` lists them): the job's `libraries`, names only, so the job still has no tools.\n\nErrors: `invalid_job` when `machine` is not an id of the machine library (`machine.list` lists them) or a library name is not one a job can hold (empty, too long, listed twice, too many); `invalid_params` when a library is not one of the libraries loaded here; `unsaved_changes` when the open job has unsaved edits: save them with `job.save`, or pass `discard: true` to drop them.",
+      "body": "Call it to start a job from nothing; to start from an existing job or a built-in example, use `job.open`. The job has no tools, parts or setups yet; add them with `job.edit` and `op.add`. Returns the job as `job.get` does. It replaces the open job and its history.\n\n`libraries` names the tool libraries the job uses (D119; `tools.list` lists them): the job's `libraries`, names only, so the job still has no tools.\n\nA front end that hands its libraries to the engine (the CLI and the MCP server) has each name checked against them; the desktop app's engine has no list to check against, so the app says at start when a default library of its preferences is gone, and never sends it.\n\nErrors: `invalid_job` when `machine` is not an id of the machine library (`machine.list` lists them); `invalid_value` when a library name is empty, too long or listed twice, there are too many, or a name is not one of the libraries loaded here; `unsaved_changes` when the open job has unsaved edits: save them with `job.save`, or pass `discard: true` to drop them.",
       "examples": [
         {
           "expect": {
@@ -4453,7 +4453,7 @@
         },
         {
           "expect": {
-            "error": "invalid_job"
+            "error": "invalid_value"
           },
           "params": {
             "libraries": [
