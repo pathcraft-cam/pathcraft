@@ -68,6 +68,9 @@ pub struct TreeRow {
     /// 0 for a library, 1 for a kind, 2 for a folder.
     pub depth: u8,
     pub text: String,
+    /// The node with what it lies under, as its label and tooltip name it: "My tools, Flat
+    /// end mills, roughing".
+    pub path: String,
     /// The tools under the node.
     pub count: usize,
 }
@@ -104,6 +107,7 @@ pub fn tree(libraries: &[LibraryView]) -> Vec<TreeRow> {
             node: node.clone(),
             depth: 0,
             text: lib.name.clone(),
+            path: lib.name.clone(),
             count: lib.tools.len(),
         });
         let mut kinds: Vec<&str> = KINDS.iter().map(|(k, _)| *k).collect();
@@ -132,6 +136,7 @@ pub fn tree(libraries: &[LibraryView]) -> Vec<TreeRow> {
                 },
                 depth: 1,
                 text: text.to_owned(),
+                path: format!("{}, {text}", lib.name),
                 count: of_kind.len(),
             });
             let mut groups: Vec<&str> = of_kind.iter().filter_map(|t| group_of(t)).collect();
@@ -146,6 +151,7 @@ pub fn tree(libraries: &[LibraryView]) -> Vec<TreeRow> {
                     },
                     depth: 2,
                     text: group.to_owned(),
+                    path: format!("{}, {text}, {group}", lib.name),
                     count: of_kind
                         .iter()
                         .filter(|t| group_of(t) == Some(group))

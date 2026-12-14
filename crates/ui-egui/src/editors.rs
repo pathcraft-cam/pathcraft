@@ -30,6 +30,7 @@ pub(crate) use fields::ENGRAVE_WIDTH_NOTE;
 pub(crate) use fields::OpContext;
 #[cfg(test)]
 pub(crate) use fields::is_planar;
+pub(crate) use fields::library_tool_fields_in;
 pub(crate) use fields::op_fields;
 pub(crate) use fields::part_fields;
 #[cfg(test)]

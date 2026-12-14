@@ -21,6 +21,9 @@ const POCKET_JOB: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/job.
 const JOB: &str = "/w/07/job.json";
 
 /// A library tool as `tools.load` hands it out.
+/// The library tool's T number field in the window.
+const T_NUMBER: &str = "Tool number (T)";
+
 fn lib_tool(id: &str, number: Option<u64>, d: f64) -> Value {
     let mut tool = json!({
         "name": format!("{d} mm flat"), "cutter": { "kind": "flat", "d": d },
@@ -403,21 +406,20 @@ fn library_t_numbers_are_optional() {
     assert_eq!(f.h.state().tool_library().origin, Origin::Stored);
     assert_eq!(f.tools().len(), 3);
     f.click("Library tool flat3");
-    f.h.get_by_label_contains("no T number, flat end mill");
-    // An invalid number disables the button, saying why.
-    Script::new(&mut f.h).type_into(NUMBER_FIELD, "0");
-    assert!(
-        f.h.get_by_label(APPLY_NUMBER)
-            .accesskit_node()
-            .is_disabled()
-    );
-    Script::new(&mut f.h).type_into(NUMBER_FIELD, "7");
-    f.click(APPLY_NUMBER);
+    let number = |f: &Fixture| f.h.get_by_label(T_NUMBER).value();
+    assert_eq!(number(&f).as_deref(), Some(""));
+    // A number the library refuses is marked at its field, and nothing is stored.
+    Script::new(&mut f.h).type_into(T_NUMBER, "0");
+    f.click(edit::APPLY);
+    assert!(f.tools()[0]["tool"].get("number").is_none());
+    assert!(f.h.state().library_edited(edit::MY_TOOLS, "flat3"));
+    Script::new(&mut f.h).type_into(T_NUMBER, "7");
+    f.click(edit::APPLY);
     assert_eq!(f.ran().last().map(String::as_str), Some("tools.check"));
     assert_eq!(f.tools()[0]["tool"]["number"], 7);
-    f.h.get_by_label_contains("T7, flat end mill");
-    Script::new(&mut f.h).type_into(NUMBER_FIELD, "");
-    f.click(APPLY_NUMBER);
+    assert_eq!(number(&f).as_deref(), Some("7"));
+    Script::new(&mut f.h).type_into(T_NUMBER, "");
+    f.click(edit::APPLY);
     assert!(f.tools()[0]["tool"].get("number").is_none());
     let stored: Value = serde_json::from_slice(&f.stored().unwrap()).unwrap();
     assert!(stored["tools"][0]["tool"].get("number").is_none());
@@ -470,8 +472,8 @@ fn a_librarys_lasers_are_kept_through_every_change() {
 
     // A change to a tool stores the lasers with it.
     f.click("Library tool flat3");
-    Script::new(&mut f.h).type_into(NUMBER_FIELD, "7");
-    f.click(APPLY_NUMBER);
+    Script::new(&mut f.h).type_into(T_NUMBER, "7");
+    f.click(edit::APPLY);
     let stored: Value = serde_json::from_slice(&f.stored().unwrap()).unwrap();
     assert_eq!(stored["tools"][0]["tool"]["number"], 7);
     assert_eq!(stored["lasers"], json!([laser("diode")]));
@@ -502,8 +504,8 @@ fn a_library_without_lasers_stores_no_laser_key() {
     let start = library_text(&[lib_tool("flat3", None, 3.0)]);
     let mut f = Fixture::new(Some(&start), &[]);
     f.click("Library tool flat3");
-    Script::new(&mut f.h).type_into(NUMBER_FIELD, "7");
-    f.click(APPLY_NUMBER);
+    Script::new(&mut f.h).type_into(T_NUMBER, "7");
+    f.click(edit::APPLY);
     let stored = String::from_utf8(f.stored().unwrap()).unwrap();
     assert!(!stored.contains("laser"), "{stored}");
     assert!(f.h.state().tool_library().lasers.is_empty());

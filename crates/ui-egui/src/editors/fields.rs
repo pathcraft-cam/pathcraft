@@ -2114,6 +2114,89 @@ pub(crate) fn tool_fields_in(units: Units) -> Vec<Field> {
     ]
 }
 
+/// The fields of a tool of the user's library in its window (M2i.5): a job tool's
+/// ([`tool_fields_in`]) with the library's own. Its T number is optional (only a job's tools
+/// need one), it may lie in a folder under its kind and carry notes, and its feed presets are
+/// the window's table: the second value is their list field, which the form loads and builds
+/// with the first's fields but the window draws itself.
+pub(crate) fn library_tool_fields_in(units: Units) -> (Vec<Field>, Field) {
+    let mut fields = tool_fields_in(units);
+    let mut presets = None;
+    for section in &mut fields {
+        let Kind::Section {
+            title,
+            fields: inner,
+            ..
+        } = &mut section.kind
+        else {
+            continue;
+        };
+        for f in inner.iter_mut() {
+            match f.ptr.as_str() {
+                "/id" => {
+                    *f = Field::new("Tool name", "/id", Kind::Text { required: true })
+                        .hint("A short name, unique in the library: flat6")
+                        .tooltip(&name_tooltip("tools"));
+                }
+                "/tool/number" => {
+                    *f = Field::new(
+                        "Tool number (T)",
+                        "/tool/number",
+                        Kind::Int { required: false },
+                    )
+                    .default_text("none")
+                    .hint("Optional: the T word a job calls it by")
+                    .tooltip(
+                        "A whole number from 1, or empty. A job gives the tool this number \
+                             when no other tool of the job has it, else the next free one.",
+                    );
+                }
+                _ => {}
+            }
+        }
+        if title == "Identification" {
+            inner.push(
+                Field::new("Folder", "/group", Kind::Text { required: false })
+                    .omit_empty()
+                    .default_text("none")
+                    .hint("Your own folder under the tool's kind: roughing")
+                    .tooltip(
+                        "Tools with the same folder stand together under their kind in the \
+                         library's tree. Empty for none.",
+                    ),
+            );
+            inner.push(
+                Field::new("Notes", "/notes", Kind::Text { required: false })
+                    .omit_empty()
+                    .default_text("none")
+                    .hint("Anything worth remembering about the tool")
+                    .tooltip("Free text, kept in the library only; a job's copy has none."),
+            );
+        }
+        // The presets leave the advanced fields for the table.
+        if let Some(at) = inner.iter().position(|f| f.label == "Feeds per material") {
+            let held = inner.remove(at);
+            if let Kind::Section {
+                fields: mut list, ..
+            } = held.kind
+            {
+                presets = list.pop();
+            }
+        }
+    }
+    let presets = presets.unwrap_or_else(|| {
+        Field::new(
+            "Feed presets",
+            "/presets",
+            Kind::List {
+                item: "preset".to_owned(),
+                fields: preset_fields(),
+            },
+        )
+    });
+    (fields, presets)
+}
+
 /// The thread mill's fields (M5.43): the crest diameter shares the other kinds' `/d`, so it
 /// stays across kinds; the crest is a flat or a rounding, one of the two; a multi-form tool
 /// gives its teeth's pitch.
