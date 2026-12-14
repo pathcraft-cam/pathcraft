@@ -34,6 +34,31 @@ fn bounds(a: [f64; 3], b: [f64; 3], shift: Vec3) -> Aabb3 {
     }
 }
 
+/// The bodies of the rotary units mounted for setup `s` (D44), named, as boxes `(min, max)` in
+/// machine coordinates: a unit that is not removable is always mounted, a removable one while the
+/// setup has `rotary_mounted`. Linking's keep-outs ([`machine_keep_outs`]) and the oracle's
+/// machine-frame fixtures (`pipeline::verify_input`) both take them from here.
+pub(crate) fn mounted_bodies(
+    machine: &Machine,
+    s: &pathcraft_job::Setup,
+) -> Vec<(String, [f64; 3], [f64; 3])> {
+    machine
+        .axes
+        .iter()
+        .filter_map(|a| match a {
+            Axis::Rotary {
+                name,
+                removable,
+                body: Some(FixtureShape::Box { min, max }),
+                ..
+            } if !*removable || s.rotary_mounted => {
+                Some((format!("the body of rotary unit {name}"), *min, *max))
+            }
+            Axis::Rotary { .. } | Axis::Linear { .. } => None,
+        })
+        .collect()
+}
+
 /// The keep-outs of setup `setup` that do not turn with the part (its machine-frame fixtures and
 /// the bodies of the mounted rotary units), in WCS terms: the frame of every one of its
 /// operations. Empty when there are none; an error when there are some and the WCS origin's
@@ -63,23 +88,8 @@ pub(crate) fn machine_keep_outs(
         }
     }
     if let Some(m) = machine {
-        for a in &m.axes {
-            match a {
-                Axis::Rotary {
-                    name,
-                    removable,
-                    body: Some(FixtureShape::Box { min, max }),
-                    ..
-                } if !*removable || s.rotary_mounted => {
-                    boxes.push((
-                        format!("the body of rotary unit {name}"),
-                        *min,
-                        *max,
-                        "/machine".to_owned(),
-                    ));
-                }
-                Axis::Rotary { .. } | Axis::Linear { .. } => {}
-            }
+        for (name, min, max) in mounted_bodies(m, s) {
+            boxes.push((name, min, max, "/machine".to_owned()));
         }
     }
     let Some((name, _, _, at)) = boxes.first() else {

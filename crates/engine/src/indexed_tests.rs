@@ -440,3 +440,88 @@ fn a_machine_frame_fixture_is_a_keep_out_in_every_operation_frame() {
     assert!(e.message.contains("fixture `post`"), "{}", e.message);
     with(-30.0).unwrap();
 }
+
+/// End to end through `gcode.verify` (M6.6, D44): the oracle verifies a rotary setup on its
+/// clearance cylinder only with the rotary unit's body among its machine-frame fixtures, which
+/// the engine adds (`unit_body_in_fixtures`). A hand-written program whose rapid goes down into
+/// the body, a tailstock beyond the block's far end, fails with `fixture_contact` at that line;
+/// the same program with the rapid stopping above the body does not touch it, and no finding
+/// says the body is missing. (The program turns no joint: a rotation beside a machine-frame
+/// keep-out is judged from M6.8.)
+#[test]
+fn a_rapid_into_the_rotary_units_body_fails_verification() {
+    let mut f = files();
+    let mut job: Value = serde_json::from_slice(&f[1].1).unwrap();
+    // The tailstock at x 120 to 140, y -20 to 20 and z -40 to 15 in the WCS (the WCS origin
+    // is at (150, 150, -40) in machine coordinates). `safe_r` stays 30: its top corners are
+    // 25 mm from the axis, as the block's are.
+    let a = job["machine"]["inline"]["axes"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap();
+    a["body"] = json!({ "box": { "min": [270, 130, -80], "max": [290, 170, -25] } });
+    f[1].1 = serde_json::to_vec(&job).unwrap();
+    let program = |down: &str| {
+        [
+            "G21",
+            "G17 G90 G94",
+            "G54",
+            "G0 Z35",
+            "M3 S18000",
+            "G0 X130 Y0",
+            down,
+            "G0 Z35",
+            "M5",
+            "M30",
+        ]
+        .join("\n")
+            + "\n"
+    };
+    let verify = |down: &str| {
+        let mut files = f.clone();
+        files.push(("w/test.nc", program(down).into_bytes()));
+        let mut ctx = ctx_with(&files);
+        Registry::new()
+            .invoke(
+                &mut ctx,
+                "gcode.verify",
+                json!({ "path": "w/job.json", "gcode": ["w/test.nc"] }),
+            )
+            .unwrap()
+    };
+    let findings = |out: &Value, code: &str| -> Vec<Value> {
+        out["value"]["report"]["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["code"] == code)
+            .cloned()
+            .collect()
+    };
+    let into = verify("G0 Z10");
+    assert_eq!(into["value"]["pass"], json!(false), "{into:#}");
+    let contact: Vec<Value> = findings(&into, "fixture_contact")
+        .into_iter()
+        .filter(|f| f["line"] == json!(7))
+        .collect();
+    assert_eq!(contact.len(), 1, "{into:#}");
+    assert!(
+        contact[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("body of rotary unit A"),
+        "{:#}",
+        contact[0]
+    );
+    let over = verify("G0 Z20");
+    assert!(findings(&over, "fixture_contact").is_empty(), "{over:#}");
+    for out in [&into, &over] {
+        assert!(
+            !findings(out, "unsupported_axis_mode")
+                .iter()
+                .any(|f| f["message"].as_str().unwrap().contains("body")),
+            "{out:#}"
+        );
+    }
+}

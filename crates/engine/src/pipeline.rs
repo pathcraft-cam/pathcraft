@@ -1108,8 +1108,7 @@ pub(crate) fn post_mapped(
         .get(g.setup_index)
         .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no setup"))?;
     // A rotary setup's program is linked (M6.12), but no dialect writes its rotary word yet
-    // (M6.13) and the verifier does not judge rotary motion yet (M6.6): no G-code is written for
-    // it, not even when every operation runs at the angle 0.
+    // (M6.13): no G-code is written for it, not even when every operation runs at the angle 0.
     match setup.workholding {
         pathcraft_job::Workholding::Table => {}
         pathcraft_job::Workholding::Rotary { .. } => {
@@ -1117,8 +1116,8 @@ pub(crate) fn post_mapped(
                 code::UNSUPPORTED_AXIS_MODE,
                 format!(
                     "setup `{}` turns the part on a rotary axis: its toolpath is linked, and \
-                     writing and verifying rotary G-code is not implemented yet (roadmap M6.13, \
-                     M6.6); no G-code is written",
+                     writing rotary G-code is not implemented yet (roadmap M6.13); no G-code is \
+                     written",
                     setup.id
                 ),
             )
@@ -1763,6 +1762,7 @@ fn verify_input_part(
     let tolerances = pathcraft_oracle::Tolerances::owner().map_err(|e| {
         CommandError::new(code::INVALID_TOOLPATH, format!("oracle tolerances: {e}"))
     })?;
+    let (fixtures, clearance) = oracle_fixtures_and_clearance(loaded, machine, setup, s, context)?;
     let input = pathcraft_oracle::VerifyInput {
         part,
         stock: pathcraft_oracle::StockShape::Box {
@@ -1798,7 +1798,7 @@ fn verify_input_part(
                 .filter(|o| o.enabled)
                 .filter_map(|o| job.tool(&o.tool).map(|t| declared_scallop(o, &t.tool)))
                 .fold(tolerances.scallop_max_default_mm, f64::max),
-            clearance: pathcraft_oracle::Clearance::Plane { z: context.safe_z },
+            clearance,
             rapid_policy: pathcraft_oracle::RapidPolicy::Retract,
             ignore_regions: if laser {
                 Vec::new()
@@ -1811,34 +1811,96 @@ fn verify_input_part(
         resolution: pathcraft_oracle::Resolution::owner(&tolerances),
         start: start.p,
         tessellation_tol,
-        // Fixtures in the WCS (the job gives them in the job frame, architecture §3).
-        fixtures: s
-            .fixtures
-            .iter()
-            .map(|f| {
-                let pathcraft_job::FixtureShape::Box { min, max } = f.shape;
-                let (min, max) = (
-                    Vec3::new(min[0], min[1], min[2]),
-                    Vec3::new(max[0], max[1], max[2]),
-                );
-                match f.frame {
-                    pathcraft_job::FixtureFrame::Workpiece => pathcraft_oracle::KeepOut {
-                        name: f.name.clone(),
-                        min: min - context.wcs_origin,
-                        max: max - context.wcs_origin,
-                        frame: pathcraft_oracle::FixtureFrame::Workpiece,
-                    },
-                    pathcraft_job::FixtureFrame::Machine => pathcraft_oracle::KeepOut {
-                        name: f.name.clone(),
-                        min,
-                        max,
-                        frame: pathcraft_oracle::FixtureFrame::Machine,
-                    },
-                }
-            })
-            .collect(),
+        fixtures,
     };
     Ok((input, note, part_id))
+}
+
+/// The oracle's fixtures of setup `s` (in the WCS where they turn with the part, machine
+/// coordinates where they do not) and its clearance surface. The mounted rotary units' bodies
+/// (D44) are among the machine-frame fixtures, which is what a cylinder's
+/// `unit_body_in_fixtures` states: it is set here, beside the code that adds them, and nowhere
+/// else. A workholding with the other kind of clearance surface is `unsupported_axis_mode`
+/// (rule 7).
+fn oracle_fixtures_and_clearance(
+    loaded: &Loaded,
+    machine: &Machine,
+    setup: usize,
+    s: &pathcraft_job::Setup,
+    context: &SetupContext,
+) -> Result<(Vec<pathcraft_oracle::KeepOut>, pathcraft_oracle::Clearance), CommandError> {
+    // Fixtures in the WCS (the job gives them in the job frame, architecture §3).
+    let mut fixtures: Vec<pathcraft_oracle::KeepOut> = s
+        .fixtures
+        .iter()
+        .map(|f| {
+            let pathcraft_job::FixtureShape::Box { min, max } = f.shape;
+            let (min, max) = (
+                Vec3::new(min[0], min[1], min[2]),
+                Vec3::new(max[0], max[1], max[2]),
+            );
+            match f.frame {
+                pathcraft_job::FixtureFrame::Workpiece => pathcraft_oracle::KeepOut {
+                    name: f.name.clone(),
+                    min: min - context.wcs_origin,
+                    max: max - context.wcs_origin,
+                    frame: pathcraft_oracle::FixtureFrame::Workpiece,
+                },
+                pathcraft_job::FixtureFrame::Machine => pathcraft_oracle::KeepOut {
+                    name: f.name.clone(),
+                    min,
+                    max,
+                    frame: pathcraft_oracle::FixtureFrame::Machine,
+                },
+            }
+        })
+        .collect();
+    // The mounted rotary units' bodies, in machine coordinates (D44).
+    let bodies = crate::keep_outs::mounted_bodies(machine, s);
+    fixtures.extend(bodies.into_iter().map(|(name, a, b)| {
+        let (a, b) = (Vec3::new(a[0], a[1], a[2]), Vec3::new(b[0], b[1], b[2]));
+        pathcraft_oracle::KeepOut {
+            name,
+            min: a.min(b),
+            max: a.max(b),
+            frame: pathcraft_oracle::FixtureFrame::Machine,
+        }
+    }));
+    let clearance = match (&s.workholding, &s.clearance) {
+        (pathcraft_job::Workholding::Table, pathcraft_job::Clearance::Plane { .. }) => {
+            pathcraft_oracle::Clearance::Plane { z: context.safe_z }
+        }
+        (pathcraft_job::Workholding::Rotary { .. }, pathcraft_job::Clearance::Cylinder { .. }) => {
+            // The axis runs through the WCS origin (D63) along the joint's direction; the setup
+            // is resolved at the angle 0, where `safe_z` is the cylinder's tangent height above
+            // the axis, `safe_r`.
+            let axis = pathcraft_job::rotary::setup_axis(s, machine)
+                .and_then(|(d, _)| UnitVec3::new(Vec3::new(d[0], d[1], d[2])))
+                .ok_or_else(|| {
+                    CommandError::new(
+                        code::UNSUPPORTED_AXIS_MODE,
+                        "the setup's rotary joint is no rotary axis of the machine",
+                    )
+                    .at(loaded.locate(&format!("/setups/{setup}/workholding/rotary/joint")))
+                })?;
+            pathcraft_oracle::Clearance::Cylinder {
+                point: Vec3::ZERO,
+                axis,
+                radius: context.safe_z,
+                // Every mounted unit's body was added to `fixtures` above.
+                unit_body_in_fixtures: true,
+            }
+        }
+        (pathcraft_job::Workholding::Table, pathcraft_job::Clearance::Cylinder { .. })
+        | (pathcraft_job::Workholding::Rotary { .. }, pathcraft_job::Clearance::Plane { .. }) => {
+            return Err(CommandError::new(
+                code::UNSUPPORTED_AXIS_MODE,
+                "rotary workholding is verified on a cylinder, table workholding on a plane",
+            )
+            .at(loaded.locate(&format!("/setups/{setup}/clearance"))));
+        }
+    };
+    Ok((fixtures, clearance))
 }
 
 /// The report as diagnostics: `block` findings are errors, `warn` warnings, metrics info.

@@ -367,8 +367,7 @@ orientation that tilts the tool axis (a turn about +Z keeps the axis but is `uns
 rotated workpiece frame is not implemented yet). A rotary setup (rotary workholding with its
 cylinder clearance, box or cylinder stock) is validated in full, planned and linked (§12.1);
 writing its G-code answers `unsupported_axis_mode` at `workholding.rotary` until the rotary
-post (M6.13) and its verification (M6.6) exist; cylinder stock under table workholding is
-`unsupported_axis_mode`.
+post (M6.13) exists; cylinder stock under table workholding is `unsupported_axis_mode`.
 
 **Removable rotary units (D44).** A machine's rotary axis may be `removable` and carry its
 `body` (a keep-out box in machine coordinates: the unit's housing and tailstock), and a setup
