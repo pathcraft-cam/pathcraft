@@ -1762,6 +1762,7 @@ impl Shell {
         editor_heading(ui, Icon::Tool, &format!("Tool {id}"));
         demo_presets_note(ui, &old);
         self.library_link_ui(ui, id, &old);
+        self.tool_drawing_ui(ui, &key, &old, &fields);
         let place = Place::At(format!("/tools/{i}"));
         if let Some(new) = self.form_ui(ui, &key, &old, &fields, &place, "Apply tool") {
             // A demo preset whose numbers the user changed is no longer demo data.
@@ -1819,6 +1820,7 @@ impl Shell {
         {
             self.open_library_window();
         }
+        self.tool_drawing_ui(ui, "new-tool", &template, &fields);
         let place = Place::Append("/tools".to_owned());
         let (built, cancel) = self.form_ui_with(
             ui,
