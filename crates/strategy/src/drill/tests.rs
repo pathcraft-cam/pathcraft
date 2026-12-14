@@ -82,6 +82,7 @@ fn ctx() -> Context {
         cancel: Default::default(),
         fixtures: Vec::new(),
         feed_cap: None,
+        faces: None,
     }
 }
 

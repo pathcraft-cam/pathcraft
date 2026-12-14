@@ -45,11 +45,38 @@ fn shell(prefs: Option<&[u8]>, recent: Option<&str>) -> Harness<'static, Shell> 
     shell_args(prefs, recent, Vec::new())
 }
 
-/// [`shell`] started with `args` named on the command line.
+/// [`shell_args`] with an autosave store holding `left`, files a PathCraft that did not close
+/// left behind.
+fn shell_left(
+    prefs: Option<&[u8]>,
+    recent: Option<&str>,
+    args: Vec<Result<String, String>>,
+    left: &[(&str, Vec<u8>)],
+) -> Harness<'static, Shell> {
+    let store = crate::harness::MemAutosave::new();
+    for (id, bytes) in left {
+        store
+            .files
+            .borrow_mut()
+            .insert((*id).to_owned(), bytes.clone());
+    }
+    shell_built(prefs, recent, args, Some(store))
+}
+
 fn shell_args(
     prefs: Option<&[u8]>,
     recent: Option<&str>,
     args: Vec<Result<String, String>>,
+) -> Harness<'static, Shell> {
+    shell_built(prefs, recent, args, None)
+}
+
+/// [`shell`] started with `args` named on the command line and an autosave store.
+fn shell_built(
+    prefs: Option<&[u8]>,
+    recent: Option<&str>,
+    args: Vec<Result<String, String>>,
+    store: Option<crate::harness::MemAutosave>,
 ) -> Harness<'static, Shell> {
     let files = SharedHost::with(&[(JOB, POCKET_JOB), ("/w/part.dxf", POCKET_DXF)]);
     let settings = MemSettings::over(&files);
@@ -68,9 +95,12 @@ fn shell_args(
             .insert(RECENT_NAME.into(), list.to_bytes());
     }
     let engine = EngineDispatch::over(Box::new(files), library());
-    let shell = Shell::new(Box::new(engine))
+    let mut shell = Shell::new(Box::new(engine))
         .with_settings(Box::new(settings))
         .with_files_to_open(args);
+    if let Some(store) = store {
+        shell = shell.with_autosave(Box::new(store));
+    }
     let mut h = harness_sized(shell, TALL);
     h.run();
     h
@@ -325,4 +355,67 @@ fn the_dialog_sets_the_new_job_defaults() {
         (p.origin, p.fit_margin, p.open_last),
         (Some(OriginPref::TopCenter), Some(4.0), true)
     );
+}
+
+/// M2i.10's recovery offer comes first (the lead's review of #593): the last job does not open
+/// while an offer is open, nor after *Recover*; after *Discard* (or *Later*) it opens. A file
+/// named on the command line still goes before it.
+#[test]
+fn the_recovery_offer_comes_before_the_last_job() {
+    use crate::autosave::DISCARD;
+    use crate::autosave::LATER;
+    use crate::autosave::RECOVER;
+    use crate::autosave::Snapshot;
+    let on = with(|p| p.open_last = true);
+    let mut job: Value = serde_json::from_slice(POCKET_JOB).expect("job");
+    job["meta"]["name"] = json!("recovered");
+    let left = Snapshot {
+        job,
+        path: Some(JOB.to_owned()),
+    }
+    .to_bytes(1_799_999_000)
+    .expect("bytes");
+    let left = [("session-0.json", left)];
+    let opened = |h: &Harness<'_, Shell>| -> Vec<Value> {
+        h.state()
+            .log()
+            .iter()
+            .filter(|r| r.id == "job.open")
+            .map(|r| r.params["path"].clone())
+            .collect()
+    };
+    let name = |h: &Harness<'_, Shell>| h.state().job().map(|j| j["meta"]["name"].clone());
+
+    // While the offer is open, nothing opens.
+    let mut h = shell_left(Some(&on), Some(JOB), Vec::new(), &left);
+    assert!(h.state().recovery_offer().is_some());
+    h.run();
+    assert!(opened(&h).is_empty());
+    // Recover: only the recovered job opens.
+    Script::new(&mut h).click(RECOVER);
+    h.run();
+    assert_eq!(opened(&h).len(), 1, "{:?}", opened(&h));
+    assert_eq!(name(&h), Some(json!("recovered")));
+
+    // Discard, or Later: the last job opens then.
+    for answer in [DISCARD, LATER] {
+        let mut h = shell_left(Some(&on), Some(JOB), Vec::new(), &left);
+        assert!(opened(&h).is_empty());
+        Script::new(&mut h).click(answer);
+        h.run();
+        assert_eq!(opened(&h), [json!(JOB)], "{answer}");
+        assert_eq!(name(&h), Some(json!("07-pocket-rect")), "{answer}");
+    }
+
+    // A file on the command line waits for the offer too, then goes before the last job.
+    let mut h = shell_left(
+        Some(&on),
+        Some("/w/gone.json"),
+        vec![Ok(JOB.to_owned())],
+        &left,
+    );
+    assert!(opened(&h).is_empty());
+    Script::new(&mut h).click(DISCARD);
+    h.run();
+    assert_eq!(opened(&h), [json!(JOB)]);
 }

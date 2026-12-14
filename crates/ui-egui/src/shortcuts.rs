@@ -35,13 +35,15 @@ impl Shell {
         self.basics.enter = None;
         ctx.data_mut(|d| d.insert_temp(history_id(), self.history_next()));
         // Nor while Export asks to recalculate (D61, M2b.23).
-        // Nor while the Preferences dialog is open (M2c.4), nor the tool library's window or
-        // its prompts (M2d.7, M2d.8, M2d.9).
+        // Nor while the Preferences dialog is open (M2c.4), nor one of the tool library's
+        // prompts (M2d.7, M2d.8, M2d.9, M2i.5). Its window is not modal (M2i.5): the job behind
+        // it keeps its keys.
         let library = &self.library;
-        let library_open = library.window.is_some()
-            || library.import.is_some()
+        let library_open = library.import.is_some()
             || library.update.is_some()
-            || library.feeds.is_some();
+            || library.feeds.is_some()
+            || library.delete.is_some()
+            || library.leaving;
         if self.basics.prompt.is_some()
             || self.export_ui.ask.is_some()
             || self.prefs_open()
