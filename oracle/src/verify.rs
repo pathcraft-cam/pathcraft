@@ -3375,15 +3375,18 @@ impl<'a> Run<'a> {
     }
 }
 
-/// The tool as the fixture check sees it, grown by `grow` (mm).
 /// Grid rows the comparison hands to several cores between two runs of checkpoints.
 const ROWS_PER_HANDOVER: usize = 16;
 
+/// The tool as the fixture check sees it, grown by `grow` (mm), its tip to be lowered by `grow`
+/// by the caller: the column of `CutterShape::grown`, whose flute length follows the wider of
+/// flutes and shank, so the column holds the tool moved by up to `grow` with its shank too.
 fn column_of(tool: &ToolModel, grow: f64) -> ToolColumn {
+    let g = tool.shape.grown(grow);
     ToolColumn {
-        radius: tool.shape.radius() + grow,
-        flute_length: tool.shape.flute_length(),
-        shank_radius: tool.shape.shank_radius() + grow,
+        radius: g.radius(),
+        flute_length: g.flute_length(),
+        shank_radius: g.shank_radius(),
     }
 }
 
