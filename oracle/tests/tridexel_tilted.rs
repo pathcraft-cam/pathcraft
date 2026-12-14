@@ -246,6 +246,74 @@ fn a_shank_that_touches_the_slot_walls_is_not_contact() {
     assert!((s[2] - 1.0).abs() < 1e-6, "{s:?}");
 }
 
+/// The same two passes with the slot slanted, its floor rising from z = −3.7 to 3.7 along the
+/// bar (review of #601, N1): the walls' f32 ends no longer equal the shank chord's f64 ends
+/// exactly, so an overlap of rounding length met the shank and read as 1.375 mm of contact.
+/// Overlaps shorter than the f32 rounding of their ends plus the search accuracy are a touch.
+#[test]
+fn a_shank_that_touches_slanted_slot_walls_is_not_contact() {
+    let bar = StockShape::Box {
+        min: v(0.0, -10.0, -10.0),
+        max: v(40.0, 10.0, 10.0),
+    };
+    let tool = flat(3.0, 7.5);
+    let mut t = model(bar, 3.0);
+    let first = t
+        .cut(
+            &tool,
+            &seg(v(-5.0, 4.5, -3.7), v(45.0, 4.5, 3.7), UnitVec3::Y),
+            0.0,
+        )
+        .expect("a cut");
+    assert_eq!(first.shank, None, "{first:?}");
+    let second = t
+        .cut(
+            &tool,
+            &seg(v(-5.0, 1.0, -3.7), v(45.0, 1.0, 3.7), UnitVec3::Y),
+            0.0,
+        )
+        .expect("a cut");
+    assert_eq!(second.shank, None, "{second:?}");
+}
+
+/// A +Z plunge through a tunnel a cut along +Y left (review of #601, N3): the Z rays in the
+/// slot's band |z| ≤ 3 are two intervals, [−10, −3] and [3, 10]. A plunge of a 3 mm flat
+/// cutter to z = −6 removes 10 mm from each (7 above the tunnel, 3 below it), not the 16 mm from
+/// the top that a single interval from the bottom would lose: about π·9·10 ≈ 283 mm³, 10 mm
+/// deep.
+#[test]
+fn a_plunge_through_a_tunnel_removes_what_is_there() {
+    let bar = StockShape::Box {
+        min: v(0.0, -10.0, -10.0),
+        max: v(40.0, 10.0, 10.0),
+    };
+    let c = flat(3.0, 30.0);
+    let mut t = model(bar, 3.0);
+    t.cut(
+        &c,
+        &seg(v(-5.0, 0.0, 0.0), v(45.0, 0.0, 0.0), UnitVec3::Y),
+        0.0,
+    )
+    .expect("a cut");
+    let plunge = t
+        .cut(
+            &c,
+            &seg(v(20.0, 5.0, 12.0), v(20.0, 5.0, -6.0), UnitVec3::Z),
+            0.0,
+        )
+        .expect("a cut");
+    let want = std::f64::consts::PI * 9.0 * 10.0;
+    // The lattice samples the disc's boundary: a ring one cell wide, 10 mm high.
+    let ring = 2.0 * std::f64::consts::PI * 3.0 * CELL * 10.0;
+    let got = plunge.contact.removed_volume;
+    assert!((got - want).abs() < ring, "{got} against {want}");
+    assert!(
+        (plunge.contact.max_depth - 10.0).abs() < 1e-4,
+        "{:?}",
+        plunge.contact
+    );
+}
+
 /// Rapid contact over the box a move spans in machine coordinates: at +Y with the machine's
 /// axes as the workpiece's, a rapid 2 mm off the face y = 10 is clear and one 0.5 mm into it
 /// touches, 0.5 mm deep; a turned frame turns the box.

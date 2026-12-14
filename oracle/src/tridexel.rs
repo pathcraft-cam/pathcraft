@@ -74,6 +74,19 @@ struct Rays {
 
 const EMPTY: [f32; 2] = [f32::INFINITY, f32::NEG_INFINITY];
 
+/// How far a chord's end, searched to `T_ACCURACY_MM` of travel along the move, may lie from
+/// the same surface's end on a ray (mm): the measured agreement of the general sweep with the
+/// +Z path, where a chord's end moves faster than the tip near tangency (`tilted`'s tests).
+/// Not a tolerance on motion: it only tells a touch from an overlap.
+const CHORD_END_MM: f64 = 2e-6;
+
+/// The longest overlap of a ray's material `[m0, m1]` (f32) with a searched chord `[l, h]` that
+/// is a touch: the f32 spacing at the largest of the four ends plus [`CHORD_END_MM`].
+fn touch(m0: f32, m1: f32, l: f64, h: f64) -> f64 {
+    let m = f64::from(m0.abs().max(m1.abs())).max(l.abs()).max(h.abs());
+    m * f64::from(f32::EPSILON) + CHORD_END_MM
+}
+
 impl Rays {
     fn new(n: usize) -> Rays {
         Rays {
@@ -98,6 +111,15 @@ impl Rays {
         {
             out.extend_from_slice(rest);
         }
+    }
+
+    /// Whether ray `k` is one interval starting at or below `bottom`.
+    fn single_from(&self, k: usize, bottom: f32) -> bool {
+        let one = self.more.get(k).copied().unwrap_or(0) == 0;
+        one && self
+            .head
+            .get(k)
+            .is_some_and(|h| h[0] <= h[1] && h[0] <= bottom)
     }
 
     fn top(&self, k: usize) -> Option<f32> {
@@ -514,13 +536,16 @@ impl TriDexel {
                     continue;
                 }
                 let new = f64::from(new32);
+                // A box's Z ray that is still one interval from its bottom loses `old − new`,
+                // as before (bit for bit). A cylinder's Z rays end at their chord, and a ray
+                // that a cut at another axis split (a tunnel) loses what the cut removes.
+                let whole = !self.round && self.z.single_from(k, self.bottom as f32);
                 // Never more intervals than before: cutting off the top.
                 let cut = self.z.cut(k, new32, f32::INFINITY, usize::MAX, &mut buf);
-                // A box's Z rays reach down to its bottom; a cylinder's end at its chord.
-                let removed = if self.round {
-                    cut.unwrap_or(0.0)
-                } else {
+                let removed = if whole {
                     old - new.max(self.bottom)
+                } else {
+                    cut.unwrap_or(0.0)
                 };
                 out.contact.cells += 1;
                 out.contact.removed_volume += removed * area;
@@ -745,8 +770,10 @@ impl TriDexel {
             if let Some((l, h)) = tilted::chord(&shank, u, sa, sb, &ray, T_ACCURACY_MM) {
                 for &[m0, m1] in &buf {
                     let (p, q) = (f64::from(m0).max(l), f64::from(m1).min(h));
-                    // A ray that only touches the shank's chord (zero length) meets nothing.
-                    if p >= q {
+                    // A ray that only touches the shank's chord meets nothing: the material's
+                    // ends are f32 and the chord's are searched, so an overlap within their
+                    // rounding and the search's accuracy is a touch (review of #601, N1).
+                    if q - p <= touch(m0, m1, l, h) {
                         continue;
                     }
                     // The higher end along u of the overlap.
