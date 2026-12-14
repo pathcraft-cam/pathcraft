@@ -257,7 +257,9 @@ on fresh stock would let a rapid through remaining material pass as a move throu
      lies within the axis travel (`Limits.axes`, rotary axes included). This is absolute if
      `wcs_origin` is known, otherwise a span check plus a warning. A rotary value is a machine
      value (the WCS origin offsets X, Y and Z only), so the rotary range is always judged
-     absolutely (M6.6); values are as programmed, unwrapped (D66: A720 is two turns). The
+     absolutely (M6.6); values are as programmed, unwrapped (D66: A720 is two turns). This
+     assumes the controller's work offset holds no rotary value: an A offset in its G54 would
+     shift the range by an amount the program text does not show. The
      per-axis feed check covers X, Y and Z; a rotary feed check (deg/min, from `G93` blocks too)
      comes with rotary feeds in M7 (D67).
 3. **Simulation** through the `StockModel` trait:
@@ -432,8 +434,13 @@ pub trait HeightField: StockModel {
      tests `oracle/tests/rotary.rs`). `Clearance::Cylinder { point, axis, radius = safe_r }` must
      be the line of the chain's one part-side rotary joint (an identity check of two copies of
      one line, within rounding), else `invalid_input`, or `unsupported_axis_mode` on a machine
-     without such a joint; the stock, the part and the workpiece-frame fixtures lie within it,
-     else `invalid_input`. A tool whose axis is perpendicular to the cylinder's axis is on or
+     without such a joint; the stock, the part (by its vertices) and the workpiece-frame fixtures
+     lie within `safe_r − height_noise_mm` of the axis, the height the rapid rule below holds a
+     tool to, else `invalid_input`, so a tool the rule lets pass touches none of them. The input
+     states that its fixtures carry the rotary unit's body (D44: housing and tailstock, a
+     machine-frame keep-out), or that the unit has none (`unit_body_in_fixtures`); without that
+     statement a rotary setup is `unsupported_axis_mode`, since a body that did not reach the
+     oracle could stand in a rapid's way unseen. A tool whose axis is perpendicular to the cylinder's axis is on or
      beyond it when its tip stands at least `safe_r` above the axis line, measured along the
      tool axis (the tangent height); any other tool axis is `unsupported_axis_mode`. The height
      is invariant under a rotation about the axis and linear in the linear joints, so a rapid
@@ -443,15 +450,19 @@ pub trait HeightField: StockModel {
      line, the height the value and `safe_r` the limit (`height_noise_mm` is an existing value
      in a new use, for the owner). The joint-space bound does not enter: the move's ends hold
      the height's least value exactly. A rapid along the tool axis alone (an approach, a
-     retract) is the standoff's. A piece wholly beyond the cylinder touches no stock and needs
-     no stock sweep; one inside it, and every feed, is judged on the tri-dexel stock (below,
-     M6.8). A rotary rapid under a plane clearance or in a laser program is
-     `unsupported_axis_mode`. Under the cylinder, a program's first moves are known from its top.
-     A rotary joint may stand anywhere when a file starts (D66), so until the program's first
-     word for it (`gcode::Program::rotary_set`, absolute mode) its angle is the reader's
-     assumption: before then only a move along Z to the cylinder's top or above is verified, and
-     the move that sets the angle may turn it without moving in X or Y; anything else is
-     `start_unknown` at its line.
+     retract) is the standoff's. A piece wholly beyond the cylinder (judged, as the rule is, at
+     the move's ends) touches no stock and needs no stock sweep; one inside it, and every feed,
+     is judged on the tri-dexel stock (below, M6.8), and the machine-frame fixtures, the unit's
+     body among them, are judged on the joints of every move wherever it runs (below). A rotary
+     rapid under a plane clearance or in a laser program is `unsupported_axis_mode`. Under the
+     cylinder, a program's first moves are known from its top. A rotary joint may stand
+     anywhere when a file starts (D66), so until the program's first word for it
+     (`gcode::Program::rotary_set`, absolute mode) its angle is the reader's assumption: before
+     then only a move along Z to the cylinder's top, or one wholly at that height or above
+     (where the angle does not matter), is verified, and the move that sets the angle may turn
+     it without moving in X or Y; anything else is `start_unknown` at its line. The move that
+     sets the angle turns the joint from wherever it stood, even when its word equals the
+     assumed 0, so it is judged as a rotation: at its lower end, by the rule above.
    * **Rotary setups are judged on the tri-dexel stock** (M6.8, D68; `oracle/tests/
      rotary_judging.rs`). Under the clearance cylinder the run builds a `TriDexel` (cell and
      caps as §3) and no heightmap; a setup under a plane keeps the heightmap path unchanged.

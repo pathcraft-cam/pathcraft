@@ -71,6 +71,7 @@ fn bar() -> pathcraft_oracle::VerifyInput {
         point: v(0.0, 0.0, 0.0),
         axis: UnitVec3::X,
         radius: 20.0,
+        unit_body_in_fixtures: true,
     };
     inp.resolution.cell = 0.25;
     inp.start = v(0.0, 0.0, 30.0);

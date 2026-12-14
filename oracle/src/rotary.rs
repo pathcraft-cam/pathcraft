@@ -74,12 +74,15 @@ impl Cylinder {
 
 /// The clearance cylinder `point`, `axis`, `radius` of `input`, checked: a finite radius above
 /// 0; the line of the chain's one part-side rotary joint; the stock, the part and the
-/// workpiece-frame fixtures within it. The error is a finding's code and message.
+/// workpiece-frame fixtures within `radius − margin` of the axis. A rapid is held to
+/// `radius − margin` (the height noise), so every body must lie within that too: a tool there
+/// then touches none of them. The error is a finding's code and message.
 pub(crate) fn clearance_cylinder(
     input: &VerifyInput,
     point: Vec3,
     axis: UnitVec3,
     radius: f64,
+    margin: f64,
 ) -> Result<Cylinder, (&'static str, String)> {
     if !(radius.is_finite() && radius > 0.0 && point.is_finite()) {
         return Err((
@@ -125,8 +128,10 @@ pub(crate) fn clearance_cylinder(
             ),
         ));
     }
-    // The stock, the part and the workpiece-frame fixtures lie within the cylinder (§12.1), so
-    // a tool beyond it touches none of them.
+    // The stock, the part and the workpiece-frame fixtures lie within the cylinder less the
+    // margin (§12.1), so a tool the rapid rule lets pass touches none of them. The part by its
+    // vertices (its bounding box's corners may lie farther out than any of its points).
+    let inner = radius - margin;
     let mut corners: Vec<(&str, Vec3)> = Vec::new();
     let boxed = |min: Vec3, max: Vec3| -> Vec<Vec3> {
         (0..8)
@@ -149,11 +154,12 @@ pub(crate) fn clearance_cylinder(
             radius: sr,
             length,
         } => {
-            if sa.get().cross(axis.get()).length() > 1e-9 || c.distance(base) + sr > radius {
+            if sa.get().cross(axis.get()).length() > 1e-9 || c.distance(base) + sr > inner {
                 return Err((
                     code::INVALID_INPUT,
                     format!(
-                        "the cylinder stock does not lie within the clearance cylinder (safe_r {radius} mm)"
+                        "the cylinder stock does not lie within the clearance cylinder less its \
+                         margin ({inner} mm; safe_r {radius} mm)"
                     ),
                 ));
             }
@@ -161,8 +167,7 @@ pub(crate) fn clearance_cylinder(
             corners.push(("the stock", base + sa.get() * length));
         }
     }
-    let pb = input.part.bbox();
-    corners.extend(boxed(pb.min, pb.max).into_iter().map(|p| ("the part", p)));
+    corners.extend(input.part.vertices().iter().map(|&p| ("the part", p)));
     for f in input
         .fixtures
         .iter()
@@ -178,12 +183,12 @@ pub(crate) fn clearance_cylinder(
     for (what, p) in &corners {
         let is_stock_cylinder =
             *what == "the stock" && matches!(input.stock, StockShape::Cylinder { .. });
-        if !is_stock_cylinder && c.distance(*p) > radius * (1.0 + 1e-12) {
+        if !is_stock_cylinder && c.distance(*p) > inner {
             return Err((
                 code::INVALID_INPUT,
                 format!(
                     "{what} reaches {} mm from the rotary axis, beyond the clearance cylinder \
-                     (safe_r {radius} mm)",
+                     less its margin ({inner} mm; safe_r {radius} mm)",
                     c.distance(*p)
                 ),
             ));
