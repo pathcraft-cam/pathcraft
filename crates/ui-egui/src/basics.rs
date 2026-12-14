@@ -183,7 +183,7 @@ impl Shell {
         {
             return;
         }
-        self.job_replaced();
+        self.job_replaced(false);
     }
 
     /// *Undo* (the ribbon's button and Ctrl+Z): `job.undo`, and a note naming the step.

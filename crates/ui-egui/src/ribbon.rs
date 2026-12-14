@@ -197,6 +197,10 @@ pub fn what(label: &str) -> Option<&'static str> {
         "Open recent" => "Opens a job or imports a part from the files used last",
         "Save" => "Saves the job to its file",
         "Save as…" => "Saves the job to a file chosen in the file dialog",
+        CLOSE_JOB => {
+            "Closes the job and goes back to the start screen; asks first when it has unsaved \
+             edits"
+        }
         "Undo" => "Takes back the last edit of the job",
         "Redo" => "Makes the last edit taken back again",
         // What a setup is (owner review 2, point 2): a job of one shows none (M2c.10).
@@ -629,14 +633,14 @@ impl Shell {
         if self.act(id, params).is_none() {
             return false;
         }
-        self.job_replaced();
+        self.job_replaced(true);
         true
     }
 
-    /// What follows a job opened, started or closed: the workspace of the old job (its
-    /// calculations, hidden items, last result, selection and editors) goes, and the shell
-    /// reads the session's job again.
-    pub(crate) fn job_replaced(&mut self) {
+    /// What follows a job opened or started (`open`), or closed: the workspace of the old job
+    /// (its calculations, hidden items, last result, selection and editors) goes, and the shell
+    /// reads the session's job again, or shows none.
+    pub(crate) fn job_replaced(&mut self, open: bool) {
         self.msgs.new_job();
         self.ws.calcs.clear();
         self.ws.fit_pending.clear();
@@ -648,7 +652,11 @@ impl Shell {
         self.ws.selection = Selection::None;
 
         self.ws.forms.clear();
-        self.refresh();
+        if open {
+            self.refresh();
+        } else {
+            self.refresh_from(None);
+        }
     }
 
     fn geometry_tab(&mut self, ui: &mut Ui) {
