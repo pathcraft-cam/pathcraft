@@ -175,12 +175,13 @@ pub(crate) fn new_op_name(fields: &mut [Field]) {
     }
 }
 
-/// The note under a waterline's *Select geometry* (M2h.11, [`Field::note`]): the faces are
-/// chosen and kept, and nothing cuts by them yet, so nobody meets Calculate's refusal by
-/// surprise.
-pub(crate) const FACES_NOT_CUT_YET: &str = "Faces are kept in the job but not cut by yet: \
-     Calculate refuses a waterline limited to faces until a later version (M2h.12). All of the \
-     part calculates.";
+/// The note under a waterline's *Select geometry* (M2h.12, [`Field::note`]): what limiting it
+/// to faces cuts, and that a face it cannot reach is said, so nobody expects a face's floor
+/// to be finished by a waterline.
+pub(crate) const FACES_NOTE: &str = "The waterline cuts only near the chosen faces: where its \
+     cutter comes within the step down (at most the tool radius) of them, at every level. A \
+     chosen face no level reaches, such as a flat top or an underside, gets a warning after \
+     Calculate.";
 
 /// The fields of an operation of `kind`.
 pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
@@ -335,19 +336,19 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     .tooltip(if by_face {
         "Starts choosing in the 3D view: a click on a face of the part adds it, a click on a \
          chosen one removes it; Done puts the choice into this editor and its Apply sends it, \
-         Cancel or Escape keeps what was chosen before. A STEP part has faces; a mesh (STL, \
-         3MF) states none. Not cut by yet: this version keeps the faces in the job, and \
-         Calculate refuses a waterline limited to faces as not supported (face-limited \
-         waterline, M2h.12) until a version that cuts by them; All of the part calculates."
+         Cancel or Escape keeps what was chosen before. A STEP part has its faces; a mesh (STL, \
+         3MF) offers its planar faces. The waterline then cuts only where its cutter comes within the \
+         step down (at most the tool radius) of the chosen faces, as open pieces where a \
+         loop leaves them; a chosen face no level reaches gets a warning that says why."
     } else {
         "Starts choosing in the 3D view: a click on a contour of the part adds it, a click on \
          a chosen one removes it; Done puts the choice into this editor and its Apply sends \
          it, Cancel or Escape keeps what was chosen before. A drill drills the full circles \
          among them."
     });
-    // Said under the button, before anyone calculates (M2h.11).
+    // Said under the button, before anyone calculates (M2h.12).
     let select_geometry = if by_face {
-        select_geometry.note(FACES_NOT_CUT_YET)
+        select_geometry.note(FACES_NOTE)
     } else {
         select_geometry
     };
