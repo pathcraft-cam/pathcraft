@@ -1131,12 +1131,12 @@ impl Form {
     }
 
     /// The number of items of list `key`.
-    fn count(&self, key: &str) -> usize {
+    pub(crate) fn count(&self, key: &str) -> usize {
         self.text(&format!("{key}#")).parse().unwrap_or(0)
     }
 
     /// Appends an item with empty fields to list `key`.
-    fn add_item(&mut self, key: &str, fields: &[Field]) {
+    pub(crate) fn add_item(&mut self, key: &str, fields: &[Field]) {
         let n = self.count(key);
         let item = format!("{key}/{n}");
         self.values.insert(format!("{item}#"), String::new());
@@ -2027,6 +2027,13 @@ impl Form {
         row.about = field.hint.as_deref();
         row.tooltip = field.tooltip.as_deref();
         row
+    }
+
+    /// Draws `field` at `base` on its own, for a caller that lays a form's fields out itself
+    /// (the library window's table of feeds, M2i.5); `field` is in the form's units
+    /// ([`units::localise`]).
+    pub(crate) fn field_at(&mut self, ui: &mut Ui, salt: &str, field: &Field, base: &str) {
+        self.field_ui(ui, salt, field, base);
     }
 
     /// Draws `field` at `base`; a click on its reset arrow (M2g.5) puts its saved value back

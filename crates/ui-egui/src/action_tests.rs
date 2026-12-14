@@ -196,7 +196,8 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         s.click(OPEN);
         s.click("Library tool flat6.35");
         s.click("Add to job");
-        s.click("Remove from library");
+        s.click(edit::DELETE);
+        s.click(edit::CONFIRM_DELETE);
         s.click(CLOSE);
         s.click("Tool flat6.35");
         s.click("Save to library");
@@ -243,24 +244,43 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     {
         use crate::tool_library::*;
         s.click("Job");
+        // Nothing selected: the window is not modal (M2i.5), and a job tool's editor beside
+        // it has fields of the same names.
+        crate::harness::click_tree_space(s);
         s.click(OPEN);
         dialog.pick("/w/tools.json");
         s.click(EXPORT);
         s.click("Library tool ball6.35");
-        s.click("Remove from library");
+        s.click(edit::DELETE);
+        s.click(edit::CONFIRM_DELETE);
         dialog.pick("/w/tools.json");
         s.click(IMPORT);
         s.click("Library tool flat3");
-        s.type_into(NUMBER_FIELD, "");
-        s.click(APPLY_NUMBER);
+        s.type_into("Tool number (T)", "");
+        s.click(edit::APPLY);
         dialog.pick("/w/tools.json");
         s.click(IMPORT);
         s.click(TAKE_THEIRS);
         s.click("Library tool flat3");
-        s.type_into(NUMBER_FIELD, "9");
-        s.click(APPLY_NUMBER);
+        s.type_into("Tool number (T)", "9");
+        s.click(edit::APPLY);
+        // The window's own actions (M2i.5): the tool duplicated; an edit of the copy left
+        // unapplied, which closing PathCraft asks about: kept open once, then applied.
+        s.click(edit::DUPLICATE);
+        s.type_into("Tool description", "a spare");
+        let close = |s: &mut Script<'_, '_>| {
+            if let Some(v) = s.h.input_mut().viewports.get_mut(&egui::ViewportId::ROOT) {
+                v.events.push(egui::ViewportEvent::Close);
+            }
+            s.wait(2);
+        };
+        close(s);
+        s.click(edit::STAY_OPEN);
+        close(s);
+        s.click(edit::APPLY_EDITS);
         s.click("Library tool ball6.35");
-        s.click("Remove from library");
+        s.click(edit::DELETE);
+        s.click(edit::CONFIRM_DELETE);
         dialog.pick("/w/tools.json");
         s.click(IMPORT);
         s.click(KEEP_MINE);

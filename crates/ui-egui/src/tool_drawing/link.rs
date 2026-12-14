@@ -7,6 +7,7 @@ use crate::Shell;
 use crate::form::Field;
 use crate::form::Form;
 use crate::theme;
+use crate::units::Units;
 use egui::Ui;
 use pathcraft_tool::Tool;
 use serde_json::Value;
@@ -66,11 +67,18 @@ pub(crate) fn tool_of(form: &Form, fields: &[Field]) -> Result<Tool, String> {
     serde_json::from_value::<Tool>(tool).map_err(|e| format!("the tool's values do not read: {e}"))
 }
 
+/// The drawing of the tool in `form` (fields `fields`), from the form's values as they stand:
+/// the dimension of the field under the pointer (or with the keyboard focus) highlighted, and
+/// the field of the dimension under the pointer highlighted in the form.
+pub(crate) fn drawing_ui(ui: &mut Ui, form: &mut Form, fields: &[Field], units: Units) {
+    let drawing = tool_of(form, fields).and_then(|t| drawing(&t));
+    let lit = form.hover.clone();
+    let shown = widget::show(ui, &drawing, units, lit.as_deref());
+    form.lit = shown.hovered.map(str::to_owned);
+}
+
 impl Shell {
-    /// The drawing of the tool in form `key` (over `source`, fields `fields`), above the form:
-    /// from the form's values as they stand, the dimension of the field under the pointer (or
-    /// with the keyboard focus) highlighted, and the field of the dimension under the pointer
-    /// highlighted in the form.
+    /// [`drawing_ui`] for the form `key` of the job's editors (over `source`), above the form.
     pub(crate) fn tool_drawing_ui(
         &mut self,
         ui: &mut Ui,
@@ -80,10 +88,7 @@ impl Shell {
     ) {
         let units = self.units();
         let form = self.form_mut(key, source, fields);
-        let drawing = tool_of(form, fields).and_then(|t| drawing(&t));
-        let lit = form.hover.clone();
-        let shown = widget::show(ui, &drawing, units, lit.as_deref());
-        form.lit = shown.hovered.map(str::to_owned);
+        drawing_ui(ui, form, fields, units);
     }
 
     /// The field of form `key` that is highlighted and the one whose dimension is.
