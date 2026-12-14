@@ -161,7 +161,7 @@ fn other_cutters_keep_the_clearance_just_past_it() {
         let at = |z: f64| {
             let mut inp = stock(keep(c));
             let mut t = flat_tool(1, 6.0);
-            t.cutter = cutter.clone();
+            t.cutter = cutter;
             inp.tools.insert(1, t);
             verify(&text(&across(z)), &inp)
         };
