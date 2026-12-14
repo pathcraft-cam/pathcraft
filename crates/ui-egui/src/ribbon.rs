@@ -97,6 +97,9 @@ fn add_group(kind: &str) -> &'static str {
     }
 }
 
+/// The ribbon's *Close job* (Ctrl+W): no job open afterwards, the start screen shows.
+pub const CLOSE_JOB: &str = "Close job";
+
 /// The start of *New job*'s note in its tooltip and description: "For generic-grbl-300x300"
 /// (M2d.3; a line beside the button before).
 pub const NEW_JOB_FOR: &str = "For ";
@@ -135,6 +138,7 @@ pub fn groups(tab: RibbonTab) -> Vec<&'static str> {
 pub(crate) fn action_icon(label: &str) -> Option<Icon> {
     Some(match label {
         "New job" => Icon::NewJob,
+        CLOSE_JOB => Icon::CloseJob,
         "Open…" => Icon::Open,
         "Save" => Icon::Save,
         "Save as…" => Icon::SaveAs,
@@ -193,6 +197,10 @@ pub fn what(label: &str) -> Option<&'static str> {
         "Open recent" => "Opens a job or imports a part from the files used last",
         "Save" => "Saves the job to its file",
         "Save as…" => "Saves the job to a file chosen in the file dialog",
+        CLOSE_JOB => {
+            "Closes the job and goes back to the start screen; asks first when it has unsaved \
+             edits"
+        }
         "Undo" => "Takes back the last edit of the job",
         "Redo" => "Makes the last edit taken back again",
         // What a setup is (owner review 2, point 2): a job of one shows none (M2c.10).
@@ -538,6 +546,12 @@ impl Shell {
             if ribbon_button_note(ui, "New job", Size::Large, tone, machine, note.as_deref()) {
                 self.new_job();
             }
+            // Beside it (M2i.1): back to the start screen, after the prompt for unsaved edits.
+            theme::ribbon_stack(ui, |ui| {
+                if ribbon_button(ui, CLOSE_JOB, Size::Small, has_job) {
+                    self.close_job();
+                }
+            });
         });
         theme::ribbon_group(ui, "File", |ui| {
             // The native dialogs (M2b.5); a path is never typed (M2c.9).
@@ -619,6 +633,14 @@ impl Shell {
         if self.act(id, params).is_none() {
             return false;
         }
+        self.job_replaced(true);
+        true
+    }
+
+    /// What follows a job opened or started (`open`), or closed: the workspace of the old job
+    /// (its calculations, hidden items, last result, selection and editors) goes, and the shell
+    /// reads the session's job again, or shows none.
+    pub(crate) fn job_replaced(&mut self, open: bool) {
         self.msgs.new_job();
         self.ws.calcs.clear();
         self.ws.fit_pending.clear();
@@ -630,8 +652,11 @@ impl Shell {
         self.ws.selection = Selection::None;
 
         self.ws.forms.clear();
-        self.refresh();
-        true
+        if open {
+            self.refresh();
+        } else {
+            self.refresh_from(None);
+        }
     }
 
     fn geometry_tab(&mut self, ui: &mut Ui) {

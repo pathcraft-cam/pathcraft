@@ -23,6 +23,7 @@ pub fn register(r: &mut Registry) {
     r.add::<job::Validate>();
     r.add::<edit::New>();
     r.add::<edit::Open>();
+    r.add::<edit::Close>();
     r.add::<edit::Get>();
     r.add::<edit::Save>();
     r.add::<edit::Edit>();
