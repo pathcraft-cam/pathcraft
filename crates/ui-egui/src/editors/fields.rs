@@ -336,8 +336,8 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     .tooltip(if by_face {
         "Starts choosing in the 3D view: a click on a face of the part adds it, a click on a \
          chosen one removes it; Done puts the choice into this editor and its Apply sends it, \
-         Cancel or Escape keeps what was chosen before. A STEP part has faces; a mesh (STL, \
-         3MF) states none. The waterline then cuts only where its cutter comes within the \
+         Cancel or Escape keeps what was chosen before. A STEP part has its faces; a mesh (STL, \
+         3MF) offers its planar faces. The waterline then cuts only where its cutter comes within the \
          step down (at most the tool radius) of the chosen faces, as open pieces where a \
          loop leaves them; a chosen face no level reaches gets a warning that says why."
     } else {

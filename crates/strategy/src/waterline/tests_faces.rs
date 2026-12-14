@@ -1,9 +1,12 @@
 //! A waterline limited to selected faces (M2h.12, `faces`).
 
 use super::faces::BAND_MIN;
+use super::faces::Reach;
 use super::faces::Selected;
+use super::faces::Tally;
 use super::faces::Touch;
 use super::faces::band;
+use super::faces::unreached;
 use super::tests::Builder;
 use super::tests::assert_safe_and_tight;
 use super::tests::ctx;
@@ -112,10 +115,10 @@ fn a_face_counts_within_the_band_and_not_beyond_it() {
         t.face_at(p, limit).unwrap()
     };
     let over = Vec2::new(-10.0, 0.0);
-    assert_eq!(touch(over, d - e), Some(7));
+    assert_eq!(touch(over, d - e), Some(Some(7)));
     assert_eq!(touch(over, d + e), None);
     // Beside its edge at its height: within the band up to d from the cutter's side.
-    assert_eq!(touch(Vec2::new(r + d - e, 0.0), 0.0), Some(7));
+    assert_eq!(touch(Vec2::new(r + d - e, 0.0), 0.0), Some(Some(7)));
     assert_eq!(touch(Vec2::new(r + d + e, 0.0), 0.0), None);
 }
 
@@ -202,6 +205,7 @@ fn the_floor_keeps_the_levels_near_it_and_a_coarse_step_is_capped_at_the_radius(
     .unwrap();
     assert!(at(&all, 7.0) && at(&all, 4.0005), "{:?}", levels_of(&all));
     let plan = super::plan(&w, &selecting(&part, &[FLOOR], heights), &part).unwrap();
+    assert_safe_and_tight(&part, &Cutter::Flat { d: 4.0 }, &plan, 0.0);
     // The level at 7 lies 3 mm over the floor: a 3 mm band would keep its loops, the capped
     // one does not. The floor's own level is kept.
     assert!(
@@ -249,6 +253,7 @@ fn faces_and_a_slope_range_keep_only_what_both_keep() {
     )
     .unwrap();
     let both = super::plan(&steep, &selecting(&part, &[FLOOR], step(2.0)), &part).unwrap();
+    assert_safe_and_tight(&part, &Cutter::Flat { d: 4.0 }, &both, 0.0);
     assert!(!both.toolpath.chains.is_empty());
     // Every point of a kept piece is a point the slope alone and the faces alone keep.
     let (s, f, b) = (
@@ -363,4 +368,118 @@ fn every_face_selected_cuts_what_the_whole_part_cuts() {
     )
     .unwrap();
     assert_eq!(every.toolpath.chains, all.toolpath.chains);
+}
+
+/// `n` flat triangles 10 mm apart along x at z = 5, face k the k-th; for [`unreached`].
+fn row_of_faces(n: u32) -> (Mesh, Arc<[Option<u32>]>) {
+    let mut b = Builder::default();
+    for k in 0..n {
+        let x = 10.0 * f64::from(k);
+        let (p, q, r) = (
+            b.v(v3(x, 0.0, 5.0)),
+            b.v(v3(x + 1.0, 0.0, 5.0)),
+            b.v(v3(x, 1.0, 5.0)),
+        );
+        b.tri(p, q, r);
+    }
+    let of: Vec<Option<u32>> = (0..n).map(Some).collect();
+    (b.mesh(), Arc::from(of))
+}
+
+/// What reached [`unreached`] for a 2 mm vertex cutter, a 0.5 mm band and `kept`.
+fn reach(kept: &[(Vec2, f64)]) -> Reach<'_> {
+    Reach {
+        top: 10.0,
+        bottom: 0.0,
+        d: 0.5,
+        r: 2.0,
+        corner: 0.0,
+        axis: UnitVec3::Z,
+        stock: (Vec2::new(-10.0, -10.0), Vec2::new(500.0, 10.0)),
+        radius: 2.0,
+        kept,
+        at: "/s",
+    }
+}
+
+#[test]
+fn a_slack_moves_place_on_a_face_does_not_count_it_reached() {
+    let (m, of) = floor_edge();
+    let sel = Selected::new(&m, Some(&of), &[7], "/s").unwrap();
+    let below = sel.below(1.0, "/s").unwrap();
+    let t = Touch::new(&below, 2.0, 0.0, 0.5, UnitVec3::Z).unwrap();
+    let over = Vec2::new(-10.0, 0.0);
+    // Tested without counting (a slack move, the narrow-space search): on the face, not reached.
+    let slack = Tally::new(Some(&t), 0.25);
+    assert!(slack.on_faces(over, false));
+    assert!(slack.finish().0.is_empty());
+    // A kept vertex counts it.
+    let kept = Tally::new(Some(&t), 0.25);
+    assert!(kept.on_faces(over, true));
+    assert_eq!(kept.finish().0, BTreeSet::from([7]));
+    // Without a face selection every point is on the faces and none is counted.
+    let none = Tally::new(None, 0.25);
+    assert!(none.on_faces(over, true));
+    assert!(none.finish().0.is_empty());
+}
+
+#[test]
+fn a_face_missing_from_the_touched_ones_is_tested_again_against_the_kept_vertices() {
+    let (m, of) = floor_edge();
+    let sel = Selected::new(&m, Some(&of), &[7], "/s").unwrap();
+    let ok = || Ok(());
+    // A kept vertex 0.4 mm over the face: within the band, so reached although not touched.
+    let near = [(Vec2::new(-10.0, 0.0), 0.4)];
+    let mut out = Vec::new();
+    assert!(!unreached(&sel, &BTreeSet::new(), &reach(&near), &ok, &mut out).unwrap());
+    assert!(out.is_empty(), "{out:?}");
+    // 0.6 mm over it: beyond the band, a warning.
+    let far = [(Vec2::new(-10.0, 0.0), 0.6)];
+    assert!(unreached(&sel, &BTreeSet::new(), &reach(&far), &ok, &mut out).unwrap());
+    assert_eq!(out.len(), 1, "{out:?}");
+}
+
+#[test]
+fn unreached_faces_are_said_up_to_the_cap_then_counted() {
+    let n = 25u32;
+    let (m, of) = row_of_faces(n);
+    let entries: Vec<u32> = (0..n).collect();
+    let sel = Selected::new(&m, Some(&of), &entries, "/s").unwrap();
+    let mut out = Vec::new();
+    assert!(unreached(&sel, &BTreeSet::new(), &reach(&[]), &|| Ok(()), &mut out).unwrap());
+    assert_eq!(out.len(), MAX_REPORTED + 1);
+    assert_eq!(out[0].pointer, "/s/0");
+    assert_eq!(
+        out[MAX_REPORTED - 1].pointer,
+        format!("/s/{}", MAX_REPORTED - 1)
+    );
+    let tail = out.last().unwrap();
+    assert_eq!(tail.pointer, "/s");
+    assert_eq!(
+        tail.message,
+        format!(
+            "{} more selected faces get no loop",
+            n as usize - MAX_REPORTED
+        )
+    );
+}
+
+#[test]
+fn a_cancel_stops_the_unreached_face_pass() {
+    let (m, of) = row_of_faces(3);
+    let sel = Selected::new(&m, Some(&of), &[0, 1, 2], "/s").unwrap();
+    let mut out = Vec::new();
+    let e = unreached(
+        &sel,
+        &BTreeSet::new(),
+        &reach(&[]),
+        &|| Err(StrategyError::new(code::CANCELLED, "/op", "cancelled")),
+        &mut out,
+    )
+    .unwrap_err();
+    assert_eq!(e.code, code::CANCELLED);
+    assert!(out.is_empty());
+    // An empty selection is an error, not an empty list of reasons.
+    let e = Selected::new(&m, Some(&of), &[], "/s").err().unwrap();
+    assert_eq!(e.code, code::INVALID_VALUE);
 }

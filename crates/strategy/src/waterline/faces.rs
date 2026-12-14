@@ -53,6 +53,8 @@ use pathcraft_mesh::Bvh;
 use pathcraft_mesh::DropCutter;
 use pathcraft_mesh::DropError;
 use pathcraft_mesh::Mesh;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -77,7 +79,8 @@ type Tri = ([Vec3; 3], u32);
 /// every selected triangle (for the diagnostics), each with its face.
 pub struct Selected {
     touchable: Vec<Tri>,
-    all: Vec<Tri>,
+    /// Every selected triangle (turned down or not), by face.
+    by_face: BTreeMap<u32, Vec<[Vec3; 3]>>,
     /// The selection's entries, in order (an entry's position locates its diagnostics).
     entries: Vec<u32>,
 }
@@ -113,8 +116,16 @@ impl Selected {
                 ),
             ));
         }
+        if entries.is_empty() {
+            return Err(StrategyError::new(
+                code::INVALID_VALUE,
+                at,
+                "the selection names no face; select `all` for the whole part".to_owned(),
+            ));
+        }
         let wanted: BTreeSet<u32> = entries.iter().copied().collect();
-        let (mut touchable, mut all) = (Vec::new(), Vec::new());
+        let mut touchable = Vec::new();
+        let mut by_face: BTreeMap<u32, Vec<[Vec3; 3]>> = BTreeMap::new();
         for (k, f) in of.iter().enumerate() {
             let (Some(f), Some(pts)) = (f, part.triangle(k)) else {
                 continue;
@@ -122,13 +133,16 @@ impl Selected {
             if !wanted.contains(f) {
                 continue;
             }
-            all.push((pts, *f));
+            by_face.entry(*f).or_default().push(pts);
             if !faces_down(&pts) {
                 touchable.push((pts, *f));
             }
         }
-        let have: BTreeSet<u32> = all.iter().map(|a| a.1).collect();
-        if let Some((i, f)) = entries.iter().enumerate().find(|(_, f)| !have.contains(f)) {
+        if let Some((i, f)) = entries
+            .iter()
+            .enumerate()
+            .find(|(_, f)| !by_face.contains_key(f))
+        {
             return Err(StrategyError::new(
                 code::INVALID_VALUE,
                 format!("{at}/{i}"),
@@ -137,7 +151,7 @@ impl Selected {
         }
         Ok(Selected {
             touchable,
-            all,
+            by_face,
             entries: entries.to_vec(),
         })
     }
@@ -154,8 +168,8 @@ impl Selected {
     }
 
     /// The triangles of face `f`, as points.
-    fn triangles_of(&self, f: u32) -> impl Iterator<Item = [Vec3; 3]> + '_ {
-        self.all.iter().filter(move |a| a.1 == f).map(|a| a.0)
+    fn triangles_of(&self, f: u32) -> &[[Vec3; 3]] {
+        self.by_face.get(&f).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -207,8 +221,11 @@ fn below<'a>(
     for (t, f) in tris {
         for c in clip_below(t, top) {
             let n = u32::try_from(verts.len()).map_err(|e| err(e.to_string()))?;
+            let (Some(n1), Some(n2)) = (n.checked_add(1), n.checked_add(2)) else {
+                return Err(err("the selected faces have too many vertices".to_owned()));
+            };
             verts.extend_from_slice(&c);
-            idx.push([n, n + 1, n + 2]);
+            idx.push([n, n1, n2]);
             face.push(*f);
         }
     }
@@ -256,19 +273,68 @@ impl<'a> Touch<'a> {
         })
     }
 
-    /// The face the vertex cutter at `p`, its tip at `limit`, comes within the band of (the
-    /// one its grown copy lands on; module note), or `None` when it comes within the band of
-    /// none.
-    pub fn face_at(&self, p: Vec2, limit: f64) -> Result<Option<u32>, DropError> {
+    /// Whether the vertex cutter at `p`, its tip at `limit`, comes within the band of a
+    /// selected face (module note): `None` when of none, else the face its grown copy lands on
+    /// (`None` inside should the contact name no triangle of the mesh, which it cannot; the
+    /// vertex then counts as on the faces and no face as reached, so that face is still
+    /// tested by [`unreached`]).
+    pub fn face_at(&self, p: Vec2, limit: f64) -> Result<Option<Option<u32>>, DropError> {
         let Some(drop) = &self.drop else {
             return Ok(None);
         };
         let c = drop.drop_at(Vec3::new(p.x, p.y, 0.0))?;
-        Ok(c.filter(|c| c.tip.z + self.d >= limit).map(|c| {
-            // The contact's triangle is one of the mesh's, so it has its face; `MAX` names no
-            // face of a selection, should it not.
-            self.face.get(c.triangle).copied().unwrap_or(u32::MAX)
-        }))
+        Ok(c.filter(|c| c.tip.z + self.d >= limit)
+            .map(|c| self.face.get(c.triangle).copied()))
+    }
+}
+
+/// One level's face test as the loops use it (`waterline::plan`): whether a point is on the
+/// selected faces, and which faces the kept loops reach. Only a kept loop's vertex counts its
+/// face; a slack move's place and the search for narrow space test without counting, so a
+/// face no kept vertex reaches keeps its warning. The first drop error is kept for the level.
+pub struct Tally<'a> {
+    touch: Option<&'a Touch<'a>>,
+    limit: f64,
+    touched: RefCell<BTreeSet<u32>>,
+    failed: RefCell<Option<DropError>>,
+}
+
+impl<'a> Tally<'a> {
+    /// The tally of `touch` (`None`: no face selection, every point is on the faces) at the
+    /// level's `limit`.
+    pub fn new(touch: Option<&'a Touch<'a>>, limit: f64) -> Tally<'a> {
+        Tally {
+            touch,
+            limit,
+            touched: RefCell::new(BTreeSet::new()),
+            failed: RefCell::new(None),
+        }
+    }
+
+    /// Whether `p` is on the selected faces; with `count`, its face counts as reached. A drop
+    /// error counts the point as on the faces (and is kept, failing the level).
+    pub fn on_faces(&self, p: Vec2, count: bool) -> bool {
+        let Some(t) = self.touch else {
+            return true;
+        };
+        match t.face_at(p, self.limit) {
+            Ok(Some(f)) => {
+                if let (true, Some(f)) = (count, f) {
+                    self.touched.borrow_mut().insert(f);
+                }
+                true
+            }
+            Ok(None) => false,
+            Err(e) => {
+                self.failed.borrow_mut().get_or_insert(e);
+                true
+            }
+        }
+    }
+
+    /// The faces reached, and the first drop error.
+    pub fn finish(self) -> (BTreeSet<u32>, Option<DropError>) {
+        (self.touched.into_inner(), self.failed.into_inner())
     }
 }
 
@@ -290,28 +356,40 @@ pub struct Reach<'a> {
 }
 
 /// The warnings for the selected faces no kept loop reaches (none in `touched`), each at its
-/// entry of the selection (`Reach::at`) with the face's centre and why. A face missing from
-/// `touched` is tested again against every kept vertex near it, since a vertex near two faces
-/// names only the one its grown cutter lands on. `Ok(true)` when no face got a loop at all.
+/// entry of the selection (`Reach::at`) with the face's centre and why; at most
+/// `MAX_REPORTED`, then one that counts the rest, so nothing goes unsaid. A face missing from
+/// `touched` is tested again against the kept vertices near it ([`Kept`]), since a vertex near
+/// two faces names only the one its grown cutter lands on. `checkpoint` runs before each face.
+/// `Ok(true)` when no face got a loop at all.
 pub fn unreached(
     selected: &Selected,
     touched: &BTreeSet<u32>,
     reach: &Reach<'_>,
+    checkpoint: &dyn Fn() -> Result<(), StrategyError>,
     out: &mut Vec<Diagnostic>,
 ) -> Result<bool, StrategyError> {
+    let kept = Kept::new(reach.kept, reach.r + reach.d);
     let mut reached = touched.clone();
+    let mut said = 0usize;
+    let mut unsaid = 0usize;
     for (i, &f) in selected.entries.iter().enumerate() {
+        checkpoint()?;
         if reached.contains(&f) {
             continue;
         }
-        let tris: Vec<[Vec3; 3]> = selected.triangles_of(f).collect();
-        let (lo, hi) = bounds(&tris);
-        if again(selected, f, reach, lo, hi)? {
+        let tris = selected.triangles_of(f);
+        let (lo, hi) = bounds(tris);
+        if again(tris, &kept, reach, lo, hi)? {
             reached.insert(f);
             continue;
         }
+        if said == super::MAX_REPORTED {
+            unsaid += 1;
+            continue;
+        }
+        said += 1;
         let centre = (lo + hi) * 0.5;
-        let why = why_unreached(&tris, reach, lo, hi);
+        let why = why_unreached(tris, reach, lo, hi);
         out.push(Diagnostic {
             severity: Severity::Warning,
             code: code::UNREACHABLE,
@@ -324,7 +402,55 @@ pub fn unreached(
             ),
         });
     }
+    if unsaid > 0 {
+        out.push(Diagnostic {
+            severity: Severity::Warning,
+            code: code::UNREACHABLE,
+            pointer: reach.at.to_owned(),
+            message: format!("{unsaid} more selected faces get no loop"),
+        });
+    }
     Ok(selected.entries.iter().all(|f| !reached.contains(f)))
+}
+
+/// The kept vertices in square buckets of a side `cell` (the vertex cutter's reach plus the
+/// band), so that a face looks only at those near it.
+struct Kept<'a> {
+    cell: f64,
+    buckets: BTreeMap<(i64, i64), Vec<&'a (Vec2, f64)>>,
+}
+
+impl<'a> Kept<'a> {
+    fn new(kept: &'a [(Vec2, f64)], cell: f64) -> Kept<'a> {
+        let mut buckets: BTreeMap<(i64, i64), Vec<&(Vec2, f64)>> = BTreeMap::new();
+        if cell > 0.0 {
+            for k in kept {
+                buckets.entry(bucket(k.0, cell)).or_default().push(k);
+            }
+        }
+        Kept { cell, buckets }
+    }
+
+    /// The kept vertices within `near` of the box `lo..hi` in the plane.
+    fn near(&self, lo: Vec2, hi: Vec2, near: f64) -> Vec<(Vec2, f64)> {
+        if self.buckets.is_empty() {
+            return Vec::new();
+        }
+        let a = bucket(lo - Vec2::new(near, near), self.cell);
+        let b = bucket(hi + Vec2::new(near, near), self.cell);
+        self.buckets
+            .range(a..=(b.0, b.1))
+            .filter(|(k, _)| k.1 >= a.1 && k.1 <= b.1)
+            .flat_map(|(_, v)| v.iter())
+            .filter(|(p, _)| rect_dist(*p, lo, hi) <= near)
+            .map(|&&k| k)
+            .collect()
+    }
+}
+
+/// The bucket of `p` for a side `cell` (saturating far out).
+fn bucket(p: Vec2, cell: f64) -> (i64, i64) {
+    ((p.x / cell).floor() as i64, (p.y / cell).floor() as i64)
 }
 
 /// The box of `tris`.
@@ -339,33 +465,31 @@ fn bounds(tris: &[[Vec3; 3]]) -> (Vec3, Vec3) {
     (lo, hi)
 }
 
-/// Whether a kept vertex near face `f` (box `lo..hi`) comes within the band of it, level by
-/// level.
+/// Whether a kept vertex near the face of `tris` (box `lo..hi`) comes within the band of it,
+/// level by level.
 fn again(
-    selected: &Selected,
-    f: u32,
+    tris: &[[Vec3; 3]],
+    kept: &Kept<'_>,
     reach: &Reach<'_>,
     lo: Vec3,
     hi: Vec3,
 ) -> Result<bool, StrategyError> {
-    let near = reach.r + reach.d;
-    let mut close: Vec<(Vec2, f64)> = reach
-        .kept
+    let touchable: Vec<Tri> = tris
         .iter()
-        .filter(|(p, _)| rect_dist(*p, lo.xy(), hi.xy()) <= near)
-        .copied()
+        .filter(|t| !faces_down(t))
+        .map(|t| (*t, 0))
         .collect();
-    close.sort_by(|a, b| a.1.total_cmp(&b.1));
-    let err = |e: DropError| StrategyError::new(e.code(), reach.at, e.to_string());
-    let tris: Vec<&Tri> = selected.touchable.iter().filter(|t| t.1 == f).collect();
-    if tris.is_empty() {
+    if touchable.is_empty() {
         return Ok(false);
     }
+    let mut close = kept.near(lo.xy(), hi.xy(), reach.r + reach.d);
+    close.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let err = |e: DropError| StrategyError::new(e.code(), reach.at, e.to_string());
     for level in close.chunk_by(|a, b| a.1 == b.1) {
         let Some(&(_, limit)) = level.first() else {
             continue;
         };
-        let surface = below(tris.iter().copied(), limit + reach.d, reach.at)?;
+        let surface = below(touchable.iter(), limit + reach.d, reach.at)?;
         let touch =
             Touch::new(&surface, reach.r, reach.corner, reach.d, reach.axis).map_err(err)?;
         for &(p, limit) in level {

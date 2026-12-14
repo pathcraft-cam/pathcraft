@@ -93,11 +93,12 @@ pub struct Context {
     /// and for an operation that does not read it (`reads_feed_cap`); set by the caller after
     /// `from_job`, like `planar`.
     pub feed_cap: Option<f64>,
-    /// For a `faces` selection (M2h.11): the selected face each triangle of `solid` belongs to,
-    /// one entry per triangle in the mesh's order (`None`: not of a selected face). The engine
-    /// reads the faces from the part's file; `None` where no faces are selected or the caller
-    /// has none (a strategy that cuts by faces then refuses, never cutting the whole part).
-    /// Set by the caller after `from_job`, like `planar`.
+    /// For a `faces` selection (M2h.12): the selection entry each triangle of `solid` belongs
+    /// to, one per triangle in the mesh's order (`None`: not of a selected face); an entry is a
+    /// STEP part's face index, or for a mesh the triangle that names its planar face. The
+    /// engine reads the faces from the part's file; `None` where no faces are selected or the
+    /// caller has none (a strategy that cuts by faces then refuses, never cutting the whole
+    /// part). Set by the caller after `from_job`, like `planar`.
     pub faces: Option<Arc<[Option<u32>]>>,
 }
 
