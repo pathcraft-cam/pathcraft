@@ -220,12 +220,14 @@ on fresh stock would let a rapid through remaining material pass as a move throu
    states that accuracy (`controller.arc_tolerance_mm`, at most `tol.gouge`). RS274NGC and
    GRBL 1.1 do not set the flag; for GRBL's `$12` it is owner question D112.
 1b. **Forward kinematics** (`oracle::fk`, the oracle's own implementation). Every joint-space
-   event becomes a `PoseSegment` (tool tip and axis in the workpiece frame). In v1 a move in
-   which a rotary joint changes is the `block` finding `unsupported_axis_mode` (step 3), so this
-   step is the identity, but it runs and is tested. Planned for M6: such moves are subdivided
-   *in joint space*, as the controller interpolates them, until the pose path deviates by less
-   than `cell/20`, and that bound is added to the check tolerances (the report's
-   `fk_subdivision_mm`, 0 in v1).
+   event becomes a `PoseSegment` (tool tip and axis in the workpiece frame). A move in which a
+   rotary joint changes (M6.6: a rapid; a feed that turns one is `unsupported_axis_mode`, D67)
+   is subdivided *in joint space*, as the controller interpolates it, into pieces that turn
+   every rotary joint by at most a quarter turn and whose pose path deviates from them by less
+   than `cell/20` (a piece of whole turns has its midpoint pose at its ends, so the midpoint test
+   alone would pass it). The bound is the report's `fk_subdivision_mm` (0 when no rotary joint
+   moves); a move that needs more than `fk::MAX_PIECES` pieces is `unsupported`, never coarsened.
+   Without rotary motion this step is the identity.
 2. **Static checks** over canonical events (no geometry):
    * The preamble sets units, plane and distance mode explicitly before the first motion.
    * `F` is set before the first feed move. A units change (G20/G21) while an F is stored is a
@@ -253,9 +255,13 @@ on fresh stock would let a rapid through remaining material pass as a move throu
      wherever the tool was (issue #229; tests in `oracle/tests/start.rs`).
    * Envelope: every endpoint, and the extreme points of every arc (axis-aligned bbox of the arc),
      lies within the axis travel (`Limits.axes`, rotary axes included). This is absolute if
-     `wcs_origin` is known, otherwise a span check plus a warning. The per-axis feed check covers
-     X, Y and Z; a rotary feed check (deg/min, from `G93` blocks too) comes with rotary motion in
-     M6, which v1 does not verify (step 1b).
+     `wcs_origin` is known, otherwise a span check plus a warning. A rotary value is a machine
+     value (the WCS origin offsets X, Y and Z only), so the rotary range is always judged
+     absolutely (M6.6); values are as programmed, unwrapped (D66: A720 is two turns). This
+     assumes the controller's work offset holds no rotary value: an A offset in its G54 would
+     shift the range by an amount the program text does not show. The
+     per-axis feed check covers X, Y and Z; a rotary feed check (deg/min, from `G93` blocks too)
+     comes with rotary feeds in M7 (D67).
 3. **Simulation** through the `StockModel` trait:
 
 ```rust
@@ -372,8 +378,42 @@ pub trait HeightField: StockModel {
      independently ("dog-leg") rather than in a straight line. The tool is swept over the
      axis-aligned box spanned by start and end, at the *lower* of the two Z values, without
      removing stock. Stock reaching more than `height_noise_mm` (§3) into it is `rapid_contact`. The tool here, as in the shank and fixture checks, is the cylinder of the
-     cutter's radius from its tip, which holds a ball or bull-nose cutter: on the safe side. A rapid that rotates a joint is `unsupported_axis_mode` in v1; M6 sweeps it
-     over the whole angle interval.
+     cutter's radius from its tip, which holds a ball or bull-nose cutter: on the safe side.
+   * **The clearance cylinder** (M6.6; architecture §12.1, D63, D64; `oracle/src/rotary.rs`,
+     tests `oracle/tests/rotary.rs`). `Clearance::Cylinder { point, axis, radius = safe_r }` must
+     be the line of the chain's one part-side rotary joint (an identity check of two copies of
+     one line, within rounding), else `invalid_input`, or `unsupported_axis_mode` on a machine
+     without such a joint; the stock, the part (by its vertices) and the workpiece-frame fixtures
+     lie within `safe_r − height_noise_mm` of the axis, the height the rapid rule below holds a
+     tool to, else `invalid_input`, so a tool the rule lets pass touches none of them. The input
+     states that its fixtures carry the rotary unit's body (D44: housing and tailstock, a
+     machine-frame keep-out), or that the unit has none (`unit_body_in_fixtures`); without that
+     statement a rotary setup is `unsupported_axis_mode`, since a body that did not reach the
+     oracle could stand in a rapid's way unseen. A tool whose axis is perpendicular to the cylinder's axis is on or
+     beyond it when its tip stands at least `safe_r` above the axis line, measured along the
+     tool axis (the tangent height); any other tool axis is `unsupported_axis_mode`. The height
+     is invariant under a rotation about the axis and linear in the linear joints, so a rapid
+     that turns a rotary joint, or comes over the part (its dog-leg footprint, widened by the
+     tool's radius, within `safe_r` of the axis and within the stock's extent along it), is
+     judged at its lower end: below `safe_r − height_noise_mm` it is `rapid_clearance` at its
+     line, the height the value and `safe_r` the limit (`height_noise_mm` is an existing value
+     in a new use, for the owner). The joint-space bound does not enter: the move's ends hold
+     the height's least value exactly. A rapid along the tool axis alone (an approach, a
+     retract) is the standoff's. A piece wholly beyond the cylinder (judged, as the rule is, at
+     the move's ends) touches no stock and needs no stock sweep; the machine-frame fixtures, the
+     unit's body among them, may stand beyond it and are checked as on the table with the tool
+     along +Z, and are `unsupported_axis_mode` at any other tool axis until M6.8. One inside it at a tool axis other than +Z, and any feed there, is
+     `unsupported_axis_mode` until the tri-dexel stock judges it (M6.7, M6.8, D68). A rotary
+     rapid under a plane clearance, in a laser program, or beside a machine-frame fixture or a
+     rotary unit's body (machine-frame fixtures during a rotation: M6.8) is
+     `unsupported_axis_mode`. Under the cylinder, a program's first moves are known from its top.
+     A rotary joint may stand anywhere when a file starts (D66), so until the program's first
+     word for it (`gcode::Program::rotary_set`, absolute mode) its angle is the reader's
+     assumption: before then only a move along Z to the cylinder's top, or one wholly at that
+     height or above (where the angle does not matter), is verified, and the move that sets the
+     angle may turn it without moving in X or Y; anything else is `start_unknown` at its line.
+     The move that sets the angle turns the joint from wherever it stood, even when its word
+     equals the assumed 0, so it is judged as a rotation: at its lower end, by the rule above.
    * A **feed move that removes material with the spindle off** is an error.
    * **Ramp angle.** A feed move that descends along the tool axis and lowers a cell below the
      tip height at the move's start is `ramp_angle` if its descent angle (measured from the plane
@@ -1051,7 +1091,7 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 | `tol.rapid_contact` | **0** cells (stock reaching more than the height noise into the rapid's tool; any contact is an error) | Rapids must never touch stock. |
 | Fixture contact | **0 mm**: any overlap of the tool column with a `KeepOut` box below its top, decided exactly (no grid, no noise allowance) | A clamp hit is a crash. Tool data and fixtures are exact numbers, so no f32 noise arises. |
 | Height noise (`height_noise_mm`) | **0.0005 mm**: stock reaching at most this into a rapid is no contact, and a descent may stop this much short of the standoff | Half the post resolution: two programs closer than that cannot be told apart in the G-code, so they must not be judged apart. Far above the f32 rounding of stock heights (≈ 1e-5 mm at 100 mm), which would make a retract from a floor at −6.667 "touch" it. |
-| Rapid clearance | Rapids across the part stay on or outside the clearance surface (`z ≥ safe_z` for a plane; a cylinder, `r ≥ safe_r`, is `unsupported_axis_mode` until M6). Vertical G0 descents must stop ≥ **1.0 mm** above the simulated stock under the full tool footprint | "Rapid below safe Z" is an error, not a warning. A keep-down rapid policy is a later, opt-in mode (`rapid_policy = clearance(2.0 mm)`). |
+| Rapid clearance | Rapids across the part stay on or outside the clearance surface (`z ≥ safe_z` for a plane; for a cylinder the tip at least `safe_r` above the rotary axis along the tool axis, at the lower end of a rapid that turns a rotary joint or comes over the part, §2 step 3, M6.6). Vertical G0 descents must stop ≥ **1.0 mm** above the simulated stock under the full tool footprint | "Rapid below safe Z" is an error, not a warning. A keep-down rapid policy is a later, opt-in mode (`rapid_policy = clearance(2.0 mm)`). |
 | Feed limits | exact (relative tolerance 1e-9 after unit conversion) | Hard machine limits. |
 | Ramp angle | exact, against the tool's `max_ramp_angle` | A tool data limit, like the feed limits. |
 | Engagement over target (`engagement_over_target_deg`) | **5°** above the operation's declared target (D71) | The M4 exit criterion's number. It has to hold the measurement's own excess (§2 step 3c): up to 1.3° for a 6 mm tool at 40 % stepover, up to 3.8° for a 2 mm tool. |
