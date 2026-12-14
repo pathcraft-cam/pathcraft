@@ -22,12 +22,13 @@
 //! * The shank runs from there to the stickout, the holder's sections stand as given.
 //! * **Hostile values** (golden rule 3): a tool being typed in is not a valid one. A value that
 //!   leaves no shape to draw (not finite, not above 0, a cutter that is none) refuses the whole
-//!   drawing with a sentence naming the field ([`drawing`]'s `Err`), shown in the picture's
-//!   place. A part that cannot be drawn while the rest can (a shank shorter than the flutes, a
+//!   drawing with a sentence naming the field by its label ([`drawing`]'s `Err`), shown in the
+//!   picture's place; the sentence holds no value, which the field shows in the user's units. A part that cannot be drawn while the rest can (a shank shorter than the flutes, a
 //!   holder section that is no frustum, more teeth or sections than [`MAX_TEETH`] and
 //!   [`MAX_HOLDER`]) is left out or simplified with a note ([`Drawing::notes`]), shown under the
 //!   picture. Nothing is drawn differently from the values without saying so.
 
+use pathcraft_geom::m;
 use pathcraft_tool::Cutter;
 use pathcraft_tool::Tool;
 
@@ -38,11 +39,18 @@ pub mod widget;
 /// tip).
 pub type Point = [f64; 2];
 
-/// The steps a rounding (a ball, a bull-nose corner, a thread mill's lower side) is sampled in.
-const ARC_STEPS: u32 = 32;
+/// The steps a rounding (a ball, a bull-nose corner) is sampled in, even in angle, and a thread
+/// mill's lower side, closing up towards the rim.
+const ARC_STEPS: u32 = 256;
+
+/// How often the first step of a rounding is halved towards its start. There the rounding
+/// leaves the flat end (or the axis) level, and a chord from its start would lie inside the
+/// tool by a share of the step's angle; halved this often the share is far below a line's
+/// width.
+const ARC_HALVINGS: u32 = 10;
 
 /// The steps one tooth of a thread mill is sampled in, between its exact break points.
-const TOOTH_STEPS: u32 = 32;
+const TOOTH_STEPS: u32 = 64;
 
 /// The most teeth of a thread mill drawn one by one; a tool with more shows them as a block of
 /// the crest diameter, with a note.
@@ -82,6 +90,18 @@ pub enum Span {
     Angle { apex: Point, a: Point, b: Point },
     /// A radius `r` about `centre`, shown where the rounding is nearest the corner.
     Radius { centre: Point, r: f64 },
+}
+
+impl Span {
+    /// The points the dimension is drawn between or about.
+    pub fn points(&self) -> Vec<Point> {
+        match *self {
+            Span::Across { r, h } => vec![[-r, h], [r, h]],
+            Span::Along { h0, h1, rho } => vec![[rho, h0], [rho, h1]],
+            Span::Angle { apex, a, b } => vec![apex, a, b],
+            Span::Radius { centre, r } => vec![centre, [centre[0] + r, centre[1]]],
+        }
+    }
 }
 
 /// One dimension: what it measures, its value (mm, or degrees for [`Dim::Angle`]), where it
@@ -167,12 +187,36 @@ impl Drawing {
     }
 }
 
-/// "must be a finite number above 0, is …" for the field named `name`.
+/// `x`, or that the field named `name` must be above 0. The sentence names no value: the
+/// field shows it, in the user's units.
 fn positive(name: &str, x: f64) -> Result<f64, String> {
     if x.is_finite() && x > 0.0 {
         Ok(x)
     } else {
-        Err(format!("{name} must be a finite number above 0, is {x}"))
+        Err(format!("{name} must be a number above 0"))
+    }
+}
+
+/// The label of the field that `pathcraft_tool`'s check names `field` (`cutter.r`).
+fn field_label(field: &str) -> &'static str {
+    match field {
+        "cutter.d" => "Cutter diameter",
+        "cutter.r" => "Corner radius",
+        "cutter.angle" => "Included angle",
+        "cutter.tip_d" => "Tip diameter",
+        "cutter.tip_flat" => "Tip flat",
+        "cutter.form_angle" => "Form angle",
+        "cutter.crest_flat" => "Crest flat",
+        "cutter.crest_r" => "Crest radius",
+        "cutter.teeth" => "Teeth",
+        "cutter.pitch" => "Pitch",
+        "cutter.neck_d" => "Neck diameter",
+        "cutter.neck_len" => "Neck length",
+        "measured_d" => "Measured diameter",
+        "flute_length" => "Flute length",
+        "shank_d" => "Shank diameter",
+        "stickout" => "Stickout",
+        _ => "A value of the cutter",
     }
 }
 
@@ -181,21 +225,31 @@ fn positive(name: &str, x: f64) -> Result<f64, String> {
 /// it turns upright.
 fn envelope_radii(cutter: &Cutter, big_r: f64) -> Vec<f64> {
     let mut radii = vec![0.0, big_r];
-    // u in 0..=1 to 1 − (1 − u)²: dense towards 1.
-    let eased = |j: u32| {
-        let rest = 1.0 - f64::from(j) / f64::from(ARC_STEPS);
-        1.0 - rest * rest
-    };
     if let Some(corner) = cutter.corner_radius()
         && corner > 0.0
         && corner <= big_r
     {
-        radii.extend((0..=ARC_STEPS).map(|j| big_r - corner + corner * eased(j)));
+        // Even in angle from where the rounding leaves the flat end to the rim, and the first
+        // step halved again and again towards its start.
+        let step = std::f64::consts::FRAC_PI_2 / f64::from(ARC_STEPS);
+        let at = |angle: f64| big_r - corner + corner * m::sin(angle);
+        radii.extend((0..=ARC_STEPS).map(|j| at(step * f64::from(j))));
+        let mut angle = step;
+        for _ in 0..ARC_HALVINGS {
+            angle /= 2.0;
+            radii.push(at(angle));
+        }
     }
     if let Some(tip) = cutter.tip_diameter() {
         radii.push(tip / 2.0);
     }
     if let Some(form) = cutter.thread_form() {
+        // Straight but for a rounded crest, which turns upright at the rim: u in 0..=1 to
+        // 1 − (1 − u)², dense towards the rim.
+        let eased = |j: u32| {
+            let rest = 1.0 - f64::from(j) / f64::from(ARC_STEPS);
+            1.0 - rest * rest
+        };
         radii.push(form.neck_radius());
         radii.extend((0..=ARC_STEPS).map(|j| big_r * eased(j)));
     }
@@ -459,10 +513,15 @@ pub fn drawing(tool: &Tool) -> Result<Drawing, String> {
     let stickout = positive("Stickout", tool.stickout)?;
     let cutter = tool.effective_cutter();
     if cutter.profile(0.0).is_none() {
-        // The tool's own check names the field and what is wrong with it.
+        // The tool's own check names the field at fault; what is wrong with its value, the
+        // field itself says, in the user's units.
+        let kind = cutter.kind_name();
         return Err(match tool.validate() {
-            Err(e) => format!("{}: {}", e.field, e.message),
-            Ok(()) => format!("the values of the {} give no shape", cutter.kind_name()),
+            Err(e) => format!(
+                "{} gives the {kind} no shape (see the field)",
+                field_label(&e.field)
+            ),
+            Ok(()) => format!("the values of the {kind} give no shape"),
         });
     }
     let form = cutter.thread_form();

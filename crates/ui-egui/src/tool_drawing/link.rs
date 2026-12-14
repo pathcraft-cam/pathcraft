@@ -37,7 +37,8 @@ pub(crate) fn tool_of(form: &Form, fields: &[Field]) -> Result<Tool, String> {
     // user leaves a field or applies.
     let mut probe = form.clone();
     let built = probe.build_all(fields);
-    // The field says what is wrong with its value; here, only which one it is.
+    // The field says what is wrong with its value (not a number, out of range), in its own
+    // words under it; here, only which field it is.
     if let Some((key, problem)) = probe.problems.iter().find(|(key, _)| drawn(key)) {
         let label = problem
             .split_once(": ")
@@ -46,7 +47,7 @@ pub(crate) fn tool_of(form: &Form, fields: &[Field]) -> Result<Tool, String> {
         return Err(if probe.missing.contains_key(key) {
             format!("{name} is not filled in")
         } else {
-            format!("{name} does not read as a value")
+            format!("{name} cannot be used as it is (see the field)")
         });
     }
     let mut tool = built.get("tool").cloned().unwrap_or_else(|| json!({}));

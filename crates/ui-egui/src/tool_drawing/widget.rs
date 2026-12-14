@@ -14,8 +14,10 @@
 //!   passes the one to its form and takes the other from it (`crate::form::Form::hover` and
 //!   `lit`), so a field and its dimension light up together.
 //! * In the picture's place stands the sentence why there is none ([`super::drawing`]'s
-//!   `Err`), and under it the drawing's notes, and one more when the cutter is thinner than a
-//!   line at this scale.
+//!   `Err`), and under it the drawing's notes, one more when the cutter is thinner than a
+//!   line at this scale, and one for each dimension that is not marked because its points lie
+//!   far outside the picture ([`Frame::reaches`]: the flanks of a very slender cone meet far
+//!   under its tip). Every coordinate the painter gets is finite ([`Frame::len`]).
 
 use super::Dim;
 use super::Dimension;
@@ -42,6 +44,7 @@ use egui::Vec2;
 use egui::WidgetInfo;
 use egui::pos2;
 use egui::vec2;
+use pathcraft_geom::m;
 
 /// The picture's height in points.
 pub const HEIGHT: f32 = 240.0;
@@ -57,6 +60,10 @@ const LANE_GAP: f32 = 12.0;
 const LANE_STEP: f32 = 17.0;
 /// Half the length of a dimension line's end tick.
 const TICK: f32 = 3.0;
+/// The furthest from the tip a length is drawn, in points.
+const FAR_POINTS: f64 = 1.0e6;
+/// How many times the picture's larger side a dimension's points may lie from its centre.
+pub const REACH: f32 = 8.0;
 
 /// How the mm of a [`Drawing`] lie on the screen: the tip's place and the points per mm, the
 /// same in both directions.
@@ -85,10 +92,30 @@ impl Frame {
         })
     }
 
-    /// A length in mm in points.
+    /// A length in mm in points, never further than [`FAR_POINTS`] and never not a number: what
+    /// the painter is given is finite whatever the tool's values.
     pub fn len(&self, mm: f64) -> f32 {
-        // Finite and far inside f32's range: the frame fits the drawing into a rectangle.
-        (mm * self.scale) as f32
+        let points = mm * self.scale;
+        if points.is_finite() {
+            // Within f32's range by the clamp.
+            points.clamp(-FAR_POINTS, FAR_POINTS) as f32
+        } else {
+            0.0
+        }
+    }
+
+    /// Whether every point of `span` lies within [`REACH`] times `rect`'s larger side of its
+    /// centre: a dimension that does not (a cone so slender that its flanks meet far under
+    /// the tip) is not marked, with a note.
+    pub fn reaches(&self, span: &Span, rect: Rect) -> bool {
+        let bound = f64::from(REACH * rect.width().max(rect.height()));
+        let (cx, cy) = (f64::from(rect.center().x), f64::from(rect.center().y));
+        span.points().iter().all(|p| {
+            let x = f64::from(self.tip.x) + p[0] * self.scale - cx;
+            let y = f64::from(self.tip.y) - p[1] * self.scale - cy;
+            // A NaN compares false.
+            x.abs() <= bound && y.abs() <= bound
+        })
     }
 
     /// Where the point `p` of the side view lies.
@@ -266,7 +293,8 @@ fn in_place(f: &Frame, d: &Dimension) -> (Vec<Pos2>, Vec<[Pos2; 2]>, Pos2) {
             let (ra, rb) = (f.at([-a[0], a[1]]) - p, f.at([-b[0], b[1]]) - p);
             let reach = ra.length().min(rb.length());
             let radius = (0.75 * reach).clamp(6.0, 40.0);
-            let (ta, tb) = (ra.angle(), rb.angle());
+            let angle = |v: Vec2| m::atan2(f64::from(v.y), f64::from(v.x)) as f32;
+            let (ta, tb) = (angle(ra), angle(rb));
             let mut sweep = tb - ta;
             if sweep > std::f32::consts::PI {
                 sweep -= std::f32::consts::TAU;
@@ -319,7 +347,13 @@ fn bounds(points: &[Pos2]) -> Rect {
 }
 
 /// Lays the dimensions out in `rect`.
-fn place(ui: &Ui, f: &Frame, d: &Drawing, rect: Rect, units: Units) -> Vec<(Dimension, Placed)> {
+fn place(
+    ui: &Ui,
+    f: &Frame,
+    d: &Drawing,
+    rect: Rect,
+    units: Units,
+) -> (Vec<(Dimension, Placed)>, Vec<String>) {
     let mut out = Vec::new();
     // Marked in place: the mark, where the leader ends, the text.
     let mut named: Vec<Named> = Vec::new();
@@ -329,7 +363,12 @@ fn place(ui: &Ui, f: &Frame, d: &Drawing, rect: Rect, units: Units) -> Vec<(Dime
     } else {
         0.0
     };
+    let mut far = Vec::new();
     for dim in &d.dims {
+        if !f.reaches(&dim.span, rect) {
+            far.push(far_note(dim));
+            continue;
+        }
         let text = label(dim, units);
         match (dim.dim, dim.span) {
             (Dim::Diameter, Span::Across { r, h }) => out.push((*dim, below(ui, f, text, r, h))),
@@ -397,7 +436,7 @@ fn place(ui: &Ui, f: &Frame, d: &Drawing, rect: Rect, units: Units) -> Vec<(Dime
             },
         ));
     }
-    out
+    (out, far)
 }
 
 /// A band of the tool between two points of its half outline and their mirror images.
@@ -462,6 +501,14 @@ fn body(f: &Frame, d: &Drawing) -> Vec<Shape> {
     shapes
 }
 
+/// The note for a dimension that is not marked because its points lie far outside the picture.
+pub fn far_note(d: &Dimension) -> String {
+    format!(
+        "{} is not marked: at this scale its mark lies far outside the picture",
+        d.name
+    )
+}
+
 /// The note for a cutter that is thinner than a line at the frame's scale.
 fn thin_note(f: &Frame, d: &Drawing) -> Option<&'static str> {
     let width = d
@@ -501,6 +548,7 @@ pub fn show(
     response.widget_info(|| WidgetInfo::labeled(Role::Image, true, PICTURE));
     let mut hovered = None;
     let mut thin = None;
+    let mut far = Vec::new();
     if let Some(f) = Frame::fit(d, rect) {
         thin = thin_note(&f, d);
         let painter = ui.painter_at(rect);
@@ -511,7 +559,9 @@ pub fn show(
             .then(|| ui.input(|i| i.pointer.hover_pos()))
             .flatten();
         let id = ui.scope_id().with("tool-drawing");
-        for (dim, p) in place(ui, &f, d, rect, units) {
+        let (placed, far_notes) = place(ui, &f, d, rect, units);
+        far = far_notes;
+        for (dim, p) in placed {
             // The text is the node; the mark in the picture counts as the dimension too.
             let hit = p.text_rect.expand(2.0).intersect(rect);
             let r = ui.interact(hit, id.with(dim.field), Sense::hover());
@@ -554,7 +604,8 @@ pub fn show(
             color::HINT,
         );
     }
-    for note in d.notes.iter().map(String::as_str).chain(thin) {
+    let notes = d.notes.iter().chain(&far).map(String::as_str);
+    for note in notes.chain(thin) {
         theme::hint(ui, note);
     }
     Shown { response, hovered }

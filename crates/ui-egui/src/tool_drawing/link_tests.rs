@@ -80,9 +80,9 @@ fn the_drawing_follows_the_form_before_apply() {
     h.get_by_label("Dimension: Tip diameter 0.5 mm");
     // A value that does not read, and one that is no shape.
     Script::new(&mut h).type_into("Flute length (mm)", "long");
-    h.get_by_label("No drawing: Flute length does not read as a value");
+    h.get_by_label("No drawing: Flute length cannot be used as it is (see the field)");
     Script::new(&mut h).type_into("Flute length (mm)", "0");
-    h.get_by_label("No drawing: Flute length must be a finite number above 0, is 0");
+    h.get_by_label("No drawing: Flute length must be a number above 0");
     Script::new(&mut h).type_into("Flute length (mm)", "12");
     h.get_by_label("Dimension: Flute length 12 mm");
     assert_eq!(h.state().job().cloned(), before, "nothing is applied");

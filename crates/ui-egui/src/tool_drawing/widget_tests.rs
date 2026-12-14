@@ -115,7 +115,7 @@ fn a_refused_drawing_says_why_in_its_place() {
     let mut t = tool(Cutter::Flat { d: 6.0 });
     t.flute_length = f64::NAN;
     let h = shown(drawing(&t), None);
-    h.get_by_label("No drawing: Flute length must be a finite number above 0, is NaN");
+    h.get_by_label("No drawing: Flute length must be a number above 0");
     assert!(h.query_by_label(widget::PICTURE).is_none());
     assert!(h.query_by_label_contains("Dimension:").is_none());
 }
@@ -162,5 +162,81 @@ fn no_room_and_huge_values_draw_nothing_wrong() {
         });
         t.holder.clear();
         shown(drawing(&t), Some("/tool/cutter/angle"));
+    }
+}
+
+/// The painter is given finite coordinates only: every point of every shape of the frame.
+fn all_finite(shapes: &[egui::Shape]) -> bool {
+    shapes.iter().all(|s| match s {
+        egui::Shape::Vec(v) => all_finite(v),
+        egui::Shape::LineSegment { points, .. } => points.iter().all(|p| p.is_finite()),
+        egui::Shape::Path(p) => p.points.iter().all(|q| q.is_finite()),
+        egui::Shape::Mesh(m) => m.vertices.iter().all(|v| v.pos.is_finite()),
+        egui::Shape::Text(t) => t.pos.is_finite(),
+        egui::Shape::Rect(r) => r.rect.is_finite(),
+        _ => true,
+    })
+}
+
+#[test]
+fn a_slender_cones_angle_is_left_out_with_a_note_and_nothing_infinite_is_painted() {
+    for angle in [1e-300, 1e-9, 0.5, 20.0, 60.0] {
+        let mut t = tool(Cutter::Vbit {
+            d: 6.0,
+            angle,
+            tip_d: 0.5,
+        });
+        t.holder.clear();
+        let d = drawing(&t);
+        // The frame's shapes, straight from egui.
+        let ctx = egui::Context::default();
+        crate::apply_style(&ctx);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(340.0, 420.0));
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            widget::show(ui, &d, Units::Mm, Some("/tool/cutter/angle"));
+        });
+        out.textures_delta.clear();
+        let shapes: Vec<egui::Shape> = out.shapes.into_iter().map(|c| c.shape).collect();
+        assert!(all_finite(&shapes), "{angle}");
+        let h = shown(d, None);
+        let note =
+            "Included angle is not marked: at this scale its mark lies far outside the picture";
+        let far = angle < 1.0;
+        assert_eq!(h.query_by_label(note).is_some(), far, "{angle}");
+        assert_eq!(
+            h.query_by_label_contains("Dimension: Included angle")
+                .is_none(),
+            far,
+            "{angle}"
+        );
+        // The rest of the drawing stands.
+        h.get_by_label("Dimension: Tip diameter 0.5 mm");
+    }
+}
+
+#[test]
+fn hostile_tools_paint_finite_shapes_only() {
+    for (name, t) in kinds() {
+        for x in [1e300, 1e-300, 5e-324, 1e-9, f64::MAX] {
+            for p in super::tests::poisoned(&t, x) {
+                let d = drawing(&p);
+                let ctx = egui::Context::default();
+                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(340.0, 420.0));
+                let input = egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    widget::show(ui, &d, Units::Inch, None);
+                });
+                out.textures_delta.clear();
+                let shapes: Vec<egui::Shape> = out.shapes.into_iter().map(|c| c.shape).collect();
+                assert!(all_finite(&shapes), "{name} with {x}");
+            }
+        }
     }
 }
