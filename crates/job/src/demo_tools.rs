@@ -146,6 +146,7 @@ pub fn demo_library() -> ToolLibrary {
         presets: vec![aluminium(), acrylic()],
         demo: true,
         notes: PRESET_NOTES.to_owned(),
+        group: None,
     };
     let cone = |id: &str, t: Tool| LibraryTool {
         id: id.to_owned(),
@@ -158,10 +159,12 @@ pub fn demo_library() -> ToolLibrary {
         }
         .to_owned(),
         tool: LibraryToolData::from_tool(t),
+        group: None,
     };
     ToolLibrary {
         json_schema: None,
         schema: TOOLS_SCHEMA.to_owned(),
+        name: None,
         tools: vec![
             LibraryTool {
                 id: "flat3".to_owned(),
@@ -179,6 +182,7 @@ pub fn demo_library() -> ToolLibrary {
                         end mills need lighter feeds. Take this tool's feeds from its maker. \
                         Measure the tool's lengths."
                     .to_owned(),
+                group: None,
             },
             with_presets(
                 "flat6.35",

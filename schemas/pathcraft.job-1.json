@@ -18,6 +18,13 @@
         "$ref": "#/$defs/LaserEntry"
       }
     },
+    "libraries": {
+      "description": "The names of the tool libraries the job uses (D119), in the user's order; a tool's\n`library` names one of them. Default: none.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "machine": {
       "$ref": "#/$defs/MachineSel"
     },
@@ -3244,6 +3251,20 @@
       "properties": {
         "id": {
           "type": "string"
+        },
+        "library": {
+          "description": "The name of the tool library the tool came from (D119), if any. It need not be among\nthe job's `libraries`: the library may be missing on this computer, and the job plans\nfrom its own copy either way. Default: none, the job's own tool.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "library_id": {
+          "description": "The id of the library tool it is linked to, given only where it differs from the job\ntool's `id` (a copy renamed because the job had another tool of that id). Needs\n`library`. Default: none, the same id.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "presets": {
           "description": "Feeds and speeds per material. Default: none.",
