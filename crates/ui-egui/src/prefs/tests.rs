@@ -30,6 +30,7 @@ fn every_pref() -> Prefs {
         material: Some(StockMaterial::Wood(Some("MDF".to_owned()))),
         jobs_folder: Some("/home/u/jobs".to_owned()),
         parts_folder: Some("/home/u/parts".to_owned()),
+        new_op: OpDefaults::default(),
     }
 }
 
@@ -350,6 +351,7 @@ fn the_dialog_applies_on_apply_and_drops_on_cancel() {
         material: Some(StockMaterial::Plastic(Some("PMMA".to_owned()))),
         jobs_folder: None,
         parts_folder: None,
+        new_op: OpDefaults::default(),
     };
     assert_eq!(s.shell().prefs(), &expect);
     assert_eq!(s.h.ctx.global_style().interaction.tooltip_delay, 0.0);

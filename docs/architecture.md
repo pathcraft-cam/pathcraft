@@ -2078,7 +2078,7 @@ used: GTK is LGPL and links a C library at build time, which the Linux build nee
 failure (shown, rule 2) from a cancel. Settings live in `$PATHCRAFT_CONFIG_DIR`, else the platform's
 configuration directory; `recent.json` (`pathcraft.recent/1`), `tools.json`, `ui.json` and
 `prefs.json` (`pathcraft.prefs/1`, the Preferences: tooltips, display units, the defaults of a new
-job, the folders the dialogs start in; `prefs.rs`) are the app's own files, and a malformed one is a
+job and of new operations, the folders the dialogs start in; `prefs.rs`) are the app's own files, and a malformed one is a
 start-up notice, never a panic. A job with unsaved edits is replaced (New, Open, a drop, closing the
 window) only after *Save changes* / *Don't save* (`discard: true`, as CLI and MCP send it) /
 *Cancel* (`basics.rs`). The start screen's examples are the built-in ones, or the jobs of
