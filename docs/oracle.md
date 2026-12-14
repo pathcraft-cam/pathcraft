@@ -377,10 +377,16 @@ pub trait HeightField: StockModel {
      travel below the clearance plane, and is held to `c` from the simulated stock instead.
      The same sweep runs with the cutter grown by `c` in every direction and its tip lowered by
      `c` (`CutterShape::grown`, the construction of the arc chords), so stock closer than `c`
-     to the tool anywhere along the dog-leg box is `rapid_contact`, its distance the value and
-     `c` the limit. A rapid straight up (same XY, rising) moves away from the stock and is swept
-     as a retract rapid: it starts where the cut left the tool, beside its floor and walls. The
-     plane check (a rapid across the work below the clearance plane) does not apply; vertical descents keep their standoff, fixtures their own check. `c` is the
+     to the tool anywhere along the dog-leg box is `rapid_contact`, its distance, measured
+     vertically into the grown tool, the value and `c` the limit. A rapid straight up (same XY,
+     rising) moves away from the stock and is swept as a retract rapid: it starts where the cut
+     left the tool, beside its floor and walls. Every other rapid, a descent included, is swept
+     grown (D121, Q2 (b)): "`c` in every direction" is the policy's whole promise, so the oracle
+     does not narrow it for descents; linking keeps a setup's descents `c` clear instead. Vertical
+     descents keep their standoff too. Fixtures keep the same clearance (D121, Q1 (a)): the
+     fixture check runs with the tool grown by `c` and lowered by it, so a low rapid past a clamp
+     closer than `c` is `fixture_contact`; cutting moves and retract rapids keep their 0 mm rule.
+     The plane check (a rapid across the work below the clearance plane) does not apply. `c` is the
      job's stated clearance, bounded below by the owner's `rapid_keep_down_min_mm` (§3): a
      smaller one is `rapid_clearance` (the job asks for less than the owner allows), one not
      finite and above 0 is `invalid_input` (`oracle/tests/keep_down.rs`). A rapid that rotates a joint is `unsupported_axis_mode` in v1; M6 sweeps it

@@ -2371,22 +2371,42 @@ impl<'a> Run<'a> {
     /// Rapid checks of one piece; `true` stops the move (a model that cannot represent it).
     fn rapid(&mut self, tool: &ToolModel, s: &PoseSegment, out: &mut Vec<Finding>) -> bool {
         let (a, b) = (s.from.p, s.to.p);
-        let column = column_of(tool, 0.0);
-        for o in &self.obstacles {
-            if let Some(h) = o.rapid_contact(&column, a, b) {
-                out.push(fixture_finding(o, &h, "rapid"));
-            }
-        }
-        if !self.checks {
-            return false; // rapids never change the stock
-        }
-        let Some(hm) = &self.hm else { return false };
         // A keep-down rapid (M2h.15) keeps its clearance from the stock in every direction: the
         // cutter grown by it and lowered by it, the construction of the arc chords
         // (`CutterShape::grown`), swept as any rapid. A rapid straight up moves away from the
         // stock and is swept as a retract rapid: it starts where the cut left the tool.
         let up = a.x == b.x && a.y == b.y && b.z > a.z;
         let keep_down = self.keep_down.filter(|_| !up);
+        // Fixtures keep the same clearance (D121, Q1 (a)): a low rapid past a clamp is checked
+        // against the tool grown by `c` and lowered by it, not at 0 mm.
+        let c = keep_down.unwrap_or(0.0);
+        let column = column_of(tool, c);
+        let lower = Vec3::new(0.0, 0.0, c);
+        for o in &self.obstacles {
+            if let Some(h) = o.rapid_contact(&column, a - lower, b - lower) {
+                out.push(match keep_down {
+                    None => fixture_finding(o, &h, "rapid"),
+                    Some(c) => Finding::new(
+                        code::FIXTURE_CONTACT,
+                        Severity::Block,
+                        format!(
+                            "keep-down rapid: the {} grown by its clearance {c} mm reaches {} mm below the top of fixture {} ({}), measured vertically",
+                            if h.shank { "shank" } else { "cutter" },
+                            h.depth,
+                            o.index,
+                            o.name
+                        ),
+                    )
+                    .point(h.at.x, h.at.y, h.at.z + c)
+                    .value(h.depth)
+                    .limit(0.0),
+                });
+            }
+        }
+        if !self.checks {
+            return false; // rapids never change the stock
+        }
+        let Some(hm) = &self.hm else { return false };
         let (shape, swept) = match keep_down {
             Some(c) => {
                 let down = Vec3::new(0.0, 0.0, c);

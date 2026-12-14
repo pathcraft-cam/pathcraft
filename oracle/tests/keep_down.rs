@@ -10,6 +10,8 @@
 
 mod common;
 use common::*;
+use pathcraft_oracle::FixtureFrame;
+use pathcraft_oracle::KeepOut;
 use pathcraft_oracle::ProgramFile;
 use pathcraft_oracle::RapidPolicy;
 use pathcraft_oracle::Report;
@@ -296,4 +298,44 @@ fn a_rapid_straight_up_out_of_a_cut_is_no_contact() {
         "{:?}",
         blocks(&sideways)
     );
+}
+
+/// Fixtures keep the keep-down clearance (D121, Q1 (a)). A rapid along X at y = −20, its tip at
+/// z = −3, passes beside the stock. A clamp beside its path 0.99 mm from the tool is
+/// `fixture_contact`, and at 1.01 mm it is clear; so is a clamp under the path whose top lies
+/// 0.99 mm and 1.01 mm below the tip. Under Retract the 0 mm rule stands: 0.99 mm passes.
+#[test]
+fn fixtures_keep_the_keep_down_clearance() {
+    let c = tolerances().rapid_keep_down_min_mm;
+    let l = program(&[
+        "G0 X-10 Y-20".to_owned(),
+        "G0 Z-3".to_owned(),
+        "G0 X30".to_owned(),
+        "G0 Z5".to_owned(),
+    ]);
+    let with = |policy: RapidPolicy, min: pathcraft_geom::Vec3, max: pathcraft_geom::Vec3| {
+        let mut inp = stock(policy);
+        inp.fixtures.push(KeepOut {
+            name: "clamp".into(),
+            min,
+            max,
+            frame: FixtureFrame::Workpiece,
+        });
+        verify(&text(&l), &inp)
+    };
+    // Beside the path: the 6 mm tool's edge is at y = −17.
+    let beside = |gap: f64, policy| with(policy, v(5.0, -17.0 + gap, -10.0), v(15.0, -14.0, 5.0));
+    let near = beside(0.99, keep(c));
+    let f: Vec<_> = near.with_code(code::FIXTURE_CONTACT).collect();
+    assert_eq!(f.len(), 1, "{:?}", blocks(&near));
+    assert!(f[0].message.contains("keep-down"), "{}", f[0].message);
+    assert!(beside(1.01, keep(c)).pass);
+    let retract = beside(0.99, RapidPolicy::Retract);
+    assert!(retract.pass, "{:?}", blocks(&retract));
+    // Under the path, its top below the tip at z = −3.
+    let under = |gap: f64| with(keep(c), v(5.0, -22.0, -20.0), v(15.0, -18.0, -3.0 - gap));
+    let low = under(0.99);
+    assert_eq!(low.count(code::FIXTURE_CONTACT), 1, "{:?}", blocks(&low));
+    let ok = under(1.01);
+    assert!(ok.pass, "{:?}", blocks(&ok));
 }
