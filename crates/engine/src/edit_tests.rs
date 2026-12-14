@@ -729,3 +729,33 @@ fn an_inline_job_opens_unsaved_for_its_file() {
         .unwrap();
     assert_eq!(v["value"]["modified"], json!(true));
 }
+
+/// A recovered job whose part file changed since it was autosaved (M2i.10): the part is found
+/// beside the job's file and its hash is checked as for the job opened from that file, with
+/// the same error.
+#[test]
+fn a_recovered_job_checks_its_changed_part_as_its_file_would() {
+    let r = Registry::new();
+    let dxf = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
+    let generate = |inline: bool| {
+        let (mut ctx, host, _) = open_ctx();
+        // The part beside the job's file, not the one whose hash the job recorded.
+        host.0
+            .borrow_mut()
+            .insert("jobs/part.dxf".into(), dxf.to_vec());
+        let params = if inline {
+            json!({ "job": base_job(), "path": JOB_PATH, "discard": true })
+        } else {
+            json!({ "path": JOB_PATH, "discard": true })
+        };
+        r.invoke(&mut ctx, "job.open", params).unwrap();
+        r.invoke(&mut ctx, "toolpath.generate", json!({ "session": true }))
+            .unwrap_err()
+    };
+    let recovered = generate(true);
+    let from_file = generate(false);
+    assert_eq!(recovered.code, code::PART_CHANGED, "{recovered}");
+    assert_eq!(recovered.code, from_file.code);
+    assert_eq!(recovered.message, from_file.message);
+    assert!(recovered.message.contains("jobs/part.dxf"), "{recovered}");
+}

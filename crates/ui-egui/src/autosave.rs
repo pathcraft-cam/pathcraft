@@ -33,8 +33,10 @@ use serde_json::json;
 /// returns it).
 pub const AUTOSAVE_SCHEMA: &str = "pathcraft.autosave/1";
 
-/// The largest autosave file read; a larger one is set aside.
-pub const MAX_AUTOSAVE_BYTES: usize = 256 << 20;
+/// The largest autosave file read or written; a larger one is set aside. The job inside it is
+/// opened by `job.open`, whose job format takes at most 16 MiB of job text
+/// (`pathcraft_job`'s `MAX_FILE_BYTES`); the rest is room for the path and the other keys.
+pub const MAX_AUTOSAVE_BYTES: usize = (16 << 20) + (8 << 10);
 
 /// The longest path of a job file kept from an autosave file, in bytes.
 const MAX_PATH_BYTES: usize = 4096;

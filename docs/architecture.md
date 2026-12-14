@@ -2104,7 +2104,9 @@ unsaved edits it is written at the Preferences' interval, off the UI thread and 
 directory, never over the job's file, and removed once nothing is unsaved or the app closes; each
 running app holds a lock on its slot, so only files of an app that is gone are offered at the next
 start (*Recover*, opened unsaved for its file by `job.open` with `job` and `path`; *Discard*;
-*Later*), and one that cannot be read is a start-up notice and is set aside, never deleted unread.
+*Later*); one that cannot be recovered (over 16 MiB and 8 KiB, the job format's cap and room for
+the rest, not JSON, not an autosave, a job that does not open) is a start-up notice and is renamed
+`<name>.bad-<time>`, never deleted unread nor offered again.
 The start screen's examples are the built-in ones, or the jobs of
 `$PATHCRAFT_EXAMPLES` (§9, "Where the data comes from"); a built-in example is saved only with
 *Save as…*. Wayland drops are open

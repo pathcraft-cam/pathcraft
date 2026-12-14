@@ -318,7 +318,7 @@ fn a_file_that_cannot_be_recovered_is_a_notice_and_is_kept_aside() {
     store
         .unreadable
         .borrow_mut()
-        .insert("huge.json".into(), "larger than 268435456 bytes".into());
+        .insert("huge.json".into(), "larger than 16785408 bytes".into());
     let files = SharedHost::with(&[(JOB, POCKET_JOB), ("/w/07/part.dxf", POCKET_DXF)]);
     let mut f = Fixture::start(store.next_session(), files, None, &[]);
     let notices = f.h.state().notices().join("\n");
@@ -326,7 +326,7 @@ fn a_file_that_cannot_be_recovered_is_a_notice_and_is_kept_aside() {
         ("garbage.json", "not valid JSON"),
         ("other.json", "not a pathcraft.autosave/1 file"),
         ("nojob.json", "holds no job"),
-        ("huge.json", "larger than 268435456 bytes"),
+        ("huge.json", "larger than 16785408 bytes"),
     ] {
         assert!(
             notices.contains(&format!("({id}) cannot be recovered: "))
