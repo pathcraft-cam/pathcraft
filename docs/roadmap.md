@@ -1284,6 +1284,8 @@ Items that belong to no work package yet. Remove an item when a package takes it
   calculating on every edit or on *Calculate*); finer units (decimal places, the feed per tooth
   beside the feed); then language, editable shortcuts and the sender's connections. None may
   change a program (D120).
+- Whether laser heads in a tool library follow D119 (a `library` on a job's laser, groups in the
+  library) is open; M2i covers tools only.
 - *Save as…* of a built-in example (M5.28) keeps its relative part paths and warns
   (`part_paths_relative`), but copies no part file beside the new job, so the saved job finds no
   part until the user imports one; copying them needs a decision on where `job.save` may write.
