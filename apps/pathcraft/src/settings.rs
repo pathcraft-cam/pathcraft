@@ -226,6 +226,39 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// M2i.9: a library set aside is renamed, never over a file that is there; the store's
+    /// folder is its directory.
+    #[test]
+    fn a_rename_never_overwrites() {
+        let dir = std::env::temp_dir().join(format!("pathcraft-rename-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut s = ConfigStore::new(dir.clone());
+        assert_eq!(s.folder().as_deref(), dir.to_str());
+        s.store("tool-libraries/a.json", b"a").unwrap();
+        s.store("tool-libraries/a.json.removed", b"older").unwrap();
+        let e = s
+            .rename("tool-libraries/a.json", "tool-libraries/a.json.removed")
+            .unwrap_err();
+        assert!(e.contains("already"), "{e}");
+        assert_eq!(s.load("tool-libraries/a.json"), Ok(Some(b"a".to_vec())));
+        s.rename("tool-libraries/a.json", "tool-libraries/a.json.removed.1")
+            .unwrap();
+        assert_eq!(s.load("tool-libraries/a.json"), Ok(None));
+        assert_eq!(
+            s.load("tool-libraries/a.json.removed.1"),
+            Ok(Some(b"a".to_vec()))
+        );
+        assert_eq!(
+            s.load("tool-libraries/a.json.removed"),
+            Ok(Some(b"older".to_vec()))
+        );
+        assert!(
+            s.rename("tool-libraries/gone.json", "tool-libraries/x")
+                .is_err()
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn the_examples_are_the_corpus_jobs() {
         let corpus = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus");
