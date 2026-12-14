@@ -498,6 +498,73 @@ Exit criteria:
 - [ ] On `17-hemisphere-r25` with `retract: minimum`, no move retracts to `safe_z` between two cuts where the material between them is lower, and the oracle passes it.
 - [ ] The owner's walkthrough of the review's points, signed off in the pull request that closes M2h.
 
+## M2i — UI review 6 (≈ 59 h)
+
+Blocked by: —
+
+Goal: the owner's review of 2026-12-13: closing a job, the toolpath display, the tool library
+and the preferences.
+
+- **Close job.** The Job tab closes the open job, after the prompt that *New* and *Open* show
+  for unsaved edits, back to the start screen; `job.close` is the command (the owner,
+  2026-12-13).
+- **Toolpath display.** The 3D view's colour key is the switch: each move class's entry shows
+  or hides that class, a hidden one dimmed; the job tree keeps the operations' eyes only, in
+  place of M2h.10's group (the owner, 2026-12-13).
+- **The tool library is the one source of a job's tools (D119).** A tool is edited in the
+  library; the job keeps a copy, which is what it plans from, and the library it came from. On
+  opening a job, and when a library changes while it is open, the app refreshes its linked
+  tools from their library: a notice names each tool and each field that changed, the refresh
+  is one undo step, and the job shows as changed until it is saved. Editing a linked tool in a
+  job edits the library tool; *Detach from library* makes a tool the job's alone. A library
+  missing on another computer leaves the job on its own copies, with a notice. The CLI and MCP
+  plan from the job file alone, and `tools.sync` refreshes on request: one job file gives one
+  program on every computer, which verification and its receipts (D104) rely on. A live link
+  without the copy was rejected for that reason (the owner, 2026-12-13).
+- **Several libraries.** The libraries are files in the configuration folder's
+  `tool-libraries/`, beside the other settings; import and export move them elsewhere. Today's
+  `tools.json` becomes the first, copied once with a notice, the old file kept. A job lists the
+  libraries it uses, and a new job starts with the default ones of the preferences (the owner,
+  2026-12-13).
+- **The library window.** Not modal. On the left the libraries, each tool kind under them and
+  the user's own folders under a kind; in the middle the tools of the selection, sortable and
+  searchable; on the right every value of the tool shown, editable, with a dimension drawing
+  drawn in code from the tool's own values (rule 8), the field under the pointer and its
+  dimension highlighted together; below it the feeds and speeds per material. The job tree's
+  *Tools* lists the job's tools under the library each comes from, and under *Not in a
+  library*; a library's row opens the window. Only the job's tools are in the tree, so a long
+  library does not make it long (the owner, 2026-12-13).
+- **Preferences (D120).** In groups as the library window, with a search; the *Tool
+  libraries* group lists the libraries, the defaults of a new job and the folder, with *Open
+  folder*. A preference changes how the app behaves and what it shows; it may set a default a
+  new job or operation starts with, which is then the job's own value, and it never changes how
+  a job becomes G-code: that is the job's and the machine definition's (the owner,
+  2026-12-13). Added now: autosave and recovery, the defaults of new operations and those of a
+  new job; the rest of the review's list (export naming, the 3D view's navigation and look, the
+  theme, the simulation, performance, finer units) waits ("Open").
+
+| ID | Work package | h | Done |
+|---|---|---|---|
+| M2i.1 | *Close job*: the `job.close` command (registered, its `docs()` examples; `discard: true` as `job.new` takes it, unsaved edits refused without it), no job open after it; the Job tab's *Close job* beside *New job*, with the prompt for unsaved edits, back to the start screen; the action test and architecture §9.1's files paragraph follow | 2 | |
+| M2i.2 | The colour key as the switch: each class's entry of the 3D view's key shows or hides it (dimmed and struck through when hidden, the tooltip saying what a click does), the key foldable to one chip; M2h.10's *Toolpath display* group leaves the job tree, which keeps the eyes; `actions.rs`' homes and the area test follow | 3 | |
+| M2i.3 | Shared change (additive, D27): a library file's optional `name`; a library tool's optional `group` (the user's folder under its kind); a job tool's optional `library` (the library it came from); a job's optional `libraries` (the libraries it uses); the schemas, the round trip of every old file and the validators follow | 3 | |
+| M2i.4 | The tool drawing: a widget drawn from a tool's own values to scale (the cutter's profile, flute length, shank, stickout, the holder's sections), its dimensions labelled; hovering a field highlights its dimension and the reverse; in the library window and the job tool's inspector; tests on every cutter kind (after M2i.3) | 5 | |
+| M2i.5 | The library window: not modal; the libraries, the kinds and the user's folders on the left with their counts, the tools of the selection in a sortable, searchable list, every value of the tool editable (*Apply* and *Reset*, checked by `tools.check` before it is stored), the drawing (M2i.4), the feeds and speeds per material in a table below; *Add* by kind, *Duplicate*, *Delete*, *Add to job*, *Import*, *Export* (after M2i.4) | 10 | |
+| M2i.6 | Several libraries (D119): the configuration folder's `tool-libraries/`, each file read and checked by `tools.load` and `tools.check`; `tools.json` copied once into it with a notice, the old file kept; the libraries listed by the engine for the CLI and MCP; `tools.sync`, which refreshes a job's linked tools from their libraries and returns each change as an info (after M2i.3) | 6 | |
+| M2i.7 | The library as the one source in the app (D119): the refresh on opening a job and on a library's change (a notice per tool and field, one undo step, the job changed until saved); editing a linked tool edits the library tool; *Detach from library*; a missing library's notice; *Update library tool* and *Reset from library* go; a test that `job.run` on the saved job file gives the same program before and after its library changes (after M2i.6) | 6 | |
+| M2i.8 | The job tree's *Tools* by library: the job's tools under the library each names and under *Not in a library*, a library's row opening the window at it; the Tool choice offers the job's libraries (after M2i.6) | 4 | |
+| M2i.9 | Preferences in groups with a search (General, Appearance, Units, New jobs, Tool libraries, Machines, Files and folders); the *Tool libraries* group: the list (add, remove, order), the default libraries of a new job, the folder with *Open folder* (after M2i.6) | 5 | |
+| M2i.10 | Autosave and recovery: an interval in the preferences, the open job's state written beside the settings (never over its file), and on the next start after a crash the offer to recover it, with what it holds and when it was written | 6 | |
+| M2i.11 | Defaults of new operations in the preferences (D120): retract policy, leads, allowances, the step-over as a share of the tool's diameter; a new operation's editor starts from them, each field's note naming the source; the job holds the values | 5 | |
+| M2i.12 | Defaults of a new job: where the origin goes on the stock, *Fit to part*'s margin, and whether the start screen opens the last job | 4 | |
+
+Exit criteria:
+- [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id` and M2f.6's area check pass.
+- [ ] A job file and a library file of every older form load as before; `tools.json` is carried into `tool-libraries/` once and stays where it was.
+- [ ] A change of a library tool reaches a reopened job only with a notice naming the tool and each field, as one undo step; `job.run` from the CLI on the saved job file gives the same program before and after the library changed (M2i.7's test).
+- [ ] No preference changes a program: the corpus jobs give byte-identical G-code under non-default preferences (D120).
+- [ ] The owner's walkthrough of the review's points, signed off in the pull request that closes M2i.
+
 ## M3 — 3D finishing and roughing (≈ 184 h)
 
 Blocked by: —
@@ -1208,6 +1275,15 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 **Desktop UI, engine and front ends**
 
+- The preferences M2i leaves for later (the owner, 2026-12-13, in this order): export naming
+  (the file extension per machine, the export folder, a file name pattern, opening the folder
+  afterwards); the 3D view's navigation (the mouse mapping of orbit, pan and zoom, inverted zoom,
+  the view a job opens in) and its look (grid and axes, the stock's transparency, the toolpath's
+  line width, a palette for colour-blind users); the theme and the UI's scale; the simulation
+  (playback speed, the stock's resolution, the holder shown); performance (calculation threads,
+  calculating on every edit or on *Calculate*); finer units (decimal places, the feed per tooth
+  beside the feed); then language, editable shortcuts and the sender's connections. None may
+  change a program (D120).
 - *Save as…* of a built-in example (M5.28) keeps its relative part paths and warns
   (`part_paths_relative`), but copies no part file beside the new job, so the saved job finds no
   part until the user imports one; copying them needs a decision on where `job.save` may write.
