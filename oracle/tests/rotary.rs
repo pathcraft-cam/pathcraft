@@ -74,6 +74,7 @@ fn bar(a_range: Option<(f64, f64)>) -> pathcraft_oracle::VerifyInput {
         point: v(0.0, 0.0, 0.0),
         axis: UnitVec3::X,
         radius: SAFE_R,
+        unit_body_in_fixtures: true,
     };
     inp.start = v(0.0, 0.0, 30.0);
     inp
@@ -251,6 +252,7 @@ fn the_clearance_cylinder_is_checked_against_the_chain_and_the_stock() {
         point: v(0.0, 0.0, 1.0),
         axis: UnitVec3::X,
         radius: SAFE_R,
+        unit_body_in_fixtures: true,
     };
     assert_eq!(run(&["G0 X20 Y0"], &off).0.count(code::INVALID_INPUT), 1);
     let mut tilted = bar(None);
@@ -258,6 +260,7 @@ fn the_clearance_cylinder_is_checked_against_the_chain_and_the_stock() {
         point: v(0.0, 0.0, 0.0),
         axis: UnitVec3::Y,
         radius: SAFE_R,
+        unit_body_in_fixtures: true,
     };
     assert_eq!(run(&["G0 X20 Y0"], &tilted).0.count(code::INVALID_INPUT), 1);
     let mut small = bar(None);
@@ -265,6 +268,7 @@ fn the_clearance_cylinder_is_checked_against_the_chain_and_the_stock() {
         point: v(0.0, 0.0, 0.0),
         axis: UnitVec3::X,
         radius: 12.0,
+        unit_body_in_fixtures: true,
     };
     let r = run(&["G0 X20 Y0"], &small).0;
     assert_eq!(r.count(code::INVALID_INPUT), 1, "{:?}", blocks(&r));
@@ -285,6 +289,7 @@ fn the_clearance_cylinder_is_checked_against_the_chain_and_the_stock() {
             point: v(0.0, 0.0, 0.0),
             axis: UnitVec3::X,
             radius,
+            unit_body_in_fixtures: true,
         };
         assert_eq!(
             run(&["G0 X20 Y0"], &bad).0.count(code::INVALID_INPUT),
@@ -307,7 +312,8 @@ fn the_subdivision_bound_is_reported_and_capped() {
         "{}",
         turn.metrics.fk_subdivision_mm
     );
-    let (still, _) = run(&["G0 X20 Y0"], &inp);
+    // Without an A word nothing turns (the preamble's A0 sets the angle, a rotation, D66).
+    let still = verify(&text(&before_a(&["G0 Z30", "G0 X20 Y0"])), &inp);
     assert_eq!(still.metrics.fk_subdivision_mm, 0.0);
     let (many, l) = run(&["G0 X20 Y0", "G0 A144000"], &inp);
     one_at(&many, code::UNSUPPORTED, &l, "G0 A144000");
@@ -331,38 +337,230 @@ fn whole_turns_are_subdivided() {
     }
 }
 
-/// A rotary joint may stand anywhere when a file starts (D66): before the program's first A
-/// word only a move along Z to the cylinder's top or above is verified. A rapid in XY before it
-/// is `start_unknown` at its line; Z30, then A0, then XY passes.
-#[test]
-fn motion_before_the_first_rotary_word_is_start_unknown() {
-    let inp = bar(None);
-    let l: Vec<String> = [
+/// The test program with `body` right after the preamble's modes, before any A word: the tool
+/// starts at Z30 (`bar`'s start), beyond the cylinder.
+fn before_a(body: &[&str]) -> Vec<String> {
+    let mut l: Vec<String> = [
         "(PathCraft rotary test)",
         "G21",
         "G17 G90 G91.1 G94",
         "G40 G80 G49",
         "G54",
-        "G0 Z30",
-        "G0 X20 Y0",
-        "G0 A0",
-        "M3 S18000",
-        "G0 Z30",
-        "M5",
-        "M30",
     ]
     .iter()
     .map(|s| s.to_string())
     .collect();
-    let r = verify(&text(&l), &inp);
-    found_at(&r, code::START_UNKNOWN, &l, "G0 X20 Y0");
+    l.extend(body.iter().map(|s| s.to_string()));
+    l.extend(["G0 Z30", "M5", "M30"].iter().map(|s| s.to_string()));
+    l
+}
+
+/// A rotary joint may stand anywhere when a file starts (D66): before the program's first A
+/// word only a move along Z to the cylinder's top, or one wholly at that height or above, is
+/// verified (the angle does not matter there with the tool along Z). A move below it before
+/// the A word is `start_unknown` at its line.
+#[test]
+fn motion_before_the_first_rotary_word_is_start_unknown() {
+    let inp = bar(None);
+    let ok = |body: &[&str]| {
+        let r = verify(&text(&before_a(body)), &inp);
+        assert!(r.pass, "{body:?}: {:?}", blocks(&r));
+    };
     // The usual order: up to the cylinder, the angle, then XY.
-    let (ok, _) = run(&["G0 X20 Y0", "G0 Z20"], &inp);
+    ok(&["G0 Z30", "G0 A0", "M3 S18000", "G0 X20 Y0"]);
+    // XY at the cylinder's top before the A word, and the angle set together with XY there
+    // (review N2): the angle does not matter at that height.
+    ok(&["G0 Z30", "G0 X20 Y0", "G0 A0", "M3 S18000"]);
+    ok(&["G0 Z30", "G0 X20 Y0 A90", "M3 S18000"]);
+    // Down below the top before the A word: the angle decides what is there. (X and Y are
+    // unset there too, the linear start rule's finding.)
+    let l = before_a(&["G0 Z30", "G0 Z15", "G0 Z30", "G0 A0"]);
+    let r = verify(&text(&l), &inp);
+    assert!(
+        r.with_code(code::START_UNKNOWN)
+            .any(|f| f.line == line_of(&l, "G0 Z15") && f.message.contains("rotary angle")),
+        "{:?}",
+        blocks(&r)
+    );
+    // An XY move that dips below the top while setting the angle.
+    let l = before_a(&["G0 Z30", "G0 X20 Y0 Z15 A90"]);
+    let r = verify(&text(&l), &inp);
+    assert!(
+        r.with_code(code::START_UNKNOWN)
+            .any(|f| f.line == line_of(&l, "G0 X20 Y0 Z15 A90")),
+        "{:?}",
+        blocks(&r)
+    );
+}
+
+/// The move that sets the angle turns the joint from wherever it stood, even when its word
+/// equals the assumed 0 (review N1): it is judged as a rotation, at its lower end. Setting A0
+/// while descending to Z15 is `rapid_clearance`; to Z20 it passes.
+#[test]
+fn the_move_that_sets_the_angle_is_a_rotation() {
+    let inp = bar(None);
+    let l = before_a(&["G0 Z30", "G0 X20 Y0", "G0 Z15 A0"]);
+    let r = verify(&text(&l), &inp);
+    let f = one_at(&r, code::RAPID_CLEARANCE, &l, "G0 Z15 A0");
+    assert!((f.value.expect("a value") - 15.0).abs() < 1e-9, "{f:?}");
+    let ok = verify(
+        &text(&before_a(&["G0 Z30", "G0 X20 Y0", "G0 Z20 A0", "G0 Z30"])),
+        &inp,
+    );
     assert!(ok.pass, "{:?}", blocks(&ok));
-    // The first A word turning with an XY move: the start angle is unknown during it.
-    let mut l2 = l.clone();
-    l2.retain(|x| x != "G0 X20 Y0" && x != "G0 A0");
-    l2.insert(6, "G0 X20 Y0 A90".to_owned());
-    let r = verify(&text(&l2), &inp);
-    found_at(&r, code::START_UNKNOWN, &l2, "G0 X20 Y0 A90");
+}
+
+/// The rotary unit's body (D44) must reach the oracle (review B1). Without the input's
+/// statement that the fixtures carry it, a rotary setup is `unsupported_axis_mode`. With a
+/// tailstock among the machine-frame fixtures, 35 mm above the axis at x 100 to 110, a rapid at
+/// the cylinder's height through it is `fixture_contact`, though it is beyond the cylinder; above
+/// it, it passes.
+#[test]
+fn the_rotary_units_body_reaches_the_oracle() {
+    let mut unstated = bar(None);
+    unstated.expect.clearance = Clearance::Cylinder {
+        point: v(0.0, 0.0, 0.0),
+        axis: UnitVec3::X,
+        radius: SAFE_R,
+        unit_body_in_fixtures: false,
+    };
+    let (r, _) = run(&["G0 X20 Y0", "G0 Z20", "G0 A90", "G0 A0"], &unstated);
+    assert!(!r.pass);
+    assert_eq!(r.count(code::UNSUPPORTED_AXIS_MODE), 1, "{:?}", blocks(&r));
+    let mut tailstock = bar(None);
+    tailstock.fixtures.push(KeepOut {
+        name: "tailstock".into(),
+        min: v(100.0, -15.0, -40.0),
+        max: v(110.0, 15.0, 35.0),
+        frame: FixtureFrame::Machine,
+    });
+    // No A word: any rotation beside a machine-frame body is judged from M6.8, the angle-setting
+    // move included.
+    let l = before_a(&["G0 Z30", "G0 X20 Y0", "G0 Z20", "G0 X120"]);
+    let r = verify(&text(&l), &tailstock);
+    one_at(&r, code::FIXTURE_CONTACT, &l, "G0 X120");
+    let l = before_a(&["G0 Z40", "G0 X20 Y0", "G0 X120", "G0 X20"]);
+    let r = verify(&text(&l), &tailstock);
+    assert!(r.pass, "{:?}", blocks(&r));
+    let (r, l) = run(&["G0 X20 Y0"], &tailstock);
+    one_at(&r, code::UNSUPPORTED_AXIS_MODE, &l, "G0 A0");
+}
+
+/// Bodies inside the cylinder stay within `safe_r − height_noise_mm` (review R1), the height
+/// the rapid rule holds a tool to, so nothing reaches into a tool the rule lets pass. A
+/// workpiece-frame clamp reaching 19.9996 mm from the axis is `invalid_input`; at 19.9994 mm it
+/// is accepted, and a full turn at Z19.9996 passes beside it.
+#[test]
+fn bodies_lie_within_the_cylinder_less_its_margin() {
+    let clamp = |top: f64| {
+        let mut inp = bar(None);
+        inp.fixtures.push(KeepOut {
+            name: "clamp".into(),
+            min: v(0.0, 0.0, 18.0),
+            max: v(5.0, 0.0, top),
+            frame: FixtureFrame::Workpiece,
+        });
+        inp
+    };
+    let r = verify(&text(&lines(&["G0 X20 Y0"])), &clamp(19.9996));
+    assert_eq!(r.count(code::INVALID_INPUT), 1, "{:?}", blocks(&r));
+    let r = verify(
+        &text(&lines(&["G0 X20 Y0", "G0 Z19.9996", "G0 A360", "G0 A0"])),
+        &clamp(19.9994),
+    );
+    assert!(r.pass, "{:?}", blocks(&r));
+    // The part by its vertices: a plate whose vertices lie 19 mm from the axis while its
+    // bounding box's corner (y 19, z 19) lies 26.9 mm from it is accepted.
+    let mut diag = bar(None);
+    diag.part = pathcraft_mesh::Mesh::new(
+        vec![
+            v(5.0, 19.0, 0.0),
+            v(35.0, 19.0, 0.0),
+            v(5.0, 0.0, 19.0),
+            v(35.0, 0.0, 19.0),
+        ],
+        vec![[0, 1, 2], [1, 3, 2]],
+    )
+    .expect("a mesh");
+    diag.stock = pathcraft_oracle::StockShape::Cylinder {
+        base: v(0.0, 0.0, 0.0),
+        axis: UnitVec3::X,
+        radius: 19.5,
+        length: 40.0,
+    };
+    let (r, _) = run(&["G0 X20 Y0", "G0 Z20"], &diag);
+    assert_eq!(r.count(code::INVALID_INPUT), 0, "{:?}", blocks(&r));
+}
+
+/// A rotation at the limit (`safe_r − height_noise_mm`, Z19.9995) and just above it passes at
+/// every angle (review R2): "beyond the cylinder" is decided from the move's ends, as the rule
+/// is, not from the pieces' forward kinematics, whose rounding put a piece at the limit just
+/// inside it (`unsupported_axis_mode` at every turned angle before the fix).
+#[test]
+fn a_rotation_at_the_limit_passes_at_every_angle() {
+    let inp = bar(None);
+    for z in ["G0 Z19.9995", "G0 Z19.9996"] {
+        for a in ["A33.3", "A45", "A90", "A137.5", "A-71", "A200", "A359.999"] {
+            let rot = format!("G0 {a}");
+            let (r, _) = run(&["G0 X20 Y0", z, &rot, "G0 A0"], &inp);
+            assert!(r.pass, "{z} {a}: {:?}", blocks(&r));
+        }
+    }
+}
+
+/// Just past the cylinder's limit (`safe_r − height_noise_mm`, 19.9995 mm here): a rotation or
+/// a rapid across the part 0.0001 mm above it passes, and 0.0001 mm below it is
+/// `rapid_clearance`. The same margin bounds the start rule (D66): a move up to just above the
+/// limit before the first A word passes, one to just below it is `start_unknown`, both for
+/// the linear axes and for the rotary angle.
+#[test]
+fn the_cylinder_limit_holds_just_past_its_margin() {
+    let inp = bar(None);
+    let (ok, _) = run(&["G0 X20 Y0", "G0 Z19.9996", "G0 A90", "G0 A0"], &inp);
+    assert!(ok.pass, "{:?}", blocks(&ok));
+    let (low, l) = run(&["G0 X20 Y0", "G0 Z19.9994", "G0 A90"], &inp);
+    let f = one_at(&low, code::RAPID_CLEARANCE, &l, "G0 A90");
+    assert!((f.value.expect("a value") - 19.9994).abs() < 1e-9, "{f:?}");
+    assert_eq!(f.limit, Some(SAFE_R));
+
+    let (ok, _) = run(&["G0 X20 Y-30", "G0 Z19.9996", "G0 Y30"], &inp);
+    assert!(ok.pass, "{:?}", blocks(&ok));
+    let (low, l) = run(&["G0 X20 Y-30", "G0 Z19.9994", "G0 Y30"], &inp);
+    one_at(&low, code::RAPID_CLEARANCE, &l, "G0 Y30");
+
+    let start = |z: &str| -> (Report, Vec<String>) {
+        let l: Vec<String> = [
+            "(PathCraft rotary test)",
+            "G21",
+            "G17 G90 G91.1 G94",
+            "G40 G80 G49",
+            "G54",
+            z,
+            "G0 A0",
+            "G0 X20 Y0",
+            "M3 S18000",
+            "G0 Z30",
+            "M5",
+            "M30",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        (verify(&text(&l), &inp), l)
+    };
+    let (ok, _) = start("G0 Z19.9996");
+    assert!(ok.pass, "{:?}", blocks(&ok));
+    // Both start rules, the linear axes' and the rotary angle's, use the cylinder's top.
+    let (low, l) = start("G0 Z19.9994");
+    let line = line_of(&l, "G0 Z19.9994");
+    let at: Vec<_> = low
+        .with_code(code::START_UNKNOWN)
+        .filter(|f| f.line == line)
+        .collect();
+    assert_eq!(at.len(), 2, "{:?}", blocks(&low));
+    assert!(
+        at.iter().any(|f| f.message.contains("rotary angle")),
+        "{:?}",
+        blocks(&low)
+    );
 }
