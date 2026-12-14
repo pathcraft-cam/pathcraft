@@ -366,3 +366,60 @@ fn motion_before_the_first_rotary_word_is_start_unknown() {
     let r = verify(&text(&l2), &inp);
     found_at(&r, code::START_UNKNOWN, &l2, "G0 X20 Y0 A90");
 }
+
+/// Just past the cylinder's limit (`safe_r − height_noise_mm`, 19.9995 mm here): a rotation or
+/// a rapid across the part 0.0001 mm above it passes, and 0.0001 mm below it is
+/// `rapid_clearance`. The same margin bounds the start rule (D66): a move up to just above the
+/// limit before the first A word passes, one to just below it is `start_unknown`, both for
+/// the linear axes and for the rotary angle.
+#[test]
+fn the_cylinder_limit_holds_just_past_its_margin() {
+    let inp = bar(None);
+    let (ok, _) = run(&["G0 X20 Y0", "G0 Z19.9996", "G0 A90", "G0 A0"], &inp);
+    assert!(ok.pass, "{:?}", blocks(&ok));
+    let (low, l) = run(&["G0 X20 Y0", "G0 Z19.9994", "G0 A90"], &inp);
+    let f = one_at(&low, code::RAPID_CLEARANCE, &l, "G0 A90");
+    assert!((f.value.expect("a value") - 19.9994).abs() < 1e-9, "{f:?}");
+    assert_eq!(f.limit, Some(SAFE_R));
+
+    let (ok, _) = run(&["G0 X20 Y-30", "G0 Z19.9996", "G0 Y30"], &inp);
+    assert!(ok.pass, "{:?}", blocks(&ok));
+    let (low, l) = run(&["G0 X20 Y-30", "G0 Z19.9994", "G0 Y30"], &inp);
+    one_at(&low, code::RAPID_CLEARANCE, &l, "G0 Y30");
+
+    let start = |z: &str| -> (Report, Vec<String>) {
+        let l: Vec<String> = [
+            "(PathCraft rotary test)",
+            "G21",
+            "G17 G90 G91.1 G94",
+            "G40 G80 G49",
+            "G54",
+            z,
+            "G0 A0",
+            "G0 X20 Y0",
+            "M3 S18000",
+            "G0 Z30",
+            "M5",
+            "M30",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        (verify(&text(&l), &inp), l)
+    };
+    let (ok, _) = start("G0 Z19.9996");
+    assert!(ok.pass, "{:?}", blocks(&ok));
+    // Both start rules, the linear axes' and the rotary angle's, use the cylinder's top.
+    let (low, l) = start("G0 Z19.9994");
+    let line = line_of(&l, "G0 Z19.9994");
+    let at: Vec<_> = low
+        .with_code(code::START_UNKNOWN)
+        .filter(|f| f.line == line)
+        .collect();
+    assert_eq!(at.len(), 2, "{:?}", blocks(&low));
+    assert!(
+        at.iter().any(|f| f.message.contains("rotary angle")),
+        "{:?}",
+        blocks(&low)
+    );
+}
